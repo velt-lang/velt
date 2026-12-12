@@ -58,9 +58,11 @@ impl FnLower<'_, '_> {
         let src = self.copy_to_temp(v, fvt);
         let out = self.temp(vt);
         let args = vec![self.addr(Place::local(src)), self.addr(Place::local(out))];
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::FromAny, ty), self.mode);
+        let glue = match self.cx.view_site(a.span) {
+            true => Glue::FromAnyView,
+            false => Glue::FromAny,
+        };
+        let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         self.call(Callee::Func(f), args, None, false);
         self.own_value(Operand::Copy(Place::local(out)), ty)
     }
@@ -104,7 +106,7 @@ impl FnLower<'_, '_> {
         &mut self,
         src: vir::Local,
         out: vir::Local,
-        ty: TyId,
+        (ty, glue): (TyId, Glue),
     ) {
         let outer = std::mem::replace(&mut self.cx.shapes.std_glue, true);
         let any = self.cx.any_ty();
@@ -114,7 +116,10 @@ impl FnLower<'_, '_> {
         self.assign(p.clone(), Rvalue::Use(v));
         let dest = self.deref_param(out, ty);
         self.push_scope(ScopeKind::Temps);
-        let r = self.any_unbox(&p, any, ty);
+        let r = match glue {
+            Glue::FromAnyView => self.any_unbox_view(&p, any, ty),
+            _ => self.any_unbox(&p, any, ty),
+        };
         if !self.dead() {
             // The value goes to the caller: not dropped with this scope's temporaries.
             if let Operand::Copy(p) = &r {

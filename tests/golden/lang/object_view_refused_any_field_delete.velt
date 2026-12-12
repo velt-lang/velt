@@ -1,0 +1,10 @@
+// `delete` of a dynamic field, which nothing deletes through `any` yet: no view (#4709).
+function main() {
+  const o: { f?: unknown; g: number; h: number } = { f: 1, g: 1, h: 0 };
+  const v = o as unknown as { f?: unknown; g: number };
+  v.f = "s";
+  console.log(v.f);
+  delete v.f;
+  console.log(v.f);
+}
+main();

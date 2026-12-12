@@ -1,0 +1,77 @@
+// Only the cast `u as P` makes a view (#4709): the other conversions of an `any` or `unknown` to
+// an object type (an array's elements, a record's values, a parameter, an awaited value) are
+// what they are in a program without views, and take every write.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface P { h: Helper }
+interface R { x?: number }
+interface W { x: number | string }
+interface D { r: Record<string, unknown> }
+class K {
+  m(e: R) {
+    e.x = undefined;
+    console.log("method", e.x);
+  }
+}
+function list<T>(v: unknown): T[] {
+  return v as T[];
+}
+async function main(): Promise<void> {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, pz: 1 };
+  const u: unknown = o;
+  const c = u as P;
+  c.h.isServer = false;
+  console.log("view", o.h.isServer, c.h === c.h);
+
+  const l: unknown = [{ x: 1, q: 2 }];
+  const e = (l as R[])[0];
+  e.x = undefined;
+  console.log("element", e.x);
+  delete e.x;
+  console.log("delete", e.x, "x" in e);
+  const w = (l as W[])[0];
+  w.x = "s";
+  console.log("wider", w.x);
+  const rs: unknown = [{ r: { a: 1 } as Record<string, number>, q: 2 }];
+  const d = (rs as D[])[0];
+  d.r["b"] = 2;
+  console.log("record", Object.keys(d.r));
+  const f: any = (a: R) => {
+    a.x = undefined;
+    console.log("function", a.x);
+  };
+  f({ x: 1, q: 2 });
+  const k: any = new K();
+  k.m({ x: 1, q: 2 });
+  const held: any = { f };
+  held.f({ x: 1, q: 2 });
+  const byKey: unknown = { a: { x: 1, q: 2 } };
+  const v = (byKey as Record<string, R>)["a"];
+  v.x = undefined;
+  console.log("value", v.x);
+  const rows: unknown = [[{ x: 1, q: 2 }]];
+  const cell = (rows as R[][])[0][0];
+  cell.x = undefined;
+  console.log("nested", cell.x);
+  for (const i of l as R[]) {
+    i.x = undefined;
+    console.log("for", i.x);
+  }
+  const m = (l as R[]).map((i) => {
+    i.x = undefined;
+    return i.x;
+  });
+  console.log("map", m);
+  const g = list<R>([{ x: 1, q: 2 }])[0];
+  g.x = undefined;
+  console.log("generic", g.x);
+  const p: any = Promise.resolve({ x: 1, q: 2 });
+  const a: R = await p;
+  a.x = undefined;
+  console.log("awaited", a.x);
+  const each: any = [{ x: 1, q: 2 }];
+  each.forEach((i: R) => {
+    i.x = undefined;
+    console.log("callback", i.x);
+  });
+}
+main();

@@ -1,0 +1,38 @@
+// Optional and nested interface fields read through objects of other layouts are views of the
+// fields' own objects, also in a loop, as in Node (#4705).
+interface Inner {
+  url: string;
+  port?: number;
+}
+interface Helper {
+  on: boolean;
+  ctx: Inner;
+}
+interface Ctx {
+  ssr?: Helper;
+  deep: { h: Helper };
+  hello(): string;
+}
+
+const ssr = { on: true, ctx: { url: "/", port: 80 } };
+const deep = { h: { on: true, ctx: { url: "/d", port: 81 } } };
+const init = { ssr, deep, hello: () => "hi" };
+const c = init as unknown as Ctx;
+
+// An optional interface field from a field of another layout.
+const a: any = c.ssr;
+a.on = false;
+console.log(c.ssr!.on, ssr.on, c.ssr === c.ssr);
+// A nested object of another layout.
+c.deep.h.on = false;
+c.deep.h.ctx.url = "/e";
+console.log(c.deep.h.on, deep.h.on, c.deep.h.ctx.url, deep.h.ctx.url, c.deep.h.ctx.port);
+console.log(c.deep === c.deep, c.deep.h === c.deep.h);
+// Reads in a loop.
+let n = 0;
+for (let i = 0; i < 3; i++) {
+  const s: any = c.deep;
+  s.h.on = !s.h.on;
+  if (c.deep.h.on) n++;
+}
+console.log(n, deep.h.on);

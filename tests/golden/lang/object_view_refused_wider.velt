@@ -1,0 +1,14 @@
+// A view's type may make a field wider than the object's own. A program that stores a value only
+// the wider type has makes no views.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; x: number | string; y: unknown; n: number | null }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1, y: 1, n: 1 };
+  const u: unknown = o;
+  const c = u as Q;
+  c.x = "a";
+  c.y = [1];
+  c.n = null;
+  console.log(c.x, c.y, c.n, c.h.isServer);
+}
+main();

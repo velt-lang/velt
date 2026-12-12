@@ -1,0 +1,30 @@
+// In a program that makes proxies, an object converted to an interface through `unknown`, whose
+// field has another layout than the interface's field, reads and writes the field's own object
+// through the interface, as in Node: no copy, so a write through `any` into one read is seen.
+interface Inner {
+  url: string;
+}
+interface Helper {
+  readonly isServer: boolean;
+  readonly ctx?: Inner;
+}
+interface Ctx {
+  name: string;
+  ssr: Helper;
+  hello(): string;
+}
+
+function make(inner: Inner): Ctx {
+  const ssrHelper = { isServer: true, ctx: inner };
+  const init = { name: "c", ssr: ssrHelper, hello: () => "hi" };
+  return init as unknown as Ctx;
+}
+
+const c = make({ url: "/" });
+const s: any = c.ssr;
+s.isServer = false;
+console.log(c.ssr.isServer, c.ssr.ctx!.url, c.hello());
+console.log(c.ssr === c.ssr);
+
+const p = new Proxy({ a: 1 }, {});
+console.log(p.a);

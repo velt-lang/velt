@@ -1,0 +1,31 @@
+// Typed proxies of an object type (#4711): JSON and keys after a later optional assignment and a
+// delete through the proxy, and a delete on the object itself of a type a proxy may stand for.
+interface Counter {
+  n: number;
+  label?: string;
+  tag?: string;
+}
+
+const target: Counter = { n: 3, tag: "x" };
+const p: Counter = new Proxy(target, {});
+console.log(Object.keys(p));
+console.log(JSON.stringify(p));
+p.label = "y";
+delete p.tag;
+console.log(Object.keys(p), JSON.stringify(p), Object.keys(target));
+for (const k in p) {
+  console.log(k);
+}
+console.log(p, "tag" in p);
+
+interface Tagged {
+  n: number;
+  tag?: string;
+}
+
+const item: Tagged = { n: 1, tag: "c" };
+const q: Tagged = new Proxy({ n: 5 } as Tagged, {});
+delete item.tag;
+console.log(Object.keys(item), JSON.stringify(item), "tag" in item, q.n);
+item.tag = "z";
+console.log(Object.keys(item), JSON.stringify(q));

@@ -1,0 +1,42 @@
+// An object the program freezes is no view: a write through one would reach the frozen object
+// (velt_sema `view_refusal.rs`).
+interface T {
+  h: { a: number };
+  n: number;
+  opt?: string;
+}
+const whole = { h: { a: 1 }, n: 5, z: 1 };
+const c = whole as unknown as T;
+Object.freeze(whole);
+try {
+  c.n = 9;
+} catch {}
+console.log(whole.n);
+
+interface P {
+  part: { b: number };
+  opt?: string;
+}
+const some = { part: { b: 1 }, y: 1 };
+const d = some as unknown as P;
+Object.freeze(some.part);
+try {
+  d.part.b = 9;
+} catch {
+  console.log("threw");
+}
+console.log(some.part.b);
+
+interface L {
+  xs: number[];
+  opt?: string;
+}
+const list = { xs: [1], x: 1 };
+const e = list as unknown as L;
+Object.freeze(list.xs);
+try {
+  e.xs[0] = 9;
+} catch {
+  console.log("threw");
+}
+console.log(list.xs[0]);

@@ -19,6 +19,7 @@ use super::record_call::RecordKey;
 use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, TyKind};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::symbols::Presence;
 
 impl FnCx<'_, '_> {
@@ -97,7 +98,51 @@ impl FnCx<'_, '_> {
             span,
         };
         let yes = self.mk(H::Lit(hir::Lit::Bool(true)), bool_, span);
-        Some(self.mk(H::Block(block(vec![stmt], Some(yes), span)), bool_, span))
+        let plain = self.mk(H::Block(block(vec![stmt], Some(yes), span)), bool_, span);
+        Some(self.delete_through_proxy(object, &name, t, plain, span))
+    }
+
+    /// `delete o.f` where `o` may be a typed proxy or a view (`FnCx::may_be_typed_proxy`):
+    /// `IsTypedProxy(o) ? anyDeleteProxy(o, "f") : plain`, so a proxy runs its `deleteProperty`
+    /// trap (a view's deletes the field of the object it views) and `Object.keys` then leaves the
+    /// key out, as in Node. `o` is read twice, so only a variable or a chain of fields of one.
+    fn delete_through_proxy(
+        &mut self,
+        object: &ast::Expr,
+        name: &str,
+        t: hir::TyId,
+        plain: hir::Expr,
+        span: Span,
+    ) -> hir::Expr {
+        fn path(e: &ast::Expr) -> bool {
+            match &e.kind {
+                ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
+                ast::ExprKind::Member {
+                    object,
+                    optional: false,
+                    ..
+                } => path(object),
+                ast::ExprKind::Paren(x) => path(x),
+                _ => false,
+            }
+        }
+        if !path(object) || !self.may_be_typed_proxy(t) {
+            return plain;
+        }
+        let bool_ = self.cx.ty.bool_;
+        let x = self.expr(object, None, Want::Borrow);
+        let cond = self.intrinsic(hir::Intrinsic::IsTypedProxy, vec![x], bool_, span);
+        let key = synth(ast::ExprKind::Lit(ast::Lit::Str(name.to_string())), span);
+        let outer = std::mem::replace(&mut self.typed_proxy_branch, true);
+        let then = hooks::any_delete_proxy(ty::Any::of(object.clone()), ty::Any::of(key))
+            .check(self, span);
+        self.typed_proxy_branch = outer;
+        let kind = H::If {
+            cond: Box::new(cond),
+            then: Box::new(then),
+            els: Box::new(plain),
+        };
+        self.mk(kind, bool_, span)
     }
 
     /// Whether field `name` of a value of type `t` (an object type, a class and its bases, an

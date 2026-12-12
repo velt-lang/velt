@@ -1,0 +1,69 @@
+// Writes into an array, a tuple, a record or a function held by a field of a view reach the one
+// object (#4709).
+interface Tagged { (x: number): number; tag: string }
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q {
+  h: Helper;
+  xs: number[];
+  m: number[][];
+  t: [number, string];
+  r: Record<string, number>;
+  o?: number[];
+  f: Tagged;
+}
+function make(): Tagged {
+  const f = (x: number) => x + 1;
+  return Object.assign(f, { tag: "t" });
+}
+function main() {
+  const o = {
+    h: { isServer: true, ctx: { url: "/" } },
+    xs: [1, 2, 3],
+    m: [[1, 2], [3]],
+    t: [1, "a"] as [number, string],
+    r: { a: 1 } as Record<string, number>,
+    o: [5, 6],
+    f: make(),
+  };
+  const u: unknown = o;
+  const c = u as Q;
+  c.xs[0] = 7;
+  c.xs[0]++;
+  c.xs[1] += 2;
+  console.log(c.xs, o.xs);
+  [c.xs[0], c.xs[2]] = [c.xs[2], c.xs[0]];
+  console.log(c.xs, o.xs);
+  c.m[0][1] = 9;
+  c.m[1].push(4);
+  console.log(c.m, o.m);
+  c.t[0] = 8;
+  c.t[1] += "b";
+  console.log(c.t, o.t);
+  c.r.b = 2;
+  c.r["a"]++;
+  console.log(c.r, o.r);
+  c.o![0] = 3;
+  console.log(c.o, o.o);
+  c.f.tag = "w";
+  console.log(c.f.tag, o.f.tag, c.f(1));
+  // The array is read before the value is evaluated, as in JavaScript.
+  const old = o.xs;
+  const next = () => {
+    c.xs = [0, 0, 0];
+    return 5;
+  };
+  c.xs[0] = next();
+  console.log(old, c.xs, o.xs);
+  let i = 0;
+  const get = () => {
+    i++;
+    return c;
+  };
+  get().xs[i] = 4;
+  get().xs[0] += 1;
+  console.log(i, o.xs);
+  const s: any = c.h;
+  s.isServer = false;
+  console.log(o.h.isServer);
+}
+main();

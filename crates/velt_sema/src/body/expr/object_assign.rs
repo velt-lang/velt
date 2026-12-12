@@ -163,6 +163,10 @@ impl FnCx<'_, '_> {
         let checked: Vec<hir::Expr> = (sources.iter())
             .map(|src| self.expr(src, exp, Want::Borrow))
             .collect();
+        for s in &checked {
+            // A source's keys copied, as a spread's (`Ctx::spread_at`).
+            self.cx.note_copied_keys(s.ty);
+        }
         let never = self.cx.ty.never;
         if let Some(at) = checked.iter().position(|s| s.ty == never) {
             // `Object.assign(t, a, boom())`: the arguments are evaluated before anything is
