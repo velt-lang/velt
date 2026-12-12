@@ -11,7 +11,9 @@
 //! std/lang/hooks/heap_check.velt), which checks and counts every block when the program runs
 //! with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`.
 //!
-//! `VELT_HEAP_HOOKS` has no effect: no build has another allocator.
+//! No build has another allocator. Lowering without the hooks is left to velt_vir's own tests
+//! (programs without std) and to the JIT of a program for a WebAssembly target, which runs on
+//! `velt`'s allocator.
 
 /// Whether a build for the target triple `target` lowers with std's heap hooks; `jit` for the JIT
 /// (which runs natively: not for a WebAssembly target).
@@ -22,9 +24,6 @@ pub(super) fn heap_hooks(jit: bool, target: &str) -> bool {
 /// How the prebuilt objects (std_cache/prebuilt.rs) of a build allocate ([`prebuilt_heap`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ObjectHeap {
-    /// Through the runtime's allocator (`velt_rt_alloc`): the shipped objects' variant for a
-    /// program that allocates through the runtime, which no build is any more.
-    Runtime,
     /// Through std's heap hooks, as the program does: mimalloc directly, or on WebAssembly
     /// wasi-libc's `malloc`.
     Hooks,

@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::OnceLock;
 
 use velt_common::{Diagnostics, FileId, SourceMap};
 use velt_sema::hir;
@@ -204,24 +203,6 @@ const CHECKED_POSIX: &[&str] = &[
     "process/child/spawn_posix.velt",
 ];
 
-/// The `velt_rt_*` symbols the runtime exports: velt_common's tests/runtime_exports.txt, which its
-/// test `the_runtime_exports_only_what_runtime_exports_lists` keeps equal to the runtime's
-/// exports (velt_rt_wasm's: native programs have no runtime since #2196 M5, and std's heap hooks
-/// take those calls there). std declares them through `declare c("c")`, and no C header declares
-/// them, so the check skips exactly these: by membership, not by a `velt_rt_` prefix alone, so a
-/// symbol the runtime no longer exports is checked like any other (#3022).
-fn runtime_exports() -> &'static HashSet<&'static str> {
-    static EXPORTS: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    EXPORTS.get_or_init(|| {
-        include_str!("../../../../velt_common/tests/runtime_exports.txt")
-            .lines()
-            .filter_map(|l| l.strip_prefix("velt_rt_wasm "))
-            .map(str::trim)
-            .filter(|n| n.starts_with("velt_rt_"))
-            .collect()
-    })
-}
-
 /// C functions std calls that no public header declares, each with why std calls it anyway. The
 /// check skips exactly these names. Keep it short: an entry is a function std needs and the
 /// platform ships, but only in a private header.
@@ -275,7 +256,6 @@ pub fn check_std(
         match decl_of(p, def) {
             Some(("c", d))
                 if std_files.contains(&d.span.file)
-                    && !runtime_exports().contains(d.name.as_str())
                     && !NO_PUBLIC_HEADER.iter().any(|(name, _)| *name == d.name)
                     && is_checked(sm, root, d.span.file, target.contains("-windows")) =>
             {
@@ -300,22 +280,7 @@ pub fn check_std(
 
 #[cfg(test)]
 mod tests {
-    use super::{runtime_exports, CHECKED, CHECKED_POSIX};
-
-    /// The skip is by membership: a symbol the runtime exports is skipped, one with its prefix
-    /// that it doesn't export is checked, as is a C library function.
-    #[test]
-    fn only_the_runtime_s_exports_are_skipped() {
-        let exports = runtime_exports();
-        // No runtime exports anything since WebAssembly allocates with wasi-libc's malloc too: the
-        // allocator's names are lowering's, which std's hooks replace.
-        assert!(exports.is_empty(), "{exports:?}");
-        assert!(!exports.contains("velt_rt_alloc"));
-        assert!(!exports.contains("velt_rt_not_exported"));
-        assert!(!exports.contains("strlen"));
-        // The WebAssembly runtime's entry is no function std declares.
-        assert!(!exports.contains("velt_start"));
-    }
+    use super::{CHECKED, CHECKED_POSIX};
 
     /// A renamed or moved file would drop out of the check without a word: each one listed is
     /// in std and declares C functions, and each list is sorted, each file once, in one list.

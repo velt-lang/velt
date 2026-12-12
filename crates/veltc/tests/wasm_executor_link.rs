@@ -66,7 +66,7 @@ fn check_module(target: &str, bytes: &[u8]) {
         eprintln!("note: {target}'s module has no name section; skipping the check");
         return;
     }
-    for rust in ["velt_rt_wasm", "std::panicking", "core::panicking"] {
+    for rust in ["std::panicking", "core::panicking"] {
         assert!(
             !has(rust.as_bytes()),
             "{target}: the module links the runtime library's Rust ({rust})"

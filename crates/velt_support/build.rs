@@ -1,7 +1,9 @@
-//! Makes the archive native programs link (src/lib.rs): compiles mimalloc's C sources and adds the
+//! Makes the archive programs link (src/lib.rs): compiles mimalloc's C sources and adds the
 //! objects of the Rust toolchain's compiler_builtins, then puts the archive in the target
 //! directory (`target/<profile>/`, or `target/<triple>/<profile>/` with `--target`), where
-//! velt_link looks for it.
+//! velt_link looks for it. For a WebAssembly target, compiler_builtins' objects alone, indexed by
+//! the toolchain's `llvm-ar` (rust-toolchain.toml's `llvm-tools`): its programs allocate with
+//! wasi-libc's `malloc`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,11 +16,11 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=RUSTC");
-    // `cargo check --target wasm32-…` of the workspace: no native program, no archive.
-    if var("CARGO_CFG_TARGET_FAMILY") == "wasm" {
-        return;
-    }
-    if let Err(e) = make() {
+    let made = match var("CARGO_CFG_TARGET_FAMILY") == "wasm" {
+        true => make_wasm(),
+        false => make(),
+    };
+    if let Err(e) = made {
         panic!("velt_support: {e}");
     }
 }
@@ -31,7 +33,7 @@ fn make() -> Result<()> {
     let out = PathBuf::from(var("OUT_DIR"));
     let builtins = compiler_builtins(&var("TARGET"))?;
     println!("cargo::rerun-if-changed={}", builtins.display());
-    let objects = extract(&builtins, &out.join("builtins"))?;
+    let objects = extract(&builtins, &out.join("builtins"), false)?;
     let mut build = mimalloc(&out)?;
     build.objects(&objects);
     // Not `velt_support`: a `rustc-link-lib` of the crate's own name. No Rust code links it.
@@ -45,6 +47,49 @@ fn make() -> Result<()> {
     // `<target>/<profile>/build/velt_support-<hash>/out`.
     let dir = (out.ancestors().nth(3)).ok_or("OUT_DIR is not in a target directory")?;
     place(&out.join(made), &dir.join(name), &builtins)
+}
+
+/// WebAssembly's archive: compiler_builtins' objects (what LLVM's code calls and wasi-libc lacks,
+/// `__multi3`), indexed with `llvm-ar`, as `libvelt_support.a` in the target directory.
+fn make_wasm() -> Result<()> {
+    let out = PathBuf::from(var("OUT_DIR"));
+    let builtins = compiler_builtins(&var("TARGET"))?;
+    println!("cargo::rerun-if-changed={}", builtins.display());
+    let objects = extract(&builtins, &out.join("builtins"), true)?;
+    let made = out.join("libsupport.a");
+    let _ = std::fs::remove_file(&made);
+    let status = Command::new(llvm_ar()?)
+        .arg("rcs")
+        .arg(&made)
+        .args(&objects)
+        .status()?;
+    if !status.success() {
+        return Err(format!("llvm-ar failed ({status})").into());
+    }
+    let dir = (out.ancestors().nth(3)).ok_or("OUT_DIR is not in a target directory")?;
+    place(&made, &dir.join("libvelt_support.a"), &builtins)
+}
+
+/// The Rust toolchain's `llvm-ar` (the `llvm-tools` component, for the host).
+fn llvm_ar() -> Result<PathBuf> {
+    let print = Command::new(var("RUSTC"))
+        .args(["--print", "sysroot"])
+        .output()?;
+    let sysroot = String::from_utf8(print.stdout)?;
+    let exe = if cfg!(windows) {
+        "llvm-ar.exe"
+    } else {
+        "llvm-ar"
+    };
+    let path = Path::new(sysroot.trim())
+        .join("lib/rustlib")
+        .join(var("HOST"))
+        .join("bin")
+        .join(exe);
+    match path.is_file() {
+        true => Ok(path),
+        false => Err(format!("no {} (rustup component add llvm-tools)", path.display()).into()),
+    }
 }
 
 /// mimalloc's build: libmimalloc-sys's, whose flags these are, optimized in every profile.
@@ -103,8 +148,9 @@ fn compiler_builtins(target: &str) -> Result<PathBuf> {
 /// No unwind passes their frames, so on Linux the reference becomes weak, and a link leaves it
 /// null: a musl program has these functions from nowhere else (musl's own `printf` and `strtod`
 /// call the f128 ones on arm64). On macOS those objects are left out: libSystem has the
-/// functions, and arm64's `long double` is 64 bits.
-fn extract(rlib: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
+/// functions, and arm64's `long double` is 64 bits. For WebAssembly (`wasm`), whose objects this
+/// build doesn't read, every member but the metadata.
+fn extract(rlib: &Path, dir: &Path, wasm: bool) -> Result<Vec<PathBuf>> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir)?;
     let data = std::fs::read(rlib)?;
@@ -113,12 +159,18 @@ fn extract(rlib: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
         let member = member?;
         let mut bytes = member.data(&*data)?.to_vec();
         // The crate's metadata is no object.
-        let Ok(object) = object::File::parse(&*bytes) else {
-            continue;
-        };
         if String::from_utf8_lossy(member.name()).contains("rmeta") {
             continue;
         }
+        if wasm {
+            let path = dir.join(format!("builtins-{}.o", out.len()));
+            std::fs::write(&path, &bytes)?;
+            out.push(path);
+            continue;
+        }
+        let Ok(object) = object::File::parse(&*bytes) else {
+            continue;
+        };
         let personality = (object.symbols())
             .find(|s| s.is_undefined() && s.name().is_ok_and(|n| n.ends_with(PERSONALITY)));
         if let Some(symbol) = personality {
