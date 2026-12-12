@@ -311,7 +311,7 @@ function selfTypes(model: Model, t: Type): i64[] {
 
 /**
  * Can a value of type `t` contain itself, through anything a writer follows (`n.next = n`,
- * `n.kids.push(n)`, `a.push(a)`)? Such a value is not plain data (plain.velt).
+ * `n.kids.push(n)`, `a.push(a)`)? `isRecursive` asks it of an array and a record.
  */
 export function canContainItself(model: Model, t: Type): bool {
   const k = t.kind;

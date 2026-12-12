@@ -59,6 +59,11 @@ impl FnCx<'_, '_> {
             // Such a module's calls are the program's own (a program that loads `ThisFn`
             // calls through `any` with its helpers).
             self.cx.fn_sites.any_calls = true;
+            // Whether they throw is the program's: its check by units checks such a body of
+            // std's again (`units::glue`).
+            if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+                self.cx.glue_bodies.insert(d);
+            }
             // In a closure whose function type allows no `any` error, the error leaves only to
             // a `catch` in it; else it is reported as uncaught where it is thrown, as in a
             // program that converts no throwing function (`any_threw_check`): such a closure

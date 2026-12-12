@@ -5,7 +5,7 @@
 // host's one thread ends with the module, so none outlives a count. The host has no environment
 // to turn the debug runtime's block counters on.
 
-import { Ptr } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
 import { addressLoad, addressStore } from "velt/lang/intrinsics";
 
 declare c("c") function velt_rt_alloc$lasting(size: u64, align: u64): Ptr<u8> | null;

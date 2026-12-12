@@ -392,8 +392,8 @@ pub(super) struct Calls {
     /// The methods only a call naming them runs: in no vtable (nothing overrides them), named
     /// as no interface's method (no interface call reaches them).
     methods: rustc_hash::FxHashSet<DefId>,
-    /// Per argument of a call naming its function, by the argument's span: the function and
-    /// the parameter it is passed to.
+    /// Per argument of a call naming its function that may be a function, by the argument's span:
+    /// the function and the parameter it is passed to.
     at: rustc_hash::FxHashMap<Span, (DefId, usize)>,
     /// The spans of the hides: a value there is not the function it names.
     hidden: rustc_hash::FxHashSet<Span>,
@@ -428,7 +428,9 @@ impl Calls {
                 c.args.entry(*g).or_default().push(a);
                 // The outermost call at a span: what sema makes around an argument (a call
                 // converting it) has the argument's span, and is visited after.
-                for (i, a) in args.iter().enumerate() {
+                // One that is no function isn't what is hidden there (a method value's receiver,
+                // passed to the method at the method value's span).
+                for (i, a) in (args.iter().enumerate()).filter(|(_, a)| !no_fn(cx, a.ty)) {
                     c.at.entry(a.span).or_insert((*g, i));
                 }
             }
@@ -456,6 +458,17 @@ impl Calls {
     }
 }
 
+/// Is a value of type `t` no function, whatever it holds: a class instance or a primitive?
+fn no_fn(cx: &Ctx, t: crate::hir::TyId) -> bool {
+    use crate::hir::TyKind as T;
+    match cx.ty.kind(t) {
+        T::Adt(d, _) => cx.adt(*d).is_some() && !cx.is_callable_object(t),
+        T::Option(x, _) => no_fn(cx, *x),
+        T::Int(_) | T::Float(_) | T::Bool | T::Str | T::Array(_) => true,
+        _ => false,
+    }
+}
+
 /// The class methods only calls naming them run (`Calls::methods`).
 fn methods_named_only(cx: &Ctx) -> rustc_hash::FxHashSet<DefId> {
     let all = || (0..cx.info.len() as u32).map(DefId);
@@ -464,8 +477,8 @@ fn methods_named_only(cx: &Ctx) -> rustc_hash::FxHashSet<DefId> {
         .flat_map(|i| i.methods.iter().map(|m| m.name.as_str()))
         .collect();
     let virt: rustc_hash::FxHashSet<DefId> = all()
-        .filter_map(|d| cx.adt(d))
-        .flat_map(|a| a.vtable.iter().copied())
+        .filter_map(|d| cx.vtable_of(d))
+        .flat_map(|v| v.iter().copied())
         .collect();
     all()
         .filter_map(|d| cx.adt(d))

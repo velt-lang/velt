@@ -1,0 +1,12 @@
+// A function with a default past the parameters of the type it is used as, the first of them one
+// that no `unknown` holds (a `Request` holds a lock): a call through the type leaves it out.
+function status(h: (req: Request) => Response): number {
+  return h(new Request("http://localhost/")).status;
+}
+
+function main() {
+  const local = (req: Request, code = 201): Response => new Response("", { status: code });
+  console.log(status(local), local(new Request("http://localhost/"), 202).status);
+  const f: (req: Request) => Response = local;
+  console.log(status(f));
+}

@@ -3,11 +3,9 @@
 //! `extern "C"` one. Each call in it that can unwind is an `invoke` whose unwind edge goes to one
 //! landing pad calling `abort`, for the Itanium unwinder of Linux and macOS a personality that
 //! runs a cleanup for any exception, Rust's panics among them. Against glibc and macOS it is the C
-//! library's (`__gcc_personality_v0`, libgcc's and libSystem's): the runtime's
-//! `rust_eh_personality` is in its static archive only, not exported by the shared library debug
-//! builds link (`velt_rt_shared`), so a debug LLVM build of a program with an `@export` failed to
-//! link with it. Against musl it is Rust's (`rust_eh_personality`): a musl program always links
-//! the static runtime, which defines it, and the musl kit has no libgcc. On Windows a `cleanuppad`
+//! library's (`__gcc_personality_v0`, libgcc's and libSystem's). The musl kit has no libgcc, so
+//! against musl the module defines its own ([`MUSL_PERSONALITY`]), which aborts itself when the
+//! unwind reaches the frame. On Windows a `cleanuppad`
 //! under `__C_specific_handler`, a termination handler (`__finally`), which runs for every
 //! exception that unwinds the frame: Velt's
 //! (`RaiseException`) and Rust's panics (C++ exceptions) alike. (`__CxxFrameHandler3` skips its
@@ -25,12 +23,27 @@ use super::Emitter;
 /// The landing pad's label.
 const PAD: &str = "velt.abort";
 
+/// The personality of an export against musl. Every call that can unwind out of such a frame has
+/// the abort pad, so nothing is looked up: the search phase passes (`_URC_CONTINUE_UNWIND`, 8), to
+/// find the catch above, and the cleanup phase (`_UA_CLEANUP_PHASE`, 2) ends the process.
+const MUSL_PERSONALITY: &str = "\
+define linkonce_odr hidden i32 @velt_eh_stop_unwind(i32 %v, i32 %a, i64 %c, ptr %e, ptr %x) nounwind {
+  %cleanup = and i32 %a, 2
+  %here = icmp ne i32 %cleanup, 0
+  br i1 %here, label %stop, label %pass
+stop:
+  call void @abort() noreturn nounwind
+  unreachable
+pass:
+  ret i32 8
+}";
+
 /// How a function C calls stops an unwind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pad {
     /// Itanium: `landingpad … cleanup` with the C library's personality (glibc, macOS).
     Landing,
-    /// Itanium against musl: `landingpad … cleanup` with Rust's personality.
+    /// Itanium against musl: `landingpad … cleanup` with [`MUSL_PERSONALITY`].
     LandingMusl,
     /// Windows: `cleanuppad` under `__C_specific_handler`.
     Cleanup,
@@ -49,7 +62,7 @@ impl Pad {
     fn personality(self) -> &'static str {
         match self {
             Pad::Landing => "@__gcc_personality_v0",
-            Pad::LandingMusl => "@rust_eh_personality",
+            Pad::LandingMusl => "@velt_eh_stop_unwind",
             Pad::Cleanup => "@__C_specific_handler",
         }
     }
@@ -81,7 +94,10 @@ impl Emitter<'_> {
             return String::new();
         };
         let p = pad.personality();
-        self.intrinsics.need(format!("declare i32 {p}(...)"));
+        self.intrinsics.need(match pad {
+            Pad::LandingMusl => MUSL_PERSONALITY.to_string(),
+            Pad::Landing | Pad::Cleanup => format!("declare i32 {p}(...)"),
+        });
         self.intrinsics
             .need("declare void @abort() noreturn nounwind".to_string());
         self.label(PAD);

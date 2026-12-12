@@ -601,6 +601,9 @@ pub(crate) fn c_fn_refusal(cx: &Ctx, f: TyId) -> Option<String> {
                     ));
                 }
             }
+            if cx.is_c_str(*ret) {
+                return Some("its result is a `CStr`, a string Velt would have to keep alive for C: return a `Ptr<u8>` to memory you manage".into());
+            }
             match cx.ty.kind(*ret) {
                 TyKind::Unit | TyKind::Error => None,
                 _ if value_ty(cx, *ret).is_some() => None,

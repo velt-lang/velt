@@ -267,7 +267,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
 - **Under `velt dev`** (`prebuilt_jit.rs`): the JIT looks the objects up as a debug build does and
   links those of the modules that keep no state of the program's (no `static` or `tls` line) into
   one shared library per std state, stored in the build cache, which the host opens and the
-  program calls into; the library calls the runtime inside `velt`, which exports `velt_rt_*`.
+  program calls into; the library calls the mimalloc inside `velt`, which exports `mi_*`.
   A start that finds no library links it in the background and compiles the modules in, so no
   start waits for a linker; the next start or reload opens it. Their std files are watched.
   Anything that fails compiles the modules in (`-v` says why); Windows always does for now

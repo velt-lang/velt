@@ -37,8 +37,8 @@ impl FnLower<'_, '_> {
     }
 
     /// Field `name` of the proxy `u` set to the owned value at `value` (of type `vty`) through
-    /// its `set` trap, called directly. `false`: this body doesn't route the trap's errors
-    /// (nothing done).
+    /// its `set` trap, called directly. `false`: this body routes neither the trap's errors nor
+    /// the `TypeError` of its answering `false` (nothing done).
     pub(super) fn proxy_set_routed(
         &mut self,
         u: &Operand,
@@ -49,7 +49,8 @@ impl FnLower<'_, '_> {
         let Some((pty, r)) = self.proxy_route(velt_common::std_key!(proxy_set)) else {
             return false;
         };
-        if !self.trap_error_goes(r.throws) {
+        // No trap's error: routed for the `TypeError` of a trap answering `false` alone.
+        if r.throws.is_some() && !self.trap_error_goes(r.throws) {
             return false;
         }
         let any = self.cx.any_ty();
@@ -119,7 +120,7 @@ impl FnLower<'_, '_> {
     /// process as uncaught (owner decision (c) on #1174, kept there by #4396).
     /// Never in a program where velt_sema counted no such read (`Program::proxy_field_errors`:
     /// its proxies all have an empty handler, or it makes none).
-    fn trap_error_goes(&mut self, err: Option<TyId>) -> bool {
+    pub(super) fn trap_error_goes(&mut self, err: Option<TyId>) -> bool {
         let Some(err) = err.filter(|_| self.cx.hir.proxy_field_errors) else {
             return false;
         };

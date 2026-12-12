@@ -73,6 +73,8 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
             return;
         }
+        // A record type with other values is a view of a proxy alone, whose traps it runs.
+        self.record_of_proxy(p, ty, out, done);
         // The hooks borrow the `any` (velt_common's table), which this function owns.
         let arg = ty::Any::arg(self.addr(p.clone()));
         let r = match of_any {

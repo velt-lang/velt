@@ -1,0 +1,30 @@
+// A listener queues the connections it has not accepted yet, up to its backlog (1024), instead
+// of refusing them: 300 clients connect at once to one that accepts none. Windows caps a backlog
+// given as a plain number at 200 (and refused the 201st with ECONNREFUSED); macOS caps every queue
+// at kern.ipc.somaxconn (128 by default), so 100 there.
+
+import { connect, listen, TcpStream } from "velt/net";
+import { platform } from "velt/os";
+
+const server = await listen("127.0.0.1:0");
+const n = platform() == "darwin" ? 100 : 300;
+const pending: Promise<TcpStream>[] = [];
+for (let i = 0; i < n; i++) {
+  pending.push(connect(`127.0.0.1:${server.port}`));
+}
+let connected = 0;
+let refused = 0;
+const clients: TcpStream[] = [];
+for (const p of pending) {
+  try {
+    clients.push(await p);
+    connected++;
+  } catch (e) {
+    refused++;
+  }
+}
+console.log(`connected ${connected == n ? "all" : connected}, refused ${refused}`);
+for (const c of clients) {
+  c.close();
+}
+server.close();

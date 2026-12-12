@@ -49,7 +49,15 @@ mod test_dir;
 /// so Windows reaches append.velt as the other targets' end of a panic's line did already.
 /// Prebuilt in a real build. With a debug runtime, std's checking allocator is left out of the
 /// count (`ir_lines`): about 7,900 lines on x86-64 Linux that a release runtime's build lacks.
-const HELLO_BUDGET: usize = 24_200;
+/// 24,437 on Windows (about 530 more on every target) with the list of the threads' stdout
+/// buffers, which an uncaught error on a C library's thread writes out (std/lang/hooks/
+/// stdout_threads.velt: `own`, 124, `add`, 112, and `done`, 80, kept out of line so the writer's
+/// slow paths call them; `std_stdout_flush_at_exit` scans the list, +118) and the buffer's slow
+/// path that hands a full buffer to the list (stdout_buffer.velt `appendOwned`, out of line on
+/// Linux and macOS, inlined into `appendSlow` on Windows).
+/// About 24,990 on Windows since the count includes std's heap hooks (std/lang/hooks/heap.velt), which
+/// every native build calls (#2196).
+const HELLO_BUDGET: usize = 25_200;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {
@@ -74,7 +82,6 @@ fn hello_world_with_the_start_up_check_stays_within_its_budget() {
             ])
             .current_dir(dir.path())
             .env_remove("VELT_CPU")
-            .env("VELT_HEAP_HOOKS", ir_lines::HOOKS)
             .output()
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);

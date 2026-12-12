@@ -86,8 +86,14 @@ pub(crate) fn fn_type(sig: &ast::FnSig, span: Span) -> ast::TypeExpr {
 
 /// The modules with every module-level interface that has signatures rewritten into a type
 /// alias, or `None` when there is none; with the errors found.
-pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, Vec<Diagnostic>) {
-    let fn_bases = function_names(modules);
+///
+/// `std_names`: std's names ([`std_function_names`]) when std's modules may be stubs, without
+/// their items (`units::std_facts`); `None` reads them off std's modules.
+pub(crate) fn rewrite(
+    modules: &[SourceModule],
+    std_names: Option<&rustc_hash::FxHashSet<String>>,
+) -> (Option<Vec<SourceModule>>, Vec<Diagnostic>) {
+    let fn_bases = function_names(modules, std_names);
     // The names are the program's (`function_names`): a std interface that extends one of std's
     // own interfaces of the same name (`Arithmetic<T> extends Add<T>`) is not a function.
     let is_callable = |d: &ast::InterfaceDecl, std: bool| {
@@ -121,6 +127,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
             path: m.path.clone(),
             is_std: m.is_std,
             is_dependency: m.is_dependency,
+            extra: m.extra,
             file: m.file,
             ast,
             imports: m.imports.clone(),
@@ -144,7 +151,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
 /// properties too (#921). Standard library ones count too (`interface EventInvoker extends
 /// EventListener`, lib.dom's listener, #379), unless the program declares an item of that name
 /// itself: names are matched without resolving them, so a program's own `EventListener` wins.
-fn function_names(modules: &[SourceModule]) -> rustc_hash::FxHashSet<String> {
+fn function_names(
+    modules: &[SourceModule],
+    std_names: Option<&rustc_hash::FxHashSet<String>>,
+) -> rustc_hash::FxHashSet<String> {
     let mut names = rustc_hash::FxHashSet::default();
     let items = || {
         modules
@@ -156,14 +166,10 @@ fn function_names(modules: &[SourceModule]) -> rustc_hash::FxHashSet<String> {
         insert_function_name(&mut names, item);
     }
     let own: rustc_hash::FxHashSet<&str> = items().flat_map(item_names).collect();
-    let mut std_names = rustc_hash::FxHashSet::default();
-    for item in modules
-        .iter()
-        .filter(|m| m.is_std)
-        .flat_map(|m| &m.ast.items)
-    {
-        insert_function_name(&mut std_names, item);
-    }
+    let std_names = match std_names {
+        Some(n) => n.clone(),
+        None => std_function_names(modules),
+    };
     names.extend(std_names.into_iter().filter(|n| !own.contains(n.as_str())));
     loop {
         let before = names.len();
@@ -178,6 +184,16 @@ fn function_names(modules: &[SourceModule]) -> rustc_hash::FxHashSet<String> {
             return names;
         }
     }
+}
+
+/// The names of std's function type aliases and interfaces with one call signature
+/// ([`function_names`]' std part).
+pub(crate) fn std_function_names(modules: &[SourceModule]) -> rustc_hash::FxHashSet<String> {
+    let mut names = rustc_hash::FxHashSet::default();
+    for item in (modules.iter().filter(|m| m.is_std)).flat_map(|m| &m.ast.items) {
+        insert_function_name(&mut names, item);
+    }
+    names
 }
 
 /// Adds `item`'s name to `names` when it is a function type alias or an interface with one call

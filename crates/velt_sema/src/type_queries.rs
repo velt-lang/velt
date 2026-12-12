@@ -263,7 +263,11 @@ impl Ctx<'_> {
         let ast_params = match f.source {
             Some(FnSource::Decl(decl)) => &decl.sig.params[..],
             Some(FnSource::Default(sig, _)) => &sig.params[..],
-            None => &crate::collect::sigs::extern_sig(self, d, f.module).params[..],
+            // The declaration's own, which std's unit keeps (a stub of its module has no items).
+            None => match f.extern_sig {
+                Some(sig) => &sig.params[..],
+                None => &crate::collect::sigs::extern_sig(self, d, f.module).params[..],
+            },
         };
         let special = ast_params.iter().find_map(|p| match () {
             _ if p.rest => Some("a rest parameter"),

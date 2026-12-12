@@ -30,7 +30,7 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::dispatch::{add_work, instantiate, Converted, Dispatch, Pass, Rounds};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::inst_sites::{carry_guard, constructed, guards_of, ParamCall};
 use crate::object_copies::Seen;
 use crate::types::children;
@@ -160,6 +160,7 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
     let mut checked: FxHashSet<(TyId, Span, Need)> = FxHashSet::default();
     // The types and spans a C pointer rule was reported at (`no_ptr`).
     let mut ptr_reported: FxHashSet<(TyId, Span)> = FxHashSet::default();
+    let reported = cx.diags.len();
     while let Some(i) = rounds.pop() {
         let (f, u) = &uses[i];
         work += u.size();
@@ -257,11 +258,22 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
             rounds.changed(*f);
         }
     }
+    // In source order: the round that finds a requirement depends on how the functions are
+    // numbered, which a check by units (std's needs from its summary) does differently.
+    sort_by_span(&mut cx.diags[reported..]);
     work += any_dispatch.work;
     add_work(Pass::Json, work);
     if cx.units_stage == crate::units::Stage::Std {
         cx.unit_sums.json_needs = JsonNeeds(needs);
     }
+}
+
+/// `diags` in the order of their primary spans (a stable sort: one span's keep theirs).
+fn sort_by_span(diags: &mut [Diagnostic]) {
+    diags.sort_by_key(|d| {
+        let first = d.labels.first();
+        first.map(|l| (l.span.file.0, l.span.lo, l.span.hi))
+    });
 }
 
 /// The types a function needs: those it gives the JSON intrinsics, those of the generic
@@ -352,10 +364,16 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         converted: Converted::default(),
     };
     let mut bodies: Vec<(DefId, Uses, News)> = vec![];
+    // The closures that pass their arguments on in a rest array (`body/expr/rest_wrappers.rs`),
+    // which run only for a function that a check refuses at an instance where the array can't
+    // hold one of them (`crate::fn_hiding`).
+    let mut rest_branches: FxHashSet<DefId> = FxHashSet::default();
     // The unit's definitions (`crate::units`): a finished unit's come with its summary.
-    let base = cx.unit_base as usize;
-    for (i, d) in cx.defs.iter().enumerate().skip(base) {
-        let Some(Def::Fn(f)) = d else { continue };
+    let (unit, unit_base) = (cx.unit_defs(), cx.unit_base);
+    for i in unit {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
+            continue;
+        };
         let mut u = Uses::default();
         let mut news = vec![];
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
@@ -372,15 +390,27 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
             let guard = guards.get(&(e as *const Expr)).copied().unwrap_or(0);
             walk.expr(&mut u, &mut news, &mut seen, e, guard);
+            if let Some(then) = rest_branch(e) {
+                crate::visit_ref::exprs_in(then, &mut |e: &Expr| {
+                    if let E::Closure(c) = e.kind {
+                        rest_branches.insert(c);
+                    }
+                });
+            }
         });
         bodies.push((DefId(i as u32), u, news));
+    }
+    for (d, u, _) in &mut bodies {
+        if rest_branches.contains(d) {
+            (u.direct).retain(|(_, _, n)| !matches!(n, Need::NoLock | Need::NoPtr(PtrUse::ToDyn)));
+        }
     }
     // An initializer has no locals of a function, as a constant's has none (`copy_flow::GLOBAL`).
     walk.ids.f = crate::copy_flow::GLOBAL;
     let mut inits: FxHashMap<DefId, (Uses, News, FxHashSet<TyId>)> = FxHashMap::default();
     let tys = walk.ids.tys;
     // A finished unit's are not read (reading one of its definitions decodes it).
-    let keep = |d: DefId| d.0 as usize >= base;
+    let keep = |d: DefId| d.0 >= unit_base;
     crate::inst_sites::for_each_init_of(tys, &cx.info, true, &keep, &mut |_, d, e| {
         let (u, news, seen) = inits.entry(d).or_default();
         walk.expr(u, news, seen, e, 0);
@@ -409,6 +439,22 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         out.push((d, u));
     }
     (out, converted)
+}
+
+/// What `e` is for a function value that takes every argument in a rest array
+/// (`Intrinsic::IsRestWrapper`), if it is a test for one.
+fn rest_branch(e: &Expr) -> Option<&Expr> {
+    let E::If { cond, then, .. } = &e.kind else {
+        return None;
+    };
+    matches!(
+        cond.kind,
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::IsRestWrapper),
+            ..
+        }
+    )
+    .then_some(then)
 }
 
 /// One visit of the program's expressions, in [`collect`].

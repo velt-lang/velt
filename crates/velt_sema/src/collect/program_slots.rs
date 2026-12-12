@@ -13,13 +13,15 @@
 //! (`fill_defaults`), each std class of the subtree getting a fill method of its own where its
 //! method differs from its base's, as `classes::fill_slots` lays them out in a whole-program
 //! check. A method std gave a slot (because std overrides it) gets only the fill slots it lacks
-//! (`missing_fills`).
+//! (`missing_fills`). Std's implementations of interfaces by those classes, whose entries are
+//! the methods themselves, get entries that dispatch (`dispatch_impls`), as
+//! `impls::impl_method` gives a method with a slot.
 
 use std::collections::BTreeMap;
 
 use crate::ctx::def_table::crossing;
 use crate::ctx::Ctx;
-use crate::hir::DefId;
+use crate::hir::{DefId, TyKind};
 
 use super::classes::base_of_def;
 use super::fill_defaults::{
@@ -68,6 +70,7 @@ pub(super) fn add(
     origins.sort_by_key(|(o, _)| depth(cx, *o));
     for (origin, keys) in origins {
         add_slots(cx, origin, &keys, &frozen, overrides);
+        dispatch_impls(cx, origin, &keys);
         let added = keys.into_iter().map(|k| (origin, k));
         cx.unit_sums.raised.added.extend(added);
     }
@@ -204,6 +207,32 @@ fn add_slots(cx: &mut Ctx, origin: DefId, keys: &[String], frozen: &[DefId], o: 
             }
         }
         cx.unit_sums.raised.vtables.insert(c, (entries, slots));
+    }
+}
+
+/// The implementations by `origin` and the std classes under it whose entry is the method of a
+/// slot in `keys` get one that dispatches.
+fn dispatch_impls(cx: &mut Ctx, origin: DefId, keys: &[String]) {
+    for i in 0..cx.impls.len() {
+        let self_ty = cx.impls[i].ty;
+        let c = match cx.ty.kind(self_ty) {
+            TyKind::Adt(c, _) if cx.is_frozen(*c) => *c,
+            _ => continue,
+        };
+        if c != origin && !ancestors(cx, c).contains(&origin) {
+            continue;
+        }
+        for key in keys {
+            let Some(m) = entry(cx, Some(c), key) else {
+                continue;
+            };
+            let at = cx.impls[i].methods.iter().position(|&e| e == m);
+            if let Some(at) = at {
+                if let Some(e) = super::impls::virtual_entry(cx, c, self_ty, key) {
+                    cx.impls[i].methods[at] = e;
+                }
+            }
+        }
     }
 }
 

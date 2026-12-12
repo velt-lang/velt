@@ -206,6 +206,7 @@ fn build(
     entry: Option<hir::DefId>,
     mut generated: Bound,
 ) -> (hir::Program, Diagnostics) {
+    body::lazy_std::walk_throws(&mut cx);
     let mut unchecked = finalize::build_defs(&mut cx);
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
     let built = cx.info.len();
@@ -330,14 +331,16 @@ fn build(
     (program, diags)
 }
 
-/// Does the program hand C Velt code to call: an `@export` or a `CFunction` conversion outside
-/// std (`Program::c_callbacks`)?
+/// Does the program hand C Velt code to call: an `@export`, a `CFunction` conversion or a
+/// `NativeCallback` outside std (`Program::c_callbacks`)?
 fn c_callbacks(cx: &Ctx) -> bool {
     let user = |d: hir::DefId| match cx.info.get(d.0 as usize) {
         Some(crate::defs::DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| !m.is_std),
         _ => false,
     };
-    cx.c_exports.iter().any(|e| user(e.def)) || cx.c_thunks.iter().any(|&(d, _)| user(d))
+    cx.c_exports.iter().any(|e| user(e.def))
+        || cx.c_thunks.iter().any(|&(d, _)| user(d))
+        || !cx.native_callbacks.is_empty()
 }
 
 #[cfg(test)]

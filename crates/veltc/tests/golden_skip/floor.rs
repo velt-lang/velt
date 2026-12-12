@@ -16,9 +16,9 @@ use velt_build_cache::KeyHasher;
 /// that does not exist is hashed as missing.
 const BELOW_VIR: &[(&str, &[&str])] = &[
     // The runtime the program links, and what it is built from.
+    ("crates/velt_support", &[]),
     ("crates/velt_rt", &[]),
     ("crates/velt_rt_shared", &[]),
-    ("crates/velt_text", &[]),
     // The backends, and what they call: the VIR's types and helpers but lowering (whose output
     // the key holds), the CPU features but the hook table and std's modules (which the
     // optimizer and the std caches read before the key, whose objects it hashes).

@@ -1,0 +1,7 @@
+// A class with its own `[Symbol.iterator]`, spread into an array.
+class R {
+  items = [1, 2, 3];
+  [Symbol.iterator](): Iterator<number> { return this.items[Symbol.iterator](); }
+}
+const r = new R();
+console.log([...r]);

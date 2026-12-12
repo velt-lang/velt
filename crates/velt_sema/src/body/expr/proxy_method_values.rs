@@ -67,6 +67,8 @@ pub(crate) struct MethodFacts {
     forwards: FxHashSet<Span>,
     /// One of its reads has a literal key naming an array method or `get`.
     named: bool,
+    /// The literal keys of its reads (lazy_std `literal_method.rs`).
+    pub(crate) read_names: BTreeSet<String>,
     /// The `get` members of handlers written directly in `new Proxy(...)`.
     traps: FxHashSet<Span>,
     /// The literal names its own code calls through `any` (`Program::any_call_names`).
@@ -94,8 +96,12 @@ impl FnCx<'_, '_> {
 
     /// A read through `any` with the literal key `name`, in the program's own code.
     pub(crate) fn note_named_read(&mut self, name: &str) {
-        if self.in_user_module() && names_a_method(name) {
-            self.cx.method_facts.named = true;
+        if !self.in_user_module() {
+            return;
+        }
+        self.cx.method_facts.named |= names_a_method(name);
+        if !self.cx.method_facts.read_names.contains(name) {
+            self.cx.method_facts.read_names.insert(name.to_string());
         }
     }
 
@@ -265,7 +271,7 @@ impl FnCx<'_, '_> {
 /// `Program::array_methods_open` and `Program::any_call_names`.
 pub(crate) fn finish(cx: &mut Ctx) -> (bool, Vec<String>) {
     let f = &cx.method_facts;
-    let open = cx.prelude_adt("Proxy").is_some()
+    let open = cx.loads_adt("Proxy")
         && (f.named
             || f.call_names.contains("get")
             || f.reads.iter().any(|r| !f.forwards.contains(r)));
@@ -276,6 +282,6 @@ pub(crate) fn finish(cx: &mut Ctx) -> (bool, Vec<String>) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     MethodFacts {
-        reads, forwards, named, traps, call_names, any_iterated,
+        reads, forwards, named, read_names, traps, call_names, any_iterated,
     }
 }

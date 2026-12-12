@@ -191,9 +191,32 @@ those functions miss a cache. The default-filling methods the program adds to st
 the program's definitions in std's modules, so a std object cache must not take them for std's
 own.
 
+Std's implementations of interfaces by the classes given the slot call the method itself; they
+get entries that dispatch through it (`program_slots::dispatch_impls`), as a whole-program check
+makes them.
+
+Some of std's bodies are the program's: what they do depends on its classes, on what its code
+throws or on a global it may not have. The app's stage checks those its code reaches again, for
+the program (`units/glue.rs`), from the source the unit keeps of them, and every pass that skips
+std's bodies takes them in (`Ctx::of_unit`):
+- a dispatch over the program's classes (`String(x)` of an `any`, `x.constructor`, `speciesNew`)
+  and a call through `any` std makes for the program (`glue_bodies`);
+- a function with a `catch` whose `try` calls what the program makes throw more
+  (`throws/std_callers.rs`, found by inference, checked again in the next round);
+- one that asked whether the program has `Proxy` (`Summaries::proxy_bodies`), for a program that
+  doesn't: std's unit holds `Proxy`, so std's stage is told yes.
+
+Which std modules a program has is the load's answer. A check by units holds all of std, so a
+module the program's own load doesn't reach is marked (`SourceModule::extra`): by the loader when
+std's files are loaded as extra roots, by the driver on its stubs. A global loaded on demand
+(`Proxy`, functions with a `this`, typed arrays) that the program doesn't name is not there for
+it: the walk loads no such module unless live code reaches it, `Ctx::loads_def` says so to the
+checks that ask, and in the program built the functions and constants of the modules not loaded
+are absent (`hir::Def::Absent`) and their classes have no values (`AdtDef::absent`).
+
 Other writes are still counted: #3543's other sites.
 
-#### std's unit without std's files parsed (not yet implemented)
+#### std's unit without std's files parsed
 
 A check by units that loads std's unit from disk still has the loader read and decode every std
 file (`driver/all_std.rs` adds all of them as roots; `Loader::add` parses each, from the
@@ -247,14 +270,18 @@ Steps, each measured on its own:
    no comparison of std's own `#name` variants in a check by units (`skip_std_variants`: `velt
    check --std` compares them, `bench_programs`' `all_of_std_checks_without_diagnostics`). A
    hello world's check from the unit on disk: 1,816M to 1,678M instructions (-7.6%).
-2. Import items and the scan flags in the unit; std's modules loaded as stubs from the index when
-   the unit is served. The rewrites still need std's syntax, so this step keeps parsing the
-   modules they read (`overloads`, `generic_arrows`): it measures what stubs save before the
-   larger part.
-3. std's share of the rewrites' facts and their std name lists in the unit; no std file parsed.
-   A program that changes what std's stage makes (`disk::shaped_by_program`) already checks std
-   again, so the rewrites' std inputs are fixed for a served unit; a test compares each fact of a
-   served unit with the same program's check from std's files.
+2. Done: the modules of std the program does not reach are stubs (`driver/all_std.rs`
+   `add_stubs`): path, file and text, no syntax. The unit keeps each std module's imports
+   (`units/imports.rs`) and the facts file beside it what the rewrites read of all of std
+   (`units/std_facts.rs`).
+3. Done: the modules the program does reach are read as skeletons (velt_loader
+   `std_skeleton.rs`): std's snapshot keeps, with each file's parse, the few of its items a check
+   still reads (imports, re-exports, augmentations, overloaded, generated and unsafe functions'
+   signatures, aliases of function types, string constants, names of classes), and a check that
+   takes std from its unit decodes those. The loader's order, re-exports and export resolution
+   work on them as on the parse, so nothing else changes, and a file the snapshot lacks is
+   parsed whole. A check that can't take std from its unit loads std again, whole. Smaller than
+   the index and the `Import` fragments above, which it replaces.
 
 ### The std identity oracle
 

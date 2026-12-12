@@ -1,0 +1,18 @@
+// A lock's callback written as an arrow with a rest parameter gets the locked value as its one
+// element, as in JavaScript; a function value with one is passed through such an arrow (a rest
+// function value is refused: lock_callback_rest.velt, #4739). The Node twin is
+// lock_callback_rest_arrow.mjs.
+function count(...xs: number[]): number {
+  return xs.length;
+}
+
+function main(): void {
+  const m = new Mutex<any[]>([1, 2]);
+  console.log(m.with((...xs: any[]) => xs.length));
+  const f = (...xs: any[]) => xs.length;
+  console.log(m.with((v) => f(v)));
+  const n = new Mutex<number>(3);
+  console.log(n.with((v) => count(v)));
+  const rw = new RwLock<number[]>([4, 5, 6]);
+  console.log(rw.write((...xs: number[][]) => xs.length), rw.read((v) => count(...v)));
+}

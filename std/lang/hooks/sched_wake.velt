@@ -3,11 +3,11 @@
 // worker (its queues, a lazy worker 0's pending stacks, or its inbox from another thread); the
 // layouts are sched_task.velt's.
 
-import { export as cExport } from "velt/ffi";
+import { export as cExport } from "velt/ffi/export";
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { clearStdoutWritten, stdoutWrittenSince } from "./process";
 import { flushIdle, publishOutput } from "./stdout";
-import * as io from "./sched_io";
+import * as ld from "./sched_lead";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
@@ -19,6 +19,8 @@ import * as tw from "./sched_turn_work";
 import * as wa from "./sched_wake_away";
 import * as wp from "./sched_wake_pause";
 import * as yl from "./sched_yield_list";
+
+export { unpark } from "./sched_lead";
 
 @cExport("std_sched_waker_clone")
 export function wakerClone(w: usize): usize {
@@ -270,6 +272,9 @@ export function schedule(t: usize): void {
     q.unlock(w, mode);
     return;
   }
+  if (w !== 0 && m.ld(w + ld.E_LEAD_FOR) !== 0 && ld.takes(w, h, t)) {
+    return;
+  }
   const g = tk.main();
   if (
     w !== 0 &&
@@ -403,7 +408,7 @@ export function toInbox(h: usize, t: usize): void {
   m.pushStack(h + tk.E_INBOX, t, tk.T_NEXT);
   // After the push: a flip since the spawn's or wake's look (sched_turn_work.velt).
   tw.pushedAway(w);
-  unpark(h);
+  ld.unpark(h);
 }
 
 /**
@@ -478,29 +483,6 @@ export function handOffOutput(): void {
 export function awake(e: usize): void {
   m.store32(e + tk.E_PARK, 0);
   m.incOrdered(e + tk.E_UNPARKS);
-}
-
-/**
- * Wakes worker `w` if it sleeps in its reactor (its park word is up); one that spins before its
- * park (`PARK_SPIN`, sched_spin.velt) only has its word taken down, which ends the spin with no
- * system call: it looks again at whatever this wake is for (a task on its inbox, the last task's
- * end, an exit), as a parked worker does.
- */
-export function unpark(w: usize): void {
-  const p = m.load32(w + tk.E_PARK);
-  if (p !== 1) {
-    if (p === tk.PARK_SPIN) {
-      m.cas32(w + tk.E_PARK, tk.PARK_SPIN, 0);
-    }
-    return;
-  }
-  // Counted before the wake, so a scan that reads the count after it sees the wake.
-  m.incOrdered(w + tk.E_UNPARKS);
-  if (m.cas32(w + tk.E_PARK, 1, 0) === 1) {
-    // Woken is not stalled: the monitor counts from now.
-    m.st(w + tk.E_PROGRESS, m.load(tk.main() + tk.E_TICKS));
-    io.wake(m.ld(w + tk.E_IO));
-  }
 }
 
 /** The task a waker header belongs to (a task, or a promise one drives); 0 for another table. */

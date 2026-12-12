@@ -23,7 +23,7 @@ structs! {
     CImport { library, errno, params, ret, variadic }
     HostImport { module, params, ret }
     AdtDef {
-        name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, private_fields,
+        name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, absent, private_fields,
         opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, accessors, vtable,
         span,
     }
@@ -483,7 +483,12 @@ enums! {
         98 => StrCharCodeAt,
         99 => AddressLoad,
         100 => AddressStore,
+        // 101 and 102 were free (removed intrinsics); a unit on disk is keyed by the compiler's
+        // build, so an old unit is never read with them.
+        101 => NativeCallbackTrampoline,
+        102 => NativeCallbackDrain,
         103 => SpreadLen,
+        104 => AnyReflectOptional,
         106 => AtomicAddress,
         107 => FutPoll,
         108 => FutDrop,
@@ -577,7 +582,7 @@ enums! {
         198 => RecordViewHas,
         199 => RecordViewSet,
         200 => RecordViewDelete,
-        201 => RecordViewFlush,
+        201 => RecordViewKeys,
         202 => AddressArray,
         203 => AddressCallWord,
         204 => AddressCall3,
@@ -602,6 +607,7 @@ enums! {
         223 => WeakRead,
         224 => StrBorrowedWords,
         225 => CArrived,
+        226 => PromiseLazy,
         227 => AnyZeroSign,
         228 => IsExactClass,
         229 => KeyOf,
@@ -627,9 +633,11 @@ enums! {
         249 => AddressCopy,
         250 => CFunctionOf,
         251 => CFunctionCall,
+        252 => AnyProxyTarget,
         253 => IsRestWrapper,
         254 => RestOf,
-        // 252 is taken by an open change; 255 is the tag left (a `u8`).
+        255 => RecordViewProxy,
+        // The tags left (a `u8`, #4702) are 105, 174, 175 and 226.
     }
 }
 

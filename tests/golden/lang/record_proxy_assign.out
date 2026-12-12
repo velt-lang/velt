@@ -1,0 +1,6 @@
+gz,sz,ga,sa,gb,sb
+["z","a","b"] 1 3 2
+gx,sx,gy,sy true undefined 5
+gz,ga,gb,sc,sd {"z":1,"a":3,"b":2}
+gm,sm,gn,sn 10 20
+gx,sx,gy,sy true undefined 5

@@ -89,6 +89,8 @@ pub(crate) struct Ctx<'m> {
     /// Where the unit being checked starts (`crate::units`): the passes after the bodies take
     /// their functions from here ([`Ctx::unit_fns`]). 0 in a whole-program check.
     pub unit_base: u32,
+    /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
+    pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
     pub scopes: Vec<ModuleScope>,
     /// Exports of `std/prelude/*` modules, visible everywhere.
@@ -161,6 +163,9 @@ pub(crate) struct Ctx<'m> {
     /// A container of `any` was used as one of `unknown` or back (`same_but_any_unknown`):
     /// `unknown` is erased to `any` before lowering (`crate::readonly`), so both are one type.
     pub any_unknown_views: bool,
+    /// The interfaces object literals implement whose methods use `this` (`iface_object.rs`): a
+    /// value of one boxed into an `any` may load `ThisFn` (lazy_std `literal_method.rs`, #4678).
+    pub literal_this_ifaces: FxHashSet<DefId>,
     /// What the `Object` built-ins make: frozen types, prototype-less records.
     pub objects: crate::anon::ObjectState,
     /// Branded type definitions → their primitive (`crate::brands`).
@@ -377,6 +382,11 @@ pub(crate) struct Ctx<'m> {
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
     /// C may call them on any thread, so module state is refused in them as in `c_exports`.
     pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,
+    /// The closures of `NativeCallback`s made with `thread: "any"`, and where: they run on C's
+    /// threads, so module state is refused in them as in `c_thunks`.
+    pub any_thread_callbacks: Vec<(crate::hir::DefId, velt_common::Span)>,
+    /// Where each `NativeCallback` is made (`hir::Program::c_callbacks`).
+    pub native_callbacks: Vec<velt_common::Span>,
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,
@@ -572,9 +582,17 @@ pub(crate) struct Ctx<'m> {
     pub poisoned: FxHashSet<(velt_common::FileId, String)>,
     /// What each module exports, computed once (`crate::collect::exports`).
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
+    /// In the app's stage of a check by units, the state of the last units walk
+    /// (`body::lazy_std::units_live_set`): the next walk goes on from it over the definitions
+    /// added since, instead of walking again from the roots.
+    pub units_walked: Option<crate::body::lazy_std::UnitsWalked>,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,
+    /// Of std's unit loaded from disk, each of its modules' imports in source order (specifier,
+    /// path, whether it evaluates the module): what [`Ctx::module_imports`] gives for a stub of a
+    /// std module, which has none of its own (`units::disk`). Empty otherwise.
+    pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
     /// The driver's load callback and what it served in this check (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
     /// How many of those batches this `Ctx` holds.

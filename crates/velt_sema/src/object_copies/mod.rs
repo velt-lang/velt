@@ -476,18 +476,28 @@ fn mark_proxy_only(cx: &mut Ctx, strict: &[(Span, TyId)]) {
             }
         }
     }
-    each_body(cx, &mut Mark(strict));
+    each_body(cx, strict.iter().map(|s| s.0), &mut Mark(strict));
 }
 
-/// Visit the program's function bodies and constants' initializers.
-pub(crate) fn each_body(cx: &mut Ctx, v: &mut dyn crate::visit::VisitMut) {
-    for d in cx.defs.iter_mut().flatten() {
-        if let crate::hir::Def::Fn(f) = d {
+/// Visit the function bodies and constants' initializers that may hold the conversions at
+/// `spans` ([`Ctx::defs_holding`]).
+pub(crate) fn each_body(
+    cx: &mut Ctx,
+    spans: impl Iterator<Item = Span>,
+    v: &mut dyn crate::visit::VisitMut,
+) {
+    let defs = cx.defs_holding(spans);
+    let infos = defs.clone().into_iter().chain(cx.defs.len()..cx.info.len());
+    for i in defs {
+        if let Some(crate::hir::Def::Fn(f)) = &mut cx.defs[i] {
             crate::visit::block(&mut f.body.block, v);
         }
     }
-    for i in cx.info.iter_mut() {
-        if let crate::defs::DefInfo::Global(g) = i {
+    for i in infos {
+        if !matches!(cx.info[i], crate::defs::DefInfo::Global(_)) {
+            continue;
+        }
+        if let crate::defs::DefInfo::Global(g) = &mut cx.info[i] {
             if let Some(e) = &mut g.init {
                 crate::visit::expr(e, v);
             }

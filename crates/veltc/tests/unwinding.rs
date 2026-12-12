@@ -412,16 +412,6 @@ disposed 20
 index out of bounds: the len is 3 but the index is 6
 ";
 
-/// The debug runtime next to the `velt` binary: it counts blocks (`VELT_RC_STATS`), also for a
-/// release build of the program.
-#[cfg(not(windows))]
-fn debug_runtime() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_velt"))
-        .parent()
-        .unwrap()
-        .join("libvelt_rt.a")
-}
-
 /// `(allocated, freed)` of the last report's `blocks=` and string `alloc=`/`free=` counts
 /// together (`rc_stats::balance`), and whether the report has the string counts.
 #[cfg(not(windows))]
@@ -431,8 +421,8 @@ fn counts(stderr: &str) -> Option<(u64, u64)> {
     rc_stats::balance(line).filter(|_| strings)
 }
 
-/// `velt <args> main.velt` (with `PROBE`) linked with the debug runtime, which counts blocks and
-/// strings and reports a use after free or a double free (`velt debug-alloc:`).
+/// `velt <args> main.velt` (with `PROBE`) with std's debug checks (a debug `velt`'s programs have them), which count blocks and
+/// strings and report a use after free or a double free (`velt debug-alloc:`).
 #[cfg(not(windows))]
 fn velt_counted(dir: &test_dir::TestDir, main: &str, args: &[&str]) -> Output {
     let std = std_dir(dir);
@@ -445,7 +435,6 @@ fn velt_counted(dir: &test_dir::TestDir, main: &str, args: &[&str]) -> Output {
         .env("VELT_STD", &std)
         .env("VELT_RC_STATS", "1")
         .env("VELT_RT_DEBUG_ALLOC", "1")
-        .env("VELT_RT_LIB", debug_runtime())
         .current_dir(dir.path())
         .output()
         .unwrap()

@@ -4,9 +4,7 @@
 // std/lang/hooks/out_js.velt and exit_js.velt):
 //   write(stream, ptr, len)  bytes for stdout (1) / stderr (2)
 //   exit(code)               stop the program at once (thrown as VeltExit: `process.exit`, a panic)
-// from `velt` (crates/velt_rt_wasm/src/platform.rs and host_turn.rs: the runtime's own failures
-// write and exit through the same two):
-//   done(code)               `main` returned `code` (the end, unless the program is hosted)
+// from `velt` (crates/velt_rt_wasm/src/platform.rs: the runtime's own failures) the same two,
 // and, for a program that runs tasks, the host functions of `velt:turns` (the executor in Velt's
 // turns, std/lang/hooks/sched_host.velt):
 //   hosted()                 the root was handed to the turns: their `done` is the end
@@ -15,7 +13,8 @@
 //   done(code)               the program ended with `code`
 //   take(id, out)            write how host promise `id` settled to `out`, and forget it
 //   forget(id)               forget host promise `id`
-// It exports `memory`, `velt_start()` (runs `main`'s first turn), and with tasks `velt_turn()`
+// It exports `memory`, `velt_start()` (runs `main`, or its first turn if it calls `hosted`, and
+// returns the exit code, which is the end's unless it did), and with tasks `velt_turn()`
 // and `velt_settle(id)`. Each call returns normally; the program runs in turns of the host's event
 // loop, while a timer (`setTimeout`) calls `velt_turn` and a settled host promise `velt_settle`,
 // until it reports its end through `done`.
@@ -165,8 +164,6 @@ export async function loadVelt(source, host = {}) {
       exit(code) {
         throw new VeltExit(code);
       },
-      // `main` returned: the end, unless it handed its root to the turns, which tell theirs.
-      done: (code) => rt.hosted || rt.end(code),
     },
   };
   const module = await compile(await source);
@@ -186,7 +183,14 @@ export async function loadVelt(source, host = {}) {
   };
   Object.assign(imports, hostImports(module, provided, rt));
   const instance = await WebAssembly.instantiate(module, imports);
-  rt.exports = instance.exports;
+  rt.exports = {
+    ...instance.exports,
+    velt_start() {
+      const code = instance.exports.velt_start();
+      // `main` returned: the end, unless it handed its root to the turns, which tell theirs.
+      if (!rt.hosted) rt.end(code);
+    },
+  };
   rt.memory = instance.exports.memory;
   return rt;
 }

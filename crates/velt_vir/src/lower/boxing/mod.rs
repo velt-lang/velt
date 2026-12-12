@@ -509,9 +509,10 @@ impl Cx<'_> {
         next.boxes
             .extend(self.facts.identity_borrows.iter().copied());
         self.close_tuples(&mut next);
+        // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
+        self.close_record_views(&mut next);
         self.close_proxies(&mut next);
         self.close_array_views(&mut next);
-        self.close_record_views(&mut next);
         self.close_tuple_views(&mut next);
         let mut work: Vec<TyId> = self.facts.shares.iter().copied().collect();
         // A frozen array keeps its mark in its count word (frozen_mark.rs): it is counted.

@@ -91,7 +91,7 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
     if cx.prelude_adt("Proxy").is_none() {
         cx.demand_std(PROXY_GLOBAL);
     }
-    cx.note_dyn_members();
+    cx.note_dyn_members(None);
 }
 
 impl Ctx<'_> {

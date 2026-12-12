@@ -120,6 +120,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
             path: m.path.clone(),
             is_std: m.is_std,
             is_dependency: m.is_dependency,
+            extra: m.extra,
             file: m.file,
             ast: ast::Module {
                 items,
@@ -137,8 +138,9 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
 /// Can the program's own modules change what [`rewrite`] makes of std's (`units::disk`)? The
 /// overloaded method names are one set for the program, and a class's signatures are found by
 /// its name alone ([`class_overloads`]): so when a module outside std has overloads, or
-/// declares a class of a name std's rewrite looks up ([`std_lookups`]).
-pub(crate) fn reaches_std(modules: &[SourceModule]) -> bool {
+/// declares a class of a name std's rewrite looks up ([`std_lookups`]; `lookups` when std's
+/// modules may be stubs, `units::std_facts`).
+pub(crate) fn reaches_std(modules: &[SourceModule], lookups: Option<&FxHashSet<String>>) -> bool {
     fn class(i: &ast::Item) -> Option<&str> {
         match &i.kind {
             ast::ItemKind::Class(d) => Some(d.name.name.as_str()),
@@ -152,10 +154,15 @@ pub(crate) fn reaches_std(modules: &[SourceModule]) -> bool {
     let named: FxHashSet<&str> = own()
         .flat_map(|m| m.ast.items.iter().filter_map(class))
         .collect();
-    !named.is_empty()
-        && std_lookups(modules)
+    if named.is_empty() {
+        return false;
+    }
+    match lookups {
+        Some(l) => l.iter().any(|n| named.contains(n.as_str())),
+        None => std_lookups(modules)
             .iter()
-            .any(|n| named.contains(n.as_str()))
+            .any(|n| named.contains(n.as_str())),
+    }
 }
 
 /// The class names [`rewrite`] looks up while it rewrites std's modules: along the base chain
@@ -163,7 +170,7 @@ pub(crate) fn reaches_std(modules: &[SourceModule]) -> bool {
 /// visited, the first one std declares no class for included. A program class of any other name
 /// leaves std's rewrite as it is, even when std has a class of that name: the program's entry in
 /// [`Classes`] is only read through a lookup of its name.
-fn std_lookups(modules: &[SourceModule]) -> FxHashSet<String> {
+pub(crate) fn std_lookups(modules: &[SourceModule]) -> FxHashSet<String> {
     let std: Vec<&SourceModule> = modules.iter().filter(|m| m.is_std).collect();
     // A class's bases by name: two std classes of one name may each be the entry a lookup finds,
     // so the walk follows both.
@@ -618,6 +625,7 @@ mod tests {
             path: path.into(),
             is_std,
             is_dependency: false,
+            extra: false,
             file: velt_common::FileId(0),
             ast,
             imports: vec![],
@@ -665,7 +673,7 @@ mod tests {
             ),
         ];
         for (src, reaches) in programs {
-            assert_eq!(reaches_std(&modules(Some(src))), reaches, "{src}");
+            assert_eq!(reaches_std(&modules(Some(src)), None), reaches, "{src}");
             // A program it lets through leaves std's rewrite as it is.
             if !reaches {
                 assert_eq!(std_rewritten(Some(src)), alone, "{src}");

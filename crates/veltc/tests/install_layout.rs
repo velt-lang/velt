@@ -9,9 +9,9 @@ mod no_window;
 mod test_dir;
 
 const RUNTIME_LIB: &str = if cfg!(windows) {
-    "velt_rt.lib"
+    "velt_support.lib"
 } else {
-    "libvelt_rt.a"
+    "libvelt_support.a"
 };
 /// The shared runtime debug builds link: the library (and on Windows its import library).
 const SHARED_RUNTIME: &[&str] = if cfg!(windows) {
@@ -41,7 +41,7 @@ fn install(root: &Path) -> Option<PathBuf> {
     let runtime = built.parent()?.join(RUNTIME_LIB);
     if !runtime.is_file() {
         eprintln!(
-            "skipping: {} not built (cargo build -p velt_rt)",
+            "skipping: {} not built (cargo build -p velt_support)",
             runtime.display()
         );
         return None;
@@ -234,13 +234,6 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
         0,
         "an object copied into the cache"
     );
-    // Without std's heap hooks the objects call the runtime's allocator, as `velt dev`'s JIT
-    // takes them: the toolchain carries those too, below the target's directory.
-    assert!(hooks
-        .join("runtime-alloc/lang_hooks_number_digits.o")
-        .is_file());
-    let (from, err) = run(&[("VELT_BUILD_CACHE", "off"), ("VELT_HEAP_HOOKS", "0")]);
-    assert_eq!(from, "shipped", "{err}");
     // Prebuilt objects off: the module is compiled into the program.
     let (from, err) = run(&[("VELT_BUILD_CACHE", "off"), ("VELT_PREBUILT_HOOKS", "0")]);
     assert_eq!(from, "off", "{err}");
@@ -364,15 +357,8 @@ fn installed_prefix_runs_doctor_and_programs() {
     same("executable", &exe);
     same("lldbScript", &script);
 
-    // The runtime's build profile: doctor names it, and a release build warns about a debug one
-    // (cargo's debug runtime here, unless the tests run with `--release`).
-    let debug_runtime = cfg!(debug_assertions);
-    let profile = if debug_runtime {
-        "(debug build"
-    } else {
-        "(release build)"
-    };
-    assert!(report.contains(profile), "no `{profile}` in:\n{report}");
+    // A release build warns when `velt` is a debug one, as here, unless the tests run with
+    // `--release`.
     // From another directory, so the release link writes a new executable instead of the debug
     // one that just ran (on Windows a just-run executable can stay locked for a moment).
     let release = work.join("release");
@@ -386,8 +372,8 @@ fn installed_prefix_runs_doctor_and_programs() {
     assert_eq!(String::from_utf8_lossy(&o.stdout), "installed ok\n");
     let stderr = String::from_utf8_lossy(&o.stderr);
     assert_eq!(
-        stderr.contains("linked a debug build of the runtime"),
-        debug_runtime,
+        stderr.contains("this `velt` is a debug build"),
+        cfg!(debug_assertions),
         "{stderr}"
     );
 }

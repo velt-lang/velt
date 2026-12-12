@@ -17,7 +17,10 @@ impl FnLower<'_, '_> {
             ice("a ThreadLocal intrinsic whose receiver is not a module constant");
         };
         let hir::Def::Global(g) = self.cx.hir.def(*d) else {
-            ice("a ThreadLocal intrinsic on a non-global");
+            ice(format_args!(
+                "a ThreadLocal intrinsic on a non-global ({})",
+                d.0
+            ));
         };
         let K::AdtLit { fields, .. } = &g.init.kind else {
             ice("a ThreadLocal constant not made by `new ThreadLocal`");

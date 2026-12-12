@@ -14,6 +14,7 @@
 use velt_sema::hir::{self, CTy, DefId, FloatTy, Nothing, TyId, TyKind};
 
 use super::c_call;
+use super::hook_calls::HookTy;
 use super::operand::proj;
 use super::{cint, ice, unit, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -28,9 +29,40 @@ impl Cx<'_> {
             TyKind::Float(_) => CTy::F64,
             TyKind::Bool => CTy::Bool,
             TyKind::Unit | TyKind::Never => CTy::Void,
-            TyKind::Ptr(_) => CTy::Ptr { nullable: false },
+            // A `CStr`, or the `string` a closure takes for one (sema `c_param_in_velt`).
+            TyKind::Ptr(_) | TyKind::Str => CTy::Ptr { nullable: false },
             TyKind::Option(_, n) if n != Nothing::Both => CTy::Ptr { nullable: true },
             _ => ice("a C function pointer's signature holds a type C can't take"),
+        }
+    }
+
+    /// Is `t` velt/ffi's `CStr` (`Ptr<CStrTarget>`), whose Velt side takes a `string` copy?
+    pub(super) fn is_c_str(&self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Ptr(p) => match self.kind(p) {
+                TyKind::Adt(d, _) => matches!(self.hir.def(d), hir::Def::Adt(a)
+                    if a.name == velt_common::std_item!(ffi_c_str, "CStrTarget")),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Is `t` a `CStr` or a `CStr | null`?
+    pub(super) fn is_c_str_or_null(&self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Option(inner, _) => self.is_c_str(inner),
+            _ => self.is_c_str(t),
+        }
+    }
+
+    /// What the Velt side takes for a `CStr` (`string`) or a `CStr | null` (`string | null`) of
+    /// type `t`, a C type or the closure's own.
+    pub(super) fn c_str_velt_ty(&mut self, t: TyId) -> TyId {
+        let s = self.str_ty();
+        match self.kind(t) {
+            TyKind::Option(_, n) => self.intern(TyKind::Option(s, n)),
+            _ => s,
         }
     }
 
@@ -44,6 +76,29 @@ impl Cx<'_> {
 }
 
 impl<'c, 'h> FnLower<'c, 'h> {
+    /// The `string` copy of the `const char *` C passed for a `CStr` (`p`, not NULL), in a temporary
+    /// the caller passes by address and then drops or gives away.
+    pub(super) fn c_str_copy(
+        &mut self,
+        p: Operand,
+        made: super::hook_calls::Construct,
+        st: TyId,
+    ) -> vir::Local {
+        use super::hook_calls as hooks;
+        let addr = self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64));
+        let vt = self.cx.ty(st);
+        let s = self.temp(vt);
+        let addr = hooks::ty::USize::arg(addr);
+        match self.cx.kind(st) {
+            // A `CStr | null`: `null` for NULL.
+            TyKind::Option(..) => {
+                hooks::ffi_c_str_read_or_null(self, made, addr).emit_to(self, Place::local(s))
+            }
+            _ => hooks::ffi_c_str_read(self, made, addr).emit_to(self, Place::local(s)),
+        }
+        s
+    }
+
     /// `CFunctionOf(fun)` of type `ty` (`Ptr` of the C function type): the address of the thunk
     /// of the function `fun` names.
     pub(super) fn c_function_of(&mut self, fun: &hir::Expr, ty: TyId) -> Operand {
@@ -113,6 +168,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let (name, ret, span) = (fd.name.clone(), fd.ret, fd.span);
         let taken = fd.params.len() - fd.captures.len();
         let throws = cx.fn_throws(fd, &[]);
+        let modes: Vec<hir::PassMode> = fd.params.iter().map(|p| p.mode).collect();
+        let strs: Vec<usize> = (0..cparams.len())
+            .filter(|&k| cx.is_c_str_or_null(cparams[k]))
+            .collect();
         let mut lw = FnLower::bare(cx, vec![]);
         lw.loc = None;
         let wasm = c_call::wasm32(&lw.cx.target);
@@ -123,14 +182,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
         for (k, (&ct, &pt)) in ctys.iter().zip(&cparams).enumerate().take(taken) {
             let v = Operand::Copy(Place::local(locals[k]));
             if let CTy::Ptr { nullable: false } = ct {
-                lw.stop_if_null(
-                    v.clone(),
-                    &format!(
+                let msg = match strs.contains(&k) {
+                    true => format!(
+                        "C passed NULL for parameter {} of `{}`, a `CStr`, through a C function pointer",
+                        k + 1,
+                        short(&name)
+                    ),
+                    false => format!(
                         "C passed NULL for parameter {} of `{}`, a `Ptr<T>`, through a C function pointer: declare it `Ptr<T> | null`",
                         k + 1,
                         short(&name)
                     ),
-                );
+                };
+                lw.stop_if_null(v.clone(), &msg);
             }
             let v = match c_call::narrow(ct, wasm) {
                 true => {
@@ -145,6 +209,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let vret = c_call::c_vir(cret, wasm);
         lw.push_scope(super::ScopeKind::Block);
         lw.sched_export_call(true);
+        // A `CStr`'s `string` copy, made under the executor's hold, passed by address: the function
+        // drops it when it takes it (`Owned`), else this C function does after the call.
+        let mut copies = vec![];
+        for &k in strs.iter().filter(|&&k| k < taken) {
+            let st = lw.cx.c_str_velt_ty(cparams[k]);
+            let s = lw.c_str_copy(args[k].clone(), super::hook_calls::Construct::CFunction, st);
+            args[k] = lw.lent(s, st);
+            if modes.get(k) != Some(&hir::PassMode::Owned) {
+                copies.push((s, st));
+            }
+        }
         let fid = lw.cx.func_for_direct(def, vec![], super::LkMode::Plain);
         let abi = lw.cx.ret_abi(ret, throws);
         let value = match (abi.out, throws) {
@@ -153,7 +228,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let a = lw.addr(Place::local(tmp));
                 args.push(a);
                 lw.call(vir::Callee::Func(fid), args, None, false);
-                lw.ok_or_uncaught(tmp, ret, err)
+                lw.ok_or_uncaught(tmp, ret, err, super::hook_calls::Construct::CFunction)
             }
             (None, None) => match abi.ret {
                 Ty::Unit => {
@@ -168,6 +243,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             },
             _ => ice("a C function pointer's function returns through memory"),
         };
+        for (s, st) in copies {
+            lw.drop_glue(Place::local(s), st);
+        }
         lw.sched_export_call(false);
         let v = match vret {
             Ty::Unit => unit(),
@@ -191,7 +269,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The value in the `Result` at `res` (of a function returning `ret` that may throw `err`),
     /// or, for an error, its report as uncaught and the end of the process.
-    fn ok_or_uncaught(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
+    pub(super) fn ok_or_uncaught(
+        &mut self,
+        res: vir::Local,
+        ret: TyId,
+        err: TyId,
+        made: super::hook_calls::Construct,
+    ) -> Operand {
         let rty = self.cx.intern(TyKind::Result(ret, err));
         let rp = Place::local(res);
         let tag = Operand::Copy(proj(&rp, Proj::Field(0)));
@@ -201,6 +285,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(err_bb);
         let ev = self.cx.view(rty, 1);
         let ep = proj(&proj(&rp, Proj::Cast(ev)), Proj::Field(1));
+        // On a C library's thread, the program's threads' output first (stdout.velt).
+        super::hook_calls::await_output(self, made).emit(self);
         self.report_uncaught(&ep, err);
         self.exit_uncaught();
         if !self.dead() {

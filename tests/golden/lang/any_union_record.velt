@@ -1,0 +1,34 @@
+// An object or a proxy held as `any`, converted to a union with a record member.
+
+const a: any = new Proxy({ a: 1, b: 2 } as Record<string, any>, {});
+
+function f(x: Record<string, any> | string | number): any {
+  return typeof x === "object" ? x.a : x;
+}
+
+console.log(f(a), f("s"));
+const o: any = { a: 7 };
+
+class Foo {
+  a = 8;
+}
+
+const foo: any = new Foo();
+console.log(f(o), f(foo));
+type St = string | Record<string, any> | null | any[];
+
+function style(x: any): string {
+  const s = x as St;
+  if (s === null) {
+    return "n";
+  }
+  if (typeof s === "string") {
+    return s;
+  }
+  if (Array.isArray(s)) {
+    return "arr";
+  }
+  return Object.keys(s).join();
+}
+
+console.log(style(o), style("q"), style(null), style([1]), style(a));

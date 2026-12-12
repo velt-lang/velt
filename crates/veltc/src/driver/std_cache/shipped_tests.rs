@@ -464,20 +464,4 @@ fn an_object_serves_builds_of_its_own_allocator() {
     write(&dir, "m", &built(&std_root, &RELS), &std_root, &hooks, "t").unwrap();
     assert!(find(&Check::new(None), &dir, "m", &std_root, &hooks, "t").is_some());
     assert!(find(&Check::new(None), &dir, "m", &std_root, &runtime, "t").is_none());
-    // The runtime allocator's objects are below, where the toolchain has them (`ship`); without
-    // that directory (a target whose own objects call the runtime's allocator) in the target's.
-    assert_eq!(heap_dir(&dir, ObjectHeap::Runtime), dir);
-    let below = dir.join(RUNTIME_ALLOC);
-    write(
-        &below,
-        "m",
-        &built(&std_root, &RELS),
-        &std_root,
-        &runtime,
-        "t",
-    )
-    .unwrap();
-    assert_eq!(heap_dir(&dir, ObjectHeap::Runtime), below);
-    assert_eq!(heap_dir(&dir, ObjectHeap::Hooks), dir);
-    assert!(find(&Check::new(None), &below, "m", &std_root, &runtime, "t").is_some());
 }

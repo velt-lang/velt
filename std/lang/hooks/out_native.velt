@@ -17,7 +17,8 @@
 
 import * as buf from "#stdout-buffer";
 import * as shared from "./stdout_shared";
-import { export as cExport } from "velt/ffi";
+import * as wait from "#stdout-await";
+import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
 import { endIsExit, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
 import { reportIfAsked } from "#stdout-stats";
@@ -222,6 +223,19 @@ function flushAtExit(argPtr: Ptr<u8> | null): void {
   if (b !== 0) {
     buf.endThread(b);
   }
+}
+
+/**
+ * Before an uncaught error on a C library's thread ends the process: the program's threads' output
+ * is waited for (out_await.velt; nothing on WebAssembly's one thread).
+ */
+export function awaitOutput(): void {
+  wait.awaitOutput();
+}
+
+/** `stdout_threads.velt`'s list, from the program's start. */
+export function trackThreads(): void {
+  wait.trackThreads();
 }
 
 /**

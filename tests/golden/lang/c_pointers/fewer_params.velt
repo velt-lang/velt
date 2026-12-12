@@ -1,0 +1,18 @@
+// A function taking fewer parameters than its type passes, the first of them a C pointer, which
+// converts to no `unknown`: the call passes it the parameters it lists. Nothing is read through
+// the address.
+import { Ptr } from "velt/ffi";
+
+declare c type FILE;
+
+function visit(f: (p: Ptr<FILE>, n: number) => string): string {
+  // SAFETY: never read through; only the address is printed.
+  return f(unsafe { Ptr.at<FILE>(16) }, 1);
+}
+
+function main() {
+  const shown = (p: Ptr<FILE>): string => `${Ptr.addressOf(p)}`;
+  console.log(visit(shown));
+  const maybe = (p: Ptr<FILE> | null): string => `${p === null}`;
+  console.log(visit(maybe));
+}

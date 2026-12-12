@@ -1,8 +1,8 @@
 //! Prebuilt hook modules under `velt dev`'s JIT (#2196): the objects a debug build of the host
 //! would link, linked into one shared library that the JIT host loads; the program's code calls
 //! their entry points there (velt_codegen_cl `hook_libraries.rs`), so the modules are compiled
-//! into no program. The library calls the runtime inside `velt`, which exports the runtime's
-//! symbols for it (veltc `build.rs`): one allocator, one set of thread-locals.
+//! into no program. The library calls the mimalloc inside `velt`, which exports its functions
+//! for it (veltc `build.rs`): one allocator.
 //!
 //! **Which modules.** Those whose object keeps no thread-local value (no `tls` line in its
 //! manifest): the program defines those (module docs of `prebuilt`), and the loader can't resolve
@@ -87,7 +87,7 @@ impl Finder {
     /// The finder of a check for `velt dev`'s JIT with `opts` (`verbose`: `-v`), `None` where it
     /// uses no prebuilt objects: it looks up what a debug build would.
     pub(crate) fn for_jit(opts: &BuildOptions, verbose: bool) -> Option<Finder> {
-        let mut finder = Finder::new(opts, false, true)?;
+        let mut finder = Finder::new(opts, false)?;
         finder.jit = Some(Library::new(verbose));
         Some(finder)
     }
@@ -119,7 +119,7 @@ impl Finder {
         // No link to start in the background: it would fail at every start (velt_link
         // `hook_library.rs`).
         if velt_link::TargetOs::from_triple(&self.target) == Some(velt_link::TargetOs::Windows) {
-            return Err("Windows has no library of them: `velt.exe` exports no runtime".into());
+            return Err("Windows has no library of them: `velt.exe` exports nothing".into());
         }
         let (found, key) = self.qualifying()?;
         let Some(library) = cache.path_of(LIB_KIND, &key) else {

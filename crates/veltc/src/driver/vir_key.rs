@@ -114,7 +114,7 @@ fn key(
     let _ = writeln!(
         text,
         "debug-runtime {}",
-        super::debug_runtime::debug_runtime(false)
+        super::debug_runtime::debug_runtime()
     );
     let _ = writeln!(text, "c-libs {}", sess.c_libs.join(" "));
     // The warnings `velt build` and `velt run` print, which a golden's expected stderr may hold.

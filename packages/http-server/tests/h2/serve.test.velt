@@ -3,7 +3,10 @@
 // over HTTP/1.1. The client side is curl, when it is installed with HTTP/2 support; these tests
 // are skipped otherwise. h2spec, when installed, is run by docs/internals/design/http2.md.
 import { HttpRequest, HttpResponse, serveHttp } from "../../src/lib";
+import { rmSync, writeFileSync } from "velt/fs";
+import { tmpdir } from "velt/os";
 import { exec } from "velt/process/child";
+import { uuidv4 } from "velt/random/uuid";
 import { describe, expect, it } from "velt/test";
 import { TEST_CERT, TEST_KEY } from "../_tls";
 
@@ -70,9 +73,17 @@ describe("serveHttp over HTTP/2", () => {
       );
       expect(await curl(["--http2", `${s}/sse`])).toBe("data: one\n\nevent: x\ndata: two\n\n v2");
       expect(await curl(["--http2-prior-knowledge", `${p}/stream`])).toBe("ab v2");
-      expect(await curl(["--http2", "--data-binary", "x".repeat(100000), `${s}/echo`])).toBe(
-        "got 100000 v2",
-      );
+      // A body past the stream's first window (65535 bytes), from a file: on the command line it
+      // would pass Windows' limit of 32767 characters there.
+      const body = `${tmpdir()}/velt-h2-body-${uuidv4()}`;
+      writeFileSync(body, "x".repeat(100000));
+      try {
+        expect(await curl(["--http2", "--data-binary", `@${body}`, `${s}/echo`])).toBe(
+          "got 100000 v2",
+        );
+      } finally {
+        rmSync(body);
+      }
       const head = await curl(["--http2-prior-knowledge", "-I", `${p}/a`]);
       expect(head.includes("x-test: 1")).toBe(true);
     } finally {

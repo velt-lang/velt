@@ -54,6 +54,7 @@ pub(super) fn load_options<'a>(
     LoadOptions {
         preload,
         refuse_out_of_rule: true,
+        std_skeletons: false,
         std_root: loader::std_root(),
         packages: graph.map(|g| g as &dyn loader::PackageResolver),
         root_source: None,
@@ -65,7 +66,7 @@ pub(super) fn load_options<'a>(
         // compared as `velt check` does.
         target: graph.and_then(|g| variant_target(g, root)),
         host_condition: None,
-        debug_runtime: crate::driver::debug_runtime(false),
+        debug_runtime: crate::driver::debug_runtime(),
         check_variants: true,
         skip_std_variants: false,
         extra_roots: &[],
