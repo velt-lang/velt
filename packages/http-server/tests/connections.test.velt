@@ -107,12 +107,47 @@ describe("velt/net/http's time limits", () => {
   });
 });
 
-async function ask(port: number, i: i64): Promise<bool> {
-  const c = await connect(`127.0.0.1:${port}`);
-  await c.write(`GET /${i} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n`);
-  const reply = await readAll(c);
-  c.close();
-  return reply.endsWith(`hello ${i}`);
+// Request `i` on a connection of its own: "" when it is answered, else what happened instead (the
+// connect, the write or a read failed, the server closed with no reply, or it replied otherwise).
+async function ask(port: number, i: i64): Promise<string> {
+  let step = "connect";
+  try {
+    const c = await connect(`127.0.0.1:${port}`);
+    step = "write";
+    await c.write(`GET /${i} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n`);
+    step = "read";
+    // A limit only a lost connection reaches: it is reported, with what a read that doesn't wait
+    // finds then (the reply or the end there unseen, or nothing sent), not waited for forever.
+    let reply = "";
+    const until = Date.now() + 120000;
+    while (true) {
+      const left = until - Date.now();
+      let text = "";
+      try {
+        text = await timeout(c.readString(), left > 0 ? left as i64 : 1);
+      } catch (e) {
+        const scratch: u8[] = Buffer.alloc(4096);
+        const n = c.tryRead(scratch);
+        const now = n == null ? "the end" : n == 0 ? "nothing" : `${n} bytes`;
+        c.close();
+        return `#${i}: no reply in 120 s after ${reply.length} bytes; a read now finds ${now}`;
+      }
+      if (text == "") {
+        break;
+      }
+      reply += text;
+    }
+    c.close();
+    if (reply.endsWith(`hello ${i}`)) {
+      return "";
+    }
+    if (reply == "") {
+      return `#${i}: closed with no reply`;
+    }
+    return `#${i}: replied ${JSON.stringify(reply.replace(/Date: [^\r]*\r\n/, "").slice(0, 160))}`;
+  } catch (e) {
+    return `#${i}: ${step} failed: ${e}`;
+  }
 }
 
 describe("a burst of connects", () => {
@@ -122,25 +157,23 @@ describe("a burst of connects", () => {
   // (128 by default) and resets a queued connection when it overflows. (Was the golden
   // std/http_connect_burst.)
   it("is queued, not refused: all are answered", async () => {
-    const server = await serve(
-      { port: 0 },
-      async (req: Request): Promise<Response> => new Response(
-        `hello ${new URL(req.url).pathname.slice(1)}`,
-      ),
-    );
+    // How many requests the handler got: a miss it got is a reply lost, one it didn't a request.
+    const handled = shared(new Atomic<i64>(0));
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      handled.add(1);
+      return new Response(`hello ${new URL(req.url).pathname.slice(1)}`);
+    });
     try {
       const n: i64 = platform() == "darwin" ? 100 : 256;
-      const asks: Promise<bool, IoError>[] = [];
+      const asks: Promise<string>[] = [];
       for (let i = 0; i < n; i++) {
         asks.push(spawn(ask(server.port, i)));
       }
-      let ok: i64 = 0;
-      for (const r of await Promise.all(asks)) {
-        if (r) {
-          ok++;
-        }
+      const missed = (await Promise.all(asks)).filter((r) => r != "");
+      if (missed.length > 0) {
+        missed.push(`the handler got ${handled.load()} of ${n} requests`);
       }
-      expect(ok).toBe(n);
+      expect(missed).toEqual([]);
     } finally {
       await server.shutdown();
     }
