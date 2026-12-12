@@ -1,6 +1,6 @@
-//! Short-lived counted objects kept in locals by `heap_sroa` (#1718), end to end: release builds
-//! linked with the debug runtime, which counts every block and reports a use after free or a
-//! double free. Debug builds do not optimize, so these are the runs that check the pass.
+//! Short-lived counted objects kept in locals by `heap_sroa` (#1718), end to end: a debug
+//! `velt`'s release builds, whose checking allocator counts every block and reports a use after
+//! free or a double free. Debug builds do not optimize, so these are the runs that check the pass.
 //! - Views made and dropped in a loop (`subarray`, `new DataView`) are not allocated: their
 //!   counts, their buffer's counts and their drops stay, as locals, and every block balances.
 //! - A view alive across a caught throw (unwinding through the cleanup pads), a view returned
@@ -8,9 +8,11 @@
 //! - An object a `WeakRef` holds stays on the heap: the weak table knows it by its address.
 //!
 //! Objects only LLVM would keep in locals (plain ones that don't escape) stay allocated here:
-//! with the debug runtime, std's checking allocator is a call LLVM doesn't remove.
+//! std's checking allocator is a call LLVM doesn't remove.
 
 mod no_window;
+#[allow(dead_code)] // its in-process `release_ir` and `values`
+mod optimized_ir;
 mod rc_stats;
 mod test_dir;
 
@@ -116,18 +118,7 @@ fn std_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std")
 }
 
-fn debug_runtime() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_velt"))
-        .parent()
-        .unwrap()
-        .join(if cfg!(windows) {
-            "velt_rt.lib"
-        } else {
-            "libvelt_rt.a"
-        })
-}
-
-/// `velt <args> main.velt` with `src`, linked with the debug runtime: (stdout, stderr).
+/// `velt <args> main.velt` with `src`, its blocks checked and counted: (stdout, stderr).
 fn velt(src: &str, args: &[&str]) -> (String, String) {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
@@ -137,7 +128,6 @@ fn velt(src: &str, args: &[&str]) -> (String, String) {
         .env("VELT_STD", std_dir())
         .env("VELT_RC_STATS", "1")
         .env("VELT_RT_DEBUG_ALLOC", "1")
-        .env("VELT_RT_LIB", debug_runtime())
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -194,7 +184,7 @@ fn an_object_a_weak_ref_holds_stays_on_the_heap() {
     let (out, err) = velt(WEAK, &["run", "--release"]);
     assert_eq!(out, "135\n", "{err}");
     let (made, _) = blocks(&err);
-    // `weakly`'s ten cells, and `cyclic`'s plain objects: behind the debug runtime's checking
+    // `weakly`'s ten cells, and `cyclic`'s plain objects: behind the checking
     // allocator a block is a call that stays (rt_abi.md "Memory"). Without it they are in locals
     // (`cyclic_objects_are_not_allocated`).
     assert_eq!(made, 20, "{err}");
@@ -203,58 +193,35 @@ fn an_object_a_weak_ref_holds_stays_on_the_heap() {
 }
 
 /// `cyclic`'s plain objects stay in locals, as before #1718, where nothing but the program's own
-/// code sees the allocation: a release build without std's heap hooks, whose `velt_main` (with
-/// `weakly` and `cyclic` inlined) allocates `weakly`'s cell only. Read from the object, since
-/// the counts come from std's checking allocator, whose call LLVM keeps.
+/// code sees the allocation: `velt_main` (with `weakly` and `cyclic` inlined) allocates `weakly`'s
+/// cell only. Read from the optimized IR of a JS host's module, which never has std's checking
+/// allocator, whose call LLVM keeps.
 #[test]
 fn cyclic_objects_are_not_allocated() {
-    use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget};
-    let dir = test_dir::TestDir::new();
-    std::fs::write(dir.path().join("main.velt"), WEAK).unwrap();
-    let obj = dir.path().join("main.o");
-    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["build", "--release", "--emit", "obj", "main.velt", "-o"])
-        .arg(&obj)
-        .env("VELT_STD", std_dir())
-        .env("VELT_HEAP_HOOKS", "0")
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let bytes = std::fs::read(&obj).unwrap();
-    let file = object::File::parse(&*bytes).unwrap();
-    let name = |s: &object::Symbol| s.name().unwrap_or("").trim_start_matches('_').to_string();
-    let main = (file.symbols())
-        .find(|s| name(s) == "velt_main" && s.is_definition())
-        .expect("velt_main");
-    let section = file
-        .section_by_index(main.section_index().unwrap())
-        .unwrap();
-    // Its bytes: its size, or (COFF symbols have none) up to the next symbol defined in its
-    // section, or the section's end. Relocation offsets count from the section's start.
-    let start = main.address();
-    let end = if main.size() != 0 {
-        start + main.size()
-    } else {
-        (file.symbols())
-            .filter(|s| s.section_index() == main.section_index() && s.address() > start)
-            .map(|s| s.address())
-            .min()
-            .unwrap_or(section.address() + section.size())
+    let Some(clang) = velt_codegen_llvm::find_clang() else {
+        eprintln!("skipped: clang is not available");
+        return;
     };
-    let range = start..end;
-    let allocs = (section.relocations())
-        .filter(|(at, _)| range.contains(&(section.address() + at)))
-        .filter(|(_, r)| match r.target() {
-            RelocationTarget::Symbol(i) => file
-                .symbol_by_index(i)
-                .is_ok_and(|s| name(&s) == "velt_rt_alloc"),
-            _ => false,
-        })
-        .count();
-    assert_eq!(allocs, 1, "`velt_main` calls the allocator {allocs} times");
+    let target = "wasm32-unknown-unknown";
+    let (ir, err) = velt(
+        WEAK,
+        &["build", "--release", "--emit", "llvm", "--target", target],
+    );
+    assert!(ir.contains("define "), "{err}");
+    let Some(ir) = optimized_ir::optimized(&clang, ir, target) else {
+        eprintln!("skipped: clang has no WebAssembly target");
+        return;
+    };
+    let at = ir.find("@velt_main(").expect("velt_main");
+    let main = &ir[at..at + ir[at..].find("\n}").expect("its end")];
+    let allocators = [
+        "@velt_rt_alloc(",
+        "heapAlloc",
+        "@malloc(",
+        "velt.heap.alloc",
+    ];
+    let allocs: Vec<&str> = (main.lines())
+        .filter(|l| l.contains("call") && allocators.iter().any(|a| l.contains(a)))
+        .collect();
+    assert_eq!(allocs.len(), 1, "{allocs:#?}\n{main}");
 }
