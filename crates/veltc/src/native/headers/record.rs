@@ -163,10 +163,10 @@ fn declaration_digest(d: &Decl) -> String {
     h.update(&d.name);
     for p in &d.params {
         h.update([0]);
-        h.update(compare::describe(p));
+        h.update(compare::describe_recorded(p));
     }
     h.update([1]);
-    h.update(compare::describe(&d.ret));
+    h.update(compare::describe_recorded(&d.ret));
     // Only a variadic one adds anything, so the records of the others stay as they were.
     if d.variadic {
         h.update([2]);
@@ -182,7 +182,7 @@ fn declaration_digest(d: &Decl) -> String {
     if let Some(s) = &d.structure {
         h.update([4]);
         for (f, shape) in &s.fields {
-            h.update(format!("{f}: {}\0", compare::describe(shape)));
+            h.update(format!("{f}: {}\0", compare::describe_recorded(shape)));
         }
         h.update(format!("{:?} {} {}", s.offsets, s.size, s.align));
     }

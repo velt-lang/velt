@@ -38,6 +38,11 @@ pub enum Shape {
     Null,
     /// `StrBytes` or `CString`: a `const char *`.
     Text,
+    /// velt/ffi's `CStr`, or `CStr | null` (`nullable`): a `const char *` C passes to a callback
+    /// (a parameter of a `CFunction`'s `F`).
+    CStr {
+        nullable: bool,
+    },
     /// An array of numbers: a pointer to them; `readonly` when C only reads it.
     Buf {
         elem: Scalar,
@@ -70,6 +75,16 @@ pub enum Shape {
 
 /// The Velt type of `shape`, for messages.
 pub fn describe(shape: &Shape) -> String {
+    describe_as(shape, false)
+}
+
+/// [`describe`], with a callback's `CStr` written as a `StrBytes` / `CString` was before it had a
+/// shape of its own (`recorded`): the text `c-headers.json`'s declaration digests were made of.
+pub fn describe_recorded(shape: &Shape) -> String {
+    describe_as(shape, true)
+}
+
+fn describe_as(shape: &Shape, recorded: bool) -> String {
     fn scalar(s: &Scalar) -> String {
         match s {
             Scalar::Int {
@@ -85,24 +100,28 @@ pub fn describe(shape: &Shape) -> String {
             Scalar::Bool => "bool".into(),
         }
     }
-    fn pointee(p: &Pointee) -> String {
+    fn pointee_as(p: &Pointee, recorded: bool) -> String {
         match p {
             Pointee::Scalar(s) => scalar(s),
             Pointee::Void => "void".into(),
             Pointee::CType(n) => n.clone(),
-            Pointee::Ptr(inner) => format!("Ptr<{}>", pointee(inner)),
+            Pointee::Ptr(inner) => format!("Ptr<{}>", pointee_as(inner, recorded)),
             Pointee::Fn(params, ret) => {
-                let ps: Vec<String> = params.iter().map(describe).collect();
-                format!("({}) => {}", ps.join(", "), describe(ret))
+                let ps: Vec<String> = params.iter().map(|s| describe_as(s, recorded)).collect();
+                format!("({}) => {}", ps.join(", "), describe_as(ret, recorded))
             }
         }
     }
+    let pointee = |p: &Pointee| pointee_as(p, recorded);
     match shape {
         Shape::Scalar(s) => scalar(s),
         Shape::Ptr(p @ Pointee::Fn(..)) => format!("CFunction<{}>", pointee(p)),
         Shape::Ptr(p) => format!("Ptr<{}>", pointee(p)),
         Shape::Null => "null".into(),
         Shape::Text => "StrBytes` or `CString".into(),
+        Shape::CStr { .. } if recorded => "StrBytes` or `CString".into(),
+        Shape::CStr { nullable: false } => "CStr".into(),
+        Shape::CStr { nullable: true } => "CStr | null".into(),
         Shape::Buf { elem, readonly } => {
             format!(
                 "{}{}[]",
@@ -185,6 +204,13 @@ pub fn compare_in(shape: &Shape, c: &CType, h: &Headers) -> Result<(), String> {
             CType::Pointer { pointee, .. } if text_bytes(pointee) => Ok(()),
             _ => Err(format!(
                 "`StrBytes` and `CString` pass a `const char *`; declare {}",
+                velt_for(c)
+            )),
+        },
+        Shape::CStr { .. } => match c {
+            CType::Pointer { pointee, .. } if text_bytes(pointee) => Ok(()),
+            _ => Err(format!(
+                "a `CStr` is a `const char *`; declare {}",
                 velt_for(c)
             )),
         },
@@ -687,5 +713,32 @@ mod tests {
         assert_eq!(refused("ms_abi", false).as_deref(), Some("ms_abi"));
         assert_eq!(refused("sysv_abi", false), None);
         assert_eq!(refused("sysv_abi", true).as_deref(), Some("sysv_abi"));
+    }
+
+    /// A callback's `CStr` reads as itself in messages (#4757); the text declaration digests
+    /// hash keeps what it was, so a package's `c-headers.json` still matches.
+    #[test]
+    fn a_callback_s_c_str_is_described_as_itself() {
+        let cb = |nullable| {
+            Shape::Ptr(Pointee::Fn(
+                vec![Shape::CStr { nullable }],
+                Box::new(velt_int(32, true)),
+            ))
+        };
+        assert_eq!(describe(&cb(false)), "CFunction<(CStr) => i32>");
+        assert_eq!(describe(&cb(true)), "CFunction<(CStr | null) => i32>");
+        assert_eq!(describe(&Shape::Text), "StrBytes` or `CString");
+        let recorded = "CFunction<(StrBytes` or `CString) => i32>";
+        assert_eq!(describe_recorded(&cb(false)), recorded);
+        assert_eq!(describe_recorded(&cb(true)), recorded);
+        let out = Shape::OutPtr(Pointee::Fn(
+            vec![Shape::CStr { nullable: false }],
+            Box::new(Shape::Void),
+        ));
+        assert_eq!(describe(&out), "Out<CFunction<(CStr) => void> | null>");
+        let char_ptr = ptr(int(8, true), true, &["char"]);
+        assert!(compare(&Shape::CStr { nullable: true }, &char_ptr).is_ok());
+        let note = compare(&Shape::CStr { nullable: false }, &int(32, true)).unwrap_err();
+        assert!(note.starts_with("a `CStr` is a `const char *`"), "{note}");
     }
 }
