@@ -6,9 +6,10 @@
 use velt_syntax::ast;
 
 /// Could signature `sig` fit implementation `imp` once their type parameters are `any`, as
-/// TypeScript compares them? Each parameter and the result either are written alike or
-/// mention a type parameter on one side. A pair without one (`number` against `string`) TypeScript
-/// rejects too. With no type parameter at all, `false`.
+/// TypeScript compares them? Each parameter and the result fit with every type parameter as
+/// `any` ([`erased_fits`]): a pair without one (`number` against `string`), or with one inside a
+/// shape that doesn't fit (`T[]` against `number`), TypeScript rejects too. With no type
+/// parameter at all, `false`.
 pub(crate) fn erasure_fits(sig: &ast::FnSig, imp: &ast::FnSig) -> bool {
     let names: Vec<&str> = (sig.generics.iter().chain(&imp.generics))
         .map(|g| g.name.name.as_str())
@@ -16,11 +17,7 @@ pub(crate) fn erasure_fits(sig: &ast::FnSig, imp: &ast::FnSig) -> bool {
     if names.is_empty() {
         return false;
     }
-    let fits = |a: &ast::TypeExpr, b: &ast::TypeExpr| {
-        crate::overloads::same_type(a, b)
-            || mentions_any(a, &names, 0)
-            || mentions_any(b, &names, 0)
-    };
+    let fits = |a: &ast::TypeExpr, b: &ast::TypeExpr| erased_fits(a, b, &names, 0);
     let params = (sig.params.iter().zip(&imp.params)).all(|(p, q)| fits(&p.ty, &q.ty));
     let ret = match (&sig.ret, &imp.ret) {
         (Some(a), Some(b)) => fits(a, b),
@@ -29,30 +26,48 @@ pub(crate) fn erasure_fits(sig: &ast::FnSig, imp: &ast::FnSig) -> bool {
     params && ret
 }
 
-/// Does `t` name one of `names` (a type parameter) anywhere in it?
-fn mentions_any(t: &ast::TypeExpr, names: &[&str], depth: u32) -> bool {
+/// Do `a` and `b` fit with each of `names` (type parameters) as `any`? A bare type parameter
+/// on either side fits anything; the same shape (an array, a tuple, a function type, a named
+/// type with its arguments) fits where its parts do; anything else only written alike.
+fn erased_fits(a: &ast::TypeExpr, b: &ast::TypeExpr, names: &[&str], depth: u32) -> bool {
     use ast::TypeExprKind as K;
+    if is_param(a, names) || is_param(b, names) {
+        return true;
+    }
     if depth > 32 {
         return false;
     }
-    let any = |ts: &[ast::TypeExpr]| ts.iter().any(|t| mentions_any(t, names, depth + 1));
-    match &t.kind {
-        K::Named { path, args } => {
-            (path.len() == 1 && names.contains(&path[0].name.as_str())) || any(args)
+    let all = |xs: &[ast::TypeExpr], ys: &[ast::TypeExpr]| {
+        xs.len() == ys.len()
+            && xs
+                .iter()
+                .zip(ys)
+                .all(|(x, y)| erased_fits(x, y, names, depth + 1))
+    };
+    match (&a.kind, &b.kind) {
+        (K::Named { path: p, args: x }, K::Named { path: q, args: y })
+            if p.len() == q.len() && p.iter().zip(q).all(|(p, q)| p.name == q.name) =>
+        {
+            all(x, y)
         }
-        K::Array(t) | K::TupleRest(t) | K::TupleOptional(t) | K::Weak(t) | K::KeyOf(t) => {
-            mentions_any(t, names, depth + 1)
-        }
-        K::Tuple(ts) | K::Union(ts) | K::Intersection(ts) => any(ts),
-        K::Function { params, ret, .. } => any(params) || mentions_any(ret, names, depth + 1),
-        K::GenericFunction { ty, .. } | K::Construct { ty, .. } => {
-            mentions_any(ty, names, depth + 1)
-        }
-        K::Indexed { object, key } => {
-            mentions_any(object, names, depth + 1) || mentions_any(key, names, depth + 1)
-        }
-        _ => false,
+        (K::Array(x), K::Array(y)) => erased_fits(x, y, names, depth + 1),
+        (K::Tuple(xs), K::Tuple(ys)) | (K::Union(xs), K::Union(ys)) => all(xs, ys),
+        (
+            K::Function {
+                params: p, ret: r, ..
+            },
+            K::Function {
+                params: q, ret: s, ..
+            },
+        ) => all(p, q) && erased_fits(r, s, names, depth + 1),
+        _ => crate::overloads::same_type(a, b),
     }
+}
+
+/// Is `t` one of `names` (a type parameter), bare?
+fn is_param(t: &ast::TypeExpr, names: &[&str]) -> bool {
+    matches!(&t.kind, ast::TypeExprKind::Named { path, args }
+        if args.is_empty() && path.len() == 1 && names.contains(&path[0].name.as_str()))
 }
 
 #[cfg(test)]
@@ -87,6 +102,9 @@ mod tests {
             ("function g(x: number): string;\nfunction g<T extends string>(x: T): string { return x; }", true),
             ("function h(x: number): string;\nfunction h(x: string): string { return x; }", false),
             ("function k<T>(x: T[]): T;\nfunction k(x: unknown[]): unknown { return x[0]; }", true),
+            // A type parameter inside a shape that doesn't fit, `any` or not: TypeScript rejects.
+            ("function s<T>(x: T[]): string;\nfunction s(x: number): string { return \"\" + x; }", false),
+            ("function t<T>(get: () => T[]): string;\nfunction t(get: () => string): string { return get(); }", false),
         ];
         for (src, fits) in cases {
             let (sig, imp) = sigs(src);
