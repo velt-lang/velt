@@ -1,0 +1,5 @@
+3 2 list,list,f
+50 1 list,list,f,!n,!extra,n,extra
+{ a: 1 }
+[ 'n', 'f', 'list', 'extra', 'late' ]
+pp 1 [ 'n', 'f', 'list', 'extra', 'late' ]

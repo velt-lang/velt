@@ -207,11 +207,12 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("nullAs", Op(I::NullAs)),
     // record_view.velt
     ("recordViewDelete", Op(I::RecordViewDelete)),
-    ("recordViewFlush", Op(I::RecordViewFlush)),
     ("recordViewGet", Op(I::RecordViewGet)),
     ("recordViewHas", Op(I::RecordViewHas)),
     ("recordViewIn", Op(I::RecordViewIn)),
     ("recordViewIs", Op(I::RecordViewIs)),
+    ("recordViewKeys", Op(I::RecordViewKeys)),
+    ("recordViewProxy", Op(I::RecordViewProxy)),
     ("recordViewSet", Op(I::RecordViewSet)),
     ("recordViewSync", Op(I::RecordViewSync)),
     // weak.velt

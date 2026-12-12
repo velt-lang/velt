@@ -381,7 +381,8 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
                     | I::RecordViewIn
                     | I::RecordViewSet
                     | I::RecordViewDelete
-                    | I::RecordViewFlush,
+                    | I::RecordViewKeys
+                    | I::RecordViewProxy,
                 ),
             ..
         } => w.constructs |= Construct::FnProps.bit(),

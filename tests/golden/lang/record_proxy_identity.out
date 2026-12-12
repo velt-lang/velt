@@ -1,0 +1,16 @@
+true false false true
+1 undefined
+w false
+2
+true true 1
+10 10 10
+1 true
+true 1
+10
+null
+10 undefined
+object false
+{ a: 10, n: { z: 1 } }
+2 [ 'anumber', 'nobject' ]
+true 10
+5
