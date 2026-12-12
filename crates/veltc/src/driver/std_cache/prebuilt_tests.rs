@@ -199,6 +199,51 @@ fn a_changed_std_file_is_a_miss_and_a_copy_of_the_same_is_not() {
     }));
 }
 
+/// The manifests of two modules that list the same std file look at it once in a build (the
+/// finder's `Check::stat`): the second lookup takes the size and time the first found, so a
+/// rewrite in between goes unseen until the next build's finder, which looks again. (A look per
+/// entry cost `velt dev`'s warm start of a 10,000-line program about 475 ms on Windows.)
+#[test]
+fn the_manifests_of_a_build_look_at_a_shared_std_file_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut modules: Vec<&str> = HOOKS.iter().map(|h| h.module_entry).collect();
+    modules.sort_unstable();
+    modules.dedup();
+    let (one, two) = (modules[0], modules[1]);
+    let std_file = tmp.path().join("shared.velt");
+    std::fs::write(&std_file, "export function f() {}\n").unwrap();
+    // Settled (`vpm::probe::is_settled`): the manifests record its size and time.
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&std_file).unwrap();
+    file.set_modified(hour_ago).unwrap();
+    drop(file);
+    let files = vec![file_entry(&std_file, "export function f() {}\n")];
+    let head = files[0].split('\t').next().unwrap();
+    assert_eq!(head.split(' ').count(), 4, "{}", files[0]);
+    let store = |finder: &Finder, module: &str| {
+        let key = finder.lookup_key(module);
+        let object_key = object_key(&key, &files);
+        let built = tmp.path().join("built.o");
+        std::fs::write(&built, b"object bytes").unwrap();
+        assert!(finder.cache.unwrap().put_file(KIND, &object_key, &built));
+        let manifest = Manifest {
+            object: object_key.hex(),
+            entries: vec![],
+            files: files.clone(),
+            tls: vec![],
+            statics: vec![],
+        };
+        write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
+    };
+    let build = finder(tmp.path());
+    store(&build, one);
+    store(&build, two);
+    assert!(build.cached(one).is_some());
+    std::fs::write(&std_file, "export function longer() {}\n").unwrap();
+    assert!(build.cached(two).is_some(), "the file was looked at again");
+    assert!(finder(tmp.path()).cached(two).is_none());
+}
+
 /// A manifest's object line is the key's lowercase hex; anything else finds nothing.
 #[test]
 fn an_object_line_reads_back_as_its_key() {

@@ -164,6 +164,18 @@ mod platform {
         if name[..name.len() - 1].contains(&0) {
             return Err(format!("`{}`: a NUL in the path", file.display()));
         }
+        // A library that imports from another executable (a copy of another `velt`'s, in a
+        // damaged or mixed cache) would load that executable as a second image, whose code its
+        // calls then run uninitialized: refused before the loader sees it.
+        let host = std::env::current_exe().ok();
+        let host = host.as_deref().and_then(|e| e.file_name()?.to_str());
+        if let (Ok(image), Some(host)) = (std::fs::read(file), host) {
+            if let Some(other) = crate::pe_imports::foreign_executable(&image, host) {
+                return Err(format!(
+                    "it imports from `{other}`, not from this `{host}`"
+                ));
+            }
+        }
         // SAFETY: `LoadLibraryExW` reads the NUL-terminated wide name. The library's start-up
         // (the kit's DLL entry, or the C library's) runs no code of std's objects.
         let module = unsafe {
