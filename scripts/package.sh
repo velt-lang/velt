@@ -92,7 +92,7 @@ mkdir -p "$out/bin" "$out/lib" "$out/std" "$out/share/velt/lldb" "$out/share/vel
 
 cp "$release/velt" "$release/velt-launcher" "$out/bin/"
 cp "$release/libvelt_support.a" "$out/lib/"
-cp "$repo/crates/velt_rt/NATIVE_LIBS.md" "$out/lib/"
+cp "$repo/crates/velt_support/NATIVE_LIBS.md" "$out/lib/"
 # Where `velt` looks for it beside the toolchain (crates/velt_link: find_runtime_lib_for).
 mkdir -p "$out/lib/wasm32-unknown-unknown"
 cp "$wasm_rt" "$out/lib/wasm32-unknown-unknown/"

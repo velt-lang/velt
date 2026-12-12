@@ -230,7 +230,7 @@ pub(crate) use velt_vir::math::{effects, Effects};
 /// block of `size` bytes aligned to `align` that nothing else points to, that the calls touch
 /// no program memory except the block they are given (so values loaded before a `push` that
 /// grows an array stay in registers across it), and that an alloc/free pair of the same family
-/// whose block is never used can be deleted. velt_rt's mem.rs upholds this: the functions only
+/// whose block is never used can be deleted. velt_rt_wasm's mem.rs and std's heap hooks uphold this: the functions only
 /// call mimalloc (or the Rust global allocator) and abort on failure. So do velt_opt's wrappers
 /// of std's hooks (`velt.heap.alloc`, `velt.heap.realloc`: std/lang/hooks/heap.velt), which a
 /// release build calls in their place for an allocation of a run-time size and for growth: their

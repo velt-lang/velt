@@ -5,7 +5,7 @@
 #   bench/compile/species_ab.sh BASE_TREE HEAD_TREE [WORK]
 #
 # Each tree must have `target/debug/velt` and the runtime built (`cargo build -p veltc --bin velt
-# -p velt_rt`). Build rows (the `velt` process only: the linker is not
+# -p velt_support`). Build rows (the `velt` process only: the linker is not
 # followed): hello, the 10k-line application of the build-speed yardstick (app.py), and programs
 # without a subclass that loop over regex `split`/`matchAll`, typed array
 # `slice`/`map`/`filter`/`subarray`, array `map`/`filter`/`slice` and `ArrayBuffer` `slice`, and

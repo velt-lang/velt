@@ -19,7 +19,7 @@ OUT="$TARGET/bench"
 mkdir -p "$OUT"
 
 echo "building velt (release) and the runtime..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 VELT="$TARGET/release/velt"
 
 # best_ms <expected-output-file> <command...>: prints the best time; fails on differing output.

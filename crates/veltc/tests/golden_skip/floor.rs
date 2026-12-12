@@ -17,7 +17,6 @@ use velt_build_cache::KeyHasher;
 const BELOW_VIR: &[(&str, &[&str])] = &[
     // The runtime the program links, and what it is built from.
     ("crates/velt_support", &[]),
-    ("crates/velt_rt", &[]),
     // The backends, and what they call: the VIR's types and helpers but lowering (whose output
     // the key holds), the CPU features but the hook table and std's modules (which the
     // optimizer and the std caches read before the key, whose objects it hashes).

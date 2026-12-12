@@ -4,7 +4,7 @@
 #
 #   bench/compile/perf_global_ab.sh BASE_TREE HEAD_TREE [WORK]
 #
-# Each tree must have `target/debug/velt` built (`cargo build -p veltc --bin velt -p velt_rt`).
+# Each tree must have `target/debug/velt` built (`cargo build -p veltc --bin velt`).
 # Rows: `velt build` of hello, of a program that only calls
 # `performance.now()` (which must not load the global), of the 10k-line application of the
 # build-speed yardstick (app.py), and `velt check` of every std module (all_std.velt).

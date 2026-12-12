@@ -80,8 +80,7 @@ pub fn other_os_reason(graph: &Graph, paths: &[String], full: bool) -> Option<St
 /// queue's runners only macOS runs. Code under `cfg(unix)` that does the same on both needs no
 /// entry: Linux checks it. A new file with a macOS branch needs one.
 pub(crate) const MACOS_PATHS: &[&str] = &[
-    // The runtime, in all its builds: kqueue, signals, thread and memory calls, dylib names.
-    "crates/velt_rt/",
+    // The archive native programs link: mimalloc built for each OS, the compiler helpers.
     "crates/velt_support/",
     // Linking and the toolchain: ld64, the SDK kit, the archives' target names.
     "crates/velt_link/",
