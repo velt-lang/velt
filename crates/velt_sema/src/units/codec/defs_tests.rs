@@ -55,10 +55,12 @@ pub(super) fn kept<'x>(info: &DefInfo<'x>, a: &'x Arena) -> DefInfo<'x> {
     let mut info = info.clone();
     match &mut info {
         DefInfo::Fn(f) => {
-            f.source = f.source.map(|s| match s {
-                FnSource::Decl(d) => FnSource::Decl(kept_node(d, a)),
-                FnSource::Default(s, b) => FnSource::Default(kept_node(s, a), kept_node(b, a)),
-            });
+            f.source = crate::units::codec::lazy_source::LazySource::ready(f.source.get().map(
+                |s| match s {
+                    FnSource::Decl(d) => FnSource::Decl(kept_node(d, a)),
+                    FnSource::Default(s, b) => FnSource::Default(kept_node(s, a), kept_node(b, a)),
+                },
+            ));
             f.extern_sig = f.extern_sig.map(|s| kept_node(s, a));
         }
         DefInfo::Adt(x) => {
@@ -66,7 +68,10 @@ pub(super) fn kept<'x>(info: &DefInfo<'x>, a: &'x Arena) -> DefInfo<'x> {
                 crate::units::codec::lazy_ast::LazyAst::ready(x.decl.get().map(|d| kept_node(d, a)))
         }
         DefInfo::Enum(x) => x.decl = x.decl.map(|d| kept_node(d, a)),
-        DefInfo::Iface(x) => x.decl = x.decl.map(|d| kept_node(d, a)),
+        DefInfo::Iface(x) => {
+            x.decl =
+                crate::units::codec::lazy_ast::LazyAst::ready(x.decl.get().map(|d| kept_node(d, a)))
+        }
         DefInfo::Global(g) => {
             g.src.ann = g.src.ann.map(|t| kept_node(t, a));
             g.src.init = g.src.init.map(|e| kept_node(e, a));

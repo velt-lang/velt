@@ -49,7 +49,7 @@ impl Ctx<'_> {
         if sigs.is_empty() {
             // From the declaration: before collection is finished its signature may not be
             // resolved yet (an interface's field).
-            let generic = match self.fn_info(d).source {
+            let generic = match self.fn_info(d).source.get() {
                 Some(FnSource::Decl(decl)) => !decl.sig.generics.is_empty(),
                 _ => false,
             };
@@ -99,7 +99,7 @@ impl Ctx<'_> {
     /// parameters (module docs).
     fn declared_sig_type(&mut self, d: DefId, span: Span) -> Option<TyId> {
         let f = self.fn_info(d);
-        let (module, Some(FnSource::Decl(decl))) = (f.module, f.source) else {
+        let (module, Some(FnSource::Decl(decl))) = (f.module, f.source.get()) else {
             return None;
         };
         let sig = &decl.sig;

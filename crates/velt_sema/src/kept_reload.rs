@@ -96,7 +96,7 @@ pub(crate) fn find_decl(cx: &Ctx, module: &str, name: &str) -> Result<DefId, Str
         .map(|i| DefId(i as u32))
         .find(|&d| {
             matches!(cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
-                && matches!(cx.fn_info(d).source,
+                && matches!(cx.fn_info(d).source.get(),
                     Some(crate::defs::FnSource::Decl(x)) if std::ptr::eq(x, decl))
         })
         .ok_or_else(|| format!("`{name}` has no definition"))

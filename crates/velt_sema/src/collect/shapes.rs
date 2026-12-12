@@ -312,7 +312,7 @@ fn push_field(cx: &mut Ctx, fields: &mut Vec<FieldInfo>, f: FieldInfo) {
 fn iface_shape(cx: &mut Ctx, d: DefId) {
     let info = cx.iface(d).expect("ICE: iface");
     let (decl, env) = (
-        info.decl.expect("ICE: iface decl"),
+        info.decl.get().expect("ICE: iface decl"),
         TyEnv::new(info.module, &info.generics.names),
     );
     let bounds = resolve_bounds(cx, &decl.generics, &env);

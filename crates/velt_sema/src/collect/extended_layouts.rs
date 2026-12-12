@@ -323,7 +323,7 @@ fn plain_extension(
     adt_of: &FxHashMap<DefId, DefId>,
 ) -> Option<(DefId, Vec<FieldInfo>)> {
     let i = cx.iface(iface)?;
-    let decl = i.decl?;
+    let decl = i.decl.get()?;
     if cx.scopes[i.module].is_std || i.generics.len() != 0 || decl.extends.len() != 1 {
         return None;
     }

@@ -171,7 +171,7 @@ fn shape_error(cx: &Ctx, owner: TyId, name: &str, kind: OpMethod, m: &MethodRef)
             "an operator method has plain parameters and runs synchronously: `{name}` cannot be async, a generator or an accessor"
         ));
     }
-    if let Some(FnSource::Decl(d)) = f.source {
+    if let Some(FnSource::Decl(d)) = f.source.get() {
         if d.sig
             .params
             .iter()

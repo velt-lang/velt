@@ -19,7 +19,7 @@ pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
     for &m in &g.members {
         let f = cx.fn_info(m);
         // Forwarders synthesized for async methods follow the convention of what they call.
-        if f.source.is_none() || f.is_async == g.promise {
+        if !f.source.is_some() || f.is_async == g.promise {
             continue;
         }
         // An abstract method never runs: a call through it rejects the promise of the override
@@ -154,7 +154,7 @@ fn cannot_be_async(cx: &mut Ctx, d: DefId, e: crate::hir::TyId, owner: &GroupOwn
 fn failing_member(cx: &mut Ctx, g: &Group, d: DefId) -> Option<(Span, String)> {
     let others = g.members.iter().filter(|&&m| m != d);
     for &m in std::iter::once(&d).chain(others) {
-        if cx.fn_info(m).source.is_none() {
+        if !cx.fn_info(m).source.is_some() {
             continue;
         }
         let Some(e) = member_final(cx, m) else {

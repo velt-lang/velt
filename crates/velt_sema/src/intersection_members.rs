@@ -284,7 +284,7 @@ impl Ctx<'_> {
                 fields,
                 methods: vec![],
                 parents: vec![],
-                decl: None,
+                decl: Default::default(),
             })),
         );
         let generic_part = renumber(self, part);

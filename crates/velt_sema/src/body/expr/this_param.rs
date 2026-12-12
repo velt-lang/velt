@@ -136,7 +136,7 @@ impl FnCx<'_, '_> {
         }
         let info = self.cx.fn_info(d);
         let this_ty = info.this.as_ref().map(|t| t.ty);
-        let decl = match info.source {
+        let decl = match info.source.get() {
             Some(crate::defs::FnSource::Decl(x)) => Some(x),
             _ => None,
         };

@@ -145,7 +145,7 @@ fn annotated_signature(cx: &Ctx, d: DefId) -> String {
         format!("<{}>", own.join(", "))
     };
     // As written where the declaration is at hand (`n: number`, not the resolved `f64`).
-    let written = match f.source {
+    let written = match f.source.get() {
         Some(FnSource::Decl(decl)) => Some(&decl.sig),
         Some(FnSource::Default(sig, _)) => Some(sig),
         None => None,

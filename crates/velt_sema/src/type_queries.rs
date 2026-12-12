@@ -260,7 +260,7 @@ impl Ctx<'_> {
             );
             return self.ty.error;
         }
-        let ast_params = match f.source {
+        let ast_params = match f.source.get() {
             Some(FnSource::Decl(decl)) => &decl.sig.params[..],
             Some(FnSource::Default(sig, _)) => &sig.params[..],
             // The declaration's own, which std's unit keeps (a stub of its module has no items).
@@ -350,7 +350,7 @@ impl Ctx<'_> {
     /// type allows no error, as one written out would). `None` for any other.
     fn declared_fn_type(&mut self, d: DefId) -> Option<TyId> {
         let f = self.fn_info(d);
-        let (module, Some(FnSource::Decl(decl))) = (f.module, f.source) else {
+        let (module, Some(FnSource::Decl(decl))) = (f.module, f.source.get()) else {
             return None;
         };
         let sig = &decl.sig;

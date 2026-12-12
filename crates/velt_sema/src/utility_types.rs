@@ -337,7 +337,7 @@ impl Ctx<'_> {
         let Some(i) = self.iface(iface).filter(|_| !stack.contains(&iface)) else {
             return vec![]; // a cycle is reported by `collect::iface_extends`
         };
-        let declared = i.decl.map_or(0, |d| d.fields.len());
+        let declared = i.decl.get().map_or(0, |d| d.fields.len());
         let parents = i.parents.clone();
         let own: Vec<ShapeField> = i.fields.iter().take(declared).map(shape_field).collect();
         stack.push(iface);

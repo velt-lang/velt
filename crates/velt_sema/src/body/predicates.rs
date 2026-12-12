@@ -356,7 +356,7 @@ impl FnCx<'_, '_> {
     fn predicate_of(&mut self, callee: &ast::Expr, asserts: bool) -> Option<(Option<TyId>, usize)> {
         let d = self.predicate_fn(callee)?;
         let (decl, module) = match &self.cx.info[d.0 as usize] {
-            DefInfo::Fn(f) => match f.source {
+            DefInfo::Fn(f) => match f.source.get() {
                 Some(FnSource::Decl(decl)) => (decl, f.module),
                 _ => return None,
             },

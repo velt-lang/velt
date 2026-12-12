@@ -121,7 +121,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
         match &cx.info[i] {
             DefInfo::Fn(f) => {
                 let (module, kind) = (f.module, f.kind);
-                let sig: &'m ast::FnSig = match (f.source, f.extern_sig) {
+                let sig: &'m ast::FnSig = match (f.source.get(), f.extern_sig) {
                     (Some(FnSource::Decl(decl)), _) => &decl.sig,
                     (None, Some(sig)) => sig,
                     _ => continue,

@@ -449,7 +449,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if f.state != BodyState::Unchecked {
         return;
     }
-    let Some(src) = f.source else {
+    let Some(src) = f.source.get() else {
         cx.fn_info_mut(def).state = BodyState::Done;
         return;
     };
@@ -707,7 +707,7 @@ impl FnCx<'_, '_> {
         for p in &f.params {
             // `mutable` is set when the body assigns or modifies the param (`mark_mutated`).
             let l = self.new_local(&p.name, p.ty, false, p.span, LocalKind::Param);
-            if let Some(crate::defs::FnSource::Decl(d)) = f.source {
+            if let Some(crate::defs::FnSource::Decl(d)) = f.source.get() {
                 let written = d.sig.params.iter().find(|q| q.name.name == p.name);
                 self.note_marks(l, written.map(|q| &q.ty), None);
             }

@@ -136,7 +136,7 @@ pub(crate) fn fn_placeholder<'m>(
             kind,
             FnKind::Extern | FnKind::Closure | FnKind::IfaceDefault
         ),
-        source: None,
+        source: crate::units::codec::lazy_source::LazySource::ready(None),
         state: BodyState::Unchecked,
         throw_srcs: vec![],
         declared_throws: None,
@@ -441,7 +441,7 @@ fn iface_info(m: usize, d: &ast::InterfaceDecl, qual: String) -> DefInfo<'_> {
         fields: vec![],
         methods: vec![],
         parents: vec![],
-        decl: Some(d),
+        decl: crate::units::codec::lazy_ast::LazyAst::ready(Some(d)),
     }))
 }
 

@@ -567,7 +567,7 @@ impl FnCx<'_, '_> {
             fields,
             methods: vec![],
             parents: vec![],
-            decl: None,
+            decl: Default::default(),
         };
         let d = self.cx.alloc_def(span, DefInfo::Iface(Box::new(info)));
         self.cx.literal_ifaces.insert(d);

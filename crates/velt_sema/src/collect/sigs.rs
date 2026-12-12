@@ -41,7 +41,7 @@ pub(super) fn resolve_def_sigs(cx: &mut Ctx, items: &ItemDefs) {
     for d in defs {
         match &cx.info[d.0 as usize] {
             DefInfo::Fn(f) => {
-                let (module, source) = (f.module, f.source);
+                let (module, source) = (f.module, f.source.get());
                 let sig = match source {
                     Some(FnSource::Decl(decl)) => &decl.sig,
                     _ => extern_sig(cx, d, module),
@@ -299,7 +299,7 @@ fn infers_ret(cx: &Ctx, d: DefId) -> bool {
     let key = f.name.rsplit('.').next().unwrap_or_default();
     matches!(f.kind, FnKind::Free | FnKind::Method | FnKind::Static)
         && !is_setter_key(key)
-        && super::ret_infer::returns_value(f.source)
+        && super::ret_infer::returns_value(f.source.get())
 }
 
 /// The result and error type of a function whose promise carries its errors (an async function,
@@ -569,7 +569,7 @@ fn ctor_def<'m>(cx: &mut Ctx<'m>, o: &Owner, c: &'m ast::FnDecl) -> DefId {
 fn iface_methods(cx: &mut Ctx, d: DefId) {
     let i = cx.iface(d).expect("ICE: iface");
     let (decl, module, qual, generics) = (
-        i.decl.expect("ICE: iface decl"),
+        i.decl.get().expect("ICE: iface decl"),
         i.module,
         i.qual_name.clone(),
         i.generics.clone(),

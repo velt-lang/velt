@@ -47,7 +47,7 @@ pub(crate) fn check_from(cx: &mut Ctx, from: crate::collect::Added) {
                 Some(x) => (a.module, &x.generics[..]),
                 None => continue,
             },
-            DefInfo::Iface(i) => match i.decl {
+            DefInfo::Iface(i) => match i.decl.get() {
                 Some(x) => (i.module, &x.generics[..]),
                 None => continue,
             },

@@ -71,7 +71,7 @@ impl FnCx<'_, '_> {
         if !matches!(self.cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_)) {
             return None;
         }
-        let Some(FnSource::Decl(decl)) = self.cx.fn_info(d).source else {
+        let Some(FnSource::Decl(decl)) = self.cx.fn_info(d).source.get() else {
             return None;
         };
         Some(decl_length(&decl.sig.params))
@@ -85,7 +85,7 @@ impl FnCx<'_, '_> {
             let ty = self.cx.ty.str_;
             return Some(self.mk(hir::ExprKind::Lit(hir::Lit::Str(name)), ty, span));
         }
-        let Some(FnSource::Decl(decl)) = f.source else {
+        let Some(FnSource::Decl(decl)) = f.source.get() else {
             return None;
         };
         let length = decl_length(&decl.sig.params);

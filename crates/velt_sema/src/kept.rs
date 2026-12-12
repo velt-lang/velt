@@ -467,7 +467,7 @@ impl KeptCheck {
             let mut defs = vec![];
             for (module, name) in edited {
                 let def = find_decl(&cx, module, name)?;
-                let Some(crate::defs::FnSource::Decl(old)) = cx.fn_info(def).source else {
+                let Some(crate::defs::FnSource::Decl(old)) = cx.fn_info(def).source.get() else {
                     return Err(format!("`{name}` is not a declared function"));
                 };
                 let m = cx.fn_info(def).module;

@@ -36,7 +36,7 @@ pub(crate) fn apply(cx: &mut Ctx, from: u32) {
         let DefInfo::Fn(f) = &cx.info[i] else {
             continue;
         };
-        let Some(FnSource::Decl(decl)) = f.source else {
+        let Some(FnSource::Decl(decl)) = f.source.get() else {
             continue;
         };
         if decl.sig.decorators.is_empty() {

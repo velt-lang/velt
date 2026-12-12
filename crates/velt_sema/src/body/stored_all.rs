@@ -112,7 +112,7 @@ impl Pass<'_, '_> {
         let info = self.cx.fn_info(*d);
         info.is_async
             && !info.is_async_gen
-            && matches!(info.source, Some(FnSource::Decl(f)) if !awaits(&f.body))
+            && matches!(info.source.get(), Some(FnSource::Decl(f)) if !awaits(&f.body))
             && args.iter().all(plain_arg)
     }
 }

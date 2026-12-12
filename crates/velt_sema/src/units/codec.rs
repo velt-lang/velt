@@ -36,6 +36,7 @@ mod hir_tests;
 #[cfg(test)]
 pub(crate) mod hook;
 pub(crate) mod lazy_ast;
+pub(crate) mod lazy_source;
 #[cfg(test)]
 mod lazy_tests;
 mod tables;

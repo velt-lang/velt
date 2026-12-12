@@ -43,7 +43,7 @@ pub(crate) fn find(cx: &mut Ctx, from: u32) {
         let Some(DefInfo::Fn(f)) = cx.info.get(d.0 as usize) else {
             continue;
         };
-        if let Some(FnSource::Decl(decl)) = f.source {
+        if let Some(FnSource::Decl(decl)) = f.source.get() {
             let mut v = Finder::default();
             walk_fn(decl, &mut v);
             if !v.0.is_empty() {

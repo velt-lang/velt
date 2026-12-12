@@ -588,7 +588,7 @@ impl Ctx<'_> {
             DefInfo::Iface(i) => (
                 i.generics.len(),
                 true,
-                i.decl.map(|x| (i.module, &x.generics[..])),
+                i.decl.get().map(|x| (i.module, &x.generics[..])),
             ),
             _ => {
                 self.value_as_type(name, t.span);

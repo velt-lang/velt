@@ -447,7 +447,7 @@ impl Ctx<'_> {
                 fields: vec![],
                 methods: vec![method],
                 parents: vec![],
-                decl: None,
+                decl: Default::default(),
             })),
         );
         self.generic_fns.made.insert(d, s.rest);
