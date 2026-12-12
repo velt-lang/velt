@@ -132,6 +132,7 @@ impl Ctx<'_> {
             .iter()
             .map(|t| self.generic_fn_form(t, &inner_env))
             .collect();
+        let ret_written: &ast::TypeExpr = ret;
         let ret = self.generic_fn_form(ret, &inner_env);
         // `<A extends any[]>(...args: A) => A`: reported, as for a function.
         if let (true, Some(t)) = (*rest, pts.last().copied()) {
@@ -161,7 +162,11 @@ impl Ctx<'_> {
         // Where it is written in a user module: the site of its interface's errors, if it is
         // the first spelling (`Ctx::generic_fn_type`).
         let user = self.scopes.get(env.module).is_some_and(|s| !s.is_std);
-        let site = (user && span != Span::DUMMY).then_some(span);
+        // A `Promise<T>` result written without `throws`: its promise site is the type's too,
+        // one set for what the type's functions throw and their promises reject with.
+        let promise_site = throws.is_none() && crate::throws::written_promise(ret_written);
+        let at = if promise_site { ret_written.span } else { span };
+        let site = (user && at != Span::DUMMY).then_some(at);
         let b = self.generic_fn_bounds(type_params, &inner_env);
         if [ret]
             .iter()
