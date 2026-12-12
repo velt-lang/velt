@@ -4,16 +4,16 @@ import { IoError } from "velt/io/error";
 import { unwrapIo } from "velt/native/result";
 import { checkIo } from "velt/native/status";
 import {
-  velt_rt_child_close,
-  velt_rt_child_close_stdin,
-  velt_rt_child_exit_code,
-  velt_rt_child_kill,
-  velt_rt_child_pid,
-  velt_rt_child_read,
-  velt_rt_child_read_string,
-  velt_rt_child_spawn,
-  velt_rt_child_wait,
-  velt_rt_child_write,
+  childClose,
+  childCloseStdin,
+  childExitCode,
+  childKill,
+  childPid,
+  childRead,
+  childReadString,
+  childSpawn,
+  childWait,
+  childWrite,
 } from "#child-rt";
 import { startedOr } from "velt/process/child/spawn_error";
 import { SpawnOptions } from "velt/process/child/spawn_options";
@@ -50,32 +50,32 @@ export struct ChildProcess {
 
   /** Writes to stdin (spawned with `stdin: "pipe"`); resolves once everything is written. */
   async write(data: string): Promise<void> {
-    checkIo(await velt_rt_child_write(this.handle, data));
+    checkIo(await childWrite(this.handle, data));
   }
 
   /** Closes stdin: the program reads end of input. */
   async closeStdin(): Promise<void> {
-    checkIo(await velt_rt_child_close_stdin(this.handle));
+    checkIo(await childCloseStdin(this.handle));
   }
 
   /** The next chunk of stdout as text ("" = end of output); requires `stdout: "pipe"`. */
   async readStdout(max: u64 = 0): Promise<string> {
-    return unwrapIo(await velt_rt_child_read_string(this.handle, 1, max));
+    return unwrapIo(await childReadString(this.handle, 1, max));
   }
 
   /** The next chunk of stderr as text ("" = end of output); requires `stderr: "pipe"`. */
   async readStderr(max: u64 = 0): Promise<string> {
-    return unwrapIo(await velt_rt_child_read_string(this.handle, 2, max));
+    return unwrapIo(await childReadString(this.handle, 2, max));
   }
 
   /** The next 1..max bytes of stdout (empty = end of output; `max` 0 = up to 64 KiB). */
   async readStdoutBytes(max: u64 = 0): Promise<u8[]> {
-    return unwrapIo(await velt_rt_child_read(this.handle, 1, max));
+    return unwrapIo(await childRead(this.handle, 1, max));
   }
 
   /** The next 1..max bytes of stderr (empty = end of output). */
   async readStderrBytes(max: u64 = 0): Promise<u8[]> {
-    return unwrapIo(await velt_rt_child_read(this.handle, 2, max));
+    return unwrapIo(await childRead(this.handle, 2, max));
   }
 
   /**
@@ -83,12 +83,12 @@ export struct ChildProcess {
    * Windows code such as 0xC0000005).
    */
   async wait(): Promise<i64> {
-    return (unwrapIo(await velt_rt_child_wait(this.handle)) as u32) as i64;
+    return (unwrapIo(await childWait(this.handle)) as u32) as i64;
   }
 
   /** The exit code if the program has finished, else null. */
   get exitCode(): i64 | null {
-    const code = velt_rt_child_exit_code(this.handle);
+    const code = childExitCode(this.handle);
     return code < 0 ? null : code;
   }
 
@@ -97,12 +97,12 @@ export struct ChildProcess {
    * every signal terminates the process. Does nothing once the program has finished.
    */
   kill(signal: string = "SIGTERM") {
-    checkIo(velt_rt_child_kill(this.handle, signalNumber(signal)));
+    checkIo(childKill(this.handle, signalNumber(signal)));
   }
 
   /** Releases the handle (operations in flight finish first; the program keeps running). */
   close() {
-    velt_rt_child_close(this.handle);
+    childClose(this.handle);
   }
 }
 
@@ -110,6 +110,6 @@ export struct ChildProcess {
 export function spawn(program: string, args: string[] = [], opts: SpawnOptions = {}): ChildProcess {
   const stdio = stdioBits(opts.stdin, 0) | stdioBits(opts.stdout, 2) | stdioBits(opts.stderr, 4);
   const spec = specOf(program, args, opts.cwd, opts.env, opts.clearEnv ?? false, stdio);
-  const handle = startedOr(velt_rt_child_spawn(spec), program, args, false);
-  return { pid: velt_rt_child_pid(handle), handle: handle };
+  const handle = startedOr(childSpawn(spec), program, args, false);
+  return { pid: childPid(handle), handle: handle };
 }

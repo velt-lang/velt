@@ -28,115 +28,101 @@ function noStreamStatus(): IoStatus {
 }
 
 /** No supervisor hands a socket over here: fails with `ENOTSUP`. */
-export async function velt_rt_tcp_listen(addr: string): Promise<IoResult<u64>> {
+export async function tcpListen(addr: string): Promise<IoResult<u64>> {
   return noNetwork<u64>(0);
 }
 
 /** No listener exists in this build. */
-export function velt_rt_tcp_listener_port(l: u64): u32 {
+export function tcpListenerPort(l: u64): u32 {
   return 0;
 }
 
 /** Nothing to close: no listener in this build. */
-export function velt_rt_tcp_listener_close(l: u64) {}
+export function tcpListenerClose(l: u64) {}
 
 /** Fails with `ENOTSUP`: no listener in this build. */
-export async function velt_rt_tcp_accept(l: u64): Promise<IoResult<u64>> {
+export async function tcpAccept(l: u64): Promise<IoResult<u64>> {
   return { code: UNSUPPORTED, message: "accept: no sockets on this OS", value: 0 };
 }
 
-export async function velt_rt_tcp_connect(addr: string): Promise<IoResult<u64>> {
+export async function tcpConnect(addr: string): Promise<IoResult<u64>> {
   return noNetwork<u64>(0);
 }
 
-export async function velt_rt_tcp_read(s: u64, max: u64): Promise<IoResult<u8[]>> {
+export async function tcpRead(s: u64, max: u64): Promise<IoResult<u8[]>> {
   return noStream<u8[]>([]);
 }
 
-export async function velt_rt_tcp_read_string(s: u64, max: u64): Promise<IoResult<string>> {
+export async function tcpReadString(s: u64, max: u64): Promise<IoResult<string>> {
   return noStream<string>("");
 }
 
-export async function velt_rt_tcp_write(s: u64, data: string): Promise<IoStatus> {
+export async function tcpWrite(s: u64, data: string): Promise<IoStatus> {
   return noStreamStatus();
 }
 
-export async function velt_rt_tcp_write_bytes(s: u64, data: u8[]): Promise<IoStatus> {
+export async function tcpWriteBytes(s: u64, data: u8[]): Promise<IoStatus> {
   return noStreamStatus();
 }
 
 /** Writes nothing (the next `write` reports the error). */
-export function velt_rt_tcp_try_write(s: u64, data: u8[]): u64 {
+export function tcpTryWrite(s: u64, data: u8[]): u64 {
   return 0;
 }
 
-export function velt_rt_tcp_try_read_into(s: u64, data: u8[], start: u64, end: u64): IoResult<i64> {
+export function tcpTryReadInto(s: u64, data: u8[], start: u64, end: u64): IoResult<i64> {
   return noStream<i64>(0);
 }
 
-export async function velt_rt_tcp_readable(s: u64): Promise<IoStatus> {
+export async function tcpReadable(s: u64): Promise<IoStatus> {
   return noStreamStatus();
 }
 
-export function velt_rt_tcp_write_later(s: u64, data: string): IoResult<u64> {
+export function tcpWriteLater(s: u64, data: string): IoResult<u64> {
   return noStream<u64>(0);
 }
 
-export function velt_rt_tcp_write_later_range(
-  s: u64,
-  data: u8[],
-  start: u64,
-  end: u64,
-): IoResult<u64> {
+export function tcpWriteLaterRange(s: u64, data: u8[], start: u64, end: u64): IoResult<u64> {
   return noStream<u64>(0);
 }
 
-export async function velt_rt_tcp_drained(s: u64, max: u64): Promise<IoStatus> {
+export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
   return noStreamStatus();
 }
 
-export async function velt_rt_tcp_readable_within(
-  s: u64,
-  ms: i64,
-  signal: u64,
-): Promise<IoResult<u8>> {
+export async function tcpReadableWithin(s: u64, ms: i64, signal: u64): Promise<IoResult<u8>> {
   return noStream<u8>(0);
 }
 
-export async function velt_rt_tcp_write_range(
-  s: u64,
-  data: u8[],
-  start: u64,
-  end: u64,
-): Promise<IoStatus> {
+export async function tcpWriteRange(s: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {
   return noStreamStatus();
 }
 
 /** Writes nothing (the next `write` reports the error). */
-export function velt_rt_tcp_try_write_range(s: u64, data: u8[], start: u64, end: u64): u64 {
+export function tcpTryWriteRange(s: u64, data: u8[], start: u64, end: u64): u64 {
   return 0;
 }
 
-export function velt_rt_tcp_shutdown(s: u64): IoStatus {
+export function tcpShutdown(s: u64): IoStatus {
   return noStreamStatus();
 }
 
-export function velt_rt_tcp_peer_addr(s: u64): string {
+export function tcpPeerAddr(s: u64): string {
   return "";
 }
 
-export function velt_rt_tcp_abort(s: u64) {}
+export function tcpAbort(s: u64) {}
 
-export function velt_rt_tcp_close(s: u64) {}
+export function tcpClose(s: u64) {}
 
-export function velt_rt_tcp_park(s: u64, key: string) {}
+export function tcpPark(s: u64, key: string) {}
 
-export function velt_rt_tcp_unpark(key: string, settled: u32): u64 {
+export function tcpUnpark(key: string, settled: u32): u64 {
   return 0;
 }
 
 /** Fails as the listener does: no sockets, so no TLS either. */
-export async function velt_rt_tcp_listen_tls(
+export async function tcpListenTls(
   addr: string,
   cert: string,
   key: string,
@@ -146,12 +132,12 @@ export async function velt_rt_tcp_listen_tls(
 }
 
 /** The protocol ALPN chose: none, as no stream of this build is TLS. */
-export async function velt_rt_tcp_alpn(s: u64): Promise<IoResult<string>> {
+export async function tcpAlpn(s: u64): Promise<IoResult<string>> {
   return { code: 0, message: "", value: "" };
 }
 
 /** Fails as the connection does: no sockets, so no TLS either. */
-export async function velt_rt_tcp_connect_tls(
+export async function tcpConnectTls(
   addr: string,
   serverName: string,
   ca: string,

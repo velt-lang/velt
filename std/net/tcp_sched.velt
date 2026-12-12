@@ -49,7 +49,7 @@ function devHandover(): bool {
   return socket !== undefined && socket.length > 0;
 }
 
-export async function velt_rt_tcp_listen(addr: string): Promise<IoResult<u64>> {
+export async function tcpListen(addr: string): Promise<IoResult<u64>> {
   if (!io.supported()) {
     return { code: 12, message: `listen: no sockets on this OS`, value: 0 };
   }
@@ -78,14 +78,12 @@ async function handedOver(addr: string): Promise<IoResult<u64>> {
   }
 }
 
-export function velt_rt_tcp_listener_port(l: u64): u32 {
+export function tcpListenerPort(l: u64): u32 {
   // A TLS listener's socket is a plain listener of ours.
-  return stdUsed("reactorTls") && isTls(l)
-    ? velt_rt_tcp_listener_port(tlsOps.listenerFd(l))
-    : fs.portOf(l);
+  return stdUsed("reactorTls") && isTls(l) ? tcpListenerPort(tlsOps.listenerFd(l)) : fs.portOf(l);
 }
 
-export function velt_rt_tcp_listener_close(l: u64) {
+export function tcpListenerClose(l: u64) {
   if (stdUsed("reactorTls") && isTls(l)) {
     tlsOps.closeListener(l);
   } else {
@@ -114,28 +112,28 @@ export function connectionsSpread(): bool {
   return !schedStays();
 }
 
-export async function velt_rt_tcp_accept(l: u64): Promise<IoResult<u64>> {
+export async function tcpAccept(l: u64): Promise<IoResult<u64>> {
   return stdUsed("reactorTls") && isTls(l) ? await tlsOps.accept(l) : await fa.accept(l);
 }
 
-export async function velt_rt_tcp_connect(addr: string): Promise<IoResult<u64>> {
+export async function tcpConnect(addr: string): Promise<IoResult<u64>> {
   if (!io.supported()) {
     return { code: 12, message: `connect: no sockets on this OS`, value: 0 };
   }
   return await fs.connect(addr);
 }
 
-export async function velt_rt_tcp_read(s: u64, max: u64): Promise<IoResult<u8[]>> {
+export async function tcpRead(s: u64, max: u64): Promise<IoResult<u8[]>> {
   return stdUsed("reactorTls") && isTls(s) ? await tlsOps.read(s, max) : await fio.read(s, max);
 }
 
-export async function velt_rt_tcp_read_string(s: u64, max: u64): Promise<IoResult<string>> {
+export async function tcpReadString(s: u64, max: u64): Promise<IoResult<string>> {
   return stdUsed("reactorTls") && isTls(s)
     ? await tlsOps.readString(s, max)
     : await fio.readString(s, max);
 }
 
-export async function velt_rt_tcp_write(s: u64, data: string): Promise<IoStatus> {
+export async function tcpWrite(s: u64, data: string): Promise<IoStatus> {
   if (stdUsed("reactorTls") && isTls(s)) {
     const b = utf8Encode(data);
     return await tlsOps.writeRange(s, b, 0, b.length as u64);
@@ -143,31 +141,31 @@ export async function velt_rt_tcp_write(s: u64, data: string): Promise<IoStatus>
   return await fio.writeText(s, data);
 }
 
-export async function velt_rt_tcp_write_bytes(s: u64, data: u8[]): Promise<IoStatus> {
+export async function tcpWriteBytes(s: u64, data: u8[]): Promise<IoStatus> {
   // One expression: a branch the compiler leaves out moves `data` in no drop flag.
   return stdUsed("reactorTls") && isTls(s)
     ? await tlsOps.writeRange(s, data, 0, data.length as u64)
     : await fio.writeRange(s, data, 0, data.length as u64);
 }
 
-export function velt_rt_tcp_try_write(s: u64, data: u8[]): u64 {
+export function tcpTryWrite(s: u64, data: u8[]): u64 {
   if (stdUsed("reactorTls") && isTls(s)) {
     return tlsOps.tryWriteRange(s, data, 0, data.length as u64);
   }
   return fio.tryWriteRange(s, data, 0, data.length as u64);
 }
 
-export function velt_rt_tcp_try_read_into(s: u64, data: u8[], start: u64, end: u64): IoResult<i64> {
+export function tcpTryReadInto(s: u64, data: u8[], start: u64, end: u64): IoResult<i64> {
   return stdUsed("reactorTls") && isTls(s)
     ? tlsOps.tryReadInto(s, data, start, end)
     : fio.tryReadInto(s, data, start, end);
 }
 
-export async function velt_rt_tcp_readable(s: u64): Promise<IoStatus> {
+export async function tcpReadable(s: u64): Promise<IoStatus> {
   return stdUsed("reactorTls") && isTls(s) ? await tlsOps.readable(s) : await fio.readable(s);
 }
 
-export function velt_rt_tcp_write_later(s: u64, data: string): IoResult<u64> {
+export function tcpWriteLater(s: u64, data: string): IoResult<u64> {
   if (stdUsed("reactorTls") && isTls(s)) {
     const b = utf8Encode(data);
     return tlsOps.writeLaterRange(s, b, 0, b.length as u64);
@@ -175,25 +173,20 @@ export function velt_rt_tcp_write_later(s: u64, data: string): IoResult<u64> {
   return fio.writeLaterText(s, data);
 }
 
-export function velt_rt_tcp_write_later_range(
-  s: u64,
-  data: u8[],
-  start: u64,
-  end: u64,
-): IoResult<u64> {
+export function tcpWriteLaterRange(s: u64, data: u8[], start: u64, end: u64): IoResult<u64> {
   if (stdUsed("reactorTls") && isTls(s)) {
     return tlsOps.writeLaterRange(s, data, start, end);
   }
   return fio.writeLaterRange(s, data, start, end);
 }
 
-export async function velt_rt_tcp_drained(s: u64, max: u64): Promise<IoStatus> {
+export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
   return stdUsed("reactorTls") && isTls(s)
     ? await tlsOps.drained(s, max)
     : await fio.drained(s, max);
 }
 
-// `velt_rt_tcp_readable_within` of TLS stream `s`: readable when a `tryRead` would find something.
+// `tcpReadableWithin` of TLS stream `s`: readable when a `tryRead` would find something.
 // A readable socket may hold part of a record, or its wait end on a used event (a re-armed poll),
 // so the stream is asked again after each wait, which repeats until the time runs out.
 async function tlsReadableWithin(s: u64, ms: i64, signal: u64): Promise<IoResult<u8>> {
@@ -208,18 +201,14 @@ async function tlsReadableWithin(s: u64, ms: i64, signal: u64): Promise<IoResult
     if (fd.value == 0 || (ms == 0 && waited) || (ms > 0 && left <= 0)) {
       return fs.value(fd.value == 0 ? 1 : 0);
     }
-    const r = await velt_rt_tcp_readable_within(fd.value, left, signal);
+    const r = await tcpReadableWithin(fd.value, left, signal);
     if (r.code !== 0 || r.value == 0) {
       return r;
     }
   }
 }
 
-export async function velt_rt_tcp_readable_within(
-  s: u64,
-  ms: i64,
-  signal: u64,
-): Promise<IoResult<u8>> {
+export async function tcpReadableWithin(s: u64, ms: i64, signal: u64): Promise<IoResult<u8>> {
   if (stdUsed("reactorTls") && isTls(s)) {
     return await tlsReadableWithin(s, ms, signal);
   }
@@ -242,40 +231,35 @@ export async function velt_rt_tcp_readable_within(
   return await within;
 }
 
-export async function velt_rt_tcp_write_range(
-  s: u64,
-  data: u8[],
-  start: u64,
-  end: u64,
-): Promise<IoStatus> {
+export async function tcpWriteRange(s: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {
   return stdUsed("reactorTls") && isTls(s)
     ? await tlsOps.writeRange(s, data, start, end)
     : await fio.writeRange(s, data, start, end);
 }
 
-export function velt_rt_tcp_try_write_range(s: u64, data: u8[], start: u64, end: u64): u64 {
+export function tcpTryWriteRange(s: u64, data: u8[], start: u64, end: u64): u64 {
   return stdUsed("reactorTls") && isTls(s)
     ? tlsOps.tryWriteRange(s, data, start, end)
     : fio.tryWriteRange(s, data, start, end);
 }
 
-export function velt_rt_tcp_shutdown(s: u64): IoStatus {
+export function tcpShutdown(s: u64): IoStatus {
   return stdUsed("reactorTls") && isTls(s) ? tlsOps.shutdown(s) : fio.shutdown(s);
 }
 
-export function velt_rt_tcp_peer_addr(s: u64): string {
-  return stdUsed("reactorTls") && isTls(s) ? velt_rt_tcp_peer_addr(tlsOps.fdOf(s)) : fs.peerOf(s);
+export function tcpPeerAddr(s: u64): string {
+  return stdUsed("reactorTls") && isTls(s) ? tcpPeerAddr(tlsOps.fdOf(s)) : fs.peerOf(s);
 }
 
-export function velt_rt_tcp_abort(s: u64) {
+export function tcpAbort(s: u64) {
   if (stdUsed("reactorTls") && isTls(s)) {
-    velt_rt_tcp_abort(tlsOps.fdOf(s));
+    tcpAbort(tlsOps.fdOf(s));
   } else {
     fio.abort(s);
   }
 }
 
-export function velt_rt_tcp_close(s: u64) {
+export function tcpClose(s: u64) {
   if (stdUsed("reactorTls") && isTls(s)) {
     tlsOps.close(s);
   } else {
@@ -283,7 +267,7 @@ export function velt_rt_tcp_close(s: u64) {
   }
 }
 
-export async function velt_rt_tcp_listen_tls(
+export async function tcpListenTls(
   addr: string,
   cert: string,
   key: string,
@@ -296,7 +280,7 @@ export async function velt_rt_tcp_listen_tls(
   }
   // Under `velt dev` the supervisor keeps the listener, as for `listen`: the plain listener it
   // hands over, on the reactor, with the TLS server in Velt on its streams.
-  const plain = await velt_rt_tcp_listen(addr);
+  const plain = await tcpListen(addr);
   if (plain.code !== 0) {
     return plain;
   }
@@ -307,22 +291,22 @@ export async function velt_rt_tcp_listen_tls(
   return ours;
 }
 
-export async function velt_rt_tcp_alpn(s: u64): Promise<IoResult<string>> {
+export async function tcpAlpn(s: u64): Promise<IoResult<string>> {
   // A TLS stream is the Velt client's or server's (`isTls`), on a socket of either kind.
   return stdUsed("reactorTls") && isTls(s) ? await tlsOps.alpn(s) : fs.value("");
 }
 
 /** Keeps idle stream `s` in `fetch`'s keep-alive pool under `key` (std/net/tcp_sched_pool.velt). */
-export function velt_rt_tcp_park(s: u64, key: string) {
+export function tcpPark(s: u64, key: string) {
   parkStream(s, key);
 }
 
 /** A usable idle stream of `key` from the pool, or 0 (std/net/tcp_sched_pool.velt). */
-export function velt_rt_tcp_unpark(key: string, settled: u32): u64 {
+export function tcpUnpark(key: string, settled: u32): u64 {
   return unparkStream(key, settled);
 }
 
-export async function velt_rt_tcp_connect_tls(
+export async function tcpConnectTls(
   addr: string,
   serverName: string,
   ca: string,

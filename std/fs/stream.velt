@@ -13,7 +13,7 @@ import { unwrapIo } from "velt/native/result";
 import { FileReader } from "velt/fs/file_reader";
 import { FileWriter } from "velt/fs/file_writer";
 import { OpenReadOptions } from "velt/fs/open_read_options";
-import { velt_rt_fs_open_read, velt_rt_fs_open_read_range, velt_rt_fs_open_write } from "#fs-rt";
+import { fsOpenRead, fsOpenReadRange, fsOpenWrite } from "#fs-rt";
 import { checkPathArg } from "velt/fs/path_arg";
 import { streamError, streamPath } from "#fs-stream-path";
 
@@ -29,12 +29,12 @@ export async function openRead(path: string, opts: OpenReadOptions = {}): Promis
   const opened = streamPath(path);
   try {
     if (opts.start == undefined && opts.end == undefined) {
-      return { handle: unwrapIo(await velt_rt_fs_open_read(opened)) };
+      return { handle: unwrapIo(await fsOpenRead(opened)) };
     }
     // The runtime's "to the end of the file" is the largest u64, a byte no file has.
     const start = opts.start ?? 0;
     const end = opts.end ?? (-1 as u64);
-    return { handle: unwrapIo(await velt_rt_fs_open_read_range(opened, start, end)) };
+    return { handle: unwrapIo(await fsOpenReadRange(opened, start, end)) };
   } catch (e) {
     throw streamError(e, opened, path);
   }
@@ -45,7 +45,7 @@ export async function openWrite(path: string, opts: OpenWriteOptions = {}): Prom
   checkPathArg(path);
   const opened = streamPath(path);
   try {
-    return { handle: unwrapIo(await velt_rt_fs_open_write(opened, opts.append ?? false)) };
+    return { handle: unwrapIo(await fsOpenWrite(opened, opts.append ?? false)) };
   } catch (e) {
     throw streamError(e, opened, path);
   }

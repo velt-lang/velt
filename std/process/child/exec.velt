@@ -5,7 +5,7 @@ import { startedOr } from "velt/process/child/spawn_error";
 import { platform } from "velt/os/machine";
 import { ExecOptions } from "velt/process/child/exec_options";
 import { ExecResult } from "velt/process/child/exec_result";
-import { resultOf, velt_rt_child_output } from "#child-rt";
+import { resultOf, childOutput } from "#child-rt";
 import { outputSync } from "#exec-sync";
 import { specOf } from "velt/process/child/spec";
 import { arrayRemove } from "velt/lang/intrinsics";
@@ -17,7 +17,7 @@ export async function exec(
   opts: ExecOptions = {},
 ): Promise<ExecResult> {
   const spec = specOf(program, args, opts.cwd, opts.env, opts.clearEnv ?? false, 0);
-  const out = await velt_rt_child_output(spec, opts.input ?? "");
+  const out = await childOutput(spec, opts.input ?? "");
   return resultOf(startedOr(out, program, args, false));
 }
 
