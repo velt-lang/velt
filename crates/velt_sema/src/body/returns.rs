@@ -440,7 +440,12 @@ impl FnCx<'_, '_> {
         // `return log.push(s)` gives nothing here.
         self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
+        // A narrowed module variable returned (`x = 1; return x;`) gives its payload, as
+        // TypeScript infers the result: checked where it is read.
+        let mark = self.payload_spans.len();
+        self.mark_value(e, false);
         let h = self.expr(e, hint, Want::Move);
+        self.payload_spans.truncate(mark);
         self.cx.rec.in_return = outer;
         let (ty, promise) = match self.promise_value(h.ty) {
             Some(t) => {
