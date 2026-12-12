@@ -102,22 +102,7 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
             continue;
         }
         let def = match &cx.info[i] {
-            DefInfo::Fn(f) => Some(Def::ExternFn(ExternFnDef {
-                // A decorator's is qualified, as a function's: the name lowering finds the
-                // decorators the compiler acts on by (hir_encodings.md "Decorators").
-                name: match crate::decorators::decl_of(f) {
-                    Some(_) => format!("{}::{}", cx.modules[f.module].path, f.name),
-                    None => f.name.clone(),
-                },
-                symbol: f.name.clone(),
-                params: f.params.iter().map(|p| p.ty).collect(),
-                ret: f.ret,
-                is_async: f.is_async,
-                host: f.host.clone(),
-                c: f.c.clone(),
-                is_decorator: crate::decorators::decl_of(f).is_some(),
-                span: f.span,
-            })),
+            DefInfo::Fn(_) | DefInfo::Global(_) => fixed_def(cx, i),
             DefInfo::Adt(_) => {
                 let mut a = adt_def(cx, d, &mut memo);
                 if a.kind == hir::AdtKind::Class && !crate::body::lazy_std::exists(cx, d) {
@@ -127,18 +112,6 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
             }
             DefInfo::Enum(_) => Some(Def::Enum(enum_def(cx, d))),
             DefInfo::Iface(_) => Some(Def::Interface(iface_def(cx, d))),
-            DefInfo::Global(g) => g.init.clone().map(|init| {
-                Def::Global(GlobalDef {
-                    name: g.qual_name.clone(),
-                    ty: g.ty,
-                    init,
-                    span: g.span,
-                    is_slot: false,
-                    c_const: g.c_const.map(|ty| CConst { ty, value: None }),
-                    c_global: g.c_global.clone(),
-                    weak: g.weak,
-                })
-            }),
         };
         cx.defs[i] = def;
     }
@@ -157,6 +130,43 @@ fn without_values(a: &mut AdtDef) {
     a.vtable.clear();
     (a.ctor, a.dispose) = (None, None);
     (a.to_string, a.to_json, a.inspect) = (None, None, None);
+}
+
+/// The definition of declared function or constant `i` that has no body (`None` for one without
+/// a value), which depends on its record alone: std's unit keeps it built (`units::finish_std`),
+/// so a check by units doesn't decode the record.
+pub(crate) fn fixed_def(cx: &Ctx, i: usize) -> Option<Def> {
+    match &cx.info[i] {
+        DefInfo::Fn(f) => Some(Def::ExternFn(ExternFnDef {
+            // A decorator's is qualified, as a function's: the name lowering finds the
+            // decorators the compiler acts on by (hir_encodings.md "Decorators").
+            name: match crate::decorators::decl_of(f) {
+                Some(_) => format!("{}::{}", cx.modules[f.module].path, f.name),
+                None => f.name.clone(),
+            },
+            symbol: f.name.clone(),
+            params: f.params.iter().map(|p| p.ty).collect(),
+            ret: f.ret,
+            is_async: f.is_async,
+            host: f.host.clone(),
+            c: f.c.clone(),
+            is_decorator: crate::decorators::decl_of(f).is_some(),
+            span: f.span,
+        })),
+        DefInfo::Global(g) => g.init.clone().map(|init| {
+            Def::Global(GlobalDef {
+                name: g.qual_name.clone(),
+                ty: g.ty,
+                init,
+                span: g.span,
+                is_slot: false,
+                c_const: g.c_const.map(|ty| CConst { ty, value: None }),
+                c_global: g.c_global.clone(),
+                weak: g.weak,
+            })
+        }),
+        _ => None,
+    }
 }
 
 /// The `hir::InterfaceDef` of interface `d` (fields become getter slots after the methods, and

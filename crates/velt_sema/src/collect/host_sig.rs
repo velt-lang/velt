@@ -241,8 +241,17 @@ pub(crate) fn same_imports(cx: &mut Ctx) {
     type Sig = (Vec<TyId>, TyId, Vec<HostTy>, HostTy);
     let mut seen: rustc_hash::FxHashMap<(String, String), Sig> = Default::default();
     let mut errors = vec![];
-    for info in &cx.info {
-        let crate::defs::DefInfo::Fn(f) = info else {
+    // By units, std's own host functions as its unit lists them (reading every record decodes
+    // it), then the app's.
+    let all: Vec<usize> = match cx.units_stage {
+        crate::units::Stage::App => (cx.unit_sums.host_fns.iter())
+            .map(|d| d.0 as usize)
+            .chain(cx.unit_base as usize..cx.info.len())
+            .collect(),
+        _ => (0..cx.info.len()).collect(),
+    };
+    for i in all {
+        let crate::defs::DefInfo::Fn(f) = &cx.info[i] else {
             continue;
         };
         let Some(h) = &f.host else { continue };

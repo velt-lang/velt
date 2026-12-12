@@ -122,6 +122,9 @@ pub struct Summaries {
     /// Whether the unit declares a generated function (`Ctx::has_generated_fns`, which then needs
     /// not read every one of its definitions).
     pub(crate) generated_fns: bool,
+    /// The unit's host functions (declared with `@host`), for the app's check that each is
+    /// declared with the same types everywhere (`collect::host_sig::same_imports`).
+    pub(crate) host_fns: Vec<crate::hir::DefId>,
 }
 
 /// The code of a unit that uses something a program pays for when its own code, or std code it
@@ -182,7 +185,7 @@ codec::structs! {
         json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
         declared_modes, declared_now, trap_sites, copies, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
-        generated_fns,
+        generated_fns, host_fns,
     }
     Users { fns, outside, }
 }
@@ -292,8 +295,23 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.places = cx.info.iter().map(place).collect();
     cx.unit_sums.slots = slots(cx);
     cx.std_stubs = std_stubs(cx);
-    cx.unit_sums.generated_fns = (cx.info.iter())
-        .any(|d| matches!(d, crate::defs::DefInfo::Fn(f) if f.generator.is_some()));
+    // Its declared functions and constants as `finalize::build_defs` makes them, which depends
+    // on their records alone: built here, the app's stage reads none of the records.
+    for i in 0..cx.info.len() {
+        let fixed = matches!(
+            cx.info[i],
+            crate::defs::DefInfo::Fn(_) | crate::defs::DefInfo::Global(_)
+        );
+        if fixed && cx.defs[i].is_none() {
+            cx.defs[i] = crate::finalize::fixed_def(cx, i);
+        }
+    }
+    cx.unit_sums.host_fns = (0..cx.info.len())
+        .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
+        .map(|i| crate::hir::DefId(i as u32))
+        .collect();
+    cx.unit_sums.generated_fns =
+        (cx.info.iter()).any(|d| matches!(d, crate::defs::DefInfo::Fn(f) if f.generator.is_some()));
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     codec::unit::clear_memos(cx);
