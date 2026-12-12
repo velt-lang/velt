@@ -93,7 +93,7 @@ impl FnCx<'_, '_> {
             Test::Enum(d) => self.enum_truthy(h, d),
             Test::Const(c) => self.then_const(h, c),
             Test::Object if self.may_hold_nothing(h.ty) => self.generic_truthy(h),
-            Test::Object => self.then_const(h, true),
+            Test::Object => self.object_truthy(h),
             Test::Generic => self.generic_truthy(h),
             Test::Dynamic => self.intrinsic(Intrinsic::AnyTruthy, vec![h], b, span),
             Test::Rejected => {
@@ -310,14 +310,14 @@ impl FnCx<'_, '_> {
     }
 
     /// `h` evaluated for its effects (a place is not), then the constant `c`.
-    fn then_const(&mut self, h: hir::Expr, c: bool) -> hir::Expr {
+    pub(super) fn then_const(&mut self, h: hir::Expr, c: bool) -> hir::Expr {
         let span = h.span;
         let value = self.bool_const(c, span);
         self.after_effects(h, value)
     }
 
     /// `{ h; value }`; just `value` when evaluating `h` has no effect.
-    fn after_effects(&mut self, h: hir::Expr, value: hir::Expr) -> hir::Expr {
+    pub(super) fn after_effects(&mut self, h: hir::Expr, value: hir::Expr) -> hir::Expr {
         if crate::ctor_reads::folds_away(self.cx, &h) || matches!(h.kind, H::Lit(_)) {
             return value;
         }
@@ -435,7 +435,7 @@ impl FnCx<'_, '_> {
             // user wants it, like `(a)`: taken over only by a user that keeps the value. One
             // that reads it where it is (`(a || b).length`, an argument that is borrowed)
             // leaves `a` its owner's, who drops it.
-            self.scoped(&facts, |s| s.expr(rhs, Some(l.ty), Want::Move));
+            let r = self.scoped(&facts, |s| s.expr(rhs, Some(l.ty), Want::Move));
             let mut l = l;
             match want {
                 Want::Move => self.force_move(&mut l),
@@ -445,13 +445,13 @@ impl FnCx<'_, '_> {
                 }
                 Want::BorrowMut => {}
             }
-            return l;
+            return self.object_or(l, r);
         }
         let r = self.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move));
         if test == Test::Object {
             // `a && b` on an object is `b`, after `a`, which is only tested.
             self.array_used_in_place(&l);
-            return self.after_effects(l, r);
+            return self.object_and(l, r);
         }
         let bool_left = test == Test::Bool || matches!(test, Test::Option(p) if p == b);
         if bool_left && (r.ty == b || self.test_of(r.ty) == Test::Bool) {
