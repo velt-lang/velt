@@ -377,6 +377,13 @@ impl FnCx<'_, '_> {
         Some(self.with_temps_value(stmts, out))
     }
 
+    /// Is `rhs`, checked where a `payload` is expected, never `null` or `undefined` (checked
+    /// on its own, rolled back)?
+    pub(super) fn never_nothing_with(&mut self, rhs: &ast::Expr, payload: TyId) -> bool {
+        let t = self.trial_with(|s| s.expr(rhs, Some(payload), Want::Move).ty);
+        t.is_some_and(|t| self.cx.ty.opt_payload(t).is_none() && !self.cx.ty.is_bottom(t))
+    }
+
     /// Does `ty` hold neither `null` nor `undefined` (and is not an `any`)?
     pub(super) fn never_nullish(&self, ty: TyId) -> bool {
         self.cx.ty.opt_payload(ty).is_none()
@@ -417,7 +424,13 @@ impl FnCx<'_, '_> {
             },
             _ => self.peek_ty(rhs)?,
         };
-        self.cx.dynamic(t).map(|_| t)
+        // Only an `any` or `unknown` holds the left side's nothing; `object ?? object` is an
+        // `object` (the payload), through the checked path.
+        matches!(
+            self.cx.dynamic(t),
+            Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+        )
+        .then_some(t)
     }
 }
 
