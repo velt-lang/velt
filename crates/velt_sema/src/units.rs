@@ -125,6 +125,9 @@ pub struct Summaries {
     /// The unit's host functions (declared with `@host`), for the app's check that each is
     /// declared with the same types everywhere (`collect::host_sig::same_imports`).
     pub(crate) host_fns: Vec<crate::hir::DefId>,
+    /// The unit's closures (`ownership::exclusive::runs_code`, which reads them without reading
+    /// every definition).
+    pub(crate) closures: Vec<crate::hir::DefId>,
 }
 
 /// The code of a unit that uses something a program pays for when its own code, or std code it
@@ -185,7 +188,7 @@ codec::structs! {
         json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
         declared_modes, declared_now, trap_sites, copies, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
-        generated_fns, host_fns,
+        generated_fns, host_fns, closures,
     }
     Users { fns, outside, }
 }
@@ -308,6 +311,12 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     }
     cx.unit_sums.host_fns = (0..cx.info.len())
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
+        .map(|i| crate::hir::DefId(i as u32))
+        .collect();
+    cx.unit_sums.closures = (0..cx.info.len())
+        .filter(|&i| {
+            matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.kind == crate::defs::FnKind::Closure)
+        })
         .map(|i| crate::hir::DefId(i as u32))
         .collect();
     cx.unit_sums.generated_fns =

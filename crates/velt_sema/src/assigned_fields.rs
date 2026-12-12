@@ -68,12 +68,13 @@ pub(crate) fn mark_assigned(cx: &mut Ctx, d: DefId) {
         return;
     }
     let mine = names(a);
-    let same: Vec<DefId> = (cx.info.iter().enumerate())
-        .filter_map(|(i, info)| match info {
-            DefInfo::Adt(b) if b.kind == AdtKind::Anon && names(b) == mine => Some(DefId(i as u32)),
-            _ => None,
-        })
-        .collect();
+    let same: Vec<DefId> = (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT)
+        .into_iter())
+    .filter_map(|i| match &cx.info[i] {
+        DefInfo::Adt(b) if b.kind == AdtKind::Anon && names(b) == mine => Some(DefId(i as u32)),
+        _ => None,
+    })
+    .collect();
     cx.assigned_objects.extend(same);
 }
 

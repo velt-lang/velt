@@ -418,7 +418,9 @@ pub(crate) fn dyn_bounds(cx: &mut Ctx) -> rustc_hash::FxHashMap<DefId, Vec<(DefI
         .flat_map(|&e| cx.extensions[e].generics.bounds.iter().flatten())
         .map(|b| b.iface)
         .collect();
-    for d in 0..cx.info.len() {
+    // The interfaces of the modules the program has (`lazy_std::defs_of`: by units, reading one
+    // of std's unit's records decodes it).
+    for d in crate::body::lazy_std::defs_of(cx, crate::units::kind::IFACE) {
         let d = DefId(d as u32);
         let Some(n) = cx.iface(d).map(|i| i.generics.len()) else {
             continue;

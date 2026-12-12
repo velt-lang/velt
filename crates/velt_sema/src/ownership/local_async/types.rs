@@ -290,7 +290,7 @@ pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefI
         _ => None,
     };
     let mut out = vec![];
-    for i in 0..cx.info.len() {
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let mut b = base_of(i);
         let mut hops = 0;
         while let Some(bd) = b {
@@ -384,8 +384,8 @@ pub(super) fn mentions_param_from(cx: &Ctx, t: TyId, from: u32) -> bool {
 /// The classes that extend `d` directly, each with the base type it names (`Base<number>`).
 pub(super) fn direct_subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<(crate::hir::DefId, TyId)> {
     let mut out = vec![];
-    for (i, info) in cx.info.iter().enumerate() {
-        if let DefInfo::Adt(a) = info {
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        if let DefInfo::Adt(a) = &cx.info[i] {
             if let Some(b) = a.base {
                 if matches!(cx.ty.kind(b), TyKind::Adt(bd, _) if *bd == d) {
                     out.push((crate::hir::DefId(i as u32), b));

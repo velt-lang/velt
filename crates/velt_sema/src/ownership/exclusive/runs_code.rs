@@ -61,10 +61,11 @@ pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
     }
     // The classes right below each class, and each class's instances.
     let mut below: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    let classes: Vec<DefId> = (0..cx.info.len() as u32)
-        .map(DefId)
-        .filter(|d| cx.adt(*d).is_some())
-        .collect();
+    let classes: Vec<DefId> = (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT)
+        .into_iter())
+    .map(|i| DefId(i as u32))
+    .filter(|d| cx.adt(*d).is_some())
+    .collect();
     for &d in &classes {
         if let Some((b, _)) = (cx.adt(d).and_then(|a| a.base)).and_then(|b| cx.class_of(b)) {
             below.entry(b).or_default().push(d);
@@ -175,9 +176,27 @@ fn fn_value_writes(cx: &Ctx, writes_this: impl Fn(DefId) -> bool) -> FnValueWrit
     }
     let mut out = vec![];
     let mut ifaces = vec![];
-    for (i, def) in cx.defs.iter().enumerate() {
+    // By units, of std's unit the functions made values and its closures, as its summary lists
+    // them (reading every definition decodes it).
+    let all: Vec<usize> = match cx.units_stage {
+        crate::units::Stage::App => {
+            let base = cx.unit_base;
+            let mut v: Vec<usize> = (named.keys().chain(&cx.unit_sums.closures))
+                .filter(|d| d.0 < base && crate::body::lazy_std::exists(cx, **d))
+                .map(|d| d.0 as usize)
+                .chain(base as usize..cx.defs.len())
+                .collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        }
+        _ => (0..cx.defs.len()).collect(),
+    };
+    for i in all {
         let d = DefId(i as u32);
-        let Some(Def::Fn(f)) = def else { continue };
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
+            continue;
+        };
         let instances = match named.get(&d) {
             Some(args) => args.clone(),
             None if cx.fn_info(d).kind == FnKind::Closure => vec![vec![]],

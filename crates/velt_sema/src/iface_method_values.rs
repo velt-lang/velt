@@ -130,8 +130,13 @@ fn this_methods(cx: &Ctx) -> (FxHashSet<String>, Vec<(String, Span, Sig)>) {
     }
     // Std's own types don't count (module docs).
     let std = |module: usize| cx.scopes[module].is_std;
-    for info in &cx.info {
-        match info {
+    // By units, std's unit's are all std's (reading one decodes it).
+    let from = match cx.units_stage {
+        crate::units::Stage::App => cx.unit_base as usize,
+        _ => 0,
+    };
+    for k in from..cx.info.len() {
+        match &cx.info[k] {
             DefInfo::Iface(i) if !std(i.module) => {
                 for m in &i.methods {
                     if m.default.is_some_and(|d| uses_this(cx, d)) {
