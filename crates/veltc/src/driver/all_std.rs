@@ -84,9 +84,21 @@ pub(crate) fn load(
     let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
         .map_err(BuildError::Failed)?;
     sess.stubbed = scope.std_stubs && add_stubs(sess, scope, &mut loaded)?;
+    velt_sema::set_program_load(None);
     if sess.stubbed || !scope.std_stubs {
         return Ok(loaded);
     }
+    // The load again with all of std resolves re-exports of std's modules that only std modules
+    // this load lacks ask a name of: the modules the program loads are told by this one's.
+    let program_load = (loaded.modules.iter())
+        .map(|m| {
+            (
+                m.path.clone(),
+                m.imports.iter().map(|(s, _)| s.clone()).collect(),
+            )
+        })
+        .collect();
+    velt_sema::set_program_load(Some(program_load));
     sess.diagnostics.truncate(before.0);
     let mut sm = velt_common::SourceMap::new();
     for (_, f) in sess.sm.files().take(before.1) {
@@ -151,6 +163,7 @@ pub(crate) fn add_stubs(
             path,
             is_std: true,
             is_dependency: false,
+            extra: true,
             file: id,
             ast: velt_syntax::ast::Module {
                 items: vec![],

@@ -158,14 +158,10 @@ impl FnCx<'_, '_> {
 
     /// Why a function of type `have` can't be called as the C function type `want`, if it can't:
     /// its parameters are a prefix of `want`'s, of the same types, and its result is `want`'s.
-    fn c_function_mismatch(&self, have: TyId, want: TyId) -> Option<String> {
-        let TyKind::FnPtr {
-            params: wp,
-            ret: wr,
-            ..
-        } = self.cx.ty.kind(want)
-        else {
-            return None;
+    fn c_function_mismatch(&mut self, have: TyId, want: TyId) -> Option<String> {
+        let (wp, wr) = match self.cx.ty.kind(want) {
+            TyKind::FnPtr { params, ret, .. } => (params.clone(), *ret),
+            _ => return None,
         };
         let (hp, hr) = match self.cx.ty.kind(have) {
             TyKind::FnPtr {
@@ -185,7 +181,7 @@ impl FnCx<'_, '_> {
                 hp.len()
             ));
         }
-        for (k, (h, w)) in hp.iter().zip(wp).enumerate() {
+        for (k, (h, w)) in hp.iter().zip(&wp).enumerate() {
             if self.cx.is_c_str(*w) && *h != self.cx.ty.str_ {
                 return Some(format!(
                     "C passes a `CStr` as argument {}, which a Velt function takes as a `string`: this one takes a `{}`",
@@ -203,10 +199,10 @@ impl FnCx<'_, '_> {
                 ));
             }
         }
-        if hr != *wr {
+        if hr != wr {
             return Some(format!(
                 "C expects `{}` back, and the function returns `{}`: the types must be the same",
-                self.cx.display(*wr),
+                self.cx.display(wr),
                 self.cx.display(hr)
             ));
         }

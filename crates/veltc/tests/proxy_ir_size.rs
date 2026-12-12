@@ -26,7 +26,6 @@ fn ir_of(src: &str, flags: &[&str]) -> String {
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "main.velt", "--emit", "llvm"])
         .args(flags)
-        .env("VELT_HEAP_HOOKS", ir_lines::HOOKS)
         .current_dir(dir.path())
         .output()
         .unwrap();

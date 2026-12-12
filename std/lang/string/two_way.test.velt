@@ -4,6 +4,7 @@
 // reached from `indexOf` only after a budget of failed checks, so it is tested here directly:
 // against a plain search, on strings of `a` and `b` (whose needles overlap themselves in every
 // way: the table's fallbacks are what these exercise) and at the ends of the range.
+import "velt/prelude/int_arith_wide";
 import { describe, expect, it } from "velt/test";
 import { findTwoWay, rfindTwoWay } from "velt/lang/string/two_way";
 

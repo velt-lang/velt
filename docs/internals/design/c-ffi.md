@@ -523,9 +523,10 @@ unsafe { qsort(p, n, 4, (a, b) => byValue(b, a)); }   // an arrow that captures 
   executor's hold), lends the copy and drops it after, or gives it away to a function that takes
   it. C passing NULL stops the program, naming the parameter. The header check compares it with a
   `const char *` (`Shape::Text`). A queued call (below) copies its strings into its callback's
-  ring on C's thread, without allocating, and the drain copies them to `string`s. Not yet: a
-  `CStr` result (Velt would have to keep the string alive for C) and `CStr | null`, each an
-  error where it is written.
+  ring on C's thread, without allocating, and the drain copies them to `string`s. A `CStr | null`
+  is taken as a `string | null`, `null` for NULL (`cStrToStringOrNull`; a queued call's word is
+  0). Not yet: a `CStr` result (Velt would have to keep the string alive for C), an error where it
+  is written.
 - **Calling one** (one C gave Velt: a result, a struct field read with `Ptr.read`, an `Out`) is
   unsafe: `unsafe { f(a, b) }` is a call through the pointer with `F`'s C signature
   (`Intrinsic::CFunctionCall`, `vir::Callee::Ptr`), its result as a `declare c` call's (a NULL
@@ -664,9 +665,8 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
 - **Panics never unwind into C**: one that reaches the export ends the process. The function is
   `vir::Function::stops_unwind`. In LLVM every call in it is an `invoke` whose landing pad
   aborts, as clang does for `noexcept` and Rust for `extern "C"` (`landingpad … cleanup` with
-  the C library's `__gcc_personality_v0` against glibc and macOS, whose shared runtime of debug
-  builds exports no `rust_eh_personality`, and with `rust_eh_personality` against musl, whose
-  programs link the static runtime and whose kit has no libgcc; a `cleanuppad` under
+  the C library's `__gcc_personality_v0` against glibc and macOS, and against musl, whose kit has no
+  libgcc, with one the module defines, `velt_eh_stop_unwind`; a `cleanuppad` under
   `__C_specific_handler` on Windows); an `invoke` is never a tail call, so the frame always exists to stop at. Cranelift on
   Linux and macOS emits no unwind information for it, so the unwinder cannot pass it; Cranelift
   on Windows x64 names a language handler (`velt_eh_stop`, `crates/velt_codegen_cl/src/eh_seh.rs`)
@@ -973,7 +973,7 @@ must not depend on code elsewhere.
   which runs exactly once. It counts calls in flight: passing it for a `Ptr<T>` parameter takes
   a reference for the call, `dispose()` marks it closed, the release runs when the last call
   ends, and using a closed handle throws `HandleClosed`, never a use-after-free.
-- **`CStr | null`** parameters, and a ring that keeps only the latest call.
+- **A ring that keeps only the latest call.**
 - **`PinnedBuffer<T>` and leases**: memory outside the counted heap that never moves, lent to
   native code past one call. A lease for a synchronous call is a borrow the ownership checker
   sees; one moved into an async call keeps the memory until C is done, whatever happens to the

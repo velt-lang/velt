@@ -109,6 +109,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::ArrayZeroed
         | I::ArrayLen
         | I::SpreadLen
+        | I::MayBeUndefined
         | I::ArrayPush
         | I::ArrayPop
         | I::ArraySwap
@@ -280,7 +281,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::RecordViewSync
         | I::RecordViewIs
         | I::RecordViewHas
-        | I::RecordViewFlush
+        | I::RecordViewKeys | I::RecordViewProxy
         | I::AnyTo
         | I::AnyToExact
         | I::AnyTypeof

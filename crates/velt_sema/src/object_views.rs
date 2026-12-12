@@ -168,7 +168,7 @@ pub(crate) fn convert_to_views(cx: &mut Ctx, viewed: &[(&Copy, Why)]) -> FxHashS
         done: FxHashSet::default(),
         block_source: None,
     };
-    each_body(cx, &mut mark);
+    each_body(cx, viewed.iter().map(|v| v.0.span), &mut mark);
     mark.done
 }
 

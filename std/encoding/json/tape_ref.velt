@@ -26,6 +26,7 @@
 // that document goes, and holds nothing of the tape (key texts and positions): it never keeps a
 // tape alive. A copy for another task takes the index made so far with it.
 
+import { f64FromBits } from "velt/lang/intrinsics/bits";
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import {
   ESCAPED,
@@ -79,7 +80,7 @@ export class TapeRef {
 
   @inline("always")
   number(v: u32): f64 {
-    return f64.fromBits(this.tape.words[2 * (v as usize) + 1]);
+    return f64FromBits(this.tape.words[2 * (v as usize) + 1]);
   }
 
   /**

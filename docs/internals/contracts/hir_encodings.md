@@ -839,6 +839,14 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   parameter (`xs is not iterable (cannot read property undefined)`, `f(...) is not iterable
   (...)`), `Array.from`'s source. Of type `void` (`Array.from`) it is the stop alone, and nothing
   where `xs` can't be the box.
+  `Intrinsic::MayBeUndefined(xs)` (additive, #4320): `xs` an array path (a variable or a field
+  of one, read again without running code), a `bool`: whether `xs` is the immortal `undefined`
+  box of an unset array field (velt_vir `lower/undefined_array.rs`). Sema emits it where the
+  types fold a test of an array value (`typeof`, `=== undefined`, `== null`, truthiness, `??`,
+  `||`, `Array.isArray`, `body/expr/maybe_undefined.rs`), as `mayBeUndefined(xs) ? <undefined's
+  answer> : <the fold>`. Lowering compares the array's data pointer with the box's mark where its
+  type may hold the box, and elsewhere makes it `false` and lowers only the fold of such an `If`:
+  a program without an unset array field lowers as it did without it.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -2041,13 +2049,21 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (field 0) mirror the source's and whose field 4 (`view`, a `u64`, 0 in every other record) is a
   counted pointer to the hook object `RecordViewSource` (`target`: the source as an `any`).
   Sema converts a record of other values, or an object of an object literal type, where such a
-  record is expected through `any` the same way. std's `Record` methods call seven intrinsics:
+  record is expected through `any` the same way. In a program that
+  makes proxies, the record types with string keys and other values that `AnyTo` targets are view
+  types too, for a proxy alone (no such type is proxiable), so a proxy held as a record runs its
+  traps. std's `Record` methods call eight intrinsics:
   `RecordViewIs(r)` (a test of field 4) guards `RecordViewGet`, `RecordViewHas`, `RecordViewSet`
-  and `RecordViewDelete` (a key read, tested, written or deleted on the source through `any`);
-  `RecordViewSync(r)` (the mirror rebuilt from the source, before a read of the whole record) and
-  `RecordViewFlush(r, other)` (the keys of a record spread into the view written to the source)
-  test field 4 themselves. In any other record type `RecordViewIs` and `RecordViewHas` are `false`,
-  `RecordViewGet` a zero value (behind that `false`) and the others no code at all. The glue that
+  and `RecordViewDelete` (a key read, tested, written or deleted on the source through `any`; a
+  symbol key where `RecordViewProxy(r)`, the source is a proxy) and `RecordViewKeys` (the
+  source's keys). `RecordViewKeys(r, own)` and `RecordViewHas(r, k, enumerable)` take a literal
+  flag: `true` asks a proxy source's `ownKeys` trap alone (its string and symbol keys, an
+  array of `string | symbol`), and its `getOwnPropertyDescriptor` trap for an enumerable
+  property (`Object.assign`'s order), any other source as with `false`.
+  `RecordViewSync(r)` (the mirror rebuilt from the source, before a read of the
+  whole record) tests field 4 itself. In any other record type `RecordViewIs`, `RecordViewProxy`
+  and `RecordViewHas` are `false`, `RecordViewGet` and `RecordViewKeys` a zero value (behind that
+  `false`) and the others no code at all. The glue that
   reads field 0 directly (formatting, `AnyReflect`, deep copy) syncs a view first, and a deep copy
   or a view sent to another task is a plain record (field 4 zero).
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's

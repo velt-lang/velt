@@ -20,6 +20,7 @@
 
 pub(crate) mod codec;
 pub(crate) mod disk;
+pub(crate) mod glue;
 pub(crate) mod imports;
 pub(crate) mod modes;
 pub(crate) mod raised;
@@ -54,10 +55,18 @@ pub struct Summaries {
     /// The unit's functions that hand a parameter to a channel, with those parameters
     /// (`ownership::boundary`).
     pub(crate) senders: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
-    /// The unit's functions whose bodies read a `shared` value (`Ctx::frozen_reads`), and
-    /// whether code outside a function does ([`app_reads_shared`]).
-    pub(crate) shared_readers: rustc_hash::FxHashSet<crate::hir::DefId>,
-    pub(crate) shared_read_outside: bool,
+    /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
+    pub(crate) shared_readers: Users,
+    /// What the `try`s with a `catch` in each of the unit's functions throw: the program may
+    /// make it more (`throws::std_callers`), and the function is then checked again ([`glue`]).
+    pub(crate) caught: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
+    /// The unit's functions whose bodies are checked as they are because a program may have
+    /// `Proxy`, as std's stage has it: checked again for a program that doesn't load it
+    /// ([`glue`]).
+    pub(crate) proxy_bodies: rustc_hash::FxHashSet<crate::hir::DefId>,
+    /// The unit's code that reads, calls or writes a member of an `any` (`AnyDefs::members`,
+    /// `lazy_std`'s walk).
+    pub(crate) member_readers: Users,
     /// The declared modes of the unit's functions and interface slots whose modes its inference
     /// raised, sorted: the unit itself holds the raised ones; the app's bodies read these
     /// (`modes`).
@@ -69,6 +78,11 @@ pub struct Summaries {
     /// check resolved them to, before any program stored into them: the app's rounds give a
     /// closure made for one what their seeds give the site (`Ctx::app_trap_error`).
     pub(crate) trap_sites: Vec<(velt_common::Span, crate::hir::TyId)>,
+    /// std's object conversions and how its code looks at values, which std's check of them
+    /// took (`object_copies::check`): the app's check checks them again with the program's
+    /// writes and looks, as a whole-program check does, and std's JSON needs number its looks
+    /// (`Seen::Dynamic`) among them. Moved into the unit's `object_copies` when it is finished.
+    pub(crate) copies: crate::object_copies::Copies,
     /// std's method calls whose trailing arguments take the callee's default (left out, or
     /// `undefined` written for them), by the call's span: the number of arguments written
     /// (`std_calls`, #3789).
@@ -107,6 +121,33 @@ pub struct Summaries {
     pub(crate) slots: Vec<crate::hir::DefId>,
 }
 
+/// The code of a unit that uses something a program pays for when its own code, or std code it
+/// has, uses it. std's stage checks all of std, so that std uses it says nothing of a program.
+#[derive(Clone, Default)]
+pub(crate) struct Users {
+    /// The functions whose bodies use it.
+    fns: rustc_hash::FxHashSet<crate::hir::DefId>,
+    /// Code outside a function uses it: every program has that.
+    outside: bool,
+}
+
+impl Users {
+    /// The body of `by` (`None`: code outside a function) uses it.
+    pub(crate) fn note(&mut self, by: Option<crate::hir::DefId>) {
+        match by {
+            Some(d) => {
+                self.fns.insert(d);
+            }
+            None => self.outside = true,
+        }
+    }
+
+    /// Does some of this code, of the functions `has` holds for, belong to the program?
+    pub(crate) fn any(&self, has: impl Fn(crate::hir::DefId) -> bool) -> bool {
+        self.outside || self.fns.iter().any(|&d| has(d))
+    }
+}
+
 /// The kinds of [`Summaries::places`].
 pub(crate) mod kind {
     pub(crate) const FN: u8 = 0;
@@ -135,10 +176,11 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, shared_readers, shared_read_outside,
-        declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
+        json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
+        declared_modes, declared_now, trap_sites, copies, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
     }
+    Users { fns, outside, }
 }
 
 /// Before the app's passes after the bodies (`VELT_UNITS=2`): the program reads a `shared` value
@@ -150,9 +192,8 @@ pub(crate) fn app_reads_shared(cx: &mut Ctx) {
         return;
     }
     crate::body::lazy_std::prepare_walk(cx);
-    let s = &cx.unit_sums;
-    cx.frozen_reads = s.shared_read_outside
-        || (s.shared_readers.iter()).any(|&d| crate::body::lazy_std::walks(cx, d));
+    let has = |d| crate::body::lazy_std::walks(cx, d);
+    cx.frozen_reads = cx.unit_sums.shared_readers.any(has);
 }
 
 /// `check_definitions` ([`crate::analysis`]) by units: std collected and checked, frozen, then
@@ -196,6 +237,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
         crate::body::check_added(cx, from);
+        glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);
     });
     cx.unit_sums.declared_now = false;
@@ -227,12 +269,20 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // std's own check sealed the extended layouts (`collect::extended_layouts`): the app's
     // conversions widen the layouts of its own types, until its check seals them again.
     cx.objects.layouts.sealed = false;
-    // Whether std's code read a `shared` is the program's question: its std code, not all of
-    // std's (`app_reads_shared`).
+    // Whether std's code read a `shared`, called through `any` or read a member of one is the
+    // program's question: its std code's, not all of std's (`app_reads_shared`).
     cx.frozen_reads = false;
+    cx.fn_sites.any_calls = false;
+    if let Some(a) = &mut cx.any {
+        a.members = false;
+    }
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
+    // What std's stage found of the program's own code (none of it) is asked again by the app's.
+    cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
+    cx.object_copies.makes_proxies = None;
+    cx.object_copies.trap_proxies = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
@@ -248,6 +298,34 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
 /// served from disk: [`crate::take_stubs_refused`] tells the driver, which checks again with
 /// every std module. One check at a time per process uses stubs (the driver's).
 static STUBS_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The import specifiers each module of the program's own load resolved, by module path: given
+/// by the driver ([`set_program_load`]) for a check by units that loads all of std because no unit
+/// on disk serves it. That load resolves re-exports of std's modules that only std modules the
+/// program doesn't load ask a name of; the modules the program loads (`lazy_std::import_closure`)
+/// are those its own load has, as with std's unit from disk.
+static PROGRAM_LOAD: std::sync::Mutex<Option<std::sync::Arc<ProgramLoad>>> =
+    std::sync::Mutex::new(None);
+
+/// Each module's import specifiers its load resolved, by module path ([`set_program_load`]).
+type ProgramLoad = rustc_hash::FxHashMap<String, Vec<String>>;
+
+/// What the program's own load resolved of each module's imports (by path: the specifiers),
+/// before the check loaded all of std; `None` for a check whose load is the program's own (with
+/// stubs of the rest of std) or that has all of std from the start. One check by units at a time
+/// per process (the driver's).
+pub fn set_program_load(imports: Option<rustc_hash::FxHashMap<String, Vec<String>>>) {
+    let mut kept = PROGRAM_LOAD.lock().unwrap_or_else(|e| e.into_inner());
+    *kept = imports.map(std::sync::Arc::new);
+}
+
+/// [`set_program_load`]'s imports, when the driver gave them.
+pub(crate) fn program_load() -> Option<std::sync::Arc<ProgramLoad>> {
+    PROGRAM_LOAD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
 
 /// Refuse this check with stubs of std's modules, for `why`.
 pub(crate) fn refuse_stubs(why: &str) {

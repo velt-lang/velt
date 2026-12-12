@@ -1,0 +1,11 @@
+true false
+trigger x
+trigger y
+{ x: 2, y: 3 }
+4
+trigger x
+trigger z
+{"x":5,"y":3,"z":6}
+trigger $set
+function 3
+false x,y,$set

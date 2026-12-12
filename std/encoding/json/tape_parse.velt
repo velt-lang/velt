@@ -2,6 +2,7 @@
 // the containers closed as they end, an object's members ordered and indexed, and the error a
 // document too deep or not JSON gives.
 
+import { f64Bits } from "velt/lang/intrinsics/bits";
 import { blankComments, detailText } from "velt/encoding/json/scan_escape";
 import {
   EXPECTED_COLON,
@@ -223,7 +224,7 @@ function scalar(sc: Scanner, t: TapeBuilder, c: i32): bool {
       return false;
     }
     t.words.push(T_NUMBER);
-    t.words.push(sc.numberValue().toBits());
+    t.words.push(f64Bits(sc.numberValue()));
     return true;
   }
   return sc.unexpected();

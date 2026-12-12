@@ -452,58 +452,6 @@ impl FnCx<'_, '_> {
         self.intrinsic(Intrinsic::ToString, vec![h], s, span)
     }
 
-    /// Can values of this type be printed / formatted (`console.log`, `${}`)? Everything but
-    /// function values, interface values, `void` and shared values — also nested.
-    pub(crate) fn printable(&mut self, t: TyId) -> bool {
-        self.printable_depth(t, 0)
-    }
-
-    fn printable_depth(&mut self, t: TyId, depth: u32) -> bool {
-        if depth > 16 {
-            return true;
-        }
-        if self.cx.dynamic(t).is_some() {
-            // Printed by the glue of the type it holds (hir_encodings.md "any and unknown").
-            return true;
-        }
-        let parts: Vec<TyId> = match self.cx.ty.kind(t).clone() {
-            TyKind::FnPtr { .. }
-            | TyKind::Closure(_)
-            | TyKind::Dyn(..)
-            | TyKind::Unit
-            | TyKind::Simd(_)
-            | TyKind::Shared(_) => return false,
-            // A promise prints its state and, once settled, its value (`void`: `undefined`).
-            TyKind::Promise(v, e) => [v, e]
-                .into_iter()
-                .filter(|&p| !matches!(self.cx.ty.kind(p), TyKind::Unit))
-                .collect(),
-            TyKind::Adt(d, args) => {
-                // A class printed through its `[INSPECT]()` shows what that returns.
-                if let Some((_, ret)) = crate::hooks::hook(self.cx, d, &args, crate::hooks::INSPECT)
-                {
-                    return self.printable_depth(ret, depth + 1);
-                }
-                // A record prints its entries (its accessors are not enumerable).
-                if Some(d) == self.cx.prelude_adt("Record") {
-                    return args.iter().all(|&a| self.printable_depth(a, depth + 1));
-                }
-                let tys: Vec<TyId> = match &self.cx.info[d.0 as usize] {
-                    crate::defs::DefInfo::Adt(a) => a.fields.iter().map(|f| f.ty).collect(),
-                    crate::defs::DefInfo::Enum(e) => {
-                        e.variants.iter().flat_map(|v| v.payload.clone()).collect()
-                    }
-                    _ => vec![],
-                };
-                tys.into_iter().map(|f| self.cx.subst(f, &args)).collect()
-            }
-            k => crate::types::contents(&k),
-        };
-        parts
-            .into_iter()
-            .all(|p| self.printable_depth(p, depth + 1))
-    }
-
     /// A union local read narrowed to printable members (`typeof v === "number"` on
     /// `string | i64 | f64 | () => void`, also with `| null`) as the union of just those members,
     /// so it can be printed; `h` unchanged otherwise.

@@ -7,6 +7,7 @@
 // units, and the very text those units make when appended one by one (so two halves that meet
 // are their pair's one character). These are the checks velt_rt's property tests made of the
 // Rust the methods replaced (crates/velt_rt/tests/abi/utf16_props.rs).
+import "velt/prelude/int_arith_wide";
 import { describe, expect, it } from "velt/test";
 
 /** xorshift64*: small and deterministic. */

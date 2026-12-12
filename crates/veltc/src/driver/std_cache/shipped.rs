@@ -264,8 +264,8 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
         .collect();
     modules.sort_unstable();
     modules.dedup();
-    let heap = crate::driver::heap_hooks::prebuilt_heap(true, false, target);
-    let debug_runtime = crate::driver::debug_runtime(false);
+    let heap = crate::driver::heap_hooks::prebuilt_heap(target);
+    let debug_runtime = crate::driver::debug_runtime();
     let each = |m: &'static str| -> Result<(), String> {
         let std_root = velt_loader::std_root().ok_or("no std root")?;
         let built = super::prebuilt_object::build(m, &std_root, target, None, heap)?;

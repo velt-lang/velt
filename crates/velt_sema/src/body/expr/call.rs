@@ -29,7 +29,7 @@ impl FnCx<'_, '_> {
             }
         }
         if optional && !self.is_method_member(callee) {
-            return self.optional_chain(callee, span, |s, f| s.call_value(f, args, span));
+            return self.chain_with(exp, callee, span, |s, f| s.call_value(f, args, span));
         }
         if !optional {
             // `xs.map((x, i, arr) => …)`: the callback's array parameter (#1441).
@@ -257,7 +257,7 @@ impl FnCx<'_, '_> {
         let rest = crate::body::defaults::has_rest(self.cx, d);
         let mut c = Callable {
             what,
-            params: f.params.clone(),
+            params: self.cx.declared_params(d),
             ret,
             slot_names: f.generics.names.clone(),
             bounds: f.generics.bounds.clone(),

@@ -55,8 +55,9 @@ pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 pub(crate) use units_defs::{defs_of, defs_of_modules, exists, units_unreached_hooks, walked};
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, live_defs, methods_by_owner,
-    prepare_walk, reach_again, too_late, units_live_set, walks, Assumed, UnitsWalked,
+    assume, demanded as hooks_demanded, finish as finish_live, forget_walk, live_defs,
+    methods_by_owner, prepare_walk, reach_again, too_late, units_live_set, walk_throws, walks,
+    Assumed, UnitsWalked,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -167,9 +168,11 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_in_one),
     velt_common::std_hook!(record_view_set_one),
     velt_common::std_hook!(record_view_delete_one),
-    velt_common::std_hook!(record_view_write_all),
+    velt_common::std_hook!(record_view_keys),
+    velt_common::std_hook!(record_view_key_list),
+    velt_common::std_hook!(record_view_own_keys),
+    velt_common::std_hook!(record_view_enumerable),
     velt_common::std_hook!(record_view_try_set_one),
-    velt_common::std_hook!(record_view_flush_check),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -466,7 +469,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
                 found.extend(hooks);
                 // They read the members of the object through `any` (std's own dynamic reads
                 // don't add the member slots, `FnCx::note_dyn_members`).
-                cx.note_dyn_members();
+                cx.note_dyn_members(None);
             }
         }
         number_text::reach_hooks(cx, texts, &mut found);

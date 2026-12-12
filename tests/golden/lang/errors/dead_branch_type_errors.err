@@ -1,0 +1,3 @@
+dead_branch_type_errors.velt:9:23: error: the right operand of `in` must be an object, found `f64`
+dead_branch_type_errors.velt:12:16: error: the left operand of `in` must be a string, a number or a symbol, found `boolean` (TypeScript's TS2322)
+dead_branch_type_errors.velt:15:21: error: mismatched types

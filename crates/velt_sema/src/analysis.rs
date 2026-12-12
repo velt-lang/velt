@@ -133,6 +133,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     });
     timings::pass("absent_fields::check", || absent_fields::check(cx));
     timings::pass("ctor_reads::check", || crate::ctor_reads::check(cx));
+    timings::pass("undefined_tests::strip_unless_needed", || {
+        crate::undefined_tests::strip_unless_needed(cx)
+    });
     timings::pass("fresh_returns::check", || fresh_returns::check(cx));
     timings::pass("generic_override_sites::check", || {
         generic_override_sites::check(cx)

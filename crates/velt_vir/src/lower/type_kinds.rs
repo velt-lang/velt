@@ -24,7 +24,10 @@ impl<'h> Cx<'h> {
     pub(super) fn fn_def(&self, d: DefId) -> &'h hir::FnDef {
         match self.hir.def(d) {
             hir::Def::Fn(f) => f,
-            _ => ice("expected a function definition"),
+            _ => ice(format_args!(
+                "expected a function definition, not definition {}",
+                d.0
+            )),
         }
     }
 
@@ -184,6 +187,12 @@ pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> 
             velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),
         ];
         if generator.contains(&a.name.as_str()) {
+            continue;
+        }
+        // Code the program doesn't have never runs: a hook left unchecked, or one of a std module
+        // the program doesn't load (a build by units with std's unit from disk has no body of it,
+        // and one that checked std has a stub, so either would answer otherwise).
+        if hir.unchecked.contains(&m) || matches!(hir.def(m), hir::Def::Absent) {
             continue;
         }
         // A hierarchy found to keep `this` already needs no other hook walked.

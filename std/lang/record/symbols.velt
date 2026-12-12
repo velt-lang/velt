@@ -6,7 +6,15 @@
 // property definitions, `Proxy` or `Reflect` (std/prelude/global/record_symbols.velt).
 
 import { objectPrototypeKey } from "velt/lang/hooks/record";
-import { recordViewGet, recordViewHas, recordViewIn, recordViewIs } from "velt/lang/intrinsics";
+import {
+  recordViewDelete,
+  recordViewGet,
+  recordViewHas,
+  recordViewIn,
+  recordViewIs,
+  recordViewProxy,
+  recordViewSet,
+} from "velt/lang/intrinsics";
 import {
   RECORD_ACCESSOR,
   RECORD_DEFINE_ACCESSOR,
@@ -170,6 +178,9 @@ extend<K, V> Record<K, V> {
 
   /** `r[s]` with a symbol `s`: its entry in the symbol table. */
   [RECORD_GET_SYM](key: symbol): V | undefined {
+    if (recordViewIs(this) && recordViewProxy(this)) {
+      return recordViewGet(this, key);
+    }
     const t = this.symbols;
     if (t == null) {
       return undefined;
@@ -179,6 +190,10 @@ extend<K, V> Record<K, V> {
 
   /** `r[s] = v` with a symbol `s`: the symbol table is made by the first write. */
   [RECORD_SET_SYM](key: symbol, value: V) {
+    if (recordViewIs(this) && recordViewProxy(this)) {
+      recordViewSet(this, key, value);
+      return;
+    }
     const t = this.symbols;
     if (t == null) {
       const made: Map<symbol, V> = new Map();
@@ -191,6 +206,10 @@ extend<K, V> Record<K, V> {
 
   /** `delete r[s]` with a symbol `s`: `true`, as JavaScript's `delete` is. */
   [RECORD_DELETE_SYM](key: symbol): bool {
+    if (recordViewIs(this) && recordViewProxy(this)) {
+      recordViewDelete(this, key);
+      return true;
+    }
     const t = this.symbols;
     if (t != null) {
       t.delete(key);
@@ -200,6 +219,9 @@ extend<K, V> Record<K, V> {
 
   /** `s in r` / `Object.hasOwn(r, s)` with a symbol `s`. */
   [RECORD_HAS_SYM](key: symbol): bool {
+    if (recordViewIs(this) && recordViewProxy(this)) {
+      return recordViewHas(this, key, false);
+    }
     const t = this.symbols;
     return t != null && t.has(key);
   }
@@ -282,7 +304,7 @@ extend<K, V> Record<K, V> {
       return this[RECORD_HAS_SYM](key as symbol);
     }
     if (recordViewIs(this)) {
-      return recordViewHas(this, key as K);
+      return recordViewHas(this, key as K, false);
     }
     return this.entries.has(key as K);
   }

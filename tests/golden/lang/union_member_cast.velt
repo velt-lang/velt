@@ -1,0 +1,13 @@
+// `u as number` (and `as boolean`) of a union holding that member, which TypeScript allows: the
+// member, checked at run time as an assertion to any other member is; of a `| undefined` union,
+// its present value first.
+function asNumber(u: string | number): number {
+  return u as number;
+}
+function asFlag(u: string | boolean): boolean {
+  return u as boolean;
+}
+function maybeNumber(u: string | number | undefined): number {
+  return u as number;
+}
+console.log(asNumber(3) + 1, asFlag(true) ? "yes" : "no", maybeNumber(4) * 2);

@@ -44,6 +44,7 @@ pub enum Intrinsic {
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
     SpreadLen, // `ArrayLen` of `[...xs]`'s source; stops on the `undefined` box (#4320).
+    MayBeUndefined, // `(xs: borrow T[]) -> bool`: `xs` is the `undefined` box (#4320). Additive.
     /// `xs.push(x)` (user-visible), `x` Owned
     ArrayPush,
     /// `xs.pop()` (user-visible) `-> T | null`
@@ -571,8 +572,7 @@ pub enum Intrinsic {
     /// E>`, only `await`ed: run it to its next `yield` (true) or its end (false; also every later
     /// call), suspending the awaiting function while the generator awaits. Body errors reject it.
     AsyncGeneratorResume,
-    /// std only: `asyncGeneratorValue<T, E>(g: AsyncGenerator<T, E> (modified)): T` — like
-    /// `GeneratorValue`.
+    /// std only: `asyncGeneratorValue(g: AsyncGenerator<T, E> (modified)): T`, as `GeneratorValue`.
     AsyncGeneratorValue,
     /// std only: `asyncGeneratorReturn<T, E>(g (modified)): Promise<bool>`, only under `await`:
     /// closes `g` as if its paused `yield` were a `return` (details: hir_encodings.md).
@@ -617,8 +617,9 @@ pub enum Intrinsic {
     /// std only: `recordViewGet<K, V>(r: borrow Record<K, V>, key: borrow K): V | undefined` —
     /// the view `r`'s source's own entry `key` through `any`, or `undefined`.
     RecordViewGet,
-    /// std only: `recordViewHas<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — whether the
-    /// view `r`'s source has the own key `key`.
+    /// std only: `recordViewHas<K, V>(r: borrow Record<K, V>, key: borrow K, enumerable: bool):
+    /// bool` — whether the view `r`'s source has the own key `key` (`enumerable`: an enumerable
+    /// one, one descriptor read).
     RecordViewHas,
     /// std only: `recordViewIn<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — `key in` the
     /// view `r`'s source through `any`: its own keys and what it inherits (a class's methods).
@@ -629,10 +630,13 @@ pub enum Intrinsic {
     /// std only: `recordViewDelete<K, V>(r: borrow Record<K, V>, key: borrow K)` — `key` deleted
     /// from the view `r`'s source through `any`.
     RecordViewDelete,
-    /// std only: `recordViewFlush<K, V>(r: borrow Record<K, V>, other: borrow Record<K, V>)` — a
-    /// view's mirror entries for the keys of `other` written to its source (a spread or
-    /// `Object.assign` of `other` into the view).
-    RecordViewFlush,
+    /// std only: `recordViewKeys<K, V, E>(r: borrow Record<K, V>, own: bool): E[]` —
+    /// `Object.keys` of the view `r`'s source, `E = string` (`own`: `E = string | symbol`, its
+    /// own string and symbol keys, no descriptor read).
+    RecordViewKeys,
+    /// std only: `recordViewProxy<K, V>(r: borrow Record<K, V>): bool` — whether the view `r`'s
+    /// source is a proxy, whose traps take the symbol keys too.
+    RecordViewProxy,
 
     // The dynamic `any` / `unknown` (#924; hir_encodings.md "any and unknown"). Its operand is a
     // `TyKind::Dyn` of the prelude's `any` or `unknown`, built by `ToDyn` with `Program::any_impl`.

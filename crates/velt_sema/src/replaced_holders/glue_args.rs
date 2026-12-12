@@ -113,6 +113,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArrayZeroed
         | I::ArrayLen
         | I::SpreadLen
+        | I::MayBeUndefined
         | I::ArrayPush
         | I::ArrayPop
         | I::ArraySwap
@@ -256,7 +257,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::RecordViewIn
         | I::RecordViewSet
         | I::RecordViewDelete
-        | I::RecordViewFlush => false,
+        | I::RecordViewKeys | I::RecordViewProxy => false,
         I::StrWord0 | I::StrWord1 | I::StrWord2 | I::StrDataAddress | I::StrAt => false,
     }
 }

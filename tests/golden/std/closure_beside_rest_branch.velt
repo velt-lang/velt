@@ -1,0 +1,47 @@
+// A closure passed through a function value whose function takes fewer parameters (#4713): the
+// conversion has code for a function that hides parameters, which makes each argument a dynamic
+// value, but nothing here hides any. So the `any` sent doesn't hold the closure.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+}
+
+class Step {
+  by = 1;
+}
+
+function untraced(): any {
+  const list: any = [1];
+  return list;
+}
+
+type Visit = (hit: () => void, step: Step, name: string) => void;
+
+function each(visit: Visit) {
+  visit(() => {}, new Step(), "other");
+}
+
+async function main() {
+  let hits = 0;
+  const hit = () => {
+    hits += 1;
+  };
+  const calls = (visit: Visit) => visit(hit, new Step(), "hit");
+  const one = (h: () => void): void => h();
+  calls(one);
+  calls((h, step) => {
+    for (let i = 0; i < step.by; i++) {
+      h();
+    }
+  });
+  calls(() => {});
+  each(one);
+  const list = untraced();
+  const m = new Msg();
+  m.data = list[0];
+  const c = channel<Msg>(1);
+  await c.send(m);
+  const got = await c.receive();
+  console.log(hits, got!.data);
+}

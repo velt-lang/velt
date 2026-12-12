@@ -228,6 +228,7 @@ pub(super) fn pure_intrinsic(i: hir::Intrinsic) -> bool {
         i,
         I::ArrayLen
             | I::SpreadLen
+            | I::MayBeUndefined
             | I::StrLen
             | I::StrByteLen
             | I::StrWord0

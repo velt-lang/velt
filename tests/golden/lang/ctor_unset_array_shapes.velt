@@ -1,0 +1,59 @@
+// check: no leaks
+// More shapes of an unset array field's `undefined` box (#4320), each with Node's answer: a
+// `switch` on `typeof`, a `readonly` copy, a field read through a field narrowed from
+// `H | null`, and `??` with a default of another type where the result is expected as both
+// (`console.log`'s argument, a union-typed constant). The Node twin is
+// ctor_unset_array_shapes.mjs.
+class Outer {
+  inner: H | null = null;
+}
+function kind(a: number[]): string {
+  switch (typeof a) {
+    case "object":
+      return "o";
+    case "undefined":
+      return "u";
+  }
+  return "?";
+}
+function kindOrOther(a: number[]): string {
+  switch (typeof a) {
+    case "object":
+      return "o";
+    default:
+      return "other";
+  }
+}
+function probe(x: H): void {
+  const l = x.f;
+  console.log(l ?? [0], kind(l), kindOrOther(l));
+  switch (typeof l) {
+    case "undefined":
+      console.log("case undefined");
+      break;
+    case "object":
+      console.log("case object");
+      break;
+  }
+  console.log(l ?? "none");
+  const z: number[] | string = l ?? "none";
+  console.log(z);
+  const ro: readonly number[] = x.f;
+  console.log(typeof ro, ro ?? [6], ro === undefined, ro ? "t" : "f");
+  const o = new Outer();
+  o.inner = x;
+  if (o.inner !== null) {
+    const f = o.inner.f;
+    console.log(typeof o.inner.f, o.inner.f ?? [3], o.inner.f === undefined, o.inner.f ? "t" : "f");
+    console.log(f === undefined);
+  }
+}
+class H {
+  f: number[];
+  constructor() {
+    probe(this);
+    this.f = [1, 2];
+    probe(this);
+  }
+}
+new H();

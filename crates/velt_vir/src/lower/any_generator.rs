@@ -7,6 +7,7 @@ use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, TyId, TyKind};
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
 use super::operand::proj;
+use super::types::VariantAt;
 use super::{cint, ice, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -265,9 +266,24 @@ impl FnLower<'_, '_> {
     /// any; done: false }`), one shape, and so one `any` table, for every `T`
     /// (`any_box_shared`), with which fields to box; `None`: as `pt` itself. JavaScript makes a
     /// new result object on each call, so no identity is lost.
-    pub(super) fn shared_member(&mut self, t: TyId, v: u32, pt: TyId) -> Option<(TyId, Vec<bool>)> {
+    ///
+    /// A concrete union (`{ value: number; done: false } | …`) that is the result of a function
+    /// declared to return a generic one (`declared`: its type, and the type arguments): the
+    /// generic union's member. Which of the two types an `IteratorResult<number>` has depends on
+    /// whether any code of the program writes that type out.
+    pub(super) fn shared_member(
+        &mut self,
+        t: TyId,
+        v: u32,
+        pt: TyId,
+        declared: Option<(TyId, &[TyId])>,
+    ) -> Option<(TyId, Vec<bool>)> {
         let TyKind::Adt(u, uargs) = self.cx.kind(t) else {
             return None;
+        };
+        let (u, uargs, v) = match declared {
+            Some(of) if uargs.is_empty() => self.declared_member(t, v, of)?,
+            _ => (u, uargs, v),
         };
         let [gp] = self.cx.enum_def(u).variants.get(v as usize)?.payload[..] else {
             return None;
@@ -299,6 +315,16 @@ impl FnLower<'_, '_> {
         if shared == pt {
             return None;
         }
+        let names = |t: TyId| match self.cx.raw_kind(t) {
+            TyKind::Adt(d, _) => match self.cx.hir.def(*d) {
+                hir::Def::Adt(a) => a.fields.iter().map(|f| f.name.as_str()).collect(),
+                _ => vec![],
+            },
+            _ => vec![],
+        };
+        if names(pt) != names(shared) {
+            return None;
+        }
         let from = self.cx.adt_field_tys(pt);
         if from.len() != params.len()
             || (params.iter().zip(&from)).any(|(&p, &ft)| p && !self.cx.any_boxable(ft))
@@ -306,6 +332,29 @@ impl FnLower<'_, '_> {
             return None;
         }
         Some((shared, params))
+    }
+
+    /// The generic union, its type arguments and the member of it that member `v` of the concrete
+    /// union `t` is, where `declared` (a type and its type arguments) is that union.
+    fn declared_member(
+        &mut self,
+        t: TyId,
+        v: u32,
+        (declared, targs): (TyId, &[TyId]),
+    ) -> Option<(DefId, Vec<TyId>, u32)> {
+        let raw = self.cx.subst_raw(declared, targs);
+        let TyKind::Adt(u, uargs) = self.cx.raw_kind(raw).clone() else {
+            return None;
+        };
+        let n = match self.cx.hir.def(u) {
+            hir::Def::Enum(e) if e.is_union && !uargs.is_empty() => e.variants.len() as u32,
+            _ => return None,
+        };
+        let i = (0..n).find(|&i| {
+            let at = self.cx.union_variant(declared, targs, i, t);
+            matches!(at, VariantAt::Index(k) if k == v)
+        })?;
+        Some((u, uargs, i))
     }
 
     /// Box the member at `pp` of type `pt` as `shared` (`shared_member`) into `out`: each field

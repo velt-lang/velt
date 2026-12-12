@@ -48,6 +48,7 @@ mod const_borrow;
 mod consume;
 mod ctor;
 mod ctor_first_write;
+pub(crate) mod dead_code;
 pub(crate) mod defaults;
 mod discriminant_facts;
 mod driver;
@@ -279,6 +280,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The function whose body is being checked, if it is a declared function (for a nested
     /// one, `Ctx::enclosing_class` gives the class whose body it is in).
     pub body_def: Option<DefId>,
+    /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
+    pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
@@ -320,6 +323,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Hidden temporaries of the call being checked, evaluated before it (`spread_args`): the
     /// call's expression is a block with these first (`FnCx::expr`).
     pub call_temps: Vec<hir::Stmt>,
+    /// The argument of the `Promise.all`-like call whose array form is on trial
+    /// (`expr::promise_tuple`): that call takes no tuple form meanwhile.
+    pub array_form_trial: Option<velt_common::Span>,
     /// The write being checked is `Object.defineProperty`'s (`expr/object_define.rs`): on a
     /// frozen object it throws Node's error for a definition (`expr/frozen_write.rs`).
     pub defining: bool,
@@ -362,6 +368,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
+    /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
+    /// errors, which a remembered trial takes without checking the call again
+    /// (`expr/promise_tuple.rs`).
+    pub tuple_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// How each string concatenation's operand checked inside another one (and to what type),
     /// how many are being checked, how many of their trials are running, and what the decided
     /// ones inside the current check gave (`expr/concat_hint.rs`).
@@ -440,6 +450,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The object of an optional link whose chain takes `undefined` (nothing_slot.rs): an inner
     /// chain there short-circuits with it, as `f?.inner?.v` does as a whole in JavaScript.
     pub chain_span: Option<Span>,
+    /// The expressions an operand's value comes from (`chain_operand`): the right side of an
+    /// inner `??`, `||` or `&&`, a ternary's branches. An optional chain there takes `undefined`.
+    pub flow_spans: Vec<Span>,
     /// The same span when it is the object of an outer link, not a printed value
     /// (`FnCx::link_object`).
     pub link_span: Option<Span>,
@@ -483,6 +496,11 @@ pub(crate) struct FnCx<'a, 'm> {
     /// That declaration is a `const`: arms that are plain string literals keep them too
     /// (`const m = c ? "a" : "b"` is `"a" | "b"`; a `let` widens to `string`, as in TypeScript).
     pub kept_plain_arms: bool,
+    /// Checking code under a condition that is `false` while compiling (`false && e`, `true ||
+    /// e`, a branch of `false ? a : b` or `if (false)`; a package's `define`, `__DEV__: "false"`,
+    /// makes one): it never runs, so what only its compiled code would refuse ("cannot tell")
+    /// is not reported (dead_code.rs).
+    pub dead: u32,
     /// Checking `e as const`: an object literal's properties keep widening literals
     /// (`widening_consts`), as TypeScript's const context does.
     pub in_as_const: bool,
@@ -551,6 +569,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The late `const`s (by name span) whose reads in this body throw their `ReferenceError`
     /// (`throws::tdz_stops`).
     pub tdz_thrown: rustc_hash::FxHashSet<Span>,
+    /// The span of the argument `console.log` is checking (`printed_expr`): an `l ?? d` that is
+    /// all of it may give `d` of another type than `l` (`never_null::other_default`).
+    pub printed_arg: Option<Span>,
 }
 
 impl<'a, 'm> FnCx<'a, 'm> {
@@ -565,6 +586,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             undefined_args: vec![],
             owner: None,
             body_def: None,
+            asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
             enclosing_locals: vec![],
@@ -577,6 +599,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             open_promise_cast: false,
             kept_arms: None,
             kept_plain_arms: false,
+            dead: 0,
             in_as_const: false,
             fresh_call: false,
             logical_lhs: vec![],
@@ -595,6 +618,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             literal_slot: None,
             method_this: None,
             call_temps: vec![],
+            array_form_trial: None,
             defining: false,
             held_recheck: Vec::new(),
             callee_effects: None,
@@ -611,6 +635,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             trial_answers: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
+            tuple_trials: FxHashMap::default(),
             concat_choices: FxHashMap::default(),
             concat_depth: 0,
             concat_trials: 0,
@@ -639,6 +664,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             chain_nothing: false,
             test_span: None,
             chain_span: None,
+            flow_spans: vec![],
             link_span: None,
             cast_member_test: None,
             cast_member_numbers: vec![],
@@ -666,6 +692,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             adapting: false,
             rest_packs: Default::default(),
             tdz_thrown: Default::default(),
+            printed_arg: None,
         }
     }
 

@@ -1,0 +1,21 @@
+1 s
+false 2
+1
+2 true
+9
+9 true [ 'a', 'b' ]
+9 true
+2
+9
+2
+9 6
+{ a: 9, b: 2 }
+a 9
+b 2
+[ 'a', 'b' ] true 2
+a,b true
+499500
+foo bar
+[ 'a', 'b' ] [ 'a', 'b' ]
+true
+async 9
