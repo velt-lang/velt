@@ -22,7 +22,7 @@
 //! - **Without the attributes:** an out-of-line wrapper without them cost
 //!   bench/permutations.velt 3.8% on arm64 (nothing on x86-64).
 //!
-//! A program without the hooks (a JS host's module, a build with `VELT_HEAP_HOOKS=0`) keeps
+//! A program without the hooks (a hand-built one; every build has them) keeps
 //! the runtime's functions, which carry `allockind` too. An optimized one still sends every
 //! allocation that can fail through [`ALLOC_WRAPPER`], here a wrapper that calls `velt_rt_alloc`
 //! itself: a size known only at run time, and a constant one above [`LARGE`] (what `heapAlloc`

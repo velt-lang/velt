@@ -1541,10 +1541,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "velt_rt_wasm"
-version = "0.6.0"
-
-[[package]]
 name = "velt_sema"
 version = "0.6.0"
 dependencies = [

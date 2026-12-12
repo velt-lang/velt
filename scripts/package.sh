@@ -6,7 +6,7 @@
 #   lib/libvelt_support.a  lib/libvelt_rt_shared.{so,dylib}  lib/NATIVE_LIBS.md
 #   lib/velt/lld  lib/targets/<host>/ (the link kit)
 #   lib/hooks/<host>/*.{o,manifest} (the prebuilt hook modules' objects)
-#   lib/wasm32-unknown-unknown/libvelt_rt_wasm.a (the runtime WebAssembly programs and Workers link)
+#   lib/wasm32-unknown-unknown/{libvelt_support.a,libc.a} (what WebAssembly programs and Workers link)
 # and the target packs dist/velt-<version>-target-<triple>.tar.gz (`velt target add`): this host's
 # runtime and kit, on Linux <arch>-unknown-linux-musl's, and on x86_64 Linux wasm32-wasip1's (its
 # runtime and wasi-libc, so a toolchain builds for WASI without Rust).
@@ -60,7 +60,7 @@ if [ "$build" = 1 ]; then
     echo "building release velt + velt-launcher + velt_support + velt_rt_shared + velt-kit..."
     cargo build --release -p veltc -p velt_launcher -p velt_support -p velt_rt_shared -p velt_link --manifest-path "$repo/Cargo.toml"
     echo "building the WebAssembly runtime..."
-    cargo build --release -p velt_rt_wasm --target wasm32-unknown-unknown --manifest-path "$repo/Cargo.toml"
+    cargo build --release -p velt_support --target wasm32-unknown-unknown --manifest-path "$repo/Cargo.toml"
     if [ "$bundled" = 1 ] && [ "$musl" = 1 ]; then
         echo "building velt_support for $musl_target..."
         rustup target add "$musl_target"
@@ -74,7 +74,7 @@ if [ "$build" = 1 ]; then
     if [ "$bundled" = 1 ] && [ "$wasi" = 1 ]; then
         echo "building the WASI runtime..."
         rustup target add wasm32-wasip1
-        cargo build --release -p velt_rt_wasm --target wasm32-wasip1 --manifest-path "$repo/Cargo.toml"
+        cargo build --release -p velt_support --target wasm32-wasip1 --manifest-path "$repo/Cargo.toml"
     fi
 fi
 
@@ -84,7 +84,7 @@ case "$host" in
     *apple*) shared_rt="libvelt_rt_shared.dylib" ;;
     *) shared_rt="libvelt_rt_shared.so" ;;
 esac
-wasm_rt="$target_dir/wasm32-unknown-unknown/release/libvelt_rt_wasm.a"
+wasm_rt="$target_dir/wasm32-unknown-unknown/release/libvelt_support.a"
 for f in "$release/velt" "$release/velt-launcher" "$release/libvelt_support.a" "$release/$shared_rt" "$wasm_rt"; do
     [ -f "$f" ] || { echo "error: missing build output: $f" >&2; exit 1; }
 done
@@ -97,10 +97,20 @@ mkdir -p "$out/bin" "$out/lib" "$out/std" "$out/share/velt/lldb" "$out/share/vel
 
 cp "$release/velt" "$release/velt-launcher" "$out/bin/"
 cp "$release/libvelt_support.a" "$release/$shared_rt" "$out/lib/"
+# The archive's compiler_builtins includes LLVM's compiler-rt (NOTICE): its license beside it.
+cp "$repo/crates/velt_link/kit/licenses/LLVM-LICENSE.txt" "$out/lib/LICENSE-LLVM.txt"
 cp "$repo/crates/velt_rt/NATIVE_LIBS.md" "$out/lib/"
 # Where `velt` looks for it beside the toolchain (crates/velt_link: find_runtime_lib_for).
 mkdir -p "$out/lib/wasm32-unknown-unknown"
 cp "$wasm_rt" "$out/lib/wasm32-unknown-unknown/"
+# Its allocator: wasi-libc's libc.a from rustup's copy (velt_link wasm.rs looks for it beside the
+# runtime), with its licenses.
+wasi_libc="$(rustc --print sysroot)/lib/rustlib/wasm32-wasip1/lib/self-contained"
+cp "$wasi_libc/libc.a" "$out/lib/wasm32-unknown-unknown/"
+licenses="$repo/crates/velt_link/kit/licenses"
+cp "$licenses/wasi-libc-LICENSE.txt" "$out/lib/wasm32-unknown-unknown/LICENSE-wasi-libc.txt"
+cp "$licenses/musl-COPYRIGHT.txt" "$out/lib/wasm32-unknown-unknown/COPYRIGHT"
+cp "$licenses/LLVM-LICENSE.txt" "$out/lib/wasm32-unknown-unknown/LICENSE-LLVM.txt"
 cp "$repo/editors/lldb/velt_lldb.py" "$out/share/velt/lldb/"
 # The programs `velt cache warm` compiles std into the build cache with.
 # (A loop over the list, not a pipe, so a missing program fails the script under `set -e`.)
@@ -168,7 +178,7 @@ if [ "$bundled" = 1 ]; then
     rm -rf "$packs"
     mkdir -p "$packs"
     cp -R "$out/lib/targets/$host" "$packs/$host"
-    cp "$release/libvelt_support.a" "$packs/$host/"
+    cp "$release/libvelt_support.a" "$out/lib/LICENSE-LLVM.txt" "$packs/$host/"
     if [ "$musl" = 1 ]; then
         "$release/velt-kit" build --target "$musl_target" --lld "$out/lib/velt/lld" \
             --runtime "$target_dir/$musl_target/release/libvelt_support.a" --out "$packs/$musl_target"
@@ -180,12 +190,12 @@ if [ "$bundled" = 1 ]; then
         # No link kit (wasm-ld links it): the runtime, and wasi-libc's crt1-command.o and libc.a
         # from rustup's copy (velt_link wasm.rs looks for them beside the runtime).
         wasi_pack="$packs/wasm32-wasip1"
-        wasi_libc="$(rustc --print sysroot)/lib/rustlib/wasm32-wasip1/lib/self-contained"
         mkdir -p "$wasi_pack"
-        cp "$target_dir/wasm32-wasip1/release/libvelt_rt_wasm.a" "$wasi_libc/crt1-command.o" \
+        cp "$target_dir/wasm32-wasip1/release/libvelt_support.a" "$wasi_libc/crt1-command.o" \
             "$wasi_libc/libc.a" "$wasi_pack/"
         cp "$repo/crates/velt_link/kit/licenses/wasi-libc-LICENSE.txt" "$wasi_pack/LICENSE-wasi-libc.txt"
         cp "$repo/crates/velt_link/kit/licenses/musl-COPYRIGHT.txt" "$wasi_pack/COPYRIGHT"
+        cp "$repo/crates/velt_link/kit/licenses/LLVM-LICENSE.txt" "$wasi_pack/LICENSE-LLVM.txt"
     fi
     for pack in "$packs"/*; do
         triple=$(basename "$pack")

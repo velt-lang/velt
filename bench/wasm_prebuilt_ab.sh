@@ -11,7 +11,7 @@
 #
 # Each TARGET is a CARGO_TARGET_DIR with the release compiler (`cargo build --release -p veltc
 # --bin velt`), the release runtime (`cargo build --release -p velt_rt -p velt_rt_shared`) and the
-# release WASI runtime (`cargo build --release -p velt_rt_wasm --target wasm32-wasip1`). Prints
+# release WASI runtime (`cargo build --release -p velt_support --target wasm32-wasip1`). Prints
 # `<row> <what> base=<n> head=<n> <change>`.
 set -uo pipefail
 base_t=$(cd "$1" && pwd) head_t=$(cd "$2" && pwd) std=$(cd "$3" && pwd)
@@ -44,7 +44,7 @@ for name in hello lines; do
         t=$([ $side = base ] && echo "$base_t" || echo "$head_t")
         dir=$([ $cache = off ] && echo off || echo "$work/cache-$side")
         out="$work/$name-$mode-$cache-$side.wasm"
-        export VELT_RT_LIB="$t/$wasm/release/libvelt_rt_wasm.a"
+        export VELT_RT_LIB="$t/$wasm/release/libvelt_support.a"
         rm -f "$out"
         if [ $cache = filled ]; then
           (cd "$work" && VELT_BUILD_CACHE="$dir" VELT_PREBUILT_HOOKS=fill \

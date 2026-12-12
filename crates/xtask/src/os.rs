@@ -34,7 +34,6 @@ pub(crate) const PORTABLE_CRATES: &[&str] = &[
     "velt_lint",
     "velt_registry",
     "velt_http",
-    "velt_rt_wasm",
 ];
 
 /// Paths outside `crates/` whose behavior differs by OS: the parts of the standard library that
@@ -165,7 +164,7 @@ pub fn after_merge_reason(paths: &[String]) -> Option<String> {
 
 /// The host side of the WebAssembly goldens: what finds and runs the tools that turn a program
 /// into a `.wasm` module and run it. The module is the same on every OS (the guest: the
-/// runtime `velt_rt_wasm`, the WebAssembly code generation, std, the goldens); what differs by
+/// archive of velt_support, the WebAssembly code generation, std, the goldens); what differs by
 /// OS is only the host's tooling: the paths and `.exe` names of LLVM's `opt`/`llc` and of
 /// `rust-lld` (`VELT_LLVM_BIN` on Windows, Homebrew's LLVM on macOS), the wasi-libc in the
 /// toolchain, how wasmtime and node are started, and the test that drives them all. The pinned

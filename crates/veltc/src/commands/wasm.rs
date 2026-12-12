@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// The JS glue for browser builds (see the file's header).
-const GLUE: &str = include_str!("../../../velt_rt_wasm/js/velt_web.mjs");
+const GLUE: &str = include_str!("../../js/velt_web.mjs");
 /// File name of the glue next to a browser module.
 pub const GLUE_FILE: &str = "velt_web.mjs";
 

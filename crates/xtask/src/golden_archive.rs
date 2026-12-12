@@ -77,11 +77,11 @@ impl Manifest {
 pub const WASM_RUNTIMES: &[(&str, &str)] = &[
     (
         "wasm32-wasip1",
-        "target/wasm32-wasip1/debug/libvelt_rt_wasm.a",
+        "target/wasm32-wasip1/debug/libvelt_support.a",
     ),
     (
         "wasm32-unknown-unknown",
-        "target/wasm32-unknown-unknown/debug/libvelt_rt_wasm.a",
+        "target/wasm32-unknown-unknown/debug/libvelt_support.a",
     ),
 ];
 

@@ -1,5 +1,5 @@
 //! Host functions in VIR (https://veltlang.com/docs/reference/host-functions/): an `ExternFn` with `host` set is
-//! the WebAssembly import `module`.`name`, which the JS glue (crates/velt_rt_wasm/js/
+//! the WebAssembly import `module`.`name`, which the JS glue (crates/veltc/js/
 //! velt_web.mjs) provides by wrapping the embedder's JS function. The glue converts each value by
 //! what the program's manifest says crosses ([`HostImport::manifest_line`]; the LLVM backend
 //! writes the lines into the custom section [`MANIFEST_SECTION`]).

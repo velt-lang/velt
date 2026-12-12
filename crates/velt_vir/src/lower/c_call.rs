@@ -452,9 +452,8 @@ impl FnLower<'_, '_> {
     }
 
     /// Does a JS host's module link the function `symbol` of `library` that std declares at
-    /// `span`? It has no C library, but the runtime is linked in: its own functions (`velt_rt_*`,
-    /// which the executor in Velt calls as C functions, as it does natively and on WASI) and
-    /// Rust's `memcpy`, `memmove` and `memset` (compiler_builtins). A package's never.
+    /// `span`? It has no C library that reaches an OS, but links wasi-libc's `libc.a` for its
+    /// allocator and its `memcpy`, `memmove` and `memset`, which import nothing. A package's never.
     pub(super) fn js_host_links(
         &self,
         span: velt_common::Span,
@@ -465,7 +464,7 @@ impl FnLower<'_, '_> {
         super::host::js_host(&self.cx.target)
             && library == "c"
             && self.cx.locs.as_ref().is_some_and(|m| m.is_std(span))
-            && (base.starts_with("velt_rt_") || matches!(base, "memcpy" | "memmove" | "memset"))
+            && (base.starts_with("velt_rt_") || JS_HOST_C.contains(&base))
     }
 
     /// A read of the C constant `d` of type `ty` (`declare c const`): its value for this target,
@@ -508,6 +507,18 @@ impl FnLower<'_, '_> {
         d
     }
 }
+
+/// The functions of wasi-libc std may call on a JS host: those that import nothing from WASI.
+const JS_HOST_C: &[&str] = &[
+    "malloc",
+    "calloc",
+    "realloc",
+    "aligned_alloc",
+    "free",
+    "memcpy",
+    "memmove",
+    "memset",
+];
 
 /// `wasm32-wasip1` (`wasm32-wasi` is its older name): WebAssembly with wasi-libc.
 pub(super) fn wasi(target: &str) -> bool {

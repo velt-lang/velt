@@ -21,7 +21,7 @@ use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, CTy, ConstTree, DecoratorTarget, DefId, TyKind};
 
-/// The module exports a JS host's glue (crates/velt_rt_wasm/js/velt_web.mjs) calls, which std
+/// The module exports a JS host's glue (crates/veltc/js/velt_web.mjs) calls, which std
 /// defines under the glue's names, reserved names otherwise: the turns and the conversions of host
 /// functions' values (velt_vir `lower/c_export.rs` builds them, velt_link exports them).
 const JS_HOST_EXPORTS: &[&str] = &[

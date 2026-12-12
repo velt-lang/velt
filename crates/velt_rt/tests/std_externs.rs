@@ -5,8 +5,8 @@
 //! The Velt side is mapped with the lowering ABI of `declare function` (rt_abi_async.md §3.1):
 //! scalars stay scalars, every other value (string, array, struct, tuple, closure, `Promise`) is a
 //! pointer, and an aggregate result becomes a trailing out-pointer with a `void` return. The Rust
-//! side is read from the `#[no_mangle] extern "C"` definitions in velt_rt and in
-//! velt_rt_wasm's own modules. `bool` and `u8` are the same type at this boundary.
+//! side is read from the `#[no_mangle] extern "C"` definitions in velt_rt (WebAssembly programs
+//! link no runtime of Rust code). `bool` and `u8` are the same type at this boundary.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -168,13 +168,10 @@ fn velt_declaration_list() -> Vec<(String, Sig, PathBuf)> {
     out
 }
 
-/// `pub type NAME = TYPE;` aliases in both runtimes' sources.
+/// `pub type NAME = TYPE;` aliases in the runtime's sources.
 fn type_aliases() -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for path in runtime_sources("velt_rt")
-        .into_iter()
-        .chain(runtime_sources("velt_rt_wasm"))
-    {
+    for path in runtime_sources("velt_rt") {
         let text = std::fs::read_to_string(&path).expect("read runtime source");
         for line in text.lines().map(str::trim) {
             let Some(rest) = line.strip_prefix("pub type ") else {
@@ -417,21 +414,6 @@ fn executor_only_externs_are_lowered_as_hooks() {
     assert!(
         direct.is_empty(),
         "`declare c` bindings of externs no runtime defines: {direct:?}"
-    );
-}
-
-/// velt_rt_wasm compiles velt_rt's portable modules from their sources (checked above) and
-/// defines the rest itself; symbols it leaves out are not linkable on wasm at all.
-#[test]
-fn std_declarations_match_velt_rt_wasm() {
-    let own: Vec<PathBuf> = runtime_sources("velt_rt_wasm");
-    let defs = rust_definitions(&own);
-    let bad = mismatches(&defs, false);
-    assert!(
-        bad.is_empty(),
-        "{} mismatches:\n{}",
-        bad.len(),
-        bad.join("\n")
     );
 }
 

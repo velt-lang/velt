@@ -847,7 +847,7 @@ struct ModuleDesc {
   const char *names;   /* each slot's name, NUL-terminated, in slot order */
   void (*rest)(void *state); /* the root file's slots, or NULL */
 };
-/* velt_rt_wasm only (#2196 9c): */
+/* no runtime defines these any more (velt_rt_wasm did, #2196 9c): */
 void *velt_rt_module_state(const struct ModuleDesc *desc, uint64_t slot);
 void *velt_rt_module_block(const struct ModuleDesc *desc);
 void velt_rt_module_ready(void *state, uint64_t n);
@@ -1209,13 +1209,12 @@ mimalloc there bound its `___dso_handle` to a zig-built C package dylib's. The r
 sets up only its own copy (arenas commit memory as it is used), so every native build's `velt_main` calls `heapStart` first, which sets the
 same default on the copy the hooks call (`mi_option_set_default`).
 
-Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
-instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
+Every WebAssembly build, debug or release, calls the same hooks, over wasi-libc's allocator
+instead (std/lang/hooks/heap_wasm.velt, the `wasi` and `js` variants of `#heap-c`; a JS host's
+module links wasi-libc's `libc.a` for it): `malloc` for an
 alignment of 8 or less, `aligned_alloc` above it, `calloc` for `heapAllocZeroed`, `realloc` for
 growth of a block aligned to 8 or less (a larger alignment allocates, copies and frees), and `free`.
-A size past 2^31 - 1 is refused there and stops the program as above. velt_rt_wasm's Rust
-allocates through the same functions (Rust's global allocator on wasm32-wasip1), so blocks move
-both ways there too. A JS host's module (`wasm32-unknown-unknown`) keeps the runtime's functions.
+A size past 2^31 - 1 is refused there and stops the program as above.
 
 An allocation of a constant size and a free call the hook itself, inlined. An allocation of a
 run-time size (an array buffer) and growth call a wrapper of the hook instead, `velt.heap.alloc`
@@ -1243,9 +1242,8 @@ calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A debug `velt` compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
 every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
-too. A JS host
-keeps calling the runtime's functions, and so do WASI's prebuilt objects and a wasm32-wasip1
-build with `VELT_HEAP_HOOKS=0`. A toolchain ships the objects its builds take, in
+too. Every WebAssembly build, WASI's or a JS host's, calls them over wasi-libc's `malloc`, its
+prebuilt objects included. A toolchain ships the objects its builds take, in
 `lib/hooks/<target>` (veltc's std_cache/shipped.rs).
 
 An array buffer (generated code's `T[]`) has its element's alignment, or 128 bytes when the

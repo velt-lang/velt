@@ -5,7 +5,7 @@
 #   bin/velt.exe  bin/velt-launcher.exe (installed as <root>\bin\velt.exe, #948)
 #   lib/velt_support.lib  lib/velt_rt_shared.dll(.lib)  lib/NATIVE_LIBS.md
 #   lib/velt/lld.exe  lib/targets/<triple>/ (link kit)
-#   lib/wasm32-unknown-unknown/libvelt_rt_wasm.a (the runtime WebAssembly programs and Workers link)
+#   lib/wasm32-unknown-unknown/{libvelt_support.a,libc.a} (what WebAssembly programs and Workers link)
 #   lib/hooks/<host>/*.{o,manifest} (the prebuilt hook modules' objects)
 # and the target pack dist/velt-<version>-target-<triple>.tar.gz (`velt target add`).
 #   std/** (without its *.test.velt files)  share/velt/lldb/velt_lldb.py  share/velt/warm/*.velt  README.md  LICENSE-MIT  LICENSE-APACHE  NOTICE
@@ -52,7 +52,7 @@ if (-not $SkipBuild) {
     cargo build --release -p veltc -p velt_launcher -p velt_support -p velt_rt_shared -p velt_link --manifest-path $Manifest
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     Write-Host "building the WebAssembly runtime..."
-    cargo build --release -p velt_rt_wasm --target wasm32-unknown-unknown --manifest-path $Manifest
+    cargo build --release -p velt_support --target wasm32-unknown-unknown --manifest-path $Manifest
     if ($LASTEXITCODE -ne 0) { throw "cargo build of the WebAssembly runtime failed" }
 }
 
@@ -100,7 +100,7 @@ $Launcher = Join-Path $Release "velt-launcher.exe"
 $RtLib = Join-Path $Release "velt_support.lib"
 # The shared runtime debug builds link (crates/velt_rt_shared): the DLL and its import library.
 $SharedRt = @((Join-Path $Release "velt_rt_shared.dll"), (Join-Path $Release "velt_rt_shared.dll.lib"))
-$WasmRt = Join-Path $TargetDir "wasm32-unknown-unknown/release/libvelt_rt_wasm.a"
+$WasmRt = Join-Path $TargetDir "wasm32-unknown-unknown/release/libvelt_support.a"
 foreach ($f in @($Exe, $Launcher, $RtLib, $WasmRt) + $SharedRt) {
     if (-not (Test-Path $f -PathType Leaf)) { throw "missing build output: $f" }
 }
@@ -113,6 +113,16 @@ Copy-Item (Join-Path $Repo "crates/velt_rt/NATIVE_LIBS.md") (Join-Path $Out "lib
 $WasmDir = Join-Path $Out "lib\wasm32-unknown-unknown"
 New-Item -ItemType Directory -Force $WasmDir | Out-Null
 Copy-Item $WasmRt $WasmDir
+# Its allocator: wasi-libc's libc.a from rustup's copy (velt_link wasm.rs looks for it beside the
+# runtime), with its licenses.
+$RustLib = Join-Path (rustc --print sysroot) "lib\rustlib"
+Copy-Item (Join-Path $RustLib "wasm32-wasip1\lib\self-contained\libc.a") $WasmDir
+$Licenses = Join-Path $Repo "crates\velt_link\kit\licenses"
+Copy-Item (Join-Path $Licenses "wasi-libc-LICENSE.txt") (Join-Path $WasmDir "LICENSE-wasi-libc.txt")
+Copy-Item (Join-Path $Licenses "musl-COPYRIGHT.txt") (Join-Path $WasmDir "COPYRIGHT")
+# The archives' compiler_builtins includes LLVM's compiler-rt (NOTICE): its license beside each.
+Copy-Item (Join-Path $Licenses "LLVM-LICENSE.txt") (Join-Path $WasmDir "LICENSE-LLVM.txt")
+Copy-Item (Join-Path $Licenses "LLVM-LICENSE.txt") (Join-Path $Out "lib\LICENSE-LLVM.txt")
 Copy-Item (Join-Path $Repo "editors/lldb/velt_lldb.py") (Join-Path $Out "share\velt\lldb")
 # The programs `velt cache warm` compiles std into the build cache with.
 $WarmDir = Join-Path $Repo "share/velt/warm"

@@ -157,8 +157,8 @@ written in Velt (`std/net/http`), and the database drivers are packages (`packag
 `packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
 call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
-own. `velt_rt_wasm` is the single-threaded WebAssembly runtime; its programs run on the same
-executor in Velt, on their one thread.
+own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one
+thread, and link velt_support's archive (Rust's compiler_builtins) and wasi-libc.
 
 ## Crates
 
@@ -175,7 +175,6 @@ executor in Velt, on their one thread.
 | `velt_link` | linker driver (bundled lld + link kits, or the system linker), runtime discovery; `velt-kit` builds the kits |
 | `velt_rt` | native runtime |
 | `velt_rt_shared` | the same runtime built as a shared library, which debug builds link against |
-| `velt_rt_wasm` | the WebAssembly runtime and its JavaScript glue |
 | `velt_build_cache` | the machine-wide build cache: compiled code keyed by content, bounded in size |
 | `velt_fmt` | formatter |
 | `velt_lsp` | language server |
@@ -264,8 +263,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 
 - [The string core in std](design/string-core.md): the plan that moves velt_rt's strings
   (buffers, builder, `u8[]` conversions) into std, S0 to S5 (#2196)
-- [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt,
-  velt_rt_shared and velt_rt_wasm, the entry and statics in std, and what executables and
+- [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt
+  and velt_rt_shared (velt_rt_wasm is gone), the entry and statics in std, and what executables and
   `velt dev` link without them (#2196)
 - [Standard library layout](design/std-layout.md): `velt/<area>` imports and the rules
   `std-lint` enforces.

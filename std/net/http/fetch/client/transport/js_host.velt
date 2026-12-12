@@ -1,6 +1,6 @@
 // velt/net/http (internal): the host functions `fetch` calls on JS hosts: the import module
 // `velt:fetch`, which the JS glue provides over the host's own `fetch`
-// (crates/velt_rt_wasm/js/velt_web.mjs, `fetchHost`).
+// (crates/veltc/js/velt_web.mjs, `fetchHost`).
 //
 // A call is one JS object (a `HostRef`): the request's `AbortController`, then its `Response`,
 // the reader of its body and the piece of it last read. The async ones fulfill with nothing (what

@@ -9,7 +9,7 @@ is what is left once those areas have moved:
 - the process entry (the C `main`, `velt_rt_start`, the start and end of a run);
 - the package that rebuilds velt_rt's sources: `velt_rt_shared`, the shared library debug builds
   link (`velt_rt_host`, the runtime inside `velt` for `velt dev`, is gone);
-- what WebAssembly keeps of `velt_rt_wasm`.
+- what WebAssembly kept of `velt_rt_wasm`: nothing, the crate is gone (below).
 
 This note lists what is left in each crate, symbol by symbol with its callers, and the track that
 removes each one. It then designs the last part: the entry and statics in std, what an executable
@@ -71,28 +71,25 @@ executable carries (velt_codegen_cl `entry.rs`).
 
 It goes when `crates/velt_rt/src` has nothing left to build.
 
-### `velt_rt_wasm`: 8 exported functions of its own
+### `velt_rt_wasm`: gone
 
-`velt_rt_wasm` also compiles 2 of velt_rt's files in by `#[path]`: `mem.rs` (memory) and
-`bytes.rs`, whose limit on an array's length it checks. Their exports leave with the native tracks above. `HostRef`'s release
+`velt_rt_wasm` had no code left: its programs linked it for Rust's compiler_builtins
+(`__multi3`). It is deleted (M5); a WebAssembly program links velt_support's archive instead,
+which `crates/velt_support/build.rs` makes for each wasm target from the toolchain's
+compiler_builtins, as it does for native targets, and its JavaScript glue is
+`crates/veltc/js/`. `HostRef`'s release
 and clone and the exports the JS glue converts host functions' values with are std code
 (std/host/rt.velt). The executor, files, sockets, cell checks and catching are std's on
-WebAssembly too, and so are a `Mutex`'s and an `RwLock`'s locks and read mode (#4079). Its own
-files, `panic.rs` and `platform.rs` (the allocator's failures), export nothing and leave with
-`mem.rs` (M5).
+WebAssembly too, and so are a `Mutex`'s and an `RwLock`'s locks and read mode (#4079).
 
 The executor (`task/`), the file system (`fs/`, F2), the TCP stubs (`net.rs`), the catch helpers
 of `panic.rs` (I), `cell_owner.rs` (G2), `host.rs` (#4578), the throw slot, the top-level `await`
 mark, `handle.rs`, `velt_rt_isatty` (R-W), `shared.rs` (#4079, and its `velt_rt_statics` with
 K S4) and the live views (D3) are gone.
 
-velt_rt_wasm's Rust allocates through Rust's global allocator: dlmalloc (Rust's port) on
-`wasm32-unknown-unknown`, and wasi-libc's `malloc` on `wasm32-wasip1`. Generated code on
-`wasm32-wasip1` calls wasi-libc's `malloc` through std's heap hooks (`#heap-c`,
-std/lang/hooks/heap_wasi.velt); on `wasm32-unknown-unknown` it still calls the runtime's
-`velt_rt_alloc`. Track L moves the rest
-([design](https://github.com/velt-lang/velt/issues/2196#issuecomment-7458225180)).
-
+Generated code on WebAssembly calls wasi-libc's `malloc` through std's heap hooks (`#heap-c`,
+std/lang/hooks/heap_wasm.velt), on both targets: a JS host's module links wasi-libc's `libc.a`,
+which the toolchain ships beside its runtime library.
 
 ### Names that keep the prefix
 
@@ -254,8 +251,7 @@ targets. They are not the public `@export` of c-ffi.md, which refuses names star
 state. The boundary's code is built as a prebuilt wasm32 object, the mechanism of the executor's
 prebuilt object ([#4132](https://github.com/velt-lang/velt/issues/4132)), not a second one.
 
-The allocator is track L's: C dlmalloc, wasi-libc's on `wasm32-wasip1` and the same built for
-`wasm32-unknown-unknown` when the toolchain is built, shipped like the prebuilt wasm objects. The
+The allocator is wasi-libc's dlmalloc on both targets. The
 executor and the OS side are std's (#3905, F1, F2), and the TCP stubs become std's `net`
 returning `ENOTSUP` without a call.
 

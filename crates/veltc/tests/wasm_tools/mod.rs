@@ -94,12 +94,12 @@ pub fn build_runtime(root: &Path, triple: &str) {
         return;
     }
     let st = crate::no_window::command(env!("CARGO"))
-        .args(["build", "-p", "velt_rt_wasm", "--target", triple])
+        .args(["build", "-p", "velt_support", "--target", triple])
         .env("RUSTC", toolchain_rustc())
         .current_dir(root)
         .status()
-        .expect("cargo build -p velt_rt_wasm");
-    assert!(st.success(), "building velt_rt_wasm for {triple} failed");
+        .expect("cargo build -p velt_support");
+    assert!(st.success(), "building velt_support for {triple} failed");
 }
 
 /// `from`'s files below `to`, its `target/` left out.

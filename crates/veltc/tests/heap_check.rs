@@ -88,7 +88,6 @@ fn run(dir: &test_dir::TestDir, name: &str, body: &str, args: &[&str], vars: &[&
         .arg(&file)
         .env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
-        .env_remove("VELT_HEAP_HOOKS")
         .env_remove("VELT_RC_STATS")
         .env_remove("VELT_RT_DEBUG_ALLOC")
         .current_dir(dir.path());
@@ -335,7 +334,6 @@ fn served_std_functions_allocate_from_the_programs_heap() {
             .env("VELT_STD", &std)
             .env("VELT_BUILD_CACHE", dir.path().join("cache"))
             .env("VELT_STD_OBJECT_FILL", "1")
-            .env_remove("VELT_HEAP_HOOKS")
             .env_remove("VELT_RC_STATS")
             .env_remove("VELT_RT_DEBUG_ALLOC")
             .current_dir(dir.path());

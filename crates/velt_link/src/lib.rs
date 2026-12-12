@@ -483,7 +483,7 @@ fn find_runtime_lib_for(
     let wasi = flavor == Some(wasm::WasmFlavor::Wasi);
     if wasi || (flavor.is_none() && !same_target(target, host)) {
         let checkout = if wasi {
-            format!("`cargo build -p velt_rt_wasm --target {target}`")
+            format!("`cargo build -p velt_support --target {target}`")
         } else {
             format!(
                 "`cargo build -p velt_support --target {target}`, then `velt-kit build --target \
@@ -497,7 +497,7 @@ fn find_runtime_lib_for(
         ));
     }
     let build = match flavor {
-        Some(f) => format!("cargo build -p velt_rt_wasm --target {}", f.rust_triple()),
+        Some(f) => format!("cargo build -p velt_support --target {}", f.rust_triple()),
         None => "cargo build -p velt_support".into(),
     };
     Err(format!(
@@ -609,7 +609,7 @@ mod tests {
         assert!(find_linker("riscv64-unknown-none")
             .unwrap_err()
             .contains("unsupported target"));
-        assert_eq!(runtime_lib_name("wasm32-wasip1"), "libvelt_rt_wasm.a");
+        assert_eq!(runtime_lib_name("wasm32-wasip1"), "libvelt_support.a");
     }
 
     #[test]

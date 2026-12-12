@@ -452,16 +452,17 @@ fn a_recorded_check_does_not_hide_an_edit() {
 }
 
 /// Objects that call mimalloc directly (std's heap hooks) serve only builds that allocate so too:
-/// a build without the hooks (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc) makes its own,
-/// which call the runtime's allocator, and the other way round.
+/// a build with std's checking allocator (a debug runtime's) makes its own, and the other way
+/// round. The generator host's line has no allocator's mark.
 #[test]
 fn an_object_serves_builds_of_its_own_allocator() {
     let (tmp, std_root) = std_with("allocator", &FILES);
     let dir = tmp.path().join("prefix/lib/hooks/t");
     let hooks = compiler_line(false, ObjectHeap::Hooks);
-    let runtime = compiler_line(false, ObjectHeap::Runtime);
-    assert_ne!(hooks, runtime);
+    let checks = compiler_line(false, ObjectHeap::Checks);
+    assert_ne!(hooks, checks);
+    assert!(!host_compiler_line().contains("(heap-"));
     write(&dir, "m", &built(&std_root, &RELS), &std_root, &hooks, "t").unwrap();
     assert!(find(&Check::new(None), &dir, "m", &std_root, &hooks, "t").is_some());
-    assert!(find(&Check::new(None), &dir, "m", &std_root, &runtime, "t").is_none());
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &checks, "t").is_none());
 }

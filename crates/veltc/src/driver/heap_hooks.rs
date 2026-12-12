@@ -2,33 +2,30 @@
 //! (`velt_vir::LowerOptions::heap_hooks`, std/lang/hooks/heap.velt, #2196), rather than through
 //! the runtime's allocator (`velt_rt_alloc`/`velt_rt_free`).
 //!
-//! Every wasm32-wasip1 build, debug or release: wasi-libc's `malloc`, which velt_rt_wasm's Rust
-//! allocates through too, and whose runtime neither checks nor counts blocks.
+//! Every WebAssembly build, WASI's or a JS host's, debug or release: wasi-libc's `malloc`, which
+//! neither checks nor counts blocks. It has no other allocator.
 //!
 //! Every build for a native target, debug or release, over mimalloc (in the archive the program
 //! links, crates/velt_support), and `velt dev`'s JIT, over `velt`'s own mimalloc. A debug `velt`'s
 //! builds compile std's checking variant (`#heap-c`'s `debug-runtime`,
 //! std/lang/hooks/heap_check.velt), which checks and counts every block when the program runs
-//! with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`. Not on a JS host
-//! (`wasm32-unknown-unknown`), whose runtime keeps its own allocator, nor with
-//! `VELT_HEAP_HOOKS=0` on wasm32-wasip1.
+//! with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`.
+//!
+//! No build has another allocator. Lowering without the hooks is left to velt_vir's own tests
+//! (programs without std) and to the JIT of a program for a WebAssembly target, which runs on
+//! `velt`'s allocator.
 
-use std::ffi::OsString;
-
-/// Whether a build for the target triple `target` lowers with std's heap hooks; `jit` for the JIT.
+/// Whether a build for the target triple `target` lowers with std's heap hooks; `jit` for the JIT
+/// (which runs natively: not for a WebAssembly target).
 pub(super) fn heap_hooks(jit: bool, target: &str) -> bool {
-    match velt_codegen_llvm::is_wasm(target) {
-        true => !jit && decide_wasm(target, |name| std::env::var_os(name)),
-        false => true,
-    }
+    !(jit && velt_codegen_llvm::is_wasm(target))
 }
 
 /// How the prebuilt objects (std_cache/prebuilt.rs) of a build allocate ([`prebuilt_heap`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ObjectHeap {
-    /// Through the runtime's allocator (`velt_rt_alloc`): WebAssembly's objects.
-    Runtime,
-    /// Through std's heap hooks, as the program does: mimalloc directly.
+    /// Through std's heap hooks, as the program does: mimalloc directly, or on WebAssembly
+    /// wasi-libc's `malloc`.
     Hooks,
     /// Through std's checking allocator (heap_check.velt), as a debug `velt`'s programs do: their
     /// blocks are the program's to check, count and
@@ -37,9 +34,8 @@ pub(crate) enum ObjectHeap {
     Checks,
 }
 
-/// How the prebuilt objects of a build for `target` allocate: as its programs do, so no native
-/// program's code, the objects' included, calls the runtime's allocator; WebAssembly's objects
-/// keep the runtime's.
+/// How the prebuilt objects of a build for `target` allocate: as its programs do, so no program's
+/// code, the objects' included, calls the runtime's allocator.
 pub(super) fn prebuilt_heap(target: &str) -> ObjectHeap {
     object_heap(
         velt_codegen_llvm::is_wasm(target),
@@ -47,19 +43,13 @@ pub(super) fn prebuilt_heap(target: &str) -> ObjectHeap {
     )
 }
 
-/// [`prebuilt_heap`]: `wasm` for WebAssembly, `debug_runtime` whether the program has std's debug
-/// checks.
+/// [`prebuilt_heap`]: `wasm` for WebAssembly, whose hooks have no checking variant,
+/// `debug_runtime` whether the program has std's debug checks.
 fn object_heap(wasm: bool, debug_runtime: bool) -> ObjectHeap {
     match (wasm, debug_runtime) {
-        (true, _) => ObjectHeap::Runtime,
         (false, true) => ObjectHeap::Checks,
-        (false, false) => ObjectHeap::Hooks,
+        (true, _) | (false, false) => ObjectHeap::Hooks,
     }
-}
-
-/// [`heap_hooks`] for a WebAssembly build: WASI's, unless `VELT_HEAP_HOOKS=0`.
-fn decide_wasm(target: &str, env: impl Fn(&str) -> Option<OsString>) -> bool {
-    target.contains("-wasi") && env("VELT_HEAP_HOOKS").is_none_or(|v| v != "0")
 }
 
 #[cfg(test)]
@@ -72,31 +62,20 @@ mod tests {
         assert_eq!(object_heap(false, false), Hooks);
         assert_eq!(object_heap(false, true), Checks);
         for debug in [false, true] {
-            assert_eq!(object_heap(true, debug), Runtime);
+            assert_eq!(object_heap(true, debug), Hooks);
+        }
+        for wasm in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
+            assert_eq!(prebuilt_heap(wasm), Hooks);
         }
     }
 
     #[test]
-    fn wasi_builds_only_on_webassembly() {
-        let env = |vars: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                vars.iter()
-                    .find(|(k, _)| *k == name)
-                    .map(|(_, v)| OsString::from(v))
-            }
-        };
-        assert!(decide_wasm("wasm32-wasip1", env(&[])));
-        assert!(decide_wasm(
-            "wasm32-wasip1",
-            env(&[("VELT_RT_DEBUG_ALLOC", "1")])
-        ));
-        assert!(!decide_wasm(
-            "wasm32-wasip1",
-            env(&[("VELT_HEAP_HOOKS", "0")])
-        ));
-        assert!(!decide_wasm("wasm32-unknown-unknown", env(&[])));
-        // Not under the JIT on WebAssembly (`velt dev` runs natively).
-        assert!(!heap_hooks(true, "wasm32-wasip1"));
+    fn every_build_but_the_jit_on_webassembly() {
+        for target in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
+            assert!(heap_hooks(false, target));
+            // Not under the JIT on WebAssembly (`velt dev` runs natively).
+            assert!(!heap_hooks(true, target));
+        }
         // Native builds always, whatever the variable.
         assert!(heap_hooks(false, "x86_64-unknown-linux-gnu"));
         assert!(heap_hooks(true, "aarch64-apple-darwin"));
