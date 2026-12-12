@@ -13,8 +13,14 @@ import * as wo from "./sched_wake_output";
 // A waiter: its source's handle, what it waits for, its place in the source's list, its waker,
 // the source it is linked into (0: none), its deadline (monotonic nanoseconds, 0: none), its
 // place in the timer list, whether it is there, whether its deadline passed.
+
+/** The handle of the waiter's source, until the wait completes (then `W_RESULT`). */
 export const W_SOURCE: usize = 16;
-/** The result word once the wait completed (`promiseAt<bool>` reads it), over `W_SOURCE`. */
+/**
+ * The result word once the wait completed, over `W_SOURCE` on purpose: `promiseAt<T>` reads a
+ * completed heap future's result from the word after its header (poll, drop), and the handle is
+ * not read again then.
+ */
 export const W_RESULT: usize = 16;
 export const W_KIND: usize = 24;
 export const W_ARG: usize = 32;
