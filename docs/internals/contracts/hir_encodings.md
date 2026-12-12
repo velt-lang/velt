@@ -930,7 +930,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   functions from a user module's body is a runtime fault (q105): sema adds it to no throws set,
   and lowering throws its `TypeError` to the innermost `catch` of the same function that takes
   one, and anywhere else ends the process with Node's `Uncaught TypeError: …` report, as for a
-  call through `any` that holds no function (#1422).
+  call through `any` that holds no function (#1422). A write through `any` (`AnySet`), or through
+  a record view of an object an `any` holds (`RecordViewSet`), reaches a freezable type's object
+  through its write glue, which tests the mark too: the field is left as it was and the write's
+  call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
+  freezable too).
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
   `Intrinsic::IsFrozen(value)` (additive, tag 231; `(borrow T) -> bool`, `T` an object type):

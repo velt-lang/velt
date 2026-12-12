@@ -344,7 +344,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.report_uncaught_with(|lw, buf| lw.push_text(buf, text));
     }
 
-    fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
+    pub(super) fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
         hooks::uncaught_report(self).emit(self);

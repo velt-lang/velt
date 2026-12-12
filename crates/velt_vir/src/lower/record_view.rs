@@ -37,7 +37,7 @@ use velt_sema::hir::{self, DefId, Intrinsic, TyId, TyKind};
 
 use super::any_member::{SLOT_GET, ST_OK};
 use super::any_proxy::ProxyKey;
-use super::any_try_set::SLOT_TRY_SET;
+use super::any_try_set::{SLOT_TRY_SET, ST_FROZEN_FIELD};
 use super::boxing::Boxing;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -232,6 +232,9 @@ impl FnLower<'_, '_> {
                         let (slow, st) = self.view_try_own(&srcop, &kp, v.clone(), join);
                         // The rest, out of line (`view_set_slow_body`).
                         self.switch_to(slow);
+                        if let Some(st) = &st {
+                            self.view_frozen_field(st, &kp, &v);
+                        }
                         let status = match st {
                             Some(st) => self.rvalue_temp(Ty::I32, Rvalue::Cast(st, Ty::I32)),
                             None => cint(-1, Ty::I32),
@@ -388,6 +391,27 @@ impl FnLower<'_, '_> {
             vp = boxed;
         }
         self.addr(vp)
+    }
+
+    /// A view's write the source refused as a field of a frozen object (`ST_FROZEN_FIELD`,
+    /// #2623): the `any` at `v` dropped, Node's `TypeError` thrown here (frozen_mark.rs
+    /// `frozen_key_fault`). Goes on in the block of any other status.
+    fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand) {
+        if self.cx.hir.freezable.is_empty() {
+            return;
+        }
+        let frozen = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_FROZEN_FIELD, Ty::U8));
+        let frozen = self.rvalue_temp(Ty::Bool, frozen);
+        let (fz, rest) = (self.new_block(), self.new_block());
+        self.branch(frozen, fz, rest);
+        self.switch_to(fz);
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let vp = proj(&self.operand_place(v.clone(), Ty::Ptr), Proj::Deref(avt));
+        self.drop_glue(vp, any);
+        let key = self.addr(kp.clone());
+        self.frozen_key_fault(&key);
+        self.switch_to(rest);
     }
 
     /// The source's own write (`Glue::AnyTrySet`, any_try_set.rs) of the `any` at address `v`

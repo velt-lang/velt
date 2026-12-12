@@ -1,0 +1,9 @@
+// A write through `any` to a frozen object's field throws Node's `TypeError`, uncaught here: the
+// object carries a frozen mark, which the write glue of `any` tests (#2623; before, #2554 refused
+// it), here a value frozen where it is.
+interface Config { name: string; port: number; }
+const config: Config = { name: "app", port: 80 };
+Object.freeze(config);
+const x: any = config;
+x.port = 81;
+console.log(config.port);
