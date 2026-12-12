@@ -179,3 +179,40 @@ fn a_program_that_compares_functions_releases_no_properties() {
     let src = include_str!("../../../tests/golden/lang/module_const_identity.velt");
     assert!(!vir_functions(src, true).is_empty());
 }
+
+/// A build by units lowers the same program whether std's unit comes from disk (warm) or the
+/// build made it (cold). The program's load has `velt/ffi` (the heap hooks import it), whose
+/// re-exports nothing asks a name of; std's unit on disk keeps every import of its source, and
+/// with those the modules the program loads included `std/ffi`'s, so `Number(x)`'s text dispatch
+/// over classes listed `CString`, `NativeCallback` and `Out` warm only (their names renumbered
+/// the statics).
+#[test]
+fn a_build_by_units_lowers_the_same_program_warm_and_cold() {
+    let dir = test_dir::TestDir::new();
+    let src =
+        "function f(x: any): number {\n  return Number(x);\n}\nconsole.log(f(1), f(\"2\"));\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let disk = dir.path().join("units");
+    let vir = || {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", "--emit", "vir", "main.velt"])
+            .current_dir(dir.path())
+            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_BUILD_CACHE", "off")
+            .env_remove("VELT_UNITS_FREEZE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{said}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let cold = vir();
+    let warm = vir();
+    for class in ["CString", "NativeCallback", "Out"] {
+        let named = format!("\"{class}\"");
+        assert!(!cold.contains(&named), "cold names {class}");
+        assert!(!warm.contains(&named), "warm names {class}");
+    }
+    assert!(cold == warm, "the VIR differs warm and cold");
+}

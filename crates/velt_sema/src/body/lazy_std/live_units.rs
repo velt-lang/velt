@@ -457,12 +457,17 @@ fn import_closure(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
         if std::mem::replace(&mut seen[m], true) {
             continue;
         }
-        let targets = cx
-            .import_targets
-            .get(m)
-            .into_iter()
-            .flat_map(|t| t.values());
-        todo.extend(targets.copied().filter(|&t| t < n && !seen[t]));
+        let module = &cx.modules[m];
+        // A module this load loaded imports what the loader resolved of it: a re-export that
+        // nothing asked a name of is left out (`SourceModule::imports`). The targets std's unit
+        // kept for it name every import its source has (`units::imports`), and fill in only for a
+        // stub, which has none of its own: else a check with std's unit from disk loads more
+        // than one that made the unit (#2943).
+        let stub = module.is_std && module.ast.items.is_empty();
+        let targets = (cx.import_targets.get(m).into_iter().flatten())
+            .filter(|(spec, _)| stub || module.imports.iter().any(|(s, _)| s == *spec))
+            .map(|(_, &t)| t);
+        todo.extend(targets.filter(|&t| t < n && !seen[t]));
     }
     seen
 }
