@@ -14,10 +14,10 @@ use velt_vir::vir::Ty::*;
 use velt_vir::vir::{Intrinsic, Program, Rvalue, Terminator};
 
 const FUNCTIONS: [(&str, &str); 4] = [
-    ("velt_rt_math_floor", "x.floor()"),
-    ("velt_rt_math_ceil", "x.ceil()"),
-    ("velt_rt_math_trunc", "x.trunc()"),
-    ("velt_rt_math_round", "js_round(x)"),
+    ("velt_math_floor", "x.floor()"),
+    ("velt_math_ceil", "x.ceil()"),
+    ("velt_math_trunc", "x.trunc()"),
+    ("velt_math_round", "js_round(x)"),
 ];
 
 /// `velt_main` and, per function, an exported `rv_<symbol>(x) = math.<op>(x)`.

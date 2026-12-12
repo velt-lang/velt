@@ -515,9 +515,9 @@ Which form runs:
 
 ## Math operations
 
-The scalar math operations `velt_rt_math_*` (`sqrt floor ceil round trunc fabs f64_bits bits_f64
+The scalar math operations `velt_math_*` (`sqrt floor ceil round trunc fabs f64_bits bits_f64
 umulh to_int32 mul_int32 add_int32 clz32 clz64 ctz64 popcount64`) have **no runtime function**
-(velt_rt defined them until #2196; the names stay, as sema and std call them by these names):
+(velt_rt defined them until #2196, as `velt_rt_math_*` until M5 of #2196 renamed them):
 `velt_vir::math::MathOp` gives each symbol's operation and VIR signature, the verifier rejects one
 of these externs with another signature, and every backend emits all of them inline (an
 instruction, or a short sequence: JS's `Math.round`, and ToInt32 whose cold path for |x| ≥ 2^63,
@@ -534,7 +534,7 @@ emits a math operation as `Rvalue::Intrinsic(Intrinsic::Math(op), …)` (vir.rs 
 statement that means the same as the call, and never as a direct call (the verifier rejects
 one); the extern stays declared but no backend calls it or links its symbol.
 
-The math operations named `velt_math_*`, the newer ones, have no runtime function either: like
+The newer math operations have no runtime function either: like
 the SIMD externs, std declares them and every backend emits them inline, so no runtime defines
 them and nothing may call them. They are `f32_bits bits_f32` (`x.toBits()` / `f32.fromBits(b)` on `f32`),
 `f16_bits bits_f16 bf16_bits bits_bf16` (`(u16) -> u16`, the identity: an `f16` or `bf16` value
@@ -1319,7 +1319,7 @@ mutex, hashing, the other string and byte-array functions).
 
 ## Byte arrays, number formatting, binary stdio
 Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.md, handles are
-`u64`), checked against the runtime by `crates/velt_rt/tests/std_externs.rs`:
+`u64`), checked against the runtime by `crates/velt_rt_wasm/tests/std_externs.rs`:
 - `u8[]`: `Buffer.alloc`, `allocUnsafe`, `set`, `copy`, `copyWithin` and `slice` are Velt code
   (`std/lang/bytes/raw.velt`: generated code's array allocation, zeroed by `arrayZeroed`, and the
   C library's `memmove`), and so are searching (`indexOf`,
@@ -1342,8 +1342,8 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   (`lower/str_data.rs`).
 - Numbers (`toFixed`, `toExponential`, `toPrecision` and `toString(radix)` are std's:
   velt/lang/number, velt/lang/hooks/number_digits):
-  the math operations `velt_rt_math_umulh(a: u64, b: u64): u64` (high 64 bits of the product),
-  `velt_rt_math_f64_bits(x: f64): u64` and `velt_rt_math_bits_f64(b: u64): f64` (IEEE 754 bit
+  the math operations `velt_math_umulh(a: u64, b: u64): u64` (high 64 bits of the product),
+  `velt_math_f64_bits(x: f64): u64` and `velt_math_bits_f64(b: u64): f64` (IEEE 754 bit
   casts, `x.toBits()` / `f64.fromBits(b)`; no runtime functions, "Math operations").
 - Binary stdio: std's `stdoutWriteBytes(bytes: u8[])` (std/lang/hooks/stdout.velt; synchronous,
   ordered with `console.log`).

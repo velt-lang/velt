@@ -1,12 +1,11 @@
-//! The scalar math operations: what each `velt_rt_math_*` and `velt_math_*`
-//! extern means (rt_abi.md "Math"), and what every runtime function may do to memory
+//! The scalar math operations: what each `velt_math_*` extern means (rt_abi.md "Math"), and
+//! what every runtime function may do to memory
 //! ([`Effects`]).
 //!
 //! None of them is a runtime function: every backend emits each inline (one instruction or a
 //! short sequence), as the SIMD externs, and [`MathOp::eval`] is the reference for what each
-//! computes. Those named `velt_rt_math_*` keep the names they had when velt_rt defined them
-//! (sema and std call them by these names; #2196 moved them out of the runtime); the newer
-//! ones are `velt_math_*`. Optimizers treat all of them as arithmetic. This module
+//! computes. Those velt_rt defined until #2196 were named `velt_rt_math_*` until M5 of
+//! #2196 renamed them. Optimizers treat all of them as arithmetic. This module
 //! is the one place that says which symbols those are, with their signatures: backends and
 //! passes match on [`MathOp`], not on symbol strings, and the verifier rejects one of these
 //! externs whose signature is not its operation's.
@@ -131,22 +130,22 @@ impl MathOp {
     /// The extern's symbol.
     pub const fn symbol(self) -> &'static str {
         match self {
-            MathOp::Sqrt => "velt_rt_math_sqrt",
-            MathOp::Floor => "velt_rt_math_floor",
-            MathOp::Ceil => "velt_rt_math_ceil",
-            MathOp::Round => "velt_rt_math_round",
-            MathOp::Trunc => "velt_rt_math_trunc",
-            MathOp::Abs => "velt_rt_math_fabs",
-            MathOp::F64Bits => "velt_rt_math_f64_bits",
-            MathOp::BitsF64 => "velt_rt_math_bits_f64",
-            MathOp::Umulh => "velt_rt_math_umulh",
-            MathOp::ToInt32 => "velt_rt_math_to_int32",
-            MathOp::MulInt32 => "velt_rt_math_mul_int32",
-            MathOp::AddInt32 => "velt_rt_math_add_int32",
-            MathOp::Clz32 => "velt_rt_math_clz32",
-            MathOp::Clz64 => "velt_rt_math_clz64",
-            MathOp::Ctz64 => "velt_rt_math_ctz64",
-            MathOp::Popcount64 => "velt_rt_math_popcount64",
+            MathOp::Sqrt => "velt_math_sqrt",
+            MathOp::Floor => "velt_math_floor",
+            MathOp::Ceil => "velt_math_ceil",
+            MathOp::Round => "velt_math_round",
+            MathOp::Trunc => "velt_math_trunc",
+            MathOp::Abs => "velt_math_fabs",
+            MathOp::F64Bits => "velt_math_f64_bits",
+            MathOp::BitsF64 => "velt_math_bits_f64",
+            MathOp::Umulh => "velt_math_umulh",
+            MathOp::ToInt32 => "velt_math_to_int32",
+            MathOp::MulInt32 => "velt_math_mul_int32",
+            MathOp::AddInt32 => "velt_math_add_int32",
+            MathOp::Clz32 => "velt_math_clz32",
+            MathOp::Clz64 => "velt_math_clz64",
+            MathOp::Ctz64 => "velt_math_ctz64",
+            MathOp::Popcount64 => "velt_math_popcount64",
             MathOp::F32Bits => "velt_math_f32_bits",
             MathOp::BitsF32 => "velt_math_bits_f32",
             MathOp::F16ToF32 => "velt_math_f16_to_f32",
@@ -166,11 +165,11 @@ impl MathOp {
         }
     }
 
-    /// The operation's name: the symbol without its `velt_rt_math_` / `velt_math_` prefix
+    /// The operation's name: the symbol without its `velt_math_` / `velt_math_` prefix
     /// (`sqrt`, `to_int32`, `f32_bits`).
     pub fn name(self) -> &'static str {
         let s = self.symbol();
-        s.strip_prefix("velt_rt_math_")
+        s.strip_prefix("velt_math_")
             .or_else(|| s.strip_prefix("velt_math_"))
             .unwrap_or(s)
     }
@@ -482,14 +481,14 @@ mod tests {
         for op in MathOp::ALL {
             assert_eq!(MathOp::of_symbol(op.symbol()), Some(op));
         }
-        assert_eq!(MathOp::of_symbol("velt_rt_math_sin"), None);
+        assert_eq!(MathOp::of_symbol("velt_math_sin"), None);
     }
 
     /// An extern is its operation only with the operation's signature.
     #[test]
     fn of_extern_checks_the_signature() {
         let ext = |params: Vec<Ty>, ret| ExternFn {
-            symbol: "velt_rt_math_clz64".into(),
+            symbol: "velt_math_clz64".into(),
             params,
             ret,
             noreturn: false,
