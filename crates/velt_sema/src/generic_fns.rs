@@ -336,6 +336,16 @@ impl Ctx<'_> {
                 // again when it grows.
                 let mut shape = shape;
                 shape.throws = parts.site.and_then(|s| self.site_error(s, module));
+                // A `Promise<T>` result written without `throws` rejects with those errors, as a
+                // function type's does (`resolve_fn_type`): every function stored into the type
+                // returns that one promise type (`FnCx::slot_promise_want`).
+                if let (None, Some(e), &TyKind::Promise(v, r)) =
+                    (parts.throws, shape.throws, self.ty.kind(shape.ret))
+                {
+                    if r == self.ty.never {
+                        shape.ret = self.ty.promise_rejecting(v, e);
+                    }
+                }
                 let d = self.generic_fn_iface(shape, own_names, module, span);
                 if let Some(s) = parts.site {
                     self.generic_fns.sites.insert(d, s);

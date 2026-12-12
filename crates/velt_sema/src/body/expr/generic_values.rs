@@ -124,23 +124,20 @@ impl FnCx<'_, '_> {
         // An error type stands for "nothing expected" (`expected_fn`): the closure's own
         // result and error type are inferred.
         let unknown = self.cx.ty.error;
+        let mut slot_promise: Option<(TyId, TyId)> = None;
         let want = match &g {
             Some(g) => {
                 let pts: Vec<TyId> = (g.method.params.iter())
                     .map(|p| self.cx.subst(p.ty, &map))
                     .collect();
                 let r = self.cx.subst(g.method.ret, &map);
-                // A `Promise<T>` result rejects with what is stored into the type, as a function
-                // type's does: an async closure's errors, or the rejections of a promise a
-                // closure returns (`(a) => fetchPath(a)`). Its error type is inferred, as the
-                // closure's own errors are, and stored into the type with them (below).
-                let never = self.cx.ty.never;
-                let r = match *self.cx.ty.kind(r) {
-                    TyKind::Promise(v, e) if *is_async || e == never => {
-                        self.cx.ty.promise_rejecting(v, unknown)
-                    }
-                    _ => r,
-                };
+                // A `Promise<T>` result rejects with the type's error set, which what is stored
+                // into the type fills (`Ctx::generic_fn_type`): an async closure's errors, or
+                // the rejections of a promise a closure returns (`(a) => fetchPath(a)`).
+                // Found by a trial with that error type inferred (below).
+                if let TyKind::Promise(v, e) = *self.cx.ty.kind(r) {
+                    slot_promise = Some((v, e));
+                }
                 // Checked against the type's once the closure's own errors are known (below).
                 let err = unknown;
                 self.cx.ty.intern(TyKind::FnPtr {
@@ -185,6 +182,10 @@ impl FnCx<'_, '_> {
             .replace(self.constraints.clone());
         // Messages show its own type parameters by their names.
         let shown = std::mem::replace(&mut self.cx.display_params, self.env.params.clone());
+        let want = match (&g, slot_promise) {
+            (Some(g), Some((v, e))) => self.slot_promise_want(g, want, (v, e), (&plain, *is_async)),
+            _ => want,
+        };
         let h = self.closure(&plain, Some(want), true);
         self.cx.display_params = shown;
         self.cx.closure_constraints = outer;
@@ -236,6 +237,79 @@ impl FnCx<'_, '_> {
         )
     }
 
+    /// The function type closure `plain` is checked as, stored into generic function type `g`
+    /// whose result is a promise of `v` rejecting with the type's error set `e` (`want` with that
+    /// result). Every function stored into the type returns that one promise type, which its
+    /// callers read: a trial of the closure with the rejections inferred finds what it rejects
+    /// with, which is stored into the type's set (`add_generic_errors`, which checks the program
+    /// again when the set grows), and the closure is checked as rejecting with the set and those.
+    /// In the last check the set holds them all, so every closure is checked against it alone.
+    fn slot_promise_want(
+        &mut self,
+        g: &crate::generic_fns::GenericSig,
+        want: TyId,
+        (v, e): (TyId, TyId),
+        (plain, is_async): (&ast::Expr, bool),
+    ) -> TyId {
+        let TyKind::FnPtr {
+            params,
+            throws,
+            rest,
+            ..
+        } = self.cx.ty.kind(want).clone()
+        else {
+            return want;
+        };
+        let unknown = self.cx.ty.error;
+        let probe_ret = self.cx.ty.promise_rejecting(v, unknown);
+        let probe = self.cx.ty.intern(TyKind::FnPtr {
+            params: params.clone(),
+            ret: probe_ret,
+            throws,
+            rest,
+        });
+        let found = self.trial_with(|s| s.closure(plain, Some(probe), true).ty);
+        let Some(TyKind::FnPtr { ret, .. }) = found.map(|t| self.cx.ty.kind(t).clone()) else {
+            return want;
+        };
+        let TyKind::Promise(_, mine) = *self.cx.ty.kind(ret) else {
+            return want;
+        };
+        let args = g.args.clone();
+        self.cx.add_generic_errors(g.iface, mine, &args, plain.span);
+        let never = self.cx.ty.never;
+        // The set itself when it holds the closure's rejections (the last check): one promise
+        // type for every function stored into the type.
+        let have = self.cx.error_members(e);
+        let within = (self.cx.error_members(mine).iter()).all(|m| *m == never || have.contains(m));
+        let set = match (within, e == never) {
+            (true, _) => e,
+            (false, true) => mine,
+            (false, false) => self.cx.error_union(&[e, mine]).unwrap_or(e),
+        };
+        // A function that isn't async returns the promise it was given, which rejects with its
+        // own errors: one rejecting with fewer than the type's set would reach callers that read
+        // the set, and no conversion widens a promise's errors alone. (An async function makes
+        // its promise of the set; a promise that rejects with nothing is never read so.)
+        if within && !is_async && mine != never && mine != e {
+            let (m, t) = (self.cx.display(mine), self.cx.display(e));
+            self.cx.error(
+                velt_common::Diagnostic::error(
+                    format!("this function returns a promise rejecting with `{m}`, but the functions stored into this type reject with `{t}`: a promise rejecting with fewer errors is not converted yet (#4782)"),
+                    plain.span,
+                )
+                .with_note("make it async, which makes its promise reject with the type's errors (`async (x) => await f(x)`)"),
+            );
+        }
+        let ret = self.cx.ty.promise_rejecting(v, set);
+        self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        })
+    }
+
     /// A generic closure of function type `fty` stored into generic function type `g`: what
     /// it throws is stored into the type (`Ctx::add_generic_errors`).
     fn closure_errors_into(&mut self, g: &crate::generic_fns::GenericSig, fty: TyId, span: Span) {
@@ -244,11 +318,7 @@ impl FnCx<'_, '_> {
         };
         let args = g.args.clone();
         self.cx.add_generic_errors(g.iface, throws, &args, span);
-        // An async closure's rejections, which the type's `Promise<T>` result rejects with
-        // (`Ctx::generic_fn_type`).
-        if let TyKind::Promise(_, e) = *self.cx.ty.kind(ret) {
-            self.cx.add_generic_errors(g.iface, e, &args, span);
-        }
+        let _ = ret;
     }
 
     /// The parts of the generic function type of a closure of function type `fty` (its own
