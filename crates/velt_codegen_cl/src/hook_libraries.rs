@@ -52,6 +52,26 @@ pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(
     Ok(())
 }
 
+/// The executable other than the running one that the hook library `file` imports from, if any:
+/// on Windows a library imports from the executable that linked it, by its file name (velt_link
+/// `hook_library.rs`), so one copied from another `velt` (a damaged or mixed cache) would load
+/// that executable as a second image, whose code its calls then run uninitialized. Elsewhere,
+/// or for a file that can't be read, none.
+pub fn hook_library_foreign_import(file: &std::path::Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().ok()?;
+        let host = exe.file_name()?.to_str()?;
+        let image = std::fs::read(file).ok()?;
+        crate::pe_imports::foreign_executable(&image, host)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = file;
+        None
+    }
+}
+
 /// Open the hook library `file` ahead of its load (on macOS the first open of a new file checks
 /// its signature), taking none of its entry points: the code compiled meanwhile keeps calling the
 /// library [`load_hook_library`] took, and a later load of `file` takes the open handle. It holds
@@ -164,15 +184,9 @@ mod platform {
         if name[..name.len() - 1].contains(&0) {
             return Err(format!("`{}`: a NUL in the path", file.display()));
         }
-        // A library that imports from another executable (a copy of another `velt`'s, in a
-        // damaged or mixed cache) would load that executable as a second image, whose code its
-        // calls then run uninitialized: refused before the loader sees it.
-        let host = std::env::current_exe().ok();
-        let host = host.as_deref().and_then(|e| e.file_name()?.to_str());
-        if let (Ok(image), Some(host)) = (std::fs::read(file), host) {
-            if let Some(other) = crate::pe_imports::foreign_executable(&image, host) {
-                return Err(format!("it imports from `{other}`, not from this `{host}`"));
-            }
+        // A library that imports from another executable: refused before the loader sees it.
+        if let Some(other) = super::hook_library_foreign_import(file) {
+            return Err(format!("it imports from `{other}`, not from this `velt`"));
         }
         // SAFETY: `LoadLibraryExW` reads the NUL-terminated wide name. The library's start-up
         // (the kit's DLL entry, or the C library's) runs no code of std's objects.

@@ -402,6 +402,20 @@ fn file_entries_are_handed_out_by_path() {
     assert!(cache.put_file("std", &key, &src));
     assert_eq!(cache.path_of("std", &key), Some(path.clone()));
 
+    // Removed: a miss, and the next store puts another file there (not the old one kept).
+    assert!(cache.remove_file("std", &key));
+    assert_eq!(cache.path_of("std", &key), None);
+    assert!(
+        cache.remove_file("std", &key),
+        "none to remove is none left"
+    );
+    let other = tmp.path().join("other.o");
+    std::fs::write(&other, b"another object").unwrap();
+    assert!(cache.put_file("std", &key, &other));
+    assert_eq!(std::fs::read(&path).unwrap(), b"another object");
+    assert!(cache.remove_file("std", &key));
+    assert!(cache.put_file("std", &key, &src));
+
     // `touch` keeps a used file over an older one.
     let old = Key([5; 32]);
     assert!(cache.put_file("std", &old, &src));
