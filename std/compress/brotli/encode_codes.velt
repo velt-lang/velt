@@ -2,6 +2,8 @@
 // and 5): insert and copy length codes with their extra bits, the insert-and-copy symbol that
 // combines them, and distance codes with no postfix bits and no direct codes.
 
+import "velt/prelude/bits";
+
 /** The first insert length of each insert length code (section 5). */
 const INSERT_BASE: u32[] = [
   0,

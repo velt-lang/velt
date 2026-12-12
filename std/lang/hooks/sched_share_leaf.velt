@@ -265,7 +265,7 @@ function makeTable(): usize {
 
 /** The first slot to probe for key `f` in a table of capacity `cap` (a power of two). */
 function home(f: usize, cap: usize): usize {
-  const h = ((f as u64) >> 4).wrappingMul(0x9e3779b97f4a7c15) >> 40;
+  const h = ((f as u64) >> 4) * 0x9e3779b97f4a7c15 >> 40;
   return (h as usize) & (cap - 1);
 }
 
