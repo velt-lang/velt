@@ -112,6 +112,23 @@ describe("velt/net a close while a write waits", () => {
     b.close();
   });
 
+  // The peer goes before the bytes are out: sending them fails, and so does the write, with that
+  // error (sched_io_waiter.velt `outcome`: the source's errno), not EBADF.
+  it("close() then a peer that goes fails the write with the send's error", async () => {
+    const [a, b] = streamPair();
+    fill(a);
+    const write = a.write("p".repeat(1000));
+    a.close();
+    b.abort();
+    // The send's own error: EPIPE where the peer's end is gone (Linux, macOS), ECONNRESET with
+    // the OS's message where it reset the connection (Windows' loopback connection).
+    const failed = await outcome(write);
+    const code = failed.split(" ")[0];
+    expect(code == "EPIPE" || code == "ECONNRESET").toBe(true);
+    expect(failed.includes("the stream was aborted")).toBe(false);
+    b.close();
+  });
+
   it("abort() drops the write's bytes, and the write fails", async () => {
     const [a, b] = streamPair();
     const filled = fill(a);
