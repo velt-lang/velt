@@ -354,7 +354,8 @@ impl Packs {
         let live: u64 = keep.iter().map(|(_, e)| u64::from(e.len)).sum();
         let idx_len = fs::metadata(self.idx(n)).map_or(0, |m| m.len());
         let wasted = pack_len - live.min(pack_len) > pack_len / 4
-            || idx_len > (keep.len() * RECORD * 2) as u64;
+            // The sorted index's header is no waste: an index of no entries stays as it is.
+            || idx_len > ((keep.len() + 1) * RECORD * 2) as u64;
         if keep.len() == entries.len() && !wasted {
             // Sorted, so that a reader searches it in place (index.rs); the pack stays.
             if !Index::open(&self.idx(n)).sorted_only() {
@@ -444,12 +445,12 @@ fn now_minutes() -> u32 {
 }
 
 #[cfg(unix)]
-pub(crate) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
     std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
 }
 
 #[cfg(windows)]
-pub(crate) fn read_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+fn read_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
     use std::os::windows::fs::FileExt;
     while !buf.is_empty() {
         match file.seek_read(buf, offset)? {

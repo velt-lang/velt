@@ -161,3 +161,41 @@ fn a_record_after_the_sorted_ones_hides_or_keeps_them_by_offset() {
     assert_eq!(Index::open(&path).get(&a), None);
     assert_eq!(read_index(&path).unwrap().len(), 1);
 }
+
+#[test]
+fn a_sorted_entry_replaced_by_a_large_one_is_not_read_back_in_this_process() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = sorted_cache(tmp.path(), 200);
+    // A large value is a file entry: the packed one is removed (`Index::forget` hides the
+    // sorted record), and the file is read back, not the stale packed value. Several keys, so
+    // that some sorted records point past the start of their pack.
+    let large = vec![9u8; crate::LARGE + 10];
+    for i in 0..40 {
+        // Read once, so this process's index is open with the sorted record in it.
+        assert_eq!(cache.get_key("cl", &key(i)), Some(value(i)));
+        assert!(cache.replace_key("cl", &key(i), &large));
+        let got = cache.get_key("cl", &key(i));
+        assert_eq!(got, Some(large.clone()), "entry {i}, this process");
+    }
+    let other = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    for i in 0..40 {
+        let got = other.get_key("cl", &key(i));
+        assert_eq!(got, Some(large.clone()), "entry {i}, another process");
+    }
+}
+
+#[test]
+fn an_index_of_no_entries_is_not_rewritten_by_each_collection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = sorted_cache(tmp.path(), 300);
+    // A cutoff in the future removes every entry: each index is a header alone.
+    let packs = cache.packs("cl");
+    for n in 0..SHARDS {
+        packs.compact(n, u32::MAX).unwrap();
+    }
+    let path = &indexes(tmp.path())[0];
+    assert_eq!(std::fs::metadata(path).unwrap().len(), RECORD as u64);
+    for n in 0..SHARDS {
+        assert!(!packs.compact(n, 0).unwrap(), "shard {n} rewritten again");
+    }
+}

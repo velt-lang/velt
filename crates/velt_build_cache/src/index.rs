@@ -3,21 +3,20 @@
 //!
 //! Garbage collection writes an index sorted: a header record, then one record per entry, in the
 //! order of their keys. Records appended after it (values stored or used since) follow, in the
-//! order they were written. A reader reads the header and those later records once (a map of
-//! them, `Index::tail`), and finds a key's sorted record by a binary search of the file, reading
-//! a few records, not the whole index: a build that reads a few hundred entries from a cache of
-//! hundreds of thousands reads a few thousand records, not every one.
+//! order they were written. A reader reads the index once (one read of the file, as before), puts
+//! the later records in a map (`Index::tail`), and finds a key's sorted record by a binary search
+//! of the bytes read: a build that reads a few hundred entries from a cache of hundreds of
+//! thousands compares a few thousand keys, instead of hashing every record into a map.
 //!
 //! The header is a record of the length that removes an entry, under a key no digest has, so a
 //! `velt` that reads the whole index (one before the sorted index, or `read_index` here) skips it;
 //! an index without it (written by such a `velt`) is all later records.
 
 use std::collections::HashMap;
-use std::fs::File;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::path::Path;
 
-use crate::pack::{read_at, Entry, GONE, RECORD};
+use crate::pack::{Entry, GONE, RECORD};
 use crate::LARGE;
 
 /// The header's key.
@@ -51,7 +50,8 @@ impl Hasher for KeyHasher {
 /// A shard's index as this process knows it.
 #[derive(Default)]
 pub(crate) struct Index {
-    file: Option<File>,
+    /// The header and the sorted records, as read (empty without a header).
+    bytes: Vec<u8>,
     /// Sorted records after the header (record 0); none without a header.
     sorted: u64,
     /// The last of the records after the sorted ones, by key (removals too: they hide a sorted
@@ -64,26 +64,23 @@ pub(crate) struct Index {
 impl Index {
     /// The index at `path` as it is now (later appends by other processes are not seen: misses).
     pub(crate) fn open(path: &Path) -> Index {
-        let Ok(file) = File::open(path) else {
+        let Ok(mut bytes) = std::fs::read(path) else {
             return Index::default();
         };
-        let records = file.metadata().map_or(0, |m| m.len()) / RECORD as u64;
-        let mut head = [0; RECORD];
-        let header = records > 0 && read_at(&file, &mut head, 0).is_ok() && head[..32] == SORTED;
+        let records = (bytes.len() / RECORD) as u64;
+        let header = records > 0 && bytes[..32] == SORTED;
         let (start, sorted) = match header {
-            true => (1, decode(&head).offset.min(records - 1)),
+            true => (1, decode(first(&bytes)).offset.min(records - 1)),
             false => (0, 0),
         };
-        let from = start + sorted;
-        let mut bytes = vec![0; ((records - from) as usize) * RECORD];
+        let from = ((start + sorted) as usize) * RECORD;
         let mut tail = Entries::default();
-        if read_at(&file, &mut bytes, from * RECORD as u64).is_ok() {
-            fold(&mut tail, &bytes);
-        }
+        fold(&mut tail, &bytes[from..]);
+        bytes.truncate(from);
         Index {
-            file: Some(file),
+            bytes,
             sorted,
-            sorted_only: header && from == records,
+            sorted_only: header && from as u64 == records * RECORD as u64,
             tail,
         }
     }
@@ -122,21 +119,12 @@ impl Index {
         self.sorted_only
     }
 
-    /// The sorted record of `key`, by a binary search of the file.
+    /// The sorted record of `key`, by a binary search of the bytes read.
     fn find_sorted(&self, key: &[u8; 32]) -> Option<Entry> {
-        let file = self.file.as_ref()?;
-        let (mut lo, mut hi) = (0, self.sorted);
-        let mut r = [0; RECORD];
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            read_at(file, &mut r, (1 + mid) * RECORD as u64).ok()?;
-            match r[..32].cmp(key) {
-                std::cmp::Ordering::Less => lo = mid + 1,
-                std::cmp::Ordering::Greater => hi = mid,
-                std::cmp::Ordering::Equal => return Some(decode(&r)),
-            }
-        }
-        None
+        let records = self.bytes.get(RECORD..)?.as_chunks::<RECORD>().0;
+        let records = &records[..(self.sorted as usize).min(records.len())];
+        let i = records.binary_search_by(|r| r[..32].cmp(key)).ok()?;
+        Some(decode(&records[i]))
     }
 }
 
@@ -193,6 +181,15 @@ fn fold(entries: &mut Entries, bytes: &[u8]) {
             }
         }
     }
+}
+
+/// The first record of `bytes` (at least one record long).
+fn first(bytes: &[u8]) -> &[u8; RECORD] {
+    bytes
+        .as_chunks::<RECORD>()
+        .0
+        .first()
+        .unwrap_or(&[0; RECORD])
 }
 
 fn decode(r: &[u8; RECORD]) -> Entry {
