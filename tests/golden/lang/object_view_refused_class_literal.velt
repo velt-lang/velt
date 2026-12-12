@@ -1,0 +1,8 @@
+// A write to a class's field of a union of literals through the type of the cast refuses the
+// view, as for a plain object: a view can't write such a field yet.
+const _q: any = { q: 1 }; _q.q;
+class A { f: "a" | "b" = "a"; g = 1; }
+const v = new A() as unknown as { f: "a" | "b"; g: number };
+v.f = "b";
+v.g = 2;
+console.log(v.f, v.g);

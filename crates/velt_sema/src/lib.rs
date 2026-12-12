@@ -194,6 +194,7 @@ mod unique_symbols;
 mod units;
 mod utility_partial;
 mod utility_types;
+mod view_classes;
 mod view_refusal;
 mod visit;
 mod visit_ref;
