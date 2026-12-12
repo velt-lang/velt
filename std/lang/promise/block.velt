@@ -21,11 +21,11 @@ import {
   slotTake,
 } from "velt/lang/intrinsics";
 
-declare function velt_rt_latch_new(): u64;
+declare function velt_sched_latch_new(): u64;
 
-declare function velt_rt_latch_free(latch: u64);
+declare function velt_sched_latch_free(latch: u64);
 
-declare function velt_rt_latch_open(latch: u64);
+declare function velt_sched_latch_open(latch: u64);
 
 const PENDING: u32 = 0;
 /** A settler is writing the slot. */
@@ -55,7 +55,7 @@ export function newBlock<T, E>(refs: u32): usize {
   unsafe {
     addressStore<u32>(b + B_REFS, refs);
     addressStore<u32>(b + B_STATE, PENDING);
-    addressStore<u64>(b + B_LATCH, velt_rt_latch_new());
+    addressStore<u64>(b + B_LATCH, velt_sched_latch_new());
     addressStore<usize>(b + B_BYTES, bytes);
   }
   return b;
@@ -70,7 +70,7 @@ export function latchOf(b: usize): u64 {
 /** Opens `latch`, what a settlement returned (0: nothing to open). */
 export function openLatch(latch: u64): void {
   if (latch != 0) {
-    velt_rt_latch_open(latch);
+    velt_sched_latch_open(latch);
   }
 }
 
@@ -203,7 +203,7 @@ export class BlockRef<T, E> {
     } else if (s == REJECTED) {
       const left = taken<E>(b);
     }
-    velt_rt_latch_free(latchOf(b));
+    velt_sched_latch_free(latchOf(b));
     // SAFETY: the last reference; the size it was made with.
     unsafe {
       rawFree(b, addressLoad<usize>(b + B_BYTES));

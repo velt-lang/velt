@@ -91,12 +91,12 @@ function probeClone(w: usize): usize {
 @cExport("std_sched_probe_nothing")
 function probeNothing(w: usize): void {}
 
-/** A keep-alive reference taken (`velt_rt_keep_alive_acquire`). */
+/** A keep-alive reference taken (`velt_sched_keep_alive_acquire`). */
 export function keepAcquire(e: usize): void {
   m.inc(e + t.E_KEEP);
 }
 
-/** A keep-alive reference given back (`velt_rt_keep_alive_release`). */
+/** A keep-alive reference given back (`velt_sched_keep_alive_release`). */
 export function keepRelease(e: usize): void {
   m.dec(e + t.E_KEEP);
 }
@@ -370,7 +370,7 @@ export function wakeUnref(e: usize): void {
   }
 }
 
-/** `velt_rt_timer_unref_due`: a heap future whose result says whether the process is ending. */
+/** `velt_sched_timer_unref_due`: a heap future whose result says whether the process is ending. */
 export function unrefDue(): usize {
   const f = m.zeroed(U_SIZE);
   m.st(f, fnAddress(unrefPoll));
