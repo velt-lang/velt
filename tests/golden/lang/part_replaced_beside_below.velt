@@ -1,0 +1,31 @@
+// check: no leaks
+// The hook that replaces the part is below the outer argument (a field's object, an element, a
+// generic class's type argument, a subclass's override), or on the part's own object read
+// through the outer one (#4579). Output checked against Node.
+function heap(a: string): string { return a + "-".repeat(40); }
+function junk(): number { return heap("xxxxxxxxxxxxxxxxxxxxxxxxx").length + heap("yyyyyyyyyyyyyyyyyy").length; }
+class I2 { s: string = heap("a"); }
+class C2 { c: I2 = new I2(); }
+class D { w: C2 = new C2(); }
+class Two { d: D = new D(); toString(): string { this.d.w.c = new I2(); junk(); return "two"; } }
+class Deep { d: C2[] = [new C2()]; toString(): string { this.d[0].c = new I2(); junk(); return "deep"; } }
+class V<T> { v: T; constructor(v: T) { this.v = v; } }
+class Gen { d: V<I2> = new V<I2>(new I2()); toString(): string { this.d.v = new I2(); junk(); return "gen"; } }
+class Base { o: C2 = new C2(); }
+class Sub extends Base { toString(): string { this.o.c = new I2(); junk(); return "sub"; } }
+class Hooked { c: I2 = new I2(); toString(): string { this.c = new I2(); junk(); return "h"; } }
+class Holder { h: Hooked = new Hooked(); }
+function S<T>(q: T): number { const s = `${q}`; junk(); return s.length; }
+function two(w: D, q: Two): number { const x = w.w.c; S(q); junk(); return x.s.length; }
+function deep(w: C2[], q: Deep): number { const x = w[0].c; S(q); junk(); return x.s.length; }
+function gen(w: V<I2>, q: Gen): number { const x = w.v; S(q); junk(); return x.s.length; }
+function sub(w: C2, q: Base): number { const x = w.c; S(q); junk(); return x.s.length; }
+function rev(w: Hooked, q: Holder): number { const x = q.h.c; S(w); junk(); return x.s.length; }
+function t(): void {
+  const a = new Two(); console.log(two(a.d, a));
+  const b = new Deep(); console.log(deep(b.d, b));
+  const c = new Gen(); console.log(gen(c.d, c));
+  const d = new Sub(); console.log(sub(d.o, d));
+  const e = new Holder(); console.log(rev(e.h, e));
+}
+t();
