@@ -72,9 +72,15 @@ fn make_wasm() -> Result<()> {
 
 /// The Rust toolchain's `llvm-ar` (the `llvm-tools` component, for the host).
 fn llvm_ar() -> Result<PathBuf> {
-    let print = Command::new(var("RUSTC")).args(["--print", "sysroot"]).output()?;
+    let print = Command::new(var("RUSTC"))
+        .args(["--print", "sysroot"])
+        .output()?;
     let sysroot = String::from_utf8(print.stdout)?;
-    let exe = if cfg!(windows) { "llvm-ar.exe" } else { "llvm-ar" };
+    let exe = if cfg!(windows) {
+        "llvm-ar.exe"
+    } else {
+        "llvm-ar"
+    };
     let path = Path::new(sysroot.trim())
         .join("lib/rustlib")
         .join(var("HOST"))
