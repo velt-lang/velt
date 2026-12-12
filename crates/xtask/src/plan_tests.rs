@@ -501,12 +501,7 @@ fn comment_only_changes_check_the_crate_alone_on_linux() {
     assert!(!p.full && p.rust);
     assert_eq!(
         p.packages,
-        set(&[
-            "velt_common",
-            "velt_rt",
-            "velt_rt_shared",
-            "velt_sema"
-        ])
+        set(&["velt_common", "velt_rt", "velt_rt_shared", "velt_sema"])
     );
     assert_eq!(p.veltc, Veltc::Some(set(&["docs"])));
     assert_eq!(p.goldens, Goldens::None);
