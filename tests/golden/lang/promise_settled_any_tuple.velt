@@ -1,0 +1,21 @@
+// `Promise.allSettled` and `Promise.any` over elements of different value types, or with values
+// that are no promises (#754): `allSettled` gives the tuple `[PromiseSettledResult<V0, E>, …]`,
+// each element of its own value type, and `any` a promise of the union, rejecting with an
+// `AggregateError` when every element rejects.
+class LookupError extends Error {
+  code = 404;
+}
+async function num(n: number): Promise<number> { return n * 2; }
+async function str(s: string): Promise<string> { if (s === "bad") throw new LookupError("missing"); return s + "!"; }
+function sleep(ms: number): Promise<void> { return new Promise((r) => setTimeout(r, ms)); }
+async function main() {
+  const [a, b, c, d] = await Promise.allSettled([num(2), str("bad"), "v", sleep(1)]);
+  console.log(a.status, a.status === "fulfilled" ? a.value + 1 : "-");
+  console.log(b.status, b.status === "rejected" ? (b.reason as Error).message : "-");
+  console.log(c.status, c.status === "fulfilled" ? c.value.length : "-");
+  console.log(d.status, d.status === "fulfilled" ? d.value : "-");
+  const first = await Promise.any([str("bad"), num(4)]);
+  console.log(first);
+  try { await Promise.any([str("bad"), Promise.reject(new Error("no"))]); } catch (e) { console.log("any", (e as Error).name); }
+}
+main();

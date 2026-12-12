@@ -261,9 +261,9 @@ impl FnCx<'_, '_> {
         }
         // `Promise.all([a, b])` of different value types: a tuple (`promise_tuple`).
         if crate::global_this::global_spelling(&ns.name) == "Promise"
-            && matches!(prop.name.as_str(), "all" | "race")
+            && matches!(prop.name.as_str(), "all" | "allSettled" | "race" | "any")
         {
-            if let Some(h) = self.promise_all_tuple(prop.name == "race", args, exp, span) {
+            if let Some(h) = self.promise_all_tuple(&prop.name, args, exp, span) {
                 return Some(h);
             }
         }

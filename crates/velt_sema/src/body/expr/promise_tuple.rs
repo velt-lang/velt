@@ -1,6 +1,8 @@
 //! `Promise.all([x0, …, xn])` over elements of different value types, or with values that are
 //! no promises (#754): the tuple form TypeScript gives it, `Promise<[V0, …, Vn], E0 | … | En>`;
-//! `Promise.race` of such elements: `Promise<V0 | … | Vn, E0 | … | En>`.
+//! `Promise.allSettled` the tuple `[PromiseSettledResult<V0, E>, …]` (`E` the elements' errors);
+//! `Promise.race` of such elements `Promise<V0 | … | Vn, E0 | … | En>`, and `Promise.any`
+//! `Promise<V0 | … | Vn, AggregateError>`.
 //! Element `i` of type `Promise<Vi, Ei>` gives `Vi`; any other value `x` is `Promise.resolve(x)`,
 //! as `PerformPromiseAll` takes it; a `Promise<void>` gives `undefined`, its value in Node.
 //!
@@ -26,12 +28,13 @@ fn error_name(i: usize) -> String {
 }
 
 impl FnCx<'_, '_> {
-    /// `Promise.all(args)` in the tuple form (`Promise.race(args)` with `race`), when `args` is one array literal without spreads
+    /// `Promise.<method>(args)` (`all`, `allSettled`, `race`, `any`) in the tuple form, when
+    /// `args` is one array literal without spreads
     /// whose elements the array form can't take (different value types, or values that are no
     /// promises) and no array is expected. `None`: the array form checks the call.
     pub(super) fn promise_all_tuple(
         &mut self,
-        race: bool,
+        method: &str,
         args: &[ast::Expr],
         exp: Option<TyId>,
         span: Span,
@@ -94,7 +97,7 @@ impl FnCx<'_, '_> {
             self.env.locals.push((error_name(i), e));
         }
         self.env.locals.push((ERROR_NAME.into(), err));
-        let h = self.tuple_with_temps(race, elems, &parts, vec![], span);
+        let h = self.tuple_with_temps(method, elems, &parts, vec![], span);
         self.env.locals.truncate(marks);
         Some(h)
     }
@@ -104,7 +107,7 @@ impl FnCx<'_, '_> {
     /// own, not against the slot's type.
     fn tuple_with_temps(
         &mut self,
-        race: bool,
+        method: &str,
         elems: &[ast::Expr],
         parts: &[(TyId, TyId, bool)],
         bound: Vec<ast::Expr>,
@@ -112,7 +115,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let k = bound.len();
         let Some(e) = elems.get(k) else {
-            let call = self.tuple_all_ast(race, &bound, parts, span);
+            let call = self.tuple_all_ast(method, &bound, parts, span);
             return self.expr(&call, None, Want::Move);
         };
         let h = self.expr(e, None, Want::Move);
@@ -120,7 +123,7 @@ impl FnCx<'_, '_> {
         self.with_temp(&format!("<all item {k}>"), h, at, span, |s, p| {
             let mut bound = bound;
             bound.push(p.clone());
-            s.tuple_with_temps(race, elems, parts, bound, span)
+            s.tuple_with_temps(method, elems, parts, bound, span)
         })
     }
 
@@ -129,7 +132,7 @@ impl FnCx<'_, '_> {
     /// converted to one of `undefined`).
     fn tuple_all_ast(
         &mut self,
-        race: bool,
+        method: &str,
         elems: &[ast::Expr],
         parts: &[(TyId, TyId, bool)],
         span: Span,
@@ -220,21 +223,49 @@ impl FnCx<'_, '_> {
                 span,
             },
         });
-        // `Promise.race`: the slot type is the result, `Promise<V0 | … | Vn, E>`.
-        if race {
-            return call(
-                member(syn(ast::ExprKind::Ident(ident("Promise"))), "race"),
-                vec![slots],
-            );
-        }
+        // `Promise.race` and `Promise.any`: the slot type is the result's value.
         let all = call(
-            member(syn(ast::ExprKind::Ident(ident("Promise"))), "all"),
+            member(syn(ast::ExprKind::Ident(ident("Promise"))), method),
             vec![slots],
         );
+        if matches!(method, "race" | "any") {
+            return all;
+        }
         let a = ident("<all values>");
         let unit = self.cx.ty.unit;
+        let settled = method == "allSettled";
+        let settled_ty = |value: ast::TypeExpr| ast::TypeExpr {
+            kind: ast::TypeExprKind::Named {
+                path: vec![ident("PromiseSettledResult")],
+                args: vec![value, named(ERROR_NAME)],
+            },
+            span,
+        };
         let items = (0..parts.len())
             .map(|i| {
+                if settled {
+                    let read = syn(ast::ExprKind::Index {
+                        object: Box::new(syn(ast::ExprKind::Ident(a.clone()))),
+                        more: vec![],
+                        index: Box::new(syn(ast::ExprKind::Lit(ast::Lit::Int {
+                            value: i as u128,
+                            suffix: None,
+                        }))),
+                        optional: false,
+                    });
+                    let value = match parts[i].0 == unit {
+                        true => syn(ast::ExprKind::Lit(ast::Lit::Undefined)),
+                        false => syn(ast::ExprKind::Cast {
+                            expr: Box::new(member(
+                                syn(ast::ExprKind::Ident(ident("<r>"))),
+                                "value",
+                            )),
+                            ty: named(&value_name(i)),
+                        }),
+                    };
+                    let f = settled_member(&union, &value_name(i), value, span);
+                    return call(f, vec![read]);
+                }
                 // A `Promise<void>`'s value is `undefined`.
                 if parts[i].0 == unit {
                     return syn(ast::ExprKind::Lit(ast::Lit::Undefined));
@@ -256,9 +287,18 @@ impl FnCx<'_, '_> {
             .collect();
         let tuple = ast::TypeExpr {
             kind: ast::TypeExprKind::Tuple(
-                (0..parts.len()).map(|i| named(&value_name(i))).collect(),
+                (0..parts.len())
+                    .map(|i| match settled {
+                        true => settled_ty(named(&value_name(i))),
+                        false => named(&value_name(i)),
+                    })
+                    .collect(),
             ),
             span,
+        };
+        let slot_value = match settled {
+            true => settled_ty(union.clone()),
+            false => union.clone(),
         };
         let unpack = syn(ast::ExprKind::Arrow {
             type_params: vec![],
@@ -266,7 +306,7 @@ impl FnCx<'_, '_> {
                 name: a,
                 pattern: None,
                 ty: Some(ast::TypeExpr {
-                    kind: ast::TypeExprKind::Array(Box::new(union)),
+                    kind: ast::TypeExprKind::Array(Box::new(slot_value)),
                     span,
                 }),
                 default: None,
@@ -305,4 +345,80 @@ fn promise_resolve(e: &ast::Expr) -> ast::Expr {
         args: vec![e.clone()],
         optional: false,
     })
+}
+
+/// `((r: PromiseSettledResult<U, E>): PromiseSettledResult<Vi, E> => r.status === "fulfilled" ?
+/// { status: "fulfilled", value } : { status: "rejected", reason: r.reason })`: one settled result
+/// of the slot type as element `i`'s, `value` reading `r.value` as `Vi`.
+fn settled_member(
+    union: &ast::TypeExpr,
+    value_name: &str,
+    value: ast::Expr,
+    span: Span,
+) -> ast::Expr {
+    let syn = |kind| ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind,
+        span,
+    };
+    let ident = |name: &str| ast::Ident {
+        name: name.into(),
+        span,
+    };
+    let named = |name: &str| ast::TypeExpr {
+        kind: ast::TypeExprKind::Named {
+            path: vec![ident(name)],
+            args: vec![],
+        },
+        span,
+    };
+    let settled = |v: ast::TypeExpr| ast::TypeExpr {
+        kind: ast::TypeExprKind::Named {
+            path: vec![ident("PromiseSettledResult")],
+            args: vec![v, named(ERROR_NAME)],
+        },
+        span,
+    };
+    let r = || syn(ast::ExprKind::Ident(ident("<r>")));
+    let text = |t: &str| syn(ast::ExprKind::Lit(ast::Lit::Str(t.into())));
+    let read = |prop: &str| {
+        syn(ast::ExprKind::Member {
+            object: Box::new(r()),
+            prop: ident(prop),
+            optional: false,
+        })
+    };
+    let cond = syn(ast::ExprKind::Binary {
+        op: ast::BinaryOp::StrictEq,
+        lhs: Box::new(read("status")),
+        rhs: Box::new(text("fulfilled")),
+    });
+    let fulfilled = syn(ast::ExprKind::Object(vec![
+        ast::ObjectProp::KeyValue(ident("status"), text("fulfilled")),
+        ast::ObjectProp::KeyValue(ident("value"), value),
+    ]));
+    let rejected = syn(ast::ExprKind::Object(vec![
+        ast::ObjectProp::KeyValue(ident("status"), text("rejected")),
+        ast::ObjectProp::KeyValue(ident("reason"), read("reason")),
+    ]));
+    let body = syn(ast::ExprKind::Cond {
+        cond: Box::new(cond),
+        then: Box::new(fulfilled),
+        els: Box::new(rejected),
+    });
+    syn(ast::ExprKind::Paren(Box::new(syn(ast::ExprKind::Arrow {
+        type_params: vec![],
+        params: vec![ast::ArrowParam {
+            name: ident("<r>"),
+            pattern: None,
+            ty: Some(settled(union.clone())),
+            default: None,
+            optional: false,
+            rest: false,
+        }],
+        ret: Some(settled(named(value_name))),
+        throws: None,
+        body: ast::ArrowBody::Expr(Box::new(body)),
+        is_async: false,
+    }))))
 }
