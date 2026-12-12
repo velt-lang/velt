@@ -1,0 +1,27 @@
+// `null!` and optional chains (#4805). A function or array slot that may be empty is declared with
+// its nothing (`(() => number) | null`): `null!` there is the plain `null`, and `?.` tests it, as
+// in Node. A class slot holding `null!` gives `undefined` to `?.` where `undefined` fits (#4803),
+// here a slot typed `number | undefined`.
+//
+// Where it doesn't fit, the chain stops with Node's `TypeError`: `const x = flag ? c?.v : 1` is a
+// `number`, as TypeScript types it, and a Velt `number` can't hold `undefined` (Node prints
+// `undefined`). Widening `x`'s type would break valid code using it as a number, so this stays the
+// documented limit; `null_bang_fn_array.velt` has the warnings at function and array slots.
+
+class Foo {
+  v = 1;
+}
+
+function main(): void {
+  const f: (() => number) | null = null!;
+  const a: number[] | null = null!;
+  console.log(f?.() ?? 1, a?.length ?? 2);
+  const c: Foo = null!;
+  const flag = Math.random() < 2;
+  const y: number | undefined = flag ? c?.v : 1;
+  console.log(y);
+  const x = flag ? c?.v : 1;
+  console.log(x);
+}
+
+main();
