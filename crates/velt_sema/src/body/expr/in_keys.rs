@@ -4,8 +4,9 @@
 //! time, and the members every object inherits from `Object.prototype` (`"toString"`) are
 //! always there. A record (`Record<string, V>`) is a dictionary: its keys are tested at run
 //! time (`r[RECORD_HAS](k)`), so a deleted key is gone, as in JavaScript. A key known only at run
-//! time works on such a record; anywhere else it is an error, since Velt objects have fixed
-//! fields and nothing to look a name up in.
+//! time works on such a record, and on the program's classes, object types and interfaces,
+//! whose values have fixed fields: it is matched on their names (in_member_keys.rs). Elsewhere
+//! (std's types, a type parameter) it is an error.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -383,6 +384,15 @@ impl FnCx<'_, '_> {
                 std::slice::from_ref(lhs),
                 span,
             );
+        }
+        // On the program's classes, object types and interfaces: the key matched on the names
+        // their values may have (in_member_keys.rs).
+        let key_kind = matches!(kind, KeyKind::Str | KeyKind::Converted);
+        if key_kind && self.record_args(target).is_none() {
+            let converted = kind == KeyKind::Converted;
+            if let Some(e) = self.member_key_in(lhs, rhs, target, converted, span) {
+                return e;
+            }
         }
         if !open || !matches!(kind, KeyKind::Str | KeyKind::Converted) {
             let k = self.expr(lhs, None, Want::Borrow);

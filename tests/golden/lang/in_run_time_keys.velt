@@ -1,0 +1,94 @@
+// `k in o` with a key known only at run time on the program's classes, object types and
+// interfaces: the key is matched on the names the value may have (its type's, its run-time
+// class's, `Object.prototype`'s), each answered as its literal key: an optional member is
+// tested, a subclass's member is found on a subclass instance, any other name is false. The key
+// is evaluated before the object, and a number key is tested as its string.
+class Base {
+  x = 1;
+  m(): number {
+    return this.x;
+  }
+}
+
+class Sub extends Base {
+  y?: number;
+  get g(): number {
+    return 2;
+  }
+  static s(): number {
+    return 3;
+  }
+}
+
+interface Shape {
+  area(): number;
+}
+
+class Square implements Shape {
+  side = 2;
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+class Circle implements Shape {
+  r = 1;
+  area(): number {
+    return 3 * this.r * this.r;
+  }
+}
+
+type Opt = { a: number; b?: string };
+
+interface Named {
+  name: string;
+  label?: string;
+}
+
+const KEYS = ["x", "y", "m", "g", "s", "side", "r", "area", "a", "b", "toString", "constructor", "__proto__", "name", "label", "z", "", "1"];
+
+function row(label: string, has: (k: string) => boolean) {
+  const out: string[] = [];
+  for (const k of KEYS) {
+    if (has(k)) {
+      out.push(k);
+    }
+  }
+  console.log(label, out.join(","));
+}
+
+function key(k: string): string {
+  console.log("key", k);
+  return k;
+}
+
+function obj(b: Base): Base {
+  console.log("object");
+  return b;
+}
+
+function main() {
+  const base: Base = new Base();
+  const sub: Base = new Sub();
+  row("base", (k) => k in base);
+  row("sub", (k) => k in sub);
+  const shapes: Shape[] = [new Square(), new Circle()];
+  for (const s of shapes) {
+    row("shape", (k) => k in s);
+  }
+  const full: Opt = { a: 1, b: "x" };
+  const part: Opt = { a: 1 };
+  row("full", (k) => k in full);
+  row("part", (k) => k in part);
+  const plain: Named = { name: "a" };
+  const labeled: Named = { name: "b", label: "B" };
+  row("plain", (k) => k in plain);
+  row("labeled", (k) => k in labeled);
+  const u: Base | Square = new Square();
+  row("union", (k) => k in u);
+  console.log(key("x") in obj(base));
+  const n: number = 1;
+  console.log(n in base, n in full);
+  const k: string | number = "m";
+  console.log(k in sub);
+}
