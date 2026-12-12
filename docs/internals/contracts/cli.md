@@ -664,8 +664,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   which exports its functions dynamically (veltc `build.rs`). The std files of the
   library's modules are watched as the program's are, so an edit of one reloads. No build cache,
   no library yet, a link that fails or a library that doesn't open: every module is a miss, and
-  `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``. Windows links no
-  library (`velt.exe` exports nothing; #4281).
+  `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``. On Windows the
+  library is a DLL that imports from `velt.exe` by name, which exports what it takes (#4281).
 - The launcher (crates/velt_launcher, binary `velt-launcher`, installed as
   `<root>/bin/velt[.exe]`; `<root>` is the launcher's grandparent directory, else it exits 1).
   A first argument `+<toolchain>` is removed and selects that toolchain (reason `+<toolchain>`);
