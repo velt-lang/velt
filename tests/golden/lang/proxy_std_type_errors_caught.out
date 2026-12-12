@@ -1,0 +1,12 @@
+delete true TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'n'
+delete key true TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'n'
+delete symbol true TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'Symbol(k)'
+symbol set true TypeError: 'set' on proxy: trap returned falsish for property 'Symbol(k)'
+ownKeys true TypeError: Reflect.ownKeys called on non-object
+getOwnPropertyDescriptor true TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+deleteProperty true TypeError: Reflect.deleteProperty called on non-object
+defineProperty true TypeError: Reflect.defineProperty called on non-object
+descriptor true TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+new Proxy target true TypeError: Cannot create proxy with a non-object as target or handler
+new Proxy handler true TypeError: Cannot create proxy with a non-object as target or handler
+end
