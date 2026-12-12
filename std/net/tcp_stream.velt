@@ -242,7 +242,8 @@ export struct TcpStream implements TryStream {
 
   /**
    * Fails the operations in flight on this stream (a `write` to a peer that stopped reading
-   * would otherwise never finish) and every later one; nothing more is sent or received. The
+   * would otherwise never finish) and every later one, with `IoError` `ECONNRESET`; what is
+   * buffered is dropped, as by Node's `destroy()`, and nothing more is sent or received. The
    * handle stays open until `close()`.
    */
   abort() {
@@ -251,7 +252,10 @@ export struct TcpStream implements TryStream {
 
   /**
    * Releases the handle: later operations through any copy throw `IoError` `EBADF`, and closing
-   * again does nothing. The socket closes once the operations in flight have finished.
+   * again does nothing. The socket closes once the operations in flight have finished: what is
+   * buffered is still sent, as by Node's `end()`, and a `write` (or `drained`) waiting for its
+   * bytes succeeds once they are out, or fails with the error that stopped them. To drop them
+   * instead, as Node's `destroy()`, `abort()` first.
    */
   close() {
     velt_rt_tcp_close(this.handle);
