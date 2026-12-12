@@ -103,6 +103,26 @@ impl FnCx<'_, '_> {
         r
     }
 
+    /// `e`, an operand that tests its value for a nothing or reads it as it is (`e ?? d`,
+    /// `e || d`, `e == null`, `typeof e`, `e === 1`), checked by `check`: in a program that can
+    /// hold a view of a nothing, an optional chain there takes `undefined`, so `a?.v ?? 7` on a
+    /// slot holding `null!` takes the default, as in JavaScript. Any other program keeps its code.
+    pub(crate) fn chain_operand<R>(
+        &mut self,
+        e: &ast::Expr,
+        check: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !self.uses_proxy() {
+            return check(self);
+        }
+        // The chains the value may come from (`x ?? a?.v`, `c ? a?.v : 1`) take it too.
+        let mark = self.flow_spans.len();
+        flow_leaves(e, &mut self.flow_spans);
+        let r = self.chain_object(e, true, check);
+        self.flow_spans.truncate(mark);
+        r
+    }
+
     /// `chain_object` for the object of an outer link (`f?.inner` in `f?.inner?.v`), which the
     /// link only tests for a nothing: a view chain there keeps the option it has
     /// (`nothing_chain_match`). A printed value is not one: it prints its own nothing's word.
@@ -134,6 +154,7 @@ impl FnCx<'_, '_> {
         }
         self.test_span == Some(span)
             || self.chain_span == Some(span)
+            || self.flow_spans.contains(&span)
             || exp.is_some_and(|t| {
                 self.cx.dynamic(t).is_some()
                     || self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
@@ -263,5 +284,24 @@ impl FnCx<'_, '_> {
             }
             None => value,
         }
+    }
+}
+
+/// The expressions `e`'s value may come from, through parentheses, the right side of `??`, `||`
+/// and `&&` (their left sides are operands checked with `chain_operand` themselves) and a
+/// ternary's branches.
+fn flow_leaves(e: &ast::Expr, out: &mut Vec<Span>) {
+    match &e.kind {
+        ast::ExprKind::Paren(x) => flow_leaves(x, out),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Nullish | ast::BinaryOp::Or | ast::BinaryOp::And,
+            rhs,
+            ..
+        } => flow_leaves(rhs, out),
+        ast::ExprKind::Cond { then, els, .. } => {
+            flow_leaves(then, out);
+            flow_leaves(els, out);
+        }
+        _ => out.push(e.span),
     }
 }

@@ -7,6 +7,7 @@
 // digits are the expansion. JavaScript rounds these digits half up (ties away from zero), which
 // needs the exact digit after the last one kept, not the shortest ones.
 
+import { f64Bits } from "velt/lang/intrinsics/bits";
 import { arraySetLen, arrayWithCapacity } from "velt/lang/intrinsics";
 import { digitCount } from "velt/lang/number/integer";
 
@@ -53,7 +54,7 @@ export function mulSmall(limbs: u64[], f: u64): void {
 
 /** The exact decimal digits of `a`, finite and above 0. */
 export function exactDigits(a: f64): Exact {
-  const bits = a.toBits();
+  const bits = f64Bits(a);
   const be = ((bits >> 52) & 0x7ff) as i64;
   const frac = bits & 0xfffffffffffff;
   const m = be == 0 ? frac : frac | 0x10000000000000;

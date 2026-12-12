@@ -7,6 +7,7 @@
 // Port of velt_text's json_scan.rs (#1668, since deleted): the same tokens, error details and
 // error offsets.
 
+import { popcount64 } from "velt/lang/intrinsics/bits";
 import { detailText, scannerEscape } from "velt/encoding/json/scan_escape";
 import { utf8Substring } from "velt/encoding";
 import { inline, strByteAt, strByteLen, strLoadU8x16 } from "velt/lang/intrinsics";
@@ -395,7 +396,7 @@ function unitAdjust(v: u8x16, high: mask8x16, lanes: u64): isize {
       velt_simd_mask8x16_and(high, velt_simd_u8x16_lt(v, velt_simd_u8x16_splat(0xc0))),
     ) &
     lanes;
-  return (lead4.countOnes() as isize) - (cont.countOnes() as isize);
+  return (popcount64(lead4) as isize) - (popcount64(cont) as isize);
 }
 
 /** The value of a hex digit, or -1. */

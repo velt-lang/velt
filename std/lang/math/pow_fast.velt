@@ -14,6 +14,7 @@
 // returns NaN, about 1 in 1,000, and for results near the overflow and underflow limits). The
 // derivation of each bound is in the comments at it (u = 2^-53).
 
+import { f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
 import { abs, inline, noInline } from "velt/lang/intrinsics";
 import { fmaSoft, productError, splitHi } from "velt/lang/math/fma";
 import { EXP_TAB } from "velt/lang/math/exp_table";
@@ -63,19 +64,19 @@ export function powFast(ix: u64, y: f64, signBias: u64): f64 {
   const i = (((tmp >> 45) & 127) * 3) as usize;
   const k = (tmp as i64) >> 52;
   const iz = ix - (tmp & 0xfff0000000000000);
-  const z = f64.fromBits(iz);
+  const z = f64FromBits(iz);
   const kd = k as f64;
-  const invc = f64.fromBits(POW_LOG[i]);
+  const invc = f64FromBits(POW_LOG[i]);
   // fma(z, invc, -1): z rounded to 21 bits times invc (8 bits) is exact, so is that minus 1
   // (Sterbenz) and the rest times invc; their sum is rounded once.
-  const zhi = f64.fromBits((iz + 0x80000000) & 0xffffffff00000000);
+  const zhi = f64FromBits((iz + 0x80000000) & 0xffffffff00000000);
   const r = zhi * invc - 1.0 + (z - zhi) * invc;
   // fma(kd, LN2_HI, logc): kd LN2_HI is exact.
-  const t1 = kd * LN2_HI + f64.fromBits(POW_LOG[i + 1]);
+  const t1 = kd * LN2_HI + f64FromBits(POW_LOG[i + 1]);
   const t2 = t1 + r;
   // fma(kd, LN2_LO, logctail), unfused: within u |pl| + 2u |lo1| of it.
   const pl = kd * LN2_LO;
-  const lo1 = pl + f64.fromBits(POW_LOG[i + 2]);
+  const lo1 = pl + f64FromBits(POW_LOG[i + 2]);
   const lo2 = t1 - t2 + r;
   const ar = A0 * r;
   const ar2 = r * ar;
@@ -120,14 +121,14 @@ export function powFast(ix: u64, y: f64, signBias: u64): f64 {
 // tail is within `bound` / 1.25 of `xtail`; NaN where a rounding is not certain.
 @inline("always")
 function expFast(x: f64, xtail: f64, bound: f64, signBias: u64): f64 {
-  const abstop = (x.toBits() >> 52) & 0x7ff;
+  const abstop = (f64Bits(x) >> 52) & 0x7ff;
   if (abstop < 0x3c9 || abstop >= 0x408) {
     if (abstop < 0x3c9) {
       const one = 1.0 + x;
       return signBias != 0 ? -one : one;
     }
     if (abstop >= 0x409) {
-      if ((x.toBits() >> 63) != 0) {
+      if ((f64Bits(x) >> 63) != 0) {
         return signBias != 0 ? -0.0 : 0.0;
       }
       return signBias != 0 ? -Infinity : Infinity;
@@ -146,7 +147,7 @@ function expFast(x: f64, xtail: f64, bound: f64, signBias: u64): f64 {
   if (half * half == 0.25) {
     return NaN;
   }
-  const ki = kdShifted.toBits();
+  const ki = f64Bits(kdShifted);
   // fma(kd, NEG_LN2_HI_N, x) is exact (|kd| < 2^17; Sterbenz). fma(kd, NEG_LN2_LO_N, r0): the
   // exact product is within half a unit of pn (normal: |pn| >= 1.28e-14 unless kd = 0), and
   // pn (1 ± 2^-52) round to at least a unit beyond it, so r0 plus each rounds to the fused sum
@@ -164,7 +165,7 @@ function expFast(x: f64, xtail: f64, bound: f64, signBias: u64): f64 {
   }
   const idx = ((ki & 127) * 2) as usize;
   const top = (ki + signBias) << 45;
-  const tail = f64.fromBits(EXP_TAB[idx]);
+  const tail = f64FromBits(EXP_TAB[idx]);
   const sbits = EXP_TAB[idx + 1] + top;
   // The polynomial unfused (|r| < 0.00271): w within 1.51u r2 + 2.01u |w| of the FMA build's,
   // tmp within 1.52u r2 + 2.01u (|w| + |tmp|).
@@ -175,7 +176,7 @@ function expFast(x: f64, xtail: f64, bound: f64, signBias: u64): f64 {
   // build's exact product (tmp's bound, and pt's rounding), at most |scale| (1.53u r2 + 5.04u
   // |tmp|) as |w| <= |tmp| + 3.1e-7 r2; sb is 1.25 times that with 1.6u and 5.1u. Where the two
   // ends round apart, r is the FMA build's: only the last steps are redone, `fma` emulated.
-  const scale = f64.fromBits(sbits);
+  const scale = f64FromBits(sbits);
   const pt = scale * tmp;
   const sb = abs(scale) * (U2 * r2 + U6_375 * abs(tmp));
   const s = scale + (pt - sb);

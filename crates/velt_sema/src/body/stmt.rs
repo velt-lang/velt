@@ -299,7 +299,11 @@ impl FnCx<'_, '_> {
         // `if (Sha.isSupported())`, `if (typeIs<A, B>())`: what the `then` branch may call.
         let guards = self.enter_guards(&c);
         let unmarked = self.instanceof_unmark(cond);
-        let (t, then_facts) = self.block_narrowed_ending(then, &when_true);
+        // A branch a condition constant while compiling never takes (`dead_code.rs`).
+        let known = crate::body::dead_code::const_bool(cond);
+        let (t, then_facts) = self.dead_if(known == Some(false), |s| {
+            s.block_narrowed_ending(then, &when_true)
+        });
         self.restore_marks(unmarked);
         self.exit_guards(guards);
         then_facts.iter().for_each(|f| self.narrow(f));
@@ -310,7 +314,9 @@ impl FnCx<'_, '_> {
         (self.f.super_called, self.f.before_super) = super_before;
         let (e, els_facts) = match els {
             Some(s) => {
-                let (b, facts) = self.stmt_as_block_ending(s, &when_false);
+                let (b, facts) = self.dead_if(known == Some(true), |this| {
+                    this.stmt_as_block_ending(s, &when_false)
+                });
                 (Some(b), facts)
             }
             // No `else`: the false facts hold where the `if` is skipped.

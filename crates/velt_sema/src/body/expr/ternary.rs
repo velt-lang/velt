@@ -23,6 +23,8 @@ impl FnCx<'_, '_> {
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
         let outer = exp;
+        // The branch a condition constant while compiling never takes (`dead_code.rs`).
+        let known = crate::body::dead_code::const_bool(cond);
         let branch = |s: &mut Self,
                       e: &ast::Expr,
                       narrow: &[crate::body::narrow::Fact],
@@ -34,7 +36,10 @@ impl FnCx<'_, '_> {
                 kind: ast::ExprKind::Lit(ast::Lit::Str(t.to_string())),
                 ..e.clone()
             });
-            let h = s.expr(lit.as_ref().unwrap_or(e), hint, Want::Move);
+            let dead = known.is_some_and(|k| std::ptr::eq(e, if k { els } else { then }));
+            let h = s.dead_if(dead, |s| {
+                s.expr(lit.as_ref().unwrap_or(e), hint, Want::Move)
+            });
             // A local the condition narrowed to some members of its union converts to the
             // expected type as those members, which only holds here (`s ? s : "c"` with
             // `s: "" | "a" | "b"` against `"a" | "b" | "c"`, #3370).

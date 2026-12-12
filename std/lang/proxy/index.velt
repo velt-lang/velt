@@ -77,8 +77,14 @@ export class Proxy {
   #getterMarked: boolean;
   #getterKey: string;
 
-  /** A proxy of `target` whose operations run the traps of `handler`. */
+  /**
+   * A proxy of `target` whose operations run the traps of `handler`. A target that is no object
+   * (a number held as `any`) is Node's `TypeError`, which stops the program here.
+   */
   constructor(target: any, handler: ProxyHandler<any>) {
+    if (target === null || (typeof target !== "object" && typeof target !== "function")) {
+      panic("TypeError: Cannot create proxy with a non-object as target or handler");
+    }
     // A program that makes a proxy compares one deeply through its traps (proxy_equal.velt).
     noteStdUse("proxy");
     this.#target = target;
@@ -144,14 +150,20 @@ export class Proxy {
    */
   static #nothing(target: any): Proxy {
     const word = target === null ? "null" : "undefined";
-    const p = new Proxy(target, {
-      get(_t: any, key: string | symbol, _r: any): any {
-        panic(`TypeError: Cannot read properties of ${word} (reading '${proxyKeyText(key)}')`);
+    // Made over an object, as the constructor takes no other target (Node's `TypeError`), then
+    // given the nothing it views.
+    const p = new Proxy(
+      {},
+      {
+        get(_t: any, key: string | symbol, _r: any): any {
+          panic(`TypeError: Cannot read properties of ${word} (reading '${proxyKeyText(key)}')`);
+        },
+        set(_t: any, key: string | symbol, _v: any, _r: any): boolean {
+          panic(`TypeError: Cannot set properties of ${word} (setting '${proxyKeyText(key)}')`);
+        },
       },
-      set(_t: any, key: string | symbol, _v: any, _r: any): boolean {
-        panic(`TypeError: Cannot set properties of ${word} (setting '${proxyKeyText(key)}')`);
-      },
-    });
+    );
+    p.#target = target;
     p.#view = true;
     return p;
   }

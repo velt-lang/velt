@@ -6,6 +6,7 @@
 // integers (velt/lang/number/exact's base 10^9) and compared, one step at a time. std reaches it by
 // role (`hookCall`), so the code loads only in programs that parse such text.
 
+import { f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
 import { arrayWithCapacity, noInline, strByteAt } from "velt/lang/intrinsics";
 import { decide } from "velt/lang/number/eisel_lemire";
 import { mulSmall } from "velt/lang/number/exact";
@@ -148,7 +149,7 @@ function compare(a: u64[], b: u64[]): i64 {
 // -1, 0 or 1 as `digits * 10^q` is below, at or above the midpoint between `b` (finite, 0 or
 // more) and the next double up.
 function versusMidpoint(d: Digits, b: f64): i64 {
-  const bits = b.toBits();
+  const bits = f64Bits(b);
   const be = ((bits >> 52) & 0x7ff) as i64;
   const frac = bits & 0xfffffffffffff;
   const m = be == 0 ? frac : frac | 0x10000000000000;
@@ -211,9 +212,9 @@ export function longDecimalValue(s: string, start: usize, end: usize): f64 {
   }
   while (true) {
     const up = versusMidpoint(d, b);
-    if (up > 0 || (up == 0 && (b.toBits() & 1) == 1)) {
+    if (up > 0 || (up == 0 && (f64Bits(b) & 1) == 1)) {
       // Above the midpoint to the next double (or on it, and that one is even).
-      b = f64.fromBits(b.toBits() + 1);
+      b = f64FromBits(f64Bits(b) + 1);
       if (b > MAX_FINITE) {
         return Infinity;
       }
@@ -222,9 +223,9 @@ export function longDecimalValue(s: string, start: usize, end: usize): f64 {
     if (up == 0 || b == 0) {
       return b;
     }
-    const below = f64.fromBits(b.toBits() - 1);
+    const below = f64FromBits(f64Bits(b) - 1);
     const down = versusMidpoint(d, below);
-    if (down < 0 || (down == 0 && (below.toBits() & 1) == 0)) {
+    if (down < 0 || (down == 0 && (f64Bits(below) & 1) == 0)) {
       b = below;
       continue;
     }

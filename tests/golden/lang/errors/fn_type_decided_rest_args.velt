@@ -1,0 +1,17 @@
+// The arguments of a function type whose rest parameter its type arguments decide, or whose
+// rest tuple has optional elements, are checked against that form at the call: a required
+// element left out, one too many, one of another type.
+type Handler<P = unknown> = (
+  request: string,
+  ...platform: undefined extends P ? [platform?: P] : [platform: P]
+) => string;
+interface Env {
+  env: number;
+}
+type Later = (a: string, ...rest: [b?: number, c?: string]) => void;
+function check(bound: Handler<Env>, later: Later) {
+  bound("/y");
+  bound("/y", { env: 1 }, 3);
+  bound("/y", "no");
+  later("a", "x");
+}

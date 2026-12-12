@@ -129,3 +129,22 @@ fn per_iteration_errors_come_in_declaration_order() {
         "{r}"
     );
 }
+
+/// A `const` used by the function in its own initializer, typed by a cast, has the cast's type:
+/// an error inside a type the cast names is reported where it is, not again as "type annotation
+/// needed" for the constant (sigx's `patchProp.ts`, #379).
+#[test]
+fn a_late_const_typed_by_a_cast_reports_no_annotation_error() {
+    let r = err_src(
+        "interface AppCtx { name: string; extra: Missing }
+         interface Invoker { (e: string): void; value: (x: string) => void; ctx?: AppCtx | null }
+         function make(fn: (x: string) => void): Invoker {
+           const invoker = function (e: string) { invoker.value(e); } as Invoker;
+           invoker.value = fn;
+           return invoker;
+         }
+         function main() { make((x) => console.log(x))(\"a\"); }",
+    );
+    assert!(r.contains("cannot find type `Missing`"), "{r}");
+    assert!(!r.contains("type annotation needed"), "{r}");
+}

@@ -1,6 +1,7 @@
 // velt/lang/math (internal): the exact steps of `pow` where the target has no FMA instruction
 // (velt/lang/math/fma, std/lang/math/pow_fast.velt) against `fma` (the instruction or C's `fma`,
 // correctly rounded either way). Run by `velt test std/`.
+import "velt/prelude/bits";
 import { describe, expect, it } from "velt/test";
 import { addOdd, fma, fmaSoft, productError, splitHi } from "velt/lang/math/fma";
 

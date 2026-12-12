@@ -1,0 +1,63 @@
+// A field of type `any` is one class's (#4713): a closure that changes what it captured, stored in
+// one class's field, stays on its task when an object of another class with a field of that name
+// crosses to another task. Compiles and runs, as in Node.
+import { channel } from "velt/sync";
+
+class Local {
+  data: any = null;
+  put(f: any) {
+    this.data = f;
+  }
+}
+
+class Message {
+  data: any = null;
+}
+
+class Base {
+  tag = 0;
+}
+
+class Child extends Base {
+  data: any = null;
+}
+
+interface Runner {
+  data: any;
+  go(): void;
+}
+
+class Job implements Runner {
+  data: any = null;
+  go() {
+    this.data();
+  }
+}
+
+async function main() {
+  let n = 0;
+  const hit = () => {
+    n += 1;
+  };
+  const a = new Local();
+  a.data = hit;
+  a.data();
+  const b = new Local();
+  b.put(hit);
+  b.data();
+  const c = new Child();
+  c.data = hit;
+  c.data();
+  const j = new Job();
+  j.data = hit;
+  j.go();
+
+  const out = channel<Message>(4);
+  const m = new Message();
+  m.data = 1;
+  await out.send(m);
+  const got = await out.receive();
+  console.log(n, got?.data);
+}
+
+main();

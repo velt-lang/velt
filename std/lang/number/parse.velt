@@ -4,6 +4,7 @@
 // digits, or one Eisel-Lemire can't settle, goes to the exact parser velt/lang/hooks/number_parse,
 // called by role), `0x`/`0o`/`0b` values exactly at any length.
 
+import { f64FromBits } from "velt/lang/intrinsics/bits";
 import { decide } from "velt/lang/number/eisel_lemire";
 import { hookCall, strByteAt, strByteLen } from "velt/lang/intrinsics";
 
@@ -181,7 +182,7 @@ function powerOfTwo(s: string, start: usize, n: usize, bits: u64): f64 {
   // Times 2^shift, in exact steps (past 2^1023 it is infinity, as it should be).
   while (shift > 0) {
     const k = shift > 1000 ? 1000 : shift;
-    v = v * f64.fromBits(((k + 0x3ff) as u64) << 52);
+    v = v * f64FromBits(((k + 0x3ff) as u64) << 52);
     shift -= k;
   }
   return v;

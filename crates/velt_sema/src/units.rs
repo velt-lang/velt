@@ -78,6 +78,11 @@ pub struct Summaries {
     /// check resolved them to, before any program stored into them: the app's rounds give a
     /// closure made for one what their seeds give the site (`Ctx::app_trap_error`).
     pub(crate) trap_sites: Vec<(velt_common::Span, crate::hir::TyId)>,
+    /// std's object conversions and how its code looks at values, which std's check of them
+    /// took (`object_copies::check`): the app's check checks them again with the program's
+    /// writes and looks, as a whole-program check does, and std's JSON needs number its looks
+    /// (`Seen::Dynamic`) among them. Moved into the unit's `object_copies` when it is finished.
+    pub(crate) copies: crate::object_copies::Copies,
     /// std's method calls whose trailing arguments take the callee's default (left out, or
     /// `undefined` written for them), by the call's span: the number of arguments written
     /// (`std_calls`, #3789).
@@ -172,7 +177,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
-        declared_modes, declared_now, trap_sites, left_out_calls, left_out_general, raised,
+        declared_modes, declared_now, trap_sites, copies, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
     }
     Users { fns, outside, }
@@ -274,6 +279,10 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
+    // What std's stage found of the program's own code (none of it) is asked again by the app's.
+    cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
+    cx.object_copies.makes_proxies = None;
+    cx.object_copies.trap_proxies = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
@@ -289,6 +298,34 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
 /// served from disk: [`crate::take_stubs_refused`] tells the driver, which checks again with
 /// every std module. One check at a time per process uses stubs (the driver's).
 static STUBS_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The import specifiers each module of the program's own load resolved, by module path: given
+/// by the driver ([`set_program_load`]) for a check by units that loads all of std because no unit
+/// on disk serves it. That load resolves re-exports of std's modules that only std modules the
+/// program doesn't load ask a name of; the modules the program loads (`lazy_std::import_closure`)
+/// are those its own load has, as with std's unit from disk.
+static PROGRAM_LOAD: std::sync::Mutex<Option<std::sync::Arc<ProgramLoad>>> =
+    std::sync::Mutex::new(None);
+
+/// Each module's import specifiers its load resolved, by module path ([`set_program_load`]).
+type ProgramLoad = rustc_hash::FxHashMap<String, Vec<String>>;
+
+/// What the program's own load resolved of each module's imports (by path: the specifiers),
+/// before the check loaded all of std; `None` for a check whose load is the program's own (with
+/// stubs of the rest of std) or that has all of std from the start. One check by units at a time
+/// per process (the driver's).
+pub fn set_program_load(imports: Option<rustc_hash::FxHashMap<String, Vec<String>>>) {
+    let mut kept = PROGRAM_LOAD.lock().unwrap_or_else(|e| e.into_inner());
+    *kept = imports.map(std::sync::Arc::new);
+}
+
+/// [`set_program_load`]'s imports, when the driver gave them.
+pub(crate) fn program_load() -> Option<std::sync::Arc<ProgramLoad>> {
+    PROGRAM_LOAD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
 
 /// Refuse this check with stubs of std's modules, for `why`.
 pub(crate) fn refuse_stubs(why: &str) {

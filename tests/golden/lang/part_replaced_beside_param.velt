@@ -1,0 +1,22 @@
+// check: no leaks
+// The part itself an argument (`u(w.c, q)`, `w.c.len(q)`) beside an argument holding it, where
+// the callee converts the outer one and its `toString` replaces the part: the part is a share
+// (#4579). Output checked against Node.
+function heap(a: string): string { return a + "-".repeat(40); }
+function junk(): number { return heap("xxxxxxxxxxxxxxxxxxxxxxxxx").length + heap("yyyyyyyyyyyyyyyyyy").length; }
+class I2 { s: string = heap("a"); }
+class C2 { c: I2 = new I2(); xs: I2[] = [new I2(), new I2()]; n: I2 | null = new I2(); }
+class A2 { o: C2 = new C2(); toString(): string { this.o.c = this.o.xs[0]; this.o.n = null; junk(); return "a"; } }
+function S<T>(q: T): number { const s = `${q}`; junk(); return s.length; }
+class R { s: string = heap("r"); len(q: A2): number { S(q); junk(); return this.s.length; } }
+class H { r: R = new R(); toString(): string { this.r = new R(); junk(); return "h"; } }
+function u(x: I2, q: A2): number { S(q); junk(); return x.s.length; }
+function chain(w: C2, q: A2): number { return u(w.c, q); }
+function top(q: A2): number { return chain(q.o, q); }
+function t(): void {
+  const a = new A2(); console.log(u(a.o.c, a));
+  const b = new A2(); console.log(top(b));
+  const h = new H(); console.log(h.r.len(new A2()), S(h));
+  const c = new A2(); if (c.o.n !== null) { console.log(u(c.o.n, c)); }
+}
+t();

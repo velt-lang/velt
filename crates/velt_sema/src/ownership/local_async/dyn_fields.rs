@@ -7,7 +7,9 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 
 use super::containers::{followed, Containers};
-use super::graph::{untraced_field, untraced_value, Graph, Node, Why, CROSSES};
+use super::graph::{
+    field_key, untraced_field, untraced_value, FieldKey, Graph, Node, Why, CROSSES,
+};
 use super::{types, Propagation};
 
 impl Propagation {
@@ -21,13 +23,12 @@ impl Propagation {
         dynamic: types::Dynamic,
     ) -> bool {
         let mut changed = false;
-        for (name, w) in by_name(cx, dynamic.fields) {
-            // With no store of its own, only what an `any`'s member took (`Graph::any_stores`).
-            let nodes = match g.dyn_fields.get(&name) {
-                Some(&n) => vec![n],
-                None => g.any_stores_in(&name),
-            };
-            for n in nodes {
+        let keyed = (dynamic.fields.into_iter()).map(|(name, w)| {
+            let key = w.field.and_then(|(d, i)| field_key(cx, d, i));
+            (key.unwrap_or(FieldKey::Name(name)), w)
+        });
+        for (key, w) in by_name(cx, keyed.collect()) {
+            for n in g.field_nodes(&key) {
                 changed |= self.cross_stored(cx, g, n, w);
             }
         }
@@ -153,9 +154,9 @@ impl Propagation {
     }
 }
 
-/// The first reason for each name, in the order of the names.
-fn by_name(cx: &Ctx, all: Vec<(String, Why)>) -> Vec<(String, Why)> {
-    let mut best: FxHashMap<String, Why> = FxHashMap::default();
+/// The first reason for each name (or field key), in their order.
+fn by_name<K: Ord + std::hash::Hash>(cx: &Ctx, all: Vec<(K, Why)>) -> Vec<(K, Why)> {
+    let mut best: FxHashMap<K, Why> = FxHashMap::default();
     for (name, w) in all {
         let old = best.entry(name).or_insert(w);
         if w.before(old, cx) {

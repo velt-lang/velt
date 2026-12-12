@@ -1,0 +1,5 @@
+// Global, conditional (crates/velt_loader/src/globals): the checked, saturating and wrapping
+// arithmetic of the 64-bit integers (std/prelude/int_arith_wide.velt), for a program that
+// mentions one of its methods.
+// load when std/prelude/number uses: checkedAdd checkedSub checkedMul saturatingAdd saturatingSub saturatingMul wrappingAdd wrappingSub wrappingMul
+import "velt/prelude/int_arith_wide";

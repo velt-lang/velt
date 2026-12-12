@@ -1,0 +1,56 @@
+// A value of a type parameter asserted to a type of fixed shape (`container as string`, and the
+// field of an asserted literal, `{ el: container } as Mount`), which TypeScript allows: checked
+// at run time as `x as unknown as T` is, so an instantiation whose value is a `T` keeps it
+// (#379, sigx's `{ el: container } as MountContext` with `container: HostElement`).
+interface Element2 {
+  tag(): string;
+}
+interface Mount {
+  el: Element2;
+  depth: number;
+}
+class Div implements Element2 {
+  tag(): string {
+    return "div";
+  }
+}
+class Counter {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  get twice(): number {
+    return this.n * 2;
+  }
+}
+type Step = (n: number) => number;
+
+function mount<HostElement = any>(container: HostElement): string {
+  const ctx = { el: container, depth: 1 } as Mount;
+  return ctx.el.tag() + ctx.depth;
+}
+function text<E>(x: E): string {
+  return (x as string).toUpperCase();
+}
+function count<E>(x: E): number {
+  return (x as Counter).twice;
+}
+function step<E>(x: E): number {
+  return (x as Step)(3);
+}
+function size<E>(x: E): number {
+  return (x as number[]).length;
+}
+function pair<E>(x: E): string {
+  const t = x as [string, number];
+  return t[0] + t[1];
+}
+function kind<E>(x: E): string {
+  const u = x as string | number;
+  return typeof u === "string" ? "string" : "number";
+}
+
+const host: Element2 = new Div();
+console.log(mount(host), mount<Element2>(new Div()));
+console.log(text("abc"), count(new Counter(5)), step((n: number) => n + 1));
+console.log(size([1, 2, 3]), pair(["a", 1] as [string, number]), kind(2), kind("x"));

@@ -16,6 +16,12 @@ mod test_dir;
 /// (`velt/mem/blank` → `velt/mem`: a program imports only modules).
 fn relative(src: &str, here: &str, std: &Path) -> String {
     let parts = if here.is_empty() { "./btree/" } else { "./" };
+    // std's code imports the prelude modules loaded on use that it calls (std/prelude/on_use.velt);
+    // a program's own code that names one of their members has it without an import.
+    let src: String = (src.lines())
+        .filter(|l| !l.starts_with("import \"velt/prelude/"))
+        .map(|l| format!("{l}\n"))
+        .collect();
     let src = src
         .replace("\"velt/collections/btree/", &format!("\"{parts}"))
         .replace("\"velt/collections\"", "\"./btree_map\"");
