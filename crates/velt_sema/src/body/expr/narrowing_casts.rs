@@ -750,6 +750,7 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.param_as_object(h, t))
             .or_else(|h| self.narrowing_assertion(h, t, span))
             .or_else(|h| self.generic_assertion(h, t))
+            .or_else(|h| self.generic_fixed_assertion(h, t))
     }
 
     /// Value `v` of the object literal at `lit` as its field's type `t`: converted, or, in a

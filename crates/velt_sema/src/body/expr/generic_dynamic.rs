@@ -80,13 +80,34 @@ impl FnCx<'_, '_> {
             self.cx.ty.kind(h.ty),
             TyKind::Str | TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool
         );
-        // A value of a type parameter as a type of fixed shape (`{ el: container } as
-        // MountContext` with `container: E`), which TypeScript allows too: checked the same way.
-        let fixed_target =
-            !primitive && self.per_instance(h.ty) && !self.cx.has_type_params(target);
-        if !((self.per_instance(h.ty) || primitive) && self.per_instance(target)) && !fixed_target {
+        if !((self.per_instance(h.ty) || primitive) && self.per_instance(target)) {
             return Err(h);
         }
+        self.generic_as_target(h, target, primitive)
+    }
+
+    /// `x as D` of a value of a type parameter and a type `D` of fixed shape (`{ el: container }
+    /// as MountContext` with `container: E`), which TypeScript allows too, when no other
+    /// assertion takes it (a comparable cast, which may make a view, comes first): checked at
+    /// run time as [`Self::generic_assertion`] checks it.
+    pub(crate) fn generic_fixed_assertion(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.per_instance(h.ty) || self.cx.has_type_params(target) {
+            return Err(h);
+        }
+        self.generic_as_target(h, target, false)
+    }
+
+    /// `h` through an `any` as `target`, checked at run time (`AnyTo`).
+    fn generic_as_target(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        primitive: bool,
+    ) -> Result<hir::Expr, hir::Expr> {
         let span = h.span;
         let boxed = match primitive {
             true => {
