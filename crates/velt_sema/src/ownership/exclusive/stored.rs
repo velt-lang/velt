@@ -2,13 +2,14 @@
 //! ([`runs_given_code`]: `hs.push(() => hs.length)` with `hs: (() => void)[]`, a function that
 //! only stores its argument), it cannot run a closure argument before it returns, so the
 //! closure's capture of what another argument lends the callee is no use during the call
-//! ([`take_stored_captures`]).
+//! ([`take_stored_captures`]). A closure argument that takes over what another argument only
+//! borrows shares it ([`share_borrowed_captures`]).
 
 use super::stores::{self, Stores};
 use super::uses::{Access, Use};
 use super::ArgUses;
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Expr};
+use crate::hir::{Callee, DefId, Expr, LocalId};
 
 /// May the call run code it is given (a closure argument) before it returns? Not when every
 /// function it may run is known and none runs code not known where it is called (`runs_code.rs`:
@@ -63,6 +64,41 @@ pub(super) fn take_stored_captures(uses: &mut ArgUses) -> Vec<(usize, Use)> {
                 out.push((i, uses[i].0.remove(k)));
             } else {
                 k += 1;
+            }
+        }
+    }
+    out
+}
+
+/// A closure argument that takes over a variable another argument of the call only borrows
+/// (`derive(parts, () => parts.length)`) shares it instead, as JavaScript refers to one value
+/// from both: the call's borrow stays valid, and the variable stays the caller's. Not when an
+/// argument may modify the variable, or takes it over too. Returns the captures to share, with
+/// where their uses are (argument, index).
+pub(super) fn share_borrowed_captures(uses: &mut ArgUses) -> Vec<(usize, usize, DefId, LocalId)> {
+    let mut out = vec![];
+    for i in 0..uses.len() {
+        for k in 0..uses[i].0.len() {
+            let u = &uses[i].0[k];
+            let Some((c, outer)) = u.capture else {
+                continue;
+            };
+            if u.access != Access::Move || !u.place.proj.is_empty() || u.place.root != outer {
+                continue;
+            }
+            let others = (uses.iter().enumerate())
+                .filter(|(j, _)| *j != i)
+                .flat_map(|(_, (direct, nested))| direct.iter().chain(nested))
+                .filter(|w| w.place.overlaps(&u.place));
+            let mut borrowed = false;
+            let mut only_borrows = true;
+            for w in others {
+                borrowed = true;
+                only_borrows &= w.access == Access::Shared;
+            }
+            if borrowed && only_borrows {
+                uses[i].0[k].access = Access::Shared;
+                out.push((i, k, c, outer));
             }
         }
     }

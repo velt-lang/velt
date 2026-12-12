@@ -57,7 +57,7 @@ use crate::ownership::validate::place_text;
 use crate::visit::{self, VisitMut};
 
 use conflict::first_conflict;
-use stored::{has_lent_capture, runs_given_code, take_stored_captures};
+use stored::{has_lent_capture, runs_given_code, share_borrowed_captures, take_stored_captures};
 
 /// The note of a conflict at a call of a function that lends a function value its other
 /// arguments only as it takes them (`FnInfo::lent_fn_params`).
@@ -684,41 +684,6 @@ fn drop_key_through_receiver(uses: &mut ArgUses) {
             .any(|r| k.place.proj.len() < r.proj.len() && k.place.overlaps(r));
         !(k.access == Access::Shared && k.capture.is_none() && through)
     });
-}
-
-/// A closure argument that takes over a variable another argument of the call only borrows
-/// (`derive(parts, () => parts.length)`) shares it instead, as JavaScript refers to one value
-/// from both: the call's borrow stays valid, and the variable stays the caller's. Not when an
-/// argument may modify the variable, or takes it over too. Returns the captures to share, with
-/// where their uses are (argument, index).
-fn share_borrowed_captures(uses: &mut ArgUses) -> Vec<(usize, usize, DefId, LocalId)> {
-    let mut out = vec![];
-    for i in 0..uses.len() {
-        for k in 0..uses[i].0.len() {
-            let u = &uses[i].0[k];
-            let Some((c, outer)) = u.capture else {
-                continue;
-            };
-            if u.access != Access::Move || !u.place.proj.is_empty() || u.place.root != outer {
-                continue;
-            }
-            let others = (uses.iter().enumerate())
-                .filter(|(j, _)| *j != i)
-                .flat_map(|(_, (direct, nested))| direct.iter().chain(nested))
-                .filter(|w| w.place.overlaps(&u.place));
-            let mut borrowed = false;
-            let mut only_borrows = true;
-            for w in others {
-                borrowed = true;
-                only_borrows &= w.access == Access::Shared;
-            }
-            if borrowed && only_borrows {
-                uses[i].0[k].access = Access::Shared;
-                out.push((i, k, c, outer));
-            }
-        }
-    }
-    out
 }
 
 impl VisitMut for Checker<'_, '_> {
