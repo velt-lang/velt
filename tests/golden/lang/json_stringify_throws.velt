@@ -1,0 +1,265 @@
+// What `JSON.stringify` throws reaches a `catch` in the function that calls it (#4372): Node's circular structure and bigint errors, and what a `toJSON`, a getter or a proxy's trap throws, typed and through `any`, with an indent, a list of keys and a replacer; later calls write as before.
+
+class Bad {
+  a = 1;
+  toJSON(): string {
+    throw new RangeError("bad toJSON");
+  }
+}
+
+class Node1 {
+  name: string;
+  next: Node1 | null = null;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+// typed toJSON
+try {
+  console.log(JSON.stringify({ b: new Bad() }));
+} catch (e) {
+  console.log("1", (e as Error).name, (e as Error).message);
+}
+// through any
+const x: any = { p: 1, b: new Bad() };
+try {
+  console.log(JSON.stringify(x));
+} catch (e) {
+  console.log("2", e instanceof RangeError, (e as Error).message);
+}
+const lit = {
+  keep: 1,
+  get bad(): number {
+    throw new Error("x");
+  },
+};
+try {
+  console.log(JSON.stringify(lit));
+} catch (e) {
+  console.log("3", (e as Error).message);
+}
+// circular typed
+const n = new Node1("n");
+n.next = n;
+try {
+  console.log(JSON.stringify(n));
+} catch (e) {
+  console.log("4", e instanceof TypeError, (e as Error).message.split("\n")[0]);
+}
+// circular any
+const arr: any[] = [1];
+arr.push(arr);
+try {
+  console.log(JSON.stringify(arr));
+} catch (e) {
+  console.log("5", e instanceof TypeError, (e as Error).message.split("\n")[0]);
+}
+try {
+  console.log(JSON.stringify({ z: BigInt(5) } as any));
+} catch (e) {
+  console.log("6", (e as Error).message);
+}
+
+function safe(v: unknown): boolean {
+  try {
+    JSON.stringify(v);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+console.log(safe(arr), safe({ a: 1 }), safe(new Bad()), safe(n));
+// the writers work after an error
+console.log(JSON.stringify([1, { a: [2] }]), JSON.stringify(new Node1("q")));
+
+// nested: a toJSON that catches its own stringify's error
+class Outer {
+  k = 1;
+  toJSON(): string {
+    try {
+      return JSON.stringify(arr);
+    } catch (e) {
+      return "inner " + (e as Error).name;
+    }
+  }
+}
+
+console.log(JSON.stringify({ o: new Outer(), after: [1, 2] }));
+// spaced, keys, replacer
+try {
+  console.log(JSON.stringify(x, null, 2));
+} catch (e) {
+  console.log("7", (e as Error).message);
+}
+try {
+  console.log(JSON.stringify(x, ["b"]));
+} catch (e) {
+  console.log("8", (e as Error).message);
+}
+console.log(JSON.stringify(x, ["p"]));
+try {
+  console.log(JSON.stringify(x, (k: string, v: any): any => v));
+} catch (e) {
+  console.log("9", (e as Error).message);
+}
+try {
+  console.log(JSON.stringify({ b: new Bad() }, (k: string, v: any): any => v));
+} catch (e) {
+  console.log("10", (e as Error).message);
+}
+
+// a try that also throws another error
+function parse(s: string): string {
+  try {
+    const v = JSON.parse(s) as number[];
+    return JSON.stringify([v as any, arr]);
+  } catch (e) {
+    return "11 " + (e instanceof SyntaxError) + " " + (e as Error).name;
+  }
+}
+
+console.log(parse("[1]"));
+
+function argThrows(): any {
+  if (Date.now() > 5) {
+    throw new Error("arg");
+  }
+  return 1;
+}
+
+function args(): string {
+  return JSON.stringify(argThrows());
+}
+
+function texts(): string {
+  return `${argThrows()}` + String(argThrows());
+}
+
+try {
+  console.log(args());
+} catch (e) {
+  console.log("f", String(e));
+}
+try {
+  console.log(texts());
+} catch (e) {
+  console.log("g", String(e));
+}
+
+function concats(): string {
+  return "a".concat(argThrows());
+}
+
+try {
+  console.log(concats());
+} catch (e) {
+  console.log("c", String(e));
+}
+
+class Pt {
+  a = 1;
+  toJSON(): string {
+    throw new Error("p");
+  }
+}
+
+function anyArg(): string {
+  const p = new Pt();
+  try {
+    return JSON.stringify(p as any);
+  } catch (e) {
+    return String(e) + p.a;
+  }
+}
+
+console.log(anyArg());
+
+function anyArg2(): string {
+  const p = { v: new Pt() };
+  let s = "";
+  try {
+    s = JSON.stringify(p as any);
+  } catch (e) {
+    s = String(e);
+  }
+  return s + p.v.a;
+}
+
+console.log(anyArg2());
+const pts = [new Pt()];
+try {
+  console.log(JSON.stringify({ pts }));
+} catch (e) {
+  console.log(String(e), pts.length);
+}
+try {
+  console.log(JSON.stringify([lit, lit], null, 1));
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  console.log(JSON.stringify(lit, ["bad"]));
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+try {
+  console.log(JSON.stringify({ q: lit }, (k: string, v: any): any => v));
+} catch (e) {
+  console.log(String(e));
+}
+// a proxy's trap
+const tp: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: string | symbol): any {
+    if (k === "a") {
+      throw new Error("trap");
+    }
+    return t[k];
+  },
+});
+try {
+  console.log(JSON.stringify({ tp }));
+} catch (e) {
+  console.log(String(e));
+}
+// many siblings after an error: no code of theirs runs
+let ran = 0;
+
+class Counted {
+  toJSON(): number {
+    ran++;
+    if (ran > 1) {
+      throw new Error("second");
+    }
+    return 1;
+  }
+}
+
+try {
+  console.log(JSON.stringify([new Counted(), new Counted(), new Counted()]));
+} catch (e) {
+  console.log(String(e), ran);
+}
+
+// a densely linked graph stops at once
+class G {
+  links: G[] = [];
+}
+
+const gs: G[] = [];
+for (let i = 0; i < 12; i++) {
+  gs.push(new G());
+}
+for (const a of gs) {
+  for (const b of gs) {
+    a.links.push(b);
+  }
+}
+try {
+  console.log(JSON.stringify(gs));
+} catch (e) {
+  console.log((e as Error).name);
+}
+console.log(JSON.stringify([1, { a: [{ b: new Node1("end") }] }]));

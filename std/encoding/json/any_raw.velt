@@ -11,6 +11,8 @@ import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonString } from "velt/encoding/json/append";
 import {
   holdsJsonValue,
+  jsonHookResult,
+  jsonMemberValue,
   jsonPresent,
   recordOrder,
   unsupported,
@@ -19,16 +21,7 @@ import {
 import { JsonReads } from "velt/encoding/json/reads";
 import { jsonViewDeep } from "velt/encoding/json/deep";
 import { RuntimeType } from "velt/reflect/runtime_type";
-import {
-  beginVisit,
-  callToJSON,
-  endVisit,
-  entryCount,
-  entryName,
-  entryValue,
-  identity,
-  typeOf,
-} from "velt/reflect";
+import { beginVisit, endVisit, entryCount, entryName, identity, typeOf } from "velt/reflect";
 
 /**
  * Appends the dynamic value `v` (whose key in its parent is `key`) as a replacer sees it: `null`
@@ -73,7 +66,7 @@ function writeRaw(
   }
   if (kind == "proxy") {
     // A typed proxy converts to the value it stands for: no hook of the program's.
-    const x = callToJSON(v, key);
+    const x = jsonHookResult(v, key);
     return writeRaw(w, x, typeOf(x), key, position, reads, top);
   }
   if (kind == "shared") {
@@ -83,7 +76,7 @@ function writeRaw(
       }
       return true;
     }
-    const x = entryValue(v, 0);
+    const x = jsonMemberValue(v, 0);
     const walked = writeRaw(w, x, typeOf(x), key, position, reads, top);
     endVisit();
     return walked;
@@ -149,7 +142,7 @@ function writeElements(w: StringBuilder, v: any, reads: JsonReads | null): bool 
     if (i > 0) {
       w.append(",");
     }
-    const x = entryValue(v, i);
+    const x = jsonMemberValue(v, i);
     if (writeRaw(w, x, typeOf(x), `${i}`, i, reads, false)) {
       walked = true;
     }
@@ -177,7 +170,7 @@ function writeMembers(
   const count = order == null ? n : (order.length as i64);
   for (let k: i64 = 0; k < count; k++) {
     const i = order == null ? k : order[k];
-    const x = entryValue(v, i);
+    const x = jsonMemberValue(v, i);
     if (!jsonPresent(x)) {
       continue;
     }

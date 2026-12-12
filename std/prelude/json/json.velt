@@ -22,6 +22,7 @@
 import { jsonFlags, jsonMaxDepth } from "velt/encoding/json/options";
 import { StringBuilder } from "velt/text/string_builder";
 import { parseJsonTop, writeJsonTop } from "velt/encoding/json/generated";
+import { jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { JsonParseOptions } from "velt/prelude/json/json_error";
 
@@ -47,10 +48,15 @@ import "velt/encoding/json/writer";
 export class JSON {
   /**
    * JS `JSON.stringify`: no whitespace, fields in declaration order, null optional fields omitted.
+   * What JS throws for a value (a circular structure, a bigint, an error of its `toJSON` or a
+   * getter), a `catch` in the calling function takes; elsewhere it ends the program.
    */
   static stringify<T>(value: T): string {
     const w = new StringBuilder();
     writeJsonTop<T>(w, value);
+    if (jsonFaulted()) {
+      jsonThrow();
+    }
     return w.take();
   }
   // `JSON.stringify(value, replacer, space)` is written by the compiler: the text above, laid

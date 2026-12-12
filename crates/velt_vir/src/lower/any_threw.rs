@@ -11,11 +11,16 @@
 //! as before. In another program the slots run such a function in an `Uncaught` scope, so its
 //! error ends the process from there (`finish_ready_call`).
 
-use velt_sema::hir::TyId;
+use velt_sema::hir::{self, Nothing, TyId};
 
 use super::any_member::{ST_NOT_FN, ST_OK, ST_THREW};
-use super::{FnLower, ScopeKind};
-use crate::vir::{BinOp, Operand, Place, Rvalue, Terminator, Ty};
+use super::any_reflect::THREW;
+use super::{cint, FnLower, ScopeKind};
+use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
+
+/// The start of the names of the functions that read a value's entries to write JSON text, which
+/// keep what threw for `JSON.stringify` to throw (std/encoding/json/any.velt).
+const JSON_WRITERS: &str = "std/encoding/json/any::";
 
 impl FnLower<'_, '_> {
     /// In a slot: the error type of a function it calls that throws `throws`, when the slot
@@ -32,6 +37,20 @@ impl FnLower<'_, '_> {
         &mut self,
         throws: TyId,
         out: &Place,
+        borrowed: Vec<(Place, TyId)>,
+        call: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        let threw = super::cint(ST_THREW, Ty::U8);
+        self.call_catching_as(throws, out, threw, borrowed, call)
+    }
+
+    /// [`call_catching`](Self::call_catching) in a glue function that returns `threw` for a
+    /// call that threw.
+    pub(super) fn call_catching_as(
+        &mut self,
+        throws: TyId,
+        out: &Place,
+        threw: Operand,
         borrowed: Vec<(Place, TyId)>,
         call: impl FnOnce(&mut Self) -> Operand,
     ) -> Operand {
@@ -60,7 +79,7 @@ impl FnLower<'_, '_> {
         self.switch_to(handler);
         let any = self.cx.any_ty();
         self.any_into(Operand::Copy(Place::local(caught)), throws, any, out);
-        self.ret_status(ST_THREW);
+        self.terminate(Terminator::Return(threw));
         self.switch_to(next);
         v
     }
@@ -165,5 +184,44 @@ impl FnLower<'_, '_> {
             // type, or reports it as uncaught (`any_error_into`).
             None => self.throws.is_some(),
         }
+    }
+
+    /// After a value was read (`OP_VALUE`, `OP_HOOK`; `st` its answer): the error in the `any` at
+    /// `value` when the program's code it ran threw. A writer of JSON text keeps it for
+    /// `JSON.stringify` to throw (std/lang/hooks/json_fault.velt), the value being `undefined`;
+    /// anywhere else it ends the program, reported as uncaught.
+    pub(super) fn reflect_threw(&mut self, st: Place, value: &Place) {
+        if self.dead() {
+            return;
+        }
+        let threw = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, Operand::Copy(st), cint(THREW, Ty::U64)),
+        );
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(threw, yes, no);
+        self.switch_to(yes);
+        let any = self.cx.any_ty();
+        let json = matches!(self.cx.cur_def.map(|d| self.cx.hir.def(d)),
+            Some(hir::Def::Fn(f)) if f.name.starts_with(JSON_WRITERS));
+        let hook = self
+            .cx
+            .std_hook_if_loaded(velt_common::std_hook!(json_threw));
+        match hook.filter(|_| json) {
+            Some(h) => {
+                let f = self.cx.func_for(h, vec![]);
+                let at = self.addr(value.clone());
+                self.call(Callee::Func(f), vec![at], None, false);
+                self.any_nothing_into(Nothing::Undefined, value);
+                self.goto(no);
+            }
+            None => {
+                self.uncaught_error(Operand::Copy(value.clone()), any);
+                if !self.dead() {
+                    self.terminate(Terminator::Unreachable);
+                }
+            }
+        }
+        self.switch_to(no);
     }
 }

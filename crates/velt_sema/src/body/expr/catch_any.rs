@@ -75,6 +75,8 @@ pub(crate) enum AnyTry {
 struct Trial {
     /// No diagnostic, and [`fits_handler`].
     fits: bool,
+    /// No diagnostic.
+    clean: bool,
     /// What the body throws.
     throws: Vec<ThrowSrc>,
     narrow: NarrowState,
@@ -126,17 +128,20 @@ impl FnCx<'_, '_> {
 
     /// The type of a `catch`'s variable: `ety` from what its `try` throws (`srcs`), or
     /// `TypeError` for a `never` one whose `try` calls through `any` (`calls_any`), under the
-    /// module docs' rule.
+    /// module docs' rule. Where the `try` calls `JSON.stringify` (`json`, #4372), whose errors
+    /// are whatever the program's own code throws, it is an `any` in place of that `TypeError`,
+    /// and in place of a type that leaves out a `TypeError` when the body checks the same.
     pub(crate) fn not_fn_catch_type(
         &mut self,
         ety: TyId,
-        calls_any: AnyTry,
+        (calls_any, json): (AnyTry, bool),
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
         srcs: &[ThrowSrc],
         span: Span,
     ) -> TyId {
-        if ety != self.cx.ty.never || calls_any == AnyTry::No {
+        let typed = ety != self.cx.ty.never;
+        if (typed && !json) || calls_any == AnyTry::No {
             return ety;
         }
         let name = match pat.map(|p| &p.kind) {
@@ -148,6 +153,13 @@ impl FnCx<'_, '_> {
             return ety;
         };
         let te = self.cx.ty.intern(crate::hir::TyKind::Adt(d, vec![]));
+        let te = match self.cx.any_type().filter(|_| json) {
+            Some(any) => any,
+            None => te,
+        };
+        if typed && self.cx.dynamic(ety).is_some() {
+            return ety;
+        }
         if name.is_none_or(|n| !used(blk, n)) {
             return te;
         }
@@ -155,7 +167,10 @@ impl FnCx<'_, '_> {
         let fits = match self.catch_choices.get(&key) {
             Some(&fits) => fits,
             None => {
-                let fits = self.takes_type_error(srcs, pat, blk, te, calls_any, span);
+                let fits = match typed {
+                    true => self.checks_the_same(srcs, pat, blk, (ety, te), span),
+                    false => self.takes_type_error(srcs, pat, blk, te, calls_any, span),
+                };
                 self.catch_choices.insert(key, fits);
                 fits
             }
@@ -190,6 +205,25 @@ impl FnCx<'_, '_> {
         self.same_throws(&t.throws, &n.throws) && t.narrow == n.narrow
     }
 
+    /// Does the `catch` body `blk` check without a diagnostic and throw and narrow the same with
+    /// its variable of type `te` as with `ety`, what its `try` throws?
+    fn checks_the_same(
+        &mut self,
+        srcs: &[ThrowSrc],
+        pat: Option<&ast::Pattern>,
+        blk: &ast::Block,
+        (ety, te): (TyId, TyId),
+        span: Span,
+    ) -> bool {
+        let t = self.handler_trial(srcs, pat, blk, te, span);
+        if !t.clean {
+            return false;
+        }
+        let mut n = self.handler_trial(srcs, pat, blk, ety, span);
+        n.throws.retain(|s| !self.quiet_std_call(s));
+        self.same_throws(&t.throws, &n.throws) && t.narrow == n.narrow && t.diverges == n.diverges
+    }
+
     /// The `catch` body `blk` checked with its variable of type `ety`, rolled back.
     fn handler_trial(
         &mut self,
@@ -216,8 +250,10 @@ impl FnCx<'_, '_> {
             inferred,
             |t| self.cx.holds_promise(t),
         );
+        let clean = self.cx.diags.len() == diags;
         let t = Trial {
-            fits: self.cx.diags.len() == diags && fits,
+            fits: clean && fits,
+            clean,
             throws: self.thrown()[thrown..].to_vec(),
             narrow: self.narrow_state(),
             diverges: crate::flow::block_diverges(&body, &self.cx.ty),
@@ -240,12 +276,7 @@ impl FnCx<'_, '_> {
                 rest.swap_remove(i);
                 continue;
             }
-            let std_call = matches!(s, ThrowSrc::Call(g, ..)
-                if self.cx.try_fn(*g).is_some_and(|f| self.cx.scopes[f.module].is_std));
-            let never = self.cx.ty.never;
-            let quiet = std_call
-                && crate::body::returns::srcs_now(self.cx, std::slice::from_ref(s))
-                    .is_none_or(|t| t == never);
+            let quiet = self.quiet_std_call(s);
             // A typed proxy's field read reached after the variable's use: its error is never
             // a compile error (`FnCx::proxy_field_src`).
             let proxy_field = matches!(s, ThrowSrc::Call(_, a, at)
@@ -255,6 +286,16 @@ impl FnCx<'_, '_> {
             }
         }
         rest.is_empty()
+    }
+
+    /// Is `s` a call of the standard library's that throws nothing?
+    fn quiet_std_call(&mut self, s: &ThrowSrc) -> bool {
+        let std_call = matches!(s, ThrowSrc::Call(g, ..)
+            if self.cx.try_fn(*g).is_some_and(|f| self.cx.scopes[f.module].is_std));
+        let never = self.cx.ty.never;
+        std_call
+            && crate::body::returns::srcs_now(self.cx, std::slice::from_ref(s))
+                .is_none_or(|t| t == never)
     }
 
     /// May a `try` or `catch` body not assign local `l`, or a part of it (`plain_try`,
@@ -467,11 +508,15 @@ fn root(e: &hir::Expr) -> Root {
 /// a write that fails is raised before the store, after its value is in a temporary, so neither
 /// the store into a field or element of an outer variable nor the error's call (of type `never`)
 /// changes what the code after the `try` is checked against.
+///
+/// `moves`: the `try` calls `JSON.stringify`, whose argument may move a variable (converted to the
+/// type written, its last use). The moves check then sees the `catch` as one that is reached.
 pub(crate) fn plain_try(
     b: &hir::Block,
     outer: usize,
     never: TyId,
     faults: Option<&[hir::DefId]>,
+    moves: bool,
     late: &dyn Fn(hir::LocalId) -> bool,
 ) -> Option<Vec<hir::DefId>> {
     struct Plain<'f> {
@@ -479,6 +524,7 @@ pub(crate) fn plain_try(
         never: TyId,
         ok: bool,
         faults: Option<&'f [hir::DefId]>,
+        moves: bool,
         late: &'f dyn Fn(hir::LocalId) -> bool,
         closures: Vec<hir::DefId>,
     }
@@ -510,7 +556,7 @@ pub(crate) fn plain_try(
                         self.ok = false;
                     }
                 }
-                H::Local(l, UseMode::Move) if outer(*l) => self.ok = false,
+                H::Local(l, UseMode::Move) if outer(*l) && !self.moves => self.ok = false,
                 H::Closure(d) => self.closures.push(*d),
                 H::Throw(_) => self.ok = false,
                 _ => {}
@@ -522,6 +568,7 @@ pub(crate) fn plain_try(
         never,
         ok: true,
         faults,
+        moves,
         late,
         closures: vec![],
     };

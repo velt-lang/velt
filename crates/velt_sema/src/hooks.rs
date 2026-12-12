@@ -95,9 +95,8 @@ fn hook_of(
     Some((m, ret))
 }
 
-/// [`hook`], for lowering (after all bodies): only a method that cannot throw, since glue has
-/// nowhere to send an error (`toString` must also return a `string`). [`check_throws`] reports
-/// the others.
+/// [`hook`], for lowering (after all bodies): a `toString` only when it cannot throw, since glue
+/// has nowhere to send its error, and returns a `string` ([`check_throws`] reports the others).
 pub(crate) fn final_hook(
     cx: &mut Ctx,
     d: DefId,
@@ -105,8 +104,8 @@ pub(crate) fn final_hook(
     name: &str,
 ) -> Option<(DefId, TyId)> {
     let (m, ret) = hook(cx, d, args, name)?;
-    let throws = cx.fn_throws(m);
-    if throws.is_some_and(|t| t != cx.ty.never) {
+    let throws = cx.fn_throws(m).is_some_and(|t| t != cx.ty.never);
+    if throws && name != TO_JSON {
         return None;
     }
     if name == TO_STRING && ret != cx.ty.str_ {
@@ -138,8 +137,8 @@ fn hook_methods(cx: &Ctx) -> Vec<(DefId, DefId, &'static str)> {
     out
 }
 
-/// Is `def` a method that cannot throw since glue calls it: a class's own `toString` or
-/// `toJSON` instance method ([`check_throws`]), or the `get message()` of a class extending
+/// Is `def` a method that cannot throw since glue calls it: a class's own `toString` instance
+/// method ([`check_throws`]), or the `get message()` of a class extending
 /// `Error` (`error_message::check_throws`)? What a call through `any` throws doesn't leave it
 /// (`Ctx::kept_errors`).
 pub(crate) fn cannot_throw(cx: &Ctx, def: DefId) -> bool {
@@ -149,7 +148,7 @@ pub(crate) fn cannot_throw(cx: &Ctx, def: DefId) -> bool {
     let Some(a) = cx.adt(owner).filter(|a| a.kind == AdtKind::Class) else {
         return false;
     };
-    [TO_STRING, TO_JSON, crate::error_message::KEY]
+    [TO_STRING, crate::error_message::KEY]
         .iter()
         .filter_map(|n| a.methods.get(*n))
         .any(|m| m.def == def && !m.is_static)
@@ -181,22 +180,21 @@ pub(crate) fn check_shapes(cx: &mut Ctx) {
     }
 }
 
-/// After throws inference: a `toString` / `toJSON` that can throw is an error (glue has
-/// nowhere to send it).
+/// After throws inference: a `toString` that can throw is an error (glue has nowhere to send
+/// it). What a `toJSON` throws, `JSON.stringify` throws (std/lang/hooks/json_fault.velt, #4372).
 pub(crate) fn check_throws(cx: &mut Ctx) {
     for (_, m, name) in hook_methods(cx) {
+        if name != TO_STRING {
+            continue;
+        }
         // A finished unit's method as the app's passes raised it (`units::raised`).
         let Some(t) = cx.fn_throws(m).filter(|&t| t != cx.ty.never) else {
             continue;
         };
         let (span, tn) = (cx.fn_info(m).name_span, cx.display(t));
-        let what = match name {
-            TO_STRING => "`String(x)` and template literals call it",
-            _ => "`JSON.stringify` calls it",
-        };
         cx.error(
             Diagnostic::error(format!("`{name}` cannot throw (it throws `{tn}`)"), span)
-                .with_note(format!("{what}, and the error would have nowhere to go"))
+                .with_note("`String(x)` and template literals call it, and the error would have nowhere to go")
                 .with_note(format!(
                     "catch the error inside `{name}` and return a value instead"
                 )),

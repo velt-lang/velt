@@ -1,0 +1,16 @@
+// velt/encoding/json (internal): `writeJson`, what `JSON.stringify` writes appended to a builder.
+
+import { StringBuilder } from "velt/text/string_builder";
+import { writeJson as written } from "velt/encoding/json/generated";
+import { jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
+
+/**
+ * Appends what `JSON.stringify(value)` writes to `w`. What `JSON.stringify` throws for the value,
+ * a `catch` in the calling function takes; elsewhere it ends the program.
+ */
+export function writeJson<T>(w: StringBuilder, value: T): void {
+  written<T>(w, value);
+  if (jsonFaulted()) {
+    jsonThrow();
+  }
+}

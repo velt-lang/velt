@@ -17,6 +17,12 @@ const VIEW_LEVELS: u64 = 8192;
 /** How many values that can contain themselves the typed writers are inside (generated.velt). */
 export const JSON_DEPTH = new ThreadLocal<u64>(0);
 
+/**
+ * Added to `JSON_DEPTH` while an error is kept (std/lang/hooks/json_fault.velt): past any depth,
+ * so that the test each level makes finds it.
+ */
+export const JSON_FAULTED: u64 = 1099511627776;
+
 // Whether a view was cut where the stack is nearly out (`jsonViewDeep`) since last asked.
 const JSON_VIEW_CUT = new ThreadLocal<bool>(false);
 
@@ -42,10 +48,7 @@ export function jsonViewCut(): bool {
   return true;
 }
 
-/**
- * Panics with Node's error where this thread's stack is nearly out: in the writers of
- * `JSON.stringify(value)`, which don't throw (a cycle panics there too).
- */
+/** Panics with Node's error where this thread's stack is nearly out: in the writers of a layout. */
 export function jsonWriteDepth(): void {
   if (stackNearlyOut()) {
     jsonWriteTooDeep();

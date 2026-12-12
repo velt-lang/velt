@@ -6,10 +6,14 @@
 //! the rest of std) adds nothing to what the caller throws (velt_sema `call_throws`), and
 //! lowering throws the `TypeError` to the innermost `catch` of the calling function that takes
 //! one, or ends the process with Node's `Uncaught TypeError: …` report (velt_vir `frozen_fault`).
+//!
+//! `JSON.stringify`'s errors (#4372) are such faults too: Node's own (a circular structure, a
+//! bigint), and what a `toJSON`, a getter or a proxy's trap of the program throws while a value is
+//! written (std/lang/hooks/json_fault.velt).
 
 /// The functions that throw the error to one another (each calls another or throws it), by full
 /// name.
-pub const TEXT_FAULTS: [&str; 23] = [
+pub const TEXT_FAULTS: [&str; 30] = [
     "std/lang/hooks/any_text::anyString",
     "std/lang/hooks/any_text::anyConcatText",
     "std/lang/hooks/any_text::anyConcatPlain",
@@ -33,11 +37,29 @@ pub const TEXT_FAULTS: [&str; 23] = [
     "std/lang/hooks/any_ops::anyRelational",
     "std/lang/hooks/any_ops::anyLooseEq",
     "std/prelude/string::string.concat",
+    // `JSON.stringify`'s (#4372): what the value's writers kept (std/lang/hooks/json_fault.velt).
+    "std/lang/hooks/json_fault::jsonChecked",
+    "std/lang/hooks/json_fault::jsonThrow",
+    "std/prelude/json/json::JSON.stringify",
+    "std/prelude/json/layout::jsonListedText",
+    "std/prelude/json/layout::jsonStringifyListed",
+    "std/prelude/json/layout::jsonStringifySpaced",
+    "std/encoding/json/write_json::writeJson",
 ];
+
+/// Is the function named `name`, one of [`TEXT_FAULTS`], one of `JSON.stringify`'s, whose error may
+/// be whatever the program's own code throws?
+pub fn is_json_fault(name: &str) -> bool {
+    name.contains("/json")
+}
 
 /// Is the function named `name` (its full name) one of [`TEXT_FAULTS`]?
 pub fn is_text_fault(name: &str) -> bool {
-    // Every name is in one of three modules: most calls are of none of them.
-    (name.starts_with("std/lang/hooks/any_") || name.starts_with("std/prelude/string::"))
+    // Every name is in one of a few modules: most calls are of none of them.
+    (name.starts_with("std/lang/hooks/any_")
+        || name.starts_with("std/prelude/string::")
+        || name.starts_with("std/prelude/json/")
+        || name.starts_with("std/lang/hooks/json_fault::")
+        || name.starts_with("std/encoding/json/write_json::"))
         && TEXT_FAULTS.contains(&name)
 }

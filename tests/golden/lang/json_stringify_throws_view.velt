@@ -1,0 +1,41 @@
+// A replacer declared with `JsonValue` gets a view of the value, written before its call, which
+// runs the value's getters (a documented difference from Node, which calls the replacer before it
+// reads the members). A getter that throws while the view is written ends JSON.stringify before
+// the replacer's first call (#4372): the replacer never gets a view written after the error.
+// Node calls it three times here ("", "a", "t") and then throws the same error.
+
+let ran = 0;
+let seen = 0;
+
+class Late {
+  toJSON(): number {
+    ran++;
+    return 1;
+  }
+}
+
+function fails(): number {
+  throw new Error("first");
+}
+
+const inner: any = {
+  get a(): number {
+    return fails();
+  },
+  b: new Late(),
+  get c(): number {
+    ran++;
+    return 2;
+  },
+};
+const value: any = { a: 1, t: inner, b: 2, c: [new Late()] };
+try {
+  console.log(
+    JSON.stringify(value, (k: string, v: JsonValue): JsonValue | undefined => {
+      seen++;
+      return v;
+    }),
+  );
+} catch (e) {
+  console.log(String(e), ran, seen);
+}

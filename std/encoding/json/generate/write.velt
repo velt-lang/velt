@@ -192,15 +192,26 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
       // The program's code runs without a `JSON.stringify` key list (velt/encoding/json/key_list;
       // a replacer's view, `raw`, never has one).
       const list = out.fresh("list");
+      out.line(`if (jsonFaulted()) { w.append("null"); return; }`);
       if (!raw) {
         out.line(`let ${list}: u64 = 0;`);
         out.line(`if (stdUsed("jsonKeyList")) { ${list} = jsonKeyListPause(); }`);
       }
+      // What it throws is kept, and `null` written (std/lang/hooks/json_fault.velt).
+      out.line(`try {`);
       out.line(`const j = ${v}.toJSON(${arg});`);
       if (!raw) {
         out.line(`if (stdUsed("jsonKeyList")) { jsonKeyListResume(${list}); }`);
       }
       writeHookResult(out, model, ret, key);
+      out.line(`return;`);
+      out.line(`} catch (e) {`);
+      out.line(`jsonThrew(e);`);
+      out.line(`}`);
+      if (!raw) {
+        out.line(`if (stdUsed("jsonKeyList")) { jsonKeyListResume(${list}); }`);
+      }
+      out.line(`w.append("null");`);
       return;
     }
     writeGuarded(out, model, t, v, raw);
@@ -228,17 +239,15 @@ function writeGuarded(out: Output, model: Model, t: Type, v: string, raw: bool):
 }
 
 /**
- * Starts the cycle check of `v` when `when` holds: Node's circular-structure error when it is
- * being written already, or in the replacer's view (`raw`) `null` written for it.
+ * Starts the cycle check of `v` when `when` holds: when it is being written already, `null` is
+ * written for it, and (but in the replacer's view, `raw`) Node's circular-structure error kept.
  */
 function enterGuard(out: Output, when: string, v: string, raw: bool): void {
   const test = when == "true" ? "" : `${when} && `;
   if (raw) {
     out.line(`if (${test}!jsonViewEnter(identity(${v}))) { w.append("null"); return; }`);
-  } else if (test == "") {
-    out.line(`jsonEnter(identity(${v}));`);
   } else {
-    out.line(`if (${when}) { jsonEnter(identity(${v})); }`);
+    out.line(`if (${test}!jsonEnter(identity(${v}))) { w.append("null"); return; }`);
   }
 }
 

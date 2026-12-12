@@ -1,4 +1,4 @@
-// A `toJSON` calling a helper that throws a typed error and also calls through `any`, in a
+// A `toString` calling a helper that throws a typed error and also calls through `any`, in a
 // program whose calls through `any` throw (#1938): the helper's typed error stays the compile
 // error it is in a program that converts no throwing function; only what the call through `any`
 // throws is left out.
@@ -18,8 +18,8 @@ class H {
   constructor(n: number) {
     this.n = n;
   }
-  toJSON(): string {
+  toString(): string {
     return helper(this.n);
   }
 }
-console.log(JSON.stringify(new H(1)));
+console.log(String(new H(1)));

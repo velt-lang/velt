@@ -10,9 +10,9 @@ a << n (panic) TypeError: Cannot mix BigInt and other types, use explicit conver
 +a (panic) TypeError: Cannot convert a BigInt value to a number
 a + 1 (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
 n + a (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
-JSON a (panic) TypeError: Do not know how to serialize a BigInt
-JSON object (panic) TypeError: Do not know how to serialize a BigInt
-JSON array (panic) TypeError: Do not know how to serialize a BigInt
+JSON a caught TypeError: Do not know how to serialize a BigInt
+JSON object caught TypeError: Do not know how to serialize a BigInt
+JSON array caught TypeError: Do not know how to serialize a BigInt
 n - 1n (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
 x *= b (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
 x++ (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
