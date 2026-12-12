@@ -88,19 +88,18 @@ std/lang/hooks/heap_wasi.velt); on `wasm32-unknown-unknown` it still calls the r
 ### Names that keep the prefix
 
 Some names start with `velt_rt_` without being runtime symbols:
-- std functions written in Velt that kept the extern's name (`velt_rt_child_spawn`,
-  `velt_rt_tcp_listen`, `velt_rt_fs_open_read`, …);
-- the backends' intrinsics `velt_rt_math_*` (`std/prelude/math.velt`), `velt_math_*` since
-  M5's renames;
-- the externs only the executor in Velt serves, through velt_common's `SCHED_EXTERNS`
-  (`velt_rt_timer_*`, `velt_rt_latch_*`, `velt_rt_keep_alive_*`, `velt_rt_microtask`,
-  `velt_rt_task_id`, `velt_rt_uncaught_now`), `velt_sched_*` since M5's renames;
+- the externs lowering emits that a std hook replaces on every target, and the deleted-hook
+  lists of velt_common `std_hooks/deleted.rs` (M5 step 4d);
 - `velt_rt_module_state` and `velt_rt_module_block`, which lowering emits for WebAssembly until
-  the executor in Velt takes them (#3905);
-- the deleted-hook lists of velt_common `std_hooks/deleted.rs`.
+  the executor in Velt takes them (#3905).
 
-M5 renames the std functions, the executor's externs and the intrinsics, so that a `velt_rt_` name always means a runtime
-symbol until none is left.
+M5's renames gave the others names of their own: the std functions written in Velt that kept
+the name of the extern they replaced are camelCase (`velt_rt_child_spawn` is `childSpawn`,
+`velt_rt_tcp_listen` `tcpListen`), the backends' intrinsics `velt_rt_math_*` are `velt_math_*`,
+and the externs only the executor in Velt serves (`velt_rt_timer_*`, `velt_rt_latch_*`,
+`velt_rt_keep_alive_*`, `velt_rt_microtask`, `velt_rt_task_id`, `velt_rt_uncaught_now`, through
+velt_common's `SCHED_EXTERNS`) are `velt_sched_*`. The rest follow, so that a `velt_rt_` name
+always means a runtime symbol until none is left.
 
 ## Design
 

@@ -11,7 +11,7 @@ import { IoError } from "velt/io/error";
 import { noteStdUse } from "velt/lang/intrinsics";
 import { errorCodeName } from "velt/native/error";
 import { IoResult } from "velt/native/result";
-import { velt_rt_tcp_close, velt_rt_tcp_connect } from "#net-tcp";
+import { tcpClose, tcpConnect } from "#net-tcp";
 import * as fs from "velt/net/fd_socket";
 import { TcpStream } from "velt/net/tcp_stream";
 import { FdTlsConn } from "velt/net/tls/fd_conn";
@@ -50,7 +50,7 @@ export async function connectTls(
   limitMs: i64 = HANDSHAKE_MS,
 ): Promise<IoResult<u64>, IoError> {
   const name = serverName == "" ? hostOf(addr) : serverName;
-  const d = await velt_rt_tcp_connect(addr);
+  const d = await tcpConnect(addr);
   if (d.code !== 0) {
     return d;
   }
@@ -127,7 +127,7 @@ export async function handshakeWithin(
   stop.abort();
   if (!a.done) {
     // Closing the socket fails the handshake's wait, so its task ends.
-    velt_rt_tcp_close(fd);
+    tcpClose(fd);
     await running;
     if (signal != null) {
       signal.throwIfAborted();
@@ -136,7 +136,7 @@ export async function handshakeWithin(
   }
   const failure = a.failure;
   if (failure != null) {
-    velt_rt_tcp_close(fd);
+    tcpClose(fd);
     throw failure;
   }
   return a.engine!;
@@ -148,7 +148,7 @@ export async function handshakeWithin(
  * (`sched_tls_connect`): `connectTls`'s stream with the default time limit, or the status of its
  * failure.
  */
-export async function velt_rt_tls_connect(
+export async function tlsConnect(
   addr: string,
   serverName: string,
   ca: string,
@@ -169,7 +169,7 @@ export async function velt_rt_tls_connect(
  * by role (`sched_tls_handshake`): the stream, or the status of the failure. After an abort the
  * caller throws the signal's reason, whatever the status says.
  */
-export async function velt_rt_tls_handshake(
+export async function tlsHandshake(
   fd: u64,
   serverName: string,
   ca: string,

@@ -1,16 +1,16 @@
-// velt/net (internal): writing a `u8[]` to a stream (`velt_rt_tcp_write_bytes`), through
+// velt/net (internal): writing a `u8[]` to a stream (`tcpWriteBytes`), through
 // `#net-tcp` (std/net/tcp_sched.velt natively, std/net/rt_none.velt on WebAssembly).
 // Not part of the public API.
 
 import { IoStatus } from "velt/native/status";
-import { velt_rt_tcp_try_write, velt_rt_tcp_write_bytes } from "#net-tcp";
+import { tcpTryWrite, tcpWriteBytes } from "#net-tcp";
 
 /** Writes what the stream handle `s` takes of `data` right now; the number of bytes written. */
 export function tryWriteTo(s: u64, data: u8[]): i64 {
-  return velt_rt_tcp_try_write(s, data) as i64;
+  return tcpTryWrite(s, data) as i64;
 }
 
 /** Writes every byte of `data` to the stream handle `s`. */
 export async function writeBytesTo(s: u64, data: u8[]): Promise<IoStatus> {
-  return await velt_rt_tcp_write_bytes(s, data);
+  return await tcpWriteBytes(s, data);
 }

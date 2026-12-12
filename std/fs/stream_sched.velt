@@ -113,7 +113,7 @@ async function openReader(path: string, start: u64, end: u64): Promise<IoResult<
   return { code: 0, message: "", value: h };
 }
 
-export async function velt_rt_fs_open_read(path: string): Promise<IoResult<u64>> {
+export async function fsOpenRead(path: string): Promise<IoResult<u64>> {
   return await openReader(path, 0, 18446744073709551615);
 }
 
@@ -121,15 +121,11 @@ export async function velt_rt_fs_open_read(path: string): Promise<IoResult<u64>>
  * Reads bytes `start..=end` (inclusive, as Node's `createReadStream`; `end` the largest u64: to
  * the end of the file), then reports the end of the file.
  */
-export async function velt_rt_fs_open_read_range(
-  path: string,
-  start: u64,
-  end: u64,
-): Promise<IoResult<u64>> {
+export async function fsOpenReadRange(path: string, start: u64, end: u64): Promise<IoResult<u64>> {
   return await openReader(path, start, end);
 }
 
-export function velt_rt_fs_reader_opened_stats(r: u64): IoResult<Stats> {
+export function fsReaderOpenedStats(r: u64): IoResult<Stats> {
   const st = table().with((s) => s.statsOf(r));
   if (st === null) {
     const c = closed();
@@ -155,7 +151,7 @@ function readChunk(os: u64, n: usize): Done<u8[]> {
 }
 
 /** The next 1..max bytes (`max` 0: 64 KiB), empty at the end of the file. */
-export async function velt_rt_fs_reader_read(r: u64, max: u64): Promise<IoResult<u8[]>> {
+export async function fsReaderRead(r: u64, max: u64): Promise<IoResult<u8[]>> {
   const t = await turn(r, false);
   if (t.status == CLOSED) {
     const c = closed();
@@ -180,7 +176,7 @@ export async function velt_rt_fs_reader_read(r: u64, max: u64): Promise<IoResult
 }
 
 /** Closes a reader (its file once no read is in flight); closing it again does nothing. */
-export function velt_rt_fs_reader_close(r: u64) {
+export function fsReaderClose(r: u64) {
   const os = table().with((s) => s.closeReader(r));
   if (os != 0) {
     closeOs(os);
@@ -200,7 +196,7 @@ function finish(left: StreamLeft) {
 // ---- Writers. ----
 
 /** Creates (or truncates, or with `append` extends) `path` for buffered writing. */
-export async function velt_rt_fs_open_write(path: string, append: bool): Promise<IoResult<u64>> {
+export async function fsOpenWrite(path: string, append: bool): Promise<IoResult<u64>> {
   const d = await blocking<u64>(() => openWriteOs(path, append));
   const os = d.value;
   if (os === null) {
@@ -248,21 +244,21 @@ async function writerOp(w: u64, data: u8[], flush: bool, close: bool): Promise<I
   return d.error === null ? { code: 0, message: "" } : ioStatusOf(d.error);
 }
 
-export async function velt_rt_fs_writer_write(w: u64, data: string): Promise<IoStatus> {
+export async function fsWriterWrite(w: u64, data: string): Promise<IoStatus> {
   return await writerOp(w, utf8Encode(data), false, false);
 }
 
-export async function velt_rt_fs_writer_write_bytes(w: u64, data: u8[]): Promise<IoStatus> {
+export async function fsWriterWriteBytes(w: u64, data: u8[]): Promise<IoStatus> {
   return await writerOp(w, data.slice(0), false, false);
 }
 
 /** Pushes buffered data to the operating system. */
-export async function velt_rt_fs_writer_flush(w: u64): Promise<IoStatus> {
+export async function fsWriterFlush(w: u64): Promise<IoStatus> {
   return await writerOp(w, [], true, false);
 }
 
 /** Flushes, then closes the file; later writes fail with `EPIPE`. Closing twice is fine. */
-export async function velt_rt_fs_writer_close(w: u64): Promise<IoStatus> {
+export async function fsWriterClose(w: u64): Promise<IoStatus> {
   return await writerOp(w, [], true, true);
 }
 
@@ -270,7 +266,7 @@ export async function velt_rt_fs_writer_close(w: u64): Promise<IoStatus> {
  * Releases a writer handle; one not closed is flushed here (errors lost) and its file closed.
  * Releasing it again does nothing. An operation in flight finishes the release when it ends.
  */
-export function velt_rt_fs_writer_free(w: u64) {
+export function fsWriterFree(w: u64) {
   settle(table().with((s) => s.freeWriter(w)));
 }
 

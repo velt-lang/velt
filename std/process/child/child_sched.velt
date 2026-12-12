@@ -18,53 +18,46 @@ import "velt/encoding/errors";
 
 export { RawOutput, resultOf } from "./rt";
 
-export function velt_rt_child_spawn(spec: CommandSpec): IoResult<u64> {
+export function childSpawn(spec: CommandSpec): IoResult<u64> {
   return hookCall("sched_child_spawn", spec);
 }
 
-export function velt_rt_child_pid(c: u64): u32 {
+export function childPid(c: u64): u32 {
   return hookCall("sched_child_pid", c);
 }
 
-export function velt_rt_child_exit_code(c: u64): i64 {
+export function childExitCode(c: u64): i64 {
   return hookCall("sched_child_exit_code", c);
 }
 
-export async function velt_rt_child_wait(c: u64): Promise<IoResult<i32>> {
+export async function childWait(c: u64): Promise<IoResult<i32>> {
   return await hookCall("sched_child_wait", c);
 }
 
-export function velt_rt_child_kill(c: u64, signal: i32): IoStatus {
+export function childKill(c: u64, signal: i32): IoStatus {
   return hookCall("sched_child_kill", c, signal);
 }
 
-export function velt_rt_child_close(c: u64) {
+export function childClose(c: u64) {
   hookCall("sched_child_close", c);
 }
 
-export async function velt_rt_child_read(c: u64, which: u32, max: u64): Promise<IoResult<u8[]>> {
+export async function childRead(c: u64, which: u32, max: u64): Promise<IoResult<u8[]>> {
   return await hookCall("sched_child_read", c, which, max);
 }
 
-export async function velt_rt_child_read_string(
-  c: u64,
-  which: u32,
-  max: u64,
-): Promise<IoResult<string>> {
+export async function childReadString(c: u64, which: u32, max: u64): Promise<IoResult<string>> {
   return await hookCall("sched_child_read_string", c, which, max);
 }
 
-export async function velt_rt_child_write(c: u64, data: string): Promise<IoStatus> {
+export async function childWrite(c: u64, data: string): Promise<IoStatus> {
   return await hookCall("sched_child_write", c, data);
 }
 
-export async function velt_rt_child_close_stdin(c: u64): Promise<IoStatus> {
+export async function childCloseStdin(c: u64): Promise<IoStatus> {
   return await hookCall("sched_child_close_stdin", c);
 }
 
-export async function velt_rt_child_output(
-  spec: CommandSpec,
-  input: string,
-): Promise<IoResult<RawOutput>> {
+export async function childOutput(spec: CommandSpec, input: string): Promise<IoResult<RawOutput>> {
   return await hookCall("sched_child_output", spec, input);
 }

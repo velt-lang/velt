@@ -326,23 +326,14 @@ pub(super) fn modes_of(cx: &Ctx, d: DefId) -> Vec<PassMode> {
     modes
 }
 
-/// The parameter a runtime function (or a SIMD `store`) writes through, for the ones that fill
-/// an array they are given. An extern's signature says nothing about it (its parameters are borrows), so without
-/// this the std method that calls it would look like a reader: `K.fill(0)` on a module constant
-/// would be accepted, and a table is read-only data.
+/// The parameter a SIMD `store` writes through. An extern's signature says nothing about it (its
+/// parameters are borrows), so without this the std method that calls it would look like a
+/// reader: `v.store(K)` on a module constant would be accepted, and a table is read-only data.
 fn extern_written_param(symbol: &str) -> Option<usize> {
-    Some(match symbol {
-        // `readInto(buf)` reads into the buffer's bytes.
-        "velt_rt_tcp_try_read_into" => 1,
-        // `velt_simd_<type>_store(v, to, at)` and `_store_partial(v, to, at, count)` (rt_abi.md
-        // "SIMD"): `v.store(K)` modifies `K`.
-        s if s.starts_with("velt_simd_")
-            && (s.ends_with("_store") || s.ends_with("_store_partial")) =>
-        {
-            1
-        }
-        _ => return None,
-    })
+    // `velt_simd_<type>_store(v, to, at)` and `_store_partial(v, to, at, count)` (rt_abi.md
+    // "SIMD"): `v.store(K)` modifies `K`.
+    let store = symbol.ends_with("_store") || symbol.ends_with("_store_partial");
+    (symbol.starts_with("velt_simd_") && store).then_some(1)
 }
 
 fn iface_modes(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {

@@ -497,21 +497,21 @@ with_ffi_hooks! {
     /// Has this program's worker a reactor (an OS the executor's I/O supports)?
     sched_io_supported => lang_hooks_sched_io, "supported", sig(() -> bool);
     /// The `std-scheduler` variant of `#net-dns`'s resolver (std/net/dns/lookup_sched.velt).
-    sched_dns_lookup => net_dns_lookup_sched, "velt_rt_dns_lookup", sig(async (move string) -> IoResult([string]));
+    sched_dns_lookup => net_dns_lookup_sched, "dnsLookup", sig(async (move string) -> IoResult([string]));
     // The child processes on the executor's reactor (std/process/child/child_reactor.velt), which
-    // the `std-scheduler` variant of `#child-rt` calls by role, each the twin of the runtime's
-    // function of its name (std/process/child/rt.velt).
-    sched_child_spawn => process_child_reactor, "velt_rt_child_spawn", sig((&CommandSpec) -> IoResult(u64));
-    sched_child_pid => process_child_reactor, "velt_rt_child_pid", sig((u64) -> u32);
-    sched_child_exit_code => process_child_reactor, "velt_rt_child_exit_code", sig((u64) -> i64);
-    sched_child_wait => process_child_reactor, "velt_rt_child_wait", sig(async (u64) -> IoResult(i32));
-    sched_child_kill => process_child_reactor, "velt_rt_child_kill", sig((u64, i32) -> IoStatus);
-    sched_child_close => process_child_reactor, "velt_rt_child_close", sig((u64) -> void);
-    sched_child_read => process_child_reactor, "velt_rt_child_read", sig(async (u64, u32, u64) -> IoResult([u8]));
-    sched_child_read_string => process_child_reactor, "velt_rt_child_read_string", sig(async (u64, u32, u64) -> IoResult(string));
-    sched_child_write => process_child_reactor, "velt_rt_child_write", sig(async (u64, move string) -> IoStatus);
-    sched_child_close_stdin => process_child_reactor, "velt_rt_child_close_stdin", sig(async (u64) -> IoStatus);
-    sched_child_output => process_child_reactor, "velt_rt_child_output", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
+    // the `std-scheduler` variant of `#child-rt` calls by role, each the twin of the default
+    // variant's function of its name (std/process/child/rt.velt).
+    sched_child_spawn => process_child_reactor, "childSpawn", sig((&CommandSpec) -> IoResult(u64));
+    sched_child_pid => process_child_reactor, "childPid", sig((u64) -> u32);
+    sched_child_exit_code => process_child_reactor, "childExitCode", sig((u64) -> i64);
+    sched_child_wait => process_child_reactor, "childWait", sig(async (u64) -> IoResult(i32));
+    sched_child_kill => process_child_reactor, "childKill", sig((u64, i32) -> IoStatus);
+    sched_child_close => process_child_reactor, "childClose", sig((u64) -> void);
+    sched_child_read => process_child_reactor, "childRead", sig(async (u64, u32, u64) -> IoResult([u8]));
+    sched_child_read_string => process_child_reactor, "childReadString", sig(async (u64, u32, u64) -> IoResult(string));
+    sched_child_write => process_child_reactor, "childWrite", sig(async (u64, move string) -> IoStatus);
+    sched_child_close_stdin => process_child_reactor, "childCloseStdin", sig(async (u64) -> IoStatus);
+    sched_child_output => process_child_reactor, "childOutput", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
     /// The exit after an uncaught error's report (`endProcess(code)` there): `(code)`.
     sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered, prebuilt;
     /// Before a spawned task's root reports its uncaught error (`velt_vir` `async_fn/value.rs`):

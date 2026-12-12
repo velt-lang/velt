@@ -5,6 +5,6 @@
 
 import { IoResult } from "velt/native/result";
 
-export async function velt_rt_dns_lookup(host: string): Promise<IoResult<string[]>> {
+export async function dnsLookup(host: string): Promise<IoResult<string[]>> {
   return { code: 12, message: "operation not supported on this platform", value: [] };
 }
