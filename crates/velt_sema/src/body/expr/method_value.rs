@@ -455,7 +455,7 @@ impl FnCx<'_, '_> {
                 let params = c.params.iter().map(|p| self.cx.subst(p.ty, &slots));
                 let params: Vec<TyId> = params.collect();
                 let ret = self.cx.subst(c.ret, &slots);
-                let mut defaults = match self.cx.fn_info(def).source {
+                let mut defaults = match self.cx.fn_info(def).source.get() {
                     Some(src) => literal_defaults(&crate::body::defaults::fn_sig_ast(src).params),
                     None => c.params.iter().map(|_| None).collect(),
                 };
@@ -542,7 +542,7 @@ impl FnCx<'_, '_> {
         match self.resolve_method(t, &prop.name) {
             Some(Resolved::Def { def, .. } | Resolved::Virtual { def, .. }) => {
                 let f = self.cx.fn_info(def);
-                match f.source {
+                match f.source.get() {
                     Some(src) => {
                         let ps = &crate::body::defaults::fn_sig_ast(src).params;
                         let dots = |rest: bool| if rest { "..." } else { "" };

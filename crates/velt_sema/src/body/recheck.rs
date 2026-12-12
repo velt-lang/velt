@@ -532,7 +532,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     renumber(cx, &own_closures, &kept);
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
-    let place = |d: DefId| match cx.fn_info(d).source {
+    let place = |d: DefId| match cx.fn_info(d).source.get() {
         Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
         _ => cx.fn_info(d).span,
     };

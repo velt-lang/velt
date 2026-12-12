@@ -72,7 +72,7 @@ impl Ctx<'_> {
                 // Copy when every field is (a struct with a `[Symbol.dispose]` is an error); a C
                 // struct (collect/c_struct.rs) always is, its fields all being Copy.
                 let tys: Vec<TyId> = match &self.info[d.0 as usize] {
-                    DefInfo::Adt(a) if a.decl.is_some_and(|t| t.c_struct) => {
+                    DefInfo::Adt(a) if a.c_struct => {
                         a.fields.iter().map(|f| f.ty).collect()
                     }
                     DefInfo::Enum(e) => e

@@ -189,9 +189,23 @@ fn fn_value_writes(
     }
     let mut out = vec![];
     let mut ifaces = vec![];
-    // The functions of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
-    // every module, and reading a definition decodes it).
-    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::FN) {
+    // By units, of std's unit the functions made values and its closures, as its summary lists
+    // them (reading every definition decodes it).
+    let all: Vec<usize> = match cx.units_stage {
+        crate::units::Stage::App => {
+            let base = cx.unit_base;
+            let mut v: Vec<usize> = (named.keys().chain(&cx.unit_sums.closures))
+                .filter(|d| d.0 < base && crate::body::lazy_std::exists(cx, **d))
+                .map(|d| d.0 as usize)
+                .chain(base as usize..cx.defs.len())
+                .collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        }
+        _ => (0..cx.defs.len()).collect(),
+    };
+    for i in all {
         let d = DefId(i as u32);
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;

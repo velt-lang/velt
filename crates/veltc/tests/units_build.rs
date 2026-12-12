@@ -395,3 +395,128 @@ fn a_run_by_units_in_one_context_gives_the_program_s_overrides_their_groups() {
         assert_eq!(String::from_utf8_lossy(&ran.stdout), prints, "{what}");
     }
 }
+
+/// Async generators whose bodies throw their declared errors (the golden
+/// `lang/async_generator_errors.velt`): std's `AsyncGenerator.next` rejects with them. Its
+/// definition takes its error type from std's own check (`units::finish_std`), as a
+/// whole-program build gives it; std's unit kept it without one, and lowering refused the throw:
+/// the build by units was built again whole-program. Built with std's unit just checked, then
+/// saved and loaded from disk.
+#[test]
+fn a_build_by_units_lowers_the_throws_of_std_functions_std_checked() {
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let src = std::fs::read_to_string(golden.join("async_generator_errors.velt")).unwrap();
+    let want = std::fs::read_to_string(golden.join("async_generator_errors.out")).unwrap();
+    let disk = test_dir::TestDir::new();
+    for (k, on_disk) in [(0, false), (1, true), (2, true)] {
+        let dir = test_dir::TestDir::new();
+        // Each build of its own source: none reuses another's.
+        std::fs::write(dir.path().join("main.velt"), format!("{src}\n// {k}\n")).unwrap();
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["build", "main.velt", "-o", "main"])
+            .current_dir(dir.path())
+            .env("VELT_UNITS", "2")
+            .env("VELT_BUILD_CACHE", "off")
+            .env_remove("VELT_UNITS_FREEZE")
+            .env_remove("VELT_STD_SUMMARY_EAGER")
+            .env_remove("VELT_UNITS_DISK");
+        if on_disk {
+            cmd.env("VELT_UNITS_DISK", disk.path());
+        }
+        let built = cmd.output().unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "build {k}: {stderr}");
+        assert!(
+            !stderr.contains("built whole-program"),
+            "build {k} lowered by units:\n{stderr}"
+        );
+        let exe = dir
+            .path()
+            .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+        let ran = no_window::command(exe).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+            want.replace("\r\n", "\n"),
+            "build {k}"
+        );
+    }
+}
+
+/// A program that may panic and prints: lowering calls `panic::panicExit` and
+/// `process::stdoutWritten`, hooks of modules the prelude imports through others. The units walk
+/// loads what the modules it reached import, transitively, as lazy std does, so both are the
+/// program's; it loaded only direct imports, and the build by units, which stubs the std
+/// functions the walk doesn't reach, was built again whole-program (`VELT_LIVE_CHECK` makes
+/// lowering check what it builds against the walk).
+#[test]
+fn a_build_by_units_keeps_the_hooks_of_modules_the_prelude_imports_through_others() {
+    let dir = test_dir::TestDir::new();
+    let src = "const a: number[] = [1, 2];\nconst i = a.length + 3;\nconsole.log(\"before\");\nconsole.log(a[i]);\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "-o", "main"])
+        .current_dir(dir.path())
+        .env("VELT_UNITS", "2")
+        .env("VELT_LIVE_CHECK", "1")
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_FREEZE")
+        .env_remove("VELT_UNITS_DISK")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("built whole-program"),
+        "lowered by units:\n{stderr}"
+    );
+    let exe = dir
+        .path()
+        .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    let ran = no_window::command(exe).output().unwrap();
+    assert_eq!(ran.status.code(), Some(101));
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+        "before\n"
+    );
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(said.contains("panic: index out of bounds"), "{said}");
+}
+
+/// std functions whose bodies throw, each in no promise group: a class called through `any`
+/// without `new` (`class_object::classCallError`), and a generator's `next` that rethrows its
+/// body's error (`iter::Generator.next`). Their definitions take their error types from std's own
+/// check (`units::finish_std`); std's unit kept them without one, lowering refused their throws,
+/// and the build by units was built again whole-program.
+#[test]
+fn a_build_by_units_lowers_std_functions_that_throw() {
+    let programs = [
+        (
+            "class K { v = 1; }\nconst C: any = K;\ntry { C(); console.log(\"no throw\"); } catch (e) { console.log(\"caught\", e instanceof TypeError); }\n",
+            "caught true\n",
+        ),
+        (
+            "function* g(): Generator<number> { yield 1; throw new Error(\"boom\"); }\nconst it = g();\nconsole.log(it.next().value);\ntry { it.next(); console.log(\"no throw\"); } catch (e) { console.log(\"caught\", (e as Error).message); }\n",
+            "1\ncaught boom\n",
+        ),
+    ];
+    for (src, prints) in programs {
+        let dir = test_dir::TestDir::new();
+        std::fs::write(dir.path().join("main.velt"), src).unwrap();
+        let built = velt_by_units(dir.path(), &["build", "main.velt", "-o", "main"]);
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{src}\n{stderr}");
+        assert!(
+            !stderr.contains("built whole-program"),
+            "{src}\nlowered by units:\n{stderr}"
+        );
+        let exe = dir
+            .path()
+            .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+        let ran = no_window::command(exe).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+            prints,
+            "{src}"
+        );
+    }
+}

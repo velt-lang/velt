@@ -57,6 +57,7 @@ use crate::object_views::Why;
 mod derived;
 mod record_widen;
 mod report;
+pub(crate) mod units_reached;
 use report::{look_words, report_seen, report_write, with_notes};
 
 /// One conversion that copied the fields `fields` of a `from` value into a new `to`.
@@ -281,7 +282,11 @@ pub(crate) fn check(cx: &mut Ctx) {
         spread_after,
         dynamic_records,
         ..
-    } = taken(cx);
+    } = {
+        let mut c = taken(cx);
+        units_reached::drop_unreached(cx, &mut c);
+        c
+    };
     // Which writes there are decides which objects may be views (`Ctx::views_changed`).
     if cx.object_impls.views.asked() {
         let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
