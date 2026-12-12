@@ -46,6 +46,8 @@ mod isa;
 mod jit_memory;
 mod module;
 mod parallel;
+#[cfg(any(windows, test))]
+mod pe_imports;
 mod tls;
 mod unwind;
 #[cfg(windows)]
