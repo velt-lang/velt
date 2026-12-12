@@ -332,8 +332,8 @@ impl Drop for Gate {
 /// it and calls the objects in it. The same output, and under the debug allocator the same
 /// counters, all balanced: the strings the objects make are the runtime's blocks the program
 /// frees. The link that succeeds ends after the program exited, which ends the host that
-/// started it: the link says itself that it is done (#4387). Windows links no library: the
-/// modules are compiled in there.
+/// started it: the link says itself that it is done (#4387). On Windows the library is a DLL
+/// that imports from `velt.exe` (velt_link `hook_library.rs`).
 #[test]
 fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     let tmp = test_dir::TestDir::new();
@@ -343,8 +343,7 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     run(dir, &[("VELT_PREBUILT_HOOKS", "fill")]);
     let (out, compiled) = dev(dir, &[("VELT_PREBUILT_HOOKS", "0")], None, None);
     assert_eq!(out, OUTPUT, "{compiled}");
-    // Windows starts no link, so nothing says how one ended.
-    let linked = (!cfg!(windows)).then_some(LINKED);
+    let linked = Some(LINKED);
     let unlinkable = [("VELT_LINKER", "velt-no-such-linker")];
     let (out, unlinked) = dev(dir, &unlinkable, linked, None);
     assert_eq!(out, OUTPUT, "{unlinked}");
@@ -352,7 +351,6 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
         unlinked.contains("std's prebuilt hook modules are compiled in"),
         "{unlinked}"
     );
-    #[cfg(unix)]
     assert!(unlinked.contains("its link failed"), "{unlinked}");
     #[cfg(unix)]
     let (linker, gate, _) = gated_linker(dir);
@@ -367,20 +365,11 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     let held: Option<(&Gate, Opens)> = None;
     let (out, linking) = dev(dir, &env, linked, held);
     assert_eq!(out, OUTPUT, "{linking}");
-    let why = match cfg!(windows) {
-        true => "Windows has no library",
-        false => "hook library is linked",
-    };
-    assert!(linking.contains(why), "{linking}");
+    assert!(linking.contains("hook library is linked"), "{linking}");
     let (out, loaded) = dev(dir, &[], None, None);
     assert_eq!(out, OUTPUT, "{loaded}");
-    let found = if cfg!(windows) {
-        "no object"
-    } else {
-        "object found"
-    };
     for m in MODULES {
-        let line = format!("prebuilt hooks: std/lang/{m}: {found}");
+        let line = format!("prebuilt hooks: std/lang/{m}: object found");
         assert!(loaded.contains(&line), "{line}\n{loaded}");
         assert!(
             unlinked.contains(&format!("std/lang/{m}: no object")),
@@ -400,7 +389,7 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
 }
 
 /// A program that keeps printing a string `trim` made, tagged `v1`.
-#[cfg(not(windows))]
+#[cfg(unix)]
 const WATCHED: &str = r#"function main() {
   const s = "  x" + (process.argv.length > 99 ? "!" : "") + "  ";
   setInterval(() => {
@@ -413,7 +402,6 @@ const WATCHED: &str = r#"function main() {
 /// non-ASCII string whose positions it translated (positions.velt, compiled in) bumped
 /// `STR_EPOCH` as the prebuilt test hook reads it (std/lang/hooks/prebuilt_probe.velt's object,
 /// in the library) and as the program reads it (`true`: one word), and the code unit it read.
-#[cfg(not(windows))]
 const EPOCH_WATCHED: &str = r#"import { epoch, ownEpoch } from "velt/zz_prebuilt";
 
 function codeAt(n: i64): i64 {
@@ -437,12 +425,10 @@ function main() {
 "#;
 
 /// The end of each line of [`EPOCH_WATCHED`].
-#[cfg(not(windows))]
 const ONE_WORD: &str = " true 26085";
 
 /// The test hooks of std/lang/hooks/prebuilt_probe.velt by role, as the module `velt/zz_prebuilt`
 /// of a copied std (no program can name them).
-#[cfg(not(windows))]
 const PROBE: &str = r#"import { hookCall } from "velt/lang/intrinsics";
 import { STR_EPOCH } from "velt/lang/hooks/process_statics";
 
@@ -458,13 +444,10 @@ export function ownEpoch(): u64 {
 "#;
 
 /// What makes `trim` keep the leading blanks, in std/lang/string/trim.velt.
-#[cfg(not(windows))]
 const TRIM_BODY: &str = "return byteSlice(s, start as u64, trailing(s, start, n)";
-#[cfg(not(windows))]
 const TRIM_EDITED: &str = "return byteSlice(s, 0, trailing(s, start, n)";
 
 /// `velt build main.velt` in `dir`, storing the hook objects it misses (std from `std`).
-#[cfg(not(windows))]
 fn fill(dir: &Path, std: &Path) {
     runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -486,8 +469,6 @@ fn fill(dir: &Path, std: &Path) {
 /// and the program calls the edited `trim` in it, not the first library's. Throughout, the
 /// program (positions.velt compiled in) and the test hook's object in each library use one
 /// `STR_EPOCH` (`velt`'s word), which a string freed before and after each reload bumps.
-/// Windows links no library (velt_link `hook_library.rs`).
-#[cfg(not(windows))]
 #[test]
 fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     let tmp = test_dir::TestDir::new();
@@ -559,7 +540,7 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
 /// A link of a std state the host has left (an edit undone while it ran) that ends during a check
 /// of the current state changes nothing that check calls: the thread waiting for it only opens
 /// the library. A stand-in linker holds the edited state's link until the check of the undone
-/// state has taken its library, then lets it end. Windows links no library.
+/// state has taken its library, then lets it end. The stand-in is a shell script: Unix only.
 #[cfg(unix)]
 #[test]
 fn a_stale_link_ending_during_a_check_changes_nothing_it_calls() {
@@ -643,7 +624,7 @@ fn a_stale_link_ending_during_a_check_changes_nothing_it_calls() {
 /// process of its own (`velt cache hook-library`), which outlives the host. Ten such starts while
 /// the first link waits (a gated linker: no start finds the library, and their own links wait for
 /// its lock), then ten after it is stored: one link, one library, which every later start loads,
-/// and no temporary directory left. Windows links no library.
+/// and no temporary directory left. The gated linker is a shell script: Unix only.
 #[cfg(unix)]
 #[test]
 fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
@@ -751,4 +732,68 @@ fn the_library_links_at_a_lower_priority() {
     let theirs = std::fs::read_to_string(&niceness)
         .unwrap_or_else(|_| panic!("the linker did not run\n{}", text(&out.stderr)));
     assert_eq!(theirs.trim().parse::<i32>().unwrap(), (ours + 15).min(19));
+}
+
+/// Windows: the link a start leaves to the background (`velt cache hook-library`) leaves the job
+/// that ends `velt dev`'s programs with it (dev/job.rs), as on Unix it leaves the terminal's
+/// process group: a `velt dev` killed while the link runs leaves it to store the library, which
+/// the next start loads.
+#[cfg(windows)]
+#[test]
+fn a_link_outlives_the_velt_dev_that_started_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
+    run(dir, &[("VELT_PREBUILT_HOOKS", "fill")]);
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["dev", "-v", "a.velt"])
+        .current_dir(dir)
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env_remove("VELT_PREBUILT_HOOKS")
+        .env_remove("VELT_RT_LINK")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let mut err = std::io::BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut said = String::new();
+    for line in err.by_ref() {
+        let Ok(line) = line else { break };
+        said.push_str(&line);
+        said.push('\n');
+        if line.contains("their library is being linked") {
+            break;
+        }
+    }
+    assert!(said.contains("being linked"), "{said}");
+    // The link shares that standard error (`-v`): read it to its end, as a terminal would.
+    std::thread::spawn(move || err.for_each(drop));
+    // Killed at once: the link has just started.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // An entry of the build cache's (its checksum beside it is a `.check`).
+    let libraries = dir.join("cache/v5/stdhooklib/files");
+    let stored = || {
+        (std::fs::read_dir(&libraries)
+            .into_iter()
+            .flatten()
+            .flatten())
+        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .any(|f| f.path().extension().is_none())
+    };
+    // timing: a limit on a link that never ends, which only a killed or broken link reaches.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    while !stored() {
+        assert!(
+            std::time::Instant::now() < limit,
+            "no library in {}",
+            libraries.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let (out, loaded) = dev(dir, &[], None, None);
+    assert_eq!(out, OUTPUT, "{loaded}");
+    for m in MODULES {
+        let line = format!("prebuilt hooks: std/lang/{m}: object found");
+        assert!(loaded.contains(&line), "{line}\n{loaded}");
+    }
 }

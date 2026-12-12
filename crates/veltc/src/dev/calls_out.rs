@@ -142,6 +142,20 @@ mod tests {
         assert_eq!(host, std);
     }
 
+    /// Windows exports the forwards by name (`host_exports.rs`): those of [`HOOKS`] after
+    /// mimalloc's functions (`process_statics.rs` checks those), and nothing else.
+    #[test]
+    fn windows_exports_every_forward_by_name() {
+        let mut exported: Vec<&str> = (super::super::host_exports::HOST_FUNCTIONS.iter())
+            .copied()
+            .filter(|f| !f.starts_with("mi_"))
+            .collect();
+        let mut host: Vec<&str> = HOOKS.iter().map(|(s, _)| *s).collect();
+        exported.sort_unstable();
+        host.sort_unstable();
+        assert_eq!(exported, host);
+    }
+
     /// The byte the first version's `writeByte` was called with (`velt_test_seen_1`).
     static SEEN_1: AtomicUsize = AtomicUsize::new(0);
     /// The byte the swapped-in version's was called with (`velt_test_seen_2`).
