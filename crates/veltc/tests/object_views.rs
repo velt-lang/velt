@@ -91,6 +91,10 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_any",
         "object_view_refused_any_delete",
         "object_view_refused_any_held",
+        "object_view_refused_class_delete",
+        "object_view_refused_class_enum",
+        "object_view_refused_class_literal",
+        "object_view_refused_class_throws",
         "object_view_refused_delete",
         "object_view_refused_fn",
         "object_view_refused_frozen",
@@ -98,9 +102,11 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_getter",
         "object_view_refused_key",
         "object_view_refused_param",
+        "object_view_refused_readonly",
         "object_view_refused_record",
         "object_view_refused_record_delete",
         "object_view_refused_set",
+        "object_view_refused_throws",
         "object_view_refused_wider",
     ] {
         let (with, without) = (vir_of(name, true), vir_of(name, false));

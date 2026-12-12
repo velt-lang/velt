@@ -1,0 +1,10 @@
+// A class's field of an enum type fits no field of a view: reading it through `any` is a
+// stop, as without views.
+const _q: any = { q: 1 }; _q.q;
+enum E { A = 1, B = 2 }
+class A { g = 1; e: E = E.A; }
+const a = new A();
+const v = a as unknown as { g: number; e: E };
+v.g = 2;
+v.e = E.B;
+console.log(a.g, a.e, v.e);
