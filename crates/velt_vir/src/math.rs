@@ -165,13 +165,11 @@ impl MathOp {
         }
     }
 
-    /// The operation's name: the symbol without its `velt_math_` / `velt_math_` prefix
-    /// (`sqrt`, `to_int32`, `f32_bits`).
+    /// The operation's name: the symbol without its `velt_math_` prefix (`sqrt`, `to_int32`,
+    /// `f32_bits`).
     pub fn name(self) -> &'static str {
         let s = self.symbol();
-        s.strip_prefix("velt_math_")
-            .or_else(|| s.strip_prefix("velt_math_"))
-            .unwrap_or(s)
+        s.strip_prefix("velt_math_").unwrap_or(s)
     }
 
     /// The operation the extern `symbol` is, if it is one.
