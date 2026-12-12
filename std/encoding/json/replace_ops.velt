@@ -10,6 +10,7 @@ import { noInline } from "velt/lang/intrinsics";
 import { beginVisit, endVisit } from "velt/reflect";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { JsonReplacer } from "velt/prelude/json/layout";
+import { jsonFaulted, jsonStop } from "velt/lang/hooks/json_fault";
 import { jsonViewCut } from "velt/encoding/json/deep";
 import {
   jsonCallbackDeep,
@@ -69,6 +70,9 @@ export function jsonWalkLeave(id: u64): void {
 export function jsonReplacerView(raw: JsonValue | null, text: string): JsonValue {
   if (raw != null) {
     return raw;
+  }
+  if (jsonFaulted()) {
+    jsonStop();
   }
   if (jsonViewCut()) {
     throw jsonCallbackTooDeep();

@@ -13,9 +13,15 @@ import {
   appendJsonUint,
   appendJsonValue,
 } from "velt/encoding/json/append";
-import { checkJsonTop, jsonPresent, writeJsonAny, writeJsonResult } from "velt/encoding/json/any";
+import {
+  checkJsonTop,
+  jsonGetter,
+  jsonPresent,
+  writeJsonAny,
+  writeJsonResult,
+} from "velt/encoding/json/any";
 import { beginVisit, dynamicOf, endVisit, identity, isProxy } from "velt/reflect";
-import { recordViewIs, stdUsed } from "velt/lang/intrinsics";
+import { noInline, recordViewIs, stdUsed } from "velt/lang/intrinsics";
 import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
 import { Reader } from "velt/encoding/json/reader";
 import {
@@ -28,7 +34,15 @@ import {
   readerSkipLookahead,
   readerSkipUnknown,
 } from "velt/encoding/json/reader_ops";
-import { JSON_DEPTH, jsonViewDeep, jsonWriteDepth, jsonWritersEnd } from "velt/encoding/json/deep";
+import { JSON_DEPTH, JSON_FAULTED, jsonViewDeep } from "velt/encoding/json/deep";
+import { stackNearlyOut } from "velt/lang/hooks/stack";
+import {
+  JSON_CIRCULAR,
+  JSON_TOO_DEEP,
+  jsonFault,
+  jsonFaulted,
+  jsonThrew,
+} from "velt/lang/hooks/json_fault";
 import { jsonValueFromReader } from "velt/encoding/json/value_ops";
 import { JsonFail, jsonFailed } from "velt/encoding/json/fail";
 import { JSON_FROM_READER } from "velt/lang/hooks/keys";
@@ -87,12 +101,6 @@ export declare generated("velt/encoding/json/generate/read") function readJson<T
   r: Reader,
 ): T throws JsonFail;
 
-/** A recursive object type's value seen again while it is being written. */
-function jsonCircular(): never {
-  jsonWritersEnd();
-  panic("JSON.stringify: converting circular structure to JSON (an object contains itself)");
-}
-
 /**
  * The cycle check (velt/reflect's visits) starts past `JSON_SHALLOW` values that can contain
  * themselves (`JSON_DEPTH`): a cycle repeats, so it is still found, a few levels deeper, and a
@@ -102,17 +110,33 @@ const JSON_SHALLOW: u64 = 16;
 
 /**
  * Starts writing a value that can contain itself, whose identity is `id` (0: a value without
- * one, which is not checked).
+ * one, which is not checked): false when it is being written already or is too deep to write,
+ * which is kept as the error, or an error is kept already (std/lang/hooks/json_fault.velt).
  */
-export function jsonEnter(id: u64): void {
+export function jsonEnter(id: u64): bool {
   const d = JSON_DEPTH.get();
-  JSON_DEPTH.set(d + 1);
-  if (d >= JSON_SHALLOW) {
-    jsonWriteDepth();
-    if (id != 0 && !beginVisit(id)) {
-      jsonCircular();
-    }
+  if (d >= JSON_SHALLOW && !jsonEnterDeep(id)) {
+    return false;
   }
+  JSON_DEPTH.set(d + 1);
+  return true;
+}
+
+/** `jsonEnter` past `JSON_SHALLOW` values. */
+@noInline
+function jsonEnterDeep(id: u64): bool {
+  if (jsonFaulted()) {
+    return false;
+  }
+  if (stackNearlyOut()) {
+    jsonFault(JSON_TOO_DEEP);
+    return false;
+  }
+  if (id != 0 && !beginVisit(id)) {
+    jsonFault(JSON_CIRCULAR);
+    return false;
+  }
+  return true;
 }
 
 /** Ends what `jsonEnter(id)` started. */
@@ -122,7 +146,8 @@ export function jsonLeave(id: u64): void {
     return;
   }
   JSON_DEPTH.set(d - 1);
-  if (d - 1 >= JSON_SHALLOW && id != 0) {
+  // The values around an error's are ended as they were started.
+  if (((d - 1) & (JSON_FAULTED - 1)) >= JSON_SHALLOW && id != 0) {
     endVisit();
   }
 }

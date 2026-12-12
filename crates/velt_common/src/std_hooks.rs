@@ -788,7 +788,7 @@ mod on_demand;
 pub mod prebuilt;
 mod text_faults;
 pub use on_demand::*;
-pub use text_faults::{is_text_fault, TEXT_FAULTS};
+pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]
 #[path = "std_hooks_tests.rs"]

@@ -30,7 +30,18 @@ impl FnLower<'_, '_> {
             return self.uncaught_error(err, from);
         }
         if let Some(Some((depth, handler, slot, ty))) = handler {
-            let err = self.widen_error(err, from, ty);
+            // An `any` `JSON.stringify` threw as a fault, at a `catch` whose type takes only some
+            // of its classes (frozen_mark.rs `frozen_fault`): any other is uncaught.
+            let some = self.cx.hir.any_impl.is_some()
+                && from == self.cx.any_ty()
+                && !self.takes_error(ty, from);
+            let err = match some {
+                true => self.any_error_into(err, ty),
+                false => self.widen_error(err, from, ty),
+            };
+            if self.dead() {
+                return;
+            }
             self.store(Place::local(slot), err);
             self.emit_drops_from(depth + 1);
             self.goto(handler);

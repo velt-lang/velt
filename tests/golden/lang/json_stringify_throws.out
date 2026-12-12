@@ -1,0 +1,28 @@
+1 RangeError bad toJSON
+2 true bad toJSON
+3 x
+4 true Converting circular structure to JSON
+5 true Converting circular structure to JSON
+6 Do not know how to serialize a BigInt
+false true false false
+[1,{"a":[2]}] {"name":"q","next":null}
+{"o":"inner TypeError","after":[1,2]}
+7 bad toJSON
+8 bad toJSON
+{"p":1}
+9 bad toJSON
+10 bad toJSON
+11 false TypeError
+f Error: arg
+g Error: arg
+c Error: arg
+Error: p1
+Error: p1
+Error: p 1
+x
+x
+Error: x
+Error: trap
+Error: second 2
+TypeError
+[1,{"a":[{"b":{"name":"end","next":null}}]}]

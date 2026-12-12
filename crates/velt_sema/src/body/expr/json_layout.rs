@@ -72,7 +72,10 @@ impl FnCx<'_, '_> {
             Err((keys, true)) => (ix::json_stringify_listed, Some(keys)),
             Err((_, false)) => (ix::json_stringify_spaced, None),
         };
-        let walk = &HOOKS[walk];
+        let replaced = walk == ix::json_stringify_replaced_spaced
+            || walk == ix::json_stringify_replaced_any_spaced
+            || walk == ix::json_stringify_this_spaced;
+        let walk = (&HOOKS[walk], replaced);
         Some(self.json_spaced_call(text, walk, extra, space, span))
     }
 
@@ -221,11 +224,12 @@ impl FnCx<'_, '_> {
     /// `jsonStringifyReplacedSpaced<T>` walks it as JavaScript does, its `toJSON(key)` and the
     /// replacer per key (#3774); `jsonStringifyThisSpaced(value, f)` does that for a replacer of
     /// type `Function` ([`Replacer::This`]), over the value as an `any`. Each lays the text out
-    /// with `space` after. A call already in error stays one.
+    /// with `space` after. `replaced`: the walk runs a replacer, which `jsonChecked` ends. A call
+    /// already in error stays one.
     fn json_spaced_call(
         &mut self,
         call: hir::Expr,
-        walk: &'static Hook,
+        (walk, replaced): (&'static Hook, bool),
         extra: Option<hir::Expr>,
         space: hir::Expr,
         span: Span,
@@ -270,6 +274,19 @@ impl FnCx<'_, '_> {
         let kind = H::Call {
             callee: Callee::Def(d, targs),
             args,
+        };
+        let text = self.mk(kind, str_, span);
+        if !replaced {
+            return text;
+        }
+        // What the value's getters and `toJSON`s threw.
+        let Some(d) = self.cx.hook_fn(&HOOKS[ix::json_checked], span) else {
+            return self.error_expr(span);
+        };
+        self.call_throws(d, &[], str_, span);
+        let kind = H::Call {
+            callee: Callee::Def(d, vec![]),
+            args: vec![text],
         };
         self.mk(kind, str_, span)
     }

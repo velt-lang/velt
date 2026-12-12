@@ -48,6 +48,7 @@ impl FnCx<'_, '_> {
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
+        let json_calls = self.f.json_calls;
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
         if catch.is_some() {
             self.open_try_kept(outer, before.clone());
@@ -70,6 +71,7 @@ impl FnCx<'_, '_> {
                 outer,
                 cx.cx.ty.never,
                 fault_defs.as_deref(),
+                cx.f.json_calls != json_calls,
                 &|l| cx.late_local(l),
             );
             closures.is_some_and(|ds| ds.into_iter().all(|d| cx.keeps_outer(d)))
@@ -89,7 +91,10 @@ impl FnCx<'_, '_> {
         let dead =
             catch.is_some() && self.f.using_tries.contains(&span) && self.catches_nothing(&srcs);
         let c = match catch.filter(|_| !dead) {
-            Some((pat, blk)) => Some(self.catch_clause(srcs, pat.as_ref(), blk, calls_any, span)),
+            Some((pat, blk)) => {
+                let calls = (calls_any, self.f.json_calls != json_calls);
+                Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
+            }
             None => {
                 srcs.into_iter().for_each(|s| self.throw_src(s));
                 None
@@ -105,13 +110,14 @@ impl FnCx<'_, '_> {
     }
 
     /// `catch (e) { ... }`: `e` has the union of what `srcs` throw. A binding-less `catch`
-    /// still gets a local when something is caught (lowering stores the error there).
+    /// still gets a local when something is caught (lowering stores the error there). `json`: the
+    /// `try` calls `JSON.stringify`.
     fn catch_clause(
         &mut self,
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        calls_any: super::catch_any::AnyTry,
+        (calls_any, json): (super::catch_any::AnyTry, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
@@ -119,7 +125,7 @@ impl FnCx<'_, '_> {
             caught.entry(d).or_default().extend(srcs.iter().cloned());
         }
         let ety = self.catch_type(srcs.clone(), span);
-        let ety = self.not_fn_catch_type(ety, calls_any, pat, blk, &srcs, span);
+        let ety = self.not_fn_catch_type(ety, (calls_any, json), pat, blk, &srcs, span);
         let ety = self.proxy_call_catch_type(ety, &srcs, calls_any);
         self.handler(srcs, pat, blk, ety, span)
     }

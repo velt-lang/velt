@@ -1,9 +1,9 @@
 //! Calls to a class's hook methods from glue (`hir::AdtDef::to_string`, `to_json`, `inspect`):
 //! `String(x)` calls `toString()`, `JSON.stringify` `toJSON()`, `console.log` `[INSPECT]()`.
-//! Sema only records a method that cannot throw and takes no arguments but `this` (and the key,
-//! for `toJSON(key)`); it gives other shapes an adapter of that form, which dispatches through
-//! the vtable and passes the defaults (sema's `hooks.rs`). So a call is a plain call with the
-//! object pointer as `this`, and its result an owned value the caller drops.
+//! Sema only records a method that cannot throw (but a `toJSON`, #4372) and takes no arguments
+//! but `this` (and the key, for `toJSON(key)`); it gives other shapes an adapter of that form,
+//! which dispatches through the vtable and passes the defaults (sema's `hooks.rs`). So a call is
+//! a plain call with the object pointer as `this`, and its result an owned value the caller drops.
 
 use velt_sema::hir::{self, AdtKind, DefId, PassMode, TyId, TyKind};
 
@@ -54,6 +54,13 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// What hook method `m` throws, called on a `cls` value (only a `toJSON` throws).
+    pub(super) fn hook_throws(&mut self, m: DefId, cls: TyId) -> Option<TyId> {
+        let targs = self.hook_targs(m, cls);
+        let d = self.cx.fn_def(m);
+        self.cx.fn_throws(d, &targs)
+    }
+
     /// Call hook method `m` on the class object `obj` (of type `cls`), passing the string at
     /// `key` when it takes the key: the place of its owned result and the result's type. The
     /// caller drops the result (`drop_glue`) once it is used.
@@ -87,7 +94,16 @@ impl FnLower<'_, '_> {
             };
             args.push(a);
         }
+        let throws = {
+            let d = self.cx.fn_def(m);
+            self.cx.fn_throws(d, &targs)
+        };
         let f = self.cx.func_for_direct(m, targs, self.mode);
+        if let Some(e) = throws {
+            // A `toJSON` that throws, called where its error is caught (any_reflect.rs).
+            let v = self.finish_call(vir::Callee::Func(f), args, ret, Some(e));
+            return (self.place_of(v, ret), ret);
+        }
         let abi = self.cx.ret_abi(ret, None);
         if let Some(reg) = abi.reg {
             let d = self.temp(Ty::V128);

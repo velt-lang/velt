@@ -1,0 +1,18 @@
+RangeError: bad toJSON
+RangeError: bad toJSON
+Error: x
+RangeError: bad toJSON
+Error: x
+TypeError: Do not know how to serialize a BigInt
+RangeError: bad toJSON
+RangeError: bad toJSON
+Error: x
+RangeError: bad toJSON
+Error: x
+TypeError: Do not know how to serialize a BigInt
+RangeError: bad toJSON
+RangeError: bad toJSON
+Error: x
+RangeError: bad toJSON
+Error: x
+TypeError: Do not know how to serialize a BigInt

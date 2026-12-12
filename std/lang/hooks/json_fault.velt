@@ -1,0 +1,119 @@
+// velt/lang/hooks (internal): an error met while `JSON.stringify` writes a value: Node's circular
+// structure, bigint and stack errors, and what the program's own code throws (a `toJSON`, a
+// getter, a proxy's trap). The writers of JSON text throw nothing: the first error is kept here
+// (`jsonFault`, `jsonThrew`), the writers write `null` from then on and run none of the program's
+// code, and `JSON.stringify` throws the error at its end (`jsonThrow`). It is a runtime fault
+// (velt_common `std_hooks::text_faults`, #4372): a `catch` of the function that calls
+// `JSON.stringify` takes it; anywhere else it ends the program with Node's `Uncaught …` report.
+
+import { noInline, rawAlloc, rawFree, slotPut, slotTake } from "velt/lang/intrinsics";
+import { JSON_DEPTH, JSON_FAULTED } from "velt/encoding/json/deep";
+
+/** An object that contains itself. */
+export const JSON_CIRCULAR: u64 = 1;
+/** A bigint. */
+export const JSON_BIGINT: u64 = 2;
+/** A value nested deeper than the stack has room for. */
+export const JSON_TOO_DEEP: u64 = 3;
+
+/** The bytes an `any` takes: its two words (rt_abi.md). */
+const ANY_BYTES: usize = 16;
+
+/** This thread's error: one of the codes above, or the address of a block holding the `any`. */
+const FAULT = new ThreadLocal<u64>(0);
+
+/** Whether an error is kept: the writers stop. */
+export function jsonFaulted(): bool {
+  return JSON_DEPTH.get() >= JSON_FAULTED;
+}
+
+/** Keeps the error `code`, when none is kept. */
+export function jsonFault(code: u64): void {
+  if (!jsonFaulted()) {
+    FAULT.set(code);
+    JSON_DEPTH.set(JSON_DEPTH.get() + JSON_FAULTED);
+  }
+}
+
+/** Keeps `e`, what the program's code called for `JSON.stringify` threw, when none is kept. */
+@noInline
+export function jsonThrew(e: any): void {
+  if (jsonFaulted()) {
+    return;
+  }
+  const p = rawAlloc(ANY_BYTES);
+  // SAFETY: `p` came from `rawAlloc` with room for an `any`, holding none yet.
+  unsafe {
+    slotPut<any>(p, e);
+  }
+  jsonFault(p as u64);
+}
+
+/** The error kept, which no longer is. */
+function taken(): any {
+  JSON_DEPTH.set(JSON_DEPTH.get() - JSON_FAULTED);
+  const f = FAULT.get();
+  if (f == JSON_CIRCULAR) {
+    return new TypeError("Converting circular structure to JSON");
+  }
+  if (f == JSON_BIGINT) {
+    return new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (f == JSON_TOO_DEEP) {
+    return new RangeError("Maximum call stack size exceeded");
+  }
+  const p = f as usize;
+  // SAFETY: `p` is the block `jsonThrew` made, holding its error; nothing reads it again.
+  unsafe {
+    const e = slotTake<any>(p);
+    rawFree(p, ANY_BYTES);
+    return e;
+  }
+}
+
+/** Throws the error kept. */
+@noInline
+export function jsonThrow(): never {
+  throw taken();
+}
+
+/**
+ * Ends a walk of `JSON.stringify(value, replacer)`, whose typed errors are Node's own, where an
+ * error is kept: with a `TypeError` that the walk's end takes, leaving the one kept for
+ * `jsonChecked`.
+ */
+@noInline
+export function jsonStop(): never throws TypeError {
+  throw new TypeError("");
+}
+
+/** `jsonStop()` when an error is kept. */
+export function jsonStopIfFaulted(): void throws TypeError {
+  if (jsonFaulted()) {
+    jsonStop();
+  }
+}
+
+/**
+ * Ends such a walk with `e`, thrown by a `toJSON` it called (kept), or (`called`) by the walk of
+ * what that returned: one of its typed errors.
+ */
+@noInline
+export function jsonWalkThrew(e: any, called: bool): never throws RangeError | TypeError {
+  if (called && e instanceof TypeError) {
+    throw e as TypeError;
+  }
+  if (called && e instanceof RangeError) {
+    throw e as RangeError;
+  }
+  jsonThrew(e);
+  jsonStop();
+}
+
+/** `text`, what `JSON.stringify(value, replacer)` wrote, or the error kept thrown. */
+export function jsonChecked(text: string): string {
+  if (jsonFaulted()) {
+    jsonThrow();
+  }
+  return text;
+}

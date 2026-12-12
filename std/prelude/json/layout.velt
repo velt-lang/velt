@@ -7,6 +7,7 @@ import { JsonValue } from "velt/prelude/json/json_value";
 import { propertyList, relayout } from "velt/encoding/json/relayout";
 import { hookCall, noteStdUse } from "velt/lang/intrinsics";
 import { lent } from "velt/lang/intrinsics/decorators";
+import { jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
 import { writeJsonTop } from "velt/encoding/json/generated";
 import { jsonKeyListBegin, jsonKeyListEnd } from "velt/encoding/json/key_list";
 import { StringBuilder } from "velt/text/string_builder";
@@ -77,7 +78,17 @@ function jsonStringifyReplacedSpaced<T>(
   replacer: JsonReplacer,
   space: [string, bool],
 ): string {
-  return jsonLaidOut(jsonStringifyReplaced<T>(value, replacer), "", false, space);
+  let text = "";
+  try {
+    text = jsonStringifyReplaced<T>(value, replacer);
+  } catch (e) {
+    // What the program's code threw is thrown by `jsonChecked`.
+    if (jsonFaulted()) {
+      return "";
+    }
+    throw e;
+  }
+  return jsonLaidOut(text, "", false, space);
 }
 
 // `JSON.stringify(value)` written while the replacer array `keys` applies (velt/encoding/json/
@@ -88,6 +99,9 @@ function jsonListedText<T>(value: T, keys: string): string {
   const prev = jsonKeyListBegin(keys.length > 0 ? propertyList(keys) : null);
   writeJsonTop<T>(w, value);
   jsonKeyListEnd(prev);
+  if (jsonFaulted()) {
+    jsonThrow();
+  }
   return w.take();
 }
 

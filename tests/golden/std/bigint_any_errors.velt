@@ -2,8 +2,8 @@
 // a symbol does (a panic, printed here with "(panic)" through `catchPanic`): beside another type
 // with Node's "Cannot mix BigInt and other types", and between bigints, where Node's result is a
 // bigint, which the operator's `number` can't hold; `+a` (`ToNumber`) with Node's "Cannot convert
-// a BigInt value to a number". `JSON.stringify` of one stops with Node's TypeError, as a circular
-// structure does. Other values held as `any` still convert.
+// a BigInt value to a number". `JSON.stringify` of one throws Node's TypeError, as of a circular
+// structure. Other values held as `any` still convert.
 import { catchPanic, PanicError } from "velt/task";
 
 async function report(name: string, body: () => Promise<string, Error>) {
@@ -15,6 +15,14 @@ async function report(name: string, body: () => Promise<string, Error>) {
     } else {
       console.log(name, `${(e as Error).name}: ${(e as Error).message}`);
     }
+  }
+}
+
+function caught(v: any): string {
+  try {
+    return JSON.stringify(v);
+  } catch (e) {
+    return `caught ${String(e)}`;
   }
 }
 
@@ -34,9 +42,9 @@ async function main() {
   await report("+a", async () => `${+a}`);
   await report("a + 1", async () => `${a + 1}`);
   await report("n + a", async () => `${n + a}`);
-  await report("JSON a", async () => JSON.stringify(a));
-  await report("JSON object", async () => JSON.stringify({ k: a } as any));
-  await report("JSON array", async () => JSON.stringify([1, a] as any[]));
+  await report("JSON a", async () => caught(a));
+  await report("JSON object", async () => caught({ k: a } as any));
+  await report("JSON array", async () => caught([1, a] as any[]));
   await report("n - 1n", async () => `${n - BigInt(1)}`);
   await report("x *= b", async () => {
     let x: any = BigInt(5);
