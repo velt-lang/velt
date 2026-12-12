@@ -5,7 +5,7 @@
 //! lowering makes a view of the nothing on a type that can hold one and stops with a `TypeError`
 //! on one that can't (a `string`, a number, a `struct`).
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::matching::nothing_lit;
@@ -257,11 +257,37 @@ impl FnCx<'_, '_> {
         };
         let value = self.dynamic_nothing(n, any, span);
         match exp {
+            Some(t) if self.no_nothing_slot(t) => {
+                let (shown, word) = (self.cx.display(t), n.word());
+                let slot = match self.cx.ty.kind(t) {
+                    TyKind::FnPtr { .. } => format!("({shown}) | {word}"),
+                    _ => format!("{shown} | {word}"),
+                };
+                self.cx.error(
+                    Diagnostic::error(
+                        format!("`{word}` where a `{shown}` is expected is not supported: a `{shown}` can't hold `{word}`, so the program would stop here with a `TypeError`"),
+                        span,
+                    )
+                    .with_note(format!("declare it as `{slot}` and test it before use")),
+                );
+                self.error_expr(span)
+            }
             Some(t) => {
                 self.note_nothing_slot();
                 self.intrinsic(hir::Intrinsic::AnyTo, vec![value], t, span)
             }
             None => value,
         }
+    }
+
+    /// Is `t` a function or array type, which has no view of a nothing (velt_vir any_view.rs)?
+    /// Converting `null!` to one stops with a `TypeError` where it is evaluated, so in the
+    /// program's own code that is a compile error. A type parameter's instance (seen only once
+    /// instantiated) and std's code keep the run-time `TypeError`.
+    fn no_nothing_slot(&self, t: TyId) -> bool {
+        if self.cx.scopes[self.module].is_std || self.cx.has_type_params(t) {
+            return false;
+        }
+        matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Array(_))
     }
 }
