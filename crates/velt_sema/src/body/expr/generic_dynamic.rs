@@ -80,7 +80,11 @@ impl FnCx<'_, '_> {
             self.cx.ty.kind(h.ty),
             TyKind::Str | TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool
         );
-        if !((self.per_instance(h.ty) || primitive) && self.per_instance(target)) {
+        // A value of a type parameter as a type of fixed shape (`{ el: container } as
+        // MountContext` with `container: E`), which TypeScript allows too: checked the same way.
+        let fixed_target =
+            !primitive && self.per_instance(h.ty) && !self.cx.has_type_params(target);
+        if !((self.per_instance(h.ty) || primitive) && self.per_instance(target)) && !fixed_target {
             return Err(h);
         }
         let span = h.span;
