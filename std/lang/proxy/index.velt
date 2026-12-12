@@ -152,14 +152,17 @@ export class Proxy {
     const word = target === null ? "null" : "undefined";
     // Made over an object, as the constructor takes no other target (Node's `TypeError`), then
     // given the nothing it views.
-    const p = new Proxy({}, {
-      get(_t: any, key: string | symbol, _r: any): any {
-        panic(`TypeError: Cannot read properties of ${word} (reading '${proxyKeyText(key)}')`);
+    const p = new Proxy(
+      {},
+      {
+        get(_t: any, key: string | symbol, _r: any): any {
+          panic(`TypeError: Cannot read properties of ${word} (reading '${proxyKeyText(key)}')`);
+        },
+        set(_t: any, key: string | symbol, _v: any, _r: any): boolean {
+          panic(`TypeError: Cannot set properties of ${word} (setting '${proxyKeyText(key)}')`);
+        },
       },
-      set(_t: any, key: string | symbol, _v: any, _r: any): boolean {
-        panic(`TypeError: Cannot set properties of ${word} (setting '${proxyKeyText(key)}')`);
-      },
-    });
+    );
     p.#target = target;
     p.#view = true;
     return p;
