@@ -34,6 +34,16 @@ fn erased_fits(a: &ast::TypeExpr, b: &ast::TypeExpr, names: &[&str], depth: u32)
     if is_param(a, names) || is_param(b, names) {
         return true;
     }
+    // A union holding a bare type parameter is `any` once it is (`T | undefined` against
+    // `string`).
+    let union_any = |t: &ast::TypeExpr| matches!(&t.kind, ast::TypeExprKind::Union(ms) if ms.iter().any(|m| is_param(m, names)));
+    if union_any(a) || union_any(b) {
+        return true;
+    }
+    // `Array<X>` is `X[]` (and `ReadonlyArray<X>`, `readonly X[]`).
+    if let (Some(x), Some(y)) = (array_elem(a), array_elem(b)) {
+        return erased_fits(x, y, names, depth + 1);
+    }
     if depth > 32 {
         return false;
     }
@@ -61,6 +71,21 @@ fn erased_fits(a: &ast::TypeExpr, b: &ast::TypeExpr, names: &[&str], depth: u32)
             },
         ) => all(p, q) && erased_fits(r, s, names, depth + 1),
         _ => crate::overloads::same_type(a, b),
+    }
+}
+
+/// The element type of an array type written `X[]`, `Array<X>` or `ReadonlyArray<X>`.
+fn array_elem(t: &ast::TypeExpr) -> Option<&ast::TypeExpr> {
+    match &t.kind {
+        ast::TypeExprKind::Array(x) => Some(x),
+        ast::TypeExprKind::Named { path, args }
+            if path.len() == 1
+                && matches!(path[0].name.as_str(), "Array" | "ReadonlyArray")
+                && args.len() == 1 =>
+        {
+            args.first()
+        }
+        _ => None,
     }
 }
 
@@ -102,6 +127,10 @@ mod tests {
             ("function g(x: number): string;\nfunction g<T extends string>(x: T): string { return x; }", true),
             ("function h(x: number): string;\nfunction h(x: string): string { return x; }", false),
             ("function k<T>(x: T[]): T;\nfunction k(x: unknown[]): unknown { return x[0]; }", true),
+            // `Array<T>` is `T[]`; a union with a bare type parameter is `any`.
+            ("function a<T>(x: Array<T>): string;\nfunction a(x: number[]): string { return \"\" + x; }", true),
+            ("function u<T>(x: T | undefined): string;\nfunction u(x: string): string { return x; }", true),
+            ("function w(x: Array<string>): string;\nfunction w(x: number[]): string { return \"\" + x; }", false),
             // A type parameter inside a shape that doesn't fit, `any` or not: TypeScript rejects.
             ("function s<T>(x: T[]): string;\nfunction s(x: number): string { return \"\" + x; }", false),
             ("function t<T>(get: () => T[]): string;\nfunction t(get: () => string): string { return get(); }", false),
