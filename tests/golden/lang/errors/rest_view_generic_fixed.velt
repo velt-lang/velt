@@ -1,0 +1,10 @@
+// As `rest_view_more_keys`, for a cast of a type parameter's value to an object type without
+// `| null`, read by a rest pattern and by an object spread: a cast that may make a view of
+// another object is still refused there, as Node copies all of the object's fields.
+const made = new Proxy({}, {});
+function viewed<T>(x: T) {
+  return x as { a?: number; b?: string };
+}
+const v = viewed({ a: 1, b: "s", c: 2 });
+const { a, ...r } = v;
+console.log(a, r, { ...v });
