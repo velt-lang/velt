@@ -4,6 +4,8 @@
 //! program with a function C calls (`@export`), where `velt_main` arms it for a share on a C
 //! library's own thread (`shareOffArm`). Any other program loads none of it.
 
+use rustc_hash::FxHashSet;
+
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
@@ -59,35 +61,52 @@ fn exports_to_c(cx: &Ctx) -> bool {
 }
 
 /// Does one of `types`, which the program's own code uses (a local, a class it makes, an object
-/// literal), hold a promise: a copy of one lowers a share?
-pub(super) fn holds_promise(cx: &Ctx, types: &[TyId]) -> bool {
-    types.iter().any(|&t| holds_promise_type(cx, t))
-}
-
-/// Does a value of `t` hold a promise, itself or in a part (an element, a field, a member of a
-/// tuple, a `Map`'s key or value), within 8 levels: a copy of it shares the promise?
-fn holds_promise_type(cx: &Ctx, t: TyId) -> bool {
-    fn holds(cx: &Ctx, t: TyId, args: &[TyId], depth: u32) -> bool {
-        if depth > 8 {
-            return false;
-        }
-        match cx.ty.kind(t) {
-            TyKind::Promise(..) => true,
-            TyKind::Param(i) => match args.get(*i as usize) {
-                Some(&a) if a != t => holds(cx, a, &[], depth + 1),
-                _ => false,
-            },
-            TyKind::Array(e) | TyKind::Option(e, _) => holds(cx, *e, args, depth + 1),
-            TyKind::Map(a, b) | TyKind::Result(a, b) => {
-                holds(cx, *a, args, depth + 1) || holds(cx, *b, args, depth + 1)
-            }
-            TyKind::Tuple(xs) => xs.iter().any(|x| holds(cx, *x, args, depth + 1)),
-            TyKind::Adt(d, targs) => match cx.adt(*d) {
-                Some(a) => a.fields.iter().any(|f| holds(cx, f.ty, targs, depth + 1)),
-                None => false,
-            },
-            _ => false,
+/// literal), hold a promise, itself or in a part (an element, a field, a member of a tuple, a
+/// `Map`'s key or value), within 8 levels: a copy of one lowers a share? When none does, adds them
+/// to `none`, the types known to hold none. Each part is looked at once, nearest first: classes
+/// that name each other have far more paths than types.
+pub(super) fn holds_promise<'a>(cx: &'a Ctx, types: &[TyId], none: &mut FxHashSet<TyId>) -> bool {
+    const LEVELS: u32 = 8;
+    // A part with the type arguments its type parameters stand for.
+    let mut seen: FxHashSet<(TyId, &'a [TyId])> = FxHashSet::default();
+    let mut level: Vec<(TyId, &'a [TyId])> = vec![];
+    for &t in types {
+        if none.insert(t) {
+            level.push((t, &[]));
         }
     }
-    holds(cx, t, &[], 0)
+    seen.extend(&level);
+    for _ in 0..=LEVELS {
+        let mut next = vec![];
+        for (t, args) in level {
+            let mut part = |p: TyId, args: &'a [TyId]| {
+                // Found to hold none, or a source of this walk.
+                let known = args.is_empty() && none.contains(&p);
+                if !known && seen.insert((p, args)) {
+                    next.push((p, args));
+                }
+            };
+            match cx.ty.kind(t) {
+                TyKind::Promise(..) => return true,
+                TyKind::Param(i) => match args.get(*i as usize) {
+                    Some(&a) if a != t => part(a, &[]),
+                    _ => {}
+                },
+                TyKind::Array(e) | TyKind::Option(e, _) => part(*e, args),
+                TyKind::Map(a, b) | TyKind::Result(a, b) => {
+                    part(*a, args);
+                    part(*b, args);
+                }
+                TyKind::Tuple(xs) => xs.iter().for_each(|x| part(*x, args)),
+                TyKind::Adt(d, targs) => {
+                    for f in cx.adt(*d).into_iter().flat_map(|a| &a.fields) {
+                        part(f.ty, targs);
+                    }
+                }
+                _ => {}
+            }
+        }
+        level = next;
+    }
+    false
 }
