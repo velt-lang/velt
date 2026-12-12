@@ -522,7 +522,10 @@ impl FnLower<'_, '_> {
         }
         let fvt = self.cx.ty(from);
         let p = Place::local(self.copy_to_temp(v, fvt));
-        let r = self.any_unbox(&p, from, ty);
+        let r = match self.cx.view_site(a.span) {
+            true => self.any_unbox_view(&p, from, ty),
+            false => self.any_unbox(&p, from, ty),
+        };
         self.own_value(r, ty)
     }
 

@@ -519,6 +519,10 @@ impl FnLower<'_, '_> {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };
+            // An enum's members have no descriptor of the enum (sema converts them one by one).
+            if self.any_unboxes_enum(pt).is_some() {
+                continue;
+            }
             let ok = match self.cx.kind(pt) {
                 TyKind::Adt(class, args) if self.cx.is_class(pt) && args.is_empty() => {
                     let tag = self.any_tag_of(desc.clone());

@@ -1,0 +1,6 @@
+// An enum in a union, which no value held by an `any` is found to be: no view, and no conversion (#4709).
+enum E { A, B }
+const o = { f: E.A as E | string, g: 1, h: 0 };
+console.log(o.f);
+const v = o as unknown as { f: E | string; g: number };
+console.log(v.g);

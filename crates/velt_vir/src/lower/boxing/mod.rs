@@ -165,6 +165,10 @@ pub(super) struct Boxing {
     /// program that creates no proxy.
     pub(super) proxy_roots: FxHashSet<DefId>,
     pub(super) proxy_types: FxHashSet<TyId>,
+    /// The program constructs a proxy or puts a nothing in a slot: any conversion of an `any` to a
+    /// proxiable type may give a tagged pointer. Otherwise only those of
+    /// `Program::object_views` do (any_view.rs).
+    pub(super) proxies_anywhere: bool,
     /// The prelude's `Proxy` class, once the program creates a proxy.
     pub(super) proxy_class: Option<DefId>,
     /// The types a `Proxy` object's target is traced as by weak maps (glue/trace.rs): the
@@ -675,6 +679,7 @@ impl Boxing {
             dyn_to_any,
             proxy_roots,
             proxy_types,
+            proxies_anywhere,
             proxy_class,
             proxy_traced,
             array_views,
