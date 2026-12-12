@@ -143,6 +143,7 @@ pub(crate) fn emit_unit_capped(
             s,
             how,
             target.wide_pointer_slots(),
+            target.os == crate::target::Os::Windows,
         )?);
     }
     out.push('\n');

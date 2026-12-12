@@ -1,8 +1,9 @@
 //! std's prebuilt hook modules under the dev JIT (veltc `std_cache/prebuilt_jit.rs`): their
 //! objects linked into a shared library, opened here, whose entry points (`velt_hook_*`) the
 //! generated code calls as it calls the runtime's functions. The library calls the runtime
-//! inside this process, which exports its symbols for it (veltc `build.rs`); a library whose
-//! runtime symbols the loader can't resolve doesn't open.
+//! inside this process, which exports its symbols for it (veltc `build.rs`; on Windows by name,
+//! from `velt.exe`, velt_link `hook_library.rs`); a library whose runtime symbols the loader
+//! can't resolve doesn't open.
 
 use std::sync::Mutex;
 
@@ -132,17 +133,73 @@ mod platform {
     }
 }
 
-/// Windows links no hook library (velt_link `hook_library.rs`).
-#[cfg(not(unix))]
+/// Windows: a DLL whose imports name `velt.exe`, which the loader resolves in the running
+/// executable (velt_link `hook_library.rs`), and whose entry points are its exports.
+#[cfg(windows)]
 mod platform {
-    pub(super) fn open(file: &std::path::Path) -> Result<usize, String> {
-        Err(format!(
-            "`{}`: no hook libraries on Windows",
-            file.display()
-        ))
+    use std::ffi::{c_char, c_void, CString};
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn GetLastError() -> u32;
     }
 
-    pub(super) fn symbol(_: usize, _: &str) -> Option<*const u8> {
-        None
+    /// `LoadLibraryExW`: the DLLs the library imports from (beside `velt.exe`, which is loaded,
+    /// the C library and kernel32) come from System32 and the library's own directory, never
+    /// from the current directory or `PATH`.
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x1000;
+    const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x100;
+
+    pub(super) fn open(file: &std::path::Path) -> Result<usize, String> {
+        // The loader adds `.dll` to a name without an extension, as the build cache's files
+        // are, unless it ends in a period.
+        let dot = file.extension().is_none().then_some(u16::from(b'.'));
+        let name: Vec<u16> = (file.as_os_str().encode_wide())
+            .chain(dot)
+            .chain([0])
+            .collect();
+        if name[..name.len() - 1].contains(&0) {
+            return Err(format!("`{}`: a NUL in the path", file.display()));
+        }
+        // A library that imports from another executable (a copy of another `velt`'s, in a
+        // damaged or mixed cache) would load that executable as a second image, whose code its
+        // calls then run uninitialized: refused before the loader sees it.
+        let host = std::env::current_exe().ok();
+        let host = host.as_deref().and_then(|e| e.file_name()?.to_str());
+        if let (Ok(image), Some(host)) = (std::fs::read(file), host) {
+            if let Some(other) = crate::pe_imports::foreign_executable(&image, host) {
+                return Err(format!("it imports from `{other}`, not from this `{host}`"));
+            }
+        }
+        // SAFETY: `LoadLibraryExW` reads the NUL-terminated wide name. The library's start-up
+        // (the kit's DLL entry, or the C library's) runs no code of std's objects.
+        let module = unsafe {
+            LoadLibraryExW(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+            )
+        };
+        if module.is_null() {
+            // SAFETY: reads this thread's last error, which the failed load set.
+            let code = unsafe { GetLastError() };
+            return Err(format!(
+                "the loader refused it ({})",
+                std::io::Error::from_raw_os_error(code as i32)
+            ));
+        }
+        Ok(module as usize)
+    }
+
+    /// The address of `name` in the library `handle` loaded.
+    pub(super) fn symbol(handle: usize, name: &str) -> Option<*const u8> {
+        let symbol = CString::new(name).ok()?;
+        // SAFETY: `handle` came from `LoadLibraryExW` and stays loaded; the address is not
+        // called here.
+        let address = unsafe { GetProcAddress(handle as *mut c_void, symbol.as_ptr()) };
+        (!address.is_null()).then_some(address as *const u8)
     }
 }
