@@ -1,0 +1,19 @@
+// check: no leaks
+// The bounds of generic_bound_literal_members (#4765) under `JSON.stringify`, a template literal
+// and `String(x)`, which check their argument in a trial first: the implementation of the bound
+// made there keeps the getter of the absent optional field and the field holding the method
+// (#4763).
+class K<T extends { name: string; n?: number }> {
+  constructor(public v: T) {}
+  toString(): string {
+    return `K(${this.v.name},${this.v.n ?? "-"})`;
+  }
+}
+class J<T extends { count: number; bump(): number }> {
+  constructor(public v: T) {}
+  toString(): string {
+    return `J(${this.v.bump()})`;
+  }
+}
+console.log(JSON.stringify(new K({ name: "z" })), `${new K({ name: "y" })}`, String(new K({ name: "x" })));
+console.log(`${new J({ count: 1, bump(): number { return 7; } })}`, String(new J({ count: 2, bump: (): number => 8 })));
