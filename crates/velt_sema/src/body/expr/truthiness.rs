@@ -384,7 +384,7 @@ impl FnCx<'_, '_> {
         let facts = if is_and { when_true } else { when_false };
         // No `bool` hint unless one is expected: `a && a.b && a.b.c` chains values.
         let hint = exp.filter(|t| *t == b);
-        let l = self.test_operand(lhs, hint, Want::Borrow);
+        let l = self.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow));
         if self.rejected(l.ty) {
             self.report_condition(&l);
             self.scoped(&facts, |s| s.expr(rhs, None, Want::Borrow));

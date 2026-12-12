@@ -103,6 +103,21 @@ impl FnCx<'_, '_> {
         r
     }
 
+    /// `e`, an operand that tests its value for a nothing or reads it as it is (`e ?? d`,
+    /// `e || d`, `e == null`, `typeof e`, `e === 1`), checked by `check`: in a program that can
+    /// hold a view of a nothing, an optional chain there takes `undefined`, so `a?.v ?? 7` on a
+    /// slot holding `null!` takes the default, as in JavaScript. Any other program keeps its code.
+    pub(crate) fn chain_operand<R>(
+        &mut self,
+        e: &ast::Expr,
+        check: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        match self.uses_proxy() {
+            true => self.chain_object(e, true, check),
+            false => check(self),
+        }
+    }
+
     /// `chain_object` for the object of an outer link (`f?.inner` in `f?.inner?.v`), which the
     /// link only tests for a nothing: a view chain there keeps the option it has
     /// (`nothing_chain_match`). A printed value is not one: it prints its own nothing's word.
