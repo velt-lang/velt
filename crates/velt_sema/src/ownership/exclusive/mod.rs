@@ -6,7 +6,9 @@
 //! - a place passed `BorrowMut` (an argument or receiver the callee is inferred to modify, a
 //!   variable a closure argument modifies, the receiver of `Mutex.with` unless it is a
 //!   `shared` handle) must not overlap any place another argument borrows, mutably borrows,
-//!   moves or captures;
+//!   moves or captures, except a whole variable a closure argument captures when the call runs
+//!   no code it is given (`hs.push(() => hs.length)`): the closure is only kept, and holds a
+//!   share ([`stored`]);
 //! - a place passed `Borrow` must not overlap a place another argument moves;
 //! - no argument may mutate or move (while being evaluated) a place another argument passes by
 //!   reference, except change the inside of a class instance or an array passed so (the callee
@@ -36,6 +38,7 @@ mod method_setter;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
+mod stored;
 mod stores;
 mod this_alias;
 mod uses;
@@ -54,6 +57,7 @@ use crate::ownership::validate::place_text;
 use crate::visit::{self, VisitMut};
 
 use conflict::first_conflict;
+use stored::{has_lent_capture, runs_given_code, take_stored_captures};
 
 /// The note of a conflict at a call of a function that lends a function value its other
 /// arguments only as it takes them (`FnInfo::lent_fn_params`).
@@ -532,6 +536,14 @@ impl Checker<'_, '_> {
             return;
         }
         let shared = share_borrowed_captures(&mut uses);
+        let stored = match callee {
+            Some(c)
+                if has_lent_capture(&uses) && !runs_given_code(self.cx, self.stores, c, args) =>
+            {
+                take_stored_captures(&mut uses)
+            }
+            _ => vec![],
+        };
         // Two whole params passed on to a callee checked with its params as one place
         // (`relaxed_callee`) are what it was checked for. Only such a pair of direct uses: a
         // nested use (a param changed while another argument is evaluated) keeps its conflict.
@@ -558,13 +570,21 @@ impl Checker<'_, '_> {
                 }
             }
             self.errors.push(d);
-        } else if !shared.is_empty() {
+        } else if !shared.is_empty() || !stored.is_empty() {
             // The conflict the shares resolve, for a closure that turns out to modify.
             for &(i, k, ..) in &shared {
                 uses[i].0[k].access = Access::Move;
             }
+            let mut taken = vec![];
+            for (i, u) in stored {
+                if let Some(cap) = u.capture {
+                    taken.push(cap);
+                }
+                uses[i].0.push(u);
+            }
             if let Some(err) = first_conflict(&uses, &skip) {
-                for (_, _, c, outer) in shared {
+                let caps = shared.into_iter().map(|(_, _, c, outer)| (c, outer));
+                for (c, outer) in caps.chain(taken) {
                     self.shares.push((c, outer, Some(err.clone())));
                 }
             }
