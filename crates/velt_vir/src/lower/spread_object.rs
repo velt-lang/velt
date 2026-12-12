@@ -274,6 +274,9 @@ impl FnLower<'_, '_> {
         if self.cx.is_dynamic(oty) {
             return self.key_read_any(object, key, ty);
         }
+        if let Some(v) = self.key_record(object, key, None, ty) {
+            return v;
+        }
         let (oty, fields) = self.key_fields(object, key);
         let fty = self.sub(ty);
         self.expr(key);
@@ -325,6 +328,10 @@ impl FnLower<'_, '_> {
         if self.cx.is_dynamic(oty) {
             return self.key_write_any(object, key, value);
         }
+        let unit_ty = self.cx.intern(TyKind::Unit);
+        if let Some(v) = self.key_record(object, key, Some(value), unit_ty) {
+            return v;
+        }
         let (oty, fields) = self.key_fields(object, key);
         let vty = self.sub(value.ty);
         let ftys = self.cx.adt_field_tys(oty);
@@ -350,6 +357,78 @@ impl FnLower<'_, '_> {
         }
         self.switch_to(join);
         unit()
+    }
+
+    /// `object[key]` (or `object[key] = value`) where `object` is an open record at this
+    /// instantiation (`T extends Record<string, V>`, `K extends keyof T`, #4734): its keys are
+    /// no fixed list, so the access is the record's own, as `r[k]` is written: `[RECORD_GET]`
+    /// read as `T[K]` (`ty`), and `[RECORD_SET]` for a write. `None` for another object type.
+    fn key_record(
+        &mut self,
+        object: &hir::Expr,
+        key: &hir::Expr,
+        value: Option<&hir::Expr>,
+        ty: TyId,
+    ) -> Option<Operand> {
+        let oty = self.sub(object.ty);
+        self.prelude_record(oty)?;
+        let want = self.sub(ty);
+        let name = match value {
+            Some(_) => velt_common::std_key!(record_set),
+            None => velt_common::std_key!(record_get),
+        };
+        let (def, targs, ret) = self.record_method(oty, name)?;
+        let mut args = vec![object.clone(), key.clone()];
+        args.extend(value.cloned());
+        let v = self.call_def(def, targs, vec![], &args);
+        if value.is_some() || ret == want || self.dead() {
+            return Some(v);
+        }
+        // `V | undefined` read as `T[K]`: an `any` holds the `undefined`; another `V` stops at a
+        // key the record lacks, as `r[k]` read as a `V` does (sema's `record_present`).
+        if let Operand::Copy(p) = &v {
+            self.take_temp(p);
+        }
+        let rvt = self.cx.ty(ret);
+        let rp = Place::local(self.copy_to_temp(v, rvt));
+        if self.cx.is_dynamic(want) {
+            let wvt = self.cx.ty(want);
+            let out = Place::local(self.temp(wvt));
+            self.any_box_with(Operand::Copy(rp), ret, &out, true);
+            return Some(self.own_value(Operand::Copy(out), want));
+        }
+        let TyKind::Option(pty, _) = self.cx.kind(ret) else {
+            ice("a record's `[RECORD_GET]` without an option result");
+        };
+        let some = self.option_is_some(&rp, ret);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(some, yes, no);
+        self.switch_to(no);
+        self.panic_msg("TypeError: the record has no value at this key");
+        self.terminate(crate::vir::Terminator::Unreachable);
+        self.switch_to(yes);
+        let payload = self.some_payload(&rp, ret);
+        Some(self.own_value(Operand::Copy(payload), pty))
+    }
+
+    /// The method `name` of the record type `rty` (its definition, its owner's arguments and
+    /// its result), when the program has its body.
+    fn record_method(&mut self, rty: TyId, name: &str) -> Option<(hir::DefId, Vec<TyId>, TyId)> {
+        let TyKind::Adt(d, targs) = self.cx.kind(rty) else {
+            return None;
+        };
+        let full = format!("{}.{name}", self.cx.adt_def(d).name);
+        let i = self.cx.hir.defs.iter().position(|x| match x {
+            hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
+            _ => false,
+        })?;
+        let def = hir::DefId(i as u32);
+        if self.cx.hir.unchecked.contains(&def) {
+            return None;
+        }
+        let ret = self.cx.fn_def(def).ret;
+        let ret = self.cx.subst(ret, &targs);
+        Some((def, targs, ret))
     }
 
     /// `object[key] = value` where the keys' fields have different types and `value` is their

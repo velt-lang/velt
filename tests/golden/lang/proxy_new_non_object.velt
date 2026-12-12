@@ -1,0 +1,14 @@
+// `new Proxy(target, handler)` of a target that is no object (a number held as `any`) is Node's
+// `TypeError: Cannot create proxy with a non-object as target or handler`, which stops the program
+// here (Node reports it as uncaught). Before, the proxy was made and read as if the number were
+// an object (cloud review of #4767; #3917 lists making it reach a `catch`).
+function main(): void {
+  const t: any = 5;
+  console.log("before");
+  const p = new Proxy(t, {
+    get(o, k, r) {
+      return 1;
+    },
+  });
+  console.log("not reached", p);
+}
