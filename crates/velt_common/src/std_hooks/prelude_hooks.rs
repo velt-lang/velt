@@ -9,7 +9,7 @@
 //! one in std fails `velt_sema`'s test of the table.
 //! Not rows, on purpose: the prelude's exported functions sema also calls (`promiseResolve`,
 //! `typeIs`, …), API a program names itself; the backends' intrinsics std declares
-//! (`velt_rt_math_to_int32`, `velt_rt_math_clz32`), which are no definitions; and the hooks sema
+//! (`velt_math_to_int32`, `velt_math_clz32`), which are no definitions; and the hooks sema
 //! asks for only where the program has their module (`typedApplyList`, `tupleElements`, the
 //! frozen-write errors), whose absence means the program needs none. Kept apart from the rest of
 //! the table ([`super`]), which [`with_prelude_hooks`] gives on, with these rows after it, to
