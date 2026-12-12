@@ -1,0 +1,39 @@
+// The tuple form of `Promise.all` (#754) settles at the microtask Node's does, as the array form
+// does: its conversions add no reaction of their own. A rejection settles it at the first
+// rejected element's reaction.
+async function num(n: number): Promise<number> {
+  return n;
+}
+async function str(s: string): Promise<string> {
+  return s;
+}
+async function fail(): Promise<number> {
+  throw new Error("f");
+}
+async function main() {
+  const log: string[] = [];
+  const all = Promise.all([num(1), str("a"), 3]).then((r) => {
+    log.push("all " + r.join(","));
+  });
+  const same = Promise.all([num(1), num(2)]).then((r) => {
+    log.push("same " + r.join(","));
+  });
+  Promise.resolve()
+    .then(() => log.push("t1"))
+    .then(() => log.push("t2"))
+    .then(() => log.push("t3"))
+    .then(() => log.push("t4"));
+  await all;
+  await same;
+  const rejected = Promise.all([str("x"), fail(), num(5)]).catch((e) => {
+    log.push("rejected " + (e as Error).message);
+  });
+  Promise.resolve()
+    .then(() => log.push("u1"))
+    .then(() => log.push("u2"))
+    .then(() => log.push("u3"));
+  await rejected;
+  await new Promise((resolve) => setTimeout(resolve, 1));
+  console.log(log.join(" | "));
+}
+main();

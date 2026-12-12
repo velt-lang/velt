@@ -1,0 +1,302 @@
+//! `Promise.all([x0, …, xn])` over elements of different value types, or with values that are
+//! no promises (#754): the tuple form TypeScript gives it, `Promise<[V0, …, Vn], E0 | … | En>`;
+//! `Promise.race` of such elements: `Promise<V0 | … | Vn, E0 | … | En>`.
+//! Element `i` of type `Promise<Vi, Ei>` gives `Vi`; any other value `x` is `Promise.resolve(x)`,
+//! as `PerformPromiseAll` takes it; a `Promise<void>` gives `undefined`, its value in Node.
+//!
+//! The elements share the intrinsic of the array form through one slot type, the union `U` of
+//! their value types: each is converted to a `Promise<U, E>` and the result `U[]` back to the
+//! tuple, each element asserted to its own type. Both conversions are `promiseConvert`'s (the same
+//! promise in JS, no microtask of their own: `coerce_generic`), so the call settles as Node's.
+//! A literal whose elements are promises of one value type keeps the array form (`T[]`).
+
+use velt_common::Span;
+use velt_syntax::ast;
+
+use crate::body::{FnCx, Want};
+use crate::hir::{self, TyId, TyKind};
+
+/// The names the synthesized code gives its types (`TyEnv::locals`): no source can write them.
+fn value_name(i: usize) -> String {
+    format!("<all value {i}>")
+}
+const ERROR_NAME: &str = "<all error>";
+fn error_name(i: usize) -> String {
+    format!("<all error {i}>")
+}
+
+impl FnCx<'_, '_> {
+    /// `Promise.all(args)` in the tuple form (`Promise.race(args)` with `race`), when `args` is one array literal without spreads
+    /// whose elements the array form can't take (different value types, or values that are no
+    /// promises) and no array is expected. `None`: the array form checks the call.
+    pub(super) fn promise_all_tuple(
+        &mut self,
+        race: bool,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let [arg] = args else { return None };
+        let lit = super::object_builtins::strip_parens(arg);
+        let ast::ExprKind::Array(elems) = &lit.kind else {
+            return None;
+        };
+        if elems.is_empty()
+            || elems
+                .iter()
+                .any(|e| matches!(e.kind, ast::ExprKind::Spread(_)))
+        {
+            return None;
+        }
+        // An array expected (`const xs: number[] = await Promise.all([…])`) keeps the array form.
+        if let Some(e) = exp {
+            let core = self.cx.ty.promise_payload(e).unwrap_or(e);
+            if matches!(self.cx.ty.kind(core), TyKind::Array(_)) {
+                return None;
+            }
+        }
+        // Each element's value and error type, checked on its own (rolled back).
+        // Another value is `Promise.resolve(x)`'s (a `T | Promise<T>` gives a `T`, as `Awaited`).
+        let mut parts: Vec<(TyId, TyId, bool)> = vec![];
+        for e in elems {
+            let t = self.trial_type(e)?;
+            if let TyKind::Promise(v, err) = *self.cx.ty.kind(t) {
+                parts.push((v, err, true));
+                continue;
+            }
+            let resolved = self.trial_type(&promise_resolve(e))?;
+            let TyKind::Promise(v, err) = *self.cx.ty.kind(resolved) else {
+                return None;
+            };
+            parts.push((self.cx.widened(v), err, false));
+        }
+        let first = parts[0].0;
+        if parts.iter().all(|&(v, _, p)| p && v == first) {
+            return None;
+        }
+        let unit = self.cx.ty.unit;
+        let undefined = self.cx.ty.undefined();
+        let errs: Vec<TyId> = parts.iter().map(|p| p.1).collect();
+        let err = match errs.iter().all(|e| *e == self.cx.ty.never) {
+            true => self.cx.ty.never,
+            false => self.cx.error_union(&errs)?,
+        };
+        let marks = self.env.locals.len();
+        for (i, &(v, e, _)) in parts.iter().enumerate() {
+            let v = if v == unit { undefined } else { v };
+            self.env.locals.push((value_name(i), v));
+            self.env.locals.push((error_name(i), e));
+        }
+        self.env.locals.push((ERROR_NAME.into(), err));
+        let h = self.tuple_with_temps(race, elems, &parts, vec![], span);
+        self.env.locals.truncate(marks);
+        Some(h)
+    }
+
+    /// The elements from `bound.len()` on, each checked into a temporary in order (as the array
+    /// literal evaluates them), then the call over the temporaries: an element is checked on its
+    /// own, not against the slot's type.
+    fn tuple_with_temps(
+        &mut self,
+        race: bool,
+        elems: &[ast::Expr],
+        parts: &[(TyId, TyId, bool)],
+        bound: Vec<ast::Expr>,
+        span: Span,
+    ) -> hir::Expr {
+        let k = bound.len();
+        let Some(e) = elems.get(k) else {
+            let call = self.tuple_all_ast(race, &bound, parts, span);
+            return self.expr(&call, None, Want::Move);
+        };
+        let h = self.expr(e, None, Want::Move);
+        let at = e.span;
+        self.with_temp(&format!("<all item {k}>"), h, at, span, |s, p| {
+            let mut bound = bound;
+            bound.push(p.clone());
+            s.tuple_with_temps(race, elems, parts, bound, span)
+        })
+    }
+
+    /// `Promise.all([c0, …] as Promise<V0 | … , E>[]).<convert>((a) => [a[0] as V0, …])`, with
+    /// `ci` element `i` as a promise of its value (`Promise.resolve(x)`, or a `Promise<void>`
+    /// converted to one of `undefined`).
+    fn tuple_all_ast(
+        &mut self,
+        race: bool,
+        elems: &[ast::Expr],
+        parts: &[(TyId, TyId, bool)],
+        span: Span,
+    ) -> ast::Expr {
+        let syn = |kind| ast::Expr {
+            id: ast::NodeId(u32::MAX),
+            kind,
+            span,
+        };
+        let ident = |name: &str| ast::Ident {
+            name: name.into(),
+            span,
+        };
+        let named = |name: &str| ast::TypeExpr {
+            kind: ast::TypeExprKind::Named {
+                path: vec![ident(name)],
+                args: vec![],
+            },
+            span,
+        };
+        let member = |object: ast::Expr, prop: &str| {
+            syn(ast::ExprKind::Member {
+                object: Box::new(object),
+                prop: ident(prop),
+                optional: false,
+            })
+        };
+        let call = |callee: ast::Expr, args: Vec<ast::Expr>| {
+            syn(ast::ExprKind::Call {
+                callee: Box::new(callee),
+                type_args: vec![],
+                args,
+                optional: false,
+            })
+        };
+        let unit = self.cx.ty.unit;
+        let converted: Vec<ast::Expr> = (elems.iter().zip(parts))
+            .enumerate()
+            .map(|(i, (e, &(v, _, promise)))| match (promise, v == unit) {
+                // Checked as its own promise type first (no hint of the slot's union).
+                (false, _) => syn(ast::ExprKind::Cast {
+                    expr: Box::new(promise_resolve(e)),
+                    ty: ast::TypeExpr {
+                        kind: ast::TypeExprKind::Named {
+                            path: vec![ident("Promise")],
+                            args: vec![named(&value_name(i)), named(&error_name(i))],
+                        },
+                        span,
+                    },
+                }),
+                // `undefined` for a `Promise<void>`'s value, through the conversion.
+                (true, true) => {
+                    let arrow = syn(ast::ExprKind::Arrow {
+                        type_params: vec![],
+                        params: vec![],
+                        ret: Some(named(&value_name(i))),
+                        throws: None,
+                        body: ast::ArrowBody::Expr(Box::new(syn(ast::ExprKind::Lit(
+                            ast::Lit::Undefined,
+                        )))),
+                        is_async: false,
+                    });
+                    call(
+                        member(e.clone(), super::promise_then::CONVERT_THEN),
+                        vec![arrow],
+                    )
+                }
+                (true, false) => e.clone(),
+            })
+            .collect();
+        let union = ast::TypeExpr {
+            kind: ast::TypeExprKind::Union(
+                (0..parts.len()).map(|i| named(&value_name(i))).collect(),
+            ),
+            span,
+        };
+        let slot = ast::TypeExpr {
+            kind: ast::TypeExprKind::Named {
+                path: vec![ident("Promise")],
+                args: vec![union.clone(), named(ERROR_NAME)],
+            },
+            span,
+        };
+        let slots = syn(ast::ExprKind::Cast {
+            expr: Box::new(syn(ast::ExprKind::Array(converted))),
+            ty: ast::TypeExpr {
+                kind: ast::TypeExprKind::Array(Box::new(slot)),
+                span,
+            },
+        });
+        // `Promise.race`: the slot type is the result, `Promise<V0 | … | Vn, E>`.
+        if race {
+            return call(
+                member(syn(ast::ExprKind::Ident(ident("Promise"))), "race"),
+                vec![slots],
+            );
+        }
+        let all = call(
+            member(syn(ast::ExprKind::Ident(ident("Promise"))), "all"),
+            vec![slots],
+        );
+        let a = ident("<all values>");
+        let unit = self.cx.ty.unit;
+        let items = (0..parts.len())
+            .map(|i| {
+                // A `Promise<void>`'s value is `undefined`.
+                if parts[i].0 == unit {
+                    return syn(ast::ExprKind::Lit(ast::Lit::Undefined));
+                }
+                let read = syn(ast::ExprKind::Index {
+                    object: Box::new(syn(ast::ExprKind::Ident(a.clone()))),
+                    more: vec![],
+                    index: Box::new(syn(ast::ExprKind::Lit(ast::Lit::Int {
+                        value: i as u128,
+                        suffix: None,
+                    }))),
+                    optional: false,
+                });
+                syn(ast::ExprKind::Cast {
+                    expr: Box::new(read),
+                    ty: named(&value_name(i)),
+                })
+            })
+            .collect();
+        let tuple = ast::TypeExpr {
+            kind: ast::TypeExprKind::Tuple(
+                (0..parts.len()).map(|i| named(&value_name(i))).collect(),
+            ),
+            span,
+        };
+        let unpack = syn(ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![ast::ArrowParam {
+                name: a,
+                pattern: None,
+                ty: Some(ast::TypeExpr {
+                    kind: ast::TypeExprKind::Array(Box::new(union)),
+                    span,
+                }),
+                default: None,
+                optional: false,
+                rest: false,
+            }],
+            ret: Some(tuple),
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(syn(ast::ExprKind::Array(items)))),
+            is_async: false,
+        });
+        call(member(all, super::promise_then::CONVERT_THEN), vec![unpack])
+    }
+}
+
+/// `Promise.resolve(e)`, at `e`'s span.
+fn promise_resolve(e: &ast::Expr) -> ast::Expr {
+    let span = e.span;
+    let syn = |kind| ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind,
+        span,
+    };
+    let ident = |name: &str| ast::Ident {
+        name: name.into(),
+        span,
+    };
+    let callee = syn(ast::ExprKind::Member {
+        object: Box::new(syn(ast::ExprKind::Ident(ident("Promise")))),
+        prop: ident("resolve"),
+        optional: false,
+    });
+    syn(ast::ExprKind::Call {
+        callee: Box::new(callee),
+        type_args: vec![],
+        args: vec![e.clone()],
+        optional: false,
+    })
+}
