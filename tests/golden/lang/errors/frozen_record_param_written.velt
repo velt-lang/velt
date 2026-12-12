@@ -1,0 +1,9 @@
+// As `frozen_record_view_written`, through a record parameter: the caller may pass a view of the
+// frozen object.
+const frozen = Object.freeze({ a: 1 });
+const seen: any = frozen;
+function put(r: Record<string, any>, k: string): void {
+  r[k] = 2;
+}
+put(seen as Record<string, any>, "a");
+console.log(frozen.a);

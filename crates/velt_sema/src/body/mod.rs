@@ -65,6 +65,7 @@ mod for_map_held;
 mod forward_consts;
 mod forward_trials;
 mod frame;
+pub(crate) mod fresh_records;
 mod gated;
 mod generated_bodies;
 mod generators;

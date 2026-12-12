@@ -88,6 +88,7 @@ impl FnCx<'_, '_> {
                 as_value,
             );
         }
+        let before = self.cx.object_copies.writes.len();
         let key = match &strip(target).kind {
             ast::ExprKind::Member { prop, .. } => {
                 self.note_dynamic_write(&prop.name, prop.span);
@@ -108,6 +109,14 @@ impl FnCx<'_, '_> {
             },
             _ => return (self.error_expr(span), false),
         };
+        // Through a local holding only new records, it reaches no other object (`fresh_records`):
+        // the write noted at the member's name or the key.
+        let at = match &strip(target).kind {
+            ast::ExprKind::Member { prop, .. } => prop.span,
+            ast::ExprKind::Index { index, .. } => index.span,
+            _ => span,
+        };
+        self.defer_writes_through(&obj, before, at);
         // Used as a value, the receiver and key are bound first: JavaScript evaluates them
         // before the right-hand side, which may replace the object the receiver names.
         let mut stmts = vec![];

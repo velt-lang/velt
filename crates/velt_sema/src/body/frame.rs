@@ -24,6 +24,13 @@ pub(crate) struct Frame {
     /// The `let`s declared without a value (`let x;`): read before an assignment they are
     /// unassigned (`crate::moves`), which a `catch` of a `TypeError` may reach (`expr::catch_any`).
     pub unset_lets: rustc_hash::FxHashSet<LocalId>,
+    /// Keyed writes through a record local of this body, which may be writes through views
+    /// (`expr/record_call.rs` `note_view_write`): published once the body is checked, but those
+    /// through a local holding only new records (`body::fresh_records`).
+    pub view_writes: Vec<(LocalId, crate::object_copies::Write)>,
+    /// The body's end publishes `view_writes` (a declared function's or a closure's frame);
+    /// elsewhere each is published at once.
+    pub defers_view_writes: bool,
     pub kinds: Vec<LocalKind>,
     pub scopes: Vec<Scope>,
     pub loops: Vec<LoopCx>,
@@ -342,6 +349,8 @@ impl Frame {
             locals: vec![],
             arrow_consts: Default::default(),
             unset_lets: Default::default(),
+            view_writes: vec![],
+            defers_view_writes: false,
             kinds: vec![],
             scopes: vec![Scope::default()],
             loops: vec![],

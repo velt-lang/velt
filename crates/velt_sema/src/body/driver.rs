@@ -588,6 +588,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     let assigned = super::assigned::assigned_by_closures(&body.stmts, defaults);
     frame.closure_assigned = super::closure_assigned::owned(assigned);
+    frame.defers_view_writes = true;
     let decided = cx.literal_types.get(&def).cloned().unwrap_or_default();
     let mut fcx = FnCx::new(cx, f.module, env, frame);
     fcx.literal.decided = decided;
@@ -653,6 +654,8 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.rec_frame_scopes();
     fcx.finish_using_shares();
     fcx.note_refused_facts(diags_before);
+    let pending = std::mem::take(&mut fcx.f.view_writes);
+    super::fresh_records::publish(fcx.cx, &mut block, pending);
     let frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
     let found = fcx.literal_take();
     cx.literal_found.insert(def, found);

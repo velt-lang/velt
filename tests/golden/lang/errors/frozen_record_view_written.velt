@@ -1,0 +1,14 @@
+// As `frozen_dynamic_key_written`, through a record local that holds a view of the frozen object
+// as well as new records: the write may reach the frozen object, which Node refuses.
+const frozen = Object.freeze({ a: 1 });
+const seen: any = frozen;
+function pick(n: number): Record<string, any> {
+  let r: Record<string, any> = {};
+  if (n > 0) {
+    r = seen as Record<string, any>;
+  }
+  const k = "a";
+  r[k] = 2;
+  return r;
+}
+console.log(JSON.stringify(pick(1)));

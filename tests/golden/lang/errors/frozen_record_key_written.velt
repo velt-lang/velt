@@ -1,0 +1,10 @@
+// A write through a local that holds only a new record, whose key's expression writes the frozen
+// object through `any`: that write is still refused, as Node refuses it.
+const frozen = Object.freeze({ a: 1 });
+const seen: any = frozen;
+function fill(): any {
+  const bag: any = Object.create(null);
+  bag[(seen.a = 2, "k")] = 1;
+  return bag;
+}
+console.log(JSON.stringify(fill()));

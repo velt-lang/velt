@@ -205,7 +205,10 @@ impl FnCx<'_, '_> {
             || method == velt_common::std_key!(record_delete)
         {
             self.note_record_write(obj.ty, span);
+            // Through a local holding only new records, it reaches no view (`fresh_records`).
+            let before = self.cx.object_copies.writes.len();
             self.note_view_write(obj.ty, &key, span);
+            self.defer_writes_through(&obj, before, span);
         }
         let obj = self.unview(obj);
         let (mut def, mut slots, mut recv_ty, mut vslot) = self.record_method(obj.ty, method);

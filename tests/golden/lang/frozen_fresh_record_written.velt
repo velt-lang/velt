@@ -1,0 +1,50 @@
+// A program that converts an `Object.freeze` result to `any` and to a record, and writes records
+// of `any` by keys known only at run time (#379): the writes go through locals that only ever
+// hold records the function makes (`{}`, or `null` first), so they reach no frozen object, and
+// the program compiles, as in Node. Writes through other records stay refused (the
+// `errors/frozen_record_*` goldens).
+const frozen = Object.freeze({ aborted: false, reason: "none" });
+const seen: any = frozen;
+const viewed: Record<string, any> = seen as Record<string, any>;
+function fill(src: Record<string, any>): Record<string, any> | null {
+  let out: Record<string, any> | null = null;
+  for (const k in src) {
+    if (!out) out = {};
+    out[k] = src[k];
+  }
+  return out;
+}
+function merged(a: Record<string, any>, b: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = { ...a };
+  for (const k in b) {
+    out[k] = b[k];
+  }
+  delete out["drop"];
+  return out;
+}
+const tags = (names: string[]): Record<string, any> => {
+  let t: Record<string, any> = {};
+  for (const n of names) {
+    t[n] = true;
+  }
+  t = { ...t, count: names.length };
+  return t;
+};
+function tagged(tag: string, p: unknown): unknown {
+  return { [tag]: p };
+}
+const key = "top";
+const top: unknown = { [key]: 1 };
+function bagOf(names: string[]): any {
+  const bag: any = Object.create(null);
+  for (const n of names) {
+    bag[n] = n.length;
+  }
+  bag.total = names.length;
+  return bag;
+}
+console.log(JSON.stringify(fill({ a: 1, b: "x" })), JSON.stringify(fill({})));
+console.log(JSON.stringify(merged({ a: 1, drop: 0 }, { b: 2 })), JSON.stringify(tags(["p", "q"])));
+console.log(JSON.stringify(tagged("t", 1)), JSON.stringify(top));
+console.log(JSON.stringify(bagOf(["ab", "c"])));
+console.log(seen.aborted, viewed.reason, Object.isFrozen(frozen));

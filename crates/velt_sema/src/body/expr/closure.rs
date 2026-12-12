@@ -295,6 +295,7 @@ impl FnCx<'_, '_> {
         let sort_cmp = !sorts.is_last() && sorts.sort_cmps.contains(&span);
         frame.tdz_kept =
             !sort_cmp && declared_err.is_some_and(|t| self.allows_no_reference_error(t));
+        frame.defers_view_writes = true;
         let saved = std::mem::replace(&mut self.f, frame);
         self.outer.push(saved);
         if let Some((g, m, _)) = member {
@@ -401,6 +402,7 @@ impl FnCx<'_, '_> {
         block.stmts.splice(0..0, late);
         let peers = self.group_peer_lets(&frame, span);
         block.stmts.splice(0..0, peers);
+        crate::body::fresh_records::publish(self.cx, &mut block, frame.view_writes.clone());
         if is_async {
             // A captured generator is checked once it is known whether the closure stays on
             // its task (`ownership::local_async`).

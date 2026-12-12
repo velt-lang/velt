@@ -1,0 +1,15 @@
+// As `frozen_record_view_written`, through a record local a closure captures: the closure may
+// give it another record.
+const frozen = Object.freeze({ a: 1 });
+const seen: any = frozen;
+function pick(n: number): Record<string, any> {
+  let r: Record<string, any> = {};
+  const swap = (): void => {
+    r = seen as Record<string, any>;
+  };
+  if (n > 0) swap();
+  const k = "a";
+  r[k] = 2;
+  return r;
+}
+console.log(JSON.stringify(pick(1)));

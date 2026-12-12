@@ -1,0 +1,14 @@
+// As `frozen_record_view_written`, through an `any` local that holds a new record and then the
+// frozen object: the write may reach it, which Node refuses.
+const frozen = Object.freeze({ a: 1 });
+const seen: any = frozen;
+function pick(n: number): any {
+  let bag: any = Object.create(null);
+  if (n > 0) {
+    bag = seen;
+  }
+  const k = "a";
+  bag[k] = 2;
+  return bag;
+}
+console.log(JSON.stringify(pick(1)));
