@@ -258,6 +258,9 @@ pub(crate) fn emit_unit_capped(
         let _ = writeln!(out, "attributes {group} = {{ {} }}", kind.function_attrs());
     }
     out.push_str(&kept_wrappers(program, unit));
+    if let Some(entry) = wasm_entry(program, unit, target) {
+        out.push_str(&entry);
+    }
     if let Some(debug) = debug {
         out.push_str(&debug.finish(target));
     }
@@ -290,6 +293,24 @@ fn kept_wrappers(program: &vir::Program, unit: &Unit) -> String {
         kept.len(),
         kept.join(", ")
     )
+}
+
+/// On WebAssembly, the name the start of a module calls the program's `velt_main` by, in the unit
+/// that defines it: wasi-libc's `_start` calls `__main_void` and exits with what it returns, and
+/// the JS glue calls the export `velt_start`. A native program's entry object calls `velt_main`
+/// itself (velt_codegen_cl `entry.rs`).
+fn wasm_entry(program: &vir::Program, unit: &Unit, target: &Target) -> Option<String> {
+    use crate::target::Os;
+    let name = match target.os {
+        Os::Wasi => "__main_void",
+        Os::WasmBrowser => "velt_start",
+        _ => return None,
+    };
+    let main = |f: &vir::Function| f.symbol == "velt_main" && f.linkage == Linkage::Export;
+    let index = program.funcs.iter().position(main)?;
+    unit.defines
+        .contains(&index)
+        .then(|| format!("@{name} = dso_local alias i32 (), ptr @\"velt_main\"\n"))
 }
 
 fn unit_defines_main(program: &vir::Program, unit: &Unit) -> bool {

@@ -145,7 +145,7 @@ impl FnCx<'_, '_> {
             let array = synth(ast::ExprKind::Array(parts), span);
             // std code doesn't load the hook (std/prelude/global/tuple_elements.velt).
             let tuple_elements_hook = velt_common::std_hook!(tuple_elements);
-            let loaded = lw.cx.std_def(tuple_elements_hook).is_some();
+            let loaded = lw.cx.loads_fn(tuple_elements_hook);
             let live = match (prop.name.as_str(), args.len()) {
                 _ if elems == 0 || !loaded => None,
                 ("reduce", 1) => Some("reduceFirst"),

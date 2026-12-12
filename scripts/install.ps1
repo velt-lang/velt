@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $Dist = (Resolve-Path $Dist).Path
-foreach ($f in @("bin/velt.exe", "bin/velt-launcher.exe", "lib/velt_rt.lib")) {
+foreach ($f in @("bin/velt.exe", "bin/velt-launcher.exe", "lib/velt_support.lib")) {
     if (-not (Test-Path (Join-Path $Dist $f) -PathType Leaf)) {
         throw "$Dist is not a Velt dist directory (missing $f)"
     }

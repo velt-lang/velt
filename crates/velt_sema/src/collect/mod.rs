@@ -196,6 +196,8 @@ fn collect_added_in(cx: &mut Ctx, ms: &[usize], unit: Option<bool>) -> Added {
         cx.bodies_ok = false;
     }
     declare::declare_added(cx, ms, &mut items);
+    // An interface made of the added ones is filled once they are flattened, as at first.
+    cx.unflattened_synth_ifaces();
     // A utility type in a field type asks for fields while shapes are being resolved.
     cx.shapes_done = false;
     collect_items(cx, &items, from);

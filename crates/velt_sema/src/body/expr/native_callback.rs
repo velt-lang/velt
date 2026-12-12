@@ -43,6 +43,14 @@ impl crate::ctx::Ctx<'_> {
         self.is_ptr_to(t, C_STR_TARGET)
     }
 
+    /// Is `t` a `CStr` or `CStr | null`, whose Velt side takes a `string` copy (or `null`)?
+    pub(crate) fn is_c_str_or_null(&self, t: TyId) -> bool {
+        match self.ty.kind(t) {
+            TyKind::Option(inner, _) => self.is_c_str(*inner),
+            _ => self.is_c_str(t),
+        }
+    }
+
     fn is_ptr_to(&self, t: TyId, target: &str) -> bool {
         match self.ty.kind(t) {
             TyKind::Ptr(p) => match self.ty.kind(*p) {
@@ -54,11 +62,18 @@ impl crate::ctx::Ctx<'_> {
     }
 
     /// The type a Velt function takes where a C function type `F` has parameter type `t`: a
-    /// `string` for a `CStr` (copied before the call), else `t` itself.
-    pub(crate) fn c_param_in_velt(&self, t: TyId) -> TyId {
-        match self.is_c_str(t) {
-            true => self.ty.str_,
-            false => t,
+    /// `string` for a `CStr` (copied before the call), `string | null` for a `CStr | null`, else
+    /// `t` itself.
+    pub(crate) fn c_param_in_velt(&mut self, t: TyId) -> TyId {
+        if self.is_c_str(t) {
+            return self.ty.str_;
+        }
+        match *self.ty.kind(t) {
+            TyKind::Option(inner, n) if self.is_c_str(inner) => {
+                let s = self.ty.str_;
+                self.ty.option_of(s, n)
+            }
+            _ => t,
         }
     }
 }
@@ -173,7 +188,7 @@ impl FnCx<'_, '_> {
         *checked = true;
         let (any, capacity, bytes) = self.native_callback_options(options)?;
         // The ring's bytes for queued calls' `CStr` copies: none where `F` takes none.
-        let strings = params.iter().any(|&t| self.cx.is_c_str(t));
+        let strings = params.iter().any(|&t| self.cx.is_c_str_or_null(t));
         let bytes = match strings {
             true => bytes,
             false => self.mk(H::Lit(Lit::Int(0)), self.cx.ty.usize, written.span),

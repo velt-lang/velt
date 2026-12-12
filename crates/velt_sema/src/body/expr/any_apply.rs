@@ -40,7 +40,7 @@ impl FnCx<'_, '_> {
             return false;
         }
         let typed = velt_common::std_hook!(typed_apply_list);
-        self.f.catch_depth > 0 || self.cx.prelude_fn(typed).is_some()
+        self.f.catch_depth > 0 || self.cx.loads_fn(typed)
     }
 
     /// `recv.apply(args)` with the list read first.
@@ -97,7 +97,7 @@ impl FnCx<'_, '_> {
         let caught = self.f.catch_depth > 0;
         // A typed array's elements (`any` reads none yet), in a program that has them.
         let typed = velt_common::std_hook!(typed_apply_list);
-        let list = if self.cx.prelude_fn(typed).is_some() {
+        let list = if self.cx.loads_fn(typed) {
             let list = if self.uses_proxy() {
                 let callee = f.clone();
                 self.with_temp("<list>", list, span, span, |lw, v| {

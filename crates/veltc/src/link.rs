@@ -314,7 +314,7 @@ mod tests {
     /// hook object failed with undefined `__aarch64_cas4_acq`).
     #[test]
     fn links_against_the_shared_runtime_get_the_static_one_last() {
-        let archive = || Some(PathBuf::from("/t/libvelt_rt.a"));
+        let archive = || Some(PathBuf::from("/t/libvelt_support.a"));
         for (target, shared) in [
             ("aarch64-unknown-linux-gnu", "/t/libvelt_rt_shared.so"),
             ("x86_64-unknown-linux-gnu", "/t/libvelt_rt_shared.so"),
@@ -328,7 +328,10 @@ mod tests {
         // The static runtime has mimalloc and the helpers itself.
         let never = || -> Option<PathBuf> { panic!("no archive is looked up") };
         let arm = "aarch64-unknown-linux-gnu";
-        assert_eq!(helpers_lib(arm, Path::new("/t/libvelt_rt.a"), never), None);
+        assert_eq!(
+            helpers_lib(arm, Path::new("/t/libvelt_support.a"), never),
+            None
+        );
     }
 
     #[test]

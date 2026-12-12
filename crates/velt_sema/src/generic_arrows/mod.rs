@@ -88,6 +88,7 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
             path: m.path.clone(),
             is_std: m.is_std,
             is_dependency: m.is_dependency,
+            extra: m.extra,
             file: m.file,
             ast: ast::Module {
                 items: (m.ast.items.iter().enumerate())
@@ -266,6 +267,7 @@ mod tests {
             path: "main".into(),
             is_std: false,
             is_dependency: false,
+            extra: false,
             file: FileId(0),
             ast,
             imports: vec![],
@@ -325,6 +327,7 @@ mod tests {
                 path: "main".into(),
                 is_std: false,
                 is_dependency: false,
+                extra: false,
                 file: FileId(0),
                 ast,
                 imports: vec![],

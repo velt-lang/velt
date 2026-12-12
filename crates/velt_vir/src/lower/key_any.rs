@@ -28,13 +28,52 @@ enum AnyKey {
 const SYM_PLAIN: &str = "TypeError: a symbol key in a generic key access of a value that is not a proxy is not supported yet (#924)";
 
 impl FnLower<'_, '_> {
-    /// `object[key]` with `object` an `any`: the member the key names, read through `any`.
+    /// `object[key]` with `object` an `any`: the member the key names, read through `any`. A
+    /// proxy's `get` trap's error goes where an `any`'s read sends it only where velt_sema
+    /// counted it, as for a typed proxy's field read (`proxy_field_src`); elsewhere the read
+    /// runs in the slot, where it is uncaught.
     pub(super) fn key_read_any(
         &mut self,
         object: &hir::Expr,
         key: &hir::Expr,
         ty: TyId,
     ) -> Operand {
+        let routes = self.key_routes(velt_common::std_key!(proxy_get));
+        let v = self.key_read_in(object, key, ty);
+        self.proxy_routes = routes;
+        v
+    }
+
+    /// `object[key] = value` with `object` an `any`: the write through `any`, a trap's error
+    /// routed as [`key_read_any`](Self::key_read_any)'s.
+    pub(super) fn key_write_any(
+        &mut self,
+        object: &hir::Expr,
+        key: &hir::Expr,
+        value: &hir::Expr,
+    ) -> Operand {
+        let routes = self.key_routes(velt_common::std_key!(proxy_set));
+        let v = self.key_write_in(object, key, value);
+        self.proxy_routes = routes;
+        v
+    }
+
+    /// Before a generic key access of an `any` running the `Proxy` method `name`: whether this
+    /// body routes proxy errors (given back to restore), turned off for this access where
+    /// velt_sema did not count the method's errors here.
+    fn key_routes(&mut self, name: &str) -> bool {
+        let routes = self.proxy_routes;
+        if routes {
+            if let Some((_, r)) = self.proxy_method_ready(name) {
+                if r.throws.is_some() && !self.trap_error_goes(r.throws) {
+                    self.proxy_routes = false;
+                }
+            }
+        }
+        routes
+    }
+
+    fn key_read_in(&mut self, object: &hir::Expr, key: &hir::Expr, ty: TyId) -> Operand {
         let fty = self.sub(ty);
         let (data, desc) = self.any_receiver(object);
         let k = self.any_key(key);
@@ -70,13 +109,7 @@ impl FnLower<'_, '_> {
         self.own_value(Operand::Copy(Place::local(out)), fty)
     }
 
-    /// `object[key] = value` with `object` an `any`: the write through `any`.
-    pub(super) fn key_write_any(
-        &mut self,
-        object: &hir::Expr,
-        key: &hir::Expr,
-        value: &hir::Expr,
-    ) -> Operand {
+    fn key_write_in(&mut self, object: &hir::Expr, key: &hir::Expr, value: &hir::Expr) -> Operand {
         let (data, desc) = self.any_receiver(object);
         match self.any_key(key) {
             AnyKey::Str(a) => self.any_set_named(&data, &desc, SetKey::Str(a), value),

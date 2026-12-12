@@ -1,0 +1,72 @@
+// The traps each operation on a proxy typed as a record runs, in Node's order.
+
+const log: string[] = [];
+const h: ProxyHandler<any> = {
+  get(t: any, k: any, r: any): any {
+    log.push("get " + String(k));
+    return Reflect.get(t, k);
+  },
+  set(t: any, k: any, v: any): boolean {
+    log.push("set " + String(k));
+    t[k] = v;
+    return true;
+  },
+  has(t: any, k: any): boolean {
+    log.push("has " + String(k));
+    return k in t;
+  },
+  deleteProperty(t: any, k: any): boolean {
+    log.push("del " + String(k));
+    return delete t[k];
+  },
+  ownKeys(t: any): (string | symbol)[] {
+    log.push("ownKeys");
+    return Reflect.ownKeys(t);
+  },
+  getOwnPropertyDescriptor(t: any, k: any): any {
+    log.push("gopd " + String(k));
+    return Reflect.getOwnPropertyDescriptor(t, k);
+  },
+};
+const raw: Record<string, any> = { a: 1, b: "x" };
+const p: Record<string, any> = new Proxy(raw, h);
+
+function show(l: string) {
+  console.log(l, log.join(","));
+  log.length = 0;
+}
+
+console.log(p.a, p["b"], p.zz);
+show("read");
+p.c = 3;
+p["d"] = 4;
+show("write");
+console.log(p.a, raw.a, raw.c);
+show("after");
+console.log("a" in p, "q" in p);
+show("in");
+console.log(Object.hasOwn(p, "a"));
+show("own");
+delete p.c;
+show("del");
+console.log(Object.keys(p));
+show("keys");
+console.log(Object.values(p));
+show("values");
+console.log(Object.entries(p));
+show("entries");
+console.log(JSON.stringify(p));
+show("json");
+Object.assign(p, { e: 5, f: 6 });
+show("assign");
+const c = { ...p };
+show("spread");
+console.log(c);
+const n: any = p;
+console.log(n === p, n.a);
+show("any");
+p.x ??= 7;
+show("nullish");
+console.log(p?.a, p.x ?? 0);
+show("opt");
+console.log(raw);

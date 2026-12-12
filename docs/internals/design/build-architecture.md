@@ -191,6 +191,29 @@ those functions miss a cache. The default-filling methods the program adds to st
 the program's definitions in std's modules, so a std object cache must not take them for std's
 own.
 
+Std's implementations of interfaces by the classes given the slot call the method itself; they
+get entries that dispatch through it (`program_slots::dispatch_impls`), as a whole-program check
+makes them.
+
+Some of std's bodies are the program's: what they do depends on its classes, on what its code
+throws or on a global it may not have. The app's stage checks those its code reaches again, for
+the program (`units/glue.rs`), from the source the unit keeps of them, and every pass that skips
+std's bodies takes them in (`Ctx::of_unit`):
+- a dispatch over the program's classes (`String(x)` of an `any`, `x.constructor`, `speciesNew`)
+  and a call through `any` std makes for the program (`glue_bodies`);
+- a function with a `catch` whose `try` calls what the program makes throw more
+  (`throws/std_callers.rs`, found by inference, checked again in the next round);
+- one that asked whether the program has `Proxy` (`Summaries::proxy_bodies`), for a program that
+  doesn't: std's unit holds `Proxy`, so std's stage is told yes.
+
+Which std modules a program has is the load's answer. A check by units holds all of std, so a
+module the program's own load doesn't reach is marked (`SourceModule::extra`): by the loader when
+std's files are loaded as extra roots, by the driver on its stubs. A global loaded on demand
+(`Proxy`, functions with a `this`, typed arrays) that the program doesn't name is not there for
+it: the walk loads no such module unless live code reaches it, `Ctx::loads_def` says so to the
+checks that ask, and in the program built the functions and constants of the modules not loaded
+are absent (`hir::Def::Absent`) and their classes have no values (`AdtDef::absent`).
+
 Other writes are still counted: #3543's other sites.
 
 #### std's unit without std's files parsed

@@ -17,11 +17,11 @@ export declare function recordViewIs<K, V>(r: Record<K, V>): bool;
 
 /** The view `r`'s source's own entry `key`, or `undefined` (through `any`). */
 @intrinsic
-export declare function recordViewGet<K, V>(r: Record<K, V>, key: K): V | undefined;
+export declare function recordViewGet<K, V, J>(r: Record<K, V>, key: J): V | undefined;
 
 /** Whether the view `r`'s source has the own key `key`. */
 @intrinsic
-export declare function recordViewHas<K, V>(r: Record<K, V>, key: K): bool;
+export declare function recordViewHas<K, V, J>(r: Record<K, V>, key: J): bool;
 
 /** Whether `key` is `in` the view `r`'s source: an own key or one it inherits (a class's method). */
 @intrinsic
@@ -29,15 +29,16 @@ export declare function recordViewIn<K, V>(r: Record<K, V>, key: K): bool;
 
 /** `value` written to the view `r`'s source under `key` (a `TypeError` where it can't hold it). */
 @intrinsic
-export declare function recordViewSet<K, V>(r: Record<K, V>, key: K, value: Owned<V>);
+export declare function recordViewSet<K, V, J>(r: Record<K, V>, key: J, value: Owned<V>);
 
 /** `key` deleted from the view `r`'s source. */
 @intrinsic
-export declare function recordViewDelete<K, V>(r: Record<K, V>, key: K);
+export declare function recordViewDelete<K, V, J>(r: Record<K, V>, key: J);
 
-/**
- * A view's mirror entries for the keys of `other` written to its source (a spread or
- * `Object.assign` of `other` into the view).
- */
+/** `Object.keys` of the view `r`'s source. */
 @intrinsic
-export declare function recordViewFlush<K, V>(r: Record<K, V>, other: Record<K, V>);
+export declare function recordViewKeys<K, V>(r: Record<K, V>): string[];
+
+/** Whether the view `r`'s source is a proxy: its traps take the symbol keys too. */
+@intrinsic
+export declare function recordViewProxy<K, V>(r: Record<K, V>): bool;

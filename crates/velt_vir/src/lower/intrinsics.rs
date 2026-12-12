@@ -661,7 +661,8 @@ impl FnLower<'_, '_> {
                 | I::RecordViewIn
                 | I::RecordViewSet
                 | I::RecordViewDelete
-                | I::RecordViewFlush,
+                | I::RecordViewKeys
+                | I::RecordViewProxy,
                 _,
             ) => self.record_view_intrinsic(i, args, ty),
             (

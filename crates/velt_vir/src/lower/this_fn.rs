@@ -29,12 +29,10 @@ impl super::Cx<'_> {
 impl FnLower<'_, '_> {
     /// The type of `ThisFn`, when the program has it.
     fn this_fn_ty(&mut self) -> Option<TyId> {
-        let d = self
-            .cx
-            .hir
-            .defs
-            .iter()
-            .position(|d| matches!(d, hir::Def::Adt(a) if a.name == STD_THIS_FN))?;
+        let d =
+            self.cx.hir.defs.iter().position(
+                |d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == STD_THIS_FN),
+            )?;
         Some(self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![])))
     }
 

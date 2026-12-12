@@ -579,6 +579,10 @@ fn part_holds_shared(cx: &mut Ctx, p: TyId, depth: u32) -> bool {
 
 /// The classes extending class `d`, directly or not.
 pub(super) fn subclasses(cx: &mut Ctx, d: DefId) -> Vec<DefId> {
+    if cx.subclasses.is_none() && cx.units_stage == crate::units::Stage::App {
+        crate::body::lazy_std::prepare_walk(cx);
+        cx.subclasses = Some(crate::ownership::local_async::subclass_map(cx));
+    }
     if cx.subclasses.is_none() {
         let mut map: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
         let base_of = |cx: &Ctx, c: DefId| {

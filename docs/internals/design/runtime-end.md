@@ -73,20 +73,13 @@ It goes when `crates/velt_rt/src` has nothing left to build.
 
 ### `velt_rt_wasm`: 8 exported functions of its own
 
-`velt_rt_wasm` also compiles 4 of velt_rt's files in by `#[path]`: `bytes.rs` (byte arrays),
-`freed.rs`, `mem.rs` (memory) and `str/mod.rs` (the string value's layout, which its output
-reads). Their exports leave with the native tracks above. `HostRef`'s release
+`velt_rt_wasm` also compiles 2 of velt_rt's files in by `#[path]`: `mem.rs` (memory) and
+`bytes.rs`, whose limit on an array's length it checks. Their exports leave with the native tracks above. `HostRef`'s release
 and clone and the exports the JS glue converts host functions' values with are std code
 (std/host/rt.velt). The executor, files, sockets, cell checks and catching are std's on
 WebAssembly too, and so are a `Mutex`'s and an `RwLock`'s locks and read mode (#4079). Its own
-files (`crates/velt_common/tests/runtime_exports.txt` lists the same 8):
-
-| File | Exports | Leaves with |
-|---|---:|---|
-| `io.rs` (as velt_rt's output was) | 5 | F1 |
-| `panic.rs` (`velt_rt_exit`) | 1 | M3 |
-| `entry.rs` (`__main_void` for WASI's `_start`, `velt_start` for the JS glue) | 2 | kept as std code: M5 |
-| `host_turn.rs`, `platform.rs` (the JS host's `velt.done`, the host services) | 0 | kept as std code: M5 |
+files, `panic.rs` and `platform.rs` (the allocator's failures), export nothing and leave with
+`mem.rs` (M5).
 
 The executor (`task/`), the file system (`fs/`, F2), the TCP stubs (`net.rs`), the catch helpers
 of `panic.rs` (I), `cell_owner.rs` (G2), `host.rs` (#4578), the throw slot, the top-level `await`
@@ -228,23 +221,27 @@ before a shared library comes back.
 
 ### mimalloc without velt_rt
 
-`libmimalloc-sys` builds mimalloc from C as part of velt_rt's Cargo build. Without velt_rt, a
-build script compiles it: `libmimalloc-sys`'s own, which veltc gets once it names mimalloc as
-`velt`'s allocator, or a small non-runtime crate whose build script only compiles C. Either way
-`cargo build --workspace` alone gives a checkout a working `velt run`, and mimalloc is compiled
-once per Cargo build, never per Velt build. The library goes where velt_link finds the runtime
-library today (`find_runtime_lib`, `$VELT_RT_LIB`), as `libmimalloc.a` (`mimalloc.lib` on
-Windows); the packaging scripts build it for the toolchain's cross targets. `velt` and programs
-use one pinned mimalloc version.
+The crate `velt_support` has no code: its build script compiles mimalloc's C sources (those of
+`libmimalloc-sys`, so `velt` and programs use one pinned version) and adds the objects of the Rust
+toolchain's `compiler_builtins`, the compiler helpers a Windows link has from nowhere else (some name Rust's unwinding personality, which only Rust's std defines: on Linux
+that reference is made weak, and on macOS, whose libSystem has the functions, those objects are
+left out). veltc
+depends on the crate, so a build of `velt` alone gives a checkout a working `velt run`, and
+mimalloc is compiled once per Cargo build, never per Velt build. The archive goes where velt_link
+finds the runtime library (`find_runtime_lib`, `$VELT_RT_LIB`): `libvelt_support.a`
+(`velt_support.lib` on Windows) beside `velt`, or a toolchain's `lib/`; the packaging scripts
+build it for the toolchain's cross targets.
 
-The debug runtime's marker (`VELT_RT_DEBUG_BUILD`) goes with velt_rt, and so does velt_link's
-check that a release build links no debug runtime: the cache key of a prebuilt std object names
+The debug runtime's marker (`VELT_RT_DEBUG_BUILD`) goes with velt_rt. velt_link's check that a
+release build links no debug runtime is gone: whether a program has std's debug checks is
+whether `velt` is a debug build. The cache key of a prebuilt std object names
 the profile that links it (veltc `std_cache/key.rs`), so a release build never gets a debug one.
 
 ### What WebAssembly keeps
 
 No Rust crate. The JS host's boundary becomes std code:
-- the entry: `__main_void` for WASI's `_start`, and `velt_start` for the glue;
+- the entry: `__main_void` for WASI's `_start`, and `velt_start` for the glue (the LLVM backend's
+  second name of `velt_main`);
 - the turns: `velt_turn`, `velt_settle`, and `velt_rt_host_main`, which a std function replaces;
 - host promises;
 - the conversions the glue calls: `velt_host_str_ptr`, `velt_host_str_len`, `velt_host_alloc`,

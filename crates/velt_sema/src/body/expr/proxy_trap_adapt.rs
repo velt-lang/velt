@@ -143,7 +143,7 @@ impl FnCx<'_, '_> {
 
     /// The prelude `Proxy`'s method that runs the trap of intrinsic `i` (`AnyGet`: `get`).
     pub(crate) fn proxy_trap_method(&self, i: hir::Intrinsic) -> Option<hir::DefId> {
-        let name = Self::proxy_method_of(i)?;
+        let name = Self::proxy_method_of(i).filter(|_| self.uses_proxy())?;
         let p = self.cx.prelude_adt("Proxy")?;
         let a = self.cx.adt(p)?;
         a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)
