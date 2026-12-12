@@ -453,16 +453,52 @@ fn import_closure(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
                 || reached.get(m).copied().unwrap_or(false)
         })
         .collect();
+    // A check that loaded all of std where no unit on disk served it: the specifiers the
+    // program's own load resolved, and for a std module that load didn't have, the imports std's
+    // unit keeps (as a stub's are), resolved over these modules.
+    let program_load = crate::units::program_load();
+    let kept: Vec<Vec<usize>> = match &program_load {
+        Some(_) => {
+            let mut by_path: rustc_hash::FxHashMap<&str, usize> = Default::default();
+            for (i, m) in cx.modules.iter().enumerate() {
+                by_path.entry(m.path.as_str()).or_insert(i);
+            }
+            (crate::units::imports::of_modules(&cx.modules).iter())
+                .map(|i| {
+                    (i.iter())
+                        .filter_map(|(_, p, _)| by_path.get(p.as_str()).copied())
+                        .collect()
+                })
+                .collect()
+        }
+        None => vec![],
+    };
     while let Some(m) = todo.pop() {
         if std::mem::replace(&mut seen[m], true) {
             continue;
         }
-        let targets = cx
-            .import_targets
-            .get(m)
-            .into_iter()
-            .flat_map(|t| t.values());
-        todo.extend(targets.copied().filter(|&t| t < n && !seen[t]));
+        let module = &cx.modules[m];
+        if let (Some(load), true) = (&program_load, module.is_std) {
+            let targets: Vec<usize> = match load.get(&module.path) {
+                Some(specs) => (cx.import_targets.get(m).into_iter().flatten())
+                    .filter(|(spec, _)| specs.iter().any(|s| s == *spec))
+                    .map(|(_, &t)| t)
+                    .collect(),
+                None => kept.get(m).cloned().unwrap_or_default(),
+            };
+            todo.extend(targets.into_iter().filter(|&t| t < n && !seen[t]));
+            continue;
+        }
+        // A module this load loaded imports what the loader resolved of it: a re-export that
+        // nothing asked a name of is left out (`SourceModule::imports`). The targets std's unit
+        // kept for it name every import its source has (`units::imports`), and fill in only for a
+        // stub, which has none of its own: else a check with std's unit from disk loads more
+        // than one that made the unit (#2943).
+        let stub = module.is_std && module.ast.items.is_empty();
+        let targets = (cx.import_targets.get(m).into_iter().flatten())
+            .filter(|(spec, _)| stub || module.imports.iter().any(|(s, _)| s == *spec))
+            .map(|(_, &t)| t);
+        todo.extend(targets.filter(|&t| t < n && !seen[t]));
     }
     seen
 }
