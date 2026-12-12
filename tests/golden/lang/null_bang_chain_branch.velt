@@ -6,7 +6,7 @@
 // Where it doesn't fit, the chain stops with Node's `TypeError`: `const x = flag ? c?.v : 1` is a
 // `number`, as TypeScript types it, and a Velt `number` can't hold `undefined` (Node prints
 // `undefined`). Widening `x`'s type would break valid code using it as a number, so this stays the
-// documented limit; `errors/null_bang_fn_array.velt` has the function and array slots refused.
+// documented limit; `null_bang_fn_array.velt` has the warnings at function and array slots.
 
 class Foo {
   v = 1;
