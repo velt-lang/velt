@@ -1,0 +1,54 @@
+// A `deleteProperty` trap's own error travels as before beside the `TypeError` of one answering
+// `false` (#3917): to a caller's `catch`, to the `catch` of the function, and with the `TypeError`
+// to a `catch` that takes both. The Node twin is proxy_std_type_errors_traps.mjs.
+class TrapError extends Error {}
+
+function make(): any {
+  return new Proxy({ n: 1, m: 2 }, {
+    deleteProperty(t, k) {
+      if (k === "m") {
+        throw new TrapError("no m");
+      }
+      return false;
+    },
+  });
+}
+
+function passOn(p: any): void {
+  delete p.m;
+}
+
+function both(p: any, flag: boolean): void {
+  try {
+    if (flag) {
+      throw new TypeError("mine");
+    }
+    delete p.n;
+  } catch (e) {
+    console.log("both caught", e instanceof TypeError, `${e}`);
+  }
+  try {
+    if (flag) {
+      throw new TypeError("mine");
+    }
+    delete p.m;
+  } catch (e) {
+    console.log("both trap caught", e instanceof TrapError, `${e}`);
+  }
+}
+
+function main(): void {
+  const p = make();
+  try {
+    passOn(p);
+  } catch (e) {
+    console.log("caller caught trap", e instanceof TrapError);
+  }
+  try {
+    delete p.m;
+  } catch (e) {
+    console.log("own caught trap", e instanceof TrapError);
+  }
+  both(p, false);
+  console.log("end");
+}
