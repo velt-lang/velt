@@ -246,6 +246,31 @@ mod tests {
         }
     }
 
+    /// A callback's `CStr` was `Shape::Text` before it had a shape of its own (#4757): the digest
+    /// of a declaration with one is what it was then, so the `c-headers.json` a package already
+    /// has still matches. Pinned too, as the text the digest is made of.
+    #[test]
+    fn a_callback_s_c_str_keeps_its_recorded_digest() {
+        use compare::{Pointee, Scalar};
+        let int = Shape::Scalar(Scalar::Int {
+            bits: 32,
+            signed: true,
+            pointer_sized: false,
+        });
+        let callback = |p: Shape| Shape::Ptr(Pointee::Fn(vec![p], Box::new(int.clone())));
+        for nullable in [false, true] {
+            let now = decl("each", vec![callback(Shape::CStr { nullable })]);
+            let then = decl("each", vec![callback(Shape::Text)]);
+            assert_eq!(declaration_digest(&now), declaration_digest(&then));
+        }
+        let pinned = decl("each", vec![callback(Shape::CStr { nullable: false })]);
+        assert_eq!(
+            declaration_digest(&pinned),
+            "e04d32491abc46d7d4ba362dedb2586e09e68df2557454125a9356584b3a8d26",
+            "the digest of `each(f: CFunction<(s: CStr) => i32>): i32`"
+        );
+    }
+
     #[test]
     fn a_declaration_s_digest_changes_with_it() {
         let base = declaration_digest(&decl("f", vec![Shape::Text]));
