@@ -2,6 +2,7 @@
 // bytes every match has at fixed offsets ("grams": sixteen positions a step with SIMD compares),
 // or by its first byte. What to look for is the program's (literals.velt).
 
+import { ctz64 } from "velt/lang/intrinsics/bits";
 import { inline, strByteAt, strByteLen, strLoadU8x16 } from "velt/lang/intrinsics";
 import { findByte } from "velt/lang/string/byte_scan";
 import { Program, SCAN_FIRST, SCAN_GRAMS } from "velt/text/regex/program";
@@ -124,7 +125,7 @@ function wide(
       return -2 - (i as i64);
     }
     while (bits != 0) {
-      const p = i + (bits.trailingZeros() as usize);
+      const p = i + (ctz64(bits) as usize);
       const floor = m != null ? m.floor : 0;
       const into = m != null ? m.found : null;
       const found = hitIn(m, hit(prog, into, floor, s, p, len, mode));

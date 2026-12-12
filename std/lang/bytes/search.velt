@@ -2,6 +2,7 @@
 // SIMD vectors (std/prelude/bytes.velt): here in Velt so that they are compiled into their
 // caller, a long search in a function of its own.
 
+import { clz64 } from "velt/lang/intrinsics/bits";
 import { inline, noInline } from "velt/lang/intrinsics";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
@@ -223,7 +224,7 @@ export function lastIndexOfByte(d: u8[], byte: u8, end: usize): i64 {
 
 // The position of the last set lane of `m` (one is set), a mask of the 16 bytes at `at`.
 function lastHit(at: usize, m: mask8x16): i64 {
-  return (at + 63 - velt_simd_mask8x16_bitmask(m).leadingZeros()) as i64;
+  return (at + 63 - clz64(velt_simd_mask8x16_bitmask(m))) as i64;
 }
 
 /**
