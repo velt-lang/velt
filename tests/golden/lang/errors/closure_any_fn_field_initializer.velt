@@ -1,0 +1,44 @@
+// A function-typed field set by its initializer, called through an `any` (#4713): the field holds
+// a function that sends its argument on a channel, so a closure that changes what it captured,
+// passed to it, is an error, whether the value is read from a field of type `any` or is a local
+// `any`, and whether the initializer is an arrow or a named function.
+import { channel } from "velt/sync";
+
+const CH = channel<() => void>(10);
+
+class Reg {
+  api: any = null;
+}
+
+function sendIt(f: () => void) {
+  CH.trySend(f);
+}
+
+class Api {
+  send: (f: () => void) => void = (f: () => void) => {
+    CH.trySend(f);
+  };
+}
+
+class Named {
+  post: (f: () => void) => void = sendIt;
+}
+
+async function main() {
+  let n = 0;
+  const hit = () => {
+    n += 1;
+  };
+  const r = new Reg();
+  r.api = new Api();
+  r.api.send(hit);
+
+  let m = 0;
+  const bump = () => {
+    m += 1;
+  };
+  const a: any = new Named();
+  a.post(bump);
+  console.log(n, m);
+}
+main();
