@@ -27,7 +27,7 @@ impl FnCx<'_, '_> {
         let m = &self.cx.modules[self.module];
         let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
         if !m.is_std || !by_name {
-            self.cx.note_dyn_members();
+            self.cx.note_dyn_members(self.body_def);
         }
     }
 
@@ -465,13 +465,7 @@ impl FnCx<'_, '_> {
         let bind = prop.name == "bind";
         // `f.bind(thisArg, ...args)` in a program with function expressions taking `this`:
         // the member call through `any`, which such a function answers (std/lang/this_fn/index.velt).
-        if bind
-            && args.len() > 1
-            && self
-                .cx
-                .prelude_adt(velt_common::std_hook!(this_fn))
-                .is_some()
-        {
+        if bind && args.len() > 1 && self.cx.loads_adt(velt_common::std_hook!(this_fn)) {
             let any = self.any_ty()?;
             let key = self.key_lit(&prop.name, prop.span);
             let text = format!("{}.{}", self.callee_text(f), prop.name);
@@ -540,10 +534,10 @@ impl FnCx<'_, '_> {
         );
         let msg = self.key_lit(&msg, span);
         let never = self.cx.ty.never;
-        let stop = match self.cx.prelude_adt(velt_common::std_hook!(this_fn)) {
+        let stop = match self.cx.loads_adt(velt_common::std_hook!(this_fn)) {
             // A program with function expressions taking `this` (std/lang/this_fn/index.velt): the member
             // call `f.call(thisArg, ...)` through `any`, which such a function answers.
-            Some(_) => {
+            true => {
                 let key = self.key_lit(&prop.name, prop.span);
                 let text =
                     self.key_lit(&format!("{}.{}", self.callee_text(&held), prop.name), span);
@@ -552,7 +546,7 @@ impl FnCx<'_, '_> {
                 all.extend(boxed);
                 self.any_call_op(Intrinsic::AnyCall, all, any, span)
             }
-            None => self.intrinsic(Intrinsic::Panic, vec![msg], never, span),
+            false => self.intrinsic(Intrinsic::Panic, vec![msg], never, span),
         };
         let kind = H::If {
             cond: Box::new(nullish),

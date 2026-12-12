@@ -39,17 +39,22 @@ impl FnCx<'_, '_> {
     ) -> bool {
         // `(o["t"])(x)`: parentheses keep the reference, as in JavaScript.
         let callee = super::object_builtins::strip_parens(callee);
-        let this_fns = (self.cx)
-            .prelude_adt(velt_common::std_hook!(this_fn))
-            .is_some();
         if !type_args.is_empty()
             || self.cx.scopes[self.module].is_std
-            || !(this_fns || self.uses_proxy())
+            || !self.calls_pass_this()
             || self.object_assign_callee(callee)
+            // `p.then?.(f)` on an `any`, which may be a promise (`any_promise_members.rs`).
+            || (optional && self.promise_optional_callee(callee))
         {
             return false;
         }
         self.this_fn_member(callee, optional).is_some()
+    }
+
+    /// Does a call of a dynamic value read from an object pass the object as `this`: in a
+    /// program with function expressions taking `this`, or with `Proxy` (module docs)?
+    pub(super) fn calls_pass_this(&self) -> bool {
+        self.cx.loads_adt(velt_common::std_hook!(this_fn)) || self.uses_proxy()
     }
 
     /// The call `callee(args)` at a site `this_fn_call_site` accepted.

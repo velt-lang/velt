@@ -575,13 +575,20 @@ fn used(blk: &ast::Block, name: &str) -> bool {
     u.1
 }
 
-/// Does `blk` read or write a member (`a.b`, `a.m()`), outside nested functions too?
+/// Does `blk` read or write a member (`a.b`, `a.m()`), or write an element (`a[k] = v`, whose
+/// `set` trap's `false` on a proxy is a `TypeError`, #3917), outside nested functions too?
 pub(crate) fn reads_member(blk: &ast::Block) -> bool {
     struct Reads(bool);
     impl<'a> velt_syntax::visit::Visit<'a> for Reads {
         fn expr(&mut self, e: &'a ast::Expr) {
-            if matches!(e.kind, ast::ExprKind::Member { .. }) {
-                self.0 = true;
+            match &e.kind {
+                ast::ExprKind::Member { .. } => self.0 = true,
+                ast::ExprKind::Assign { target, .. }
+                    if matches!(target.kind, ast::ExprKind::Index { .. }) =>
+                {
+                    self.0 = true
+                }
+                _ => {}
             }
         }
     }

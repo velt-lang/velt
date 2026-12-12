@@ -509,7 +509,7 @@ pub fn attrs_hold(compiled: &Function, here: &Function) -> bool {
 }
 
 /// Every operand of `func`'s code.
-fn operands(func: &Function) -> Vec<&Operand> {
+pub fn operands(func: &Function) -> Vec<&Operand> {
     let mut out = vec![];
     for block in &func.blocks {
         for stmt in &block.stmts {

@@ -477,8 +477,8 @@ fn methods_named_only(cx: &Ctx) -> rustc_hash::FxHashSet<DefId> {
         .flat_map(|i| i.methods.iter().map(|m| m.name.as_str()))
         .collect();
     let virt: rustc_hash::FxHashSet<DefId> = all()
-        .filter_map(|d| cx.adt(d))
-        .flat_map(|a| a.vtable.iter().copied())
+        .filter_map(|d| cx.vtable_of(d))
+        .flat_map(|v| v.iter().copied())
         .collect();
     all()
         .filter_map(|d| cx.adt(d))

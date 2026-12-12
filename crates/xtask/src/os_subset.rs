@@ -31,6 +31,7 @@ pub(crate) const OS_LAYERS: &[&str] = &[
     "crates/velt_codegen_llvm/",
     // The runtime crates (velt_rt, velt_rt_shared, velt_rt_wasm).
     "crates/velt_rt",
+    "crates/velt_support/",
     // Linking, the toolchain (zig, clang, the SDKs) and the launcher.
     "crates/velt_link/",
     "crates/velt_toolchain/",

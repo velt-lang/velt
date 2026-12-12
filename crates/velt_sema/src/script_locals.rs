@@ -226,6 +226,7 @@ fn with_moved(
                 path: s.path.clone(),
                 is_std: s.is_std,
                 is_dependency: s.is_dependency,
+                extra: s.extra,
                 file: s.file,
                 ast: ast::Module {
                     items: if k == root {
@@ -264,6 +265,7 @@ mod tests {
             path: "main".into(),
             is_std: false,
             is_dependency: false,
+            extra: false,
             file: FileId(0),
             ast,
             imports: vec![],

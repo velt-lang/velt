@@ -1,0 +1,18 @@
+// A record view in a program whose proxies' traps throw.
+
+const bad: any = new Proxy({} as any, {
+  get(_t: any, k: any): any {
+    if (k === "bad") {
+      throw new Error("x " + k);
+    }
+    return 1;
+  },
+});
+const o: any = { a: 1 };
+const r = o as Record<string, any>;
+console.log(r.a, "a" in r, Object.keys(r));
+try {
+  console.log(bad.bad);
+} catch (e) {
+  console.log((e as Error).message);
+}

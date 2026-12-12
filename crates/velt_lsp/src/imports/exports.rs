@@ -111,6 +111,7 @@ pub fn of_parsed(sm: SourceMap, file: FileId, ast: ast::Module) -> ModuleExports
         path: "module".into(),
         is_std: false,
         is_dependency: false,
+        extra: false,
         file,
         ast,
         imports: vec![],

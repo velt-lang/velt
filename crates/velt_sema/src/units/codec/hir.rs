@@ -23,7 +23,7 @@ structs! {
     CImport { library, errno, params, ret, variadic }
     HostImport { module, params, ret }
     AdtDef {
-        name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, private_fields,
+        name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, absent, private_fields,
         opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, accessors, vtable,
         span,
     }
@@ -582,7 +582,7 @@ enums! {
         198 => RecordViewHas,
         199 => RecordViewSet,
         200 => RecordViewDelete,
-        201 => RecordViewFlush,
+        201 => RecordViewKeys,
         202 => AddressArray,
         203 => AddressCallWord,
         204 => AddressCall3,
@@ -636,7 +636,8 @@ enums! {
         252 => AnyProxyTarget,
         253 => IsRestWrapper,
         254 => RestOf,
-        // The tags left (a `u8`, #4702) are 105, 174, 175, 226 and 255.
+        255 => RecordViewProxy,
+        // The tags left (a `u8`, #4702) are 105, 174, 175 and 226.
     }
 }
 

@@ -1554,6 +1554,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "velt_support"
+version = "0.6.0"
+dependencies = [
+ "cc",
+ "libmimalloc-sys",
+ "object",
+]
+
+[[package]]
 name = "velt_syntax"
 version = "0.6.0"
 dependencies = [
@@ -1596,9 +1605,7 @@ version = "0.6.0"
 dependencies = [
  "rustc-hash",
  "smallvec",
- "velt_codegen_cl",
  "velt_common",
- "velt_link",
  "velt_loader",
  "velt_sema",
  "velt_syntax",
@@ -1635,6 +1642,7 @@ dependencies = [
  "velt_opt",
  "velt_registry",
  "velt_sema",
+ "velt_support",
  "velt_syntax",
  "velt_toolchain",
  "velt_tscompat",

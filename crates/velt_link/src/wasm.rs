@@ -1,7 +1,7 @@
 //! WebAssembly linking with `wasm-ld`: program object + `libvelt_rt_wasm.a` → `.wasm` module.
 //!
 //! - `wasm32-wasip1`: a WASI command module. wasi-libc's `crt1-command.o` provides `_start`
-//!   (which calls the runtime's `__main_void`) and `libc.a` what Rust's `std` and std's
+//!   (which calls the program's `__main_void`) and `libc.a` what Rust's `std` and std's
 //!   `declare c` functions need. Both come from `$VELT_WASI_SYSROOT` (a directory holding them,
 //!   e.g. wasi-sdk's `share/wasi-sysroot/lib/wasm32-wasip1`), else from beside the runtime
 //!   library (the target pack `velt target add wasm32-wasip1` installs in

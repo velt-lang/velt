@@ -289,7 +289,7 @@ pub(super) fn adapter_method(
                 call_of(copy_out, vec![ident(&pname), ident(&cname)]),
             ));
             // The helpers read and write through `any` (`Program::dyn_members`).
-            g.cx.note_dyn_members();
+            g.cx.note_dyn_members(g.body_def);
             continue;
         }
         let mode = g.use_mode(q.ty, if setter { Want::Move } else { Want::Borrow });

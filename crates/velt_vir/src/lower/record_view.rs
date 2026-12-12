@@ -16,10 +16,17 @@
 //! |---|---|
 //! | `r[k]`, `Object.hasOwn(r, k)` | the source's own entry `k`, through `any` |
 //! | `k in r` | `k in` the source, through `any`: what it inherits too (a class's methods) |
-//! | `Object.keys` / `values` / `entries`, `size`, the glue that reads field 0 | the mirror rebuilt from the source, in its order, then the mirror's |
+//! | `Object.keys` | the source's |
+//! | `Object.values` / `entries`, `size`, the glue that reads field 0 | the mirror rebuilt from the source, in its order, then the mirror's |
 //! | `r[k] = v`, `delete r[k]` | written to the source, or deleted from it, through `any`; a key a fixed shape has no room for, or a field deleted, stops the program with Node's `TypeError` (#4472) |
-//! | a spread or `Object.assign` into it | the mirror's, then the spread's keys written to the source |
+//! | a spread or `Object.assign` into it | each key written to the source |
 //! | deep copy, transfer | a plain record of the mirror (field 4 none) |
+//!
+//! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`, so each of these
+//! runs its traps, and a symbol key too. In a program that makes proxies the record types with
+//! string keys and values of another type are view types as well, for a proxy alone: a trap's
+//! answer is converted to the value type, another object is copied as before. No view type is
+//! proxiable (proxy_typed.rs): a record is never a tagged pointer.
 //!
 //! **Identity.** An object has at most one live view: std's table of object views
 //! (rt_abi.md "Views") keys it by the object's address with bit 0 set, which no typed proxy's
@@ -29,6 +36,7 @@
 use velt_sema::hir::{self, DefId, Intrinsic, TyId, TyKind};
 
 use super::any_member::{SLOT_GET, ST_OK};
+use super::any_proxy::ProxyKey;
 use super::any_try_set::SLOT_TRY_SET;
 use super::boxing::Boxing;
 use super::glue::Glue;
@@ -49,25 +57,27 @@ impl Cx<'_> {
         !self.boxing.record_views.is_empty() && self.boxing.record_views.contains(&self.ph_rep(t))
     }
 
-    /// Is `t` the prelude's `Record<string, any>`, the one record type a view can have?
-    fn view_record_type(&mut self, t: TyId) -> bool {
-        let TyKind::Adt(d, args) = self.raw_kind(t).clone() else {
-            return false;
+    /// The value type of the prelude's `Record<string, V>` that `t` is, `None` for another type.
+    fn view_record_value(&self, t: TyId) -> Option<TyId> {
+        let TyKind::Adt(d, args) = self.raw_kind(t) else {
+            return None;
         };
-        let hir::Def::Adt(a) = self.hir.def(d) else {
-            return false;
+        let hir::Def::Adt(a) = self.hir.def(*d) else {
+            return None;
         };
         let named =
             a.name == "Record" || a.name.ends_with("::Record") || a.name.ends_with(".Record");
         if !named || a.fields.first().map(|f| f.name.as_str()) != Some("entries") {
-            return false;
+            return None;
         }
-        let any = self.any_ty();
-        matches!(args.as_slice(), [k, v] if matches!(self.raw_kind(*k), TyKind::Str) && *v == any)
+        match args.as_slice() {
+            [k, v] if matches!(self.raw_kind(*k), TyKind::Str) => Some(*v),
+            _ => None,
+        }
     }
 
     /// Record an `AnyTo` to the type `t` (not counted in the standard library): a record type
-    /// with `any` values becomes a view type.
+    /// with string keys may become a view type.
     pub(super) fn note_record_view(&mut self, t: TyId) {
         let std = self.shapes.std_glue
             || self.cur_def.is_some_and(|d| match self.hir.def(d) {
@@ -76,7 +86,7 @@ impl Cx<'_> {
                     .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
                 _ => false,
             });
-        if !std && self.view_record_type(t) {
+        if !std && self.view_record_value(t).is_some() {
             self.facts.record_view_targets.insert(t);
         }
     }
@@ -86,8 +96,11 @@ impl Cx<'_> {
         if self.facts.record_view_targets.is_empty() || !self.views_demanded(VIEW_NEW) {
             return;
         }
-        next.record_views
-            .extend(self.facts.record_view_targets.iter().copied());
+        let any = self.any_ty();
+        let targets: Vec<TyId> = (self.facts.record_view_targets.iter().copied())
+            .filter(|&t| self.facts.proxy_new || self.view_record_value(t) == Some(any))
+            .collect();
+        next.record_views.extend(targets);
     }
 
     /// The hook class `RecordViewSource`, as a type.
@@ -129,7 +142,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The `recordView*` intrinsics (module docs). In a record type that is no view type:
-    /// `recordViewIs` is `false`, `recordViewGet` a zero value (behind that `false`) and the
+    /// `recordViewIs` is `false`, `recordViewGet` and `recordViewKeys` a zero value (behind that `false`) and the
     /// others no code.
     pub(super) fn record_view_intrinsic(
         &mut self,
@@ -143,10 +156,11 @@ impl FnLower<'_, '_> {
         let rty = self.sub(r.ty);
         if !self.cx.record_view(rty) {
             return match i {
-                Intrinsic::RecordViewIs | Intrinsic::RecordViewHas | Intrinsic::RecordViewIn => {
-                    Operand::Const(Const::Bool(false), Ty::Bool)
-                }
-                Intrinsic::RecordViewGet => {
+                Intrinsic::RecordViewIs
+                | Intrinsic::RecordViewProxy
+                | Intrinsic::RecordViewHas
+                | Intrinsic::RecordViewIn => Operand::Const(Const::Bool(false), Ty::Bool),
+                Intrinsic::RecordViewGet | Intrinsic::RecordViewKeys => {
                     let st = self.sub(ty);
                     let vt = self.cx.ty(st);
                     self.zero_value(vt)
@@ -156,11 +170,24 @@ impl FnLower<'_, '_> {
         }
         let r = self.expr(r);
         let r = self.record_place(r);
+        let key = args.get(1).map(|k| self.sub(k.ty));
+        let symbol = key.is_some_and(|k| matches!(self.cx.kind(k), TyKind::Symbol));
         match i {
             Intrinsic::RecordViewIs => {
                 let word = Operand::Copy(self.field_place(&r, rty, VIEW_FIELD));
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, word, cint(0, Ty::U64)))
             }
+            Intrinsic::RecordViewProxy => {
+                let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class)
+                else {
+                    return Operand::Const(Const::Bool(false), Ty::Bool);
+                };
+                let target = self.view_target(&r, rty, sty);
+                let table = self.proxy_table();
+                let desc = Operand::Copy(proj(&target, Proj::Field(1)));
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table))
+            }
+            _ if symbol => self.record_view_symbol(i, &r, rty, args, ty),
             // The source of a record `recordViewIs` found to be a view.
             Intrinsic::RecordViewGet
             | Intrinsic::RecordViewHas
@@ -173,9 +200,6 @@ impl FnLower<'_, '_> {
                 let kp = self.view_key_place(&args[1]);
                 match i {
                     Intrinsic::RecordViewGet => {
-                        // `V | undefined` at `V = any`: an option holding the `any` the hook
-                        // gives (an `any` holding `undefined` reads as `undefined` too).
-                        let st = self.sub(ty);
                         let any = self.cx.any_ty();
                         let at = self.cx.ty(any);
                         let got = Place::local(self.temp(at));
@@ -184,33 +208,25 @@ impl FnLower<'_, '_> {
                         let slow = self.view_get_own(&srcop, &kp, &got, join);
                         self.switch_to(slow);
                         let key = ty::Str::arg(self.addr(kp));
-                        hooks::record_view_get_one(self, src, key).emit_to(self, got.clone());
+                        hooks::record_view_get_one(self, src, key).emit_end_to(self, got.clone());
                         self.goto(join);
                         self.switch_to(join);
-                        if st == any {
-                            return Operand::Copy(got);
-                        }
-                        let some = Operand::Const(Const::Bool(true), Ty::Bool);
-                        self.build_agg(st, vec![some, Operand::Copy(got)])
+                        self.view_value(got, ty)
                     }
                     Intrinsic::RecordViewHas => {
                         let out = Place::local(self.temp(Ty::Bool));
                         let key = ty::Str::arg(self.addr(kp));
-                        hooks::record_view_has_one(self, src, key).emit_to(self, out.clone());
+                        hooks::record_view_has_one(self, src, key).emit_end_to(self, out.clone());
                         Operand::Copy(out)
                     }
                     Intrinsic::RecordViewIn => {
                         let out = Place::local(self.temp(Ty::Bool));
                         let key = ty::Str::arg(self.addr(kp));
-                        hooks::record_view_in_one(self, src, key).emit_to(self, out.clone());
+                        hooks::record_view_in_one(self, src, key).emit_end_to(self, out.clone());
                         Operand::Copy(out)
                     }
                     Intrinsic::RecordViewSet => {
-                        let vty = self.sub(args[2].ty);
-                        let vt = self.cx.ty(vty);
-                        let v = self.expr(&args[2]);
-                        let vp = self.record_place_agg(v, vt);
-                        let v = self.addr(vp);
+                        let v = self.view_boxed(&args[2]);
                         // The source's own write first: a field taking the value as it is.
                         let join = self.new_block();
                         let (slow, st) = self.view_try_own(&srcop, &kp, v.clone(), join);
@@ -237,27 +253,141 @@ impl FnLower<'_, '_> {
                     }
                 }
             }
-            Intrinsic::RecordViewFlush => {
-                let other = self.expr(&args[1]);
-                let op = self.record_place(other);
-                let keys = self.field_place(&op, rty, 0);
-                self.when_view(&r, rty, |lw, s, mirror| {
-                    // A key the source's fixed shape has no room for stops the program first
-                    // (std's `TypeError`, #4472).
-                    let src = ty::RecordViewSource::arg(s.clone());
-                    let ks = ty::Map::shared(keys.clone());
-                    hooks::record_view_flush_check(lw, src, ks).emit_std(lw);
-                    let src = ty::RecordViewSource::arg(s);
-                    let m = ty::Map::arg(Operand::Copy(mirror));
-                    hooks::record_view_write_all(lw, src, m, ty::Map::shared(keys)).emit_std(lw);
-                });
-                unit()
+            Intrinsic::RecordViewKeys => {
+                let src = self.view_source_arg(&r, rty);
+                let keys = hooks::record_view_keys(self, src).emit_std(self);
+                // An owned value, which its user takes or the scope drops.
+                if let Operand::Copy(p) = &keys {
+                    let st = self.sub(ty);
+                    self.own_place(p.clone(), st);
+                }
+                keys
             }
             _ => {
                 self.when_view(&r, rty, |lw, s, mirror| lw.view_resync(s, mirror, rty));
                 unit()
             }
         }
+    }
+
+    /// The source of the view of type `rty` at `r`, as a hook's argument.
+    fn view_source_arg(&mut self, r: &Place, rty: TyId) -> hooks::Arg<ty::RecordViewSource> {
+        let word = Operand::Copy(self.field_place(r, rty, VIEW_FIELD));
+        ty::RecordViewSource::arg(self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr)))
+    }
+
+    /// The source of the view of type `rty` at `r`, as an `any`.
+    fn view_target(&mut self, r: &Place, rty: TyId, sty: TyId) -> Place {
+        let word = Operand::Copy(self.field_place(r, rty, VIEW_FIELD));
+        let src = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
+        let sp = self.record_place(src);
+        self.field_place(&sp, sty, 0)
+    }
+
+    /// `recordViewGet`, `Has`, `Set` or `Delete` (`i`) under a symbol key, of the view of type
+    /// `rty` at `r` whose source is a proxy (`recordViewProxy`): its traps'.
+    fn record_view_symbol(
+        &mut self,
+        i: Intrinsic,
+        r: &Place,
+        rty: TyId,
+        args: &[hir::Expr],
+        ty: TyId,
+    ) -> Operand {
+        let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class) else {
+            // Behind a `recordViewProxy` that is `false`.
+            let st = self.sub(ty);
+            let vt = self.cx.ty(st);
+            return self.zero_value(vt);
+        };
+        let key = self.expr(&args[1]);
+        let kt = self.sub(args[1].ty);
+        let kt = self.cx.ty(kt);
+        let key = ProxyKey::Sym(self.copy_to_temp(key, kt));
+        let key = self.proxy_key(key);
+        let any = self.cx.any_ty();
+        let target = self.view_target(r, rty, sty);
+        let data = self.copy_to_temp(Operand::Copy(proj(&target, Proj::Field(0))), Ty::Ptr);
+        let pty = self.cx.proxy_class_ty();
+        let mut argv = vec![(key, any)];
+        let name = match i {
+            Intrinsic::RecordViewGet => velt_common::std_key!(proxy_get),
+            Intrinsic::RecordViewSet => {
+                let v = self.view_boxed(&args[2]);
+                let vp = self.operand_place(v, Ty::Ptr);
+                let at = self.cx.ty(any);
+                argv.push((proj(&vp, Proj::Deref(at)), any));
+                velt_common::std_key!(proxy_set)
+            }
+            Intrinsic::RecordViewDelete => velt_common::std_key!(proxy_delete_property),
+            _ => velt_common::std_key!(proxy_has),
+        };
+        if matches!(i, Intrinsic::RecordViewGet | Intrinsic::RecordViewSet) {
+            let receiver = self.proxy_receiver(data, pty);
+            argv.push((receiver, any));
+        }
+        let at = self.cx.ty(any);
+        let got = Place::local(self.temp(at));
+        if !self.proxy_invoke(name, data, pty, argv, &got) {
+            super::ice("the `Proxy` class without the method of a symbol key");
+        }
+        match i {
+            Intrinsic::RecordViewGet => self.view_value(got, ty),
+            Intrinsic::RecordViewHas => {
+                let b = self.cx.intern(TyKind::Bool);
+                self.any_unbox(&got, any, b)
+            }
+            _ => {
+                let b = self.cx.intern(TyKind::Bool);
+                let ok = self.any_unbox(&got, any, b);
+                let (good, bad) = (self.new_block(), self.new_block());
+                self.branch(ok, good, bad);
+                self.switch_to(bad);
+                let trap = match i {
+                    Intrinsic::RecordViewSet => "set",
+                    _ => "deleteProperty",
+                };
+                self.panic_msg(&format!(
+                    "TypeError: '{trap}' on proxy: trap returned falsish for property 'Symbol()'"
+                ));
+                self.terminate(crate::vir::Terminator::Unreachable);
+                self.switch_to(good);
+                unit()
+            }
+        }
+    }
+
+    /// The `any` at `got` (owned) a view's source gave, as the `V | undefined` of type `ty`
+    /// (unsubstituted) a read is.
+    fn view_value(&mut self, got: Place, ty: TyId) -> Operand {
+        // `V | undefined` at `V = any`: an option holding the `any` the hook gives (an `any`
+        // holding `undefined` reads as `undefined` too).
+        let st = self.sub(ty);
+        let any = self.cx.any_ty();
+        if st == any {
+            return Operand::Copy(got);
+        }
+        if !matches!(self.cx.kind(st), TyKind::Option(v, _) if v == any) {
+            return self.any_unbox(&got, any, st);
+        }
+        let some = Operand::Const(Const::Bool(true), Ty::Bool);
+        self.build_agg(st, vec![some, Operand::Copy(got)])
+    }
+
+    /// The address of the value `v` (moved), as an `any`.
+    fn view_boxed(&mut self, v: &hir::Expr) -> Operand {
+        let vty = self.sub(v.ty);
+        let vt = self.cx.ty(vty);
+        let v = self.expr(v);
+        let mut vp = self.record_place_agg(v, vt);
+        let any = self.cx.any_ty();
+        if vty != any {
+            let at = self.cx.ty(any);
+            let boxed = Place::local(self.temp(at));
+            self.any_box_into(Operand::Copy(vp), vty, &boxed);
+            vp = boxed;
+        }
+        self.addr(vp)
     }
 
     /// The source's own write (`Glue::AnyTrySet`, any_try_set.rs) of the `any` at address `v`
@@ -356,8 +486,12 @@ impl FnLower<'_, '_> {
         let mirror = ty::Map::arg(Operand::Copy(self.field_place(r, rty, 0)));
         let out = Place::local(self.temp(Ty::I32));
         let status = ty::I32::arg(status);
-        hooks::record_view_try_set_one(self, s, mirror, key, ty::Any::moved(v), status)
-            .emit_to(self, out.clone());
+        let vt = self
+            .cx
+            .view_record_value(rty)
+            .unwrap_or_else(|| self.cx.any_ty());
+        hooks::record_view_try_set_one(self, [vt], s, mirror, key, ty::Any::moved(v), status)
+            .emit_end_to(self, out.clone());
         out
     }
 
@@ -401,8 +535,12 @@ impl FnLower<'_, '_> {
     fn view_resync(&mut self, src: Operand, mirror: Place, ty: TyId) {
         let map_ty = self.cx.adt_field_tys(ty)[0];
         let fresh = Place::local(self.temp(Ty::Ptr));
-        hooks::record_view_sync_all(self, ty::RecordViewSource::arg(src))
-            .emit_to(self, fresh.clone());
+        let vt = self
+            .cx
+            .view_record_value(ty)
+            .unwrap_or_else(|| self.cx.any_ty());
+        hooks::record_view_sync_all(self, [vt], ty::RecordViewSource::arg(src))
+            .emit_end_to(self, fresh.clone());
         self.drop_glue(mirror.clone(), map_ty);
         self.assign(mirror, Rvalue::Use(Operand::Copy(fresh)));
     }
@@ -466,10 +604,18 @@ impl FnLower<'_, '_> {
         self.switch_to(miss);
         let arg = self.addr(p.clone());
         let src = Place::local(self.temp(Ty::Ptr));
-        hooks::record_view_new(self, ty::Any::moved(arg)).emit_to(self, src.clone());
+        hooks::record_view_new(self, ty::Any::moved(arg)).emit_end_to(self, src.clone());
         let r = Place::local(self.temp(Ty::Ptr));
-        hooks::record_view_make(self, ty::RecordViewSource::arg(Operand::Copy(src.clone())))
-            .emit_to(self, r.clone());
+        let vt = self
+            .cx
+            .view_record_value(ty)
+            .unwrap_or_else(|| self.cx.any_ty());
+        hooks::record_view_make(
+            self,
+            [vt],
+            ty::RecordViewSource::arg(Operand::Copy(src.clone())),
+        )
+        .emit_end_to(self, r.clone());
         // The view keeps the source: its reference moves into field 4.
         let word = self.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(src), Ty::U64));
         let slot = self.field_place(&r, ty, VIEW_FIELD);
@@ -477,6 +623,22 @@ impl FnLower<'_, '_> {
         self.view_put(key, Operand::Copy(r.clone()));
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(r)));
         self.goto(done);
+    }
+
+    /// Where the `any` at `p` (owned) holds a `Proxy` and `ty` is a view type: the proxy's view
+    /// into `out`, then on to `done`. Any other value goes on in the current block.
+    pub(super) fn record_of_proxy(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
+        if !self.cx.record_view(ty) || self.cx.boxing.proxy_class.is_none() {
+            return;
+        }
+        let table = self.proxy_table();
+        let desc = Operand::Copy(proj(p, Proj::Field(1)));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
+        let (proxy, other) = (self.new_block(), self.new_block());
+        self.branch(is, proxy, other);
+        self.switch_to(proxy);
+        self.record_view_make(p, ty, out, done);
+        self.switch_to(other);
     }
 
     /// `ToDyn` of a record of the view type `t` (`data`, owned, with the descriptor `table`): a

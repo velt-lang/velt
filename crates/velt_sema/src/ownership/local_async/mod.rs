@@ -58,6 +58,7 @@ mod keyed;
 mod labels;
 mod reach;
 mod record;
+mod rest_branches;
 mod settles;
 pub(in crate::ownership) mod targets;
 mod types;
@@ -67,6 +68,7 @@ mod values;
 mod views;
 mod why;
 
+pub(super) use types::subclass_map;
 pub(crate) use types::subclasses_from;
 
 use rustc_hash::FxHashMap;

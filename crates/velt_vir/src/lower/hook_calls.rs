@@ -599,6 +599,20 @@ impl<R> Call<R> {
         }
     }
 
+    /// [`Call::emit_to`] of a hook that may run the program's own code (a proxy's trap, a getter):
+    /// an error it throws is uncaught ([`Call::emit_std`]).
+    pub(super) fn emit_end_to(self, lw: &mut FnLower<'_, '_>, dest: Place) {
+        let throws = match lw.cx.hir.def(self.def) {
+            hir::Def::Fn(_) => lw.cx.call_sig(lw.cx.fn_def(self.def)).1.is_some(),
+            _ => false,
+        };
+        if !throws {
+            return self.emit_to(lw, dest);
+        }
+        let v = self.emit_std(lw);
+        lw.assign(dest, crate::vir::Rvalue::Use(v));
+    }
+
     /// [`Call::emit_to`] for an aggregate result whose destination's address the caller has
     /// already (a builder's, which its pushes take too): no second address of it.
     #[inline]

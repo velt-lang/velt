@@ -9,7 +9,7 @@
 //! frozen unit is written.
 
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{DefInfo, ParamSig};
 use crate::hir::{DefId, PassMode};
 
 /// The receiver and parameter modes of a function (`slot` none) or of slot `slot` of an
@@ -84,6 +84,18 @@ impl Ctx<'_> {
     /// Function `def`'s receiver mode as declared, while the app's bodies are checked.
     pub(crate) fn declared_this(&self, def: DefId) -> Option<PassMode> {
         self.declared_of(def, None)?.this
+    }
+
+    /// Function `def`'s parameters as declared, while the app's bodies are checked: its own with
+    /// the modes std's inference had not raised yet.
+    pub(crate) fn declared_params(&self, def: DefId) -> Vec<ParamSig> {
+        let mut params = self.fn_info(def).params.clone();
+        if let Some(m) = self.declared_of(def, None) {
+            for (p, mode) in params.iter_mut().zip(&m.params) {
+                p.mode = *mode;
+            }
+        }
+        params
     }
 
     /// Slot `slot` of interface `iface` as declared (whether a call may change the receiver, and

@@ -1,0 +1,21 @@
+// `p.then?.(f)` on a promise held as `any`, in a program with `Proxy` and a function taking
+// `this`, whose calls of a member read from an `any` pass the object as `this`: a promise's
+// runs on the promise, and an object's own `then` gets the object, as in Node.
+function own(this: any, f: any): any {
+  return f(this.base);
+}
+
+async function main(): Promise<void> {
+  const px: any = new Proxy({ a: 1 }, {});
+  console.log(px.a);
+  const p: any = Promise.resolve(2);
+  console.log(await p.then?.((v: any) => v + 1));
+  console.log(await p?.then?.((v: any) => v + 2));
+  console.log(await p.catch?.((e: any) => 0));
+  console.log(await p.then?.((v: any) => v + 3).then((v: any) => v * 10));
+  const obj: any = { base: 40, then: own };
+  console.log(obj.then?.((v: any) => v + 2));
+  const none: any = { base: 1 };
+  console.log(none.then?.((v: any) => v));
+}
+main();

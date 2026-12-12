@@ -1,12 +1,12 @@
-//! The runtime libraries must sit next to the `velt` binary, and be current, before a test can
-//! link a program: the staticlib (`velt_rt`, release builds) and the shared library
-//! (`velt_rt_shared`, which debug builds link and copy next to every executable). Neither is a
-//! dependency of `veltc`, so `cargo test -p veltc` alone would keep running programs against
-//! whatever runtime an earlier build left there (#509): [`build_native_runtime`] builds both, once
-//! per test process, and then checks that they are not older than their sources.
+//! The shared runtime library (`velt_rt_shared`, which debug builds link and copy next to every
+//! executable) must sit next to the `velt` binary, and be current, before a test can link a
+//! program. It is no dependency of `veltc` (`velt_support`, the archive release builds link, is),
+//! so `cargo test -p veltc` alone would keep running programs against whatever runtime an earlier
+//! build left there (#509): [`build_native_runtime`] builds it, once per test process, and then
+//! checks that it is not older than its sources.
 //!
 //! The gate (`cargo xtask check`) builds the whole workspace first and sets
-//! `VELT_RT_PREBUILT=1`, so the tests skip that build: `-p velt_rt` resolves the runtime's
+//! `VELT_RT_PREBUILT=1`, so the tests skip that build: `-p velt_rt_shared` resolves the runtime's
 //! dependencies with other features than `--workspace` does, so it would compile the runtime
 //! and part of its dependencies a second time, a parallel test runner would wait on the build
 //! lock in every test process, and rebuilding the shared runtime would replace the import
@@ -16,8 +16,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
-/// Build the runtime libraries in this test's profile (unless prebuilt), then check that they
-/// are current. `root` is where cargo runs. Does the work once per test process.
+/// Build the runtime library in this test's profile (unless prebuilt), then check that it
+/// is current. `root` is where cargo runs. Does the work once per test process.
 pub fn build_native_runtime(root: &Path) {
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {
@@ -31,11 +31,11 @@ pub fn build_native_runtime(root: &Path) {
 }
 
 fn build(root: &Path) {
-    let mut args = vec!["build", "-p", "velt_rt"];
-    // musl links statically and cannot build a cdylib; `velt` falls back to the static runtime.
-    if !cfg!(target_env = "musl") {
-        args.extend(["-p", "velt_rt_shared"]);
+    // musl links statically and cannot build a cdylib; `velt` falls back to the archive.
+    if cfg!(target_env = "musl") {
+        return;
     }
+    let mut args = vec!["build", "-p", "velt_rt_shared"];
     if !cfg!(debug_assertions) {
         args.push("--release");
     }
@@ -47,23 +47,20 @@ fn build(root: &Path) {
     assert!(st.success(), "`cargo {}` failed", args.join(" "));
 }
 
-/// The runtime libraries next to `velt` (those that exist).
+/// The runtime library next to `velt`, if it exists.
 fn runtime_libs() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_BIN_EXE_velt"))
         .parent()
         .expect("ICE: velt has a directory");
-    let names: &[&str] = if cfg!(windows) {
-        &["velt_rt.lib", "velt_rt_shared.dll"]
+    let name = if cfg!(windows) {
+        "velt_rt_shared.dll"
     } else if cfg!(target_os = "macos") {
-        &["libvelt_rt.a", "libvelt_rt_shared.dylib"]
+        "libvelt_rt_shared.dylib"
     } else {
-        &["libvelt_rt.a", "libvelt_rt_shared.so"]
+        "libvelt_rt_shared.so"
     };
-    names
-        .iter()
-        .map(|n| dir.join(n))
-        .filter(|p| p.is_file())
-        .collect()
+    let lib = dir.join(name);
+    lib.is_file().then_some(lib).into_iter().collect()
 }
 
 /// Fails (with what to run) when a runtime library is older than one of its sources.
@@ -77,14 +74,14 @@ fn check_fresh() -> Result<(), String> {
 /// [`check_fresh`] for `libs`, whose sources are in `repo`.
 fn check_libs(repo: &Path, libs: &[PathBuf]) -> Result<(), String> {
     for lib in libs {
-        // Cargo writes the dep-info next to the library: `velt_rt.d`, `libvelt_rt_shared.d`.
+        // Cargo writes the dep-info next to the library: `libvelt_rt_shared.d`.
         let Ok(dep_info) = std::fs::read_to_string(lib.with_extension("d")) else {
             continue;
         };
         if let Some(src) = newer_source(repo, &dep_info, modified(lib)) {
             return Err(format!(
                 "{} is older than {}: programs would run against a stale runtime. Build it \
-                 first: `cargo build --workspace` (or `cargo build -p velt_rt -p velt_rt_shared`)",
+                 first: `cargo build --workspace` (or `cargo build -p velt_rt_shared`)",
                 lib.display(),
                 src.strip_prefix(repo).unwrap_or(&src).display()
             ));
@@ -182,9 +179,9 @@ mod tests {
         let out = tmp.path().join("target/debug");
         std::fs::create_dir_all(&out).unwrap();
         let lib = out.join(if cfg!(windows) {
-            "velt_rt.lib"
+            "velt_rt_shared.dll"
         } else {
-            "libvelt_rt.a"
+            "libvelt_rt_shared.so"
         });
         std::fs::write(&lib, "").unwrap();
         std::fs::write(

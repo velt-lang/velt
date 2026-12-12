@@ -28,9 +28,14 @@ export function cStrToString(p: usize): string {
   return unsafe { readCString(ptrFromAddress<u8>(p)) };
 }
 
+/** The `string | null` C passed for a `CStr | null` at `p`: `null` for NULL. */
+export function cStrToStringOrNull(p: usize): string | null {
+  return p === 0 ? null : cStrToString(p);
+}
+
 /**
- * The bytes of the `CStr` C passed at `p`, its NUL too: what a queued call's copy takes (none
- * for NULL, which the trampoline stops at before the copy).
+ * The bytes of the `CStr` C passed at `p`, its NUL too: what a queued call's copy takes (none for
+ * NULL: a `CStr | null` may be, and a `CStr`'s stops the program before its copy).
  */
 export function cStrSize(p: usize): usize {
   if (p === 0) {
@@ -42,11 +47,16 @@ export function cStrSize(p: usize): usize {
 
 /**
  * Copies the `CStr` C passed at `p` (its `n` bytes from `cStrSize`) to `dst`, a queued call's
- * bytes in its callback's ring (callback_ring.velt): the copy outlives C's call.
+ * bytes in its callback's ring (callback_ring.velt): the copy outlives C's call. The word the
+ * call keeps for it: `dst`, or 0 for NULL.
  */
-export function cStrPut(dst: usize, p: usize, n: usize): void {
+export function cStrPut(dst: usize, p: usize, n: usize): usize {
+  if (p === 0) {
+    return 0;
+  }
   // SAFETY: `dst` has room for `n` bytes, reserved for this call; `p` holds them (`cStrSize`).
   unsafe {
     memcpy$cstr(ptrFromAddress<u8>(dst), ptrFromAddress<u8>(p), n);
   }
+  return dst;
 }

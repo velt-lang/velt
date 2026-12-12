@@ -40,6 +40,7 @@ mod dev;
 mod eh;
 mod eh_seh;
 mod entry;
+mod externs;
 mod function;
 mod hook_libraries;
 mod isa;

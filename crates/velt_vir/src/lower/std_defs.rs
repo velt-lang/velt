@@ -72,7 +72,7 @@ impl<'h> Cx<'h> {
             for (i, d) in hir.defs.iter().enumerate() {
                 let name = match d {
                     hir::Def::Fn(f) => f.name.as_str(),
-                    hir::Def::Adt(a) => a.name.as_str(),
+                    hir::Def::Adt(a) if !a.absent => a.name.as_str(),
                     _ => continue,
                 };
                 defs.by_name.entry(name).or_insert(DefId(i as u32));
