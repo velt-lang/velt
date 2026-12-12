@@ -483,8 +483,10 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
 
 /// [`check_locked_access`] against `cx.module_slots`.
 fn check_locked_access_of(cx: &mut Ctx) {
-    // Without `any`, no function has properties (locked_props.rs).
-    let props = cx.any.is_some_and(|a| a.imp.is_some());
+    // Without `any`, no function has properties (locked_props.rs). The callbacks found free of
+    // them are lowering's (`hir::Program::lock_free_callbacks`): a check nothing lowers needs
+    // none. By units std's stage converts to `any`, whatever the program reaches.
+    let props = !cx.lazy.check_only && cx.any.is_some_and(|a| a.imp.is_some());
     // std's stage reads its bodies' facts for the app's check, whatever its own needs
     // (`facts::scan`).
     let for_later = cx.units_stage == crate::units::Stage::Std;

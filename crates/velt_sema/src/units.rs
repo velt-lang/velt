@@ -49,7 +49,7 @@ pub struct Summaries {
     pub(crate) json_needs: crate::json::JsonNeeds,
     /// What each body and initializer of the unit does with module state
     /// (`module_state::check_locked_access`).
-    pub(crate) state_facts: crate::module_state::StateFacts,
+    pub(crate) state_facts: codec::lazy_value::LazyValue<crate::module_state::StateFacts>,
     /// The modules each module of the unit names in its code (`crate::linked`).
     pub(crate) module_edges: crate::linked::ModuleEdges,
     /// The unit's functions that hand a parameter to a channel, with those parameters
