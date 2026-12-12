@@ -215,6 +215,7 @@ pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
+pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
 pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
