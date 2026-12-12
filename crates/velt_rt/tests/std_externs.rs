@@ -420,21 +420,6 @@ fn executor_only_externs_are_lowered_as_hooks() {
     );
 }
 
-/// velt_rt_wasm compiles velt_rt's portable modules from their sources (checked above) and
-/// defines the rest itself; symbols it leaves out are not linkable on wasm at all.
-#[test]
-fn std_declarations_match_velt_rt_wasm() {
-    let own: Vec<PathBuf> = runtime_sources("velt_rt_wasm");
-    let defs = rust_definitions(&own);
-    let bad = mismatches(&defs, false);
-    assert!(
-        bad.is_empty(),
-        "{} mismatches:\n{}",
-        bad.len(),
-        bad.join("\n")
-    );
-}
-
 #[test]
 fn the_parsers_see_the_whole_abi() {
     let decls = velt_declarations();

@@ -1,9 +1,8 @@
 // velt/lang/hooks (internal): the blocks standard output's buffers live in
-// (std/lang/hooks/stdout_buffer.velt): from the C library's allocator, or the runtime's on a JS
-// host (`#out-mem`), a header of their length and their size (the room after the header), then
-// the bytes. They live as long as their thread or the process, outside the leak counters.
+// (std/lang/hooks/stdout_buffer.velt): from the C library's allocator, a header of their
+// length and their size (the room after the header), then the bytes. They live as long as their thread or the process, outside the leak counters.
 
-import { rawAlloc, rawFree, rawRealloc } from "#out-mem";
+import { rawAlloc, rawFree, rawRealloc } from "./out_mem_c";
 import { Ptr } from "velt/ffi/ptr";
 import {
   addressAtomicLoad,

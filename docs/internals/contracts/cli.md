@@ -987,8 +987,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
     for `https://` registries).
   - `VELT_RT_LIB` (runtime lib), `VELT_RT_LINK` (`static`: no shared runtime in debug builds),
-    `VELT_LINKER` (`bundled`, `system`, or a linker program), `VELT_HEAP_HOOKS` (`0`:
-    wasm32-wasip1 builds allocate through the runtime's allocator instead of wasi-libc's).
+    `VELT_LINKER` (`bundled`, `system`, or a linker program).
   - `VELT_CLANG` (clang for the LLVM backend), `VELT_CLANG_PROBE_LIMIT_MS` (how long a clang gets
     to answer `--version` or the small compile, default 30000: for tests of a clang that hangs),
     `VELT_LLVM_OPT` (clang `-O` level of release builds, default 3), `VELT_CODEGEN_UNITS` (codegen
