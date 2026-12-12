@@ -732,3 +732,61 @@ fn the_library_links_at_a_lower_priority() {
         .unwrap_or_else(|_| panic!("the linker did not run\n{}", text(&out.stderr)));
     assert_eq!(theirs.trim().parse::<i32>().unwrap(), (ours + 15).min(19));
 }
+
+/// Windows: the link a start leaves to the background (`velt cache hook-library`) leaves the job
+/// that ends `velt dev`'s programs with it (dev/job.rs), as on Unix it leaves the terminal's
+/// process group: a `velt dev` killed while the link runs leaves it to store the library, which
+/// the next start loads.
+#[cfg(windows)]
+#[test]
+fn a_link_outlives_the_velt_dev_that_started_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
+    run(dir, &[("VELT_PREBUILT_HOOKS", "fill")]);
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["dev", "-v", "a.velt"])
+        .current_dir(dir)
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env_remove("VELT_PREBUILT_HOOKS")
+        .env_remove("VELT_RT_LINK")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let mut err = std::io::BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut said = String::new();
+    for line in err.by_ref() {
+        let Ok(line) = line else { break };
+        said.push_str(&line);
+        said.push('\n');
+        if line.contains("their library is being linked") {
+            break;
+        }
+    }
+    assert!(said.contains("being linked"), "{said}");
+    // The link shares that standard error (`-v`): read it to its end, as a terminal would.
+    std::thread::spawn(move || err.for_each(drop));
+    // Killed at once: the link has just started.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // An entry of the build cache's (its checksum beside it is a `.check`).
+    let libraries = dir.join("cache/v5/stdhooklib/files");
+    let stored = || {
+        (std::fs::read_dir(&libraries).into_iter().flatten().flatten())
+            .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+            .any(|f| f.path().extension().is_none())
+    };
+    // timing: a limit on a link that never ends, which only a killed or broken link reaches.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    while !stored() {
+        assert!(std::time::Instant::now() < limit, "no library in {}", libraries.display());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let (out, loaded) = dev(dir, &[], None, None);
+    assert_eq!(out, OUTPUT, "{loaded}");
+    for m in MODULES {
+        let line = format!("prebuilt hooks: std/lang/{m}: object found");
+        assert!(loaded.contains(&line), "{line}\n{loaded}");
+    }
+}
+
