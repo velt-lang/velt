@@ -4,6 +4,7 @@
 // rounded; the other radixes add 32-bit parts in double arithmetic, as V8 does (the specification
 // allows an approximation there), so their digits past 2^53 round as Node's do.
 
+import { f64FromBits } from "velt/lang/intrinsics/bits";
 import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { asciiText } from "velt/lang/number/ascii";
 import { decimalValue, parseFloatOf, skipSpace } from "velt/lang/number/parse";
@@ -120,7 +121,7 @@ function powerOfTwoDigits(s: string, start: usize, end: usize, r: u64): f64 {
   // Times 2^shift in exact steps (past 2^1023 it is infinity, as it should be).
   while (shift > 0) {
     const k = shift > 1000 ? 1000 : shift;
-    v = v * f64.fromBits(((k + 0x3ff) as u64) << 52);
+    v = v * f64FromBits(((k + 0x3ff) as u64) << 52);
     shift -= k;
   }
   return v;

@@ -106,7 +106,7 @@ impl FnCx<'_, '_> {
         if v.kind != ast::VarKind::Const || !self.arrow_scans.late_const(e, &name.name) {
             return false;
         }
-        let ty = match ann {
+        let ty = match ann.or_else(|| self.late_cast_ty(e)) {
             Some(t) => t,
             None => self.late_trial_ty(name, e),
         };
@@ -185,6 +185,29 @@ impl FnCx<'_, '_> {
             let assign = self.mk(assign, unit, span);
             Self::push(out, S::Expr(assign), span);
         }
+    }
+
+    /// The type a late `const`'s initializer asserts (`const invoker = function (e) { …
+    /// invoker.value(e) … } as Invoker`): its written type, as in TypeScript, without a trial of
+    /// the initializer (which would report a type another error left incomplete). `None` for
+    /// another initializer, `as const`, or a type that doesn't resolve (reported where the cast
+    /// is checked).
+    fn late_cast_ty(&mut self, e: &ast::Expr) -> Option<TyId> {
+        let mut e = e;
+        while let ast::ExprKind::Paren(inner) = &e.kind {
+            e = inner;
+        }
+        let ast::ExprKind::Cast { ty, .. } = &e.kind else {
+            return None;
+        };
+        if super::expr::member::is_as_const(ty) {
+            return None;
+        }
+        let diags = self.cx.diags.len();
+        let t = self.resolve(ty);
+        let failed = self.cx.diags.len() > diags || self.cx.ty.has_error(t);
+        self.cx.diags.truncate(diags);
+        (!failed).then_some(t)
     }
 
     /// The type of late `const` `name`'s initializer `e`, checked as a trial (rolled back)

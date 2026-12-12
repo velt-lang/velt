@@ -1,0 +1,27 @@
+// check: no leaks
+// Tests of an unset array field's `undefined` box (#4320) in a program that only tests the
+// value: nothing else shares a `number[]` (no `??` default, no push), which used to leave the
+// type unboxed, without the box, so the tests gave an array's answer. Each gives Node's answer.
+// The Node twin is ctor_unset_array_unboxed.mjs.
+function isSet(a: number[]): string {
+  return a ? "y" : "n";
+}
+function probe(x: H): void {
+  const l = x.f;
+  console.log(typeof l, l === undefined, l == null);
+  if (!l) {
+    console.log("unset");
+  } else {
+    console.log("set", l.length);
+  }
+  console.log(!x.f ? "field unset" : "field set", isSet(x.f));
+}
+class H {
+  f: number[];
+  constructor() {
+    probe(this);
+    this.f = [1, 2];
+    probe(this);
+  }
+}
+new H();

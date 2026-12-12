@@ -14,6 +14,7 @@
 // gated on the extension (`@targetFeature("clmul-x86")`), the methods are the bare
 // instructions.
 
+import "velt/prelude/bits";
 import { Pmull } from "velt/arch/arm/pmull";
 import { Pclmulqdq } from "velt/arch/x86/pclmulqdq";
 
