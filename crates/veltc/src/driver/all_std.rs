@@ -123,11 +123,12 @@ pub(crate) fn load(
         .map_err(BuildError::Failed)?;
     sess.stubbed = scope.std_stubs && add_stubs(sess, scope, &mut loaded)?;
     velt_sema::set_program_load(None);
-    sess.units_unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
-    if sess.units_unserved {
+    let unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
+    sess.units_unserved = unserved.then_some(before.0);
+    if unserved {
         eprintln!("velt-units: no std unit on disk for these std sources: checked whole-program");
     }
-    if sess.stubbed || !scope.std_stubs || sess.units_unserved {
+    if sess.stubbed || !scope.std_stubs || unserved {
         return Ok(loaded);
     }
     // The load again with all of std resolves re-exports of std's modules that only std modules
