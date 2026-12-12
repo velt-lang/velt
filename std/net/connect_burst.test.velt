@@ -1,0 +1,111 @@
+// velt/net (tests): a burst of connections, each served by a task of its own, all answered (#4793).
+// The server's and the clients' sockets follow their tasks to other workers' reactors
+// (std/lang/hooks/sched_io_table.velt `moveTo`); one moved into a reactor while the old one still
+// waited for its input could have the old poll take the news of a request or a reply, and the new
+// one wait on with the bytes there (on Windows, where data that comes while two AFD polls wait on a
+// socket completes only one). That needed the input to come during a move, so this test is a
+// statistical guard, not a reproduction: before the fix, six of these runs at once on a Windows
+// machine failed 21 times in 60 (about one burst in 110 missed a connection), and every run of
+// the gate and the merge queue adds a try; with the fix, none in 60. (The http-server package's
+// burst test is another guard.)
+import { describe, expect, it } from "velt/test";
+import { connect } from "velt/net/connect";
+import { listen } from "velt/net/listen";
+import { TcpListener } from "velt/net/tcp_listener";
+import { TcpStream } from "velt/net/tcp_stream";
+import { platform } from "velt/os/machine";
+import { timeout } from "velt/task/timeout";
+
+/** Bursts per run. */
+const BURSTS: i64 = 40;
+/** A limit only a lost connection reaches (ms). */
+const LIMIT: i64 = 10000;
+
+/** What came on `c` until the end, or "" with `false` once `LIMIT` passed. */
+async function readAll(c: TcpStream): Promise<[string, bool]> {
+  let text = "";
+  const until = Date.now() + LIMIT;
+  while (true) {
+    const left = until - Date.now();
+    let got = "";
+    try {
+      got = await timeout(c.readString(), left > 0 ? left as i64 : 1);
+    } catch (e) {
+      return [text, false];
+    }
+    if (got == "") {
+      return [text, true];
+    }
+    text += got;
+  }
+}
+
+/** Serves one connection: its request (a line), then its reply, then the end. */
+async function serveOne(c: TcpStream): Promise<void> {
+  let request = "";
+  const until = Date.now() + LIMIT;
+  try {
+    while (!request.endsWith("\n")) {
+      const left = until - Date.now();
+      const got = await timeout(c.readString(), left > 0 ? left as i64 : 1);
+      if (got == "") {
+        break;
+      }
+      request += got;
+    }
+    if (request.endsWith("\n")) {
+      await c.write(`hello ${request.trim()}`);
+    }
+  } catch (e) {
+    // The limit passed, or the client left: the client says what it missed.
+  }
+  c.close();
+}
+
+/** Accepts `n` connections on `l`, a task for each. */
+async function acceptAll(l: TcpListener, n: i64): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    const c = await l.accept();
+    spawn(serveOne(c));
+  }
+}
+
+/** Request `i` on a connection of its own: "" when answered, else what happened instead. */
+async function ask(port: number, i: i64): Promise<string> {
+  try {
+    const c = await connect(`127.0.0.1:${port}`);
+    await c.write(`${i}\n`);
+    const [reply, ended] = await readAll(c);
+    c.close();
+    if (!ended) {
+      return `#${i}: no reply in ${LIMIT} ms after ${reply.length} bytes`;
+    }
+    return reply == `hello ${i}` ? "" : `#${i}: replied ${JSON.stringify(reply)}`;
+  } catch (e) {
+    return `#${i}: ${e}`;
+  }
+}
+
+describe("a burst of connections", () => {
+  it("is answered, each connection by a task of its own, burst after burst", async () => {
+    // macOS caps every listen queue at kern.ipc.somaxconn (128 by default).
+    const n: i64 = platform() == "darwin" ? 100 : 256;
+    const missed: string[] = [];
+    for (let burst = 0; burst < BURSTS && missed.length === 0; burst++) {
+      const l = await listen("127.0.0.1:0");
+      const server = spawn(acceptAll(l, n));
+      const asks: Promise<string>[] = [];
+      for (let i = 0; i < n; i++) {
+        asks.push(spawn(ask(l.port, i)));
+      }
+      for (const r of await Promise.all(asks)) {
+        if (r != "") {
+          missed.push(`burst ${burst}: ${r}`);
+        }
+      }
+      await server;
+      l.close();
+    }
+    expect(missed).toEqual([]);
+  });
+});
