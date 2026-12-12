@@ -144,8 +144,9 @@ struct Facts<'a> {
     records: &'a FxHashSet<Span>,
     /// std's methods that fill a record in (`fresh_returns::record_fills`).
     fills: &'a FxHashSet<DefId>,
-    /// Per local, the calls of `fills` it is the receiver of (`const { a, ...rest } = r`
-    /// deletes `a` from `rest`): no use that shows or keeps the record.
+    /// Per local, the calls of `fills` the record pattern that declares it makes on it, at its
+    /// declaration (`const { a, ...rest } = r` deletes `a` from `rest`): no use that shows or
+    /// keeps the record. A fill the program writes is a use.
     filled: FxHashMap<LocalId, u32>,
     /// Occurrences of each local.
     total: FxHashMap<LocalId, u32>,
@@ -334,8 +335,13 @@ impl VisitMut for Facts<'_> {
                 callee: crate::hir::Callee::Def(d, _),
                 args,
             } if self.fills.contains(d) => {
+                // Only the pattern's own fills, which `body::object_rest` makes at the rest's
+                // declaration: a `delete rest[k]` of the program is a use like any other (the
+                // callee may keep the copy, which the delete would miss).
                 if let Some(E::Local(l, _)) = args.first().map(|a| &a.kind) {
-                    *self.filled.entry(*l).or_insert(0) += 1;
+                    if self.declared_at.get(l) == Some(&e.span) {
+                        *self.filled.entry(*l).or_insert(0) += 1;
+                    }
                 }
             }
             _ if is_copy(e, self.records) && self.wanted.contains(&e.span) => {
