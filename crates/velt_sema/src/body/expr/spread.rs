@@ -285,9 +285,7 @@ impl FnCx<'_, '_> {
         }
         let seen = crate::object_copies::Seen::Spread(None);
         self.cx.object_copies.observe(h.ty, e.span, seen);
-        if !self.cx.object_impls.views.spreads.contains(&h.ty) {
-            self.cx.object_impls.views.spreads.push(h.ty);
-        }
+        self.cx.note_copied_keys(h.ty);
         if super::object_keys::reevaluable(e) && self.may_be_typed_proxy(h.ty) {
             // A typed proxy's keys are what its traps list (`proxySpreadCheck`).
             let check = self.proxy_spread_check(e, h.ty);

@@ -24,9 +24,11 @@
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
 //! the view's type may have become one, has no such value.
 //!
-//! **Spreads.** A spread of a value of the view's type (`{ ...v }`) copies that type's fields,
-//! where Node copies the object's own keys: no pair whose object has fields the type lacks is
-//! one where the program spreads a value of that type ([`Ctx::spread_at`]).
+//! **Copied keys.** A spread of a value of the view's type (`{ ...v }`, a rest pattern) and
+//! `Object.assign` from one copy that type's fields, where Node copies the object's own keys: no
+//! pair whose object has fields the type lacks is one where the program copies the keys of a
+//! value of that type ([`Ctx::spread_at`]). The readers of a whole object (`Object.keys`, `in`,
+//! `for...in`, `JSON.stringify`, `structuredClone`, `console.log`) read a view's object itself.
 //!
 //! **Frozen objects.** A view's write goes to the object through `any`, which a frozen object's
 //! own writes' test doesn't see, so no pair holding a type the program freezes is one

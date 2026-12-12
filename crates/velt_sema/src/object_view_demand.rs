@@ -52,7 +52,8 @@ pub(crate) struct Views {
     pub accepted: Vec<(TyId, TyId)>,
     /// The types the program calls `Object.freeze` at.
     pub frozen: Vec<TyId>,
-    /// The types of the values the program spreads (`{ ...x }`, `FnCx::spread_fields`).
+    /// The types of the values whose keys the program copies: spreads (`{ ...x }`, a rest
+    /// pattern, `FnCx::spread_fields`) and `Object.assign`'s sources (`Ctx::note_copied_keys`).
     pub spreads: Vec<TyId>,
 }
 
@@ -94,6 +95,13 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
 }
 
 impl Ctx<'_> {
+    /// The program copies the keys of a value of type `t` (`Views::spreads`).
+    pub(crate) fn note_copied_keys(&mut self, t: TyId) {
+        if !self.object_impls.views.spreads.contains(&t) {
+            self.object_impls.views.spreads.push(t);
+        }
+    }
+
     /// Start this check with what an earlier round learned about views too late
     /// (`Ctx::views_changed`).
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
