@@ -299,7 +299,7 @@ impl Finder {
         let mut manifest = Manifest::parse(&text)?;
         let mut restated = false;
         for f in &mut manifest.files {
-            if let Some(fresh) = unchanged(f)? {
+            if let Some(fresh) = unchanged(f, |p| self.check.stat(p))? {
                 *f = fresh;
                 restated = true;
             }
@@ -516,13 +516,14 @@ fn key_of_hex(text: &str) -> Option<Key> {
 }
 
 /// Is the file of stamp `file` entry `entry` as it records: `Some(None)` with the same size and
-/// time, `Some(Some(entry))` (its entry now) with only the same hash, `None` when it changed.
-fn unchanged(entry: &str) -> Option<Option<String>> {
+/// time (`stat`'s), `Some(Some(entry))` (its entry now) with only the same hash, `None` when it
+/// changed.
+fn unchanged(entry: &str, stat: impl Fn(&Path) -> Option<(u64, u128)>) -> Option<Option<String>> {
     let (head, path) = entry.split_once('\t')?;
     let mut fields = head.split(' ').skip(1);
     let (hash, size, time) = (fields.next()?, fields.next(), fields.next());
     let path = Path::new(path);
-    if let (Some((n, t)), Some(size), Some(time)) = (vpm::probe::stat(path), size, time) {
+    if let (Some((n, t)), Some(size), Some(time)) = (stat(path), size, time) {
         if n.to_string() == size && t.to_string() == time {
             return Some(None);
         }

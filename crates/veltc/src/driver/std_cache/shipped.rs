@@ -340,7 +340,9 @@ impl Check {
         }
     }
 
-    fn stat(&self, path: &Path) -> Option<(u64, u128)> {
+    /// The size and time of the file at `path`, looked at once per build: the manifests of the
+    /// modules a build looks up list most std files many times (the core's, in every module's).
+    pub(crate) fn stat(&self, path: &Path) -> Option<(u64, u128)> {
         let mut stats = self.stats.lock().ok()?;
         *(stats.entry(path.to_path_buf())).or_insert_with(|| vpm::probe::stat(path))
     }
