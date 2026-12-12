@@ -1,0 +1,100 @@
+// An object literal with a getter and a setter, cast through unknown to an object type: a view, whose reads and writes run them.
+
+interface Model {
+  value: number;
+  extra?: string;
+}
+
+let n = 1;
+const o = {
+  get value(): number {
+    return n;
+  },
+  set value(v: number) {
+    n = v;
+  },
+  z: 1,
+};
+const u: unknown = o;
+const a = u as Model;
+const b = u as Model;
+console.log(a === b, a === (o as unknown as Model));
+a.value++;
+a.value += 2;
+console.log(n, b.value, Object.keys(a).join(), JSON.stringify(a));
+const { value } = a;
+console.log(value, "extra" in a, a.extra);
+for (const k in a) {
+  console.log(k);
+}
+[a.value] = [9];
+console.log(n);
+({ value: a.value } = { value: 11 });
+console.log(n);
+
+interface Deep {
+  m: Model;
+}
+
+const d = { m: o, q: 2 };
+const dd = d as unknown as { m: { value: number } };
+dd.m.value = 12;
+console.log(n, d.m.value);
+
+function box<T>(g: () => T, s: (v: T) => void) {
+  const l = {
+    get cur(): T {
+      return g();
+    },
+    set cur(v: T) {
+      s(v);
+    },
+    tag: "t",
+  };
+  return l as unknown as { cur: T; tag: string };
+}
+
+let str = "a";
+const bs = box(
+  () => str,
+  (v) => {
+    str = v;
+  },
+);
+const bn = box(
+  () => n,
+  (v) => {
+    n = v;
+  },
+);
+bs.cur = "b";
+bn.cur = 30;
+bs.tag = "u";
+console.log(str, n, bs.cur, bn.cur, bs.tag, bn.tag);
+
+interface Two {
+  readonly twice: number;
+  opt?: string;
+}
+
+const r = {
+  get twice(): number {
+    return n * 2;
+  },
+};
+const t = r as unknown as Two;
+console.log(t.twice);
+n = 20;
+console.log(t.twice);
+
+function set(m: Model, v: number) {
+  m.value = v;
+}
+
+set(a, 21);
+console.log(n);
+const list = [a, b];
+for (const m of list) {
+  m.value += 1;
+}
+console.log(n);

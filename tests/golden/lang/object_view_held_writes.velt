@@ -1,0 +1,54 @@
+// Writes to a field of a class instance, a tuple or a function a view's field holds, with a
+// right-hand side that runs code: the object held before it is the one written (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+class K { n = 1; p: { v: number } = { v: 1 }; }
+interface Tagged { (x: number): number; tag: { v: number } }
+interface Q { h: Helper; t: K; ks: K[]; s: [{ v: number }, K]; f: Tagged }
+const f = (): number => 41;
+function main() {
+  const o = {
+    h: { isServer: true, ctx: { url: "/" } },
+    t: new K(),
+    ks: [new K(), new K()],
+    s: [{ v: 1 }, new K()] as [{ v: number }, K],
+    f: Object.assign((x: number) => x, { tag: { v: 1 } }),
+  };
+  const u: unknown = o;
+  const c = u as Q;
+  c.t.n = f();
+  c.t.p.v += f();
+  console.log(o.t.n, o.t.p.v);
+  c.t.p = { v: 3 };
+  console.log(o.t.p.v, c.t.p === o.t.p);
+  c.s[0] = { v: 3 };
+  c.s[1].n = f();
+  console.log(o.s[0].v, o.s[1].n, c.s[0] === o.s[0]);
+  c.ks[0].p.v += f();
+  c.ks[1].n = f();
+  console.log(o.ks[0].p.v, o.ks[1].n);
+  c.f.tag = { v: 5 };
+  console.log(c.f.tag.v, o.f.tag.v);
+  // The right-hand side puts another object in the field.
+  const swap = (): number => {
+    o.t = new K();
+    o.ks = [new K()];
+    for (let i = 0; i < 50; i++) {
+      new K();
+    }
+    return 7;
+  };
+  c.t.n = swap();
+  console.log(o.t.n, c.t.n);
+  c.t.p.v += swap();
+  c.ks[0].n = swap();
+  console.log(o.t.p.v, o.ks[0].n);
+  const old = c.t;
+  c.t.n = swap();
+  console.log(old.n, c.t.n);
+  c.t.p.v = (o.t = new K()).n;
+  console.log(o.t.p.v, c.t === o.t);
+  const s: any = c.h;
+  s.isServer = false;
+  console.log(o.h.isServer);
+}
+main();

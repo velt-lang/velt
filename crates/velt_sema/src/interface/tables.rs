@@ -57,6 +57,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         hooks_demanded,         // "flags"
         live: _,                // Debug compilers only: what lazy std reached, as `unchecked` says.
         any_fn_views,           // "dynamic members"
+        object_views,           // "dynamic members"
         generated,              // "generated instances"
         decorators,             // "decorators"
         c_exports,              // "decorators"
@@ -202,6 +203,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     methods.sort_unstable();
     let arg_free = h.sorted_names(arg_free_generic_fns.iter().copied());
     let views = h.sorted_names(any_fn_views.iter().copied());
+    let objects: Vec<(u64, u64)> = (object_views.pairs.iter())
+        .map(|&(s, t)| (h.ty(s), h.ty(t)))
+        .collect();
+    let views = (views, objects);
     let dynamic = finish((members, array_methods_open, calls, methods, arg_free, views));
 
     let uses = (decorators.iter())

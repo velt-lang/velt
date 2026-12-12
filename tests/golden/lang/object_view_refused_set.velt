@@ -1,0 +1,12 @@
+// A field of a view's type given another object than the object's own field can hold: no views,
+// and the cast stops as it does without them.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface P { h: Helper }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, pz: 1 };
+  const u: unknown = o;
+  const c = u as P;
+  c.h = { ...c.h, isServer: false };
+  console.log(o.h.isServer);
+}
+main();

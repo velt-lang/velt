@@ -72,7 +72,9 @@ impl FnCx<'_, '_> {
             if storage {
                 return self.any_as_storage_cast(inner, target, span);
             }
-            return self.cast_dynamic(inner, target);
+            let h = self.cast_dynamic(inner, target);
+            self.note_view_cast(&h);
+            return h;
         }
         // `id as string`: a brand's value as its primitive.
         let inner = match self.cx.brand_base(inner.ty) == Some(target) {
@@ -231,6 +233,7 @@ impl FnCx<'_, '_> {
                 .or_else(|h| self.related_iface_cast(h, target, span))
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
+        self.note_view_cast(&h);
         // The cast's own span, which names the site a `push` argument is stored into
         // (`throws::promise_sites`): its rejections go there.
         match open {

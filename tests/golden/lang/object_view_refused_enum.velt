@@ -1,0 +1,7 @@
+// A field of an enum's type, which nothing reads through `any` yet: no view (#4709).
+enum E { A, B }
+const o = { f: E.A as E, g: 1, h: 0 };
+console.log(o.f);
+const v = o as unknown as { f: E; g: number };
+v.f = E.B;
+console.log(o.f, v.f);

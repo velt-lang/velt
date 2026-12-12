@@ -1,0 +1,11 @@
+// A field the object always has, as an optional one that the program deletes: no views (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; x?: number }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 as number | undefined };
+  const u: unknown = o;
+  const c = u as Q;
+  delete c.x;
+  console.log(Object.keys(c), o.h.isServer);
+}
+main();

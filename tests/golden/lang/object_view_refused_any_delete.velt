@@ -1,0 +1,10 @@
+// A `delete` through `any` of a field the object always has: no views (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; x?: number }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 };
+  const u: unknown = o;
+  const c = u as Q;
+  const a: any = c; delete a.x; console.log(c.x);
+}
+main();

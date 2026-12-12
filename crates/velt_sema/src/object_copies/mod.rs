@@ -156,7 +156,7 @@ pub(crate) struct Copies {
     pub proxies: bool,
     /// Where the value of each `Seen::Dynamic` conversion may come from.
     pub dyn_sources: Vec<Vec<Store>>,
-    /// Whether the program's own code has a `new Proxy(...)` (`FnCx::program_makes_proxies`),
+    /// Whether the program's own code has a `new Proxy(...)` (`FnCx::constructs_proxies`),
     /// once asked.
     pub makes_proxies: Option<bool>,
     /// Whether one of those has a handler that is not an empty object literal
@@ -263,6 +263,16 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic_records,
         ..
     } = std::mem::take(&mut cx.object_copies);
+    // Which writes there are decides which objects may be views (`Ctx::views_changed`).
+    if cx.object_impls.views.asked() {
+        let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
+            .map(|m| m.file)
+            .collect();
+        cx.object_impls.views.writes = (writes.iter())
+            .filter(|w| !std.contains(&w.span.file))
+            .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
+            .collect();
+    }
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.
