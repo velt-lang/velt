@@ -62,17 +62,18 @@ fn check_recovering_once(
     let diags_before = sess.diagnostics.len();
     let files_before = sess.sm.files().count();
     let mut loaded = load_modules(sess, opts, scope)?;
-    if sess.stubbed && sess.has_errors() {
-        // The check past syntax errors checks std from its modules, so all of them, not stubs:
-        // loaded again so (its syntax errors reported once).
+    if (sess.stubbed || sess.units_unserved) && sess.has_errors() {
+        // The check past syntax errors checks std from its modules, not stubs: loaded again for
+        // the check std's unit can't serve (`all_std::unserved`), its syntax errors reported once.
+        sess.units_unserved = false;
         sess.diagnostics.truncate(diags_before);
         let mut sm = velt_common::SourceMap::new();
         for (_, f) in sess.sm.files().take(files_before) {
             sm.add(f.path.clone(), f.src.clone());
         }
         sess.sm = sm;
-        let all = super::all_std::with_all_std(scope.clone(), opts)?;
-        return check_recovering_once(sess, opts, &all);
+        let instead = super::all_std::unserved(scope, opts)?;
+        return check_recovering_once(sess, opts, &instead);
     }
     if !sess.has_errors() {
         // `sema_stage` checks again itself.

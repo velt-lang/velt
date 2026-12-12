@@ -17,6 +17,11 @@
 //! programs failed but not all (the marker names them: they would only fail again); the toolchain installers
 //! start `velt cache warm --background` after installing a version, except in CI (`$CI` set),
 //! whose cache goes with the runner, and when `$VELT_CACHE_WARM` is `off`.
+//!
+//! With `VELT_UNITS` and `VELT_UNITS_DISK` set, it first makes std's unit on disk for the std it
+//! finds (velt_sema `units`, #2943), which a check by units that finds none doesn't make: it is a
+//! whole-program check instead (`all_std::making`). Made whether or not the build cache is warm:
+//! an edit of std needs a unit of its own.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,6 +33,9 @@ const CPUS: [Option<&str>; 2] = [Some("native"), None];
 pub fn warm_command(background: bool) -> Result<(), String> {
     if background && !wanted_in_background() {
         return Ok(());
+    }
+    if !background {
+        make_std_unit()?;
     }
     let Some(root) = crate::build_cache::root() else {
         eprintln!("velt: the build cache is off ($VELT_BUILD_CACHE): nothing to warm");
@@ -249,6 +257,45 @@ fn compile(program: &Path, cpu: Option<&str>, release: bool, out: &Path) -> bool
         cmd.arg("--release").env_remove("VELT_STD_OBJECT");
     }
     cmd.status().is_ok_and(|s| s.success())
+}
+
+/// With `VELT_UNITS` and `VELT_UNITS_DISK` set, make std's unit on disk: a check by units of a
+/// program that shapes nothing of std's unit (`units::disk::shaped_by_program`), allowed to make
+/// it (`VELT_UNITS_MAKE`). A unit there already serves the check, which then makes nothing.
+fn make_std_unit() -> Result<(), String> {
+    let units = std::env::var_os("VELT_UNITS").is_some_and(|v| !v.is_empty());
+    let Some(disk) = std::env::var_os("VELT_UNITS_DISK").filter(|d| units && !d.is_empty()) else {
+        return Ok(());
+    };
+    // The program, in a directory of this run's beside the units.
+    let dir = Path::new(&disk).join(format!("warm-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
+    let program = dir.join("main.velt");
+    std::fs::write(&program, "console.log(\"units\");\n")
+        .map_err(|e| format!("cannot write `{}`: {e}", program.display()))?;
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
+    let started = std::time::Instant::now();
+    let made = Command::new(exe)
+        .arg("check")
+        .arg(&program)
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_MAKE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let _ = std::fs::remove_dir_all(&dir);
+    match made {
+        true => {
+            eprintln!(
+                "velt: std's unit is on disk ({:.1}s)",
+                started.elapsed().as_secs_f64()
+            );
+            Ok(())
+        }
+        false => Err("std's unit could not be made: its check failed".into()),
+    }
 }
 
 /// Run `velt cache warm` detached, at low priority, and return.
