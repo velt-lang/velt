@@ -2,7 +2,8 @@
 // method of the name called that runs its argument, while another class's method of another name
 // sends one; a method kept in a list; a bare call of a function read from a field, while a class
 // stored in that field has a method that sends its argument (a bare call calls no method of a
-// value).
+// value); a subclass's override that runs its argument, while a sibling subclass's sends (a value
+// of a class may be of a class extending it, not of its base class's other subclasses).
 import { channel } from "velt/sync";
 
 const CH = channel<() => void>(10);
@@ -53,6 +54,24 @@ function runSetup(f: () => void) {
   f();
 }
 
+class Shape {
+  draw(f: () => void) {
+    f();
+  }
+}
+
+class Quiet extends Shape {
+  override draw(f: () => void) {
+    f();
+  }
+}
+
+class Loud extends Shape {
+  override draw(f: () => void) {
+    CH.trySend(f);
+  }
+}
+
 async function main() {
   let n = 0;
   const hit = () => {
@@ -79,6 +98,11 @@ async function main() {
   const f = new Factory();
   f.setupFn = runSetup;
   f.setupFn(hit);
+
+  const s = new Reg();
+  s.api = new Quiet();
+  s.api.draw(hit);
+  new Loud().draw(() => {});
 
   console.log(n, other.setupFn != null);
 }

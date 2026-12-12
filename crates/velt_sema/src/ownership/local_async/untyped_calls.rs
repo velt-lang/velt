@@ -1,9 +1,10 @@
 //! Calls of a value of type `any` (#4696): where the graph shows what was made the `any`
 //! (`const f: any = resolve`, `const o: any = { go: resolve }`), a function that is it, or that it
 //! holds, whose parameter crosses makes the argument at that position cross, as
-//! `super::call_sites` does for the calls through function values, which have a type to match. An
-//! `any` whose origin the graph doesn't show (a property read, what an unknown caller passes) is
-//! not followed: it could be any function made dynamic.
+//! `super::call_sites` does for the calls through function values, which have a type to match. A
+//! method called through an `any` whose origin the graph doesn't show (a property read, what an
+//! unknown caller passes) may be the method or function field of that name of any value the
+//! program makes dynamic (#4713); a value of a class may be of a class extending it.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -22,6 +23,8 @@ pub(super) struct Untyped {
     made: Option<Vec<Made>>,
     /// [`Propagation::crossing`] when this last looked.
     seen: Option<usize>,
+    /// [`outside_values`], found once.
+    outside: Option<FxHashMap<DefId, Vec<TyId>>>,
 }
 
 /// What the values made the `any` of one call hold.
@@ -81,6 +84,7 @@ impl Untyped {
         if made.iter().all(Made::is_empty) {
             return false;
         }
+        let outside = self.outside.get_or_insert_with(|| outside_values(cx));
         let mut changed = false;
         for (n, node) in g.nodes.iter().enumerate() {
             let Node::Local(d, local) = *node else {
@@ -126,7 +130,7 @@ impl Untyped {
                     None => {
                         made.named.contains(&d)
                             || !made.fns.is_empty() && {
-                                let tys = tys.get_or_insert_with(|| value_types(cx, g, d));
+                                let tys = tys.get_or_insert_with(|| value_types(cx, g, outside, d));
                                 (tys.iter())
                                     .any(|&t| made.fns.iter().any(|&m| types::may_be(cx, t, m)))
                             }
@@ -151,14 +155,56 @@ impl Untyped {
 }
 
 /// The types function `d` has as a value: a closure's in its function's instantiations, a named
-/// function's where it is used.
-fn value_types(cx: &mut Ctx, g: &Graph, d: DefId) -> Vec<TyId> {
-    match g.ids.get(&Node::Lit(d)) {
+/// function's where it is used; either's in a field's or a module constant's initializer
+/// (`outside`), which the graph doesn't walk.
+fn value_types(
+    cx: &mut Ctx,
+    g: &Graph,
+    outside: &FxHashMap<DefId, Vec<TyId>>,
+    d: DefId,
+) -> Vec<TyId> {
+    let mut tys = match g.ids.get(&Node::Lit(d)) {
         Some(&lit) => instances(cx, g, d, g.tys[lit]),
         None => (g.fn_values.iter())
             .filter(|(v, _)| *v == d)
             .map(|(_, t)| *t)
             .collect(),
+    };
+    tys.extend(outside.get(&d).into_iter().flatten().copied());
+    tys
+}
+
+/// The types functions have as values outside any function body: in a field's initializer
+/// (`send: (f: () => void) => void = sendIt`) or a module constant's.
+fn outside_values(cx: &Ctx) -> FxHashMap<DefId, Vec<TyId>> {
+    let mut out = OutsideValues(FxHashMap::default());
+    for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+        match &cx.info[i] {
+            DefInfo::Global(gi) => {
+                if let Some(init) = &gi.init {
+                    walk::expr(init, &mut out);
+                }
+            }
+            DefInfo::Adt(a) => {
+                let defaults = a.fields.iter().filter_map(|f| f.default.as_ref());
+                for v in defaults.chain(a.redefined.iter().filter_map(|r| r.init.as_ref())) {
+                    walk::expr(v, &mut out);
+                }
+            }
+            _ => {}
+        }
+    }
+    out.0
+}
+
+/// The functions an initializer names or makes, with their types there.
+struct OutsideValues(FxHashMap<DefId, Vec<TyId>>);
+
+impl Visit for OutsideValues {
+    fn expr(&mut self, e: &Expr) {
+        if let E::FnRef(d, _) | E::Closure(d) = &e.kind {
+            self.0.entry(*d).or_default().push(e.ty);
+        }
     }
 }
 
@@ -219,13 +265,23 @@ fn made(cx: &mut Ctx, g: &Graph, of: &[usize], below: &FxHashMap<DefId, Vec<DefI
     types::crossing_fns(cx, &roots, below, &mut seen, &mut fns, dynamic);
     let mut adts = FxHashSet::default();
     for t in seen.keys() {
-        // A class's methods are its base classes' too.
-        let mut t = Some(*t);
-        while let Some(TyKind::Adt(d, _)) = t.map(|t| cx.ty.kind(t)) {
-            if !adts.insert(*d) {
-                break;
+        let TyKind::Adt(m, _) = cx.ty.kind(*t) else {
+            continue;
+        };
+        // A value of a class's type may be of a class extending it, whose override is called.
+        let subs = below.get(m).into_iter().flatten();
+        for &c in std::iter::once(m).chain(subs) {
+            // A class's methods are its base classes' too.
+            let mut d = Some(c);
+            while let Some(c) = d {
+                if !adts.insert(c) {
+                    break;
+                }
+                d = (cx.adt(c).and_then(|a| a.base)).and_then(|b| match cx.ty.kind(b) {
+                    TyKind::Adt(b, _) => Some(*b),
+                    _ => None,
+                });
             }
-            t = cx.adt(*d).and_then(|a| a.base);
         }
     }
     let mut fns: Vec<TyId> = fns.into_keys().collect();
