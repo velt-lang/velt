@@ -421,7 +421,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
-    crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes);
+    crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
     crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes);
     crate::object_views::check_record_sources(cx, &copies, &view_casts);
     crate::object_views::check_view_spreads(cx, &seen, &view_casts);
