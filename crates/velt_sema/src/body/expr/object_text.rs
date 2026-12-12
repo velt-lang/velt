@@ -10,6 +10,7 @@
 //! written and printed the same way: `console.log` of it shows the object it holds, as Node
 //! shows that object (`Sq { kind: 'sq' }`, `{ kind: 'lit', area: [Function: area] }`).
 
+use super::any_text::Hint;
 use crate::body::FnCx;
 use crate::hir::{self, TyId, TyKind};
 
@@ -45,6 +46,32 @@ impl FnCx<'_, '_> {
         };
         let h = self.share_if_place(h);
         self.try_coerce(h, any).unwrap_or_else(|h| h)
+    }
+
+    /// The text of `h` with `hint` through `any` where it may be a view of an object of another
+    /// type (a program checked for views, `crate::object_view_demand`, and `h` of an object type a
+    /// view can be made at, or one or nothing): what the object it views writes, its own
+    /// `toString`, `valueOf`, `[Symbol.toPrimitive]` or `[Symbol.toStringTag]` (#4795), as in
+    /// Node. Any other object of the type is `[object Object]` that way too. So is an instance
+    /// of a class declaring its own `[Symbol.toStringTag]`, which only that way writes the tag
+    /// (`[object Tag]`). Else `Err(h)`.
+    pub(crate) fn view_text(&mut self, h: hir::Expr, hint: Hint) -> Result<hir::Expr, hir::Expr> {
+        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let tagged = match self.cx.ty.kind(core) {
+            TyKind::Adt(d, _) => self.own_string_tag(*d),
+            _ => false,
+        };
+        let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
+        if !(view || tagged) || !self.writes_dynamic_text() {
+            return Err(h);
+        }
+        let Some(any) = self.any_ty() else {
+            return Err(h);
+        };
+        let span = h.span;
+        let h = self.share_if_place(h);
+        let a = self.try_coerce(h, any)?;
+        Ok(self.dynamic_text_as(a, span, hint))
     }
 
     /// Is every member of `t` (through nullables and unions) an object type, a printable value

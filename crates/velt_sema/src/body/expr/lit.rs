@@ -418,6 +418,10 @@ impl FnCx<'_, '_> {
         if matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_)) && h.ty == t {
             return self.js_text(h, "a string concatenation");
         }
+        let h = match self.view_text(h, Hint::Default) {
+            Ok(text) => return self.implicit_text(text),
+            Err(h) => h,
+        };
         let h = match self.concat_value_of(h) {
             Ok(text) => return text,
             Err(h) => h,
@@ -557,6 +561,10 @@ impl FnCx<'_, '_> {
         // An `object | undefined` as the `object` holding its nothing (#2144).
         let h = self.literal_iface_as_any(h);
         let h = self.collapse_object_option(h);
+        let h = match self.view_text(h, Hint::String) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         let dynamic = matches!(
             self.cx.dynamic(h.ty),
             Some(Dynamic::Any | Dynamic::Unknown | Dynamic::Object)

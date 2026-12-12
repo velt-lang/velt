@@ -8,9 +8,10 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::hooks::Hook;
-use super::FnLower;
-use crate::vir::{Operand, Place};
+use super::{FnLower, ScopeKind};
+use crate::vir::{Operand, Place, Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
     /// Append JS's `String(x)` of the object (or `null`) at `place` (of type `ty`) to the
@@ -73,13 +74,96 @@ impl FnLower<'_, '_> {
                 self.goto(done);
             }
             self.switch_to(no);
-            self.push_object_text(buf, place, ty);
+            self.push_view_text(buf, place, &mut |lw| lw.push_object_text(buf, place, ty));
             self.goto(done);
             self.switch_to(done);
             return true;
         }
         self.push_object_text(buf, place, ty);
         true
+    }
+
+    /// An array element of the type `ty` that may hold a view (any_view.rs) at `place`, written
+    /// as the object it views ([`Self::push_view_text`]), a view of a nothing as `join` writes
+    /// `null` and `undefined`: as nothing (#4795). False for a type that holds none.
+    pub(super) fn push_view_element(&mut self, buf: &Operand, place: &Place, ty: TyId) -> bool {
+        if !self.holds_view(ty) {
+            return false;
+        }
+        let nil = self.view_nothing(Operand::Copy(place.clone()), true);
+        let (some, done) = (self.new_block(), self.new_block());
+        self.branch(nil, done, some);
+        self.switch_to(some);
+        // Another object, a `Proxy` too, as the element's type is written (`[object Object]`).
+        let tag = self.object_tag(ty);
+        self.push_view_text(buf, place, &mut |lw| match tag {
+            Some(tag) => lw.push_text(buf, tag),
+            None => lw.push_js_string(buf, place, ty),
+        });
+        self.goto(done);
+        self.switch_to(done);
+        true
+    }
+
+    /// For a view of an object of another type (any_view.rs) at `place`, `String(x)` of the
+    /// object it views as an `any` (`anyString`): its own `toString`, `[Symbol.toPrimitive]` or
+    /// `[Symbol.toStringTag]`, as in Node (#4795); `other` writes any other value. Sema writes a
+    /// view's own text (`view_text`); this is one inside another value, which `join` writes with
+    /// the string hint also under `+`. Sema demands the hook in a program checked for views.
+    pub(super) fn push_view_text(
+        &mut self,
+        buf: &Operand,
+        place: &Place,
+        other: &mut dyn FnMut(&mut Self),
+    ) {
+        if self.cx.std_hook_if_loaded(velt_common::std_hook!(any_string)).is_none() {
+            return other(self);
+        }
+        let tagged = self.proxy_tagged(Operand::Copy(place.clone()));
+        let (proxy, plain, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(tagged, proxy, plain);
+        self.switch_to(proxy);
+        let held = self.view_target_of(Operand::Copy(place.clone()));
+        let (view, not_view) = (self.new_block(), self.new_block());
+        self.branch(held.0, view, not_view);
+        self.switch_to(view);
+        let at = self.text_site();
+        let a = ty::Any::arg(self.addr(held.1.clone()));
+        let at = ty::Str::arg(self.addr(at));
+        // The result is dropped here, on the one path that has it, not with the statement's
+        // temporaries; the scope is the call's own (a glue function has none).
+        self.push_scope(ScopeKind::Temps);
+        let text = hooks::any_string(self, a, at).emit_fault(self);
+        if let Operand::Copy(s) = &text {
+            self.take_temp(s);
+        }
+        self.pop_scope();
+        let any = self.cx.any_ty();
+        self.drop_glue(held.1, any);
+        if let (false, Operand::Copy(s)) = (self.dead(), text) {
+            let sp = self.addr(s.clone());
+            self.push_str(buf, sp);
+            let str_ = self.cx.str_ty();
+            self.drop_glue(s, str_);
+            self.goto(done);
+        }
+        for b in [not_view, plain] {
+            self.switch_to(b);
+            other(self);
+            self.goto(done);
+        }
+        self.switch_to(done);
+    }
+
+    /// This location as text, for a text hook's stops (known when lowering).
+    fn text_site(&mut self) -> Place {
+        let text = self
+            .panic_loc()
+            .filter(|l| *l != super::srcloc::ARG_LOC)
+            .and_then(|l| self.cx.locs.as_ref().map(|m| m.describe(l)))
+            .unwrap_or_else(|| "an unknown location".into());
+        let at = self.str_lit(&text);
+        Place::local(self.copy_to_temp(at, Ty::Agg(STR_AGG)))
     }
 
     /// `push_js_object` of the object (no nothing) at `place` of the type `ty`. Under a
