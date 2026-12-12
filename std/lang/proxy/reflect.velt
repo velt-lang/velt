@@ -336,3 +336,56 @@ export class Reflect {
     return true;
   }
 }
+
+// The `Reflect` functions as a call in a function whose `catch` takes a `TypeError` makes them
+// (velt_vir `fault_variants.rs`, #3917): a target that is no object, or a descriptor with both
+// accessors and a value, throws Node's `TypeError` there instead of stopping the program.
+
+/** `Reflect.ownKeys(target)`, throwing Node's `TypeError` for a target that is no object. */
+export function reflectOwnKeysOrThrow(target: any): (string | symbol)[] {
+  targetOrThrow("ownKeys", target);
+  return Reflect.ownKeys(target);
+}
+
+/** `Reflect.deleteProperty(target, key)`, throwing for a target that is no object. */
+export function reflectDeletePropertyOrThrow(target: any, key: any): boolean {
+  targetOrThrow("deleteProperty", target);
+  return Reflect.deleteProperty(target, key);
+}
+
+/** `Reflect.getOwnPropertyDescriptor(target, key)`, throwing for a target that is no object. */
+export function reflectGetOwnPropertyDescriptorOrThrow(
+  target: any,
+  key: any,
+): PropertyDescriptor | undefined {
+  targetOrThrow("getOwnPropertyDescriptor", target);
+  return Reflect.getOwnPropertyDescriptor(target, key);
+}
+
+/**
+ * `Reflect.defineProperty(target, key, attributes)`, throwing for a target that is no object and
+ * for `attributes` with both accessors and a value (JavaScript's ToPropertyDescriptor).
+ */
+export function reflectDefinePropertyOrThrow(
+  target: any,
+  key: any,
+  attributes: PropertyDescriptor,
+): boolean {
+  targetOrThrow("defineProperty", target);
+  if (
+    (attributes.get !== undefined || attributes.set !== undefined) &&
+    (attributes.value !== undefined || attributes.writable !== undefined)
+  ) {
+    throw new TypeError(
+      "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>",
+    );
+  }
+  return Reflect.defineProperty(target, key, attributes);
+}
+
+/** Node's `TypeError` for `Reflect.<op>` of a target that is no object (`reflectTarget`). */
+function targetOrThrow(op: string, target: any): void {
+  if (target === null || (typeof target !== "object" && typeof target !== "function")) {
+    throw new TypeError(`Reflect.${op} called on non-object`);
+  }
+}

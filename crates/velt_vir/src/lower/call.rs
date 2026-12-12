@@ -41,6 +41,11 @@ impl FnLower<'_, '_> {
                     if let Some(v) = self.symbol_join(&f.name, args, ty) {
                         return v;
                     }
+                    // A `TypeError` of `Proxy` or `Reflect` a `catch` here takes
+                    // (fault_variants.rs).
+                    if let Some(v) = self.fault_variant_call(*def, &f.name, args) {
+                        return v;
+                    }
                     // A frozen write's error or `ToString`'s, outside typed throw sets
                     // (frozen_mark.rs).
                     if self.fault_call(&f.name) {
