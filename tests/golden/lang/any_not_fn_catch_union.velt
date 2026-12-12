@@ -1,0 +1,74 @@
+// A `catch` whose `try` throws another error (`RangeError`, a class of the program's) also takes
+// the `TypeError` of a call through `any` of a value that is no function, as in Node (#4690):
+// its variable is the other error or a `TypeError`, where the body checks the same with either
+// (a body that rethrows keeps the other error alone, and the call stops the program there).
+// Before, only a `catch` whose `try` threw nothing took it. The Node twin is
+// any_not_fn_catch_union.mjs.
+class Boom extends Error {}
+
+const o: any = { f: (x: number): number => x + 1 };
+const n = Number(process.argv.length) > 100;
+
+function textOf(): void {
+  try {
+    if (n) {
+      throw new RangeError("r");
+    }
+    o.missing();
+  } catch (e) {
+    console.log(`${e}`);
+  }
+}
+
+function silent(): void {
+  try {
+    if (n) {
+      throw new Boom("b");
+    }
+    o.missing();
+  } catch (e) {
+    console.log("silent caught");
+  }
+}
+
+function kinds(): void {
+  try {
+    if (n) {
+      throw new Boom("b");
+    }
+    o.missing();
+  } catch (e) {
+    console.log("kinds", e instanceof Boom, e instanceof TypeError);
+  }
+}
+
+function message(): void {
+  try {
+    if (n) {
+      throw new RangeError("r");
+    }
+    o.other(1);
+  } catch (e) {
+    console.log("message", e.message);
+  }
+}
+
+function boomFirst(): void {
+  try {
+    if (!n) {
+      throw new Boom("first");
+    }
+    o.missing();
+  } catch (e) {
+    console.log("boom first", e instanceof Boom, `${e}`);
+  }
+}
+
+function main(): void {
+  textOf();
+  silent();
+  kinds();
+  message();
+  boomFirst();
+  console.log("end");
+}

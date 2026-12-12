@@ -52,17 +52,26 @@ pub(super) fn hooked_classes(cx: &Ctx) -> FxHashSet<DefId> {
 /// neither read-only nor frozen (`hir::Program::code_written`, velt_vir `param_attrs.rs`).
 /// Empty in a program without such code.
 pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
-    let writes_this =
-        |m: DefId| (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut);
+    code_written_by(cx, |_| true)
+}
+
+/// [`code_written`] of the hooks and function values that write and `keep` says (`keep` is asked of
+/// each of those).
+pub(super) fn code_written_by(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
+    let writes_this = |m: DefId| {
+        (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut) && keep(m)
+    };
     let writers = classes_with(cx, writes_this);
-    let (seeds, bound_ifaces) = fn_value_writes(cx, writes_this);
+    let (seeds, bound_ifaces) = fn_value_writes(cx, writes_this, &keep);
     if writers.is_empty() && seeds.is_empty() && bound_ifaces.is_empty() {
         return writers;
     }
-    // The classes right below each class, and each class's instances.
+    // The classes right below each class, and each class's instances. The classes of the modules
+    // the program has, as `classes_with` reads them.
     let mut below: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    let classes: Vec<DefId> = (0..cx.info.len() as u32)
-        .map(DefId)
+    let classes: Vec<DefId> = (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT))
+        .into_iter()
+        .map(|i| DefId(i as u32))
         .filter(|d| cx.adt(*d).is_some())
         .collect();
     for &d in &classes {
@@ -168,16 +177,25 @@ pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
 /// value counts once per instance (`bumpT` as a `(x: C) => number` writes a `C`).
 /// Where the instance is not known, a type parameter a written type mentions stands for its
 /// bound ([`param_bounds`]): returned apart, the interfaces bounding one with their arguments.
-fn fn_value_writes(cx: &Ctx, writes_this: impl Fn(DefId) -> bool) -> FnValueWrites {
+/// Only those `keep` says.
+fn fn_value_writes(
+    cx: &Ctx,
+    writes_this: impl Fn(DefId) -> bool,
+    keep: impl Fn(DefId) -> bool,
+) -> FnValueWrites {
     let mut named: FxHashMap<DefId, Vec<Vec<TyId>>> = FxHashMap::default();
     for (d, args, _) in &cx.fn_values {
         named.entry(*d).or_default().push(args.clone());
     }
     let mut out = vec![];
     let mut ifaces = vec![];
-    for (i, def) in cx.defs.iter().enumerate() {
+    // The functions of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::FN) {
         let d = DefId(i as u32);
-        let Some(Def::Fn(f)) = def else { continue };
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
+            continue;
+        };
         let instances = match named.get(&d) {
             Some(args) => args.clone(),
             None if cx.fn_info(d).kind == FnKind::Closure => vec![vec![]],
@@ -197,6 +215,9 @@ fn fn_value_writes(cx: &Ctx, writes_this: impl Fn(DefId) -> bool) -> FnValueWrit
             .map(|(_, p)| p.ty)
             .chain(f.self_ty.filter(|_| writes_this(d)))
             .collect();
+        if written.is_empty() || !keep(d) {
+            continue;
+        }
         for args in instances {
             param_bounds(cx, d, &written, &args, &mut out, &mut ifaces);
             out.extend(written.iter().map(|&t| (t, args.clone())));

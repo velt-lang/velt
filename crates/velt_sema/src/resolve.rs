@@ -81,12 +81,7 @@ impl Ctx<'_> {
                 self.ty.array(e)
             }
             ast::TypeExprKind::Tuple(ts) => self.resolve_tuple(ts, env),
-            ast::TypeExprKind::Function {
-                params,
-                ret,
-                throws,
-                rest,
-            } => self.resolve_fn_type(params, *rest, ret, throws.as_deref(), env, t.span),
+            ast::TypeExprKind::Function { .. } => self.resolve_function_type(t, env),
             ast::TypeExprKind::TupleRest(_) => {
                 self.error(
                     velt_common::Diagnostic::error(
