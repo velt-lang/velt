@@ -116,11 +116,6 @@ impl Finder {
     /// that follow; this one compiles the modules in.
     pub(super) fn library(&self) -> Result<Modules, String> {
         let cache = self.cache.ok_or("the build cache is off")?;
-        // No link to start in the background: it would fail at every start (velt_link
-        // `hook_library.rs`).
-        if velt_link::TargetOs::from_triple(&self.target) == Some(velt_link::TargetOs::Windows) {
-            return Err("Windows has no library of them: `velt.exe` exports nothing".into());
-        }
         let (found, key) = self.qualifying()?;
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
             let link = Link {
@@ -167,6 +162,11 @@ impl Finder {
         let mut found = vec![];
         let mut key = KeyHasher::new();
         key.part(LIB_HEADER.as_bytes());
+        // A Windows library imports from the executable by its file name (velt_link
+        // `hook_library.rs`): one renamed `velt` loads a library of its own name.
+        if velt_link::TargetOs::from_triple(&self.target) == Some(velt_link::TargetOs::Windows) {
+            key.part(host_exe_name()?.as_bytes());
+        }
         for m in modules {
             let hosted = |f: &Found| {
                 let defined = |s: &String| crate::dev::process_statics::defines(s);
@@ -242,7 +242,23 @@ fn link_in_background(link: Link) {
     }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = match cmd.spawn() {
+    // Windows: a process group of its own (Ctrl-C doesn't reach it), out of the job that kills
+    // `velt dev`'s programs with it (dev/job.rs, which lets them leave); where `velt` itself runs
+    // in a job that lets nothing leave, the link stays in it.
+    #[cfg(windows)]
+    let spawned = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
+        cmd.spawn().or_else(|_| {
+            cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+            cmd.spawn()
+        })
+    };
+    #[cfg(not(windows))]
+    let spawned = cmd.spawn();
+    let mut child = match spawned {
         Ok(child) => child,
         Err(e) => return say(&format!(": cannot start its link: {e}")),
     };
@@ -361,6 +377,14 @@ pub(crate) fn link_library(target: &str, key: &str, objects: &[PathBuf]) -> Resu
     linked
 }
 
+/// The running executable's file name (`velt.exe`), which a Windows library imports from.
+fn host_exe_name() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("no `velt` to import from: {e}"))?;
+    (exe.file_name().and_then(|n| n.to_str()))
+        .map(str::to_string)
+        .ok_or_else(|| format!("`{}`: no file name to import from", exe.display()))
+}
+
 /// The key whose `Key::hex` is `hex`.
 fn parse_key(hex: &str) -> Option<Key> {
     let mut key = [0u8; 32];
@@ -420,7 +444,16 @@ pub(super) fn link(
     // when a killed link leaves it): not a name others could make first.
     let dir = private_dir().ok_or("no temporary directory of its own for the link")?;
     let tmp = dir.0.join(name);
-    let linked = velt_link::link_hook_library(target, objects, &tmp);
+    let exe = match os {
+        velt_link::TargetOs::Windows => host_exe_name()?,
+        _ => String::new(),
+    };
+    let host = velt_link::HostExports {
+        exe: &exe,
+        data: crate::dev::host_exports::HOST_DATA,
+        functions: crate::dev::host_exports::HOST_FUNCTIONS,
+    };
+    let linked = velt_link::link_hook_library(target, objects, &tmp, &host);
     let stored = linked.map(|()| cache.put_file(LIB_KIND, key, &tmp));
     drop(dir);
     match stored? {

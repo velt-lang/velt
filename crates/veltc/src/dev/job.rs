@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 
 /// Put `child` into the session's kill-on-close job (created on first use). Best effort: if the
@@ -31,7 +31,10 @@ fn create_job() -> Option<OwnedHandle> {
     // SAFETY: see above.
     let job = unsafe { OwnedHandle::from_raw_handle(job) };
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    // A process that asks to may leave it: std's hook library link `velt dev` starts in the
+    // background, which outlives it (`std_cache/prebuilt_jit.rs`).
+    limits.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
     // SAFETY: `limits` is the structure this information class expects, with its size.
     let set = unsafe {
         SetInformationJobObject(

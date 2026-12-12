@@ -275,20 +275,9 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     let objects: Vec<PathBuf> = found.iter().map(|(_, f)| f.object.clone()).collect();
     let cache = unlinkable.cache.unwrap();
     let why = jit::link(&unlinkable.target, cache, &key, &objects).unwrap_err();
-    // Windows links no library (velt_link `hook_library.rs`), and starts no link.
-    let (link, library) = match cfg!(windows) {
-        true => ("exports no symbols", "Windows has no library"),
-        false => ("linker", "being linked"),
-    };
-    assert!(why.contains(link), "{why}");
+    assert!(why.contains("linker"), "{why}");
     let why = unlinkable.library().err().unwrap_or_default();
-    assert!(why.contains(library), "{why}");
-    let windows = Finder {
-        target: "x86_64-pc-windows-msvc".into(),
-        ..jit(tmp.path())
-    };
-    let why = windows.library().err().unwrap_or_default();
-    assert!(why.contains("Windows has no library"), "{why}");
+    assert!(why.contains("being linked"), "{why}");
     assert!(!unlinkable.linked(hook));
     let tmp = tempfile::tempdir().unwrap();
     let shared = jit(tmp.path());

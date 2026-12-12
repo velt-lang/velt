@@ -332,8 +332,8 @@ impl Drop for Gate {
 /// it and calls the objects in it. The same output, and under the debug allocator the same
 /// counters, all balanced: the strings the objects make are the runtime's blocks the program
 /// frees. The link that succeeds ends after the program exited, which ends the host that
-/// started it: the link says itself that it is done (#4387). Windows links no library: the
-/// modules are compiled in there.
+/// started it: the link says itself that it is done (#4387). On Windows the library is a DLL
+/// that imports from `velt.exe` (velt_link `hook_library.rs`).
 #[test]
 fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     let tmp = test_dir::TestDir::new();
@@ -343,8 +343,7 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     run(dir, &[("VELT_PREBUILT_HOOKS", "fill")]);
     let (out, compiled) = dev(dir, &[("VELT_PREBUILT_HOOKS", "0")], None, None);
     assert_eq!(out, OUTPUT, "{compiled}");
-    // Windows starts no link, so nothing says how one ended.
-    let linked = (!cfg!(windows)).then_some(LINKED);
+    let linked = Some(LINKED);
     let unlinkable = [("VELT_LINKER", "velt-no-such-linker")];
     let (out, unlinked) = dev(dir, &unlinkable, linked, None);
     assert_eq!(out, OUTPUT, "{unlinked}");
@@ -352,7 +351,6 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
         unlinked.contains("std's prebuilt hook modules are compiled in"),
         "{unlinked}"
     );
-    #[cfg(unix)]
     assert!(unlinked.contains("its link failed"), "{unlinked}");
     #[cfg(unix)]
     let (linker, gate, _) = gated_linker(dir);
@@ -367,20 +365,11 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     let held: Option<(&Gate, Opens)> = None;
     let (out, linking) = dev(dir, &env, linked, held);
     assert_eq!(out, OUTPUT, "{linking}");
-    let why = match cfg!(windows) {
-        true => "Windows has no library",
-        false => "hook library is linked",
-    };
-    assert!(linking.contains(why), "{linking}");
+    assert!(linking.contains("hook library is linked"), "{linking}");
     let (out, loaded) = dev(dir, &[], None, None);
     assert_eq!(out, OUTPUT, "{loaded}");
-    let found = if cfg!(windows) {
-        "no object"
-    } else {
-        "object found"
-    };
     for m in MODULES {
-        let line = format!("prebuilt hooks: std/lang/{m}: {found}");
+        let line = format!("prebuilt hooks: std/lang/{m}: object found");
         assert!(loaded.contains(&line), "{line}\n{loaded}");
         assert!(
             unlinked.contains(&format!("std/lang/{m}: no object")),

@@ -110,6 +110,13 @@ impl Platform {
     }
 }
 
+/// The import libraries of a Windows hook library linked by `link.exe` (velt_link
+/// `hook_library.rs`): std's objects call the C library and the system DLLs std declares, as a
+/// program's own objects do in a link against the shared runtime.
+pub(crate) fn windows_hook_library_libs() -> &'static [&'static str] {
+    WINDOWS.shared_native_libs
+}
+
 pub(crate) fn platform(os: TargetOs) -> &'static Platform {
     match os {
         TargetOs::Windows => &WINDOWS,
