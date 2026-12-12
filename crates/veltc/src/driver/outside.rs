@@ -41,7 +41,6 @@ const PURE_RUNTIME: &[&str] = &[
     "keep",
     "latch",
     "lk",
-    "math",
     "microtask",
     "module",
     "mutex",
@@ -180,12 +179,13 @@ const DESCRIPTOR_C: &[&str] = &[
     "NtCreateFile",
 ];
 
-/// Velt's own functions besides the runtime's that touch nothing outside: SIMD, the field
-/// operations, atomics, thread-local storage, CPU feature checks and catching a Velt panic (with
-/// the underscore, and no `__`: a C library's function may be called `velt_simdjson__parse` or
-/// `velt_atomic_ops__cas`).
+/// Velt's own functions besides the runtime's that touch nothing outside: SIMD, the math and
+/// field operations, atomics, thread-local storage, CPU feature checks and catching a Velt panic
+/// (with the underscore, and no `__`: a C library's function may be called
+/// `velt_simdjson__parse` or `velt_atomic_ops__cas`).
 const PURE_OWN: &[&str] = &[
     "velt_simd_",
+    "velt_math_",
     "velt_field_",
     "velt_atomic_",
     "velt_tls_",
@@ -745,6 +745,7 @@ mod tests {
             "velt_rt_uncaught_now",
             "velt_atomic_load_u64",
             "velt_simd_add_f32x4",
+            "velt_math_umulh",
             "velt_field_p256_mul",
             "velt_field_x25519_ladder",
             "malloc",

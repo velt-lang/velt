@@ -296,7 +296,7 @@ fn symbols() {
         "velt_simd_i64x2_min",
         "velt_simd_i32x4_add_sat",
         "velt_simd_u8x32_add",
-        "velt_rt_math_sqrt",
+        "velt_math_sqrt",
     ] {
         assert_eq!(SimdCall::of_symbol(unsupported), None, "{unsupported}");
     }

@@ -349,8 +349,8 @@ fn relocated_statics_and_memory_intrinsics() {
 /// `Math.round` (an inline helper), as statements, and the allocator.
 fn runtime_sample() -> Program {
     let mut pb = ProgramBuilder::new();
-    pb.ext("velt_rt_math_sqrt", &[F64], F64, false);
-    pb.ext("velt_rt_math_round", &[F64], F64, false);
+    pb.ext("velt_math_sqrt", &[F64], F64, false);
+    pb.ext("velt_math_round", &[F64], F64, false);
     let alloc = pb.ext("velt_rt_alloc", &[U64, U64], Ptr, false);
     let mut fb = FuncBuilder::export("velt_main", &[], I32);
     let (x, y, p) = (fb.local(F64), fb.local(F64), fb.local(Ptr));
@@ -390,11 +390,11 @@ fn runtime_functions_get_intrinsics_and_attributes() {
     ] {
         assert!(ir.contains(needle), "missing `{needle}` in\n{ir}");
     }
-    assert!(!ir.contains("call double @\"velt_rt_math_sqrt\""));
-    assert!(!ir.contains("call double @\"velt_rt_math_round\""));
+    assert!(!ir.contains("call double @\"velt_math_sqrt\""));
+    assert!(!ir.contains("call double @\"velt_math_round\""));
     // An extern no code of the module calls is not declared: a module names only what it uses,
     // so an extern only other code calls changes nothing in it (codegen units, #2943).
-    assert!(!ir.contains("@\"velt_rt_math_round\""), "{ir}");
+    assert!(!ir.contains("@\"velt_math_round\""), "{ir}");
     // Elsewhere, x86_64 at its default level (x86-64-v2, SSE4.1's `roundsd`) included,
     // `Math.round` floors with the one-instruction intrinsic.
     for target in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] {

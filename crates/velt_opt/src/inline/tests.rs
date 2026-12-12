@@ -527,7 +527,7 @@ enum Op {
 /// A callee between `SMALL_COST` and `LEAF_COST`: 60 additions, then `op` on the result.
 fn math_callee(op: Op) -> Program {
     let mut pb = ProgramBuilder::new();
-    pb.ext("velt_rt_math_sqrt", &[Ty::F64], Ty::F64, false);
+    pb.ext("velt_math_sqrt", &[Ty::F64], Ty::F64, false);
     let mut fb = FuncBuilder::new("f", &[Ty::F64], Ty::F64, Linkage::Internal);
     let x = fb.param(0);
     let i = fb.local(Ty::I64);

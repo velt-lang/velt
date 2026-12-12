@@ -1,17 +1,17 @@
 // Prelude: bit counts on integers, `x.leadingZeros()`, `x.trailingZeros()` and `x.countOnes()`,
-// each one instruction (velt_rt_math_clz64, _ctz64, _popcount64 are compiled inline), and
+// each one instruction (velt_math_clz64, _ctz64, _popcount64 are compiled inline), and
 // `x.rotateLeft(n)`, `x.rotateRight(n)` and `x.swapBytes()`, plain shifts and masks that LLVM
 // compiles to one rotate or byte-reverse instruction (#1981 step 6). Counted
 // over the type's own width, a signed type's by its two's-complement bits: `(0 as u8)
 // .leadingZeros()` is 8, `(-1 as i32).countOnes()` 32.
 
 // 64-bit counts (64 for 0 where it counts zeros).
-declare function velt_rt_math_clz64(x: u64): u64;
-declare function velt_rt_math_ctz64(x: u64): u64;
-declare function velt_rt_math_popcount64(x: u64): u64;
+declare function velt_math_clz64(x: u64): u64;
+declare function velt_math_ctz64(x: u64): u64;
+declare function velt_math_popcount64(x: u64): u64;
 // IEEE 754 bit casts (compiled inline: one move between registers).
-declare function velt_rt_math_f64_bits(x: f64): u64;
-declare function velt_rt_math_bits_f64(b: u64): f64;
+declare function velt_math_f64_bits(x: f64): u64;
+declare function velt_math_bits_f64(b: u64): f64;
 declare function velt_math_f32_bits(x: f32): u32;
 declare function velt_math_bits_f32(b: u32): f32;
 // An `f16`/`bf16` is its bits (compiled to nothing).
@@ -23,11 +23,11 @@ declare function velt_math_bits_bf16(b: u16): bf16;
 extend f64 {
   /** The IEEE 754 bits of this double: sign, exponent, fraction (Rust's `f64::to_bits`). */
   toBits(): u64 {
-    return velt_rt_math_f64_bits(this);
+    return velt_math_f64_bits(this);
   }
   /** The double whose IEEE 754 bits these are (Rust's `f64::from_bits`; `x.toBits()` back). */
   static fromBits(b: u64): f64 {
-    return velt_rt_math_bits_f64(b);
+    return velt_math_bits_f64(b);
   }
 }
 
@@ -67,15 +67,15 @@ extend bf16 {
 extend u64 {
   /** The zero bits above the highest set bit (64 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64(this)) as usize;
+    return (velt_math_clz64(this)) as usize;
   }
   /** The zero bits below the lowest set bit (64 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64(this) as usize;
+    return velt_math_ctz64(this) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64(this) as usize;
+    return velt_math_popcount64(this) as usize;
   }
   /** The bits rotated left by `n` places (`n` modulo 64): those shifted out come back at the bottom. */
   rotateLeft(n: u32): u64 {
@@ -98,15 +98,15 @@ extend u64 {
 extend usize {
   /** The zero bits above the highest set bit (64 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64(this as u64)) as usize;
+    return (velt_math_clz64(this as u64)) as usize;
   }
   /** The zero bits below the lowest set bit (64 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64(this as u64) as usize;
+    return velt_math_ctz64(this as u64) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64(this as u64) as usize;
+    return velt_math_popcount64(this as u64) as usize;
   }
   /** The bits rotated left by `n` places (`n` modulo 64): those shifted out come back at the bottom. */
   rotateLeft(n: u32): usize {
@@ -129,15 +129,15 @@ extend usize {
 extend i64 {
   /** The zero bits above the highest set bit (64 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64(this as u64)) as usize;
+    return (velt_math_clz64(this as u64)) as usize;
   }
   /** The zero bits below the lowest set bit (64 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64(this as u64) as usize;
+    return velt_math_ctz64(this as u64) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64(this as u64) as usize;
+    return velt_math_popcount64(this as u64) as usize;
   }
   /** The two's-complement bits rotated left by `n` places (`n` modulo 64). */
   rotateLeft(n: u32): i64 {
@@ -156,15 +156,15 @@ extend i64 {
 extend isize {
   /** The zero bits above the highest set bit (64 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64(this as u64)) as usize;
+    return (velt_math_clz64(this as u64)) as usize;
   }
   /** The zero bits below the lowest set bit (64 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64(this as u64) as usize;
+    return velt_math_ctz64(this as u64) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64(this as u64) as usize;
+    return velt_math_popcount64(this as u64) as usize;
   }
   /** The two's-complement bits rotated left by `n` places (`n` modulo 64). */
   rotateLeft(n: u32): isize {
@@ -183,15 +183,15 @@ extend isize {
 extend u32 {
   /** The zero bits above the highest set bit (32 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64(this as u64) - 32) as usize;
+    return (velt_math_clz64(this as u64) - 32) as usize;
   }
   /** The zero bits below the lowest set bit (32 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64((this as u64) | 4294967296) as usize;
+    return velt_math_ctz64((this as u64) | 4294967296) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64(this as u64) as usize;
+    return velt_math_popcount64(this as u64) as usize;
   }
   /** The bits rotated left by `n` places (`n` modulo 32): those shifted out come back at the bottom. */
   rotateLeft(n: u32): u32 {
@@ -213,15 +213,15 @@ extend u32 {
 extend i32 {
   /** The zero bits above the highest set bit (32 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64((this as u32) as u64) - 32) as usize;
+    return (velt_math_clz64((this as u32) as u64) - 32) as usize;
   }
   /** The zero bits below the lowest set bit (32 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64(((this as u32) as u64) | 4294967296) as usize;
+    return velt_math_ctz64(((this as u32) as u64) | 4294967296) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64((this as u32) as u64) as usize;
+    return velt_math_popcount64((this as u32) as u64) as usize;
   }
   /** The two's-complement bits rotated left by `n` places (`n` modulo 32). */
   rotateLeft(n: u32): i32 {
@@ -240,15 +240,15 @@ extend i32 {
 extend u16 {
   /** The zero bits above the highest set bit (16 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64(this as u64) - 48) as usize;
+    return (velt_math_clz64(this as u64) - 48) as usize;
   }
   /** The zero bits below the lowest set bit (16 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64((this as u64) | 65536) as usize;
+    return velt_math_ctz64((this as u64) | 65536) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64(this as u64) as usize;
+    return velt_math_popcount64(this as u64) as usize;
   }
   /** The bits rotated left by `n` places (`n` modulo 16): those shifted out come back at the bottom. */
   rotateLeft(n: u32): u16 {
@@ -269,15 +269,15 @@ extend u16 {
 extend i16 {
   /** The zero bits above the highest set bit (16 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64((this as u16) as u64) - 48) as usize;
+    return (velt_math_clz64((this as u16) as u64) - 48) as usize;
   }
   /** The zero bits below the lowest set bit (16 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64(((this as u16) as u64) | 65536) as usize;
+    return velt_math_ctz64(((this as u16) as u64) | 65536) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64((this as u16) as u64) as usize;
+    return velt_math_popcount64((this as u16) as u64) as usize;
   }
   /** The two's-complement bits rotated left by `n` places (`n` modulo 16). */
   rotateLeft(n: u32): i16 {
@@ -296,15 +296,15 @@ extend i16 {
 extend u8 {
   /** The zero bits above the highest set bit (8 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64(this as u64) - 56) as usize;
+    return (velt_math_clz64(this as u64) - 56) as usize;
   }
   /** The zero bits below the lowest set bit (8 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64((this as u64) | 256) as usize;
+    return velt_math_ctz64((this as u64) | 256) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64(this as u64) as usize;
+    return velt_math_popcount64(this as u64) as usize;
   }
   /** The bits rotated left by `n` places (`n` modulo 8): those shifted out come back at the bottom. */
   rotateLeft(n: u32): u8 {
@@ -325,15 +325,15 @@ extend u8 {
 extend i8 {
   /** The zero bits above the highest set bit (8 for 0). */
   leadingZeros(): usize {
-    return (velt_rt_math_clz64((this as u8) as u64) - 56) as usize;
+    return (velt_math_clz64((this as u8) as u64) - 56) as usize;
   }
   /** The zero bits below the lowest set bit (8 for 0). */
   trailingZeros(): usize {
-    return velt_rt_math_ctz64(((this as u8) as u64) | 256) as usize;
+    return velt_math_ctz64(((this as u8) as u64) | 256) as usize;
   }
   /** The set bits. */
   countOnes(): usize {
-    return velt_rt_math_popcount64((this as u8) as u64) as usize;
+    return velt_math_popcount64((this as u8) as u64) as usize;
   }
   /** The two's-complement bits rotated left by `n` places (`n` modulo 8). */
   rotateLeft(n: u32): i8 {
