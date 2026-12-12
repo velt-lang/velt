@@ -70,8 +70,14 @@ impl FnCx<'_, '_> {
             };
             parts.push((self.cx.widened(v), err, false));
         }
-        let first = parts[0].0;
-        if parts.iter().all(|&(v, _, p)| p && v == first) {
+        // Promises of one value type (a `Promise<never>`, `Promise.reject(e)`, fits any): the
+        // array form.
+        let mut values = parts
+            .iter()
+            .filter(|p| !self.cx.ty.is_bottom(p.0))
+            .map(|p| p.0);
+        let first = values.next();
+        if parts.iter().all(|p| p.2) && values.all(|v| Some(v) == first) {
             return None;
         }
         let unit = self.cx.ty.unit;
