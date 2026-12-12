@@ -1,0 +1,45 @@
+// A variable assigned a conditional whose branches both give a value is not null after it, as in
+// TypeScript, also where each branch converts on its own (`c = test ? m.d : m`) and the variable
+// is captured from the enclosing function. A module variable assigned and then returned gives
+// its value's type to the inferred result (#379).
+type WithDefault<T> = { default: T };
+
+function lazy<T>(loader: () => Promise<T | WithDefault<T>>): () => Promise<T> {
+  let component: T | null = null;
+  let promise: Promise<T> | null = null;
+  function ensureLoad(): Promise<T> {
+    if (!promise) {
+      promise = loader().then((mod) => {
+        component = typeof mod === "object" && mod !== null && "default" in mod ? (mod as WithDefault<T>).default : (mod as T);
+        return component;
+      });
+    }
+    return promise;
+  }
+  return ensureLoad;
+}
+
+function pickName(mod: string | { name: string }): () => string {
+  let name: string | null = null;
+  return () => {
+    name = typeof mod !== "string" ? mod.name : mod;
+    return name;
+  };
+}
+
+let last: number | null = null;
+function remember(n: number) {
+  last = n * 2;
+  return last;
+}
+const kept: number = remember(21);
+const viaArrow = (n: number) => {
+  last = n > 0 ? n : -n;
+  return last;
+};
+const fromArrow: number = viaArrow(-5);
+
+const load = lazy(async () => ({ default: 7 }));
+load().then((v) => console.log("lazy", v, load() === load()));
+console.log(pickName({ name: "a" })(), pickName("b")());
+console.log(kept, fromArrow, last);
