@@ -442,6 +442,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The object of an optional link whose chain takes `undefined` (nothing_slot.rs): an inner
     /// chain there short-circuits with it, as `f?.inner?.v` does as a whole in JavaScript.
     pub chain_span: Option<Span>,
+    /// The expressions an operand's value comes from (`chain_operand`): the right side of an
+    /// inner `??`, `||` or `&&`, a ternary's branches. An optional chain there takes `undefined`.
+    pub flow_spans: Vec<Span>,
     /// The same span when it is the object of an outer link, not a printed value
     /// (`FnCx::link_object`).
     pub link_span: Option<Span>,
@@ -642,6 +645,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             chain_nothing: false,
             test_span: None,
             chain_span: None,
+            flow_spans: vec![],
             link_span: None,
             cast_member_test: None,
             cast_member_numbers: vec![],

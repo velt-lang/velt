@@ -4,6 +4,7 @@ class Foo {
   v = 1;
   s = "x";
   f = null;
+  g = () => 4;
   m() {
     return 2;
   }
@@ -34,8 +35,14 @@ async function main() {
   console.log(a?.v || 7, a?.v && 5, w);
   console.log(a?.v === undefined, a?.v != null, a?.v == null, !a?.v);
   console.log(typeof a?.v, typeof a?.s, a?.v === 1, a?.s === "x");
+  console.log(a?.opt?.() ?? 8, a?.opt?.() === undefined, typeof a?.opt?.(), a?.g?.() ?? 9);
+  console.log(a?.v ?? a?.v ?? 25, a?.v || a?.v || 5, a?.v && a?.v, a?.opt?.() ?? a?.g?.() ?? 11);
+  const c = Math.random() < 2;
+  console.log((c ? a?.v : 1) ?? 5, (c ? 1 : a?.v) ?? 6, typeof (c ? a?.s : "q"));
   // A slot that holds an object reads it.
   const b = new Foo();
+  b.opt = () => 3;
+  console.log(b?.opt?.() ?? 8, b?.g?.() ?? 9, b?.v ?? a?.v ?? 25, (c ? b?.v : 1) ?? 5);
   console.log(b?.v ?? 7, b?.f?.v ?? 6, b?.v || 7, b?.v && 5);
   console.log(b?.v === undefined, b?.v == null, typeof b?.s, b?.v === 1, viaParam(b));
 }

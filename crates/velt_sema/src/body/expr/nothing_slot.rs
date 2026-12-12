@@ -112,10 +112,15 @@ impl FnCx<'_, '_> {
         e: &ast::Expr,
         check: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        match self.uses_proxy() {
-            true => self.chain_object(e, true, check),
-            false => check(self),
+        if !self.uses_proxy() {
+            return check(self);
         }
+        // The chains the value may come from (`x ?? a?.v`, `c ? a?.v : 1`) take it too.
+        let mark = self.flow_spans.len();
+        flow_leaves(e, &mut self.flow_spans);
+        let r = self.chain_object(e, true, check);
+        self.flow_spans.truncate(mark);
+        r
     }
 
     /// `chain_object` for the object of an outer link (`f?.inner` in `f?.inner?.v`), which the
@@ -149,6 +154,7 @@ impl FnCx<'_, '_> {
         }
         self.test_span == Some(span)
             || self.chain_span == Some(span)
+            || self.flow_spans.contains(&span)
             || exp.is_some_and(|t| {
                 self.cx.dynamic(t).is_some()
                     || self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
@@ -278,5 +284,24 @@ impl FnCx<'_, '_> {
             }
             None => value,
         }
+    }
+}
+
+/// The expressions `e`'s value may come from, through parentheses, the right side of `??`, `||`
+/// and `&&` (their left sides are operands checked with `chain_operand` themselves) and a
+/// ternary's branches.
+fn flow_leaves(e: &ast::Expr, out: &mut Vec<Span>) {
+    match &e.kind {
+        ast::ExprKind::Paren(x) => flow_leaves(x, out),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Nullish | ast::BinaryOp::Or | ast::BinaryOp::And,
+            rhs,
+            ..
+        } => flow_leaves(rhs, out),
+        ast::ExprKind::Cond { then, els, .. } => {
+            flow_leaves(then, out);
+            flow_leaves(els, out);
+        }
+        _ => out.push(e.span),
     }
 }
