@@ -44,10 +44,28 @@ pub(crate) fn path(opts: CheckOptions) -> Option<PathBuf> {
 /// [`path`] for the key of std's sources `key`.
 pub(crate) fn path_for(key: u64) -> Option<PathBuf> {
     let dir = std::env::var_os("VELT_UNITS_DISK")?;
+    Some(PathBuf::from(dir).join(format!("{key:016x}{}", suffix())))
+}
+
+/// The end of the name of every facts file of this compiler's unit format: `-<format>.facts`.
+fn suffix() -> String {
     let format = super::codec::FORMAT
         .iter()
         .fold(0u64, |h, &b| h << 8 | u64::from(b));
-    Some(PathBuf::from(dir).join(format!("{key:016x}-{format:016x}.facts")))
+    format!("-{format:016x}.facts")
+}
+
+/// Does `VELT_UNITS_DISK` hold the facts of std's unit for any key of std's sources, in this
+/// compiler's format? Without any, no unit on disk can serve a check, whatever its key.
+pub(crate) fn any_kept() -> bool {
+    let Some(dir) = std::env::var_os("VELT_UNITS_DISK") else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let suffix = suffix();
+    (entries.flatten()).any(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(&suffix)))
 }
 
 /// The facts of all of std, from the modules as `call_sigs` read them (`call_sigs_input`) and
