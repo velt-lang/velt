@@ -48,7 +48,7 @@ use velt_common::Span;
 
 use crate::copy_flow::{CopyFlow, Store};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 use crate::object_views::Why;
 
 mod derived;
@@ -100,6 +100,10 @@ pub(crate) struct Write {
     /// view of an object an `any` holds (`dynamic` too): for the freeze checks only
     /// (`object_views`), as the copy checks never followed writes through views.
     pub view: bool,
+    /// Written through interface `I` (`x.f = v` of an `x: I`, or of a type parameter bounded by
+    /// `I`): it reaches only objects of types converted to `I`, to an interface extending it or
+    /// to one converted to it (`object_views::iface_reaches`); read by the freeze checks only.
+    pub iface: Option<DefId>,
 }
 
 /// How a program looks at a value (other than reading its fields).

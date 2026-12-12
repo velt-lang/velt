@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
+use crate::frozen_reach::Reach;
 use crate::hir::{Expr, TyId, TyKind};
 use crate::object_copies::{each_body, holds_by, related, Copy, Frozen, Seen, Write};
 use crate::visit::{self, VisitMut};
@@ -173,15 +174,16 @@ pub(crate) fn convert_to_views(cx: &mut Ctx, viewed: &[(&Copy, Why)]) -> FxHashS
 }
 
 /// `Object.freeze(o)` converted to a dynamic type where the program assigns a field of its name on
-/// a dynamic value or an object type a dynamic value may be viewed as: Node's frozen object
-/// refuses the write. A frozen object has no mark at run time (its type is erased to the plain
-/// one), so this is reported here, as a write to a frozen type is.
+/// a dynamic value, an object type a dynamic value may be viewed as, or an interface the object's
+/// type implements (`crate::frozen_reach`): Node's frozen object refuses the write. Where the
+/// object's type carries no frozen mark, or the write tests none, this is reported here.
 pub(crate) fn check_frozen_dynamic(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], writes: &[Write]) {
     if cx.objects.frozen_defs.is_empty() || writes.is_empty() {
         return;
     }
     let frozen: Vec<crate::hir::DefId> = cx.objects.frozen_defs.iter().copied().collect();
     let mut freezable = vec![];
+    let mut reach = Reach::default();
     for &(t, span, how) in seen {
         if !matches!(how, Seen::Dynamic(_)) {
             continue;
@@ -197,26 +199,29 @@ pub(crate) fn check_frozen_dynamic(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], wr
         if !holds_by(cx, t, &mut is, &mut FxHashSet::default()) {
             continue;
         }
-        let Some(names) = found.and_then(|d| cx.adt(d)).map(|a| {
-            (a.fields.iter())
-                .map(|f| f.name.clone())
-                .collect::<Vec<String>>()
+        let Some((d, names)) = found.and_then(|d| cx.adt(d).map(|a| (d, a))).map(|(d, a)| {
+            let names = (a.fields.iter()).map(|f| f.name.clone());
+            (d, names.collect::<Vec<String>>())
         }) else {
             continue;
         };
+        let plain = cx.ty.intern(TyKind::Adt(d, vec![]));
         // A freezable object type's objects keep a frozen mark, which the write glue of `any`
         // tests (`crate::freezable`): only another write stays an error.
-        let marked = found
-            .map(|d| cx.ty.intern(TyKind::Adt(d, vec![])))
-            .filter(|&ft| cx.may_be_freezable(ft));
+        let marked = Some(plain).filter(|&ft| cx.may_be_freezable(ft));
         let hit = writes.iter().find(|w| {
             (w.name.is_empty() || names.contains(&w.name))
                 && (w.dynamic || w.ty.is_none_or(|ty| cx.class_of(ty).is_none()))
+                && w.iface.is_none_or(|i| reach.reaches(cx, plain, i))
+                // A field write of the type tests the mark (`FnCx::frozen_write_check`), and one of
+                // another object type reaches the object only through a view, whose write goes
+                // through `any` (velt_vir `any_view.rs`, `any_set.rs`).
                 && !marked.is_some_and(|ft| {
                     w.dynamic
                         || (w.checkable
-                            && w.ty
-                                .is_some_and(|t| cx.may_be_freezable(t) && related(cx, t, ft)))
+                            && w.ty.is_some_and(|t| {
+                                !related(cx, t, ft) || cx.may_be_freezable(t)
+                            }))
                 })
         });
         // The writes let through are tested from the next round on: the type (and those sharing
@@ -259,15 +264,17 @@ fn unchecked(cx: &mut Ctx, w: &Write, marked: bool) -> String {
             format!("a write through an interface (`{}`)", cx.display(t))
         }
         (true, Some(_)) if !w.checkable => "a write into what one of its fields holds".to_string(),
-        (true, Some(t)) if !cx.may_be_freezable(t) => {
-            "a write of a field of an object type with type parameters".to_string()
-        }
-        (true, Some(t)) => format!(
-            "a write of a field of `{}`, which a dynamic value may be seen as",
-            cx.display(t)
-        ),
+        (true, Some(_)) => "a write of a field of an object type with type parameters".to_string(),
     };
     format!("Velt tests a frozen mark at a write `o.f = v` of an object type and at a write through `any`, not yet at {not_yet}")
+}
+
+/// Is a value holding frozen object `f` converted to a dynamic type?
+fn made_dynamic(cx: &mut Ctx, f: &Frozen, seen: &[(TyId, Span, Seen)]) -> bool {
+    seen.iter().any(|&(t, _, how)| {
+        let mut is = |cx: &mut Ctx, x: TyId| related(cx, x, f.from) || related(cx, x, f.to);
+        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut FxHashSet::default())
+    })
 }
 
 /// Is write `w` one a frozen mark is tested at, on a freezable type: a field assignment of the
@@ -282,9 +289,10 @@ fn checked_write(w: &Write) -> bool {
 /// or `Object.freeze(x)` of a value made before. Node throws when a frozen object's field is
 /// written. A field write `o.f = v` of an object type without type parameters makes the type
 /// freezable (`crate::freezable`): its objects keep a frozen mark the write tests. Any other
-/// write of a field of that name on a value of either type is an error: through an interface or
-/// a type parameter (which may be either), through `any` when a value holding one becomes an
-/// `any`, `Object.assign`, or a write of a generic object type's field.
+/// write of a field of that name on a value of either type is an error: through a type parameter
+/// (which may be either), through an interface either type is converted to (`crate::frozen_reach`),
+/// through `any` when a value holding one becomes an `any`, `Object.assign`, or a write of a
+/// generic object type's field.
 pub(crate) fn check_frozen(
     cx: &mut Ctx,
     frozen: &[Frozen],
@@ -292,6 +300,7 @@ pub(crate) fn check_frozen(
     writes: &[Write],
 ) {
     let mut found = vec![];
+    let mut reach = Reach::default();
     for f in frozen {
         let names: Vec<String> = match cx.ty.kind(f.from).clone() {
             TyKind::Adt(d, _) => (cx.adt(d).into_iter())
@@ -312,16 +321,9 @@ pub(crate) fn check_frozen(
             (w.name.is_empty() || names.contains(&w.name))
                 && w.ty
                     .is_none_or(|t| related(cx, t, f.from) || related(cx, t, f.to))
-                && (!w.dynamic
-                    || *dynamic.get_or_insert_with(|| {
-                        seen.iter().any(|&(t, _, how)| {
-                            let mut is = |cx: &mut Ctx, x: TyId| {
-                                related(cx, x, f.from) || related(cx, x, f.to)
-                            };
-                            matches!(how, Seen::Dynamic(_))
-                                && holds_by(cx, t, &mut is, &mut FxHashSet::default())
-                        })
-                    }))
+                && (!w.dynamic || *dynamic.get_or_insert_with(|| made_dynamic(cx, f, seen)))
+                && w.iface
+                    .is_none_or(|i| reach.reaches(cx, f.from, i) || reach.reaches(cx, f.to, i))
         });
         // Writes the next round tests against the mark make the type freezable; another write
         // (through `any`, a type parameter, `Object.assign`, …) stays an error.

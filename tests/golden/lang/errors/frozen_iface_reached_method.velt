@@ -1,0 +1,8 @@
+// A write through an interface reaches the objects of the types converted to it (#2623): here
+// a method member written as a property, which the frozen object fills with a field. Node throws.
+interface R { run(): string; }
+const a = { run: () => "a" };
+Object.freeze(a);
+const r: R = a;
+r.run = () => "b";
+console.log(a.run());
