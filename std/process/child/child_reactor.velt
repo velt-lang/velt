@@ -14,53 +14,46 @@ import { CommandSpec } from "velt/process/child/spec";
 import * as os from "#child-os";
 import { RawOutput } from "./rt";
 
-export function velt_rt_child_spawn(spec: CommandSpec): IoResult<u64> {
-  return os.velt_rt_child_spawn(spec);
+export function childSpawn(spec: CommandSpec): IoResult<u64> {
+  return os.childSpawn(spec);
 }
 
-export function velt_rt_child_pid(c: u64): u32 {
-  return os.velt_rt_child_pid(c);
+export function childPid(c: u64): u32 {
+  return os.childPid(c);
 }
 
-export function velt_rt_child_exit_code(c: u64): i64 {
-  return os.velt_rt_child_exit_code(c);
+export function childExitCode(c: u64): i64 {
+  return os.childExitCode(c);
 }
 
-export async function velt_rt_child_wait(c: u64): Promise<IoResult<i32>> {
-  return await os.velt_rt_child_wait(c);
+export async function childWait(c: u64): Promise<IoResult<i32>> {
+  return await os.childWait(c);
 }
 
-export function velt_rt_child_kill(c: u64, signal: i32): IoStatus {
-  return os.velt_rt_child_kill(c, signal);
+export function childKill(c: u64, signal: i32): IoStatus {
+  return os.childKill(c, signal);
 }
 
-export function velt_rt_child_close(c: u64) {
-  os.velt_rt_child_close(c);
+export function childClose(c: u64) {
+  os.childClose(c);
 }
 
-export async function velt_rt_child_read(c: u64, which: u32, max: u64): Promise<IoResult<u8[]>> {
-  return await os.velt_rt_child_read(c, which, max);
+export async function childRead(c: u64, which: u32, max: u64): Promise<IoResult<u8[]>> {
+  return await os.childRead(c, which, max);
 }
 
-export async function velt_rt_child_read_string(
-  c: u64,
-  which: u32,
-  max: u64,
-): Promise<IoResult<string>> {
-  return await os.velt_rt_child_read_string(c, which, max);
+export async function childReadString(c: u64, which: u32, max: u64): Promise<IoResult<string>> {
+  return await os.childReadString(c, which, max);
 }
 
-export async function velt_rt_child_write(c: u64, data: string): Promise<IoStatus> {
-  return await os.velt_rt_child_write(c, data);
+export async function childWrite(c: u64, data: string): Promise<IoStatus> {
+  return await os.childWrite(c, data);
 }
 
-export async function velt_rt_child_close_stdin(c: u64): Promise<IoStatus> {
-  return await os.velt_rt_child_close_stdin(c);
+export async function childCloseStdin(c: u64): Promise<IoStatus> {
+  return await os.childCloseStdin(c);
 }
 
-export async function velt_rt_child_output(
-  spec: CommandSpec,
-  input: string,
-): Promise<IoResult<RawOutput>> {
-  return await os.velt_rt_child_output(spec, input);
+export async function childOutput(spec: CommandSpec, input: string): Promise<IoResult<RawOutput>> {
+  return await os.childOutput(spec, input);
 }

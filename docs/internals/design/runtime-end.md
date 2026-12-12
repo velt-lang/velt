@@ -89,7 +89,8 @@ std/lang/hooks/heap_wasi.velt); on `wasm32-unknown-unknown` it still calls the r
 
 Some names start with `velt_rt_` without being runtime symbols:
 - std functions written in Velt that kept the extern's name (`velt_rt_child_spawn`,
-  `velt_rt_tcp_listen`, `velt_rt_fs_open_read`, …);
+  `velt_rt_tcp_listen`, `velt_rt_fs_open_read`, …), camelCase since M5's renames (`childSpawn`,
+  `tcpListen`, `fsOpenRead`);
 - the backends' intrinsics `velt_rt_math_*` (`std/prelude/math.velt`), `velt_math_*` since
   M5's renames;
 - the externs only the executor in Velt serves, through velt_common's `SCHED_EXTERNS`
@@ -99,8 +100,8 @@ Some names start with `velt_rt_` without being runtime symbols:
   the executor in Velt takes them (#3905);
 - the deleted-hook lists of velt_common `std_hooks/deleted.rs`.
 
-M5 renames the std functions, the executor's externs and the intrinsics, so that a `velt_rt_` name always means a runtime
-symbol until none is left.
+M5 renames the std functions, the executor's externs and the intrinsics, so that a `velt_rt_`
+name always means a runtime symbol until none is left.
 
 ## Design
 
