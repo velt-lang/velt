@@ -93,22 +93,12 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
         let (kind, m) = cx.unit_sums.places[i];
         let d = DefId(i as u32);
         let whole = || (cx.lazy.modules.get(m as usize)).is_some_and(|l| l.whole);
-        // The hooks' modules and those lowering calls wholly by name (`super::named_module`):
-        // lowering may call one of their functions the walk doesn't reach, which keeps its
-        // checked body.
-        let by_name = || {
-            (cx.modules.get(m as usize)).is_some_and(|sm| {
-                sm.path.starts_with(velt_common::std_dir!(lang_hooks))
-                    || super::named_module(&sm.path) == Some(true)
-            })
-        };
         if kind != crate::units::kind::FN
             || m == crate::units::NO_MODULE
             || !exists(cx, d)
             || super::walks(cx, d)
             || !cx.std_stubs.holds(i)
             || whole()
-            || by_name()
         {
             continue;
         }

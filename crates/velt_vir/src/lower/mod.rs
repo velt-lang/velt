@@ -278,7 +278,7 @@ pub(crate) use lower_profile::PASSES;
 
 /// Internal-compiler-error: lowering was handed something sema should never produce.
 fn ice(msg: impl std::fmt::Display) -> ! {
-    panic!("ICE: {msg}")
+    crate::refusing::ice(msg)
 }
 
 fn unit() -> Operand {

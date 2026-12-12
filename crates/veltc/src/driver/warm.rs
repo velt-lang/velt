@@ -88,7 +88,7 @@ fn warm_inner(
                 sess.record("sema (warm)", t);
                 sess.splice_files = Some(edited_files);
                 sess.keep_lowering = true;
-                let lowered = lower_checked(sess, opts, VirFor::Jit, *checked);
+                let lowered = lower_checked(sess, opts, VirFor::Jit, *checked, None);
                 return warm_lowered(sess, lowered);
             }
             Fast::Refused(why) => {
@@ -164,7 +164,7 @@ fn warm_inner(
         sess.record("sema (warm)", t);
         sess.splice_files = Some(edited_files);
         sess.keep_lowering = true;
-        let lowered = lower_checked(sess, opts, VirFor::Jit, checked);
+        let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
         warm_lowered(sess, lowered)
     }
 }

@@ -492,20 +492,44 @@ fn compile_to_vir_linking(
     // A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects
     // are built from the whole-program check's std, so such a build compiles std with the program.
     // A source generator's host is built apart, as a check by units builds it (`all_std`).
+    let whole = scope.clone();
     if std::env::var_os("VELT_UNITS").is_some() && !sess.generator_build {
         scope = all_std::for_units(scope, opts)?;
         scope.prebuilt = false;
     }
+    let units = scope.units;
+    // What a check again starts from: the files and diagnostics from before this one.
+    let before = (sess.sm.files().count(), sess.diagnostics.len());
     let checked = check_program(sess, opts, &scope)?;
-    lower_checked(sess, opts, dest, checked)
+    let mut refused = None;
+    let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
+    let Some(why) = refused else {
+        return lowered;
+    };
+    // Lowering met what the check by units left out (a std function its walk didn't reach,
+    // `velt_vir::refusing`): the program is checked and lowered again whole-program.
+    eprintln!("velt-units: built whole-program: {why}");
+    let mut sm = velt_common::SourceMap::new();
+    for (_, f) in sess.sm.files().take(before.0) {
+        sm.add(f.path.clone(), f.src.clone());
+    }
+    sess.sm = sm;
+    sess.diagnostics.truncate(before.1);
+    sess.stubbed = false;
+    sess.pending_kept = None;
+    let checked = check_program(sess, opts, &whole)?;
+    lower_checked(sess, opts, dest, checked, None)
 }
 
 /// Lowering, verification and the optimizer for a checked program (`compile_to_vir_linking`).
+/// With `refused`, a program checked by units: a lowering that meets what the check left out
+/// sets it to why (`velt_vir::refusing`), and the result is no program.
 fn lower_checked(
     sess: &mut Session,
     opts: &BuildOptions,
     dest: VirFor,
     checked: hir::Program,
+    refused: Option<&mut Option<String>>,
 ) -> Result<vir::Program, BuildError> {
     if sess.interfaces.is_some() {
         let t = Instant::now();
@@ -548,6 +572,7 @@ fn lower_checked(
         cycle_sites: false,
     };
     let mut dev_opt = None;
+    let mut lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
     let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
         (true, Some(hir)) => Some(velt_vir::lower_with_cycle_sites(hir, &lower_opts)),
         _ => None,
@@ -575,7 +600,21 @@ fn lower_checked(
             Err(diags) => Err(diags),
         },
     };
+    Ok(lowered)
+    };
+    let lowered = match refused.is_some() {
+        true => velt_vir::refusing(lower),
+        false => Ok(lower()),
+    };
     sess.sm = sm;
+    let lowered = match (lowered, refused) {
+        (Ok(lowered), _) => lowered?,
+        (Err(refusal), Some(refused)) => {
+            *refused = Some(refusal.0);
+            return Err(BuildError::Ice("lowering refused".into()));
+        }
+        (Err(refusal), None) => return Err(BuildError::Ice(refusal.0)),
+    };
     // A lowering that gives no counted types (a splice) keeps them.
     if sess.counted_seed.is_none() {
         sess.counted_seed = seed_in;
