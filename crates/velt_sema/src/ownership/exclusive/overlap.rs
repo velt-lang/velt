@@ -80,7 +80,10 @@ impl Replaced {
         let any = !classes.is_empty() || !fields.fields.is_empty() || fields.elems || fields.tuples;
         let mut below: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
         if any {
-            for d in (0..cx.info.len() as u32).map(DefId) {
+            // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's
+            // unit holds every module, and reading a definition decodes it).
+            let classes = crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT);
+            for d in classes.into_iter().map(|i| DefId(i as u32)) {
                 let base = (cx.adt(d).and_then(|a| a.base)).and_then(|b| cx.class_of(b));
                 if let Some((b, _)) = base {
                     below.entry(b).or_default().push(d);

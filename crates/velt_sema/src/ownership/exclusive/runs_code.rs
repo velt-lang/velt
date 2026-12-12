@@ -66,10 +66,12 @@ pub(super) fn code_written_by(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FxHashS
     if writers.is_empty() && seeds.is_empty() && bound_ifaces.is_empty() {
         return writers;
     }
-    // The classes right below each class, and each class's instances.
+    // The classes right below each class, and each class's instances. The classes of the modules
+    // the program has, as `classes_with` reads them.
     let mut below: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    let classes: Vec<DefId> = (0..cx.info.len() as u32)
-        .map(DefId)
+    let classes: Vec<DefId> = (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT))
+        .into_iter()
+        .map(|i| DefId(i as u32))
         .filter(|d| cx.adt(*d).is_some())
         .collect();
     for &d in &classes {
@@ -187,9 +189,13 @@ fn fn_value_writes(
     }
     let mut out = vec![];
     let mut ifaces = vec![];
-    for (i, def) in cx.defs.iter().enumerate() {
+    // The functions of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
+    // every module, and reading a definition decodes it).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::FN) {
         let d = DefId(i as u32);
-        let Some(Def::Fn(f)) = def else { continue };
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
+            continue;
+        };
         let instances = match named.get(&d) {
             Some(args) => args.clone(),
             None if cx.fn_info(d).kind == FnKind::Closure => vec![vec![]],
