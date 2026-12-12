@@ -334,6 +334,11 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
     if !cx.any.is_some_and(|a| a.members) && !accessor_literals_dynamic(cx) {
         return None;
     }
+    // The tables are lowering's: a check nothing lowers needs none (by units std's stage reads
+    // members of `any`, whatever the program does).
+    if cx.lazy.check_only {
+        return None;
+    }
     let mut out = FxHashMap::default();
     // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds
     // every module, and reading a definition decodes it; the walk that finds those ran when the

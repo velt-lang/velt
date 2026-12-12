@@ -22,13 +22,16 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
     }
     let base = (cx.unit_base as usize).min(cx.defs.len());
     // Functions and constants only: the program's tables name types of every module (an
-    // implementation's type, which lowering's scans of `Program::impls` read), so types stay.
+    // implementation's type, which lowering's scans of `Program::impls` read), so types stay,
+    // but in a check nothing lowers (`CheckOptions::check_only`).
+    let types = cx.lazy.check_only;
     let code = |i: usize| {
-        let kind = cx.unit_sums.places.get(i).map(|p| p.0);
-        matches!(
-            kind,
-            Some(crate::units::kind::FN | crate::units::kind::GLOBAL)
-        )
+        use crate::units::kind;
+        match cx.unit_sums.places.get(i).map(|p| p.0) {
+            Some(kind::FN | kind::GLOBAL) => true,
+            Some(kind::ADT | kind::ENUM) => types,
+            _ => false,
+        }
     };
     let absent: Vec<bool> = (0..base)
         .map(|i| code(i) && !crate::body::lazy_std::exists(cx, DefId(i as u32)))
