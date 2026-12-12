@@ -95,6 +95,8 @@ mod c_struct_call;
 mod c_struct_wasm;
 mod c_thunk;
 mod call;
+mod consts;
+use consts::{cfunc, cint, ice, unit};
 mod callee;
 mod caller_aliases;
 mod caller_stores;
@@ -263,8 +265,8 @@ use velt_sema::hir::{self, DefId, LocalId, TyId, TyTable};
 use work::Work;
 
 use crate::vir::{
-    self, AggLayout, BlockId, Const, ExternFn, ExternId, FuncId, Function, Local, LocalDecl,
-    Operand, Place, SrcLoc, StaticData, StaticId, Terminator, Ty,
+    self, AggLayout, BlockId, ExternFn, ExternId, FuncId, Function, Local, LocalDecl, Operand,
+    Place, SrcLoc, StaticData, StaticId, Terminator,
 };
 use crate::LowerOptions;
 
@@ -276,23 +278,6 @@ use glue::VtableKey;
 pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
-
-/// Internal-compiler-error: lowering was handed something sema should never produce.
-fn ice(msg: impl std::fmt::Display) -> ! {
-    panic!("ICE: {msg}")
-}
-
-fn unit() -> Operand {
-    Operand::Const(Const::Unit, Ty::Unit)
-}
-
-fn cint(v: i128, ty: Ty) -> Operand {
-    Operand::Const(Const::Int(v), ty)
-}
-
-fn cfunc(f: FuncId) -> Operand {
-    Operand::Const(Const::Func(f), Ty::Ptr)
-}
 
 /// Program-level lowering state.
 struct Cx<'h> {
