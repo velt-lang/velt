@@ -6,9 +6,10 @@
 //! loaded for a program that mentions `Record` and checked for one that may convert to it,
 //! velt_sema `lazy_std::RECORD_HOOKS`; without it the conversion stays the `TypeError`) makes a
 //! new record of the object's own enumerable entries, in its order (`Object.keys`, which asks a
-//! proxy's traps), each value converted to `V` as `AnyTo` converts it. It is a copy, as an
-//! object converted to another object type is (any_object_fill.rs): a later write through one is
-//! not seen through the other. `null`, `undefined` and primitives stay a `TypeError`.
+//! proxy's traps), each value converted to `V` as `AnyTo` converts it. That copy is what std's
+//! conversions make; one in the program's own code is to a view type (record_view.rs), a view of
+//! the one object, whatever `V` is (#4809), so a write through either name is seen through the
+//! other, as in Node. `null`, `undefined` and primitives stay a `TypeError`.
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
@@ -56,7 +57,7 @@ impl FnLower<'_, '_> {
         let is_obj = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag.clone(), obj));
         // A function is an object too, as in JavaScript: a view type views it (#3507; its own
         // properties are the ones written through `any`, any_fn_props.rs).
-        let is_obj = match of_any && self.cx.record_view(ty) {
+        let is_obj = match self.cx.record_view(ty) {
             true => {
                 let fun = cint(super::any::TAG_FUNCTION as i128, Ty::U64);
                 let is_fn = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, fun));
@@ -67,14 +68,13 @@ impl FnLower<'_, '_> {
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is_obj, yes, no);
         self.switch_to(yes);
-        // A record type with `any` values is a view of the object (record_view.rs).
-        if of_any && self.cx.record_view(ty) {
+        // A view type views the object (record_view.rs): its reads and writes reach the one
+        // object, as in Node, with values converted to and from `V` (#4809).
+        if self.cx.record_view(ty) {
             self.record_view_make(p, ty, out, done);
             self.switch_to(no);
             return;
         }
-        // A record type with other values is a view of a proxy alone, whose traps it runs.
-        self.record_of_proxy(p, ty, out, done);
         // The hooks borrow the `any` (velt_common's table), which this function owns.
         let arg = ty::Any::arg(self.addr(p.clone()));
         let r = match of_any {

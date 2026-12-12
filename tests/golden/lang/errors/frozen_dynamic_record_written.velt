@@ -1,0 +1,6 @@
+// As `frozen_dynamic_viewed_written`, through a record of numbers that views the frozen object
+// (#4809): Node refuses the write.
+const k = Object.freeze({ a: 1 });
+const w = k as unknown as Record<string, number>;
+w["a"] = 2;
+console.log(k.a);
