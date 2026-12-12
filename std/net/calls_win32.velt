@@ -134,9 +134,14 @@ export function bind(fd: i32, addr: Ptr<sockaddr> | null, len: u32): i32 {
   return unsafe { bind$win(fd as usize, addr, len as i32) };
 }
 
+/**
+ * `listen` with a queue of `backlog` connections: Windows takes a plain number above 200 as 200,
+ * and a larger one only as `SOMAXCONN_HINT(backlog)`, which is `-backlog`.
+ */
 export function listen(fd: i32, backlog: i32): i32 {
+  const hint = backlog > 200 ? -backlog : backlog;
   // SAFETY: no precondition.
-  return unsafe { listen$win(fd as usize, backlog) };
+  return unsafe { listen$win(fd as usize, hint) };
 }
 
 export function getsockopt(

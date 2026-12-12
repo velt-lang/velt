@@ -124,6 +124,12 @@ jobs:
           # The golden test and the VIR identity read an empty VELT_GOLDEN_SHARD as a bad value.
           [ -n "$VELT_GOLDEN_SHARD" ] || unset VELT_GOLDEN_SHARD
           cargo xtask check --full --part "${{ matrix.part }}"
+      # The packages' tests in release builds (crates/veltc/tests/packages.rs): the gate runs them
+      # in debug builds.
+      - name: the packages' tests, release builds
+        if: ${{ !cancelled() && matrix.test-shard == '2/2' }}
+        timeout-minutes: 60
+        run: cargo test -p veltc --test packages release:: -- --ignored --test-threads=2
       - name: disk used by the gate
         if: ${{ !cancelled() }}
         run: df -h /
@@ -686,7 +692,7 @@ jobs:
             if [ "$SUITE" = golden ]; then
               cargo test -q -p veltc --test golden -- --exact golden > "$out/logs/$log" 2>&1
             elif [ "$SUITE" = packages ]; then
-              cargo test -q -p veltc --test packages every_package_passes_its_tests -- --exact > "$out/logs/$log" 2>&1
+              cargo test -q -p veltc --test packages debug:: -- --include-ignored > "$out/logs/$log" 2>&1
             elif [ "$SUITE" = controls ]; then
               # The timing-dependent negative controls the gate leaves out (#3495).
               cargo test -q -p veltc --test std_scheduler_bounds a_scan_without_the_fix_ends_the_program_early -- --exact --ignored > "$out/logs/$log" 2>&1
