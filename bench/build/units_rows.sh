@@ -4,7 +4,8 @@
 # one compiler, in these states of the caches:
 #
 #   cold      nothing kept
-#   prewarm   std's unit kept, the build cache empty (units only)
+#   prewarm   std's unit kept, the build cache empty (units only; a cold check by units makes no
+#             unit, so it is made first, uncounted, as `velt cache warm` makes it)
 #   warm      the same command again
 #   body      a `console.log` added to `main` (builds only)
 #   stdedit   warm, then a comment added to a std file the program doesn't import (checks only)
@@ -70,6 +71,11 @@ for row in "$@"; do
     cd "$(dirname "$file")"
     one "$p" "$m" cold $w
     if [ $w = units ]; then
+      if ! ls "$out.units"/*.unit > /dev/null 2>&1; then
+        VELT_UNITS=2 VELT_UNITS_DISK=$out.units VELT_UNITS_MAKE=1 VELT_BUILD_CACHE=$W/make.cache \
+          VELT_STD=$out.std "$V" check "$file" > "$out.make.log" 2>&1
+        rm -rf "$W/make.cache"
+      fi
       rm -rf "$out.cache"
       one "$p" "$m" prewarm units
     fi
