@@ -1,6 +1,7 @@
 // velt/lang/math (internal): the fused multiply-add `a * b + c`, rounded once, and the exact
 // steps `pow`'s copy for targets without it is made of (std/lang/math/pow_fast.velt).
 
+import { f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
 import { inline } from "velt/lang/intrinsics";
 
 // The compiler's operation (velt_vir `MathOp::FmaF64`): one instruction where the target has FMA,
@@ -61,9 +62,9 @@ export function addOdd(a: f64, b: f64): f64 {
   const v = a + b;
   const vb = v - a;
   const err = a - (v - vb) + (b - vb);
-  const bits = v.toBits();
+  const bits = f64Bits(v);
   if (err == 0.0 || (bits & 1) != 0) {
     return v;
   }
-  return f64.fromBits((err > 0.0) == (v > 0.0) ? bits + 1 : bits - 1);
+  return f64FromBits((err > 0.0) == (v > 0.0) ? bits + 1 : bits - 1);
 }

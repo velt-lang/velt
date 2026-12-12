@@ -1,0 +1,27 @@
+// `l?.length` on an unset array field's `undefined` box (#4320), read through a local copy (the
+// array is boxed: another object keeps it): TypeScript types it a `number`, which has no
+// `undefined`, so the read stops with Node's `TypeError` where Node gives `undefined`: #4718.
+// Velt stops with exit code 101 where Node prints `undefined` and runs on. The Node twin is
+// ctor_unset_array_optional_chain.mjs.
+class K {
+  b: number[];
+  constructor(b: number[]) {
+    this.b = b;
+  }
+}
+function probe(x: H): void {
+  const k = new K(x.f);
+  const l = x.f;
+  console.log("before", k.b === undefined);
+  console.log(l?.length);
+}
+class H {
+  f: number[];
+  constructor() {
+    probe(this);
+    this.f = [1];
+  }
+}
+console.log("start");
+new H();
+console.log("end");

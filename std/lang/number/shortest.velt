@@ -8,6 +8,7 @@
 // Two changes from the JDK: a tiny subnormal is not given a second digit (Java prints
 // `4.9E-324`, JavaScript `5e-324`), so the one-digit-shorter test runs from two digits up.
 
+import { f64Bits } from "velt/lang/intrinsics/bits";
 import { G, G_K_MIN } from "velt/lang/number/pow10";
 
 declare function velt_rt_math_umulh(a: u64, b: u64): u64;
@@ -92,7 +93,7 @@ function toDecimal(q: i64, c: u64): Shortest {
 
 /** The shortest digits of `x`, finite and above 0. */
 export function shortest(x: f64): Shortest {
-  const bits = x.toBits();
+  const bits = f64Bits(x);
   const bq = ((bits >> 52) & 0x7ff) as i64;
   const t = bits & 0xfffffffffffff;
   if (bq != 0) {
