@@ -80,7 +80,12 @@ pub fn analyze(
     overlay: &HashMap<PathBuf, String>,
     ts_folders: &mut crate::lint::FolderCache,
 ) -> Analysis {
-    let mut preload: Vec<String> = vec![];
+    // The prelude's modules loaded on use (std/prelude/on_use.velt), for their completions.
+    let on_use = [
+        velt_common::std_module!(prelude_bits),
+        velt_common::std_module!(prelude_int_arith_wide),
+    ];
+    let mut preload: Vec<String> = on_use.iter().map(|m| m.to_string()).collect();
     let mut analysis = loop {
         let (analysis, refused) = analyze_once(loader, path, overlay, &preload);
         let fresh: Vec<String> = (refused.into_iter())
