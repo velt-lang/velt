@@ -86,7 +86,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ),
     (
         "async_fn/suspend.rs",
-        "async_args_held",
+        "async_arg",
         ".maybe_transfer(",
         SPAWN,
     ),
