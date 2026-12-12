@@ -551,8 +551,8 @@ fn a_comment_only_runtime_change_runs_the_runtime_crates_tests() {
 fn crates_reading_other_crates_sources_run_with_them() {
     let p = plan(&["crates/velt_rt/src/str/mod.rs"]);
     assert!(p.packages.contains("velt_common") && p.packages.contains("velt_rt_shared"));
-    let p = plan(&["crates/velt_opt/src/lib.rs"]);
-    assert!(p.packages.contains("velt_codegen_llvm"), "{:?}", p.packages);
+    let p = plan(&["crates/velt_sema/src/check.rs"]);
+    assert!(p.packages.contains("velt_common"), "{:?}", p.packages);
 }
 
 #[test]
