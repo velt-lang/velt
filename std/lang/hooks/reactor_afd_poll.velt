@@ -15,7 +15,9 @@
 // that worker's thread) and from `rearm` (the thread running the operation). Its memory is the
 // kernel's while a poll is pending; a request taken out (`del`: its socket moved to another
 // reactor or about to close, or replaced by a new one with the same handle) is freed when its
-// last poll completes. Requests come from the C library (`lastingZeroed`), outside the block
+// last poll completes, and what that poll found of input still goes to the source (`dead`): a
+// socket has one request at a time, but data that comes while two wait (another reactor's, or
+// this one's replaced) completes only one of them. Requests come from the C library (`lastingZeroed`), outside the block
 // counts: a socket closed just before the process ends leaves its request waiting for a
 // completion nobody takes, as the reactor's block itself is never freed.
 
@@ -319,12 +321,11 @@ function cancel(r: usize, p: usize): void {
  */
 export function completed(r: usize, p: usize, ev: usize): bool {
   m.st32(p + P_STATE, IDLE);
-  if (m.ld32(p + P_DEAD) !== 0) {
-    m.lastingRelease(p);
-    return false;
-  }
   const status = m.ld32(p + P_IOSB) as i32;
   const source = m.ld(p + P_SOURCE);
+  if (m.ld32(p + P_DEAD) !== 0) {
+    return dead(p, status, source, ev);
+  }
   let events: u32 = 0;
   if (status === STATUS_CANCELLED) {
     events = 0;
@@ -353,6 +354,33 @@ export function completed(r: usize, p: usize, ev: usize): bool {
     // the socket's error, or finds it not ready and asks for a new request (`rearm`).
     bits = bits | READ | WRITE;
   }
+  if (bits === 0) {
+    return false;
+  }
+  m.st(ev, source);
+  m.st(ev + 8, bits as usize);
+  return true;
+}
+
+/**
+ * Request `p`, taken out (`drop`), completed with `status`: freed. What its poll reported of input
+ * (bytes, a hang-up) is still an event of `source` at `ev` (whether there is one): its socket may
+ * be another reactor's now (a source following its task, sched_io_table.velt `moveTo`), whose
+ * poll that data may not complete (#4793: only one of two polls waiting on a socket learns of
+ * it). Only input: a wake of readers is never wrong (they read, or find nothing and ask again),
+ * while a writable socket's bytes are sent at once. The event of a socket closed meanwhile is
+ * dropped as stale (its source's tag moved on: sched_io.velt `deliverOne`).
+ */
+function dead(p: usize, status: i32, source: usize, ev: usize): bool {
+  let events: u32 = 0;
+  if (status >= 0 && m.ld32(p + P_INFO + 8) >= 1) {
+    events = m.ld32(p + P_INFO + 24);
+  }
+  m.lastingRelease(p);
+  if ((events & POLL_LOCAL_CLOSE) !== 0) {
+    return false;
+  }
+  const bits = bitsOf(events & (POLL_RECEIVE | POLL_ACCEPT | POLL_DISCONNECT)) & (READ | HUP);
   if (bits === 0) {
     return false;
   }
