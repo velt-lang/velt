@@ -265,6 +265,21 @@ impl DefTable<Option<crate::hir::Def>> {
         *self.at_mut(i) = Some(def);
     }
 
+    /// Mark every entry not decoded yet absent, without decoding it: the std definitions a
+    /// check by units that nothing lowers never read (`CheckOptions::check_only`), which the
+    /// passes over every definition after the bodies would otherwise decode.
+    pub(crate) fn absent_unread(&mut self) {
+        if self.lazy.is_none() || self.items.full() {
+            return;
+        }
+        for i in 0..self.items.len() {
+            if self.items.get(i).is_none() {
+                // SAFETY: an empty slot, which nothing refers to; a `Def` holds no borrow.
+                unsafe { self.items.set(i, Some(crate::hir::Def::Absent)) };
+            }
+        }
+    }
+
     /// Mark entry `i` absent (`hir::Def::Absent`), without decoding it: a build by units' std
     /// definition of a module the program doesn't load (`finalize::mark_absent`). One decoded
     /// already is marked too: which are depends on whether std's unit was just checked or loaded
