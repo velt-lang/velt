@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): task ids of the executor in Velt (sched.velt, #2649 P2c, #2832).
-// `velt_rt_task_id`'s job: the id of the task being polled, 0 outside a task. An id is given on
+// `velt_sched_task_id`'s job: the id of the task being polled, 0 outside a task. An id is given on
 // first use from a process-wide counter, so it is never 0 for a task and never reused (the
 // runtime executor's rule, velt_rt task/local/mod.rs). `new Promise` compares ids to decide
 // whether a settled value stays on its task or is copied for another (std/lang/promise/

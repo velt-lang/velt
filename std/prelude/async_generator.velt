@@ -129,13 +129,13 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
     if (before == 0) {
       // Only the running call, which started alone, is ahead.
       if (this.#head == 0) {
-        this.#head = velt_rt_latch_new();
+        this.#head = velt_sched_latch_new();
       }
       before = this.#head;
     }
-    const mine = velt_rt_latch_new();
+    const mine = velt_sched_latch_new();
     this.#tail = mine;
-    await velt_rt_latch_wait(before);
+    await velt_sched_latch_wait(before);
     return mine;
   }
 
@@ -147,8 +147,8 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
         this.#running = 0;
         return;
       }
-      velt_rt_latch_open(this.#head);
-      velt_rt_latch_free(this.#head);
+      velt_sched_latch_open(this.#head);
+      velt_sched_latch_free(this.#head);
       this.#head = 0;
       return;
     }
@@ -156,21 +156,21 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
       // Nobody is in line behind this call.
       this.#tail = 0;
       this.#running = 0;
-      velt_rt_latch_free(mine);
+      velt_sched_latch_free(mine);
       return;
     }
-    velt_rt_latch_open(mine);
-    velt_rt_latch_free(mine);
+    velt_sched_latch_open(mine);
+    velt_sched_latch_free(mine);
   }
 }
 
-declare function velt_rt_latch_new(): u64;
+declare function velt_sched_latch_new(): u64;
 
-declare function velt_rt_latch_free(latch: u64);
+declare function velt_sched_latch_free(latch: u64);
 
-declare function velt_rt_latch_open(latch: u64);
+declare function velt_sched_latch_open(latch: u64);
 
-declare async function velt_rt_latch_wait(latch: u64): Promise<void>;
+declare async function velt_sched_latch_wait(latch: u64): Promise<void>;
 
 // An async generator as one of a wider error type (`AsyncGenerator<T, E>` where an
 // `AsyncGenerator<T, F>` is expected, `F` allowing every `E`): its results are laid out by the
