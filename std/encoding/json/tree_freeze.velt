@@ -12,6 +12,7 @@
 // the tree grows, and a chain of links is O(log n) long: building a tree n levels deep costs
 // O(n log n), and a crossing copies O(log n) links, each through its atomic count.
 
+import { f64Bits } from "velt/lang/intrinsics/bits";
 import {
   JsonTree,
   TREE_ARRAY,
@@ -130,7 +131,7 @@ class Freezer {
       this.string(v, t.text);
     } else if (k == TREE_NUMBER) {
       this.words[2 * (v as usize)] = T_NUMBER;
-      this.words[2 * (v as usize) + 1] = t.num.toBits();
+      this.words[2 * (v as usize) + 1] = f64Bits(t.num);
     } else if (k == TREE_BOOL) {
       this.words[2 * (v as usize)] = t.num != 0 ? T_TRUE : T_FALSE;
     } else {

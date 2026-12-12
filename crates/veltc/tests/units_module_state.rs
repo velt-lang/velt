@@ -108,3 +108,50 @@ async function main(): Promise<void> {
         );
     }
 }
+
+/// A program builds by units to the same code, to the byte, whether its check made std's unit or
+/// took it from disk: one that converts to `any`, whose code tests values for the counted classes
+/// of std. Those were more from disk: the drop hooks of the modules the program doesn't load,
+/// which such a program has no body of, counted as hooks that may keep their object.
+#[test]
+fn a_build_from_std_s_unit_on_disk_is_byte_for_byte_the_one_that_made_it() {
+    for src in [
+        "function f(x: any): number {
+  return Number(x);
+}
+console.log(f(1), f(\"2\"));
+",
+        "function f(x: number): number;
+function f(x: string): number;
+function f(x: any): number {
+  return Number(x);
+}
+console.log(f(1), f(\"2\"));
+",
+        "class Held {
+  n = 1;
+  [Symbol.dispose]() {
+    kept.push(this);
+  }
+}
+const kept: Held[] = [];
+function main() {
+  {
+    using h = new Held();
+  }
+  const a: any = kept;
+  console.log(kept.length, a.length);
+}
+",
+    ] {
+        let dir = test_dir::TestDir::new();
+        let disk = dir.path().join("units");
+        let made = vir(dir.path(), src, Some(&disk));
+        let taken = vir(dir.path(), src, Some(&disk));
+        let differ: Vec<_> = (made.lines().zip(taken.lines()))
+            .filter(|(a, b)| a != b)
+            .take(5)
+            .collect();
+        assert!(made == taken, "{src}: {differ:#?}");
+    }
+}

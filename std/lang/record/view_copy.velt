@@ -1,0 +1,72 @@
+// velt/lang/record (internal): `Object.assign` and a spread from a record view
+// (std/prelude/record.velt's `RECORD_EXTEND`, velt_vir lower/record_view.rs), as in Node: the
+// source's own keys (of a proxy, its `ownKeys` trap alone, strings and symbols), then each key's
+// descriptor, and for an enumerable one its value and the write, in turn.
+
+import { RECORD_PUT_SYM, RECORD_SET } from "velt/lang/hooks/keys";
+import {
+  recordViewGet,
+  recordViewHas,
+  recordViewIs,
+  recordViewKeys,
+  recordViewProxy,
+  recordViewSet,
+} from "velt/lang/intrinsics";
+
+/** The view `from`'s own enumerable entries written into `into`, in its keys' order. */
+export function recordCopyFromView<K, V>(into: Record<K, V>, from: Record<K, V>) {
+  for (const k of ownKeys(from)) {
+    if (typeof k == "string") {
+      copyString(into, from, k as string);
+    } else {
+      copySymbol(into, from, k as symbol);
+    }
+  }
+}
+
+/** The view `r`'s own string and symbol keys. */
+function ownKeys<K, V>(r: Record<K, V>): (string | symbol)[] {
+  return recordViewKeys<K, V, string | symbol>(r, true);
+}
+
+/** The view `from`'s own string key `k` written into `into`, if it is an enumerable one. */
+function copyString<K, V>(into: Record<K, V>, from: Record<K, V>, k: string) {
+  if (recordViewHas(from, k, true)) {
+    const v = recordViewGet(from, k);
+    if (v !== undefined) {
+      putString(into, k, v);
+    } else {
+      putString(into, k, v as V);
+    }
+  }
+}
+
+/** `into[k] = v`: to a view's source, or the entry. */
+function putString<K, V>(into: Record<K, V>, k: string, v: V) {
+  if (recordViewIs(into)) {
+    recordViewSet(into, k, v);
+  } else {
+    into[RECORD_SET](k as K, v);
+  }
+}
+
+/** The view `from`'s own symbol key `k` written into `into`, if it is an enumerable one. */
+function copySymbol<K, V>(into: Record<K, V>, from: Record<K, V>, k: symbol) {
+  if (recordViewHas(from, k, true)) {
+    const v = recordViewGet(from, k);
+    if (v !== undefined) {
+      putSymbol(into, k, v);
+    } else {
+      putSymbol(into, k, v as V);
+    }
+  }
+}
+
+/** `into[k] = v` with a symbol `k`: to a proxy's traps, or the record's symbol table. */
+function putSymbol<K, V>(into: Record<K, V>, k: symbol, v: V) {
+  if (recordViewIs(into) && recordViewProxy(into)) {
+    recordViewSet(into, k, v);
+  } else {
+    into[RECORD_PUT_SYM](k, v);
+  }
+}

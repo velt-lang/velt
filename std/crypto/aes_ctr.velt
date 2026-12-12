@@ -2,6 +2,7 @@
 // four counter blocks are encrypted together, which is what GCM needs, in place. Constant time (the key
 // schedule's S-box is the same circuit).
 
+import "velt/prelude/bits";
 import {
   interleaveIn,
   interleaveOut,

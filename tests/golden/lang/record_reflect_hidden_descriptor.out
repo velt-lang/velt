@@ -1,0 +1,9 @@
+a
+{ value: 9, writable: true, enumerable: false, configurable: true }
+{ value: 9, writable: true, enumerable: false, configurable: true }
+{ value: 7, writable: false, enumerable: false, configurable: false }
+{ value: 1, writable: true, enumerable: true, configurable: true }
+trap a true
+trap hidden false
+trap fixed false
+a

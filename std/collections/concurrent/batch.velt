@@ -1,6 +1,7 @@
 // velt/collections (internal): `ConcurrentMap.getManyInto`: many lookups at once, their descents
 // interleaved.
 
+import "velt/prelude/bits";
 import { ConcurrentMap } from "velt/collections/concurrent_map";
 import {
   GROUP0,

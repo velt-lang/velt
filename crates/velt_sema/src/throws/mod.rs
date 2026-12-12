@@ -339,3 +339,9 @@ crate::units::codec::structs! {
         srcs, observed, exact, span,
     }
 }
+
+/// Is `t` a result type written `Promise<T>`, without an error type?
+pub(crate) fn written_promise(t: &velt_syntax::ast::TypeExpr) -> bool {
+    matches!(&t.kind, velt_syntax::ast::TypeExprKind::Named { path, args }
+        if path.len() == 1 && path[0].name == "Promise" && args.len() == 1)
+}

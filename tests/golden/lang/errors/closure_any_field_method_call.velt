@@ -1,0 +1,28 @@
+// A method called through a field of type `any` (#4713): the value is one the program made dynamic,
+// and the method of that name sends its argument on a channel, so a closure that changes what it
+// captured, passed to it, is an error.
+import { channel } from "velt/sync";
+
+const CH = channel<() => void>(10);
+
+class Reg {
+  api: any = null;
+}
+
+class Api {
+  send(f: () => void) {
+    CH.trySend(f);
+  }
+}
+
+async function main() {
+  let n = 0;
+  const hit = () => {
+    n += 1;
+  };
+  const r = new Reg();
+  r.api = new Api();
+  r.api.send(hit);
+  console.log(n);
+}
+main();

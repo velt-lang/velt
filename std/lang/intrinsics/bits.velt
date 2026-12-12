@@ -1,0 +1,41 @@
+// velt/lang/intrinsics (internal): the bits of 64-bit values, one instruction each. std's code
+// calls these, not the methods std/prelude/bits.velt adds to the integers (`x.leadingZeros()`),
+// which a program loads only when it names one (std/prelude/on_use.velt).
+
+import { inline } from "velt/lang/intrinsics/decorators";
+
+declare function velt_rt_math_clz64(x: u64): u64;
+declare function velt_rt_math_ctz64(x: u64): u64;
+declare function velt_rt_math_popcount64(x: u64): u64;
+declare function velt_rt_math_f64_bits(x: f64): u64;
+declare function velt_rt_math_bits_f64(b: u64): f64;
+
+/** The zero bits above the highest set bit of `x` (64 for 0). */
+@inline("always")
+export function clz64(x: u64): usize {
+  return velt_rt_math_clz64(x) as usize;
+}
+
+/** The zero bits below the lowest set bit of `x` (64 for 0). */
+@inline("always")
+export function ctz64(x: u64): usize {
+  return velt_rt_math_ctz64(x) as usize;
+}
+
+/** The set bits of `x`. */
+@inline("always")
+export function popcount64(x: u64): usize {
+  return velt_rt_math_popcount64(x) as usize;
+}
+
+/** The IEEE 754 bits of `x`. */
+@inline("always")
+export function f64Bits(x: f64): u64 {
+  return velt_rt_math_f64_bits(x);
+}
+
+/** The double whose IEEE 754 bits are `b`. */
+@inline("always")
+export function f64FromBits(b: u64): f64 {
+  return velt_rt_math_bits_f64(b);
+}

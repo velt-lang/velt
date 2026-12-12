@@ -489,6 +489,7 @@ enums! {
         102 => NativeCallbackDrain,
         103 => SpreadLen,
         104 => AnyReflectOptional,
+        105 => MayBeUndefined,
         106 => AtomicAddress,
         107 => FutPoll,
         108 => FutDrop,

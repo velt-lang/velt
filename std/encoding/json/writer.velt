@@ -10,6 +10,7 @@
 //
 // Port of velt_text's json_escape.rs (since deleted) and the JSON number path of fmt.rs.
 
+import { ctz64 } from "velt/lang/intrinsics/bits";
 import {
   arraySetLen,
   arrayWithCapacity,
@@ -306,9 +307,9 @@ function firstLane(m: mask8x16): usize {
   );
   const low = velt_simd_u64x2_lane(halves, 0);
   if (low != 0) {
-    return low.trailingZeros() >> 3;
+    return ctz64(low) >> 3;
   }
-  return 8 + (velt_simd_u64x2_lane(halves, 1).trailingZeros() >> 3);
+  return 8 + (ctz64(velt_simd_u64x2_lane(halves, 1)) >> 3);
 }
 
 /**

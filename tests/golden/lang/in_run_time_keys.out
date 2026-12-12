@@ -1,0 +1,16 @@
+base x,m,toString,constructor,__proto__
+sub x,y,m,g,toString,constructor,__proto__
+shape side,area,toString,constructor,__proto__
+shape r,area,toString,constructor,__proto__
+full a,b,toString,constructor,__proto__
+part a,toString,constructor,__proto__
+plain toString,constructor,__proto__,name
+labeled toString,constructor,__proto__,name,label
+union side,area,toString,constructor,__proto__
+key x
+object
+true
+false false
+true
+true false
+true false

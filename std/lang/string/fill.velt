@@ -10,6 +10,7 @@
 // Every builder call passes the builder first and only locals after it: an argument that is a
 // call would make the compiler copy the builder first, and the append would go to the copy.
 
+import { clz64 } from "velt/lang/intrinsics/bits";
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import {
   addressArray,
@@ -72,7 +73,7 @@ const INLINE_WIDE: usize = 22;
  * pair that meet.
  */
 function joined(s: string, times: usize): string {
-  let bit: usize = 1 << (62 - times.leadingZeros());
+  let bit: usize = 1 << (62 - clz64(times as u64));
   let out = s + s;
   if ((times & bit) != 0) {
     out += s;

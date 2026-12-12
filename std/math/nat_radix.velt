@@ -4,6 +4,7 @@
 // below `SPLIT_LIMBS` limbs, and above it the number is split by `radix^(k 2^i)` (divide and
 // conquer), so the long divisions do the work in a few big steps.
 
+import "velt/prelude/bits";
 import {
   arrayMove,
   arraySetLen,

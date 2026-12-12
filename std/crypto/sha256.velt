@@ -6,6 +6,7 @@
 // serves all three (as OpenSSL's x86-64 code does). That is a third fewer instructions than the
 // loop over arrays it replaces.
 
+import "velt/prelude/bits";
 import { utf8Encode } from "velt/encoding/utf8";
 import { hexEncode } from "velt/encoding/hex";
 import { inline, noInline } from "velt/lang/intrinsics";

@@ -1,0 +1,16 @@
+// Under a condition that is `false` while compiling, only what Velt couldn't compile is not
+// reported (dead_branch_refusals.velt): type errors are, as `tsc` reports them.
+function takesNum(n: number): void {
+  console.log(n);
+}
+
+function main() {
+  const o = { a: 1 };
+  if (false && "a" in 5) {
+    console.log("never");
+  }
+  if (false && true in o) {
+    console.log("never");
+  }
+  false && takesNum("x");
+}

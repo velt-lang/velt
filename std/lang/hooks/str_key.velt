@@ -75,7 +75,8 @@ export unsafe function hashAt(at: usize, n: usize): u64 {
 
 /** One word mixed into the hash. */
 function mix(h: u64, word: u64): u64 {
-  return ((h ^ word) * K).rotateLeft(29);
+  const x = (h ^ word) * K;
+  return (x << 29) | (x >> 35);
 }
 
 /** murmur3's 64-bit finalizer. */

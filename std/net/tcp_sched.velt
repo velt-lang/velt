@@ -15,6 +15,10 @@
 // `connect` fail with `ENOTSUP`. `fetch`'s keep-alive pool (`park`/`unpark`) is Velt's
 // (std/net/tcp_sched_pool.velt).
 
+// The TLS client and server, which the hooks below demand in the middle of a check, call the
+// bit methods (the record layer): their module is loaded on use, and an `extend` of the numbers
+// can't be added in the middle of a check, so it is in the first load from here (#4761).
+import "velt/prelude/bits";
 import { IoResult } from "velt/native/result";
 import { IoStatus } from "velt/native/status";
 import { utf8Encode } from "velt/encoding/utf8";

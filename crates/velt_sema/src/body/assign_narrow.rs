@@ -80,6 +80,16 @@ impl FnCx<'_, '_> {
                 _ => return,
             };
         }
+        // A conditional whose branches each give a value (`c = test ? x.d : x`, each branch
+        // converted to the option on its own): not null either.
+        if !matches!(v.kind, H::WrapSome(_))
+            && !self.is_three_state(v.ty)
+            && self.cx.ty.opt_payload(v.ty).is_some()
+            && self.branches_present(v)
+        {
+            self.narrow(&Fact::NonNull(token));
+            return;
+        }
         if matches!(inner.kind, H::Match { .. } | H::If { .. } | H::Block(_)) {
             return self.narrow_to_branches(token, ty, inner);
         }
@@ -139,6 +149,22 @@ impl FnCx<'_, '_> {
         vs.sort_unstable();
         vs.dedup();
         self.narrow(&Fact::Members(token, vs));
+    }
+
+    /// Does every branch of the conditional `e` give a present value (a `WrapSome`, or one that
+    /// never comes)? False for a value that isn't a conditional.
+    fn branches_present(&self, e: &hir::Expr) -> bool {
+        let present = |x: &hir::Expr| {
+            self.cx.ty.is_bottom(x.ty)
+                || matches!(x.kind, H::WrapSome(_))
+                || self.branches_present(x)
+        };
+        match &e.kind {
+            H::Match { arms, .. } => !arms.is_empty() && arms.iter().all(|a| present(&a.body)),
+            H::If { then, els, .. } => present(then) && present(els),
+            H::Block(b) => b.value.as_deref().is_some_and(present),
+            _ => false,
+        }
     }
 
     /// The members (variants below `n` of union `udef`) that value `e` may be, gathered into

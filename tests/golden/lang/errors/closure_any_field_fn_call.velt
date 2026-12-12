@@ -1,0 +1,33 @@
+// A function stored in an object literal kept in a field of type `any`, and called by its name
+// (#4713): it sends its argument on a channel, so a closure that changes what it captured, passed
+// to it, is an error. So is a function kept in the field itself and called bare.
+import { channel } from "velt/sync";
+
+const CH = channel<() => void>(10);
+
+class Reg {
+  api: any = null;
+  fn: any = null;
+}
+
+function sendIt(f: () => void) {
+  CH.trySend(f);
+}
+
+async function main() {
+  let n = 0;
+  const hit = () => {
+    n += 1;
+  };
+  const r = new Reg();
+  r.api = { send: sendIt };
+  r.api.send(hit);
+  let m = 0;
+  const bump = () => {
+    m += 1;
+  };
+  r.fn = sendIt;
+  r.fn(bump);
+  console.log(n, m);
+}
+main();

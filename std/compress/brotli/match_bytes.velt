@@ -1,6 +1,7 @@
 // velt/compress (internal): unchecked reads of the Brotli encoder's input, and the writes of its
 // table, for the match finder.
 
+import "velt/prelude/bits";
 import { inline } from "velt/lang/intrinsics";
 import { u32x4, u64x2, u8x16 } from "velt/simd";
 

@@ -33,6 +33,7 @@ mod intrinsic_code;
 mod iteration;
 mod let_borrow;
 mod method_setter;
+mod overlap;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
@@ -74,6 +75,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     // every body is in place.
     let mut closures: Option<Closures> = None;
     let stores = stores::param_stores(cx);
+    let replaced = overlap::Replaced::of(cx, &stores);
     let value_params = {
         let cx = &*cx;
         // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
@@ -136,6 +138,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             held: &held,
             value_params: &value_params,
             stores: &stores,
+            replaced: &replaced,
             soft: &soft,
             param_groups: &groups,
             errors: vec![],
@@ -412,6 +415,8 @@ struct Checker<'a, 'm> {
     value_params: &'a crate::value_params::ValueParams,
     /// What each function may replace below its params (`stores`).
     stores: &'a stores::Stores,
+    /// What code not known where it runs may replace (`overlap`).
+    replaced: &'a overlap::Replaced,
     /// The declared params that may be the same value, each with the first ([`alias_groups`]).
     param_groups: &'a FxHashMap<LocalId, LocalId>,
     /// The function's soft moves (`FnInfo::soft_moves`).
@@ -483,6 +488,7 @@ impl Checker<'_, '_> {
         held: Option<(DefId, Span)>,
         key_only: bool,
         callee: Option<&Callee>,
+        new_of: Option<DefId>,
     ) {
         let col = self.collector();
         let mut uses: ArgUses = vec![];
@@ -528,6 +534,10 @@ impl Checker<'_, '_> {
             usize::from(held.is_some()),
             false,
         );
+        if overlap::call_runs_code(self.cx, self.stores, callee, new_of, args) {
+            let first = usize::from(held.is_some());
+            overlap::share_overlapping(&col, args, &mut uses, first, self.replaced);
+        }
         if self.method_setter_call(&mut uses, usize::from(held.is_some()), args, callee) {
             return;
         }
@@ -724,8 +734,10 @@ impl VisitMut for Checker<'_, '_> {
                         // The array or what owns it given to a function value, which may empty it
                         // or replace it: the loop holds the array itself, and shares each element.
                         let col = self.collector();
-                        let handed = let_borrow::handed_to_function_value(&col, body, &p, true);
-                        if handed.is_some() && !iter_is_shared(iter) {
+                        let handed = let_borrow::handed_to_function_value(&col, body, &p, true)
+                            .is_some()
+                            || overlap::loop_handed(&col, body, &p, iter, self.replaced);
+                        if handed && !iter_is_shared(iter) {
                             make_share(iter);
                         }
                     }
@@ -767,9 +779,12 @@ impl VisitMut for Checker<'_, '_> {
                 let key_only = args.len() == 2
                     && by_identity(self.cx, args[1].ty)
                     && identity_key_call(self.cx, callee);
-                self.check_call(args, mutex_with, held, key_only, Some(callee));
+                self.check_call(args, mutex_with, held, key_only, Some(callee), None);
             }
-            E::New { args, .. } => self.check_call(args, false, None, false, None),
+            E::New { def, args, .. } => {
+                let def = *def;
+                self.check_call(args, false, None, false, None, Some(def))
+            }
             _ => {}
         }
     }

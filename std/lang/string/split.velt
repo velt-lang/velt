@@ -15,6 +15,7 @@
 // borrowed from a static one (the runtime's byte slice decides, as for `slice`). A piece of one
 // ASCII byte is that inline string, with no call.
 
+import { ctz64, popcount64 } from "velt/lang/intrinsics/bits";
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import {
   arrayWithCapacity,
@@ -54,7 +55,7 @@ function splitByte(s: string, b: u8, n: usize, limit: usize): string[] {
   let count: usize = 1;
   let i: usize = 0;
   while (i + 16 <= n) {
-    count += hits(s, i, v).countOnes();
+    count += popcount64(hits(s, i, v));
     i += 16;
   }
   while (i < n) {
@@ -69,7 +70,7 @@ function splitByte(s: string, b: u8, n: usize, limit: usize): string[] {
   while (i + 16 <= n) {
     let bits = hits(s, i, v);
     while (bits != 0) {
-      const at = i + bits.trailingZeros();
+      const at = i + ctz64(bits);
       out.push(piece(s, start, at));
       if (out.length >= limit) {
         return out;
