@@ -445,16 +445,16 @@ with_ffi_hooks! {
     /// `velt_rt_await_tick`'s: `(cx)`, the ticket; then `velt_rt_await_ready`'s: `(ticket, cx)`.
     sched_await_tick => lang_hooks_sched, "schedAwaitTick", sig((usize) -> u64), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
-    /// `velt_rt_microtask`'s (std/prelude/promise.velt's extern): the heap future.
+    /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
-    /// `velt_rt_latch_new`'s, `_free`'s, `_open`'s and `_wait`'s (std/lang/promise/settle.velt's
+    /// `velt_sched_latch_new`'s, `_free`'s, `_open`'s and `_wait`'s (std/lang/promise/settle.velt's
     /// externs): a latch is its address; a wait is a heap future.
     sched_latch_new => lang_hooks_sched, "schedLatchNew", sig(() -> u64), lowered, prebuilt;
     sched_latch_free => lang_hooks_sched, "schedLatchFree", sig((u64) -> void), lowered, prebuilt;
     sched_latch_open => lang_hooks_sched, "schedLatchOpen", sig((u64) -> void), lowered, prebuilt;
     sched_latch_wait => lang_hooks_sched, "schedLatchWait", sig((u64) -> usize), lowered, prebuilt;
-    /// The process lifetime's: `velt_rt_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
-    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (on
+    /// The process lifetime's: `velt_sched_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
+    /// `velt_sched_timer_unref_due`'s (a heap future), and where the top-level `await` waits (on
     /// every target; velt_vir `async_fn/suspend.rs`).
     sched_keep_alive_acquire => lang_hooks_sched, "schedKeepAliveAcquire", sig(() -> void), lowered, prebuilt;
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered, prebuilt;
@@ -465,8 +465,8 @@ with_ffi_hooks! {
     /// `velt_rt_spawn_target`'s (`(worker)`: the next spawn is pinned to that worker).
     sched_spawn_fut => lang_hooks_sched_spawn, "schedSpawnFut", sig((usize, u64, usize, bool) -> usize), lowered, prebuilt;
     sched_pinned => lang_hooks_sched, "schedPinned", sig((i64) -> void), lowered, prebuilt;
-    /// `velt_rt_sleep`'s: `(ms)`, a heap future; then the Node timer order's `velt_rt_timer_new`,
-    /// `_turn`, `_again`, `_clear`, `_free`, then `velt_rt_uncaught_now`.
+    /// `velt_rt_sleep`'s: `(ms)`, a heap future; then the Node timer order's `velt_sched_timer_new`,
+    /// `_turn`, `_again`, `_clear`, `_free`, then `velt_sched_uncaught_now`.
     sched_sleep => lang_hooks_sched, "schedSleep", sig((i64) -> usize), lowered, prebuilt;
     sched_timer_new => lang_hooks_sched, "schedTimerNew", sig((i64) -> u64), lowered, prebuilt;
     sched_timer_turn => lang_hooks_sched, "schedTimerTurn", sig((u64, u64) -> usize), lowered, prebuilt;
@@ -474,7 +474,7 @@ with_ffi_hooks! {
     sched_timer_clear => lang_hooks_sched, "schedTimerClear", sig((u64) -> void), lowered, prebuilt;
     sched_timer_free => lang_hooks_sched, "schedTimerFree", sig((u64) -> void), lowered, prebuilt;
     sched_uncaught_now => lang_hooks_sched, "schedUncaughtNow", sig(() -> void), lowered, prebuilt;
-    /// `velt_rt_task_id`'s (std/lang/promise/settle.velt's extern): the id of the task being
+    /// `velt_sched_task_id`'s (std/lang/promise/settle.velt's extern): the id of the task being
     /// polled, 0 outside a task.
     sched_task_id => lang_hooks_sched, "schedTaskId", sig(() -> u64), lowered, prebuilt;
     // sched_cells.velt: the debug cell check under the executor in Velt (debug builds).

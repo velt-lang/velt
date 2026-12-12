@@ -8,9 +8,9 @@
 //! `console.log` peeks at (`velt_rt_fut_peek`), the hand-over of a promise to another task
 //! (`velt_rt_fut_transfer`), the microtask step of `await`
 //! (`velt_rt_await_tick`, `_ready`), the
-//! prelude's microtasks (`velt_rt_microtask`), the process lifetime (keep-alive references,
+//! prelude's microtasks (`velt_sched_microtask`), the process lifetime (keep-alive references,
 //! a due `unref()`'d timer's question),
-//! `sleep` (`velt_rt_sleep`) and the prelude's Node timer order (`velt_rt_timer_new`, `_turn`,
+//! `sleep` (`velt_rt_sleep`) and the prelude's Node timer order (`velt_sched_timer_new`, `_turn`,
 //! `_again`, `_clear`, `_free`), and at the end of `velt_main` the tasks still alive. A pinned
 //! spawn (`spawn(p, { worker })`) is a task of the executor's worker it names. The choice is made
 //! here, at compile time: a program pays no branch for it when it runs. Everything else
@@ -601,53 +601,53 @@ impl FnLower<'_, '_> {
                 .unwrap_or_else(|| super::ice("an executor extern with fewer arguments"))
         };
         let fut = match symbol {
-            "velt_rt_keep_alive_acquire" => {
+            "velt_sched_keep_alive_acquire" => {
                 return hooks::sched_keep_alive_acquire(self).emit(self).op()
             }
-            "velt_rt_keep_alive_release" => {
+            "velt_sched_keep_alive_release" => {
                 return hooks::sched_keep_alive_release(self).emit(self).op()
             }
             UNREF_DUE => hooks::sched_unref_due(self).emit(self).op(),
-            "velt_rt_microtask" => hooks::sched_microtask(self).emit(self).op(),
-            "velt_rt_latch_wait" => hooks::sched_latch_wait(self, ty::U64::arg(arg(0)))
+            "velt_sched_microtask" => hooks::sched_microtask(self).emit(self).op(),
+            "velt_sched_latch_wait" => hooks::sched_latch_wait(self, ty::U64::arg(arg(0)))
                 .emit(self)
                 .op(),
-            "velt_rt_timer_turn" => {
+            "velt_sched_timer_turn" => {
                 let (h, gate) = (arg(0), arg(1));
                 hooks::sched_timer_turn(self, ty::U64::arg(h), ty::U64::arg(gate))
                     .emit(self)
                     .op()
             }
-            "velt_rt_latch_new" => return hooks::sched_latch_new(self).emit(self).op(),
-            "velt_rt_latch_free" => {
+            "velt_sched_latch_new" => return hooks::sched_latch_new(self).emit(self).op(),
+            "velt_sched_latch_free" => {
                 return hooks::sched_latch_free(self, ty::U64::arg(arg(0)))
                     .emit(self)
                     .op();
             }
-            "velt_rt_latch_open" => {
+            "velt_sched_latch_open" => {
                 return hooks::sched_latch_open(self, ty::U64::arg(arg(0)))
                     .emit(self)
                     .op();
             }
-            "velt_rt_timer_new" => {
+            "velt_sched_timer_new" => {
                 return hooks::sched_timer_new(self, ty::I64::arg(arg(0)))
                     .emit(self)
                     .op();
             }
-            "velt_rt_timer_again" => {
+            "velt_sched_timer_again" => {
                 let (h, ms) = (arg(0), arg(1));
                 return hooks::sched_timer_again(self, ty::U64::arg(h), ty::I64::arg(ms))
                     .emit(self)
                     .op();
             }
-            "velt_rt_timer_clear" => {
+            "velt_sched_timer_clear" => {
                 return hooks::sched_timer_clear(self, ty::U64::arg(arg(0)))
                     .emit(self)
                     .op();
             }
-            "velt_rt_uncaught_now" => return hooks::sched_uncaught_now(self).emit(self).op(),
-            "velt_rt_task_id" => return hooks::sched_task_id(self).emit(self).op(),
-            "velt_rt_timer_free" => {
+            "velt_sched_uncaught_now" => return hooks::sched_uncaught_now(self).emit(self).op(),
+            "velt_sched_task_id" => return hooks::sched_task_id(self).emit(self).op(),
+            "velt_sched_timer_free" => {
                 return hooks::sched_timer_free(self, ty::U64::arg(arg(0)))
                     .emit(self)
                     .op();

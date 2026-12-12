@@ -6,7 +6,7 @@
 
 import { ReadableStreamDefaultController } from "velt/io/streams/controller";
 
-declare async function velt_rt_microtask(): Promise<void>;
+declare async function velt_sched_microtask(): Promise<void>;
 
 /** Waits for `p`, dropping its result. */
 export async function finished<T>(p: Promise<T>): Promise<void> {
@@ -27,7 +27,7 @@ export async function settled<R>(
   adopt: bool,
 ) {
   if (adopt) {
-    await velt_rt_microtask();
+    await velt_sched_microtask();
   }
   try {
     await p;
@@ -55,7 +55,7 @@ export async function settled<R>(
  * function, not callbacks, for the reason `settled` is one.
  */
 export async function adopted(p: Promise<void, unknown>): Promise<void> throws unknown {
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   try {
     await p;
   } catch (e) {
@@ -67,9 +67,9 @@ export async function adopted(p: Promise<void, unknown>): Promise<void> throws u
 
 // The turns after a settled promise's reaction: one, or two for an adopted promise.
 async function turns(adopt: bool) {
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (adopt) {
-    await velt_rt_microtask();
+    await velt_sched_microtask();
   }
 }
 

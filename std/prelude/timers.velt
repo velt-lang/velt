@@ -19,14 +19,14 @@
 
 import { noteStdUse } from "velt/lang/intrinsics";
 
-declare function velt_rt_keep_alive_acquire();
-declare function velt_rt_keep_alive_release();
-declare async function velt_rt_timer_unref_due(): Promise<bool>;
-declare function velt_rt_timer_new(ms: i64): u64;
-declare async function velt_rt_timer_turn(timer: u64, gate: u64): Promise<void>;
-declare function velt_rt_timer_again(timer: u64, ms: i64);
-declare function velt_rt_timer_clear(timer: u64);
-declare function velt_rt_timer_free(timer: u64);
+declare function velt_sched_keep_alive_acquire();
+declare function velt_sched_keep_alive_release();
+declare async function velt_sched_timer_unref_due(): Promise<bool>;
+declare function velt_sched_timer_new(ms: i64): u64;
+declare async function velt_sched_timer_turn(timer: u64, gate: u64): Promise<void>;
+declare function velt_sched_timer_again(timer: u64, ms: i64);
+declare function velt_sched_timer_clear(timer: u64);
+declare function velt_sched_timer_free(timer: u64);
 
 // A timer's state, behind one lock shared by the handle and the task. While the timer is ref'd
 // and pending (a timeout until its callback starts, an interval until it is cleared), it holds
@@ -44,7 +44,7 @@ class TimerState {
   refd: bool;
   // This timer holds a keep-alive reference.
   held: bool;
-  // Its place in the order of timers (velt_rt_timer_new) until its task frees it (0 then).
+  // Its place in the order of timers (velt_sched_timer_new) until its task frees it (0 then).
   timer: u64;
 
   constructor(timer: u64) {
@@ -60,9 +60,9 @@ class TimerState {
   update() {
     const want = this.refd && !this.finished && !this.stopped;
     if (want && !this.held) {
-      velt_rt_keep_alive_acquire();
+      velt_sched_keep_alive_acquire();
     } else if (!want && this.held) {
-      velt_rt_keep_alive_release();
+      velt_sched_keep_alive_release();
     }
     this.held = want;
   }
@@ -70,7 +70,7 @@ class TimerState {
   // The task is done with its place in the order: frees it (under the lock, so `clear()` never
   // sees a freed one).
   release() {
-    velt_rt_timer_free(this.timer);
+    velt_sched_timer_free(this.timer);
     this.timer = 0;
   }
 
@@ -79,7 +79,7 @@ class TimerState {
   // left, though it is due, unless its turn comes in an iteration of the loop that began alive:
   // the pass that ran the last ref'd timer, or the check phase that ran the last ref'd immediate
   // and the pass after it), TIMER_ASK when it is unref'd and the runtime must be asked first
-  // (`asked` false: velt_rt_timer_unref_due, then again with its answer). `last`: it runs no more
+  // (`asked` false: velt_sched_timer_unref_due, then again with its answer). `last`: it runs no more
   // after this (a timeout), so the timer no longer keeps the process alive, as in Node.
   begin(last: bool, asked: bool, ending: bool): i32 {
     if (this.stopped || (!this.refd && asked && ending)) {
@@ -127,7 +127,7 @@ export class Timer {
         s.stopped = true;
         // Out of the order at once, like Node's `clearTimeout`: its turn completes now.
         if (s.timer != 0) {
-          velt_rt_timer_clear(s.timer);
+          velt_sched_timer_clear(s.timer);
         }
         s.update();
       }
@@ -210,12 +210,12 @@ export function clearImmediate(t: Timer) {
   t.clear();
 }
 
-// A timeout due `ms` from now: its place in the order of timers is taken now (velt_rt_timer_new).
+// A timeout due `ms` from now: its place in the order of timers is taken now (velt_sched_timer_new).
 // It runs as a promise of the current task, which goes on running it after `main` returns.
 function schedule<E>(task: () => Promise<void, E>, ms: i64): Timer {
   // The executor in Velt carries Node's timer order only for a program that gets here.
   noteStdUse("nodeTimers");
-  const timer = velt_rt_timer_new(ms);
+  const timer = velt_sched_timer_new(ms);
   const state = newState(timer);
   const run = fireOnce(timer, task, state.clone());
   return new Timer(state, false);
@@ -234,7 +234,7 @@ export function clearTimeout(t: Timer) {
 export function setInterval<E>(task: () => Promise<void, E>, ms: i64): Timer {
   const every = ms < 1 ? 1 : ms;
   noteStdUse("nodeTimers");
-  const timer = velt_rt_timer_new(every);
+  const timer = velt_sched_timer_new(every);
   const state = newState(timer);
   const run = fireEvery(timer, every, task, state.clone());
   return new Timer(state, true);
@@ -252,13 +252,13 @@ async function fireOnce<E>(
   task: () => Promise<void, E>,
   state: shared<Mutex<TimerState>>,
 ): Promise<void> {
-  await velt_rt_timer_turn(timer, 0);
+  await velt_sched_timer_turn(timer, 0);
   let go = state.with((s) => {
     s.release();
     return s.begin(true, false, false);
   });
   if (go == TIMER_ASK) {
-    const ending = await velt_rt_timer_unref_due();
+    const ending = await velt_sched_timer_unref_due();
     go = state.with((s) => s.begin(true, true, ending));
   }
   if (go != TIMER_RUN) {
@@ -278,10 +278,10 @@ async function fireEvery<E>(
   state: shared<Mutex<TimerState>>,
 ): Promise<void> {
   while (true) {
-    await velt_rt_timer_turn(timer, 0);
+    await velt_sched_timer_turn(timer, 0);
     let go = state.with((s) => s.begin(false, false, false));
     if (go == TIMER_ASK) {
-      const ending = await velt_rt_timer_unref_due();
+      const ending = await velt_sched_timer_unref_due();
       go = state.with((s) => s.begin(false, true, ending));
     }
     if (go != TIMER_RUN) {
@@ -299,7 +299,7 @@ async function fireEvery<E>(
         s.release();
         return false;
       }
-      velt_rt_timer_again(timer, ms);
+      velt_sched_timer_again(timer, ms);
       return true;
     });
     if (!again) {
@@ -317,14 +317,14 @@ async function runOnce<E>(task: () => Promise<void, E>): Promise<void> {
   }
 }
 
-declare function velt_rt_uncaught_now();
+declare function velt_sched_uncaught_now();
 
 // Reports `e` as uncaught and exits 1 at once, as Node does for an error a timer's callback
 // throws (an uncaught exception): the rejection of a promise nothing awaits, reported when it is
-// dropped (velt_rt_uncaught_now). An async callback's rejection ends the process at once too,
+// dropped (velt_sched_uncaught_now). An async callback's rejection ends the process at once too,
 // where Node first empties the microtask queue (an unhandled rejection).
 function uncaught<E>(e: E) {
-  velt_rt_uncaught_now();
+  velt_sched_uncaught_now();
   const p = rethrow(e);
 }
 

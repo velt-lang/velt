@@ -20,9 +20,9 @@ import {
 export { raceTakesStep, settledAtCall } from "./race_step_sched";
 export { newBlock } from "./block";
 
-declare async function velt_rt_latch_wait(latch: u64): Promise<void>;
+declare async function velt_sched_latch_wait(latch: u64): Promise<void>;
 
-declare function velt_rt_task_id(): u64;
+declare function velt_sched_task_id(): u64;
 
 /**
  * A promise's `resolve` and `reject`: heap closures over its block, so they may be stored,
@@ -36,7 +36,7 @@ declare function velt_rt_task_id(): u64;
 export type Settlers<T, E> = { resolve: (value: T) => void; reject: (reason: E) => void };
 
 export function settlers<T, E>(b: usize): Settlers<T, E> {
-  const home = velt_rt_task_id();
+  const home = velt_sched_task_id();
   const ref = shared(new BlockRef<T, E>(b, true));
   // Kept in locals first: a helper's result stored straight into the record would be taken as
   // stored for every caller of the helper, `runExecutor` included.
@@ -55,7 +55,7 @@ function resolver<T, E>(ref: shared<BlockRef<T, E>>, home: u64): (value: T) => v
         panic("TypeError: adopting a promise held in unknown is not supported yet (#3425)");
       }
     }
-    const here = velt_rt_task_id();
+    const here = velt_sched_task_id();
     if (here == home || here == 0 || !needsTransfer(value)) {
       const v = here == home ? value : transfer(value);
       openLatch(fulfill<T>(ref.b, v));
@@ -68,7 +68,7 @@ function resolver<T, E>(ref: shared<BlockRef<T, E>>, home: u64): (value: T) => v
 // The promise's `reject`, made on task `home`.
 function rejecter<T, E>(ref: shared<BlockRef<T, E>>, home: u64): (reason: E) => void {
   return (reason: E) => {
-    const here = velt_rt_task_id();
+    const here = velt_sched_task_id();
     if (here == home || here == 0 || !needsTransfer(reason)) {
       const r = here == home ? reason : transfer(reason);
       openLatch(rejectWith<E>(ref.b, r));
@@ -123,7 +123,7 @@ export function runExecutor<T, E>(
   executor: (resolve: (value: T) => void, reject: (reason: E) => void) => void throws E,
   b: usize,
 ) {
-  const home = velt_rt_task_id();
+  const home = velt_sched_task_id();
   const ref = shared(new BlockRef<T, E>(b, true));
   const resolve = resolver<T, E>(ref.clone(), home);
   const reject = rejecter<T, E>(ref.clone(), home);
@@ -144,7 +144,7 @@ export function settlement<T, E>(b: usize): Promise<T, E> {
 // Waits for the block of `ref` to be settled (holding only its reference, not the executor).
 async function settled<T, E>(ref: BlockRef<T, E>): Promise<T> throws E {
   const b = ref.b;
-  await velt_rt_latch_wait(latchOf(b));
+  await velt_sched_latch_wait(latchOf(b));
   const s = takeState(b);
   if (s == FULFILLED) {
     return taken<T>(b);
