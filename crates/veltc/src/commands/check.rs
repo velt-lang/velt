@@ -247,6 +247,7 @@ fn resolve(
             super::project::check_input_file(file).map_err(BuildError::Failed)?;
             let scope = CheckScope {
                 prebuilt: true,
+                check_only: true,
                 ..CheckScope::default()
             };
             (file.clone(), scope, vec![])
@@ -296,6 +297,7 @@ fn std_scope(
         prebuilt: false,
         jit: false,
         std_stubs: false,
+        check_only: true,
     };
     Ok((opts, scope, vec![]))
 }
@@ -379,6 +381,7 @@ fn package_scope() -> Result<(PathBuf, CheckScope, Vec<Vec<PathBuf>>), String> {
         prebuilt: true,
         jit: false,
         std_stubs: false,
+        check_only: true,
     };
     Ok((input, scope, same_path))
 }

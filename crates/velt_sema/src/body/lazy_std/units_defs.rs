@@ -102,6 +102,12 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
         {
             continue;
         }
+        // Nothing lowers a check's program: the function is absent, its stub not decoded.
+        if cx.lazy.check_only {
+            cx.defs.mark_absent(i);
+            out.push(d);
+            continue;
+        }
         let stub = cx.std_stubs[i].clone();
         if let Some(stub) = stub {
             cx.defs.put_stub(i, stub);

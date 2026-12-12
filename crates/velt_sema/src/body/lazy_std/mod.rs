@@ -209,6 +209,8 @@ pub(crate) struct Lazy {
     /// The build is for the `velt dev` JIT (`CheckOptions::jit`): a `with` demands the hooks that
     /// count its `Mutex` (`Construct::MutexHeld`).
     pub jit: bool,
+    /// Nothing lowers the checked program (`CheckOptions::check_only`).
+    pub check_only: bool,
     /// Per module: how it is checked (empty while off).
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
@@ -286,6 +288,7 @@ impl Lazy {
             check_all: false,
             native_executor: true,
             jit: false,
+            check_only: false,
             modules: vec![],
             subclasses: FxHashMap::default(),
             user_record: false,
@@ -778,7 +781,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
+        on, check_all, native_executor, jit, check_only, modules, subclasses, user_record, generic_any,
         record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,

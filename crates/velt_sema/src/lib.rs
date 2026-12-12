@@ -499,6 +499,7 @@ fn check_renaming(
         cx.wasm32 = opts.wasm32;
         cx.lazy.native_executor = opts.native_executor;
         cx.lazy.jit = opts.jit;
+        cx.lazy.check_only = opts.check_only;
         cx.loads = loads;
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;

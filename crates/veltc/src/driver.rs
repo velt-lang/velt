@@ -182,6 +182,8 @@ pub struct CheckScope {
     /// A check by units from std's unit on disk, the std it doesn't reach as stubs
     /// (`all_std::load`); one that can't be served so is checked with all of std.
     pub std_stubs: bool,
+    /// Nothing lowers the checked program (`velt check`: `velt_sema::CheckOptions::check_only`).
+    pub check_only: bool,
 }
 
 /// What a successful build produced.
@@ -489,6 +491,7 @@ fn compile_to_vir_linking(
         prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe || dest == VirFor::Jit,
         jit: dest == VirFor::Jit,
         std_stubs: false,
+        check_only: false,
     };
     // A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects
     // are built from the whole-program check's std, so such a build compiles std with the program.
@@ -561,7 +564,7 @@ fn lower_checked(
         cycle_sites: false,
     };
     let mut dev_opt = None;
-    let mut lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
+    let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
         let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
             (true, Some(hir)) => Some(velt_vir::lower_with_cycle_sites(hir, &lower_opts)),
             _ => None,

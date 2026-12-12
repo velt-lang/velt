@@ -102,6 +102,7 @@ fn check_recovering_once(
         wasm32: super::wasm32(opts),
         jit: scope.jit,
         std_stubs: false,
+        check_only: scope.check_only,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
     // (`sema_stage`): the load left them to the check (#3150).

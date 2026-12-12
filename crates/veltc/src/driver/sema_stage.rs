@@ -75,6 +75,7 @@ fn sema_once(
         wasm32: super::wasm32(opts),
         jit: scope.jit,
         std_stubs: sess.stubbed,
+        check_only: scope.check_only,
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;
