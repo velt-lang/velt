@@ -309,6 +309,7 @@ mod tests {
         let exports = runtime_exports();
         // No runtime exports anything since WebAssembly allocates with wasi-libc's malloc too: the
         // allocator's names are lowering's, which std's hooks replace.
+        assert!(exports.is_empty(), "{exports:?}");
         assert!(!exports.contains("velt_rt_alloc"));
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));
