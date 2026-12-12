@@ -60,8 +60,8 @@ macro_rules! with_any_hooks {
             record_view_source => lang_hooks_any_record, "RecordViewSource", class, lowered;
             /// The source of a view of the object an `any` holds.
             record_view_new => lang_hooks_any_record, "recordViewNew", sig((move any) -> RecordViewSource), lowered;
-            /// A view's record, its mirror filled from the source.
-            record_view_make => lang_hooks_any_record, "recordViewMake", sig((&RecordViewSource) -> Record(string, any)), lowered;
+            /// A view's record, its mirror empty.
+            record_view_make => lang_hooks_any_record, "recordViewMake", sig(<A>(&RecordViewSource) -> Record(string, A)), lowered;
             /// The source's own entry for one key of a view, or `undefined`.
             record_view_get_one => lang_hooks_any_record, "recordViewGetOne", sig((&RecordViewSource, &string) -> any), lowered;
             /// Whether a view's source has one own key.
@@ -73,17 +73,14 @@ macro_rules! with_any_hooks {
             /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
             record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
-            record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig((&RecordViewSource) -> Map(string, any)), lowered;
-            /// A view's mirror entries for another record's keys written to its source after a spread.
-            record_view_write_all => lang_hooks_any_record, "recordViewWriteAll", sig((&RecordViewSource, &Map(string, any), move Map(string, any)) -> void), lowered;
+            record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig(<A>(&RecordViewSource) -> Map(string, A)), lowered;
+            /// `Object.keys` of a view's source.
+            record_view_keys => lang_hooks_any_record, "recordViewKeys", sig((&RecordViewSource) -> [string]), lowered;
             /// A value written to a view's source under one key (1), or, where a member of its fixed
             /// shape can't take it (the `i32`: what the source's own write answered), to the view's
             /// mirror brought up to date (0: the view is to become that copy). A key the shape has
             /// no room for stops the program with Node's `TypeError` (#4472).
-            record_view_try_set_one => lang_hooks_any_record, "recordViewTrySetOne", sig((&mut RecordViewSource, &mut Map(string, any), &string, move any, i32) -> i32), lowered;
-            /// Before another record's keys are written to a view's source: Node's `TypeError` stops
-            /// the program at a key its fixed shape has no room for (#4472).
-            record_view_flush_check => lang_hooks_any_record, "recordViewFlushCheck", sig((&mut RecordViewSource, move Map(string, any)) -> void), lowered;
+            record_view_try_set_one => lang_hooks_any_record, "recordViewTrySetOne", sig(<A>(&mut RecordViewSource, &mut Map(string, A), &string, move any, i32) -> i32), lowered;
 
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).
             /// `ToPrimitive(v, hint)` of an `any` holding an object or a function.
