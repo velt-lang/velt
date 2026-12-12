@@ -14,7 +14,6 @@ pub(crate) const PIPELINE: &[&str] = &[
     "velt_opt",
     "velt_link",
     "velt_support",
-    "velt_rt",
     "veltc",
 ];
 
@@ -111,11 +110,10 @@ pub(crate) const TOOLING: &[(&str, &[&str])] = &[
 /// the crate, comments included, runs their tests too.
 ///
 /// velt_common's `hook_replaces` test reads the sources of the crates that emit code (a use of a
-/// runtime extern a std hook replaces) and velt_rt's (the externs' definitions), #2197.
+/// runtime extern a std hook replaces) and velt_rt_wasm's (the externs' definitions), #2197.
 pub(crate) const SHARED_SOURCES: &[(&str, &[&str])] = &[
-    ("velt_rt", &["velt_rt_wasm", "velt_common"]),
-    // velt_rt's std_externs test reads velt_rt_wasm's `extern "C"` definitions.
-    ("velt_rt_wasm", &["velt_rt"]),
+    // velt_opt's `counted` rules test reads velt_rt_wasm's allocator exports too.
+    ("velt_rt_wasm", &["velt_common", "velt_opt"]),
     // velt_codegen_llvm's tests build their programs with velt_opt's test builders.
     ("velt_opt", &["velt_codegen_llvm", "velt_common"]),
     ("velt_sema", &["velt_common"]),

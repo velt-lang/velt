@@ -1,14 +1,15 @@
 //! The runtime exports the whole documented ABI: every `velt_rt_*` function in the symbol tables
-//! of docs/internals/contracts/rt_abi*.md is one velt_rt exports, by velt_common's
-//! tests/runtime_exports.txt (which its `hook_replaces` test keeps equal to the sources).
+//! of docs/internals/contracts/rt_abi*.md is one velt_rt_wasm exports, by velt_common's
+//! tests/runtime_exports.txt (which its `hook_replaces` test keeps equal to the sources). Native
+//! programs have no runtime since #2196 M5: std's hooks and velt_support's archive serve them.
 
 use std::collections::BTreeSet;
 
-/// velt_rt's exports: the lines `velt_rt <symbol>`.
+/// velt_rt_wasm's exports: the lines `velt_rt_wasm <symbol>`.
 fn exports() -> BTreeSet<&'static str> {
     include_str!("../../velt_common/tests/runtime_exports.txt")
         .lines()
-        .filter_map(|l| l.strip_prefix("velt_rt "))
+        .filter_map(|l| l.strip_prefix("velt_rt_wasm "))
         .collect()
 }
 

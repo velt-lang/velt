@@ -11,7 +11,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 VELT=${2:-}
 if [ -z "$VELT" ]; then
-  cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+  cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
   VELT="${CARGO_TARGET_DIR:-$ROOT/target}/release/velt"
 fi
 OUT=$(mktemp -d)

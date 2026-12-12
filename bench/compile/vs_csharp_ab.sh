@@ -7,7 +7,7 @@
 #   bench/compile/vs_csharp_ab.sh <base tree> <head tree> <bench dir> <work dir> [scale] [names...]
 #
 # <bench dir> holds the structures' folders (bench/vs-csharp of #3996). A tree needs
-# `target/debug/velt` (or `target/release/velt`) and `target/release/libvelt_rt.a`. Prints
+# `target/debug/velt` (or `target/release/velt`) and `target/release/libvelt_support.a`. Prints
 # `<name> base=<n> head=<n> change=<%> outputs equal|DIFFER` lines. Needs valgrind.
 set -euo pipefail
 base=$1 head=$2 bench=$3 work=$4
@@ -26,7 +26,7 @@ for key in "${names[@]}"; do
     tree=$base
     [ "$side" = head ] && tree=$head
     home=$(mktemp -d "$work/home.XXXXXX")
-    VELT_STD=$tree/std VELT_HOME=$home VELT_BUILD_CACHE=off VELT_RT_LIB=$tree/target/release/libvelt_rt.a \
+    VELT_STD=$tree/std VELT_HOME=$home VELT_BUILD_CACHE=off VELT_RT_LIB=$tree/target/release/libvelt_support.a \
       "$(velt_of "$tree")" build --release --cpu x86-64-v2 "$bench/$key/driver.velt" -o "$work/$key.$side" >/dev/null
     valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
       "$work/$key.$side" all "$entries" 1 0 >"$work/$key.$side.out" 2>"$work/$key.$side.cg"

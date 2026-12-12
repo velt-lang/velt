@@ -20,7 +20,7 @@ OUT="$TARGET/bench-pread"
 mkdir -p "$OUT"
 
 echo "building velt (release) and the runtime..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 "$TARGET/release/velt" build --release --backend llvm "$HERE/pread.velt" -o "$OUT/pread-velt"
 (cd "$HERE/rust" && cargo build --release -q --target-dir "$OUT/rust")
 cp "$OUT/rust/release/pread_bench" "$OUT/pread-rust"

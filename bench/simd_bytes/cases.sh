@@ -30,7 +30,7 @@ for side in base head; do
   echo "$side: $(git rev-parse "$ref")" >&2
 done
 for side in base head; do
-  CARGO_TARGET_DIR="$WORK/target-$side" cargo build --release -q -p veltc -p velt_rt \
+  CARGO_TARGET_DIR="$WORK/target-$side" cargo build --release -q -p veltc \
     --manifest-path "$WORK/$side/Cargo.toml"
   # The programs of HEAD_REF, so both sides run the same source.
   for prog in simd_bytes/search simd_bytes/decode stdport/bytes_search stdport/utf8_decode \

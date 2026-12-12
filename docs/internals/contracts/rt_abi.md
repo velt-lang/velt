@@ -1,6 +1,8 @@
-# Runtime C ABI (velt_rt) — CONTRACT
+# Runtime C ABI — CONTRACT
 
-Implemented by `crates/velt_rt` (Rust, `extern "C"`, `#[no_mangle]`). Called by code emitted
+Implemented by std (its hooks and `declare c` functions) and, for WebAssembly, by
+`crates/velt_rt_wasm` (Rust, `extern "C"`, `#[no_mangle]`); native programs have no Rust runtime
+since #2196 M5, and link `crates/velt_support`'s archive (mimalloc). Called by code emitted
 from VIR (`vir::ExternFn` entries created by lowering). All pointers are 64-bit. `bool` is `u8`
 (0/1). Integers narrower than 64 bits are sign/zero-extended by the caller to the parameter type
 listed.
@@ -1092,7 +1094,7 @@ word is the tagged `TupleView` object (`object | 1`), as an array view's header 
 A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
 (`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
 its data pointer. So an empty array the runtime hands to generated code never has an odd data
-pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
+pointer: it has an even dangling pointer (`velt_rt_wasm::bytes::empty_data`, not Rust's
 `NonNull::dangling()`, which is 1 for bytes).
 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box

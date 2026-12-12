@@ -17,7 +17,7 @@ for side in base head; do
     mkdir -p "$W/$side"
     git archive "$ref" | tar -x -C "$W/$side"
   fi
-  (cd "$W/$side" && CARGO_TARGET_DIR="$W/target-$side" cargo build --release -q -p veltc -p velt_rt) || exit 1
+  (cd "$W/$side" && CARGO_TARGET_DIR="$W/target-$side" cargo build --release -q -p veltc) || exit 1
 done
 prog="$W/head/bench/typed_array/loops.ts"
 for side in base head; do
