@@ -379,6 +379,11 @@ impl FnCx<'_, '_> {
                 return self.logical(op, a, &right, exp, want, span);
             }
         }
+        // The right side of `false && e` / `true || e` never runs; the left one is constant
+        // (`dead_code.rs`).
+        if !self.in_dead_code() && crate::body::dead_code::const_bool(lhs) == Some(!is_and) {
+            return self.dead_if(true, |s| s.logical(op, lhs, rhs, exp, want, span));
+        }
         let (when_true, when_false) = self.narrowing(lhs);
         // The right side runs when the left one is truthy (`&&`) / falsy (`||`).
         let facts = if is_and { when_true } else { when_false };

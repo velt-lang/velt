@@ -48,6 +48,7 @@ mod const_borrow;
 mod consume;
 mod ctor;
 mod ctor_first_write;
+pub(crate) mod dead_code;
 pub(crate) mod defaults;
 mod discriminant_facts;
 mod driver;
@@ -485,6 +486,11 @@ pub(crate) struct FnCx<'a, 'm> {
     /// That declaration is a `const`: arms that are plain string literals keep them too
     /// (`const m = c ? "a" : "b"` is `"a" | "b"`; a `let` widens to `string`, as in TypeScript).
     pub kept_plain_arms: bool,
+    /// Checking code under a condition that is `false` while compiling (`false && e`, `true ||
+    /// e`, a branch of `false ? a : b` or `if (false)`; a package's `define`, `__DEV__: "false"`,
+    /// makes one): it never runs, so what only its compiled code would refuse ("cannot tell")
+    /// is not reported (dead_code.rs).
+    pub dead: u32,
     /// Checking `e as const`: an object literal's properties keep widening literals
     /// (`widening_consts`), as TypeScript's const context does.
     pub in_as_const: bool,
@@ -580,6 +586,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             open_promise_cast: false,
             kept_arms: None,
             kept_plain_arms: false,
+            dead: 0,
             in_as_const: false,
             fresh_call: false,
             logical_lhs: vec![],
