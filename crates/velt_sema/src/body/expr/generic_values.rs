@@ -183,7 +183,7 @@ impl FnCx<'_, '_> {
         // Messages show its own type parameters by their names.
         let shown = std::mem::replace(&mut self.cx.display_params, self.env.params.clone());
         let want = match (&g, slot_promise) {
-            (Some(g), Some((v, e))) => self.slot_promise_want(g, want, (v, e), (&plain, *is_async)),
+            (Some(g), Some((v, e))) => self.slot_promise_want(g, want, (v, e), &plain),
             _ => want,
         };
         let h = self.closure(&plain, Some(want), true);
@@ -249,7 +249,7 @@ impl FnCx<'_, '_> {
         g: &crate::generic_fns::GenericSig,
         want: TyId,
         (v, e): (TyId, TyId),
-        (plain, is_async): (&ast::Expr, bool),
+        plain: &ast::Expr,
     ) -> TyId {
         let TyKind::FnPtr {
             params,
@@ -287,20 +287,6 @@ impl FnCx<'_, '_> {
             (false, true) => mine,
             (false, false) => self.cx.error_union(&[e, mine]).unwrap_or(e),
         };
-        // A function that isn't async returns the promise it was given, which rejects with its
-        // own errors: one rejecting with fewer than the type's set would reach callers that read
-        // the set, and no conversion widens a promise's errors alone. (An async function makes
-        // its promise of the set; a promise that rejects with nothing is never read so.)
-        if within && !is_async && mine != never && mine != e {
-            let (m, t) = (self.cx.display(mine), self.cx.display(e));
-            self.cx.error(
-                velt_common::Diagnostic::error(
-                    format!("this function returns a promise rejecting with `{m}`, but the functions stored into this type reject with `{t}`: a promise rejecting with fewer errors is not converted yet (#4782)"),
-                    plain.span,
-                )
-                .with_note("make it async, which makes its promise reject with the type's errors (`async (x) => await f(x)`)"),
-            );
-        }
         let ret = self.cx.ty.promise_rejecting(v, set);
         self.cx.ty.intern(TyKind::FnPtr {
             params,
@@ -313,12 +299,11 @@ impl FnCx<'_, '_> {
     /// A generic closure of function type `fty` stored into generic function type `g`: what
     /// it throws is stored into the type (`Ctx::add_generic_errors`).
     fn closure_errors_into(&mut self, g: &crate::generic_fns::GenericSig, fty: TyId, span: Span) {
-        let TyKind::FnPtr { throws, ret, .. } = self.cx.ty.kind(fty).clone() else {
+        let TyKind::FnPtr { throws, .. } = self.cx.ty.kind(fty).clone() else {
             return;
         };
         let args = g.args.clone();
         self.cx.add_generic_errors(g.iface, throws, &args, span);
-        let _ = ret;
     }
 
     /// The parts of the generic function type of a closure of function type `fty` (its own
