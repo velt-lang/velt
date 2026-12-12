@@ -228,8 +228,9 @@ pub struct Session {
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
-    /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`).
-    pub units_unserved: bool,
+    /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
+    /// load reports again what that one did. The number of diagnostics before that load.
+    pub units_unserved: Option<usize>,
     /// All loaded source files.
     pub sm: SourceMap,
     /// Diagnostics from every stage so far.

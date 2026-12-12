@@ -62,10 +62,10 @@ fn check_recovering_once(
     let diags_before = sess.diagnostics.len();
     let files_before = sess.sm.files().count();
     let mut loaded = load_modules(sess, opts, scope)?;
-    if (sess.stubbed || sess.units_unserved) && sess.has_errors() {
+    if (sess.stubbed || sess.units_unserved.is_some()) && sess.has_errors() {
         // The check past syntax errors checks std from its modules, not stubs: loaded again for
         // the check std's unit can't serve (`all_std::unserved`), its syntax errors reported once.
-        sess.units_unserved = false;
+        sess.units_unserved = None;
         sess.diagnostics.truncate(diags_before);
         let mut sm = velt_common::SourceMap::new();
         for (_, f) in sess.sm.files().take(files_before) {

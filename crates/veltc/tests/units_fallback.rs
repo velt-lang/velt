@@ -119,3 +119,17 @@ fn a_build_by_units_with_get_message_and_a_generated_writer_is_whole_program() {
     assert!(out.status.success(), "{said}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "{\"x\":1} Error: g\n");
 }
+
+/// The whole-program check of a check by units that no unit on disk serves loads the program
+/// again, which reports again what the first load did: a warning of the parse (`main` never
+/// called in a file with top-level statements) is reported once, not once per load.
+#[test]
+fn a_check_no_unit_serves_reports_its_load_s_warnings_once() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let src = "console.log(\"a\");\nfunction main() {}\n";
+    let (passed, said) = check(dir.path(), &disk, src, false);
+    assert!(passed, "{said}");
+    assert!(said.contains("checked whole-program"), "{said}");
+    assert_eq!(said.matches("is never called").count(), 1, "{said}");
+}
