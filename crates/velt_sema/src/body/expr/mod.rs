@@ -257,6 +257,7 @@ mod regex_args;
 mod regex_overrides;
 mod regexp_match_reads;
 mod rest_forms;
+mod rest_param_tuple;
 mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;

@@ -42,6 +42,11 @@ pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
     for (i, p) in sig.params.iter().enumerate() {
         let Some(e) = &p.default else { continue };
         let (ty, at) = (cx.fn_info(d).params[i].ty, cx.fn_info(d).params[i].span);
+        // A rest parameter typed by a type parameter has no default: a call always passes the
+        // tuple of its arguments (`FnCx::rest_param_tuple`).
+        if p.rest && matches!(cx.ty.kind(ty), crate::hir::TyKind::Param(_)) {
+            continue;
+        }
         let h = match p.optional || (has_body && in_callee(cx, e, ty)) {
             true => optional_default(cx, module, &names, e, ty),
             false => check_default(cx, module, &names, (&name, owner, Some(at)), e, ty),
