@@ -1,0 +1,30 @@
+// Generic key reads and writes (`s[k]`, `s[k] = v` with `K extends keyof T`) in a loop, on a
+// plain object, in a program whose proxy has a `get` trap that can throw
+// (bench/generic_key/rows.sh): both sides run it.
+class TrapError extends Error {}
+
+function get<T extends object, K extends keyof T>(s: T, k: K): T[K] {
+  return s[k];
+}
+function put<T extends object, K extends keyof T>(s: T, k: K, v: T[K]): void {
+  s[k] = v;
+}
+
+const p: any = new Proxy(
+  { n: 1 },
+  {
+    get(t: any, k: string | symbol, r: any): any {
+      if (k === "zz") {
+        throw new TrapError("no");
+      }
+      return Reflect.get(t, k, r);
+    },
+  },
+);
+const o = { count: 0, total: 0 };
+for (let i = 0; i < 300000; i++) {
+  put(o, "count", get(o, "count") + 1);
+  put(o, "total", get(o, "total") + i);
+}
+put(p, "n", 2);
+console.log(o.count, o.total, get(p, "n"));

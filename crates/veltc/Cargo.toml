@@ -27,6 +27,8 @@ velt_lint.workspace = true
 velt_http = { path = "../velt_http" }
 velt_doc = { path = "../velt_doc" }
 velt_registry = { path = "../velt_registry" }
+# The archive native programs link, made beside `velt` by its build script.
+velt_support = { path = "../velt_support" }
 # `velt`'s own allocator (src/lib.rs).
 mimalloc = { version = "0.1.52", default-features = false }
 # mimalloc's C functions, which `velt dev`'s programs allocate with through std's heap hooks
@@ -60,4 +62,4 @@ lsp-server = "0.10.0"
 lsp-types = "0.95"
 tempfile = "3.27.0"
 # Reading a release build's object (tests/heap_sroa_counted.rs: which calls `velt_main` makes).
-object = { version = "0.39", default-features = false, features = ["std", "read_core", "elf", "coff", "macho"] }
+object = { version = "0.39", default-features = false, features = ["std", "read_core", "archive", "elf", "coff", "macho"] }

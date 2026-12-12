@@ -37,8 +37,8 @@ mod worklist;
 
 pub(crate) use boundary::check_boundaries;
 pub(crate) use cells::{
-    assignment_in, box_cells, enclosing_fns_from, unshareable_nested, unshareable_note,
-    Unshareable, NESTED_ASSIGN,
+    assignment_in, box_cells, enclosing_fns_in, unshareable_nested, unshareable_note, Unshareable,
+    NESTED_ASSIGN,
 };
 pub(crate) use exclusive::check_exclusive;
 pub(crate) use hidden_entries::sync_hidden_entries;

@@ -1,0 +1,15 @@
+// A std iterator's result held as `any` is written with a value of another type also in a program
+// that writes the result's type out (`IteratorResult<number>`). Node prints the same.
+class It implements Iterator<number> {
+  next(): IteratorResult<number> {
+    return { value: 1, done: false };
+  }
+}
+console.log(new It().next().done);
+const it: any = new Map<string, number>([["a", 1]]).values();
+const r = it.next();
+r.value = "x";
+console.log("write", r.value, r.done, it.next().done);
+const held: any = new It();
+const own = held.next();
+console.log(own.value + 1, own.done);

@@ -26,11 +26,11 @@ import {
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
 import {
   recordViewDelete,
-  recordViewFlush,
   recordViewGet,
   recordViewHas,
   recordViewIn,
   recordViewIs,
+  recordViewKeys,
   recordViewSet,
   recordViewSync,
 } from "velt/lang/intrinsics";
@@ -253,18 +253,30 @@ export class Record<K, V> {
 
   /** `{ ...other }`: every entry of `other`, later entries replacing earlier ones. */
   [RECORD_EXTEND](other: Record<K, V>) {
-    recordViewSync(this);
-    recordViewSync(other);
-    // Copied into the entries at once: a view's mirror, whose new keys go to its source after.
-    const copied = mapCopyFrom(this.entries, other.entries);
-    if (copied) {
-      // Into a record that never held a key: the same entries in the same order, so the same
-      // keys are array indices.
-      this.unordered = this.unordered || other.unordered;
+    if (recordViewIs(this) && recordViewIs(other)) {
+      // View to view (a proxy's traps run): each key read, then written, as in Node.
+      for (const k of other[RECORD_KEY_NAMES]()) {
+        const v = recordViewGet(other, k);
+        if (v !== undefined) {
+          recordViewSet(this, k, v);
+        } else if (recordViewHas(other, k)) {
+          recordViewSet(this, k, v as V);
+        }
+      }
     } else {
-      // One by one: through a view, each to its source already (the mirror is not written).
-      for (const [k, v] of other[RECORD_ENTRIES]()) {
-        this[RECORD_SET](k, v);
+      recordViewSync(other);
+      // Into a view, each entry to its source.
+      const copied = !recordViewIs(this) && mapCopyFrom(this.entries, other.entries);
+      if (copied) {
+        // Into a record that never held a key: the same entries in the same order, so the same
+        // keys are array indices.
+        this.unordered = this.unordered || other.unordered;
+      } else {
+        // One by one (a view's mirror, just rebuilt, is in its source's order).
+        const entries = recordViewIs(other) ? mapEntries(other.entries) : other[RECORD_ENTRIES]();
+        for (const [k, v] of entries) {
+          this[RECORD_SET](k, v);
+        }
       }
     }
     // A spread copies the symbol keys too, as in Node.
@@ -273,9 +285,6 @@ export class Record<K, V> {
       for (const [s, v] of t.entries()) {
         this[RECORD_PUT_SYM](s, v);
       }
-    }
-    if (copied) {
-      recordViewFlush(this, other);
     }
   }
 
@@ -295,7 +304,6 @@ export class Record<K, V> {
     convert: (value: W) => V,
   ) {
     if (other != null) {
-      recordViewSync(this);
       for (const [k, v] of other[RECORD_ENTRIES]()) {
         this[RECORD_SET](key(k), convert(v));
       }
@@ -330,7 +338,9 @@ export class Record<K, V> {
    * listed as its value.
    */
   [RECORD_KEY_NAMES](): string[] {
-    recordViewSync(this);
+    if (recordViewIs(this)) {
+      return recordViewKeys(this);
+    }
     if (!this.unordered) {
       return mapKeyNames(this.entries);
     }

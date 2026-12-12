@@ -1,0 +1,73 @@
+// `s[k]` and `s[k] = v` in a generic function whose object is a proxy held as `any` throw what
+// its traps throw, to the caller's `catch`, as `p.k` does (#1174, #3897). The generic access ran
+// the trap, but its error was no error of the function: a compile-time ICE. The Node twin is
+// proxy_generic_key_throws.mjs.
+class TrapError extends Error {}
+
+function get<T extends object, K extends keyof T>(s: T, k: K): T[K] {
+  return s[k];
+}
+function put<T extends object, K extends keyof T>(s: T, k: K, v: T[K]): void {
+  s[k] = v;
+}
+function twice<T extends object, K extends keyof T>(s: T, k: K, v: T[K]): void {
+  put(s, k, v);
+  put(s, k, v);
+}
+
+class Store {
+  read<T extends object, K extends keyof T>(s: T, k: K): T[K] {
+    return s[k];
+  }
+}
+
+async function later<T extends object, K extends keyof T>(s: T, k: K): Promise<T[K]> {
+  return s[k];
+}
+
+function guarded(): any {
+  return new Proxy(
+    { count: 1, name: "a" },
+    {
+      get(t, k, r) {
+        if (k === "name") {
+          throw new TrapError("no name");
+        }
+        return Reflect.get(t, k, r);
+      },
+      set(t, k, v, r) {
+        if (k === "count" && v === 7) {
+          throw new TrapError("no seven");
+        }
+        return Reflect.set(t, k, v, r);
+      },
+    },
+  );
+}
+
+function show(label: string, f: () => void): void {
+  try {
+    f();
+    console.log(label, "no error");
+  } catch (e) {
+    console.log(label, "caught", e instanceof TrapError, `${e}`);
+  }
+}
+
+async function main(): Promise<void> {
+  const g = guarded();
+  show("put", () => put(g, "count", 7));
+  show("put other", () => put(g, "count", 2));
+  show("get", () => console.log(get(g, "count"), get(g, "name")));
+  show("through a caller", () => twice(g, "count", 7));
+  show("method", () => console.log(new Store().read(g, "name")));
+  try {
+    console.log(await later(g, "count"));
+    console.log(await later(g, "name"));
+  } catch (e) {
+    console.log("async caught", e instanceof TrapError, `${e}`);
+  }
+  const plain = { count: 3, name: "p" };
+  put(plain, "name", "q");
+  console.log(get(plain, "name"), get(g, "count"));
+}

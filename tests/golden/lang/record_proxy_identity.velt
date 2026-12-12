@@ -1,0 +1,56 @@
+// A proxy typed as a record is one object, whatever type it is seen at.
+
+const raw: Record<string, any> = { a: 1, n: { z: 1 } };
+const p: Record<string, any> = new Proxy(raw, {});
+const q: Record<string, any> = new Proxy(raw, {});
+const pa: any = p;
+const pr = pa as Record<string, any>;
+console.log(p === pr, p === q, p === raw, pa === p);
+const m = new Map<any, number>();
+m.set(p, 1);
+console.log(m.get(pr), m.get(q));
+const w = new WeakMap<object, string>();
+w.set(p, "w");
+console.log(w.get(pr), w.has(raw));
+const s = new Set<Record<string, any>>([p, pr, q]);
+console.log(s.size);
+
+interface H {
+  r: Record<string, any>;
+  o?: Record<string, any>;
+}
+
+const hh: H = { r: p };
+hh.o = q;
+console.log(hh.r === p, hh.o === q, hh.o!.a);
+p.a = 10;
+console.log(raw.a, q.a, hh.r.a);
+const arr: Record<string, any>[] = [p, q, raw];
+console.log(arr.indexOf(q), arr.includes(p));
+
+function id<T>(x: T): T {
+  return x;
+}
+
+console.log(id(p) === p, id(p).n.z);
+let nn: Record<string, any> | null = p;
+if (nn) {
+  console.log(nn.a);
+}
+nn = null;
+console.log(nn);
+
+function f(r: Record<string, any> | undefined): any {
+  return r?.a;
+}
+
+console.log(f(p), f(undefined));
+console.log(typeof p, Array.isArray(p));
+console.log(p);
+console.log(Object.keys(p).length, Object.entries(p).map(([k, v]) => k + typeof v));
+const u: unknown = p;
+if (typeof u === "object" && u !== null) {
+  console.log("a" in u, (u as Record<string, any>).a);
+}
+p.n.z = 5;
+console.log(raw.n.z);

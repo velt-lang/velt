@@ -59,7 +59,10 @@ impl FnLower<'_, '_> {
                 hir::Def::ExternFn(x) if x.host.is_some() => self.host_call(*def, args),
                 hir::Def::ExternFn(x) if x.c.is_some() => self.c_call(*def, args),
                 hir::Def::ExternFn(_) => self.extern_call(*def, args),
-                _ => ice("call of a non-function definition"),
+                _ => ice(format_args!(
+                    "call of a non-function definition ({})",
+                    def.0
+                )),
             },
             hir::Callee::Indirect(f) => self.call_indirect(f, args, ty, transfer),
             hir::Callee::Virtual { slot } => self.call_virtual(*slot, args, ty, transfer),

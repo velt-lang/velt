@@ -1,0 +1,87 @@
+//! std's functions whose bodies sema writes for the program (`hir::Program::glue_bodies`): a
+//! dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
+//! `Object.prototype.toString` of an `any`, `speciesNew`), or a call through `any` made for the
+//! program, which throws when the program's do (`throws::any_calls`). std's unit is checked before any of
+//! those classes is known, so its copies dispatch over std's alone; the check of the program
+//! checks the ones its code reaches again, over every class, as a whole-program check has them
+//! (#2943). So are std's functions that do what they do because a program may have `Proxy`, in a
+//! program that doesn't load it. The unit keeps their source for it ([`sources`]), which it keeps of no other body.
+
+use rustc_hash::FxHashSet;
+
+use crate::ctx::Ctx;
+use crate::defs::{BodyState, FnSource};
+use crate::hir::DefId;
+
+/// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
+/// the program's glue or ask for `Proxy`, and of those with a `catch`, whose variable's type is the program's when
+/// it makes more of what the `try` calls throw (`Ctx::std_catches_grown`).
+pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
+    (cx.glue_bodies.iter())
+        .chain(cx.unit_sums.caught.keys())
+        .chain(&cx.unit_sums.proxy_bodies)
+        .filter_map(|&d| match cx.try_fn(d)?.source? {
+            FnSource::Decl(decl) => Some(decl as *const _ as usize),
+            FnSource::Default(..) => None,
+        })
+        .collect()
+}
+
+/// Check std's bodies that are the program's glue and that its code reaches, once the bodies of
+/// the program (the definitions from `app` on) are checked. A body checked here may reach
+/// others.
+pub(super) fn check(cx: &mut Ctx, app: u32) {
+    let proxy = cx.loads_adt("Proxy");
+    let mut glue: Vec<DefId> = (cx.glue_bodies.iter())
+        .chain(&cx.fn_sites.seeds.std_catches)
+        .chain(cx.unit_sums.proxy_bodies.iter().filter(|_| !proxy))
+        .copied()
+        .filter(|d| d.0 < app)
+        .collect();
+    glue.sort();
+    // The std modules the program loaded when the bodies checked so far were: a dispatch is
+    // over the classes of those.
+    let mut loaded = vec![];
+    loop {
+        let live = crate::body::lazy_std::units_live_set(cx);
+        if cx.lazy.units_loaded_memo != loaded {
+            loaded = cx.lazy.units_loaded_memo.clone();
+            cx.unit_glue.clear();
+        }
+        let reached: Vec<DefId> = (glue.iter().copied())
+            .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
+            .collect();
+        if reached.is_empty() {
+            return;
+        }
+        for d in reached {
+            check_again(cx, d);
+        }
+        // The walk that found them read the bodies std's unit had.
+        crate::body::lazy_std::forget_walk(cx);
+    }
+}
+
+/// Check std's body `d`, the program's glue, for the program.
+fn check_again(cx: &mut Ctx, d: DefId) {
+    cx.thaw_def(d);
+    cx.unit_glue.insert(d);
+    cx.fn_info_mut(d).state = BodyState::Unchecked;
+    crate::body::ensure_body(cx, d);
+}
+
+/// What `d` throws is asked while bodies are checked: a std body that is the program's glue
+/// throws what the program's classes do, so it is checked first (and again, with the rest, in
+/// [`check`]).
+pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
+    if cx.units_stage == super::Stage::App
+        && cx.unit_sums.declared_now
+        && d.0 < cx.unit_base
+        && !cx.unit_glue.contains(&d)
+        && (cx.glue_bodies.contains(&d)
+            || cx.fn_sites.seeds.std_catches.contains(&d)
+            || (cx.unit_sums.proxy_bodies.contains(&d) && !cx.loads_adt("Proxy")))
+    {
+        check_again(cx, d);
+    }
+}

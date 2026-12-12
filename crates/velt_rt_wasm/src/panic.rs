@@ -1,7 +1,7 @@
-//! The runtime's own failures: the hook that reports internal Rust panics as `panic: <msg>` with
-//! exit code 101, as a Velt panic ends (std/lang/hooks/panic.velt `panicExit`), and `fatal`, which
-//! the allocator a JS host's module keeps calls (mem.rs). Same messages and codes as velt_rt,
-//! routed through [`crate::platform`]. The process's end is std's (std/lang/hooks/exit.velt).
+//! The runtime's own failures: `fatal`, which the allocator a JS host's module keeps calls
+//! (mem.rs): `panic: <msg>` and exit code 101, as a Velt panic ends (std/lang/hooks/panic.velt
+//! `panicExit`), routed through [`crate::platform`]. The process's end is std's
+//! (std/lang/hooks/exit.velt).
 
 use crate::platform;
 
@@ -27,21 +27,6 @@ fn die(msg: &[u8]) -> ! {
 #[cold]
 pub fn fatal(msg: &str) -> ! {
     die(msg.as_bytes())
-}
-
-/// Report Rust panics inside the runtime as `panic: <msg>` and exit 101.
-pub fn install_hook() {
-    std::panic::set_hook(Box::new(|info| {
-        let payload = info.payload();
-        let msg = if let Some(s) = payload.downcast_ref::<&str>() {
-            s.to_string()
-        } else if let Some(s) = payload.downcast_ref::<String>() {
-            s.clone()
-        } else {
-            "Box<dyn Any>".to_string()
-        };
-        die(msg.as_bytes())
-    }));
 }
 
 #[cfg(test)]

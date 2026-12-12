@@ -33,7 +33,7 @@ impl FnCx<'_, '_> {
                 || self.cx.union_def(f.ty).is_some()
         });
         if fill {
-            self.cx.note_dyn_members();
+            self.cx.note_dyn_members(self.body_def);
         }
     }
 }

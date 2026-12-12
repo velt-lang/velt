@@ -87,7 +87,7 @@ impl Finder {
     /// The finder of a check for `velt dev`'s JIT with `opts` (`verbose`: `-v`), `None` where it
     /// uses no prebuilt objects: it looks up what a debug build would.
     pub(crate) fn for_jit(opts: &BuildOptions, verbose: bool) -> Option<Finder> {
-        let mut finder = Finder::new(opts, false, true)?;
+        let mut finder = Finder::new(opts, false)?;
         finder.jit = Some(Library::new(verbose));
         Some(finder)
     }

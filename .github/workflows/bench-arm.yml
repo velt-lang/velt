@@ -73,7 +73,7 @@ jobs:
           echo "VELT_CLANG=$(command -v clang)" >> "$GITHUB_ENV"
       - name: build velt (release)
         run: |
-          cargo build --release -q -p veltc -p velt_rt
+          cargo build --release -q -p veltc
           target/release/velt --version
           target/release/velt doctor
       - name: build the base's velt (release)
@@ -223,7 +223,7 @@ jobs:
           exit 1
       - name: build velt (release)
         run: |
-          cargo build --release -q -p veltc -p velt_rt
+          cargo build --release -q -p veltc
           target/release/velt --version
           target/release/velt doctor
       - name: bench/web/run.sh (fortunes)

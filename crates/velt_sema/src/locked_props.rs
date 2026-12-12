@@ -260,7 +260,7 @@ impl Proxies {
         bodies: impl Iterator<Item = (&'f FxHashSet<TyId>, &'f mut bool)>,
     ) {
         // A program that loads `Proxy` may make one.
-        if cx.prelude_adt("Proxy").is_none() {
+        if !cx.loads_adt("Proxy") {
             return;
         }
         let mut p = Proxiable::default();

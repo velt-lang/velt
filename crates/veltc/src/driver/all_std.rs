@@ -151,6 +151,7 @@ pub(crate) fn add_stubs(
             path,
             is_std: true,
             is_dependency: false,
+            extra: true,
             file: id,
             ast: velt_syntax::ast::Module {
                 items: vec![],

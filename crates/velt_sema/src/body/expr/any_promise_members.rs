@@ -259,11 +259,15 @@ impl FnCx<'_, '_> {
             return Some(self.error_expr(span));
         };
         self.note_any_call();
-        let apply = move |s: &mut Self, _held: hir::Expr, boxed: Vec<hir::Expr>| {
+        let apply = move |s: &mut Self, held: hir::Expr, boxed: Vec<hir::Expr>| {
             let text = s.mk(H::Lit(Lit::Str(text)), str_, span);
-            let mut all = vec![read(s), text];
+            // The member of an object that is no promise gets it as `this` (`this_fn_call.rs`).
+            let (op, mut all) = match s.calls_pass_this() {
+                true => (Intrinsic::AnyApplyThis, vec![read(s), held, text]),
+                false => (Intrinsic::AnyApply, vec![read(s), text]),
+            };
             all.extend(boxed);
-            s.any_call_op(Intrinsic::AnyApply, all, any, span)
+            s.any_call_op(op, all, any, span)
         };
         let h = held(self);
         let called = self.promise_member_call(h, &prop.name, boxed, any, span, apply);

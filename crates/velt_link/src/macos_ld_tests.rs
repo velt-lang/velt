@@ -140,7 +140,7 @@ fn a_link_s_arguments_as_ld_takes_them() {
         "-mmacosx-version-min=10.12",
         "-Wl,-dead_strip",
         "a.o",
-        "/t/libvelt_rt.a",
+        "/t/libvelt_support.a",
         "-liconv",
         "-lc",
         "-lm",
@@ -156,7 +156,7 @@ fn a_link_s_arguments_as_ld_takes_them() {
         os(&[
             "-dead_strip",
             "a.o",
-            "/t/libvelt_rt.a",
+            "/t/libvelt_support.a",
             "-liconv",
             "-lc",
             "-lm",

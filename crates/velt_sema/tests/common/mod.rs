@@ -440,6 +440,7 @@ pub fn run_with(items: Vec<Item>, opts: CheckOptions) -> (Option<hir::Program>, 
         path: "main".into(),
         is_std: false,
         is_dependency: false,
+        extra: false,
         file: FileId(0),
         ast: Module {
             items,

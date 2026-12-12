@@ -128,18 +128,23 @@ export function recordViewNew(o: any): RecordViewSource {
  * A view's record (lowering keeps the source `s` in it): its mirror empty, as a keyed read or
  * write goes to the source, and a read of the whole record rebuilds the mirror first.
  */
-export function recordViewMake(s: RecordViewSource): Record<string, any> {
-  const r: Record<string, any> = {};
+export function recordViewMake<V>(s: RecordViewSource): Record<string, V> {
+  const r: Record<string, V> = {};
   return r;
 }
 
 /** A new mirror of the source `s`, in its order (lowering puts it in place of the old one). */
-export function recordViewSyncAll(s: RecordViewSource): Map<string, any> {
-  const m: Map<string, any> = new Map();
-  for (const k of Object.keys(s.target)) {
-    m.set(k, anyEntry(s.target, k));
+export function recordViewSyncAll<V>(s: RecordViewSource): Map<string, V> {
+  const m: Map<string, V> = new Map();
+  for (const [k, v] of Object.entries(s.target)) {
+    m.set(k, v as V);
   }
   return m;
+}
+
+/** `Object.keys` of the source `s`: none of its values is read. */
+export function recordViewKeys(s: RecordViewSource): string[] {
+  return Object.keys(s.target);
 }
 
 /**
@@ -189,9 +194,9 @@ export function recordViewSetOne(s: RecordViewSource, k: string, v: any) {
  * method, a value its type can't hold), `v` goes to `m`, the view's mirror, brought up to date
  * first: 0, and the view is that copy from here on. Node stores such a value in the object itself.
  */
-export function recordViewTrySetOne(
+export function recordViewTrySetOne<V>(
   s: RecordViewSource,
-  m: Map<string, any>,
+  m: Map<string, V>,
   k: string,
   v: any,
   status: i32,
@@ -239,12 +244,12 @@ const SLOW: i32 = 5;
 const ABSENT: i32 = 6;
 
 /** `m` brought up to the entries of `t`, then `v` under `k` there: 0 (the view is that copy). */
-function copyWith(t: any, m: Map<string, any>, k: string, v: any): i32 {
+function copyWith<V>(t: any, m: Map<string, V>, k: string, v: any): i32 {
   m.clear();
   for (const key of Object.keys(t)) {
-    m.set(key, anyEntry(t, key));
+    m.set(key, anyEntry(t, key) as V);
   }
-  m.set(k.slice(0), v);
+  m.set(k.slice(0), v as V);
   return 0;
 }
 
@@ -310,21 +315,6 @@ export function recordViewDeleteOne(s: RecordViewSource, k: string) {
   delete t[k];
 }
 
-/** The mirror's entries for the keys of `keys` (what a spread wrote) written to the source. */
-export function recordViewWriteAll(
-  s: RecordViewSource,
-  m: Map<string, any>,
-  keys: Map<string, any>,
-) {
-  const t = s.target;
-  for (const k of keys.keys()) {
-    // A key `RECORD_SET` wrote on the way went to the source already, not to the mirror.
-    if (m.has(k)) {
-      t[k] = m.get(k);
-    }
-  }
-}
-
 /** Has the source of `s`, of a fixed shape or an array, room for the key `k`? */
 function fieldOf(s: RecordViewSource, kind: i32, k: string): bool {
   const t = s.target;
@@ -339,27 +329,4 @@ function fieldOf(s: RecordViewSource, kind: i32, k: string): bool {
   // sees one its prototype has. (No `in` here: a program's first `in` through `any` gives every
   // `any` table that slot.)
   return viewFields(s).includes(k);
-}
-
-/**
- * Before the keys of `keys` (what a spread wrote) are written to the source of `s`: the program
- * stops with Node's `TypeError` at the first one its fixed shape has no room for (module docs).
- */
-export function recordViewFlushCheck(s: RecordViewSource, keys: Map<string, any>) {
-  const kind = viewShape(s);
-  if (kind == OPEN) {
-    return;
-  }
-  // The spread wrote to the mirror at once only when the source had no keys, so no field holds a
-  // value its kind could clash with (`recordViewTrySetOne` tests the others, one by one).
-  let missing: string | null = null;
-  for (const k of keys.keys()) {
-    if (!fieldOf(s, kind, k)) {
-      missing = k;
-      break;
-    }
-  }
-  if (missing != null) {
-    panic(addError(missing));
-  }
 }
