@@ -1,0 +1,84 @@
+// velt/net (tests): a `write` whose bytes went out succeeds, even when another task closes the
+// stream before the writer runs again (fd_io.velt `waitOut`, sched_io_wait.velt `W_MET`). It
+// failed with EBADF ("handle is closed"), every byte sent: the redis package's test of a large
+// reply in many reads, whose reader closes the stream once it has the reply, failed so on
+// Windows. As a Node write's callback that completed before a `destroy()`.
+import { describe, expect, it } from "velt/test";
+import { streamPair, TcpStream } from "velt/net";
+import { channel } from "velt/sync";
+
+/** Fills what `a`'s socket takes now: the bytes written. */
+function fill(a: TcpStream): number {
+  const block: u8[] = [];
+  for (let k = 0; k < 65536; k++) {
+    block.push(120);
+  }
+  let filled = 0;
+  while (true) {
+    const n = a.tryWrite(block);
+    if (n <= 0) {
+      return filled;
+    }
+    filled += n as number;
+  }
+}
+
+/** `a.write(data)`'s outcome: "ok" or the error's code. */
+async function outcome(a: TcpStream, data: string): Promise<string> {
+  try {
+    await a.write(data);
+    return "ok";
+  } catch (e) {
+    return e.code.clone();
+  }
+}
+
+/** Reads `b` to its end: the length and the last character. */
+async function readAll(b: TcpStream): Promise<string> {
+  let total = 0;
+  let last = "";
+  while (true) {
+    const t = await b.readString();
+    if (t.length == 0) {
+      return `${total} ${last}`;
+    }
+    total += t.length;
+    last = t.endsWith("!") ? "!" : "p";
+  }
+}
+
+describe("velt/net a write before a close", () => {
+  // The socket is full, so the writer's bytes and the closer's `!` after them wait in the buffer
+  // and go out in one send once the reader drains it: one wake for both, the closer's first (the
+  // later waiter heads the list), which closes the stream before the writer runs again. A
+  // readiness event before that send must leave both waits linked (sched_io_wait.velt
+  // `wakeReady`): woken by it, the writer would be off the list when the send and the close come.
+  it("succeeds when its bytes went out in the send that let another task close", async () => {
+    let seen = 0;
+    for (let i = 0; i < 10; i++) {
+      const [a, b] = streamPair();
+      const filled = fill(a);
+      const queued = channel<bool>(1);
+      const writer = spawn(async () => {
+        queued.trySend(true);
+        return await outcome(a, "p".repeat(1000));
+      });
+      await queued.receive();
+      const closer = spawn(async () => {
+        await a.write("!");
+        a.close();
+      });
+      const read = await readAll(b);
+      await closer;
+      const r = await writer;
+      // With threads the closer may write before the writer: then the writer's `write` came
+      // after the close, and EBADF is right. The reader's last byte tells.
+      if (read == `${filled + 1001} !`) {
+        expect(r).toBe("ok");
+        seen++;
+      }
+      b.close();
+    }
+    expect(seen > 0).toBe(true);
+  });
+});

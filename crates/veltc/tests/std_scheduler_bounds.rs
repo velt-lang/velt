@@ -267,18 +267,27 @@ fn patch_std(std_dir: &Path, variant: &str) {
         return;
     }
     let mut wait = read_std(std_dir, "lang/hooks/sched_io_wait.velt");
+    // The wakes and the count of linked waits (sched_io_waiter.velt `wakeSome`, `waiting`).
+    let mut waiter = read_std(std_dir, "lang/hooks/sched_io_waiter.velt");
     let mut io = read_std(std_dir, "lang/hooks/sched_io.velt");
     let mut end = read_std(std_dir, "lang/hooks/sched_end.velt");
     wait.push_str(PAUSE);
+    waiter.push_str(&PAUSE.replace("now()", "wt.now()"));
+    let imports = "import * as io from \"./sched_io\";\n";
+    patch(
+        &mut waiter,
+        imports,
+        &format!("{imports}import * as wt from \"./sched_io_wait\";\n"),
+    );
     io.push_str(&PAUSE.replace("now()", "wt.now()"));
     end.push_str(&PAUSE.replace("now()", "wt.now()"));
     patch(
-        &mut wait,
+        &mut waiter,
         "  let n: isize = 0;\n",
         "  let n: isize = 0;\n  pause(200);\n",
     );
     patch(
-        &mut wait,
+        &mut waiter,
         "  waiting(-n);\n}\n",
         "  waiting(-n);\n  pause(400);\n}\n",
     );
@@ -308,12 +317,12 @@ fn patch_std(std_dir: &Path, variant: &str) {
     match variant {
         "unguarded" => {
             patch(&mut io, awake, "");
-            patch(&mut wait, count_first.0, count_first.1);
-            patch(&mut wait, "  waiting(-n);\n", "");
+            patch(&mut waiter, count_first.0, count_first.1);
+            patch(&mut waiter, "  waiting(-n);\n", "");
         }
         "awake_only" => {
-            patch(&mut wait, count_first.0, count_first.1);
-            patch(&mut wait, "  waiting(-n);\n", "");
+            patch(&mut waiter, count_first.0, count_first.1);
+            patch(&mut waiter, "  waiting(-n);\n", "");
             patch(&mut end, &in_order, &format!("{queues}{pause}{waits}"));
         }
         "order_only" => {
@@ -336,6 +345,7 @@ fn patch_std(std_dir: &Path, variant: &str) {
         _ => patch(&mut end, &in_order, &format!("{waits}{pause}{queues}")),
     }
     std::fs::write(std_dir.join("lang/hooks/sched_io_wait.velt"), wait).unwrap();
+    std::fs::write(std_dir.join("lang/hooks/sched_io_waiter.velt"), waiter).unwrap();
     std::fs::write(std_dir.join("lang/hooks/sched_io.velt"), io).unwrap();
     std::fs::write(std_dir.join("lang/hooks/sched_end.velt"), end).unwrap();
 }
