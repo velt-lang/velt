@@ -112,6 +112,8 @@ pub(crate) struct Finder {
     linking: bool,
     /// Per object (its table entry, `prebuilt::object_of`): what was found, `None` for a miss.
     seen: Mutex<HashMap<&'static str, Option<Found>>>,
+    /// Per manifest `file` entry: what [`unchanged`] said of it ([`Finder::checked`]).
+    checked: Mutex<HashMap<String, Option<Option<String>>>>,
     /// How the toolchain's objects are checked against their manifests in this build.
     check: super::shipped::Check,
     /// `velt dev`'s JIT: it calls the objects in the library it loads ([`jit`]).
@@ -200,6 +202,7 @@ impl Finder {
             cpu,
             linking,
             seen: Mutex::default(),
+            checked: Mutex::default(),
             check: super::shipped::Check::new(cache),
             jit: None,
             debug_runtime,
@@ -298,7 +301,7 @@ impl Finder {
         let mut manifest = Manifest::parse(&text)?;
         let mut restated = false;
         for f in &mut manifest.files {
-            if let Some(fresh) = unchanged(f)? {
+            if let Some(fresh) = self.checked(f)? {
                 *f = fresh;
                 restated = true;
             }
@@ -516,7 +519,7 @@ fn key_of_hex(text: &str) -> Option<Key> {
 
 /// Is the file of stamp `file` entry `entry` as it records: `Some(None)` with the same size and
 /// time, `Some(Some(entry))` (its entry now) with only the same hash, `None` when it changed.
-fn unchanged(entry: &str) -> Option<Option<String>> {
+pub(super) fn unchanged(entry: &str) -> Option<Option<String>> {
     let (head, path) = entry.split_once('\t')?;
     let mut fields = head.split(' ').skip(1);
     let (hash, size, time) = (fields.next()?, fields.next(), fields.next());

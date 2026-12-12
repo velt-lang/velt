@@ -152,6 +152,19 @@ impl Finder {
         Ok(found)
     }
 
+    /// [`unchanged`] of manifest `file` entry `entry`, once per finder: the manifests of most
+    /// modules list the same std files, and a library's lookup reads every module's (on Windows,
+    /// where a file's status costs most, 14 modules' manifests named about 3,200 files).
+    pub(super) fn checked(&self, entry: &str) -> Option<Option<String>> {
+        let mut checked = self.checked.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(said) = checked.get(entry) {
+            return said.clone();
+        }
+        let said = unchanged(entry);
+        checked.insert(entry.to_string(), said.clone());
+        said
+    }
+
     /// The objects of the modules that qualify (module docs), and their library's key.
     pub(super) fn qualifying(&self) -> Result<(Modules, Key), String> {
         let mut modules: Vec<&'static str> = (HOOKS.iter())

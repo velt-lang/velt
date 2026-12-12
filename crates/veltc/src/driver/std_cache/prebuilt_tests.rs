@@ -19,11 +19,45 @@ fn finder(dir: &Path) -> Finder {
         cpu: None,
         linking: true,
         seen: Mutex::default(),
+        checked: Mutex::default(),
         check: super::super::shipped::Check::new(Some(cache)),
         jit: None,
         debug_runtime: false,
         heap: crate::driver::heap_hooks::ObjectHeap::Runtime,
     }
+}
+
+/// A manifest's `file` entry is checked once per finder (a library's lookup reads every module's
+/// manifest, and they name mostly the same files): a second check of the entry, after the file
+/// changed, says what the first did; the next finder's sees the change.
+#[test]
+fn a_file_entry_is_checked_once_per_finder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("a.velt");
+    std::fs::write(
+        &file,
+        "export const a = 1;
+",
+    )
+    .unwrap();
+    let entry = file_entry_of(
+        &file,
+        &vpm::probe::content_hash(
+            b"export const a = 1;
+",
+        ),
+        None,
+    );
+    let first = finder(tmp.path());
+    assert!(matches!(first.checked(&entry), Some(Some(_))), "{entry}");
+    std::fs::write(
+        &file,
+        "export const a = 2;
+",
+    )
+    .unwrap();
+    assert!(matches!(first.checked(&entry), Some(Some(_))));
+    assert_eq!(finder(tmp.path()).checked(&entry), None);
 }
 
 /// An object found by the check and gone from the cache by the link (another build's
