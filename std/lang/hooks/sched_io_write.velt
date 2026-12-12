@@ -22,7 +22,7 @@ import * as r from "#reactor";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as tb from "./sched_io_table";
-import * as wt from "./sched_io_wait";
+import * as wa from "./sched_io_waiter";
 
 /** The most of a sent buffer's capacity kept for the next poll's bytes. */
 const KEEP: usize = 64 * 1024;
@@ -139,7 +139,7 @@ export function fail(s: usize, errno: i32): void {
   }
   m.st(s + io.S_OFF, 0);
   m.st(s + io.S_LEN, 0);
-  wt.wakeAll(s);
+  wa.wakeAll(s);
 }
 
 /** Sends source `s`'s buffer as far as the socket takes it; then a shutdown or close asked for. */
@@ -168,7 +168,7 @@ export function flush(s: usize): void {
     settled(s);
   }
   if (sent !== 0) {
-    wt.wakeAll(s);
+    wa.wakeReady(s);
   }
 }
 
