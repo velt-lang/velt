@@ -9,7 +9,7 @@ fn main_adds_no_windows_or_macos_gate_after_a_queue_run() {
     // main adds nothing, with or without macOS in the queue.
     for path in [
         "crates/velt_loader/src/lib.rs",
-        "crates/velt_rt/src/http.rs",
+        "crates/velt_support/build.rs",
         "crates/veltc/src/main.rs",
         "std/fs/index.velt",
         ".github/workflows/ci.yml",
@@ -23,7 +23,7 @@ fn main_adds_no_windows_or_macos_gate_after_a_queue_run() {
     }
     let p = plan(&[
         "crates/velt_sema/src/check.rs",
-        "crates/velt_rt/src/http.rs",
+        "crates/velt_support/build.rs",
     ]);
     assert_eq!(p.after_merge, None);
 }
@@ -42,7 +42,7 @@ fn main_leaves_windows_and_macos_to_the_scheduled_run() {
         assert_eq!(p.after_merge, None, "{path}");
     }
     // Comments only in OS-specific code: the queue checked Linux only.
-    let paths = vec!["crates/velt_rt/src/http/server.rs".to_string()];
+    let paths = vec!["crates/velt_support/src/lib.rs".to_string()];
     let p = Plan::for_changes(&graph(), &paths, &paths.iter().cloned().collect());
     assert_eq!(p.after_merge, None);
 }
@@ -62,7 +62,7 @@ fn main_runs_the_windows_and_macos_gate_when_the_build_cache_changes() {
         let reason = p.after_merge.unwrap_or_default();
         assert!(reason.contains("build cache"), "{path}: {reason}");
     }
-    let p = plan(&["crates/velt_rt/src/http.rs", "Cargo.lock"]);
+    let p = plan(&["crates/velt_support/build.rs", "Cargo.lock"]);
     assert!(p.after_merge.is_some());
 }
 
@@ -78,7 +78,7 @@ fn main_runs_the_windows_and_macos_gate_when_the_change_is_unknown() {
 #[test]
 fn os_specific_changes_check_windows_in_the_queue() {
     for path in [
-        "crates/velt_rt/src/http.rs",
+        "crates/velt_support/build.rs",
         "crates/veltc/src/main.rs",
         // Terminal echo, signals and file permissions differ by OS (#315).
         "crates/veltc/src/commands/registry.rs",
@@ -157,7 +157,7 @@ fn most_os_specific_changes_check_windows_but_not_macos() {
 #[test]
 fn code_that_can_differ_on_macos_checks_it() {
     for path in [
-        "crates/velt_rt/src/http.rs",
+        "crates/velt_support/build.rs",
         "crates/velt_support/build.rs",
         "crates/velt_link/src/system.rs",
         "crates/velt_toolchain/src/release.rs",
@@ -195,8 +195,8 @@ fn macos_is_decided_apart_from_windows_and_from_everything() {
     assert_eq!(p.other_os, None);
     // Runtime code next to a path that selects everything, in either order.
     for paths in [
-        [".github/workflows/ci.yml", "crates/velt_rt/src/http.rs"],
-        ["crates/velt_rt/src/http.rs", ".github/workflows/ci.yml"],
+        [".github/workflows/ci.yml", "crates/velt_support/build.rs"],
+        ["crates/velt_support/build.rs", ".github/workflows/ci.yml"],
     ] {
         let p = plan(&paths);
         assert!(p.full);
@@ -210,7 +210,7 @@ fn macos_is_decided_apart_from_windows_and_from_everything() {
 #[test]
 fn what_does_not_change_such_code_checks_no_macos() {
     for path in [
-        "crates/velt_rt/NATIVE_LIBS.md",
+        "crates/velt_support/NATIVE_LIBS.md",
         "crates/velt_rt_wasm/src/lib.rs",
         "docs/internals/maintaining.md",
         "CONTRIBUTING.md",
@@ -222,7 +222,7 @@ fn what_does_not_change_such_code_checks_no_macos() {
         assert_eq!(plan(&[path]).macos, None, "{path}");
     }
     // Comments only, in the runtime, also next to a CI change.
-    let runtime = "crates/velt_rt/src/http/server.rs".to_string();
+    let runtime = "crates/velt_support/src/lib.rs".to_string();
     let comments = [runtime.clone()].into_iter().collect();
     let alone = Plan::for_changes(&graph(), std::slice::from_ref(&runtime), &comments);
     assert_eq!(alone.macos, None);
@@ -237,10 +237,10 @@ fn the_plan_says_why_macos_is_in_or_out() {
         let line = text.lines().find(|l| l.contains("merge queue OSes"));
         line.unwrap_or_default().to_string()
     };
-    let line = oses("crates/velt_rt/src/http.rs");
+    let line = oses("crates/velt_support/build.rs");
     assert!(line.contains("Windows ("), "{line}");
     assert!(
-        line.contains("macOS (crates/velt_rt/src/http.rs can behave differently"),
+        line.contains("macOS (crates/velt_support/build.rs can behave differently"),
         "{line}"
     );
     let line = oses("crates/velt_loader/src/lib.rs");
@@ -325,7 +325,7 @@ fn only_webassemblys_host_side_runs_its_goldens_on_windows_and_macos() {
         ("std/process/env_wasi.velt", linux),
         // No WebAssembly at all.
         (".github/workflows/ci.yml", "[]"),
-        ("crates/velt_rt/src/timer.rs", "[]"),
+        ("crates/velt_support/build.rs", "[]"),
     ];
     for (path, oses) in cases {
         assert_eq!(wasm_os(&plan(&[path])), *oses, "{path}");

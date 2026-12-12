@@ -271,6 +271,14 @@ debug and release; within 3 percent).
 
 M1 is done: `Backoff` yields through std's `#thread-yield` (std/sync/yield_*.velt).
 
+M5 goes in four steps: (1) native programs link `velt_support`'s archive (mimalloc and the
+compiler helpers) in place of velt_rt's static library (#4748); (2) debug builds link it
+statically too, and `velt_rt_shared` is deleted (#4762); (3) `velt_rt` is deleted: velt_rt_wasm
+owns the two files it still compiled from it (`bytes.rs`, `mem.rs`) and its
+two ABI tests (`documented_abi`, `std_externs`), and `link_check` goes, since every test that
+builds a program links the archive the same way; (4) the `velt_rt_` names left in std and the
+compiler.
+
 ## Alternatives considered
 
 **Link std's prebuilt code into `velt` when the toolchain is built.** The JIT would need no

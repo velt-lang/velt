@@ -5,7 +5,7 @@
 #   bench/compile/case_wide_ab.sh BASE_TREE BASE_TARGET HEAD_TREE HEAD_TARGET [WORK]
 #
 # Each target directory must hold `release/velt` and the release runtime (`cargo build --release
-# -p veltc --bin velt` and `cargo build --release -p velt_rt`). Build rows (the
+# -p veltc --bin velt` and `cargo build --release -p velt_support`). Build rows (the
 # `velt` process only: the linker is not followed): hello, the 10k-line application of the
 # build-speed yardstick (app.py) and bench/stdport/string_case_wide.velt. Size rows: the three
 # built with `--release`. Run rows: the stdport string rows, bench/typical/strings.velt and

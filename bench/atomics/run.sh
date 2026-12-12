@@ -19,7 +19,7 @@ OUT="$TARGET/bench-atomics"
 mkdir -p "$OUT"
 
 echo "building velt (release) and the runtime..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 "$TARGET/release/velt" build --release --backend llvm "$HERE/atomics.velt" -o "$OUT/atomics-velt"
 (cd "$HERE/rust" && cargo build --release -q --target-dir "$OUT/rust")
 cp "$OUT/rust/release/atomics_bench" "$OUT/atomics-rust"

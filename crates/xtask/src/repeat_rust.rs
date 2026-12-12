@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn test_binaries_are_files_directly_in_a_tests_directory() {
         assert!(is_rust_test("crates/veltc/tests/std_scheduler_carry.rs"));
-        assert!(is_rust_test("crates/velt_rt/tests/documented_abi.rs"));
+        assert!(is_rust_test("crates/velt_rt_wasm/tests/documented_abi.rs"));
         // Modules of other tests, sources, xtask's own tests and the corpus sweeps are not.
         assert!(!is_rust_test("crates/veltc/tests/common/mod.rs"));
         assert!(!is_rust_test(

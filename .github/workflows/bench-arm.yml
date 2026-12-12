@@ -85,7 +85,7 @@ jobs:
           echo "BASE_SHA=$(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_ENV"
           cd .base
           rustup toolchain install
-          cargo build --release -q -p veltc -p velt_rt
+          cargo build --release -q -p veltc
       - name: bench/jsx/run.sh
         env:
           COUNT: valgrind

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run time of programs under the checking allocator (VELT_RT_DEBUG_ALLOC=1) with two debug
-# runtimes, e.g. a copy of <target>/debug/velt_rt.lib built from the base and one from the branch.
+# runtimes, e.g. a copy of <target>/debug/velt_support.lib built from the base and one from the branch.
 # Each program is built once per runtime (debug), then the two binaries run alternately <reps>
 # times; prints the total wall milliseconds per program and runtime.
 # Usage: bench/debug_alloc_runs.sh <base-runtime-lib> <branch-runtime-lib> <reps> <program.velt>...

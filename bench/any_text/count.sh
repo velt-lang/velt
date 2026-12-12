@@ -2,7 +2,7 @@
 # Instruction counts (cachegrind) of `String(v)` and templates of `any` values (#924, #925):
 # objects.ts (object literals), classes.ts (class instances), maps.ts (`Map`s) and mixed.ts
 # by default.
-#   bench/any_text/count.sh <release velt> <std dir> <release libvelt_rt.a> [program.ts...]
+#   bench/any_text/count.sh <release velt> <std dir> <release libvelt_support.a> [program.ts...]
 set -euo pipefail
 velt=$1 std=$2 rt=$3
 shift 3
