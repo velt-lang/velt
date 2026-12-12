@@ -3,3 +3,5 @@ k,dx,gx,sx,dy,gy,sy
 x,y undefined 5 k,dx,dy,gx,gy
 z,a,b k,dz,da,db
 k,da,ga,sa,dhidden false
+k,da,ga,sa,db,gb,sb,dSymbol(s),gSymbol(s),sSymbol(s) 2
+k,da,ga,db,gb,dSymbol(s),gSymbol(s) 2 1

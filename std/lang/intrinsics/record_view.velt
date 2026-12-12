@@ -39,11 +39,12 @@ export declare function recordViewSet<K, V, J>(r: Record<K, V>, key: J, value: O
 export declare function recordViewDelete<K, V, J>(r: Record<K, V>, key: J);
 
 /**
- * `Object.keys` of the view `r`'s source. `own` (a literal): of a proxy source, its own string
- * keys, its `ownKeys` trap only, no descriptor read.
+ * `Object.keys` of the view `r`'s source, as `E`s: `string`. `own` (a literal), `E` a
+ * `string | symbol`: of a proxy source, its own string and symbol keys, its `ownKeys` trap only,
+ * no descriptor read.
  */
 @intrinsic
-export declare function recordViewKeys<K, V>(r: Record<K, V>, own: bool): string[];
+export declare function recordViewKeys<K, V, E>(r: Record<K, V>, own: bool): E[];
 
 /** Whether the view `r`'s source is a proxy: its traps take the symbol keys too. */
 @intrinsic

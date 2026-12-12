@@ -219,7 +219,9 @@ impl FnLower<'_, '_> {
                         // `enumerable`: a proxy source's descriptor (record_view_own.rs).
                         let join = self.new_block();
                         if literal_true(args.get(2)) {
-                            self.view_enumerable(&r, rty, &kp, &out, join);
+                            let addr = self.addr(kp.clone());
+                            let k = ProxyKey::Str(self.copy_to_temp(addr, Ty::Ptr));
+                            self.view_enumerable(&r, rty, k, &out, join);
                         }
                         let key = ty::Str::arg(self.addr(kp));
                         hooks::record_view_has_one(self, src, key).emit_end_to(self, out.clone());
@@ -265,13 +267,16 @@ impl FnLower<'_, '_> {
                 let st = self.sub(ty);
                 let vt = self.cx.ty(st);
                 let out = Place::local(self.temp(vt));
-                // `own`: a proxy source's `ownKeys` trap (record_view_own.rs).
-                let join = self.new_block();
-                if literal_true(args.get(1)) {
+                // `own`: a proxy source's `ownKeys` trap, property keys (record_view_own.rs).
+                let (join, own) = (self.new_block(), literal_true(args.get(1)));
+                if own {
                     self.view_own_keys(&r, rty, &out, join);
                 }
                 let src = self.view_source_arg(&r, rty);
-                hooks::record_view_keys(self, src).emit_end_to(self, out.clone());
+                match own {
+                    true => hooks::record_view_key_list(self, src).emit_end_to(self, out.clone()),
+                    false => hooks::record_view_keys(self, src).emit_end_to(self, out.clone()),
+                }
                 self.goto(join);
                 self.switch_to(join);
                 // An owned value, which its user takes or the scope drops.
@@ -319,6 +324,16 @@ impl FnLower<'_, '_> {
         let kt = self.sub(args[1].ty);
         let kt = self.cx.ty(kt);
         let key = ProxyKey::Sym(self.copy_to_temp(key, kt));
+        if matches!(i, Intrinsic::RecordViewHas) && literal_true(args.get(2)) {
+            // `enumerable`: the descriptor trap's answer (record_view_own.rs).
+            let (out, join) = (Place::local(self.temp(Ty::Bool)), self.new_block());
+            self.view_enumerable(r, rty, key, &out, join);
+            let no = Operand::Const(Const::Bool(false), Ty::Bool);
+            self.assign(out.clone(), Rvalue::Use(no));
+            self.goto(join);
+            self.switch_to(join);
+            return Operand::Copy(out);
+        }
         let key = self.proxy_key(key);
         let any = self.cx.any_ty();
         let target = self.view_target(r, rty, sty);

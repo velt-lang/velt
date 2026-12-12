@@ -169,7 +169,8 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_set_one),
     velt_common::std_hook!(record_view_delete_one),
     velt_common::std_hook!(record_view_keys),
-    velt_common::std_hook!(record_view_string_keys),
+    velt_common::std_hook!(record_view_key_list),
+    velt_common::std_hook!(record_view_own_keys),
     velt_common::std_hook!(record_view_enumerable),
     velt_common::std_hook!(record_view_try_set_one),
 ];

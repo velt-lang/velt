@@ -2049,8 +2049,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   and `RecordViewDelete` (a key read, tested, written or deleted on the source through `any`; a
   symbol key where `RecordViewProxy(r)`, the source is a proxy) and `RecordViewKeys` (the
   source's keys). `RecordViewKeys(r, own)` and `RecordViewHas(r, k, enumerable)` take a literal
-  flag: `true` asks a proxy source's `ownKeys` trap alone, and its `getOwnPropertyDescriptor`
-  trap for an enumerable property (`Object.assign`'s order), any other source as with `false`.
+  flag: `true` asks a proxy source's `ownKeys` trap alone (its string and symbol keys, an
+  array of `string | symbol`), and its `getOwnPropertyDescriptor` trap for an enumerable
+  property (`Object.assign`'s order), any other source as with `false`.
   `RecordViewSync(r)` (the mirror rebuilt from the source, before a read of the
   whole record) tests field 4 itself. In any other record type `RecordViewIs`, `RecordViewProxy`
   and `RecordViewHas` are `false`, `RecordViewGet` and `RecordViewKeys` a zero value (behind that

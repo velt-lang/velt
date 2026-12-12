@@ -23,7 +23,8 @@ pub(super) fn literal_true(e: Option<&hir::Expr>) -> bool {
 
 impl FnLower<'_, '_> {
     /// Where the source of the view of type `rty` at `r` is a proxy: its `ownKeys` trap's string
-    /// keys into `out`, then on to `join`. The current block goes on with any other source.
+    /// and symbol keys into `out`, then on to `join`. The current block goes on with any other
+    /// source.
     pub(super) fn view_own_keys(&mut self, r: &Place, rty: TyId, out: &Place, join: BlockId) {
         let Some((data, pty, other)) = self.view_proxy(r, rty) else {
             return;
@@ -36,20 +37,21 @@ impl FnLower<'_, '_> {
             super::ice("the `Proxy` class without its `ownKeys` method");
         }
         let keys = ty::Any::arg(self.addr(got.clone()));
-        hooks::record_view_string_keys(self, keys).emit_end_to(self, out.clone());
+        hooks::record_view_own_keys(self, keys).emit_end_to(self, out.clone());
         self.drop_glue(got, any);
         self.goto(join);
         self.switch_to(other);
     }
 
     /// Where the source of the view of type `rty` at `r` is a proxy: whether its
-    /// `getOwnPropertyDescriptor` trap answers an enumerable property for the key at `kp` (a
-    /// string) into `out`, then on to `join`. The current block goes on with any other source.
+    /// `getOwnPropertyDescriptor` trap answers an enumerable property for the key `key` (a
+    /// string's address, or a symbol) into `out`, then on to `join`. The current block goes on
+    /// with any other source.
     pub(super) fn view_enumerable(
         &mut self,
         r: &Place,
         rty: TyId,
-        kp: &Place,
+        key: ProxyKey,
         out: &Place,
         join: BlockId,
     ) {
@@ -58,9 +60,7 @@ impl FnLower<'_, '_> {
         };
         let any = self.cx.any_ty();
         let at = self.cx.ty(any);
-        let addr = self.addr(kp.clone());
-        let k = self.copy_to_temp(addr, Ty::Ptr);
-        let key = self.proxy_key(ProxyKey::Str(k));
+        let key = self.proxy_key(key);
         let got = Place::local(self.temp(at));
         let name = velt_common::std_key!(proxy_get_own_property_descriptor);
         if !self.proxy_invoke(name, data, pty, vec![(key, any)], &got) {

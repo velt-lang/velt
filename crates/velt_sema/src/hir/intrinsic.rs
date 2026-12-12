@@ -630,8 +630,9 @@ pub enum Intrinsic {
     /// std only: `recordViewDelete<K, V>(r: borrow Record<K, V>, key: borrow K)` — `key` deleted
     /// from the view `r`'s source through `any`.
     RecordViewDelete,
-    /// std only: `recordViewKeys<K, V>(r: borrow Record<K, V>, own: bool): string[]` —
-    /// `Object.keys` of the view `r`'s source (`own`: its own string keys, no descriptor read).
+    /// std only: `recordViewKeys<K, V, E>(r: borrow Record<K, V>, own: bool): E[]` —
+    /// `Object.keys` of the view `r`'s source, `E = string` (`own`: `E = string | symbol`, its
+    /// own string and symbol keys, no descriptor read).
     RecordViewKeys,
     /// std only: `recordViewProxy<K, V>(r: borrow Record<K, V>): bool` — whether the view `r`'s
     /// source is a proxy, whose traps take the symbol keys too.

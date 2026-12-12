@@ -61,3 +61,30 @@ const q2: Record<string, any> = new Proxy({} as Record<string, any>, h);
 Object.assign(q2, p2);
 const copied = log.join();
 console.log(copied, "hidden" in q2);
+
+// Symbol keys: `ownKeys` lists them after the strings, and each is copied in turn, by
+// `Object.assign` and by a spread. (The traps forward with `Reflect`: `t[k]` of an `any` with a
+// symbol `k` is #1642.)
+const hs: any = {
+  ownKeys: h.ownKeys,
+  getOwnPropertyDescriptor: h.getOwnPropertyDescriptor,
+  get(t: any, k: any) {
+    log.push("g" + String(k));
+    return Reflect.get(t, k);
+  },
+  set(t: any, k: any, v: any) {
+    log.push("s" + String(k));
+    return Reflect.set(t, k, v);
+  },
+};
+log.length = 0;
+const s = Symbol("s");
+const t3: Record<string | symbol, any> = { a: 1, b: 3 };
+t3[s] = 2;
+const p3: Record<string | symbol, any> = new Proxy(t3, hs);
+const q3: Record<string | symbol, any> = new Proxy({} as Record<string | symbol, any>, hs);
+Object.assign(q3, p3);
+console.log(log.join(), t3[s]);
+log.length = 0;
+const c3: Record<string | symbol, any> = { ...p3 };
+console.log(log.join(), c3[s], c3.a);
