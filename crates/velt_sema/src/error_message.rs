@@ -55,6 +55,9 @@ pub(crate) fn mark_getters(cx: &mut Ctx, from: u32) {
             .map(|m| m.decl.sig.name.span);
         for span in getters.collect::<Vec<_>>() {
             if cx.units {
+                // The driver checks such a program whole-program instead; the error is for a
+                // caller that doesn't.
+                crate::units::refuse_stubs("`get message()` on a class extending `Error`");
                 cx.error(
                     Diagnostic::error(
                         "`get message()` on a class extending `Error` is not supported in a check by units (`VELT_UNITS`)",

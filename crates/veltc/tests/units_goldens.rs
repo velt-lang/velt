@@ -27,6 +27,7 @@ fn run_by_units(goldens: &[&str]) {
             .stdin(std::process::Stdio::null())
             .env("VELT_UNITS", "2")
             .env("VELT_UNITS_DISK", dir.path())
+            .env("VELT_UNITS_MAKE", "1")
             .env("VELT_BUILD_CACHE", "off")
             .env("VELT_RT_DEBUG_ALLOC", "1")
             .env_remove("VELT_UNITS_FREEZE")
@@ -167,7 +168,8 @@ fn errors_by_units(goldens: &[&str]) {
                 .env("VELT_BUILD_CACHE", "off");
             if units {
                 cmd.env("VELT_UNITS", "2")
-                    .env("VELT_UNITS_DISK", dir.path());
+                    .env("VELT_UNITS_DISK", dir.path())
+                    .env("VELT_UNITS_MAKE", "1");
             }
             let ran = cmd.output().unwrap();
             let err = String::from_utf8_lossy(&ran.stderr).into_owned();
