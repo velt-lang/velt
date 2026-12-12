@@ -8,6 +8,7 @@
 // Node. Only `i64[]`s are made: each other array type is code every program that compares an
 // `any` builds.
 
+import { f64Bits } from "velt/lang/intrinsics/bits";
 import {
   anyReflectCount,
   anyReflectHook,
@@ -147,7 +148,7 @@ function keyKind(v: any, e: i64, named: bool): i64 {
 function keyHash(v: any, e: i64, named: bool, k: i64): u64 {
   if (k == P_NUMBER) {
     const x = anyReflectValue(v, e) as f64;
-    const bits = x != x ? 0x7ff8000000000000 : x == 0 ? 0 : x.toBits();
+    const bits = x != x ? 0x7ff8000000000000 : x == 0 ? 0 : f64Bits(x);
     // splitmix64's finalizer: every bit of the double reaches the low bits the index masks.
     let z = (bits ^ (bits >> 30)) * 0xbf58476d1ce4e5b9;
     z = (z ^ (z >> 27)) * 0x94d049bb133111eb;

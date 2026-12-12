@@ -1,0 +1,6 @@
+fn_type_decided_rest_args.velt:13:3: error: this function takes 2 arguments but 1 argument was supplied
+fn_type_decided_rest_args.velt:14:15: error: expected a tuple of type `[Env]` (1 elements)
+fn_type_decided_rest_args.velt:15:15: error: mismatched types
+expected Env, found string
+fn_type_decided_rest_args.velt:16:14: error: mismatched types
+expected f64, found string

@@ -10,6 +10,7 @@
 // keys to compare. What works on ranks (walks, ranges, splits, merges) reads the order; entries
 // move between leaves by rank (`moveRanks`), so no leaf is ever sorted.
 
+import "velt/prelude/bits";
 import { F, Pool, Window, quadIn, windowOf, wordIn } from "velt/collections/btree/pool";
 import {
   EMPTY,

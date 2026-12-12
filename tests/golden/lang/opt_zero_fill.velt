@@ -3,8 +3,9 @@
 // every field first (#560). Fields the constructor leaves to their initializers, reads of a
 // field before it is written, a throw half-way, calls between the stores and a bool next to a
 // number (padding) must all behave as with the fill. So must an overridden method that a base
-// constructor calls, which reads the subclass's fields before their initializers ran (zero and
-// empty, https://veltlang.com/docs/reference/classes/), and a throw before a string or array field is written.
+// constructor calls, which reads the subclass's fields before their initializers ran (a number
+// and a string read as zero and empty, https://veltlang.com/docs/reference/classes/; an array is
+// `undefined`, as in Node, #4320), and a throw before a string or array field is written.
 class Item {
   id: number;
   ok: boolean;
@@ -53,7 +54,7 @@ class Sub extends Base {
   label: string = "sub";
   items: number[] = [1, 2];
   override show(): number {
-    console.log("show sees", this.x, this.label.length, this.items.length);
+    console.log("show sees", this.x, this.label.length, this.items === undefined);
     return this.x;
   }
 }

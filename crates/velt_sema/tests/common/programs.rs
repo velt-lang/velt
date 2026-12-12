@@ -311,7 +311,12 @@ fn prelude(l: &mut Loader) {
     // In the order std/prelude/index.velt lists the files, as veltc's loader reads them.
     let dir = repo_root().join("std/prelude");
     let index = std::fs::read_to_string(dir.join("index.velt")).expect("std/prelude/index.velt");
-    let order = velt_common::std_modules::prelude_order(&index).expect("std/prelude/index.velt");
+    let mut order =
+        velt_common::std_modules::prelude_order(&index).expect("std/prelude/index.velt");
+    // The modules a program loads on use too: a test may name what they add.
+    let on_use = std::fs::read_to_string(dir.join("on_use.velt")).expect("std/prelude/on_use.velt");
+    let on_use = velt_common::std_modules::prelude_order(&on_use);
+    order.extend(on_use.expect("std/prelude/on_use.velt"));
     for name in order {
         let f = dir.join(format!("{name}.velt"));
         let src = std::fs::read_to_string(&f).unwrap();

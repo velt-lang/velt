@@ -7,6 +7,7 @@
 // left from long ago, or never written, then names some position in the window: its bytes are
 // compared as any others are, and what's in the window depends only on the input.
 
+import "velt/prelude/bits";
 import { BlockWriter, MATCH_SYMBOL } from "velt/compress/deflate/block_writer";
 import { inline } from "velt/lang/intrinsics";
 import { u64x2, u8x16 } from "velt/simd";
@@ -194,7 +195,7 @@ function load(w: u8[], at: i64): u64 {
 /** The slot of the low six bytes of `x`. */
 @inline("always")
 function sixSlot(x: u64): i64 {
-  return ((x << 16).wrappingMul(SIX_MULTIPLIER) >> (64 - SLOT_BITS)) as i64;
+  return ((x << 16) * SIX_MULTIPLIER >> (64 - SLOT_BITS)) as i64;
 }
 
 /** The slot of the low three bytes of `x`, above those of six. */

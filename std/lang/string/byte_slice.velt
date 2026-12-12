@@ -12,6 +12,7 @@
 // longer copy is in a buffer of exactly its size: the runtime's copy of a borrowed view of ASCII
 // text, or the builder's first text of any other (which counts its units and lone surrogates).
 
+import { popcount64 } from "velt/lang/intrinsics/bits";
 import {
   inline,
   noInline,
@@ -156,7 +157,7 @@ function unitsOf(head: u8x16, tail: u8x16, n: u64): u64 {
   const fours =
     velt_simd_mask8x16_bitmask(velt_simd_u8x16_lt(three, head)) |
     (velt_simd_mask8x16_bitmask(velt_simd_u8x16_lt(three, tail)) << 16);
-  return n - (tails.countOnes() as u64) + (fours.countOnes() as u64);
+  return n - (popcount64(tails) as u64) + (popcount64(fours) as u64);
 }
 
 /**

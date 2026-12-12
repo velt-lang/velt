@@ -82,7 +82,8 @@ impl FnCx<'_, '_> {
                 && !self.read_through_view(&s)
                 && !crate::ctor_reads::kept_field_read(self.cx, &s)
             {
-                return tag;
+                // An array may be the `undefined` box of an unset field (maybe_undefined.rs).
+                return self.or_if_undefined(&s, |cx| cx.str_lit("undefined", span), tag);
             }
             let stmt = hir::Stmt {
                 kind: hir::StmtKind::Expr(s),

@@ -1,0 +1,56 @@
+// A module-level value of a generic interface's instance (`Rw<number>`, erased to `{ value: T }`
+// at `number`) and a written object type of the same shape (`{ value: number }`) are one type in
+// a program that makes a proxy (#4728): the module state's slot of `c` is laid out as the code
+// reading and writing it lays it out, where before VIR verification failed (an internal
+// compiler error). The Node twin is generic_iface_global_shape.mjs.
+interface Rw<T> {
+  value: T;
+}
+
+let stored = 1;
+
+function make<T>(get: () => T, set?: (v: T) => void): Rw<T> {
+  const obj = {
+    get value(): T {
+      return get();
+    },
+  };
+  if (set) {
+    Object.defineProperty(obj, "value", {
+      get(): T {
+        return get();
+      },
+      set(v: T) {
+        set(v);
+      },
+    });
+  }
+  return obj as Rw<T>;
+}
+
+const c = make(() => stored * 2, (v) => {
+  stored = v;
+});
+let s = make(() => "s" + stored);
+const p = new Proxy({ n: 1 }, {});
+
+function read(r: Rw<number>): number {
+  return r.value;
+}
+
+function show(): void {
+  console.log(p.n);
+  console.log(c.value, read(c));
+  c.value = 5;
+  console.log(stored, c.value, s.value);
+  const local: Rw<number> = c;
+  console.log(local.value);
+}
+
+show();
+const q: { value: number } = { value: 3 };
+console.log(q.value, read(q));
+const w: { value: string } = { value: "w" };
+console.log(w.value);
+s = make(() => "t");
+console.log(s.value);

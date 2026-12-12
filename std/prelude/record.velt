@@ -36,6 +36,7 @@ import {
 } from "velt/lang/intrinsics";
 import { mapEntries, mapKeyNames, mapKeys, mapValues } from "velt/lang/map/live";
 import { mapCopyFrom } from "velt/lang/map/table";
+import { recordCopyFromView } from "velt/lang/record/view_copy";
 import {
   RECORD_AT,
   RECORD_DECODED,
@@ -112,7 +113,7 @@ export class Record<K, V> {
   }
 
   /** The symbol key `key` set to `value` (a spread's copy; the table made by the first). */
-  private [RECORD_PUT_SYM](key: symbol, value: V) {
+  [RECORD_PUT_SYM](key: symbol, value: V) {
     const t = this.symbols;
     if (t == null) {
       const made: Map<symbol, V> = new Map();
@@ -233,7 +234,7 @@ export class Record<K, V> {
   /** Whether the record has the key `key` (the compiler calls it for `k in r`). */
   [RECORD_HAS](key: K): bool {
     if (recordViewIs(this)) {
-      return recordViewHas(this, key);
+      return recordViewHas(this, key, false);
     }
     return this.entries.has(key);
   }
@@ -253,28 +254,17 @@ export class Record<K, V> {
 
   /** `{ ...other }`: every entry of `other`, later entries replacing earlier ones. */
   [RECORD_EXTEND](other: Record<K, V>) {
-    if (recordViewIs(this) && recordViewIs(other)) {
-      // View to view (a proxy's traps run): each key read, then written, as in Node.
-      for (const k of other[RECORD_KEY_NAMES]()) {
-        const v = recordViewGet(other, k);
-        if (v !== undefined) {
-          recordViewSet(this, k, v);
-        } else if (recordViewHas(other, k)) {
-          recordViewSet(this, k, v as V);
-        }
-      }
+    if (recordViewIs(other)) {
+      // From a view, as in Node: its own keys, then each key's descriptor, value and write.
+      recordCopyFromView(this, other);
     } else {
-      recordViewSync(other);
-      // Into a view, each entry to its source.
       const copied = !recordViewIs(this) && mapCopyFrom(this.entries, other.entries);
       if (copied) {
-        // Into a record that never held a key: the same entries in the same order, so the same
-        // keys are array indices.
+        // Into a record that never held a key: the same entries, order and array-index keys.
         this.unordered = this.unordered || other.unordered;
       } else {
-        // One by one (a view's mirror, just rebuilt, is in its source's order).
-        const entries = recordViewIs(other) ? mapEntries(other.entries) : other[RECORD_ENTRIES]();
-        for (const [k, v] of entries) {
+        // One by one (into a view, each to its source).
+        for (const [k, v] of other[RECORD_ENTRIES]()) {
           this[RECORD_SET](k, v);
         }
       }
@@ -333,13 +323,10 @@ export class Record<K, V> {
     return this.entries[MAP_IS_NULL_PROTO]();
   }
 
-  /**
-   * `Object.keys(r)`: TypeScript lists an object's keys as strings, so a string enum key is
-   * listed as its value.
-   */
+  /** `Object.keys(r)`: as strings, so a string enum key is listed as its value. */
   [RECORD_KEY_NAMES](): string[] {
     if (recordViewIs(this)) {
-      return recordViewKeys(this);
+      return recordViewKeys<K, V, string>(this, false);
     }
     if (!this.unordered) {
       return mapKeyNames(this.entries);
