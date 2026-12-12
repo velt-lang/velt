@@ -19,6 +19,7 @@
 pub(crate) mod cases;
 mod exhaustive;
 mod select;
+mod undefined_box;
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -51,10 +52,11 @@ impl FnCx<'_, '_> {
         let disc = plain.as_ref().unwrap_or(disc);
         let mut stmts = vec![];
         let s = self.scrutinee(disc, &mut stmts);
-        let sels: Vec<(Option<Sel>, Span)> = cases
+        let mut sels: Vec<(Option<Sel>, Span)> = cases
             .iter()
             .map(|c| (c.test.as_ref().map(|t| self.case_sel(&s, t)), c.span))
             .collect();
+        self.undefined_box_cases(&s, cases, &mut sels);
         let has_default = cases.iter().any(|c| c.test.is_none());
         let missing = Self::uncovered(&s, &sels);
         let complete = has_default || (!s.slots.is_empty() && missing.is_empty());
