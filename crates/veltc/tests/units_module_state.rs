@@ -155,3 +155,16 @@ function main() {
         assert!(made == taken, "{src}: {differ:#?}");
     }
 }
+
+/// A lock's callback that is a function value (lock_callback_trap_errors.velt, whose program
+/// has no module state): it builds by units as whole-program. The program links std modules
+/// with state that none of its code reaches, which the lock's check must not count as its own.
+#[test]
+fn a_build_by_units_counts_only_reached_state_against_a_lock_callback() {
+    let dir = test_dir::TestDir::new();
+    let src = include_str!("../../../tests/golden/std/lock_callback_trap_errors.velt");
+    let disk = dir.path().join("units");
+    for units in [None, Some(disk.as_path()), Some(disk.as_path())] {
+        vir(dir.path(), src, units);
+    }
+}

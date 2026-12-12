@@ -463,6 +463,26 @@ fn has_state(cx: &Ctx) -> bool {
 /// Every variable a refused callback reaches is recorded (`script_locals`; through a function
 /// value it calls, those of the closures the code around it makes: `reach::vars_reached`).
 pub(crate) fn check_locked_access(cx: &mut Ctx) {
+    // By units, the std slots of the code the program reaches, as `build` keeps them: the
+    // program links more std modules than run, whose state no code of it can use under a lock.
+    let linked = match cx.units && cx.units_stage == crate::units::Stage::App {
+        true => {
+            let live = crate::body::lazy_std::units_live_set(cx);
+            let base = cx.unit_base;
+            let all = cx.module_slots.clone();
+            cx.module_slots.retain(|d| d.0 >= base || live.contains(d));
+            Some(all)
+        }
+        false => None,
+    };
+    check_locked_access_of(cx);
+    if let Some(all) = linked {
+        cx.module_slots = all;
+    }
+}
+
+/// [`check_locked_access`] against `cx.module_slots`.
+fn check_locked_access_of(cx: &mut Ctx) {
     // Without `any`, no function has properties (locked_props.rs).
     let props = cx.any.is_some_and(|a| a.imp.is_some());
     // std's stage reads its bodies' facts for the app's check, whatever its own needs
