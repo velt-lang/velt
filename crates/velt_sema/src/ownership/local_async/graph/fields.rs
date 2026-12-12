@@ -10,7 +10,7 @@
 use crate::defs::DefInfo;
 use velt_common::Span;
 
-use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyKind};
+use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyKind};
 
 use super::super::{containers, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
@@ -34,6 +34,54 @@ pub(in crate::ownership::local_async) enum Read {
     Local(DefId, LocalId),
 }
 
+/// Which [`Node::DynField`] holds what the program stores in a field of a dynamic type: a field of
+/// one of the program's classes by the class declaring it, as another class's field of that name
+/// holds other values (#4713); a field of an object type, an interface or a std type by its
+/// name, as values of other types with a field of that name may be seen as one.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub(in crate::ownership::local_async) enum FieldKey {
+    Class(DefId, String),
+    Name(String),
+}
+
+impl FieldKey {
+    pub(in crate::ownership::local_async) fn name(&self) -> &str {
+        match self {
+            FieldKey::Class(_, n) | FieldKey::Name(n) => n,
+        }
+    }
+}
+
+/// The [`FieldKey`] of field `index` of class or object type `def`.
+pub(in crate::ownership::local_async) fn field_key(
+    cx: &crate::ctx::Ctx,
+    def: DefId,
+    index: u32,
+) -> Option<FieldKey> {
+    let DefInfo::Adt(a) = &cx.info[def.0 as usize] else {
+        return None;
+    };
+    let name = a.fields.get(index as usize)?.name.clone();
+    if a.kind != AdtKind::Class || cx.scopes[a.module].is_std {
+        return Some(FieldKey::Name(name));
+    }
+    // A base class's fields come first: the field is the topmost base's that has it.
+    let mut decl = def;
+    while let DefInfo::Adt(a) = &cx.info[decl.0 as usize] {
+        let base = match a.base.map(|b| cx.ty.kind(b)) {
+            Some(TyKind::Adt(b, _)) => *b,
+            _ => break,
+        };
+        match &cx.info[base.0 as usize] {
+            DefInfo::Adt(b) if b.fields.get(index as usize).is_some_and(|f| f.name == name) => {
+                decl = base;
+            }
+            _ => break,
+        }
+    }
+    Some(FieldKey::Class(decl, name))
+}
+
 impl Walk<'_, '_> {
     /// The node of field `index` of class or object type `def`, if its type is a dynamic one.
     pub(super) fn dyn_field(&mut self, def: DefId, index: u32) -> Option<usize> {
@@ -44,13 +92,15 @@ impl Walk<'_, '_> {
         if !types::is_dynamic(self.cx, f.ty) {
             return None;
         }
-        if let Some(&n) = self.g.dyn_fields.get(&f.name) {
+        let ty = f.ty;
+        let key = field_key(self.cx, def, index)?;
+        if let Some(&n) = self.g.dyn_fields.get(&key) {
             return Some(n);
         }
         let k = self.g.dyn_fields.len() as u32;
-        let n = self.g.node(Node::DynField(k), f.ty);
+        let n = self.g.node(Node::DynField(k), ty);
         self.g.seeds.push((n, STORED, None));
-        self.g.dyn_fields.insert(f.name.clone(), n);
+        self.g.dyn_fields.insert(key, n);
         Some(n)
     }
 
@@ -320,14 +370,62 @@ impl Graph {
             .map(|s| s.value)
             .collect()
     }
+
+    /// The nodes of what a value whose field has key `key` holds there (none stored through a
+    /// type: what an `any`'s member took). A class's field holds what is stored through the
+    /// class (and through an object type of that name: [`finish`]); an object type's, what is
+    /// stored under that name through any type.
+    pub(in crate::ownership::local_async) fn field_nodes(&self, key: &FieldKey) -> Vec<usize> {
+        let name = FieldKey::Name(key.name().to_string());
+        let mut out: Vec<usize> = match (key, self.dyn_fields.get(key)) {
+            (FieldKey::Class(..), Some(&n)) => return vec![n],
+            _ => self.dyn_fields.get(&name).copied().into_iter().collect(),
+        };
+        if let FieldKey::Name(_) = key {
+            out.extend(self.class_fields_named(key.name()));
+        }
+        if out.is_empty() {
+            out = self.any_stores_in(key.name());
+        }
+        out
+    }
+
+    /// The node of what is stored in a field with key `key`, as one node: none where it is
+    /// spread over several (an object type's field of a name classes have too).
+    pub(in crate::ownership::local_async) fn field_node(&self, key: &FieldKey) -> Option<usize> {
+        let name = FieldKey::Name(key.name().to_string());
+        match key {
+            FieldKey::Class(..) => self
+                .dyn_fields
+                .get(key)
+                .or(self.dyn_fields.get(&name))
+                .copied(),
+            FieldKey::Name(n) if self.class_fields_named(n).next().is_some() => None,
+            FieldKey::Name(_) => self.dyn_fields.get(key).copied(),
+        }
+    }
+
+    fn class_fields_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+        (self.dyn_fields.iter())
+            .filter(move |(k, _)| matches!(k, FieldKey::Class(_, n) if n == name))
+            .map(|(_, &n)| n)
+    }
 }
 
-/// What is stored in a member of an `any` may be stored in each field of that name.
+/// What is stored in a member of an `any` may be stored in each field of that name, and what is
+/// stored through an object type in each class's field of that name (an object may be seen as
+/// one).
 pub(super) fn finish(g: &mut Graph) {
-    let fields: Vec<(String, usize)> = g.dyn_fields.iter().map(|(k, &n)| (k.clone(), n)).collect();
-    for (name, n) in fields {
-        let stores = g.any_stores_in(&name);
+    let fields: Vec<(FieldKey, usize)> =
+        g.dyn_fields.iter().map(|(k, &n)| (k.clone(), n)).collect();
+    for (key, n) in fields {
+        let stores = g.any_stores_in(key.name());
         g.srcs[n].extend(stores.into_iter().map(|s| (s, None)));
+        if let FieldKey::Class(_, name) = &key {
+            if let Some(&by_name) = g.dyn_fields.get(&FieldKey::Name(name.clone())) {
+                g.srcs[n].push((by_name, None));
+            }
+        }
     }
 }
 
