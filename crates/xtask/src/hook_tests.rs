@@ -36,7 +36,6 @@ const GUARDED: &[&str] = &[
     "crates/velt_opt/src/",
     "crates/velt_codegen_llvm/src/",
     "crates/velt_codegen_cl/src/",
-    "crates/velt_rt/src/",
     "crates/velt_rt_wasm/src/",
     "crates/velt_common/tests/hook_replaces.rs",
     "crates/velt_common/tests/runtime_exports.txt",
@@ -100,7 +99,7 @@ mod tests {
         assert_eq!((std.signatures, std.guard), (true, false));
         for path in [
             "crates/velt_vir/src/lower/strbuf.rs",
-            "crates/velt_rt/src/strbuf.rs",
+            "crates/velt_rt_wasm/src/strbuf.rs",
             "bench/stdport/int_to_string.velt",
         ] {
             assert_eq!(
@@ -148,7 +147,7 @@ mod tests {
             krate("velt_opt", "velt_vir"),
             krate("velt_codegen_llvm", "velt_opt"),
             krate("velt_codegen_cl", "velt_vir"),
-            krate("velt_rt", ""),
+            krate("velt_rt_wasm", ""),
             krate("velt_lsp", "velt_sema"),
             krate("veltc", "velt_lsp"),
         ]);
@@ -158,7 +157,7 @@ mod tests {
             "crates/velt_opt/src/numrep/print.rs",
             "crates/velt_codegen_llvm/src/lib.rs",
             "crates/velt_codegen_cl/src/lib.rs",
-            "crates/velt_rt/src/strbuf.rs",
+            "crates/velt_rt_wasm/src/strbuf.rs",
             "bench/stdport/int_to_string.velt",
         ] {
             let paths = vec![path.to_string()];

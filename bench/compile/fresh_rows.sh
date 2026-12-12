@@ -24,7 +24,7 @@ for c in "$@"; do
   cargo build -q --release --manifest-path "$tree/Cargo.toml" -p veltc --bin velt
   cargo build -q --release --manifest-path "$tree/Cargo.toml" $(ls -d "$tree"/crates/velt_rt "$tree"/crates/velt_rt_shared "$tree"/crates/velt_support 2>/dev/null | sed 's|/*$||; s|.*/|-p |')
   velt=$CARGO_TARGET_DIR/release/velt
-  rt=$CARGO_TARGET_DIR/release/libvelt_rt.a
+  rt=$CARGO_TARGET_DIR/release/libvelt_support.a
   build() { # <source> <out> [flags]
     local home
     home=$(mktemp -d "$work/home.XXXXXX")

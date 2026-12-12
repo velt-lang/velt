@@ -78,7 +78,7 @@ done
 script="set -euo pipefail
 mkdir -p /work && tar -xf /tree.tar -C /work && cd /work
 echo \"container: \$(uname -sm), \$(nproc) cpus, node \$(node --version), bun \$(bun --version), \$(go version), \$(rustc --version)\"
-cargo build -q --release -p veltc -p velt_rt
+cargo build -q --release -p veltc
 VELT=/target/release/velt RUST_TARGET_DIR=/target/web-rust OUT=$out bash bench/web/run.sh"
 echo "==> bench in velt-web-bench:$arch"
 docker run --rm -i --platform "$platform" --network "$network" \

@@ -62,9 +62,8 @@ that call them link them.
 
 ## Verification
 
-`crates/velt_rt/tests/link_check.rs` (runs under `cargo test -p velt_rt`) compiles tiny C objects
-that define `velt_main` and the `main` that calls it, links them with the system linker and runs the
-executables, checking stdout/stderr/exit codes (a normal return).
+Every test that builds a program links it this way (`crates/veltc/tests/`, the goldens);
+`crates/veltc/tests/support_archive.rs` checks what the archive defines and needs.
 `crates/veltc/tests/stdout_tasks.rs` checks that a program's
 output reaches a pipe while it idles in an `await`.
 

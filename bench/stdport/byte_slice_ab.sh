@@ -5,7 +5,7 @@
 #   bench/stdport/byte_slice_ab.sh BASE_TREE BASE_TARGET HEAD_TREE HEAD_TARGET [WORK]
 #
 # Each target directory must hold `release/velt` and the release runtime (`cargo build --release
-# -p veltc --bin velt` and `cargo build --release -p velt_rt`). Build rows (the
+# -p veltc --bin velt` and `cargo build --release -p velt_support`). Build rows (the
 # `velt` process only: the linker is not followed): hello and the 10k-line application of the
 # build-speed yardstick (app.py). Run rows, built with `--release` from the head tree's copy of
 # each program, whose outputs must agree: the string methods (stdport string_methods,

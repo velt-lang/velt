@@ -20,7 +20,7 @@ OUT="$TARGET/bench-json"
 mkdir -p "$OUT"
 
 echo "building velt (release), the runtime and the serde_json benchmarks..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 # The Rust benchmarks are their own workspace: build them next to velt, where they are run from.
 cargo build --release -q --manifest-path "$HERE/rust/Cargo.toml" --target-dir "$TARGET"
 VELT="$TARGET/release/velt"

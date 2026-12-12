@@ -9,7 +9,7 @@
 #   bench/compile/any_call_defaults_instr.sh BASE_TREE HEAD_TREE [WORK]
 #
 # Each tree is a checkout with its release compiler and runtime built (`cargo build --release -p
-# veltc --bin velt`, `cargo build --release -p velt_rt`, in <tree>/target);
+# veltc --bin velt`, `cargo build --release -p velt_support`, in <tree>/target);
 # each side reads its own std. Prints `| <row> | base | head | change |`.
 set -uo pipefail
 base=$(cd "$1" && pwd) head=$(cd "$2" && pwd)

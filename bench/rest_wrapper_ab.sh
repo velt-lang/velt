@@ -7,7 +7,7 @@
 # usage: BASE=<base checkout> HEAD=<head checkout> BASE_T=<base target dir> HEAD_T=<head target dir> \
 #   WORK=<dir> bench/rest_wrapper_ab.sh <program.velt>...
 # Each target dir holds `release/velt` and the release runtime (`cargo build --release -p veltc
-# --bin velt -p velt_rt`). Prints `<program> <step> base=<n> head=<n> change=<%>`
+# --bin velt -p velt_support`). Prints `<program> <step> base=<n> head=<n> change=<%>`
 # rows; a step either side fails is shown as `failed`.
 set -u
 : "${BASE:?}" "${HEAD:?}" "${BASE_T:?}" "${HEAD_T:?}" "${WORK:?}"
@@ -29,7 +29,7 @@ instr() {
 side() {
   local src=$1 t=$2 p=$3 tag=$4
   local exe=$WORK/$(basename "$p" .velt)-$tag
-  export VELT_STD=$src/std VELT_RT_LIB=$t/release/libvelt_rt.a
+  export VELT_STD=$src/std VELT_RT_LIB=$t/release/libvelt_support.a
   local c b r
   c=$(instr "$WORK/check-$tag.out" "$t/release/velt" check "$p")
   b=$(instr "$WORK/build-$tag.out" "$t/release/velt" build --release "$p" -o "$exe")
