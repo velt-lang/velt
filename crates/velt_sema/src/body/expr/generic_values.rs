@@ -130,10 +130,15 @@ impl FnCx<'_, '_> {
                     .map(|p| self.cx.subst(p.ty, &map))
                     .collect();
                 let r = self.cx.subst(g.method.ret, &map);
-                // An async closure rejects with what it throws: its promise's error type is
-                // inferred too, and stored into the type with its errors (below).
-                let r = match (*is_async, self.cx.ty.kind(r)) {
-                    (true, &TyKind::Promise(v, _)) => self.cx.ty.promise_rejecting(v, unknown),
+                // A `Promise<T>` result rejects with what is stored into the type, as a function
+                // type's does: an async closure's errors, or the rejections of a promise a
+                // closure returns (`(a) => fetchPath(a)`). Its error type is inferred, as the
+                // closure's own errors are, and stored into the type with them (below).
+                let never = self.cx.ty.never;
+                let r = match *self.cx.ty.kind(r) {
+                    TyKind::Promise(v, e) if *is_async || e == never => {
+                        self.cx.ty.promise_rejecting(v, unknown)
+                    }
                     _ => r,
                 };
                 // Checked against the type's once the closure's own errors are known (below).

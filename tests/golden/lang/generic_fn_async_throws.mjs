@@ -1,10 +1,16 @@
 // The Node twin of tests/golden/lang/generic_fn_async_throws.velt; its .out is what Node 22 prints.
-// An async function stored into a generic function type whose result is a `Promise<T>` written
-// without `throws` rejects with what it throws, as one stored into a function type does (#4782):
-// a constant of a type whose rest parameter the type arguments decide, and a generic function
-// type taken as a parameter. A caller awaiting it catches the error, of its class.
+// A function stored into a generic function type whose result is a `Promise<T>` written without
+// `throws` rejects with what it throws, as one stored into a function type does (#4782): an
+// async function, and one returning another's promise (`(a) => fetchPath(a)`, sigx's
+// `createFetchHandler`), as constants of a type whose rest parameter the type arguments decide,
+// and a generic function type taken as a parameter. A caller awaiting it catches the error, of
+// its class.
 class CodeError extends Error {
   code = 7;
+}
+
+async function fetchPath(u) {
+  return new URL(u).pathname;
 }
 
 async function run(g) {
@@ -21,6 +27,13 @@ async function main() {
     await h("bad");
   } catch (e) {
     console.log(e instanceof CodeError ? (e).code : "other");
+  }
+  const fetcher = (a, ...rest) => fetchPath(String(a));
+  console.log(await fetcher("http://host/f"));
+  try {
+    await fetcher("no url");
+  } catch (e) {
+    console.log("fetcher", (e).name);
   }
   console.log(await run(async (x) => String(x)));
   try {
