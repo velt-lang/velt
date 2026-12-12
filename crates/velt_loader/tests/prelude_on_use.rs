@@ -214,6 +214,66 @@ fn std_imports_the_modules_loaded_on_use_it_calls() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// The std modules `from` imports, directly or through others, `from` included.
+fn import_closure(index: &StdIndex, from: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![from.to_string()];
+    while let Some(path) = todo.pop() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let found = index.packages.iter().flat_map(|p| &p.modules);
+        if let Some(m) = found.into_iter().find(|m| m.path == path) {
+            todo.extend(m.imports.iter().filter(|i| i.starts_with("std/")).cloned());
+        }
+    }
+    seen
+}
+
+/// Rule 4, for a hook's module, which a check demands in its middle (`hookCall`): a module
+/// loaded on use that it imports, directly or through others, can't be added there (it extends
+/// built-in types, which the (a1) rule refuses), so the program would be checked again with it
+/// up front. A std file that calls such a hook imports the module itself, so it is in the
+/// program's first load whenever the hook can be demanded (a program that connects with TLS
+/// reaches the record layer's bit methods, #4761).
+#[test]
+fn std_calling_a_hook_imports_the_modules_loaded_on_use_it_reaches() {
+    let std = repo().join("std");
+    let index = std_index::load(&std, None);
+    let listed = on_use_list();
+    let mut reached: Vec<(String, String)> = vec![];
+    for hook in velt_common::std_hooks::HOOKS {
+        let closure = import_closure(&index, &hook.module());
+        for on_use in listed.iter().filter(|p| closure.contains(*p)) {
+            reached.push((hook.name.to_string(), on_use.clone()));
+        }
+    }
+    let mut found = vec![];
+    let mut dirs = vec![std.clone()];
+    while let Some(dir) = dirs.pop() {
+        for file in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+            if file.is_dir() {
+                dirs.push(file);
+                continue;
+            }
+            if file.extension().is_none_or(|e| e != "velt") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&file).unwrap();
+            for (hook, on_use) in &reached {
+                let import = format!("\"velt/{}\"", on_use.strip_prefix("std/").unwrap());
+                if src.contains(&format!("hookCall(\"{hook}\"")) && !src.contains(&import) {
+                    found.push(format!(
+                        "{}: calls hook `{hook}`, whose module reaches {on_use}, without importing {import}",
+                        file.display()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 /// The check finds what breaks each rule: `array_edit`'s members are names the compiler holds
 /// (rule 2), std/test/suite implements `Settles` for every type (rule 1); `bits` and
 /// `int_arith_wide` add nothing the compiler names.
