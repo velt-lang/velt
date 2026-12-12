@@ -394,6 +394,11 @@ impl FnCx<'_, '_> {
             if self.cx.ty.is_bottom(o.ty) {
                 return self.bottom_operand(vec![k], o, span);
             }
+            // Under a condition that is `false` while compiling, a key Velt can't test is no
+            // error (a key of the wrong type still is): the test never runs (`dead_code.rs`).
+            if self.in_dead_code() && kind != KeyKind::Other {
+                return self.bool_lit_at(false, span);
+            }
             if !self.cx.ty.is_bottom(target) {
                 let msg = match kind {
                     KeyKind::Other => format!(
