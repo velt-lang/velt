@@ -356,10 +356,23 @@ impl Ctx<'_> {
     /// its lock (through a `shared`, a field, an element or a payload)? Interface and `any`
     /// values are not looked into: what they hold was checked when it went in.
     pub fn holds_lock(&mut self, t: TyId) -> bool {
-        self.holds_lock_in(t, &mut rustc_hash::FxHashSet::default())
+        self.holds_lock_in(t, false, &mut rustc_hash::FxHashSet::default())
     }
 
-    fn holds_lock_in(&mut self, t: TyId, seen: &mut rustc_hash::FxHashSet<TyId>) -> bool {
+    /// [`Self::holds_lock`], leaving out classes' private `#` fields: what a value held as `any`
+    /// can be read through (printed, compared, written as JSON, its members named), which never
+    /// reaches a `#` field, as in JavaScript. Only the class's own methods read those, under
+    /// the lock. An `AbortSignal` (its `#cell`) or a `Request` holding one is such a value.
+    pub fn holds_visible_lock(&mut self, t: TyId) -> bool {
+        self.holds_lock_in(t, true, &mut rustc_hash::FxHashSet::default())
+    }
+
+    fn holds_lock_in(
+        &mut self,
+        t: TyId,
+        visible: bool,
+        seen: &mut rustc_hash::FxHashSet<TyId>,
+    ) -> bool {
         if !seen.insert(t) || self.dynamic(t).is_some() {
             return false;
         }
@@ -378,7 +391,12 @@ impl Ctx<'_> {
             }
             TyKind::Adt(d, args) => {
                 let tys: Vec<TyId> = match &self.info[d.0 as usize] {
-                    DefInfo::Adt(a) => a.fields.iter().map(|f| f.ty).collect(),
+                    DefInfo::Adt(a) => (a.fields.iter())
+                        .filter(|f| {
+                            !(visible && a.kind == AdtKind::Class && f.name.starts_with('#'))
+                        })
+                        .map(|f| f.ty)
+                        .collect(),
                     DefInfo::Enum(e) => e
                         .variants
                         .iter()
@@ -390,7 +408,9 @@ impl Ctx<'_> {
             }
             k => crate::types::contents(&k),
         };
-        parts.into_iter().any(|p| self.holds_lock_in(p, seen))
+        parts
+            .into_iter()
+            .any(|p| self.holds_lock_in(p, visible, seen))
     }
 
     /// Is `d` a generic type that refers to itself at a growing type argument? Asked only of a
