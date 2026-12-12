@@ -65,6 +65,8 @@ for row in "$@"; do
       sigx) file=$SIGX/packages/runtime-core/src/component.ts ;;
       *) echo "unknown program $p" >&2; exit 2 ;;
     esac
+    # all_std: every std definition checked, as bench/compile counts it.
+    if [ "$p" = all_std ]; then export VELT_CHECK_ALL_STD=1; else unset VELT_CHECK_ALL_STD; fi
     cd "$(dirname "$file")"
     one "$p" "$m" cold $w
     if [ $w = units ]; then
@@ -74,9 +76,13 @@ for row in "$@"; do
     one "$p" "$m" warm $w
     if [ "$m" != check ]; then
       cp "$file" "$W/kept.src"
+      # An interrupted run leaves the program as it was.
+      trap 'cp "$W/kept.src" "$file"' EXIT
+      trap 'exit 130' INT TERM
       edit_main "$file"
       one "$p" "$m" body $w
       cp "$W/kept.src" "$file"
+      trap - EXIT INT TERM
     fi
     if [ "$m" = check ]; then
       echo "// edited" >> "$out.std/net/pair.velt"
