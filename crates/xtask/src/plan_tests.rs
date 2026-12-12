@@ -29,7 +29,6 @@ fn graph() -> Graph {
         krate("vpm", &["velt_fmt", "velt_toolchain"]),
         krate("velt_rt", &[]),
         krate("velt_rt_shared", &[]),
-        krate("velt_rt_wasm", &[]),
         krate("veltc", &["velt_sema", "velt_lsp", "vpm"]),
         krate("xtask", &[]),
     ])
@@ -178,7 +177,7 @@ fn the_runtime_has_no_dependents_but_runs_every_end_to_end_test() {
     // The crates compiling the runtime's sources run their tests too.
     assert_eq!(
         p.packages,
-        set(&["velt_common", "velt_rt", "velt_rt_shared", "velt_rt_wasm"])
+        set(&["velt_common", "velt_rt", "velt_rt_shared"])
     );
     assert_eq!(p.veltc, Veltc::All);
     assert_eq!(p.goldens, Goldens::All);
@@ -196,16 +195,13 @@ fn a_tooling_crate_runs_veltc_unit_tests_and_its_binaries_only() {
         "(package(velt_lsp) | (package(veltc) & (kind(lib) | kind(bin) | binary(standards)))) \
          - binary_id(veltc::golden)"
     );
-    let wasm = plan(&["crates/velt_rt_wasm/src/lib.rs"]);
-    assert_eq!(
-        wasm.veltc,
-        Veltc::Some(set(&[
-            "cloudflare",
-            "playground",
-            "wasm_goldens",
-            "workerd",
-            "workers"
-        ]))
+    let fmt = plan(&["crates/velt_fmt/src/lib.rs"]);
+    let Veltc::Some(binaries) = fmt.veltc else {
+        panic!("{:?}", fmt.veltc);
+    };
+    assert!(
+        binaries.contains("templates") && binaries.contains("cli_package"),
+        "{binaries:?}"
     );
 }
 
@@ -509,7 +505,6 @@ fn comment_only_changes_check_the_crate_alone_on_linux() {
             "velt_common",
             "velt_rt",
             "velt_rt_shared",
-            "velt_rt_wasm",
             "velt_sema"
         ])
     );
@@ -546,7 +541,7 @@ fn a_comment_only_runtime_change_runs_the_runtime_crates_tests() {
     let p = Plan::for_changes(&graph(), &paths, &paths.iter().cloned().collect());
     assert_eq!(
         p.packages,
-        set(&["velt_common", "velt_rt", "velt_rt_shared", "velt_rt_wasm"])
+        set(&["velt_common", "velt_rt", "velt_rt_shared"])
     );
     assert_eq!(p.goldens, Goldens::None);
     assert_eq!(p.other_os, None);
@@ -554,10 +549,10 @@ fn a_comment_only_runtime_change_runs_the_runtime_crates_tests() {
 
 #[test]
 fn crates_reading_other_crates_sources_run_with_them() {
-    let p = plan(&["crates/velt_rt_wasm/src/lib.rs"]);
-    assert!(p.packages.contains("velt_rt"), "{:?}", p.packages);
     let p = plan(&["crates/velt_rt/src/str/mod.rs"]);
-    assert!(p.packages.contains("velt_rt_wasm") && p.packages.contains("velt_rt_shared"));
+    assert!(p.packages.contains("velt_common") && p.packages.contains("velt_rt_shared"));
+    let p = plan(&["crates/velt_opt/src/lib.rs"]);
+    assert!(p.packages.contains("velt_codegen_llvm"), "{:?}", p.packages);
 }
 
 #[test]
@@ -635,29 +630,24 @@ fn the_webassembly_goldens_run_only_for_webassembly_code() {
     for paths in [
         &[
             "crates/velt_sema/src/check.rs",
-            "crates/velt_rt_wasm/src/io.rs",
+            "crates/velt_support/build.rs",
         ][..],
         &["crates/velt_link/src/wasm.rs"],
         &["crates/veltc/tests/wasm_goldens.rs"],
         &["crates/velt_codegen_llvm/src/target.rs"],
         &["rust-toolchain.toml"],
         &[".cargo/config.toml"],
-        &["Cargo.lock", "crates/velt_rt_wasm/Cargo.toml"],
+        &["Cargo.lock", "crates/velt_support/build.rs"],
     ] {
         let p = plan(paths);
         assert!(p.wasm, "{paths:?}");
         assert!(!p.filterset().unwrap().contains(skipped), "{paths:?}");
         assert!(p.describe().contains("WebAssembly goldens: yes"));
     }
-    // A changed golden, or the WebAssembly runtime alone, names the binary.
-    for paths in [
-        &["tests/golden/lang/foo.velt"][..],
-        &["crates/velt_rt_wasm/src/lib.rs"],
-    ] {
-        let filterset = plan(paths).filterset().unwrap();
-        assert!(filterset.contains("binary(wasm_goldens)"), "{filterset}");
-        assert!(!filterset.contains(skipped), "{filterset}");
-    }
+    // A changed golden alone names the binary.
+    let filterset = plan(&["tests/golden/lang/foo.velt"]).filterset().unwrap();
+    assert!(filterset.contains("binary(wasm_goldens)"), "{filterset}");
+    assert!(!filterset.contains(skipped), "{filterset}");
     assert!(Plan::everything("--full").wasm);
 }
 

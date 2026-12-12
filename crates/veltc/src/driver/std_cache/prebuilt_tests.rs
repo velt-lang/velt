@@ -22,7 +22,7 @@ fn finder(dir: &Path) -> Finder {
         check: super::super::shipped::Check::new(Some(cache)),
         jit: None,
         debug_runtime: false,
-        heap: crate::driver::heap_hooks::ObjectHeap::Runtime,
+        heap: crate::driver::heap_hooks::ObjectHeap::Hooks,
     }
 }
 

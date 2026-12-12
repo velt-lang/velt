@@ -211,7 +211,6 @@ fn macos_is_decided_apart_from_windows_and_from_everything() {
 fn what_does_not_change_such_code_checks_no_macos() {
     for path in [
         "crates/velt_rt/NATIVE_LIBS.md",
-        "crates/velt_rt_wasm/src/lib.rs",
         "docs/internals/maintaining.md",
         "CONTRIBUTING.md",
         "tests/golden/lang/foo.out",
@@ -321,7 +320,6 @@ fn only_webassemblys_host_side_runs_its_goldens_on_windows_and_macos() {
         ("rust-toolchain.toml", windows),
         // The guest: the same module everywhere, though Windows and macOS check the rest.
         ("crates/velt_codegen_llvm/src/target.rs", linux),
-        ("crates/velt_rt_wasm/src/fs/paths.rs", linux),
         ("std/process/env_wasi.velt", linux),
         // No WebAssembly at all.
         (".github/workflows/ci.yml", "[]"),

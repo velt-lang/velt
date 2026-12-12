@@ -200,7 +200,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   (`$VELT_LLVM_BIN`, else rustup's `llvm-tools`, `PATH` or Homebrew's LLVM, else, unless
   `$VELT_LLVM_BIN` is set, the clang of the pinned zig, downloaded on first use),
   `wasm-ld` (`$VELT_LINKER`, the bundled lld, rustup's `rust-lld`, `wasm-ld` on PATH) and
-  `libvelt_rt_wasm.a` (`$VELT_RT_LIB`, else cargo's `target/<triple>/<profile>/`, else
+  velt_support's `libvelt_support.a` (`$VELT_RT_LIB`, else cargo's `target/<triple>/<profile>/`, else
   `<prefix>/lib/<triple>/`, where a release ships the `wasm32-unknown-unknown` one, else, for
   WASI, `<prefix>/lib/targets/wasm32-wasip1/`, the target pack `velt target add wasm32-wasip1`
   installs). WASI builds also need wasi-libc (`$VELT_WASI_SYSROOT`, else beside the runtime, where
@@ -231,7 +231,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `200 application/wasm` or `422` diagnostics text with paths as `main.velt`; another method on
   that path → `405`) and run in the browser (Web Worker + `velt_web.mjs`). Only `velt/…` imports
   are accepted (a relative or package import would let a visitor read the server's files through
-  the diagnostics' source excerpts). Needs the browser runtime (`cargo build -p velt_rt_wasm
+  the diagnostics' source excerpts). Needs velt_support's archive for the browser (`cargo build -p velt_support
   --target wasm32-unknown-unknown`).
 - `doc`: HTML API docs from exported items, their public members,
   their signatures as written and the doc comment right above each declaration: a JSDoc

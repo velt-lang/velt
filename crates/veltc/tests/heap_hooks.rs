@@ -212,7 +212,6 @@ fn velt(dir: &test_dir::TestDir, name: &str, main: &str, args: &[&str]) -> Outpu
         .arg(&file)
         .env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
-        .env_remove("VELT_HEAP_HOOKS")
         .env_remove("VELT_RC_STATS")
         .env_remove("VELT_RT_DEBUG_ALLOC")
         .current_dir(dir.path())
@@ -414,7 +413,6 @@ fn run_wasi_limited(dir: &test_dir::TestDir, name: &str, main: &str, release: bo
         .arg(&file)
         .env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
-        .env_remove("VELT_HEAP_HOOKS")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -518,7 +516,6 @@ fn emit(dir: &test_dir::TestDir, emit: &str, args: &[&str], env: &[(&str, &str)]
         .arg("points.velt")
         .env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
-        .env_remove("VELT_HEAP_HOOKS")
         .env_remove("VELT_RC_STATS")
         .env_remove("VELT_RT_DEBUG_ALLOC")
         .current_dir(dir.path());
@@ -548,23 +545,18 @@ fn builds_call_the_hooks_debug_and_release() {
     // every block when the program asks (heap_check.rs).
     assert_eq!(calls(&dir, &[], &[]), HOOKS);
     // Every WebAssembly build calls the hooks, over wasi-libc's `malloc`: it has no other
-    // allocator, so `VELT_HEAP_HOOKS=0` changes nothing there.
-    let off = ("VELT_HEAP_HOOKS", "0");
+    // allocator.
     for target in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
         let debug = ["--target", target];
         assert_eq!(calls(&dir, &debug, &[]), HOOKS, "{target}");
         let release = ["--release", "--target", target];
         assert_eq!(calls(&dir, &release, &[]), HOOKS, "{target}");
-        assert_eq!(calls(&dir, &release, &[off]), HOOKS, "{target}");
     }
     // The variables are the program's when it runs, not the build's.
     for var in ["VELT_RC_STATS", "VELT_RT_DEBUG_ALLOC"] {
         assert_eq!(calls(&dir, &["--release"], &[(var, "1")]), HOOKS, "{var}");
         assert_eq!(calls(&dir, &[], &[(var, "1")]), HOOKS, "{var}");
     }
-    // Nor does a native build, whose archive has no other allocator either.
-    assert_eq!(calls(&dir, &["--release"], &[off]), HOOKS);
-    assert_eq!(calls(&dir, &[], &[off]), HOOKS);
 }
 
 /// The wrappers stay out of line and carry the runtime allocator's memory effects (rt_abi.md
@@ -639,7 +631,6 @@ fn no_escape_build(dir: &test_dir::TestDir, emit: &str, out: Option<&Path>) -> V
     }
     cmd.env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
-        .env_remove("VELT_HEAP_HOOKS")
         .env_remove("VELT_RC_STATS")
         .env_remove("VELT_RT_DEBUG_ALLOC")
         .current_dir(dir.path());
@@ -754,7 +745,6 @@ fn a_release_build_on_a_debug_runtime_runs_with_its_checks_and_counts() {
         .arg(&exe)
         .env("VELT_STD", &std)
         .env("VELT_BUILD_CACHE", "off")
-        .env_remove("VELT_HEAP_HOOKS")
         .env_remove("VELT_RC_STATS")
         .env_remove("VELT_RT_DEBUG_ALLOC")
         .current_dir(dir.path())
@@ -807,7 +797,6 @@ fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
             .arg("zeroed.velt")
             .env("VELT_STD", dir.path().join("std"))
             .env("VELT_BUILD_CACHE", "off")
-            .env_remove("VELT_HEAP_HOOKS")
             .env_remove("VELT_RC_STATS")
             .env_remove("VELT_RT_DEBUG_ALLOC")
             .current_dir(dir.path());

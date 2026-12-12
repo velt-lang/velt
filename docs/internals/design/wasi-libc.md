@@ -9,7 +9,7 @@ binds a function of wasi-libc, which every WASI program is linked against. There
 syntax, no WASI-specific declaration form and no table of WASI functions in the compiler. std
 declares the libc functions it uses, as it does on native targets, and picks the file for each
 target through an import condition. What std needs from WASI is therefore Velt code in std, not
-Rust in `velt_rt_wasm`.
+Rust in a WebAssembly runtime (velt_rt_wasm then, since deleted).
 
 ## Motivation
 
@@ -17,7 +17,7 @@ Rust in `velt_rt_wasm`.
 bits for its seed. On native targets those come from the C library; under WASI they come from the
 host's `random_get`. wasi-libc wraps `random_get` as `getentropy`, and every `wasm32-wasip1`
 program is linked against wasi-libc's `libc.a` already (`crates/velt_link/src/wasm.rs` links
-`crt1-command.o`, the program's objects, `libvelt_rt_wasm.a` and `libc.a`). That archive
+`crt1-command.o`, the program's objects, velt_support's `libvelt_support.a` and `libc.a`). That archive
 defines `getentropy`, `clock_gettime`, `read`, `write` and the rest of WASI's POSIX layer, plus
 the raw `__wasi_*` wrappers. Library `c` on `wasm32-wasip1` is wasi-libc
 ([c-ffi.md](c-ffi.md)), so std can reach WASI without a runtime function written for it.

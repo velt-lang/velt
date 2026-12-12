@@ -9,7 +9,7 @@ is what is left once those areas have moved:
 - the process entry (the C `main`, `velt_rt_start`, the start and end of a run);
 - the package that rebuilds velt_rt's sources: `velt_rt_shared`, the shared library debug builds
   link (`velt_rt_host`, the runtime inside `velt` for `velt dev`, is gone);
-- what WebAssembly keeps of `velt_rt_wasm`.
+- what WebAssembly kept of `velt_rt_wasm`: nothing, the crate is gone (below).
 
 This note lists what is left in each crate, symbol by symbol with its callers, and the track that
 removes each one. It then designs the last part: the entry and statics in std, what an executable
@@ -71,10 +71,13 @@ executable carries (velt_codegen_cl `entry.rs`).
 
 It goes when `crates/velt_rt/src` has nothing left to build.
 
-### `velt_rt_wasm`: no exported function of its own
+### `velt_rt_wasm`: gone
 
-`velt_rt_wasm` has no code left: its programs link it for Rust's compiler_builtins (`__multi3`).
-`HostRef`'s release
+`velt_rt_wasm` had no code left: its programs linked it for Rust's compiler_builtins
+(`__multi3`). It is deleted (M5); a WebAssembly program links velt_support's archive instead,
+which `crates/velt_support/build.rs` makes for each wasm target from the toolchain's
+compiler_builtins, as it does for native targets, and its JavaScript glue is
+`crates/veltc/js/`. `HostRef`'s release
 and clone and the exports the JS glue converts host functions' values with are std code
 (std/host/rt.velt). The executor, files, sockets, cell checks and catching are std's on
 WebAssembly too, and so are a `Mutex`'s and an `RwLock`'s locks and read mode (#4079).
