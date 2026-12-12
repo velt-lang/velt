@@ -577,13 +577,13 @@ impl Ctx<'_> {
             DefInfo::Adt(a) => (
                 a.generics.len(),
                 false,
-                a.decl.map(|x| (a.module, &x.generics[..])),
+                a.decl.get().map(|x| (a.module, &x.generics[..])),
             ),
             DefInfo::Enum(e) => (e.generics.len(), false, None),
             DefInfo::Iface(i) => (
                 i.generics.len(),
                 true,
-                i.decl.map(|x| (i.module, &x.generics[..])),
+                i.decl.get().map(|x| (i.module, &x.generics[..])),
             ),
             _ => {
                 self.value_as_type(name, t.span);
@@ -735,7 +735,7 @@ impl Ctx<'_> {
     /// for `class Box<T, E = never>`).
     pub(crate) fn adt_with_defaults(&mut self, d: crate::hir::DefId, args: Vec<TyId>) -> Vec<TyId> {
         let decl = match &self.info[d.0 as usize] {
-            DefInfo::Adt(a) => a.decl.map(|x| (a.module, x)),
+            DefInfo::Adt(a) => a.decl.get().map(|x| (a.module, x)),
             _ => None,
         };
         match decl {

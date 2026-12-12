@@ -57,7 +57,7 @@ impl FnCx<'_, '_> {
             if self
                 .cx
                 .adt(c)
-                .is_some_and(|a| a.decl.is_some_and(|t| t.is_abstract))
+                .is_some_and(|a| a.decl.get().is_some_and(|t| t.is_abstract))
             {
                 continue;
             }

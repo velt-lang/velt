@@ -42,7 +42,9 @@ impl FnCx<'_, '_> {
         let params = crate::any_defaults::value_param_types(self.cx, d);
         let f = self.cx.fn_info(d);
         let (is_async, fn_module) = (f.is_async, f.module);
-        let name = crate::body::defaults::fn_sig_ast(f.source?).name.clone();
+        let name = crate::body::defaults::fn_sig_ast(f.source.get()?)
+            .name
+            .clone();
         let ret = crate::body::returns::ret_of(self.cx, d, span);
         let fn_ty = self.fn_value_type(d, params, ret, is_async);
         let mut slots = slots.to_vec();
@@ -108,7 +110,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         let f = self.cx.fn_info(d);
-        let src = f.source?;
+        let src = f.source.get()?;
         let sig = crate::body::defaults::fn_sig_ast(src);
         if sig.params.iter().any(|p| p.rest) {
             return None;

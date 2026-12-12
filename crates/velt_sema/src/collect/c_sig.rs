@@ -522,9 +522,7 @@ pub(crate) fn c_pointee(cx: &Ctx, ty: TyId) -> bool {
         TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Unit => true,
         // `CFunction<F>` (#2187 step 5): a C function pointer.
         TyKind::FnPtr { .. } => c_fn_refusal(cx, ty).is_none(),
-        TyKind::Adt(d, _) => cx
-            .adt(*d)
-            .is_some_and(|a| a.decl.is_some_and(|t| t.c_type || t.c_struct)),
+        TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| a.c_type || a.c_struct),
         TyKind::Ptr(_) => is_c_ptr(cx, ty),
         // A pointer that may be NULL (`char **environ`: `Ptr<Ptr<u8> | null>`), the same word.
         TyKind::Option(inner, n) => *n != Nothing::Both && is_c_ptr(cx, *inner),

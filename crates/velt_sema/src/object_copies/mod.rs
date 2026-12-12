@@ -54,6 +54,7 @@ use crate::object_views::Why;
 mod derived;
 mod record_widen;
 mod report;
+pub(crate) mod units_reached;
 use report::{look_words, report_seen, report_write, with_notes};
 
 /// One conversion that copied the fields `fields` of a `from` value into a new `to`.
@@ -272,7 +273,11 @@ pub(crate) fn check(cx: &mut Ctx) {
         spread_after,
         dynamic_records,
         ..
-    } = taken(cx);
+    } = {
+        let mut c = taken(cx);
+        units_reached::drop_unreached(cx, &mut c);
+        c
+    };
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.

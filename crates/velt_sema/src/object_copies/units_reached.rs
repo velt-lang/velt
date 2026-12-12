@@ -1,0 +1,155 @@
+//! By units (#2943), the app's check starts from the conversions, writes and looks std's check
+//! recorded in all of std's bodies (`units::Summaries::copies`), while a whole-program check has
+//! those of the std bodies it checked: the code the program reaches. A write in a std body no
+//! program code reaches made the app's check report a copy the whole-program check doesn't, or
+//! name that write instead of the program's own. So the app's check drops the copies and record
+//! writes std's check recorded inside the bodies the units walk doesn't reach
+//! ([`drop_unreached`]); what std recorded outside a body (an initializer, a default value)
+//! stays.
+
+use rustc_hash::FxHashMap;
+use velt_common::{FileId, Span};
+
+use super::Copies;
+use crate::ctx::Ctx;
+use crate::defs::{DefInfo, FnSource};
+use crate::hir::DefId;
+
+/// The std directories whose functions lowering and the generators call by name (`body_spans`).
+const HOOKED: &[&str] = &[
+    velt_common::std_dir!(prelude),
+    velt_common::std_dir!(lang_hooks),
+];
+
+/// The span of the body of each std function with one that a program reaches through the
+/// walk, for std's unit (`units::Summaries::body_spans`). Not those lowering and the generators
+/// call by name, which the walk doesn't follow and a whole-program check has checked: the
+/// functions of the prelude and the hooks, and the free functions of the modules lowering looks
+/// into (`lazy_std::named_module`). What std recorded in them stays.
+pub(crate) fn body_spans(cx: &Ctx) -> Vec<(DefId, Span)> {
+    let mut out = vec![];
+    for (i, info) in cx.info.iter().enumerate() {
+        let DefInfo::Fn(f) = info else { continue };
+        let path = cx.modules[f.module].path.as_str();
+        let free = f.kind == crate::defs::FnKind::Free;
+        if HOOKED.iter().any(|d| path.starts_with(d))
+            || (free && crate::body::lazy_std::named_module(path) == Some(true))
+        {
+            continue;
+        }
+        let span = match f.source.get() {
+            Some(FnSource::Decl(d)) => d.body.span,
+            Some(FnSource::Default(_, b)) => b.span,
+            None => continue,
+        };
+        out.push((DefId(i as u32), span));
+    }
+    out
+}
+
+/// How many of each list std's check left, in [`retain_reached`]'s order, for std's unit
+/// (`units::Summaries::copies_lens`).
+pub(crate) fn lens(c: &Copies) -> Vec<u32> {
+    let m = c.mark();
+    (m.iter().copied())
+        .chain([c.type_spreads.len()])
+        .map(|n| n as u32)
+        .collect()
+}
+
+/// In the app's stage of a check by units: drop from `c` what std's check recorded in the bodies
+/// of std functions the program doesn't reach (module docs).
+pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
+    if !cx.units || cx.units_stage != crate::units::Stage::App {
+        return;
+    }
+    if cx.unit_sums.body_spans.is_empty() || cx.unit_sums.copies_lens.len() != 9 {
+        return;
+    }
+    let live = crate::body::lazy_std::units_live_set(cx);
+    let all = Merged::new(cx.unit_sums.body_spans.iter().map(|&(_, s)| s));
+    let reached = Merged::new(
+        (cx.unit_sums.body_spans.iter())
+            .filter(|(d, _)| live.contains(d))
+            .map(|&(_, s)| s),
+    );
+    let keep = |s: Span| s == Span::DUMMY || !all.holds(s) || reached.holds(s);
+    let n = |k: usize| cx.unit_sums.copies_lens[k] as usize;
+    // The copies (each an error at std's code) and the record writes (each named as the write a
+    // copy misses). Not the looks and field writes: the walk doesn't follow every hook a
+    // whole-program check reaches (formatting `any` values, which prints what a program converts
+    // to one), and those are about the program's values, at its own code.
+    let kept: Vec<bool> = (c.copies.iter().enumerate())
+        .map(|(i, x)| i >= n(0) || keep(x.span))
+        .collect();
+    retain_reached(&mut c.copies, n(0), |x| keep(x.span));
+    renumber_copies(c, &kept);
+    retain_reached(&mut c.record_writes, n(5), |x| keep(x.1));
+}
+
+/// The dynamic conversions' sources name copies by their index (`Store::Copy`): after the copies
+/// `kept` says are gone, each names its copy's new index, and none a dropped one.
+fn renumber_copies(c: &mut Copies, kept: &[bool]) {
+    use crate::copy_flow::Store;
+    let mut new = Vec::with_capacity(kept.len());
+    let mut next = 0u32;
+    for &k in kept {
+        new.push(k.then_some(next));
+        next += u32::from(k);
+    }
+    for sources in &mut c.dyn_sources {
+        sources.retain_mut(|s| match s {
+            Store::Copy(i) => match new.get(*i as usize).copied().flatten() {
+                Some(j) => {
+                    *i = j;
+                    true
+                }
+                None => false,
+            },
+            _ => true,
+        });
+    }
+}
+
+/// Keep the elements of `v` from index `std` on (the app's own), and those before it that `keep`
+/// says.
+fn retain_reached<T>(v: &mut Vec<T>, std: usize, keep: impl Fn(&T) -> bool) {
+    let mut i = 0;
+    v.retain(|x| {
+        i += 1;
+        i > std || keep(x)
+    });
+}
+
+/// Spans merged into disjoint ranges per file (bodies nest: a function declared in another).
+struct Merged(FxHashMap<FileId, Vec<(u32, u32)>>);
+
+impl Merged {
+    fn new(spans: impl Iterator<Item = Span>) -> Self {
+        let mut by_file: FxHashMap<FileId, Vec<(u32, u32)>> = FxHashMap::default();
+        for s in spans {
+            by_file.entry(s.file).or_default().push((s.lo, s.hi));
+        }
+        for v in by_file.values_mut() {
+            v.sort_unstable();
+            let mut out: Vec<(u32, u32)> = Vec::with_capacity(v.len());
+            for &(lo, hi) in v.iter() {
+                match out.last_mut() {
+                    Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+                    _ => out.push((lo, hi)),
+                }
+            }
+            *v = out;
+        }
+        Merged(by_file)
+    }
+
+    /// Does one of the ranges hold `s`?
+    fn holds(&self, s: Span) -> bool {
+        let Some(v) = self.0.get(&s.file) else {
+            return false;
+        };
+        let i = v.partition_point(|&(lo, _)| lo <= s.lo);
+        i > 0 && s.hi <= v[i - 1].1
+    }
+}

@@ -212,6 +212,10 @@ fn build(
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
     finalize::build_late_adts(&mut cx, built);
     layout_merge::merge(&mut cx);
+    // Nothing lowers a check's program: the std definitions it never read stay unread.
+    if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
+        cx.defs.absent_unread();
+    }
     let type_names = readonly::erase(&mut cx, &mut generated);
     cx.debug_distinct_variants();
     let module_state = module_state::build(&mut cx, entry);

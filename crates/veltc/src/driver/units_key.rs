@@ -24,7 +24,7 @@ pub(super) fn units_std_key(
         return Some(key);
     }
     let std = loader::std_root()?;
-    let files = super::all_std::std_files(&std).ok()?;
+    let files = super::all_std::std_files_once(sess, &std).ok()?;
     // `VELT_UNITS_KEY_TRACE`: each file the key is of, with its hash.
     let trace = std::env::var_os("VELT_UNITS_KEY_TRACE").is_some();
     let mut h = velt_build_cache::KeyHasher::new();

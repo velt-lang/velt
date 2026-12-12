@@ -615,7 +615,9 @@ impl Ctx<'_> {
             implements: vec![],
             has_dispose: false,
             statics: FxHashMap::default(),
-            decl: None,
+            c_struct: false,
+            c_type: false,
+            decl: Default::default(),
         };
         let d = self.alloc_def(Span::DUMMY, DefInfo::Adt(Box::new(info)));
         let fields = norm

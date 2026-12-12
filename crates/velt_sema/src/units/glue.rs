@@ -20,7 +20,7 @@ pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
     (cx.glue_bodies.iter())
         .chain(cx.unit_sums.caught.keys())
         .chain(&cx.unit_sums.proxy_bodies)
-        .filter_map(|&d| match cx.try_fn(d)?.source? {
+        .filter_map(|&d| match cx.try_fn(d)?.source.get()? {
             FnSource::Decl(decl) => Some(decl as *const _ as usize),
             FnSource::Default(..) => None,
         })

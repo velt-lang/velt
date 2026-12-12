@@ -81,10 +81,11 @@ pub(crate) fn close_over_views(cx: &mut Ctx, found: &[TyId]) {
     if found.is_empty() {
         return;
     }
-    let defs: Vec<DefId> = (0..cx.info.len() as u32)
-        .map(DefId)
-        .filter(|&d| cx.adt(d).is_some_and(|a| a.generics.names.is_empty()))
-        .collect();
+    let defs: Vec<DefId> = (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT)
+        .into_iter())
+    .map(|i| DefId(i as u32))
+    .filter(|&d| cx.adt(d).is_some_and(|a| a.generics.names.is_empty()))
+    .collect();
     let mut objects = vec![];
     for d in defs {
         let t = cx.ty.intern(TyKind::Adt(d, vec![]));
@@ -108,8 +109,8 @@ pub(crate) fn finish(cx: &mut Ctx) {
     if cx.objects.frozen_keys.is_empty() {
         return;
     }
-    for i in 0..cx.info.len() as u32 {
-        let d = DefId(i);
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
         let Some(n) = cx.adt(d).map(|a| a.generics.names.len()) else {
             continue;
         };

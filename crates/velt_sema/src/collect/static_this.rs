@@ -72,7 +72,7 @@ pub(crate) fn uses_this(cx: &Ctx, m: DefId) -> bool {
         }
     }
     let mut f = Finder(false);
-    match cx.fn_info(m).source {
+    match cx.fn_info(m).source.get() {
         Some(FnSource::Decl(decl)) => walk_fn(decl, &mut f),
         Some(FnSource::Default(_, body)) => velt_syntax::visit::walk_block(body, &mut f),
         None => {}

@@ -400,7 +400,7 @@ impl Builder {
                     })
                     .collect();
                 let (kind, base, span) = (a.kind, a.base, a.span);
-                let decl_c_struct = a.decl.is_some_and(|t| t.c_struct);
+                let decl_c_struct = a.c_struct;
                 m.factories = cx.factory_names(d);
                 m.ctor_access = match cx.ctor_visibility(d) {
                     velt_syntax::ast::CtorVisibility::Public => "",

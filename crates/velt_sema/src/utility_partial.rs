@@ -291,7 +291,7 @@ impl Ctx<'_> {
         let Some(info) = self.iface(d).filter(|_| depth <= 32) else {
             return vec![];
         };
-        let own = (info.decl.into_iter().flat_map(|x| x.methods.iter()))
+        let own = (info.decl.get().into_iter().flat_map(|x| x.methods.iter()))
             .filter(|m| !m.is_getter && !m.is_setter)
             .map(|m| m.sig.name.name.clone());
         let mut out: Vec<String> = own.collect();
@@ -312,7 +312,7 @@ impl Ctx<'_> {
             return None;
         }
         let info = self.iface(d)?;
-        if let Some(m) = (info.decl?.methods.iter())
+        if let Some(m) = (info.decl.get()?.methods.iter())
             .find(|m| m.sig.name.name == name && !m.is_getter && !m.is_setter)
         {
             return Some((d, &m.sig));
