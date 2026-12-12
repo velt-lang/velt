@@ -233,17 +233,41 @@ pub(crate) fn check_frozen_dynamic(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], wr
                 true => "a field through `any`".to_string(),
                 false => format!("field `{}`", cx.shown_name(&w.name)),
             };
+            let why = unchecked(cx, w, marked.is_some());
             cx.error(
                 Diagnostic::error(
                     format!("an `Object.freeze` result converted to a dynamic type, in a program that assigns {what}, is not supported yet"),
                     span,
                 )
                 .with_label(w.span, "assigned here")
-                .with_note("Node refuses a write to a frozen object, and Velt can't tell at run time that a value is one: pass it where a `Readonly<T>` is expected"),
+                .with_note(format!("Node refuses a write to a frozen object; {why}: pass it where a `Readonly<T>` is expected")),
             );
         }
     }
     crate::freezable::close_over_views(cx, &freezable);
+}
+
+/// Why write `w` of a frozen object is refused: what Velt doesn't test a frozen mark at yet, for
+/// an object of a type that carries the mark (`marked`, `crate::freezable`) or not.
+fn unchecked(cx: &mut Ctx, w: &Write, marked: bool) -> String {
+    let not_yet = match (marked, w.ty) {
+        (false, _) => {
+            return "Velt tests a frozen mark only on objects of object types without type parameters".into()
+        }
+        (true, None) => "a write through an interface or a type parameter".to_string(),
+        (true, Some(t)) if matches!(cx.ty.kind(t), TyKind::Dyn(..)) => {
+            format!("a write through an interface (`{}`)", cx.display(t))
+        }
+        (true, Some(_)) if !w.checkable => "a write into what one of its fields holds".to_string(),
+        (true, Some(t)) if !cx.may_be_freezable(t) => {
+            "a write of a field of an object type with type parameters".to_string()
+        }
+        (true, Some(t)) => format!(
+            "a write of a field of `{}`, which a dynamic value may be seen as",
+            cx.display(t)
+        ),
+    };
+    format!("Velt tests a frozen mark at a write `o.f = v` of an object type and at a write through `any`, not yet at {not_yet}")
 }
 
 /// Is write `w` one a frozen mark is tested at, on a freezable type: a field assignment of the
@@ -320,17 +344,22 @@ pub(crate) fn check_frozen(
             false => format!("field `{}`", cx.shown_name(&w.name)),
         };
         let shown = cx.display(f.to);
+        let as_iface = matches!(cx.ty.kind(f.to), TyKind::Dyn(..));
+        let why = match as_iface && cx.may_be_freezable(f.from) {
+            true => format!("Velt tests a frozen mark on an object seen as its object type, not yet on one seen as an interface (`{shown}`)"),
+            false => unchecked(cx, w, freezable),
+        };
         let d = match f.existing {
             true => Diagnostic::error(
                 format!("`Object.freeze` of a `{shown}`, in a program that assigns {what}, is not supported yet"),
                 f.span,
             )
-            .with_note("Node throws a `TypeError` when a frozen object's field is written; Velt tests a frozen mark only on a write `o.f = v` of an object type without type parameters: freeze an object literal, `Object.freeze({ ... })`, or use a `Readonly<T>` type"),
+            .with_note(format!("Node throws a `TypeError` when a frozen object's field is written; {why}: freeze an object literal, `Object.freeze({{ ... }})`, or use a `Readonly<T>` type")),
             false => Diagnostic::error(
                 format!("an `Object.freeze` result where a `{shown}` is expected, in a program that assigns {what}, is not supported yet"),
                 f.span,
             )
-            .with_note("Node throws a `TypeError` when a frozen object's field is written; Velt tests a frozen mark only on a write `o.f = v` of an object type without type parameters: pass it where a `Readonly<T>` is expected"),
+            .with_note(format!("Node throws a `TypeError` when a frozen object's field is written; {why}: pass it where a `Readonly<T>` is expected")),
         };
         cx.error(d.with_label(w.span, "assigned here"));
     }

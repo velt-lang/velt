@@ -1,6 +1,6 @@
-// Node refuses a write to a frozen object, which has no mark at run time here (#2554): a frozen
-// object seen as a type whose fields can be written is refused once the program writes one,
-// here through an interface's setter, which the object's field fills.
+// Node refuses a write to a frozen object, whose frozen mark Velt doesn't test at this write yet
+// (#2554, #2623): a frozen object seen as a type whose fields can be written is refused once
+// the program writes one, here through an interface's setter, which the object's field fills.
 interface P {
   get port(): number;
   set port(v: number);
