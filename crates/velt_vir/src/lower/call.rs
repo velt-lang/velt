@@ -5,7 +5,7 @@
 
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
-use super::foreign::ForeignBuf;
+use super::arg_moves::PartOp;
 use super::operand::proj;
 use super::stabilize::ArgReach;
 use super::view_unswitch_plain::FLOAT_INDEX;
@@ -292,84 +292,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// A synchronous extern whose signature mentions boxed values: arguments as foreign views,
-    /// the result converted from the foreign layout.
-    fn foreign_extern_call(&mut self, x: &hir::ExternFnDef, args: &[hir::Expr]) -> Operand {
-        let mut params: Vec<Ty> = x
-            .params
-            .iter()
-            .filter_map(|&p| match self.cx.foreign_ty(p) {
-                Ty::Unit => None,
-                Ty::Agg(_) => Some(Ty::Ptr),
-                s => Some(s),
-            })
-            .collect();
-        let mut bufs = vec![];
-        let mut argv = self.foreign_args(&x.params, args, true, &mut bufs);
-        let fret = self.cx.foreign_ty(x.ret);
-        let ret = match fret {
-            Ty::Agg(_) => Ty::Unit,
-            t => t,
-        };
-        let out = (fret != Ty::Unit).then(|| self.temp(fret));
-        if let (Some(o), Ty::Agg(_)) = (out, fret) {
-            params.push(Ty::Ptr);
-            argv.push(self.addr(Place::local(o)));
-        }
-        let never = self.cx.is_never(x.ret);
-        let id = self.cx.extern_sym(&x.symbol, params, ret, never);
-        let dest = out.filter(|_| ret != Ty::Unit).map(Place::local);
-        self.call(vir::Callee::Extern(id), argv, dest, never);
-        self.free_foreign_bufs(bufs);
-        let Some(o) = out else { return unit() };
-        let rt = self.sub(x.ret);
-        let vt = self.cx.ty(rt);
-        let native = self.temp(vt);
-        self.adopt_foreign(&Place::local(o), rt, &Place::local(native));
-        self.owned_result(Some(native), rt)
-    }
-
-    /// Arguments of an extern as foreign views (borrowed: the caller keeps ownership); the
-    /// buffers of array views go to `bufs`, to free once the extern returned.
-    ///
-    /// `in_place` (a synchronous extern): an array whose elements need no converting is passed
-    /// as its own header (the box's, when its type is boxed), not a copy, so an extern that
-    /// writes it (an out parameter; a C function's buffer) changes the array itself (#1831). A
-    /// view (array_view.rs) passes its mirror, written back to the original after the call. It
-    /// also keeps the inlined SIMD helpers from reading a copy (which LLVM would redo after every
-    /// element store, tbaa.rs in velt_codegen_llvm).
-    fn foreign_args(
-        &mut self,
-        params: &[TyId],
-        args: &[hir::Expr],
-        in_place: bool,
-        bufs: &mut Vec<ForeignBuf>,
-    ) -> Vec<Operand> {
-        let mut argv = vec![];
-        for (&p, a) in params.iter().zip(args) {
-            let v = self.expr(a);
-            match self.cx.foreign_ty(p) {
-                Ty::Unit => {}
-                Ty::Agg(_) => {
-                    let vt = self.cx.ty(p);
-                    let place = self.operand_place(v, vt);
-                    let view = match self.cx.kind(p) {
-                        TyKind::Array(e) if in_place && !self.cx.foreign_differs(e) => {
-                            if self.cx.array_view(p) {
-                                bufs.push(ForeignBuf::flush(Operand::Copy(place.clone()), p));
-                            }
-                            self.content(&place, p)
-                        }
-                        _ => self.foreign_view(&place, p, bufs),
-                    };
-                    argv.push(self.addr(view));
-                }
-                _ => argv.push(v),
-            }
-        }
-        argv
-    }
-
     /// Arguments of a direct call per the callee's modes, borrows through counted objects
     /// stabilized as `how` says; a table to a `Borrow` param in `tables` (bit `i`: `args[i]`)
     /// is passed as it is stored (frozen.rs `table_arg`).
@@ -395,8 +317,24 @@ impl FnLower<'_, '_> {
         let mut pending: Vec<Place> = vec![];
         // Where each argument's operands start, and which went in a register already.
         let (mut starts, mut in_reg) = (vec![], vec![]);
+        // Arguments moving a part a later one reads; the deferred ones (#4779, arg_moves.rs).
+        let parts = self.part_moves_read_later(args);
+        let mut deferred: Vec<(usize, usize)> = vec![];
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             starts.push(argv.len());
+            let part = parts[i].filter(|_| *mode == PassMode::Owned);
+            match self.part_operand(args, i, part, later, recv.is_some(), &mut pending) {
+                PartOp::Here => {}
+                PartOp::Shared(v) => {
+                    argv.push(v);
+                    continue;
+                }
+                PartOp::Deferred => {
+                    deferred.push((i, argv.len()));
+                    argv.push(unit());
+                    continue;
+                }
+            }
             self.owner_write = false;
             if *mode == PassMode::BorrowMut {
                 // Held inline in an object (caller_stores.rs).
@@ -520,6 +458,9 @@ impl FnLower<'_, '_> {
                     argv.push(v);
                 }
             }
+        }
+        for (i, k) in deferred {
+            argv[k] = self.deferred_arg(&args[i]);
         }
         self.owner_write = false;
         // An argument for a param passed in a register that a path above lowered to a pointer
