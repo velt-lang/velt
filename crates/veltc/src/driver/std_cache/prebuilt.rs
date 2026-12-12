@@ -116,8 +116,8 @@ pub(crate) struct Finder {
     check: super::shipped::Check,
     /// `velt dev`'s JIT: it calls the objects in the library it loads ([`jit`]).
     jit: Option<jit::Library>,
-    /// The objects are for a debug runtime (`driver::debug_runtime`: the program's, or `velt`'s for
-    /// the JIT), whose builds load std's `debug-runtime` variants: in the key and the toolchain's line.
+    /// The programs have std's debug checks (`driver::debug_runtime`), and load its `debug-runtime`
+    /// variants: in the key and the toolchain's line.
     debug_runtime: bool,
     /// How the objects allocate: as the program does, through std's hooks or its checking
     /// allocator, or through the runtime's allocator (`driver::heap_hooks::prebuilt_heap`).
@@ -129,11 +129,11 @@ impl Finder {
     pub(crate) fn for_build(opts: &BuildOptions) -> Option<Finder> {
         // An executable as the std cache serves it; anything else is `velt check` (the driver
         // asks for no other), which looks up what a debug build would.
-        Finder::new(opts, opts.emit == crate::cli::Emit::Exe, false)
+        Finder::new(opts, opts.emit == crate::cli::Emit::Exe)
     }
 
-    /// [`Finder::for_build`], `linking` (pinning) what it finds or not; `jit` for `velt dev`'s JIT.
-    fn new(opts: &BuildOptions, linking: bool, jit: bool) -> Option<Finder> {
+    /// [`Finder::for_build`], `linking` (pinning) what it finds or not.
+    fn new(opts: &BuildOptions, linking: bool) -> Option<Finder> {
         let wasm = velt_codegen_llvm::is_wasm(&opts.target());
         let off = std::env::var("VELT_STD_OBJECT").is_ok_and(|v| v == "0");
         let wanted = match linking {
@@ -161,9 +161,8 @@ impl Finder {
         let manifests = (crate::build_cache::root())
             .map(|root| root.join("warm").join("hooks"))
             .unwrap_or_default();
-        // The JIT's runtime is `velt`'s own; a program's, the one it links.
-        let debug_runtime = crate::driver::debug_runtime(jit);
-        let heap = crate::driver::heap_hooks::prebuilt_heap(opts.release, jit, &target);
+        let debug_runtime = crate::driver::debug_runtime();
+        let heap = crate::driver::heap_hooks::prebuilt_heap(&target);
         // The toolchain's objects are for the target's default CPU, and for one kind of runtime,
         // which their manifests' compiler line says (`shipped::compiler_line`).
         let shipped = match (&cpu, std::env::current_exe()) {
