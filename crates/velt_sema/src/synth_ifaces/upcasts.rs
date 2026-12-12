@@ -150,7 +150,12 @@ impl Ctx<'_> {
             if !self.synth_ifaces.tried.insert((t, iface)) {
                 continue;
             }
+            // The implementation outlives a rolled-back check that made it (a trial of a call's
+            // type, `JSON.stringify`'s of its argument): so do the getters and setters it calls
+            // (`impl_fns`, #4763), or they would be emptied as the trial's orphans.
+            let mark = self.impl_fns_mark();
             if let Some(index) = self.synth_impl_of(t, d, k, form.clone(), iface) {
+                self.keep_impl_fns_since(mark);
                 return self.try_impl(index, ty);
             }
         }
