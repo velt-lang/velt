@@ -485,25 +485,8 @@ impl FnLower<'_, '_> {
 
     /// Stop with `before` + the string at address `key` + `after`.
     pub(super) fn panic_with_key(&mut self, before: &str, key: &Operand, after: &str) {
-        use super::hook_calls::{self as hooks, ty, HookTy};
-        let s = Ty::Agg(STR_AGG);
-        // A symbol's key loses its U+FFFF, as a message known when compiling does
-        // (std/lang/hooks/panic.velt `panicKeyText`). The process ends: the text is never freed.
-        let shown = self.temp(s);
-        hooks::panic_key_text(self, ty::Str::arg(key.clone())).emit_to(self, Place::local(shown));
-        let key = &self.addr(Place::local(shown));
-        let a = self.str_lit(before);
-        let a = self.operand_addr(a, s);
-        let ab = self.temp(s);
-        let abp = self.addr(Place::local(ab));
-        let key = ty::Str::arg(key.clone());
-        hooks::str_concat(self, ty::Str::arg(a), key).emit_to(self, Place::local(ab));
-        let c = self.str_lit(after);
-        let c = self.operand_addr(c, s);
-        let all = self.temp(s);
-        let allp = self.addr(Place::local(all));
-        hooks::str_concat(self, ty::Str::arg(abp), ty::Str::arg(c))
-            .emit_to(self, Place::local(all));
+        // The process ends: the text is never freed.
+        let (_, allp, _) = self.key_message(before, key, after);
         self.panic_call(allp);
     }
 
