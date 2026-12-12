@@ -160,4 +160,23 @@ impl FnCx<'_, '_> {
             Ok(h) | Err(h) => h,
         }
     }
+
+    /// The run-time test of `s == null` / `s === null` / `s === undefined` (`word`, `strict`),
+    /// negated for `!=` / `!==`.
+    pub(super) fn null_compare_test(
+        &mut self,
+        s: hir::Expr,
+        word: &str,
+        strict: bool,
+        is_eq: bool,
+        span: velt_common::Span,
+    ) -> hir::Expr {
+        let b = self.cx.ty.bool_;
+        let e = match (strict, word) {
+            (true, "null") => self.intrinsic(hir::Intrinsic::IsNull, vec![s], b, span),
+            (true, _) => self.undefined_test(s, span),
+            _ => self.intrinsic(hir::Intrinsic::IsNullish, vec![s], b, span),
+        };
+        self.negated(e, !is_eq, span)
+    }
 }
