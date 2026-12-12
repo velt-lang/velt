@@ -21,6 +21,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use crate::ctx::Ctx;
 use crate::SourceModule;
 
 /// The name of signature `k` of `name`.
@@ -44,6 +45,8 @@ pub(crate) struct Rewritten {
     pub sig_spans: FxHashMap<Span, Span>,
     /// Names of overloaded methods (a method call with one of them may need resolving).
     pub methods: FxHashSet<String>,
+    /// The names among them of std's; `None` when std has no overloads at all.
+    pub std_methods: Option<FxHashSet<String>>,
     /// The implementation parameters signatures pass adapters for (`crate::overload_adapter`).
     pub adapted: FxHashSet<crate::overload_adapter::Adapted>,
 }
@@ -63,9 +66,15 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
         modules: vec![],
         sig_spans: FxHashMap::default(),
         methods: FxHashSet::default(),
+        std_methods: None,
         adapted: FxHashSet::default(),
     };
     for m in modules {
+        // Apart, to tell std's overloaded methods from the program's.
+        let others = std::mem::take(&mut out.methods);
+        if m.is_std && m.ast.items.iter().any(has_overloads) {
+            out.std_methods.get_or_insert_default();
+        }
         let local: FxHashMap<String, usize> = m
             .ast
             .items
@@ -116,6 +125,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
             }
             items.push(item);
         }
+        if let Some(std) = out.std_methods.as_mut().filter(|_| m.is_std) {
+            std.extend(out.methods.iter().cloned());
+        }
+        out.methods.extend(others);
         out.modules.push(SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
@@ -135,11 +148,34 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
     Some(out)
 }
 
-/// Can the program's own modules change what [`rewrite`] makes of std's (`units::disk`)? The
-/// overloaded method names are one set for the program, and a class's signatures are found by
-/// its name alone ([`class_overloads`]): so when a module outside std has overloads, or
-/// declares a class of a name std's rewrite looks up ([`std_lookups`]; `lookups` when std's
-/// modules may be stubs, `units::std_facts`).
+/// Notes in `cx` what [`rewrite`] found: std's alone in std's stage of a check by units
+/// (`units::Stage::Std`), whose unit then serves every program, and the program's with them in
+/// the app's. `facts` are std's when its modules may be stubs (`units::std_facts`).
+pub(crate) fn note(
+    cx: &mut Ctx,
+    found: Option<&Rewritten>,
+    facts: Option<&crate::units::std_facts::StdFacts>,
+) {
+    let names = match found {
+        Some(o) if cx.units_stage == crate::units::Stage::Std => o.std_methods.as_ref(),
+        Some(o) => Some(&o.methods),
+        None => None,
+    };
+    if let Some(names) = names {
+        cx.has_overloads = true;
+        cx.overloaded_methods.extend(names.iter().cloned());
+    }
+    if let Some(f) = facts {
+        cx.has_overloads |= f.has_overloads;
+        cx.overloaded_methods.extend(f.methods.iter().cloned());
+    }
+}
+
+/// Can the program's own modules change what [`rewrite`] makes of std's (`units::disk`)? A
+/// class's signatures are found by its name alone ([`class_overloads`]): so when a module
+/// outside std declares a class of a name std's rewrite looks up ([`std_lookups`]; `lookups`
+/// when std's modules may be stubs, `units::std_facts`). Its overloads don't: a call std makes
+/// takes the signatures of a std function or class, whatever the program's are named.
 pub(crate) fn reaches_std(modules: &[SourceModule], lookups: Option<&FxHashSet<String>>) -> bool {
     fn class(i: &ast::Item) -> Option<&str> {
         match &i.kind {
@@ -147,11 +183,7 @@ pub(crate) fn reaches_std(modules: &[SourceModule], lookups: Option<&FxHashSet<S
             _ => None,
         }
     }
-    let own = || modules.iter().filter(|m| !m.is_std);
-    if own().any(|m| m.ast.items.iter().any(has_overloads)) {
-        return true;
-    }
-    let named: FxHashSet<&str> = own()
+    let named: FxHashSet<&str> = (modules.iter().filter(|m| !m.is_std))
         .flat_map(|m| m.ast.items.iter().filter_map(class))
         .collect();
     if named.is_empty() {
@@ -669,7 +701,7 @@ mod tests {
             ("class Root {}", true),
             (
                 "function f(x: number): number;\nfunction f(x: number): number { return x; }",
-                true,
+                false,
             ),
         ];
         for (src, reaches) in programs {
