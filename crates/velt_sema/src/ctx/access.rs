@@ -156,13 +156,50 @@ impl Ctx<'_> {
         self.info.is_frozen(d.0 as usize)
     }
 
-    /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on): what a
-    /// pass over function bodies after the bodies' check goes through.
+    /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on, and std's
+    /// whose bodies were checked for it: `units::glue`): what a pass over function bodies after
+    /// the bodies' check goes through.
     pub(crate) fn unit_fns(&self) -> Vec<DefId> {
         (self.fn_defs.iter().copied())
-            .filter(|d| d.0 >= self.unit_base)
+            .filter(|d| self.of_unit(*d))
             .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
             .collect()
+    }
+
+    /// Definition `d` is of the unit being checked: from [`Ctx::unit_base`] on, or one of std's
+    /// functions checked again for the program (`crate::units::glue`).
+    pub(crate) fn of_unit(&self, d: DefId) -> bool {
+        d.0 >= self.unit_base || self.unit_glue.contains(&d)
+    }
+
+    /// The definitions of the unit being checked ([`Ctx::of_unit`]), by index, in order.
+    pub(crate) fn unit_defs(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = self.unit_glue.iter().map(|d| d.0 as usize).collect();
+        out.sort_unstable();
+        out.extend(self.unit_base as usize..self.defs.len());
+        out
+    }
+
+    /// The definitions whose code may hold the conversions at `spans`: of the unit being checked
+    /// ([`Ctx::unit_defs`]), and std's frozen ones too when one of `spans` is in std.
+    pub(crate) fn defs_holding(
+        &self,
+        mut spans: impl Iterator<Item = velt_common::Span>,
+    ) -> Vec<usize> {
+        let in_std =
+            |s: velt_common::Span| (self.modules.iter()).any(|m| m.file == s.file && m.is_std);
+        match spans.any(in_std) {
+            true => (0..self.defs.len()).collect(),
+            false => self.unit_defs(),
+        }
+    }
+
+    /// Function `d` of a finished unit is written again (`crate::units::glue`).
+    pub(crate) fn thaw_def(&mut self, d: DefId) {
+        let i = d.0 as usize;
+        self.defs.thaw_one(i);
+        self.info.thaw_one(i);
+        self.def_spans.thaw_one(i);
     }
 
     /// Lift the freeze: the passes that still run over every unit at once.

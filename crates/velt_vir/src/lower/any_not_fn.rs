@@ -98,7 +98,7 @@ impl FnLower<'_, '_> {
         let found = *self.cx.prelude_type_error.get_or_insert_with(|| {
             let name = velt_common::std_item!(prelude_error, "TypeError");
             (hir.defs.iter())
-                .position(|d| matches!(d, hir::Def::Adt(a) if a.name == name))
+                .position(|d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == name))
                 .map(|i| hir::DefId(i as u32))
         });
         let d = found?;

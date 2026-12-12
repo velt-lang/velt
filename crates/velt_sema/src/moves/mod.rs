@@ -111,11 +111,11 @@ pub(crate) struct Outcome {
 pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     // The unit's functions (`crate::units`): the closures a function makes are of its unit, so
     // the tables below need nothing of a finished unit.
-    let base = cx.unit_base as usize;
+    let unit = cx.unit_defs();
     let mut captures = FxHashMap::default();
     let mut escaping = FxHashSet::default();
-    for (i, d) in cx.defs.iter().enumerate().skip(base) {
-        if let Some(Def::Fn(f)) = d {
+    for &i in &unit {
+        if let Some(Def::Fn(f)) = &cx.defs[i] {
             let def = DefId(i as u32);
             captures.insert(def, f.captures.clone());
             if cx.try_fn(def).is_some_and(|info| info.escaping) {
@@ -126,7 +126,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     let never = cx.ty.never;
     // A finished unit's are not read (reading one of its definitions decodes it).
     let local_tys: Vec<Vec<TyId>> = (0..cx.defs.len())
-        .map(|i| match (i >= base).then(|| &cx.defs[i]) {
+        .map(|i| match cx.of_unit(DefId(i as u32)).then(|| &cx.defs[i]) {
             Some(Some(Def::Fn(f))) => f.body.locals.iter().map(|l| l.ty).collect(),
             _ => vec![],
         })
@@ -175,10 +175,11 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     let held = |c: DefId| cx.try_fn(c).is_some_and(|i| !i.escaping);
     let mut weight = 0;
     // The unit's bodies (`crate::units`): a finished unit's moves were checked with it.
-    let base = cx.unit_base as usize;
-    let inputs: Vec<FnInput> = (cx.defs.iter().enumerate().skip(base))
-        .filter_map(|(i, d)| {
-            let Some(Def::Fn(f)) = d else { return None };
+    let inputs: Vec<FnInput> = (unit.into_iter())
+        .filter_map(|i| {
+            let Some(Def::Fn(f)) = &cx.defs[i] else {
+                return None;
+            };
             let def = DefId(i as u32);
             let info = cx.try_fn(def);
             weight += f.body.locals.len() + f.body.block.stmts.len();
@@ -363,8 +364,8 @@ fn per_iteration(cx: &mut Ctx) -> FxHashSet<(DefId, LocalId)> {
         }
     }
     let mut out = FxHashSet::default();
-    for (i, def) in cx.defs.iter().enumerate().skip(cx.unit_base as usize) {
-        let Some(Def::Fn(f)) = def else {
+    for i in cx.unit_defs() {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
         let mut heads = ForHeads(vec![]);
@@ -380,7 +381,7 @@ fn per_iteration(cx: &mut Ctx) -> FxHashSet<(DefId, LocalId)> {
 /// generators stay on the task that creates them, so their captures may live in cells.
 pub(crate) fn async_captured(cx: &mut Ctx) -> FxHashSet<(DefId, LocalId)> {
     let mut out = FxHashSet::default();
-    for i in cx.unit_base as usize..cx.defs.len() {
+    for i in cx.unit_defs() {
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };

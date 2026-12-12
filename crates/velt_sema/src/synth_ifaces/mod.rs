@@ -445,6 +445,11 @@ impl Ctx<'_> {
         self.synth_ifaces.flattened
     }
 
+    /// More interfaces are collected, which are not flattened yet.
+    pub(crate) fn unflattened_synth_ifaces(&mut self) {
+        self.synth_ifaces.flattened = false;
+    }
+
     /// Interfaces are flattened: fill the interfaces made before.
     pub(crate) fn fill_synth_ifaces(&mut self) {
         self.synth_ifaces.flattened = true;

@@ -219,11 +219,17 @@ pub(super) fn adt_parts_below(
 /// every class at once): one walk over the definitions instead of one per class.
 ///
 /// In the app's stage of a check by units, std's classes come from its unit's summary (reading
-/// every definition would decode all of std's unit), the app's added after them.
-pub(super) fn subclass_map(cx: &Ctx) -> FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> {
+/// every definition would decode all of std's unit), those of the modules the program loads
+/// (`lazy_std::exists`), the app's added after them.
+pub(in crate::ownership) fn subclass_map(
+    cx: &Ctx,
+) -> FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> {
     match cx.units_stage {
         crate::units::Stage::App => {
             let mut out = cx.unit_sums.subclasses.clone();
+            for below in out.values_mut() {
+                below.retain(|&s| crate::body::lazy_std::exists(cx, s));
+            }
             add_subclasses(cx, &mut out, cx.unit_base as usize);
             out
         }
@@ -270,6 +276,7 @@ pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefI
     if cx.units_stage == crate::units::Stage::App {
         // From std's summary and the app's definitions ([`subclass_map`]).
         let mut out = cx.unit_sums.subclasses.get(&d).cloned().unwrap_or_default();
+        out.retain(|&s| crate::body::lazy_std::exists(cx, s));
         let mut app = FxHashMap::default();
         add_subclasses(cx, &mut app, cx.unit_base as usize);
         out.extend(app.remove(&d).unwrap_or_default());
