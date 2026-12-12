@@ -2,6 +2,7 @@
 // gives the code units of its pieces and separators one after the other, as a model that lists
 // them, in each of its result forms; and, with it in S3a of #2196, a boolean's text is a static
 // literal and the case mapping copies a string that borrows its bytes.
+import "velt/prelude/int_arith_wide";
 import { describe, expect, it } from "velt/test";
 import { arrayDataAddress, strBorrowedWords, strWord1, strWord2 } from "velt/lang/intrinsics";
 import { boolText } from "velt/lang/hooks/string";
