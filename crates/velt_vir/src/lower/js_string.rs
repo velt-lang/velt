@@ -116,7 +116,11 @@ impl FnLower<'_, '_> {
         place: &Place,
         other: &mut dyn FnMut(&mut Self),
     ) {
-        if self.cx.std_hook_if_loaded(velt_common::std_hook!(any_string)).is_none() {
+        if self
+            .cx
+            .std_hook_if_loaded(velt_common::std_hook!(any_string))
+            .is_none()
+        {
             return other(self);
         }
         let tagged = self.proxy_tagged(Operand::Copy(place.clone()));
