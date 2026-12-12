@@ -8,20 +8,17 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::{linker_override, native, shared, LinkRequest, TargetOs};
+use crate::{linker_override, native, LinkRequest, TargetOs};
 
 /// How the error starts when there is no MSVC linker (see [`crate::with_bundled_reason`]).
 pub(crate) const NO_MSVC_LINKER: &str = "could not find the MSVC linker";
 
-/// Per-platform link settings. Native libraries are what the Rust `std` inside the
-/// velt_rt staticlib needs — cross-checked with
-/// `cargo rustc -p velt_rt --crate-type staticlib -- --print native-static-libs`.
+/// Per-platform link settings.
 pub(crate) struct Platform {
     pub(crate) runtime_lib_name: &'static str,
+    /// The system's libraries std calls (each is one the linker reads: on macOS the frameworks'
+    /// stubs took about 15 ms of a 70 ms debug link, #1135).
     native_libs: &'static [&'static str],
-    /// The native libraries a link against the shared runtime needs: the program's own objects
-    /// call the runtime and the C library only; the shared runtime brings its own dependencies.
-    shared_native_libs: &'static [&'static str],
     /// Always-on linker arguments.
     base_args: &'static [&'static str],
     debug_args: &'static [&'static str],
@@ -30,25 +27,12 @@ pub(crate) struct Platform {
 
 const WINDOWS: Platform = Platform {
     runtime_lib_name: "velt_support.lib",
-    // Rust links the dynamic CRT (/MD) by default on msvc → msvcrt.lib (which pulls in
-    // vcruntime.lib + ucrt.lib via /DEFAULTLIB directives).
-    native_libs: &[
-        "kernel32.lib",
-        "advapi32.lib",
-        "ntdll.lib",
-        "userenv.lib",
-        "ws2_32.lib",
-        "bcrypt.lib",
-        "dbghelp.lib",
-        "synchronization.lib",
-        "msvcrt.lib",
-    ],
     // Besides the C library and kernel32, what std's own `declare c` functions call on Windows
     // (std/lang/hooks/reactor_afd.velt: Winsock, ntdll's AFD calls, `WaitOnAddress`; the time
     // zones std/time/localtime_win32.velt enumerates, advapi32's; bcrypt's random generator): std
     // declares them from `c`, so the program links their import libraries itself. An import library
     // adds nothing a program doesn't call. `shared_libs_tests.rs` checks the list against std.
-    shared_native_libs: &[
+    native_libs: &[
         "kernel32.lib",
         "advapi32.lib",
         "ws2_32.lib",
@@ -56,6 +40,7 @@ const WINDOWS: Platform = Platform {
         "synchronization.lib",
         // The OS random generator (std/lang/random/os_win32.velt's `BCryptGenRandom`).
         "bcrypt.lib",
+        // The dynamic CRT (its directives bring vcruntime.lib and ucrt.lib).
         "msvcrt.lib",
     ],
     base_args: &[
@@ -79,7 +64,6 @@ const LINUX: Platform = Platform {
         "-ldl",
         "-lc",
     ],
-    shared_native_libs: &["-lm", "-lc"],
     base_args: &["-pie"],
     debug_args: &[],
     release_args: &["-Wl,--gc-sections", "-s"],
@@ -87,28 +71,12 @@ const LINUX: Platform = Platform {
 
 const MACOS: Platform = Platform {
     runtime_lib_name: "libvelt_support.a",
-    // rustc's list minus `-lSystem`: `cc` always links libSystem, and passing it again makes
-    // ld64 print "ignoring duplicate libraries" into every link error.
-    native_libs: &["-liconv", "-lc", "-lm"],
     // `cc` links libSystem, which has the C library.
-    shared_native_libs: &[],
+    native_libs: &[],
     base_args: &[],
     debug_args: &[],
     release_args: &["-Wl,-dead_strip"],
 };
-
-impl Platform {
-    /// The native libraries a link of `req` needs: fewer against the shared runtime, which
-    /// brings its own (each is a library the linker reads: on macOS the frameworks' stubs took
-    /// about 15 ms of a 70 ms debug link, #1135).
-    fn libs_for(&self, req: &LinkRequest, os: TargetOs) -> &'static [&'static str] {
-        if shared::is_shared(req.runtime_lib, os) {
-            self.shared_native_libs
-        } else {
-            self.native_libs
-        }
-    }
-}
 
 pub(crate) fn platform(os: TargetOs) -> &'static Platform {
     match os {
@@ -156,13 +124,8 @@ pub(crate) fn msvc_args(req: &LinkRequest) -> Result<Vec<OsString>, String> {
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::msvc_args(req.native)?);
     args.extend(native::c_lib_args(req.c_libs, &[]));
+    args.extend(p.native_libs.iter().map(OsString::from));
     args.push(req.runtime_lib.into());
-    args.extend(
-        p.libs_for(req, TargetOs::Windows)
-            .iter()
-            .map(OsString::from),
-    );
-    args.extend(shared::helpers_arg(req, TargetOs::Windows));
     Ok(args)
 }
 
@@ -183,18 +146,13 @@ pub(crate) fn unix_args(req: &LinkRequest, os: TargetOs) -> Vec<OsString> {
     args.extend(extra.iter().map(OsString::from));
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
-    if shared::is_shared(req.runtime_lib, os) {
-        args.extend(shared::unix_args(req.runtime_lib));
-    } else {
-        args.push(req.runtime_lib.into());
-    }
     args.extend(native::unix_shared_args(req.native));
-    let libs = p.libs_for(req, os);
+    let libs = p.native_libs;
     args.extend(libs.iter().map(OsString::from));
     // The C libraries of `declare c` functions besides (`cc` links libSystem on macOS).
     let covered: Vec<&str> = libs.iter().copied().chain(["-lSystem"]).collect();
     args.extend(native::c_lib_args(req.c_libs, &covered));
-    args.extend(shared::helpers_arg(req, os));
+    args.push(req.runtime_lib.into());
     args.push("-o".into());
     args.push(req.output.into());
     args
@@ -279,7 +237,6 @@ mod tests {
             release: true,
             native: &[],
             c_libs: &[],
-            helpers_lib: None,
         };
         let args = msvc_args(&req).unwrap();
         assert!(args.iter().any(|a| a == "/STACK:8388608"), "{args:?}");
@@ -296,7 +253,6 @@ mod tests {
                 release: false,
                 native: &[],
                 c_libs: &[],
-                helpers_lib: None,
             };
             let os = TargetOs::from_triple(target).unwrap();
             unix_args(&req, os)
@@ -362,7 +318,6 @@ mod tests {
                 release: false,
                 native: &[],
                 c_libs: &[],
-                helpers_lib: None,
             };
             let a = unix_args(&req, TargetOs::from_triple(target).unwrap());
             let i = a.iter().position(|s| s == "-arch")?;
@@ -385,7 +340,6 @@ mod tests {
             release: false,
             native: &[],
             c_libs: &[],
-            helpers_lib: None,
         };
         let a: Vec<String> = msvc_args(&req)
             .unwrap()
@@ -398,7 +352,7 @@ mod tests {
         let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
         assert!(
             pos("main.obj") < pos("velt_support.lib")
-                && pos("velt_support.lib") < pos("kernel32.lib")
+                && pos("kernel32.lib") < pos("velt_support.lib")
         );
 
         let req = LinkRequest {
@@ -416,114 +370,6 @@ mod tests {
             .collect();
         assert_eq!(&a[a.len() - 2..], &["-o".to_string(), "out".to_string()]);
         assert!(a.contains(&"-lpthread".to_string()) && a.contains(&"-s".to_string()));
-    }
-
-    #[test]
-    fn a_link_against_the_shared_runtime_names_only_the_c_library() {
-        let objs = [PathBuf::from("main.o")];
-        let args = |target: &str, rt: &str| -> Vec<String> {
-            let req = LinkRequest {
-                target,
-                objects: &objs,
-                runtime_lib: Path::new(rt),
-                output: Path::new("out"),
-                release: false,
-                native: &[],
-                c_libs: &[],
-                helpers_lib: None,
-            };
-            let os = TargetOs::from_triple(target).unwrap();
-            let a = match os {
-                TargetOs::Windows => msvc_args(&req).unwrap(),
-                _ => unix_args(&req, os),
-            };
-            a.iter().map(|s| s.to_string_lossy().into_owned()).collect()
-        };
-        let mac = args("aarch64-apple-darwin", "/t/libvelt_rt_shared.dylib");
-        assert!(mac.contains(&"-lvelt_rt_shared".to_string()));
-        assert!(
-            !mac.iter().any(|a| a == "-framework" || a == "-liconv"),
-            "{mac:?}"
-        );
-        let mac = args("aarch64-apple-darwin", "/t/libvelt_support.a");
-        assert!(mac.contains(&"-liconv".to_string()), "{mac:?}");
-        // Frameworks only a package needs are the package's (its bundle's system libraries).
-        assert!(!mac.iter().any(|a| a == "-framework"), "{mac:?}");
-
-        let linux = args("x86_64-unknown-linux-gnu", "/t/libvelt_rt_shared.so");
-        assert!(linux.contains(&"-lm".to_string()) && linux.contains(&"-lc".to_string()));
-        assert!(!linux.contains(&"-lpthread".to_string()), "{linux:?}");
-        let linux = args("x86_64-unknown-linux-gnu", "/t/libvelt_support.a");
-        assert!(linux.contains(&"-lpthread".to_string()), "{linux:?}");
-
-        let win = args("x86_64-pc-windows-msvc", "C:/t/velt_rt_shared.dll.lib");
-        assert!(
-            win.contains(&"msvcrt.lib".to_string()) && win.contains(&"kernel32.lib".to_string())
-        );
-        // std's own C functions (Winsock, AFD, WaitOnAddress, the time zones' advapi32).
-        for lib in [
-            "advapi32.lib",
-            "ws2_32.lib",
-            "ntdll.lib",
-            "synchronization.lib",
-        ] {
-            assert!(win.contains(&lib.to_string()), "{win:?}");
-        }
-        let win = args("x86_64-pc-windows-msvc", "C:/t/velt_support.lib");
-        assert!(win.contains(&"ws2_32.lib".to_string()), "{win:?}");
-    }
-
-    /// `cc`'s link names the helpers archive (#3315) after the objects, the shared runtime and
-    /// the C libraries it names (a program's `fmod` is libm's, not the archive's); not when it
-    /// links the static runtime.
-    #[test]
-    fn the_helpers_archive_follows_the_shared_runtime() {
-        let objs = [PathBuf::from("main.o"), PathBuf::from("hook.o")];
-        let args = |rt: &str| -> Vec<String> {
-            let req = LinkRequest {
-                target: "aarch64-unknown-linux-gnu",
-                objects: &objs,
-                runtime_lib: Path::new(rt),
-                output: Path::new("out"),
-                release: false,
-                native: &[],
-                c_libs: &[],
-                helpers_lib: Some(Path::new("/t/libvelt_support.a")),
-            };
-            let a = unix_args(&req, TargetOs::Linux);
-            a.iter().map(|s| s.to_string_lossy().into_owned()).collect()
-        };
-        let pos = |a: &[String], item: &str| a.iter().position(|x| x == item);
-        let a = args("/t/libvelt_rt_shared.so");
-        let at = pos(&a, "/t/libvelt_support.a").expect("the helpers archive");
-        assert!(pos(&a, "hook.o").unwrap() < at, "{a:?}");
-        assert!(pos(&a, "-lvelt_rt_shared").unwrap() < at, "{a:?}");
-        assert!(pos(&a, "-lm").unwrap() < at, "{a:?}");
-        assert!(pos(&a, "-lc").unwrap() < at, "{a:?}");
-        let fixed = args("/t/other/libvelt_support.a");
-        assert_eq!(pos(&fixed, "/t/libvelt_support.a"), None, "{fixed:?}");
-    }
-
-    /// On macOS a link against the shared runtime names no helpers archive: the shared runtime
-    /// exports the mimalloc functions the heap hooks call (shared.rs `helpers_arg`).
-    #[test]
-    fn a_macos_shared_link_takes_mimalloc_from_the_shared_runtime() {
-        let objs = [PathBuf::from("main.o")];
-        let req = LinkRequest {
-            target: "aarch64-apple-darwin",
-            objects: &objs,
-            runtime_lib: Path::new("/t/libvelt_rt_shared.dylib"),
-            output: Path::new("out"),
-            release: false,
-            native: &[],
-            c_libs: &[],
-            helpers_lib: Some(Path::new("/t/libvelt_support.a")),
-        };
-        let a: Vec<String> = (unix_args(&req, TargetOs::MacOs).iter())
-            .map(|s| s.to_string_lossy().into_owned())
-            .collect();
-        assert!(a.iter().any(|x| x == "-lvelt_rt_shared"), "{a:?}");
-        assert!(!a.iter().any(|x| x == "/t/libvelt_support.a"), "{a:?}");
     }
 }
 

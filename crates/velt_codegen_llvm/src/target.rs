@@ -124,9 +124,8 @@ pub fn is_wasm(target: &str) -> bool {
 }
 
 /// Whether this backend's code for `target` calls the outline-atomics helpers (`__aarch64_*`,
-/// [`Target::outline_atomics`]), which only some links have: a static runtime's (Rust's
-/// compiler_builtins in it) or libgcc's; the shared runtime does not export them, and the bundled
-/// linker's kit has no libgcc archive. For the driver: objects of this backend go into a debug
+/// [`Target::outline_atomics`]), which a link has from velt_support's archive (Rust's
+/// compiler_builtins in it) or libgcc's; the bundled linker's kit has no libgcc archive. For the driver: objects of this backend go into a debug
 /// link only where this is false. `false` for a target this backend does not know.
 pub fn calls_outline_atomics(target: &str) -> bool {
     normalize(target).is_ok_and(|t| t.outline_atomics())

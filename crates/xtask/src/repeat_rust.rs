@@ -74,7 +74,7 @@ pub struct Built {
 pub fn build(root: &Path, file: &str, dry_run: bool) -> Result<Built, String> {
     let (dir, name) = parts(file).ok_or_else(|| format!("{file}: not a Rust test file"))?;
     let mut cmd = cargo(&["test"]);
-    cmd.args(workspace_args(root))
+    cmd.args(workspace_args())
         .args(["--test", name, "--no-run", "--message-format=json"]);
     println!("\x1b[36m==> build {file}\x1b[0m\n    {}", show(&cmd));
     let dir = root.join(dir);
@@ -134,8 +134,7 @@ fn serde_like_field(line: &str, key: &str) -> Option<String> {
 pub fn command(built: &Built) -> Command {
     let mut c = Command::new(&built.exe);
     c.current_dir(&built.dir)
-        .env("CARGO_MANIFEST_DIR", &built.dir)
-        .env("VELT_RT_PREBUILT", "1");
+        .env("CARGO_MANIFEST_DIR", &built.dir);
     c
 }
 

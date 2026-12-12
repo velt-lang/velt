@@ -1,6 +1,6 @@
-//! Windows' `shared_native_libs` against std: a debug build links the shared runtime, so the
+//! Windows' `native_libs` against std: the
 //! program's own objects call std's `declare c` functions, and every import library one of them
-//! lives in must be on the list (a missing `bcrypt.lib` failed the debug link of every program
+//! lives in must be on the list (a missing `bcrypt.lib` failed the link of every program
 //! using `Math.random()` with LNK2019 `BCryptGenRandom`). The kit's `.def` files say which DLL
 //! exports each function.
 
@@ -85,7 +85,7 @@ fn windows_shared_libs_hold_every_import_library_std_calls() {
             continue;
         };
         let imports: Vec<String> = libs.iter().map(|lib| format!("{lib}.lib")).collect();
-        if !(imports.iter()).any(|i| WINDOWS.shared_native_libs.contains(&i.as_str())) {
+        if !(imports.iter()).any(|i| WINDOWS.native_libs.contains(&i.as_str())) {
             missing.push(format!(
                 "{} ({name}, {})",
                 imports.join(" or "),
@@ -97,7 +97,7 @@ fn windows_shared_libs_hold_every_import_library_std_calls() {
     missing.dedup();
     assert!(
         missing.is_empty(),
-        "Windows' shared_native_libs lacks import libraries std's C calls need:\n{}",
+        "Windows' native_libs lacks import libraries std's C calls need:\n{}",
         missing.join("\n")
     );
 }

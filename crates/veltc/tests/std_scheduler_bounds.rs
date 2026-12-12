@@ -9,7 +9,6 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -35,7 +34,6 @@ fn std_runs_with(
     runs: &[(&str, &str)],
     env: &[(&str, &str)],
 ) -> Vec<String> {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();

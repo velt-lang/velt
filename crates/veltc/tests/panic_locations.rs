@@ -7,7 +7,6 @@
 use std::path::{Path, PathBuf};
 
 mod no_window;
-mod runtime_support;
 mod work_dir;
 
 fn root() -> PathBuf {
@@ -152,7 +151,6 @@ const CASES: &[(&str, i32, &str)] = &[
 #[test]
 fn panics_report_their_source_location() {
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let mut modes: Vec<&[&str]> = vec![&[], &["--release", "--backend", "cranelift"]];
     if velt_codegen_llvm::available() {
         modes.push(&["--release", "--backend", "llvm"]);

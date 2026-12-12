@@ -5,7 +5,7 @@
 #   bench/compile/case_wide_ab.sh BASE_TREE BASE_TARGET HEAD_TREE HEAD_TARGET [WORK]
 #
 # Each target directory must hold `release/velt` and the release runtime (`cargo build --release
-# -p veltc --bin velt` and `cargo build --release -p velt_rt -p velt_rt_shared`). Build rows (the
+# -p veltc --bin velt` and `cargo build --release -p velt_rt`). Build rows (the
 # `velt` process only: the linker is not followed): hello, the 10k-line application of the
 # build-speed yardstick (app.py) and bench/stdport/string_case_wide.velt. Size rows: the three
 # built with `--release`. Run rows: the stdport string rows, bench/typical/strings.velt and
@@ -22,7 +22,7 @@ mkdir -p "$W/app" "$W/cg" "$W/tc-base" "$W/tc-head" "$W/src"
 for side in base head; do
   t=$BASE_T
   [[ $side == head ]] && t=$HEAD_T
-  cp "$t/release/velt" "$t"/release/libvelt_rt.a "$t"/release/libvelt_rt_shared.* "$W/tc-$side/"
+  cp "$t/release/velt" $(ls "$t"/release/libvelt_rt.a "$t"/release/libvelt_rt_shared.* "$t"/release/libvelt_support.a 2>/dev/null) "$W/tc-$side/"
 done
 python3 "$HEAD/bench/compile/scale/app.py" 10000 "$W/app" > /dev/null
 for f in stdport/string_methods stdport/string_methods_wide stdport/string_methods_long \
@@ -39,7 +39,7 @@ build() { # side tree row args...
   (cd "$W" && VELT_HOME=$home VELT_STD=$tree/std valgrind --tool=cachegrind --cache-sim=no \
     --cachegrind-out-file="$W/cg/$side-$row.out" "$W/tc-$side/velt" "$@" > "$W/$side-$row.log" 2>&1) ||
     echo "$side $row: velt failed" >&2
-  if grep -q "debug build of the runtime" "$W/$side-$row.log"; then
+  if grep -q "debug build of the runtime\|is a debug build" "$W/$side-$row.log"; then
     echo "$side $row: linked a debug runtime" >&2
     exit 1
   fi

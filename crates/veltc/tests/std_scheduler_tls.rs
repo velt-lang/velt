@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -102,7 +101,6 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 /// Builds `src` and runs it at one worker and at four: every run prints `want`, and the binary
 /// has the TLS server in Velt.
 fn same_everywhere(name: &str, src: &str, want: &str) {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("_tls.velt"), tls_material()).unwrap();
     std::fs::write(dir.path().join(format!("{name}.velt")), src).unwrap();
@@ -406,7 +404,6 @@ async function main() {
 /// neither, and still runs.
 #[test]
 fn a_program_without_tls_options_builds_no_tls_server() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     std::fs::write(
         dir.path().join("plain.velt"),
@@ -476,7 +473,6 @@ fn assert_no_tls(program: &str, what: &str) {
 /// Node, so the same program keeps the client.
 #[test]
 fn an_http_only_fetch_without_redirects_builds_no_tls_client() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let src = r#"import { listen } from "velt/net";
 
@@ -534,7 +530,6 @@ async function main() {
 /// none of the TLS code, and still serves.
 #[test]
 fn a_plain_serve_builds_no_tls_server() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let server = manifest().join("../../packages/http-server");
     let at = server.to_string_lossy().replace('\\', "/");
@@ -620,7 +615,6 @@ async function main() {{
 /// `wss:` literal in the same program keeps the client (the markers are what it builds).
 #[test]
 fn a_ws_only_websocket_program_builds_no_tls_client() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let plain = ws_program("`ws://127.0.0.1:${l.port}/`");
     std::fs::write(dir.path().join("ws_plain.velt"), &plain).unwrap();

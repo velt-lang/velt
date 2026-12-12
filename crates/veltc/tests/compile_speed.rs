@@ -1,20 +1,16 @@
 //! The fast paths through the `velt` binary: `velt check` (front end only, text and JSON
-//! diagnostics, exit codes) and the link step of debug builds (shared runtime when it is built,
-//! static with `VELT_RT_LINK=static`, skipped when nothing changed).
+//! diagnostics, exit codes) and the link step of debug builds (skipped when nothing
+//! changed).
 
 use std::path::Path;
 use std::process::Output;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn velt(cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(args)
-        .current_dir(cwd)
-        .env_remove("VELT_RT_LIB")
-        .env_remove("VELT_RT_LINK");
+    cmd.args(args).current_dir(cwd).env_remove("VELT_RT_LIB");
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -137,7 +133,6 @@ fn check_accepts_library_modules_without_main() {
 /// The `link` stage of `velt build -v --timings`, and whether it was skipped.
 fn build(dir: &Path, env: &[(&str, &str)]) -> (bool, String) {
     // Links against the runtime libraries: current ones.
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let o = velt(dir, &["build", "hello.velt", "--timings"], env);
     let err = text(&o.stderr);
     assert!(o.status.success(), "{err}");
@@ -159,10 +154,6 @@ fn debug_links_are_skipped_when_nothing_changed() {
     let (skipped, err) = build(dir, &[]);
     assert!(skipped, "unchanged rebuild must not link:\n{err}");
 
-    // Another runtime (the static one) is a different link; without a shared runtime (musl
-    // targets cannot build one) the default already is the static one, still up to date.
-    let (skipped, err) = build(dir, &[("VELT_RT_LINK", "static")]);
-    assert_eq!(skipped, !shared_runtime_built(), "{err}");
     assert_eq!(text(&run_copy(&exe, "hi").stdout), "hi\n");
 
     // A changed program links again; a deleted executable too.
@@ -426,44 +417,6 @@ fn run_copy(exe: &Path, tag: &str) -> Output {
         .with_extension(exe.extension().unwrap_or_default());
     std::fs::copy(exe, &copy).unwrap();
     crate::no_window::command(&copy).output().unwrap()
-}
-
-/// Whether the shared runtime sits next to the `velt` under test (debug links then use it).
-fn shared_runtime_built() -> bool {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    let built = Path::new(env!("CARGO_BIN_EXE_velt")).parent().unwrap();
-    built
-        .join(velt_link::shared_runtime_lib_name(
-            velt_link::TargetOs::host(),
-        ))
-        .is_file()
-}
-
-#[test]
-fn debug_builds_use_the_shared_runtime_when_built() {
-    if !shared_runtime_built() {
-        eprintln!("skipping: the shared runtime is not built (cargo build -p velt_rt_shared)");
-        return;
-    }
-    let tmp = test_dir::TestDir::new();
-    let dir = tmp.path();
-    std::fs::write(
-        dir.join("hello.velt"),
-        "function main() {\n  console.log(\"shared\");\n}\n",
-    )
-    .unwrap();
-    let (_, err) = build(dir, &[]);
-    let entry = if cfg!(windows) {
-        "hello.entry.obj"
-    } else {
-        "hello.entry.o"
-    };
-    assert!(dir.join("target/velt").join(entry).is_file(), "{err}");
-    let exe = dir
-        .join("target/velt")
-        .join(if cfg!(windows) { "hello.exe" } else { "hello" });
-    let run = crate::no_window::command(&exe).output().unwrap();
-    assert_eq!(text(&run.stdout), "shared\n", "{}", text(&run.stderr));
 }
 
 /// Debug builds translate and compile their functions on `VELT_JOBS` threads (every core by

@@ -82,7 +82,6 @@ pub fn other_os_reason(graph: &Graph, paths: &[String], full: bool) -> Option<St
 pub(crate) const MACOS_PATHS: &[&str] = &[
     // The runtime, in all its builds: kqueue, signals, thread and memory calls, dylib names.
     "crates/velt_rt/",
-    "crates/velt_rt_shared/",
     "crates/velt_support/",
     // Linking and the toolchain: ld64, the SDK kit, the archives' target names.
     "crates/velt_link/",
@@ -107,7 +106,6 @@ pub(crate) const MACOS_PATHS: &[&str] = &[
     "crates/veltc/src/generate/process.rs",
     "crates/veltc/tests/debugger.rs",
     "crates/veltc/tests/install_layout.rs",
-    "crates/veltc/tests/runtime_support/",
     // The standard library where it talks to the OS, and its suites of servers, sockets and files.
     "std/fs/",
     "std/host/",

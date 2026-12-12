@@ -197,10 +197,18 @@ impl Setup {
             output: exe,
             release,
             native: &[],
-            c_libs: &[],
-            helpers_lib: None,
+            c_libs: rust_std_libs(),
         }
     }
+}
+
+/// What the stand-in archive's Rust std calls besides the libraries every program links.
+fn rust_std_libs() -> &'static [String] {
+    static LIBS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LIBS.get_or_init(|| match cfg!(windows) {
+        true => vec!["userenv.lib".into(), "dbghelp.lib".into()],
+        false => vec![],
+    })
 }
 
 fn assert_runs(exe: &Path) {
@@ -240,8 +248,7 @@ fn link_and_run_on_host() {
             output: &exe,
             release,
             native: &[],
-            c_libs: &[],
-            helpers_lib: None,
+            c_libs: rust_std_libs(),
         })
         .unwrap_or_else(|e| panic!("link failed (release={release}):\n{e}"));
         assert_runs(&exe);
@@ -266,8 +273,7 @@ fn link_and_run_on_host() {
         output: &dir.join(format!("bad{}", std::env::consts::EXE_SUFFIX)),
         release: false,
         native: &[],
-        c_libs: &[],
-        helpers_lib: None,
+        c_libs: rust_std_libs(),
     })
     .unwrap_err();
     assert!(

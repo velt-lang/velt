@@ -11,7 +11,6 @@ use veltc::cli::Emit;
 use veltc::driver::{self, BuildOptions, Session};
 
 mod no_window;
-mod runtime_support;
 mod work_dir;
 
 fn root() -> PathBuf {
@@ -87,7 +86,6 @@ fn the_null_shapes_are_pairs_on_params_that_promise_nothing() {
 
 fn runs_as_the_golden_says(backend: &str, name: &str) {
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let work = work_dir::work_dir(&root, "golden-work-fits-both").join(backend);
     std::fs::create_dir_all(&work).expect("work dir");
     let f = golden(&root, name);
@@ -128,7 +126,6 @@ fn cranelift_agrees_at_the_edges() {
 /// null test has to keep `Function::locs` in step: `simplify_cfg` reorders both.
 fn builds_with_locations(backend: &str, name: &str) {
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let work = work_dir::work_dir(&root, "golden-work-fits-both-g").join(backend);
     std::fs::create_dir_all(&work).expect("work dir");
     let f = golden(&root, name);

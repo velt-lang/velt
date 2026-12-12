@@ -22,7 +22,7 @@ for c in "$@"; do
   [ -d "$tree" ] || git -C "$repo" worktree add -q --detach "$tree" "$c"
   export CARGO_TARGET_DIR=$work/target-$c
   cargo build -q --release --manifest-path "$tree/Cargo.toml" -p veltc --bin velt
-  cargo build -q --release --manifest-path "$tree/Cargo.toml" -p velt_rt -p velt_rt_shared
+  cargo build -q --release --manifest-path "$tree/Cargo.toml" $(ls -d "$tree"/crates/velt_rt "$tree"/crates/velt_rt_shared "$tree"/crates/velt_support 2>/dev/null | sed 's|/*$||; s|.*/|-p |')
   velt=$CARGO_TARGET_DIR/release/velt
   rt=$CARGO_TARGET_DIR/release/libvelt_rt.a
   build() { # <source> <out> [flags]

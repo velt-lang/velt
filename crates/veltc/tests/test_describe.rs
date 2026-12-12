@@ -8,7 +8,6 @@ use std::path::Path;
 use std::process::Output;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 /// `velt test` in `dir`, without kept results: these tests are about what the runner prints, which
@@ -142,7 +141,6 @@ describe(\"setup\", () => {
 
 #[test]
 fn describe_it_and_expect() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/math.test.velt", MATH);
@@ -258,7 +256,6 @@ it(\"status\", () => {
 
 #[test]
 fn custom_matchers() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/matchers.test.velt", MATCHERS);
@@ -391,7 +388,6 @@ describe("negated", () => {
 
 #[test]
 fn every_matcher_passes_and_fails_as_in_vitest() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/matchers.test.velt", EVERY_MATCHER);
@@ -547,7 +543,6 @@ it("multi\nline", () => {});
 
 #[test]
 fn hooks_and_groups_as_in_vitest() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/semantics.test.velt", SEMANTICS);
@@ -707,7 +702,6 @@ it("object literal cycles", () => {
 
 #[test]
 fn to_equal_compares_as_vitest_does() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/eq.test.velt", TO_EQUAL);
@@ -783,7 +777,6 @@ describe("x", () => {
 
 #[test]
 fn module_constants_built_from_constants() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     write(dir, "t/m.test.velt", CHAINED_CONSTANTS);

@@ -16,8 +16,8 @@
 # zig comes from WORK/home (`$VELT_HOME`), downloaded by a first build, as a user's would be:
 # `$VELT_ZIG` would start `zig version` on every build. Prints one line per program and cache:
 # program, cache, system, zig, delta (zig against the system clang). Needs python3 (and valgrind
-# for MODE=cg). The release runtime must sit next to VELT (`cargo build --release -p velt_rt
-# -p velt_rt_shared`): a build that warns about a debug runtime stops the script.
+# for MODE=cg). VELT must be a release build (`cargo build --release -p veltc`): a build that
+# warns about a debug `velt` stops the script.
 set -euo pipefail
 VELT=$1 SYS=$2 WORK=$3
 MODE=${MODE:-cg} RUNS=${RUNS:-5}
@@ -59,7 +59,7 @@ build() {
     cat "$4" >&2
     exit 1
   }
-  if grep -q "debug build of the runtime\|can't be used" "$4"; then
+  if grep -q "debug build of the runtime\|is a debug build\|can't be used" "$4"; then
     cat "$4" >&2
     exit 1
   fi
@@ -92,7 +92,7 @@ count() {
   (cd "$dir" && "${env[@]}" valgrind --tool=cachegrind --cache-sim=no \
     --cachegrind-out-file=/dev/null "$VELT" build "$entry" --release -o "$WORK/out/$2") \
     > "$log" 2>&1 || { tail -20 "$log" >&2; exit 1; }
-  if grep -q "debug build of the runtime\|can't be used" "$log"; then
+  if grep -q "debug build of the runtime\|is a debug build\|can't be used" "$log"; then
     cat "$log" >&2
     exit 1
   fi

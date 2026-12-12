@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 #[allow(dead_code)]
 mod wasm_tools;
@@ -129,7 +128,6 @@ fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) 
 
 /// [`velt`], whose run may fail.
 fn velt_output(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     std::fs::write(dir.join(file), src).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
@@ -141,8 +139,7 @@ fn velt_output(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &
         // A build the stamp finds up to date checks nothing: every build here compiles.
         .env("VELT_BUILD_STAMP", "off")
         .env_remove("VELT_STD_OBJECT_FILL")
-        .env_remove("VELT_PREBUILT_HOOKS")
-        .env_remove("VELT_RT_LINK");
+        .env_remove("VELT_PREBUILT_HOOKS");
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -576,7 +573,6 @@ fn warm(dir: &Path) {
         "function main() {\n  console.log(\"hi\");\n}\n",
     )
     .unwrap();
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let warm = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["cache", "warm"])
         .current_dir(dir)
@@ -585,7 +581,6 @@ fn warm(dir: &Path) {
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env_remove("VELT_STD_OBJECT_FILL")
         .env_remove("VELT_PREBUILT_HOOKS")
-        .env_remove("VELT_RT_LINK")
         .output()
         .unwrap();
     assert!(warm.status.success(), "{}", text(&warm.stderr));
