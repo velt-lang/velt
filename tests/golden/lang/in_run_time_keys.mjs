@@ -29,6 +29,12 @@ class Circle {
   }
 }
 
+const E = { A: "a", B: "zz" };
+
+function has(k, o) {
+  return k in o;
+}
+
 const KEYS = ["x", "y", "m", "g", "s", "side", "r", "area", "a", "b", "toString", "constructor", "__proto__", "name", "label", "z", "", "1"];
 
 function row(label, has) {
@@ -74,3 +80,6 @@ const n = 1;
 console.log(n in base, n in full);
 const k = "m";
 console.log(k in sub);
+console.log(has(E.A, full), has(E.B, full));
+const lit = "b";
+console.log(lit in full, lit in part);

@@ -389,7 +389,9 @@ impl FnCx<'_, '_> {
         // their values may have (in_member_keys.rs).
         let key_kind = matches!(kind, KeyKind::Str | KeyKind::Converted);
         if key_kind && self.record_args(target).is_none() {
-            let converted = kind == KeyKind::Converted;
+            // A key of another type than `string` (a string enum, a union of literals) is compared
+            // as the string it is.
+            let converted = kind == KeyKind::Converted || key_ty != self.cx.ty.str_;
             if let Some(e) = self.member_key_in(lhs, rhs, target, converted, span) {
                 return e;
             }

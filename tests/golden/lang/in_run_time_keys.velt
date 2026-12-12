@@ -2,7 +2,8 @@
 // interfaces: the key is matched on the names the value may have (its type's, its run-time
 // class's, `Object.prototype`'s), each answered as its literal key: an optional member is
 // tested, a subclass's member is found on a subclass instance, any other name is false. The key
-// is evaluated before the object, and a number key is tested as its string.
+// is evaluated before the object, and a number key, a string enum's and a union of literals' are
+// tested as their strings.
 class Base {
   x = 1;
   m(): number {
@@ -39,6 +40,15 @@ class Circle implements Shape {
 }
 
 type Opt = { a: number; b?: string };
+
+enum E {
+  A = "a",
+  B = "zz",
+}
+
+function has(k: E, o: Opt): boolean {
+  return k in o;
+}
 
 interface Named {
   name: string;
@@ -91,4 +101,7 @@ function main() {
   console.log(n in base, n in full);
   const k: string | number = "m";
   console.log(k in sub);
+  console.log(has(E.A, full), has(E.B, full));
+  const lit: "a" | "b" | "q" = "b";
+  console.log(lit in full, lit in part);
 }

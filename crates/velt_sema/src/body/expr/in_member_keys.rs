@@ -19,8 +19,8 @@ impl FnCx<'_, '_> {
     /// is the program's class, object type or interface, or a union of them; `None` (nothing
     /// checked) elsewhere, or where a name's answer can't be told while compiling (its literal
     /// key's error says why).
-    /// A key that may be a number (`converted`) is tested as `String(k)`, as JavaScript
-    /// converts it.
+    /// A key that may be a number, or is of another type than `string` (`converted`), is tested
+    /// as `String(k)`: a number as JavaScript converts it, a string enum as its value.
     pub(super) fn member_key_in(
         &mut self,
         lhs: &ast::Expr,
