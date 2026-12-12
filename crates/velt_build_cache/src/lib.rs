@@ -369,6 +369,12 @@ impl Cache {
         files::path_of(&self.files_dir(kind), key)
     }
 
+    /// Remove `key`'s file entry of `kind` (one its user found unusable, so that the next store
+    /// replaces it): whether there is none now. A file the OS keeps open stays, with its entry.
+    pub fn remove_file(&self, kind: &str, key: &Key) -> bool {
+        files::remove_file(&self.files_dir(kind), key)
+    }
+
     /// Mark `key`'s file entry of `kind` used now.
     pub fn touch(&self, kind: &str, key: &Key) {
         files::touch(&self.files_dir(kind), key);

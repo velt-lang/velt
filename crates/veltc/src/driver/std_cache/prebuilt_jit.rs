@@ -117,17 +117,33 @@ impl Finder {
     pub(super) fn library(&self) -> Result<Modules, String> {
         let cache = self.cache.ok_or("the build cache is off")?;
         let (found, key) = self.qualifying()?;
+        let link = || Link {
+            target: self.target.clone(),
+            cache,
+            key,
+            objects: found.iter().map(|(_, f)| f.object.clone()).collect(),
+            verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
+        };
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
-            let link = Link {
-                target: self.target.clone(),
-                cache,
-                key,
-                objects: found.iter().map(|(_, f)| f.object.clone()).collect(),
-                verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
-            };
-            link_in_background(link);
+            link_in_background(link());
             return Err("their library is being linked, for the next start or reload".into());
         };
+        // One that imports from another executable (copied from another `velt`'s cache entry)
+        // never loads here: out of the cache, and linked again for this one, or every start
+        // would refuse it again.
+        if let Some(other) = velt_codegen_cl::hook_library_foreign_import(&library) {
+            if !cache.remove_file(LIB_KIND, &key) {
+                return Err(format!(
+                    "their library imports from `{other}`, not from this `velt`, and stays in \
+                     the build cache"
+                ));
+            }
+            link_in_background(link());
+            return Err(format!(
+                "their library imports from `{other}`, not from this `velt`: it is linked \
+                 again, for the next start or reload"
+            ));
+        }
         if self.jit.as_ref().is_some_and(|l| l.verbose)
             && velt_codegen_cl::hook_library_open(&library)
         {
