@@ -1,0 +1,109 @@
+// Calls through a field of type `any` (#4713) that keep a closure on its task compile and run: a
+// method of the name called that runs its argument, while another class's method of another name
+// sends one; a method kept in a list; a bare call of a function read from a field, while a class
+// stored in that field has a method that sends its argument (a bare call calls no method of a
+// value); a subclass's override that runs its argument, while a sibling subclass's sends (a value
+// of a class may be of a class extending it, not of its base class's other subclasses).
+import { channel } from "velt/sync";
+
+const CH = channel<() => void>(10);
+
+class Reg {
+  api: any = null;
+}
+
+class Api {
+  send(f: () => void) {
+    CH.trySend(f);
+  }
+  keep(f: () => void) {
+    f();
+  }
+}
+
+class Queue {
+  all: (() => void)[] = [];
+  push(f: () => void) {
+    this.all.push(f);
+  }
+}
+
+class Element {
+  on(name: string, f: () => void) {
+    f();
+  }
+}
+
+class Bus {
+  on(name: string, f: () => void) {
+    CH.trySend(f);
+  }
+}
+
+class Plugin {
+  setup(f: () => void) {
+    CH.trySend(f);
+  }
+}
+
+class Factory {
+  setupFn: any = null;
+}
+
+function runSetup(f: () => void) {
+  f();
+}
+
+class Shape {
+  draw(f: () => void) {
+    f();
+  }
+}
+
+class Quiet extends Shape {
+  override draw(f: () => void) {
+    f();
+  }
+}
+
+class Loud extends Shape {
+  override draw(f: () => void) {
+    CH.trySend(f);
+  }
+}
+
+async function main() {
+  let n = 0;
+  const hit = () => {
+    n += 1;
+  };
+  const r = new Reg();
+  r.api = new Api();
+  r.api.keep(hit);
+
+  const q = new Reg();
+  q.api = new Queue();
+  q.api.push(hit);
+  const o: any = new Api();
+  o.send(() => {});
+
+  const e = new Reg();
+  e.api = new Element();
+  e.api.on("x", hit);
+  const b: any = new Bus();
+  b.on("y", () => {});
+
+  const other = new Factory();
+  other.setupFn = new Plugin();
+  const f = new Factory();
+  f.setupFn = runSetup;
+  f.setupFn(hit);
+
+  const s = new Reg();
+  s.api = new Quiet();
+  s.api.draw(hit);
+  new Loud().draw(() => {});
+
+  console.log(n, other.setupFn != null);
+}
+main();
