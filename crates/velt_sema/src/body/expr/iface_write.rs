@@ -26,6 +26,9 @@ pub(crate) struct IfaceField {
     /// A method member written as a property (`crate::iface_method_writes`): `index` is the
     /// method's, `ty` its function type.
     pub method: bool,
+    /// A member of an object part of `T & { … }` (`crate::intersection_members`): `iface` is the
+    /// part's, which says nothing of the types the value may be.
+    pub part: bool,
 }
 
 impl FnCx<'_, '_> {
@@ -54,6 +57,7 @@ impl FnCx<'_, '_> {
                     readonly: f.readonly,
                     on_param: true,
                     method: false,
+                    part: true,
                 });
             }
             _ => return None,
@@ -75,6 +79,7 @@ impl FnCx<'_, '_> {
                 readonly,
                 on_param,
                 method: false,
+                part: false,
             });
         }
         None
@@ -108,6 +113,7 @@ impl FnCx<'_, '_> {
             readonly: false,
             on_param: false,
             method: true,
+            part: false,
         })
     }
 
@@ -132,27 +138,17 @@ impl FnCx<'_, '_> {
             );
             return Some(false);
         }
-        // Generic code may write the field of any type it is instantiated with.
-        self.cx
-            .object_copies
-            .writes
-            .push(crate::object_copies::Write {
-                ty: None,
-                name: prop.name.clone(),
-                span: prop.span,
-                dynamic: false,
-                checkable: false,
-                view: false,
-            });
+        self.note_iface_write(&f, prop);
         // Read for adapters (`iface_adapt`) and for values converted to `f.iface`
         // (`Ctx::writes_through_upcasts`).
         self.cx.note_field_written(f.iface, f.index, prop.span);
         Some(self.cx.mark_iface_written(f.iface, prop.span))
     }
 
-    /// A part of interface field `f` (`prop`) is changed and written back through its setter
-    /// slot (`iface_nested.rs`), which a `readonly` field has for this only. False: reported.
-    pub(super) fn iface_part_target(&mut self, f: &IfaceField, prop: &ast::Ident) -> bool {
+    /// A write of field `prop` through interface field or method member `f`: of whatever object
+    /// type a value of the interface (or generic code's type argument) is, an object made as one
+    /// of the types converted to the interface (`crate::object_copies::Write::iface`).
+    fn note_iface_write(&mut self, f: &IfaceField, prop: &ast::Ident) {
         self.cx
             .object_copies
             .writes
@@ -163,7 +159,14 @@ impl FnCx<'_, '_> {
                 dynamic: false,
                 checkable: false,
                 view: false,
+                iface: (!f.part).then_some(f.iface),
             });
+    }
+
+    /// A part of interface field `f` (`prop`) is changed and written back through its setter
+    /// slot (`iface_nested.rs`), which a `readonly` field has for this only. False: reported.
+    pub(super) fn iface_part_target(&mut self, f: &IfaceField, prop: &ast::Ident) -> bool {
+        self.note_iface_write(f, prop);
         self.cx.mark_part_written(f.iface, f.index, prop.span)
     }
 

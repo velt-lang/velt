@@ -36,20 +36,3 @@ console.log(d.anon);",
     let want = format!("{TESTED} a write through an interface or a type parameter");
     assert!(r.contains(&want), "{r}");
 }
-
-#[test]
-fn a_frozen_object_converted_to_any_names_the_write() {
-    let r = err_src(
-        "interface Named { name: string; }
-const frozen = Object.freeze({ name: \"a\", n: 1 });
-const held: any = frozen;
-function rename(x: Named): void { x.name = \"b\"; }
-rename({ name: \"c\" });
-console.log(held.n, frozen.name);",
-    );
-    // An interface of fields only is an object type, which a dynamic value may be viewed as.
-    let want =
-        format!("{TESTED} a write of a field of `Named`, which a dynamic value may be seen as");
-    assert!(r.contains(&want), "{r}");
-    assert!(!r.contains("can't tell at run time"), "{r}");
-}

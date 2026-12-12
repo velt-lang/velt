@@ -1,0 +1,2 @@
+frozen_iface_reached_upcast.velt:6:1: error: `Object.freeze` of a `{ aborted: boolean; check: () => string; size: () => f64 }`, in a program that assigns field `aborted`, is not supported yet
+frozen_iface_reached_upcast.velt:9:33: assigned here

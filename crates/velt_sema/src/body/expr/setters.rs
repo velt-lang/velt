@@ -135,7 +135,11 @@ impl FnCx<'_, '_> {
         // Through an interface, a write of the field of whatever object implements it (a setter
         // an object type fills with its field), for frozen objects (`object_views::check_frozen`)
         // and copies (`crate::object_copies`).
-        if matches!(self.cx.ty.kind(obj.ty), TyKind::Dyn(..)) {
+        let iface = match self.cx.ty.kind(obj.ty) {
+            TyKind::Dyn(d, _) => Some(*d),
+            _ => None,
+        };
+        if let Some(d) = iface {
             self.cx
                 .object_copies
                 .writes
@@ -146,6 +150,7 @@ impl FnCx<'_, '_> {
                     dynamic: false,
                     checkable: false,
                     view: false,
+                    iface: Some(d),
                 });
         }
         if let Some(f) = self.iface_field_of(obj.ty, &prop.name) {
