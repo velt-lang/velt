@@ -76,6 +76,7 @@ mod bigint_eq;
 mod bits;
 mod boxes;
 mod boxing;
+mod fault_variants;
 mod field_absent;
 mod frozen_mark;
 mod kept;
