@@ -48,7 +48,7 @@ impl FnCx<'_, '_> {
         is_eq: bool,
         span: Span,
     ) -> hir::Expr {
-        let mut s = self.test_operand(other, None, Want::Borrow);
+        let mut s = self.chain_operand(other, |s| s.test_operand(other, None, Want::Borrow));
         // A narrowed value may be tested again (TS allows it): compare the value itself.
         while let H::UnwrapSome(base, _) = s.kind {
             s = *base;
@@ -500,7 +500,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.asserted_dynamic_nullish(lhs, rhs, exp, span) {
             return h;
         }
-        let s = self.test_operand(lhs, None, Want::Borrow);
+        let s = self.chain_operand(lhs, |s| s.test_operand(lhs, None, Want::Borrow));
         // A read narrowed to no member stops before the right side.
         if s.ty == self.cx.ty.never {
             self.expr(rhs, exp, Want::Move);
