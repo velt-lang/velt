@@ -149,6 +149,7 @@ mod object_views;
 mod object_widen;
 mod options;
 mod overload_adapter;
+mod overload_erasure;
 mod overloads;
 mod ownership;
 mod par;

@@ -43,8 +43,8 @@ pub(crate) struct Rewritten {
     /// The span of every signature (and of its body's statements) with the span of its name:
     /// an error there is TS2394, reported at the name.
     pub sig_spans: FxHashMap<Span, Span>,
-    /// The signatures with type parameters, or of an implementation with them: TypeScript
-    /// compares those with their implementation with the type parameters as `any`.
+    /// The signatures that TypeScript may accept only because it compares them with their
+    /// implementation with the type parameters as `any` (`crate::overload_erasure`).
     pub generic_sigs: FxHashSet<Span>,
     /// Names of overloaded methods (a method call with one of them may need resolving).
     pub methods: FxHashSet<String>,
@@ -97,7 +97,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
                 ast::ItemKind::Function(f) if !f.overloads.is_empty() => {
                     for (k, sig) in std::mem::take(&mut f.overloads).into_iter().enumerate() {
                         out.sig_spans.insert(sig.span, sig.name.span);
-                        if !sig.generics.is_empty() || !f.sig.generics.is_empty() {
+                        if crate::overload_erasure::erasure_fits(&sig, &f.sig) {
                             out.generic_sigs.insert(sig.name.span);
                         }
                         note_adapted(&mut out, &sig, &f.sig);
@@ -325,7 +325,7 @@ fn methods(
             .enumerate()
         {
             out.sig_spans.insert(sig.span, sig.name.span);
-            if !sig.generics.is_empty() || !m.decl.sig.generics.is_empty() {
+            if crate::overload_erasure::erasure_fits(&sig, &m.decl.sig) {
                 out.generic_sigs.insert(sig.name.span);
             }
             note_adapted(out, &sig, &m.decl.sig);
@@ -648,7 +648,9 @@ pub(crate) fn report_misfits(
             "this overload signature is not compatible with its implementation signature"
                 .to_string(),
         );
-        let mismatch = what == "mismatched types" || what.contains("is not assignable");
+        let mismatch = what == "mismatched types"
+            || what.contains("is not assignable")
+            || what.contains("does not satisfy the constraint");
         d.notes.insert(0, what);
         if mismatch && generic.contains(&name) {
             d.notes.push(
