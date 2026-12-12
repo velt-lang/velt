@@ -44,7 +44,7 @@ pub(crate) fn mark_getters(cx: &mut Ctx, from: u32) {
     };
     for i in from..cx.info.len() as u32 {
         let d = DefId(i);
-        let Some(decl) = cx.adt(d).and_then(|a| a.decl) else {
+        let Some(decl) = cx.adt(d).and_then(|a| a.decl.get()) else {
             continue;
         };
         if d == error || !cx.class_extends(d, error) {
@@ -126,7 +126,7 @@ pub(crate) fn check_throws(cx: &mut Ctx) {
     // every module, and reading a definition decodes it).
     for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let d = DefId(i as u32);
-        if Some(d) == error || cx.adt(d).is_none_or(|a| a.decl.is_none()) {
+        if Some(d) == error || cx.adt(d).is_none_or(|a| a.decl.get().is_none()) {
             continue;
         }
         let Some(m) = cx.adt(d).and_then(|a| a.methods.get(KEY)).map(|r| r.def) else {

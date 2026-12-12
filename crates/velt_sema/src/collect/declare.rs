@@ -413,7 +413,9 @@ fn adt_info(m: usize, t: &ast::TypeDecl, kind: AdtKind, qual: String) -> DefInfo
             .iter()
             .any(|m| !m.is_static && m.decl.sig.name.name == DISPOSE),
         statics: FxHashMap::default(),
-        decl: Some(t),
+        c_struct: t.c_struct,
+        c_type: t.c_type,
+        decl: crate::units::codec::lazy_ast::LazyAst::ready(Some(t)),
     }))
 }
 

@@ -19,8 +19,7 @@ const FIELD_TYPES: &str = "a C struct's fields are integers (`i8` … `u64`, `is
 impl Ctx<'_> {
     /// Is `d` a `declare c struct`?
     pub(crate) fn is_c_struct(&self, d: DefId) -> bool {
-        self.adt(d)
-            .is_some_and(|a| a.decl.is_some_and(|t| t.c_struct))
+        self.adt(d).is_some_and(|a| a.c_struct)
     }
 
     /// Is `t` a C struct type?
@@ -32,7 +31,7 @@ impl Ctx<'_> {
 /// Reports what each C struct among `items` can't have (fields resolved).
 pub(super) fn check_all(cx: &mut Ctx, items: &ItemDefs) {
     for &d in items {
-        let Some(decl) = cx.adt(d).and_then(|a| a.decl).filter(|t| t.c_struct) else {
+        let Some(decl) = cx.adt(d).filter(|a| a.c_struct).and_then(|a| a.decl.get()) else {
             continue;
         };
         check(cx, d, decl);
@@ -166,9 +165,7 @@ fn field_ty(cx: &Ctx, ty: TyId) -> Field {
         TyKind::Adt(d, _) if matches!(cx.info[d.0 as usize], crate::defs::DefInfo::Enum(_)) => {
             Field::Enum
         }
-        TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| a.decl.is_some_and(|t| t.c_type)) => {
-            Field::CType
-        }
+        TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| a.c_type) => Field::CType,
         _ if cx.is_c_struct_ty(ty) => Field::Ok,
         _ if super::c_sig::is_c_ptr(cx, ty) => Field::Ok,
         _ => Field::No,

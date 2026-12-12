@@ -191,7 +191,9 @@ impl Ctx<'_> {
             implements: vec![],
             has_dispose: false,
             statics: Default::default(),
-            decl: None,
+            c_struct: false,
+            c_type: false,
+            decl: Default::default(),
         };
         let d = self.alloc_def(span, DefInfo::Adt(Box::new(info)));
         self.brands.insert(d, base);

@@ -72,6 +72,6 @@ impl Ctx<'_> {
 
     /// Is `t` a `declare c type`?
     fn is_c_type_ty(&self, t: TyId) -> bool {
-        matches!(self.ty.kind(t), TyKind::Adt(d, _) if self.adt(*d).is_some_and(|a| a.decl.is_some_and(|t| t.c_type)))
+        matches!(self.ty.kind(t), TyKind::Adt(d, _) if self.adt(*d).is_some_and(|a| a.c_type))
     }
 }

@@ -142,7 +142,7 @@ impl FnCx<'_, '_> {
         let is_abstract = self
             .cx
             .adt(d)
-            .and_then(|a| a.decl)
+            .and_then(|a| a.decl.get())
             .is_some_and(|t| t.is_abstract);
         if is_abstract && !self.cx.is_abstract_ctor(target) {
             let tn = self.cx.display(target);

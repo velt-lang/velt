@@ -471,7 +471,9 @@ mod tests {
             implements: vec![],
             has_dispose: false,
             statics: Default::default(),
-            decl: None,
+            c_struct: false,
+            c_type: false,
+            decl: Default::default(),
         }))
     }
 

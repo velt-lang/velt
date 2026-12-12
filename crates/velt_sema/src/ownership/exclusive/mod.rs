@@ -645,7 +645,7 @@ fn by_identity(cx: &Ctx, t: crate::hir::TyId) -> bool {
         TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| match a.kind {
             crate::hir::AdtKind::Class | crate::hir::AdtKind::Anon => true,
             // A fields-only interface; not a Velt `struct`, a value type.
-            crate::hir::AdtKind::Struct => a.decl.is_none(),
+            crate::hir::AdtKind::Struct => a.decl.get().is_none(),
         }),
         TyKind::Dyn(..) | TyKind::Array(_) | TyKind::FnPtr { .. } => true,
         _ => false,

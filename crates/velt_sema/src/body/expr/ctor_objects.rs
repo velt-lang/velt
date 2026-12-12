@@ -264,7 +264,7 @@ impl FnCx<'_, '_> {
         let (module, name, base) = (a.module, a.name.clone(), a.base);
         // Node prints a class's static fields and accessors after its name, which the class
         // object doesn't hold (yet): printing such a class's object stops (`format.rs`).
-        let statics = a.decl.is_some_and(|t| {
+        let statics = a.decl.get().is_some_and(|t| {
             t.fields.iter().any(|f| {
                 f.is_static
                     && !f.name.name.starts_with('#')

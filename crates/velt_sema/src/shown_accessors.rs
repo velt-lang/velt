@@ -36,7 +36,8 @@ pub(crate) fn shown_accessors(cx: &Ctx, d: DefId) -> Vec<AccessorDef> {
             break;
         }
         let before = out.len();
-        let members = a.decl.iter().flat_map(|decl| decl.methods.iter());
+        let decl = a.decl.get();
+        let members = decl.iter().flat_map(|decl| decl.methods.iter());
         for m in members.filter(|m| !m.is_static && !m.is_abstract) {
             if !(m.is_getter || m.is_setter) {
                 continue;

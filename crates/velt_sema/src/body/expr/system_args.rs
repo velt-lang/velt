@@ -204,6 +204,7 @@ impl FnCx<'_, '_> {
             };
             if let Some(f) = a
                 .decl
+                .get()
                 .and_then(|x| x.fields.iter().find(|f| f.name.name == name))
             {
                 return self.is_readonly_written(&f.ty, 0);

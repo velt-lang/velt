@@ -61,7 +61,9 @@ pub(super) fn declare(cx: &mut Ctx, from: u32) {
             implements: vec![],
             has_dispose: false,
             statics: FxHashMap::default(),
-            decl: None,
+            c_struct: false,
+            c_type: false,
+            decl: Default::default(),
         };
         let span = i.span;
         let adt = cx.alloc_def(span, DefInfo::Adt(Box::new(info)));

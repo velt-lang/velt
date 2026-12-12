@@ -115,7 +115,10 @@ impl FnCx<'_, '_> {
             return;
         };
         let Some(a) = self.cx.adt(class) else { return };
-        let visibility = a.decl.map_or_else(Default::default, |d| d.ctor_visibility);
+        let visibility = a
+            .decl
+            .get()
+            .map_or_else(Default::default, |d| d.ctor_visibility);
         if visibility == ast::CtorVisibility::Public || self.species_ctor {
             return;
         }

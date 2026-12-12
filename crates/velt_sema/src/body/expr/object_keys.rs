@@ -332,8 +332,7 @@ impl FnCx<'_, '_> {
             TyKind::Adt(d, _) => *d,
             _ => return names,
         };
-        let ordered = (self.cx.adt(d))
-            .is_some_and(|a| a.kind != AdtKind::Class && !a.decl.is_some_and(|t| t.c_struct));
+        let ordered = (self.cx.adt(d)).is_some_and(|a| a.kind != AdtKind::Class && !a.c_struct);
         if !ordered || keys < 2 {
             return names;
         }

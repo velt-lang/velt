@@ -12,7 +12,7 @@ use crate::hir::DefId;
 pub(super) fn record(cx: &mut Ctx, adts: &[DefId]) {
     for &d in adts {
         let Some(a) = cx.adt(d) else { continue };
-        let (Some(decl), module) = (a.decl, a.module) else {
+        let (Some(decl), module) = (a.decl.get(), a.module) else {
             continue;
         };
         let defs: Vec<DefId> = (decl.methods.iter())
@@ -54,7 +54,7 @@ pub(super) fn implements_abstract(cx: &Ctx, d: DefId, key: &str) -> bool {
 /// TS2654).
 pub(super) fn check_implemented(cx: &mut Ctx, d: DefId) {
     let Some(a) = cx.adt(d) else { return };
-    let Some(decl) = a.decl.filter(|t| !t.is_abstract) else {
+    let Some(decl) = a.decl.get().filter(|t| !t.is_abstract) else {
         return;
     };
     let (class, span) = (a.name.clone(), decl.name.span);
@@ -65,7 +65,7 @@ pub(super) fn check_implemented(cx: &mut Ctx, d: DefId) {
     while let Some(c) = cur.filter(|_| guard < 64) {
         guard += 1;
         let Some(ca) = cx.adt(c) else { break };
-        let (Some(cdecl), module) = (ca.decl, ca.module) else {
+        let (Some(cdecl), module) = (ca.decl.get(), ca.module) else {
             break;
         };
         for m in cdecl.methods.iter().filter(|m| m.is_abstract) {

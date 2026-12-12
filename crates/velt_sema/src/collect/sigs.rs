@@ -408,7 +408,7 @@ struct Owner<'a> {
 fn adt_methods(cx: &mut Ctx, d: DefId) {
     let a = cx.adt(d).expect("ICE: adt");
     let (decl, module, qual, generics) = (
-        a.decl.expect("ICE: adt decl"),
+        a.decl.get().expect("ICE: adt decl"),
         a.module,
         a.qual_name.clone(),
         a.generics.clone(),

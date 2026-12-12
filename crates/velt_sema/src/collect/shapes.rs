@@ -337,7 +337,7 @@ fn iface_shape(cx: &mut Ctx, d: DefId) {
 
 fn adt_shape(cx: &mut Ctx, d: DefId) {
     let info = cx.adt(d).expect("ICE: adt");
-    let (decl, kind) = (info.decl.expect("ICE: adt decl"), info.kind);
+    let (decl, kind) = (info.decl.get().expect("ICE: adt decl"), info.kind);
     let env = TyEnv::new(info.module, &info.generics.names);
     let bounds = resolve_bounds(cx, &decl.generics, &env);
     let mut fields = vec![];
@@ -403,7 +403,7 @@ fn base_class(cx: &mut Ctx, t: &ast::TypeExpr, kind: AdtKind, env: &TyEnv) -> Op
     }
     let private_ctor = cx
         .adt(bd)
-        .and_then(|a| a.decl)
+        .and_then(|a| a.decl.get())
         .is_some_and(|d| d.ctor_visibility == ast::CtorVisibility::Private);
     if private_ctor {
         let name = cx.adt(bd).map(|a| a.name.clone()).unwrap_or_default();

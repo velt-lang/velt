@@ -314,9 +314,7 @@ impl FnCx<'_, '_> {
                     && !held_by_std.contains(&d)
                     && self.cx.adt(d).is_some_and(|a| {
                         // A `declare c type` is never an object (#4125).
-                        a.kind == AdtKind::Class
-                            && !is_internal(&a.name)
-                            && !a.decl.is_some_and(|t| t.c_type)
+                        a.kind == AdtKind::Class && !is_internal(&a.name) && !a.c_type
                     })
             })
             .collect::<Vec<_>>()

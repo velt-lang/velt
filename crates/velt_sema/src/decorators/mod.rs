@@ -142,7 +142,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                 }
             }
             DefInfo::Adt(a) => {
-                let (module, Some(decl)) = (a.module, a.decl) else {
+                let (module, Some(decl)) = (a.module, a.decl.get()) else {
                     continue;
                 };
                 let decorated = !decl.decorators.is_empty()
@@ -212,7 +212,7 @@ impl AbstractProperties {
         if self.owners.insert(owner) {
             let methods = cx
                 .adt(owner)
-                .and_then(|a| a.decl)
+                .and_then(|a| a.decl.get())
                 .map_or(&[][..], |t| &t.methods);
             for m in methods.iter().filter(|m| m.is_abstract || m.is_property) {
                 let sig = &m.decl.sig as *const ast::FnSig as usize;

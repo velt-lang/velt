@@ -75,7 +75,10 @@ fn overridden_methods(cx: &mut Ctx, adts: &[DefId]) -> (Overridden, Overrides) {
                 out.insert((origin, key));
             }
         }
-        let decl = cx.adt(d).and_then(|a| a.decl).expect("ICE: class decl");
+        let decl = cx
+            .adt(d)
+            .and_then(|a| a.decl.get())
+            .expect("ICE: class decl");
         // A member hidden by a std ancestor's `@own()` one overrides nothing (`collect::sigs`).
         let own = crate::decorators::own::inherited(cx, d);
         // `override #m` is reported by `own_methods`: private names are never inherited.
@@ -151,7 +154,7 @@ fn introducer(cx: &Ctx, d: DefId, name: &str) -> Option<DefId> {
         // A static of the name is another namespace: look past it, as method lookup does.
         let instance = a.methods.get(name).filter(|m| !m.is_static);
         if instance.is_some() {
-            let is_override = a.decl.is_some_and(|t| {
+            let is_override = a.decl.get().is_some_and(|t| {
                 t.methods.iter().any(|x| {
                     x.is_override && cx.method_key(a.module, &x.decl.sig.name, x.is_setter) == name
                 })
@@ -289,7 +292,7 @@ fn fill_slots(
 /// `override` rules for `d`'s own methods; overrides replace slots, overridden ones get one.
 fn own_methods(cx: &mut Ctx, d: DefId, overridden: &Overridden, vt: &mut Vtable) {
     let a = cx.adt(d).expect("ICE: adt");
-    let (decl, base_ty, module) = (a.decl.expect("ICE: adt decl"), a.base, a.module);
+    let (decl, base_ty, module) = (a.decl.get().expect("ICE: adt decl"), a.base, a.module);
     for m in decl.methods.iter().filter(|m| !m.is_static) {
         let name = &m.decl.sig.name;
         let key = cx.method_key(module, name, m.is_setter);
@@ -351,7 +354,7 @@ fn own_methods(cx: &mut Ctx, d: DefId, overridden: &Overridden, vt: &mut Vtable)
 /// setter of that name: overriding the getter then replaces the base's setter as well.
 fn shadowed_setter(cx: &Ctx, d: DefId, m: &ast::Method) -> Option<String> {
     let a = cx.adt(d)?;
-    let decl = a.decl?;
+    let decl = a.decl.get()?;
     let name = &m.decl.sig.name;
     let own_setter = decl
         .methods
@@ -365,7 +368,11 @@ fn shadowed_setter(cx: &Ctx, d: DefId, m: &ast::Method) -> Option<String> {
 /// property), registered as `d`'s own method and in the base setter's vtable slot.
 fn getter_only_overrides(cx: &mut Ctx, d: DefId, vt: &mut Vtable) {
     let a = cx.adt(d).expect("ICE: adt");
-    let (decl, base_ty, n) = (a.decl.expect("ICE: adt decl"), a.base, a.generics.len());
+    let (decl, base_ty, n) = (
+        a.decl.get().expect("ICE: adt decl"),
+        a.base,
+        a.generics.len(),
+    );
     let module = a.module;
     let Some((b, bargs)) = base_ty.and_then(|b| cx.class_of(b)) else {
         return;
@@ -409,7 +416,7 @@ fn getter_only_overrides(cx: &mut Ctx, d: DefId, vt: &mut Vtable) {
 /// give `undefined`, which the getter's type can't hold.
 fn hidden_getter(cx: &mut Ctx, d: DefId, (b, bargs): (DefId, &[TyId]), m: &ast::Method) {
     let Some(a) = cx.adt(d) else { return };
-    let (Some(decl), module) = (a.decl, a.module) else {
+    let (Some(decl), module) = (a.decl.get(), a.module) else {
         return;
     };
     let name = &m.decl.sig.name;

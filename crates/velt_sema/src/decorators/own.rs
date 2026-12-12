@@ -38,7 +38,7 @@ pub(crate) fn inherited(cx: &Ctx, d: DefId) -> Vec<String> {
             break;
         }
         let Some(a) = cx.adt(c) else { break };
-        if let (Some(decl), true) = (a.decl, cx.declared_in_std(c)) {
+        if let (Some(decl), true) = (a.decl.get(), cx.declared_in_std(c)) {
             for m in decl.methods.iter().filter(|m| !m.is_static) {
                 let marked = (m.decl.sig.decorators.iter())
                     .any(|dec| super::known::written_def(cx, a.module, dec) == Some(want));
@@ -67,7 +67,7 @@ pub(crate) fn marks(cx: &Ctx, d: DefId, name: &str) -> bool {
             break;
         }
         let Some(a) = cx.adt(c) else { break };
-        if let (Some(decl), true) = (a.decl, cx.declared_in_std(c)) {
+        if let (Some(decl), true) = (a.decl.get(), cx.declared_in_std(c)) {
             let marked = (decl.methods.iter())
                 .filter(|m| !m.is_static && m.decl.sig.name.name == name)
                 .any(|m| {

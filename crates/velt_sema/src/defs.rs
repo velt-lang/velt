@@ -471,7 +471,11 @@ pub(crate) struct AdtInfo<'m> {
     pub has_dispose: bool,
     /// `static readonly` fields: one `Def::Global` each.
     pub statics: FxHashMap<String, DefId>,
-    pub decl: Option<&'m ast::TypeDecl>,
+    /// Declared `@cStruct` / `@cType` (its declaration's flags, read without it).
+    pub c_struct: bool,
+    pub c_type: bool,
+    /// Its declaration: by units, std's resolved from std's unit when first read.
+    pub decl: crate::units::codec::lazy_ast::LazyAst<'m, ast::TypeDecl>,
 }
 
 #[derive(Clone, Debug)]

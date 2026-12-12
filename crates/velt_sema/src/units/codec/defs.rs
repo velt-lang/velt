@@ -35,7 +35,8 @@ structs! {
     Redefined { field, at, name, init, throws }
     AdtInfo<'_> {
         name, qual_name, kind, module, span, generics, fields, own_fields_start, redefined, base,
-        methods, ctor, own_ctor, vtable, vslots, implements, has_dispose, statics, decl,
+        methods, ctor, own_ctor, vtable, vslots, implements, has_dispose, statics, c_struct,
+        c_type, decl,
     }
     VariantInfo { name, payload, discriminant, str_value }
     EnumInfo<'_> { name, qual_name, span, generics, variants, is_union, decl }

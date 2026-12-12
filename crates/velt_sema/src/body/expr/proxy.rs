@@ -399,7 +399,7 @@ impl FnCx<'_, '_> {
                     && self.cx.adt(d).is_some_and(|a| match a.kind {
                         hir::AdtKind::Class | hir::AdtKind::Anon => true,
                         // A fields-only interface; not a Velt `struct`, a value type.
-                        hir::AdtKind::Struct => a.decl.is_none(),
+                        hir::AdtKind::Struct => a.decl.get().is_none(),
                     })
             }
             _ => false,

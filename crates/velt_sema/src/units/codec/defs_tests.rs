@@ -61,7 +61,10 @@ pub(super) fn kept<'x>(info: &DefInfo<'x>, a: &'x Arena) -> DefInfo<'x> {
             });
             f.extern_sig = f.extern_sig.map(|s| kept_node(s, a));
         }
-        DefInfo::Adt(x) => x.decl = x.decl.map(|d| kept_node(d, a)),
+        DefInfo::Adt(x) => {
+            x.decl =
+                crate::units::codec::lazy_ast::LazyAst::ready(x.decl.get().map(|d| kept_node(d, a)))
+        }
         DefInfo::Enum(x) => x.decl = x.decl.map(|d| kept_node(d, a)),
         DefInfo::Iface(x) => x.decl = x.decl.map(|d| kept_node(d, a)),
         DefInfo::Global(g) => {

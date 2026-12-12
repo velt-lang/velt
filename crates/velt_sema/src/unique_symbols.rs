@@ -230,7 +230,9 @@ fn brand_info<'m>(name: String, module: usize, span: Span) -> AdtInfo<'m> {
         implements: vec![],
         has_dispose: false,
         statics: Default::default(),
-        decl: None,
+        c_struct: false,
+        c_type: false,
+        decl: Default::default(),
     }
 }
 
