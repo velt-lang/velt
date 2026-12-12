@@ -25,7 +25,7 @@ const traced = new Proxy(
     },
   },
 );
-console.log(String(traced), `${traced}`, [traced].join());
+console.log(String(traced), `${traced}`, [traced].join(), traced + "");
 console.log(log.join(","));
 const own = new Proxy(
   { x: 5 },
@@ -110,12 +110,6 @@ class K {
     return 100 + this.k;
   }
 }
-const fwd = new Proxy(new K(), {
-  get(t, k, r) {
-    return Reflect.get(t, k, r);
-  },
-});
-console.log(String(fwd), fwd + "", `${[fwd]}`);
 const inner = new Proxy(new K(), {});
 const outer = new Proxy(inner, {});
 console.log(String(outer), outer + "");

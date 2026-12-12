@@ -95,8 +95,9 @@ export class Reflect {
       }
       return target[plainKey(key)];
     }
-    if (key === "toString" || key === "valueOf") {
-      return inheritedMethod(target, key);
+    const inherited = key === "toString" || key === "valueOf" ? inheritedMethod(target, key) : null;
+    if (inherited != null) {
+      return inherited;
     }
     return target[key];
   }
