@@ -218,7 +218,7 @@ pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
-pub use units::{take_stubs_refused, units_std_modules};
+pub use units::{set_program_load, take_stubs_refused, units_std_modules};
 pub use visit::rebase_detached_locals;
 
 /// Stack for the checking thread: the passes recurse over the AST/HIR (bounded by the parser's

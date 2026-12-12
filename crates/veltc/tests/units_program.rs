@@ -180,39 +180,52 @@ fn a_program_that_compares_functions_releases_no_properties() {
     assert!(!vir_functions(src, true).is_empty());
 }
 
+/// `velt build --emit vir` by units of `src` in `dir`, std's unit kept in `dir/units`.
+fn vir_by_units(dir: &std::path::Path, src: &str) -> String {
+    std::fs::write(dir.join("main.velt"), src).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--emit", "vir", "main.velt"])
+        .current_dir(dir)
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", dir.join("units"))
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_FREEZE")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 /// A build by units lowers the same program whether std's unit comes from disk (warm) or the
-/// build made it (cold). The program's load has `velt/ffi` (the heap hooks import it), whose
-/// re-exports nothing asks a name of; std's unit on disk keeps every import of its source, and
-/// with those the modules the program loads included `std/ffi`'s, so `Number(x)`'s text dispatch
-/// over classes listed `CString`, `NativeCallback` and `Out` warm only (their names renumbered
-/// the statics).
+/// build made it (cold), and loads the std modules a load of the program alone has. The
+/// program's load has `velt/ffi` (the heap hooks import it), whose re-exports nothing asks a
+/// name of; std's unit on disk keeps every import of its source, and with those the modules the
+/// program loads included `std/ffi`'s, so `Number(x)`'s text dispatch over classes listed
+/// `CString`, `NativeCallback` and `Out` warm only (their names renumbered the statics). A cold
+/// build loads all of std, whose load resolves the re-exports std's other modules ask names of:
+/// a parsed value converted to `any` then had a larger text dispatch cold (`anyString`,
+/// `anyPrimitive`) than warm and whole-program.
 #[test]
 fn a_build_by_units_lowers_the_same_program_warm_and_cold() {
-    let dir = test_dir::TestDir::new();
-    let src =
+    let number =
         "function f(x: any): number {\n  return Number(x);\n}\nconsole.log(f(1), f(\"2\"));\n";
-    std::fs::write(dir.path().join("main.velt"), src).unwrap();
-    let disk = dir.path().join("units");
-    let vir = || {
-        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .args(["build", "--emit", "vir", "main.velt"])
-            .current_dir(dir.path())
-            .env("VELT_UNITS", "2")
-            .env("VELT_UNITS_DISK", &disk)
-            .env("VELT_BUILD_CACHE", "off")
-            .env_remove("VELT_UNITS_FREEZE")
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{said}");
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let cold = vir();
-    let warm = vir();
-    for class in ["CString", "NativeCallback", "Out"] {
-        let named = format!("\"{class}\"");
-        assert!(!cold.contains(&named), "cold names {class}");
-        assert!(!warm.contains(&named), "warm names {class}");
+    let parsed = "type T = { a: number[] };\nconst o = JSON.parse(\"{\\\"a\\\":[1,2]}\") as T;\nconst v: any = o;\nconsole.log(String(v.a));\n";
+    for src in [number, parsed] {
+        let dir = test_dir::TestDir::new();
+        let cold = vir_by_units(dir.path(), src);
+        let warm = vir_by_units(dir.path(), src);
+        for class in ["CString", "NativeCallback", "Out"] {
+            let named = format!("\"{class}\"");
+            assert!(!cold.contains(&named), "cold names {class}:\n{src}");
+            assert!(!warm.contains(&named), "warm names {class}:\n{src}");
+        }
+        let lines = |v: &str| v.lines().count();
+        assert!(
+            cold == warm,
+            "the VIR differs warm and cold ({} and {} lines):\n{src}",
+            lines(&cold),
+            lines(&warm)
+        );
     }
-    assert!(cold == warm, "the VIR differs warm and cold");
 }
