@@ -24,7 +24,10 @@ impl<'h> Cx<'h> {
     pub(super) fn fn_def(&self, d: DefId) -> &'h hir::FnDef {
         match self.hir.def(d) {
             hir::Def::Fn(f) => f,
-            _ => ice("expected a function definition"),
+            _ => ice(format_args!(
+                "expected a function definition, not definition {}",
+                d.0
+            )),
         }
     }
 

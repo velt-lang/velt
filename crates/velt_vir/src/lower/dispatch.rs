@@ -39,6 +39,11 @@ impl super::Cx<'_> {
         );
         let mut join: Option<Vec<PassMode>> = None;
         for m in methods {
+            // An implementation of a std module the program doesn't load, which a build by
+            // units lists without its methods (`hir::Def::Absent`): no value has its type.
+            if matches!(self.hir.def(m), hir::Def::Absent) {
+                continue;
+            }
             let f = self.fn_def(m);
             let modes = match f.self_ty {
                 Some(_) => method_modes(f),

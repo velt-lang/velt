@@ -408,6 +408,7 @@ mod tests {
             path: "main".into(),
             is_std: false,
             is_dependency: false,
+            extra: false,
             file: FileId(0),
             ast,
             imports: vec![],

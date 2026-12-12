@@ -119,6 +119,13 @@ pub(crate) enum SetterSrc {
     },
 }
 
+impl IfaceWrites {
+    /// Find [`Self::copied_names`] again: a finished unit's has no later unit's interfaces.
+    pub(crate) fn forget_names(&mut self) {
+        self.copied_names = None;
+    }
+}
+
 impl Ctx<'_> {
     /// Does reading a field of type `ty` through an interface give a copy that a write in place
     /// would not reach (a tuple, an object type, an option or a union with one; a type parameter

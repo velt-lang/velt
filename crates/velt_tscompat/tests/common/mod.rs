@@ -121,6 +121,7 @@ impl Loader {
             path,
             is_std,
             is_dependency: false,
+            extra: false,
             file: id,
             ast,
             imports: vec![],

@@ -73,6 +73,9 @@ pub(super) fn declare_added(cx: &mut Ctx, ms: &[usize], items: &mut ItemDefs) {
         }
     }
     super::nested::declare_nested(cx, items, ms);
+    if ms.iter().any(|&m| !cx.modules[m].is_std) {
+        super::default_snapshots::declare(cx, items);
+    }
     for &m in ms {
         super::imports::resolve_imports(cx, m);
         super::imports::bind_jsx_runtime(cx, m);

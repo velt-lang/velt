@@ -279,6 +279,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The function whose body is being checked, if it is a declared function (for a nested
     /// one, `Ctx::enclosing_class` gives the class whose body it is in).
     pub body_def: Option<DefId>,
+    /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
+    pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
@@ -565,6 +567,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             undefined_args: vec![],
             owner: None,
             body_def: None,
+            asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
             enclosing_locals: vec![],
