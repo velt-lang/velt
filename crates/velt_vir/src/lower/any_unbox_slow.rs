@@ -125,6 +125,8 @@ impl FnLower<'_, '_> {
                 _ => 0,
             };
             self.union_array_view(p, desc.clone(), ty, n, out, done);
+            // An object as a record member (union_record_view.rs).
+            self.union_record_view(p, desc.clone(), ty, n, out, done);
             // An object implementing an interface member (`s as Named | Sided`, #3073).
             self.union_iface(p, ty, n, out, done);
             if self.cx.boxing.proxies_anywhere {

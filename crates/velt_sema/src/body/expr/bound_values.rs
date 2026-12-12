@@ -324,7 +324,11 @@ impl FnCx<'_, '_> {
     /// string)[][]` an inner `number[]` would be written to. A union may mix the two (`string |
     /// readonly string[]`), each member safe on its own, and may be recursive (sigx's `KeyJson =
     /// string | readonly KeyJson[]`, #4815): a type met again inside itself is safe where the
-    /// rest of it is (`seen`).
+    /// rest of it is (`seen`). A record with `string` keys and safe values (sigx's `{ readonly
+    /// [key: string]: KeyJson }`) is one too: an `any` converted to it is a view of the one object
+    /// (velt_vir lower/any_to_record.rs, #4809), so a narrower record (`Record<string, string>`,
+    /// an object literal's type) keeps its entries, and a write it can't hold stops with a
+    /// `TypeError`, as through any other such view.
     fn view_safe(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
         if seen.contains(&t) {
             return true;
@@ -338,6 +342,12 @@ impl FnCx<'_, '_> {
         let parts = match self.cx.ty.array_elem(t) {
             Some(e) if self.cx.ty.is_readonly_array(t) => vec![e],
             Some(_) => return false,
+            None if self.cx.record_view(t).is_none() && self.record_args(t).is_some() => {
+                match self.record_args(t) {
+                    Some((k, v)) if k == self.cx.ty.str_ => vec![v],
+                    _ => return false,
+                }
+            }
             None => {
                 let flat = self.flat_union(t);
                 match self.cx.union_members(flat) {
