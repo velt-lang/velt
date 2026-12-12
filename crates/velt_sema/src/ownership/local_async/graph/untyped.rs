@@ -15,6 +15,8 @@ pub(in crate::ownership::local_async) struct UntypedCall {
     pub callee: usize,
     /// The name of the method called (`o.m(x)`), where it is known.
     pub name: Option<String>,
+    /// A method of the value is called (`o.m(x)`, `o[k](x)`, a setter), not the value itself.
+    pub method: bool,
     /// The argument nodes.
     pub args: Vec<usize>,
     /// The arguments are one `any[]` (a call with a spread): any of them may be at any position.
@@ -54,6 +56,7 @@ impl Walk<'_, '_> {
         };
         self.g.untyped_calls.push(UntypedCall {
             name,
+            method: by_name,
             callee: 0,
             args: vec![],
             spread: matches!(rest, [a] if matches!(self.cx.ty.kind(a.ty), crate::hir::TyKind::Array(_))),
