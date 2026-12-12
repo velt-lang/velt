@@ -350,7 +350,11 @@ const COMMAND_LINE_LIMIT: usize = 24_000;
 
 /// Run a linker taking Windows' arguments (`link.exe`, `lld-link`): when Windows runs it and they
 /// won't fit a command line, from a response file beside `output`.
-pub(crate) fn run_coff_linker(mut cmd: Command, args: Vec<OsString>, output: &Path) -> Result<(), String> {
+pub(crate) fn run_coff_linker(
+    mut cmd: Command,
+    args: Vec<OsString>,
+    output: &Path,
+) -> Result<(), String> {
     let length: usize = args.iter().map(|a| a.len() + 3).sum();
     if !cfg!(windows) || length < COMMAND_LINE_LIMIT {
         cmd.args(args);

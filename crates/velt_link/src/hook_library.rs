@@ -226,11 +226,15 @@ fn dll_args(
     args.push(import.into());
     match kit {
         Some(_) => args.extend(crate::kit::windows_link_libs().map(OsString::from)),
-        None => args.extend(
-            (crate::system::windows_hook_library_libs().iter()).map(OsString::from),
-        ),
+        None => {
+            args.extend((crate::system::windows_hook_library_libs().iter()).map(OsString::from))
+        }
     }
-    args.extend(entries.iter().map(|e| OsString::from(format!("/EXPORT:{e}"))));
+    args.extend(
+        entries
+            .iter()
+            .map(|e| OsString::from(format!("/EXPORT:{e}"))),
+    );
     args
 }
 
@@ -327,7 +331,11 @@ mod tests {
             Path::new("h.dll"),
         );
         let a: Vec<String> = a.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        let pos = |s: &str| a.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} in {a:?}"));
+        let pos = |s: &str| {
+            a.iter()
+                .position(|x| x == s)
+                .unwrap_or_else(|| panic!("{s} in {a:?}"))
+        };
         assert!(pos("/DLL") < pos("/OUT:h.dll"));
         assert!(pos("/NODEFAULTLIB") < pos("a.obj"));
         let crt = kit.join("velt_crt_dll.obj").to_string_lossy().into_owned();
@@ -335,10 +343,20 @@ mod tests {
         assert!(pos("h.host.lib") < pos("ucrt.lib") && pos("kernel32.lib") > pos("a.obj"));
         assert_eq!(a.last().map(String::as_str), Some("/EXPORT:velt_hook_x"));
         // `link.exe`: the MSVC libraries, no kit.
-        let system = dll_args(None, &objects, Path::new("h.host.lib"), &entries, Path::new("h.dll"));
-        let system: Vec<String> = (system.iter()).map(|a| a.to_string_lossy().into_owned()).collect();
+        let system = dll_args(
+            None,
+            &objects,
+            Path::new("h.host.lib"),
+            &entries,
+            Path::new("h.dll"),
+        );
+        let system: Vec<String> = (system.iter())
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert!(system.contains(&"msvcrt.lib".to_string()), "{system:?}");
-        assert!(!system.iter().any(|a| a == "/NODEFAULTLIB" || a.contains("velt_crt")));
+        assert!(!system
+            .iter()
+            .any(|a| a == "/NODEFAULTLIB" || a.contains("velt_crt")));
     }
 
     /// The entries are the objects' defined `velt_hook_*` symbols: not their imports, nor other
@@ -346,7 +364,10 @@ mod tests {
     #[test]
     fn exports_the_defined_entry_points_alone() {
         use object::write::{Object, Symbol, SymbolSection};
-        use object::{Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope};
+        use object::{
+            Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind,
+            SymbolScope,
+        };
         let mut obj = Object::new(BinaryFormat::Coff, Architecture::X86_64, Endianness::Little);
         let text = obj.add_section(vec![], b".text".to_vec(), SectionKind::Text);
         obj.append_section_data(text, &[0xc3; 4], 1);
@@ -362,10 +383,26 @@ mod tests {
                 flags: SymbolFlags::None,
             });
         };
-        add("velt_hook_b", SymbolSection::Section(text), SymbolScope::Linkage);
-        add("velt_hook_a", SymbolSection::Section(text), SymbolScope::Linkage);
-        add("velt_hook_imported", SymbolSection::Undefined, SymbolScope::Linkage);
-        add("velt_hook_local", SymbolSection::Section(text), SymbolScope::Compilation);
+        add(
+            "velt_hook_b",
+            SymbolSection::Section(text),
+            SymbolScope::Linkage,
+        );
+        add(
+            "velt_hook_a",
+            SymbolSection::Section(text),
+            SymbolScope::Linkage,
+        );
+        add(
+            "velt_hook_imported",
+            SymbolSection::Undefined,
+            SymbolScope::Linkage,
+        );
+        add(
+            "velt_hook_local",
+            SymbolSection::Section(text),
+            SymbolScope::Compilation,
+        );
         add("helper", SymbolSection::Section(text), SymbolScope::Linkage);
         let dir = std::env::temp_dir().join(format!("velt-hook-entries-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");

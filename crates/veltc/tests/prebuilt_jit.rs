@@ -389,6 +389,7 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
 }
 
 /// A program that keeps printing a string `trim` made, tagged `v1`.
+#[cfg(unix)]
 const WATCHED: &str = r#"function main() {
   const s = "  x" + (process.argv.length > 99 ? "!" : "") + "  ";
   setInterval(() => {
@@ -772,14 +773,21 @@ fn a_link_outlives_the_velt_dev_that_started_it() {
     // An entry of the build cache's (its checksum beside it is a `.check`).
     let libraries = dir.join("cache/v5/stdhooklib/files");
     let stored = || {
-        (std::fs::read_dir(&libraries).into_iter().flatten().flatten())
-            .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-            .any(|f| f.path().extension().is_none())
+        (std::fs::read_dir(&libraries)
+            .into_iter()
+            .flatten()
+            .flatten())
+        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .any(|f| f.path().extension().is_none())
     };
     // timing: a limit on a link that never ends, which only a killed or broken link reaches.
     let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
     while !stored() {
-        assert!(std::time::Instant::now() < limit, "no library in {}", libraries.display());
+        assert!(
+            std::time::Instant::now() < limit,
+            "no library in {}",
+            libraries.display()
+        );
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let (out, loaded) = dev(dir, &[], None, None);
@@ -789,4 +797,3 @@ fn a_link_outlives_the_velt_dev_that_started_it() {
         assert!(loaded.contains(&line), "{line}\n{loaded}");
     }
 }
-
