@@ -31,7 +31,9 @@ pub(super) fn load_options<'a>(
         skip_std_variants: scope.units,
         extra_roots: &scope.extra_roots,
         std_ast_cache: crate::build_cache::std_ast_cache(),
-        demand_std: !scope.eager_std && loader::demand_std_on(),
+        // By units with std's unit on disk the modules a demand could ask for are its stubs
+        // (`all_std::add_stubs`), not loaded up front.
+        demand_std: (!scope.eager_std || scope.std_stubs) && loader::demand_std_on(),
         // `VELT_EAGER_STD`: all of std up front but the executor's modules, which are served on
         // demand still (`StdLoad::serve`). `velt check --std` and `VELT_CHECK_ALL_STD`, which check
         // with laziness off (no live set demands the executor), load them up front too.

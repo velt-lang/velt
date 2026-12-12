@@ -83,7 +83,12 @@ pub(crate) fn erase(
     if !cx.fn_sites.vars.is_empty() {
         cx.name_unions_as_written(&solved);
     }
-    let mut plan = crate::union_layouts::plan(&mut cx.ty, &twins, &mut cache, &cx.defs, &solved);
+    // The unions and object types the program has: by units, std's of the modules it loads.
+    let mut cands = crate::body::lazy_std::defs_of(cx, crate::units::kind::ENUM);
+    cands.extend(crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT));
+    cands.sort_unstable();
+    let mut plan =
+        crate::union_layouts::plan(&mut cx.ty, &twins, &mut cache, &cx.defs, &cands, &solved);
     let merged = std::mem::take(&mut plan.merged);
     cx.replaced_unions = std::mem::take(&mut plan.replaced);
     // Unions solving made (first written with an unsolved member) get their defs, erased below.
