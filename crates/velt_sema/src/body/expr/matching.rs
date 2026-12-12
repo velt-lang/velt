@@ -60,13 +60,7 @@ impl FnCx<'_, '_> {
         // A type parameter (or a union with one, `T | string`): which nothings the value holds
         // depends on the instantiation (`T = number | null`), so the test is made there.
         if self.param_shaped(s.ty) {
-            let b = self.cx.ty.bool_;
-            let e = match (strict, word) {
-                (true, "null") => self.intrinsic(hir::Intrinsic::IsNull, vec![s], b, span),
-                (true, _) => self.undefined_test(s, span),
-                _ => self.intrinsic(hir::Intrinsic::IsNullish, vec![s], b, span),
-            };
-            return self.negated(e, !is_eq, span);
+            return self.null_compare_test(s, word, strict, is_eq, span);
         }
         // A `void` result (a field `{ k: log() }.k`, an element `[log()][0]`) is `undefined`
         // at run time, as in JavaScript: `=== undefined` and `== null` hold, `=== null` doesn't.
@@ -83,13 +77,7 @@ impl FnCx<'_, '_> {
         }
         if self.never_nullish(s.ty) {
             if self.may_hold_nothing(s.ty) {
-                let b = self.cx.ty.bool_;
-                let e = match (strict, word) {
-                    (true, "null") => self.intrinsic(hir::Intrinsic::IsNull, vec![s], b, span),
-                    (true, _) => self.undefined_test(s, span),
-                    _ => self.intrinsic(hir::Intrinsic::IsNullish, vec![s], b, span),
-                };
-                return self.negated(e, !is_eq, span);
+                return self.null_compare_test(s, word, strict, is_eq, span);
             }
             // TS accepts a test of a value that is never nullish (a defensive check). An array
             // may be the `undefined` box of an unset field (maybe_undefined.rs).
