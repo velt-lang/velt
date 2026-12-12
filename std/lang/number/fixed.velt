@@ -12,7 +12,7 @@ import { hookCall, noInline, strAsciiWords } from "velt/lang/intrinsics";
 import { intWords } from "velt/lang/number/integer";
 import { between, DOT, insert, MINUS, moved, or, shift, Text, ZEROS } from "velt/lang/number/text";
 
-declare function velt_rt_math_umulh(a: u64, b: u64): u64;
+declare function velt_math_umulh(a: u64, b: u64): u64;
 
 // 10^0 to 10^19.
 const POW10: u64[] = [
@@ -56,7 +56,7 @@ function scaled(a: f64, digits: i64): u64 {
       return MAX;
     }
     const whole = m << ((-s) as u64);
-    if (velt_rt_math_umulh(whole, p) != 0) {
+    if (velt_math_umulh(whole, p) != 0) {
       return MAX;
     }
     return whole * p;
@@ -65,7 +65,7 @@ function scaled(a: f64, digits: i64): u64 {
     // Below 2^117 / 2^128: nearer 0 than 1.
     return 0;
   }
-  const hi = velt_rt_math_umulh(m, p);
+  const hi = velt_math_umulh(m, p);
   const lo = m * p;
   if (s < 64) {
     const sh = s as u64;

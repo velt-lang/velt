@@ -32,9 +32,9 @@ impl Host for MathHost {
                 };
                 v as u32 as u64
             }
-            "velt_rt_math_trunc" => x.trunc().to_bits(),
-            "velt_rt_math_floor" => x.floor().to_bits(),
-            "velt_rt_math_fabs" => x.abs().to_bits(),
+            "velt_math_trunc" => x.trunc().to_bits(),
+            "velt_math_floor" => x.floor().to_bits(),
+            "velt_math_fabs" => x.abs().to_bits(),
             s => return Err(Trap::Invalid(format!("unexpected call to {s}"))),
         })
     }
@@ -277,7 +277,7 @@ fn remainders_that_may_be_nan_stay_doubles() {
 /// `f(a: i32)`: `x = trunc(a as f64)`, then `x < 2^40 ? x : -1` through a branch.
 fn rounding_program() -> Program {
     let mut pb = ProgramBuilder::new();
-    let trunc = pb.ext("velt_rt_math_trunc", &[Ty::F64], Ty::F64, false);
+    let trunc = pb.ext("velt_math_trunc", &[Ty::F64], Ty::F64, false);
     let mut fb = FuncBuilder::export("f", &[Ty::I32], Ty::F64);
     let a = fb.param(0);
     let (af, x, c) = (fb.local(Ty::F64), fb.local(Ty::F64), fb.local(Ty::Bool));

@@ -328,14 +328,14 @@ fn with_extern(symbol: &str, params: Vec<Ty>, ret: Ty) -> vir::Program {
 
 #[test]
 fn verify_rejects_math_externs_with_another_signature() {
-    // `velt_rt_math_clz64` is `(u64) -> u64` (`velt_vir::math::MathOp::Clz64`).
-    let ok = with_extern("velt_rt_math_clz64", vec![Ty::U64], Ty::U64);
+    // `velt_math_clz64` is `(u64) -> u64` (`velt_vir::math::MathOp::Clz64`).
+    let ok = with_extern("velt_math_clz64", vec![Ty::U64], Ty::U64);
     assert_eq!(crate::verify(&ok), Ok(()));
-    let wrong_param = with_extern("velt_rt_math_clz64", vec![Ty::I64], Ty::U64);
+    let wrong_param = with_extern("velt_math_clz64", vec![Ty::I64], Ty::U64);
     expect_err(&wrong_param, "signature differs from the math operation's");
-    let wrong_ret = with_extern("velt_rt_math_umulh", vec![Ty::U64, Ty::U64], Ty::F64);
+    let wrong_ret = with_extern("velt_math_umulh", vec![Ty::U64, Ty::U64], Ty::F64);
     expect_err(&wrong_ret, "signature differs from the math operation's");
-    let mut noreturn = with_extern("velt_rt_math_sqrt", vec![Ty::F64], Ty::F64);
+    let mut noreturn = with_extern("velt_math_sqrt", vec![Ty::F64], Ty::F64);
     noreturn.externs.last_mut().expect("the extern").noreturn = true;
     expect_err(&noreturn, "signature differs from the math operation's");
 }
@@ -345,7 +345,7 @@ fn with_sqrt(x: Operand, declare: bool) -> vir::Program {
     let mut p = base_program();
     if declare {
         p.externs.push(ExternFn {
-            symbol: "velt_rt_math_sqrt".into(),
+            symbol: "velt_math_sqrt".into(),
             params: vec![Ty::F64],
             ret: Ty::F64,
             noreturn: false,
@@ -384,7 +384,7 @@ fn verify_checks_intrinsics() {
 
 #[test]
 fn verify_rejects_a_direct_call_of_a_math_operation() {
-    // t: h = velt_rt_math_umulh(2, 10) as a call: math operations are statements.
+    // t: h = velt_math_umulh(2, 10) as a call: math operations are statements.
     let h = Local(2);
     let two_ten = || {
         vec![
@@ -407,7 +407,7 @@ fn verify_rejects_a_direct_call_of_a_math_operation() {
     };
     let mut p = with_test_fn(vec![]);
     p.externs.push(ExternFn {
-        symbol: "velt_rt_math_umulh".into(),
+        symbol: "velt_math_umulh".into(),
         params: vec![Ty::U64, Ty::U64],
         ret: Ty::U64,
         noreturn: false,
@@ -423,7 +423,7 @@ fn verify_rejects_a_direct_call_of_a_math_operation() {
     p.funcs[t].blocks = vec![call(&p), block(vec![], ret_x())];
     expect_err(
         &p,
-        "a call of `velt_rt_math_umulh`: math operations are statements",
+        "a call of `velt_math_umulh`: math operations are statements",
     );
     // The same operation as a statement is accepted.
     let umulh = Intrinsic::Math(crate::math::MathOp::Umulh);

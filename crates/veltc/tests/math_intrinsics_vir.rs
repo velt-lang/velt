@@ -1,6 +1,6 @@
 //! Math operations are VIR statements (`Rvalue::Intrinsic`, #1981), not calls: `Math.sqrt`,
 //! the roundings, `Math.clz32` and the integer bit counts lower to `_n = math.<op>(…)` in debug
-//! and release builds, and no call of a `velt_rt_math_*` function is left for passes to see.
+//! and release builds, and no call of a `velt_math_*` function is left for passes to see.
 
 mod no_window;
 mod test_dir;
@@ -44,7 +44,7 @@ fn math_operations_are_statements() {
         }
         assert!(
             !v.lines()
-                .any(|l| l.contains("call extern") && l.contains("velt_rt_math_")),
+                .any(|l| l.contains("call extern") && l.contains("velt_math_")),
             "a math call is left (release: {release})\n{v}"
         );
     }
