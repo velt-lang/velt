@@ -263,7 +263,13 @@ export class Reflect {
       if (d.get !== undefined || d.set !== undefined || d.writable === undefined) {
         return { get: d.get, set: d.set, enumerable: false, configurable: d.configurable === true };
       }
-      return { value: d.value, writable: true, enumerable: true, configurable: true };
+      // An entry, or a data property defined not enumerable (`[RECORD_DEFINE_DATA]`).
+      return {
+        value: d.value,
+        writable: d.writable === true,
+        enumerable: d.enumerable === true,
+        configurable: d.configurable === true,
+      };
     }
     if (typeof k !== "string") {
       return undefined;

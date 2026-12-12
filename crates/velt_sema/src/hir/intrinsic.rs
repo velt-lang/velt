@@ -617,8 +617,9 @@ pub enum Intrinsic {
     /// std only: `recordViewGet<K, V>(r: borrow Record<K, V>, key: borrow K): V | undefined` —
     /// the view `r`'s source's own entry `key` through `any`, or `undefined`.
     RecordViewGet,
-    /// std only: `recordViewHas<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — whether the
-    /// view `r`'s source has the own key `key`.
+    /// std only: `recordViewHas<K, V>(r: borrow Record<K, V>, key: borrow K, enumerable: bool):
+    /// bool` — whether the view `r`'s source has the own key `key` (`enumerable`: an enumerable
+    /// one, one descriptor read).
     RecordViewHas,
     /// std only: `recordViewIn<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — `key in` the
     /// view `r`'s source through `any`: its own keys and what it inherits (a class's methods).
@@ -629,8 +630,9 @@ pub enum Intrinsic {
     /// std only: `recordViewDelete<K, V>(r: borrow Record<K, V>, key: borrow K)` — `key` deleted
     /// from the view `r`'s source through `any`.
     RecordViewDelete,
-    /// std only: `recordViewKeys<K, V>(r: borrow Record<K, V>): string[]` — `Object.keys` of the
-    /// view `r`'s source.
+    /// std only: `recordViewKeys<K, V, E>(r: borrow Record<K, V>, own: bool): E[]` —
+    /// `Object.keys` of the view `r`'s source, `E = string` (`own`: `E = string | symbol`, its
+    /// own string and symbol keys, no descriptor read).
     RecordViewKeys,
     /// std only: `recordViewProxy<K, V>(r: borrow Record<K, V>): bool` — whether the view `r`'s
     /// source is a proxy, whose traps take the symbol keys too.
