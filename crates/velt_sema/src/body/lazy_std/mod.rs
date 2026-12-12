@@ -60,6 +60,12 @@ pub(crate) use live::{
     Assumed, UnitsWalked,
 };
 
+/// Does the program make typed proxies' views of objects (velt_vir `any_view.rs`): is the
+/// `Proxy` class live ([`Construct::View`])?
+pub(crate) fn makes_views(cx: &Ctx) -> bool {
+    cx.lazy.live.present & Construct::View.bit() != 0
+}
+
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
 /// debug compiler asserts it, `hir::Program::live`), so code that isn't live never runs.
 /// Everything is live when std isn't checked lazily. The local-async check leaves std bodies that

@@ -174,16 +174,24 @@ pub(crate) fn convert_to_views(cx: &mut Ctx, viewed: &[(&Copy, Why)]) -> FxHashS
 }
 
 /// `Object.freeze(o)` converted to a dynamic type where the program assigns a field of its name on
-/// a dynamic value, an object type a dynamic value may be viewed as, or an interface the object's
-/// type implements (`crate::frozen_reach`): Node's frozen object refuses the write. Where the
+/// a dynamic value, an object type a dynamic value is converted to ([`seen_as`]), or an interface
+/// the object's type implements (`crate::frozen_reach`): Node's frozen object refuses the write. Where the
 /// object's type carries no frozen mark, or the write tests none, this is reported here.
-pub(crate) fn check_frozen_dynamic(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], writes: &[Write]) {
+pub(crate) fn check_frozen_dynamic(
+    cx: &mut Ctx,
+    seen: &[(TyId, Span, Seen)],
+    writes: &[Write],
+    view_casts: &[(Span, TyId)],
+) {
     if cx.objects.frozen_defs.is_empty() || writes.is_empty() {
         return;
     }
     let frozen: Vec<crate::hir::DefId> = cx.objects.frozen_defs.iter().copied().collect();
     let mut freezable = vec![];
     let mut reach = Reach::default();
+    // Typed proxies' views of objects (velt_vir `any_view.rs`), made where the `Proxy` class is
+    // live.
+    let views = crate::body::lazy_std::makes_views(cx);
     for &(t, span, how) in seen {
         if !matches!(how, Seen::Dynamic(_)) {
             continue;
@@ -211,16 +219,21 @@ pub(crate) fn check_frozen_dynamic(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], wr
         let marked = Some(plain).filter(|&ft| cx.may_be_freezable(ft));
         let hit = writes.iter().find(|w| {
             (w.name.is_empty() || names.contains(&w.name))
-                && (w.dynamic || w.ty.is_none_or(|ty| cx.class_of(ty).is_none()))
+                && (w.dynamic
+                    || w.ty.is_none_or(|ty| {
+                        cx.class_of(ty).is_none() && seen_as(cx, ty, plain, seen, view_casts)
+                    }))
                 && w.iface.is_none_or(|i| reach.reaches(cx, plain, i))
-                // A field write of the type tests the mark (`FnCx::frozen_write_check`), and one of
+                // A field write of the type tests the mark (`FnCx::frozen_write_check`). One of
                 // another object type reaches the object only through a view, whose write goes
-                // through `any` (velt_vir `any_view.rs`, `any_set.rs`).
+                // through `any` and tests it (velt_vir `any_view.rs`, `any_set.rs`): only in a
+                // program that makes views; without them the conversion keeps no link to it.
                 && !marked.is_some_and(|ft| {
                     w.dynamic
                         || (w.checkable
-                            && w.ty.is_some_and(|t| {
-                                !related(cx, t, ft) || cx.may_be_freezable(t)
+                            && w.ty.is_some_and(|t| match related(cx, t, ft) {
+                                true => cx.may_be_freezable(t),
+                                false => views,
                             }))
                 })
         });
@@ -267,6 +280,63 @@ fn unchecked(cx: &mut Ctx, w: &Write, marked: bool) -> String {
         (true, Some(_)) => "a write of a field of an object type with type parameters".to_string(),
     };
     format!("Velt tests a frozen mark at a write `o.f = v` of an object type and at a write through `any`, not yet at {not_yet}")
+}
+
+/// May an object of type `ft` converted to a dynamic type be written through a value of object
+/// type `u`: one sharing its storage, a dynamic value converted to `u` (or to a type whose
+/// conversion converts parts to it, [`converts_by`]), or a cast making a view
+/// (`Copies::view_casts`)?
+fn seen_as(
+    cx: &mut Ctx,
+    u: TyId,
+    ft: TyId,
+    seen: &[(TyId, Span, Seen)],
+    view_casts: &[(Span, TyId)],
+) -> bool {
+    if related(cx, u, ft) || view_casts.iter().any(|&(_, v)| related(cx, v, u)) {
+        return true;
+    }
+    seen.iter().any(|&(t, _, how)| {
+        let mut is =
+            |cx: &mut Ctx, x: TyId| matches!(cx.ty.kind(x), TyKind::Param(_)) || related(cx, x, u);
+        how == Seen::FromDynamic && converts_by(cx, t, &mut is, &mut FxHashSet::default())
+    })
+}
+
+/// Does a dynamic value converted to `t` convert a value to a type `is` accepts: `t` itself, or
+/// a type its conversion converts parts to (an array's elements, a record's values, an object's
+/// fields, a union's members)? A class instance is converted to its exact class (one of other type
+/// arguments is a `TypeError`, velt_vir `any_unbox_slow.rs`), so what it holds is never converted.
+fn converts_by(
+    cx: &mut Ctx,
+    t: TyId,
+    is: &mut dyn FnMut(&mut Ctx, TyId) -> bool,
+    seen: &mut FxHashSet<TyId>,
+) -> bool {
+    if !seen.insert(t) {
+        return false;
+    }
+    if is(cx, t) {
+        return true;
+    }
+    if cx.class_of(t).is_some() {
+        return false;
+    }
+    if let Some(base) = cx.brand_base(t) {
+        return converts_by(cx, base, is, seen);
+    }
+    let kind = cx.ty.kind(t).clone();
+    let mut parts = crate::types::contents(&kind);
+    if let Some(members) = cx.union_members(t) {
+        parts.extend(members);
+    }
+    if let TyKind::Adt(d, args) = kind {
+        let fields: Vec<TyId> = (cx.adt(d).into_iter())
+            .flat_map(|a| a.fields.iter().map(|f| f.ty))
+            .collect();
+        parts.extend(fields.into_iter().map(|f| cx.subst(f, &args)));
+    }
+    parts.into_iter().any(|p| converts_by(cx, p, is, seen))
 }
 
 /// Is a value holding frozen object `f` converted to a dynamic type?
