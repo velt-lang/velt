@@ -38,7 +38,7 @@ pub(crate) fn path(opts: CheckOptions, found: [bool; 4]) -> Option<PathBuf> {
 /// of what a program adds to them. A program does when it
 /// - augments a module (`declare module "…" { interface … }`: `interface_merge` adds the
 ///   members, and imports of the program's types, to the module's own interface, std's too);
-/// - has overloads, or a class of a name std's overload rewrite looks up
+/// - has a class of a name std's overload rewrite looks up
 ///   (`overloads::reaches_std`);
 /// - defines a symbol brand or a global namespace (`brands`, `global_namespaces`: facts of the
 ///   whole program that std's check reads, a hidden key in a spread, a path no module resolves).
@@ -55,8 +55,9 @@ pub(crate) fn shaped_by_program(
     modules: &[SourceModule],
     brands: &crate::defined_props::Brands,
     global_namespaces: &crate::namespaces::GlobalNamespaces,
+    facts: Option<&super::std_facts::StdFacts>,
 ) -> bool {
-    let why = shaped_why(modules, brands, global_namespaces);
+    let why = shaped_why(modules, brands, global_namespaces, facts);
     if let Some(why) = why {
         if std::env::var_os("VELT_UNITS_DISK").is_some() {
             eprintln!("velt-units: std's unit not kept on disk: the program {why}");
@@ -82,6 +83,7 @@ fn shaped_why(
     modules: &[SourceModule],
     brands: &crate::defined_props::Brands,
     global_namespaces: &crate::namespaces::GlobalNamespaces,
+    facts: Option<&super::std_facts::StdFacts>,
 ) -> Option<&'static str> {
     use velt_syntax::ast::ItemKind;
     let augments = |m: &SourceModule| {
@@ -91,8 +93,8 @@ fn shaped_why(
         _ if !brands.sites.is_empty() => Some("defines a symbol brand"),
         _ if !global_namespaces.is_empty() => Some("defines a global namespace"),
         _ if modules.iter().any(|m| !m.is_std && augments(m)) => Some("augments a module"),
-        _ if crate::overloads::reaches_std(modules) => {
-            Some("has overloads, or a class named as one std's overloads look up")
+        _ if crate::overloads::reaches_std(modules, facts.map(|f| &f.lookups)) => {
+            Some("has a class named as one std's overloads look up")
         }
         _ => None,
     }

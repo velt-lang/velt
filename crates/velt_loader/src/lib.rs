@@ -67,6 +67,7 @@ mod spec;
 mod std_ast;
 pub mod std_index;
 mod std_root;
+mod std_skeleton;
 mod std_snapshot;
 mod variants;
 mod visibility;
@@ -147,6 +148,9 @@ pub struct LoadOptions<'a> {
     /// (`StdBatch::refused`) instead of reported as an internal error: the driver checks the
     /// program again with it in [`Self::preload`].
     pub refuse_out_of_rule: bool,
+    /// Load std files as the skeletons std's snapshot keeps of them ([`std_skeleton`]): a check
+    /// that has std's unit on disk. A file the snapshot lacks is parsed whole.
+    pub std_skeletons: bool,
 }
 
 /// Result of loading a program: the modules and the index of the root (`main`).
@@ -276,6 +280,7 @@ struct Loader<'a, 'o> {
     std_key: Option<PathBuf>,
     /// Loading extra roots: a taken or reserved module path gets a fallback instead of an error.
     extra_phase: bool,
+    std_extras: bool, // Loading std's own files as extra roots ([`SourceModule::extra`]).
     /// Directory listings and probes ([`case`]), and the [`file_key`]s found so far.
     dir_names: case::DirNames,
     keys: paths::FileKeys,
@@ -422,6 +427,7 @@ impl Loader<'_, '_> {
             path: canonical,
             is_std,
             is_dependency,
+            extra: is_std && self.std_extras,
             file,
             ast,
             imports: vec![],
@@ -474,6 +480,7 @@ impl Loader<'_, '_> {
         if let (Some(std), Some(std_key)) = (&self.opts.std_root, &self.std_key) {
             if key.starts_with(std_key) {
                 let std = Origin::Std(std.clone());
+                self.std_extras = true;
                 match self.read(file) {
                     Ok(src) => {
                         let canonical = std.canonical(file);

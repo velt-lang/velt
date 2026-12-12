@@ -10,6 +10,10 @@
 // it only when live code can dial `https:`. A build whose OS has no reactor
 // (std/lang/hooks/reactor_none.velt) has no sockets: a dial fails with `ENOTSUP`.
 
+// The TLS client, which `sched_tls_handshake` demands in the middle of a check, calls the bit
+// methods (the record layer): their module is loaded on use, and an `extend` of the numbers
+// can't be added in the middle of a check, so it is in the first load from here (#4761).
+import "velt/prelude/bits";
 import { IoError } from "velt/io/error";
 import { hookCall, promiseAt, stdUsed } from "velt/lang/intrinsics";
 import { errorCodeName } from "velt/native/error";

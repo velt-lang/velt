@@ -1,0 +1,13 @@
+// A symbol key of a proxy typed as a record goes to its traps.
+
+const S = Symbol("s");
+const raw: any = { a: 1, [S]: 2 };
+const p =
+  new Proxy(raw, {
+    get(t: any, k: any): any {
+      return k === S ? "sym" : t[k];
+    },
+  }) as Record<string | symbol, any>;
+console.log(p[S], p.a, (p as any)[S]);
+p[S] = 5;
+console.log(raw[S]);

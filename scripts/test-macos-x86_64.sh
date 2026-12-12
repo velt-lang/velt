@@ -28,10 +28,10 @@ step() {
 
 step "rustup target add $target"
 rustup target add "$target" >/dev/null
-step "build velt (host) and the x86_64 runtime"
+step "build velt (host) and velt_support for x86_64"
 cargo build -q -p veltc
-cargo build -q -p velt_rt --target "$target"
-export VELT_RT_LIB="$root/target/$target/debug/libvelt_rt.a"
+cargo build -q -p velt_support --target "$target"
+export VELT_RT_LIB="$root/target/$target/debug/libvelt_support.a"
 velt="$root/target/debug/velt"
 work="$root/target/golden-x86_64"
 mkdir -p "$work"

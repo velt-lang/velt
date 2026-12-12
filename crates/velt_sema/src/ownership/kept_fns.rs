@@ -169,8 +169,10 @@ pub(super) fn exposed(
             // may hand it to one).
             let all = may_keep_args(cx, callee, args);
             let generic = generic_param_args(cx, callee, args);
+            let lent = lent_args(cx, callee);
             for (k, a) in args.iter().enumerate() {
-                let kept = all || generic.get(k).copied().unwrap_or(false);
+                let kept = (all || generic.get(k).copied().unwrap_or(false))
+                    && (k >= 64 || lent & (1 << k) == 0);
                 if let Some(l) = local_of(a).filter(|l| kept && borrowed.contains(l)) {
                     out.insert(l);
                 }
@@ -313,6 +315,15 @@ pub(super) fn may_keep_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
             super::patch::call_target(cx, callee, args),
             Some(super::patch::Target::Fn(m)) if cx.fn_info(m).fixed_modes
         )
+}
+
+/// Bit `k`: argument `k` of a direct call is a function value lent to the callee
+/// (`FnInfo::lent_fn_params`), which never keeps it, whatever its modes.
+pub(super) fn lent_args(cx: &Ctx, callee: &Callee) -> u64 {
+    match callee {
+        Callee::Def(d, _) => cx.fn_info(*d).lent_fn_params,
+        _ => 0,
+    }
 }
 
 /// Per argument of a direct call: is the parameter it is passed to declared with a type that

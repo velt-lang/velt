@@ -41,7 +41,9 @@ impl Cx<'_> {
         let b = &self.boxing;
         let t = self.ph_rep(t);
         match self.raw_kind(t) {
-            TyKind::Adt(d, _) if self.is_class(t) => b.proxy_roots.contains(&self.class_root(*d)),
+            TyKind::Adt(d, _) if self.is_class(t) => {
+                b.proxy_roots.contains(&self.class_root(*d)) && !b.record_views.contains(&t)
+            }
             _ => b.proxy_types.contains(&t),
         }
     }
@@ -117,6 +119,8 @@ impl Cx<'_> {
         if next.proxies_anywhere {
             targets.extend(self.facts.proxy_targets.iter().copied());
         }
+        // A proxy held as a record is a record view of it (record_view.rs), no tagged pointer.
+        targets.retain(|t| !next.record_views.contains(t));
         for &t in &targets {
             self.add_proxiable(next, t, proxy);
         }
@@ -174,7 +178,9 @@ impl Cx<'_> {
 
     pub(super) fn proxiable_in(&self, b: &Boxing, t: TyId) -> bool {
         match self.raw_kind(t) {
-            TyKind::Adt(d, _) if self.is_class(t) => b.proxy_roots.contains(&self.class_root(*d)),
+            TyKind::Adt(d, _) if self.is_class(t) => {
+                b.proxy_roots.contains(&self.class_root(*d)) && !b.record_views.contains(&t)
+            }
             _ => b.proxy_types.contains(&t),
         }
     }

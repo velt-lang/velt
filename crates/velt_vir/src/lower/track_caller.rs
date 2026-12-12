@@ -127,10 +127,9 @@ const UNTRACKED: [&str; 12] = [
 /// any_record.velt, #4472): lowering calls them from std's `Record` methods (record_view.rs),
 /// where no call site of the program's is at hand, so their stops report none rather than a line
 /// of std's.
-const SITELESS: [&str; 3] = [
+const SITELESS: [&str; 2] = [
     velt_common::std_hook!(record_view_try_set_one),
     velt_common::std_hook!(record_view_delete_one),
-    velt_common::std_hook!(record_view_flush_check),
 ];
 
 /// Is the function named `name` (its full name) one of [`UNTRACKED`] or [`SITELESS`]?
@@ -335,7 +334,6 @@ mod tests {
         for hook in [
             velt_common::std_hook!(record_view_try_set_one),
             velt_common::std_hook!(record_view_delete_one),
-            velt_common::std_hook!(record_view_flush_check),
         ] {
             assert!(
                 super::untracked(hook),

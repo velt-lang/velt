@@ -8,9 +8,11 @@
 //! is traced: the value comes from that field's node ([`Walk::trace`]).
 
 use crate::defs::DefInfo;
-use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyKind};
+use velt_common::Span;
 
-use super::super::{types, unknown_callees};
+use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyKind};
+
+use super::super::{containers, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
 
 /// A store in a member of an `any`, `x.key = v`.
@@ -20,6 +22,64 @@ pub(in crate::ownership::local_async) struct AnyStore {
     /// The nodes of `v` and of `x`.
     pub value: usize,
     pub object: usize,
+}
+
+/// An element of a container of dynamic values, read by the program (`xs[0]`, `m.get(k)`), which
+/// `super::super::containers` may know.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::ownership::local_async) enum Read {
+    /// By the expression there.
+    At(DefId, Span),
+    /// By a pattern, into the local.
+    Local(DefId, LocalId),
+}
+
+/// Which [`Node::DynField`] holds what the program stores in a field of a dynamic type: a field of
+/// one of the program's classes by the class declaring it, as another class's field of that name
+/// holds other values (#4713); a field of an object type, an interface or a std type by its
+/// name, as values of other types with a field of that name may be seen as one.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub(in crate::ownership::local_async) enum FieldKey {
+    Class(DefId, String),
+    Name(String),
+}
+
+impl FieldKey {
+    pub(in crate::ownership::local_async) fn name(&self) -> &str {
+        match self {
+            FieldKey::Class(_, n) | FieldKey::Name(n) => n,
+        }
+    }
+}
+
+/// The [`FieldKey`] of field `index` of class or object type `def`.
+pub(in crate::ownership::local_async) fn field_key(
+    cx: &crate::ctx::Ctx,
+    def: DefId,
+    index: u32,
+) -> Option<FieldKey> {
+    let DefInfo::Adt(a) = &cx.info[def.0 as usize] else {
+        return None;
+    };
+    let name = a.fields.get(index as usize)?.name.clone();
+    if a.kind != AdtKind::Class || cx.scopes[a.module].is_std {
+        return Some(FieldKey::Name(name));
+    }
+    // A base class's fields come first: the field is the topmost base's that has it.
+    let mut decl = def;
+    while let DefInfo::Adt(a) = &cx.info[decl.0 as usize] {
+        let base = match a.base.map(|b| cx.ty.kind(b)) {
+            Some(TyKind::Adt(b, _)) => *b,
+            _ => break,
+        };
+        match &cx.info[base.0 as usize] {
+            DefInfo::Adt(b) if b.fields.get(index as usize).is_some_and(|f| f.name == name) => {
+                decl = base;
+            }
+            _ => break,
+        }
+    }
+    Some(FieldKey::Class(decl, name))
 }
 
 impl Walk<'_, '_> {
@@ -32,13 +92,15 @@ impl Walk<'_, '_> {
         if !types::is_dynamic(self.cx, f.ty) {
             return None;
         }
-        if let Some(&n) = self.g.dyn_fields.get(&f.name) {
+        let ty = f.ty;
+        let key = field_key(self.cx, def, index)?;
+        if let Some(&n) = self.g.dyn_fields.get(&key) {
             return Some(n);
         }
         let k = self.g.dyn_fields.len() as u32;
-        let n = self.g.node(Node::DynField(k), f.ty);
+        let n = self.g.node(Node::DynField(k), ty);
         self.g.seeds.push((n, STORED, None));
-        self.g.dyn_fields.insert(f.name.clone(), n);
+        self.g.dyn_fields.insert(key, n);
         Some(n)
     }
 
@@ -72,6 +134,7 @@ impl Walk<'_, '_> {
             self.g.untyped_calls.push(UntypedCall {
                 callee,
                 name: key.as_ref().map(|k| format!("set {k}")),
+                method: true,
                 args: vec![n],
                 spread: false,
                 span: e.span,
@@ -112,8 +175,8 @@ impl Walk<'_, '_> {
     }
 
     /// The value of `e`, of unknown origin, flows into node `m`: where from, as far as a field of a
-    /// dynamic type that gets it is concerned.
-    pub(super) fn trace(&mut self, e: &Expr, m: usize) {
+    /// dynamic type that gets it is concerned. Is it an element of a container ([`Read`])?
+    pub(super) fn trace(&mut self, e: &Expr, m: usize) -> bool {
         // A field of one of std's classes holds what std stored there, which isn't followed.
         let field = self
             .dyn_place(e)
@@ -121,7 +184,38 @@ impl Walk<'_, '_> {
         if let Some(n) = field {
             self.g.srcs[m].push((n, None));
         } else if types::carries_fn(self.cx, e.ty) && !self.plain(e) {
-            self.mark_opaque(m);
+            return self.origin(e, m);
+        }
+        false
+    }
+
+    /// The value of `e`, which may hold a function, flows into node `m`: an element of a container
+    /// (is it?), or a value the graph can't trace.
+    fn origin(&mut self, e: &Expr, m: usize) -> bool {
+        let read = !self.std && containers::reads_element(self.cx, e);
+        match read {
+            true => self.read(m, Read::At(self.d, e.span)),
+            false => self.mark_opaque(m),
+        }
+        read
+    }
+
+    /// The call of `f` gives the elements of a container to a closure among its arguments.
+    pub(super) fn callbacks(&mut self, f: DefId, args: &[Expr]) {
+        if self.std {
+            return;
+        }
+        for (c, l, ty) in containers::given_elements(self.cx, f, args) {
+            let n = self.g.node(Node::Local(c, l), ty);
+            self.g.given.insert(n);
+            self.read(n, Read::Local(c, l));
+        }
+    }
+
+    pub(super) fn read(&mut self, m: usize, r: Read) {
+        let reads = self.g.reads.entry(m).or_default();
+        if !reads.contains(&r) {
+            reads.push(r);
         }
     }
 
@@ -190,7 +284,7 @@ impl Walk<'_, '_> {
         }
         if let To::Node(m, _) = to {
             if !self.plain_call(f, args) && types::carries_fn(self.cx, e.ty) {
-                self.mark_opaque(m);
+                self.origin(e, m);
             }
         }
         if self.std {
@@ -277,14 +371,62 @@ impl Graph {
             .map(|s| s.value)
             .collect()
     }
+
+    /// The nodes of what a value whose field has key `key` holds there (none stored through a
+    /// type: what an `any`'s member took). A class's field holds what is stored through the
+    /// class (and through an object type of that name: [`finish`]); an object type's, what is
+    /// stored under that name through any type.
+    pub(in crate::ownership::local_async) fn field_nodes(&self, key: &FieldKey) -> Vec<usize> {
+        let name = FieldKey::Name(key.name().to_string());
+        let mut out: Vec<usize> = match (key, self.dyn_fields.get(key)) {
+            (FieldKey::Class(..), Some(&n)) => return vec![n],
+            _ => self.dyn_fields.get(&name).copied().into_iter().collect(),
+        };
+        if let FieldKey::Name(_) = key {
+            out.extend(self.class_fields_named(key.name()));
+        }
+        if out.is_empty() {
+            out = self.any_stores_in(key.name());
+        }
+        out
+    }
+
+    /// The node of what is stored in a field with key `key`, as one node: none where it is
+    /// spread over several (an object type's field of a name classes have too).
+    pub(in crate::ownership::local_async) fn field_node(&self, key: &FieldKey) -> Option<usize> {
+        let name = FieldKey::Name(key.name().to_string());
+        match key {
+            FieldKey::Class(..) => self
+                .dyn_fields
+                .get(key)
+                .or(self.dyn_fields.get(&name))
+                .copied(),
+            FieldKey::Name(n) if self.class_fields_named(n).next().is_some() => None,
+            FieldKey::Name(_) => self.dyn_fields.get(key).copied(),
+        }
+    }
+
+    fn class_fields_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+        (self.dyn_fields.iter())
+            .filter(move |(k, _)| matches!(k, FieldKey::Class(_, n) if n == name))
+            .map(|(_, &n)| n)
+    }
 }
 
-/// What is stored in a member of an `any` may be stored in each field of that name.
+/// What is stored in a member of an `any` may be stored in each field of that name, and what is
+/// stored through an object type in each class's field of that name (an object may be seen as
+/// one).
 pub(super) fn finish(g: &mut Graph) {
-    let fields: Vec<(String, usize)> = g.dyn_fields.iter().map(|(k, &n)| (k.clone(), n)).collect();
-    for (name, n) in fields {
-        let stores = g.any_stores_in(&name);
+    let fields: Vec<(FieldKey, usize)> =
+        g.dyn_fields.iter().map(|(k, &n)| (k.clone(), n)).collect();
+    for (key, n) in fields {
+        let stores = g.any_stores_in(key.name());
         g.srcs[n].extend(stores.into_iter().map(|s| (s, None)));
+        if let FieldKey::Class(_, name) = &key {
+            if let Some(&by_name) = g.dyn_fields.get(&FieldKey::Name(name.clone())) {
+                g.srcs[n].push((by_name, None));
+            }
+        }
     }
 }
 
@@ -299,11 +441,13 @@ pub(in crate::ownership::local_async) fn untraced_value(
 }
 
 /// May something the graph can't trace be stored in node `n`, a field of a dynamic type? Not what a
-/// conversion into the dynamic type makes (`Node::Dyn`), which says itself what it holds.
+/// conversion into the dynamic type makes (`Node::Dyn`), which says itself what it holds, nor an
+/// element of a container ([`Read`]): the nodes that get one go to `reads`.
 pub(in crate::ownership::local_async) fn untraced_field(
     cx: &crate::ctx::Ctx,
     g: &Graph,
     n: usize,
+    reads: &mut Vec<usize>,
 ) -> bool {
     let mut seen = rustc_hash::FxHashSet::default();
     let mut work = vec![n];
@@ -315,7 +459,9 @@ pub(in crate::ownership::local_async) fn untraced_field(
         if matches!(g.nodes[m], Node::Ret(_)) && unknown_callees::std_node(cx, g, m) {
             continue;
         }
+        let given = g.given.contains(&m);
         let seed = match g.nodes[m] {
+            _ if given => false,
             // A field nothing is stored in.
             Node::DynField(_) => false,
             // With no source it may have a value the graph has no node for (a literal).
@@ -325,7 +471,11 @@ pub(in crate::ownership::local_async) fn untraced_field(
         if g.opaque[m] || g.std_opaque[m] || seed {
             return true;
         }
-        work.extend(g.srcs[m].iter().map(|&(s, _)| s));
+        if g.reads.contains_key(&m) {
+            reads.push(m);
+        }
+        let from = |s: &usize| !given || !matches!(g.nodes[*s], Node::Arg(..));
+        work.extend(g.srcs[m].iter().map(|&(s, _)| s).filter(from));
     }
     false
 }

@@ -29,7 +29,8 @@ impl FnCx<'_, '_> {
     /// Has the program loaded `Proxy` (a module names it: std/prelude/global/proxy.velt)? Only
     /// then can a value be a proxy.
     pub(crate) fn uses_proxy(&self) -> bool {
-        self.cx.prelude_adt("Proxy").is_some()
+        self.asked_proxy.set(true);
+        self.cx.loads_adt("Proxy")
     }
 
     /// The prelude class `name` for an operation on `any`, or, in a program that has loaded
@@ -126,6 +127,9 @@ impl FnCx<'_, '_> {
     /// The body throws what the `Proxy` method `name` throws, unless the list it goes to has it
     /// already. Returns whether it was added.
     fn proxy_src_named(&mut self, name: &'static str, span: Span) -> bool {
+        if !self.uses_proxy() {
+            return false;
+        }
         let m = self.cx.prelude_adt("Proxy").and_then(|p| {
             let a = self.cx.adt(p)?;
             a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)
@@ -262,7 +266,7 @@ impl FnCx<'_, '_> {
             }
         }
         self.cx.any_impl();
-        self.cx.note_dyn_members();
+        self.cx.note_dyn_members(self.body_def);
         self.cx.object_copies.proxies = true;
         let target = ty::Any::of(args[0].clone());
         let call = hooks::proxy_new_any(target, ty::Any::of(handler.clone()));
@@ -313,7 +317,7 @@ impl FnCx<'_, '_> {
         };
         // No write is noted here: every write that reaches the target through a proxy starts
         // at a write the program's own code makes (`p.k = v`, `Reflect.set`), noted there.
-        self.cx.note_dyn_members();
+        self.cx.note_dyn_members(self.body_def);
         self.cx.object_copies.proxies = true;
         let any = self.cx.ty.intern(hir::TyKind::Dyn(defs.any, vec![]));
         let kind = H::ToDyn {
@@ -342,7 +346,7 @@ impl FnCx<'_, '_> {
                 _ => {}
             }
             self.cx.any_impl();
-            self.cx.note_dyn_members();
+            self.cx.note_dyn_members(self.body_def);
             // Each of these changes its target, which a copy made of it would miss.
             let changes = [
                 "set",

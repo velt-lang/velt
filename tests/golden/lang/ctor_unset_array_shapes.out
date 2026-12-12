@@ -1,0 +1,14 @@
+[ 0 ] u other
+case undefined
+none
+none
+undefined [ 6 ] true f
+undefined [ 3 ] true f
+true
+[ 1, 2 ] o o
+case object
+[ 1, 2 ]
+[ 1, 2 ]
+object [ 1, 2 ] false t
+object [ 1, 2 ] false t
+false

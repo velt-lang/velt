@@ -1,0 +1,15 @@
+[ 'a', 'b', 'f' ] 1 x
+[ 'a', 'b', 'f', 'c' ] 2
+[ 'b', 'f' ] []
+[ 'a', 'b', 'f', 'z' ] [ 'z', 'a', 'b', 'f' ]
+{"a":1,"b":"x"}
+{"a":1,"b":"x"} {"v":{"a":1,"b":"x"}}
+1 [ 'b', 'f' ]
+a number
+b string
+f function
+a
+b
+f
+true [ 'a', 'b', 'f' ]
+[ 'z,y', 'a,b,f' ]

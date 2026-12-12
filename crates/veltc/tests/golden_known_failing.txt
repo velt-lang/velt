@@ -19,88 +19,22 @@ tests/golden/lang/error_message_getter.velt                        #3792 units
 tests/golden/lang/error_message_getter_uncaught.velt               #3792 units
 tests/golden/lang/error_message_getter_inspect.velt                #3792 units
 tests/golden/lang/any_call_kept_message.velt                       #3792 units
-# Calls through `any` that velt/lang/this_fn makes for the program (every run by units loads it)
-# are checked with std, before it is known that the program's calls through `any` throw
-# (velt_sema `throws/any_calls.rs`): their errors stay uncaught there.
-tests/golden/lang/any_call_caught.velt                             #2943 units
-tests/golden/lang/any_call_caught_callbacks.velt                   #2943 units
-tests/golden/lang/any_call_caught_this_fn.velt                     #2943 units
-tests/golden/lang/any_call_caught_this_fn_calls.velt               #2943 units
-# A class method as a value passed as an argument (`xs.sort(ob.by)`) is "no field `by`" in a check
-# by units, in any program (not only one whose calls through `any` throw).
-tests/golden/lang/any_call_caught_sort_method.velt                 #2943 units
+tests/golden/lang/any_call_glue_reach.velt                         #3792 units
+tests/golden/std/uncaught_one_report.velt                          #3792 units
 
-# Fail in a run by units (VELT_UNITS=2) on main 667cfae77, a sample of ~410 goldens (#2943's U6 list):
-tests/golden/lang/class_local_ctor.velt                            #2943 units
-tests/golden/lang/class_object_call.velt                           #2943 units
-tests/golden/lang/class_object_print.velt                          #2943 units
-tests/golden/lang/class_object_statics.velt                        #2943 units
-tests/golden/lang/class_objects.velt                               #2943 units
-tests/golden/lang/class_objects_switch.velt                        #2943 units
-tests/golden/lang/class_value_init_order.velt                      #2943 units
-tests/golden/lang/class_value_init_order_import.velt               #2943 units
-tests/golden/lang/iface_any_args_write_check.velt                  #2943 units
-tests/golden/lang/iface_from_unknown_class.velt                    #2943 units
-tests/golden/lang/iface_nested_receivers.velt                      #2943 units
-tests/golden/lang/iface_nested_writes.velt                         #2943 units
-tests/golden/std/db_rows_source_throws.velt                        #2943 units=2
-
-# Fail in a run by units, from the whole suite (the nightly's golden-units, run 45498934030 on
-# 5d06f3628, all eight shards), and of the goldens main added or changed since, run by units
-# with main merged in (78ed9bf63) (#2943's U6 list):
-tests/golden/lang/any_operators_objects.velt                       #2943 units
-tests/golden/lang/any_promise_cast_optional.velt                   #2943 units
-tests/golden/lang/any_string_array.velt                            #2943 units
-tests/golden/lang/any_text_lists.velt                              #2943 units
-tests/golden/lang/any_to_primitive.velt                            #2943 units
-tests/golden/lang/any_to_primitive_object_class.velt               #2943 units
-tests/golden/lang/any_to_primitive_ops.velt                        #2943 units
-tests/golden/lang/any_to_primitive_order.velt                      #2943 units
-tests/golden/lang/any_to_primitive_symbol.velt                     #2943 units
-tests/golden/lang/any_to_union_object_member_panics.velt           #2943 units
-tests/golden/lang/assign_target_optional_callbacks.velt            #2943 units
-tests/golden/lang/assign_target_replaced_holder_fix.velt           #2943 units
-tests/golden/lang/assign_value_indexes.velt                        #2943 units
-tests/golden/lang/concat_lists_params.velt                         #2943 units
-tests/golden/lang/default_export_of_import.velt                    #2943 units
-tests/golden/lang/function_call_this.velt                          #2943 units
-tests/golden/lang/number_of_any.velt                               #2943 units
-tests/golden/lang/param_text_any.velt                              #2943 units
-tests/golden/lang/union_view_assigned.velt                         #2943 units
-tests/golden/lang/union_view_live.velt                             #2943 units
-tests/golden/std/console_format.velt                               #2943 units
-tests/golden/std/console_format_any.velt                           #2943 units
-tests/golden/std/http_server/http_request_after_handler.velt       #2943 units
-tests/golden/std/http_server/http_request_body_after_response.velt #2943 units
-
-# Fails by units on main c016f2513 too (std never calls the subclass's exec there): std's calls of a
-# program's throwing override now reach it, but std's callers of the method (RegExp.test) keep
-# the throws std's unit gave them (with std a unit of its own: an ICE in lowering, "error thrown
-# outside a throwing function or try block"; it passes in one context).
-tests/golden/std/regex_subclass_exec_throws.velt                   #3684 units=2
-
-# Fail by units on main 179b67e8 (the nightly's golden-units, run 45985328852), #2943's known gaps:
-# - a panic under `catchPanic` is not caught by units, here in a custom inspect and in a drop
-#   (as `catch_panic_*` and `inspect_custom_panic` above);
-# - a std body that dispatches over the program's classes (`RegExp[INSPECT]` reading
-#   `constructor.name`, the program's glue) is checked in std's unit without them: a subclass
-#   prints as `RegExp` (as `class_object_print` above).
-tests/golden/std/drop_queue_catch_panic.velt                       #2943 units
-tests/golden/std/inspect_layout_custom_panic.velt                  #2943 units
-tests/golden/std/regexp_print.velt                                 #2943 units
-# - a std body that makes a copy with the receiver's own class (`speciesNew`, #3817: `split`
-#   and `matchAll` of a regex, `slice`, `map`, `filter` and `subarray` of a typed array, `slice`
-#   of an `ArrayBuffer`) also dispatches over the program's classes: in std's unit there is no
-#   copy of the program's class (and no warning).
-tests/golden/std/array_buffer_species_copy.velt                    #2943 units
-tests/golden/std/array_buffer_species_too_small.velt               #2943 units
-tests/golden/std/regex_species_copy.velt                           #2943 units
-tests/golden/std/species_copy_classes.velt                         #2943 units
-tests/golden/std/species_copy_fallback.velt                        #2943 units
-tests/golden/std/species_copy_generic.velt                         #2943 units
-tests/golden/std/typed_array_species_copy.velt                     #2943 units
-tests/golden/std/typed_array_species_too_small.velt                #2943 units
-# Fail by units since `BigInt` is a global (std/prelude/global/bigint.velt, #1088): an `i64` that a
-# `BigInt` method returns is printed as a number (`f.toI64()` in `console.log`), in both modes.
-tests/golden/std/bigint.velt                                       #2943 units
-tests/golden/std/bigint_radix.velt                                 #2943 units
+# Fail only by units in one context (`VELT_UNITS=1`, #2943): std lowers code that locks a `Mutex`
+# with no live code that demands its hooks (an ICE in the goldens of regexes), the others have
+# causes of their own.
+tests/golden/lang/any_to_union_object_member_panics.velt           #2943 units=1
+tests/golden/lang/assign_target_optional_callbacks.velt            #2943 units=1
+tests/golden/lang/assign_target_replaced_holder_fix.velt           #2943 units=1
+tests/golden/lang/class_objects.velt                               #2943 units=1
+tests/golden/lang/iface_any_args_write_check.velt                  #2943 units=1
+tests/golden/std/bigint.velt                                       #2943 units=1
+tests/golden/std/bigint_radix.velt                                 #2943 units=1
+tests/golden/std/console_format.velt                               #2943 units=1
+tests/golden/std/regex_species_copy.velt                           #2943 units=1
+tests/golden/std/regex_subclass_exec_throws.velt                   #2943 units=1
+tests/golden/std/regexp_print.velt                                 #2943 units=1
+tests/golden/std/species_copy_classes.velt                         #2943 units=1
+tests/golden/std/species_copy_fallback.velt                        #2943 units=1

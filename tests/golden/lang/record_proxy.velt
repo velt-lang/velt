@@ -1,0 +1,66 @@
+// A proxy typed as a record: spreads, rest, entries, keys, `in` and JSON go through its traps.
+
+function props(d: Record<string, any>): Record<string, any> {
+  return new Proxy({} as Record<string, any>, {
+    get(_t, key) {
+      if (typeof key === "symbol") {
+        return undefined;
+      }
+      return d[key];
+    },
+    has(_t, key) {
+      if (typeof key === "symbol") {
+        return false;
+      }
+      return Object.keys(d).includes(key);
+    },
+    ownKeys() {
+      return Object.keys(d);
+    },
+    getOwnPropertyDescriptor(_t, key) {
+      if (typeof key === "symbol") {
+        return undefined;
+      }
+      if (!Object.keys(d).includes(key)) {
+        return undefined;
+      }
+      return { value: d[key], enumerable: true, configurable: true, writable: false };
+    },
+  });
+}
+
+const p = props({ a: 1, b: "x", f: () => 3 });
+const s: Record<string, any> = { ...p };
+console.log(Object.keys(s), s.a, s["b"]);
+const t: any = { ...p, c: 2 };
+console.log(Object.keys(t), t.c);
+
+function jsx(props: Record<string, any> | null): Record<string, any> {
+  const c: Record<string, any> = props ? { ...props } : {};
+  delete c.a;
+  return c;
+}
+
+console.log(Object.keys(jsx(p)), Object.keys(jsx(null)));
+
+function m(a: Record<string, any>, b: Record<string, any>): Record<string, any> {
+  return { ...a, ...b };
+}
+
+console.log(Object.keys(m(p, { z: 1 })), Object.keys(m({ z: 1 }, p)));
+console.log(JSON.stringify(p));
+const av: any = p;
+console.log(JSON.stringify(av), JSON.stringify({ v: av }));
+const { a, ...rest } = p;
+console.log(a, Object.keys(rest));
+for (const [k, v] of Object.entries(p)) {
+  console.log(k, typeof v);
+}
+for (const k in p) {
+  console.log(k);
+}
+console.log("a" in p, Object.keys(p).sort((x, y) => x < y ? -1 : 1));
+const q = props({ z: 1, y: 2 });
+const xs = [p, q];
+xs.sort((x, y) => Object.keys(x).length - Object.keys(y).length);
+console.log(xs.map((x) => Object.keys(x).join()));

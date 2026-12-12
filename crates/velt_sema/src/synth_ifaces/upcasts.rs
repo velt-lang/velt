@@ -150,7 +150,12 @@ impl Ctx<'_> {
             if !self.synth_ifaces.tried.insert((t, iface)) {
                 continue;
             }
+            // The implementation outlives a rolled-back check that made it (a trial of a call's
+            // type, `JSON.stringify`'s of its argument): so do the getters and setters it calls
+            // (`impl_fns`, #4763), or they would be emptied as the trial's orphans.
+            let mark = self.impl_fns_mark();
             if let Some(index) = self.synth_impl_of(t, d, k, form.clone(), iface) {
+                self.keep_impl_fns_since(mark);
                 return self.try_impl(index, ty);
             }
         }
@@ -251,7 +256,12 @@ impl Ctx<'_> {
             // A required field satisfies a bound's optional one (`T extends { id?: number }`):
             // read, it is present; there is no setter (it can't be made absent).
             let wrapped = field.filter(|&k| {
-                bound && self.ty.opt_payload(want) == Some(self.subst(own[k].ty, &own_args))
+                let have = self.subst(own[k].ty, &own_args);
+                bound
+                    && self
+                        .ty
+                        .opt_payload(want)
+                        .is_some_and(|p| self.same_ty(p, have))
             });
             if let Some(k) = wrapped {
                 let fty = self.subst(own[k].ty, &own_args);
@@ -261,9 +271,33 @@ impl Ctx<'_> {
                 stored.push(None);
                 continue;
             }
-            let Some(k) = field.filter(|&k| self.subst(own[k].ty, &own_args) == want) else {
+            // The same type but for what its functions throw, inferred (`() => number` filled
+            // by a literal's method), as an object type implements an interface (`object_ifaces`).
+            let same = field.filter(|&k| {
+                let have = self.subst(own[k].ty, &own_args);
+                self.same_ty(have, want)
+            });
+            let Some(k) = same else {
                 // A `get` (and `set`) accessor of the class provides the field.
-                let (g, set) = crate::collect::impls::accessor_slots(self, d, own_ty, &name, want)?;
+                let slots = crate::collect::impls::accessor_slots(self, d, own_ty, &name, want);
+                // A bound's optional field the type lacks (`T extends { n?: number }` for
+                // `{ name: string }`): it reads `undefined`, and a write stops with Node's
+                // `TypeError`, as for an object type converted to an interface.
+                let absent = field.is_none() && bound && self.ty.opt_payload(want).is_some();
+                let (g, set) = match slots {
+                    Some(s) => s,
+                    None if absent => {
+                        methods.push(crate::collect::getters::absent_getter(
+                            self, d, own_ty, &name, want,
+                        ));
+                        let def = crate::collect::getters::fixed_shape_setter(
+                            self, d, own_ty, &name, want,
+                        );
+                        stored.push(Some(SetterSrc::Method { def, d, name }));
+                        continue;
+                    }
+                    None => return None,
+                };
                 methods.push(g);
                 // Without a `set`, writing the field throws, as in Node (a part write through
                 // a class's accessor is an error, `iface_writes`).

@@ -1,6 +1,21 @@
 // velt/task (internal): `catchPanic`, a promise whose panics are caught, and its `PanicError`.
 
-import { arm, bodyCatching, free, message, NONE, settled, take } from "#task-catch";
+import {
+  arm,
+  bodyCatching,
+  free,
+  inline,
+  inlineFirst,
+  INLINE_PANICKED,
+  KEEPS_BODY_LAZY,
+  inlineHandle,
+  inlineNode,
+  message,
+  NONE,
+  settled,
+  take,
+} from "#task-catch";
+import { lazyPromise } from "velt/lang/intrinsics";
 import { ERROR_NAME } from "velt/lang/hooks/error";
 
 /** Thrown by `catchPanic` when the code it ran panicked; `message` is the panic's message. */
@@ -29,6 +44,15 @@ async function awaited<T, E>(p: Promise<T, E>): Promise<T> throws E {
  * happens, as an uncaught one is. A promise started there that panics and is never awaited by
  * anyone is printed and then dropped with its panic: it doesn't end the process.
  *
+ * `afterFirstRun`, when given, is called once the body ran up to its first wait or to its end
+ * (where `body()` returns in JavaScript), also when that run panicked, before `catchPanic`
+ * waits for the rest: a server starts watching for a client that goes away there, for a handler
+ * that waits (`http-server`). A body that panics before it makes its promise (a non-async body,
+ * below) isn't caught, and `afterFirstRun` isn't called. A panic in `afterFirstRun` itself is
+ * caught as one of the body's when the first run ended at the step of an `await` with nothing
+ * else queued (the body doesn't go on then); otherwise it is raised where `catchPanic` is
+ * awaited, as any panic outside the body.
+ *
  * What the panicked code was doing is abandoned, not undone: its memory is leaked (nothing it
  * held is dropped), a `Mutex` it held stays locked, as does an `RwLock` it was writing (one it
  * was reading may stay held for reading), and an object it was changing keeps the change half
@@ -45,14 +69,41 @@ async function awaited<T, E>(p: Promise<T, E>): Promise<T> throws E {
  */
 export async function catchPanic<T, E>(
   body: () => Promise<T, E>,
+  afterFirstRun?: () => void,
 ): Promise<T> throws E | PanicError {
   const outer = arm();
-  // Storing the promise starts it, which takes the arming (the runtime's task/local/catch.rs, or
-  // the executor in Velt's std/task/catch_sched.velt).
+  // The body's promise is kept unstarted when the call makes it (an async body's), and a promise
+  // the body starts takes the arming (the executor in Velt's std/task/catch_sched.velt).
   bodyCatching(true);
-  let p = body();
+  let p: Promise<T, E>;
+  if (KEEPS_BODY_LAZY) {
+    p = lazyPromise(body());
+  } else {
+    // Nothing catches (WebAssembly): storing the promise starts it, so its first run's `await`s
+    // take their steps as a started promise's do, among a join's other children too.
+    p = body();
+  }
   bodyCatching(false);
   let h = take(outer);
+  if (h == NONE) {
+    p = inlineNode(p);
+    const own = inlineHandle();
+    if (own != 0) {
+      // An async body's promise, not started: polled here through the catch, as `await body()`
+      // polls it, so its first run comes right after the call, with nothing run between.
+      // `afterFirstRun` is called where that run ends (catch_sched.velt `inlinePoll`).
+      let r: u8;
+      if (afterFirstRun != undefined) {
+        r = await inlineFirst(own, afterFirstRun);
+      } else {
+        r = await inline(own);
+      }
+      if (r == INLINE_PANICKED) {
+        throw new PanicError(message(own));
+      }
+      return await p;
+    }
+  }
   if (h == NONE) {
     // No promise took the arming: one of `catchPanic`'s own awaits `p`, and is guarded.
     const again = arm();
@@ -61,6 +112,10 @@ export async function catchPanic<T, E>(
     if (h == NONE) {
       h = 0;
     }
+  }
+  // The body ran up to its first wait or to its end.
+  if (afterFirstRun != undefined) {
+    afterFirstRun();
   }
   if (h == 0) {
     return await p;

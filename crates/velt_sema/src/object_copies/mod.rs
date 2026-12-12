@@ -246,6 +246,16 @@ impl Copies {
     }
 }
 
+/// The conversions and looks recorded so far, taken for [`check`]. std's unit keeps them for the
+/// app's check (`units::Summaries::copies`).
+fn taken(cx: &mut Ctx) -> Copies {
+    let copies = std::mem::take(&mut cx.object_copies);
+    if cx.units_stage == crate::units::Stage::Std {
+        cx.unit_sums.copies = copies.clone();
+    }
+    copies
+}
+
 /// Report the conversions whose copy the program could tell from the original (module docs).
 pub(crate) fn check(cx: &mut Ctx) {
     let Copies {
@@ -262,7 +272,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         spread_after,
         dynamic_records,
         ..
-    } = std::mem::take(&mut cx.object_copies);
+    } = taken(cx);
     // Which writes there are decides which objects may be views (`Ctx::views_changed`).
     if cx.object_impls.views.asked() {
         let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
@@ -482,18 +492,28 @@ fn mark_proxy_only(cx: &mut Ctx, strict: &[(Span, TyId)]) {
             }
         }
     }
-    each_body(cx, &mut Mark(strict));
+    each_body(cx, strict.iter().map(|s| s.0), &mut Mark(strict));
 }
 
-/// Visit the program's function bodies and constants' initializers.
-pub(crate) fn each_body(cx: &mut Ctx, v: &mut dyn crate::visit::VisitMut) {
-    for d in cx.defs.iter_mut().flatten() {
-        if let crate::hir::Def::Fn(f) = d {
+/// Visit the function bodies and constants' initializers that may hold the conversions at
+/// `spans` ([`Ctx::defs_holding`]).
+pub(crate) fn each_body(
+    cx: &mut Ctx,
+    spans: impl Iterator<Item = Span>,
+    v: &mut dyn crate::visit::VisitMut,
+) {
+    let defs = cx.defs_holding(spans);
+    let infos = defs.clone().into_iter().chain(cx.defs.len()..cx.info.len());
+    for i in defs {
+        if let Some(crate::hir::Def::Fn(f)) = &mut cx.defs[i] {
             crate::visit::block(&mut f.body.block, v);
         }
     }
-    for i in cx.info.iter_mut() {
-        if let crate::defs::DefInfo::Global(g) = i {
+    for i in infos {
+        if !matches!(cx.info[i], crate::defs::DefInfo::Global(_)) {
+            continue;
+        }
+        if let crate::defs::DefInfo::Global(g) = &mut cx.info[i] {
             if let Some(e) = &mut g.init {
                 crate::visit::expr(e, v);
             }

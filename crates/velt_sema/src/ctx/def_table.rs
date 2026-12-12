@@ -26,6 +26,8 @@ pub(crate) struct DefTable<T> {
     lazy: Option<Rc<Lazy<T>>>,
     /// Entries below this index belong to finished units: 0 while nothing is frozen.
     frozen_below: u32,
+    /// The entries below it that are the program's again ([`DefTable::thaw_one`]).
+    thawed: rustc_hash::FxHashSet<u32>,
 }
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
@@ -81,6 +83,7 @@ impl<T> Default for DefTable<T> {
             items: Slots::default(),
             lazy: None,
             frozen_below: 0,
+            thawed: Default::default(),
         }
     }
 }
@@ -93,6 +96,7 @@ impl<T> DefTable<T> {
             items: Slots::empty(n),
             lazy: Some(Rc::new(lazy)),
             frozen_below: 0,
+            thawed: Default::default(),
         }
     }
 
@@ -166,7 +170,13 @@ impl<T> DefTable<T> {
 
     /// Is entry `i` in the frozen prefix?
     pub(crate) fn is_frozen(&self, i: usize) -> bool {
-        i < self.frozen_below as usize
+        i < self.frozen_below as usize && !self.thawed.contains(&(i as u32))
+    }
+
+    /// Lift the freeze of entry `i` alone: a function of std's whose body is the program's to
+    /// check (`units::glue`).
+    pub(crate) fn thaw_one(&mut self, i: usize) {
+        self.thawed.insert(i as u32);
     }
 
     pub(crate) fn push(&mut self, item: T) {
@@ -206,24 +216,31 @@ impl<T> DefTable<T> {
 
     #[track_caller]
     fn check(&self, i: usize) {
-        if i < self.frozen_below as usize {
+        if self.is_frozen(i) {
             violation(Location::caller());
         }
     }
 }
 
 impl DefTable<Option<crate::hir::Def>> {
-    /// Mark entry `i`, not decoded yet, absent (`hir::Def::Absent`) without decoding it: a build
-    /// by units' std definition of a module the program doesn't load (`finalize::mark_absent`).
-    /// An entry decoded already keeps its definition; one decoded empty (a type's or a
-    /// constant's, which the program's build makes: `finalize::build_defs`) is marked too.
+    /// Definition `i` taken out to be read while the rest of the context is changed; the caller
+    /// gives it back as it was ([`DefTable::give_back`]), so this is no write of a frozen entry.
+    pub(crate) fn lift(&mut self, i: usize) -> Option<crate::hir::Def> {
+        self.at_mut(i).take()
+    }
+
+    /// Put back definition `i`, which [`DefTable::lift`] took out.
+    pub(crate) fn give_back(&mut self, i: usize, def: crate::hir::Def) {
+        *self.at_mut(i) = Some(def);
+    }
+
+    /// Mark entry `i` absent (`hir::Def::Absent`), without decoding it: a build by units' std
+    /// definition of a module the program doesn't load (`finalize::mark_absent`). One decoded
+    /// already is marked too: which are depends on whether std's unit was just checked or loaded
+    /// from disk.
     pub(crate) fn mark_absent(&mut self, i: usize) {
         match self.items.get_mut(i) {
-            Some(slot) => {
-                if slot.is_none() {
-                    *slot = Some(crate::hir::Def::Absent);
-                }
-            }
+            Some(slot) => *slot = Some(crate::hir::Def::Absent),
             // SAFETY: a `Def` holds no borrow, so `Some(Def::Absent)` is valid for the type the
             // table was made with.
             None => unsafe { self.items.set(i, Some(crate::hir::Def::Absent)) },
@@ -316,6 +333,7 @@ impl<T> From<Vec<T>> for DefTable<T> {
             items: items.into_iter().collect(),
             lazy: None,
             frozen_below: 0,
+            thawed: Default::default(),
         }
     }
 }

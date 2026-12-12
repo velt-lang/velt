@@ -1,0 +1,116 @@
+// A closure in a container of dynamic values crosses to another task with an object whose field
+// takes an element of the container (#4713): one that changes what it captured is an error.
+import { channel } from "velt/sync";
+
+class Msg {
+  data: any = null;
+  list: unknown[] = [];
+}
+
+class Kept {
+  all: any[] = [];
+}
+
+function fill(xs: any[], x: any) {
+  xs.push(x);
+}
+
+function first(xs: any[]): any {
+  return xs[0];
+}
+
+async function main() {
+  let n = 0;
+  const m = new Msg();
+
+  // An array's.
+  const a: any[] = [() => (n += 1)];
+  m.data = a[0];
+
+  // Put after it is read.
+  const b: any[] = [];
+  m.data = b[0];
+  b.push(() => (n += 2));
+
+  // Through a function that fills it, and one that reads it.
+  const c: any[] = [];
+  fill(c, () => (n += 3));
+  m.data = first(c);
+
+  // A map's.
+  const d = new Map<string, any>([["k", () => (n += 4)]]);
+  m.data = d.get("k");
+
+  // A record's.
+  const e: Record<string, any> = { k: () => (n += 5) };
+  m.data = e["k"];
+
+  // A field's.
+  const kept = new Kept();
+  kept.all.push(() => (n += 6));
+  m.data = kept.all[0];
+
+  // A pattern's.
+  const [f] = [(() => (n += 7)) as any];
+  m.data = f;
+  const g: any[] = [() => (n += 8)];
+  const [h] = g;
+  m.data = h;
+
+  // A loop's.
+  const i: any[] = [() => (n += 9)];
+  for (const x of i) {
+    m.data = x;
+  }
+  const j = new Map<string, any>([["k", () => (n += 10)]]);
+  for (const [k, v] of j) {
+    m.data = k === "" ? null : v;
+  }
+  const k = new Set<any>([() => (n += 11)]);
+  for (const x of k) {
+    m.data = x;
+  }
+
+  // A callback's parameter.
+  const l: any[] = [() => (n += 12)];
+  l.forEach((x) => {
+    m.data = x;
+  });
+  const o: any[] = [() => (n += 13)];
+  o.forEach((x) => {
+    m.list.push(x);
+  });
+  const p: any[] = [1];
+  p.forEach((x) => {
+    x = () => (n += 14);
+    m.data = x;
+  });
+
+  // Popped.
+  const q: any[] = [() => (n += 15)];
+  m.data = q.pop();
+
+  // A tuple's.
+  const r: [string, any] = ["k", () => (n += 16)];
+  m.data = r[1];
+
+  // Put in another container.
+  const s: any[] = [() => (n += 17)];
+  m.list.push(s[0]);
+  const u: any[] = [s[0], () => (n += 18)];
+  m.data = u[1];
+
+  // Of a container in a container.
+  const v: any[][] = [[() => (n += 19)]];
+  m.data = v[0][0];
+
+  // Through a callback that gets the container.
+  const w: any[] = [1];
+  w.forEach((x, at, all) => {
+    all.push(() => (n += 20));
+  });
+  m.data = w[1];
+
+  await channel<Msg>().send(m);
+  console.log(n);
+}

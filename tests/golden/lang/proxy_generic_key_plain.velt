@@ -1,0 +1,43 @@
+// A generic key access (`s[k]` with `K extends keyof T`) in a program whose proxy has a trap
+// that throws counts the trap's errors only where its check can keep them: `toString`, which
+// cannot throw, calls `get` on a plain object and compiles (#4750 review), while a read through
+// `any` still takes the trap's error in its `catch`. The Node twin is
+// proxy_generic_key_plain.mjs.
+class TrapError extends Error {}
+
+type Cfg = { port: number; host: string };
+
+function get<T extends object, K extends keyof T>(s: T, k: K): T[K] {
+  return s[k];
+}
+
+function put<T extends object, K extends keyof T>(s: T, k: K, v: T[K]): void {
+  s[k] = v;
+}
+
+const cfg: Cfg = { port: 80, host: "h" };
+
+class S {
+  toString(): string {
+    put(cfg, "port", 81);
+    return `${get(cfg, "host")}:${get(cfg, "port")}`;
+  }
+}
+
+const g: any = new Proxy({ port: 1 }, {
+  get(t, k, r) {
+    if (k === "port") {
+      throw new TrapError("x");
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+
+function main(): void {
+  console.log(`${new S()}`);
+  try {
+    console.log(g.port);
+  } catch (e) {
+    console.log("caught", e instanceof TrapError);
+  }
+}

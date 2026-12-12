@@ -41,6 +41,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyIsPromise", Op(I::AnyIsPromise)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
     ("anyIsList", Op(I::AnyIsList)),
+    ("anyProxyTarget", Op(I::AnyProxyTarget)),
     ("anyZeroSign", Op(I::AnyZeroSign)),
     ("anyMethodCalled", Op(I::AnyMethodCalled)),
     ("anyToPrimitive", AnyToPrimitive),
@@ -105,6 +106,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyReflectHook", Op(I::AnyReflectHook)),
     ("anyReflectInfo", Op(I::AnyReflectInfo)),
     ("anyReflectName", Op(I::AnyReflectName)),
+    ("anyReflectOptional", Op(I::AnyReflectOptional)),
     ("anyReflectValue", Op(I::AnyReflectValue)),
     ("identity", Op(I::Identity)),
     ("isTypedProxy", Op(I::IsTypedProxy)),
@@ -183,6 +185,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // task.velt
     ("firstFulfilled", Op(I::PromiseAny)),
     ("spawnHandled", Op(I::SpawnHandled)),
+    ("lazyPromise", Op(I::PromiseLazy)),
     ("moduleStateUsed", Op(I::ModuleStateUsed)),
     // thread_local.velt
     ("threadLocalGet", Op(I::ThreadLocalGet)),
@@ -204,11 +207,12 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("nullAs", Op(I::NullAs)),
     // record_view.velt
     ("recordViewDelete", Op(I::RecordViewDelete)),
-    ("recordViewFlush", Op(I::RecordViewFlush)),
     ("recordViewGet", Op(I::RecordViewGet)),
     ("recordViewHas", Op(I::RecordViewHas)),
     ("recordViewIn", Op(I::RecordViewIn)),
     ("recordViewIs", Op(I::RecordViewIs)),
+    ("recordViewKeys", Op(I::RecordViewKeys)),
+    ("recordViewProxy", Op(I::RecordViewProxy)),
     ("recordViewSet", Op(I::RecordViewSet)),
     ("recordViewSync", Op(I::RecordViewSync)),
     // weak.velt

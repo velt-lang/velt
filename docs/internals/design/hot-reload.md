@@ -68,9 +68,10 @@ operating system checks it only once). The host compiles the program to VIR, JIT
 Cranelift (the object and JIT backends share one module builder), and calls the program's entry
 point directly.
 
-- The runtime is compiled a second time into `velt` as a library (`crates/velt_rt_host`, with
-  `cfg(velt_rt_host)` removing its `main`). It exports a generated symbol table (`ABI_SYMBOLS`),
-  checked against the runtime ABI contracts by a test and registered with the JIT.
+- The program takes mimalloc's functions (std's heap hooks allocate with `velt`'s own global
+  allocator) and the words of std's process statics from `velt`, through a symbol table
+  registered with the JIT (veltc `dev/process_statics.rs`). Everything else it calls is std code
+  compiled with it, or the C library's.
 - The host is a separate process rather than the supervisor itself because runtime panics and
   `exit` end the process, the executor in Velt is process-global with no shutdown, and there are
   process-wide statics (allocator, stdout buffers, panic hook). A crash ends only the host, and

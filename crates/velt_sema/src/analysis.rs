@@ -24,8 +24,10 @@ pub(crate) fn analyze(
     } else {
         analyze_after_bodies(cx);
     }
-    // std's unit alone has no root of its own (`crate::units`).
+    // std's unit alone has no root of its own (`crate::units`). Its aliases nothing used are
+    // checked here, with its unit: a check from it then checks only the app's.
     if cx.units_stage == units::Stage::Std {
+        alias_expand::check_unused_aliases(cx);
         return None;
     }
     // The app's passes ran with std's copy frozen, so a write to std is reported
@@ -134,6 +136,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     });
     timings::pass("absent_fields::check", || absent_fields::check(cx));
     timings::pass("ctor_reads::check", || crate::ctor_reads::check(cx));
+    timings::pass("undefined_tests::strip_unless_needed", || {
+        crate::undefined_tests::strip_unless_needed(cx)
+    });
     timings::pass("fresh_returns::check", || fresh_returns::check(cx));
     timings::pass("generic_override_sites::check", || {
         generic_override_sites::check(cx)

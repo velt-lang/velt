@@ -25,6 +25,7 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
         // inference and its checks run again with them, from the state before inference.
         let saved = super::any_calls::Before::save(cx);
         let groups = settle(cx, &fns);
+        cx.std_catches_grown(&groups);
         super::checks::check_all(cx, &fns, &groups);
         let again = super::any_calls::note(cx, dead, saved.is_some());
         match saved {
@@ -38,6 +39,23 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
 
 /// The error types of `fns` as a fixpoint; the dispatch groups they were found with.
 fn settle(cx: &mut Ctx, fns: &[DefId]) -> super::groups::Groups {
+    let groups = start(cx, fns);
+    // By units, std's functions that the program's proxy traps make throw (`std_trap_callers`),
+    // and then those that call what the program made throw (`std_throw_callers`): a whole-program
+    // check infers them with the program's functions.
+    let mut std_fns = cx.std_trap_callers();
+    loop {
+        fixpoint(cx, fns, &std_fns, &groups);
+        let more = cx.std_throw_callers(&groups, &std_fns);
+        if more.is_empty() {
+            return groups;
+        }
+        std_fns.extend(more);
+    }
+}
+
+/// [`settle`]'s start: the dispatch groups, and the error types written clauses give.
+fn start(cx: &mut Ctx, fns: &[DefId]) -> super::groups::Groups {
     // Built again with everything checking made: the implementations of object literals'
     // interfaces and the conversions between interfaces (`groups.rs`) are made after a first
     // use while checking.
@@ -59,10 +77,15 @@ fn settle(cx: &mut Ctx, fns: &[DefId]) -> super::groups::Groups {
             }
         }
     }
+    groups
+}
+
+/// Grow the error types of `fns`, and of the finished unit's functions `std_fns`, until none
+/// changes.
+fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::groups::Groups) {
     let mut guarded = Guarded::new(cx, fns);
-    // By units, std's functions that the program's proxy traps make throw (`std_trap_callers`).
-    let with_std: Vec<DefId> = fns.iter().copied().chain(cx.std_trap_callers()).collect();
-    let mut work = Worklist::new(cx, &with_std, &groups);
+    let all: Vec<DefId> = fns.iter().chain(std_fns).copied().collect();
+    let mut work = Worklist::new(cx, &all, groups);
     let mut round = 0;
     loop {
         // The functions to evaluate: all of them at first, and all again after the stored
@@ -97,7 +120,6 @@ fn settle(cx: &mut Ctx, fns: &[DefId]) -> super::groups::Groups {
             break;
         }
     }
-    groups
 }
 
 /// The fixpoint's functions whose error type is inferred (no written clause, no dispatch

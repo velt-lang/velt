@@ -72,7 +72,7 @@ impl<'h> Cx<'h> {
             for (i, d) in hir.defs.iter().enumerate() {
                 let name = match d {
                     hir::Def::Fn(f) => f.name.as_str(),
-                    hir::Def::Adt(a) => a.name.as_str(),
+                    hir::Def::Adt(a) if !a.absent => a.name.as_str(),
                     _ => continue,
                 };
                 defs.by_name.entry(name).or_insert(DefId(i as u32));
@@ -149,6 +149,33 @@ impl<'h> Cx<'h> {
                 self.under_second_name(name);
                 None
             }
+        }
+    }
+
+    /// Does `work` have no version for the lock's read mode: the program has no lock set, or it is
+    /// found by its symbol?
+    pub(super) fn has_one_version(&self, work: &super::Work) -> bool {
+        !self.has_lock_set() || self.found_by_symbol(work)
+    }
+
+    /// Is `work` one of the hooks the optimizer finds by their plain symbol (velt_opt
+    /// `heap_calls`: the allocator's, and the ends of the process)? They have one version, also
+    /// in a program with a lock set: none counts an object, and a version of another name
+    /// (`heapAlloc_K`) would not be found, so the program would call the runtime's allocator
+    /// and skip the checking allocator's end.
+    fn found_by_symbol(&self, work: &super::Work) -> bool {
+        const HOOKS: [&str; 5] = [
+            velt_common::std_hook!(heap_alloc),
+            velt_common::std_hook!(heap_realloc),
+            velt_common::std_hook!(heap_free),
+            velt_common::std_hook!(heap_exit),
+            velt_common::std_hook!(process_exit),
+        ];
+        match work {
+            super::Work::Fn(d, targs) if targs.is_empty() => {
+                HOOKS.contains(&self.fn_def(*d).name.as_str())
+            }
+            _ => false,
         }
     }
 

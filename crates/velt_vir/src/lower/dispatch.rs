@@ -39,6 +39,11 @@ impl super::Cx<'_> {
         );
         let mut join: Option<Vec<PassMode>> = None;
         for m in methods {
+            // An implementation of a std module the program doesn't load, which a build by
+            // units lists without its methods (`hir::Def::Absent`): no value has its type.
+            if matches!(self.hir.def(m), hir::Def::Absent) {
+                continue;
+            }
             let f = self.fn_def(m);
             let modes = match f.self_ty {
                 Some(_) => method_modes(f),
@@ -257,7 +262,11 @@ impl FnLower<'_, '_> {
             TyKind::Dyn(iface, iargs) => (
                 self.cx.dyn_modes(iface, slot),
                 self.cx.slot_throws(iface, slot, &iargs),
-                (!margs.is_empty()).then_some((iface, iargs, slot)),
+                // A generic function type's `#call` always has an instantiation table (a
+                // generic closure's, `closure_entries`), also with no type arguments of its own
+                // (a rest parameter its arguments decide, `velt_sema` `resolve::decided_rest`).
+                (!margs.is_empty() || self.cx.is_generic_fn_value(dty))
+                    .then_some((iface, iargs, slot)),
             ),
             _ => ice("interface call on a non-interface receiver"),
         };

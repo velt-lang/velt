@@ -1,0 +1,67 @@
+//! std's object conversions and looks in a check by units (`VELT_UNITS=2`, velt_sema
+//! `object_copies`, #2943): std's check of them keeps them (`units::Summaries::copies`) and the
+//! app's check checks them again with the program's writes and looks, as a whole-program check
+//! does. std's generic code numbers its dynamic conversions among std's own (`Seen::Dynamic`), so
+//! the app's check numbers its own after them; and what std's stage found of the program's own
+//! code (whether it makes proxies, none) is asked again by the app's.
+
+mod no_window;
+mod test_dir;
+
+/// `velt check` of `src`, by units when `units` is set: whether it passed, and its error lines.
+fn check(src: &str, units: bool) -> (bool, Vec<String>) {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["check", "main.velt"])
+        .current_dir(dir.path())
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_DISK")
+        .env_remove("VELT_UNITS_FREEZE")
+        .env_remove("VELT_STD_SUMMARY_EAGER");
+    match units {
+        true => cmd.env("VELT_UNITS", "2"),
+        false => cmd.env_remove("VELT_UNITS"),
+    };
+    let out = cmd.output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+    assert!(!said.contains("panicked"), "units={units}:\n{said}");
+    let errors = (said.lines())
+        .filter(|l| l.contains("error"))
+        .map(str::to_string)
+        .collect();
+    (out.status.success(), errors)
+}
+
+/// Checked by units as by a whole-program check: whether it passes and its errors.
+fn same_both_ways(src: &str, valid: bool) {
+    let whole = check(src, false);
+    let units = check(src, true);
+    assert_eq!(whole.0, valid, "whole-program:\n{src}\n{:?}", whole.1);
+    assert_eq!(whole, units, "{src}");
+}
+
+/// A record written with a `string | symbol` key instantiates std's record code, whose message
+/// text (`keyText`) converts a key of the record's key type to `any`: a look std's check numbered
+/// among std's dynamic conversions. A write through `any` then asks whether a dynamic conversion
+/// may hold the copy `p` made, which read past the app's own list by units and panicked.
+const KEYED: &str = "interface Point { x: number; y: number }\n\nfunction main() {\n  const r: Record<string, number> = {};\n  const k: string | symbol = Math.random() < 2 ? \"a\" : Symbol(\"s\");\n  r[k] = 1;\n  const n = { x: 1, y: 2, name: \"a\" };\n  const p: Point = n;\n  console.log(n.x, p.x);\n  const o: any = { x: 0 };\n  o.x = 5;\n  console.log(o.x, r[\"a\"]);\n}\n";
+
+#[test]
+fn std_s_dynamic_looks_keep_their_numbers_in_the_app_s_check() {
+    same_both_ways(KEYED, true);
+    // The copy converted to `any` and written through it: refused, as by a whole-program check.
+    let written = KEYED.replace("const o: any = { x: 0 };", "const o: any = p;");
+    same_both_ways(&written, false);
+}
+
+/// An object literal with a getter where a fields-only interface is expected is a view of it in
+/// a program that makes proxies (`FnCx::accessor_literal_as`), and so is one cast to such an
+/// interface. std's stage answered "no proxies" for std's code; by units the app's check took
+/// that answer and refused both literals.
+const ACCESSORS: &str = "interface Box { value: number }\n\ninterface Computed { readonly value: number }\n\nfunction wrap(n: number): Box {\n  let v = n;\n  return {\n    get value() {\n      return v;\n    },\n  };\n}\n\nfunction computed(read: () => number): Computed {\n  const obj = {\n    get value(): number {\n      return read();\n    },\n  };\n  return obj as Computed;\n}\n\nfunction main() {\n  const p = new Proxy({ a: 1 }, {});\n  console.log(p.a, wrap(3).value, computed(() => 2).value);\n}\n";
+
+#[test]
+fn whether_the_program_makes_proxies_is_asked_of_the_program() {
+    same_both_ways(ACCESSORS, true);
+}

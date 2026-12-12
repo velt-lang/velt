@@ -109,7 +109,7 @@ pub(super) fn build(
         jit: false,
         // The objects allocate as the program does: through std's hooks (mimalloc), or through
         // std's checking allocator in a build that links a debug runtime, whose state is the
-        // program's (the process static `HEAP_CHECK`). The JIT's and WebAssembly's keep the
+        // program's (the process static `HEAP_CHECK`). WebAssembly's keep the
         // runtime's allocator.
         heap_hooks: heap != ObjectHeap::Runtime,
         heap_checks: heap == ObjectHeap::Checks,

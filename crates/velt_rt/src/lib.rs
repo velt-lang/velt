@@ -10,11 +10,9 @@
 //! functions below.
 #![allow(clippy::missing_safety_doc)]
 
-#[cfg(velt_rt_host)]
-pub mod abi_symbols;
 pub mod build_profile;
 pub mod bytes;
-#[cfg(all(debug_assertions, not(velt_rt_host)))]
+#[cfg(debug_assertions)]
 pub mod debug_alloc;
 pub mod freed;
 pub mod mem;
@@ -29,17 +27,17 @@ type InnerAlloc = mimalloc::MiMalloc;
 #[cfg(not(feature = "mimalloc"))]
 type InnerAlloc = std::alloc::System;
 
-#[cfg(any(not(debug_assertions), velt_rt_host))]
+#[cfg(not(debug_assertions))]
 #[global_allocator]
 static GLOBAL: InnerAlloc = InnerAlloc {};
 
 // The debug runtime linked into programs can check every allocation (`VELT_RT_DEBUG_ALLOC=1`).
-#[cfg(all(debug_assertions, not(velt_rt_host)))]
+#[cfg(debug_assertions)]
 #[global_allocator]
 static GLOBAL: debug_alloc::DebugAlloc<InnerAlloc> =
     debug_alloc::DebugAlloc::new(InnerAlloc {}, &GLOBAL_QUARANTINE);
 
-#[cfg(all(debug_assertions, not(velt_rt_host)))]
+#[cfg(debug_assertions)]
 static GLOBAL_QUARANTINE: debug_alloc::Quarantine = debug_alloc::Quarantine::new();
 
 /// Helpers of the unit tests, under tests/abi/, compiled into the unit-test binary.

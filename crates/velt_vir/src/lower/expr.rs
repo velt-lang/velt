@@ -223,7 +223,7 @@ impl FnLower<'_, '_> {
             // A view chain's test where no view can be (view_options.rs): its other branch.
             K::If { els, cond, .. } if self.no_view_test(cond) => self.expr(els),
             // A test for a rest wrapper where no value is one (closure/rest_unwrap.rs).
-            K::If { els, cond, .. } if self.no_rest_wrappers(cond) => self.expr(els),
+            K::If { els, cond, .. } if self.no_rest_wrappers(cond, e.ty) => self.expr(els),
             // `typeof` of a field no constructor leaves unset (sema type_tests.rs): its own.
             K::If { els, cond, .. } if self.never_left_unset(cond) => self.expr(els),
             K::If { cond, then, els } => self.if_expr(cond, then, els, e.ty),
@@ -310,7 +310,7 @@ impl FnLower<'_, '_> {
     /// element, the length or an iteration of a table reads stored data instead, `table_read`.)
     fn global(&mut self, d: hir::DefId) -> Operand {
         let hir::Def::Global(g) = self.cx.hir.def(d) else {
-            ice("global reference to a non-global")
+            ice(format_args!("global reference to a non-global ({})", d.0))
         };
         if self.cx.hir.unchecked.contains(&d) {
             ice(format_args!(
@@ -332,12 +332,15 @@ impl FnLower<'_, '_> {
         let saved = std::mem::take(&mut self.targs);
         let v = self.consume(&g.init);
         self.targs = saved;
-        if !self.cx.needs_drop(g.ty) {
+        // Its type as the initializer's value has it: anonymous object types canonical (a
+        // `Rw<string>`'s `{ value: T }` at `string` is a written `{ value: string }`, #4728).
+        let gty = self.cx.canon(g.ty);
+        if !self.cx.needs_drop(gty) {
             return v;
         }
-        let vt = self.cx.ty(g.ty);
+        let vt = self.cx.ty(gty);
         let t = self.copy_to_temp(v, vt);
-        self.own_temp(t, g.ty);
+        self.own_temp(t, gty);
         Operand::Copy(Place::local(t))
     }
 

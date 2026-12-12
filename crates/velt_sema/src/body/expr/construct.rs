@@ -54,6 +54,10 @@ impl FnCx<'_, '_> {
             ast::TypeExprKind::Named { args: targs, .. } => Some(&targs[..]),
             _ => None,
         };
+        // `new NativeCallback<F>(closure)` (velt/ffi, #2187 step 5).
+        if let Some(h) = self.native_callback_new(d, targs, args, span) {
+            return h;
+        }
         self.new_class(d, slots, (class.span, targs), args, exp, span)
     }
 
@@ -122,7 +126,7 @@ impl FnCx<'_, '_> {
                     _ => vec![],
                 };
                 crate::body::defaults::param_defaults(self.cx, c);
-                let mut ps = self.cx.fn_info(c).params.clone();
+                let mut ps = self.cx.declared_params(c);
                 for p in &mut ps {
                     p.ty = self.cx.subst(p.ty, &oargs);
                     // An inherited constructor's defaults are in its class's terms too

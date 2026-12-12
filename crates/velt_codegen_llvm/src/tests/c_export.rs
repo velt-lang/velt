@@ -61,16 +61,16 @@ fn an_export_s_calls_abort_when_a_panic_unwinds_into_them() {
             "@__gcc_personality_v0",
             "landingpad { ptr, i32 } cleanup",
         ),
-        // musl links the static runtime, which defines Rust's personality; its kit has no
-        // libgcc, so `__gcc_personality_v0` would be undefined at the link.
+        // The musl kit has no libgcc, so `__gcc_personality_v0` would be undefined at the link:
+        // the module defines its own.
         (
             "x86_64-unknown-linux-musl",
-            "@rust_eh_personality",
+            "@velt_eh_stop_unwind",
             "landingpad { ptr, i32 } cleanup",
         ),
         (
             "aarch64-unknown-linux-musl",
-            "@rust_eh_personality",
+            "@velt_eh_stop_unwind",
             "landingpad { ptr, i32 } cleanup",
         ),
         (
@@ -94,10 +94,11 @@ fn an_export_s_calls_abort_when_a_panic_unwinds_into_them() {
             f.contains(pad) && f.contains("call void @abort()"),
             "{triple}:\n{f}"
         );
-        assert!(
-            ir.contains(&format!("declare i32 {personality}(...)")),
-            "{triple}"
-        );
+        let has = match triple.ends_with("musl") {
+            true => format!("define linkonce_odr hidden i32 {personality}("),
+            false => format!("declare i32 {personality}(...)"),
+        };
+        assert!(ir.contains(&has), "{triple}:\n{ir}");
         assert!(
             ir.contains("declare void @abort() noreturn nounwind"),
             "{triple}"

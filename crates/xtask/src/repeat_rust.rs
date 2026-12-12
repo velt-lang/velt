@@ -39,7 +39,6 @@ pub const CORPUS: &[&str] = &[
     "crates/velt_sema/tests/m2_goldens.rs",
     "crates/velt_sema/tests/m3_goldens.rs",
     "crates/velt_tscompat/tests/oracle.rs",
-    "crates/velt_vir/tests/native.rs",
 ];
 
 /// Whether `path` is a Rust integration test binary `repeat` runs: `crates/<crate>/tests/<name>.rs`
@@ -147,7 +146,7 @@ mod tests {
     #[test]
     fn test_binaries_are_files_directly_in_a_tests_directory() {
         assert!(is_rust_test("crates/veltc/tests/std_scheduler_carry.rs"));
-        assert!(is_rust_test("crates/velt_rt_host/tests/abi_symbols.rs"));
+        assert!(is_rust_test("crates/velt_rt/tests/documented_abi.rs"));
         // Modules of other tests, sources, xtask's own tests and the corpus sweeps are not.
         assert!(!is_rust_test("crates/veltc/tests/common/mod.rs"));
         assert!(!is_rust_test(

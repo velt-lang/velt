@@ -21,6 +21,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use crate::ctx::Ctx;
 use crate::SourceModule;
 
 /// The name of signature `k` of `name`.
@@ -44,6 +45,8 @@ pub(crate) struct Rewritten {
     pub sig_spans: FxHashMap<Span, Span>,
     /// Names of overloaded methods (a method call with one of them may need resolving).
     pub methods: FxHashSet<String>,
+    /// The names among them of std's; `None` when std has no overloads at all.
+    pub std_methods: Option<FxHashSet<String>>,
     /// The implementation parameters signatures pass adapters for (`crate::overload_adapter`).
     pub adapted: FxHashSet<crate::overload_adapter::Adapted>,
 }
@@ -63,9 +66,15 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
         modules: vec![],
         sig_spans: FxHashMap::default(),
         methods: FxHashSet::default(),
+        std_methods: None,
         adapted: FxHashSet::default(),
     };
     for m in modules {
+        // Apart, to tell std's overloaded methods from the program's.
+        let others = std::mem::take(&mut out.methods);
+        if m.is_std && m.ast.items.iter().any(has_overloads) {
+            out.std_methods.get_or_insert_default();
+        }
         let local: FxHashMap<String, usize> = m
             .ast
             .items
@@ -116,10 +125,15 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
             }
             items.push(item);
         }
+        if let Some(std) = out.std_methods.as_mut().filter(|_| m.is_std) {
+            std.extend(out.methods.iter().cloned());
+        }
+        out.methods.extend(others);
         out.modules.push(SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
             is_dependency: m.is_dependency,
+            extra: m.extra,
             file: m.file,
             ast: ast::Module {
                 items,
@@ -134,28 +148,53 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
     Some(out)
 }
 
-/// Can the program's own modules change what [`rewrite`] makes of std's (`units::disk`)? The
-/// overloaded method names are one set for the program, and a class's signatures are found by
-/// its name alone ([`class_overloads`]): so when a module outside std has overloads, or
-/// declares a class of a name std's rewrite looks up ([`std_lookups`]).
-pub(crate) fn reaches_std(modules: &[SourceModule]) -> bool {
+/// Notes in `cx` what [`rewrite`] found: std's alone in std's stage of a check by units
+/// (`units::Stage::Std`), whose unit then serves every program, and the program's with them in
+/// the app's. `facts` are std's when its modules may be stubs (`units::std_facts`).
+pub(crate) fn note(
+    cx: &mut Ctx,
+    found: Option<&Rewritten>,
+    facts: Option<&crate::units::std_facts::StdFacts>,
+) {
+    let names = match found {
+        Some(o) if cx.units_stage == crate::units::Stage::Std => o.std_methods.as_ref(),
+        Some(o) => Some(&o.methods),
+        None => None,
+    };
+    if let Some(names) = names {
+        cx.has_overloads = true;
+        cx.overloaded_methods.extend(names.iter().cloned());
+    }
+    if let Some(f) = facts {
+        cx.has_overloads |= f.has_overloads;
+        cx.overloaded_methods.extend(f.methods.iter().cloned());
+    }
+}
+
+/// Can the program's own modules change what [`rewrite`] makes of std's (`units::disk`)? A
+/// class's signatures are found by its name alone ([`class_overloads`]): so when a module
+/// outside std declares a class of a name std's rewrite looks up ([`std_lookups`]; `lookups`
+/// when std's modules may be stubs, `units::std_facts`). Its overloads don't: a call std makes
+/// takes the signatures of a std function or class, whatever the program's are named.
+pub(crate) fn reaches_std(modules: &[SourceModule], lookups: Option<&FxHashSet<String>>) -> bool {
     fn class(i: &ast::Item) -> Option<&str> {
         match &i.kind {
             ast::ItemKind::Class(d) => Some(d.name.name.as_str()),
             _ => None,
         }
     }
-    let own = || modules.iter().filter(|m| !m.is_std);
-    if own().any(|m| m.ast.items.iter().any(has_overloads)) {
-        return true;
-    }
-    let named: FxHashSet<&str> = own()
+    let named: FxHashSet<&str> = (modules.iter().filter(|m| !m.is_std))
         .flat_map(|m| m.ast.items.iter().filter_map(class))
         .collect();
-    !named.is_empty()
-        && std_lookups(modules)
+    if named.is_empty() {
+        return false;
+    }
+    match lookups {
+        Some(l) => l.iter().any(|n| named.contains(n.as_str())),
+        None => std_lookups(modules)
             .iter()
-            .any(|n| named.contains(n.as_str()))
+            .any(|n| named.contains(n.as_str())),
+    }
 }
 
 /// The class names [`rewrite`] looks up while it rewrites std's modules: along the base chain
@@ -163,7 +202,7 @@ pub(crate) fn reaches_std(modules: &[SourceModule]) -> bool {
 /// visited, the first one std declares no class for included. A program class of any other name
 /// leaves std's rewrite as it is, even when std has a class of that name: the program's entry in
 /// [`Classes`] is only read through a lookup of its name.
-fn std_lookups(modules: &[SourceModule]) -> FxHashSet<String> {
+pub(crate) fn std_lookups(modules: &[SourceModule]) -> FxHashSet<String> {
     let std: Vec<&SourceModule> = modules.iter().filter(|m| m.is_std).collect();
     // A class's bases by name: two std classes of one name may each be the entry a lookup finds,
     // so the walk follows both.
@@ -618,6 +657,7 @@ mod tests {
             path: path.into(),
             is_std,
             is_dependency: false,
+            extra: false,
             file: velt_common::FileId(0),
             ast,
             imports: vec![],
@@ -661,11 +701,11 @@ mod tests {
             ("class Root {}", true),
             (
                 "function f(x: number): number;\nfunction f(x: number): number { return x; }",
-                true,
+                false,
             ),
         ];
         for (src, reaches) in programs {
-            assert_eq!(reaches_std(&modules(Some(src))), reaches, "{src}");
+            assert_eq!(reaches_std(&modules(Some(src)), None), reaches, "{src}");
             // A program it lets through leaves std's rewrite as it is.
             if !reaches {
                 assert_eq!(std_rewritten(Some(src)), alone, "{src}");

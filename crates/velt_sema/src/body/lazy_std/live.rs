@@ -320,7 +320,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
 pub(super) fn step(cx: &mut Ctx) -> Vec<TyId> {
     loop {
         walk_set(cx);
-        if !(demand_hooks(cx) | constructs::demand_gated(cx)) {
+        if !(demand_hooks(cx) | constructs::demand_gated(cx) | super::literal_method::demand(cx)) {
             return std::mem::take(&mut cx.lazy.live.texts);
         }
     }
@@ -369,6 +369,8 @@ fn demand_hooks(cx: &mut Ctx) -> bool {
 /// Check and walk what is live until nothing new is.
 fn walk_set(cx: &mut Ctx) {
     let mut pending = vec![];
+    // The types of the program's own code found to hold no promise.
+    let mut no_promise = FxHashSet::default();
     loop {
         let todo = std::mem::take(&mut cx.lazy.live.todo);
         if todo.is_empty() {
@@ -400,7 +402,9 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             if program_code(cx, d) {
-                w.promises = w.promises || super::share_off::holds_promise(cx, &w.types[start.0..]);
+                w.promises = w.promises
+                    || cx.lazy.live.promises
+                    || super::share_off::holds_promise(cx, &w.types[start.0..], &mut no_promise);
                 constructs::note_program_code(cx, &w, start);
                 super::demand_record_module(cx);
                 let thrown = w.thrown[thrown..].to_vec();
@@ -748,7 +752,9 @@ use roots::{kind_bit, DYNAMIC};
 mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
-pub(crate) use units_walk::{prepare_walk, units_live_set, walks};
+pub(crate) use units_walk::{
+    forget_walk, prepare_walk, units_live_set, walk_throws, walks, UnitsWalked,
+};
 use walk::{walk_def, walk_expr};
 
 #[cfg(test)]

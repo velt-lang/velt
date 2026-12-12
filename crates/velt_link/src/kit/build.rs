@@ -54,7 +54,7 @@ pub struct Options<'a> {
     pub out: &'a Path,
     /// The lld to use (any flavor name; it is run with `-flavor`).
     pub lld: &'a Path,
-    /// musl kits: the runtime built for the target (`libvelt_rt.a`), copied into the kit, where
+    /// musl kits: the runtime built for the target (`libvelt_support.a`), copied into the kit, where
     /// `velt` looks for the runtime of a non-host target.
     pub runtime: Option<&'a Path>,
 }

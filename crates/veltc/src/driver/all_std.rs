@@ -21,6 +21,37 @@ pub(crate) fn with_all_std(
     mut scope: CheckScope,
     opts: &BuildOptions,
 ) -> Result<CheckScope, BuildError> {
+    let (_, files) = target_std_files(opts)?;
+    scope.extra_roots.extend(files);
+    scope.eager_std = true;
+    scope.units = std::env::var_os("VELT_UNITS").is_some();
+    scope.std_stubs = false;
+    Ok(scope)
+}
+
+/// The scope of a check by units or of the oracle's whole-std mode ([`wanted`]): with std as a
+/// unit of its own kept on disk (`VELT_UNITS=2`, `VELT_UNITS_DISK`), the program and the std
+/// it reaches, the rest of std as stubs ([`add_stubs`]) that std's unit on disk serves;
+/// otherwise [`with_all_std`].
+pub(crate) fn for_units(
+    mut scope: CheckScope,
+    opts: &BuildOptions,
+) -> Result<CheckScope, BuildError> {
+    let disk = std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
+        && std::env::var_os("VELT_UNITS_DISK").is_some()
+        && std::env::var_os("VELT_STD_SUMMARY_EAGER").is_none();
+    if !disk {
+        return with_all_std(scope, opts);
+    }
+    scope.eager_std = true;
+    scope.units = true;
+    scope.std_stubs = true;
+    Ok(scope)
+}
+
+/// The std root and std's files a build for `opts`' target uses: every file of the standard
+/// library ([`std_files`]) but the `#name` variants the target does not use.
+fn target_std_files(opts: &BuildOptions) -> Result<(PathBuf, Vec<PathBuf>), BuildError> {
     let std = velt_loader::std_root().ok_or_else(|| {
         BuildError::Failed("cannot find the standard library; set VELT_STD".into())
     })?;
@@ -36,10 +67,115 @@ pub(crate) fn with_all_std(
         let named = |f: &Path| f.file_name().is_some_and(|n| names.contains(n));
         files.retain(|f| !(named(f) && unused.contains(&file_key(f))));
     }
-    scope.extra_roots.extend(files);
-    scope.eager_std = true;
-    scope.units = std::env::var_os("VELT_UNITS").is_some();
-    Ok(scope)
+    Ok((std, files))
+}
+
+/// Load the program: of a scope with [`CheckScope::std_stubs`], with stubs where std's unit on
+/// disk has what the load lacks ([`add_stubs`], `Session::stubbed`), else loaded again with every
+/// std file, numbered as the first load numbered its files.
+pub(crate) fn load(
+    sess: &mut super::Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+) -> Result<velt_loader::Loaded, BuildError> {
+    let before = (sess.diagnostics.len(), sess.sm.files().count());
+    let load = super::load_options(sess.generator_build, opts, scope);
+    let diags = &mut sess.diagnostics;
+    let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
+        .map_err(BuildError::Failed)?;
+    sess.stubbed = scope.std_stubs && add_stubs(sess, scope, &mut loaded)?;
+    velt_sema::set_program_load(None);
+    if sess.stubbed || !scope.std_stubs {
+        return Ok(loaded);
+    }
+    // The load again with all of std resolves re-exports of std's modules that only std modules
+    // this load lacks ask a name of: the modules the program loads are told by this one's.
+    let program_load = (loaded.modules.iter())
+        .map(|m| {
+            (
+                m.path.clone(),
+                m.imports.iter().map(|(s, _)| s.clone()).collect(),
+            )
+        })
+        .collect();
+    velt_sema::set_program_load(Some(program_load));
+    sess.diagnostics.truncate(before.0);
+    let mut sm = velt_common::SourceMap::new();
+    for (_, f) in sess.sm.files().take(before.1) {
+        sm.add(f.path.clone(), f.src.clone());
+    }
+    sess.sm = sm;
+    let all = with_all_std(scope.clone(), opts)?;
+    let load = super::load_options(sess.generator_build, opts, &all);
+    velt_loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
+        .map_err(BuildError::Failed)
+}
+
+/// With [`CheckScope::std_stubs`], a stub for every module of std's unit on disk for this
+/// key of std's sources (`velt_sema::units_std_modules`) that `loaded` lacks: its module path,
+/// `is_std`, and a file of the session with its text (std spans in notes and lowering's line
+/// tables need it), read from std's snapshot without decoding its parse; no items, no imports
+/// (std's unit has its imports). `false` when no unit is kept for the key: the check then loads
+/// all of std.
+pub(crate) fn add_stubs(
+    sess: &mut super::Session,
+    scope: &CheckScope,
+    loaded: &mut velt_loader::Loaded,
+) -> Result<bool, BuildError> {
+    let Some(key) = super::units_key::units_std_key(sess, scope, loaded) else {
+        return Ok(false);
+    };
+    let Some(modules) = velt_sema::units_std_modules(key) else {
+        return Ok(false);
+    };
+    let std = velt_loader::std_root().ok_or_else(|| {
+        BuildError::Failed("cannot find the standard library; set VELT_STD".into())
+    })?;
+    // Each std file by the module it is the file of.
+    let mut file_of: std::collections::HashMap<String, PathBuf> = Default::default();
+    for file in std_files(&std)? {
+        if let Ok(rel) = file.strip_prefix(&std) {
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            let path = format!("std/{}", velt_loader::module_path(&rel));
+            file_of.entry(path).or_insert(file);
+        }
+    }
+    let have: std::collections::HashSet<String> = (loaded.modules.iter())
+        .filter(|m| m.is_std)
+        .map(|m| m.path.clone())
+        .collect();
+    for path in modules {
+        if have.contains(&path) {
+            continue;
+        }
+        // A module no file is of has no stub: std's unit then has a module the load lacks and
+        // is refused, and the check loads all of std.
+        let Some(file) = file_of.remove(&path) else {
+            continue;
+        };
+        // An unreadable file has no stub: std's unit then has a module the load lacks and is
+        // refused, and the check loads all of std, which reports the file.
+        let Ok(src) = loaded.state.read_std_unparsed(&file) else {
+            continue;
+        };
+        let id = sess.sm.add(file, src);
+        loaded.modules.push(velt_sema::SourceModule {
+            path,
+            is_std: true,
+            is_dependency: false,
+            extra: true,
+            file: id,
+            ast: velt_syntax::ast::Module {
+                items: vec![],
+                span: velt_common::Span::new(id, 0, 0),
+                jsx_import_source: None,
+                fn_names: Default::default(),
+            },
+            imports: vec![],
+            jsx_runtime: None,
+        });
+    }
+    Ok(true)
 }
 
 /// Every file of the standard library at `std` (its tests and its import map aside), sorted.

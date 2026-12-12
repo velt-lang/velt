@@ -159,6 +159,7 @@ fn probe_check(
             path: path.to_string(),
             is_std: true,
             is_dependency: false,
+            extra: false,
             file,
             ast,
             imports: vec![],

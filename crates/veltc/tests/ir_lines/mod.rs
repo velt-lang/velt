@@ -1,14 +1,8 @@
-//! The lines of release IR a budget counts, as the budgets were set: a build that links a debug
-//! runtime (what a `velt` built by cargo links, as the tests run), without std's heap hooks. With
-//! them such a build takes std's checking allocator (std/lang/hooks/heap_check*.velt, rt_abi.md
-//! "Memory"), about 8,000 lines a release runtime's build never has, and its fast path inlined
-//! where a block is made or freed; a release runtime's build calls mimalloc there. Its functions
-//! that a build without the hooks still has (the report of a freed string's count, which std's
-//! strings read through it) are left out too, as are heap.velt's start, end and exit.
+//! The lines of release IR a budget counts: those of a release `velt`'s build. The tests run a
+//! debug `velt`, whose programs have std's checking allocator (std/lang/hooks/heap_check*.velt,
+//! rt_abi.md "Memory"), about 8,000 lines: its functions are left out, and heap.velt's start, end
+//! and exit.
 #![allow(dead_code)]
-
-/// `VELT_HEAP_HOOKS` for a build whose IR a budget counts.
-pub const HOOKS: &str = "0";
 
 /// The lines of `ir` (an LLVM module's text) outside the checking allocator's functions.
 pub fn without_checks(ir: &str) -> usize {

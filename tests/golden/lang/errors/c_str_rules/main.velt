@@ -1,0 +1,25 @@
+// `CStr` parameters (#2187 step 5): refused as a result and where the Velt function doesn't take a
+// `string` for it (or a `string | null` for a `CStr | null`, which a function taking a `string`
+// can't take); a `NativeCallback` whose calls may be queued takes one.
+import { CFunction, CStr, CallbackContext, NativeCallback } from "velt/ffi";
+
+type Log = (text: CStr, ctx: CallbackContext) => void;
+type Named = (ctx: CallbackContext) => CStr;
+type Maybe = (text: CStr | null) => i32;
+type Len = (text: CStr) => i32;
+
+function byNumber(n: number): i32 {
+  return 0;
+}
+
+function byText(text: string): i32 {
+  return text.length as i32;
+}
+
+function main() {
+  const a = new NativeCallback<Log>((text) => {});
+  const b: CFunction<Named> | null = null;
+  const c: CFunction<Maybe> = byText;
+  const d: CFunction<Len> = byNumber;
+  console.log(a, b, c, d);
+}

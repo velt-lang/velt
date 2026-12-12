@@ -649,7 +649,7 @@ fn install_sh_installs_a_dist_directory_as_a_version() {
             dir.join("bin/velt-launcher"),
         )
         .unwrap();
-        std::fs::write(dir.join("lib/libvelt_rt.a"), b"!<arch>\n").unwrap();
+        std::fs::write(dir.join("lib/libvelt_support.a"), b"!<arch>\n").unwrap();
         std::fs::write(dir.join("std/VERSION"), version).unwrap();
         dir
     };

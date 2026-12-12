@@ -80,6 +80,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyReflectInfo
         | I::AnyReflectCount
         | I::AnyReflectName
+        | I::AnyReflectOptional
         | I::AnyToNumber
         | I::AnyStrictEq
         | I::AnyLooseEq
@@ -104,12 +105,15 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ExportedAddress
         | I::CFunctionOf
         | I::CFunctionCall
+        | I::NativeCallbackTrampoline
+        | I::NativeCallbackDrain
         | I::Exit
         | I::Panic
         | I::ArrayWithCapacity
         | I::ArrayZeroed
         | I::ArrayLen
         | I::SpreadLen
+        | I::MayBeUndefined
         | I::ArrayPush
         | I::ArrayPop
         | I::ArraySwap
@@ -174,6 +178,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::MayHoldPrimitive
         | I::AnyMethodCalled
         | I::AnyIsList
+        | I::AnyProxyTarget
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed
@@ -198,6 +203,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::SourceLocation
         | I::PromiseWiden
         | I::PromiseSame
+        | I::PromiseLazy
         | I::PerfNow
         | I::IsTypedProxy
         | I::DateNow
@@ -251,7 +257,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::RecordViewIn
         | I::RecordViewSet
         | I::RecordViewDelete
-        | I::RecordViewFlush => false,
+        | I::RecordViewKeys | I::RecordViewProxy => false,
         I::StrWord0 | I::StrWord1 | I::StrWord2 | I::StrDataAddress | I::StrAt => false,
     }
 }

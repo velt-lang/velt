@@ -115,6 +115,29 @@ impl Ctx<'_> {
         }
     }
 
+    /// Does the program load std's definition `d`? In the app's stage of a check by units, whose
+    /// unit of std holds every std module, not one of a module only that loads
+    /// ([`crate::SourceModule::extra`]): a program that names no `Proxy` has none.
+    pub(crate) fn loads_def(&self, d: DefId) -> bool {
+        if self.units_stage != crate::units::Stage::App || d.0 >= self.unit_base {
+            return true;
+        }
+        match self.unit_sums.places.get(d.0 as usize) {
+            Some(&(_, m)) if m != crate::units::NO_MODULE => !self.modules[m as usize].extra,
+            _ => true,
+        }
+    }
+
+    /// Does the program load std's class `name` ([`Self::prelude_adt`], [`Self::loads_def`])?
+    pub(crate) fn loads_adt(&self, name: &str) -> bool {
+        self.prelude_adt(name).is_some_and(|d| self.loads_def(d))
+    }
+
+    /// Does the program load std's function `name` ([`Self::prelude_fn`], [`Self::loads_def`])?
+    pub(crate) fn loads_fn(&self, name: &str) -> bool {
+        self.prelude_fn(name).is_some_and(|d| self.loads_def(d))
+    }
+
     /// The function of table row `hook` (velt_common `std_hooks`) a call sema writes calls, its
     /// module demanded where the check can load: `None` where it cannot be had. A check with a
     /// loader that lacks it reports an internal error (#2197: a hook the compiler calls is always

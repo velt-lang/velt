@@ -77,6 +77,7 @@ pub mod ty {
         IoStatus,
         Iterable,
         IteratorHelper,
+        NativeCallback,
         Map,
         MapIterator,
         ObjectPrototype,
@@ -86,7 +87,8 @@ pub mod ty {
         RegExp,
         RegExpMatch,
         Set,
-        SetIterator
+        SetIterator,
+        ThisFn
     );
     pub struct Array<E>(PhantomData<E>);
     pub struct OrNull<E>(PhantomData<E>);

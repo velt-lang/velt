@@ -29,15 +29,22 @@ pub(super) fn sema_stage(
     loop {
         let diags_before = sess.diagnostics.len();
         let (hir, refused) = sema_once(sess, opts, &scope, loaded);
+        // A check with stubs of std's modules that std's unit on disk could not serve: checked
+        // again with all of std (which keeps the unit for the next check).
+        let whole_std = sess.stubbed && velt_sema::take_stubs_refused();
         let fresh: Vec<String> = (refused.into_iter())
             .filter(|p| !scope.preload.contains(p))
             .collect();
-        if fresh.is_empty() {
+        if fresh.is_empty() && !whole_std {
             return finish_sema(sess, opts, hir);
         }
         // What the thrown-away check reported, or kept, is not the program's.
         sess.diagnostics.truncate(diags_before);
         sess.pending_kept = None;
+        if whole_std {
+            let all = super::all_std::with_all_std(scope.as_ref().clone(), opts)?;
+            *scope.to_mut() = all;
+        }
         scope.to_mut().preload.extend(fresh);
         // The load again numbers its files as the first one did: what the check makes without a
         // file of its own (`Span::DUMMY`, file 0) stays in the first std module.
@@ -67,6 +74,7 @@ fn sema_once(
         native_executor: native_executor(opts),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
+        std_stubs: sess.stubbed,
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;

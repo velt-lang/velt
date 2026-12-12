@@ -14,7 +14,7 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 
 /// A program that loads every module defining a hook: the prelude loads `velt/lang/hooks`, and
 /// the others come with what they implement (`Proxy`, `Set`, `Uint8Array`, `RegExp`, `JSON`; the globals
-/// velt/lang/this_fn, velt/lang/record/reflect, velt/lang/hooks/any_record, tuple_elements and
+/// velt/lang/this_fn with its declared values, velt/lang/record/reflect, velt/lang/hooks/any_record, tuple_elements and
 /// velt/lang/hooks/number_float, which the driver's loader adds for what a module uses, and this
 /// test's loader does not). velt/lang/hooks/number_text comes with the prelude; imported here,
 /// its float hooks, which are checked on demand, are checked too. velt/lang/hooks/sched (the
@@ -24,13 +24,15 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 /// (velt/lang/hooks/sched_cells) only by a debug compiler's. Its `main` uses a closure as a value,
 /// as every program that calls an iterator helper does ([`ITERATION`]): without one, std's helper
 /// modules checked up front fail the exclusive-access check (#4399).
-const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/record/reflect\";\n\
+const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_fn/declared\";\n\
+    import \"velt/lang/record/reflect\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
     import \"velt/lang/hooks/number_float\";\nimport \"velt/host\";\n\
     import \"velt/lang/hooks/tuple_elements\";\n\
     import \"velt/test/registry\";\nimport \"velt/test/run\";\nimport \"velt/host/promise\";\n\
     import \"velt/ffi/ptr\";\nimport \"velt/ffi/str_bytes\";\nimport \"velt/ffi/c_string\";\n\
-    import \"velt/ffi/export\";\n\
+    import \"velt/ffi/export\";\nimport \"velt/ffi/c_function\";\n\
+    import \"velt/ffi/native_callback\";\nimport \"velt/ffi/c_str\";\n\
     import \"velt/lang/hooks/locale_compare\";\nimport \"velt/lang/hooks/sched\";\n\
     import \"velt/lang/hooks/locale_case\";\n\
     import \"velt/lang/hooks/clock\";\n\
@@ -435,7 +437,7 @@ fn every_hook_resolves_with_its_signature() {
 /// Lazy std checks the lowered hooks of the values a program has: lowering calls them
 /// (`velt_common` `hook_sig.rs`). This program holds an `any`, arrays and functions, and has no
 /// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection, no
-/// `RwLock`, no tuple converted to or from `any` and
+/// `RwLock`, no tuple converted to or from `any`, no `NativeCallback` and
 /// no `get message()` on an error class, which the unchecked hooks wait for. Its `any` may hold a float, so the float writers are
 /// checked (`TextFloat`).
 #[test]
@@ -471,6 +473,14 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // (`Construct::ErrorMessage`).
             "error_message",
             "host_ref_handle",
+            // velt/ffi's callback slots: a `NativeCallback` (`Construct::NativeCallback`).
+            "ffi_callback_enter",
+            "ffi_callback_queue",
+            "ffi_callback_bytes",
+            "ffi_callback_leave",
+            "ffi_callback_publish",
+            // A thunk's wait for output (`Construct::CFunction`, `NativeCallback`).
+            "await_output",
             "class_object",
             "class_object_statics",
             "rw_read",
@@ -701,7 +711,8 @@ fn a_walk_through_any_missing_from_its_module_is_an_ice() {
 
 /// A prelude function sema calls by role (a row of `prelude_hooks.rs`) missing from its module
 /// is an internal error, not a program that builds without it and fails at run time (a replacer
-/// returning `any`) or a user error (`BigInt(10) < 11`'s mismatched types): `jsonReplacerOfAny`,
+/// returning `any`) or a user error (`BigInt(10) < 11`'s mismatched types):
+/// `jsonStringifyReplacedAnySpaced`,
 /// `bigIntCompareNumber` and `consoleNumber` renamed in std.
 #[test]
 fn a_prelude_function_sema_calls_missing_is_an_ice() {
@@ -714,7 +725,10 @@ fn a_prelude_function_sema_calls_missing_is_an_ice() {
     let err = check_renamed(
         &src,
         &[
-            ("std/prelude/json/layout", "function jsonReplacerOfAny("),
+            (
+                "std/prelude/json/this_walk",
+                "function jsonStringifyReplacedAnySpaced<",
+            ),
             (
                 "std/prelude/bigint/convert",
                 "function bigIntCompareNumber(",
@@ -722,7 +736,11 @@ fn a_prelude_function_sema_calls_missing_is_an_ice() {
             ("std/prelude/console_format", "function consoleNumber("),
         ],
     );
-    for hook in ["jsonReplacerOfAny", "bigIntCompareNumber", "consoleNumber"] {
+    for hook in [
+        "jsonStringifyReplacedAnySpaced",
+        "bigIntCompareNumber",
+        "consoleNumber",
+    ] {
         assert!(
             err.contains(&format!("ICE: std's `{hook}`")),
             "no internal error for the missing `{hook}`:\n{err}"

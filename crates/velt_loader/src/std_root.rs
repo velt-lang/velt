@@ -78,10 +78,10 @@ pub fn prelude_files(std_root: &Path) -> Result<Vec<PathBuf>, String> {
             index.display()
         )
     })?;
-    let mut order =
+    let order =
         std_modules::prelude_order(&src).map_err(|e| format!("`{}`, {e}", index.display()))?;
-    // The modules loaded on use (#2248), after the rest: still loaded up front, until the
-    // loader loads them on use. A std without the list has none.
+    // The modules loaded on use (#2248), which the conditional globals load
+    // ([`crate::globals`]). A std without the list has none.
     let on_use = std_root.join(std_modules::PRELUDE_ON_USE);
     if let Ok(src) = vpm::probe::read_to_string(&on_use) {
         let listed =
@@ -93,7 +93,6 @@ pub fn prelude_files(std_root: &Path) -> Result<Vec<PathBuf>, String> {
                 index.display()
             ));
         }
-        order.extend(listed);
     }
     Ok(order
         .into_iter()
@@ -134,10 +133,10 @@ mod tests {
         assert!(err.contains("line 1: expected `import"), "{err}");
     }
 
-    /// The modules loaded on use (#2248) come after the index's, still loaded up front; one
-    /// listed in both lists is an error.
+    /// The modules loaded on use (#2248) are not loaded up front; one listed in both lists is an
+    /// error.
     #[test]
-    fn lists_the_modules_loaded_on_use_after_the_rest() {
+    fn leaves_out_the_modules_loaded_on_use() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("prelude");
         std::fs::create_dir_all(&dir).unwrap();
@@ -148,7 +147,7 @@ mod tests {
         std::fs::write(dir.join("on_use.velt"), "// On use.\nimport \"./c\";\n").unwrap();
         assert_eq!(
             prelude_files(tmp.path()).unwrap(),
-            [dir.join("b.velt"), dir.join("a.velt"), dir.join("c.velt")]
+            [dir.join("b.velt"), dir.join("a.velt")]
         );
         std::fs::write(dir.join("on_use.velt"), "import \"./a\";\n").unwrap();
         let err = prelude_files(tmp.path()).unwrap_err();

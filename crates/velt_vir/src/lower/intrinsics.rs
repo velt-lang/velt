@@ -23,6 +23,10 @@ impl FnLower<'_, '_> {
             }
             return self.intrinsic(I::ArrayLen, &args[..1], ty);
         }
+        // Whether an array is the `undefined` box (undefined_array.rs).
+        if let (I::MayBeUndefined, [a]) = (i, args) {
+            return self.maybe_undefined(a);
+        }
         // A method of a field a constructor may leave unset (`x.a.push(1)`, unset_reads.rs).
         if let Some(a) = args.first() {
             self.note_intrinsic_use(i, a);
@@ -96,6 +100,8 @@ impl FnLower<'_, '_> {
             (I::PtrRead, [p, i]) => self.ptr_read(p, i, ty),
             (I::CFunctionOf, [f]) => self.c_function_of(f, ty),
             (I::CFunctionCall, all) => self.c_function_call(all, ty),
+            (I::NativeCallbackTrampoline, [c, k]) => self.native_callback_entry(c, k, false),
+            (I::NativeCallbackDrain, [c, k]) => self.native_callback_entry(c, k, true),
             (I::PtrWrite, [p, i, v]) => self.ptr_write(p, i, v),
             (I::CArrived, [v]) => self.c_arrived(v, ty),
             (I::FutPoll, [f, cx]) => self.fut_intrinsic(f, Some(cx)),
@@ -501,6 +507,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(fact), Ty::Bool)
             }
             (I::AnyIsList, [a]) => self.any_is_list(a),
+            (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NoteStdUse, [name]) => {
                 if let hir::ExprKind::Lit(hir::Lit::Str(n)) = &name.kind {
@@ -552,6 +559,9 @@ impl FnLower<'_, '_> {
             }
             (I::AnyReflectName, [a, i]) => {
                 self.any_reflect(a, super::any_reflect::OP_NAME, Some(i), ty)
+            }
+            (I::AnyReflectOptional, [a, i]) => {
+                self.any_reflect(a, super::any_reflect::OP_OPTIONAL, Some(i), ty)
             }
             (I::AnyReflectValue, [a, i]) => {
                 self.any_reflect(a, super::any_reflect::OP_VALUE, Some(i), ty)
@@ -626,6 +636,7 @@ impl FnLower<'_, '_> {
             (
                 I::Spawn
                 | I::SpawnHandled
+                | I::PromiseLazy
                 | I::Sleep
                 | I::YieldNow
                 | I::PromiseAll
@@ -654,7 +665,8 @@ impl FnLower<'_, '_> {
                 | I::RecordViewIn
                 | I::RecordViewSet
                 | I::RecordViewDelete
-                | I::RecordViewFlush,
+                | I::RecordViewKeys
+                | I::RecordViewProxy,
                 _,
             ) => self.record_view_intrinsic(i, args, ty),
             (

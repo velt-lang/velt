@@ -59,8 +59,8 @@ impl FnLower<'_, '_> {
             return None;
         }
         let hir = self.cx.hir;
-        let d =
-            (hir.defs.iter()).position(|d| matches!(d, hir::Def::Adt(a) if a.name == BIGINT))?;
+        let d = (hir.defs.iter())
+            .position(|d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == BIGINT))?;
         let imp = hir.any_impl?;
         let t = self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![]));
         let bdesc = self.vtable_addr(VtableKey::Impl(imp, t));

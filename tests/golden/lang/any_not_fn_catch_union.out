@@ -1,0 +1,6 @@
+TypeError: o.missing is not a function
+silent caught
+kinds false true
+message o.other is not a function
+boom first true Error: first
+end

@@ -273,6 +273,19 @@ const ALWAYS: &[&str] = &[
     // An array and a generator as `Iterable` through `any`: the conversion's types were compared
     // in the order of their ids, which swapped two layouts with std up front (#4625, #4551).
     "std/any_as_iterable.velt",
+    // A replacer returning `any` without `Function` in the program: the walk's module
+    // (std/prelude/json/this_walk) was refused to the demand with std up front.
+    "std/json_replacer_ancestors.velt",
+    // An object literal's method read as a value, whose hook's module a check demands: with std
+    // up front it was not served (#4678).
+    "lang/any_literal_this_value.velt",
+    "lang/any_literal_this_value_generic.velt",
+    "lang/any_literal_this_value_identity.velt",
+    "lang/any_literal_this_value_throws.velt",
+    // Views of objects, which demand `Proxy`'s module: with std up front it was not served, so
+    // the program had no views (and one with an interface's field written failed to build).
+    "lang/object_view_reads_whole.velt",
+    "lang/any_object_iface_write_view.velt",
 ];
 
 #[test]

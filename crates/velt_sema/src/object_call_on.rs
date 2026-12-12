@@ -26,7 +26,7 @@ impl Ctx<'_> {
     /// Can a `Function` field fill method `m` (whose interface arguments and implementor are
     /// `full`) through `callOn` (module docs)?
     pub(crate) fn call_on_fills(&mut self, m: &IfaceMethod, full: &[TyId]) -> bool {
-        if self.prelude_fn(velt_common::std_hook!(call_on)).is_none() || self.any.is_none() {
+        if !self.loads_fn(velt_common::std_hook!(call_on)) || self.any.is_none() {
             return false;
         }
         for p in &m.params {

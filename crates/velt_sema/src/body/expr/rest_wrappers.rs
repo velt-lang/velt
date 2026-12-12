@@ -103,8 +103,9 @@ impl FnCx<'_, '_> {
     /// Does a conversion of a function of type `from` to `exp` test for a rest wrapper
     /// ([`Self::unwrapping_adapter`]): `(q…) => R` to `(p…) => R2`, taking more parameters,
     /// none of which a call may leave out (a rest array would hold an `undefined` where Node's
-    /// is shorter)?
-    pub(super) fn unwraps_rest(&self, from: TyId, exp: TyId) -> bool {
+    /// is shorter), and each of which the rest array can hold (a `Request`, which holds a lock,
+    /// converts to no `unknown`)?
+    pub(super) fn unwraps_rest(&mut self, from: TyId, exp: TyId) -> bool {
         let (
             TyKind::FnPtr {
                 params: own,
@@ -121,18 +122,25 @@ impl FnCx<'_, '_> {
             return false;
         };
         // An interface adapter borrows a function parameter in place (`adapt_fn_as`).
-        !self.adapting
+        let tests = !self.adapting
             && self.settled(from)
             && self.settled(exp)
             && self.cx.any.is_some()
             && own.len() < params.len()
-            && !params.iter().any(|p| self.may_be_absent(*p))
+            && !params.iter().any(|p| self.may_be_absent(*p));
+        tests && params.clone().into_iter().all(|p| self.packs(p))
+    }
+
+    /// Does an argument of type `p` convert to `unknown`, an element of a rest array?
+    pub(super) fn packs(&mut self, p: TyId) -> bool {
+        self.cx.dynamic(p).is_some()
+            || (self.cx.rest_holds(p) && self.takes_static(Dynamic::Unknown, p))
     }
 
     /// Does a conversion of a function of type `from` to `exp` keep a rest wrapper one
     /// ([`Self::unwrapping_adapter`]), or test for one ([`Self::unwraps_rest`])? `() => R` to
     /// another `() => R2` keeps it: a rest wrapper of the converted rest function.
-    pub(super) fn adapts_rest(&self, from: TyId, exp: TyId) -> bool {
+    pub(super) fn adapts_rest(&mut self, from: TyId, exp: TyId) -> bool {
         if self.unwraps_rest(from, exp) {
             return true;
         }

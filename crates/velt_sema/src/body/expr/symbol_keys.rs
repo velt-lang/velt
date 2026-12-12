@@ -246,8 +246,12 @@ impl FnCx<'_, '_> {
                 found.push((Presence::No, vec![]));
                 continue;
             }
-            match self.in_test(m, &key, lhs.span, true) {
+            // Under a condition that is `false` while compiling, a "cannot tell" is no error: the
+            // test never runs (`dead_code.rs`).
+            let dead = self.in_dead_code();
+            match self.in_test(m, &key, lhs.span, !dead) {
                 Some(p) => found.push(p),
+                None if dead => return self.bool_lit_at(false, span),
                 None => return self.error_expr(span),
             }
         }

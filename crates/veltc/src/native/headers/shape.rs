@@ -183,8 +183,22 @@ pub(super) fn short_name(name: &str) -> String {
 /// What a value of type `t` passes by value (a parameter or the result of a `CFunction`'s `F`):
 /// a number, `bool` or a pointer.
 fn value_shape(p: &hir::Program, t: TyId) -> Shape {
+    if is_c_str(p, t) {
+        return Shape::Text;
+    }
     match scalar_of(p, t) {
         Some(s) => Shape::Scalar(s),
         None => Shape::Ptr(pointee_of_ptr(p, t)),
+    }
+}
+
+/// Is `t` velt/ffi's `CStr` (`Ptr<CStrTarget>`), or `CStr | null`: a `const char *` C passes to
+/// a callback?
+fn is_c_str(p: &hir::Program, t: TyId) -> bool {
+    match p.types.kind(t) {
+        TyKind::Option(inner, _) => is_c_str(p, *inner),
+        TyKind::Ptr(inner) => matches!(p.types.kind(*inner), TyKind::Adt(d, _)
+            if matches!(p.def(*d), Def::Adt(a) if a.name == velt_common::std_item!(ffi_c_str, "CStrTarget"))),
+        _ => false,
     }
 }

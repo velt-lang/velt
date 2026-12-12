@@ -586,10 +586,14 @@ fn args_of(cx: &mut Ctx, d: DefId) -> Vec<TyId> {
 
 impl Ctx<'_> {
     /// A member of an `any` is read or called: lowering adds the member slots
-    /// (`Program::dyn_members`).
-    pub(crate) fn note_dyn_members(&mut self) {
+    /// (`Program::dyn_members`). `by`: the function whose body does; std's unit notes it, for
+    /// the app's stage (`Summaries::member_readers`).
+    pub(crate) fn note_dyn_members(&mut self, by: Option<DefId>) {
         if let Some(a) = &mut self.any {
             a.members = true;
+        }
+        if self.units_stage == crate::units::Stage::Std {
+            self.unit_sums.member_readers.note(by);
         }
     }
 

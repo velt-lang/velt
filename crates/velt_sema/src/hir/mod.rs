@@ -530,6 +530,9 @@ pub struct AdtDef {
     /// over classes: which C bindings std has loaded doesn't change a program's classes (#4125).
     /// Kind `Class`. Additive.
     pub c_type: bool,
+    /// By units, a class of a std module the program does not load: a type without values or
+    /// code, which lowering does not find by name. Additive.
+    pub absent: bool,
     /// Some field (own or inherited) is `private` or an ES private field (`#x`, whose name keeps
     /// the `#`). `JSON.parse` cannot build such a type: decoding does not run the constructor,
     /// and could forge the runtime handles std types keep in private fields.
