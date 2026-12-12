@@ -10,6 +10,7 @@
 
 use super::operand::proj;
 use super::{cint, ice, FnLower, ScopeKind};
+use crate::vir::Terminator;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::{self, TyId, TyKind};
 
@@ -130,6 +131,31 @@ impl FnLower<'_, '_> {
         self.switch_to(yes);
         on_frozen(self);
         self.switch_to(no);
+    }
+
+    /// A write through `any` of the field named by the string at address `key` of a frozen
+    /// object (any_set_site.rs, record_view.rs): Node's `TypeError: Cannot assign to read only
+    /// property 'f' of object '#<Object>'`, a runtime fault as `frozen_fault`'s: thrown to the
+    /// `catch` of this function that takes it, else Node's `Uncaught TypeError: …` report. Ends the
+    /// block.
+    pub(super) fn frozen_key_fault(&mut self, key: &Operand) {
+        const BEFORE: &str = "Cannot assign to read only property '";
+        const AFTER: &str = "' of object '#<Object>'";
+        if self.dead() || self.throw_type_error_key(BEFORE, key, AFTER) {
+            return;
+        }
+        self.record_throw_loc();
+        let key = key.clone();
+        self.report_uncaught_with(|lw, buf| {
+            lw.push_text(buf, "TypeError: ");
+            lw.push_text(buf, BEFORE);
+            lw.push_str(buf, key);
+            lw.push_text(buf, AFTER);
+        });
+        self.exit_uncaught();
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
     }
 
     /// Release one reference to the counted object `p` of a freezable type: `last` runs when it

@@ -7,7 +7,6 @@ use super::any::{TAG_NUMBER, TAG_STRING};
 use super::any_member::{NullKey, ST_OK};
 use super::any_proxy::ProxyKey;
 use super::any_set::{SLOT_SET, SLOT_SET_INDEX, ST_FROZEN, ST_MISSING};
-use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -169,7 +168,7 @@ impl FnLower<'_, '_> {
         self.switch_to(bad);
         self.any_threw_check(&st, &vp, true);
         // A field of a frozen object (#2623): Node's `TypeError`, a runtime fault a `catch` of
-        // this function takes (frozen_mark.rs `frozen_fault`).
+        // this function takes (frozen_mark.rs `frozen_key_fault`).
         if let (Some(k), false) = (k, self.cx.hir.freezable.is_empty()) {
             let frozen = self.rvalue_temp(
                 Ty::Bool,
@@ -178,11 +177,7 @@ impl FnLower<'_, '_> {
             let (fz, rest) = (self.new_block(), self.new_block());
             self.branch(frozen, fz, rest);
             self.switch_to(fz);
-            let name = ty::Str::arg(k.clone());
-            hooks::frozen_write_error(self, name).emit_fault(self);
-            if !self.dead() {
-                self.goto(good);
-            }
+            self.frozen_key_fault(k);
             self.switch_to(rest);
         }
         let missing = self.rvalue_temp(

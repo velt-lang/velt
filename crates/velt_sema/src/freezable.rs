@@ -61,15 +61,6 @@ impl Ctx<'_> {
         self.objects.frozen_keys.contains(&key)
     }
 
-    /// A write through `any` or a record view in the program's code, in a round with freezable
-    /// types: the module of the errors such a write throws, which lowering calls from the write's
-    /// call site when the write glue finds the object frozen (`velt_vir` `any_set_site.rs`).
-    pub(crate) fn frozen_dynamic_write(&mut self) {
-        if !self.objects.frozen_keys.is_empty() {
-            self.demand_std(velt_common::std_module!(lang_hooks_frozen));
-        }
-    }
-
     /// Can values of `t` carry a frozen mark: an object type (module docs)?
     pub(crate) fn may_be_freezable(&mut self, t: TyId) -> bool {
         let t = self.ty.opt_payload(t).unwrap_or(t);

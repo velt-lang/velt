@@ -16,7 +16,7 @@
 //! add it), or `ST_THREW`: in a program whose calls through `any` throw, a setter threw, and
 //! its error is boxed into `*v` (any_threw.rs), which the write site routes as a call's, or
 //! `ST_FROZEN`: the field is one of a frozen object's (a freezable type's mark, frozen_mark.rs),
-//! left as it was, and the write site throws Node's `TypeError` (`frozenWriteError`, a runtime
+//! left as it was, and the write site throws Node's `TypeError` (`frozen_key_fault`, a runtime
 //! fault a `catch` of that function takes). A getter without a setter stops in the slot itself with Node's `TypeError`.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`

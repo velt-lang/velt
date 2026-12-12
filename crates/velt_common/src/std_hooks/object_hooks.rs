@@ -44,8 +44,7 @@ macro_rules! with_object_hooks {
 
             // frozen.velt: a write to a field of a frozen object (`Object.freeze`), on demand.
             /// A write to a field of a frozen object: Node's `TypeError` of a strict-mode write.
-            /// Also called by a write through `any` whose glue found the object frozen (`velt_vir` `any_set_site.rs`).
-            frozen_write_error => lang_hooks_frozen, "frozenWriteError", sig((&string) -> void throws TypeError), lowered;
+            frozen_write_error => lang_hooks_frozen, "frozenWriteError", sig((&string) -> void throws TypeError);
             /// `Object.defineProperty` of a frozen object's field: Node's `TypeError`.
             frozen_define_error => lang_hooks_frozen, "frozenDefineError", sig((&string) -> void throws TypeError);
             /// A write adding an absent optional field to a frozen object: Node's `TypeError`.

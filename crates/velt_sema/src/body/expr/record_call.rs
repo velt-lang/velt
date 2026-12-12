@@ -120,7 +120,6 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std {
             return;
         }
-        self.cx.frozen_dynamic_write();
         let write = crate::object_copies::Write {
             ty: None,
             name,

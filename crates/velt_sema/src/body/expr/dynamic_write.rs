@@ -474,7 +474,6 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std {
             return;
         }
-        self.cx.frozen_dynamic_write();
         self.cx
             .object_copies
             .writes

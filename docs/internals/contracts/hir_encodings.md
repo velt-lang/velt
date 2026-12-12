@@ -933,7 +933,7 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   call through `any` that holds no function (#1422). A write through `any` (`AnySet`), or through
   a record view of an object an `any` holds (`RecordViewSet`), reaches a freezable type's object
   through its write glue, which tests the mark too: the field is left as it was and the write's
-  call site calls `frozenWriteError` the same way (a type a program writes only that way is
+  call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
   freezable too).
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.

@@ -233,7 +233,7 @@ impl FnLower<'_, '_> {
                         // The rest, out of line (`view_set_slow_body`).
                         self.switch_to(slow);
                         if let Some(st) = &st {
-                            self.view_frozen_field(st, &kp, &v, join);
+                            self.view_frozen_field(st, &kp, &v);
                         }
                         let status = match st {
                             Some(st) => self.rvalue_temp(Ty::I32, Rvalue::Cast(st, Ty::I32)),
@@ -394,10 +394,9 @@ impl FnLower<'_, '_> {
     }
 
     /// A view's write the source refused as a field of a frozen object (`ST_FROZEN_FIELD`,
-    /// #2623): the `any` at `v` dropped, Node's `TypeError` thrown here, a runtime fault a `catch`
-    /// of this function takes (frozen_mark.rs `frozen_fault`). Goes on in the block of any other
-    /// status.
-    fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand, join: BlockId) {
+    /// #2623): the `any` at `v` dropped, Node's `TypeError` thrown here (frozen_mark.rs
+    /// `frozen_key_fault`). Goes on in the block of any other status.
+    fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand) {
         if self.cx.hir.freezable.is_empty() {
             return;
         }
@@ -410,11 +409,8 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         let vp = proj(&self.operand_place(v.clone(), Ty::Ptr), Proj::Deref(avt));
         self.drop_glue(vp, any);
-        let name = ty::Str::arg(self.addr(kp.clone()));
-        hooks::frozen_write_error(self, name).emit_fault(self);
-        if !self.dead() {
-            self.goto(join);
-        }
+        let key = self.addr(kp.clone());
+        self.frozen_key_fault(&key);
         self.switch_to(rest);
     }
 
