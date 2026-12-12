@@ -268,10 +268,16 @@ impl Ctx<'_> {
         if !same.is_empty() {
             return same;
         }
-        let value_of = (typed.iter())
-            .find(|&&(_, g)| self.site_matches(g, used_as, 0) || self.instance_of_site(g, used_as));
-        if let Some(&(s, _)) = value_of {
-            return vec![s];
+        // Every one of them: sites written alike can't be told apart by type (a conversion's
+        // adapters for a call signature and for a method's result, #4823).
+        let value_of: Vec<Span> = (typed.iter())
+            .filter(|&&(_, g)| {
+                self.site_matches(g, used_as, 0) || self.instance_of_site(g, used_as)
+            })
+            .map(|&(s, _)| s)
+            .collect();
+        if !value_of.is_empty() {
+            return value_of;
         }
         let taken = (typed.iter()).find(|&&(_, g)| self.site_accepts(g, used_as));
         taken.map(|&(s, _)| s).into_iter().collect()
@@ -672,6 +678,39 @@ mod tests {
         assert_eq!(cx.earlier_closure_sites(at(300), used), []);
         (cx.fn_sites.seeds.closure_targets).insert(closures, vec![setup]);
         assert_eq!(cx.earlier_closure_sites(closures, used), []);
+    }
+
+    /// Two sites written alike (`(...args: A) => R | Promise<R>` as an interface's call
+    /// signature and as its method's result): a conversion's adapter at their shared span, of
+    /// a type that is an instance of both, throws into both, since its type can't tell which is
+    /// its own (sigx's `ServerFnDataRef`, #4823). Only the first got its errors, and the other's
+    /// set never grew.
+    #[test]
+    fn an_adapter_of_sites_written_alike_throws_into_each_of_them() {
+        let mut cx = Ctx::new(&[], 0);
+        let ty = &mut cx.ty;
+        let (a, r) = (ty.intern(TyKind::Param(0)), ty.intern(TyKind::Param(1)));
+        let (never, f64_) = (ty.never, ty.f64);
+        let written = ty.intern(TyKind::FnPtr {
+            params: vec![a],
+            ret: r,
+            throws: never,
+            rest: true,
+        });
+        let used = ty.intern(TyKind::FnPtr {
+            params: vec![],
+            ret: f64_,
+            throws: never,
+            rest: false,
+        });
+        let at = |lo: u32| Span::new(FileId(0), lo, lo + 10);
+        let (adapters, call, with_result) = (at(0), at(100), at(200));
+        cx.fn_sites.sites = vec![(call, written), (with_result, written)];
+        (cx.fn_sites.seeds.closure_targets).insert(adapters, vec![call, with_result]);
+        assert_eq!(
+            cx.earlier_closure_sites(adapters, used),
+            [call, with_result]
+        );
     }
 
     /// One closure made at a span (a conversion out of `any` to a function type) stands for
