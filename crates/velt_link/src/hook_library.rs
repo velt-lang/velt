@@ -134,7 +134,7 @@ fn link_windows(
     let entries = hook_entries(objects)?;
     let objects = named_objects(objects, out)?;
     let args = dll_args(kit.as_deref(), &objects, &import, &entries, out);
-    crate::run_coff_linker(rebuilt(), args, out)
+    crate::coff_run::run_coff_linker(rebuilt(), args, out)
 }
 
 /// `objects` under names a Windows linker takes as given: both add `.obj` to a file name without
