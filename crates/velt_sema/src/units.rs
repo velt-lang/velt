@@ -128,6 +128,9 @@ pub struct Summaries {
     /// The unit's closures (`ownership::exclusive::runs_code`, which reads them without reading
     /// every definition).
     pub(crate) closures: Vec<crate::hir::DefId>,
+    /// The unit's `private` methods, sorted (`any::dyn_members`, which leaves std's out of a
+    /// class's `any` table without reading each method's record).
+    pub(crate) private_fns: Vec<crate::hir::DefId>,
 }
 
 /// The code of a unit that uses something a program pays for when its own code, or std code it
@@ -188,7 +191,7 @@ codec::structs! {
         json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
         declared_modes, declared_now, trap_sites, copies, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
-        generated_fns, host_fns, closures,
+        generated_fns, host_fns, closures, private_fns,
     }
     Users { fns, outside, }
 }
@@ -317,6 +320,10 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
         .filter(|&i| {
             matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.kind == crate::defs::FnKind::Closure)
         })
+        .map(|i| crate::hir::DefId(i as u32))
+        .collect();
+    cx.unit_sums.private_fns = (0..cx.info.len())
+        .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.is_private))
         .map(|i| crate::hir::DefId(i as u32))
         .collect();
     cx.unit_sums.generated_fns =

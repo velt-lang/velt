@@ -318,6 +318,15 @@ impl Ctx<'_> {
     }
 }
 
+/// Is std method `def` `private`? In the app's stage of a check by units, told by std's unit's
+/// summary (`units::Summaries::private_fns`) without reading the method's record.
+fn private_std_method(cx: &Ctx, def: DefId) -> bool {
+    match cx.units_stage == crate::units::Stage::App && def.0 < cx.unit_base {
+        true => cx.unit_sums.private_fns.binary_search(&def).is_ok(),
+        false => cx.fn_info(def).is_private,
+    }
+}
+
 /// `Program::dyn_members`: every struct / class / object type's methods and accessors by name
 /// (own ones first, then each base class's that are not overridden), then its `readonly`
 /// fields, when a member of an `any` is read, called or written; `None` otherwise.
@@ -355,7 +364,7 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                 .methods
                 .iter()
                 .filter(|(k, m)| !m.is_static && !is_private_key(k))
-                .filter(|(_, m)| !(std && cx.fn_info(m.def).is_private))
+                .filter(|(_, m)| !(std && private_std_method(cx, m.def)))
                 // `Error`'s `message` accessor and its overrides (`crate::error_message`): no
                 // program can name the key, and `message` through `any` calls the hook.
                 .filter(|(k, _)| k.as_str() != crate::error_message::KEY)

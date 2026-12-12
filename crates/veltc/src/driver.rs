@@ -30,6 +30,7 @@ mod sema_stage;
 mod std_load;
 mod std_summary;
 mod units_key;
+mod units_lowering;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 use sema_stage::sema_stage;
@@ -503,22 +504,10 @@ fn compile_to_vir_linking(
     let checked = check_program(sess, opts, &scope)?;
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
-    let Some(why) = refused else {
-        return lowered;
-    };
-    // Lowering met what the check by units left out (a std function its walk didn't reach,
-    // `velt_vir::refusing`): the program is checked and lowered again whole-program.
-    eprintln!("velt-units: built whole-program: {why}");
-    let mut sm = velt_common::SourceMap::new();
-    for (_, f) in sess.sm.files().take(before.0) {
-        sm.add(f.path.clone(), f.src.clone());
+    match refused {
+        Some(why) => units_lowering::whole_again(sess, opts, dest, &whole, before, &why),
+        None => lowered,
     }
-    sess.sm = sm;
-    sess.diagnostics.truncate(before.1);
-    sess.stubbed = false;
-    sess.pending_kept = None;
-    let checked = check_program(sess, opts, &whole)?;
-    lower_checked(sess, opts, dest, checked, None)
 }
 
 /// Lowering, verification and the optimizer for a checked program (`compile_to_vir_linking`).
@@ -573,48 +562,38 @@ fn lower_checked(
     };
     let mut dev_opt = None;
     let mut lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
-    let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
-        (true, Some(hir)) => Some(velt_vir::lower_with_cycle_sites(hir, &lower_opts)),
-        _ => None,
-    };
-    let lowered = match sites_of {
-        Some(r) => r.map(|(p, sites)| {
-            sess.cycle_sites = sites;
-            p
-        }),
-        None => match warm::lower_kept(sess, &mut hir, &lower_opts, seed_in.is_some()) {
-            Ok(Some((p, how))) => {
-                dev_opt = Some(how);
-                Ok(p)
-            }
-            Ok(None) => match hir.as_deref() {
-                Some(hir) if seed_in.is_some() => {
-                    velt_vir::lower_seeded(hir, &lower_opts).map(|(p, seed)| {
-                        sess.counted_seed = Some(seed);
-                        p
-                    })
+        let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
+            (true, Some(hir)) => Some(velt_vir::lower_with_cycle_sites(hir, &lower_opts)),
+            _ => None,
+        };
+        let lowered = match sites_of {
+            Some(r) => r.map(|(p, sites)| {
+                sess.cycle_sites = sites;
+                p
+            }),
+            None => match warm::lower_kept(sess, &mut hir, &lower_opts, seed_in.is_some()) {
+                Ok(Some((p, how))) => {
+                    dev_opt = Some(how);
+                    Ok(p)
                 }
-                Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
-                None => return Err(BuildError::Ice("no checked program".into())),
+                Ok(None) => match hir.as_deref() {
+                    Some(hir) if seed_in.is_some() => {
+                        velt_vir::lower_seeded(hir, &lower_opts).map(|(p, seed)| {
+                            sess.counted_seed = Some(seed);
+                            p
+                        })
+                    }
+                    Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
+                    None => return Err(BuildError::Ice("no checked program".into())),
+                },
+                Err(diags) => Err(diags),
             },
-            Err(diags) => Err(diags),
-        },
+        };
+        Ok(lowered)
     };
-    Ok(lowered)
-    };
-    let lowered = match refused.is_some() {
-        true => velt_vir::refusing(lower),
-        false => Ok(lower()),
-    };
+    let lowered = units_lowering::lower(refused.is_some(), lower);
     sess.sm = sm;
-    let lowered = match (lowered, refused) {
-        (Ok(lowered), _) => lowered?,
-        (Err(refusal), Some(refused)) => {
-            *refused = Some(refusal.0);
-            return Err(BuildError::Ice("lowering refused".into()));
-        }
-        (Err(refusal), None) => return Err(BuildError::Ice(refusal.0)),
-    };
+    let lowered = units_lowering::refused(lowered, refused)?;
     // A lowering that gives no counted types (a splice) keeps them.
     if sess.counted_seed.is_none() {
         sess.counted_seed = seed_in;
