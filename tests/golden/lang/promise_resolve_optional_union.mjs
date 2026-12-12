@@ -6,6 +6,8 @@ class VN {
   t = "vn";
 }
 
+// Both nothings: each is resolved as itself.
+
 async function g(n) {
   return n > 1 ? n : n > 0 ? new VN() : null;
 }
@@ -17,6 +19,18 @@ function f(x) {
 }
 function infer(x) {
   return Promise.resolve(x);
+}
+async function c(n) {
+  return n > 1 ? n : n > 0 ? null : undefined;
+}
+function fc(x) {
+  return Promise.resolve(x);
+}
+function inferC(x) {
+  return Promise.resolve(x);
+}
+function showC(v) {
+  return v === null ? "null" : v === undefined ? "undefined" : typeof v + " " + v;
 }
 function show(a) {
   if (a === null) return "null";
@@ -36,6 +50,9 @@ async function main() {
   console.log(s === undefined ? "undefined" : s);
   const u = await infer(undefined);
   console.log(u === undefined ? "undefined" : u);
+  console.log(showC(await fc(c(5))), showC(await fc(c(1))), showC(await fc(c(0))));
+  console.log(showC(await fc(null)), showC(await fc(undefined)), showC(await fc("s")));
+  console.log(showC(await inferC(c(1))), showC(await inferC(c(0))), showC(await inferC(undefined)));
   const n = await f(g(9));
   if (typeof n === "number") console.log(n + 1);
 }

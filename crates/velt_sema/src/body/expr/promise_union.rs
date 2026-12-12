@@ -21,7 +21,8 @@ impl FnCx<'_, '_> {
         value: Option<TyId>,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        if let Some(inner) = self.cx.ty.opt_payload(h.ty) {
+        // `A | Promise<A>` with `A` holding `null`, `undefined` or both: an option of the union.
+        if let Some(inner) = self.present_payload(h.ty) {
             return self.resolve_optional_union(h, inner, value, span);
         }
         let Some(members) = self.promise_members(h.ty) else {
@@ -119,8 +120,9 @@ impl FnCx<'_, '_> {
     }
 
     /// `Promise.resolve(h)` of an optional union with a promise member (`A | Promise<A>` where
-    /// `A` holds `null`): `match (h) { null => Promise.resolve(null), Some(u) =>
-    /// Promise.resolve(u) }`, both a `Promise<T, E>` with `T` holding the nothing.
+    /// `A` holds `null`, `undefined` or both): `match (h) { Some(u) => Promise.resolve(u),
+    /// null => Promise.resolve(null), undefined => Promise.resolve(undefined) }`, each a
+    /// `Promise<T, E>` with `T` holding the nothings, which stay apart as in Node.
     fn resolve_optional_union(
         &mut self,
         h: hir::Expr,
@@ -134,16 +136,23 @@ impl FnCx<'_, '_> {
         let Some(Item::Def(d)) = self.cx.prelude.get("promiseResolve").cloned() else {
             return Err(h);
         };
-        let nothing = self.cx.ty.nothing_of(h.ty);
-        let Some((t, e)) = self.resolved_types(&members, value, nothing, span) else {
+        let sty = h.ty;
+        let Some(nothing) = self.cx.ty.nothing_of(sty) else {
             return Err(h);
         };
-        if self.cx.ty.opt_payload(t).is_none() {
-            // The nothing has no place in the `T` asked for: the plain path reports it.
+        let Some((t, e)) = self.resolved_types(&members, value, Some(nothing), span) else {
+            return Err(h);
+        };
+        // The nothings must have their place in the `T` asked for: else the plain path reports.
+        let fits = self
+            .cx
+            .ty
+            .nothing_of(t)
+            .is_some_and(|n| n.join(nothing) == n);
+        if !fits {
             return Err(h);
         }
         let target = self.cx.ty.promise_rejecting(t, e);
-        let sty = h.ty;
         let mode = if self.cx.is_copy(inner) {
             UseMode::Copy
         } else {
@@ -156,27 +165,31 @@ impl FnCx<'_, '_> {
             Ok(p) => p,
             Err(_) => return Ok(self.unsupported_resolve(inner, t, span)),
         };
-        let null = self.mk(H::Lit(hir::Lit::Null), t, span);
-        let mut report = |s: &mut Self, _: &str, expected: TyId, found: &hir::Expr| {
-            s.report_mismatch(expected, found);
+        let mut arms = vec![hir::Arm {
+            pat: self.present_pat(bind, sty, span),
+            guard: None,
+            body: some,
+        }];
+        let which = match nothing {
+            hir::Nothing::Both => vec![hir::Nothing::Null, hir::Nothing::Undefined],
+            n => vec![n],
         };
-        let call = self.call_checked(d, vec![null], span, &mut report);
-        let none = match self.try_coerce(call, target) {
-            Ok(n) => n,
-            Err(_) => return Ok(self.unsupported_resolve(sty, t, span)),
-        };
-        let arms = vec![
-            hir::Arm {
-                pat: self.pat(P::None, sty, span),
+        for n in which {
+            let lit = self.nothing_value(n, t, span);
+            let mut report = |s: &mut Self, _: &str, expected: TyId, found: &hir::Expr| {
+                s.report_mismatch(expected, found);
+            };
+            let call = self.call_checked(d, vec![lit], span, &mut report);
+            let body = match self.try_coerce(call, target) {
+                Ok(c) => c,
+                Err(_) => return Ok(self.unsupported_resolve(sty, t, span)),
+            };
+            arms.push(hir::Arm {
+                pat: self.one_nothing_pat(n, sty, span),
                 guard: None,
-                body: none,
-            },
-            hir::Arm {
-                pat: self.pat(P::Some(Box::new(bind)), sty, span),
-                guard: None,
-                body: some,
-            },
-        ];
+                body,
+            });
+        }
         let kind = H::Match {
             scrutinee: Box::new(h),
             arms,
