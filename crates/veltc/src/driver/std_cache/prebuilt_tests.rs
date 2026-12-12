@@ -214,7 +214,10 @@ fn the_manifests_of_a_build_look_at_a_shared_std_file_once() {
     std::fs::write(&std_file, "export function f() {}\n").unwrap();
     // Settled (`vpm::probe::is_settled`): the manifests record its size and time.
     let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-    let file = std::fs::File::options().write(true).open(&std_file).unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&std_file)
+        .unwrap();
     file.set_modified(hour_ago).unwrap();
     drop(file);
     let files = vec![file_entry(&std_file, "export function f() {}\n")];

@@ -171,9 +171,7 @@ mod platform {
         let host = host.as_deref().and_then(|e| e.file_name()?.to_str());
         if let (Ok(image), Some(host)) = (std::fs::read(file), host) {
             if let Some(other) = crate::pe_imports::foreign_executable(&image, host) {
-                return Err(format!(
-                    "it imports from `{other}`, not from this `{host}`"
-                ));
+                return Err(format!("it imports from `{other}`, not from this `{host}`"));
             }
         }
         // SAFETY: `LoadLibraryExW` reads the NUL-terminated wide name. The library's start-up

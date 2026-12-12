@@ -118,10 +118,16 @@ mod tests {
     #[test]
     fn an_import_from_another_executable_is_found() {
         let lib = image(&["veltx.exe", "KERNEL32.dll"]);
-        assert_eq!(foreign_executable(&lib, "velt.exe").as_deref(), Some("veltx.exe"));
+        assert_eq!(
+            foreign_executable(&lib, "velt.exe").as_deref(),
+            Some("veltx.exe")
+        );
         assert_eq!(foreign_executable(&lib, "VELTX.EXE"), None);
         assert_eq!(foreign_executable(&image(&["VELT.exe"]), "velt.exe"), None);
-        assert_eq!(foreign_executable(&image(&["KERNEL32.dll"]), "velt.exe"), None);
+        assert_eq!(
+            foreign_executable(&image(&["KERNEL32.dll"]), "velt.exe"),
+            None
+        );
     }
 
     /// Anything else reads as no image: the loader then decides.
