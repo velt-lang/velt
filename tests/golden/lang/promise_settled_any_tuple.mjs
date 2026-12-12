@@ -15,6 +15,9 @@ async function main() {
   console.log(b.status, b.status === "rejected" ? (b.reason).message : "-");
   console.log(c.status, c.status === "fulfilled" ? c.value.length : "-");
   console.log(d.status, d.status === "fulfilled" ? d.value : "-");
+  // Nested: each element's unpack has the type of its own slot.
+  const [inner, last] = await Promise.allSettled([Promise.allSettled([num(1), "w"]), str("x")]);
+  console.log(JSON.stringify(inner), last.status === "fulfilled" ? last.value : "-");
   const first = await Promise.any([str("bad"), num(4)]);
   console.log(first);
   try { await Promise.any([str("bad"), Promise.reject(new Error("no"))]); } catch (e) { console.log("any", (e).name); }

@@ -367,6 +367,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
+    /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
+    /// errors, which a remembered trial takes without checking the call again
+    /// (`expr/promise_tuple.rs`).
+    pub tuple_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// How each string concatenation's operand checked inside another one (and to what type),
     /// how many are being checked, how many of their trials are running, and what the decided
     /// ones inside the current check gave (`expr/concat_hint.rs`).
@@ -618,6 +622,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             trial_answers: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
+            tuple_trials: FxHashMap::default(),
             concat_choices: FxHashMap::default(),
             concat_depth: 0,
             concat_trials: 0,

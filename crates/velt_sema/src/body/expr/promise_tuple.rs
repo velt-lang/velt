@@ -64,8 +64,29 @@ impl FnCx<'_, '_> {
         if self.array_form_trial == Some(arg.span) {
             return None;
         }
+        // Inside a remembered trial, a call whose tuple form was checked is not checked again
+        // (nor the levels inside it): its type, on a placeholder the trial's rollback drops.
+        let key = (arg.span, self.named_local_types(arg));
+        if self.memo_trials > 0 {
+            if let Some(&ty) = self.tuple_trials.get(&key) {
+                let mut h = self.error_expr(span);
+                h.ty = ty;
+                return Some(h);
+            }
+        }
+        // Every trial here is remembered (`trial_memo.rs`): a nested `Promise.all` is tried once
+        // per level, not once per try of each level around it. The expected types only key the
+        // answers apart (`T[][]` and `T[][][]` of the error type: no source expects those).
+        let error = self.cx.ty.error;
+        let (array_key, resolve_key) = {
+            let a = self.cx.ty.array(error);
+            let aa = self.cx.ty.array(a);
+            (aa, self.cx.ty.array(aa))
+        };
         let outer = self.array_form_trial.replace(arg.span);
-        let array_form = self.trial_type(&promise_call(method, arg));
+        let call = promise_call(method, arg);
+        let array_form =
+            self.remembered_trial(arg, array_key, |lw| lw.expr(&call, None, Want::Borrow).ty);
         self.array_form_trial = outer;
         if array_form.is_some() {
             return None;
@@ -74,12 +95,14 @@ impl FnCx<'_, '_> {
         // Another value is `Promise.resolve(x)`'s (a `T | Promise<T>` gives a `T`, as `Awaited`).
         let mut parts: Vec<(TyId, TyId, bool)> = vec![];
         for e in elems {
-            let t = self.trial_type(e)?;
+            let t = self.remembered_type(e)?;
             if let TyKind::Promise(v, err) = *self.cx.ty.kind(t) {
                 parts.push((v, err, true));
                 continue;
             }
-            let resolved = self.trial_type(&promise_call("resolve", e))?;
+            let call = promise_call("resolve", e);
+            let resolved =
+                self.remembered_trial(e, resolve_key, |lw| lw.expr(&call, None, Want::Borrow).ty)?;
             let TyKind::Promise(v, err) = *self.cx.ty.kind(resolved) else {
                 return None;
             };
@@ -109,8 +132,12 @@ impl FnCx<'_, '_> {
             self.env.locals.push((error_name(i), e));
         }
         self.env.locals.push((ERROR_NAME.into(), err));
+        let diags = self.cx.diags.len();
         let h = self.tuple_with_temps(method, elems, &parts, vec![], span);
         self.env.locals.truncate(marks);
+        if self.cx.diags.len() == diags && !self.cx.ty.has_error(h.ty) {
+            self.tuple_trials.insert(key, h.ty);
+        }
         Some(h)
     }
 
@@ -275,7 +302,9 @@ impl FnCx<'_, '_> {
                             ty: named(&value_name(i)),
                         }),
                     };
-                    let f = settled_member(&union, &value_name(i), value, span);
+                    // Each arrow at its own element's span: arrows checked in a remembered
+                    // trial are known by their span (`trial_memo.rs`), and theirs differ by type.
+                    let f = settled_member(&union, &value_name(i), value, elems[i].span);
                     return call(f, vec![read]);
                 }
                 // A `Promise<void>`'s value is `undefined`.

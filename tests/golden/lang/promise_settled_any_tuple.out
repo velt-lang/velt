@@ -2,5 +2,6 @@ fulfilled 5
 rejected missing
 fulfilled 1
 fulfilled undefined
+{"status":"fulfilled","value":[{"status":"fulfilled","value":2},{"status":"fulfilled","value":"w"}]} x!
 8
 any AggregateError
