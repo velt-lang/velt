@@ -28,22 +28,29 @@ pub(super) fn sema_stage(
     let before_load = (loaded.modules.iter()).map(|m| m.file.0).min().unwrap_or(0);
     loop {
         let diags_before = sess.diagnostics.len();
-        let (hir, refused) = sema_once(sess, opts, &scope, loaded);
-        // A check with stubs of std's modules that std's unit on disk could not serve: checked
-        // again with all of std (which keeps the unit for the next check).
-        let whole_std = sess.stubbed && velt_sema::take_stubs_refused();
+        // A check by units that std's unit can't serve, from its load (no unit on disk for these
+        // std sources) or from the check (`velt_sema::take_stubs_refused`: a program that shapes
+        // std's unit, `get message()` on an error class): checked again whole-program, or with
+        // all of std when it makes std's unit (`all_std::unserved`).
+        let (hir, refused, unserved) = match std::mem::take(&mut sess.units_unserved) {
+            true => (None, vec![], true),
+            false => {
+                let (hir, refused) = sema_once(sess, opts, &scope, loaded);
+                (hir, refused, scope.units && velt_sema::take_stubs_refused())
+            }
+        };
         let fresh: Vec<String> = (refused.into_iter())
             .filter(|p| !scope.preload.contains(p))
             .collect();
-        if fresh.is_empty() && !whole_std {
+        if fresh.is_empty() && !unserved {
             return finish_sema(sess, opts, hir);
         }
         // What the thrown-away check reported, or kept, is not the program's.
         sess.diagnostics.truncate(diags_before);
         sess.pending_kept = None;
-        if whole_std {
-            let all = super::all_std::with_all_std(scope.as_ref().clone(), opts)?;
-            *scope.to_mut() = all;
+        if unserved {
+            let instead = super::all_std::unserved(&scope, opts)?;
+            *scope.to_mut() = instead;
         }
         scope.to_mut().preload.extend(fresh);
         // The load again numbers its files as the first one did: what the check makes without a

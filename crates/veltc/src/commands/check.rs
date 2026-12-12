@@ -296,6 +296,7 @@ fn std_scope(
         prebuilt: false,
         jit: false,
         std_stubs: false,
+        whole: None,
     };
     Ok((opts, scope, vec![]))
 }
@@ -379,6 +380,7 @@ fn package_scope() -> Result<(PathBuf, CheckScope, Vec<Vec<PathBuf>>), String> {
         prebuilt: true,
         jit: false,
         std_stubs: false,
+        whole: None,
     };
     Ok((input, scope, same_path))
 }

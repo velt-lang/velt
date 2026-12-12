@@ -179,8 +179,14 @@ pub struct CheckScope {
     /// The program is checked for the `velt dev` JIT (`velt_sema::CheckOptions::jit`).
     pub jit: bool,
     /// A check by units from std's unit on disk, the std it doesn't reach as stubs
-    /// (`all_std::load`); one that can't be served so is checked with all of std.
+    /// (`all_std::load`); one that can't be served so is checked as [`Self::whole`] says.
     pub std_stubs: bool,
+    /// Of a check by units (`all_std::for_units`): the scope of the whole-program check it came
+    /// from, which checks the program instead when std's unit can't serve it (none on disk for
+    /// these std sources, a program that shapes std's unit, `get message()` on an error class).
+    /// Only with `VELT_UNITS_MAKE` is such a check made by units, with all of std, keeping std's
+    /// unit for the next (`all_std::making`).
+    pub whole: Option<Box<CheckScope>>,
 }
 
 /// What a successful build produced.
@@ -216,6 +222,9 @@ pub struct Session {
     pub units_key: Option<u64>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
+    /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
+    /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`).
+    pub units_unserved: bool,
     /// All loaded source files.
     pub sm: SourceMap,
     /// Diagnostics from every stage so far.
@@ -488,6 +497,7 @@ fn compile_to_vir_linking(
         prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe || dest == VirFor::Jit,
         jit: dest == VirFor::Jit,
         std_stubs: false,
+        whole: None,
     };
     // A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects
     // are built from the whole-program check's std, so such a build compiles std with the program.

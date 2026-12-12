@@ -37,6 +37,9 @@ pub(crate) fn for_units(
     mut scope: CheckScope,
     opts: &BuildOptions,
 ) -> Result<CheckScope, BuildError> {
+    if std::env::var_os("VELT_UNITS").is_some() {
+        scope.whole = Some(Box::new(scope.clone()));
+    }
     let disk = std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
         && std::env::var_os("VELT_UNITS_DISK").is_some()
         && std::env::var_os("VELT_STD_SUMMARY_EAGER").is_none();
@@ -47,6 +50,29 @@ pub(crate) fn for_units(
     scope.units = true;
     scope.std_stubs = true;
     Ok(scope)
+}
+
+/// Does this check make std's unit when none on disk serves it (`VELT_UNITS_MAKE`), checking std
+/// whole with the program and keeping the unit for the next check? Without it such a check is a
+/// whole-program check ([`CheckScope::whole`]): std's unit is made by `velt cache warm`, or ships
+/// with the toolchain.
+pub(crate) fn making() -> bool {
+    std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
+}
+
+/// The scope a check by units is checked with instead when std's unit can't serve it: with all of
+/// std when it has stubs and makes std's unit ([`making`]), else the whole-program check it came
+/// from ([`CheckScope::whole`]; all of std for one that came from none). A check with all of std
+/// that is refused too (`get message()`) is so a whole-program check.
+pub(crate) fn unserved(scope: &CheckScope, opts: &BuildOptions) -> Result<CheckScope, BuildError> {
+    match &scope.whole {
+        Some(whole) if !(making() && scope.std_stubs) => {
+            let mut whole = (**whole).clone();
+            whole.preload = scope.preload.clone();
+            Ok(whole)
+        }
+        _ => with_all_std(scope.clone(), opts),
+    }
 }
 
 /// The std root and std's files a build for `opts`' target uses: every file of the standard
@@ -71,8 +97,10 @@ fn target_std_files(opts: &BuildOptions) -> Result<(PathBuf, Vec<PathBuf>), Buil
 }
 
 /// Load the program: of a scope with [`CheckScope::std_stubs`], with stubs where std's unit on
-/// disk has what the load lacks ([`add_stubs`], `Session::stubbed`), else loaded again with every
-/// std file, numbered as the first load numbered its files.
+/// disk has what the load lacks ([`add_stubs`], `Session::stubbed`). With no unit on disk for it,
+/// the load as it is, for a whole-program check (`Session::units_unserved`, [`unserved`]), or, when
+/// the check makes std's unit ([`making`]), loaded again with every std file, numbered as the
+/// first load numbered its files.
 pub(crate) fn load(
     sess: &mut super::Session,
     opts: &BuildOptions,
@@ -85,7 +113,11 @@ pub(crate) fn load(
         .map_err(BuildError::Failed)?;
     sess.stubbed = scope.std_stubs && add_stubs(sess, scope, &mut loaded)?;
     velt_sema::set_program_load(None);
-    if sess.stubbed || !scope.std_stubs {
+    sess.units_unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
+    if sess.units_unserved {
+        eprintln!("velt-units: no std unit on disk for these std sources: checked whole-program");
+    }
+    if sess.stubbed || !scope.std_stubs || sess.units_unserved {
         return Ok(loaded);
     }
     // The load again with all of std resolves re-exports of std's modules that only std modules
