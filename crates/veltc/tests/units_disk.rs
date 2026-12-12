@@ -341,3 +341,42 @@ console.log(1);
         );
     }
 }
+
+/// The key of std's sources hashes std's files once: those std's snapshot doesn't hold (here
+/// all, the build cache off) are kept beside std's unit by size and time (`std-file-hashes`), and
+/// the next check reads none of them. Before, every check read and hashed them again.
+#[test]
+fn the_key_of_std_s_sources_reads_std_s_files_once() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    std::fs::write(dir.path().join("main.velt"), "console.log(\"hi\");\n").unwrap();
+    let read = || {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["check", "main.velt"])
+            .current_dir(dir.path())
+            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_UNITS_MAKE", "1")
+            .env("VELT_UNITS_KEY_TRACE", "1")
+            .env("VELT_BUILD_CACHE", "off")
+            .env_remove("VELT_UNITS_FREEZE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        let read = (said.lines())
+            .find_map(|l| {
+                l.strip_prefix("velt-units: key read ")?
+                    .strip_suffix(" std files")
+            })
+            .and_then(|n| n.parse::<usize>().ok());
+        (
+            read.unwrap_or_else(|| panic!("no key read count:\n{said}")),
+            said,
+        )
+    };
+    let (first, said) = read();
+    assert!(first > 100, "{said}");
+    let (again, said) = read();
+    assert_eq!(again, 0, "{said}");
+}
