@@ -9,6 +9,7 @@
 // Only called where `u8x16.hasAes()` holds, which includes the carry-less multiplication: the
 // methods are instructions, constant time, never the emulation.
 
+import "velt/prelude/bits";
 import { inline, noInline } from "velt/lang/intrinsics";
 import { u8x16, u32x4, u64x2 } from "velt/simd";
 import { aesKeyWords } from "velt/crypto/aes_ctr";
