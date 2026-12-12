@@ -249,6 +249,16 @@ impl Copies {
     }
 }
 
+/// The conversions and looks recorded so far, taken for [`check`]. std's unit keeps them for the
+/// app's check (`units::Summaries::copies`).
+fn taken(cx: &mut Ctx) -> Copies {
+    let copies = std::mem::take(&mut cx.object_copies);
+    if cx.units_stage == crate::units::Stage::Std {
+        cx.unit_sums.copies = copies.clone();
+    }
+    copies
+}
+
 /// Report the conversions whose copy the program could tell from the original (module docs).
 pub(crate) fn check(cx: &mut Ctx) {
     let Copies {
@@ -265,7 +275,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         spread_after,
         dynamic_records,
         ..
-    } = std::mem::take(&mut cx.object_copies);
+    } = taken(cx);
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.

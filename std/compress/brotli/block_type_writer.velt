@@ -2,6 +2,7 @@
 // (RFC 7932 sections 6 and 9.2): their number, the prefix codes of the block switches, and the
 // context map that gives each type a tree of its own.
 
+import "velt/prelude/bits";
 import { BitSink } from "velt/compress/brotli/bit_sink";
 import { LiteralBlocks, MAX_TYPES } from "velt/compress/brotli/literal_blocks";
 import { PrefixWriter } from "velt/compress/brotli/prefix_writer";

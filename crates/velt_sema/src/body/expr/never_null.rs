@@ -17,12 +17,14 @@ use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// `s ?? rhs` where `s` (checked from `lhs`) is never null: `s`, or for an array element
-    /// read, the element when the index is in bounds and `rhs` otherwise.
+    /// read, the element when the index is in bounds and `rhs` otherwise. `exp` is the type
+    /// expected of the result.
     pub(super) fn never_null_nullish(
         &mut self,
         lhs: &ast::Expr,
         s: hir::Expr,
         rhs: &ast::Expr,
+        exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
         let ty = s.ty;
@@ -52,8 +54,43 @@ impl FnCx<'_, '_> {
         // value then.
         match d {
             Some(d) if d.ty == ty => self.unset_nullish(s, d, span),
-            _ => s,
+            // One that converts to it (`ro ?? [6]` on a `readonly number[]`) is of its type.
+            Some(d) => match self.try_coerce(d, ty) {
+                Ok(d) => self.unset_nullish(s, d, span),
+                Err(d) => {
+                    // Printed (`console.log(l ?? "none")`): as a value of any type.
+                    let exp = match exp {
+                        None if self.printed_arg == Some(span) => self.any_ty(),
+                        e => e,
+                    };
+                    self.other_default(s, d, exp)
+                }
+            },
+            None => s,
         }
+    }
+
+    /// `s ?? d` with `d` of another type than `s`, which TypeScript types as `s`'s type: `s`.
+    /// Where `s` is an array that may be the `undefined` box of an unset field and the expected
+    /// type holds both (`l ?? "none"` given to `console.log`, or stored as `number[] |
+    /// string`), `d` where `s` is the box, as JavaScript gives (maybe_undefined.rs).
+    fn other_default(&mut self, s: hir::Expr, d: hir::Expr, exp: Option<TyId>) -> hir::Expr {
+        let Some(e) = exp.filter(|e| *e != s.ty && *e != self.cx.ty.error) else {
+            return s;
+        };
+        let span = s.span;
+        let Some(test) = self.maybe_undefined_test(&s, span) else {
+            return s;
+        };
+        let (Ok(cs), Ok(cd)) = (self.try_coerce(s.clone(), e), self.try_coerce(d, e)) else {
+            return s;
+        };
+        let kind = hir::ExprKind::If {
+            cond: Box::new(test),
+            then: Box::new(cd),
+            els: Box::new(cs),
+        };
+        self.mk(kind, e, span)
     }
 
     /// `s ?? rhs` where `s` is a type parameter's value (or a union with one, `param_shaped`):
