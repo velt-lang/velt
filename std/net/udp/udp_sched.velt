@@ -56,7 +56,7 @@ function noDatagram(): RawDatagram {
   return { data: [], addr: "" };
 }
 
-export async function velt_rt_udp_bind(addr: string): Promise<IoResult<u64>> {
+export async function udpBind(addr: string): Promise<IoResult<u64>> {
   if (!io.supported()) {
     return fs.failed({ code: 12, message: "operation not supported on this platform" }, 0);
   }
@@ -93,15 +93,11 @@ export async function velt_rt_udp_bind(addr: string): Promise<IoResult<u64>> {
   return fs.adopt(fd, 0, io.READ | io.WRITE);
 }
 
-export function velt_rt_udp_port(u: u64): u32 {
+export function udpPort(u: u64): u32 {
   return fs.portOf(u);
 }
 
-export async function velt_rt_udp_send_to(
-  u: u64,
-  data: u8[],
-  addr: string,
-): Promise<IoResult<u64>> {
+export async function udpSendTo(u: u64, data: u8[], addr: string): Promise<IoResult<u64>> {
   // A hand-off: the receiver (often a task of this program) may get the datagram at once, so
   // what this thread printed comes first (`wk.publish`).
   const w = t.here();
@@ -159,7 +155,7 @@ async function sendTo(u: u64, data: u8[], sa: usize, len: u32): Promise<IoResult
   }
 }
 
-export async function velt_rt_udp_recv_from(u: u64, max: u64): Promise<IoResult<RawDatagram>> {
+export async function udpRecvFrom(u: u64, max: u64): Promise<IoResult<RawDatagram>> {
   const size = max === 0 || max > (MAX_DATAGRAM as u64) ? MAX_DATAGRAM : max as usize;
   // The datagram's first `size` bytes are what the caller gets (the rest is dropped, as
   // the runtime truncates to `max`): the buffer holds no more.
@@ -208,7 +204,7 @@ export async function velt_rt_udp_recv_from(u: u64, max: u64): Promise<IoResult<
   }
 }
 
-export function velt_rt_udp_set_broadcast(u: u64, on: bool): IoStatus {
+export function udpSetBroadcast(u: u64, on: bool): IoStatus {
   const s = tb.enter(u);
   if (s === 0) {
     return fs.closed();
@@ -226,7 +222,7 @@ export function velt_rt_udp_set_broadcast(u: u64, on: bool): IoStatus {
   return st;
 }
 
-export function velt_rt_udp_close(u: u64) {
+export function udpClose(u: u64) {
   const s = tb.enter(u);
   if (s !== 0) {
     fs.discard(u, s);

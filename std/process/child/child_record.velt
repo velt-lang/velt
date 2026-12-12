@@ -311,7 +311,7 @@ export async function drain(h: u64): Promise<u8[]> {
   }
 }
 
-/** Writes `input` to pipe `h`, then closes it (a feeder of its own: see `velt_rt_child_output`). */
+/** Writes `input` to pipe `h`, then closes it (a feeder of its own: see `childOutput`). */
 export async function feed(h: u64, input: u8[]): Promise<void> {
   const st = await writeAll(h, input);
   fio.close(h);
