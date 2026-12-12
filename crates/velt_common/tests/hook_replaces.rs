@@ -619,7 +619,7 @@ fn no_mangle_names_skips_comments_and_literals() {
 #[test]
 fn the_runtime_exports_only_what_runtime_exports_lists() {
     let mut have = vec![];
-    for krate in ["velt_rt", "velt_rt_wasm"] {
+    for krate in ["velt_rt"] {
         let mut files = vec![];
         sources(&crates().join(krate).join("src"), &mut files);
         for (_, src) in &files {

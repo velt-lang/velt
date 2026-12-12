@@ -23,7 +23,7 @@ const INDEX: &str = include_str!("../../../../playground/index.html");
 const SCRIPT: &str = include_str!("../../../../playground/playground.js");
 const WORKER: &str = include_str!("../../../../playground/worker.js");
 const STYLE: &str = include_str!("../../../../playground/style.css");
-const GLUE: &str = include_str!("../../../velt_rt_wasm/js/velt_web.mjs");
+const GLUE: &str = include_str!("../../js/velt_web.mjs");
 
 /// `velt playground` options.
 #[derive(Clone, Debug, PartialEq, Eq)]

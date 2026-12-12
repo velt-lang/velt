@@ -11,7 +11,7 @@
 #   bench/compile/wasm_process_instr.sh BASE_TREE HEAD_TREE [WORK]
 #
 # Each tree is a checkout with its release compiler and runtime built (`cargo build --release -p
-# veltc --bin velt -p velt_rt -p velt_rt_shared`, and `cargo build --release -p velt_rt_wasm
+# veltc --bin velt -p velt_rt -p velt_rt_shared`, and `cargo build --release -p velt_support
 # --target <each wasm target>`, in <tree>/target); each side reads its own std and links its own
 # release runtimes. Prints `<row> <what> base=<n> head=<n> <change>`.
 set -uo pipefail
@@ -37,7 +37,7 @@ instr() {
 runtime() {
   case $2 in
     native) echo "$1/target/release/libvelt_rt.a" ;;
-    *) echo "$1/target/$2/release/libvelt_rt_wasm.a" ;;
+    *) echo "$1/target/$2/release/libvelt_support.a" ;;
   esac
 }
 

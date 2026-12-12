@@ -72,7 +72,7 @@ fn examples_compile_and_run() {
         .args([
             "build",
             "-p",
-            "velt_rt_wasm",
+            "velt_support",
             "--target",
             "wasm32-unknown-unknown",
         ])
@@ -87,7 +87,7 @@ fn examples_compile_and_run() {
     let work = work_dir::work_dir(&root, "golden-work-playground");
     std::fs::create_dir_all(&work).expect("work dir");
     let glue = work.join("velt_web.mjs");
-    std::fs::copy(root.join("crates/velt_rt_wasm/js/velt_web.mjs"), &glue).expect("glue");
+    std::fs::copy(root.join("crates/veltc/js/velt_web.mjs"), &glue).expect("glue");
     for (name, source) in examples {
         let module = veltc::playground::compile(&source, false)
             .unwrap_or_else(|d| panic!("example `{name}` does not compile:\n{d}"));

@@ -9,7 +9,7 @@
 #   bench/panic_line_wasm_ab.sh VELT_TARGET BASE_STD HEAD_STD [WORK]
 #
 # VELT_TARGET is a CARGO_TARGET_DIR with the release compiler (`cargo build --release -p veltc
-# --bin velt`) and the release WASI runtime (`cargo build --release -p velt_rt_wasm --target
+# --bin velt`) and the release WASI runtime (`cargo build --release -p velt_support --target
 # wasm32-wasip1`). Prints `<row> <what> base=<n> head=<n> <change>`.
 set -uo pipefail
 t=$(cd "$1" && pwd) base_std=$(cd "$2" && pwd) head_std=$(cd "$3" && pwd)
@@ -36,7 +36,7 @@ for name in hello panics clock; do
   for side in base head; do
     if [ $side = base ]; then std=$base_std; else std=$head_std; fi
     out="$work/$name-$side.wasm"
-    (cd "$work" && VELT_STD="$std" VELT_RT_LIB="$t/$target/release/libvelt_rt_wasm.a" \
+    (cd "$work" && VELT_STD="$std" VELT_RT_LIB="$t/$target/release/libvelt_support.a" \
       VELT_BUILD_CACHE=off "$t/release/velt" build --release --target "$target" "$name.velt" \
       -o "$out" >/dev/null 2>&1)
     size=$(stat -c %s "$out" 2>/dev/null || echo 0)

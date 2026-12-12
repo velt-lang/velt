@@ -1,4 +1,6 @@
-//! WebAssembly linking with `wasm-ld`: program object + `libvelt_rt_wasm.a` → `.wasm` module.
+//! WebAssembly linking with `wasm-ld`: program object + `libvelt_support.a` → `.wasm` module.
+//! That archive is the Rust toolchain's compiler_builtins for the target (what LLVM's code calls
+//! and wasi-libc lacks, such as `__multi3`; crates/velt_support); std and wasi-libc are the rest.
 //!
 //! - `wasm32-wasip1`: a WASI command module. wasi-libc's `crt1-command.o` provides `_start`
 //!   (which calls the program's `__main_void`) and `libc.a` what std's
@@ -11,7 +13,7 @@
 //! - `wasm32-unknown-unknown`: a browser module without entry point; it exports `velt_start`,
 //!   `memory`, the turns the host drives and what the JS glue converts host functions' values
 //!   with, and imports its host
-//!   services from the JS glue (`crates/velt_rt_wasm/js/velt_web.mjs`). Its allocator is the same
+//!   services from the JS glue (`crates/veltc/js/velt_web.mjs`). Its allocator is the same
 //!   `libc.a`'s, found the same way; an installed toolchain has it beside the runtime library in
 //!   `<prefix>/lib/wasm32-unknown-unknown/`. What std calls of it there imports nothing.
 //!
@@ -27,8 +29,8 @@ use std::process::Command;
 
 use crate::{run_linker, LinkRequest};
 
-/// File name of the WebAssembly runtime library.
-pub const RUNTIME_LIB_NAME: &str = "libvelt_rt_wasm.a";
+/// File name of the WebAssembly runtime library: velt_support's archive for the target.
+pub const RUNTIME_LIB_NAME: &str = "libvelt_support.a";
 
 const STACK_SIZE: &str = "stack-size=8388608";
 
@@ -291,7 +293,7 @@ fn explain_missing_symbols(msg: String) -> String {
     } else if msg.contains("signature mismatch") {
         format!(
             "{msg}\nnote: a runtime function is declared with a different signature than \
-             libvelt_rt_wasm.a defines (a compiler/runtime bug; please report it)"
+             std or wasi-libc defines (a compiler bug; please report it)"
         )
     } else {
         msg
@@ -379,16 +381,16 @@ mod tests {
         let c = runtime_lib_candidates(dir, WasmFlavor::Wasi);
         assert_eq!(
             c[0],
-            Path::new("/w/target/wasm32-wasip1/debug/libvelt_rt_wasm.a")
+            Path::new("/w/target/wasm32-wasip1/debug/libvelt_support.a")
         );
         // Test binaries live in target/<profile>/deps.
         let c = runtime_lib_candidates(&dir.join("deps"), WasmFlavor::Browser);
         assert!(c.contains(&PathBuf::from(
-            "/w/target/wasm32-unknown-unknown/debug/libvelt_rt_wasm.a"
+            "/w/target/wasm32-unknown-unknown/debug/libvelt_support.a"
         )));
         // An installed toolchain's WASI runtime is in its target pack; the browser's is not.
         let bin = Path::new("/opt/velt/bin");
-        let pack = PathBuf::from("/opt/velt/lib/targets/wasm32-wasip1/libvelt_rt_wasm.a");
+        let pack = PathBuf::from("/opt/velt/lib/targets/wasm32-wasip1/libvelt_support.a");
         assert!(runtime_lib_candidates(bin, WasmFlavor::Wasi).contains(&pack));
         assert!(!runtime_lib_candidates(bin, WasmFlavor::Browser)
             .iter()

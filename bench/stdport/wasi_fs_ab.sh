@@ -8,7 +8,7 @@
 #   bench/stdport/wasi_fs_ab.sh <base checkout> <base target dir> <head checkout> <head target dir> <work dir>
 #
 # Each checkout is built into its target dir first (release velt, velt_rt, velt_rt_shared, and
-# velt_rt_wasm for wasm32-wasip1). Needs: cargo, valgrind, wasmtime, the wasm32-wasip1 target.
+# velt_support for wasm32-wasip1). Needs: cargo, valgrind, wasmtime, the wasm32-wasip1 target.
 set -u
 [ $# -eq 5 ] || { sed -n '8p' "$0"; exit 2; }
 declare -A TREE=([base]=$1 [head]=$3) TARGET=([base]=$2 [head]=$4)
@@ -23,7 +23,7 @@ for side in base head; do
   export CARGO_TARGET_DIR=${TARGET[$side]}
   (cd "$T" && cargo build --release -q -p veltc --bin velt &&
     cargo build --release -q -p velt_rt -p velt_rt_shared &&
-    cargo build --release -q -p velt_rt_wasm --target wasm32-wasip1) || { echo "$side: build failed"; exit 1; }
+    cargo build --release -q -p velt_support --target wasm32-wasip1) || { echo "$side: build failed"; exit 1; }
   V=$CARGO_TARGET_DIR/release/velt O=$W/$side
   mkdir -p "$O"
   export VELT_STD=$T/std

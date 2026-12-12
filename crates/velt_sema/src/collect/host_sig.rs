@@ -19,7 +19,7 @@ pub(crate) const HOST_REF: &str = velt_common::std_item!(host_host_ref, "HostRef
 /// std/prelude/global/host_async.velt).
 const IO_ERROR: &str = velt_common::std_item!(io_error, "IoError");
 
-/// The import module the runtime's own imports come from (crates/velt_rt_wasm/js/velt_web.mjs):
+/// The import module the runtime's own imports come from (crates/veltc/js/velt_web.mjs):
 /// a program's host functions cannot share it.
 const RUNTIME_MODULE: &str = "velt";
 

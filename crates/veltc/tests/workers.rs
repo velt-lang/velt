@@ -280,7 +280,7 @@ fn host_ref_slots_are_used_again() {
     let root = root();
     let o = no_window::command("node")
         .arg(for_node(&root.join("crates/veltc/tests/workers/refs.mjs")))
-        .arg(for_node(&root.join("crates/velt_rt_wasm/js/velt_web.mjs")))
+        .arg(for_node(&root.join("crates/veltc/js/velt_web.mjs")))
         .output()
         .expect("run node");
     assert_eq!(

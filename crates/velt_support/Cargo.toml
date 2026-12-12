@@ -2,14 +2,15 @@
 name = "velt_support"
 version.workspace = true
 edition.workspace = true
-# No code: its build script makes the archive every native program links (build.rs).
+# No code: its build script makes the archive every program links (build.rs).
 
 [lib]
 test = false
 doctest = false
 
-[dependencies]
-# Where mimalloc's C sources are (`DEP_MIMALLOC_INCLUDE_DIR`).
+# Where mimalloc's C sources are (`DEP_MIMALLOC_INCLUDE_DIR`). WebAssembly's archive has no mimalloc:
+# its programs allocate with wasi-libc's `malloc`.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 libmimalloc-sys = { version = "0.1.49", default-features = false }
 
 [build-dependencies]

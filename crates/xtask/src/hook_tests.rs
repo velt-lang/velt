@@ -37,7 +37,6 @@ const GUARDED: &[&str] = &[
     "crates/velt_codegen_llvm/src/",
     "crates/velt_codegen_cl/src/",
     "crates/velt_rt/src/",
-    "crates/velt_rt_wasm/src/",
     "crates/velt_common/tests/hook_replaces.rs",
     "crates/velt_common/tests/runtime_exports.txt",
     "bench/stdport/",

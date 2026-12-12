@@ -87,7 +87,7 @@ declare host("velt:random") function fill(buf: u8[]): void;
 ```
 
 A `u8[]` crosses as `(ptr, len)` into linear memory (`crates/velt_vir/src/lower/host.rs`). The
-JS glue implements it as `randomHost` in `crates/velt_rt_wasm/js/velt_web.mjs` with
+JS glue implements it as `randomHost` in `crates/veltc/js/velt_web.mjs` with
 `crypto.getRandomValues` over the program's memory; hosts that load std's modules through
 `velt_web.mjs` (`velt_serve.mjs`, `packages/host-cloudflare`) get it from there.
 `crates/veltc/src/driver/host_modules.rs` checks the glue's functions against std's

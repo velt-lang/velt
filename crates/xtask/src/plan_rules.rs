@@ -95,16 +95,6 @@ pub(crate) const TOOLING: &[(&str, &[&str])] = &[
     ),
     // A separate binary; its tests run the launcher against fake releases.
     ("velt_launcher", &[]),
-    (
-        "velt_rt_wasm",
-        &[
-            "wasm_goldens",
-            "playground",
-            "workers",
-            "cloudflare",
-            "workerd",
-        ],
-    ),
 ];
 
 /// Packages that compile or read a crate's sources by path, which the dependency graph doesn't
@@ -114,12 +104,7 @@ pub(crate) const TOOLING: &[(&str, &[&str])] = &[
 /// velt_common's `hook_replaces` test reads the sources of the crates that emit code (a use of a
 /// runtime extern a std hook replaces) and velt_rt's (the externs' definitions), #2197.
 pub(crate) const SHARED_SOURCES: &[(&str, &[&str])] = &[
-    (
-        "velt_rt",
-        &["velt_rt_shared", "velt_rt_wasm", "velt_common"],
-    ),
-    // velt_rt's std_externs test reads velt_rt_wasm's `extern "C"` definitions.
-    ("velt_rt_wasm", &["velt_rt"]),
+    ("velt_rt", &["velt_rt_shared", "velt_common"]),
     // velt_codegen_llvm's tests build their programs with velt_opt's test builders.
     ("velt_opt", &["velt_codegen_llvm", "velt_common"]),
     ("velt_sema", &["velt_common"]),
@@ -131,10 +116,11 @@ pub(crate) const SHARED_SOURCES: &[(&str, &[&str])] = &[
 /// `vpm` resolves imports and packages for every program, so it runs the goldens too.
 pub(crate) const GOLDENS_TOO: &[&str] = &["vpm"];
 
-/// Files that build WebAssembly besides those with `wasm` in their path (crates/velt_rt_wasm,
-/// crates/velt_link/src/wasm.rs, the `wasm_goldens` test): a change to them runs the
-/// WebAssembly goldens ([`Plan::wasm`]).
+/// Files that build WebAssembly besides those with `wasm` in their path
+/// (crates/velt_link/src/wasm.rs, the `wasm_goldens` test): a change to them runs the
+/// WebAssembly goldens ([`Plan::wasm`]). velt_support's build script makes WebAssembly's archive.
 pub(crate) const WASM_TOO: &[&str] = &[
+    "crates/velt_support/build.rs",
     "crates/velt_codegen_llvm/src/target.rs",
     "crates/velt_codegen_llvm/src/llc.rs",
 ];
