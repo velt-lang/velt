@@ -12,16 +12,16 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{TyId, TyKind};
 
-use super::any::TAG_OBJECT;
-use super::operand::proj;
-use super::{cint, Cx, FnLower};
+use crate::lower::any::TAG_OBJECT;
+use crate::lower::operand::proj;
+use crate::lower::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
     /// Record, for an `AnyTo` in the program's own code to `t` (a union, or an array of
     /// elements `t`), the record types with string keys among `t`'s union members, as an
     /// option's payload or inside an array or record it holds, as view types (module docs).
-    pub(super) fn note_inner_records(&mut self, t: TyId) {
+    pub(in crate::lower) fn note_inner_records(&mut self, t: TyId) {
         if self.lowering_std() {
             return;
         }
@@ -57,7 +57,7 @@ impl FnLower<'_, '_> {
     /// of its members: when the union has a record member that is a view type and the `any`
     /// holds an object that is no array, a view of it as that member, into `out`, and on to
     /// `done`. Anything else goes on in the current block.
-    pub(super) fn union_record_view(
+    pub(in crate::lower) fn union_record_view(
         &mut self,
         p: &Place,
         desc: Operand,
@@ -81,7 +81,7 @@ impl FnLower<'_, '_> {
             self.switch_to(object);
             // An array stays an array (`union_array_view` views it as an array member).
             let id = self.vtable_class_id(desc);
-            let want = cint(super::any_set_site::ARRAY_ID as i128, Ty::U64);
+            let want = cint(crate::lower::any_set_site::ARRAY_ID as i128, Ty::U64);
             let array = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
             let record = self.new_block();
             self.branch(array, other, record);

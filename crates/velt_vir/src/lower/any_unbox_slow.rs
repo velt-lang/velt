@@ -20,6 +20,8 @@
 //! glue's message has no such words), when the value is not an `any` (the glue takes one), and
 //! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`).
 
+mod union_record_view;
+
 use velt_sema::hir::{TyId, TyKind};
 
 use super::glue::Glue;
