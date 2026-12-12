@@ -693,7 +693,7 @@ impl FnCx<'_, '_> {
         }
         let ty = self.cx.subst(fn_ty, &args);
         let ty = self.fn_value_errors(d, &args, ty, exp, span);
-        self.cx.fn_values.push((entry, args.clone(), span));
+        crate::any_defaults::note_fn_value(self.cx, entry, &args, span);
         self.mk(H::FnRef(entry, args), ty, span)
     }
 

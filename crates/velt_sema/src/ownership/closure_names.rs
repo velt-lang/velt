@@ -8,7 +8,8 @@ use rustc_hash::FxHashMap;
 use super::local_closures::walk;
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Capture, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, StmtKind as S,
+    Block, Callee, Capture, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, LocalId,
+    StmtKind as S,
 };
 
 /// Which closure a local is bound to (`const f = () => …`, a nested `function`), and which
@@ -30,15 +31,22 @@ impl Closures {
                 continue;
             }
             if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-                out.add(d, &f.body.block);
+                out.add(d, &f.body.block, &f.body.locals);
             }
         }
         out
     }
 
     /// The closures function `d` (body `b`) creates and binds.
-    fn add(&mut self, d: DefId, b: &Block) {
-        walk::block(b, &mut Bound { d, out: self });
+    fn add(&mut self, d: DefId, b: &Block, locals: &[LocalDef]) {
+        walk::block(
+            b,
+            &mut Bound {
+                d,
+                locals,
+                out: self,
+            },
+        );
     }
 
     /// The closure local `l` of function `g` holds, if it is bound to one there or is a
@@ -69,7 +77,20 @@ impl Closures {
 /// Collects [`Closures`] of one function.
 struct Bound<'a> {
     d: DefId,
+    locals: &'a [LocalDef],
     out: &'a mut Closures,
+}
+
+/// The local `e` reads, as it is or shared (`Intrinsic::Share`).
+fn held_local(e: &Expr) -> Option<LocalId> {
+    match &e.kind {
+        E::Local(l, _) => Some(*l),
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } if args.len() == 1 => held_local(&args[0]),
+        _ => None,
+    }
 }
 
 impl walk::Visit for Bound<'_> {
@@ -86,7 +107,12 @@ impl walk::Visit for Bound<'_> {
                     callee: Callee::Intrinsic(Intrinsic::ClosureSibling(c)),
                     ..
                 } => Some(*c),
-                _ => None,
+                // A constant holding what another local holds: the function value a wrapper
+                // reads once into a hidden local (`FnCx::wrap`, `#callback`), a closure given
+                // another name.
+                _ => held_local(init)
+                    .filter(|_| !self.locals.get(local.0 as usize).is_some_and(|l| l.mutable))
+                    .and_then(|from| self.out.bound.get(&(self.d, from)).copied()),
             };
             if let Some(c) = c {
                 self.out.bound.insert((self.d, *local), c);
@@ -163,8 +189,13 @@ mod tests {
                 bind(0, E::Closure(DefId(1))),
                 bind(1, E::Closure(DefId(2))),
             ]),
+            &[],
         );
-        c.add(DefId(2), &block(vec![S::Expr(e(E::Closure(DefId(3))))]));
+        c.add(
+            DefId(2),
+            &block(vec![S::Expr(e(E::Closure(DefId(3))))]),
+            &[],
+        );
         let in_f = [cap(0, 3)];
         let in_inner = [cap(3, 5)];
         let caps_of = |d: DefId| -> &[Capture] {
@@ -206,8 +237,8 @@ mod tests {
             args: vec![e(E::Local(LocalId(arg), UseMode::Borrow))],
         };
         let mut c = Closures::default();
-        c.add(DefId(0), &block(vec![bind(0, E::Closure(DefId(1)))]));
-        c.add(DefId(1), &block(vec![bind(2, sibling(4, 1))]));
+        c.add(DefId(0), &block(vec![bind(0, E::Closure(DefId(1)))]), &[]);
+        c.add(DefId(1), &block(vec![bind(2, sibling(4, 1))]), &[]);
         assert_eq!(
             c.resolve(DefId(1), &[], LocalId(2), |_| &[]),
             Some(DefId(4))
@@ -227,10 +258,51 @@ mod tests {
                 },
                 S::Expr(e(assign)),
             ]),
+            &[],
         );
         assert_eq!(
             c.resolve(DefId(0), &[], LocalId(6), |_| &[]),
             Some(DefId(5))
         );
+    }
+
+    /// `const g = f` (a wrapper's hidden `#callback`, which reads a function value once) holds
+    /// the closure `f` holds, read as it is or shared; a `let` assigned later holds no known one.
+    #[test]
+    fn a_constant_copied_from_a_closure_local_names_that_closure() {
+        let local = |name: &str, mutable: bool| LocalDef {
+            name: name.into(),
+            ty: TyId(0),
+            mutable,
+            boxed: false,
+            weak: false,
+            span: Span::new(FileId(0), 0, 0),
+        };
+        let locals = [
+            local("f", false),
+            local("#callback1", false),
+            local("#callback2", false),
+            local("g", true),
+        ];
+        let read = |l: u32| E::Local(LocalId(l), UseMode::Borrow);
+        let share = E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args: vec![e(read(0))],
+        };
+        let mut c = Closures::default();
+        c.add(
+            DefId(0),
+            &block(vec![
+                bind(0, E::Closure(DefId(1))),
+                bind(1, read(0)),
+                bind(2, share),
+                bind(3, read(0)),
+            ]),
+            &locals,
+        );
+        let at = |l: u32| c.resolve(DefId(0), &[], LocalId(l), |_| &[]);
+        assert_eq!(at(1), Some(DefId(1)));
+        assert_eq!(at(2), Some(DefId(1)));
+        assert_eq!(at(3), None);
     }
 }

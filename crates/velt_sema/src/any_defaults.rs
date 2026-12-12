@@ -201,6 +201,25 @@ pub(crate) fn value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
     entry
 }
 
+/// Function `d` (at type arguments `targs`) used as a value at `span`, directly or through a
+/// wrapper that calls it with its own parameters (`FnCx::wrap`). A value entry and its function
+/// are one value (`f#value` passes its params on to `f`; a wrapper of `f` may call `f#value`):
+/// each gets what the value's callers pass, two params possibly one object, so each is a function
+/// value (`Ctx::fn_values`: `ownership::finish::demote_fn_values`, the exclusive-access check).
+pub(crate) fn note_fn_value(cx: &mut Ctx, d: DefId, targs: &[TyId], span: velt_common::Span) {
+    cx.fn_values.push((d, targs.to_vec(), span));
+    if cx.value_entries.is_empty() {
+        return;
+    }
+    let target = value_target(cx, d);
+    let entry = cx.value_entries.get(&target).copied();
+    for f in [Some(target), entry].into_iter().flatten() {
+        if f != d {
+            cx.fn_values.push((f, targs.to_vec(), span));
+        }
+    }
+}
+
 /// The function `d` is the value of: `d` itself, or the function of a [`value_entry`].
 pub(crate) fn value_target(cx: &Ctx, d: DefId) -> DefId {
     (cx.value_entries.iter())
