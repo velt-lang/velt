@@ -21,7 +21,8 @@ impl<'m> Ctx<'m> {
                 is_library: m.is_std || m.is_dependency,
                 ..Default::default()
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         Ctx {
             modules,
             fn_shapes: Default::default(),

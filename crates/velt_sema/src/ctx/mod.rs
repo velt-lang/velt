@@ -96,7 +96,9 @@ pub(crate) struct Ctx<'m> {
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
-    pub scopes: Vec<ModuleScope>,
+    /// Each module's scope: by units, std's unit's are decoded on first use (`DefTable`), so a
+    /// program pays for the scopes of the std modules it reads.
+    pub scopes: DefTable<ModuleScope>,
     /// Exports of `std/prelude/*` modules, visible everywhere.
     pub prelude: FxHashMap<String, Item>,
     /// Some prelude name has a type key (`crate::type_meanings`).

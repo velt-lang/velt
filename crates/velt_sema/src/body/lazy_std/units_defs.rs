@@ -37,16 +37,21 @@ pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
     }
 }
 
+/// Is module `m` one the program has: in the app's stage of a check by units once the walk is
+/// prepared, one lazy std would have loaded; otherwise every module. Its scope is then read
+/// without decoding the others' (`Ctx::scopes`).
+pub(crate) fn module_exists(cx: &Ctx, m: usize) -> bool {
+    cx.units_stage != crate::units::Stage::App
+        || cx.lazy.units_live_memo.is_none()
+        || cx.lazy.units_loaded_memo.get(m).copied().unwrap_or(true)
+}
+
 /// The definitions of kind `kind` (`units::kind`) a pass over every definition of that kind
 /// reads, in definition order. In the app's stage of a check by units: std's of the modules lazy
 /// std would have loaded for the program (found by `prepare_walk`; every one before it), by the
 /// unit's summary, then the app's. Otherwise every definition of that kind.
 pub(crate) fn defs_of(cx: &Ctx, kind: u8) -> Vec<usize> {
-    let loaded = &cx.lazy.units_loaded_memo;
-    let walked = cx.lazy.units_live_memo.is_some();
-    defs_of_modules(cx, kind, &|m| {
-        !walked || loaded.get(m).copied().unwrap_or(true)
-    })
+    defs_of_modules(cx, kind, &|m| module_exists(cx, m))
 }
 
 /// [`defs_of`] with the modules of std's unit whose definitions are read given by `keep` (by
@@ -88,12 +93,22 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
         let (kind, m) = cx.unit_sums.places[i];
         let d = DefId(i as u32);
         let whole = || (cx.lazy.modules.get(m as usize)).is_some_and(|l| l.whole);
+        // The hooks' modules and those lowering calls wholly by name (`super::named_module`):
+        // lowering may call one of their functions the walk doesn't reach, which keeps its
+        // checked body.
+        let by_name = || {
+            (cx.modules.get(m as usize)).is_some_and(|sm| {
+                sm.path.starts_with(velt_common::std_dir!(lang_hooks))
+                    || super::named_module(&sm.path) == Some(true)
+            })
+        };
         if kind != crate::units::kind::FN
             || m == crate::units::NO_MODULE
             || !exists(cx, d)
             || super::walks(cx, d)
             || !cx.std_stubs.holds(i)
             || whole()
+            || by_name()
         {
             continue;
         }

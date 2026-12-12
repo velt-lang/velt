@@ -405,11 +405,11 @@ fn ty_of(cx: &mut Ctx, t: &T) -> Option<TyId> {
 /// (its module isn't loaded) or several do.
 fn named(cx: &Ctx, name: &str) -> Option<DefId> {
     let mut found = None;
-    for (m, scope) in cx.scopes.iter().enumerate() {
-        if !cx.modules.get(m).is_some_and(|sm| sm.is_std) {
+    for m in 0..cx.scopes.len() {
+        if !cx.modules.get(m).is_some_and(|sm| sm.is_std) || !super::module_exists(cx, m) {
             continue;
         }
-        if let Some(Item::Def(d)) = scope.items.get(name) {
+        if let Some(Item::Def(d)) = cx.scopes[m].items.get(name) {
             match found {
                 None => found = Some(*d),
                 Some(f) if f == *d => {}

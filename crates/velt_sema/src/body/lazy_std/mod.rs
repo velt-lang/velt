@@ -53,7 +53,7 @@ pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 pub(crate) use units_defs::{
-    defs_of, defs_of_modules, exists, units_stubs, units_unreached_hooks, walked,
+    defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
 };
 
 pub(crate) use live::{
