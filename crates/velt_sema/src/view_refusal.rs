@@ -18,7 +18,8 @@
 //! class's `readonly` field. A view of a class instance or of a literal with accessors goes
 //! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
 //! end the process on an error: no delete may name a field of one, and no accessor of one in the
-//! view's type may throw.
+//! view's type may throw. Nor may one convert itself to a string or a number (`toString`,
+//! `valueOf`, `[Symbol.toPrimitive]`): the view's type converts as a plain object.
 //!
 //! Any other field of another type would be converted at each read, so a write into it would
 //! go to a value nothing else holds.
@@ -186,6 +187,9 @@ impl Ctx<'_> {
         let (from, to) = (self.view_core(from), self.view_core(to));
         if !seen.insert((from, to)) {
             return true;
+        }
+        if self.converts_itself(from) {
+            return false;
         }
         let Some(fits) = self.view_fits(from, to) else {
             return false;

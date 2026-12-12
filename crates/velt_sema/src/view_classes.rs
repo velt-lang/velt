@@ -233,6 +233,34 @@ impl Ctx<'_> {
         false
     }
 
+    /// Does an object of type `t`, a class instance or a literal with accessors, convert itself
+    /// to a string or a number (`toString`, `valueOf` or `[Symbol.toPrimitive]`, its own or a
+    /// base's)? A view's type converts as a plain object does.
+    pub(crate) fn converts_itself(&mut self, t: TyId) -> bool {
+        const NAMES: [&str; 3] = ["toString", "valueOf", "[Symbol.toPrimitive]"];
+        if self.literal_struct(t) {
+            let TyKind::Adt(d, _) = *self.ty.kind(t) else {
+                return false;
+            };
+            let fields = self.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
+            return fields.iter().any(|f| NAMES.contains(&f.name.as_str()));
+        }
+        if !self.view_class(t) {
+            return false;
+        }
+        for c in self.class_chain(t) {
+            let Some((d, _)) = self.class_of(c) else {
+                break;
+            };
+            let Some(a) = self.adt(d) else { break };
+            if (a.methods.iter()).any(|(k, m)| !m.is_static && NAMES.contains(&key_member_name(k)))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Is `e`, an error type, one that may hold an error? Not `never`, nor the error set of a
     /// function type written without `throws` (`TyOp::ErrSite`) nothing is known to throw into.
     fn may_throw(&mut self, e: TyId) -> bool {
