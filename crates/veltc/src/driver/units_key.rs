@@ -27,7 +27,12 @@ pub(super) fn units_std_key(
     let files = super::all_std::std_files(&std).ok()?;
     // `VELT_UNITS_KEY_TRACE`: each file the key is of, with its hash, and how many were read.
     let trace = std::env::var_os("VELT_UNITS_KEY_TRACE").is_some();
-    let mut memo = HashMemo::open();
+    // With the build cache off, every file is read and hashed, as std's snapshot is off then
+    // too: an edit that keeps a file's size and time is not missed.
+    let mut memo = match crate::build_cache::root() {
+        Some(_) => HashMemo::open(),
+        None => HashMemo::in_dir(None),
+    };
     let mut h = velt_build_cache::KeyHasher::new();
     h.part(&crate::build_cache::compiler_identity().0);
     let conditions = loaded.state.conditions();
