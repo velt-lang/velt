@@ -1,7 +1,8 @@
 //! Values of a type parameter used as their bound's type (issue #1212): a function-type bound
 //! as that function; a string, number, boolean or interface bound (#2788), an array-type bound,
-//! and a union bound (#379), through an `any`, checked at run time (an array bound only of one primitive element type where it may be written,
-//! #3062; a union bound with no array member).
+//! and a union bound (#379), through an `any`, checked at run time (an array bound only of one
+//! primitive element type where it may be written, #3062; a union bound whose arrays are
+//! read-only and whose records have `string` keys, seen as views of the instantiation's value).
 
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, TyId, TyKind};
@@ -288,7 +289,8 @@ impl FnCx<'_, '_> {
     /// which converts as a view that stops writes of the wider elements, so a bound with an
     /// array member is refused, also one written read-only: Velt doesn't check that a read-only
     /// array stays one (TS4104, #3061), so a cast or a call can still write through it.
-    /// `Err(h)` for any other value.
+    /// A read-only array member, and a record member with `string` keys, are views
+    /// (`view_safe`). `Err(h)` for any other value.
     pub(crate) fn union_bound_value(
         &mut self,
         h: hir::Expr,
