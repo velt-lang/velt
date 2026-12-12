@@ -1,0 +1,21 @@
+; What `velt.exe` exports for `velt dev`'s hook library (veltc build.rs, velt_link
+; hook_library.rs): the process statics' words (dev/process_statics.rs), mimalloc's functions
+; and the forwards of the hooks std's objects call out to (dev/calls_out.rs). Unit tests check
+; the list against those.
+EXPORTS
+    velt_process_str_epoch DATA
+    velt_process_clock_frequency DATA
+    velt_process_heap_check DATA
+    mi_malloc
+    mi_malloc_aligned
+    mi_realloc
+    mi_realloc_aligned
+    mi_free
+    mi_zalloc
+    mi_zalloc_aligned
+    mi_option_set_default
+    _V3stdP4langP5hooksP6stdoutN8writeStr
+    _V3stdP4langP5hooksP6stdoutN9writeByte
+    _V3stdP4langP5hooksP6stdoutN12flushForExit
+    _V3stdP4langP5hooksP5panicN9panicExit
+    _V3stdP4langP5hooksP6stdoutN10initOutput

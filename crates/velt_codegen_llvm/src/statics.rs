@@ -102,6 +102,7 @@ pub(crate) fn static_data(
     data: &vir::StaticData,
     how: StaticDefinition,
     wide_pointer_slots: bool,
+    windows: bool,
 ) -> CodegenResult<String> {
     // A C variable: a C library defines it, with default visibility, and nothing is known of
     // its contents. Every unit that uses it declares it.
@@ -116,10 +117,13 @@ pub(crate) fn static_data(
     // velt_common `std_hooks/prebuilt.rs` "State"): reached through the GOT, with default
     // visibility, as C reaches an `extern` variable, so that the object also links into a shared
     // library whose word the loader finds in `velt` (veltc `std_cache/prebuilt_jit.rs`). A
-    // static link relaxes the GOT load back to the word's address.
+    // static link relaxes the GOT load back to the word's address. On Windows a DLL reaches
+    // another module's data only through its import address (`__imp_`): the word is `dllimport`,
+    // and a static link that defines it makes that address itself (`/IGNORE:4217`, velt_link).
     if data.mutable.is_some() && data.linkage == vir::Linkage::Import {
+        let import = if windows { " dllimport" } else { "" };
         return Ok(format!(
-            "{} = external global [{} x i8], align {}\n",
+            "{} = external{import} global [{} x i8], align {}\n",
             names[index],
             data.bytes.len().max(1),
             data.align.max(1)

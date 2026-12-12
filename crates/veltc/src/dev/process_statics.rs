@@ -68,6 +68,11 @@ pub(crate) fn mimalloc() -> [(&'static str, *const u8); 8] {
     ]
 }
 
+/// The module-definition file of what `velt.exe` exports (veltc `build.rs`): these words, these
+/// functions and the calls-out forwards, which a Windows hook library imports (velt_link
+/// `hook_library.rs` makes its import library from it).
+pub(crate) const EXPORTS_DEF: &str = include_str!("velt.def");
+
 /// The JIT session's symbol table, all that a program takes from `velt`: the process statics'
 /// words and mimalloc's functions.
 pub(crate) fn symbol_table() -> Vec<(&'static str, *const u8)> {
@@ -95,5 +100,27 @@ mod tests {
         assert_eq!(host, std);
         assert!(defines("velt_process_str_epoch"));
         assert!(!defines("velt_process_nothing"));
+    }
+
+    /// `velt.def` lists what `velt` exports on the other systems (veltc `build.rs`): every word
+    /// (as data), every mimalloc function and every calls-out forward, and nothing else.
+    #[test]
+    fn the_windows_exports_are_the_host_s_symbols() {
+        let lines = EXPORTS_DEF
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with(';') && *l != "EXPORTS");
+        let mut def: Vec<String> = lines.map(str::to_string).collect();
+        let words = words().map(|(s, _)| format!("{s} DATA"));
+        let functions = mimalloc().map(|(s, _)| s.to_string());
+        let calls_out = (prebuilt::calls_out()).map(|h| velt_vir::mangle::mangle(&h.qualified()));
+        let mut host: Vec<String> = words
+            .into_iter()
+            .chain(functions)
+            .chain(calls_out)
+            .collect();
+        def.sort_unstable();
+        host.sort_unstable();
+        assert_eq!(def, host);
     }
 }

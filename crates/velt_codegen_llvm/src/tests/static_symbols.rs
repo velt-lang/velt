@@ -120,3 +120,28 @@ fn an_imported_static_atomic_is_an_external_global() {
         "@\"velt_process_str_epoch\" = external global [8 x i8], align 8"
     );
 }
+
+/// On Windows the imported word is `dllimport`: a hook library (a DLL) reaches `velt.exe`'s word
+/// only through its import address, and a static link that defines the word makes that address.
+#[test]
+fn an_imported_static_atomic_is_dllimport_on_windows() {
+    let mut p = super::vtable_sample();
+    p.statics.push(StaticData {
+        bytes: vec![0; 8],
+        align: 8,
+        mutable: Some(7),
+        symbol: Some("velt_process_str_epoch".into()),
+        linkage: Linkage::Import,
+        ..Default::default()
+    });
+    velt_vir::verify(&p).unwrap();
+    let ir = emit_ir(&p, "x86_64-pc-windows-msvc").unwrap();
+    let line = ir
+        .lines()
+        .find(|l| l.starts_with("@\"velt_process_str_epoch\""))
+        .unwrap_or_else(|| panic!("no `velt_process_str_epoch` in\n{ir}"));
+    assert_eq!(
+        line,
+        "@\"velt_process_str_epoch\" = external dllimport global [8 x i8], align 8"
+    );
+}

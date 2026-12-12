@@ -63,6 +63,7 @@ const WINDOWS: Platform = Platform {
         "/SUBSYSTEM:CONSOLE",
         "/INCREMENTAL:NO",
         crate::WINDOWS_STACK,
+        WINDOWS_LOCAL_IMPORTS,
     ],
     debug_args: &["/DEBUG"],
     release_args: &["/OPT:REF", "/OPT:ICF"],
@@ -108,6 +109,16 @@ impl Platform {
             self.native_libs
         }
     }
+}
+
+/// Quiets LNK4217, "a locally defined symbol is imported": std's objects import the words of the
+/// process statics (`dllimport`, as `velt dev`'s hook library takes them from `velt.exe`), and a
+/// program's link defines them, where the linker makes the import address itself.
+pub(crate) const WINDOWS_LOCAL_IMPORTS: &str = "/IGNORE:4217";
+
+/// The import libraries a program's link with `link.exe` names (the C library's and the system's).
+pub(crate) fn windows_native_libs() -> &'static [&'static str] {
+    WINDOWS.native_libs
 }
 
 pub(crate) fn platform(os: TargetOs) -> &'static Platform {

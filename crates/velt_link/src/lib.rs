@@ -43,7 +43,7 @@ mod shared;
 mod system;
 pub mod wasm;
 
-pub use hook_library::{hook_library_extension, link_hook_library};
+pub use hook_library::{hook_library_extension, link_hook_library, HookHost};
 pub use host::{host_triple, same_target};
 pub use native::NativeLink;
 pub use shared::shared_runtime_lib_name;

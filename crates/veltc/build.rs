@@ -9,12 +9,13 @@
 //! src/dev/process_statics.rs), mimalloc's functions (`mi_*`, which std's heap hooks call) and the
 //! hooks std's objects call out to ([`export_calls_out`]), and nothing else, dynamically:
 //! `velt dev` loads std's prebuilt hook modules from a shared library that allocates with
-//! `velt`'s mimalloc and uses those words (src/driver/std_cache/prebuilt_jit.rs).
+//! `velt`'s mimalloc and uses those words (src/driver/std_cache/prebuilt_jit.rs). On Windows the
+//! list is a module-definition file, src/dev/velt.def ([`export_windows`]).
 
 use std::process::Command;
 
 /// Export the process statics' words and mimalloc's functions from the executables (module
-/// docs): a dynamic list on Linux, an export list on macOS. Windows exports none (velt_link `hook_library.rs`).
+/// docs): a dynamic list on Linux, an export list on macOS (Windows: [`export_windows`]).
 fn export_host() {
     let Some(out) = std::env::var_os("OUT_DIR") else {
         return;
@@ -68,6 +69,24 @@ fn export_calls_out() {
     }
 }
 
+/// On Windows, `velt.exe` exports what src/dev/velt.def lists, which names each symbol (a
+/// module-definition file takes no pattern); velt_link makes the import library a hook library
+/// links against from the same file (`hook_library.rs`).
+fn export_windows() {
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        return;
+    }
+    let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let def = std::path::Path::new(&dir)
+        .join("src")
+        .join("dev")
+        .join("velt.def");
+    println!("cargo:rerun-if-changed={}", def.display());
+    println!("cargo:rustc-link-arg-bin=velt=/DEF:{}", def.display());
+}
+
 fn git(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).output().ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
@@ -78,6 +97,7 @@ fn git(args: &[&str]) -> Option<String> {
 fn main() {
     export_host();
     export_calls_out();
+    export_windows();
     let hash = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default();
     println!("cargo:rustc-env=VELT_GIT_HASH={hash}");
     let tag = format!(

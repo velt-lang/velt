@@ -1,8 +1,8 @@
 //! std's prebuilt hook modules under the dev JIT (veltc `std_cache/prebuilt_jit.rs`): their
 //! objects linked into a shared library, opened here, whose entry points (`velt_hook_*`) the
-//! generated code calls as it calls the runtime's functions. The library calls the runtime
-//! inside this process, which exports its symbols for it (veltc `build.rs`); a library whose
-//! runtime symbols the loader can't resolve doesn't open.
+//! generated code calls as it calls the runtime's functions. The library calls mimalloc and the
+//! process statics' words inside this process, which exports them for it (veltc `build.rs`); a
+//! library whose imports the loader can't resolve doesn't open.
 
 use std::sync::Mutex;
 
@@ -132,17 +132,64 @@ mod platform {
     }
 }
 
-/// Windows links no hook library (velt_link `hook_library.rs`).
-#[cfg(not(unix))]
+/// A DLL: `LoadLibraryExW`, which resolves its imports from `velt.exe` (velt_link
+/// `hook_library.rs`) or fails, and `GetProcAddress`.
+#[cfg(windows)]
 mod platform {
-    pub(super) fn open(file: &std::path::Path) -> Result<usize, String> {
-        Err(format!(
-            "`{}`: no hook libraries on Windows",
-            file.display()
-        ))
+    use std::ffi::{c_char, c_void, CString};
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryExW(file: *const u16, reserved: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn GetLastError() -> u32;
     }
 
-    pub(super) fn symbol(_: usize, _: &str) -> Option<*const u8> {
-        None
+    /// Search the DLL's own directory for what it imports first (the full path is given), then
+    /// the default directories: the C library's DLLs are the system's.
+    const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x8;
+
+    /// Open `file`; a library with an import the loader can't resolve doesn't open.
+    pub(super) fn open(file: &std::path::Path) -> Result<usize, String> {
+        // The altered search path takes the library's directory from the path, which must use
+        // backslashes (a path with `/` fails to load, error 126).
+        let slash = u16::from(b'/');
+        let back = u16::from(b'\\');
+        // The build cache's files have no extension, to which the loader would add `.dll`: a
+        // trailing `.` says the name has none.
+        let dot = file.extension().is_none().then_some(u16::from(b'.'));
+        let wide: Vec<u16> = (file.as_os_str().encode_wide())
+            .map(|c| if c == slash { back } else { c })
+            .chain(dot)
+            .chain([0])
+            .collect();
+        if wide[..wide.len() - 1].contains(&0) {
+            return Err(format!("`{}`: a NUL in the path", file.display()));
+        }
+        // SAFETY: `wide` is NUL-terminated. The library runs no code when loaded (linked with
+        // `/NOENTRY`).
+        let handle = unsafe {
+            LoadLibraryExW(
+                wide.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_WITH_ALTERED_SEARCH_PATH,
+            )
+        };
+        if handle.is_null() {
+            // SAFETY: no other call on this thread since the failed load.
+            let code = unsafe { GetLastError() };
+            return Err(format!("the loader refused it (error {code})"));
+        }
+        Ok(handle as usize)
+    }
+
+    /// The address of `name` in the library `handle` opened.
+    pub(super) fn symbol(handle: usize, name: &str) -> Option<*const u8> {
+        let symbol = CString::new(name).ok()?;
+        // SAFETY: `handle` came from `LoadLibraryExW` and stays loaded; the address is not called
+        // here.
+        let address = unsafe { GetProcAddress(handle as *mut c_void, symbol.as_ptr()) };
+        (!address.is_null()).then_some(address as *const u8)
     }
 }

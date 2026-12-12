@@ -116,11 +116,6 @@ impl Finder {
     /// that follow; this one compiles the modules in.
     pub(super) fn library(&self) -> Result<Modules, String> {
         let cache = self.cache.ok_or("the build cache is off")?;
-        // No link to start in the background: it would fail at every start (velt_link
-        // `hook_library.rs`).
-        if velt_link::TargetOs::from_triple(&self.target) == Some(velt_link::TargetOs::Windows) {
-            return Err("Windows has no library of them: `velt.exe` exports nothing".into());
-        }
         let (found, key) = self.qualifying()?;
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
             let link = Link {
@@ -420,7 +415,14 @@ pub(super) fn link(
     // when a killed link leaves it): not a name others could make first.
     let dir = private_dir().ok_or("no temporary directory of its own for the link")?;
     let tmp = dir.0.join(name);
-    let linked = velt_link::link_hook_library(target, objects, &tmp);
+    // On Windows the library imports from this executable by its file name (`velt.exe`).
+    let exe = std::env::current_exe().ok();
+    let module = (exe.as_deref().and_then(|e| e.file_name())).map(|n| n.to_string_lossy());
+    let host = velt_link::HookHost {
+        module: module.as_deref().unwrap_or("velt.exe"),
+        exports: crate::dev::process_statics::EXPORTS_DEF,
+    };
+    let linked = velt_link::link_hook_library(target, objects, &host, &tmp);
     let stored = linked.map(|()| cache.put_file(LIB_KIND, key, &tmp));
     drop(dir);
     match stored? {

@@ -45,6 +45,7 @@ fn coff_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
         "/SUBSYSTEM:CONSOLE",
         "/INCREMENTAL:NO",
         crate::WINDOWS_STACK,
+        crate::system::WINDOWS_LOCAL_IMPORTS,
     ]
     .map(OsString::from)
     .into();
@@ -251,6 +252,7 @@ mod tests {
         for item in [
             "/NODEFAULTLIB",
             crate::WINDOWS_STACK,
+            crate::system::WINDOWS_LOCAL_IMPORTS,
             "/DEBUG",
             // Cranelift's DWARF stays in the executable, beside the PDB.
             "/IGNORE:longsections",
