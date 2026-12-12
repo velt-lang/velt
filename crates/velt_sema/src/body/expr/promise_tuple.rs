@@ -10,7 +10,9 @@
 //! their value types: each is converted to a `Promise<U, E>` and the result `U[]` back to the
 //! tuple, each element asserted to its own type. Both conversions are `promiseConvert`'s (the same
 //! promise in JS, no microtask of their own: `coerce_generic`), so the call settles as Node's.
-//! A literal whose elements are promises of one value type keeps the array form (`T[]`).
+//! The tuple form applies only where the array form fails: a literal the array form takes
+//! (promises of one value type, or of types it joins: `Promise<A | null>` with `Promise<A>`)
+//! keeps its `T[]`.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -58,6 +60,16 @@ impl FnCx<'_, '_> {
                 return None;
             }
         }
+        // The array form first: a call it takes keeps its `T[]`, as on main.
+        if self.array_form_trial == Some(arg.span) {
+            return None;
+        }
+        let outer = self.array_form_trial.replace(arg.span);
+        let array_form = self.trial_type(&promise_call(method, arg));
+        self.array_form_trial = outer;
+        if array_form.is_some() {
+            return None;
+        }
         // Each element's value and error type, checked on its own (rolled back).
         // Another value is `Promise.resolve(x)`'s (a `T | Promise<T>` gives a `T`, as `Awaited`).
         let mut parts: Vec<(TyId, TyId, bool)> = vec![];
@@ -67,7 +79,7 @@ impl FnCx<'_, '_> {
                 parts.push((v, err, true));
                 continue;
             }
-            let resolved = self.trial_type(&promise_resolve(e))?;
+            let resolved = self.trial_type(&promise_call("resolve", e))?;
             let TyKind::Promise(v, err) = *self.cx.ty.kind(resolved) else {
                 return None;
             };
@@ -174,7 +186,7 @@ impl FnCx<'_, '_> {
             .map(|(i, (e, &(v, _, promise)))| match (promise, v == unit) {
                 // Checked as its own promise type first (no hint of the slot's union).
                 (false, _) => syn(ast::ExprKind::Cast {
-                    expr: Box::new(promise_resolve(e)),
+                    expr: Box::new(promise_call("resolve", e)),
                     ty: ast::TypeExpr {
                         kind: ast::TypeExprKind::Named {
                             path: vec![ident("Promise")],
@@ -323,7 +335,7 @@ impl FnCx<'_, '_> {
 }
 
 /// `Promise.resolve(e)`, at `e`'s span.
-fn promise_resolve(e: &ast::Expr) -> ast::Expr {
+fn promise_call(method: &str, e: &ast::Expr) -> ast::Expr {
     let span = e.span;
     let syn = |kind| ast::Expr {
         id: ast::NodeId(u32::MAX),
@@ -336,7 +348,7 @@ fn promise_resolve(e: &ast::Expr) -> ast::Expr {
     };
     let callee = syn(ast::ExprKind::Member {
         object: Box::new(syn(ast::ExprKind::Ident(ident("Promise")))),
-        prop: ident("resolve"),
+        prop: ident(method),
         optional: false,
     });
     syn(ast::ExprKind::Call {

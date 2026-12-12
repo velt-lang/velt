@@ -322,6 +322,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Hidden temporaries of the call being checked, evaluated before it (`spread_args`): the
     /// call's expression is a block with these first (`FnCx::expr`).
     pub call_temps: Vec<hir::Stmt>,
+    /// The argument of the `Promise.all`-like call whose array form is on trial
+    /// (`expr::promise_tuple`): that call takes no tuple form meanwhile.
+    pub array_form_trial: Option<velt_common::Span>,
     /// The write being checked is `Object.defineProperty`'s (`expr/object_define.rs`): on a
     /// frozen object it throws Node's error for a definition (`expr/frozen_write.rs`).
     pub defining: bool,
@@ -598,6 +601,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             literal_slot: None,
             method_this: None,
             call_temps: vec![],
+            array_form_trial: None,
             defining: false,
             held_recheck: Vec::new(),
             callee_effects: None,
