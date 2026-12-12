@@ -108,6 +108,24 @@ impl Ctx<'_> {
         env: &TyEnv,
         span: Span,
     ) -> TyId {
+        // A function type with no type parameters of its own (a rest parameter its type
+        // arguments decide, `resolve::decided_rest`) in an alias at its arguments
+        // (`Handler<Env>`): made over the alias's type parameters and instantiated at them, so
+        // every spelling at the same arguments is one type, as the bounds are
+        // (`generic_fn_bounds`).
+        if type_params.is_empty()
+            && !env.args.is_empty()
+            && env.args.len() == env.params.len()
+            && env.locals.is_empty()
+            && env.unknowns.is_empty()
+        {
+            let over_params = TyEnv {
+                args: vec![],
+                ..env.clone()
+            };
+            let t = self.resolve_generic_fn(type_params, inner, &over_params, span);
+            return self.subst(t, &env.args);
+        }
         let ast::TypeExprKind::Function {
             params,
             ret,
