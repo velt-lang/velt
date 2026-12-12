@@ -29,6 +29,15 @@ use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator
 const ARGS: i128 = 32;
 
 impl Cx<'_> {
+    /// Does a closure take a `string` (for a `CStr`) or `string | null` (for a `CStr | null`) as
+    /// type `t`?
+    fn is_str_or_null(&self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Option(inner, _) => matches!(self.kind(inner), TyKind::Str),
+            k => matches!(k, TyKind::Str),
+        }
+    }
+
     /// The closure type `c`'s parameters, result and what it throws.
     fn closure_sig(&mut self, c: TyId) -> (Vec<TyId>, TyId, Option<TyId>) {
         match self.kind(c) {
@@ -90,7 +99,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .filter(|&i| i != k)
             .map(|i| Operand::Copy(Place::local(locals[i])))
             .collect();
-        let strs: Vec<bool> = cparams
+        // The closure's `string`s (for `CStr`s, which C must not pass NULL for) and `string |
+        // null`s (for `CStr | null`s).
+        let strs: Vec<bool> = cparams.iter().map(|&t| lw.cx.is_str_or_null(t)).collect();
+        let nonnull: Vec<bool> = cparams
             .iter()
             .map(|&t| matches!(lw.cx.kind(t), TyKind::Str))
             .collect();
@@ -150,13 +162,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 .emit(&mut lw)
                 .op();
                 lw.return_if_zero(e1.clone(), none.clone());
-                lw.stop_if_null_c_strs(&args, &strs);
+                lw.stop_if_null_c_strs(&args, &nonnull);
                 e1
             }
             false => r.clone(),
         };
         let e = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, e1, cint(1, Ty::U64)));
-        // A `CStr`'s word is its copy in the call's bytes, which the drain reads.
+        // A `CStr`'s word is its copy in the call's bytes (0 for NULL), which the drain reads.
         let mut dst = match sized {
             true => Some(
                 hooks::ffi_callback_bytes(
@@ -180,15 +192,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 continue;
             };
             let p = lw.rvalue_temp(Ty::U64, Rvalue::Cast(a.clone(), Ty::U64));
-            hooks::ffi_c_str_put(
+            let w = hooks::ffi_c_str_put(
                 &mut lw,
                 hooks::Construct::NativeCallback,
                 ty::USize::arg(d.clone()),
                 ty::USize::arg(p),
                 ty::USize::arg(n.clone()),
             )
-            .emit(&mut lw);
-            lw.store_c_word(at, d.clone(), Ty::U64);
+            .emit(&mut lw)
+            .op();
+            lw.store_c_word(at, w, Ty::U64);
             dst = Some(lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, d, n)));
         }
         hooks::ffi_callback_publish(
@@ -200,22 +213,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
         .emit(&mut lw);
         lw.terminate(Terminator::Return(none));
         lw.switch_to(now);
-        lw.stop_if_null_c_strs(&args, &strs);
+        lw.stop_if_null_c_strs(&args, &nonnull);
         // A `CStr`: copied, lent to the closure and dropped after it (c_thunk.rs `c_str_copy`).
         let mut copies = vec![];
         let mut wide = vec![];
         for (((a, &ct), &pt), &str) in args.iter().zip(&ctys).zip(&cparams).zip(&strs) {
             if str {
-                let s = lw.c_str_copy(a.clone(), hooks::Construct::NativeCallback);
-                wide.push(lw.addr(Place::local(s)));
-                copies.push(s);
+                let s = lw.c_str_copy(a.clone(), hooks::Construct::NativeCallback, pt);
+                wide.push(lw.lent(s, pt));
+                copies.push((s, pt));
             } else {
                 wide.push(lw.widened(a.clone(), ct, pt, wasm));
             }
         }
         let value = lw.call_closure_at(r.clone(), wide, &cparams, ret, throws);
-        let st = lw.cx.str_ty();
-        for s in copies {
+        for (s, st) in copies {
             lw.drop_glue(Place::local(s), st);
         }
         hooks::ffi_callback_leave(&mut lw, hooks::Construct::NativeCallback, ty::USize::arg(r))
@@ -254,21 +266,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Ty::U64,
                 Rvalue::Binary(BinOp::Add, e.clone(), cint(ARGS + 8 * i as i128, Ty::U64)),
             );
-            if matches!(lw.cx.kind(pt), TyKind::Str) {
-                // The copy of a `CStr` the trampoline made in the ring, copied again to a
-                // `string`, lent and dropped after (its bytes are given back when the call is done).
+            if lw.cx.is_str_or_null(pt) {
+                // The copy of a `CStr` the trampoline made in the ring (0 for a NULL `CStr |
+                // null`), copied again to a `string`, lent and dropped after (its bytes are given
+                // back when the call is done).
                 let p = lw.load_c_word(at, Ty::U64);
-                let s = lw.c_str_copy(p, hooks::Construct::NativeCallback);
-                args.push(lw.addr(Place::local(s)));
-                copies.push(s);
+                let s = lw.c_str_copy(p, hooks::Construct::NativeCallback, pt);
+                args.push(lw.lent(s, pt));
+                copies.push((s, pt));
                 continue;
             }
             let v = lw.load_c_word(at, t);
             args.push(lw.widened(v, ct, pt, wasm));
         }
         lw.call_closure_at(slot, args, &cparams, ret, throws);
-        let st = lw.cx.str_ty();
-        for s in copies {
+        for (s, st) in copies {
             lw.drop_glue(Place::local(s), st);
         }
         lw.terminate(Terminator::Return(unit()));
@@ -289,14 +301,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(given);
     }
 
-    /// Stops the program for a NULL `CStr` among `args` (`strs`), once its call runs or is
+    /// Stops the program for a NULL `CStr` among `args` (`nonnull`), once its call runs or is
     /// queued: a dropped call reads none.
-    fn stop_if_null_c_strs(&mut self, args: &[Operand], strs: &[bool]) {
-        for (a, _) in args.iter().zip(strs).filter(|&(_, &s)| s) {
+    fn stop_if_null_c_strs(&mut self, args: &[Operand], nonnull: &[bool]) {
+        for (a, _) in args.iter().zip(nonnull).filter(|&(_, &s)| s) {
             self.stop_if_null(
                 a.clone(),
                 "C passed NULL for a `CStr` parameter of a NativeCallback",
             );
+        }
+    }
+
+    /// The copy `s` of type `t` as a function value takes it: an aggregate by address.
+    pub(super) fn lent(&mut self, s: vir::Local, t: TyId) -> Operand {
+        match self.cx.ty(t) {
+            Ty::Agg(_) => self.addr(Place::local(s)),
+            _ => Operand::Copy(Place::local(s)),
         }
     }
 

@@ -166,7 +166,7 @@ fn build_with_input(
         ExitCode::from(1)
     })?;
     if opts.release && matches!(artifact, Artifact::Executable(_)) {
-        warn_debug_runtime(&opts.target());
+        warn_debug_runtime();
     }
     if let (false, Some(host), Artifact::Executable(_)) = (opts.release, &opts.host, &artifact) {
         crate::style::warning(&format!(
@@ -238,19 +238,15 @@ fn build_json(args: &BuildArgs) -> ExitCode {
     }
 }
 
-/// A release build linked against a debug runtime is several times slower with no other sign
-/// (a debug `velt` finds the debug runtime next to it), so say so.
-fn warn_debug_runtime(target: &str) {
-    let Ok(runtime_lib) = velt_link::find_runtime_lib(target) else {
-        return;
-    };
-    if velt_link::runtime_lib_is_debug(&runtime_lib) == Some(true) {
-        crate::style::warning(&format!(
-            "`--release` linked a debug build of the runtime ({}), which makes programs much \
-             slower; use a release `velt` (`cargo build --release -p veltc -p velt_rt`) or point \
-             $VELT_RT_LIB at a release runtime",
-            runtime_lib.display()
-        ));
+/// A debug `velt`'s programs have std's debug checks, also built with `--release`, which makes them
+/// several times slower with no other sign, so say so.
+fn warn_debug_runtime() {
+    if crate::driver::debug_runtime() {
+        crate::style::warning(
+            "this `velt` is a debug build, so a `--release` program keeps std's allocation \
+             checks, which make it much slower; use a release `velt` (`cargo build --release -p \
+             veltc`)",
+        );
     }
 }
 

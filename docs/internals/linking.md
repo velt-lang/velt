@@ -150,7 +150,7 @@ glibc 2.31 or newer (the release toolchains' baseline, Debian 11).
 Fully static executables: `velt build --target x86_64-unknown-linux-musl` (or `aarch64-…`).
 The kit is musl's `crt1.o`, `crti.o`, `crtbegin.o`, `crtend.o`, `crtn.o`, `libc.a` and
 `libunwind.a` as the Rust toolchain ships them (`lib/rustlib/<triple>/lib/self-contained`), plus
-the runtime built for musl (`libvelt_rt.a`, where `velt` looks for a non-host target's runtime).
+`velt_support` built for musl (`libvelt_support.a`, where `velt` looks for a non-host target's runtime).
 The program's objects are the same as for glibc. No shared runtime: debug builds link the static
 one too. musl is a target pack (`velt target add x86_64-unknown-linux-musl`), not part of the
 Linux toolchain archives.

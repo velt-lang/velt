@@ -39,7 +39,6 @@ pub mod kit;
 mod lld;
 mod macos_ld;
 mod native;
-mod runtime_profile;
 mod shared;
 mod system;
 pub mod wasm;
@@ -47,9 +46,6 @@ pub mod wasm;
 pub use hook_library::{hook_library_extension, link_hook_library};
 pub use host::{host_triple, same_target};
 pub use native::NativeLink;
-pub use runtime_profile::{
-    read_runtime_lib_profile, runtime_lib_is_debug, runtime_lib_profile, RuntimeProfile,
-};
 pub use shared::shared_runtime_lib_name;
 pub(crate) use system::{
     find_system_linker, msvc_args, msvc_linker, platform, unix_args, unix_linker,
@@ -61,7 +57,7 @@ pub struct LinkRequest<'a> {
     pub target: &'a str,
     /// Object files to link.
     pub objects: &'a [PathBuf],
-    /// Path to the velt_rt static library (`velt_rt.lib` / `libvelt_rt.a`), or to the shared
+    /// Path to the velt_rt static library (`velt_support.lib` / `libvelt_support.a`), or to the shared
     /// runtime ([`shared_runtime_lib_name`]: linked dynamically).
     pub runtime_lib: &'a Path,
     /// Executable to produce.
@@ -74,7 +70,7 @@ pub struct LinkRequest<'a> {
     /// `-framework Accelerate`, `sqlite3.lib`): linked into every build of the program.
     pub c_libs: &'a [String],
     /// An archive a link against the shared runtime searches last, for what the objects call and
-    /// neither it nor a C library defines: the static runtime, for mimalloc's functions std's
+    /// neither it nor a C library defines: velt_support, for mimalloc's functions std's
     /// heap hooks call (`mi_malloc`, …) and LLVM's outline-atomics helpers (`__aarch64_*`) on
     /// arm64 Linux ([`shared::helpers_arg`]); only the members defining a symbol still undefined.
     /// Never among `objects` (a second runtime); links of the static runtime and macOS ignore it.
@@ -421,7 +417,7 @@ pub(crate) fn run_linker(mut cmd: Command) -> Result<(), String> {
 }
 
 /// CONTRACT: locate the runtime library. Order: `$VELT_RT_LIB`, then next to the current
-/// executable (cargo puts `velt_rt.lib`/`libvelt_rt.a` in `target/<profile>/`), then the
+/// executable (cargo puts `velt_support.lib`/`libvelt_support.a` in `target/<profile>/`), then the
 /// installed layout (`<prefix>/bin/velt` + `<prefix>/lib/<runtime lib>`).
 pub fn find_runtime_lib(target: &str) -> Result<PathBuf, String> {
     let env = std::env::var_os("VELT_RT_LIB").filter(|s| !s.is_empty());
@@ -490,7 +486,7 @@ fn find_runtime_lib_for(
             format!("`cargo build -p velt_rt_wasm --target {target}`")
         } else {
             format!(
-                "`cargo build -p velt_rt --target {target}`, then `velt-kit build --target \
+                "`cargo build -p velt_support --target {target}`, then `velt-kit build --target \
                  {target} --runtime <it> --out <prefix>/lib/targets/{target}`"
             )
         };
@@ -502,7 +498,7 @@ fn find_runtime_lib_for(
     }
     let build = match flavor {
         Some(f) => format!("cargo build -p velt_rt_wasm --target {}", f.rust_triple()),
-        None => "cargo build -p velt_rt".into(),
+        None => "cargo build -p velt_support".into(),
     };
     Err(format!(
         "could not find the Velt runtime library `{name}`; searched:\n{}\nbuild it with `{build}` or set $VELT_RT_LIB",
@@ -602,10 +598,13 @@ mod tests {
             Some(TargetOs::Linux)
         );
         assert_eq!(TargetOs::from_triple("wasm32-unknown-unknown"), None);
-        assert_eq!(runtime_lib_name("x86_64-pc-windows-msvc"), "velt_rt.lib");
+        assert_eq!(
+            runtime_lib_name("x86_64-pc-windows-msvc"),
+            "velt_support.lib"
+        );
         assert_eq!(
             runtime_lib_name("aarch64-unknown-linux-gnu"),
-            "libvelt_rt.a"
+            "libvelt_support.a"
         );
         assert!(find_linker("riscv64-unknown-none")
             .unwrap_err()
@@ -673,12 +672,12 @@ mod tests {
         // Not found anywhere → error lists both candidates.
         let err = find_runtime_lib_for(target, target, None, Some(&exe)).unwrap_err();
         assert!(
-            err.contains("libvelt_rt.a") && err.contains("deps"),
+            err.contains("libvelt_support.a") && err.contains("deps"),
             "{err}"
         );
 
         // Found in the parent of the exe dir (cargo test layout).
-        let in_parent = tmp.join("debug").join("libvelt_rt.a");
+        let in_parent = tmp.join("debug").join("libvelt_support.a");
         std::fs::write(&in_parent, b"").unwrap();
         assert_eq!(
             find_runtime_lib_for(target, target, None, Some(&exe)).unwrap(),
@@ -689,7 +688,7 @@ mod tests {
         let prefix = tmp.join("prefix");
         std::fs::create_dir_all(prefix.join("bin")).unwrap();
         std::fs::create_dir_all(prefix.join("lib")).unwrap();
-        let installed = prefix.join("lib").join("libvelt_rt.a");
+        let installed = prefix.join("lib").join("libvelt_support.a");
         std::fs::write(&installed, b"").unwrap();
         let installed_exe = prefix.join("bin").join("velt");
         assert_eq!(
@@ -698,7 +697,7 @@ mod tests {
         );
 
         // Next to the exe wins over the parent.
-        let beside = deps.join("libvelt_rt.a");
+        let beside = deps.join("libvelt_support.a");
         std::fs::write(&beside, b"").unwrap();
         assert_eq!(
             find_runtime_lib_for(target, target, None, Some(&exe)).unwrap(),
@@ -743,12 +742,12 @@ mod tests {
         std::fs::create_dir_all(prefix.join("bin")).unwrap();
         // The host's runtimes; every Linux target's has the same file names.
         std::fs::create_dir_all(prefix.join("lib")).unwrap();
-        std::fs::write(prefix.join("lib/libvelt_rt.a"), b"").unwrap();
+        std::fs::write(prefix.join("lib/libvelt_support.a"), b"").unwrap();
         std::fs::write(prefix.join("lib/libvelt_rt_shared.so"), b"").unwrap();
         let exe = prefix.join("bin/velt");
         assert_eq!(
             find_runtime_lib_for(host, host, None, Some(&exe)).unwrap(),
-            prefix.join("lib/libvelt_rt.a")
+            prefix.join("lib/libvelt_support.a")
         );
         assert!(find_shared_runtime_lib_for(host, host, Some(&exe)).is_some());
         // WASI's too (an installed toolchain has no other).
@@ -768,7 +767,7 @@ mod tests {
                 pack.join(runtime_lib_name(target))
             );
         }
-        // A Windows target's runtime is `velt_rt.lib`, in its pack too.
+        // A Windows target's runtime is `velt_support.lib`, in its pack too.
         let windows = "x86_64-pc-windows-msvc";
         assert!(find_runtime_lib_for(windows, host, None, Some(&exe)).is_err());
         std::fs::remove_dir_all(&tmp).unwrap();

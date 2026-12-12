@@ -1,0 +1,32 @@
+7 true
+K0 {
+  k1: K1 {
+    k0: null,
+    k2: null,
+    k3: null,
+    k4: null,
+    k5: null,
+    k6: null,
+    k7: null,
+    k8: null,
+    k9: null,
+    k10: null,
+    k11: null,
+    k12: null,
+    k13: null,
+    n: 7
+  },
+  k2: null,
+  k3: null,
+  k4: null,
+  k5: null,
+  k6: null,
+  k7: null,
+  k8: null,
+  k9: null,
+  k10: null,
+  k11: null,
+  k12: null,
+  k13: null,
+  n: 0
+}

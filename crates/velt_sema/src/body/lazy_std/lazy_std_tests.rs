@@ -87,9 +87,11 @@ fn every_name_lowering_looks_up_is_a_helper() {
     // symbols (`errno`'s location, velt_vir `c_abi.rs`) and Mach-O segment and section
     // names (velt_codegen_cl `eh.rs`) are no definitions, nor is the import library's prefix of a
     // Windows DLL's variable (velt_vir `lower/c_global.rs`), nor the C runtime's handler of
-    // structured exceptions (velt_codegen_cl `eh_seh.rs`).
+    // structured exceptions (velt_codegen_cl `eh_seh.rs`), nor the entry wasi-libc's start calls,
+    // which a WebAssembly program defines itself (velt_codegen_llvm `module.rs`).
     const C_SYMBOLS: &[&str] = &[
         "__error",
+        "__main_void",
         "__C_specific_handler",
         "__errno_location",
         "__TEXT",
@@ -272,6 +274,7 @@ fn empty_std_module(path: &str) -> crate::SourceModule {
         path: path.to_string(),
         is_std: true,
         is_dependency: false,
+        extra: false,
         file,
         ast,
         imports: vec![],

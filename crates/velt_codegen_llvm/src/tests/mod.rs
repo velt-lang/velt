@@ -92,6 +92,30 @@ fn module_structure() {
     }
 }
 
+/// A WebAssembly module's start calls `velt_main` by a name of its own: WASI's `_start` calls
+/// `__main_void`, the JS glue `velt_start`. A native module has neither, nor has one that only
+/// imports `velt_main`.
+#[test]
+fn a_wasm_start_calls_velt_main_by_its_name() {
+    let entries = |p: &velt_vir::vir::Program, target: &str| -> Vec<String> {
+        let ir = emit_ir(p, target).expect("emit_ir");
+        let is_entry = |l: &&str| l.contains(" alias ");
+        ir.lines().filter(is_entry).map(str::to_string).collect()
+    };
+    for (target, name) in [
+        ("wasm32-wasip1", "__main_void"),
+        ("wasm32-unknown-unknown", "velt_start"),
+    ] {
+        let want = format!("@{name} = dso_local alias i32 (), ptr @\"velt_main\"");
+        assert_eq!(entries(&sample(), target), [want]);
+        let mut imports = sample();
+        let main = (imports.funcs.iter_mut()).find(|f| f.symbol == "velt_main");
+        main.expect("velt_main").linkage = Linkage::Import;
+        assert!(entries(&imports, target).is_empty());
+    }
+    assert!(entries(&sample(), "x86_64-unknown-linux-gnu").is_empty());
+}
+
 #[test]
 fn functions_that_never_return_are_cold() {
     // `oob` has no `return` (a panic helper); `fail` returns only its error (`Function::cold`,
