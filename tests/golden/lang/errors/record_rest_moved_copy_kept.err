@@ -1,0 +1,6 @@
+record_rest_moved_copy_kept.velt:21:25: error: a `Record<string, string | undefined>` converts to `Record<string, boolean | string | undefined>` by copying its entries, and this program writes to a record of one of the two types, which the other would not see
+record_rest_moved_copy_kept.velt:12:3: written here
+record_rest_moved_copy_kept.velt:28:27: error: a `Record<string, string | undefined>` converts to `Record<string, boolean | string | undefined>` by copying its entries, and this program writes to a record of one of the two types, which the other would not see
+record_rest_moved_copy_kept.velt:12:3: written here
+record_rest_moved_copy_kept.velt:36:30: error: a `Record<string, string | undefined>` converts to `Record<string, boolean | string | undefined>` by copying its entries, and this program writes to a record of one of the two types, which the other would not see
+record_rest_moved_copy_kept.velt:12:3: written here

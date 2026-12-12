@@ -25,8 +25,17 @@ use crate::visit::{self, VisitMut};
 /// The conversions among `spans` (each a copying conversion's span) that move a local holding a
 /// fresh value (module docs), by span and converted-to type: the outermost copy, and the copies
 /// it makes of parts the local's literal made new.
-pub(crate) fn moved_sources(cx: &mut Ctx, spans: &[Span]) -> FxHashSet<(Span, TyId)> {
+pub(crate) fn moved_sources(
+    cx: &mut Ctx,
+    spans: &[Span],
+    records: &[Span],
+) -> FxHashSet<(Span, TyId)> {
     let wanted: FxHashSet<Span> = spans.iter().copied().collect();
+    let records: FxHashSet<Span> = records.iter().copied().collect();
+    let fills = match records.is_empty() {
+        true => FxHashSet::default(),
+        false => crate::fresh_returns::record_fills(cx),
+    };
     let mut found: Vec<Found> = vec![];
     // The spans with copies in a body where they do not move their local, or in more than one
     // body (one source checked twice): each stays a copy everywhere.
@@ -34,7 +43,7 @@ pub(crate) fn moved_sources(cx: &mut Ctx, spans: &[Span]) -> FxHashSet<(Span, Ty
     let mut in_bodies: FxHashSet<Span> = FxHashSet::default();
     for d in cx.defs.iter_mut().flatten() {
         let Def::Fn(f) = d else { continue };
-        let mut w = Facts::new(&wanted);
+        let mut w = Facts::new(&wanted, &records, &fills);
         visit::block(&mut f.body.block, &mut w);
         for (&span, &n) in &w.lits {
             // One conversion, made once: every copy at its span is inside the outermost one.
@@ -93,29 +102,31 @@ struct Found {
 }
 
 /// How many copies at `span` there are in an expression (itself included).
-fn copies_at(e: &mut Expr, span: Span) -> u32 {
-    struct Count(Span, u32);
-    impl VisitMut for Count {
+fn copies_at(e: &mut Expr, span: Span, records: &FxHashSet<Span>) -> u32 {
+    struct Count<'r>(Span, u32, &'r FxHashSet<Span>);
+    impl VisitMut for Count<'_> {
         fn expr(&mut self, e: &mut Expr) {
-            if is_copy(e) && e.span == self.0 {
+            if is_copy(e, self.2) && e.span == self.0 {
                 self.1 += 1;
             }
         }
     }
-    let mut c = Count(span, 0);
+    let mut c = Count(span, 0, records);
     visit::expr(e, &mut c);
     c.1
 }
 
-/// Is `e` a conversion's copy?
-fn is_copy(e: &Expr) -> bool {
-    matches!(
-        e.kind,
+/// Is `e` a conversion's copy: an object conversion's literal, or the block a record copy
+/// (`FnCx::widen_record_copy`) builds at one of the `records` spans?
+fn is_copy(e: &Expr, records: &FxHashSet<Span>) -> bool {
+    match e.kind {
         E::AdtLit {
             converted: crate::hir::Conversion::Copy,
             ..
-        }
-    )
+        } => true,
+        E::Block(_) => records.contains(&e.span),
+        _ => false,
+    }
 }
 
 /// Does a closure among `closures` capture local `l`?
@@ -129,6 +140,13 @@ fn captured(cx: &Ctx, l: LocalId, closures: &[DefId]) -> bool {
 /// What one function body says about its locals and the conversions in `wanted`.
 struct Facts<'a> {
     wanted: &'a FxHashSet<Span>,
+    /// The spans of record copies among `wanted` ([`is_copy`]).
+    records: &'a FxHashSet<Span>,
+    /// std's methods that fill a record in (`fresh_returns::record_fills`).
+    fills: &'a FxHashSet<DefId>,
+    /// Per local, the calls of `fills` it is the receiver of (`const { a, ...rest } = r`
+    /// deletes `a` from `rest`): no use that shows or keeps the record.
+    filled: FxHashMap<LocalId, u32>,
     /// Occurrences of each local.
     total: FxHashMap<LocalId, u32>,
     /// Occurrences of each local in a wanted conversion's own nodes (its span).
@@ -150,9 +168,16 @@ struct Facts<'a> {
 }
 
 impl<'a> Facts<'a> {
-    fn new(wanted: &'a FxHashSet<Span>) -> Self {
+    fn new(
+        wanted: &'a FxHashSet<Span>,
+        records: &'a FxHashSet<Span>,
+        fills: &'a FxHashSet<DefId>,
+    ) -> Self {
         Facts {
             wanted,
+            records,
+            fills,
+            filled: FxHashMap::default(),
             total: FxHashMap::default(),
             at: FxHashMap::default(),
             lits: FxHashMap::default(),
@@ -172,7 +197,9 @@ impl<'a> Facts<'a> {
         let mut locals = (self.at.iter())
             .filter(|((s, l), _)| *s == span && self.declared_at.get(l) != Some(&span));
         let (&(_, l), &n) = locals.next()?;
-        if locals.next().is_some() || self.total.get(&l) != Some(&n) {
+        let filled = self.filled.get(&l).copied().unwrap_or(0);
+        let total = self.total.get(&l).map(|t| t - filled.min(*t));
+        if locals.next().is_some() || total != Some(n) {
             return None;
         }
         let in_loops = self
@@ -283,6 +310,7 @@ impl VisitMut for Facts<'_> {
             S::While { .. } | S::ForOf { .. } => {
                 let mut inner = InLoop {
                     wanted: self.wanted,
+                    records: self.records,
                     declared: Declared::default(),
                     copies: FxHashSet::default(),
                 };
@@ -302,10 +330,18 @@ impl VisitMut for Facts<'_> {
                 }
             }
             E::Closure(c) => self.closures.push(*c),
-            _ if is_copy(e) && self.wanted.contains(&e.span) => {
+            E::Call {
+                callee: crate::hir::Callee::Def(d, _),
+                args,
+            } if self.fills.contains(d) => {
+                if let Some(E::Local(l, _)) = args.first().map(|a| &a.kind) {
+                    *self.filled.entry(*l).or_insert(0) += 1;
+                }
+            }
+            _ if is_copy(e, self.records) && self.wanted.contains(&e.span) => {
                 *self.lits.entry(e.span).or_insert(0) += 1;
                 self.copies.push((e.span, e.ty, copy_base(e)));
-                let n = copies_at(e, e.span);
+                let n = copies_at(e, e.span, self.records);
                 let o = self.outer.entry(e.span).or_insert((0, e.ty));
                 if n > o.0 {
                     *o = (n, e.ty);
@@ -340,6 +376,7 @@ impl VisitMut for Declared {
 /// What a loop declares and which wanted conversions it holds.
 struct InLoop<'a> {
     wanted: &'a FxHashSet<Span>,
+    records: &'a FxHashSet<Span>,
     declared: Declared,
     copies: FxHashSet<Span>,
 }
@@ -354,7 +391,7 @@ impl VisitMut for InLoop<'_> {
     }
 
     fn expr(&mut self, e: &mut Expr) {
-        if is_copy(e) && self.wanted.contains(&e.span) {
+        if is_copy(e, self.records) && self.wanted.contains(&e.span) {
             self.copies.insert(e.span);
         }
     }
