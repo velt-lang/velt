@@ -327,23 +327,23 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// place of every call of their `declare function`, on every target (velt_vir `lower/sched.rs`),
 /// and no call reaches the linker. `executor_only_externs_are_lowered_as_hooks` checks both.
 const EXECUTOR_ONLY: &[&str] = &[
-    "velt_rt_task_id",
-    "velt_rt_uncaught_now",
-    "velt_rt_microtask",
-    "velt_rt_timer_new",
-    "velt_rt_timer_turn",
-    "velt_rt_timer_again",
-    "velt_rt_timer_clear",
-    "velt_rt_timer_free",
+    "velt_sched_task_id",
+    "velt_sched_uncaught_now",
+    "velt_sched_microtask",
+    "velt_sched_timer_new",
+    "velt_sched_timer_turn",
+    "velt_sched_timer_again",
+    "velt_sched_timer_clear",
+    "velt_sched_timer_free",
     // The process lifetime's, since velt_rt's went (#2196).
-    "velt_rt_keep_alive_acquire",
-    "velt_rt_keep_alive_release",
-    "velt_rt_timer_unref_due",
+    "velt_sched_keep_alive_acquire",
+    "velt_sched_keep_alive_release",
+    "velt_sched_timer_unref_due",
     // `new Promise`'s and the async generator queue's latches, since velt_rt's went (#2196).
-    "velt_rt_latch_new",
-    "velt_rt_latch_free",
-    "velt_rt_latch_open",
-    "velt_rt_latch_wait",
+    "velt_sched_latch_new",
+    "velt_sched_latch_free",
+    "velt_sched_latch_open",
+    "velt_sched_latch_wait",
 ];
 
 /// Every extern std declares is defined by velt_rt_wasm with the same signature, unless the
@@ -423,7 +423,7 @@ fn the_parsers_see_the_whole_abi() {
     let decls = velt_declarations();
     assert!(decls.len() > 50, "found only {} declarations", decls.len());
     // An async declaration returns its future's pointer.
-    let (params, ret) = &decls["velt_rt_latch_wait"].0;
+    let (params, ret) = &decls["velt_sched_latch_wait"].0;
     assert_eq!(
         (params.as_slice(), ret.as_str()),
         (&["u64".to_string()][..], "ptr")

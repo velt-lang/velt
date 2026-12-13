@@ -92,11 +92,14 @@ Some names start with `velt_rt_` without being runtime symbols:
   `velt_rt_tcp_listen`, `velt_rt_fs_open_read`, …);
 - the backends' intrinsics `velt_rt_math_*` (`std/prelude/math.velt`), `velt_math_*` since
   M5's renames;
+- the externs only the executor in Velt serves, through velt_common's `SCHED_EXTERNS`
+  (`velt_rt_timer_*`, `velt_rt_latch_*`, `velt_rt_keep_alive_*`, `velt_rt_microtask`,
+  `velt_rt_task_id`, `velt_rt_uncaught_now`), `velt_sched_*` since M5's renames;
 - `velt_rt_module_state` and `velt_rt_module_block`, which lowering emits for WebAssembly until
   the executor in Velt takes them (#3905);
 - the deleted-hook lists of velt_common `std_hooks/deleted.rs`.
 
-M5 renames the std functions and intrinsics, so that a `velt_rt_` name always means a runtime
+M5 renames the std functions, the executor's externs and the intrinsics, so that a `velt_rt_` name always means a runtime
 symbol until none is left.
 
 ## Design
