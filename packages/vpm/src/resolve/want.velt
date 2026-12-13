@@ -2,13 +2,12 @@
 // whether a selected package is it.
 
 import { compareUtf8, Dependency, Manifest, Requirement, SemverError } from "registry-core";
-import { normalize } from "../files/paths";
+import { below } from "../files/paths";
 import { GitSpec } from "../git/git_spec";
 import { isWorkspace, requirementOf } from "../manifest/dependencies";
 import { isPlainHttp } from "../url/download";
 import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
-import { join } from "velt/path";
 import { ResolvedPackage, Source } from "./resolution";
 
 /** What is asked for: a source, and the versions accepted of it (null for any). */
@@ -72,7 +71,7 @@ function wantOf(
   }
   const path = dep.path;
   if (path != null) {
-    return { kind: "path", dir: normalize(join(dir, path)), req };
+    return { kind: "path", dir: below(dir, path), req };
   }
   if (req == null) {
     throw new VpmError(

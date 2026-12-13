@@ -78,6 +78,11 @@ export function normalize(path: string, windows: bool = platform() == "win32"): 
   return root + out.join("/");
 }
 
+/** `path`, which is relative to the directory `dir` unless it is absolute, normalized. */
+export function below(dir: string, path: string): string {
+  return normalize(isAbsolute(path) ? path : join(dir, path));
+}
+
 /** `path` made absolute against the working directory, and normalized. */
 export function absolute(path: string): string throws VpmError {
   if (isAbsolute(path)) {

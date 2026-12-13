@@ -1,0 +1,107 @@
+// vpm: a browser on any machine signs in (`velt login --device`, RFC 8628): the registry gives a short
+// code, the user enters it on the registry's page, and this polls until that is done.
+
+import { checkTransport } from "../registry/credentials";
+import { VpmError } from "../vpm_error";
+import {
+  askLogin,
+  askToken,
+  displaySafe,
+  isOpenable,
+  shownWord,
+  SignedIn,
+  SignInUi,
+} from "./sign_in";
+
+// Seconds between two polls when the registry names none, and what `slow_down` adds.
+const DEFAULT_INTERVAL: f64 = 5;
+const SLOW_DOWN: f64 = 5;
+// The bounds on what a registry asks for.
+const MIN_INTERVAL: f64 = 1;
+const MAX_INTERVAL: f64 = 60;
+const MAX_EXPIRES: f64 = 3600;
+
+type StartedJson = {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete?: string;
+  expires_in: f64;
+  interval?: f64;
+};
+
+async function start(api: string): Promise<StartedJson> throws VpmError {
+  checkTransport(api, "the sign-in");
+  const response = await askLogin("POST", api, "/device");
+  if (response.status != 200) {
+    throw new VpmError(`registry ${api} did not start a device sign-in (HTTP ${response.status})`);
+  }
+  const invalid = `registry ${api} answered the device sign-in with an invalid start`;
+  let started: StartedJson;
+  try {
+    started = JSON.parse<StartedJson>(response.text());
+  } catch (e) {
+    throw new VpmError(invalid);
+  }
+  if (
+    !displaySafe(started.user_code) ||
+    !isOpenable(started.verification_uri) ||
+    started.device_code == "" ||
+    !(started.expires_in >= 0)
+  ) {
+    throw new VpmError(invalid);
+  }
+  return started;
+}
+
+function expired(api: string): VpmError {
+  return new VpmError(
+    `the device code expired before the sign-in was done: run \`velt login ${api} --device\` again`,
+  );
+}
+
+/** Whole seconds between two polls, for what a registry asked for. */
+function bounded(interval: f64): f64 {
+  return Math.min(Math.max(Math.floor(interval), MIN_INTERVAL), MAX_INTERVAL);
+}
+
+/** Signs in to the registry `api` from a browser on any machine. */
+export async function signInWithDevice(
+  api: string,
+  ui: SignInUi,
+): Promise<SignedIn> throws VpmError {
+  const started = await start(api);
+  ui.say(`Open ${started.verification_uri} and enter the code ${started.user_code}`);
+  const complete = started.verification_uri_complete ?? "";
+  if (isOpenable(complete)) {
+    // Whether it starts doesn't matter: this is for machines without a browser.
+    ui.openUrl(complete);
+  }
+  let interval = bounded(started.interval ?? DEFAULT_INTERVAL);
+  const expires = Math.min(Math.floor(started.expires_in), MAX_EXPIRES);
+  let waited: f64 = 0;
+  while (waited < expires) {
+    // The last wait ends when the code does.
+    const seconds = Math.min(interval, expires - waited);
+    await ui.wait(seconds as i64);
+    waited += seconds;
+    const answer = await askToken(api, "/device/token", [["device_code", started.device_code]]);
+    if (answer.kind == "token") {
+      return answer.signedIn;
+    }
+    switch (answer.word) {
+      case "authorization_pending":
+        break;
+      case "slow_down":
+        interval = bounded(interval + SLOW_DOWN);
+        break;
+      case "access_denied":
+        throw new VpmError(`the sign-in was declined, or registry ${api} refused this account`);
+      case "expired_token":
+        throw expired(api);
+      default:
+        throw new VpmError(`registry ${api} ended the device sign-in (${shownWord(answer.word)})`);
+    }
+  }
+  throw expired(api);
+}

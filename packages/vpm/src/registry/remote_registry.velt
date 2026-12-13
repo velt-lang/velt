@@ -26,10 +26,10 @@ import {
   SearchEntry,
 } from "registry-core";
 import { utf8Encode } from "velt/encoding";
-import { HttpError } from "../http/http_error";
 import { HttpLimits, DEFAULT_LIMITS } from "../http/limits";
-import { HttpResponse, request } from "../http/request";
+import { HttpResponse } from "../http/request";
 import { VpmError } from "../vpm_error";
+import { ask } from "./ask";
 import {
   checkTransport,
   credentialsPath,
@@ -37,15 +37,8 @@ import {
   tokenFor,
   withoutSlashes,
 } from "./credentials";
-import { DEFAULT_REGISTRY } from "./locations";
 import { parseIndex } from "./parse_index";
 import { Unreachable } from "./unreachable";
-
-/**
- * Set (not empty) for everything run in velt's own repository: requests to the public registry fail,
- * so a test that names no registry of its own fails instead of reaching it.
- */
-export const DENY_DEFAULT_VAR: string = "VELT_DENY_DEFAULT_REGISTRY";
 
 /** What became of a token the registry was asked to revoke. */
 export type Revoked =
@@ -55,19 +48,6 @@ export type Revoked =
 
 type HitJson = { name: string; version: string; description?: string; keywords?: string[] };
 type SearchJson = { packages: HitJson[] };
-
-/** Throws for the public registry while `$VELT_DENY_DEFAULT_REGISTRY` is set. */
-function checkAllowed(url: string): void throws VpmError {
-  if (!url.startsWith(DEFAULT_REGISTRY) || (process.env[DENY_DEFAULT_VAR] ?? "") == "") {
-    return;
-  }
-  const rest = url.slice(DEFAULT_REGISTRY.length as i64);
-  if (rest == "" || rest.startsWith("/") || rest.startsWith("?")) {
-    throw new VpmError(
-      `refusing to ask ${DEFAULT_REGISTRY}: $${DENY_DEFAULT_VAR} is set (a test must name a local registry with $VELT_REGISTRY or \`registry\`; set the variable empty to use the public registry)`,
-    );
-  }
-}
 
 // Package and user names go into URLs' paths: only valid ones are sent.
 function checkPackage(name: string): void throws VpmError {
@@ -142,12 +122,11 @@ export class RemoteRegistry {
   async index(name: string): Promise<PackageIndex | null> throws VpmError {
     checkPackage(name);
     const target = `${this.#base}/${name}/index`;
-    checkAllowed(target);
     let response: HttpResponse;
     try {
-      response = await request("GET", target, { limits: this.#limits });
+      response = await ask("GET", target, { limits: this.#limits });
     } catch (e) {
-      if (e.unanswered) {
+      if (e instanceof Unreachable) {
         throw new Unreachable(
           `cannot reach the registry ${this.url} to read the index of \`${name}\`: ${e.message}`,
         );
@@ -333,12 +312,7 @@ export class RemoteRegistry {
     body: u8[] = [],
   ): Promise<HttpResponse> throws VpmError {
     const target = `${this.#base}/${path}`;
-    checkAllowed(target);
-    try {
-      return await request(method, target, { headers, body, limits: this.#limits });
-    } catch (e) {
-      throw e.unanswered ? new Unreachable(e.message) : new VpmError(e.message);
-    }
+    return await ask(method, target, { headers, body, limits: this.#limits });
   }
 
   /** `#send` with the user's token for this registry. */
