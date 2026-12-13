@@ -1,0 +1,85 @@
+// Fake releases served from this machine, laid out like GitHub's and signed with a key of their own.
+
+import { utf8Encode } from "velt/encoding";
+import { EXE_SUFFIX, hostTriple } from "vpm";
+import { Signer } from "../../../vpm/tests/toolchain/_ed25519";
+import { FileServer, Member, tgz } from "../../../vpm/tests/toolchain/_releases";
+import { bytesOf, fakeVelt, launcher } from "./programs";
+
+/** `velt-<version>-<this machine>.tar.gz`. */
+export function archiveName(version: string): string {
+  return `velt-${version}-${hostTriple()}.tar.gz`;
+}
+
+/**
+ * A toolchain archive of `version` with the stand-in as `bin/velt`. Its `bin/velt-launcher` is the stand-in
+ * too (a test sees it replace `bin/velt`), the real launcher, or left out.
+ */
+export async function archive(
+  version: string,
+  withLauncher: "fake" | "real" | "none" = "fake",
+): Promise<u8[]> {
+  const top = `velt-${version}-${hostTriple()}`;
+  const velt = bytesOf(await fakeVelt());
+  const members: Member[] = [{ path: `${top}/bin/velt${EXE_SUFFIX}`, data: velt, mode: 0o755 }];
+  if (withLauncher != "none") {
+    const data = withLauncher == "fake" ? velt : bytesOf(await launcher());
+    members.push({ path: `${top}/bin/velt-launcher${EXE_SUFFIX}`, data, mode: 0o755 });
+  }
+  members.push({ path: `${top}/std/VERSION`, data: utf8Encode(version) });
+  return tgz(members);
+}
+
+/** What an index says besides its releases. */
+export type IndexOptions = { launcher?: string; generated?: i64 };
+
+/** The releases; `close` them when the test is done. */
+export class Releases {
+  readonly server: FileServer;
+  readonly signer: Signer = new Signer();
+  #generated: i64 = 1000;
+
+  private constructor(server: FileServer) {
+    this.server = server;
+  }
+
+  /** Releases `versions`, and the index that lists them. */
+  static async of(versions: string[]): Promise<Releases> {
+    const releases = new Releases(await FileServer.start());
+    for (const version of versions) {
+      const bytes = await archive(version);
+      releases.server.release(version, archiveName(version), bytes, releases.signer);
+    }
+    releases.index(versions);
+    return releases;
+  }
+
+  get url(): string {
+    return this.server.url;
+  }
+
+  /** Publishes a signed index of `versions`, later than the last one unless it says when. */
+  index(versions: string[], options: IndexOptions = {}): void {
+    this.entries(versions.map((v: string): string => `{"version": "${v}"}`), options);
+  }
+
+  /** Publishes a signed index whose releases are `entries`, JSON as it is written. */
+  entries(entries: string[], options: IndexOptions = {}): void {
+    this.#generated++;
+    const launcher = options.launcher == null ? "" : `"launcher": "${options.launcher}", `;
+    const generated = options.generated ?? this.#generated;
+    this.server.index(
+      `{"format": 1, "generated": ${generated}, ${launcher}"releases": [${entries.join(", ")}]}`,
+      this.signer,
+    );
+  }
+
+  /** How many archives were downloaded. */
+  downloads(): usize {
+    return this.server.log.filter((path: string): bool => path.endsWith(".tar.gz")).length;
+  }
+
+  close(): void {
+    this.server.close();
+  }
+}
