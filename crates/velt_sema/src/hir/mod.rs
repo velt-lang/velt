@@ -39,6 +39,7 @@ mod modes;
 mod module_state;
 mod nothing;
 mod numeric;
+mod object_views;
 mod ops;
 mod pattern;
 mod stmt;
@@ -62,8 +63,9 @@ pub use nothing::Nothing;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
 };
+pub use object_views::ObjectViews;
 pub use ops::{BinOp, Lit, LogicOp, UnOp};
-pub use pattern::{Pat, PatKind};
+pub use pattern::{Arm, Pat, PatKind};
 pub use stmt::{Block, Stmt, StmtKind};
 pub use table::TyTable;
 pub use ty_op::TyOp;
@@ -348,6 +350,9 @@ pub struct Program {
     /// The functions `(f: any) => T` converting a function held as `any` to the function type
     /// `T` (their result type) inside a conversion lowering makes (hir_encodings.md). Additive.
     pub any_fn_views: Vec<DefId>,
+    /// Where an object is converted to an object type of another layout as a view of it.
+    /// Additive.
+    pub object_views: ObjectViews,
     /// The instances of generated functions (`declare generated(…) function`,
     /// docs/internals/design/source-generators.md): `(function, concrete type arguments)` →
     /// the generated, non-generic definition lowering builds for that instance instead of the
@@ -667,13 +672,6 @@ pub enum Callee {
         method_type_args: Vec<TyId>,
     },
     Intrinsic(Intrinsic),
-}
-
-#[derive(Clone, Debug)]
-pub struct Arm {
-    pub pat: Pat,
-    pub guard: Option<Expr>,
-    pub body: Expr,
 }
 
 #[derive(Clone, Debug)]

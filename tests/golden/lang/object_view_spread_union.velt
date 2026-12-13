@@ -1,0 +1,14 @@
+// The field of a union read for a spread of a view (an object of the same fields in another
+// order): nothing of it is freed twice.
+type U = number | string;
+type S = { g: number; f: U };
+function main() {
+  const o: S = { g: 1, f: 1 };
+  const v = o as unknown as { f: U; g: number };
+  const c = { ...v };
+  const d = { f: v.f, g: v.g };
+  o.f = "a string that is longer than one word holds";
+  const e = { ...v, g: 2 };
+  console.log(c.f, d.f, e.f, e.g, v.g);
+}
+main();

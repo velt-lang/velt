@@ -2184,6 +2184,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   std/encoding/json/generate/parse_check.velt) and `JSON.parse(text, reviver)`. `for...of` over
   an `any` iterates an array and stops with a `TypeError` on any other value (velt_sema
   `body/for_any.rs`).
+- `Program::object_views` (additive, #4709) lists where an object becomes a view at an object
+  type of another layout (velt_vir `lower/any_view.rs`): an `AnyTo` of a value at one of `casts`
+  (the value's span), or in one of the interface-field getters `getters`, and a field read through
+  such a view. It makes one of an object of type `s` converted to `t` for a pair `(s, t)` of
+  `pairs`, which velt_sema `view_refusal.rs` accepts. Any other conversion, and one of another
+  object, is what it is in a program without views, but that a view the program holds, converted
+  to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
+  slot, every conversion to a proxiable type makes a view instead (typed proxies).
 - `Program::any_fn_views` (additive, #1935) lists functions `(f: any) => F` (one `Owned`
   parameter), one per function type `F`, their result type, with no other function of that
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`

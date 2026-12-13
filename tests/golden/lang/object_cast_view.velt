@@ -1,0 +1,41 @@
+// `x as unknown as T`, where `T` is an object type (a field-only interface) whose fields have
+// other layouts than `x`'s, keeps the one object, as in Node (#4709). No interface with a method
+// is in this program: the cast alone makes the views.
+interface Counter {
+  n: number;
+  label?: string;
+}
+interface Holder {
+  counter: Counter;
+}
+function holder(counter: { n: number; label: string }): Holder {
+  return { counter } as unknown as Holder;
+}
+const counter = { n: 1, label: "c" };
+const h = holder(counter);
+h.counter.n = 2;
+const k = h.counter;
+k.n += 1;
+console.log(counter.n, h.counter.n, k === h.counter, h.counter.label);
+counter.n = 7;
+console.log(h.counter.n, k.n);
+
+// A nested object type of another layout, two levels down.
+interface Point {
+  x: number;
+  y?: number;
+}
+interface Box {
+  at: Point;
+}
+interface Shape {
+  box: Box;
+  tag: string;
+}
+const at = { x: 1, y: 2 };
+const shape = { tag: "s", box: { at } };
+const s = shape as unknown as Shape;
+s.box.at.x = 3;
+console.log(at.x, shape.box.at.x, s.box.at.x, s.box.at.y);
+shape.box.at.y = 5;
+console.log(s.box.at.y, s.box.at === s.box.at);

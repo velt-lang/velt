@@ -1,0 +1,44 @@
+// Conversions out of `unknown` / `any` reached other than `x as unknown as T` in one expression,
+// to an interface with a method whose field has another layout.
+interface Inner {
+  url: string;
+}
+
+interface Helper {
+  isServer: boolean;
+  ctx?: Inner;
+}
+
+interface Ctx {
+  name: string;
+  ssr: Helper;
+  hello(): string;
+}
+
+function asCtx(u: unknown): Ctx {
+  return u as Ctx;
+}
+
+const c1 = asCtx({ name: "a", ssr: { isServer: true, ctx: { url: "/a" } }, hello: () => "hi" });
+const a1: any = c1.ssr;
+a1.isServer = false;
+console.log(c1.ssr.isServer, c1.ssr === c1.ssr, c1.hello());
+
+const init = { name: "b", ssr: { isServer: true, ctx: { url: "/b" } }, hello: () => "ho" };
+const u: unknown = init;
+const c2 = u as Ctx;
+c2.ssr.isServer = false;
+console.log(init.ssr.isServer, c2.ssr === c2.ssr);
+
+function cast<T>(u: unknown): T {
+  return u as T;
+}
+
+const c3 = cast<Ctx>(init);
+init.ssr.isServer = true;
+console.log(c3.ssr.isServer, c3.ssr === c3.ssr, c3.ssr.ctx!.url);
+
+const a: any = init;
+const c4: Ctx = a;
+c4.ssr.isServer = false;
+console.log(init.ssr.isServer, c4.ssr === c4.ssr, JSON.stringify(c4.ssr), Object.keys(c4.ssr));

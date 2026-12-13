@@ -1,0 +1,3 @@
+object_iface_field_view_absent.velt:15:32: error: an object converted to an interface holds a `{ n: f64 }` that the interface reads as `Counter` by copying its fields, and this assigns field `label` of that copy, which the object would not see
+  = note: Node changes the object's own field; Velt's object types have fixed layouts, so each read of the field through the interface is a new `Counter` with the same field values
+  = note: give the object's field the interface's type (`Counter`), or assign the whole field through the interface
