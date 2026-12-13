@@ -1,0 +1,102 @@
+// velt-cli (internal): the last checks of `velt doctor`: a small program is built and run, as a debug
+// build, and as a release build when there is a clang. On macOS the first start of a new program is
+// timed too: the system checks every new executable, which can take longer than the program.
+
+import { compilerPath } from "../toolchain/compiler";
+import { writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { VpmError } from "vpm";
+import { Check, passed } from "./check";
+import { makeTempDir, removeTempDir } from "./temp_dir";
+
+const PROGRAM: string = 'function main() {\n  console.log("hello from velt doctor");\n}\n';
+const PRINTS: string = "hello from velt doctor\n";
+/** A first start that takes longer than this, in milliseconds, is worth a hint. */
+const SLOW_MS: f64 = 100;
+
+/** The debug build, and the release build when there is a `clang`. */
+export async function helloChecks(clang: bool): Promise<Check[]> {
+  let dir = "";
+  try {
+    dir = makeTempDir("velt-doctor-");
+  } catch (e) {
+    const hint = "make the system temp directory writable (or point TMP/TMPDIR elsewhere)";
+    return [{ name: "hello world", status: "fail", detail: e.message, hint }];
+  }
+  const checks = hello(dir, false);
+  if (clang) {
+    checks.push(hello(dir, true)[0]);
+  } else {
+    checks.push({
+      name: "hello (release)",
+      status: "warn",
+      detail: "skipped: needs clang for the LLVM backend",
+      hint: "see the clang check above",
+    });
+  }
+  removeTempDir(dir);
+  return checks;
+}
+
+/** The check of one build; on macOS a debug build's first start follows it. */
+function hello(dir: string, release: bool): Check[] {
+  const name = `hello (${release ? "release" : "debug"})`;
+  let took: f64 = 0;
+  try {
+    took = buildAndRun(dir, release);
+  } catch (e) {
+    const hint =
+      "fix the failing checks above; if they all pass, this is a bug — please report it with the output of `velt doctor`";
+    return [{ name, status: "fail", detail: e.message, hint }];
+  }
+  const checks = [passed(name, `built with ${release ? "LLVM" : "Cranelift"} and ran`)];
+  if (!release && platform() == "darwin") {
+    checks.push(firstLaunch(took));
+  }
+  return checks;
+}
+
+/** What a first start of `ms` milliseconds says. */
+export function firstLaunch(ms: f64): Check {
+  const name = "first launch";
+  const shown = `${Math.floor(ms)} ms`;
+  if (ms < SLOW_MS) {
+    return passed(name, shown);
+  }
+  return {
+    name,
+    status: "warn",
+    detail: `a new program took ${shown} to start (macOS checks every new executable)`,
+    hint:
+      "add your terminal app under System Settings → Privacy & Security → Developer Tools\n" +
+      "no Developer Tools entry? run `sudo spctl developer-mode enable-terminal` (https://veltlang.com/docs/tooling/platforms/)",
+  };
+}
+
+/** Builds the program and runs it once; gives how long the run took, in milliseconds. */
+function buildAndRun(dir: string, release: bool): f64 throws VpmError {
+  const source = join(dir, "hello.velt");
+  const suffix = platform() == "win32" ? ".exe" : "";
+  const program = join(dir, `hello-${release ? "release" : "debug"}${suffix}`);
+  const backend = release ? ["--release", "--backend", "llvm"] : ["--backend", "cranelift"];
+  try {
+    writeFileSync(source, PROGRAM);
+    const built = execSync(compilerPath(), ["build", source, "-o", program, ...backend]);
+    if (!built.ok) {
+      throw new VpmError(built.stderr.trim());
+    }
+    const start = performance.now();
+    const ran = execSync(program, []);
+    const took = performance.now() - start;
+    if (!ran.ok || ran.stdout != PRINTS) {
+      throw new VpmError(
+        `the program misbehaved (exit code ${ran.code}): stdout ${JSON.stringify(ran.stdout)}, stderr ${JSON.stringify(ran.stderr)}`,
+      );
+    }
+    return took;
+  } catch (e) {
+    throw e instanceof VpmError ? e : new VpmError((e as Error).message);
+  }
+}

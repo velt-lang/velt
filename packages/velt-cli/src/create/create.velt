@@ -1,0 +1,210 @@
+// velt-cli: `velt new` and `velt init`, a package from a template, in a new directory or the current
+// one, and then what to try next.
+
+import { ArgReader } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+import { editorFiles, editorNamed } from "../templates/editor";
+import { Template, templateFiles, templateNamed, templates } from "../templates/templates";
+import { line, paint, status } from "../terminal/style";
+import { toolchainInfo } from "../toolchain/compiler";
+import { checkName as nameProblem, Version } from "registry-core";
+import { existsSync } from "velt/fs";
+import { basename, join } from "velt/path";
+import { absolute, below, findPackageRoot, fromHost, isDirectory, pinFor, VpmError } from "vpm";
+import { ScaffoldFile, writeFiles, Written } from "./scaffold";
+
+/** `velt new <name>`. */
+export type NewArgs = { name: string; template: Template };
+
+/** `velt init`, for a package or only an editor's files. */
+export type InitArgs =
+  | { kind: "package"; name: string | null; template: Template; force: bool }
+  | { kind: "editor"; dir: string | null };
+
+export function parseNew(args: string[]): NewArgs throws UsageError {
+  const read = new ArgReader("new", args);
+  let template = templates()[0];
+  let name: string | null = null;
+  while (read.next()) {
+    if (read.flag == "--lib") {
+      read.plain();
+      template = templateNamed("lib");
+    } else if (read.flag == "--template") {
+      template = templateNamed(read.value());
+    } else if (read.flag == "" && name == null) {
+      name = read.text;
+    } else {
+      throw read.unexpected();
+    }
+  }
+  if (name == null) {
+    throw new UsageError(
+      "missing package name (e.g. `velt new app`; `velt init` makes the current directory a package)",
+    );
+  }
+  return { name, template };
+}
+
+export function parseInit(args: string[]): InitArgs throws UsageError {
+  const read = new ArgReader("init", args);
+  let template: Template | null = null;
+  let name: string | null = null;
+  let force = false;
+  let editor = false;
+  let dir: string | null = null;
+  while (read.next()) {
+    switch (read.flag) {
+      case "--template":
+        template = templateNamed(read.value());
+        break;
+      case "--name":
+        name = read.value();
+        break;
+      case "--force":
+        read.plain();
+        force = true;
+        break;
+      case "--editor":
+        editorNamed(read.value());
+        editor = true;
+        break;
+      case "--dir":
+        dir = read.value();
+        break;
+      default:
+        throw read.unexpected();
+    }
+  }
+  if (editor) {
+    if (template != null || name != null || force) {
+      throw new UsageError(
+        "`velt init --editor` only adds the editor's files; it takes no --template, --name or --force",
+      );
+    }
+    return { kind: "editor", dir };
+  }
+  if (dir != null) {
+    throw new UsageError("`--dir` goes with `--editor` (`velt init --editor vscode --dir <dir>`)");
+  }
+  return { kind: "package", name, template: template ?? templates()[0], force };
+}
+
+/** Makes the package `args.name` in `cwd`. */
+export function createPackage(args: NewArgs, cwd: string): void throws VpmError {
+  const { name, template } = args;
+  checkName(name);
+  const root = join(cwd, name);
+  if (existsSync(root)) {
+    throw new VpmError(
+      `\`${root}\` already exists (to turn an existing directory into a package, run \`velt init\` inside it)`,
+    );
+  }
+  writeFiles(root, filesFor(template, name), false);
+  status("Created", `${kindOf(template)} package \`${name}\` (${template.name} template)`);
+  next([`cd ${name}`, ...template.next]);
+}
+
+/** Makes `cwd` a package, or adds an editor's files. */
+export function initPackage(args: InitArgs, cwd: string): void throws VpmError {
+  if (args.kind == "editor") {
+    addEditor(args.dir, cwd);
+    return;
+  }
+  const { template, force } = args;
+  const name = args.name ?? nameFromDirectory(cwd);
+  checkName(name);
+  const around = findPackageRoot(cwd);
+  if (!force && around != null && around != cwd) {
+    throw new VpmError(
+      `\`${cwd}\` is already inside package \`${around}\` (pass \`--force\` to create a nested package anyway)`,
+    );
+  }
+  const written = writeFiles(cwd, filesFor(template, name), force);
+  status(
+    "Initialized",
+    `${kindOf(template)} package \`${name}\` (${template.name} template) in ${cwd}`,
+  );
+  sayKept(written);
+  next(template.next);
+}
+
+/** Adds the editor's files in `dir`, else in the current package, else in `cwd`. */
+function addEditor(dir: string | null, cwd: string): void throws VpmError {
+  let root = findPackageRoot(cwd) ?? cwd;
+  if (dir != null) {
+    root = absolute(below(cwd, fromHost(dir)));
+    if (!isDirectory(root)) {
+      throw new VpmError(`\`${dir}\` is not a directory`);
+    }
+  }
+  const written = writeFiles(root, editorFiles(), false);
+  if (written.created.length > 0) {
+    status("Created", `${written.created.join(", ")} in ${root}`);
+  }
+  sayKept(written);
+}
+
+function filesFor(template: Template, name: string): ScaffoldFile[] throws VpmError {
+  const info = toolchainInfo();
+  let pin = "";
+  try {
+    pin = pinFor(Version.parse(info.version));
+  } catch (e) {
+    throw new VpmError(`this toolchain's version \`${info.version}\` is no version`);
+  }
+  return templateFiles(template, name, pin, info.releaseTag);
+}
+
+function checkName(name: string): void throws VpmError {
+  const problem = nameProblem(name);
+  if (problem != null) {
+    throw new VpmError(problem);
+  }
+}
+
+function kindOf(template: Template): string {
+  return template.library ? "library" : "binary";
+}
+
+function sayKept(written: Written): void {
+  if (written.kept.length > 0) {
+    line(`             kept existing ${written.kept.join(", ")}`);
+  }
+}
+
+/** Says the commands to try. */
+function next(commands: string[]): void {
+  line(`\nNext: ${commands.map((c) => paint("stderr", "literal", c)).join(" && ")}`);
+}
+
+/**
+ * A package name from a directory's: in lower case, with one `-` for every run of other characters. A
+ * lone `_` is kept, and nothing but letters and digits starts or ends it.
+ */
+export function nameFromText(text: string): string {
+  let name = "";
+  let between = "";
+  for (const c of text.toLowerCase()) {
+    if ((c >= "a" && c <= "z") || (c >= "0" && c <= "9")) {
+      if (name != "" && between != "") {
+        name += between == "_" ? "_" : "-";
+      }
+      between = "";
+      name += c;
+    } else {
+      between += c;
+    }
+  }
+  return name;
+}
+
+function nameFromDirectory(dir: string): string throws VpmError {
+  const text = basename(dir);
+  const name = nameFromText(text);
+  if (nameProblem(name) != null) {
+    throw new VpmError(
+      `cannot derive a package name from the directory \`${text}\`; pass one with \`--name <name>\``,
+    );
+  }
+  return name;
+}

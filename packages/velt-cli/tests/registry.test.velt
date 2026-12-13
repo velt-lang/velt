@@ -1,0 +1,224 @@
+// `velt registry serve`, and `velt publish` / `velt add` against it: two "machines" (a `VELT_HOME` each)
+// share a package over HTTP; a user of the registry publishes, owns, yanks and searches. And which
+// registry a command asks.
+
+import { rmSync } from "velt/fs";
+import { describe, expect, it } from "velt/test";
+import { Env, Sandbox } from "./support/sandbox";
+import { Server } from "./support/server";
+
+/** Sets the `registry` of the package in `dir`. */
+function useRegistry(s: Sandbox, dir: string, registry: string): void {
+  const text = s.read(`${dir}/package.velt`).replace(/ *registry: "[^"]*",/, "");
+  s.write(
+    `${dir}/package.velt`,
+    text.replace(/(version: "[^"]*",)/, `$1 registry: "${registry}",`),
+  );
+}
+
+/** The last line of `text`, which is a user's new token. */
+async function tokenOf(s: Sandbox, args: string[]): Promise<string> {
+  const token = (await s.out("", ["registry", "user", ...args, "--dir", "served"])).trim();
+  expect(token.length).toBe(64);
+  return token;
+}
+
+describe("a registry server", () => {
+  it("shares a package between machines", async () => {
+    const s = await Sandbox.make();
+    const a: Env = { VELT_HOME: s.path("a"), VELT_REGISTRY: s.path("a/registry") };
+    const b: Env = { VELT_HOME: s.path("b"), VELT_REGISTRY: s.path("b/registry") };
+    const token = await tokenOf(s, ["add", "alice"]);
+    const server = await Server.start(s, ["registry", "serve", "--port", "0", "--dir", "served"]);
+    const url = server.url;
+    try {
+      await s.ok("", ["new", "greet", "--lib"], a);
+      useRegistry(s, "greet", url);
+      const denied = await s.fails("greet", ["publish"], a);
+      expect(denied).toContain("VELT_REGISTRY_TOKEN");
+      expect(denied).toContain("velt login");
+      await s.ok("", ["login", url], a, `${token}\n`);
+      expect(s.has("a/credentials.json")).toBe(true);
+      // The stored token goes only to the registry it was stored for: `localhost` is the same server under
+      // another name, so it gets none.
+      useRegistry(s, "greet", url.replace("127.0.0.1", "localhost"));
+      expect(await s.fails("greet", ["publish"], a)).toContain("refused the request");
+      useRegistry(s, "greet", url);
+      await s.ok("greet", ["publish"], a);
+      expect(await s.out("greet", ["owner", "list", "greet"], a)).toBe("alice\n");
+      expect(await s.out("greet", ["search", "gre"], a)).toContain("greet  0.1.0");
+
+      await s.ok("", ["new", "app"], b);
+      useRegistry(s, "app", url);
+      await s.ok("app", ["add", "greet"], b);
+      const lock = s.read("app/velt.lock.json");
+      expect(lock).toContain(`"name": "greet"`);
+      expect(lock).toContain("sha256:");
+      // Errors name the registry asked, by its URL.
+      const missing = `package \`nothing-here\` is not in the registry \`${url}\``;
+      expect(await s.fails("app", ["add", "nothing-here"], b)).toContain(missing);
+      const manifest = s.read("app/package.velt");
+      s.edit("app/package.velt", "dependencies: {", `dependencies: { "nothing-here": "1",`);
+      expect(await s.fails("app", ["install"], b)).toContain(`${missing} (required by`);
+      s.write("app/package.velt", manifest);
+
+      // A yanked version: the locked app keeps installing it, a new requirement can't pick it. Machine B has
+      // no token for the registry.
+      const yank = ["yank", "greet@0.1.0"];
+      expect(await s.fails("greet", yank, b)).toContain("VELT_REGISTRY_TOKEN");
+      await s.ok("greet", yank, a);
+      // A locked version in the cache asks no index (#2840); fetched again, the index says it's yanked.
+      rmSync(s.path("b/cache/greet-0.1.0"), { recursive: true });
+      expect(await s.ok("app", ["install", "--locked"], b)).toContain(
+        "warning: `greet` 0.1.0 is yanked (pinned by velt.lock.json)",
+      );
+      await s.ok("", ["new", "other"], b);
+      useRegistry(s, "other", url);
+      expect(await s.fails("other", ["add", "greet@0.1"], b)).toContain("0.1.0 (yanked)");
+      await s.ok("greet", [...yank, "--undo"], a);
+
+      // `velt logout` revokes the token on the registry and forgets it: writes are refused again, also with
+      // that token copied elsewhere. A new token works, from $VELT_REGISTRY_TOKEN too (CI).
+      expect(await s.ok("", ["logout", url], a)).toContain("Revoked");
+      await s.fails("greet", yank, a);
+      const copied: Env = { ...a, VELT_REGISTRY_TOKEN: token };
+      expect(await s.fails("greet", yank, copied)).toContain("refused the request");
+      expect((await s.run("", ["logout", url], a)).text).toContain("no token stored");
+      const ci: Env = { ...a, VELT_REGISTRY_TOKEN: await tokenOf(s, ["token", "alice"]) };
+      await s.ok("greet", yank, ci);
+      await s.ok("greet", [...yank, "--undo"], ci);
+      await s.ok("other", ["add", "greet@0.1"], b);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("does not start open when a token says it was meant to be protected", async () => {
+    const s = await Sandbox.make();
+    const serve = ["registry", "serve", "--port", "0", "--dir", "served"];
+    expect(await s.fails("", serve, { VELT_REGISTRY_TOKEN: "old-shared-token" })).toContain(
+      "velt registry user add",
+    );
+  });
+});
+
+describe("a registry token", () => {
+  it("never travels over plain http to another machine", async () => {
+    const s = await Sandbox.make();
+    // Refused before the token is read: no token is asked for that would not be sent.
+    expect(await s.fails("", ["login", "http://registry.example.com"])).toContain(
+      "refusing to send a registry token",
+    );
+    expect(s.has("home/credentials.json")).toBe(false);
+    // Nor one from the environment: the write fails before connecting (to an unroutable documentation
+    // address).
+    await s.ok("", ["new", "lib", "--lib"]);
+    useRegistry(s, "lib", "http://192.0.2.1:9");
+    const said = await s.fails("lib", ["yank", "lib@0.1.0"], { VELT_REGISTRY_TOKEN: "secret" });
+    expect(said).toContain("refusing to send $VELT_REGISTRY_TOKEN to http://192.0.2.1:9");
+  });
+
+  // Nothing is asked of a registry here: storing a token doesn't, and nothing listens on port 9 of this
+  // machine (`logout` can't revoke the token there, warns, and removes it).
+  it("is for the registry `velt publish` would use, without a URL", async () => {
+    const s = await Sandbox.make();
+    const unset: Env = { VELT_REGISTRY: "" };
+    const login = ["login", "--token-stdin"];
+    expect(await s.ok("", login, unset, "t0ken\n")).toContain(
+      "the token for https://registry.veltpm.com",
+    );
+    expect(s.read("home/credentials.json")).toContain(`"https://registry.veltpm.com"`);
+
+    await s.ok("", ["new", "lib", "--lib"]);
+    useRegistry(s, "lib", "http://127.0.0.1:9");
+    await s.ok("lib", login, unset, "t0ken\n");
+    expect(s.read("home/credentials.json")).toContain(`"http://127.0.0.1:9"`);
+    expect((await s.run("lib", ["logout"], unset)).text).toContain("Removed");
+    expect(s.read("home/credentials.json")).not.toContain("127.0.0.1:9");
+
+    // A directory is no server to sign in to.
+    expect(await s.fails("", login, {}, "t0ken\n")).toContain("is a local directory registry");
+  });
+});
+
+describe("the registry asked", () => {
+  // Never the public default for a member that leaves `registry` to its workspace: a private workspace's
+  // package must not be uploaded publicly. The errors name the registry without any network.
+  it("is the workspace's, for its members", async () => {
+    const s = await Sandbox.make();
+    const unset: Env = { VELT_REGISTRY: "", VELT_DENY_DEFAULT_REGISTRY: "1" };
+    const own = "http://127.0.0.1:9";
+    s.write(
+      "velt.workspace.velt",
+      `export const workspace: Workspace = { members: ["m"], registry: "${own}" };\n`,
+    );
+    await s.ok("", ["new", "m", "--lib"], unset);
+    expect(await s.ok("m", ["login", "--token-stdin"], unset, "t0ken\n")).toContain(
+      `the token for ${own}`,
+    );
+    for (const args of [
+      ["publish"],
+      ["add", "json"],
+      ["search", "json"],
+      ["yank", "m@0.1.0"],
+      ["owner", "list", "m"],
+    ]) {
+      const said = await s.fails("m", args, unset);
+      expect(said).toContain(own);
+      expect(said).not.toContain("veltpm.com");
+    }
+    expect(await s.fails("", ["search", "json"], unset)).toContain(own);
+  });
+
+  // The lock doesn't say which registry its packages came from. A locked version the requirement still
+  // accepts but the current registry doesn't have is an error, not a silent switch to another version of
+  // that name from another registry.
+  it("may not be another one than the lock's without a word", async () => {
+    const s = await Sandbox.make();
+    const a: Env = { VELT_REGISTRY: s.path("reg-a") };
+    const b: Env = { VELT_REGISTRY: s.path("reg-b") };
+    const c: Env = { VELT_REGISTRY: s.path("reg-c") };
+    await s.ok("", ["new", "greet", "--lib"]);
+    await s.ok("greet", ["publish"], a);
+    // Registry B has another `greet` 0.1.0, with other content, and C only a 0.2.0.
+    s.write("greet/src/extra.velt", "export const OTHER: i64 = 2;\n");
+    await s.ok("greet", ["publish"], b);
+    s.edit("greet/package.velt", `version: "0.1.0"`, `version: "0.2.0"`);
+    await s.ok("greet", ["publish"], c);
+    await s.ok("", ["new", "app"]);
+    await s.ok("app", ["add", "greet@>=0.1"], a);
+    const lock = s.read("app/velt.lock.json");
+
+    // The locked content is in the cache: it is used as locked, and no registry is asked (#2840).
+    await s.ok("app", ["install", "--locked"], b);
+    rmSync(s.path("home/cache/greet-0.1.0"), { recursive: true });
+    const mismatch = "checksum mismatch for `greet` 0.1.0";
+    expect(await s.fails("app", ["install", "--locked"], b)).toContain(mismatch);
+    const other = await s.fails("app", ["install"], b);
+    expect(other).toContain(mismatch);
+    expect(other).toContain("written against another registry");
+
+    // The locked version is missing from the registry asked: an error naming it, and the lock stays.
+    expect(await s.fails("app", ["install"], c)).toContain(
+      `\`greet\` 0.1.0 in velt.lock.json is not in the registry \`${s.path("reg-c")}\`; was it locked from another registry?`,
+    );
+    expect(s.read("app/velt.lock.json")).toBe(lock);
+    await s.ok("app", ["update"], c);
+    expect(s.read("app/velt.lock.json")).toContain(`"version": "0.2.0"`);
+  });
+
+  // `~/.velt/registry` was the default once. No registry is asked here: the package has no dependencies.
+  it("is no longer the one at home, which is said when that holds packages", async () => {
+    const s = await Sandbox.make();
+    const unset: Env = { VELT_REGISTRY: "", VELT_DENY_DEFAULT_REGISTRY: "1" };
+    await s.ok("", ["new", "app"]);
+    expect(await s.ok("app", ["install"], unset)).not.toContain("no longer the default");
+    await s.ok("", ["new", "greet", "--lib"]);
+    await s.ok("greet", ["publish"]);
+    const warned = await s.ok("app", ["install"], unset);
+    const dir = s.path("home/registry");
+    expect(warned).toContain(`\`${dir}\` holds packages but is no longer the default registry`);
+    expect(warned).toContain(`set VELT_REGISTRY=${dir}`);
+    expect(await s.ok("app", ["install"])).not.toContain("no longer the default");
+  });
+});

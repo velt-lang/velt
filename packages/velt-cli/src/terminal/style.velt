@@ -1,0 +1,87 @@
+// velt-cli (internal): colors and the command's own lines on stderr. Colors are used when the stream
+// is a terminal and `NO_COLOR` is unset or empty (no-color.org). `TERM=dumb` turns them off too, and
+// `CLICOLOR_FORCE=1` turns them on for a pipe.
+
+import { isatty } from "velt/process";
+import { enableColors } from "#console";
+
+/** An output stream. */
+export type Stream = "stdout" | "stderr";
+
+/** Bold red, yellow and green, bold, and cyan for commands and flags in help text. */
+export type Style = "error" | "warning" | "good" | "heading" | "literal";
+
+function code(style: Style): string {
+  switch (style) {
+    case "error":
+      return "1;31";
+    case "warning":
+      return "1;33";
+    case "good":
+      return "1;32";
+    case "heading":
+      return "1";
+    case "literal":
+      return "36";
+  }
+}
+
+/** The color decision for a stream that is a terminal or not, from three variables' values. */
+export function decide(
+  terminal: bool,
+  noColor: string | undefined,
+  force: string | undefined,
+  term: string | undefined,
+): bool {
+  if ((noColor ?? "") != "") {
+    return false;
+  }
+  if ((force ?? "") != "" && force != "0") {
+    return true;
+  }
+  return terminal && term != "dumb";
+}
+
+const asked: Map<string, bool> = new Map();
+
+/** Whether output to `stream` is colored. Asked once for each stream. */
+export function colored(stream: Stream): bool {
+  const known = asked.get(stream);
+  if (known !== undefined) {
+    return known;
+  }
+  const fd = stream == "stdout" ? 1 : 2;
+  const noColor = process.env.NO_COLOR;
+  const force = process.env.CLICOLOR_FORCE;
+  const on = decide(isatty(fd), noColor, force, process.env.TERM) && enableColors(fd);
+  asked.set(stream, on);
+  return on;
+}
+
+/** `text` in `style`, when `stream` is colored. */
+export function paint(stream: Stream, style: Style, text: string): string {
+  return colored(stream) ? `\x1b[${code(style)}m${text}\x1b[0m` : text;
+}
+
+/**
+ * Writes `text` and a line end to stderr as one piece, so that lines of several processes that share
+ * it don't mix.
+ */
+export function line(text: string): void {
+  process.stderr.write(`${text}\n`);
+}
+
+/** `error: <message>`. */
+export function error(message: string): void {
+  line(`${paint("stderr", "error", "error:")} ${message}`);
+}
+
+/** `warning: <message>`. */
+export function warning(message: string): void {
+  line(`${paint("stderr", "warning", "warning:")} ${message}`);
+}
+
+/** A status line: the verb, right-aligned in 12 columns, then the message. */
+export function status(verb: string, message: string): void {
+  line(`${paint("stderr", "good", verb.padStart(12))} ${message}`);
+}

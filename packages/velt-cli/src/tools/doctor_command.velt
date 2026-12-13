@@ -1,0 +1,46 @@
+// velt-cli: `velt doctor`, which checks that the toolchain works on this machine and says how to fix
+// what doesn't. The compiler checks what it uses itself: its runtime library, std, linkers and clang.
+
+import { compilerPath } from "../toolchain/compiler";
+import { execSync } from "velt/process/child";
+import { VpmError } from "vpm";
+import { Check, passed, renderChecks } from "./check";
+import { toolchainCheck, veltHomeCheck } from "./doctor_checks";
+import { helloChecks } from "./hello";
+
+/** What `veltc doctor` prints: its checks, and whether a release build finds a clang now. */
+type CompilerChecks = { version: string; clang: bool; checks: Check[] };
+
+/** Prints every check. The exit code is 1 when a required one failed. */
+export async function doctorCommand(): Promise<i32> throws VpmError {
+  const compiler = askCompiler();
+  const checks: Check[] = [
+    passed("velt", compiler.version),
+    ...compiler.checks,
+    veltHomeCheck(),
+    toolchainCheck(process.env.VELT_LAUNCHER ?? "", process.env.VELT_TOOLCHAIN_SELECTED ?? ""),
+    ...(await helloChecks(compiler.clang)),
+  ];
+  const failed = checks.some((c) => c.status == "fail");
+  const end =
+    failed
+      ? "some required checks failed (see the `fix:` lines above)"
+      : "all required checks passed";
+  console.log(`${renderChecks(checks)}\n${end}`);
+  return failed ? 1 : 0;
+}
+
+function askCompiler(): CompilerChecks throws VpmError {
+  const path = compilerPath();
+  let text = "";
+  try {
+    text = execSync(path, ["doctor"]).stdout;
+  } catch (e) {
+    throw new VpmError(`cannot run \`${path}\`: ${(e as Error).message}`);
+  }
+  try {
+    return JSON.parse<CompilerChecks>(text);
+  } catch (e) {
+    throw new VpmError(`\`${path}\` is not this velt's compiler (reinstall this toolchain)`);
+  }
+}

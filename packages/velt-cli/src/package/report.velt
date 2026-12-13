@@ -1,0 +1,24 @@
+// velt-cli (internal): what an install tells the user.
+
+import { status, warning } from "../terminal/style";
+import { Installed } from "vpm";
+
+/** The warnings of an install: yanked versions, links on Windows. */
+export function sayWarnings(installed: Installed): void {
+  for (const text of installed.warnings) {
+    warning(text);
+  }
+}
+
+/** Names the packages that run native code for `target` from a library the registry has. */
+export function sayNative(installed: Installed, target: string | null): void {
+  for (const pkg of installed.packages) {
+    if (pkg.prebuilt != null && target != null) {
+      const version = installed.lockfile.get(pkg.name)?.version ?? "";
+      status(
+        "Native",
+        `\`${pkg.name}\` ${version} runs native code (prebuilt, checksum verified, ${target})`,
+      );
+    }
+  }
+}

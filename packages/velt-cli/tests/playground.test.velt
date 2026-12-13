@@ -1,0 +1,102 @@
+// `velt playground`: the server answers, and every example the page offers builds to a module that runs.
+
+import { exec, execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { REPO } from "../../vpm/tests/support/build_program";
+import { Sandbox } from "./support/sandbox";
+import { Server } from "./support/server";
+
+/** The `"Name": \`source\`` entries of the page's `EXAMPLES` table. */
+function examples(js: string): [string, string][] {
+  const start = js.indexOf("const EXAMPLES");
+  const table = js.slice(start, js.indexOf("\n};", start));
+  const found: [string, string][] = [];
+  for (const m of table.matchAll(/"([^"]+)": `((?:[^`\\]|\\[\s\S])*)`/g)) {
+    found.push([m[1] ?? "", (m[2] ?? "").replaceAll("\\`", "`").replaceAll("\\$", "$")]);
+  }
+  return found;
+}
+
+/** Whether `program` starts here. */
+function has(program: string): bool {
+  try {
+    return execSync(program, ["--version"]).ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Builds the browser's runtime library; whether this machine can. */
+function browserRuntime(): bool {
+  const args = ["build", "-p", "velt_support", "--target", "wasm32-unknown-unknown"];
+  const sysroot = execSync("rustc", ["--print", "target-libdir", "--target", args[4]]);
+  if (!sysroot.ok || !execSync("cargo", args, { cwd: REPO }).ok) {
+    return false;
+  }
+  return true;
+}
+
+describe("velt playground", () => {
+  it("serves its page, and answers a program that doesn't compile with the errors", async () => {
+    if (!browserRuntime()) {
+      console.error("note: skipped, the wasm32-unknown-unknown target is missing");
+      return;
+    }
+    const s = await Sandbox.make();
+    const server = await Server.start(s, ["playground", "--port", "0"]);
+    const url = server.url.replace(/\/$/, "");
+    try {
+      const page = await fetch(`${url}/`);
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expect(html).toContain("playground.js");
+      for (const file of ["playground.js", "worker.js", "style.css", "velt_web.mjs"]) {
+        const got = await fetch(`${url}/${file}`);
+        expect(got.status).toBe(200);
+        await got.text();
+      }
+      const other = await fetch(`${url}/../package.velt`);
+      expect(other.status).toBe(404);
+      await other.text();
+
+      const compile = `${url}/api/compile`;
+      const wrong = await fetch(compile, { method: "POST", body: "function main( {" });
+      expect(wrong.status).toBe(422);
+      const errors = await wrong.text();
+      expect(errors).toContain("main.velt:1:");
+      expect(errors).not.toContain("velt-playground-");
+      // A visitor's program can't read this machine's files through the excerpts of an error.
+      const peek = await fetch(compile, {
+        method: "POST",
+        body: `import { x } from "../../etc/passwd";\nfunction main() {}`,
+      });
+      expect(peek.status).toBe(422);
+      const refused = await peek.text();
+      expect(refused).toContain("only allows imports from");
+
+      const all = examples(await (await fetch(`${url}/playground.js`)).text());
+      expect(all.length).toBeGreaterThan(4);
+      const node = has("node");
+      const glue = await (await fetch(`${url}/velt_web.mjs`)).text();
+      s.write("velt_web.mjs", glue);
+      for (const [name, source] of all) {
+        const built = await fetch(compile, { method: "POST", body: source });
+        if (built.status != 200) {
+          const why = await built.text();
+          throw new Error(`the example \`${name}\` does not compile:\n${why}`);
+        }
+        const module = await built.bytes();
+        expect(new TextDecoder().decode(module.slice(0, 4))).toBe("\0asm");
+        if (node) {
+          s.writeBytes("example.wasm", Array.from(module, (x): u8 => x as u8));
+          const ran = await exec("node", [s.path("velt_web.mjs"), s.path("example.wasm")]);
+          if (!ran.ok) {
+            throw new Error(`the example \`${name}\` fails:\n${ran.stdout}${ran.stderr}`);
+          }
+        }
+      }
+    } finally {
+      await server.stop();
+    }
+  });
+});

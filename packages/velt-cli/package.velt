@@ -1,0 +1,25 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "velt-cli",
+  version: "0.1.0",
+  description:
+    "The `velt` command: the package manager, the registry server and the tools, in front of the compiler (`veltc`)",
+  imports: {
+    // The terminal's width, its colors and reading without echo.
+    "#console": {
+      win32: "./src/terminal/console_win32.velt",
+      default: "./src/terminal/console_posix.velt",
+    },
+  },
+  // The platform's C library only: what std has no function for.
+  // Its functions differ by platform, so no one list of headers has them all.
+  native: { c: { c: { unchecked: true } } },
+  dependencies: {
+    "http-server": { path: "../http-server" },
+    "registry-core": { path: "../registry-core" },
+    "registry-server": { path: "../registry-server" },
+    vpm: { path: "../vpm" },
+  },
+  allowNative: ["vpm"],
+};
