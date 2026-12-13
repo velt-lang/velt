@@ -1,0 +1,209 @@
+// vpm (internal): `.zip`: the central directory is the list of entries, and each entry's local
+// header must say the same (name, method, flags, and sizes and CRC unless a data descriptor
+// follows the data, which must then say the same). Entries may not overlap: a zip whose entries
+// share compressed data is a known bomb. Stored and deflated entries only; encrypted, zip64 and
+// multi-disk archives, prepended data (a self-extracting stub) and comments that don't end the
+// file are refused. Names must be UTF-8 (flagged so, or plain ASCII): any other byte would be
+// read as CP437 by one tool and UTF-8 by another.
+
+import { InflateDecoder } from "velt/compress";
+import { Crc32 } from "./crc32";
+import { ExtractError } from "./extract_error";
+import { Limits } from "./limits";
+import { shown } from "./names";
+import { Entry, Tree } from "./tree";
+import { Central, ZipHeaders } from "./zip_headers";
+
+const FLAG_ENCRYPTED: i64 = 1;
+const FLAG_STRONG_ENCRYPTION: i64 = 64;
+const FLAG_MASKED_HEADER: i64 = 8192;
+
+/** The longest link target read from an entry's data. */
+const MAX_LINK: i64 = 4096;
+
+// Unix file types, in the external attributes.
+const FIFO: i64 = 0o010000;
+const CHARACTER_DEVICE: i64 = 0o020000;
+const DIRECTORY: i64 = 0o040000;
+const BLOCK_DEVICE: i64 = 0o060000;
+const SYMBOLIC_LINK: i64 = 0o120000;
+const SOCKET: i64 = 0o140000;
+
+/** An entry whose headers agree: where its data starts. */
+struct Checked {
+  central: Central;
+  name: string;
+  start: i64;
+}
+
+/** Where an entry's bytes are, from its local header to the end of its data or descriptor. */
+struct Region {
+  start: i64;
+  end: i64;
+}
+
+/**
+ * Adds the entries of the `.zip` `archive` to `tree`. Everything that can be checked without
+ * decompressing is checked first, for every entry: the central directory, each local header, the
+ * declared sizes against the limits, and that the entries tile the archive, so a hostile zip
+ * costs nothing to refuse.
+ */
+export function readZip(archive: u8[], limits: Limits, tree: Tree): void throws ExtractError {
+  const z = new ZipHeaders(archive);
+  const packed = archive.length as i64;
+  const end = z.endRecord();
+  const entries: Checked[] = [];
+  const regions: Region[] = [];
+  let at = end.start;
+  let unpacked: i64 = 0;
+  for (let i: i64 = 0; i < end.count; i++) {
+    const c = z.central(at);
+    if (c.next > end.end) {
+      throw new ExtractError("an entry of the zip's central directory runs past its end");
+    }
+    at = c.next;
+    const name = z.name(c);
+    unpacked += c.size;
+    limits.checkSize(unpacked, packed);
+    try {
+      const data = z.local(c, end.start);
+      regions.push({ start: c.offset, end: data.end });
+      entries.push({ central: c, name, start: data.start });
+    } catch (e) {
+      throw new ExtractError(`\`${shown(name)}\`: ${(e as Error).message}`);
+    }
+  }
+  if (at != end.end) {
+    throw new ExtractError("the zip's central directory has data after its last entry");
+  }
+  checkRegions(regions, end.start);
+  const data = new ZipData(archive);
+  for (const e of entries) {
+    let entry: Entry = { kind: "dir" };
+    try {
+      entry = data.entry(e.central, e.name, e.start);
+    } catch (err) {
+      throw new ExtractError(`\`${shown(e.name)}\`: ${(err as Error).message}`);
+    }
+    tree.add(e.name, entry, packed);
+  }
+}
+
+/**
+ * The entries' regions must tile the archive from its start to the central directory: an overlap
+ * shares data (the overlapping-files bomb), and a gap holds bytes no entry accounts for (a
+ * prepended stub, or a hidden entry another tool would read).
+ */
+function checkRegions(regions: Region[], directory: i64): void throws ExtractError {
+  regions.sort((a: Region, b: Region): i32 => {
+    if (a.start != b.start) {
+      return a.start < b.start ? -1 : 1;
+    }
+    return a.end < b.end ? -1 : a.end > b.end ? 1 : 0;
+  });
+  let end: i64 = 0;
+  for (const r of regions) {
+    if (r.start < end) {
+      throw new ExtractError("two entries of the zip share data (a zip bomb?)");
+    }
+    if (r.start > end) {
+      throw new ExtractError(
+        `the zip has ${r.start - end} bytes before or between its entries that no entry accounts for`,
+      );
+    }
+    end = r.end;
+  }
+  if (end != directory) {
+    throw new ExtractError(
+      `the zip has ${directory - end} bytes between its last entry and its central directory`,
+    );
+  }
+}
+
+/** Reads the data of a zip's entries. */
+class ZipData {
+  #b: u8[];
+  #crc: Crc32 = new Crc32();
+
+  constructor(archive: u8[]) {
+    this.#b = archive;
+  }
+
+  /** The entry `c` describes, named `name`, with its data from `start`. */
+  entry(c: Central, name: string, start: i64): Entry throws ExtractError {
+    if ((c.flags & (FLAG_ENCRYPTED | FLAG_STRONG_ENCRYPTION | FLAG_MASKED_HEADER)) != 0) {
+      throw new ExtractError("an encrypted entry");
+    }
+    const type = c.unixType;
+    if (type == SYMBOLIC_LINK) {
+      if (c.size > MAX_LINK) {
+        throw new ExtractError("a link target longer than 4096 bytes");
+      }
+      const target = ZipHeaders.utf8(this.data(c, start));
+      if (target == null) {
+        throw new ExtractError("a link target that is not UTF-8");
+      }
+      return { kind: "symlink", target };
+    }
+    if (type == FIFO) {
+      throw new ExtractError("a FIFO");
+    }
+    if (type == CHARACTER_DEVICE || type == BLOCK_DEVICE) {
+      throw new ExtractError("a device file");
+    }
+    if (type == SOCKET) {
+      throw new ExtractError("a socket");
+    }
+    if (name.endsWith("/")) {
+      if (c.size != 0) {
+        throw new ExtractError("a directory with data");
+      }
+      return { kind: "dir" };
+    }
+    if (type == DIRECTORY) {
+      throw new ExtractError("a directory whose name doesn't end in `/`");
+    }
+    return { kind: "file", bytes: this.data(c, start) };
+  }
+
+  /** An entry's data, decompressed and checked against its size and CRC. */
+  private data(c: Central, start: i64): u8[] throws ExtractError {
+    const packed = this.#b.slice(start, start + c.packed);
+    let bytes: u8[] = packed;
+    if (c.method == 8) {
+      bytes = inflated(packed, c.size);
+    } else if (c.method != 0) {
+      throw new ExtractError(`compression method ${c.method} (only stored and deflate)`);
+    } else if (c.packed != c.size) {
+      throw new ExtractError("a stored entry whose sizes differ");
+    }
+    if ((bytes.length as i64) != c.size) {
+      throw new ExtractError("its data is smaller than its recorded size");
+    }
+    if ((this.#crc.of(bytes) as i64) != c.crc) {
+      throw new ExtractError("its CRC is wrong (a damaged archive?)");
+    }
+    return bytes;
+  }
+}
+
+/** `packed` decompressed, stopping once it is more than `size` bytes. */
+function inflated(packed: u8[], size: i64): u8[] throws ExtractError {
+  const d = new InflateDecoder("raw");
+  d.feed(packed);
+  d.finish();
+  let out: u8[] = [];
+  try {
+    // One byte more than recorded: a stream that has it is refused without reading further.
+    while (!d.done && (out.length as i64) <= size) {
+      const chunk = d.read(size + 1 - (out.length as i64));
+      out = out.length == 0 ? chunk : out.concat(chunk);
+    }
+  } catch (e) {
+    throw new ExtractError(`its deflated data is damaged: ${(e as Error).message}`);
+  }
+  if ((out.length as i64) > size) {
+    throw new ExtractError("its data is larger than its recorded size");
+  }
+  return out;
+}
