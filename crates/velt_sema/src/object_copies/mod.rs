@@ -54,6 +54,9 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 use crate::object_views::Why;
 
+mod call_local;
+mod verdict;
+use verdict::Verdict;
 mod derived;
 mod record_widen;
 mod report;
@@ -357,61 +360,51 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut flagged = vec![false; copies.len()];
     // Conversions allowed only for proxies: a plain source throws instead of being copied.
     let mut strict = vec![];
+    // The record copies that only live during a call (`call_local`), found once one is needed.
+    let mut call_local: Option<call_local::CallLocal> = None;
+    let facts = verdict::Facts {
+        record_writes: &record_writes,
+        writes: &writes,
+        seen: &seen,
+        in_keys: &in_keys,
+        looks: &looks,
+    };
     for (ci, c) in copies.iter().enumerate() {
-        // A fresh copy (`moved_copies`) is the one record the program holds: no write or
-        // comparison can tell it from an original nothing sees again.
-        if c.record && !c.fresh {
-            let written = match record_widen::of_record(cx, c) {
-                true => record_widen::written(cx, (c, ci), &record_writes, &writes, &looks),
-                false => record_writes
-                    .iter()
-                    .find(|w| record_widen::related_base(cx, w.0, c.to))
-                    .map(|w| w.1),
-            };
-            if let Some(at) = written {
-                record_widen::report_write(cx, c, at);
-                continue;
-            }
-            // Identity: the record is another object, which a dynamic value may hold.
-            let shown = seen.iter().find(|s| {
-                matches!(s.2, Seen::Identity | Seen::Key)
-                    && compared(cx, s.0, &mut FxHashSet::default())
-                        .into_iter()
-                        .any(|m| cx.dynamic(m).is_some() || record_widen::related_base(cx, m, c.to))
-            });
-            match shown {
-                Some(&(t, span, how)) if record_widen::of_record(cx, c) => {
-                    record_widen::report_identity(cx, c, t, span, how);
-                    continue;
-                }
-                Some(&(t, span, how)) => {
-                    report_seen(cx, c, t, span, how, &in_keys);
-                    continue;
-                }
-                None => {}
+        let mut found = verdict::verdict(cx, (c, ci), &facts, None);
+        // A record copy passed straight to a call that only reads it: only what runs during
+        // the call can tell it (`call_local`).
+        if found.is_some() && c.record && !c.generic {
+            if let Some(b) = call_local::during(cx, &mut call_local, &copies, c.span) {
+                found = verdict::verdict(cx, (c, ci), &facts, Some(&b));
             }
         }
         let proxy_only = proxies && !c.record && !built.iter().any(|&t| related(cx, t, c.from));
-        if let Some(w) = assigned(cx, (c, ci), &writes, &looks) {
-            flagged[ci] = true;
-            match views(cx, c) {
-                true => viewed.push((c, Why::Write(w))),
-                false if proxy_only && !c.generic => strict.push((c.span, c.to)),
-                false => report_write(cx, c, w),
+        match found {
+            None => {}
+            Some(Verdict::RecordWrite(at)) => record_widen::report_write(cx, c, at),
+            Some(Verdict::RecordIdentity(t, span, how)) => {
+                record_widen::report_identity(cx, c, t, span, how)
             }
-        } else if let Some(&(t, span, how)) = seen
-            .iter()
-            .find(|s| sees(cx, (c, ci), s.0, s.2, &in_keys, &looks))
-        {
-            flagged[ci] = true;
-            let shown = matches!(
-                how,
-                Seen::Printed | Seen::Serialized | Seen::Keys | Seen::Spread(_)
-            );
-            match views(cx, c) && !shown {
-                true => viewed.push((c, Why::Seen(t, span, how))),
-                false if proxy_only && !c.generic => strict.push((c.span, c.to)),
-                false => report_seen(cx, c, t, span, how, &in_keys),
+            Some(Verdict::RecordSeen(t, span, how)) => report_seen(cx, c, t, span, how, &in_keys),
+            Some(Verdict::Write(w)) => {
+                flagged[ci] = true;
+                match views(cx, c) {
+                    true => viewed.push((c, Why::Write(w))),
+                    false if proxy_only && !c.generic => strict.push((c.span, c.to)),
+                    false => report_write(cx, c, w),
+                }
+            }
+            Some(Verdict::Seen(t, span, how)) => {
+                flagged[ci] = true;
+                let shown = matches!(
+                    how,
+                    Seen::Printed | Seen::Serialized | Seen::Keys | Seen::Spread(_)
+                );
+                match views(cx, c) && !shown {
+                    true => viewed.push((c, Why::Seen(t, span, how))),
+                    false if proxy_only && !c.generic => strict.push((c.span, c.to)),
+                    false => report_seen(cx, c, t, span, how, &in_keys),
+                }
             }
         }
     }

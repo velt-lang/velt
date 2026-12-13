@@ -1,0 +1,3 @@
+record_copy_call_compared.velt:13:18: error: a `Meta` converts to `Record<string, boolean | string | undefined>` by copying its entries, and this program compares `any` values with `===` or `!==`: two copies of one record are not `===`
+record_copy_call_compared.velt:9:10: here, or in the function this calls
+= note: pass a copy, `{ ...x }` (a new record in TypeScript too), or declare the parameter or variable as `Meta`
