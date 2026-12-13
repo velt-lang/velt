@@ -2,22 +2,44 @@
 
 import { ArchiveEntry, contentChecksum, packArchive, RegistryLimits } from "registry-core";
 import { utf8Decode, utf8Encode } from "velt/encoding";
-import { existsSync, mkdirSync, readDirSync, readFileSync, statSync, writeFileSync } from "velt/fs";
+import {
+  existsSync,
+  mkdirSync,
+  readDirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "velt/fs";
 import { listen, connect } from "velt/net";
 import { tmpdir } from "velt/os";
 import { dirname, join } from "velt/path";
+import { afterAll } from "velt/test";
 import { addUser } from "../src/users";
 import { readOwners } from "../src/owners";
 import { RegistryServer } from "../src/registry_server";
 import { serveRegistry } from "../src/serve";
 
-let made: i64 = 0;
+/** The directories `tempDir` made. */
+const made: string[] = [];
 
-/** A new, empty directory. */
+// A test file runs as a program of its own: what its tests made goes when they are done. A directory that
+// is still in use (a program that runs, on Windows) is left to the system.
+afterAll(() => {
+  for (const dir of made) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      continue;
+    }
+  }
+});
+
+/** A new, empty directory, removed after the file's last test. */
 export function tempDir(): string {
-  made++;
-  const dir = join(tmpdir(), `velt-registry-${process.pid}-${Date.now()}-${made}`);
+  const dir = join(tmpdir(), `velt-registry-${process.pid}-${Date.now()}-${made.length}`);
   mkdirSync(dir, { recursive: true });
+  made.push(dir);
   return dir;
 }
 

@@ -2,14 +2,15 @@
 
 import { deflateRaw, gzip } from "velt/compress";
 import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
-import { mkdirSync } from "velt/fs";
+import { mkdirSync, rmSync } from "velt/fs";
 import { tmpdir } from "velt/os";
 import { join } from "velt/path";
-import { expect } from "velt/test";
+import { afterAll, expect } from "velt/test";
 import { Crc32 } from "../../src/extract/crc32";
 import { readTree } from "../../src/extract/extract";
 import { ExtractError } from "../../src/extract/extract_error";
 import { Limits } from "../../src/extract/limits";
+import { discardTree } from "../../src/toolchain/read_only";
 
 export function b(text: string): u8[] {
   return utf8Encode(text);
@@ -275,12 +276,26 @@ export function loose(entries: i64 = 100_000, names: i64 = 64 << 20): Limits {
   return new Limits(4 << 20, entries, 100_000, names);
 }
 
-let made = 0;
+/** The directories `tempDir` made. */
+const made: string[] = [];
 
-/** A new, empty temporary directory. */
+// A test file runs as a program of its own: what its tests made goes when they are done. A directory that
+// is still in use (a program that runs, on Windows) is left to the system.
+afterAll(() => {
+  for (const dir of made) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // An installed toolchain's std is read-only.
+      discardTree(dir);
+    }
+  }
+});
+
+/** A new, empty directory, removed after the file's last test. */
 export function tempDir(): string {
-  made++;
-  const dir = join(tmpdir(), `velt-vpm-${process.pid}-${Date.now()}-${made}`);
+  const dir = join(tmpdir(), `velt-vpm-${process.pid}-${Date.now()}-${made.length}`);
   mkdirSync(dir, { recursive: true });
+  made.push(dir);
   return dir;
 }
