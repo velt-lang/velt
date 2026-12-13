@@ -26,6 +26,19 @@ cargo build --workspace
 cargo run -p veltc --bin velt -- run tests/golden/m1/hello.velt
 ```
 
+Cargo's `velt` is the compiler, which a toolchain installs as `veltc`. The `velt` command in front of
+it, with the package manager, is written in Velt
+([how they work together](docs/internals/contracts/install-record.md)). To build and try it:
+
+```sh
+target/debug/velt build packages/velt-cli/src/main.velt -o target/velt-cli/velt
+VELT_COMPILER=$PWD/target/debug/velt VELT_SHARE=$PWD/share/velt target/velt-cli/velt --help
+```
+
+Its tests, and the package manager's and the launcher's, are Velt: `velt test` in `packages/velt-cli`,
+`packages/vpm`, `packages/velt-launcher` and `packages/registry-server`, with cargo's `velt` (or
+`cargo test -p veltc --test packages`).
+
 Builds are large. Point `CARGO_TARGET_DIR` at a disk with room if needed; `VELT_GOLDEN_WORK`
 moves the end-to-end tests' build directories the same way (the goldens build in it, and the
 LLVM, wasm, playground, panic, debugger and debug-info tests in subdirectories of it).
