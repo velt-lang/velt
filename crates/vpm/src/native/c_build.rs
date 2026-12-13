@@ -658,7 +658,9 @@ mod tests {
         std::fs::create_dir_all(&include).unwrap();
         std::fs::write(include.join(VELT_H), "/* 1 */\n").unwrap();
         std::fs::write(include.join("other.h"), "").unwrap();
-        let zig = tmp.path().join("zig");
+        // zig in a directory of its own: its headers are the files beside it.
+        std::fs::create_dir_all(tmp.path().join("zig")).unwrap();
+        let zig = tmp.path().join("zig/zig");
         std::fs::write(&zig, "").unwrap();
         let reads = |file: &str| format!("deps: native/a.c {}\n", include.join(file).display());
         check_reads(&root, &zig, "native/a.c", &reads(VELT_H), Some(&include)).unwrap();
