@@ -72,7 +72,7 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
- * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening` or `hosting`,
+ * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting` or `deciding`,
  * `handlePause(window)` holds the calling thread for 50 ms there (`adopt` for 200 ms, computing;
  * `hosting` wakes instead):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
@@ -112,6 +112,11 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `checkpoint` (15): sched_node_report.velt `report`, a watched rejection handed to another task
  *   found unclaimed there and not listed yet, held until that task drops it (at most a second):
  *   both sides then list it (#4271 review).
+ * - `deciding` (16): sched_node_handed.velt `decide`, the entries taken off the list and not
+ *   decided yet: the held turns are offered a wake there, as a decision on another worker that
+ *   found the list empty would (`tryDecide`), and worker 0 leaves every decision to the others,
+ *   so `main`'s turns run on during it. A turn granted then waits until the decision, or for the
+ *   exit its report hands on (#4854).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs and
@@ -177,6 +182,9 @@ export function hostingTurn(): void {
 
 /** The window `checkpoint`. */
 export const CHECKPOINT: u64 = 15;
+
+/** The window `deciding`. */
+export const DECIDING: u64 = 16;
 
 /**
  * The window `checkpoint` (sched_node_report.velt `report`): until the flags at `at` have `bit`,
@@ -295,6 +303,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(HOSTING, "relaxed");
   } else if (v === "checkpoint") {
     HANDLE_PAUSE.store(CHECKPOINT, "relaxed");
+  } else if (v === "deciding") {
+    HANDLE_PAUSE.store(DECIDING, "relaxed");
   }
 }
 
@@ -313,6 +323,15 @@ export function handlePause(which: u64): void {
 @inline("always")
 export function handleHeld(which: u64): bool {
   return HANDLE_PAUSE.load("relaxed") === which;
+}
+
+/**
+ * The window `deciding` in sched_node_handed.velt `tryDecide`: worker 0, which runs `main`'s
+ * turns, leaves the decisions to the other workers (late, never early).
+ */
+@inline("always")
+export function decidesElsewhere(): bool {
+  return HANDLE_PAUSE.load("relaxed") === DECIDING && t.here() === t.worker(0);
 }
 
 /**

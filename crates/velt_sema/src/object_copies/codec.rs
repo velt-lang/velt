@@ -14,7 +14,7 @@ crate::units::codec::structs! {
         from, to, fields, absent, span, source, fresh, in_order, generic, record,
     }
     Write {
-        ty, name, span, dynamic, checkable, view,
+        ty, name, span, dynamic, checkable, view, iface,
     }
     Frozen {
         from, to, span, existing,
@@ -31,5 +31,6 @@ crate::units::codec::enums! {
         6 => FromDynamic,
         7 => Dynamic(f0),
         8 => Key,
+        9 => InAny,
     }
 }

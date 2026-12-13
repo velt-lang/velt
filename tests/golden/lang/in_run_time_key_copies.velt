@@ -1,0 +1,28 @@
+// `k in o` with a key known only at run time on an object type: a value of the type has its
+// fields, and one of an extending type tested as itself has its own, as in Node. A `Point3`
+// passed as a `Point` would be a copy lacking `z` (errors/in_run_time_key_copy): it is built
+// explicitly here, a new object in TypeScript too.
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface Point3 extends Point {
+  z: number;
+}
+
+function has(p: Point, key: string): boolean {
+  return key in p;
+}
+
+function has3(p: Point3, key: string): boolean {
+  return key in p;
+}
+
+const keys = ["x", "y", "z", "toString", "w"];
+const plain: Point = { x: 1, y: 2 };
+const deep: Point3 = { x: 1, y: 2, z: 3 };
+console.log(keys.map((k) => `${k}=${has(plain, k)}`).join(" "));
+console.log(keys.map((k) => `${k}=${has3(deep, k)}`).join(" "));
+console.log(keys.map((k) => `${k}=${has({ x: deep.x, y: deep.y }, k)}`).join(" "));

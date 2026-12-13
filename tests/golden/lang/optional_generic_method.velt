@@ -1,0 +1,28 @@
+// An optional generic method (`wrapAction?<A>(a: A, o: object): A`, sigx's `AsyncEngine`) is a
+// field of a generic function type: called where a test made it present, through `?.`, or
+// after a test of the field itself, as an optional method of a plain function type is.
+interface Engine {
+  read(x: number): number;
+  wrapAction?<A>(action: A, options: object): A;
+}
+interface Action {
+  run: () => string;
+}
+function use(engine: Engine | null, action: Action): Action {
+  return engine?.wrapAction ? engine.wrapAction(action, {}) : action;
+}
+const plain: Engine = { read: (x) => x };
+const wrapping: Engine = {
+  read: (x) => x * 2,
+  wrapAction: <A>(action: A, options: object): A => {
+    console.log("wrapped", Object.keys(options).length);
+    return action;
+  },
+};
+console.log(use(plain, { run: () => "p" }).run());
+console.log(use(wrapping, { run: () => "w" }).run());
+console.log(use(null, { run: () => "n" }).run());
+if (wrapping.wrapAction) {
+  console.log(wrapping.wrapAction(5, { a: 1 }), wrapping.wrapAction("s", {}));
+}
+console.log(plain.wrapAction?.(1, {}) ?? "none", wrapping.read(3));

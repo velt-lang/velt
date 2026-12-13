@@ -80,6 +80,7 @@ mod fn_hiding;
 mod fn_types;
 mod freezable;
 mod fresh_returns;
+mod frozen_reach;
 pub mod generated;
 mod generating;
 mod generic_arrows;
@@ -128,6 +129,7 @@ mod kept_consts;
 mod kept_reload;
 mod key_groups;
 mod known;
+mod known_locks;
 mod known_weak;
 mod layout_merge;
 mod linked;
@@ -145,10 +147,12 @@ mod object_assigns;
 mod object_call_on;
 mod object_copies;
 mod object_ifaces;
+mod object_view_demand;
 mod object_views;
 mod object_widen;
 mod options;
 mod overload_adapter;
+mod overload_erasure;
 mod overloads;
 mod ownership;
 mod par;
@@ -166,6 +170,7 @@ mod rest_tuples;
 mod rounds;
 mod script_locals;
 mod script_tdz;
+mod solved_matches;
 mod source_module;
 mod source_scans;
 mod std_load;
@@ -193,6 +198,8 @@ mod unique_symbols;
 mod units;
 mod utility_partial;
 mod utility_types;
+mod view_classes;
+mod view_refusal;
 mod visit;
 mod visit_ref;
 mod void_fields;
@@ -215,12 +222,13 @@ pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
+pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
 pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
-pub use units::{set_program_load, take_stubs_refused, units_std_modules};
+pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
 
 /// Stack for the checking thread: the passes recurse over the AST/HIR (bounded by the parser's
@@ -649,6 +657,8 @@ fn check_renaming(
                 rewrite_diags(&mut cx);
             }
         }
+        // A round of the app's stage starts from std's unit, not fresh: it takes them too.
+        cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
@@ -657,7 +667,7 @@ fn check_renaming(
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
-            overloads::report_misfits(&mut cx.diags, &o.sig_spans);
+            overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
             overload_adapter::check_identity(&mut cx, &o.adapted);
         }
         std_load::report_added(&mut cx);

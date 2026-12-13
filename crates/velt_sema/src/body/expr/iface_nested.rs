@@ -294,6 +294,7 @@ impl FnCx<'_, '_> {
             stmts.push(stmt(hir::StmtKind::Expr(write), span));
             None
         };
+        self.cx.object_impls.views.write_backs.push(span);
         let call = self.setter_call(recv, &prop, &part_ref, span);
         stmts.push(stmt(hir::StmtKind::Expr(call), span));
         self.pop_scope();

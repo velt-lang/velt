@@ -1,0 +1,2 @@
+lock_private_unshared_to_any.velt:20:16: error: cannot convert a `Counter` to `any`: it holds a lock
+lock_private_unshared_to_any.velt:23:20: error: cannot convert a `Sub` to `unknown`: it holds a lock

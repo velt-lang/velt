@@ -1,0 +1,36 @@
+// An `any` holding a class whose private `#` field holds a lock not behind a `shared`, sent to
+// a task on another worker: the copy made for the other thread would hold a second lock and
+// counter. Refused at the conversion to `any`; a `shared` one converts
+// (std/any_lock_private_transfer).
+import { channel, Channel } from "velt/sync";
+import { workerCount } from "velt/task";
+
+class Counter {
+  #m: Mutex<number> = new Mutex(0);
+  add(): number {
+    return this.#m.with((n) => {
+      n += 1;
+      return n;
+    });
+  }
+}
+
+async function bump(ch: Channel<any>): Promise<number> {
+  let last = 0;
+  for await (const v of ch) {
+    last = (v as Counter).add();
+  }
+  return last;
+}
+
+async function main(): Promise<void> {
+  const counter = new Counter();
+  const ch = channel<any>(1);
+  const task = spawn(bump(ch), { worker: 1 % workerCount() });
+  const a: any = counter;
+  await ch.send(a);
+  ch.close();
+  console.log(await task, counter.add());
+}
+
+main();

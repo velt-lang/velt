@@ -92,9 +92,6 @@ impl Ctx<'_> {
         if operands.iter().any(|&(o, _)| self.deferred_part(o)) {
             return self.deferred_intersection(operands, &names, env.module, t.span);
         }
-        if let Some(view) = self.record_intersection(&operands, env.module, t.span) {
-            return view;
-        }
         self.intersect(operands, names, env.module, t.span)
     }
 
@@ -346,6 +343,10 @@ impl Ctx<'_> {
         module: usize,
         span: Span,
     ) -> TyId {
+        // Also of a generic `T & { … }` once `T` is `Record<string, any>` (sigx's `Signal<T>`).
+        if let Some(view) = self.record_intersection(&operands, module, span) {
+            return view;
+        }
         if let Some(t) = self.literal_meet(&operands, span) {
             return t;
         }

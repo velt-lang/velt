@@ -725,6 +725,9 @@ impl FnLower<'_, '_> {
         if self.push_to_string(buf, place, ty) {
             return;
         }
+        if self.push_view_element(buf, place, ty) {
+            return;
+        }
         if let Some(tag) = self.object_tag(ty) {
             if self.push_sub_to_string(buf, place, ty, |lw| lw.push_text(buf, tag)) {
                 return;
@@ -771,7 +774,7 @@ impl FnLower<'_, '_> {
     /// What JS's `Object.prototype.toString` writes for an array element of type `ty` when it
     /// is an object (a class, struct or object literal, a `Map`, `Set` or promise); `None` for
     /// everything else (numbers, strings, enums, unions, arrays, ...).
-    fn object_tag(&mut self, ty: TyId) -> Option<&'static str> {
+    pub(super) fn object_tag(&mut self, ty: TyId) -> Option<&'static str> {
         match self.cx.kind(ty) {
             TyKind::Promise(..) => Some("[object Promise]"),
             TyKind::Adt(..)

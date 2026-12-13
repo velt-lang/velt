@@ -1048,7 +1048,7 @@ in velt_web.mjs).
 
 The live view of each object and array lives in std (std/lang/hooks/views.velt, #2196), which
 lowering calls through the hooks `viewGet`, `viewPut`, `viewRemove`, `arrayViewGet`,
-`arrayViewPut`, `arrayViewRemove` and `viewCold` (velt_common `std_hooks`, `Construct::View`:
+`arrayViewPut`, `arrayViewRemove`, `recordViewRemove` and `viewCold` (velt_common `std_hooks`, `Construct::View`:
 sema demands them where live code has the `Proxy` class, the record conversion hooks, or a
 conversion of an `any` in the program's own code; velt_vir `lower/view_table.rs`). A program that
 can make no view loads none of it; a conversion that makes one where they were not demanded is
@@ -1070,11 +1070,14 @@ process, behind a lock (a task moves between worker threads at an `await`): two 
 (std/lang/hooks/fn_props_map.velt) in static atomics' words, whose blocks are freed as they
 empty.
 
-Record views (velt_vir `lower/record_view.rs`) use the same object table: the live
-`Record<string, any>` view of the object an `any` held, keyed by that object's address with bit 0
-set (`obj | 1`), which no `Proxy` entry (keyed by an object's address, always even) can be.
-`view` is the record object, and its drop glue (`[Symbol.dispose]` time, before its fields drop)
-removes the entry before it releases the source.
+Record views (velt_vir `lower/record_view.rs`) use the array views' table below, one per object
+and record type (records of two value types are laid out differently, so one object's views as
+`Record<string, number>` and `Record<string, any>` are two): keyed by the object's address with
+bit 0 set (`obj | 1`), which no array's data pointer (always even) can be, and the record type's
+number. `view` is the record object, put and read with `arrayViewPut` and `arrayViewGet`; its
+drop glue (`[Symbol.dispose]` time, before its fields drop) removes the entry with
+`recordViewRemove(obj, ty, view)`, which compares the entry with `view` itself (not a box's
+header, as `arrayViewRemove` does), before it releases the source.
 
 The `arrayView*` hooks keep a second table the same way for array views (velt_vir
 `lower/array_view.rs`, hir_encodings.md "Array views"): from (`arr`, the data pointer of the
