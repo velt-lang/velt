@@ -164,6 +164,7 @@ impl<'m> Ctx<'m> {
             provisional_slots: vec![],
             literal_ifaces: Default::default(),
             literal_structs: Default::default(),
+            dynamic_fn_closures: Default::default(),
             literal_display: Default::default(),
             iface_adapters: FxHashMap::default(),
             dyn_iface_targets: vec![],

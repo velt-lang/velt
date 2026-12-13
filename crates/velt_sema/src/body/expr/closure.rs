@@ -286,7 +286,8 @@ impl FnCx<'_, '_> {
         frame.truthy_returns =
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
-        frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
+        frame.any_calls_kept =
+            !self.dyn_fn.forwarding && declared_err.is_some_and(|t| self.allows_no_any(t));
         frame.err_fixed = declared_err.is_some_and(|t| !self.cx.mentions_err_var(t));
         frame.proxy_kept = exp_throws.is_some() && throws.is_none();
         // A typed sort's comparator throws the error instead: the check that finds it has the
