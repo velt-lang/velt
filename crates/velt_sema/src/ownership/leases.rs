@@ -85,7 +85,8 @@ impl Modules {
         };
         Some(Modules {
             buffer: module(PINNED_BUFFER)?,
-            owned: module(velt_common::std_item!(ffi_owned_lease, "lendOwned")).unwrap_or(usize::MAX),
+            owned: module(velt_common::std_item!(ffi_owned_lease, "lendOwned"))
+                .unwrap_or(usize::MAX),
         })
     }
 
@@ -112,7 +113,12 @@ impl Modules {
 
 /// `e` without the blocks around it that only give its value (`unsafe { buf.lend() }`).
 fn strip(mut e: &Expr) -> &Expr {
-    while let E::Block(Block { stmts, value: Some(v), .. }) = &e.kind {
+    while let E::Block(Block {
+        stmts,
+        value: Some(v),
+        ..
+    }) = &e.kind
+    {
         if !stmts.is_empty() {
             break;
         }
@@ -312,7 +318,12 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
     }
     // The variables holding a lease: passed to calls only.
     let mut lease_vars: Vec<LocalId> = w.lends.iter().filter_map(|l| l.bound).collect();
-    lease_vars.extend(f.params.iter().filter(|p| is_lease(cx, p.ty)).map(|p| p.local));
+    lease_vars.extend(
+        f.params
+            .iter()
+            .filter(|p| is_lease(cx, p.ty))
+            .map(|p| p.local),
+    );
     for &(span, l, passed) in &w.locals {
         if lease_vars.contains(&l) && !passed {
             errors.push(escaping(span, &format!("`{}`", name(l))));
@@ -338,7 +349,9 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
                     continue;
                 };
                 let hi = (w.loops.iter())
-                    .filter(|lp| within(last, **lp, lp.lo, lp.hi) && !within(lent.at, **lp, lp.lo, lp.hi))
+                    .filter(|lp| {
+                        within(last, **lp, lp.lo, lp.hi) && !within(lent.at, **lp, lp.lo, lp.hi)
+                    })
                     .map(|lp| lp.hi)
                     .max()
                     .unwrap_or(last.hi);
@@ -408,7 +421,12 @@ fn owned(w: &Walk, lent: &Lent, buffer: &str, errors: &mut Vec<Diagnostic>) {
         .min()
         .unwrap_or(u32::MAX);
     for u in &w.uses {
-        if u.assigned || u.span.file != lent.at.file || u.span.lo < after || u.span.hi > until || !overlaps(&u.path, &lent.buffer) {
+        if u.assigned
+            || u.span.file != lent.at.file
+            || u.span.lo < after
+            || u.span.hi > until
+            || !overlaps(&u.path, &lent.buffer)
+        {
             continue;
         }
         errors.push(

@@ -103,6 +103,8 @@ export function blockReturn(b: usize): void {
 /** Stops the program when block `b` is lent: Velt code may not touch C's memory then. */
 export function blockCheckHome(b: usize): void {
   if (blockLeases(b) != 0) {
-    panic("a PinnedBuffer was read or written while it is lent to native code: end its lease (or await `returned()`) first");
+    panic(
+      "a PinnedBuffer was read or written while it is lent to native code: end its lease (or await `returned()`) first",
+    );
   }
 }

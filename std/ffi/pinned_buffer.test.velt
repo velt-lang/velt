@@ -71,4 +71,10 @@ describe("velt/ffi PinnedBuffer", () => {
     }
     expect(sum).toBe(6);
   });
+
+  it("fill sets every element", () => {
+    const a = new PinnedBuffer<f32>(3);
+    a.view.fill(2.5);
+    expect(a.view.toArray()).toEqual([2.5, 2.5, 2.5]);
+  });
 });

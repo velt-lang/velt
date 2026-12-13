@@ -64,6 +64,7 @@ export class PinnedView<T> {
   /** Sets every element to `x`. */
   fill(x: T): void {
     blockCheckHome(this.#block);
+    // SAFETY: a block's data is never 0, and holds its `T`s.
     const p = unsafe { ptrFromAddress<T>(blockData(this.#block)) };
     const n = blockLength(this.#block);
     let k: usize = 0;
@@ -79,6 +80,7 @@ export class PinnedView<T> {
   /** The elements, copied into an array. */
   toArray(): T[] {
     blockCheckHome(this.#block);
+    // SAFETY: a block's data is never 0, and holds its `T`s.
     const p = unsafe { ptrFromAddress<T>(blockData(this.#block)) };
     const n = blockLength(this.#block);
     const out: T[] = [];

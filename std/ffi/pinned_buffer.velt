@@ -12,13 +12,7 @@ import { Lease } from "./lease";
 import { ReadonlyLease } from "./readonly_lease";
 import { PinnedView } from "./pinned_view";
 import { Ptr } from "./ptr";
-import {
-  blockCheckHome,
-  blockData,
-  blockLength,
-  blockNew,
-  blockRelease,
-} from "./pinned_block";
+import { blockCheckHome, blockData, blockLength, blockNew, blockRelease } from "./pinned_block";
 
 /**
  * `length` elements of `T` (a number type, `bool` or a C struct) that never move, for C code to
@@ -66,7 +60,9 @@ export class PinnedBuffer<T> {
 
   #live(): usize {
     if (this.#block == 0) {
-      panic("this PinnedBuffer was disposed or lent with `lendOwned`; use the buffer the lease's `end()` gives back");
+      panic(
+        "this PinnedBuffer was disposed or lent with `lendOwned`; use the buffer the lease's `end()` gives back",
+      );
     }
     return this.#block;
   }
@@ -97,7 +93,8 @@ export class PinnedBuffer<T> {
 
   /**
    * As `lend()`, for a C function that only reads the elements (`ReadonlyLease<T>`,
-   * `const T *`): other read-only leases of the buffer may live at the same time.
+   * `const T *`): other read-only leases of the buffer may live at the same time. Unsafe: as
+   * `lend()`, and C must not write the elements.
    */
   unsafe lendReadonly(): ReadonlyLease<T> {
     return { ptr: this.#address() } as ReadonlyLease<T>;
