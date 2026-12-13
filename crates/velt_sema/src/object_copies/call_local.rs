@@ -14,8 +14,9 @@
 //!   read out of it. It is not captured, assigned, returned, stored, compared or made dynamic.
 //! - **What the call may run** ([`reach`]): the callee, the functions it calls directly, and the
 //!   closures and functions given as arguments, where a call through a function value is a call
-//!   through a function-typed parameter of the function making it (so its value is one of
-//!   those). Any other call through a value, an interface or class method slot, an operation on
+//!   through a function-typed parameter of the function making it that nothing assigns (so its
+//!   value is one of those; a parameter the body or a closure in it may reassign is unknown).
+//!   Any other call through a value, an interface or class method slot, an operation on
 //!   `any`, `new`, an async function or a generator makes the set unknown: the copy is checked
 //!   as any other.
 
@@ -506,12 +507,26 @@ pub(super) fn reach(cx: &Ctx, callee: DefId, given: &[DefId]) -> Option<Vec<Span
             Some(Some(Def::ExternFn(_))) | Some(None) => continue,
             _ => return None,
         };
+        // Never the callee itself (an async function's or generator's parameters are owned, which
+        // `reads_only` refuses); a function the call reaches can be one, and part of its body
+        // runs later, on a turn or `next()` this set does not follow.
         if f.is_async || f.is_generator {
             return None;
         }
         bodies.push(f.span);
+        // A parameter the body (or a closure capturing it) may assign holds what was assigned,
+        // not only what the callers gave: a call through it is unknown. Not
+        // `LocalDef::mutable`: mutation inference also sets it on a callback parameter whose
+        // calls may write (weak evidence), which would make most callbacks unknown.
+        let mut rebound = Rebound {
+            cx,
+            locals: FxHashSet::default(),
+            all: false,
+        };
+        visit_ref::block(&f.body.block, &mut rebound);
         let written: FxHashSet<LocalId> = (f.params.iter().skip(f.captures.len()))
             .map(|p| p.local)
+            .filter(|l| !rebound.all && !rebound.locals.contains(l))
             .collect();
         let mut r = Reach {
             cx,
@@ -526,6 +541,30 @@ pub(super) fn reach(cx: &Ctx, callee: DefId, given: &[DefId]) -> Option<Vec<Span
         todo.extend(r.calls);
     }
     Some(bodies)
+}
+
+/// The locals a body may assign (`reach`): assignment places, and everything a closure in it
+/// captures (the closure may assign it).
+struct Rebound<'a> {
+    cx: &'a Ctx<'a>,
+    locals: FxHashSet<LocalId>,
+    /// A closure whose captures are not known.
+    all: bool,
+}
+
+impl Visit for Rebound<'_> {
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+                self.locals.extend(local_of(place));
+            }
+            E::Closure(c) => match fn_def(self.cx, *c) {
+                Some(cf) => self.locals.extend(cf.captures.iter().map(|cap| cap.outer)),
+                None => self.all = true,
+            },
+            _ => {}
+        }
+    }
 }
 
 /// The calls one body makes (`reach`).

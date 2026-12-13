@@ -1,0 +1,18 @@
+// A record copy passed to a parameter the callee only reads is still a copy the program can
+// tell from the original when the callee may reassign its function parameter before calling
+// it: the function assigned writes the original (Node prints "bumped bumped").
+interface Meta {
+  name?: string;
+  [key: string]: string | undefined;
+}
+const m: Meta = { name: "a" };
+const G: any = m;
+function bump(): void {
+  G.name = "bumped";
+}
+function show(obj: Record<string, string | boolean | undefined>, n: number, cb: () => void): string {
+  if (n > 0) cb = bump;
+  cb();
+  return String(obj["name"]);
+}
+console.log(show(m, 1, () => {}), m.name);
