@@ -1,0 +1,10 @@
+// A delete through the type of the cast of a field of a class instance refuses the view: nothing
+// deletes a property of a class instance through `any` yet, so the conversion is what it is
+// without views.
+const _q: any = { q: 1 }; _q.q;
+class A { x = 1; opt?: number; }
+const v = new A() as unknown as { x: number; opt?: number };
+v.opt = 4;
+console.log(v.opt);
+delete v.opt;
+console.log(v.opt, v.x);
