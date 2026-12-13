@@ -134,6 +134,7 @@ impl Walk<'_, '_> {
             self.g.untyped_calls.push(UntypedCall {
                 callee,
                 name: key.as_ref().map(|k| format!("set {k}")),
+                method: true,
                 args: vec![n],
                 spread: false,
                 span: e.span,

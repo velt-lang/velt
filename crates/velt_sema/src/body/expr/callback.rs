@@ -344,6 +344,12 @@ impl FnCx<'_, '_> {
             Some((local, _)) => Some(hir::FnWrapped::Local(*local)),
             None => self.named_plain_fn(&named_call),
         };
+        // A function the wrapper calls by name gets what the wrapper's callers pass (two params
+        // may be one object), as when it is a value itself: so it is one, and so is the entry
+        // that fills in its defaults (`any_defaults::value_entry`).
+        if let Some(hir::FnWrapped::Fn(d, targs)) = &wrapped {
+            crate::any_defaults::note_fn_value(self.cx, *d, targs, span);
+        }
         // A function taking parameters the wrapper's type doesn't list: its rest entry.
         let entry = entry_of.and_then(|own| self.wrapper_entry(&named_call, own, &w, span));
         let wrapped = match (wrapped, entry) {

@@ -16,7 +16,7 @@ impl Gate<'_> {
     ) -> Result<(), String> {
         if wasm {
             for (target, _) in golden_archive::WASM_RUNTIMES {
-                let mut b = cargo(&["build", "-p", "velt_rt_wasm", "--target", target]);
+                let mut b = cargo(&["build", "-p", "velt_support", "--target", target]);
                 self.step(&format!("the WebAssembly runtime ({target})"), &mut b)?;
             }
         }

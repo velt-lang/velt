@@ -1,0 +1,22 @@
+// The readers of a whole object through a view whose object has a field the view's type lacks:
+// each reads the object itself, as Node does (#4709).
+type Src = { f: number; g: number; z: string };
+type V = { f: number; g: number };
+
+function main() {
+  const o: Src = { f: 1, g: 1, z: "z" };
+  const v = o as unknown as V;
+  console.log(Object.keys(v).join(), "z" in v);
+  const ks: string[] = [];
+  for (const k in v) {
+    ks.push(k);
+  }
+  console.log(ks.join());
+  console.log(JSON.stringify(v));
+  console.log(structuredClone(v));
+  console.log(v);
+  o.z = "changed";
+  console.log(JSON.stringify(v));
+}
+
+main();

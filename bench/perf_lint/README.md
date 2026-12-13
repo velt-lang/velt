@@ -19,7 +19,7 @@ yet, #3119) none is freed. Counted by the debug runtime (`VELT_RT_DEBUG_ALLOC=1 
 120,000 freed. The Velt form is still reported, at `children`: a node may be put among its own
 children, which no static type rules out (docs/internals/design/cycles.md "`weak T`").
 
-To measure one (a release `velt`, or `VELT_RT_LIB` pointing at a release `libvelt_rt.a`):
+To measure one (a release `velt`, or `VELT_RT_LIB` pointing at a release `libvelt_support.a`):
 
 ```sh
 velt build --release bench/perf_lint/foreach_capture_ts.velt -o /tmp/ts

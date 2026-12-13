@@ -32,7 +32,7 @@ for ref in "$2" "$3"; do
   fi
   if [ ! -x "$W/target-$s/release/velt" ]; then
     (cd "$W/src-$s" && CARGO_TARGET_DIR="$W/target-$s" cargo build --release -q -p veltc --bin velt \
-      && CARGO_TARGET_DIR="$W/target-$s" cargo build --release -q -p velt_rt -p velt_rt_shared) || exit 1
+      && CARGO_TARGET_DIR="$W/target-$s" cargo build --release -q $(ls -d crates/velt_rt crates/velt_rt_shared crates/velt_support 2>/dev/null | sed 's|/*$||; s|.*/|-p |')) || exit 1
   fi
 done
 mkdir -p "$W/bench"

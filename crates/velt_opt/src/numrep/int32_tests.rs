@@ -10,7 +10,7 @@ use crate::testkit::validate::assert_valid;
 use velt_vir::vir::ExternFn;
 use velt_vir::vir::{Callee, Program, Rvalue};
 
-/// Runs `velt_rt_math_to_int32` like the runtime (finite values below 2^63 are enough here).
+/// Runs `velt_math_to_int32` like the runtime (finite values below 2^63 are enough here).
 struct ToInt32Host;
 
 impl Host for ToInt32Host {

@@ -64,11 +64,17 @@ impl LoadState {
     /// disk (no read), else the file read and hashed; noted as read for the build stamp. `None`
     /// when it cannot be read.
     pub fn std_file_hash_unread(&self, path: &Path) -> Option<String> {
-        if let Some(hash) = self.snapshot.as_ref().and_then(|s| s.unchanged_hash(path)) {
+        if let Some(hash) = self.std_file_hash_kept(path) {
             return Some(hash);
         }
         let text = vpm::probe::read_to_string(path).ok()?;
         Some(vpm::probe::content_hash(text.as_bytes()))
+    }
+
+    /// [`Self::std_file_hash_unread`] when std's snapshot holds the file as it is on disk, without
+    /// a read; `None` otherwise (noted as read for the build stamp when found).
+    pub fn std_file_hash_kept(&self, path: &Path) -> Option<String> {
+        self.snapshot.as_ref().and_then(|s| s.unchanged_hash(path))
     }
 
     /// The text of std file `path` for a stub of its module, which the check takes from std's

@@ -33,7 +33,7 @@ impl FnLower<'_, '_> {
         let res = Place::local(self.temp(avt));
         let out = self.addr(res.clone());
         self.proxy_get_direct((obj, pty, &r), ProxyKey::Str(key), out);
-        Some(self.any_unbox(&res, any, fty))
+        Some(self.any_unbox_view(&res, any, fty))
     }
 
     /// Field `name` of the proxy `u` set to the owned value at `value` (of type `vty`) through
@@ -111,6 +111,58 @@ impl FnLower<'_, '_> {
             return Some(v);
         }
         Some(self.wrap_some_value(v, fty, want))
+    }
+
+    /// A generic write of the field behind setter slot `slot` of interface `iface` (`x.name = v`
+    /// with `T extends { name: string }`, #4747): `args` the receiver and the value, on `recv`
+    /// of the proxiable `recv_ty` at this instance. Written as `recv.name = v` is, so that the
+    /// `set` trap's error is routed (the setter, a function of its own, can't pass it on).
+    /// `None`: not such a write, or this body doesn't route the trap's errors (the setter is
+    /// called).
+    pub(super) fn param_field_write_routed(
+        &mut self,
+        (iface, slot): (DefId, u32),
+        args: &[hir::Expr],
+        recv_ty: TyId,
+    ) -> Option<Operand> {
+        if !self.cx.proxiable(recv_ty) {
+            return None;
+        }
+        let (_, r) = self.proxy_route(velt_common::std_key!(proxy_set))?;
+        if !self.trap_error_goes(r.throws) {
+            return None;
+        }
+        let hir::Def::Interface(i) = self.cx.hir.def(iface) else {
+            return None;
+        };
+        let name = i.methods.get(slot as usize)?.name.clone();
+        let field = name.strip_prefix("<set ")?.strip_suffix('>')?;
+        if field.ends_with("()") {
+            return None;
+        }
+        let index = self.field_named(recv_ty, field)?;
+        if self.is_unit_field(recv_ty, index) {
+            return None;
+        }
+        let [recv, value] = args else {
+            return None;
+        };
+        // A setter that converts the value (a `string` field written as `string | number`) is
+        // called.
+        let fty = self.cx.member_ty(recv_ty, index);
+        if self.sub(value.ty) != fty {
+            return None;
+        }
+        let place = hir::Expr {
+            kind: hir::ExprKind::Field {
+                base: Box::new(recv.clone()),
+                index,
+                mode: hir::UseMode::BorrowMut,
+            },
+            ty: value.ty,
+            span: value.span,
+        };
+        Some(self.proxy_assign(&place, recv, index, value))
     }
 
     /// Can a trap's error of type `err` (`None`: none) leave from here: to the innermost `try`

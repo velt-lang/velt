@@ -7,7 +7,7 @@ with `VELT_THREADS=1`. CPU time is user + sys from `wait4`; instructions come fr
 cachegrind there). Used for #2497 / #4167: which programs depend on the LLVM version that
 compiles velt's IR.
 
-usage: VELT_STD=<std> VELT_RT_LIB=<release libvelt_rt.a> \
+usage: VELT_STD=<std> VELT_RT_LIB=<release libvelt_support.a> \
   bench/clang_ab.py [--velt [<name>=]<velt>]... [--runs N] [--only <substring>] [--work <dir>] \
   [--inputs <dir>] --clang <name>=<path> --clang <name>=<path> ...
 

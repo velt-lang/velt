@@ -1,0 +1,30 @@
+// A value of a type parameter as its union bound where the bound holds read-only arrays of a
+// union that mixes primitives and read-only arrays, recursively too (sigx's `KeyValue = string |
+// KeyTuple`, `KeyJson = string | readonly KeyJson[]`, #4815): each member is tested exactly or
+// seen as a read-only view, so the value converts as TypeScript relates it.
+type J = string | readonly J[];
+type KeyValue = string | readonly J[];
+type Flat = string | number;
+type FlatKey = string | readonly (Flat | readonly Flat[])[];
+function up<K extends KeyValue>(g: () => K): () => KeyValue {
+  return g;
+}
+function show(k: KeyValue): string {
+  return typeof k === "string" ? k : "[" + k.map((e) => show(e)).join(",") + "]";
+}
+function keyed<const K extends KeyValue>(key: () => K): string {
+  const g: () => KeyValue = key;
+  return show(g());
+}
+function flat<K extends FlatKey>(k: K): FlatKey {
+  return k;
+}
+const nested: string[][] = [["x", "y"], ["z"]];
+console.log(show(up(() => "a")()));
+console.log(show(up(() => ["a", "b"])()));
+console.log(show(up(() => nested)()));
+console.log(show(up(() => [["deep", ["er"]], "s"])()));
+const id = "42";
+console.log(keyed(() => "user"), keyed(() => ["user", id]));
+const f = flat([1, "two", [3, "four"]]);
+console.log(typeof f === "string" ? f : f.length);

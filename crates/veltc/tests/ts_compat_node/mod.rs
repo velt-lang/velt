@@ -155,7 +155,6 @@ fn behaviour_samples_differ_under_node_and_their_fixes_agree() {
         panic!("VELT_TSC_ORACLE is set but {why}");
     }
     // `velt run` links the samples against the native runtime.
-    super::runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let samples = runnable_samples();
     for (name, src) in samples {
         let tmp = test_dir::TestDir::new();
@@ -197,7 +196,6 @@ fn ssr_blog_shared_components_render_the_same_under_node() {
         "VELT_TSC_ORACLE is set but {} is missing",
         tsc.display()
     );
-    super::runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     for part in [

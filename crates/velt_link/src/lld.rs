@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use crate::kit::{self, Kit, KitKind};
-use crate::{native, shared, LinkRequest, TargetOs};
+use crate::{native, LinkRequest};
 
 /// The `-flavor` for a kit.
 pub(crate) fn flavor(kind: KitKind) -> &'static str {
@@ -58,9 +58,8 @@ fn coff_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     args.push(kit.file("velt_crt.obj").into());
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::msvc_args(req.native)?);
-    args.push(req.runtime_lib.into());
     args.extend(kit::windows_link_libs().map(OsString::from));
-    args.extend(shared::helpers_arg(req, TargetOs::Windows));
+    args.push(req.runtime_lib.into());
     Ok(args)
 }
 
@@ -70,25 +69,20 @@ fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     let (loader, _) = kit::linux_dynamic_loader(kit.arch);
     let mut args = elf_common_args(req);
     args.extend(["-pie", "--dynamic-linker", loader].map(OsString::from));
-    // The runtime's shared library refers to glibc symbols the stubs may not list for the
-    // version it was built against; the dynamic loader resolves them at run time.
+    // A package's shared library may refer to glibc symbols the stubs don't list; the dynamic
+    // loader resolves them at run time.
     args.push("--allow-shlib-undefined".into());
     args.extend(["-o".into(), req.output.into()]);
     args.push(kit.file("crt1.o").into());
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
-    if shared::is_shared(req.runtime_lib, TargetOs::Linux) {
-        args.extend(shared::lld_args(req.runtime_lib));
-    } else {
-        args.push(req.runtime_lib.into());
-    }
     args.extend(native::lld_shared_args(req.native));
     args.push("--as-needed".into());
     args.extend(kit::linux_gnu_libs(kit.arch).map(|lib| kit.file(lib).into()));
     // The C libraries of `declare c` functions beyond the kit's glibc ones.
     args.extend(native::c_lib_args(req.c_libs, GLIBC_LIBS));
     args.push("--no-as-needed".into());
-    args.extend(shared::helpers_arg(req, TargetOs::Linux));
+    args.push(req.runtime_lib.into());
     args
 }
 
@@ -174,17 +168,13 @@ fn macho_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     args.extend(["-o".into(), req.output.into()]);
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
-    if shared::is_shared(req.runtime_lib, TargetOs::MacOs) {
-        args.extend(shared::lld_args(req.runtime_lib));
-    } else {
-        args.push(req.runtime_lib.into());
-    }
     args.extend(native::lld_shared_args(req.native));
     args.push("-lSystem".into());
     // The C libraries of `declare c` functions (frameworks resolve to the kit's stubs). libc,
     // libm and libiconv are in libSystem.
     let in_libsystem = ["-lSystem", "-lc", "-lm", "-liconv"];
     args.extend(native::c_lib_args(req.c_libs, &in_libsystem));
+    args.push(req.runtime_lib.into());
     args
 }
 
@@ -222,7 +212,6 @@ mod tests {
             release,
             native: &[],
             c_libs: &[],
-            helpers_lib: None,
         }
     }
 
@@ -261,10 +250,10 @@ mod tests {
             pos(&a, item);
         }
         assert!(a.contains(&"/LIBPATH:K".to_string()), "{a:?}");
-        // startup object, program, runtime, then the import libraries
+        // startup object, program, the import libraries, then the archive
         assert!(pos(&a, "velt_crt.obj") < pos(&a, "main.obj"));
-        assert!(pos(&a, "main.obj") < pos(&a, "velt_support.lib"));
-        assert!(pos(&a, "velt_support.lib") < pos(&a, "kernel32.lib"));
+        assert!(pos(&a, "main.obj") < pos(&a, "kernel32.lib"));
+        assert!(pos(&a, "kernel32.lib") < pos(&a, "velt_support.lib"));
         let r = strings(
             &args(
                 &req(
@@ -305,8 +294,9 @@ mod tests {
         }
         assert!(pos(&a, "crt1.o") < pos(&a, "main.o"));
         assert!(pos(&a, "main.o") < pos(&a, "libvelt_support.a"));
-        assert!(pos(&a, "libvelt_support.a") < pos(&a, "--as-needed"));
+        // The archive is searched after the C libraries.
         assert!(pos(&a, "libgcc_s.so.1") < pos(&a, "libc.so.6"));
+        assert!(pos(&a, "libc.so.6") < pos(&a, "libvelt_support.a"));
         let k = kit(KitKind::LinuxGnu, Arch::Aarch64);
         let a = strings(
             &args(
@@ -325,62 +315,6 @@ mod tests {
             "/lib/ld-linux-aarch64.so.1"
         );
         assert!(!a.contains(&"-s".to_string()));
-    }
-
-    #[test]
-    fn elf_shared_runtime_uses_rpath() {
-        let objs = [PathBuf::from("main.o")];
-        let k = kit(KitKind::LinuxGnu, Arch::X86_64);
-        let a = strings(
-            &args(
-                &req(
-                    "x86_64-unknown-linux-gnu",
-                    &objs,
-                    Path::new("/rt/libvelt_rt_shared.so"),
-                    false,
-                ),
-                &k,
-            )
-            .unwrap(),
-        );
-        assert!(a.contains(&"-lvelt_rt_shared".to_string()), "{a:?}");
-        assert!(a.contains(&"-rpath".to_string()), "{a:?}");
-    }
-
-    /// The helpers archive (#3315: arm64 Linux's outline-atomics helpers) comes after every
-    /// object, the shared runtime and the C libraries, so only members defining what is still
-    /// undefined are taken (before libm, a program's `fmod` came from the archive and brought the
-    /// static runtime's `main`); a link of the static runtime, which has the helpers, does not
-    /// name it.
-    #[test]
-    fn elf_helpers_archive_follows_the_shared_runtime() {
-        let objs = [PathBuf::from("main.o"), PathBuf::from("hook.o")];
-        let k = kit(KitKind::LinuxGnu, Arch::Aarch64);
-        let target = "aarch64-unknown-linux-gnu";
-        let with = |runtime: &str, helpers: Option<&Path>| {
-            let mut r = req(target, &objs, Path::new(runtime), false);
-            r.helpers_lib = helpers;
-            strings(&args(&r, &k).unwrap())
-        };
-        let helpers = Path::new("/rt/libvelt_support.a");
-        let a = with("/rt/libvelt_rt_shared.so", Some(helpers));
-        assert_eq!(
-            a.iter().filter(|x| *x == "/rt/libvelt_support.a").count(),
-            1
-        );
-        let at = pos(&a, "/rt/libvelt_support.a");
-        assert!(pos(&a, "hook.o") < at && pos(&a, "-lvelt_rt_shared") < at);
-        for lib in ["libm.so.6", "libc.so.6", "libgcc_s.so.1"] {
-            assert!(pos(&a, lib) < at, "{lib}: {a:?}");
-        }
-        assert_eq!(at, a.len() - 1, "{a:?}");
-        let none = with("/rt/libvelt_rt_shared.so", None);
-        assert!(
-            !none.iter().any(|x| x.ends_with("libvelt_support.a")),
-            "{none:?}"
-        );
-        let fixed = with("/rt/libvelt_support.a", Some(Path::new("/other/helpers.a")));
-        assert!(!fixed.iter().any(|x| x == "/other/helpers.a"), "{fixed:?}");
     }
 
     #[test]
@@ -429,7 +363,7 @@ mod tests {
         let pv = pos(&a, "-platform_version");
         assert_eq!(a[pv + 1], "macos");
         pos(&a, "-dead_strip");
-        assert!(pos(&a, "libvelt_support.a") < pos(&a, "-lSystem"));
+        assert!(pos(&a, "-lSystem") < pos(&a, "libvelt_support.a"));
         let k = kit(KitKind::MacOs, Arch::X86_64);
         let a = strings(
             &args(

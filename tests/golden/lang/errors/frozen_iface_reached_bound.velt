@@ -1,0 +1,9 @@
+// A write through an interface reaches the objects of the types converted to it (#2623): here
+// an `any` converted to the interface, written by generic code bounded by it. Node throws.
+interface Sig { aborted: boolean; check(): string; }
+const fz = Object.freeze({ aborted: false, check: () => "ok" });
+const held: any = fz;
+function flip<T extends Sig>(t: T): void { t.aborted = true; }
+const s: Sig = held;
+flip(s);
+console.log(held.aborted);

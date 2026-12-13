@@ -1,0 +1,2 @@
+overload_constraint_misfit.velt:3:10: error: this overload signature is not compatible with its implementation signature
+  = note: TypeScript compares a signature with its implementation with their type parameters as `any`, so it may accept this; Velt passes the signature's arguments to the implementation, so each must convert to the implementation's parameter type

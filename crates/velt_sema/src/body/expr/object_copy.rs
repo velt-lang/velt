@@ -79,7 +79,7 @@ impl FnCx<'_, '_> {
         });
         // A literal that reads no field of its source says what it is a copy of, for a view of it
         // (`crate::object_views`).
-        if slots.iter().all(|s| matches!(s, Slot::Absent(..))) && self.program_makes_proxies() {
+        if slots.iter().all(|s| matches!(s, Slot::Absent(..))) && self.constructs_proxies() {
             lets.push(hir::Stmt {
                 kind: hir::StmtKind::Expr(base.clone()),
                 span,

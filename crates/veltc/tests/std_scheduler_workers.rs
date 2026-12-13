@@ -9,12 +9,11 @@
 use no_window::command;
 use sched_workers_support::{
     build_and_run, build_and_run_with, contended_runs, contended_runs_checked, contended_runs_spun,
-    has_threads, manifest, prints, Spin,
+    has_threads, prints, Spin,
 };
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod sched_workers_support;
 mod std_unix;
 mod test_dir;
@@ -27,7 +26,6 @@ mod test_dir;
 #[cfg(unix)]
 #[test]
 fn sched_spread_white_box_tests_pass() {
-    runtime_support::build_native_runtime(manifest());
     std_unix::velt_test_in_std_copy(
         "lang/hooks/sched_spread.test.velt",
         include_str!("std_unix/lang/hooks/sched_spread.test.velt"),
@@ -43,7 +41,6 @@ fn sched_spread_white_box_tests_pass() {
 #[cfg(unix)]
 #[test]
 fn sched_queue_white_box_tests_pass() {
-    runtime_support::build_native_runtime(manifest());
     std_unix::velt_test_in_std_copy(
         "lang/hooks/sched_queue.test.velt",
         include_str!("std_unix/lang/hooks/sched_queue.test.velt"),
@@ -169,7 +166,6 @@ fn module_state_is_freed_at_a_counted_normal_exit() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     let (code, out) = build_and_run_with(dir.path(), "module_freed", MODULE_FREED, "4", &counted);
@@ -360,7 +356,6 @@ fn mains_last_line_printed_on_another_worker_is_written() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run(dir.path(), "last", LAST_LINE, "4");
     assert_eq!((code, out.as_str()), (0, "sum 200000\n"), "last line");
@@ -379,7 +374,6 @@ fn the_last_line_of_a_task_ending_last_on_another_worker_is_written() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run(dir.path(), "late", LATE_LINE, "4");
     assert_eq!((code, out.as_str()), (0, "late 20000\n"), "late line");
@@ -415,7 +409,6 @@ fn a_line_printed_before_an_await_comes_first_when_the_task_resumes_elsewhere() 
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run(dir.path(), "resume", RESUME_ORDER, "4");
     assert_eq!((code, in_task_order(&out)), (0, Ok(())), "resume order");
@@ -433,7 +426,6 @@ fn lines_ordered_by_the_module_lock_across_workers_print_in_that_order() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run(dir.path(), "turns", TURNS, "4");
     assert_eq!(code, 0, "{out}");
@@ -492,7 +484,6 @@ fn process_exit_on_another_worker_keeps_the_lines_a_task_printed() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run(dir.path(), "exit_count", EXIT_COUNT, "4");
     assert_eq!(code, 0, "{}", out.lines().last().unwrap_or(""));
@@ -649,7 +640,6 @@ fn the_end_waits_for_tasks_woken_during_the_scan() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run(dir.path(), "ring", RING, "8");
     assert_eq!(
@@ -727,7 +717,6 @@ fn the_rescue_of_the_only_worker_is_taken_back_once_the_spares_are_idle() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let want = "moved true, read hi on worker 0 true\nmoved again true\n";
     // Not taken back within the sleep: the reader woke on the spare.
@@ -824,7 +813,6 @@ fn tasks_put_back_while_worker_0_leaves_its_lazy_mode_still_run() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run_with(
         dir.path(),
@@ -891,7 +879,6 @@ fn an_uncaught_rejection_on_another_worker_gives_back_mains_root() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     for run in 0..3 {
@@ -940,7 +927,6 @@ fn a_worker_that_borrows_before_its_first_park_is_awake() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run(dir.path(), "borrow", LATE_BORROW, "128");
     assert_eq!((code, out.as_str()), (0, "done true\n"), "late borrow");

@@ -1,0 +1,8 @@
+// An overload signature with a type parameter whose result doesn't fit the implementation's
+// either (`number` against `string`): TypeScript rejects it too, its type parameters as `any`
+// or not, so TS2394 has no note about that.
+function r<T>(x: T): number;
+function r(x: string): string {
+  return x;
+}
+console.log(r("a"));

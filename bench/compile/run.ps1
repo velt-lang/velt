@@ -7,8 +7,7 @@
 # case for modification inference), and "long_main": 4 × -Units classes with an override and a
 # generic instance each, all used from one `main` (worst case for per-function analyses).
 # A second table times `velt check` (parse + sema only, and the whole command) and the link of a
-# debug build: against the shared runtime (the default), the static one (VELT_RT_LINK=static),
-# and a rebuild with nothing changed (the link is skipped).
+# debug build: a fresh one, and a rebuild with nothing changed (the link is skipped).
 #
 #   pwsh bench/compile/run.ps1 [-Runs 10] [-Units 1000] [-Velt <path to velt>] [-LinkOnly]
 #
@@ -30,8 +29,8 @@ $out = Join-Path $target "bench/compile"
 New-Item -ItemType Directory -Force $out | Out-Null
 
 if (-not $Velt) {
-    Write-Host "building velt and the runtimes (release)..."
-    cargo build --release -q -p veltc -p velt_rt -p velt_rt_shared --manifest-path (Join-Path $root "Cargo.toml")
+    Write-Host "building velt (release)..."
+    cargo build --release -q -p veltc --manifest-path (Join-Path $root "Cargo.toml")
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $Velt = Join-Path $target "release/velt.exe"
 }
@@ -126,30 +125,27 @@ function Measure-Velt([string[]]$VeltArgs) {
 }
 
 # Link stage of a debug build of $file; without -Relink the link stamp is deleted first.
-function Measure-DebugLink([string]$file, [string]$exe, [string]$link, [switch]$Relink) {
+function Measure-DebugLink([string]$file, [string]$exe, [switch]$Relink) {
     if (-not $Relink) { Remove-Item -ErrorAction SilentlyContinue "$exe.exe.link-stamp" }
-    $env:VELT_RT_LINK = $link
-    try { return (Measure-Velt @("build", "-v", $file, "-o", $exe))["link"] }
-    finally { Remove-Item Env:VELT_RT_LINK -ErrorAction SilentlyContinue }
+    return (Measure-Velt @("build", "-v", $file, "-o", $exe))["link"]
 }
 
 Write-Output ""
-Write-Output "| program | check: parse + sema | check: whole command | debug link: shared runtime | debug link: static runtime | rebuild, nothing changed: link |"
-Write-Output "|---|---|---|---|---|---|"
+Write-Output "| program | check: parse + sema | check: whole command | debug link | rebuild, nothing changed: link |"
+Write-Output "|---|---|---|---|---|"
 $inv = [Globalization.CultureInfo]::InvariantCulture
 foreach ($name in @("http_hello", "all_std", "units_$Units")) {
     $file = $programs[$name]
     $exe = Join-Path $out "${name}_debug"
-    $check = @(); $wall = @(); $shared = @(); $static = @(); $relink = @()
+    $check = @(); $wall = @(); $link = @(); $relink = @()
     for ($r = 0; $r -lt $Runs; $r++) {
         $t = Measure-Velt @("check", "-v", $file)
         $check += $t["parse"] + $t["sema"]
         $wall += $t["wall"]
     }
-    for ($r = 0; $r -lt $Runs; $r++) { $shared += Measure-DebugLink $file $exe "" }
-    for ($r = 0; $r -lt $Runs; $r++) { $static += Measure-DebugLink $file $exe "static" }
-    for ($r = 0; $r -lt $Runs; $r++) { $relink += Measure-DebugLink $file $exe "static" -Relink }
-    $cells = @($check, $wall, $shared, $static, $relink | ForEach-Object { ($_ | Measure-Object -Minimum).Minimum.ToString("F1", $inv) })
+    for ($r = 0; $r -lt $Runs; $r++) { $link += Measure-DebugLink $file $exe }
+    for ($r = 0; $r -lt $Runs; $r++) { $relink += Measure-DebugLink $file $exe -Relink }
+    $cells = @($check, $wall, $link, $relink | ForEach-Object { ($_ | Measure-Object -Minimum).Minimum.ToString("F1", $inv) })
     Write-Output ("| $name | " + ($cells -join " | ") + " |")
 }
 Write-Output ""

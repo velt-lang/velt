@@ -12,13 +12,13 @@ import { IoError } from "velt/io";
 import { unwrapIo } from "velt/native/result";
 import { closeFd } from "#fd-system";
 import {
-  velt_rt_fs_open_read_range,
-  velt_rt_fs_open_write,
-  velt_rt_fs_reader_close,
-  velt_rt_fs_reader_read,
-  velt_rt_fs_writer_close,
-  velt_rt_fs_writer_free,
-  velt_rt_fs_writer_write,
+  fsOpenReadRange,
+  fsOpenWrite,
+  fsReaderClose,
+  fsReaderRead,
+  fsWriterClose,
+  fsWriterFree,
+  fsWriterWrite,
 } from "velt/fs/stream_sched";
 
 function temp(name: string): string {
@@ -39,7 +39,7 @@ async function codeOf(f: () => Promise<void> throws IoError): Promise<string> {
 async function oneByOne(h: u64): Promise<string> {
   let out = "";
   while (true) {
-    const b = unwrapIo(await velt_rt_fs_reader_read(h, 1));
+    const b = unwrapIo(await fsReaderRead(h, 1));
     if (b.length == 0) {
       return out;
     }
@@ -76,14 +76,14 @@ describe("stream_sched", () => {
     const path = temp("turns");
     const text = "abcdefghijklmnopqrstuvwxyz0123456789";
     await writeFile(path, text);
-    const h = unwrapIo(await velt_rt_fs_open_read_range(path, 2, 18446744073709551615));
+    const h = unwrapIo(await fsOpenReadRange(path, 2, 18446744073709551615));
     const a = spawn(oneByOne(h));
     const b = spawn(oneByOne(h));
     const both = (await a) + (await b);
     expect(both.length).toBe(text.length - 2);
     const sorted = both.split("").sort().join("");
     expect(sorted).toBe(text.slice(2).split("").sort().join(""));
-    velt_rt_fs_reader_close(h);
+    fsReaderClose(h);
     await remove(path);
   });
 
@@ -169,26 +169,26 @@ describe("stream_sched", () => {
 
   it("flushes a writer released without close", async () => {
     const path = temp("released");
-    const w = unwrapIo(await velt_rt_fs_open_write(path, false));
-    const s = await velt_rt_fs_writer_write(w, "kept");
+    const w = unwrapIo(await fsOpenWrite(path, false));
+    const s = await fsWriterWrite(w, "kept");
     expect(s.code).toBe(0);
-    velt_rt_fs_writer_free(w);
-    velt_rt_fs_writer_free(w);
+    fsWriterFree(w);
+    fsWriterFree(w);
     expect(readFileSync(path)).toBe("kept");
     await remove(path);
   });
 
   it("refuses a write after close until the writer is released", async () => {
     const path = temp("shut");
-    const w = unwrapIo(await velt_rt_fs_open_write(path, false));
-    expect((await velt_rt_fs_writer_write(w, "a")).code).toBe(0);
-    expect((await velt_rt_fs_writer_close(w)).code).toBe(0);
-    expect((await velt_rt_fs_writer_close(w)).code).toBe(0);
+    const w = unwrapIo(await fsOpenWrite(path, false));
+    expect((await fsWriterWrite(w, "a")).code).toBe(0);
+    expect((await fsWriterClose(w)).code).toBe(0);
+    expect((await fsWriterClose(w)).code).toBe(0);
     // EPIPE (10): the file is closed, the handle not yet released.
-    expect((await velt_rt_fs_writer_write(w, "b")).code).toBe(10);
-    velt_rt_fs_writer_free(w);
+    expect((await fsWriterWrite(w, "b")).code).toBe(10);
+    fsWriterFree(w);
     // EBADF (16): released.
-    expect((await velt_rt_fs_writer_write(w, "c")).code).toBe(16);
+    expect((await fsWriterWrite(w, "c")).code).toBe(16);
     expect(readFileSync(path)).toBe("a");
     await remove(path);
   });

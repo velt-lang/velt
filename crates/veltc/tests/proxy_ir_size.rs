@@ -94,7 +94,13 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// Linux): 84,284 on Linux with all of the above (Windows counts about 4,700 more). 88,958 on
 /// Windows and 84,227 on Linux when the string builder moved to std; the budget leaves room for
 /// about 1,700 more lines of the proxy's own work.
-const READ_BUDGET: usize = 91_400;
+/// About 1,060 more since a target that is no object is Node's `TypeError` (#4728): the
+/// constructor, inlined at each `new Proxy` (the program's and `arrayMethodApply`'s), asks
+/// `typeof target` for `"object"` and `"function"`, and `typeof` of an `any` builds its text and,
+/// for an object, asks a proxy whether it is a function: about 525 lines at each. One `typeof` in
+/// a function of its own saves 134 of them, and testing for the primitives instead costs more.
+/// 90,729 on Windows and 87,126 on Linux before, 91,788 and 88,185 with it.
+const READ_BUDGET: usize = 93_500;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {

@@ -1,0 +1,67 @@
+// Class instances in fields, generic ones and ones with toJSON, seen as object types.
+
+class Inner {
+  #n = 1;
+  get n(): number {
+    return this.#n;
+  }
+  set n(v: number) {
+    this.#n = v;
+  }
+}
+
+class Outer {
+  inner: Inner = new Inner();
+  kept: Inner | null = null;
+  tag = "t";
+  run(): string {
+    return "run";
+  }
+}
+
+const o = new Outer();
+const v = o as unknown as { inner: { n: number }; tag: string };
+v.inner.n = 5;
+console.log(o.inner.n, v.inner === v.inner);
+const r = o as unknown as { tag: string; run: () => string };
+console.log(r.tag);
+
+class G<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  get got(): T {
+    return this.v;
+  }
+  set got(x: T) {
+    this.v = x;
+  }
+}
+
+const g = new G(1);
+const gv = g as unknown as { got: number };
+gv.got = 9;
+console.log(g.v);
+
+class J {
+  a = 1;
+  b = 2;
+  toJSON() {
+    return { j: this.a };
+  }
+}
+
+const jv = new J() as unknown as { a: number };
+jv.a = 4;
+console.log(JSON.stringify(jv), Object.keys(jv).join());
+
+async function f() {
+  const z = new J();
+  const zv = z as unknown as { a: number; b: number };
+  await Promise.resolve();
+  zv.b = 8;
+  return z.b;
+}
+
+console.log(await f());

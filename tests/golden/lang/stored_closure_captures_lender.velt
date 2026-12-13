@@ -1,0 +1,33 @@
+// A call that runs no code it is given (an array's `push` of a typed function, a function that
+// only stores its argument) can't run a closure argument before it returns: the closure may
+// capture the array the call changes, and holds another reference to it, as in JavaScript. The
+// Node twin is stored_closure_captures_lender.mjs; refused forms are in
+// errors/stored_closure_runs_given.velt.
+
+type Hook = () => string;
+
+function addReporter(hooks: Hook[]): void {
+  hooks.push(() => "hooks " + hooks.length);
+}
+
+function keep(into: Hook[], h: Hook): void {
+  into.push(h);
+}
+
+function addCounter(hooks: Hook[]): void {
+  keep(hooks, () => "count " + hooks.length);
+}
+
+// The params of a closure may be one array.
+const pair = (list: Hook[], other: Hook[]): void => {
+  list.push(() => "other " + other.length);
+};
+
+const hs: Hook[] = [];
+addReporter(hs);
+addCounter(hs);
+pair(hs, hs);
+const other: Hook[] = [];
+pair(hs, other);
+other.push(() => "x");
+for (const h of hs) console.log(h());
