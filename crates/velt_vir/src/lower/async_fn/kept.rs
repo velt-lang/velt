@@ -5,11 +5,11 @@
 //! combinator nobody awaits would hide its inputs' rejections and report nothing. An awaited or
 //! spawned combinator (`await Promise.race(…)`) stays lazy and costs nothing extra.
 //!
-//! `velt_rt_fut_start` only starts compiled heap futures. A `Promise.all` value already is one
-//! (tasks.rs); the `velt_rt_race` future is boxed in a small compiled wrapper first, whose state
-//! is `{ result: slot @0, inner: VeltFut* }` (`{ inner }` for a `void` result, #3240): its poll
-//! polls `inner` and, once it is ready, moves the race's result slot (+16) into its own and frees
-//! `inner`.
+//! The start (`schedStart`) only starts compiled heap futures. A `Promise.all` value already is
+//! one (tasks.rs); the race's future (`schedRace`) is boxed in a small compiled wrapper first,
+//! whose state is `{ result: slot @0, inner: VeltFut* }` (`{ inner }` for a `void` result,
+//! #3240): its poll polls `inner` and, once it is ready, moves the race's result slot (+16) into
+//! its own and frees `inner`.
 
 use velt_sema::hir::{self, Intrinsic, TyId};
 
@@ -60,7 +60,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// On the executor in Velt, `spawn(Promise.race(ps))`: the race future `fut` (promise type
     /// `t`) is boxed and started here, so this task drives it and the transfer of its result
-    /// (`velt_rt_fut_transfer`, set next) runs here as it finishes, before the spawned task sees
+    /// (`schedTransfer`, set next) runs here as it finishes, before the spawned task sees
     /// it (#160, #2854). The runtime's executor hands the transfer to the race's children instead,
     /// which it can do with its own nodes only. Anything else is `fut` as it is.
     pub(super) fn spawned_race(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {

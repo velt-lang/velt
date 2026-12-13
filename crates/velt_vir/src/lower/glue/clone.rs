@@ -354,8 +354,8 @@ impl FnLower<'_, '_> {
 }
 
 impl FnLower<'_, '_> {
-    /// `velt_rt_fut_share(f, ...)`: another holder of promise `f` of type `ty` (#212), with the
-    /// glue that shares and drops its result slot.
+    /// Another holder of promise `f` of type `ty` (#212; `schedShare`, or `shareOff` in a program
+    /// that runs nothing on the executor), with the glue that shares and drops its result slot.
     pub(in crate::lower) fn share_promise(&mut self, f: Operand, ty: TyId) -> Operand {
         let slot = self.cx.promise_slot(ty);
         let vt = self.cx.ty(slot);

@@ -136,7 +136,7 @@ function rootYieldBlock(k: usize, b: usize): usize {
 /**
  * The root's awaited yield with a task's waker in another cx: a child of an inline `Promise.all`
  * the root awaits, polled with a copy of the root's cx (velt_vir `await_all_inline`, rt_abi_async.md
- * `velt_rt_yield_now`), so its siblings' yields in this poll may come before or after it. In line
+ * on `yieldNow()`), so its siblings' yields in this poll may come before or after it. In line
  * where it is awaited (`schedYield`); a second one's record is out of line (`rootYieldAgain`), or a
  * root that only yields with its own cx would pay for its frame.
  */
@@ -283,7 +283,7 @@ export function schedYieldDrop(record: usize): void {
 }
 
 /**
- * A stored `yieldNow()` (`velt_rt_yield_now_fut`: kept, raced, joined or spawned instead of
+ * A stored `yieldNow()` (`schedYieldFut`: kept, raced, joined or spawned instead of
  * awaited at once): a heap future of its task's generation, numbered, ready once its turn came.
  * Off the workers, a leaf whose first poll wakes what polls it and whose next poll is ready.
  */

@@ -255,9 +255,9 @@ impl Cx<'_> {
         self.same_whole(asked.whole)
     }
 
-    /// How many of the runtime functions that observe `await` steps the program calls
-    /// (async_fn/await_order.rs: a runtime function is declared once something calls it), also
-    /// as the executor in Velt's hooks for their jobs (sched.rs, #3081).
+    /// How many of the jobs that observe `await` steps (async_fn/await_order.rs) the program does:
+    /// through the executor in Velt's hooks (sched.rs, #3081), or a `declare c` of one of std's
+    /// externs.
     fn observers(&self) -> usize {
         (async_fn::await_order::OBSERVERS.iter())
             .filter(|s| self.extern_map.contains_key(**s) || self.sched_observers.contains(**s))

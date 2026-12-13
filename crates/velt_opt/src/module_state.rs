@@ -18,9 +18,9 @@
 //! `if checked <= slot { block = velt_module_state(&DESC, slot); checked = slot + 1 }`
 //! followed by a copy of `block`. The first access asks the runtime as before (an uninitialized
 //! slot still stops with its `ReferenceError` at the same point); later ones, in loops too, are a
-//! compare and a predictable branch. `velt_rt_block_on` (on a JS host `velt_rt_host_main`, which
-//! runs the first turn) hands the lock to the tasks, so a function that calls it is left as it
-//! is. Runs once the rounds are done, so calls inlined into one function share one lookup.
+//! compare and a predictable branch. The executor's `schedBlockOn` (on a JS host `schedHostMain`,
+//! which runs the first turn) hands the lock to the tasks, so a function that calls it is left as
+//! it is. Runs once the rounds are done, so calls inlined into one function share one lookup.
 
 use velt_vir::vir::{
     BasicBlock, BinOp, BlockId, Callee, Const, ExternId, FuncId, Function, Local, LocalDecl,
@@ -48,11 +48,9 @@ pub(crate) struct Lookups {
     /// module_blocks.velt's in a program without the executor. Their address argument is the
     /// descriptor cast to an integer (`desc_static`), their result the block as one.
     state_hooks: [Option<FuncId>; 2],
-    block_on: Option<ExternId>,
-    /// The executor in Velt's `schedBlockOn`, which hands the lock to the tasks as
-    /// `velt_rt_block_on` does.
-    block_on_hook: Option<FuncId>,
-    host_main: Option<ExternId>,
+    /// The executor in Velt's `schedBlockOn` and, on a JS host, `schedHostMain`, which hand the
+    /// lock to the tasks.
+    root_hooks: [Option<FuncId>; 2],
     /// Lowering's lookup function ([`MODULE_STATE`]), whose only argument is the slot.
     state_func: Option<FuncId>,
 }
@@ -81,9 +79,10 @@ impl Lookups {
                 hook(velt_common::std_hook!(sched_module_state)),
                 hook(velt_common::std_hook!(module_state)),
             ],
-            block_on: ext("velt_rt_block_on"),
-            block_on_hook: hook(velt_common::std_hook!(sched_block_on)),
-            host_main: ext("velt_rt_host_main"),
+            root_hooks: [
+                hook(velt_common::std_hook!(sched_block_on)),
+                hook(velt_common::std_hook!(sched_host_main)),
+            ],
             state_func: (program.funcs.iter())
                 .position(|f| f.symbol == MODULE_STATE && f.params.len() == 1)
                 .map(|i| FuncId(i as u32)),
@@ -142,9 +141,6 @@ pub(crate) fn run(lookups: Lookups, func: &mut Function) -> bool {
         };
         let desc = match callee {
             Callee::Extern(e) => {
-                if Some(*e) == lookups.block_on || Some(*e) == lookups.host_main {
-                    return false;
-                }
                 if Some(*e) == lookups.state_entry {
                     args.first().and_then(|a| desc_static(b, a))
                 } else if Some(*e) == lookups.state {
@@ -159,7 +155,7 @@ pub(crate) fn run(lookups: Lookups, func: &mut Function) -> bool {
                 }
             }
             Callee::Func(f) => {
-                if Some(*f) == lookups.block_on_hook {
+                if lookups.root_hooks.contains(&Some(*f)) {
                     return false;
                 }
                 if Some(*f) == lookups.state_func {
