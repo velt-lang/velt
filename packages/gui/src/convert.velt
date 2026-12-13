@@ -1,0 +1,27 @@
+// gui (internal): a queued C event (native/gui.c) as a Velt `Event`.
+
+import * as c from "./glfw";
+import { Event } from "./event";
+
+/** `e` as an `Event`, or null for a kind this side doesn't know. */
+export function toEvent(e: c.gui_event): Event | null {
+  switch (e.kind) {
+    case c.GUI_KEY:
+      return { kind: "key", key: e.a, pressed: e.b !== 0, repeat: e.b === 2, mods: e.c, scancode: e.d };
+    case c.GUI_TEXT:
+      return { kind: "text", text: String.fromCodePoint(e.a as f64) };
+    case c.GUI_MOUSE_MOVE:
+      return { kind: "mouseMove", x: e.x, y: e.y };
+    case c.GUI_MOUSE_BUTTON:
+      return { kind: "mouseButton", button: e.a, pressed: e.b !== 0, mods: e.c, x: e.x, y: e.y };
+    case c.GUI_SCROLL:
+      return { kind: "scroll", dx: e.x, dy: e.y };
+    case c.GUI_RESIZE:
+      return { kind: "resize", width: e.a as i64, height: e.b as i64 };
+    case c.GUI_FOCUS:
+      return { kind: "focus", focused: e.a !== 0 };
+    case c.GUI_CLOSE:
+      return { kind: "close" };
+  }
+  return null;
+}

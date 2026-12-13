@@ -1,0 +1,106 @@
+// gui (internal): `App`, the application: GLFW's event loop hosting the executor on the first
+// thread (`ForeignLoop.run`) while the program's body runs.
+
+import { readCString } from "velt/ffi";
+import { channel } from "velt/sync";
+import { ForeignLoop, ForeignLoopWake, firstThread } from "velt/task";
+import * as c from "./glfw";
+import { eventLoop } from "./event_loop";
+import { Hosted, Route } from "./route";
+import { onFirst, Window, WindowOptions } from "./window";
+
+/** How `App.run` starts: `headless` uses GLFW's null platform (no display needed, no input). */
+export type AppOptions = { headless?: bool };
+
+/**
+ * The application (`App.run(body)`): while it runs, GLFW's loop owns the process's first thread
+ * and runs the executor's work there between waits, so timers, sockets, spawned tasks and the
+ * body's awaits all go on while windows are open.
+ */
+export class App {
+  #state: shared<Hosted>;
+  #windows: Window[] = [];
+
+  private constructor(state: shared<Hosted>) {
+    this.#state = state;
+  }
+
+  /**
+   * Runs `body` on the first thread with the app, from any task: GLFW starts, its loop hosts the
+   * executor until the body's promise settles or `quit()` is called, then every window closes,
+   * GLFW ends, and `run` resolves (or rethrows the body's error). The body may await; work for
+   * the UI from other tasks goes through `spawn(work(), { on: firstThread })`.
+   */
+  static async run(body: (app: App) => Promise<void>, options: AppOptions = {}): Promise<void> {
+    await spawn(host(body, options.headless ?? false), { on: firstThread });
+  }
+
+  /** Opens a window. */
+  openWindow(options: WindowOptions = {}): Window {
+    onFirst("App.openWindow");
+    const w = new Window(this.#state, options);
+    this.#windows.push(w);
+    return w;
+  }
+
+  /** Ends the app: its loop returns at its next turn, and `App.run` resolves once the body did. */
+  quit(): void {
+    this.#state.quit.store(true);
+  }
+
+  /** Events dropped so far because a window's queue was full (the program didn't read them). */
+  get dropped(): i64 {
+    return this.#state.dropped.load();
+  }
+
+  /** The windows' end: those still open close. */
+  closeAll(): void {
+    for (const w of this.#windows) {
+      w.close();
+    }
+    this.#windows = [];
+  }
+
+  static create(state: shared<Hosted>): App {
+    return new App(state);
+  }
+}
+
+async function host(body: (app: App) => Promise<void>, headless: bool): Promise<void> {
+  // SAFETY: on the first thread (spawned there), before any other GLFW call.
+  unsafe {
+    c.glfwInitHint(c.GLFW_PLATFORM, headless ? c.GLFW_PLATFORM_NULL : c.GLFW_PLATFORM_X11);
+    c.glfwWindowHint(c.GLFW_CLIENT_API, c.GLFW_NO_API);
+  }
+  // SAFETY: as above.
+  if (unsafe { c.glfwInit() } === 0) {
+    // SAFETY: GLFW's own text, valid until its next call on this thread.
+    const why = unsafe { readCString(c.gui_last_error()) };
+    throw new Error(`gui: cannot start: ${why}`);
+  }
+  // SAFETY: after glfwInit: no window hint survives it.
+  unsafe {
+    c.glfwWindowHint(c.GLFW_CLIENT_API, c.GLFW_NO_API);
+  }
+  const state = shared(new Hosted(channel<Route>(1024)));
+  const app = App.create(state);
+  const finished = spawn(
+    async () => {
+      try {
+        await body(app);
+      } finally {
+        state.quit.store(true);
+      }
+    },
+    { on: firstThread },
+  );
+  // SAFETY: GLFW's empty event is safe to post from any thread (glfwPostEmptyEvent).
+  const wake = ForeignLoopWake.callback(unsafe { c.gui_wake_fn() }, null);
+  await ForeignLoop.run(() => eventLoop(state), wake);
+  app.closeAll();
+  // SAFETY: every window is closed; on the first thread.
+  unsafe {
+    c.glfwTerminate();
+  }
+  await finished;
+}

@@ -1,0 +1,55 @@
+// gui (internal): a window's input events, as Velt values.
+
+/** Modifier keys held during a key or mouse button event (`Mods.Shift | Mods.Control`). */
+export const Mods = {
+  Shift: 0x1 as i32,
+  Control: 0x2 as i32,
+  Alt: 0x4 as i32,
+  Super: 0x8 as i32,
+  CapsLock: 0x10 as i32,
+  NumLock: 0x20 as i32,
+};
+
+/** A key, by its place on a US keyboard (GLFW's key codes): `e.key === Key.Space`. */
+export const Key = {
+  Unknown: -1 as i32,
+  Space: 32 as i32,
+  Apostrophe: 39 as i32,
+  Comma: 44 as i32,
+  Minus: 45 as i32,
+  Period: 46 as i32,
+  Slash: 47 as i32,
+  Digit0: 48 as i32,
+  Digit1: 49 as i32,
+  Digit9: 57 as i32,
+  Equal: 61 as i32,
+  A: 65 as i32,
+  Q: 81 as i32,
+  Z: 90 as i32,
+  Escape: 256 as i32,
+  Enter: 257 as i32,
+  Tab: 258 as i32,
+  Backspace: 259 as i32,
+  Delete: 261 as i32,
+  Right: 262 as i32,
+  Left: 263 as i32,
+  Down: 264 as i32,
+  Up: 265 as i32,
+};
+
+/**
+ * An input event of a window (`await window.next()`), told apart by `kind`: a key pressed,
+ * repeated or released (`key`, GLFW's code, `Key`), text typed (`text`, one code point as a
+ * string), the mouse moved (`x`, `y` in the window's coordinates) or a button changed
+ * (`button`: 0 left, 1 right, 2 middle), a scroll (`dx`, `dy`), a new size, focus gained or
+ * lost, and the close button: the window stays open until the program closes it.
+ */
+export type Event =
+  | { kind: "key"; key: i32; pressed: bool; repeat: bool; mods: i32; scancode: i32 }
+  | { kind: "text"; text: string }
+  | { kind: "mouseMove"; x: f64; y: f64 }
+  | { kind: "mouseButton"; button: i32; pressed: bool; mods: i32; x: f64; y: f64 }
+  | { kind: "scroll"; dx: f64; dy: f64 }
+  | { kind: "resize"; width: i64; height: i64 }
+  | { kind: "focus"; focused: bool }
+  | { kind: "close" };

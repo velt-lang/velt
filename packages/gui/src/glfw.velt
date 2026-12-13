@@ -1,0 +1,67 @@
+// gui (internal): the functions of GLFW's C API and the package's C (native/gui.c) the Velt side
+// calls, checked against native/gui.h. Every other file is plain Velt.
+
+import { CString, Ptr } from "velt/ffi";
+
+export declare c type GLFWwindow;
+export declare c type GLFWmonitor;
+
+/** A queued input event (native/gui.h): `kind` says what the other fields hold. */
+export declare c struct gui_event {
+  kind: i32;
+  a: i32;
+  b: i32;
+  c: i32;
+  d: i32;
+  x: f64;
+  y: f64;
+  window: Ptr<GLFWwindow> | null;
+}
+
+export declare c("gui") function glfwInit(): i32;
+export declare c("gui") function glfwInitHint(hint: i32, value: i32): void;
+export declare c("gui") function glfwTerminate(): void;
+export declare c("gui") function glfwGetPlatform(): i32;
+export declare c("gui") function glfwWindowHint(hint: i32, value: i32): void;
+export declare c("gui") function glfwCreateWindow(
+  width: i32,
+  height: i32,
+  title: CString,
+  monitor: Ptr<GLFWmonitor> | null,
+  share: Ptr<GLFWwindow> | null,
+): Ptr<GLFWwindow> | null;
+export declare c("gui") function glfwDestroyWindow(window: Ptr<GLFWwindow>): void;
+export declare c("gui") function glfwSetWindowTitle(window: Ptr<GLFWwindow>, title: CString): void;
+export declare c("gui") function glfwSetWindowSize(window: Ptr<GLFWwindow>, w: i32, h: i32): void;
+export declare c("gui") function glfwWaitEvents(): void;
+export declare c("gui") function glfwWaitEventsTimeout(seconds: f64): void;
+export declare c("gui") function glfwPollEvents(): void;
+
+export declare c("gui") function gui_watch(window: Ptr<GLFWwindow>): void;
+export declare c("gui") function gui_next_event(): gui_event;
+export declare c("gui") function gui_dropped(): i64;
+export declare c("gui") function gui_last_error(): Ptr<u8>;
+export declare c("gui") function gui_wake_fn(): Ptr<void>;
+export declare c("gui") function gui_test_send_key(
+  window: Ptr<GLFWwindow>,
+  keysym: i32,
+  press: i32,
+): i32;
+export declare c("gui") function gui_test_send_close(window: Ptr<GLFWwindow>): i32;
+
+export const GLFW_PLATFORM: i32 = 0x00050003;
+export const GLFW_PLATFORM_X11: i32 = 0x00060004;
+export const GLFW_PLATFORM_NULL: i32 = 0x00060005;
+export const GLFW_CLIENT_API: i32 = 0x00022001;
+export const GLFW_NO_API: i32 = 0;
+export const GLFW_VISIBLE: i32 = 0x00020004;
+
+export const GUI_NONE: i32 = 0;
+export const GUI_KEY: i32 = 1;
+export const GUI_TEXT: i32 = 2;
+export const GUI_MOUSE_MOVE: i32 = 3;
+export const GUI_MOUSE_BUTTON: i32 = 4;
+export const GUI_SCROLL: i32 = 5;
+export const GUI_RESIZE: i32 = 6;
+export const GUI_FOCUS: i32 = 7;
+export const GUI_CLOSE: i32 = 8;

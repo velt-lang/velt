@@ -1,0 +1,21 @@
+// gui (internal): what the event loop knows of the windows, on the first thread.
+
+import { Channel } from "velt/sync";
+import { Event } from "./event";
+
+/** A window's events go to `events` (null: the window closed, its events go nowhere). */
+export type Route = { window: u64; events: Channel<Event> | null };
+
+/** The state the loop and the program's tasks share, all on the first thread. */
+export class Hosted {
+  /** The loop returns at its next turn. */
+  readonly quit: Atomic<bool> = new Atomic<bool>(false);
+  /** Windows opened and closed since the loop's last turn. */
+  readonly routes: Channel<Route>;
+  /** Events dropped because the program did not read them (a window's queue was full). */
+  readonly dropped: Atomic<i64> = new Atomic<i64>(0);
+
+  constructor(routes: Channel<Route>) {
+    this.routes = routes;
+  }
+}

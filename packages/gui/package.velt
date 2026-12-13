@@ -1,0 +1,51 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "gui",
+  version: "0.1.0",
+  description: "Desktop windows, input and an event loop hosting the executor (GLFW on X11)",
+  native: {
+    c: {
+      // GLFW 3.4 (zlib license, native/glfw/LICENSE.md) for X11 on Linux, with the Xlib and X
+      // extension headers it includes (MIT/X11 licenses, native/x11/COPYING-*): GLFW loads libX11
+      // and its extensions with dlopen when it starts, so only their headers are built with it.
+      // native/vendor.sh rebuilds both trees from the upstream archives, checked against their
+      // SHA-256, and says the one change it makes. native/gui.c is the package's own: GLFW's
+      // callbacks queue events there, and the loop's wake.
+      gui: {
+        sources: [
+          "native/gui.c",
+          "native/glfw/src/context.c",
+          "native/glfw/src/init.c",
+          "native/glfw/src/input.c",
+          "native/glfw/src/monitor.c",
+          "native/glfw/src/platform.c",
+          "native/glfw/src/vulkan.c",
+          "native/glfw/src/window.c",
+          "native/glfw/src/egl_context.c",
+          "native/glfw/src/osmesa_context.c",
+          "native/glfw/src/null_init.c",
+          "native/glfw/src/null_monitor.c",
+          "native/glfw/src/null_window.c",
+          "native/glfw/src/null_joystick.c",
+          "native/glfw/src/posix_module.c",
+          "native/glfw/src/posix_time.c",
+          "native/glfw/src/posix_thread.c",
+          "native/glfw/src/posix_poll.c",
+          "native/glfw/src/linux_joystick.c",
+          "native/glfw/src/x11_init.c",
+          "native/glfw/src/x11_monitor.c",
+          "native/glfw/src/x11_window.c",
+          "native/glfw/src/xkb_unicode.c",
+          "native/glfw/src/glx_context.c",
+        ],
+        headers: ["native/gui.h"],
+        defines: {
+          _GLFW_X11: "1",
+          _DEFAULT_SOURCE: "1",
+        },
+      },
+    },
+    targets: ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"],
+  },
+};
