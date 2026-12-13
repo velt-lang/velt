@@ -4,7 +4,8 @@
 //! into no program. The library calls the mimalloc inside `velt`, which exports its functions
 //! for it (veltc `build.rs`): one allocator.
 //!
-//! **Which modules.** Every prebuilt module whose object the cache or the toolchain has, where
+//! **Which modules.** Every prebuilt module but std's writer ([`COMPILED_IN`]) whose object the
+//! cache or the toolchain has, where
 //! `velt` defines the words of the process statics it imports (its `static` lines): `velt`
 //! exports them (src/dev/process_statics.rs), and the JIT session takes them for the program's,
 //! so the program and every library loaded in the process use the same words. The loader can't
@@ -34,6 +35,15 @@
 use std::sync::OnceLock;
 
 use super::*;
+
+/// The modules kept compiled into the JIT program, out of the library, because a live value of
+/// the program holds the address of one of their functions: std's writer of stdout and stderr,
+/// whose start hands the C library its exit flush (`registerAtExit`, out_native.velt), and the
+/// process's arguments, whose executable path on Windows is a constant computed on first use (a
+/// thunk). A reload that moved such a module between the program and the library would have to
+/// restart the program (velt_codegen_cl `dev/classify.rs`: a function live values may call was
+/// removed), and every first reload after a start without the library would.
+const COMPILED_IN: &[&str] = &["lang_hooks_out_native", "lang_hooks_process_argv"];
 
 /// The build cache's kind for hook libraries.
 const LIB_KIND: &str = "stdhooklib";
@@ -176,7 +186,7 @@ impl Finder {
     /// The objects of the modules that qualify (module docs), and their library's key.
     pub(super) fn qualifying(&self) -> Result<(Modules, Key), String> {
         let mut modules: Vec<&'static str> = (HOOKS.iter())
-            .filter(|h| h.prebuilt)
+            .filter(|h| h.prebuilt && !COMPILED_IN.contains(&h.module_entry))
             .map(|h| h.module_entry)
             .collect();
         modules.sort_unstable();

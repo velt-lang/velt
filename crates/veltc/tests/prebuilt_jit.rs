@@ -544,7 +544,7 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     dev.wait_stdout(mark, &line("[  x]v3333")).unwrap();
     found(mark);
     // Each reload kept the program, also the ones that moved modules between it and a library:
-    // a module a live value of the program holds a function of stays in it (`COMPILED_IN`).
+    // std's writer, whose start registers its exit flush, stays in the program (`COMPILED_IN`).
     let said = dev.stderr_since(Default::default());
     let restarts: Vec<&String> = said.iter().filter(|l| l.contains("restarted")).collect();
     assert!(restarts.is_empty(), "{restarts:?}");

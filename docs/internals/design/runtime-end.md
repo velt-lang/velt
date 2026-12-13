@@ -170,7 +170,9 @@ runtime:
    each, exported; a JIT program that uses one calls its accessors there, as it calls the hooks.
    The objects keep their `initialexec` accesses, which a linked program needs: on Linux a
    library opened at run time takes them from glibc's spare static TLS, which the few words fit;
-   Mach-O and COFF have one model. Done: every prebuilt module is in the library.
+   Mach-O and COFF have one model. Done: every prebuilt module is in the library but std's
+   writer of stdout and stderr, whose start registers its exit flush with the C library: moving
+   it between the program and the library would make that reload restart the program.
 2. **The allocator.** The JIT program, the library and `velt` must use one mimalloc, so a block
    allocated on one side can be freed on the other. veltc depends on the `mimalloc` crate and names
    it as `velt`'s global allocator: compiler code, not runtime. `velt` exports the mimalloc entry
