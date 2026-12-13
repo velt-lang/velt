@@ -203,7 +203,7 @@ export function fieldRead(out: Output, model: Model, f: Field, v: string): [stri
   if (f.isGetter) {
     // An object literal's getter: what it returns, written as a dynamic member.
     x = out.fresh("g");
-    out.line(`const ${x} = dynamicOf(${v})[${name}];`);
+    out.line(`const ${x} = jsonGetter(dynamicOf(${v}), ${name});`);
     test = `jsonPresent(${x})`;
     wid = -1;
   } else if (dynamic) {
