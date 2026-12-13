@@ -1,0 +1,6 @@
+// A `T | null | undefined` where `T | null` is expected: the note names `undefined`, the
+// nothing the expected type lacks (it said "`null` is not `null`").
+function f(x: string | null | undefined): string | null {
+  return x;
+}
+console.log(f("a"));
