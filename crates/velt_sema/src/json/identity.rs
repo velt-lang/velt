@@ -26,6 +26,17 @@ pub(super) struct Looks<'a> {
     pub first: usize,
     /// Where the value of each dynamic conversion seen may come from (`Seen::Dynamic`).
     pub sources: Vec<Vec<Store>>,
+    /// The prelude's `Reflect.has`.
+    pub reflect_has: Option<DefId>,
+    /// `Copies::in_keys`, with the keys tested here added (`Seen::In`).
+    pub in_keys: Vec<String>,
+    /// The index of each of `in_keys`, filled as keys are looked up.
+    pub key_at: rustc_hash::FxHashMap<String, u32>,
+    /// The std hooks that list the keys of their argument number `.1`, a dynamic value
+    /// (`Object.values`, `Object.entries` and a spread of an `any`): each call is `Seen::Keys`.
+    pub listers: Vec<(DefId, usize)>,
+    /// `Copies::dyn_looks` found here.
+    pub dyn_looks: Vec<(Span, u32)>,
 }
 
 impl Looks<'_> {
@@ -48,6 +59,60 @@ impl Looks<'_> {
                 ..
             } if !self.primitive(e.ty) => {
                 direct.push((e.ty, e.span, Need::Seen(Seen::FromDynamic)));
+            }
+            // `k in x` of a dynamic value (`any`, a proxy) or of a `T` boxed as one
+            // (`generic_in`), and `Reflect.has(x, k)`: a test for a key at the boxed value's
+            // type (each instance's), or at whatever the dynamic value may hold.
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::AnyHas),
+                args,
+            } => {
+                if let [o, k] = &args[..] {
+                    if let Some(x) = self.looked_at(o, e.span) {
+                        self.in_look(direct, (x.ty, k), e.span, false);
+                    }
+                }
+            }
+            // `x.k` / `x[k]` of a dynamic value, or of one boxed as it: a read of the key, which a
+            // copy that lacks it answers `undefined`.
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::AnyGet),
+                args,
+            } => {
+                if let [o, k] = &args[..] {
+                    if let Some(x) = self.looked_at(o, e.span) {
+                        self.in_look(direct, (x.ty, k), e.span, true);
+                    }
+                }
+            }
+            E::Call {
+                callee: Callee::Def(d, _),
+                args,
+            } if self.reflect_has == Some(*d) => {
+                if let [o, k, ..] = &args[..] {
+                    if let Some(x) = self.looked_at(o, e.span) {
+                        self.in_look(direct, (x.ty, k), e.span, false);
+                    }
+                }
+            }
+            // `Object.keys(x)` (and `for...in`) of a dynamic value, or of one boxed as it, and
+            // the other listings of one std's hooks make.
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::AnyKeys),
+                args,
+            } => {
+                if let Some(x) = args.first().and_then(|o| self.looked_at(o, e.span)) {
+                    direct.push((x.ty, e.span, Need::Seen(Seen::Keys)));
+                }
+            }
+            E::Call {
+                callee: Callee::Def(d, _),
+                args,
+            } if self.listers.iter().any(|l| l.0 == *d) => {
+                let at = self.listers.iter().find(|l| l.0 == *d).map_or(0, |l| l.1);
+                if let Some(x) = args.get(at).and_then(|o| self.looked_at(o, e.span)) {
+                    direct.push((x.ty, e.span, Need::Seen(Seen::Keys)));
+                }
             }
             E::Call {
                 callee: Callee::Intrinsic(i),
@@ -80,6 +145,87 @@ impl Looks<'_> {
         }
     }
 
+    /// The value an operation (at `span`) on the dynamic operand `o` looks at: the one it boxes,
+    /// or `o` itself; `None` for a primitive, which holds no object. Where `o` itself is looked
+    /// at, where its value may come from is recorded (`Copies::dyn_looks`). (A proxy's target
+    /// reaches the heap in `copy_flow`, so a proxy may hold any copy.)
+    fn looked_at<'e>(&mut self, o: &'e Expr, span: Span) -> Option<&'e Expr> {
+        if let Some(x) = self.boxed(o) {
+            return (!self.primitive(x.ty)).then_some(x);
+        }
+        let x = unshared(o);
+        if self.primitive(x.ty) {
+            return None;
+        }
+        let i = (self.first + self.sources.len()) as u32;
+        self.sources
+            .push(copy_flow::sources(self.f, x, self.copies));
+        self.dyn_looks.push((span, i));
+        Some(x)
+    }
+
+    /// The value `e` boxes as an `any` (also shared first), if it is such a conversion.
+    fn boxed<'e>(&self, e: &'e Expr) -> Option<&'e Expr> {
+        match &e.kind {
+            E::ToDyn { expr, impl_index } if Some(*impl_index) == self.any_impl => {
+                Some(unshared(expr))
+            }
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } => args.first().and_then(|x| self.boxed(x)),
+            // A union boxed member by member (`union_to_common`: `match (u) { V(m) => m as any,
+            // ... }`): the union value, whose members' copies the look reaches (`T | C`).
+            E::Match { scrutinee, arms } => {
+                let member = |a: &crate::hir::Arm| {
+                    (self.boxed(&a.body)).is_some_and(|x| matches!(x.kind, E::Local(..)))
+                };
+                arms.iter().any(member).then(|| unshared(scrutinee))
+            }
+            _ => None,
+        }
+    }
+
+    /// A test of a value of type `t` for key `k`: one named by a string literal is
+    /// `Seen::In`, any other a key known only at run time (`Seen::InAny`); for a read of the
+    /// key (`read`), `Seen::Read` and `Seen::ReadAny`. A symbol names no field.
+    fn in_look(
+        &mut self,
+        direct: &mut Vec<(TyId, Span, Need)>,
+        (t, k): (TyId, &Expr),
+        span: Span,
+        read: bool,
+    ) {
+        let k = self.boxed(k).unwrap_or(unshared(k));
+        let how = match &k.kind {
+            E::Lit(Lit::Str(s)) => {
+                let i = self.key_index(s);
+                match read {
+                    true => Seen::Read(i),
+                    false => Seen::In(i),
+                }
+            }
+            _ if matches!(self.tys.kind(k.ty), TyKind::Symbol) => return,
+            _ if read => Seen::ReadAny,
+            _ => Seen::InAny,
+        };
+        direct.push((t, span, Need::Seen(how)));
+    }
+
+    /// The index of key `s` in `in_keys`, added if new.
+    fn key_index(&mut self, s: &str) -> u32 {
+        for (i, k) in self.in_keys.iter().enumerate().skip(self.key_at.len()) {
+            self.key_at.insert(k.clone(), i as u32);
+        }
+        if let Some(&i) = self.key_at.get(s) {
+            return i;
+        }
+        let i = self.in_keys.len() as u32;
+        self.in_keys.push(s.to_string());
+        self.key_at.insert(s.to_string(), i);
+        i
+    }
+
     /// Is `t` a type whose values are no objects (`boolean`, numbers, `string`, `void`, and
     /// those or-null)?
     fn primitive(&self, t: TyId) -> bool {
@@ -107,6 +253,26 @@ impl Looks<'_> {
     }
 }
 
+/// `Looks::listers`: std's hooks behind `Object.values`, `Object.entries` and a spread of an
+/// `any` (`velt_common::std_hooks`), with the argument each lists the keys of.
+pub(super) fn listers(cx: &crate::ctx::Ctx) -> Vec<(DefId, usize)> {
+    use velt_common::std_hook;
+    let hooks = [
+        (std_hook!(any_values), 0),
+        (std_hook!(any_entries), 0),
+        (std_hook!(any_values_proxy), 0),
+        (std_hook!(any_entries_proxy), 0),
+        (std_hook!(spread_any), 1),
+        (std_hook!(spread_any_proxy), 1),
+    ];
+    (hooks.into_iter())
+        .filter_map(|(h, at)| match cx.std_def(h) {
+            Some(crate::ctx::Item::Def(d)) => Some((d, at)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A call of a generated function (`declare generated`): its code looks at the shape of each of
 /// its type arguments, as `JSON.stringify` (whose writer std generates) does when it writes a
 /// value, so a copy of an object type's value shows there (`object_copies`).
@@ -124,5 +290,16 @@ pub(super) fn generated_look(
             let seen = super::Need::Seen(crate::object_copies::Seen::Serialized);
             direct.extend(targs.iter().map(|t| (*t, e.span, seen)));
         }
+    }
+}
+
+/// `e` without the `Share` around it.
+fn unshared(e: &Expr) -> &Expr {
+    match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } if args.len() == 1 => unshared(&args[0]),
+        _ => e,
     }
 }

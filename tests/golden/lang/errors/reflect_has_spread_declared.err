@@ -1,0 +1,1 @@
+reflect_has_spread_declared.velt:15:14: error: a value of type `B` converts to `A` by copying its fields, it is spread into a `R`, and this program converts a `R` to a dynamic type: Node's spread copies all the original object's fields, in its order, so that object would show them

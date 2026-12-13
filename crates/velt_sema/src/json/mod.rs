@@ -354,6 +354,18 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         f: DefId(0),
         first: cx.object_copies.dyn_sources.len(),
         sources: vec![],
+        reflect_has: (cx.prelude_adt("Reflect").and_then(|d| cx.adt(d)))
+            .and_then(|a| {
+                (a.methods.get(&crate::defs::static_key("has")))
+                    .or_else(|| a.methods.get("has"))
+                    .copied()
+            })
+            .filter(|m| m.is_static)
+            .map(|m| m.def),
+        in_keys: cx.object_copies.in_keys.clone(),
+        key_at: FxHashMap::default(),
+        listers: identity::listers(cx),
+        dyn_looks: vec![],
     };
     let mut walk = Walk {
         ids,
@@ -417,7 +429,11 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     });
     let sources = std::mem::take(&mut walk.ids.sources);
     let converted = std::mem::take(&mut walk.converted);
+    let in_keys = std::mem::take(&mut walk.ids.in_keys);
     cx.object_copies.dyn_sources.extend(sources);
+    let dyn_looks = std::mem::take(&mut walk.ids.dyn_looks);
+    cx.object_copies.dyn_looks.extend(dyn_looks);
+    cx.object_copies.in_keys = in_keys;
     let mut inits: Vec<_> = inits.into_iter().collect();
     inits.sort_by_key(|(d, _)| *d);
     bodies.extend(inits.into_iter().map(|(d, (u, news, _))| (d, u, news)));

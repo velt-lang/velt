@@ -1,0 +1,18 @@
+// Reads through `any`s beside a copy made `any`: the copy's own key, and keys of an `any` that
+// never holds the copy (literal, bracket and run-time keys), read what Node reads.
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+const other: any = { y: 5, z: 6 };
+const k = ["z"];
+const n = x.x as number;
+const m = other.y as number;
+const p = other["y"] as number;
+const q = other[k[0]] as number;
+console.log(n, m, p, q);

@@ -5,7 +5,8 @@
 //!
 //! The copy rule uses it for dynamic looks: converting a value to `any` shows a copy only when
 //! that value may be the copy (or the copy reached the heap, where any value of a type holding
-//! the converted-to type may hold it).
+//! the converted-to type may hold it). A dynamic value is the object it was made from, so an `in`
+//! test or a key listing of an `any` shows a copy only when that `any` may hold it.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -62,8 +63,16 @@ fn collect_sources(f: DefId, e: &Expr, copies: &[(Span, TyId)], out: &mut Vec<St
             }
         }
         E::Local(l, _) => add(Store::Local(f, *l), out),
+        // A value made dynamic, or a dynamic value seen as a type again, is the same object.
+        E::ToDyn { expr, .. } => collect_sources(f, expr, copies, out),
         E::Call {
-            callee: Callee::Intrinsic(Intrinsic::Share),
+            callee:
+                Callee::Intrinsic(
+                    Intrinsic::Share
+                    | Intrinsic::AnyTo
+                    | Intrinsic::AnyToExact
+                    | Intrinsic::AnyProxyTarget,
+                ),
             args,
         } => {
             if let Some(a) = args.first() {
@@ -154,6 +163,26 @@ fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::AnyReflectCount
             | Intrinsic::AnyReflectName
             | Intrinsic::AnyReflectOptional
+    )
+}
+
+/// Intrinsics that read or write a member of their first argument (a dynamic value) and keep
+/// only their other arguments: the object itself goes nowhere (`AnyTo` gives it back, as
+/// [`collect_sources`] follows).
+fn reads_receiver(i: Intrinsic) -> bool {
+    matches!(
+        i,
+        Intrinsic::AnyGet
+            | Intrinsic::AnyIndex
+            | Intrinsic::AnyHas
+            | Intrinsic::AnyKeys
+            | Intrinsic::AnyDelete
+            | Intrinsic::AnySet
+            | Intrinsic::AnySetIndex
+            | Intrinsic::AnyIsList
+            | Intrinsic::AnyIsArray
+            | Intrinsic::AnyTo
+            | Intrinsic::AnyToExact
     )
 }
 
@@ -249,6 +278,12 @@ impl Visit for Edges<'_> {
                 callee: Callee::Intrinsic(i),
                 ..
             } if keeps_nothing(*i) || *i == Intrinsic::Share => {}
+            E::Call {
+                callee: Callee::Intrinsic(i),
+                args,
+            } if reads_receiver(*i) => {
+                (args.iter().skip(1)).for_each(|a| self.flow(a, Store::Heap))
+            }
             E::Call { args, .. } => args.iter().for_each(|a| self.flow(a, Store::Heap)),
             E::AdtLit {
                 fields: xs,

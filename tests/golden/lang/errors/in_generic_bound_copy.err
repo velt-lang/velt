@@ -1,0 +1,1 @@
+in_generic_bound_copy.velt:13:21: error: a value of type `B` converts to `A` by copying its fields, and this program tests an `A` for "y" with `in`: the copy lacks the original's other fields, which Node would find
