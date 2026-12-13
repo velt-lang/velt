@@ -250,7 +250,9 @@ impl FnCx<'_, '_> {
         }
         let mut all = vec![f];
         for (a, p) in args.iter().zip(&params) {
+            let outer = std::mem::replace(&mut self.c_pointer_call_arg, Some(a.span));
             all.push(self.expr_coerce(a, *p, crate::body::Want::Move));
+            self.c_pointer_call_arg = outer;
         }
         let kind = H::Call {
             callee: Callee::Intrinsic(Intrinsic::CFunctionCall),

@@ -1,7 +1,8 @@
 // Where a `NativeHandle<T>` passes for a pointer (#2187 step 6): only as the argument of a C
 // function's `Ptr<T>` parameter, of the same `T`. A Velt function taking a `Ptr<T>`, an argument
-// nested in another call, and a handle of another type are type errors.
-import { NativeHandle, Ptr } from "velt/ffi";
+// nested in another call, a handle of another type (also as an object of a class extending
+// `NativeHandle`) and a call through a `CFunction` are type errors.
+import { CFunction, NativeHandle, Ptr } from "velt/ffi";
 
 declare c("c") function strlen(p: Ptr<u8>): usize;
 declare c("c") function abs$ptr(p: Ptr<i32>): i32;
@@ -22,4 +23,14 @@ function check(h: NativeHandle<u8>) {
     strlen(same(h));
   }
   length(h);
+}
+
+class Block extends NativeHandle<u8> {}
+
+function viaPointer(f: CFunction<(p: Ptr<u8>) => usize>, h: NativeHandle<u8>, b: Block) {
+  // SAFETY: never run: the program doesn't compile.
+  unsafe {
+    f(h);
+    abs$ptr(b);
+  }
 }

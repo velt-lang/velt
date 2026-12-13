@@ -12,7 +12,7 @@ use velt_common::Diagnostic;
 use crate::body::FnCx;
 use crate::ctx::Item;
 use crate::defs::ThrowSrc;
-use crate::hir::{self, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
 /// std's `NativeHandle` (std/ffi/native_handle.velt).
 const NATIVE_HANDLE: &str = velt_common::std_item!(ffi_native_handle, "NativeHandle");
@@ -37,21 +37,28 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `h`, a `NativeHandle<T>` passed as the argument being checked for a C function's `Ptr<T>`
-    /// parameter (`exp`), as it is; `Err(h)` for any other value or place.
+    /// `h`, a `NativeHandle<T>` (or an object of a class extending one, as its `NativeHandle<T>`)
+    /// passed as the argument being checked for a C function's `Ptr<T>` parameter (`exp`);
+    /// `Err(h)` for any other value or place.
     pub(super) fn native_handle_arg(
         &mut self,
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        let (Some(pointee), Some(held)) = (self.c_pointee(exp), self.handle_pointee(h.ty)) else {
+        let Some(pointee) = self.c_pointee(exp) else {
+            return Err(h);
+        };
+        let Some((handle, held)) = self.handle_of(h.ty) else {
             return Err(h);
         };
         if self.c_handle_arg != Some(h.span) || held != pointee {
             let (have, want) = (self.cx.display(h.ty), self.cx.display(exp));
-            let why = match self.c_handle_arg == Some(h.span) {
-                true => format!("the handle's pointer is a `Ptr<{}>`", self.cx.display(held)),
-                false => "here it is a value of its own, not a pointer".to_string(),
+            let why = if self.c_handle_arg == Some(h.span) {
+                format!("the handle's pointer is a `Ptr<{}>`", self.cx.display(held))
+            } else if self.c_pointer_call_arg == Some(h.span) {
+                "a call through a `CFunction` doesn't take a handle".to_string()
+            } else {
+                "here it is a value of its own, not a pointer".to_string()
             };
             self.cx.error(
                 Diagnostic::error(format!("`{have}` can't be passed for a `{want}`: {why}"), h.span)
@@ -63,17 +70,26 @@ impl FnCx<'_, '_> {
             let closed = self.cx.ty.intern(TyKind::Adt(d, vec![]));
             self.throw_src(ThrowSrc::Direct(closed, h.span));
         }
-        Ok(h)
+        if handle == h.ty {
+            return Ok(h);
+        }
+        // A class extending `NativeHandle<T>`: its object as the handle it is (lowering reads
+        // the handle's block).
+        let span = h.span;
+        Ok(self.mk(H::Upcast(Box::new(h)), handle, span))
     }
 
-    /// The `T` of `NativeHandle<T>`.
-    fn handle_pointee(&self, t: TyId) -> Option<TyId> {
-        let TyKind::Adt(d, args) = self.cx.ty.kind(t) else {
-            return None;
-        };
-        let a = self.cx.adt(*d)?;
-        (a.qual_name == NATIVE_HANDLE)
-            .then(|| args.first().copied())
-            .flatten()
+    /// The `NativeHandle<T>` that `t` is or extends, and its `T`.
+    fn handle_of(&mut self, t: TyId) -> Option<(TyId, TyId)> {
+        let mut cur = t;
+        for _ in 0..64 {
+            if let TyKind::Adt(d, args) = self.cx.ty.kind(cur) {
+                if self.cx.adt(*d).is_some_and(|a| a.qual_name == NATIVE_HANDLE) {
+                    return args.first().map(|held| (cur, *held));
+                }
+            }
+            cur = self.cx.base_of(cur)?;
+        }
+        None
     }
 }

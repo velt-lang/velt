@@ -637,7 +637,11 @@ release, and counts the calls in flight:
   once every argument is evaluated and leaves it after C returns (and after `errno` is read);
   `handle.use(p => …)` (unsafe) lends the raw pointer to a closure the same way.
 - `dispose()` closes it: the release runs at once when no call is in flight, else at the end of
-  the last one. The handle's last reference going disposes it too.
+  the last one. The handle's last reference going disposes it too. `dispose()` is the way to
+  close a handle that is still shared: its drop hook, `[Symbol.dispose]()`, runs when the last
+  reference goes, and a call of it on one of several references (or on `this`) closes nothing.
+- An object of a class extending `NativeHandle<T>` passes for `Ptr<T>` as the handle it is; a
+  call through a `CFunction` doesn't take a handle (a type error saying so).
 - Entering a closed handle throws **`HandleClosed`**, a catchable error that the call may throw
   (a call given several handles leaves those it entered first), never a use of the freed object.
 - **How it compiles**: sema lets the argument stay a `NativeHandle<T>` where it would otherwise
