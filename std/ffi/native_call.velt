@@ -30,9 +30,10 @@ class Pending {
 
 /**
  * Runs `work` (an async C function's call, with the arguments it owns) on C library `library`'s
- * pool and resolves with what it returns.
+ * pool and resolves with what it returns. Unsafe: `work` runs on another thread, so it must reach
+ * no module state (sema writes it as a call of a C function with its arguments).
  */
-export async function nativeCall<T>(library: string, work: () => T): Promise<T> {
+export unsafe async function nativeCall<T>(library: string, work: () => T): Promise<T> {
   const p = pool.poolOf(library);
   const h = shared(new HandOff<T>());
   const n = pool.submit(p, () => {

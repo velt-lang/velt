@@ -115,6 +115,14 @@ export function poolOf(library: string): usize {
   return p;
 }
 
+/** The threads pool `p` has started and not yet ended (tests read it). */
+export function threads(p: usize): usize {
+  lock(p);
+  const n = m.ld(p + P_THREADS);
+  unlock(p);
+  return n;
+}
+
 /** Is pool `p` the one of `library`? */
 function named(p: usize, library: string): bool {
   const n = m.ld(p + P_NAME_LEN);
