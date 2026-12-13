@@ -527,7 +527,7 @@ fn a_code_change_in_the_same_crate_outweighs_comment_only_files() {
 /// A comment edit in a crate whose sources another crate's tests read runs those tests too.
 #[test]
 fn a_comment_only_change_runs_the_tests_reading_the_sources() {
-    let paths = vec!["crates/velt_codegen_cl/src/lib.rs".to_string()];
+    let paths = vec!["crates/velt_sema/src/check.rs".to_string()];
     let p = Plan::for_changes(&graph(), &paths, &paths.iter().cloned().collect());
     assert!(p.packages.contains("velt_common"), "{:?}", p.packages);
     assert_eq!(p.goldens, Goldens::None);
@@ -599,7 +599,7 @@ fn the_webassembly_goldens_run_only_for_webassembly_code() {
     let skipped = " - binary_id(veltc::wasm_goldens)";
     for paths in [
         &["crates/velt_sema/src/check.rs"][..],
-        &["crates/velt_support/build.rs"],
+        &["crates/velt_opt/src/lib.rs"],
         &["std/encoding/json/index.velt"],
         // Changes that select everything else leave them to the nightly too.
         &["Cargo.lock"],

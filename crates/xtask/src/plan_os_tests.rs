@@ -313,6 +313,7 @@ fn only_webassemblys_host_side_runs_its_goldens_on_windows_and_macos() {
         // Finding rust-lld and wasi-libc; LLVM's tools (Homebrew's on macOS): every OS is checked.
         ("crates/velt_link/src/wasm.rs", every),
         ("crates/velt_codegen_llvm/src/llc.rs", every),
+        ("crates/velt_support/build.rs", every),
         // Starting wasmtime, the test harness, the toolchain: macOS isn't checked, Windows is.
         ("crates/veltc/src/commands/wasm.rs", windows),
         ("crates/veltc/tests/wasm_goldens.rs", windows),
@@ -323,7 +324,6 @@ fn only_webassemblys_host_side_runs_its_goldens_on_windows_and_macos() {
         ("std/process/env_wasi.velt", linux),
         // No WebAssembly at all.
         (".github/workflows/ci.yml", "[]"),
-        ("crates/velt_support/build.rs", "[]"),
     ];
     for (path, oses) in cases {
         assert_eq!(wasm_os(&plan(&[path])), *oses, "{path}");

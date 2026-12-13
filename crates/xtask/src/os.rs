@@ -177,6 +177,8 @@ pub(crate) const WASM_HOST_PATHS: &[&str] = &[
     "crates/veltc/src/commands/wasm.rs",
     "crates/veltc/tests/wasm_goldens.rs",
     "crates/veltc/tests/wasm_tools/",
+    // WebAssembly's archive, made with the host's `llvm-ar` (its paths and command-line limit).
+    "crates/velt_support/build.rs",
 ];
 
 /// Why the merge queue runs the WebAssembly goldens on the other OSes it checks, or `None` when

@@ -55,13 +55,17 @@ fn make_wasm() -> Result<()> {
     let out = PathBuf::from(var("OUT_DIR"));
     let builtins = compiler_builtins(&var("TARGET"))?;
     println!("cargo::rerun-if-changed={}", builtins.display());
-    let objects = extract(&builtins, &out.join("builtins"), true)?;
+    let objects_dir = out.join("builtins");
+    let objects = extract(&builtins, &objects_dir, true)?;
     let made = out.join("libsupport.a");
     let _ = std::fs::remove_file(&made);
+    // The objects by file name, from their directory: their full paths, about 400 of them,
+    // pass Windows' limit on a command line (32,767 characters).
     let status = Command::new(llvm_ar()?)
+        .current_dir(&objects_dir)
         .arg("rcs")
         .arg(&made)
-        .args(&objects)
+        .args(objects.iter().filter_map(|o| o.file_name()))
         .status()?;
     if !status.success() {
         return Err(format!("llvm-ar failed ({status})").into());

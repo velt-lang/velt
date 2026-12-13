@@ -19,7 +19,9 @@ fn documented(text: &str) -> BTreeSet<String> {
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
         rest = &rest[i + name.len()..];
-        if name != "velt_rt_" {
+        // The deleted crate's name, in a row's history ("velt_rt_wasm's with its executor"), is
+        // no symbol.
+        if name != "velt_rt_" && name != "velt_rt_wasm" {
             out.insert(name);
         }
     }
