@@ -182,7 +182,7 @@ pub(crate) struct FnSites {
     pub(crate) tdz_thrown: FxHashSet<Span>,
     /// The late `const` (by name span) each read of `tdz_thrown` (by span) is of: what a
     /// function's errors take a `ReferenceError` from (`Ctx::tdz_decls_of`).
-    pub(crate) tdz_reads: FxHashMap<Span, Span>,
+    pub(crate) tdz_reads: crate::units::codec::lazy_map::LazyMap<Span, Span>,
     /// `ReferenceError`, when this check stopped reads of more late `const`s: the next check
     /// infers its sets without what those reads threw (`throws::tdz_stops`).
     pub(super) tdz_strip: Option<DefId>,
@@ -208,7 +208,7 @@ pub(crate) struct FnSites {
     /// The same for a call through a value read from a known site.
     pub(super) indirect_sites: FxHashMap<Span, Option<TyId>>,
     /// The written type of each parameter and field, by the span of its name.
-    pub(super) written: FxHashMap<Span, Span>,
+    pub(super) written: crate::units::codec::lazy_map::LazyMap<Span, Span>,
     /// The site the value being checked is stored into (an argument's parameter, a variable's
     /// or a field's type): what a closure created there throws goes into that site only.
     pub target: Option<Span>,
@@ -242,7 +242,7 @@ pub(crate) struct FnSites {
     /// Where the body of a type alias is written, by the span of a use of the alias (`const r:
     /// Pages` with `type Pages = Record<string, Promise<string>>`): that use's sites are in the
     /// body (`Ctx::site_in`).
-    pub alias_written: FxHashMap<Span, Span>,
+    pub alias_written: crate::units::codec::lazy_map::LazyMap<Span, Span>,
     /// Async closures checked for a function type with a promise member in its result: the
     /// argument's span and the closure's (`promise_sites`).
     pub async_args: Vec<(Span, Span)>,
@@ -251,7 +251,7 @@ pub(crate) struct FnSites {
     pub closure_return: Option<Span>,
     pub closure_rejects: Vec<(Span, TyId)>,
     /// The site each closure (by its span) was created for.
-    pub(super) closure_sites: FxHashMap<Span, Span>,
+    pub(super) closure_sites: crate::units::codec::lazy_map::LazyMap<Span, Span>,
     /// The site each closure was created for by the variable of the function type it was
     /// checked against: exact where spans are shared (a signature's adapters, #3033).
     pub(super) closure_defs: FxHashMap<DefId, Span>,
