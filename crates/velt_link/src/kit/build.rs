@@ -294,7 +294,11 @@ pub(crate) fn version_script(symbols: &[StubSymbol]) -> String {
 
 /// Compile the C startup source `source` for `triple` into `out` with the C compiler `cc`
 /// ([`c_compiler`]): a freestanding object that includes no header and calls nothing but the C
-/// library and the system's DLLs. The source is written into a directory of the compile's own,
+/// library and the system's DLLs. It keeps its unwind tables (`.pdata`/`.xdata` on Windows,
+/// `.eh_frame` on Linux), which `-ffreestanding` would drop: without them Windows unwinds
+/// `mainCRTStartup`, which saves registers and moves the stack, as a leaf, so exception dispatch,
+/// debuggers and stack walks stop there, and an unwind out of a constructor through the
+/// initializer has no frame information. The source is written into a directory of the compile's own,
 /// beside `out`, so kit builds started at once from one directory (tests in parallel processes)
 /// never share a file (#4243).
 fn compile_crt(
@@ -316,6 +320,7 @@ fn compile_crt(
         "-c",
         "-O2",
         "-ffreestanding",
+        "-funwind-tables",
         "-fno-builtin",
         "-fno-stack-protector",
         "-Wall",
@@ -592,7 +597,7 @@ mod tests {
             eprintln!("note: no clang or zig; skipping");
             return;
         };
-        use object::{Object, ObjectSymbol};
+        use object::{Object, ObjectSection, ObjectSymbol};
         let root = std::env::temp_dir().join(format!("velt-kit-c-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let objects: [(&str, &str, &[&str], &[&str]); 4] = [
@@ -653,6 +658,16 @@ mod tests {
                     "{triple} {extra:?}: no `{e}` in {defined:?}"
                 );
             }
+            // Unwind tables: a `.pdata` of 12-byte entries on Windows, an `.eh_frame` on Linux.
+            let unwind = match file.format() {
+                object::BinaryFormat::Coff => ".pdata",
+                _ => ".eh_frame",
+            };
+            let size = file.section_by_name(unwind).map_or(0, |s| s.size());
+            assert!(
+                size > 0 && (unwind != ".pdata" || size % 12 == 0),
+                "{triple} {extra:?}: no unwind tables (`{unwind}` of {size} bytes)"
+            );
         }
         let _ = std::fs::remove_dir_all(&root);
     }
