@@ -112,8 +112,7 @@ pub(crate) const TOOLING: &[(&str, &[&str])] = &[
 /// velt_common's `hook_replaces` test reads the sources of the crates that emit code (a use of a
 /// runtime extern a std hook replaces) and velt_rt_wasm's (the externs' definitions), #2197.
 pub(crate) const SHARED_SOURCES: &[(&str, &[&str])] = &[
-    // velt_opt's `counted` rules test reads velt_rt_wasm's allocator exports too.
-    ("velt_rt_wasm", &["velt_common", "velt_opt"]),
+    ("velt_rt_wasm", &["velt_common"]),
     // velt_codegen_llvm's tests build their programs with velt_opt's test builders.
     ("velt_opt", &["velt_codegen_llvm", "velt_common"]),
     ("velt_sema", &["velt_common"]),

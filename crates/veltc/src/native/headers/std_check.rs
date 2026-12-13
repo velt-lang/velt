@@ -307,8 +307,10 @@ mod tests {
     #[test]
     fn only_the_runtime_s_exports_are_skipped() {
         let exports = runtime_exports();
-        assert!(exports.contains("velt_rt_alloc"));
-        assert!(exports.contains("velt_rt_realloc"));
+        // No runtime exports anything since WebAssembly allocates with wasi-libc's malloc too: the
+        // allocator's names are lowering's, which std's hooks replace.
+        assert!(exports.is_empty(), "{exports:?}");
+        assert!(!exports.contains("velt_rt_alloc"));
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));
         // The WebAssembly runtime's entry is no function std declares.

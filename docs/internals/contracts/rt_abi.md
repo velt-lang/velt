@@ -1177,11 +1177,11 @@ above), anything else through `write_f64`; `velt_opt` numrep calls `intWrite` in
 known whole number where the program has `intWrite`, else `wholeNumberWrite`).
 
 ## Memory
-| Symbol | Signature |
-|---|---|
-| `velt_rt_alloc` | `(uint64_t size, uint64_t align) -> void*` — never null for size > 0: a request it cannot satisfy stops the program with `panic: memory allocation of <size> bytes failed` (exit code 101), as does `velt_rt_realloc`. On a 32-bit target (wasm32) a size past `isize::MAX` is such a request: the 64-bit size is never truncated |
-| `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` |
-| `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` |
+| Symbol | Signature | Defined by |
+|---|---|---|
+| `velt_rt_alloc` | `(uint64_t size, uint64_t align) -> void*` — never null for size > 0: a request it cannot satisfy stops the program with `panic: memory allocation of <size> bytes failed` (exit code 101), as does `velt_rt_realloc`. On a 32-bit target (wasm32) a size past `isize::MAX` is such a request: the 64-bit size is never truncated | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
+| `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
+| `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
 
 In every build for a native target, debug or release, and under the `velt dev` JIT, every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
 functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc`, `heapRealloc`,
@@ -1206,13 +1206,12 @@ keeps the objects that don't escape, which a release `velt`'s doesn't allocate. 
 `velt_main` calls `heapStart` first, which sets mimalloc up: arenas commit memory as it is used
 (`mi_option_set_default`).
 
-Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
-instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
+Every WebAssembly build, debug or release, calls the same hooks, over wasi-libc's allocator
+instead (std/lang/hooks/heap_wasm.velt, the `wasi` and `js` variants of `#heap-c`; a JS host's
+module links wasi-libc's `libc.a` for it): `malloc` for an
 alignment of 8 or less, `aligned_alloc` above it, `calloc` for `heapAllocZeroed`, `realloc` for
 growth of a block aligned to 8 or less (a larger alignment allocates, copies and frees), and `free`.
-A size past 2^31 - 1 is refused there and stops the program as above. velt_rt_wasm's Rust
-allocates through the same functions (Rust's global allocator on wasm32-wasip1), so blocks move
-both ways there too. A JS host's module (`wasm32-unknown-unknown`) keeps the runtime's functions.
+A size past 2^31 - 1 is refused there and stops the program as above.
 
 An allocation of a constant size and a free call the hook itself, inlined. An allocation of a
 run-time size (an array buffer) and growth call a wrapper of the hook instead, `velt.heap.alloc`
@@ -1240,9 +1239,8 @@ calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A debug `velt` compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
 every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
-too. A JS host
-keeps calling the runtime's functions, and so do WASI's prebuilt objects and a wasm32-wasip1
-build with `VELT_HEAP_HOOKS=0`. A toolchain ships the objects its builds take, in
+too. Every WebAssembly build, WASI's or a JS host's, calls them over wasi-libc's `malloc`, its
+prebuilt objects included. A toolchain ships the objects its builds take, in
 `lib/hooks/<target>` (veltc's std_cache/shipped.rs).
 
 An array buffer (generated code's `T[]`) has its element's alignment, or 128 bytes when the

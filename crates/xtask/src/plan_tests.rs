@@ -531,12 +531,9 @@ fn a_code_change_in_the_same_crate_outweighs_comment_only_files() {
 /// A comment edit in the runtime runs the tests of the crates that compile its sources too.
 #[test]
 fn a_comment_only_runtime_change_runs_the_runtime_crates_tests() {
-    let paths = vec!["crates/velt_rt_wasm/src/mem.rs".to_string()];
+    let paths = vec!["crates/velt_rt_wasm/src/lib.rs".to_string()];
     let p = Plan::for_changes(&graph(), &paths, &paths.iter().cloned().collect());
-    assert_eq!(
-        p.packages,
-        set(&["velt_common", "velt_opt", "velt_rt_wasm"])
-    );
+    assert_eq!(p.packages, set(&["velt_common", "velt_rt_wasm"]));
     assert_eq!(p.goldens, Goldens::None);
     assert_eq!(p.other_os, None);
 }
@@ -545,7 +542,6 @@ fn a_comment_only_runtime_change_runs_the_runtime_crates_tests() {
 fn crates_reading_other_crates_sources_run_with_them() {
     let p = plan(&["crates/velt_rt_wasm/src/lib.rs"]);
     assert!(p.packages.contains("velt_common"), "{:?}", p.packages);
-    assert!(p.packages.contains("velt_opt"), "{:?}", p.packages);
 }
 
 #[test]

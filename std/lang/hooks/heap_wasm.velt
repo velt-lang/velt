@@ -1,9 +1,7 @@
-// velt/lang/hooks (internal): the C allocator under std's heap hooks (heap.velt) under WASI, the
-// `wasi` variant of `#heap-c` (std/imports.velt): wasi-libc's `malloc` (docs/internals/design/
-// wasi-libc.md). velt_rt_wasm's Rust allocates through the same functions (Rust's global
-// allocator on wasm32-wasip1 is the C library's), so a block from either side is freed by the
-// other, as Rust's own `System` allocator does: `malloc` for an alignment of 8 or less,
-// `aligned_alloc` above it, `free` for both.
+// velt/lang/hooks (internal): the C allocator under std's heap hooks (heap.velt) on WebAssembly,
+// the `wasi` and `js` variants of `#heap-c` (std/imports.velt): wasi-libc's (docs/internals/design/
+// wasi-libc.md), which a JS host's module links for it too. `malloc` for an alignment of 8 or
+// less, `aligned_alloc` above it, `free` for both.
 
 import { Ptr } from "velt/ffi/ptr";
 import { inline } from "velt/lang/intrinsics";
@@ -20,11 +18,11 @@ declare c("c") function memcpy$heap(
 ): Ptr<u8> | null;
 declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
 
-/** The alignment of every `malloc` block on wasm32 (Rust's `MIN_ALIGN` there). */
+/** The alignment of every `malloc` block on wasm32. */
 const MIN_ALIGN: u64 = 8;
 
 /**
- * The most bytes a block holds on wasm32, 2^31 - 1 (Rust's `isize::MAX`): generated code computes
+ * The most bytes a block holds on wasm32, 2^31 - 1: generated code computes
  * sizes in 64 bits, and a larger one cast to the 32-bit `usize` would ask for a block too small
  * (2^32 + 8 bytes for `Array.from({ length: 2 ** 29 + 1 }, f)` is 8), so it is refused here.
  */
