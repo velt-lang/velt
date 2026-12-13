@@ -354,14 +354,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         f: DefId(0),
         first: cx.object_copies.dyn_sources.len(),
         sources: vec![],
-        reflect_has: (cx.prelude_adt("Reflect").and_then(|d| cx.adt(d)))
-            .and_then(|a| {
-                (a.methods.get(&crate::defs::static_key("has")))
-                    .or_else(|| a.methods.get("has"))
-                    .copied()
-            })
-            .filter(|m| m.is_static)
-            .map(|m| m.def),
+        keyed: crate::copy_flow::key_readers(cx),
         in_keys: cx.object_copies.in_keys.clone(),
         key_at: FxHashMap::default(),
         listers: identity::listers(cx),

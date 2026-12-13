@@ -105,11 +105,8 @@ pub(super) fn look_words(
         Seen::FromDynamic => format!("converts a dynamic value to {a} `{shown}`"),
         Seen::Dynamic(_) => format!("converts {a} `{shown}` to a dynamic type"),
         Seen::Spread(_) => format!("spreads {a} `{shown}`"),
-        Seen::In(i) => format!(
-            "tests {a} `{shown}` for \"{}\" with `in`",
-            in_keys[i as usize]
-        ),
-        Seen::InAny => format!("tests {a} `{shown}` with `in` for a key known only at run time"),
+        Seen::In(i) => format!("tests {a} `{shown}` for key \"{}\"", in_keys[i as usize]),
+        Seen::InAny => format!("tests {a} `{shown}` for a key known only at run time"),
         Seen::Read(i) => format!("reads \"{}\" of {a} `{shown}`", in_keys[i as usize]),
         Seen::ReadAny => format!("reads {a} `{shown}` at a key known only at run time"),
     };

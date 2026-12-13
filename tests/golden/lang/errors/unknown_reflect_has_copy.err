@@ -1,1 +1,1 @@
-unknown_reflect_has_copy.velt:10:14: error: a value of type `B` converts to `A` by copying its fields, and this program tests an `any` for "y" with `in`: the copy lacks the original's other fields, which Node would find
+unknown_reflect_has_copy.velt:10:14: error: a value of type `B` converts to `A` by copying its fields, and this program tests an `any` for key "y": the copy lacks the original's other fields, which Node would find

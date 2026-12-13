@@ -1,0 +1,13 @@
+// `Reflect.get(x, "y")` of an `any` holding an `A` made by copying a `B`'s fields: the copy
+// has no "y" (Node reads 2).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+const v = Reflect.get(x, "y") as number | undefined;
+console.log(v);

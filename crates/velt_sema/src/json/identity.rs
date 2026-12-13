@@ -26,8 +26,9 @@ pub(super) struct Looks<'a> {
     pub first: usize,
     /// Where the value of each dynamic conversion seen may come from (`Seen::Dynamic`).
     pub sources: Vec<Vec<Store>>,
-    /// The prelude's `Reflect.has`.
-    pub reflect_has: Option<DefId>,
+    /// The functions that test (`false`) or read (`true`) key argument 1 of their dynamic
+    /// argument 0: `Reflect.has`, `Reflect.get` and the hooks of `Object.hasOwn` of an `any`.
+    pub keyed: Vec<(DefId, bool)>,
     /// `Copies::in_keys`, with the keys tested here added (`Seen::In`).
     pub in_keys: Vec<String>,
     /// The index of each of `in_keys`, filled as keys are looked up.
@@ -85,13 +86,16 @@ impl Looks<'_> {
                     }
                 }
             }
+            // `Reflect.has(x, k)` and `Object.hasOwn(x, k)` test the key as `k in x` does;
+            // `Reflect.get(x, k)` reads it as `x[k]` does.
             E::Call {
                 callee: Callee::Def(d, _),
                 args,
-            } if self.reflect_has == Some(*d) => {
+            } if self.keyed.iter().any(|f| f.0 == *d) => {
+                let read = self.keyed.iter().any(|f| f.0 == *d && f.1);
                 if let [o, k, ..] = &args[..] {
                     if let Some(x) = self.looked_at(o, e.span) {
-                        self.in_look(direct, (x.ty, k), e.span, false);
+                        self.in_look(direct, (x.ty, k), e.span, read);
                     }
                 }
             }
@@ -196,7 +200,14 @@ impl Looks<'_> {
         span: Span,
         read: bool,
     ) {
-        let k = self.boxed(k).unwrap_or(unshared(k));
+        let mut k = self.boxed(k).unwrap_or(unshared(k));
+        // A key passed as a union member (`Object.hasOwn`'s `string | symbol`): the member.
+        while let E::Variant { args, .. } = &k.kind {
+            match &args[..] {
+                [m] => k = unshared(m),
+                _ => break,
+            }
+        }
         let how = match &k.kind {
             E::Lit(Lit::Str(s)) => {
                 let i = self.key_index(s);

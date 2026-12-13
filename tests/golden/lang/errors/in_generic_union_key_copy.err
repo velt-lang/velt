@@ -1,1 +1,1 @@
-in_generic_union_key_copy.velt:16:18: error: a value of type `B` converts to `A` by copying its fields, and this program tests an `A | C` with `in` for a key known only at run time: the copy lacks the original's other fields, which Node would find
+in_generic_union_key_copy.velt:16:18: error: a value of type `B` converts to `A` by copying its fields, and this program tests an `A | C` for a key known only at run time: the copy lacks the original's other fields, which Node would find
