@@ -11,7 +11,7 @@ import { IoResult } from "velt/native/result";
 import { hookCall } from "velt/lang/intrinsics";
 import * as fa from "velt/net/fd_addr";
 
-export async function velt_rt_dns_lookup(host: string): Promise<IoResult<string[]>> {
+export async function dnsLookup(host: string): Promise<IoResult<string[]>> {
   if (!hookCall("sched_io_supported") || !hookCall("sched_blocking_supported")) {
     return fa.addressesOf(host);
   }

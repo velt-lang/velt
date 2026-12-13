@@ -175,7 +175,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
   most the core count; `1`: no split).
   `--emit obj` always writes one object and removes none. The object defines `velt_main` and no C
-  `main` (crates/velt_rt/NATIVE_LIBS.md says how to link it).
+  `main` (crates/velt_support/NATIVE_LIBS.md says how to link it).
 - **CPU**: `--cpu <name>` (`velt build`, `run`, `test`, `dev --exe`), else
   `$VELT_CPU`, else the root package's `build.cpu`, reaches both backends as
   `CodegenOptions::cpu` (`commands::cpu::resolve_cpu`). Names: `baseline` (alias `x86-64`),
@@ -200,7 +200,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   (`$VELT_LLVM_BIN`, else rustup's `llvm-tools`, `PATH` or Homebrew's LLVM, else, unless
   `$VELT_LLVM_BIN` is set, the clang of the pinned zig, downloaded on first use),
   `wasm-ld` (`$VELT_LINKER`, the bundled lld, rustup's `rust-lld`, `wasm-ld` on PATH) and
-  `libvelt_rt_wasm.a` (`$VELT_RT_LIB`, else cargo's `target/<triple>/<profile>/`, else
+  velt_support's `libvelt_support.a` (`$VELT_RT_LIB`, else cargo's `target/<triple>/<profile>/`, else
   `<prefix>/lib/<triple>/`, where a release ships the `wasm32-unknown-unknown` one, else, for
   WASI, `<prefix>/lib/targets/wasm32-wasip1/`, the target pack `velt target add wasm32-wasip1`
   installs). WASI builds also need wasi-libc (`$VELT_WASI_SYSROOT`, else beside the runtime, where
@@ -231,7 +231,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `200 application/wasm` or `422` diagnostics text with paths as `main.velt`; another method on
   that path → `405`) and run in the browser (Web Worker + `velt_web.mjs`). Only `velt/…` imports
   are accepted (a relative or package import would let a visitor read the server's files through
-  the diagnostics' source excerpts). Needs the browser runtime (`cargo build -p velt_rt_wasm
+  the diagnostics' source excerpts). Needs velt_support's archive for the browser (`cargo build -p velt_support
   --target wasm32-unknown-unknown`).
 - `doc`: HTML API docs from exported items, their public members,
   their signatures as written and the doc comment right above each declaration: a JSDoc
@@ -422,13 +422,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   stderr, then the check and lint of the result as without `--fix`. JSON: the report of the
   result with `"fixed": {"fixes", "files", "undone": [string]}`. Not with `--std`; any other
   `--fix=<mode>` is an error.
-- Linking: debug builds (no `--release`) link the runtime as a
-  shared library (`libvelt_rt_shared.so` / `.dylib`, `velt_rt_shared.dll` + `.dll.lib`) found
-  next to `velt`, its parent directory or `<prefix>/lib`, with an rpath to it (Windows: the DLL is
-  copied next to the executable), plus a generated `<stem>.entry.<o|obj>` holding `main`.
-  Release builds, `$VELT_RT_LIB` and `$VELT_RT_LINK=static` link `velt_support`'s archive
-  (`libvelt_support.a` / `velt_support.lib`: mimalloc and compiler helpers); so do debug
-  builds when no shared runtime is installed. The linker: the bundled lld
+- Linking: a program links `velt_support`'s archive (`libvelt_support.a` / `velt_support.lib`:
+  mimalloc and compiler helpers), found at `$VELT_RT_LIB`, next to `velt`, its parent directory or
+  `<prefix>/lib`, plus a generated `<stem>.entry.<o|obj>` holding `main`. The linker: the bundled lld
   (`<prefix>/lib/velt/lld[.exe]`, in a checkout the Rust toolchain's `rust-lld`) with the
   target's link kit (`<prefix>/lib/targets/<triple>/`, `kit.stamp` of the current format) when
   both exist, else the system linker (`link.exe` / `cc`); `$VELT_LINKER=bundled` makes a missing
@@ -986,9 +982,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (a token for every registry server,
     overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
     for `https://` registries).
-  - `VELT_RT_LIB` (runtime lib), `VELT_RT_LINK` (`static`: no shared runtime in debug builds),
-    `VELT_LINKER` (`bundled`, `system`, or a linker program), `VELT_HEAP_HOOKS` (`0`:
-    wasm32-wasip1 builds allocate through the runtime's allocator instead of wasi-libc's).
+  - `VELT_RT_LIB` (the archive programs link),
+    `VELT_LINKER` (`bundled`, `system`, or a linker program).
   - `VELT_CLANG` (clang for the LLVM backend), `VELT_CLANG_PROBE_LIMIT_MS` (how long a clang gets
     to answer `--version` or the small compile, default 30000: for tests of a clang that hangs),
     `VELT_LLVM_OPT` (clang `-O` level of release builds, default 3), `VELT_CODEGEN_UNITS` (codegen

@@ -321,7 +321,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let target = "wasm32-wasip1";
         let files = [
-            ("wasm32-wasip1/libvelt_rt_wasm.a", b"!<arch>\n".as_slice()),
+            ("wasm32-wasip1/libvelt_support.a", b"!<arch>\n".as_slice()),
             ("wasm32-wasip1/crt1-command.o", b"\0asm".as_slice()),
             ("wasm32-wasip1/libc.a", b"!<arch>\n".as_slice()),
         ];

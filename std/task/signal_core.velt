@@ -21,8 +21,8 @@
 import { fnAddress, inline, noInline, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
 import * as m from "velt/lang/hooks/sched_mem";
 
-declare function velt_rt_keep_alive_acquire();
-declare function velt_rt_keep_alive_release();
+declare function velt_sched_keep_alive_acquire();
+declare function velt_sched_keep_alive_release();
 
 // A signal: its spin lock (a u32), whether it is aborted, its references, the first wait linked
 // into it, the first link to a signal derived from it (`AbortSignal.any`), its own links to the
@@ -160,7 +160,7 @@ function waitPoll(f: usize, cx: usize): u32 {
   }
   if (m.ld(f + W_TIMED) !== 0 && m.ld(f + W_KEPT) === 0) {
     m.st(f + W_KEPT, 1);
-    velt_rt_keep_alive_acquire();
+    velt_sched_keep_alive_acquire();
   }
   return 0;
 }
@@ -198,7 +198,7 @@ function unlinkLocked(f: usize, s: usize): void {
 function unkeep(f: usize): void {
   if (m.ld(f + W_KEPT) !== 0) {
     m.st(f + W_KEPT, 0);
-    velt_rt_keep_alive_release();
+    velt_sched_keep_alive_release();
   }
 }
 

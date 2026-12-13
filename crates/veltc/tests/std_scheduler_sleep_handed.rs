@@ -11,11 +11,10 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use no_window::command;
-use sched_workers_support::{has_threads, manifest};
+use sched_workers_support::has_threads;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod sched_workers_support;
 mod test_dir;
 
@@ -119,7 +118,6 @@ fn a_sleep_awaited_on_another_worker_moves_to_it() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "pinned_poll", PINNED_POLL);
     check(&exe, "4", 10, "awaited on worker 2\n");
@@ -134,7 +132,6 @@ fn a_sleep_dropped_on_another_worker_leaves_its_block() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "pinned_drop", PINNED_DROP);
     check(&exe, "4", 10, "dropped on worker 2\n");
@@ -150,7 +147,6 @@ fn a_sleep_awaited_from_three_tasks_on_other_workers_wakes_them_all() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "pinned_three", PINNED_THREE);
     check(&exe, "4", 10, "awaited on workers 2 2 0\n");
@@ -167,7 +163,6 @@ fn handed_on_sleeps_fire_under_offers() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     for (name, src) in [
         ("handed_user", HANDED_USER),
@@ -189,7 +184,6 @@ fn a_handed_sleep_dropped_after_its_request_is_freed_once() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "handed_drop", HANDED_DROP);
     check(&exe, "4", 4, "done 1000\n");
@@ -206,7 +200,6 @@ fn a_sleep_asked_of_a_busy_worker_past_its_deadline_is_given_up_at_its_park() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "busy_holder", BUSY_HOLDER);
     check(&exe, "4", 4, "awaited on worker 2: 40\n");
@@ -227,7 +220,6 @@ fn a_sleep_does_not_take_a_new_task_at_its_first_tasks_address_for_its_owner() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let src = BUSY_HOLDER.replace("i < 40", "i < 150");
     assert!(src.contains("i < 150"));

@@ -40,8 +40,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Before any string can be freed: the runtime's position cache reads std's epoch.
         lw.register_statics();
         // Before the first block: std's allocator sets mimalloc up, and its checking variant
-        // reads its variables (`LowerOptions::heap_checks`). Every native build with the hooks:
-        // one that links the shared runtime has a mimalloc of its own.
+        // reads its variables (`LowerOptions::heap_checks`). Every native build with the hooks.
         if lw.cx.heap_hooks && native {
             hooks::heap_start(&mut lw).emit(&mut lw);
         }
@@ -344,7 +343,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.report_uncaught_with(|lw, buf| lw.push_text(buf, text));
     }
 
-    fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
+    pub(super) fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
         hooks::uncaught_report(self).emit(self);

@@ -303,8 +303,8 @@ fn trunc_i64_folds_only_in_range() {
 fn intrinsics_on_constants_fold_through_locals() {
     // x = 16.0; r = math.sqrt(x); y = math.clz32(1); return r
     let mut pb = ProgramBuilder::new();
-    pb.ext("velt_rt_math_sqrt", &[Ty::F64], Ty::F64, false);
-    pb.ext("velt_rt_math_clz32", &[Ty::I32], Ty::I32, false);
+    pb.ext("velt_math_sqrt", &[Ty::F64], Ty::F64, false);
+    pb.ext("velt_math_clz32", &[Ty::I32], Ty::I32, false);
     let mut fb = FuncBuilder::export("f", &[], Ty::F64);
     let (x, r, y) = (fb.local(Ty::F64), fb.local(Ty::F64), fb.local(Ty::I32));
     let b = fb.block();

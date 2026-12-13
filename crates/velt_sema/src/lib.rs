@@ -80,6 +80,7 @@ mod fn_hiding;
 mod fn_types;
 mod freezable;
 mod fresh_returns;
+mod frozen_reach;
 pub mod generated;
 mod generating;
 mod generic_arrows;
@@ -145,6 +146,7 @@ mod object_assigns;
 mod object_call_on;
 mod object_copies;
 mod object_ifaces;
+mod object_view_demand;
 mod object_views;
 mod object_widen;
 mod options;
@@ -193,6 +195,8 @@ mod unique_symbols;
 mod units;
 mod utility_partial;
 mod utility_types;
+mod view_classes;
+mod view_refusal;
 mod visit;
 mod visit_ref;
 mod void_fields;
@@ -215,6 +219,7 @@ pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
+pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
 pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
@@ -649,6 +654,8 @@ fn check_renaming(
                 rewrite_diags(&mut cx);
             }
         }
+        // A round of the app's stage starts from std's unit, not fresh: it takes them too.
+        cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));

@@ -35,7 +35,7 @@ for v in base head; do
   rm -rf "$W/$v-src"; mkdir -p "$W/$v-src"
   git -C "$ROOT" archive "$ref" | tar -x -C "$W/$v-src"
   (cd "$W/$v-src" && CARGO_TARGET_DIR=$W/target-$v cargo build --release -q -p veltc --bin velt &&
-    CARGO_TARGET_DIR=$W/target-$v cargo build --release -q -p velt_rt -p velt_rt_shared)
+    CARGO_TARGET_DIR=$W/target-$v cargo build --release -q $(ls -d crates/velt_rt crates/velt_rt_shared crates/velt_support 2>/dev/null | sed 's|/*$||; s|.*/|-p |'))
   for p in fair lms; do
     VELT_STD=$W/$v-src/std VELT_BUILD_CACHE=$W/cache-$v "$W/target-$v/release/velt" build --release \
       "$R/$p.velt" -o "$R/$p.$v"
