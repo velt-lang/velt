@@ -10,6 +10,6 @@ import { hookCall } from "velt/lang/intrinsics";
 // arrive in the middle of a check (velt_loader std_index's (a1) rule): it is loaded with this.
 import "velt/encoding/errors";
 
-export async function velt_rt_dns_lookup(host: string): Promise<IoResult<string[]>> {
+export async function dnsLookup(host: string): Promise<IoResult<string[]>> {
   return await hookCall("sched_dns_lookup", host);
 }

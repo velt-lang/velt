@@ -294,9 +294,11 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_base = cx.defs.len() as u32;
 }
 
-/// A check with std's unreached modules as stubs (`CheckOptions::std_stubs`) that could not be
-/// served from disk: [`crate::take_stubs_refused`] tells the driver, which checks again with
-/// every std module. One check at a time per process uses stubs (the driver's).
+/// A check by units that std's unit can't serve: one with std's unreached modules as stubs
+/// (`CheckOptions::std_stubs`) that could not be served from disk, or a program a check by units
+/// refuses (`get message()` on an error class). [`crate::take_stubs_refused`] tells the driver,
+/// which checks the program again whole-program, or with every std module when it makes std's
+/// unit. One check by units at a time per process (the driver's).
 static STUBS_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The import specifiers each module of the program's own load resolved, by module path: given
@@ -327,15 +329,16 @@ pub(crate) fn program_load() -> Option<std::sync::Arc<ProgramLoad>> {
         .clone()
 }
 
-/// Refuse this check with stubs of std's modules, for `why`.
+/// Refuse this check by units, for `why`.
 pub(crate) fn refuse_stubs(why: &str) {
-    eprintln!("velt-units: std loaded whole: {why}");
+    eprintln!("velt-units: std's unit can't serve this check: {why}");
     STUBS_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Was the last check with stubs of std's modules (`CheckOptions::std_stubs`) refused, for want
-/// of std's unit or its facts on disk ([`refuse_stubs`])? Then nothing it gave is the program's,
-/// and the driver checks again with every std module. Clears the answer.
+/// Was the last check by units refused ([`refuse_stubs`]): with stubs of std's modules
+/// (`CheckOptions::std_stubs`), for want of std's unit or its facts on disk, or for what the
+/// program does? Then nothing it gave is the program's, and the driver checks it again. Clears
+/// the answer.
 pub fn take_stubs_refused() -> bool {
     STUBS_REFUSED.swap(false, std::sync::atomic::Ordering::SeqCst)
 }

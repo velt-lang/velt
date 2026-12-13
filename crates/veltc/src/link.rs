@@ -1,6 +1,5 @@
-//! The link step of `velt build`: program objects → executable. Picks how the runtime is linked
-//! (debug builds: the shared runtime when it is installed, so a link takes milliseconds; release
-//! builds and `$VELT_RT_LIB`: the static one) and skips the link entirely when its inputs are
+//! The link step of `velt build`: program objects → executable. Links them with
+//! velt_support's archive and skips the link entirely when its inputs are
 //! unchanged since the last link of the same executable (a stamp file beside it), so `velt run`
 //! twice in a row links once. The linker writes a temporary file beside the executable, which is
 //! then renamed into place: a program started from the executable's path while it is linked
@@ -25,40 +24,28 @@ pub fn link_executable(
     target: &str,
     program_objects: &[PathBuf],
     exe: &Path,
-    release: bool,
     strip_debug: bool,
     native: &[velt_link::NativeLink],
     c_libs: &[String],
 ) -> Result<Linked, String> {
-    let shared = if release {
-        None
-    } else {
-        velt_link::find_shared_runtime_lib(target)
-    };
-    let runtime_lib = match shared {
-        Some(lib) => lib,
-        None => velt_link::find_runtime_lib(target)?,
-    };
+    let runtime_lib = velt_link::find_runtime_lib(target)?;
     let object = program_objects
         .first()
         .ok_or("ICE: linking a program without objects")?;
     let mut objects = program_objects.to_vec();
-    // The C `main`, which calls `velt_main`: in no runtime, static or shared (#2196 M3).
+    // The C `main`, which calls `velt_main`.
     if !target.starts_with("wasm") {
         let bytes = velt_codegen_cl::emit_entry_object(target)?;
         let entry = entry_object_path(object);
         write_if_changed(&entry, &bytes)?;
         objects.push(entry);
     }
-    let helpers = helpers_lib(target, &runtime_lib, || {
-        velt_link::find_runtime_lib(target).ok()
-    });
     let stamp_path = stamp_path(exe);
     let linker = velt_link::linker_identity(target);
     let key = link_key(
         target,
         &objects,
-        (&runtime_lib, helpers.as_deref()),
+        &runtime_lib,
         strip_debug,
         (native, c_libs),
         &linker,
@@ -77,7 +64,6 @@ pub fn link_executable(
         release: strip_debug,
         native,
         c_libs,
-        helpers_lib: helpers.as_deref(),
     })
     .and_then(|()| {
         replace(&tmp, exe).map_err(|e| format!("cannot write `{}`: {e}", exe.display()))
@@ -89,26 +75,6 @@ pub fn link_executable(
     // Best effort: without a stamp the next build just links again.
     let _ = std::fs::write(&stamp_path, stamp(&key, exe));
     Ok(Linked::Linked)
-}
-
-/// The archive a link of `runtime_lib` for `target` takes what the shared runtime keeps to itself
-/// from (`velt_link::LinkRequest::helpers_lib`): the static runtime (`static_runtime` finds it),
-/// for a link against the shared runtime. Its mimalloc, which std's heap hooks call
-/// (std/lang/hooks/heap.velt, every native build: driver/heap_hooks.rs), and on arm64 Linux the
-/// outline-atomics helpers LLVM's code calls: the shared runtime exports neither, and the bundled
-/// linker's kit has no libgcc archive, so without it a debug build that links LLVM-compiled
-/// objects (prebuilt hook modules, the std cache's) fails with undefined `__aarch64_*` symbols
-/// (#3315). `None` for a link of the static runtime, and where no static runtime is installed.
-fn helpers_lib(
-    target: &str,
-    runtime_lib: &Path,
-    static_runtime: impl FnOnce() -> Option<PathBuf>,
-) -> Option<PathBuf> {
-    if velt_link::is_shared_runtime_lib(runtime_lib, target) {
-        static_runtime()
-    } else {
-        None
-    }
 }
 
 /// `<dir>/<stem>.link-<pid>-<n>` beside `<dir>/<stem>.<ext>`: where the linker writes `exe`
@@ -191,13 +157,13 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Hash of everything the link reads or is configured by: target, settings, object contents, the
-/// runtime library, its helpers archive ([`helpers_lib`]) and native libraries (path, size,
+/// archive and native libraries (path, size,
 /// modification time) and the linker ([`velt_link::linker_identity`]: the bundled lld and kit,
 /// or `$VELT_LINKER`).
 fn link_key(
     target: &str,
     objects: &[PathBuf],
-    (runtime_lib, helpers): (&Path, Option<&Path>),
+    runtime_lib: &Path,
     strip_debug: bool,
     (native, c_libs): (&[velt_link::NativeLink], &[String]),
     linker: &str,
@@ -209,8 +175,6 @@ fn link_key(
     }
     runtime_lib.hash(&mut h);
     file_stamp(runtime_lib).hash(&mut h);
-    helpers.hash(&mut h);
-    helpers.and_then(file_stamp).hash(&mut h);
     for n in native {
         for file in [
             Some(&n.shared),
@@ -278,60 +242,23 @@ mod tests {
         std::fs::write(&rt, b"runtime").unwrap();
         let objs = [obj.clone()];
         const NONE: (&[velt_link::NativeLink], &[String]) = (&[], &[]);
-        let key = link_key("t", &objs, (&rt, None), false, NONE, "L");
-        assert_eq!(key, link_key("t", &objs, (&rt, None), false, NONE, "L"));
-        assert_ne!(key, link_key("t", &objs, (&rt, None), true, NONE, "L"));
-        assert_ne!(key, link_key("u", &objs, (&rt, None), false, NONE, "L"));
+        let key = link_key("t", &objs, &rt, false, NONE, "L");
+        assert_eq!(key, link_key("t", &objs, &rt, false, NONE, "L"));
+        assert_ne!(key, link_key("t", &objs, &rt, true, NONE, "L"));
+        assert_ne!(key, link_key("u", &objs, &rt, false, NONE, "L"));
         let native = [velt_link::NativeLink {
             shared: rt.clone(),
             import_lib: None,
             static_obj: None,
         }];
-        assert_ne!(
-            key,
-            link_key("t", &objs, (&rt, None), false, (&native, &[]), "L")
-        );
+        assert_ne!(key, link_key("t", &objs, &rt, false, (&native, &[]), "L"));
         // Another C library (`native.c`) links again.
         let sqlite = ["-lsqlite3".to_string()];
-        assert_ne!(
-            key,
-            link_key("t", &objs, (&rt, None), false, (&[], &sqlite), "L")
-        );
+        assert_ne!(key, link_key("t", &objs, &rt, false, (&[], &sqlite), "L"));
         // Another linker (bundled ↔ system, another kit) links again.
-        assert_ne!(key, link_key("t", &objs, (&rt, None), false, NONE, "M"));
-        // The helpers archive is an input too.
-        assert_ne!(
-            key,
-            link_key("t", &objs, (&rt, Some(&rt)), false, NONE, "L")
-        );
+        assert_ne!(key, link_key("t", &objs, &rt, false, NONE, "M"));
         std::fs::write(&obj, b"two").unwrap();
-        assert_ne!(key, link_key("t", &objs, (&rt, None), false, NONE, "L"));
-    }
-
-    /// A link against the shared runtime gets the static runtime as its helpers archive: for
-    /// mimalloc's functions, which std's heap hooks call, on every target, and the outline-atomics
-    /// helpers where LLVM's code calls them (arm64 Linux, #3315: such a debug link of a prebuilt
-    /// hook object failed with undefined `__aarch64_cas4_acq`).
-    #[test]
-    fn links_against_the_shared_runtime_get_the_static_one_last() {
-        let archive = || Some(PathBuf::from("/t/libvelt_support.a"));
-        for (target, shared) in [
-            ("aarch64-unknown-linux-gnu", "/t/libvelt_rt_shared.so"),
-            ("x86_64-unknown-linux-gnu", "/t/libvelt_rt_shared.so"),
-            ("aarch64-apple-darwin", "/t/libvelt_rt_shared.dylib"),
-            ("x86_64-pc-windows-msvc", "C:/t/velt_rt_shared.dll.lib"),
-        ] {
-            assert_eq!(helpers_lib(target, Path::new(shared), archive), archive());
-            // No static runtime installed: the link is as before.
-            assert_eq!(helpers_lib(target, Path::new(shared), || None), None);
-        }
-        // The static runtime has mimalloc and the helpers itself.
-        let never = || -> Option<PathBuf> { panic!("no archive is looked up") };
-        let arm = "aarch64-unknown-linux-gnu";
-        assert_eq!(
-            helpers_lib(arm, Path::new("/t/libvelt_support.a"), never),
-            None
-        );
+        assert_ne!(key, link_key("t", &objs, &rt, false, NONE, "L"));
     }
 
     #[test]

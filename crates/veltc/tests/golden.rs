@@ -103,7 +103,6 @@ use golden_skip::Checked;
 mod known_failing;
 mod no_window;
 mod process_tree;
-mod runtime_support;
 mod timed_output;
 
 fn root() -> PathBuf {
@@ -143,7 +142,6 @@ fn norm(s: &str) -> String {
 fn golden() {
     let root = root();
     // The runtime staticlib must exist next to the velt binary before we can link anything.
-    runtime_support::build_native_runtime(&root);
 
     let velt = env!("CARGO_BIN_EXE_velt");
     let filters = name_filters();
@@ -871,7 +869,6 @@ fn killing_a_run_kills_the_program_it_started() {
     use std::io::{BufRead, BufReader, Read};
     use std::process::Stdio;
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let work = std::env::var_os("VELT_GOLDEN_WORK")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/golden-work"))

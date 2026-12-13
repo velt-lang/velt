@@ -6,6 +6,7 @@
 // for them. Here the test's own thread stands in for the monitor (a bare I/O block installed for
 // the turn), on the worker it runs on, which is not in its reactor meanwhile.
 import { describe, expect, it } from "velt/test";
+import * as bd from "velt/lang/hooks/sched_budget";
 import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
@@ -67,21 +68,30 @@ describe("the monitor's turn of a worker's reactor", () => {
     const s = tb.enter(x);
     wr.append(s, fio.addressOf(chunk, 0), 4096);
     tb.leave(s);
-    // The reader takes everything: x is writable again, an event in this worker's reactor.
+    // The reader takes everything: x is writable again, an event in this worker's reactor. On
+    // Windows the loopback hands the bytes over after the sends returned, so a read may find
+    // nothing yet while some are still on their way: it reads until all came (at most 10 s).
+    const until = Date.now() + 10000;
     let got: u64 = 0;
-    while (true) {
+    while (got < sent && Date.now() < until) {
+      // A budget of its own for each read (sched_budget.velt): this poll reads on and on.
+      bd.refill();
       const k = fio.tryReadInto(y, chunk, 0, chunk.length as u64);
       expect(k.code).toBe(0);
-      if (k.value <= 0) {
-        break;
+      if (k.value > 0) {
+        got += k.value as u64;
       }
-      got += k.value as u64;
     }
     expect(got).toBe(sent);
-    // The monitor's turn (sched_monitor.velt `rescueOf`), from a thread with no reactor.
+    // The monitor's turn (sched_monitor.velt `rescueOf`), from a thread with no reactor. Windows'
+    // poll reports the room to write after the reads, through the completion port: a turn that
+    // finds nothing yet is taken again (at most 10 s).
     const own = io.io();
     io.openBare();
     io.turnFor(own);
+    while (!io.anyDue(own) && Date.now() < until) {
+      io.turnFor(own);
+    }
     io.installHere(own);
     expect(io.anyDue(own)).toBe(true);
     // The worker's wait ends at once: it sends what is due after it.

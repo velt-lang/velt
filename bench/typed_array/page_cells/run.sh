@@ -19,7 +19,7 @@ TARGET=$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT/Carg
   python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["target_directory"])')
 OUT="$TARGET/bench-page-cells"
 mkdir -p "$OUT"
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 for v in dataview subarray flat bytes; do
   "$TARGET/release/velt" build --release --backend llvm "$HERE/$v.velt" -o "$OUT/$v"
 done

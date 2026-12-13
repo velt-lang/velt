@@ -680,6 +680,7 @@ fn check_on_disk_with(
         .current_dir(dir.path())
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
+        .env("VELT_UNITS_MAKE", "1")
         .env_remove("VELT_UNITS_FREEZE");
     for (name, value) in env {
         cmd.env(name, value);
@@ -781,7 +782,7 @@ fn std_s_unit_on_disk_does_not_depend_on_the_build_cache() {
             .env("VELT_BUILD_CACHE", &cache)
             .env_remove("VELT_UNITS_FREEZE");
         match disk {
-            Some(d) => cmd.env("VELT_UNITS_DISK", d),
+            Some(d) => cmd.env("VELT_UNITS_DISK", d).env("VELT_UNITS_MAKE", "1"),
             None => cmd.env_remove("VELT_UNITS_DISK"),
         };
         cmd.output().unwrap()
@@ -928,10 +929,10 @@ fn std_s_unit_on_disk_is_the_same_whatever_program_saved_it() {
 
 /// `get message()` on a class extending `Error` (#3792): a whole-program check reads every
 /// `message` of an error through it, but a check by units checks std's bodies (`toString`,
-/// `stack`) before the program's classes are known, so both modes refuse it rather than give
-/// those reads another answer.
+/// `stack`) before the program's classes are known. So std's unit can't serve such a program,
+/// which a check by units checks whole-program instead: accepted, as without `VELT_UNITS`.
 #[test]
-fn a_get_message_override_of_error_is_refused_by_units() {
+fn a_get_message_override_of_error_is_checked_whole_program_by_units() {
     let src = "class E extends Error {\n  get message(): string {\n    return \"g\";\n  }\n}\nconsole.log(String(new E()));\n";
     let whole = check_in(None, src);
     assert!(
@@ -942,16 +943,9 @@ fn a_get_message_override_of_error_is_refused_by_units() {
     for units in ["1", "2"] {
         let out = check_in(Some(units), src);
         let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "VELT_UNITS={units}:\n{stderr}");
         assert!(
-            !out.status.success(),
-            "VELT_UNITS={units}: accepted\n{stderr}"
-        );
-        let errors: Vec<&str> = stderr.lines().filter(|l| l.contains("error:")).collect();
-        assert_eq!(errors.len(), 1, "VELT_UNITS={units}:\n{stderr}");
-        assert!(
-            errors[0].contains(
-                "`get message()` on a class extending `Error` is not supported in a check by units"
-            ),
+            stderr.contains("std's unit can't serve this check: `get message()`"),
             "VELT_UNITS={units}:\n{stderr}"
         );
     }

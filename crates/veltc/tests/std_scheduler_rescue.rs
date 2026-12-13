@@ -16,13 +16,8 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod std_copy;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Workers only start where `#sched-thread` has threads (macOS, Linux and Windows).
 fn has_threads() -> bool {
@@ -220,7 +215,6 @@ fn a_spawn_storm_crosses_the_hand_over_of_a_lazy_worker() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "storm", STORM);
     // Σ i % 7 over 0..100000.
@@ -325,7 +319,6 @@ fn a_million_resolves_in_one_poll_are_rescued_mid_loop() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "resolves", RESOLVES);
     for i in 0..RUNS {

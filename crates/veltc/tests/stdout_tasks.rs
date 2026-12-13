@@ -11,7 +11,6 @@ use std::time::Duration;
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn velt() -> Command {
@@ -20,7 +19,6 @@ fn velt() -> Command {
 
 /// Build `source` as `name` in `dir`.
 fn build(dir: &Path, name: &str, source: &str) -> PathBuf {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, source).unwrap();
     let exe = dir.join(name);

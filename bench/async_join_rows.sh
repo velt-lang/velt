@@ -31,7 +31,7 @@ count() {
   local exe=$WORK/$4-$1
   VELT_STD="$2/std" "$3/release/velt" build --release "$ROOT/bench/async/$4.velt" -o "$exe" \
     > "$exe.build" 2>&1 || { echo "$4 ($1): the build failed, see $exe.build" >&2; exit 1; }
-  if grep -q "debug build of the runtime" "$exe.build"; then
+  if grep -q "debug build of the runtime\|is a debug build" "$exe.build"; then
     echo "$4 ($1): linked a debug build of the runtime" >&2
   fi
   valgrind --tool=cachegrind --cache-sim=no --log-file="$exe.vg" \
