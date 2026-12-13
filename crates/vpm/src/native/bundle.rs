@@ -342,7 +342,7 @@ mod tests {
             .contains("must have the files"));
 
         let mut others = good.clone();
-        others.c.get_mut("tiny").unwrap().shared = "shared/velt_rt_shared.dll".into();
+        others.c.get_mut("tiny").unwrap().shared = "shared/other.dll".into();
         assert!(open(&others, &b)
             .unwrap_err()
             .contains("must have the files"));

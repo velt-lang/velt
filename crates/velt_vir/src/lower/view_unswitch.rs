@@ -638,16 +638,12 @@ impl FnLower<'_, '_> {
         lent
     }
 
-    /// May a call of `callee` in a loop's copy make a tuple view: may it run code? A runtime
-    /// function that calls no code back, a quiet function (quiet.rs) and the drop of a value
-    /// whose drop runs no code cannot.
+    /// May a call of `callee` in a loop's copy make a tuple view: may it run code? An extern
+    /// that calls no code back, a quiet function (quiet.rs) and the drop of a value whose drop
+    /// runs no code cannot.
     fn may_make_tuple_view(&self, callee: &vir::Callee) -> bool {
         match callee {
-            vir::Callee::Extern(e) => {
-                // A string's runtime functions call nothing back.
-                let e = &self.cx.externs[e.0 as usize];
-                super::boxing::calls_back(e) && !e.symbol.starts_with("velt_rt_str")
-            }
+            vir::Callee::Extern(e) => super::boxing::calls_back(&self.cx.externs[e.0 as usize]),
             vir::Callee::Func(g) => {
                 !self.view_loops.quiet.contains_key(g) && !self.view_loops.silent.contains(g)
             }
