@@ -1,0 +1,14 @@
+main.velt:9:50: error: parameter `done` of C function `start$sync`: a `Completion<R>` is the last parameter of an async C function
+  = note: `declare c("lib") async function start$sync(…, done: Completion<R>): void;` is called without it, as a `Promise<R>` that native code completes through velt.h
+main.velt:10:49: error: parameter `done` of C function `start$first`: a `Completion<R>` is the last parameter of an async C function
+  = note: `declare c("lib") async function start$first(…, done: Completion<R>): void;` is called without it, as a `Promise<R>` that native code completes through velt.h
+main.velt:11:76: error: async C function `start$result` takes a `Completion<R>`, so it returns `void`, not `i32`
+  = note: the C function returns at once; its result is `R`, which native code completes the call with (`velt_complete`)
+main.velt:12:68: error: `start$array` can't be completed with `i32[]`: it cannot cross from C
+  = note: a completion's result is what a C function returns (a number, `bool`, `Ptr<T>`, a C struct), `void`, or an owned `u8[]` or `string` made with `velt_alloc`
+main.velt:13:68: error: write the result of `start$alias`'s `Completion` as `string`
+  = note: an owned result's bytes are taken from the block native code made (a string's checked as UTF-8), which its call knows from the type as written
+main.velt:14:70: error: write the result of `start$generic`'s `Completion` as `u8[]`
+  = note: an owned result's bytes are taken from the block native code made (a string's checked as UTF-8), which its call knows from the type as written
+main.velt:25:30: error: calling unsafe function `start$text` needs an `unsafe` block or function
+  = note: wrap the call in `unsafe { … }`, with a `// SAFETY:` comment before it saying why the call is sound

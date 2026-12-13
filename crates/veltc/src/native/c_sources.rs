@@ -119,5 +119,7 @@ pub fn dev_libraries(
 /// header check reads (#2187 step 6); `None` without std or the file.
 pub fn velt_h_dir() -> Option<std::path::PathBuf> {
     let dir = velt_loader::std_root()?.join("ffi").join("include");
-    dir.join(vpm::native::c_build::VELT_H).is_file().then_some(dir)
+    dir.join(vpm::native::c_build::VELT_H)
+        .is_file()
+        .then_some(dir)
 }

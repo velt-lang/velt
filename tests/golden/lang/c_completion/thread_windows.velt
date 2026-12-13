@@ -14,11 +14,33 @@ import * as native from "./_native";
 type Start = (arg: Ptr<void> | null) => void;
 type Compare = (ctx: Ptr<void> | null, a: Ptr<void>, b: Ptr<void>) => i32;
 
-declare c("c") async function _beginthread$i32(start: CFunction<Start>, stack: u32, done: Completion<i32>): void;
-declare c("c") async function _beginthread$void(start: CFunction<Start>, stack: u32, done: Completion<void>): void;
-declare c("c") async function _beginthread$text(start: CFunction<Start>, stack: u32, done: Completion<string>): void;
-declare c("c") async function _beginthread$bytes(start: CFunction<Start>, stack: u32, done: Completion<u8[]>): void;
-declare c("c") async function qsort_s(base: Ptr<void>, n: usize, size: usize, compare: CFunction<Compare>, done: Completion<i32>): void;
+declare c("c") async function _beginthread$i32(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<i32>,
+): void;
+declare c("c") async function _beginthread$void(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<void>,
+): void;
+declare c("c") async function _beginthread$text(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<string>,
+): void;
+declare c("c") async function _beginthread$bytes(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<u8[]>,
+): void;
+declare c("c") async function qsort_s(
+  base: Ptr<void>,
+  n: usize,
+  size: usize,
+  compare: CFunction<Compare>,
+  done: Completion<i32>,
+): void;
 declare c("c") function malloc(n: usize): Ptr<void>;
 declare c("c") function free(p: Ptr<void>): void;
 

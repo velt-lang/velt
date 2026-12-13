@@ -13,10 +13,30 @@ import * as native from "./_native";
 
 type Start = (arg: Ptr<void> | null) => Ptr<void> | null;
 
-declare c("c") async function pthread_create$i32(t: Ptr<u64>, attr: null, start: CFunction<Start>, done: Completion<i32>): void;
-declare c("c") async function pthread_create$void(t: Ptr<u64>, attr: null, start: CFunction<Start>, done: Completion<void>): void;
-declare c("c") async function pthread_create$text(t: Ptr<u64>, attr: null, start: CFunction<Start>, done: Completion<string>): void;
-declare c("c") async function pthread_create$bytes(t: Ptr<u64>, attr: null, start: CFunction<Start>, done: Completion<u8[]>): void;
+declare c("c") async function pthread_create$i32(
+  t: Ptr<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  done: Completion<i32>,
+): void;
+declare c("c") async function pthread_create$void(
+  t: Ptr<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  done: Completion<void>,
+): void;
+declare c("c") async function pthread_create$text(
+  t: Ptr<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  done: Completion<string>,
+): void;
+declare c("c") async function pthread_create$bytes(
+  t: Ptr<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  done: Completion<u8[]>,
+): void;
 declare c("c") function pthread_detach(t: u64): i32;
 declare c("c") function pthread_self(): u64;
 declare c("c") function malloc(n: usize): Ptr<u64>;

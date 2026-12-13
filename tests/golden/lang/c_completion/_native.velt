@@ -99,7 +99,12 @@ export function fail(done: Ptr<Done>, code: string, message: string): void {
   // SAFETY: both NUL-terminated blocks outlive the call, which copies them; the length leaves out
   // the NUL.
   unsafe {
-    fns(done).fail(done, Ptr.cast<u8, void>(c), Ptr.cast<u8, void>(m), CString.bytesOf(new CString(message)).length as usize - 1);
+    fns(done).fail(
+      done,
+      Ptr.cast<u8, void>(c),
+      Ptr.cast<u8, void>(m),
+      CString.bytesOf(new CString(message)).length as usize - 1,
+    );
     free(c);
     free(m);
   }

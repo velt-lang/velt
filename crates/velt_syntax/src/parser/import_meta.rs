@@ -132,8 +132,11 @@ impl<'a> Parser<'a> {
     /// type its calls return (`CompletionPromise as __CompletionPromise`), for an async C function
     /// with a `Completion<R>` (velt_sema `collect/c_async.rs`). As [`Self::native_call_import`].
     pub(super) fn native_complete_imports(&self) -> [Item; 2] {
-        let mut promise =
-            self.hidden_import("CompletionPromise", COMPLETION_PROMISE, NATIVE_COMPLETE_MODULE);
+        let mut promise = self.hidden_import(
+            "CompletionPromise",
+            COMPLETION_PROMISE,
+            NATIVE_COMPLETE_MODULE,
+        );
         if let ItemKind::Import(i) = &mut promise.kind {
             i.names[0].type_only = true;
         }

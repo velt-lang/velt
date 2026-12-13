@@ -206,7 +206,9 @@ fn completed(
 ) -> ast::Item {
     let span = sig.span;
     let at = sig.name.span;
-    let result = completion_result(&done.ty).cloned().unwrap_or_else(|| named("void", vec![], at));
+    let result = completion_result(&done.ty)
+        .cloned()
+        .unwrap_or_else(|| named("void", vec![], at));
     let params: Vec<ast::Param> = sig.params[..sig.params.len() - 1].to_vec();
     let args = (sig.params.iter())
         .map(|p| synth(ast::ExprKind::Ident(p.name.clone()), p.name.span))
@@ -420,7 +422,7 @@ pub(super) fn check_completions(
                         format!("write the result of `{name}`'s `Completion` as `{word}`"),
                         at,
                     )
-                    .with_note("an owned result adopts the buffer native code made (a string's bytes checked as UTF-8), which its call knows from the type as written"),
+                    .with_note("an owned result's bytes are taken from the block native code made (a string's checked as UTF-8), which its call knows from the type as written"),
                 );
             }
             continue;

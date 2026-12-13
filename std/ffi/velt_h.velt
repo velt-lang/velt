@@ -77,11 +77,15 @@ function claim(b: usize, done: Ptr<VeltCompletion> | null, fn: string): u32 {
     if (now != gen) {
       // The block went on to another call: this completion was completed before.
       const which = c.nameOf(b, ((now + 7) & 7) == gen);
-      panic(`${fn}: the completion of ${which} was completed already (a completion is completed or failed once)`);
+      panic(
+        `${fn}: the completion of ${which} was completed already (a completion is completed or failed once)`,
+      );
     }
     const s = w & 15;
     if (s != c.PENDING && s != c.LEFT) {
-      panic(`${fn}: the completion of ${c.nameOf(b, false)} was completed already (a completion is completed or failed once)`);
+      panic(
+        `${fn}: the completion of ${c.nameOf(b, false)} was completed already (a completion is completed or failed once)`,
+      );
     }
     const was = m.cas32(at, w, (w & ~15) | c.BUSY);
     if (was == w) {
@@ -96,7 +100,7 @@ function claim(b: usize, done: Ptr<VeltCompletion> | null, fn: string): u32 {
  * takes; nothing is read for `void`).
  */
 @cExport("velt_complete")
-function veltComplete(done: Ptr<VeltCompletion> | null, result: Ptr<void> | null): void {
+export function veltComplete(done: Ptr<VeltCompletion> | null, result: Ptr<void> | null): void {
   const b = blockOf(done, "velt_complete");
   const was = claim(b, done, "velt_complete");
   c.storeResult(b, Ptr.addressOf(result));
@@ -109,7 +113,7 @@ function veltComplete(done: Ptr<VeltCompletion> | null, result: Ptr<void> | null
  * invalid sequence becomes U+FFFD).
  */
 @cExport("velt_fail")
-function veltFail(
+export function veltFail(
   done: Ptr<VeltCompletion> | null,
   code: Ptr<u8> | null,
   message: Ptr<u8> | null,
@@ -117,8 +121,9 @@ function veltFail(
 ): void {
   const b = blockOf(done, "velt_fail");
   const was = claim(b, done, "velt_fail");
-  // SAFETY: C passes a NUL-terminated code and `len` bytes of message, read during the call.
+  // SAFETY: C passes a NUL-terminated code, read during the call.
   const name = code === null ? "" : unsafe { readCString(code) };
+  // SAFETY: C passes `len` bytes of message, read during the call.
   const text = message === null || len == 0 ? "" : unsafe { readUtf8(message, len) };
   c.storeFailure(b, name, text);
   c.finish(b, was, c.FAILED);
@@ -129,7 +134,7 @@ function veltFail(
  * call is over), so native code may stop early. It still completes or fails it.
  */
 @cExport("velt_cancelled")
-function veltCancelled(done: Ptr<VeltCompletion> | null): bool {
+export function veltCancelled(done: Ptr<VeltCompletion> | null): bool {
   const w = m.load32(c.wordAt(blockOf(done, "velt_cancelled")));
   return ((w >> 4) & 7) != generationOf(done) || (w & 15) != c.PENDING;
 }
@@ -140,7 +145,11 @@ function veltCancelled(done: Ptr<VeltCompletion> | null): bool {
  * out or `align` is not a power of two.
  */
 @cExport("velt_alloc")
-function veltAlloc(done: Ptr<VeltCompletion> | null, size: usize, align: usize): Ptr<void> | null {
+export function veltAlloc(
+  done: Ptr<VeltCompletion> | null,
+  size: usize,
+  align: usize,
+): Ptr<void> | null {
   const b = blockOf(done, "velt_alloc");
   if (align == 0 || (align & (align - 1)) != 0) {
     panic(`velt_alloc: the alignment ${align} for ${c.nameOf(b, false)} is not a power of two`);

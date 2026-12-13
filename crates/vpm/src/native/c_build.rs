@@ -631,6 +631,7 @@ mod tests {
                 &zig,
                 "native/a.c",
                 &format!("deps: native/a.c {read}\n"),
+                None,
             )
             .unwrap_err();
             assert!(
@@ -641,5 +642,43 @@ mod tests {
         let absolute = tmp.path().join("outside.h");
         let list = format!("deps: native/a.c {}\n", absolute.display());
         assert!(check_reads(&root, &zig, "native/a.c", &list, None).is_err());
+    }
+
+    /// The toolchain's velt.h is read too (#2187 step 6), and only it from its directory; its
+    /// content is in the build's key, so a library compiled against another velt.h is rebuilt.
+    #[test]
+    fn a_compile_reads_velt_h_and_its_key_covers_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("p");
+        std::fs::create_dir_all(root.join("native")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("package.velt"), MANIFEST).unwrap();
+        std::fs::write(root.join("native/a.c"), "int a;\n").unwrap();
+        let include = tmp.path().join("include");
+        std::fs::create_dir_all(&include).unwrap();
+        std::fs::write(include.join(VELT_H), "/* 1 */\n").unwrap();
+        std::fs::write(include.join("other.h"), "").unwrap();
+        let zig = tmp.path().join("zig");
+        std::fs::write(&zig, "").unwrap();
+        let reads = |file: &str| format!("deps: native/a.c {}\n", include.join(file).display());
+        check_reads(&root, &zig, "native/a.c", &reads(VELT_H), Some(&include)).unwrap();
+        assert!(check_reads(&root, &zig, "native/a.c", &reads(VELT_H), None).is_err());
+        assert!(check_reads(&root, &zig, "native/a.c", &reads("other.h"), Some(&include)).is_err());
+        let manifest = Manifest::parse(MANIFEST).unwrap();
+        let key_with = |velt_h: Option<&Path>| {
+            key(&CBuildRequest {
+                root: &root,
+                manifest: &manifest,
+                target: "x86_64-unknown-linux-gnu",
+                out: Path::new("unused"),
+                origin: NativeOrigin::BuiltFromSource,
+                velt_h,
+            })
+            .unwrap()
+        };
+        let first = key_with(Some(&include));
+        assert_ne!(first, key_with(None));
+        std::fs::write(include.join(VELT_H), "/* 2 */\n").unwrap();
+        assert_ne!(first, key_with(Some(&include)));
     }
 }
