@@ -358,6 +358,8 @@ pub(crate) struct Ctx<'m> {
     /// The closures calling a value held as `any` as a function type (`dynamic_as_fn`): what
     /// that call throws is theirs, never a dropped report (`throws::checks`).
     pub dynamic_fn_closures: FxHashSet<DefId>,
+    /// The function types a program's module writes with `throws` (`throws::fn_types`).
+    pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
     /// (`add(): this`) shows as `this`.
     pub literal_display: std::cell::RefCell<Vec<DefId>>,

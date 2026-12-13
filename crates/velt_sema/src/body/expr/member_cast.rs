@@ -185,20 +185,6 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
-        // The type an `any` converts to here is written (`report_dynamic_throws`).
-        let outer = self.dyn_fn.asserted_to.replace(target);
-        let h = self.type_assertion_in(expr, target, want, span);
-        self.dyn_fn.asserted_to = outer;
-        h
-    }
-
-    fn type_assertion_in(
-        &mut self,
-        expr: &ast::Expr,
-        target: TyId,
-        want: Want,
-        span: Span,
-    ) -> hir::Expr {
         // Taken before the operand is checked: a cast within it is its own.
         let open = std::mem::take(&mut self.open_promise_cast);
         if let Some(h) = self.fn_through_top(expr, target, want) {

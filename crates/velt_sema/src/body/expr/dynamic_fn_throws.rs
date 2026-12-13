@@ -8,40 +8,41 @@ use crate::body::FnCx;
 use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 
 /// `FnCx::dyn_fn`: the closure being made calls a value held as `any` (`forwarding`: what that
-/// call throws leaves it, whatever its type allows), and the type of the type assertion
-/// (`e as T`) being checked (`asserted_to`), which the program wrote.
+/// call throws leaves it, whatever its type allows).
 #[derive(Default)]
 pub(crate) struct DynFnState {
     pub forwarding: bool,
-    pub asserted_to: Option<TyId>,
 }
 
 impl FnCx<'_, '_> {
     /// A value held as `any` called as function type `exp`: what the function it holds throws
-    /// is known only when it runs, and leaves the call (`any_calls`). A `throws` written in
-    /// `exp` that doesn't allow `any` can't hold it, so the conversion is an error; one written
-    /// without `throws` takes it (its errors are inferred from what is stored into it).
+    /// is known only when it runs, and leaves the call (`any_calls`). A function type written
+    /// without `throws` takes it (a site: its errors are inferred from what is stored into it).
+    /// One the program writes with a `throws` that doesn't allow `any`, or returning a promise
+    /// (its `throws` is its promise's, so its calls throw nothing), can't hold it: the conversion
+    /// is an error, wherever it is (an assertion, an annotated variable, an argument). A type of
+    /// the standard library (a callback's, whose error type an argument may infer) is not one.
     pub(super) fn report_dynamic_throws(&mut self, exp: TyId, span: Span) {
         let TyKind::FnPtr { throws, ret, .. } = *self.cx.ty.kind(exp) else {
             return;
         };
-        // A function returning a promise rejects with its errors there.
-        if matches!(self.cx.ty.kind(ret), TyKind::Promise(..)) {
-            return;
-        }
-        let user = !self.cx.scopes[self.module].is_std;
-        // Written without `throws`: a site, whose set takes what is stored into it (`fn_types`).
         let site = self.cx.ty.inferred_fns.contains(&exp) || self.cx.is_fn_site_type(exp);
-        // Only a type written in a type assertion (`x as unknown as F`): a parameter's type may
-        // have an error type inferred from the argument (`xs.forEach(f)`).
-        let asserted = self.dyn_fn.asserted_to == Some(exp);
-        if !user || site || !asserted || !self.allows_no_any(throws) {
+        if site || !self.cx.written_throws_fns.contains(&exp) {
             return;
         }
-        let (shown, errs) = (self.cx.display(exp), self.cx.display(throws));
-        let allows = match throws == self.cx.ty.never {
-            true => "does not allow throwing".to_string(),
-            false => format!("allows only `{errs}`"),
+        let promise = matches!(self.cx.ty.kind(ret), TyKind::Promise(..));
+        if !promise && !self.allows_no_any(throws) {
+            return;
+        }
+        let shown = match throws == self.cx.ty.never && !promise {
+            true => format!("{} throws never", self.cx.display(exp)),
+            false => self.cx.display(exp),
+        };
+        let allows = match (promise, throws == self.cx.ty.never) {
+            (true, _) => "can't throw when called (its `throws` is what its promise rejects with)"
+                .to_string(),
+            (false, true) => "does not allow throwing".to_string(),
+            (false, false) => format!("allows only `{}`", self.cx.display(throws)),
         };
         self.cx.error(
             Diagnostic::error(
