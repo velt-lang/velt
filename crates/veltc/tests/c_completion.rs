@@ -279,7 +279,12 @@ fn a_second_completion_stops_the_program_naming_the_function() {
     let app = project(dir.path(), HEADER);
     let o = velt(&app, &home, &["run", "src/twice.velt"]);
     assert_eq!(o.status.code(), Some(101), "{}", text(&o));
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "before\n", "{}", text(&o));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "before\n",
+        "{}",
+        text(&o)
+    );
     assert!(
         text(&o).contains("velt_complete: the completion of `ccomp_twice` was completed already"),
         "{}",
