@@ -10,8 +10,6 @@ use std::process::Output;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod test_dir;
 #[cfg(unix)]
 mod zig_env;
@@ -101,7 +99,6 @@ async function main() {
 
 #[test]
 fn a_panic_in_a_c_function_pointer_does_not_unwind_into_c() {
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     project(dir.path(), SORTING_LIB, CATCHING_MAIN);
     for args in [
@@ -653,7 +650,6 @@ export function reenter(): i32 {
         let Some(_zig) = zig_env::zig("build C sources calling back into Velt") else {
             return vec![];
         };
-        reload_support::build_runtime();
         let dir = test_dir::TestDir::new();
         helper_project(dir.path(), main);
         let mut outs = vec![];
@@ -813,7 +809,6 @@ function main() {
         let Some(_zig) = zig_env::zig("build C sources calling back into Velt") else {
             return;
         };
-        reload_support::build_runtime();
         let dir = test_dir::TestDir::new();
         helper_project(dir.path(), main);
         for args in modes() {

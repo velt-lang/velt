@@ -5,8 +5,8 @@
 //! The Velt side is mapped with the lowering ABI of `declare function` (rt_abi_async.md §3.1):
 //! scalars stay scalars, every other value (string, array, struct, tuple, closure, `Promise`) is a
 //! pointer, and an aggregate result becomes a trailing out-pointer with a `void` return. The Rust
-//! side is read from the `#[no_mangle] extern "C"` definitions in velt_rt and in
-//! velt_rt_wasm's own modules. `bool` and `u8` are the same type at this boundary.
+//! side is read from the `#[no_mangle] extern "C"` definitions in velt_rt_wasm, the one runtime
+//! left (velt_rt went with #2196 M5). `bool` and `u8` are the same type at this boundary.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -168,13 +168,10 @@ fn velt_declaration_list() -> Vec<(String, Sig, PathBuf)> {
     out
 }
 
-/// `pub type NAME = TYPE;` aliases in both runtimes' sources.
+/// `pub type NAME = TYPE;` aliases in the runtime's sources.
 fn type_aliases() -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for path in runtime_sources("velt_rt")
-        .into_iter()
-        .chain(runtime_sources("velt_rt_wasm"))
-    {
+    for path in runtime_sources("velt_rt_wasm") {
         let text = std::fs::read_to_string(&path).expect("read runtime source");
         for line in text.lines().map(str::trim) {
             let Some(rest) = line.strip_prefix("pub type ") else {
@@ -279,8 +276,8 @@ fn render((params, ret): &Sig) -> String {
 fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> Vec<String> {
     let mut out = vec![];
     for (name, (want, velt_path)) in velt_declarations() {
-        // The SIMD operations and the math operations (`velt_math_*`, and `velt_rt_math_*`, which
-        // keep the names they had in velt_rt) are emitted inline by the backends (rt_abi.md
+        // The SIMD operations and the math operations (`velt_math_*`) are emitted inline by
+        // the backends (rt_abi.md
         // "SIMD", "Math operations"): no runtime defines them. `velt_vir`'s
         // `simd` tests and the verifier (math) check their declarations. The `velt_eh_*` family
         // (`velt_eh_try`, `velt_eh_catches`, `velt_eh_personality`) is defined by the backend in
@@ -296,7 +293,6 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
             || name.starts_with("velt_field_")
             || name.starts_with("velt_arch_")
             || name.starts_with("velt_math_")
-            || name.starts_with("velt_rt_math_")
             || name.starts_with("velt_eh_")
         {
             continue;
@@ -331,28 +327,30 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// place of every call of their `declare function`, on every target (velt_vir `lower/sched.rs`),
 /// and no call reaches the linker. `executor_only_externs_are_lowered_as_hooks` checks both.
 const EXECUTOR_ONLY: &[&str] = &[
-    "velt_rt_task_id",
-    "velt_rt_uncaught_now",
-    "velt_rt_microtask",
-    "velt_rt_timer_new",
-    "velt_rt_timer_turn",
-    "velt_rt_timer_again",
-    "velt_rt_timer_clear",
-    "velt_rt_timer_free",
+    "velt_sched_task_id",
+    "velt_sched_uncaught_now",
+    "velt_sched_microtask",
+    "velt_sched_timer_new",
+    "velt_sched_timer_turn",
+    "velt_sched_timer_again",
+    "velt_sched_timer_clear",
+    "velt_sched_timer_free",
     // The process lifetime's, since velt_rt's went (#2196).
-    "velt_rt_keep_alive_acquire",
-    "velt_rt_keep_alive_release",
-    "velt_rt_timer_unref_due",
+    "velt_sched_keep_alive_acquire",
+    "velt_sched_keep_alive_release",
+    "velt_sched_timer_unref_due",
     // `new Promise`'s and the async generator queue's latches, since velt_rt's went (#2196).
-    "velt_rt_latch_new",
-    "velt_rt_latch_free",
-    "velt_rt_latch_open",
-    "velt_rt_latch_wait",
+    "velt_sched_latch_new",
+    "velt_sched_latch_free",
+    "velt_sched_latch_open",
+    "velt_sched_latch_wait",
 ];
 
+/// Every extern std declares is defined by velt_rt_wasm with the same signature, unless the
+/// backends emit it inline or only the executor in Velt serves it (`EXECUTOR_ONLY`).
 #[test]
-fn std_declarations_match_velt_rt() {
-    let defs = rust_definitions(&runtime_sources("velt_rt"));
+fn std_declarations_match_velt_rt_wasm() {
+    let defs = rust_definitions(&runtime_sources("velt_rt_wasm"));
     let bad: Vec<String> = mismatches(&defs, true)
         .into_iter()
         .filter(|m| {
@@ -420,33 +418,18 @@ fn executor_only_externs_are_lowered_as_hooks() {
     );
 }
 
-/// velt_rt_wasm compiles velt_rt's portable modules from their sources (checked above) and
-/// defines the rest itself; symbols it leaves out are not linkable on wasm at all.
-#[test]
-fn std_declarations_match_velt_rt_wasm() {
-    let own: Vec<PathBuf> = runtime_sources("velt_rt_wasm");
-    let defs = rust_definitions(&own);
-    let bad = mismatches(&defs, false);
-    assert!(
-        bad.is_empty(),
-        "{} mismatches:\n{}",
-        bad.len(),
-        bad.join("\n")
-    );
-}
-
 #[test]
 fn the_parsers_see_the_whole_abi() {
     let decls = velt_declarations();
     assert!(decls.len() > 50, "found only {} declarations", decls.len());
     // An async declaration returns its future's pointer.
-    let (params, ret) = &decls["velt_rt_latch_wait"].0;
+    let (params, ret) = &decls["velt_sched_latch_wait"].0;
     assert_eq!(
         (params.as_slice(), ret.as_str()),
         (&["u64".to_string()][..], "ptr")
     );
-    // The parser reads the sources: the allocator's exports, which the runtime keeps (#2196).
-    let defs = rust_definitions(&runtime_sources("velt_rt"));
+    // The parser reads the sources: the allocator's exports.
+    let defs = rust_definitions(&runtime_sources("velt_rt_wasm"));
     for name in ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"] {
         assert!(defs.contains_key(name), "{name} not found");
     }

@@ -655,7 +655,7 @@ mod tests {
         assert!(text.contains("icmp eq <16 x i8>"), "{text}");
         assert!(text.contains("alwaysinline"), "{text}");
         assert!(helper("velt_simd_u8x16_mul", Arch::Wasm, Caps::NONE).is_none());
-        assert!(helper("velt_rt_math_sqrt", Arch::Wasm, Caps::NONE).is_none());
+        assert!(helper("velt_math_sqrt", Arch::Wasm, Caps::NONE).is_none());
     }
 
     /// An optimistic load is a plain vector load whose lanes are frozen, so a lane another

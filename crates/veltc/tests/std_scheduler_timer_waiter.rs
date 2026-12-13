@@ -13,14 +13,12 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod std_unix;
 mod test_dir;
 
 #[cfg(unix)]
 #[test]
 fn sched_order_wait_white_box_tests_pass() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     std_unix::velt_test_in_std_copy(
         "lang/hooks/sched_order_wait.test.velt",
         include_str!("std_unix/lang/hooks/sched_order_wait.test.velt"),
@@ -130,7 +128,6 @@ fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
     if !cfg!(any(unix, windows)) {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let std_dir = dir.path().join("std");
     copy_tree(

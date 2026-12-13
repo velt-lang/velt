@@ -74,7 +74,7 @@ pub struct Built {
 pub fn build(root: &Path, file: &str, dry_run: bool) -> Result<Built, String> {
     let (dir, name) = parts(file).ok_or_else(|| format!("{file}: not a Rust test file"))?;
     let mut cmd = cargo(&["test"]);
-    cmd.args(workspace_args(root))
+    cmd.args(workspace_args())
         .args(["--test", name, "--no-run", "--message-format=json"]);
     println!("\x1b[36m==> build {file}\x1b[0m\n    {}", show(&cmd));
     let dir = root.join(dir);
@@ -134,8 +134,7 @@ fn serde_like_field(line: &str, key: &str) -> Option<String> {
 pub fn command(built: &Built) -> Command {
     let mut c = Command::new(&built.exe);
     c.current_dir(&built.dir)
-        .env("CARGO_MANIFEST_DIR", &built.dir)
-        .env("VELT_RT_PREBUILT", "1");
+        .env("CARGO_MANIFEST_DIR", &built.dir);
     c
 }
 
@@ -146,7 +145,7 @@ mod tests {
     #[test]
     fn test_binaries_are_files_directly_in_a_tests_directory() {
         assert!(is_rust_test("crates/veltc/tests/std_scheduler_carry.rs"));
-        assert!(is_rust_test("crates/velt_rt/tests/documented_abi.rs"));
+        assert!(is_rust_test("crates/velt_rt_wasm/tests/documented_abi.rs"));
         // Modules of other tests, sources, xtask's own tests and the corpus sweeps are not.
         assert!(!is_rust_test("crates/veltc/tests/common/mod.rs"));
         assert!(!is_rust_test(

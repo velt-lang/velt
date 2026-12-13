@@ -1,10 +1,12 @@
 // Only the standard library may declare `velt_rt_*` runtime functions: they take raw handles,
-// and user code could call them with forged ones.
+// and user code could call them with forged ones. The executor's `velt_sched_*` likewise.
 import { free } from "plain";
 
 declare function velt_rt_regex_free(r: u64): void;
+declare function velt_sched_latch_open(latch: u64): void;
 
 function main() {
   velt_rt_regex_free(4096);
+  velt_sched_latch_open(4096);
   free(4096);
 }

@@ -5,10 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use sched_workers_support::{build_and_run_with, has_threads, manifest};
+use sched_workers_support::{build_and_run_with, has_threads};
 
 mod no_window;
-mod runtime_support;
 mod sched_workers_support;
 mod test_dir;
 
@@ -70,7 +69,6 @@ fn a_join_over_reads_the_runtime_wakes_from_its_threads_completes_in_every_mode(
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let data = dir.path().join("data");
     std::fs::create_dir(&data).unwrap();
@@ -119,7 +117,6 @@ fn a_join_over_spawned_tasks_wakes_its_awaiter_in_every_mode() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     for (tag, threads, extra) in MODES {
         let name = format!("spawned_{tag}");

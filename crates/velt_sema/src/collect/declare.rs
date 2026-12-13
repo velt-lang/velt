@@ -238,7 +238,9 @@ pub(super) fn new_def<'m>(
         ast::ItemKind::ExternFn(s) => {
             // Runtime functions take raw handles: only std may declare them (user code could
             // call them with forged ones).
-            if s.name.name.starts_with("velt_rt_") && !cx.scopes[m].is_std {
+            // The executor's (`velt_sched_*`, lowered to its hooks) take them too.
+            let runtime = ["velt_rt_", "velt_sched_"];
+            if runtime.iter().any(|p| s.name.name.starts_with(p)) && !cx.scopes[m].is_std {
                 cx.err(
                     format!(
                         "`{}` is a runtime function: only the standard library may declare it",

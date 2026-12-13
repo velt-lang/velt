@@ -4,7 +4,7 @@
 // and the result, an unsigned product by the high half of the 128-bit product (`Math.umulh`'s
 // runtime function, one instruction) and a signed product by dividing it back.
 
-declare function velt_rt_math_umulh(a: u64, b: u64): u64;
+declare function velt_math_umulh(a: u64, b: u64): u64;
 
 extend u64 {
   /** `this + b`, or null when it leaves the range of `u64`. */
@@ -41,14 +41,14 @@ extend u64 {
   }
   /** `this * b`, or null when it leaves the range of `u64`. */
   checkedMul(b: u64): u64 | null {
-    if (velt_rt_math_umulh(this as u64, b as u64) != 0) {
+    if (velt_math_umulh(this as u64, b as u64) != 0) {
       return null;
     }
     return this * b;
   }
   /** `this * b`, clamped to the range of `u64`. */
   saturatingMul(b: u64): u64 {
-    return velt_rt_math_umulh(this as u64, b as u64) != 0 ? 18446744073709551615 : this * b;
+    return velt_math_umulh(this as u64, b as u64) != 0 ? 18446744073709551615 : this * b;
   }
   /** `this * b` wrapped to `u64` (as `this * b` on `u64` is). */
   wrappingMul(b: u64): u64 {
@@ -163,14 +163,14 @@ extend usize {
   }
   /** `this * b`, or null when it leaves the range of `usize`. */
   checkedMul(b: usize): usize | null {
-    if (velt_rt_math_umulh(this as u64, b as u64) != 0) {
+    if (velt_math_umulh(this as u64, b as u64) != 0) {
       return null;
     }
     return this * b;
   }
   /** `this * b`, clamped to the range of `usize`. */
   saturatingMul(b: usize): usize {
-    return velt_rt_math_umulh(this as u64, b as u64) != 0 ? 18446744073709551615 : this * b;
+    return velt_math_umulh(this as u64, b as u64) != 0 ? 18446744073709551615 : this * b;
   }
   /** `this * b` wrapped to `usize` (as `this * b` on `usize` is). */
   wrappingMul(b: usize): usize {

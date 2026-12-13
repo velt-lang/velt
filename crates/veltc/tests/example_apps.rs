@@ -10,7 +10,6 @@
 use std::path::{Path, PathBuf};
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn root() -> PathBuf {
@@ -140,7 +139,6 @@ fn the_summary_line_counts_passed_tests() {
 #[test]
 fn every_example_app_passes_its_tests() {
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let apps = apps(&root);
     match std::env::var("VELT_EXAMPLE_APPS") {
         Ok(filter) if !filter.is_empty() => assert!(

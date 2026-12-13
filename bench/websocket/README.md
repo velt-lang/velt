@@ -23,7 +23,7 @@ connection on `/bcast`, the sender included), takes the port as `argv[1]` and li
 ## Running
 
 ```sh
-cargo build --release -p veltc -p velt_rt -p velt_rt_shared
+cargo build --release -p veltc
 VELT_STD=std target/release/velt build --release bench/websocket/velt/server.velt \
   -o bench/websocket/.work/velt-server
 VELT_STD=std target/release/velt build --release bench/websocket/velt-raw/server.velt \
@@ -36,8 +36,8 @@ SCENARIOS=echo-100,conns bench/websocket/bench.py velt bun
 ```
 
 Results go to `results/<timestamp>.jsonl`, one line per server and scenario. `velt build
---release` must not warn that it linked a debug build of the runtime: the numbers would be a
-debug runtime's.
+--release` must not warn that `velt` is a debug build: the programs would keep std's debug
+checks.
 
 For runs with the server and the load generator on separate cores, and worker counts, use
 `vm/bench_vm.py` on any Linux machine (its header lists the options). On 6 cores + SMT

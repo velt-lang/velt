@@ -10,13 +10,11 @@
 //! (std/time/tz_fixed.velt) and keeps the system zone for a region name, so the region runs on
 //! macOS and Linux only.
 
-use std::path::Path;
 use std::process::Command;
 
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 const PROGRAM: &str = r#"function main() {
@@ -104,7 +102,6 @@ fn velt() -> Command {
 
 #[test]
 fn local_getters_follow_tz_as_node() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let src = dir.path().join("zones.velt");
     std::fs::write(&src, PROGRAM).unwrap();

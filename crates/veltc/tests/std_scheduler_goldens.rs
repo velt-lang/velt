@@ -11,7 +11,6 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -97,7 +96,6 @@ fn exe_name(dir: &Path, name: &str) -> PathBuf {
 
 #[test]
 fn goldens_that_failed_only_under_the_executor_in_velt_pass_under_it() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let golden = manifest().join("../../tests/golden");
     let mut failures = Vec::new();
@@ -154,7 +152,6 @@ function main() {
 /// and with std up front (`VELT_EAGER_STD=1`, its hooks loaded but unchecked).
 #[test]
 fn a_maybe_promise_printed_by_a_program_without_tasks_builds_and_prints() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("no_tasks_peek.velt");
     std::fs::write(&file, NO_TASKS_PEEK).unwrap();
@@ -213,7 +210,6 @@ async function main() {
 
 #[test]
 fn an_uncaught_exit_in_a_poll_a_microtask_resumed_balances_the_block_counts() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("micro_exit.velt");
     std::fs::write(&file, MICRO_EXIT).unwrap();
@@ -256,7 +252,6 @@ function main() {
 /// (`VELT_EAGER_STD=1`, where the module is loaded but its hooks left unchecked).
 #[test]
 fn an_uncaught_exit_of_a_program_without_tasks_builds_and_ends_with_1() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("no_tasks_exit.velt");
     std::fs::write(&file, NO_TASKS_EXIT).unwrap();
@@ -329,7 +324,6 @@ async function main() {
 /// Builds `src` as `name` and runs it at one worker and at four: exit 1 after `out`, the error
 /// reported, and the debug runtime's block counts balanced at both.
 fn exits_balanced(name: &str, src: &str, out: &str) {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -420,7 +414,6 @@ async function main() {
 /// Builds `src` as `name` and runs it with the counters on at one worker and at four: exit 1
 /// after `out` (what Node prints), one uncaught report, nothing run after it.
 fn reports_once(name: &str, src: &str, out: &str) {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();

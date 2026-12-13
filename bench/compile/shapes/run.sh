@@ -21,7 +21,7 @@ SITES=${4:-0}
 mkdir -p "$OUT"
 if [ -z "$VELT" ]; then
   echo "building velt and the runtime (release)..." >&2
-  cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+  cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
   VELT="$TARGET/release/velt"
 fi
 export VELT_STD=${VELT_STD:-$ROOT/std} VELT_BUILD_CACHE=off VELT_BUILD_STAMP=off

@@ -204,19 +204,20 @@ const CHECKED_POSIX: &[&str] = &[
     "process/child/spawn_posix.velt",
 ];
 
-/// The symbols the runtime (velt_rt) exports: velt_common's tests/runtime_exports.txt, which its
-/// test `the_runtime_exports_only_what_runtime_exports_lists` keeps equal to the built runtime's
-/// exports. std calls them through `declare c("c")` (the executor in Velt's hooks reaching the
-/// runtime), and no C header declares them, so the check skips exactly these: by membership,
-/// not by a `velt_rt_` prefix, as the runtime moves into std (#2196) and a symbol it no longer
-/// exports is checked like any other (#3022).
+/// The `velt_rt_*` symbols the runtime exports: velt_common's tests/runtime_exports.txt, which its
+/// test `the_runtime_exports_only_what_runtime_exports_lists` keeps equal to the runtime's
+/// exports (velt_rt_wasm's: native programs have no runtime since #2196 M5, and std's heap hooks
+/// take those calls there). std declares them through `declare c("c")`, and no C header declares
+/// them, so the check skips exactly these: by membership, not by a `velt_rt_` prefix alone, so a
+/// symbol the runtime no longer exports is checked like any other (#3022).
 fn runtime_exports() -> &'static HashSet<&'static str> {
     static EXPORTS: OnceLock<HashSet<&'static str>> = OnceLock::new();
     EXPORTS.get_or_init(|| {
         include_str!("../../../../velt_common/tests/runtime_exports.txt")
             .lines()
-            .filter_map(|l| l.strip_prefix("velt_rt "))
+            .filter_map(|l| l.strip_prefix("velt_rt_wasm "))
             .map(str::trim)
+            .filter(|n| n.starts_with("velt_rt_"))
             .collect()
     })
 }
@@ -310,7 +311,7 @@ mod tests {
         assert!(exports.contains("velt_rt_realloc"));
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));
-        // The WebAssembly runtime's lines are not velt_rt's.
+        // The WebAssembly runtime's entry is no function std declares.
         assert!(!exports.contains("velt_start"));
     }
 
