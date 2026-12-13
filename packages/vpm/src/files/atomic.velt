@@ -1,0 +1,62 @@
+// vpm (internal): replacing a file whole. A temporary file in the same directory is written, synced
+// and renamed over it, so a concurrent reader (a registry answering while a package is published, a
+// build reading the lockfile) sees the old file or the new one, and a crash leaves neither an empty
+// nor a cut one.
+
+import { syncDir, writeNewFile } from "#new-file";
+import { renameSync, rmSync } from "velt/fs";
+import { utf8Encode } from "velt/encoding";
+import { IoError } from "velt/io";
+import { basename, dirname, join } from "velt/path";
+import { pid } from "velt/process";
+import { VpmError } from "../vpm_error";
+
+const TRIES: i32 = 1000;
+
+/**
+ * Writes `bytes` to a new file beside the one called `name`, and returns its path: unique between
+ * processes by the pid, and within one by what is already there.
+ */
+function writeTemporary(dir: string, name: string, bytes: u8[], owner: bool): string {
+  for (let n: i32 = 0; n < TRIES; n++) {
+    const tmp = join(dir, `.${name}.${pid()}-${n}.tmp`);
+    try {
+      writeNewFile(tmp, bytes, owner);
+      return tmp;
+    } catch (e) {
+      if (!(e instanceof IoError && e.code == "EEXIST")) {
+        rmSync(tmp, { force: true });
+        throw e;
+      }
+    }
+  }
+  throw new IoError("EEXIST", `too many files named like \`.${name}.*.tmp\``);
+}
+
+function replace(path: string, text: string, owner: bool): void throws VpmError {
+  const dir = dirname(path);
+  let tmp = "";
+  try {
+    tmp = writeTemporary(dir, basename(path), utf8Encode(text), owner);
+    renameSync(tmp, path);
+  } catch (e) {
+    const why = (e as Error).message;
+    try {
+      rmSync(tmp, { force: true });
+    } catch (e2) {
+      // Left behind; what failed first is the error.
+    }
+    throw new VpmError(`cannot write \`${path}\`: ${why}`);
+  }
+  syncDir(dir);
+}
+
+/** Replaces the file at `path` with `text`. */
+export function writeAtomic(path: string, text: string): void throws VpmError {
+  replace(path, text, false);
+}
+
+/** `writeAtomic` for a file only its owner may read, also while it is being written. */
+export function writePrivate(path: string, text: string): void throws VpmError {
+  replace(path, text, true);
+}

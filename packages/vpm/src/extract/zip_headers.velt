@@ -4,6 +4,9 @@
 import { isAscii, utf8Decode, utf8DecodeLossy } from "velt/encoding";
 import { ExtractError } from "./extract_error";
 import { shown } from "./names";
+import { Central } from "./zip_central";
+import { DataRange } from "./zip_data_range";
+import { EndRecord } from "./zip_end_record";
 
 const END_RECORD: i64 = 0x0605_4b50;
 const ZIP64_LOCATOR: i64 = 0x0706_4b50;
@@ -18,34 +21,6 @@ const MAX16: i64 = 0xffff;
 const MAX32: i64 = 0xffff_ffff;
 /** The end record's size, without its comment. */
 const END_SIZE: i64 = 22;
-
-/** The entry count and the central directory's range. */
-export struct EndRecord {
-  count: i64;
-  start: i64;
-  end: i64;
-}
-
-/** Where an entry's data starts, and where the entry (with any data descriptor) ends. */
-export struct DataRange {
-  start: i64;
-  end: i64;
-}
-
-/** One central directory entry. */
-export struct Central {
-  flags: i64;
-  method: i64;
-  crc: i64;
-  packed: i64;
-  size: i64;
-  name: u8[];
-  offset: i64;
-  /** The Unix file type in the external attributes, or -1 when no Unix tool wrote them. */
-  unixType: i64;
-  /** Where the next entry starts. */
-  next: i64;
-}
 
 /** Reads the headers of one zip. */
 export class ZipHeaders {

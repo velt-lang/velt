@@ -1,7 +1,7 @@
 // vpm (internal): Unicode normalisation form C (UAX #15), for finding two paths macOS would take
 // for one file (clash_key.velt). std has no `String.prototype.normalize`.
 
-import { CLASSES, DECOMPOSITIONS } from "./nfc_tables";
+import { CLASSES, DECOMPOSITIONS, EXCLUDED } from "./nfc_tables";
 
 // Hangul syllables compose by arithmetic (the Unicode Standard, section 3.12).
 const S_BASE: u32 = 0xac00;
@@ -32,7 +32,7 @@ function numbers(table: string[]): u32[] {
 }
 
 /** Numbers per character in `DECOMPOSITIONS`, and per run in `CLASSES`. */
-const ENTRY: usize = 4;
+const ENTRY: usize = 3;
 const RUN: usize = 3;
 
 /** The index of `c`'s entry in the decompositions `d`, or -1. */
@@ -128,8 +128,9 @@ class Tables {
 
   constructor() {
     const d = this.decompositions;
+    const excluded = new Set(numbers(EXCLUDED));
     for (let i: usize = 0; i < d.length; i += ENTRY) {
-      if (d[i + 3] == 1) {
+      if (d[i + 2] != 0 && !excluded.has(d[i])) {
         this.pairs.set(pairKey(d[i + 1], d[i + 2]), d[i]);
       }
     }

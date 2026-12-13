@@ -1,0 +1,59 @@
+// vpm: one resolved package of a lockfile.
+
+import { jsonArray, jsonField, jsonObject, jsonString, jsonStringMap } from "registry-core";
+
+/** The `source` of a registry package. */
+export const REGISTRY_SOURCE: string = "registry";
+/** The `source` prefix of a workspace's members: `workspace+packages/core`. */
+export const WORKSPACE_SOURCE: string = "workspace";
+
+/** A package as `velt.lock.json` pins it. */
+export class LockedPackage {
+  name: string;
+  /** The exact version. */
+  version: string;
+  /**
+   * `registry`, `path+<dir relative to the root package>`, a workspace member's
+   * `workspace+<dir relative to the workspace root>`, or a git or url source as `Source` writes it.
+   */
+  source: string;
+  /** The content checksum of a registry package. */
+  checksum: string | null = null;
+  /** The names of its direct dependencies. */
+  dependencies: string[] = [];
+  /** Target triple → checksum of its prebuilt library, for every target published. */
+  native: Map<string, string> = new Map();
+  /**
+   * The packages whose requirement for this one the root's own entry replaced with another source,
+   * sorted: the root's direct dependency wins, and the lockfile's diff shows it.
+   */
+  overrides: string[] = [];
+
+  constructor(name: string, version: string, source: string) {
+    this.name = name;
+    this.version = version;
+    this.source = source;
+  }
+
+  toJson(depth: i64): string {
+    const fields = [
+      jsonField("name", jsonString(this.name)),
+      jsonField("version", jsonString(this.version)),
+      jsonField("source", jsonString(this.source)),
+    ];
+    if (this.checksum != null) {
+      fields.push(jsonField("checksum", jsonString(this.checksum)));
+    }
+    if (this.dependencies.length > 0) {
+      const names = this.dependencies.map(jsonString);
+      fields.push(jsonField("dependencies", jsonArray(names, depth + 1)));
+    }
+    if (this.native.size > 0) {
+      fields.push(jsonField("native", jsonStringMap(this.native, depth + 1)));
+    }
+    if (this.overrides.length > 0) {
+      fields.push(jsonField("overrides", jsonArray(this.overrides.map(jsonString), depth + 1)));
+    }
+    return jsonObject(fields, depth);
+  }
+}
