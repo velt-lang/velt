@@ -7,6 +7,8 @@
 //! Only the argument itself converts ([`FnCx::c_handle_arg`], by its span), and only where it
 //! would otherwise be a type error, so every other argument is checked as before.
 
+use velt_common::Diagnostic;
+
 use crate::body::FnCx;
 use crate::ctx::Item;
 use crate::defs::ThrowSrc;
@@ -42,14 +44,20 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        if self.c_handle_arg != Some(h.span) {
-            return Err(h);
-        }
         let (Some(pointee), Some(held)) = (self.c_pointee(exp), self.handle_pointee(h.ty)) else {
             return Err(h);
         };
-        if held != pointee {
-            return Err(h);
+        if self.c_handle_arg != Some(h.span) || held != pointee {
+            let (have, want) = (self.cx.display(h.ty), self.cx.display(exp));
+            let why = match self.c_handle_arg == Some(h.span) {
+                true => format!("the handle's pointer is a `Ptr<{}>`", self.cx.display(held)),
+                false => "here it is a value of its own, not a pointer".to_string(),
+            };
+            self.cx.error(
+                Diagnostic::error(format!("`{have}` can't be passed for a `{want}`: {why}"), h.span)
+                    .with_note("a `NativeHandle<T>` passes only as the argument of a C function's `Ptr<T>` parameter, entered for the call; `handle.use(p => …)` lends its pointer to other code"),
+            );
+            return Ok(h);
         }
         if let Some(Item::Def(d)) = self.cx.std_def(HANDLE_CLOSED) {
             let closed = self.cx.ty.intern(TyKind::Adt(d, vec![]));

@@ -1,0 +1,25 @@
+// Where a `NativeHandle<T>` passes for a pointer (#2187 step 6): only as the argument of a C
+// function's `Ptr<T>` parameter, of the same `T`. A Velt function taking a `Ptr<T>`, an argument
+// nested in another call, and a handle of another type are type errors.
+import { NativeHandle, Ptr } from "velt/ffi";
+
+declare c("c") function strlen(p: Ptr<u8>): usize;
+declare c("c") function abs$ptr(p: Ptr<i32>): i32;
+
+function length(p: Ptr<u8>): usize {
+  // SAFETY: the caller passes a NUL-terminated text.
+  return unsafe { strlen(p) };
+}
+
+function same(p: Ptr<u8>): Ptr<u8> {
+  return p;
+}
+
+function check(h: NativeHandle<u8>) {
+  // SAFETY: never run: the program doesn't compile.
+  unsafe {
+    abs$ptr(h);
+    strlen(same(h));
+  }
+  length(h);
+}
