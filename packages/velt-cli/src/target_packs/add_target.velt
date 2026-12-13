@@ -1,0 +1,178 @@
+// velt-cli (internal): `velt target add`: a pack is `velt-<version>-target-<triple>.tar.gz`, a release asset
+// holding `<triple>/`. It is checked before it is unpacked, and replaces an installed one only once it is
+// complete.
+
+import { warning } from "../terminal/style";
+import { compilerAnswer, toolchainInfo } from "../toolchain/compiler";
+import { ownPath } from "../toolchain/own_path";
+import { releasePack, targetPacks } from "./packs";
+import { UsageError } from "../args/usage_error";
+import { readFileSync } from "velt/fs";
+import { basename, dirname, join } from "velt/path";
+import {
+  baseUrl,
+  checkSha256,
+  downloadFile,
+  downloadLimits,
+  installDir,
+  MAX_RELEASE_ARCHIVE,
+  readAtMost,
+  Root,
+  sha256Entry,
+  signedSums,
+  trustOf,
+  VpmError,
+} from "vpm";
+
+/**
+ * The pack hashes a release toolchain carries in its targets directory, written by the release workflow
+ * once every pack is built. They come with the toolchain the user installed and checked, so they tell a
+ * substituted pack from the real one, which a `SHA256SUMS` beside the pack can't.
+ */
+const PACK_HASHES = "PACKS.sha256";
+
+/** Installs the pack of `target`, from the release or from the file `from`. */
+export async function addTarget(
+  target: string,
+  from: string | null,
+  unverified: bool,
+): Promise<void> throws UsageError | VpmError {
+  const packs = targetPacks();
+  if (releasePack(packs, target).host) {
+    console.log(`${target} is this machine: the toolchain builds for it already`);
+    return;
+  }
+  const { version } = toolchainInfo();
+  const name = `velt-${version}-target-${target}.tar.gz`;
+  const pinned = pinnedHashes(packs.dir, name);
+  const archive =
+    from == null
+      ? await downloadPack(target, name, version, pinned)
+      : packFromFile(from, name, pinned, unverified);
+  const dest = join(packs.dir, target);
+  installDir({
+    archive,
+    top: target,
+    dest,
+    what: "target pack",
+    existing: "replace",
+    problem: (dir: string): string | null => packProblem(dir, target),
+  });
+  console.log(`installed ${target} into ${dest}; build with \`velt build --target ${target}\``);
+}
+
+/** What the compiler finds wrong with the unpacked pack in `dir`, or null. */
+function packProblem(dir: string, target: string): string | null {
+  try {
+    const said = compilerAnswer(["target-packs", "--check", dir, target]).trim();
+    return said == "" ? null : said;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+/** The toolchain's own pack hashes, if they have `name`. */
+function pinnedHashes(dir: string, name: string): string | null {
+  try {
+    const sums = readFileSync(join(dir, PACK_HASHES));
+    return sha256Entry(sums, name) == null ? null : sums;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** The bytes of the pack in `file`, checked with what there is to check it with. */
+export function packFromFile(
+  file: string,
+  name: string,
+  pinned: string | null,
+  unverified: bool,
+): u8[] throws VpmError {
+  const bytes = readAtMost(file, MAX_RELEASE_ARCHIVE);
+  if (pinned != null) {
+    try {
+      checkSha256(bytes, pinned, name);
+    } catch (e) {
+      throw new VpmError(`${e.message} (${PACK_HASHES} lists the pack of this velt's release)`);
+    }
+    return bytes;
+  }
+  let sums: string | null = null;
+  try {
+    sums = readFileSync(join(dirname(file), "SHA256SUMS"));
+  } catch (e) {
+    sums = null;
+  }
+  if (sums != null) {
+    checkSha256(bytes, sums, basename(file));
+    console.error(
+      `note: ${file} matches the SHA256SUMS beside it, which shows it is intact, not where it comes ` +
+        "from (this toolchain lists no hash for it)",
+    );
+  } else if (unverified) {
+    warning(`installing ${file} without verifying it`);
+  } else {
+    throw new VpmError(
+      `cannot verify ${file}: this toolchain lists no hash for ${name} and there is no SHA256SUMS ` +
+        "beside it; pass `--unverified` to install it anyway (a pack you built yourself)",
+    );
+  }
+  return bytes;
+}
+
+/** Downloads the pack `name` of this velt's release and checks it. */
+async function downloadPack(
+  target: string,
+  name: string,
+  version: string,
+  pinned: string | null,
+): Promise<u8[]> throws VpmError {
+  const release = `${baseUrl()}/releases/download/v${version}`;
+  // The expected hash first, so a pack the release lacks fails before a long download.
+  const sums = pinned ?? (await releaseSums(release, target, name, version));
+  console.error(`downloading ${name}...`);
+  const url = `${release}/${name}`;
+  const bytes = await downloadFile(url, downloadLimits(MAX_RELEASE_ARCHIVE));
+  if (bytes == null) {
+    throw new VpmError(
+      `${url} does not exist (HTTP 404): this velt's release (${version}) has no such target pack; a ` +
+        "toolchain built from source installs packs with `--from`",
+    );
+  }
+  checkSha256(bytes, sums, name);
+  return bytes;
+}
+
+/**
+ * The release's own hashes, for a toolchain that carries none (built from source): its signature shows
+ * the velt project published them. The first release (v0.1.0) has no signature to check.
+ */
+async function releaseSums(
+  release: string,
+  target: string,
+  name: string,
+  version: string,
+): Promise<string> throws VpmError {
+  let sums: string | null = null;
+  try {
+    // Without the keys that the root this toolchain is installed in has seen revoked.
+    const { keys } = trustOf(Root.ofToolchainExe(ownPath()));
+    sums = await signedSums(release, keys);
+  } catch (e) {
+    throw new VpmError(
+      `${e.message}\nthis toolchain carries no pack hashes, so the pack can't be checked; download ` +
+        `${name} and the release's SHA256SUMS beside it and run \`velt target add ${target} --from ` +
+        "<file>`, or add `--unverified` to install a pack nothing can check",
+    );
+  }
+  if (sums == null) {
+    throw new VpmError(
+      `${release}/SHA256SUMS does not exist (HTTP 404): this velt's release (${version}) has no target ` +
+        "packs; a toolchain built from source installs packs with `--from`",
+    );
+  }
+  if (sha256Entry(sums, name) == null) {
+    throw new VpmError(`the release's SHA256SUMS has no ${name}`);
+  }
+  return sums;
+}

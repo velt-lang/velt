@@ -5,6 +5,7 @@ import { platform } from "velt/os";
 import { join } from "velt/path";
 import { execSync } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
+import { setOwnerByAdmin } from "../src/admin";
 import { callerNow, FolderAuth } from "../src/folder_auth";
 import { addUser, isOpen, removeUser, rotateToken, USERS_FILE, userNames } from "../src/users";
 import { fails, put, tempDir, TestRegistry, thrown } from "./_registry";
@@ -171,20 +172,39 @@ describe("revoking a token", () => {
 describe("the registry's lock", () => {
   it("makes an administrator's change wait for whoever has it", async () => {
     const root = join(tempDir(), "registry");
-    const held = await lockRegistry(root);
-    let done = shared(new Atomic(false));
-    const adding = (async (): Promise<string, Error> => {
-      const token = await addUser(root, "alice");
-      done.store(true);
-      return token;
-    })();
-    // timing: long enough for several tries of the lock, which must all fail.
-    await sleep(150);
-    expect(done.load()).toBe(false);
-    expect(existsSync(join(root, USERS_FILE))).toBe(false);
-    held.release();
-    await adding;
-    expect(userNames(root)).toEqual(["alice"]);
+    const change = async (what: string): Promise<void, Error> => {
+      switch (what) {
+        case "add":
+          await addUser(root, "alice");
+          break;
+        case "token":
+          await rotateToken(root, "alice");
+          break;
+        case "owner":
+          await setOwnerByAdmin(root, "@acme", "alice", true);
+          break;
+        default:
+          await removeUser(root, "alice", true);
+      }
+    };
+    for (const what of ["add", "token", "owner", "remove"]) {
+      if (what == "owner") {
+        mkdirSync(join(root, "@acme"));
+      }
+      const held = await lockRegistry(root);
+      let done = shared(new Atomic(false));
+      const changing = (async (): Promise<void, Error> => {
+        await change(what);
+        done.store(true);
+      })();
+      // timing: long enough for several tries of the lock, which must all fail.
+      await sleep(150);
+      expect(`${what} ${done.load()}`).toBe(`${what} false`);
+      expect(existsSync(join(root, USERS_FILE))).toBe(what != "add");
+      held.release();
+      await changing;
+    }
+    expect(userNames(root)).toEqual([]);
   });
 
   it("says when it can't be taken", async () => {
