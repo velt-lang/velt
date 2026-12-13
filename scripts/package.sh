@@ -214,10 +214,14 @@ if [ "$bundled" = 1 ]; then
 fi
 
 # `velt` and the launcher, built by the toolchain they ship with: its std, its runtime and, where it has
-# one, its bundled linker, as any program of a user's.
+# one, its bundled linker, as any program of a user's. On macOS the system's linker: lld takes no more than
+# three copies of the unwind personality, which every codegen unit has (#4905).
+linker=${VELT_LINKER:-}
+case "$host" in *apple-darwin) linker=system ;; esac
 velt_program() {
     echo "building $1..."
-    (cd "$repo/packages/$1" && env -u VELT_STD -u VELT_CLI "$out/bin/veltc" build --release -o "$dist/programs/$2")
+    (cd "$repo/packages/$1" && env -u VELT_STD -u VELT_CLI VELT_LINKER="$linker" \
+        "$out/bin/veltc" build --release -o "$dist/programs/$2")
     cp "$dist/programs/$2" "$out/bin/$2"
 }
 mkdir -p "$dist/programs"
