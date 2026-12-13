@@ -544,7 +544,140 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     dev.wait_stdout(mark, &line("[  x]v3333")).unwrap();
     found(mark);
     // Each reload kept the program, also the ones that moved modules between it and a library:
-    // std's writer, whose start registers its exit flush, stays in the program (`COMPILED_IN`).
+    // std's writer, whose start registers its exit flush, stays in the program (its object takes
+    // that function's address: an `address` line).
+    let said = dev.stderr_since(Default::default());
+    let restarts: Vec<&String> = said.iter().filter(|l| l.contains("restarted")).collect();
+    assert!(restarts.is_empty(), "{restarts:?}");
+}
+
+/// Four workers that lock a contended `Mutex` and read and write an `RwLock` (a thread's first
+/// read hands `pthread_key_create` the address of rw_end.velt's `std_rw_thread_end`), and a timer
+/// that reads both and prints `TAG1 <tick>`, also using `trim` and the writer (both in modules of
+/// the library or kept out of it).
+const LOCKS_WATCHED: &str = r#"class T {
+  n: i64 = 0;
+  busy: i64 = 0;
+}
+
+class St {
+  m: i64 = 0;
+  r: i64 = 0;
+  k: i64 = 0;
+}
+
+async function worker(m: shared<Mutex<T>>, rw: shared<RwLock<T>>): Promise<i64> {
+  let t: i64 = 0;
+  while (t >= 0) {
+    m.with((v) => {
+      v.n += 1;
+    });
+    t += rw.read((v) => v.n + v.busy * 0);
+    rw.write((v) => {
+      v.busy = 1;
+      for (let i: i64 = 0; i < 200; i++) {
+        v.n += 1;
+      }
+      v.busy = 0;
+    });
+    if (t > 1000000000000) {
+      t = 0;
+    }
+  }
+  return t;
+}
+
+function main() {
+  const m = shared(new Mutex<T>(new T()));
+  const rw = shared(new RwLock<T>(new T()));
+  const ps: Promise<i64>[] = [];
+  for (let k: i64 = 0; k < 4; k++) {
+    ps.push(spawn(worker(m, rw)));
+  }
+  const s = "  x" + (process.argv.length > 99 ? "!" : "") + "  ";
+  const st = new St();
+  setInterval(() => {
+    let seen: i64 = 0;
+    for (let i: i64 = 0; i < 2000; i++) {
+      seen += rw.read((v) => v.busy);
+    }
+    st.m = m.with((v) => v.n);
+    st.r = rw.read((v) => v.n) + seen * 0;
+    st.k += 1;
+    console.log(`TAG1 ${st.k} ${s.trim()}`);
+  }, 100);
+}
+"#;
+
+/// A program whose workers lock and read through std's mutex slow path keeps running through a
+/// reload that takes the library, a std edit and the reload that takes the next library: the
+/// module whose function's address the C library holds (`std_rw_thread_end`) is never moved
+/// between the program and a library (`prebuilt_jit.rs` "Which modules"), which restarted the
+/// program, and so the workers and the reloaded code share one park table and reader list, where
+/// the program hung after the std edit.
+#[test]
+fn locks_on_workers_keep_running_through_std_edits_and_libraries() {
+    let tmp = test_dir::TestDir::new();
+    let (dir, std) = (&tmp.path().join("app"), tmp.path().join("std"));
+    wasm_tools::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &std,
+    );
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("main.velt"), LOCKS_WATCHED).unwrap();
+    fill(dir, &std);
+    let (std_s, cache) = (
+        std.display().to_string(),
+        dir.join("cache").display().to_string(),
+    );
+    let env = [
+        ("VELT_STD", std_s.as_str()),
+        ("VELT_BUILD_CACHE", cache.as_str()),
+        ("VELT_STD_OBJECT_STATS", "1"),
+    ];
+    let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
+    let edit = |tag: &str| {
+        let mark = dev.mark();
+        std::fs::write(dir.join("main.velt"), LOCKS_WATCHED.replace("TAG1", tag)).unwrap();
+        mark
+    };
+    // Ticks `from` to `from + 5` after `mark`: the timer and the workers it waits for go on.
+    let ticks = |mark, tag: &str, from: u64| {
+        for k in from..from + 5 {
+            let line = format!("{tag} {k} x");
+            dev.wait_stdout(mark, &line)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+    };
+    let tick = |tag: &str| -> u64 {
+        let rest = dev.stdout_after(&format!("{tag} ")).unwrap();
+        rest.split(' ').next().unwrap().parse().unwrap()
+    };
+    dev.wait_stderr(Default::default(), "hook library is linked and open")
+        .unwrap();
+    // The reload that takes the library.
+    let mark = edit("TAG2");
+    dev.wait_stderr(mark, "std/lang/string/trim: object found")
+        .unwrap();
+    ticks(mark, "TAG2", tick("TAG2") + 1);
+    // A std edit: the modules are compiled into the program while the next library links.
+    let trim = std.join("lang/string/trim.velt");
+    let src = std::fs::read_to_string(&trim).unwrap();
+    let mark = dev.mark();
+    std::fs::write(&trim, format!("{src}// edited\n")).unwrap();
+    dev.wait_stderr(mark, "velt dev: hot-swapped").unwrap();
+    let mark = dev.mark();
+    ticks(mark, "TAG2", tick("TAG2") + 1);
+    // The edited state's objects stored: a reload links the next library, the one after takes it.
+    fill(dir, &std);
+    let mark = edit("TAG3");
+    ticks(mark, "TAG3", tick("TAG3") + 1);
+    dev.wait_stderr(mark, "hook library is linked and open")
+        .unwrap();
+    let mark = edit("TAG4");
+    dev.wait_stderr(mark, "std/lang/string/trim: object found")
+        .unwrap();
+    ticks(mark, "TAG4", tick("TAG4") + 1);
     let said = dev.stderr_since(Default::default());
     let restarts: Vec<&String> = said.iter().filter(|l| l.contains("restarted")).collect();
     assert!(restarts.is_empty(), "{restarts:?}");

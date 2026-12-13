@@ -51,6 +51,7 @@ fn an_object_gone_from_the_cache_by_the_link_is_still_linked() {
         files: vec![],
         tls: vec![],
         statics: vec![],
+        addresses: vec![],
     };
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
 
@@ -154,6 +155,7 @@ fn an_object_gone_before_the_check_is_a_miss() {
         files: vec![],
         tls: vec![],
         statics: vec![],
+        addresses: vec![],
     };
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
     assert!(!finder.linked(hook));
@@ -183,6 +185,7 @@ fn a_changed_std_file_is_a_miss_and_a_copy_of_the_same_is_not() {
             files,
             tls: vec![],
             statics: vec![],
+            addresses: vec![],
         };
         write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
         change(&std_file);
@@ -235,6 +238,7 @@ fn the_manifests_of_a_build_look_at_a_shared_std_file_once() {
             files: files.clone(),
             tls: vec![],
             statics: vec![],
+            addresses: vec![],
         };
         write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
     };
@@ -297,6 +301,7 @@ fn store_stand_in(
         files: vec![],
         tls,
         statics,
+        addresses: vec![],
     };
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
 }

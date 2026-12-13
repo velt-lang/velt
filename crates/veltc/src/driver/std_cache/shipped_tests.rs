@@ -41,6 +41,7 @@ fn built(std_root: &Path, files: &[&str]) -> Built {
         files,
         tls: vec![],
         statics: vec!["velt_process_str_epoch".into()],
+        addresses: vec!["std_probe_at_exit".into()],
     }
 }
 
@@ -81,6 +82,8 @@ fn a_manifest_reads_back_and_names_nothing_of_the_machine() {
     assert!(text.ends_with("\nend\n"), "{text}");
     // The process statics it imports; a symbol that names none is no manifest.
     assert_eq!(manifest.statics, ["velt_process_str_epoch"]);
+    // The functions whose address its code takes: `velt dev` keeps the module out of its library.
+    assert_eq!(manifest.addresses, ["std_probe_at_exit"]);
     let unknown = text.replacen(
         "static velt_process_str_epoch",
         "static velt_process_nothing",
@@ -90,7 +93,7 @@ fn a_manifest_reads_back_and_names_nothing_of_the_machine() {
     assert_eq!(Manifest::parse(&unknown), None);
     // Another form is no manifest.
     assert_eq!(
-        Manifest::parse(&text.replacen("module 2", "module 1", 1)),
+        Manifest::parse(&text.replacen("module 3", "module 2", 1)),
         None
     );
     assert_eq!(Manifest::parse(&format!("{text}what\n")), None);

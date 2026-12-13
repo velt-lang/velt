@@ -500,3 +500,32 @@ fn an_object_allocates_as_its_kind_says() {
         assert!(mimalloc, "{heap:?}: {u:?}");
     }
 }
+
+/// The functions whose address the object's code takes, in a body or a static's relocations,
+/// once each, sorted; a function only called is none of them.
+#[test]
+fn the_functions_whose_address_the_code_takes_are_listed() {
+    use velt_vir::vir::FuncId;
+    let call = Terminator::Call {
+        callee: Callee::Func(FuncId(1)),
+        args: vec![Operand::Const(Const::Func(FuncId(3)), Ty::Ptr)],
+        dest: None,
+        next: BlockId(1),
+        unwind: None,
+    };
+    let funcs = vec![
+        body("_V3stdN1f", call),
+        body("_V3stdN6called", Terminator::Goto(BlockId(1))),
+        body("std_at_exit", Terminator::Goto(BlockId(1))),
+        body("_V3stdN5thunk", Terminator::Goto(BlockId(1))),
+    ];
+    let table = StaticData {
+        bytes: vec![0; 16],
+        align: 8,
+        relocs: vec![(0, Const::Func(FuncId(2))), (8, Const::Func(FuncId(3)))],
+        ..StaticData::default()
+    };
+    let p = program(funcs, &[], vec![table]);
+    assert_eq!(address_taken(&p), ["_V3stdN5thunk", "std_at_exit"]);
+    assert!(address_taken(&program(vec![], &[], vec![literal()])).is_empty());
+}

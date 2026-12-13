@@ -36,6 +36,9 @@
 //! program (`prebuilt.rs` "State"): the manifest lists them (`static` lines), and [`link`] defines
 //! those the program's own code doesn't reach.
 //!
+//! **Addresses.** The manifest also lists the functions whose address the object's code takes
+//! (`address` lines): `velt dev` keeps such a module compiled into its program ([`jit`]).
+//!
 //! **Pinned.** Once sema has called the object's entry points, the build has to link it: a build
 //! that links takes the object found out of the cache's reach at once ([`pin`]: a hard link or a
 //! copy in a temporary directory the build holds), so another build's garbage collection or
@@ -62,7 +65,7 @@ use crate::driver::{BuildError, BuildOptions, OutputPaths, Session};
 /// The build cache's kind for prebuilt hook modules' objects.
 pub(super) const KIND: &str = "stdhook";
 /// The first line of a manifest; a manifest of another form finds nothing.
-const MANIFEST_HEADER: &str = "velt prebuilt hook module 2";
+const MANIFEST_HEADER: &str = "velt prebuilt hook module 3";
 
 /// A module's object as a build found it.
 #[derive(Clone, Debug)]
@@ -77,6 +80,9 @@ pub(crate) struct Found {
     pub tls: Vec<String>,
     /// The symbols of the process statics it imports (`static` lines), which the program defines.
     pub statics: Vec<String>,
+    /// The functions whose address its code takes (`address` lines): `velt dev` keeps such a
+    /// module compiled into the program.
+    pub addresses: Vec<String>,
     /// It is the toolchain's (`shipped`), found there by this build.
     pub shipped: bool,
     /// The temporary directory holding the pinned object, removed when the last copy goes.
@@ -278,6 +284,7 @@ impl Finder {
             files: s.files,
             tls: s.tls,
             statics: s.statics,
+            addresses: s.addresses,
             shipped: true,
             _pinned: None,
         })
@@ -320,6 +327,7 @@ impl Finder {
             files: manifest.files,
             tls: manifest.tls,
             statics: manifest.statics,
+            addresses: manifest.addresses,
             shipped: false,
             _pinned: pinned,
         })
@@ -385,6 +393,7 @@ impl Finder {
             files: built.files,
             tls: built.tls,
             statics: built.statics,
+            addresses: built.addresses,
         };
         let path = self.manifest_path(&key);
         write_atomically(&path, &manifest.render()).map_err(|e| format!("{}: {e}", path.display()))
@@ -544,69 +553,6 @@ pub(super) fn file_entry_of(path: &Path, hash: &str, stat: Option<(u64, u128)>) 
     match stat {
         Some((size, time)) => format!("file {hash} {size} {time}\t{}", path.display()),
         None => format!("file {hash}\t{}", path.display()),
-    }
-}
-
-/// What a manifest holds (module docs).
-struct Manifest {
-    object: String,
-    entries: Vec<String>,
-    files: Vec<String>,
-    tls: Vec<String>,
-    statics: Vec<String>,
-}
-
-impl Manifest {
-    fn parse(text: &str) -> Option<Manifest> {
-        let mut lines = text.lines();
-        if lines.next()? != MANIFEST_HEADER {
-            return None;
-        }
-        let object = lines.next()?.strip_prefix("object ")?.to_string();
-        let mut entries = vec![];
-        let mut files = vec![];
-        let mut tls = vec![];
-        let mut statics = vec![];
-        for line in lines {
-            if let Some(e) = line.strip_prefix("entry ") {
-                entries.push(e.to_string());
-            } else if let Some(t) = line.strip_prefix("tls ") {
-                velt_vir::tls::TlsCall::of_symbol(t)?;
-                tls.push(t.to_string());
-            } else if let Some(t) = line.strip_prefix("static ") {
-                prebuilt::of_static_symbol(t)?;
-                statics.push(t.to_string());
-            } else if line.starts_with("file ") {
-                files.push(line.to_string());
-            } else {
-                return None;
-            }
-        }
-        Some(Manifest {
-            object,
-            entries,
-            files,
-            tls,
-            statics,
-        })
-    }
-
-    fn render(&self) -> String {
-        let mut s = format!("{MANIFEST_HEADER}\nobject {}\n", self.object);
-        for e in &self.entries {
-            s.push_str(&format!("entry {e}\n"));
-        }
-        for t in &self.tls {
-            s.push_str(&format!("tls {t}\n"));
-        }
-        for t in &self.statics {
-            s.push_str(&format!("static {t}\n"));
-        }
-        for f in &self.files {
-            s.push_str(f);
-            s.push('\n');
-        }
-        s
     }
 }
 
@@ -777,6 +723,10 @@ pub(crate) use jit::{library_files, link_library, say_link, SAY};
 #[path = "prebuilt_defines.rs"]
 mod defines;
 use defines::{define_statics, define_tls, shares_thread_locals};
+
+#[path = "prebuilt_manifest.rs"]
+mod manifest;
+use manifest::Manifest;
 
 #[path = "prebuilt_jit.rs"]
 mod jit;

@@ -4,8 +4,16 @@
 //! into no program. The library calls the mimalloc inside `velt`, which exports its functions
 //! for it (veltc `build.rs`): one allocator.
 //!
-//! **Which modules.** Every prebuilt module but std's writer ([`COMPILED_IN`]) whose object the
-//! cache or the toolchain has, where
+//! **Which modules.** A module stays in the program when live code may hold the address of one
+//! of its functions, or when code on other threads shares its private state: a reload that moved
+//! it between the program and a library would restart the program (velt_codegen_cl
+//! `dev/classify.rs`: a function live values may call was removed), or leave threads that never
+//! return (workers in a loop) on the other copy of its state while the reloaded code uses this
+//! one. Those are the modules whose object takes a function's address (its manifest's `address`
+//! lines, `prebuilt_object::address_taken`): std's writer, whose start hands the C library its
+//! exit flush, and the mutex slow path, whose thread end call goes to `pthread_key_create` and
+//! whose park table and reader list the workers share; and [`COMPILED_IN`]. Every other
+//! prebuilt module whose object the cache or the toolchain has is in the library, where
 //! `velt` defines the words of the process statics it imports (its `static` lines): `velt`
 //! exports them (src/dev/process_statics.rs), and the JIT session takes them for the program's,
 //! so the program and every library loaded in the process use the same words. The loader can't
@@ -16,6 +24,9 @@
 //! value. A library replaced after a std edit starts its values over. The objects keep their
 //! `initialexec` accesses, which a linked program needs: on Linux a library opened at run time
 //! takes them from the C library's spare static thread-local space, which their few words fit.
+//! Each library takes some (about 0x90 bytes) and is never closed: once a long run of std edits
+//! has used that space up, a library no longer loads, and the modules are compiled in (the
+//! fallback).
 //!
 //! **One library.** At a check's first lookup of a hook, the objects of every such module that
 //! the cache or the toolchain has make one library (velt_link `hook_library.rs`): one link per
@@ -36,14 +47,11 @@ use std::sync::OnceLock;
 
 use super::*;
 
-/// The modules kept compiled into the JIT program, out of the library, because a live value of
-/// the program holds the address of one of their functions: std's writer of stdout and stderr,
-/// whose start hands the C library its exit flush (`registerAtExit`, out_native.velt), and the
-/// process's arguments, whose executable path on Windows is a constant computed on first use (a
-/// thunk). A reload that moved such a module between the program and the library would have to
-/// restart the program (velt_codegen_cl `dev/classify.rs`: a function live values may call was
-/// removed), and every first reload after a start without the library would.
-const COMPILED_IN: &[&str] = &["lang_hooks_out_native", "lang_hooks_process_argv"];
+/// The modules kept compiled into the JIT program, out of the library, although their objects
+/// take no function's address (module docs): the process's arguments, whose executable path on
+/// Windows is a constant computed on first use, a thunk the JIT program takes the address of
+/// (the object's optimized code has none).
+const COMPILED_IN: &[&str] = &["lang_hooks_process_argv"];
 
 /// The build cache's kind for hook libraries.
 const LIB_KIND: &str = "stdhooklib";
@@ -205,7 +213,9 @@ impl Finder {
                 let defined = |s: &String| crate::dev::process_statics::defines(s);
                 f.statics.iter().all(defined)
             };
-            let Some(f) = self.find(m).filter(hosted) else {
+            // A live value of the program may hold the address of one of its functions.
+            let held = |f: &Found| !f.addresses.is_empty();
+            let Some(f) = self.find(m).filter(|f| hosted(f) && !held(f)) else {
                 continue;
             };
             key.part(m.as_bytes())

@@ -49,6 +49,9 @@ pub(super) struct Built {
     /// The symbols of the process statics its code uses (`prebuilt::static_symbol`), whose words
     /// the program linking it defines.
     pub statics: Vec<String>,
+    /// The functions whose address its code takes ([`address_taken`]): a live value may hold
+    /// one, so `velt dev` keeps such a module compiled into the program (`prebuilt_jit.rs`).
+    pub addresses: Vec<String>,
 }
 
 /// Compile object `module_entry` (the std module table entry naming it, `prebuilt::object_of`:
@@ -136,6 +139,7 @@ pub(super) fn build(
         let main = vir::Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Import);
         program.funcs.push(main);
     }
+    let addresses = address_taken(&program);
     shares_nothing(&program, &own, &own_tls, &names)?;
     calls_nothing_else(&program, &calls)?;
     calls_out_are_externs(&program, &calls)?;
@@ -159,7 +163,33 @@ pub(super) fn build(
         files,
         tls,
         statics,
+        addresses,
     })
+}
+
+/// The functions whose address the code of `program` takes, in a body or through a static's
+/// relocations, sorted: an exit flush handed to the C library, a thread's end call handed to
+/// `pthread_key_create`, a module constant's thunk, a closure. `velt dev` restarts a program
+/// when a reload removes such a function from it (velt_codegen_cl `dev/classify.rs`), as moving
+/// its module into the hook library would.
+fn address_taken(program: &vir::Program) -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut take = |c: &Const| {
+        if let Const::Func(g) = c {
+            out.insert(program.funcs[g.0 as usize].symbol.clone());
+        }
+    };
+    for f in program.funcs.iter().filter(|f| !f.blocks.is_empty()) {
+        super::select::visit(f, &mut |op| {
+            if let Operand::Const(c, _) = op {
+                take(c);
+            }
+        });
+    }
+    for s in &program.statics {
+        s.relocs.iter().for_each(|(_, target)| take(target));
+    }
+    out.into_iter().collect()
 }
 
 /// Make the word of each process static the world defines (under its symbol, as every program's:
