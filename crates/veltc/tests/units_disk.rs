@@ -1,7 +1,7 @@
 //! Which programs std's unit on disk serves (`VELT_UNITS=2` with `VELT_UNITS_DISK`, velt_sema
 //! `units::disk`, #2943): a program that leaves std's check as it is keeps std's unit from its
 //! check and loads it in the next one, also when it writes keys directly (`o[k] = v`) or declares
-//! a class named as one of std's.
+//! a class named as one of std's; and which of std's bodies a check that loads it checks again.
 
 mod no_window;
 mod test_dir;
@@ -403,4 +403,55 @@ fn with_the_build_cache_off_the_key_reads_every_std_file_each_time() {
     let (again, said) = key_reads(dir.path(), off);
     assert_eq!(again, first, "{said}");
     assert!(!dir.path().join("units/std-file-hashes").exists());
+}
+
+/// `velt check` of `src` by units with std's unit kept in `disk` (made by the first check), and
+/// the std bodies the app's check checked again (`VELT_UNITS_GLUE_TRACE`): whether it passed,
+/// whether std's unit came from disk, and those bodies' names.
+fn glue_checked_again(disk: &std::path::Path, src: &str) -> (bool, bool, Vec<String>) {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["check", "main.velt"])
+        .current_dir(dir.path())
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", disk)
+        .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_UNITS_GLUE_TRACE", "1")
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_FREEZE")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let again = (said.lines())
+        .filter_map(|l| l.strip_prefix("velt-units: glue checked again: "))
+        .map(str::to_string)
+        .collect();
+    let loaded = said.contains("std's unit loaded from disk");
+    (out.status.success(), loaded, again)
+}
+
+/// std's unit has the bodies that ask whether the program has `Proxy` as a program without it
+/// does, as most are: a hello program checks none of std's bodies again. One that makes a proxy
+/// checks those of them its code reaches again, where std's stage answered otherwise. Before,
+/// std's unit had them as a program with `Proxy` does, and a hello program checked 129 bodies
+/// again (todo-api over 6,000 times).
+#[test]
+fn a_program_without_proxy_checks_none_of_std_s_proxy_bodies_again() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let hello = "console.log(\"hi\");\n";
+    let (ok, _, _) = glue_checked_again(&disk, hello);
+    assert!(ok);
+    let (ok, loaded, again) = glue_checked_again(&disk, hello);
+    assert!(ok && loaded, "std's unit was not loaded");
+    assert!(again.is_empty(), "checked again: {again:?}");
+    let proxy = r#"
+const p: any = new Proxy({ a: 1 } as any, {});
+console.log(p.a);
+console.log("a" in p);
+"#;
+    let (ok, loaded, again) = glue_checked_again(&disk, proxy);
+    assert!(ok && loaded, "std's unit was not loaded");
+    assert!(!again.is_empty(), "nothing checked again");
 }
