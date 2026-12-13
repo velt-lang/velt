@@ -1,0 +1,96 @@
+// vpm (internal): where an archive's symbolic links lead, followed through its other links as the
+// OS would. A target is checked through them, not by its text alone: `a/l/../..` with `a/l` a link
+// to `..` leaves a tree its text stays in.
+
+import { clashKey } from "./clash_key";
+import { ExtractError } from "./extract_error";
+
+/** How many links one lookup may pass through (Linux's limit). */
+const MAX_LINK_DEPTH: i32 = 40;
+/**
+ * How much work following every link of an archive may take, in characters looked at (each step
+ * costs its segment and the key it looks up): links to links with long targets multiply, and so
+ * do long keys.
+ */
+const MAX_LINK_STEPS: i64 = 67_108_864;
+
+/** Follows the links of one archive, counting the work over all of them. */
+export class LinkWalk {
+  /** `clashKey` of each link's path to its target. */
+  #links: Map<string, string>;
+  /**
+   * The `clashKey` of the path so far, kept segment by segment: a path's key is its segments'
+   * keys joined by `/`, which never composes or changes case.
+   */
+  #key: string = "";
+  /** Where each segment starts in `#key`. */
+  #starts: usize[] = [];
+  #steps: i64 = 0;
+
+  constructor(links: Map<string, string>) {
+    this.#links = links;
+  }
+
+  /** Throws, saying why, when the link at `path` with `target` leaves the tree. */
+  follow(path: string, target: string): void throws ExtractError {
+    this.#key = "";
+    this.#starts = [];
+    const slash = path.lastIndexOf("/");
+    if (slash >= 0) {
+      for (const segment of path.slice(0, slash).split("/")) {
+        this.push(segment);
+      }
+    }
+    this.resolve(target, 0);
+  }
+
+  /** The key of the path so far (the tests read it). */
+  get key(): string {
+    return this.#key;
+  }
+
+  /** Forward one segment. */
+  push(segment: string): void {
+    // By the segments so far, not the key: a segment's key can be empty.
+    const first = this.#starts.length == 0;
+    this.#starts.push(this.#key.length);
+    this.#key += first ? clashKey(segment) : `/${clashKey(segment)}`;
+  }
+
+  /** Back one segment; `false` above the root. */
+  pop(): bool {
+    const start = this.#starts.pop();
+    if (start == null) {
+      return false;
+    }
+    this.#key = this.#key.slice(0, start as i64);
+    return true;
+  }
+
+  private resolve(target: string, depth: i32): void throws ExtractError {
+    if (depth > MAX_LINK_DEPTH) {
+      throw new ExtractError(`passes through more than ${MAX_LINK_DEPTH} links (a loop?)`);
+    }
+    for (const segment of target.split("/")) {
+      this.#steps += (1 + segment.length + this.#key.length) as i64;
+      if (this.#steps > MAX_LINK_STEPS) {
+        throw new ExtractError("takes too many steps to follow, with the archive's other links");
+      }
+      if (segment == "" || segment == ".") {
+        continue;
+      }
+      if (segment == "..") {
+        if (!this.pop()) {
+          throw new ExtractError("leads outside the archive");
+        }
+        continue;
+      }
+      this.push(segment);
+      const next = this.#links.get(this.#key);
+      if (next != null) {
+        this.pop();
+        this.resolve(next, depth + 1);
+      }
+    }
+  }
+}
