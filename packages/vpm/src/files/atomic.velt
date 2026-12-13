@@ -3,7 +3,8 @@
 // build reading the lockfile) sees the old file or the new one, and a crash leaves neither an empty
 // nor a cut one.
 
-import { syncDir, writeNewFile } from "#new-file";
+import { syncDir } from "#sync-dir";
+import { writeNewFile } from "./file_handle";
 import { renameSync, rmSync } from "velt/fs";
 import { utf8Encode } from "velt/encoding";
 import { IoError } from "velt/io";
@@ -21,7 +22,7 @@ function writeTemporary(dir: string, name: string, bytes: u8[], owner: bool): st
   for (let n: i32 = 0; n < TRIES; n++) {
     const tmp = join(dir, `.${name}.${pid()}-${n}.tmp`);
     try {
-      writeNewFile(tmp, bytes, owner);
+      writeNewFile(tmp, bytes, owner, true);
       return tmp;
     } catch (e) {
       if (!(e instanceof IoError && e.code == "EEXIST")) {

@@ -8,9 +8,10 @@
 //   (v0.1.0) can't be installed from here.
 
 import { Version } from "registry-core";
-import { closeSync, fstatSync, openSync, readFileBytesSync, readSync } from "velt/fs";
+import { readFileBytesSync } from "velt/fs";
 import { utf8Decode } from "velt/encoding";
 import { basename, dirname, join } from "velt/path";
+import { FileHandle } from "../files/file_handle";
 import { FileLock } from "../files/file_lock";
 import { isFile } from "../files/kind";
 import { VpmError } from "../vpm_error";
@@ -235,19 +236,19 @@ export function readAtMost(path: string, max: i64): u8[] throws VpmError {
   let bytes: u8[] = [];
   let length: i64 = 0;
   try {
-    const fd = openSync(path, "r");
+    const file = FileHandle.open(path, "read");
     try {
-      const size = fstatSync(fd).size as i64;
+      const size = file.size();
       bytes = new Array<u8>(((size < max ? size : max) + 1) as usize).fill(0);
       while (length < (bytes.length as i64)) {
-        const n = readSync(fd, bytes, length as number) as i64;
+        const n = file.readInto(bytes, length as usize) as i64;
         if (n == 0) {
           break;
         }
         length += n;
       }
     } finally {
-      closeSync(fd);
+      file.close();
     }
   } catch (e) {
     throw new VpmError(`cannot read ${path}: ${(e as Error).message}`);

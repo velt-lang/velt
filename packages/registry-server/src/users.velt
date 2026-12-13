@@ -19,7 +19,7 @@ import {
 } from "registry-core";
 import { randomBytes } from "velt/crypto";
 import { hexEncode } from "velt/encoding";
-import { mkdirSync, readFileSync, unlinkSync } from "velt/fs";
+import { mkdirSync, readFileSync, rmSync } from "velt/fs";
 import { IoError } from "velt/io";
 import { dirname, join } from "velt/path";
 import { lockRegistry, VpmError, writePrivate } from "vpm";
@@ -164,7 +164,7 @@ export async function removeUser(
 function removeUsersFile(root: string): void throws VpmError {
   const path = join(root, USERS_FILE);
   try {
-    unlinkSync(path);
+    rmSync(path);
   } catch (e) {
     throw new VpmError(`cannot remove \`${path}\`: ${(e as Error).message}`);
   }

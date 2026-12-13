@@ -1,10 +1,10 @@
 // vpm (internal): writing a checked tree into a staging directory, then renaming it into place,
 // so a failed write leaves nothing behind and a reader sees a whole tree or none.
 
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, renameSync } from "velt/fs";
-import { symlinkSync, writeSync } from "velt/fs";
+import { existsSync, lstatSync, mkdirSync, renameSync, symlinkSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
+import { writeNewFile } from "../files/file_handle";
 import { ExtractError } from "./extract_error";
 import { makeStaging, removeTree } from "./staging";
 import { Tree } from "./tree";
@@ -123,13 +123,5 @@ export function writeInto(tree: Tree, root: string, links: Links): void throws E
 
 /** Writes a file that must not exist yet (never through a link that is already there). */
 export function writeNew(path: string, bytes: u8[]): void {
-  const fd = openSync(path, "wx");
-  try {
-    let at: usize = 0;
-    while (at < bytes.length) {
-      at += writeSync(fd, bytes, at as number) as usize;
-    }
-  } finally {
-    closeSync(fd);
-  }
+  writeNewFile(path, bytes, false, false);
 }

@@ -52,6 +52,7 @@ export { unpack, UnpackLimits } from "./toolchain/unpack";
 export { installedZig, LLVM_VERSION, retryZigDownload, zig, ZIG_VERSION } from "./toolchain/zig";
 export { zigBuildTarget, zigTarget } from "./toolchain/zig_targets";
 export { VpmError } from "./vpm_error";
+export { FileHandle } from "./files/file_handle";
 export { FileLock } from "./files/file_lock";
 export { isDirectory, isFile } from "./files/kind";
 export { writeAtomic, writePrivate } from "./files/atomic";

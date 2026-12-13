@@ -7,10 +7,15 @@ export const pkg: Package = {
     "The Velt package manager: manifests, resolution, the lockfile, registries, git and url sources, and the install record the compiler reads",
   entry: "src/lib.velt",
   imports: {
-    // Creating a file: std's file descriptors, or Win32's handles.
-    "#new-file": {
-      win32: "./src/files/new_file_win32.velt",
-      default: "./src/files/new_file_posix.velt",
+    // An open file (src/files/file_handle.velt): std's file descriptors, or Win32's handles.
+    "#file-handle": {
+      win32: "./src/files/handle_win32.velt",
+      default: "./src/files/handle_posix.velt",
+    },
+    // A rename made durable: the directory synced, or nothing on Windows.
+    "#sync-dir": {
+      win32: "./src/files/sync_dir_win32.velt",
+      default: "./src/files/sync_dir_posix.velt",
     },
     // A lock between processes: std's file locks, or a file opened without sharing.
     "#lock-handle": {
