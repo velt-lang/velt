@@ -1,0 +1,2 @@
+frozen_iface_reached_bound.velt:5:19: error: an `Object.freeze` result converted to a dynamic type, in a program that assigns field `aborted`, is not supported yet
+frozen_iface_reached_bound.velt:6:46: assigned here
