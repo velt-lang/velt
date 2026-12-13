@@ -62,7 +62,8 @@ export class NativeHandle<T> {
 
   /**
    * Lends the pointer to `f` for its call, under a reference, so the object outlives the call:
-   * `f` must not keep it. Throws `HandleClosed` when the handle was closed.
+   * `f` must not keep it. Throws `HandleClosed` when the handle was closed. Unsafe: `f` gets
+   * the raw pointer, which nothing checks it uses only for the call.
    */
   unsafe use<R>(f: (p: Ptr<T>) => R): R throws HandleClosed {
     const a = handleEnter(this.block);
