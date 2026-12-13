@@ -442,6 +442,9 @@ function main() {
     fn a_snapshot_reads_no_stub_text() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("main.velt");
+        // On disk, as a build's files are: the program's own are told by their canonical path
+        // (`own_dir`), which on Windows is not the path as given.
+        std::fs::write(&root, "function main() {}\n").unwrap();
         let mut sess = crate::driver::Session::new();
         sess.sm.add(&root, "function main() {}\n");
         sess.sm.add("/opt/pkg/lib.velt", "export const x = 1;\n");
