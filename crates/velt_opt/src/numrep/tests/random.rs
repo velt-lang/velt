@@ -196,7 +196,7 @@ impl Gen {
 fn program(seed: u64) -> Program {
     let mut pb = ProgramBuilder::new();
     let to_int32 = pb.ext(TO_INT32, &[Ty::F64], Ty::I32, false);
-    let trunc = pb.ext("velt_rt_math_trunc", &[Ty::F64], Ty::F64, false);
+    let trunc = pb.ext("velt_math_trunc", &[Ty::F64], Ty::F64, false);
     let mut fb = FuncBuilder::export("f", &[Ty::F64, Ty::F64, Ty::I64], Ty::F64);
     let params = [fb.param(0), fb.param(1), fb.param(2)];
     let vars: Vec<Local> = (0..VARS).map(|_| fb.local(Ty::F64)).collect();

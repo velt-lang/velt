@@ -16,9 +16,9 @@
 import { noteStdUse } from "velt/lang/intrinsics";
 import { signalAbort, signalFree, signalRetain } from "./signal_sched";
 
-declare function velt_rt_timer_new(ms: i64): u64;
-declare async function velt_rt_timer_turn(timer: u64, gate: u64): Promise<void>;
-declare function velt_rt_timer_free(timer: u64);
+declare function velt_sched_timer_new(ms: i64): u64;
+declare async function velt_sched_timer_turn(timer: u64, gate: u64): Promise<void>;
+declare function velt_sched_timer_free(timer: u64);
 
 /**
  * The first byte of the abort message of a timeout's signal, followed by its delay in
@@ -32,7 +32,7 @@ export const TIMEOUT_MARK: string = "\u0001";
 export function arm(handle: u64, ms: i64) {
   // The executor in Velt carries Node's timer order only for a program that gets here.
   noteStdUse("nodeTimers");
-  const timer = velt_rt_timer_new(ms < 1 ? 1 : ms);
+  const timer = velt_sched_timer_new(ms < 1 ? 1 : ms);
   const armed = new Armed(timer, signalRetain(handle));
   const task = spawn(fire(armed, ms));
 }
@@ -53,7 +53,7 @@ class Armed {
 
   [Symbol.dispose]() {
     if (this.timer != 0) {
-      velt_rt_timer_free(this.timer);
+      velt_sched_timer_free(this.timer);
       this.timer = 0;
     }
     if (this.signal != 0) {
@@ -74,6 +74,6 @@ export function timeoutMs(message: string): i64 {
 // Waits for the timer's turn and aborts the signal; `armed` gives both back at the end.
 async function fire(armed: Armed, ms: i64): Promise<void> {
   using a = armed;
-  await velt_rt_timer_turn(a.timer, 0);
+  await velt_sched_timer_turn(a.timer, 0);
   signalAbort(a.signal, `${TIMEOUT_MARK}${ms}`);
 }

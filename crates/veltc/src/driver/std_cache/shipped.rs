@@ -282,25 +282,23 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
 /// runtime's with no heap marker, as the host is an executable linking the runtime it was built
 /// with, not a hook object.
 pub(crate) fn host_compiler_line() -> String {
-    compiler_line(false, ObjectHeap::Runtime)
+    crate::commands::version::version_line()
 }
 
 /// The `compiler` line of a manifest of objects made for a build that links a debug runtime or
 /// not (`driver::debug_runtime`), allocating as `heap` says (`heap_hooks::prebuilt_heap`): the
 /// version line, marked for a debug runtime, whose builds load std's `debug-runtime` variants,
-/// and for objects that allocate through std's hooks or its checking allocator. A build takes
-/// only objects made for its kind of runtime and allocator: one without the hooks
-/// (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc) never links an object that calls mimalloc.
+/// and for objects that allocate through std's hooks or through its checking allocator. A build
+/// takes only objects made for its kind of runtime and allocator.
 pub(super) fn compiler_line(debug_runtime: bool, heap: ObjectHeap) -> String {
     let mut line = crate::commands::version::version_line();
     if debug_runtime {
         line.push_str(" (debug-runtime)");
     }
-    match heap {
-        ObjectHeap::Runtime => {}
-        ObjectHeap::Hooks => line.push_str(" (heap-hooks)"),
-        ObjectHeap::Checks => line.push_str(" (heap-checks)"),
-    }
+    line.push_str(match heap {
+        ObjectHeap::Hooks => " (heap-hooks)",
+        ObjectHeap::Checks => " (heap-checks)",
+    });
     line
 }
 
@@ -340,7 +338,9 @@ impl Check {
         }
     }
 
-    fn stat(&self, path: &Path) -> Option<(u64, u128)> {
+    /// The size and time of the file at `path`, looked at once per build: the manifests of the
+    /// modules a build looks up list most std files many times (the core's, in every module's).
+    pub(crate) fn stat(&self, path: &Path) -> Option<(u64, u128)> {
         let mut stats = self.stats.lock().ok()?;
         *(stats.entry(path.to_path_buf())).or_insert_with(|| vpm::probe::stat(path))
     }

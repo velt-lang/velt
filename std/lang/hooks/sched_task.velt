@@ -469,7 +469,7 @@ export const SK_ENDING: u32 = 2;
  * error, which its join makes the joiner's thread's (sched_join.velt `joinPollAs`, #4128).
  */
 export const T_TRANSFER: usize = 168;
-/** The task's id for `velt_rt_task_id` (0 until first asked for; sched_id.velt). */
+/** The task's id for `velt_sched_task_id` (0 until first asked for; sched_id.velt). */
 export const T_ID: usize = 176;
 /**
  * The task's started promises that nothing but their owner can run (sched_task_lost.velt): the

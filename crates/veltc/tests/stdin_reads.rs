@@ -12,7 +12,6 @@ use std::process::Stdio;
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 #[allow(dead_code)]
 mod wasm_tools;
@@ -78,7 +77,6 @@ async function main() {
 
 /// `src` built into an executable in `dir`.
 fn build(dir: &Path, name: &str, src: &str) -> std::path::PathBuf {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
     let exe = dir.join(if cfg!(windows) {

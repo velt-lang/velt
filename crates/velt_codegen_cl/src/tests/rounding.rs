@@ -15,7 +15,7 @@ extern "C" fn marker(_x: f64) -> f64 {
     MARKER
 }
 
-/// `Math.round`, as the runtime computes it (`velt_rt_math_round`).
+/// `Math.round`, as the runtime computes it (`velt_math_round`).
 fn js_round(x: f64) -> f64 {
     if !x.is_finite() {
         return x;
@@ -32,10 +32,10 @@ fn js_round(x: f64) -> f64 {
 type Reference = fn(f64) -> f64;
 
 const FUNCTIONS: [(&str, Reference); 4] = [
-    ("velt_rt_math_floor", f64::floor),
-    ("velt_rt_math_ceil", f64::ceil),
-    ("velt_rt_math_trunc", f64::trunc),
-    ("velt_rt_math_round", js_round),
+    ("velt_math_floor", f64::floor),
+    ("velt_math_ceil", f64::ceil),
+    ("velt_math_trunc", f64::trunc),
+    ("velt_math_round", js_round),
 ];
 
 /// One function `x -> symbol(x)` per entry of `FUNCTIONS`, in order.

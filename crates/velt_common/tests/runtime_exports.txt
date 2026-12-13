@@ -1,4 +1,0 @@
-velt_rt VELT_RT_DEBUG_BUILD
-velt_rt velt_rt_alloc
-velt_rt velt_rt_free
-velt_rt velt_rt_realloc

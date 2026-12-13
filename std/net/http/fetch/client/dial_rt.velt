@@ -8,7 +8,7 @@
 import { IoError } from "velt/io/error";
 import { TcpStream } from "velt/net";
 import { TlsOn } from "velt/net/http/fetch/client/target";
-import { velt_rt_tcp_close } from "#net-tcp";
+import { tcpClose } from "#net-tcp";
 import { AbortError, AbortSignal } from "velt/task";
 
 /** Whether the executor's reactor runs: no reactor in this build. */
@@ -56,7 +56,7 @@ export async function tlsOn(
 ): Promise<u64, IoError | AbortError> {
   // The runtime's close, not `TcpStream`'s: a `TcpStream` reachable from the function `fetch`
   // stores (`TlsOn`) made a JS host's check of a Worker that serves and fetches take minutes.
-  velt_rt_tcp_close(fd);
+  tcpClose(fd);
   throw new IoError("ENOTSUP", `fetch failed: no TLS in this build (connecting to ${addr})`);
 }
 
