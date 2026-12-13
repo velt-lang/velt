@@ -644,9 +644,8 @@ fn check_renaming(
                     .collect();
                 units::remap_module_facts(&mut cx, &|m| o.in_app(m, base));
                 rewrite_diags(&mut cx);
-                // The generated modules std's unit does not hold, as a fresh context gets them:
-                // those handed in apart, and those the generator made in this check's earlier
-                // rounds, with their instances, or each round generates them again.
+                // The generated modules std's unit lacks, as a fresh context gets them: those
+                // handed in apart, and the earlier rounds' with their instances (else made again).
                 generating::install(&mut cx, gen, generator.as_ref());
             }
         }
