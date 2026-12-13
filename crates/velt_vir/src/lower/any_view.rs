@@ -440,6 +440,29 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// For the tagged pointer `p` (borrowed) of a typed proxy: whether it is a view, and then
+    /// the `any` it views (owned: the caller drops it), else an `any` not to be read or dropped.
+    pub(super) fn view_target_of(&mut self, p: Operand) -> (Operand, Place) {
+        let (pd, _) = self.proxy_def();
+        let obj = Place::local(self.temp(Ty::Ptr));
+        let u = self.proxy_untag(p);
+        self.assign(obj.clone(), Rvalue::Use(u));
+        let is = Place::local(self.temp(Ty::Bool));
+        let b = self.proxy_is_view(pd, &obj);
+        self.assign(is.clone(), Rvalue::Use(b));
+        let any = self.cx.any_ty();
+        let any_vir = self.cx.ty(any);
+        let held = Place::local(self.temp(any_vir));
+        let (yes, join) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(is.clone()), yes, join);
+        self.switch_to(yes);
+        let target = self.proxy_view_target(pd, &obj);
+        self.assign(held.clone(), Rvalue::Use(Operand::Copy(target)));
+        self.goto(join);
+        self.switch_to(join);
+        (Operand::Copy(is), held)
+    }
+
     /// `Proxy[PROXY_IS_VIEW]()` of the (untagged, borrowed) `Proxy` object at `obj`.
     fn proxy_is_view(&mut self, pd: DefId, obj: &Place) -> Operand {
         let m = self.class_method(pd, velt_common::std_key!(proxy_is_view));
