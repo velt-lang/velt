@@ -231,7 +231,9 @@ impl FnLower<'_, '_> {
             self.proxy_drop_split(&place, done);
             done
         });
-        if !self.cx.value_drop_reenters(ty) {
+        if self.any_array_in_loop(ty) {
+            self.drop_any_array(&place, ty);
+        } else if !self.cx.value_drop_reenters(ty) {
             self.drop_expand(&place, ty);
         } else if self.cx.boxed(ty) {
             self.drop_boxed_bracketed(&place, ty);
