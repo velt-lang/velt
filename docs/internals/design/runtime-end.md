@@ -9,7 +9,7 @@ is what is left once those areas have moved:
 - the process entry (the C `main`, `velt_rt_start`, the start and end of a run);
 - velt_rt itself (the packages that rebuilt its sources are gone: `velt_rt_host`, the runtime
   inside `velt` for `velt dev`, and `velt_rt_shared`, the shared library debug builds linked);
-- what WebAssembly keeps of `velt_rt_wasm`.
+- what WebAssembly kept of `velt_rt_wasm`: nothing, the crate is gone (below).
 
 This note lists what is left in each crate, symbol by symbol with its callers, and the track that
 removes each one. It then designs the last part: the entry and statics in std, what an executable
@@ -62,10 +62,13 @@ Besides its exports, velt_rt holds what no other track names:
 | The debug runtime's marker | `build_profile.rs` `VELT_RT_DEBUG_BUILD` | velt_link `runtime_profile.rs`: warns when a release build links a debug runtime; `velt doctor` |
 | Old ABI layouts | `bytes.rs`, `freed.rs`, `str/mod.rs` (the string value's layout) | `mem.rs`'s array bound (`bytes.rs`), the debug allocator (`freed.rs`), velt_rt_wasm's output and `panic.rs` (`bytes.rs`, `str/mod.rs`); they leave with their last users (B2 [#3998](https://github.com/velt-lang/velt/issues/3998), velt_rt_wasm's own files below) |
 
-### `velt_rt_wasm`: no exported function of its own
+### `velt_rt_wasm`: gone
 
-`velt_rt_wasm` has no code left: its programs link it for Rust's compiler_builtins (`__multi3`).
-`HostRef`'s release
+`velt_rt_wasm` had no code left: its programs linked it for Rust's compiler_builtins
+(`__multi3`). It is deleted (M5); a WebAssembly program links velt_support's archive instead,
+which `crates/velt_support/build.rs` makes for each wasm target from the toolchain's
+compiler_builtins, as it does for native targets, and its JavaScript glue is
+`crates/veltc/js/`. `HostRef`'s release
 and clone and the exports the JS glue converts host functions' values with are std code
 (std/host/rt.velt). The executor, files, sockets, cell checks and catching are std's on
 WebAssembly too, and so are a `Mutex`'s and an `RwLock`'s locks and read mode (#4079).

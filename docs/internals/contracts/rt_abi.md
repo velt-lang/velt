@@ -1,8 +1,8 @@
 # Runtime C ABI — CONTRACT
 
-Implemented by std (its hooks and `declare c` functions) and, for WebAssembly, by
-`crates/velt_rt_wasm` (Rust, `extern "C"`, `#[no_mangle]`); native programs have no Rust runtime
-since #2196 M5, and link `crates/velt_support`'s archive (mimalloc). Called by code emitted
+Implemented by std (its hooks and `declare c` functions); no program has a Rust runtime since
+#2196 M5: every program links `crates/velt_support`'s archive (mimalloc natively, Rust's
+compiler helpers on every target). Called by code emitted
 from VIR (`vir::ExternFn` entries created by lowering). All pointers are 64-bit. `bool` is `u8`
 (0/1). Integers narrower than 64 bits are sign/zero-extended by the caller to the parameter type
 listed.
@@ -849,7 +849,7 @@ struct ModuleDesc {
   const char *names;   /* each slot's name, NUL-terminated, in slot order */
   void (*rest)(void *state); /* the root file's slots, or NULL */
 };
-/* velt_rt_wasm only (#2196 9c): */
+/* no runtime defines these any more (velt_rt_wasm did, #2196 9c): */
 void *velt_rt_module_state(const struct ModuleDesc *desc, uint64_t slot);
 void *velt_rt_module_block(const struct ModuleDesc *desc);
 void velt_rt_module_ready(void *state, uint64_t n);
@@ -1094,8 +1094,7 @@ word is the tagged `TupleView` object (`object | 1`), as an array view's header 
 A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
 (`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
 its data pointer. So an empty array the runtime hands to generated code never has an odd data
-pointer: it has an even dangling pointer (`velt_rt_wasm::bytes::empty_data`, not Rust's
-`NonNull::dangling()`, which is 1 for bytes).
+pointer.
 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
@@ -1317,7 +1316,7 @@ mutex, hashing, the other string and byte-array functions).
 
 ## Byte arrays, number formatting, binary stdio
 Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.md, handles are
-`u64`), checked against the runtime by `crates/velt_rt_wasm/tests/std_externs.rs`:
+`u64`; `crates/velt_common/tests/std_externs.rs` checks that no runtime has to define them):
 - `u8[]`: `Buffer.alloc`, `allocUnsafe`, `set`, `copy`, `copyWithin` and `slice` are Velt code
   (`std/lang/bytes/raw.velt`: generated code's array allocation, zeroed by `arrayZeroed`, and the
   C library's `memmove`), and so are searching (`indexOf`,

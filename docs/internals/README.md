@@ -157,8 +157,8 @@ written in Velt (`std/net/http`), and the database drivers are packages (`packag
 `packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
 call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
-own. `velt_rt_wasm` is the single-threaded WebAssembly runtime; its programs run on the same
-executor in Velt, on their one thread.
+own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one
+thread, and link velt_support's archive (Rust's compiler_builtins) and wasi-libc.
 
 ## Crates
 
@@ -173,8 +173,7 @@ executor in Velt, on their one thread.
 | `velt_codegen_cl` | Cranelift backend (objects and JIT, hot swap) |
 | `velt_codegen_llvm` | LLVM backend (textual IR, clang) |
 | `velt_link` | linker driver (bundled lld + link kits, or the system linker), runtime discovery; `velt-kit` builds the kits |
-| `velt_support` | the archive native programs link: mimalloc and compiler helpers (no code) |
-| `velt_rt_wasm` | the WebAssembly runtime and its JavaScript glue |
+| `velt_support` | the archive every program links: mimalloc natively, Rust's compiler helpers on every target (no code) |
 | `velt_build_cache` | the machine-wide build cache: compiled code keyed by content, bounded in size |
 | `velt_fmt` | formatter |
 | `velt_lsp` | language server |
@@ -264,7 +263,7 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [The string core in std](design/string-core.md): the plan that moves velt_rt's strings
   (buffers, builder, `u8[]` conversions) into std, S0 to S5 (#2196)
 - [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt
-  and velt_rt_wasm, the entry and statics in std, and what executables and
+  and velt_rt_wasm (both gone), the entry and statics in std, and what executables and
   `velt dev` link without them (#2196)
 - [Standard library layout](design/std-layout.md): `velt/<area>` imports and the rules
   `std-lint` enforces.
