@@ -61,7 +61,7 @@ pub(super) fn sema_stage(
         // file of its own (`Span::DUMMY`, file 0) stays in the first std module.
         sess.sm.truncate(before_load as usize);
         *loaded = load_modules(sess, opts, &scope)?;
-        sess.stop_if_errors()?;
+        super::all_std::settled(sess)?;
     }
 }
 

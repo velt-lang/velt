@@ -79,6 +79,11 @@ impl SourceFile {
         self.deferred.as_ref()?.error()
     }
 
+    /// Was this file added with [`SourceMap::add_deferred`] (its text read on its first use)?
+    pub fn is_deferred(&self) -> bool {
+        self.deferred.is_some()
+    }
+
     /// Is the text of this file read on its first use, and not yet read?
     pub fn is_unread(&self) -> bool {
         self.deferred.as_ref().is_some_and(|d| !d.is_read())

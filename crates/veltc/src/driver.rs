@@ -419,7 +419,7 @@ fn load_stage(
     scope: &CheckScope,
 ) -> Result<loader::Loaded, BuildError> {
     let loaded = load_modules(sess, opts, scope)?;
-    sess.stop_if_errors()?;
+    all_std::settled(sess)?;
     Ok(loaded)
 }
 
