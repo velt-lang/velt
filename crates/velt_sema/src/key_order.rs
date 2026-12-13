@@ -67,8 +67,8 @@ pub fn may_carry_order(a: &crate::hir::AdtDef) -> bool {
 pub struct ClassFacts {
     /// The class its chain of base classes starts at (itself without a base class).
     pub root: DefId,
-    /// Its fields, inherited ones included.
-    pub fields: usize,
+    /// The rank slots its objects' order word needs ([`class_order_slots`]).
+    pub slots: usize,
     /// It declares a field without defining it (`declare x?: T`, a bodyless `m?(): R`;
     /// `FieldDef::declared_only`).
     pub declares: bool,
@@ -76,19 +76,36 @@ pub struct ClassFacts {
     pub std: bool,
 }
 
+/// The most rank slots a class object's order word holds: 4 bits each after a 4-bit count, in a
+/// `u64` (velt_vir `class_order.rs`).
+pub const MAX_CLASS_ORDER_SLOTS: usize = 15;
+
+/// The rank slots of a class whose chain of classes, from the root down, gives `levels`: per
+/// class, how many fields it adds that it defines and how many it only declares. Each class
+/// below the root that defines fields has one (its fields come after what ran before its
+/// constructor's `super(...)` returned), and each declared field one, whatever the number of
+/// fields (velt_vir `class_order.rs`).
+pub fn class_order_slots(levels: impl IntoIterator<Item = (usize, usize)>) -> usize {
+    let mut n = 0;
+    for (k, (defined, declared)) in levels.into_iter().enumerate() {
+        n += usize::from(k > 0 && defined > 0) + declared;
+    }
+    n
+}
+
 /// The roots of the class hierarchies whose objects carry their own key order: one where some
 /// class only declares a field, which Node's object gets when the program assigns it, as its
 /// last key, after the fields the constructors defined. Each object of the hierarchy then holds
 /// a word right after its class header (velt_vir `class_order.rs`), every other class keeps its
-/// layout. Not a hierarchy with a standard library class or a class of more than
-/// [`MAX_PER_OBJECT_KEYS`] fields, which keeps its declaration order.
+/// layout. Not a hierarchy with a standard library class or a class whose word would need more
+/// than [`MAX_CLASS_ORDER_SLOTS`] rank slots, which keeps its declaration order.
 pub fn ordered_class_roots(classes: impl IntoIterator<Item = ClassFacts>) -> FxHashSet<DefId> {
     let (mut wanted, mut barred) = (FxHashSet::default(), FxHashSet::default());
     for c in classes {
         if c.declares {
             wanted.insert(c.root);
         }
-        if c.std || c.fields > MAX_PER_OBJECT_KEYS {
+        if c.std || c.slots > MAX_CLASS_ORDER_SLOTS {
             barred.insert(c.root);
         }
     }
@@ -107,8 +124,8 @@ pub fn ordered_classes(hir: &crate::hir::Program) -> FxHashSet<DefId> {
                 Some(TyKind::Adt(b, _)) => Some(*b),
                 _ => None,
             };
-            let declares = a.fields.iter().any(|f| f.declared_only);
-            Some((base, a.fields.len(), declares, a.name.starts_with(prefix)))
+            let declared = a.fields.iter().filter(|f| f.declared_only).count();
+            Some((base, a.fields.len(), declared, a.name.starts_with(prefix)))
         }
         _ => None,
     };
@@ -135,18 +152,22 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
             Some(crate::hir::TyKind::Adt(b, _)) => Some(*b),
             _ => None,
         };
-        let declares = a.fields.iter().any(|f| f.declared_only);
-        Some((base, a.fields.len(), declares, cx.scopes[a.module].is_std))
+        let declared = a.fields.iter().filter(|f| f.declared_only).count();
+        Some((base, a.fields.len(), declared, cx.scopes[a.module].is_std))
     };
     classes_of_ordered_roots(cx.info.len(), class)
 }
 
+/// What [`classes_of_ordered_roots`] reads of a class: its base class, its number of fields and
+/// of fields it only declares (inherited ones included), and whether it is a standard library
+/// class.
+type ClassOf = (Option<DefId>, usize, usize, bool);
+
 /// The classes of [`ordered_class_roots`]' hierarchies among the `n` definitions, `class`
-/// giving a class's base class, number of fields, whether it only declares a field and whether
-/// it is a standard library class.
+/// giving what it reads of each.
 fn classes_of_ordered_roots(
     n: usize,
-    class: impl Fn(DefId) -> Option<(Option<DefId>, usize, bool, bool)>,
+    class: impl Fn(DefId) -> Option<ClassOf>,
 ) -> FxHashSet<DefId> {
     let root = |mut d: DefId| {
         while let Some(b) = class(d).and_then(|c| c.0) {
@@ -154,12 +175,28 @@ fn classes_of_ordered_roots(
         }
         d
     };
+    // Per class from the root down: the fields it defines and the ones it declares.
+    let levels = |mut d: DefId| {
+        let mut out = vec![];
+        while let Some((base, fields, declared, _)) = class(d) {
+            let (bf, bd) = base.and_then(&class).map_or((0, 0), |b| (b.1, b.2));
+            let own = fields.saturating_sub(bf);
+            let own_declared = declared.saturating_sub(bd);
+            out.push((own - own_declared.min(own), own_declared));
+            match base {
+                Some(b) => d = b,
+                None => break,
+            }
+        }
+        out.reverse();
+        out
+    };
     let ids = || (0..n as u32).map(DefId);
     let roots = ordered_class_roots(ids().filter_map(|d| {
-        class(d).map(|(_, fields, declares, std)| ClassFacts {
+        class(d).map(|(_, _, declared, std)| ClassFacts {
             root: root(d),
-            fields,
-            declares,
+            slots: class_order_slots(levels(d)),
+            declares: declared > 0,
             std,
         })
     }));

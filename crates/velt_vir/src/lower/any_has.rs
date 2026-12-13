@@ -251,7 +251,11 @@ impl FnLower<'_, '_> {
                     let vp = self.any_value_place(data, ty);
                     let fp = self.field_place(&vp, ty, i as u32);
                     let fty = self.cx.member_ty(ty, i as u32);
-                    let present = if self.cx.is_dynamic(fty) {
+                    // A class's declared field: by its rank (class_order.rs).
+                    let class = self.class_present(&fp, ty, i as u32);
+                    let present = if let Some(p) = class {
+                        p
+                    } else if self.cx.is_dynamic(fty) {
                         self.any_defined(&fp)
                     } else if matches!(self.cx.kind(fty), TyKind::Option(..)) {
                         self.option_is_some(&fp, fty)

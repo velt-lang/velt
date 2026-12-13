@@ -24,6 +24,10 @@ export function writeFields(
   v: string,
   raw: bool = false,
 ): void {
+  if (t.perObject && t.kind == "class") {
+    writeOwnOrder(out, model, t, v, raw);
+    return;
+  }
   if (t.perObject) {
     // An object whose keys come in declaration order (most parsed texts, literals that write
     // them so) takes the straight writer; the others loop over their word.
@@ -143,12 +147,21 @@ function writeOwnOrder(out: Output, model: Model, t: Type, v: string, raw: bool)
     // of the object, the same each time round, the optimizer worked them out ahead of the loop
     // for every `number` member, written or not (#4503).
     const numbers = looped.some((f) => isFloat(model, memberType(model, f)));
-    // The word shifted along: the next key's field index is in its low 4 bits.
-    out.line(`const order = __keyOrder(${v});`);
-    out.line(`let rest = order >> 4;`);
-    out.line(`for (let k: u64 = order & 15; k > 0; k--) {`);
-    out.line(`const at = rest & 15;`);
-    out.line(`rest = rest >> 4;`);
+    if (t.kind == "class") {
+      // A class object's word is of another kind, for any number of fields: the field of the
+      // `k`-th key, the number of fields past the last.
+      const n = t.fields.length;
+      out.line(`for (let k: u64 = 0; k < ${n}; k++) {`);
+      out.line(`const at = __keyOrder(${v}, k);`);
+      out.line(`if (at >= ${n}) { break; }`);
+    } else {
+      // The word shifted along: the next key's field index is in its low 4 bits.
+      out.line(`const order = __keyOrder(${v});`);
+      out.line(`let rest = order >> 4;`);
+      out.line(`for (let k: u64 = order & 15; k > 0; k--) {`);
+      out.line(`const at = rest & 15;`);
+      out.line(`rest = rest >> 4;`);
+    }
     if (numbers) {
       out.line(`let num: f64 = 0;`);
       out.line(`let isNum = false;`);

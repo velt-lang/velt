@@ -343,6 +343,10 @@ impl FnLower<'_, '_> {
         index: u32,
         t: TyId,
     ) -> Operand {
+        // A class's declared field: by its rank in the object's word (class_order.rs).
+        if let Some(p) = self.class_present(fp, ty, index) {
+            return p;
+        }
         match self.cx.presence_slot(ty, index) {
             Some(slot) => {
                 let mut f = fp.clone();

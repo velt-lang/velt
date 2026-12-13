@@ -177,7 +177,6 @@ impl FnLower<'_, '_> {
             );
             self.assign(hdr, Rvalue::Use(vt));
         }
-        self.init_class_order(&Place::local(obj), ty);
         self.unset_dynamic_fields(&Place::local(obj), ty, d);
         Place::local(obj)
     }

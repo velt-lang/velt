@@ -11,12 +11,14 @@ use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
-/// What [`FnLower::order_written`] needs after a write of an optional field: the object's word,
-/// whether the field was present before the write, the field's index.
+/// What [`FnLower::order_written`] needs after a write of an optional field: the object's word
+/// (for a class object, the field's place and the class: class_order.rs), whether the field was
+/// present before the write, the field's index.
 pub(super) struct OrderWrite {
     wp: Place,
     was: Operand,
     index: u32,
+    class: Option<TyId>,
 }
 
 /// The word of an object whose keys come in the order `fields` (every field index of its type
@@ -32,17 +34,15 @@ pub(super) fn order_word(fields: &[u32]) -> u64 {
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The key order word of the value at `vp` of type `ty`, when its type's order is each
     /// object's own.
+    /// A class object's word is of another kind (class_order.rs): `None`.
     pub(super) fn order_place(&mut self, vp: &Place, ty: TyId) -> Option<Place> {
+        if self.cx.is_class(ty) {
+            return None;
+        }
         let slot = self.cx.order_slot(ty)?;
         // As `field_place` reads a field: never through a `Proxy`.
         if self.cx.proxiable(ty) {
             self.proxy_guard(vp);
-        }
-        if self.cx.is_class(ty) {
-            let obj = self.cx.obj_agg(ty);
-            let base = self.retained_hop(vp, ty);
-            let p = proj(&base, Proj::Deref(Ty::Agg(obj)));
-            return Some(proj(&p, Proj::Field(slot)));
         }
         let value = self.content(vp, ty);
         Some(proj(&value, Proj::Field(slot)))
@@ -52,6 +52,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// indices), the fields it leaves out after them in declaration order: `None` when `ty`'s
     /// order is not each object's own.
     pub(super) fn order_operand(&mut self, ty: TyId, written: Option<&[u32]>) -> Option<Operand> {
+        if self.cx.is_class(ty) {
+            return None;
+        }
         self.cx.order_slot(ty)?;
         let n = self.cx.adt_field_tys(ty).len() as u32;
         let mut fields: Vec<u32> = written.map(<[u32]>::to_vec).unwrap_or_default();
@@ -93,6 +96,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         ty: TyId,
         index: u32,
     ) -> Option<OrderWrite> {
+        // A class's declared field: whether it was there is its presence (class_order.rs).
+        if self.cx.is_class(ty) {
+            let present = self.class_present(fp, ty, index)?;
+            let was = self.rvalue_temp(Ty::Bool, Rvalue::Use(present));
+            let (wp, class) = (fp.clone(), Some(ty));
+            return Some(OrderWrite {
+                wp,
+                was,
+                index,
+                class,
+            });
+        }
         let slot = self.cx.order_slot(ty)?;
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return None;
@@ -100,10 +115,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.in_generated_code() {
             return None;
         }
-        let class = self.cx.is_class(ty);
         let f = self.cx.adt_def(d).fields.get(index as usize)?;
-        // A class's field is a key from the start unless the class only declares it.
-        if !f.optional || f.cell || (class && !f.declared_only) {
+        if !f.optional || f.cell {
             return None;
         }
         let mut wp = fp.clone();
@@ -114,15 +127,36 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let t = self.cx.member_ty(ty, index);
         let present = self.field_present(fp, ty, index, t);
         let was = self.rvalue_temp(Ty::Bool, Rvalue::Use(present));
-        Some(OrderWrite { wp, was, index })
+        Some(OrderWrite {
+            wp,
+            was,
+            index,
+            class: None,
+        })
     }
 
     /// After a write that made a field present ([`Self::order_before_write`]): when it was
-    /// absent, its index moves last in the object's word (module docs).
+    /// absent, its index moves last in the object's word (module docs); a class object's field
+    /// takes the next rank (class_order.rs).
     pub(super) fn order_written(&mut self, before: Option<OrderWrite>) {
-        let Some(OrderWrite { wp, was, index }) = before else {
+        let Some(OrderWrite {
+            wp,
+            was,
+            index,
+            class,
+        }) = before
+        else {
             return;
         };
+        if let Some(ty) = class {
+            let (give, done) = (self.new_block(), self.new_block());
+            self.branch(was, done, give);
+            self.switch_to(give);
+            self.class_order_written(&wp, ty, index);
+            self.goto(done);
+            self.switch_to(done);
+            return;
+        }
         let (check, moved, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(was, done, check);
         // Already the last key (a literal that left the field out lists it after the others):
@@ -140,7 +174,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, last, i));
         self.branch(same, done, moved);
         self.switch_to(moved);
-        self.order_move_last(&wp, index);
+        let f = self.cx.func(super::work::Work::KeyOrderMove);
+        let w = Operand::Copy(wp.clone());
+        let out = self.temp(Ty::U64);
+        let i = cint(i128::from(index), Ty::U64);
+        self.call(
+            vir::Callee::Func(f),
+            vec![w, i],
+            Some(Place::local(out)),
+            false,
+        );
+        self.assign(wp, Rvalue::Use(Operand::Copy(Place::local(out))));
         self.goto(done);
         self.switch_to(done);
     }
@@ -215,7 +259,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         items: &[(u32, T)],
         mut body: impl FnMut(&mut Self, &T),
     ) {
-        let Some(wp) = self.order_place(vp, ty) else {
+        // A class object's word lists its keys its own way (class_order.rs).
+        let class = self.class_word_place(vp, ty);
+        let is_class = class.is_some();
+        let Some(wp) = class.or_else(|| self.order_place(vp, ty)) else {
             for (_, t) in items {
                 body(self, t);
             }
@@ -232,8 +279,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .filter(|(_, g)| **g == 1)
             .map(|(x, _)| x)
             .collect();
-        if !rest.is_empty() {
-            self.word_cases(wp, &rest, &mut body);
+        match is_class {
+            true => self.class_each_key(wp, ty, &rest, &mut body),
+            false if !rest.is_empty() => self.word_cases(wp, &rest, &mut body),
+            false => {}
         }
         for ((_, t), _) in items.iter().zip(&groups).filter(|(_, g)| **g == 2) {
             body(self, t);
@@ -296,7 +345,7 @@ impl FnLower<'_, '_> {
     /// when its objects carry none.
     pub(super) fn key_order_word(&mut self, x: &velt_sema::hir::Expr) -> Operand {
         let t = self.sub(x.ty);
-        if self.cx.order_slot(t).is_none() {
+        if self.cx.order_slot(t).is_none() || self.cx.is_class(t) {
             let n = self.cx.adt_field_tys(t).len().min(15) as u32;
             return cint(order_word(&(0..n).collect::<Vec<_>>()) as i128, Ty::U64);
         }
@@ -320,7 +369,7 @@ impl FnLower<'_, '_> {
         let unit = Operand::Const(crate::vir::Const::Unit, Ty::Unit);
         let word = self.expr(w);
         let t = self.sub(x.ty);
-        if self.dead() || self.cx.order_slot(t).is_none() {
+        if self.dead() || self.cx.order_slot(t).is_none() || self.cx.is_class(t) {
             return unit;
         }
         let xp = self.place_expr(x);
@@ -345,6 +394,9 @@ impl FnLower<'_, '_> {
         listed: &[u32],
         k: Operand,
     ) -> Option<Operand> {
+        if self.cx.is_class(ty) {
+            return self.class_listed_field_at(vp, ty, listed, k);
+        }
         let wp = self.order_place(vp, ty)?;
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return None;
@@ -440,6 +492,9 @@ impl FnLower<'_, '_> {
         ty: TyId,
         names: &[String],
     ) -> Option<Operand> {
+        if self.cx.is_class(ty) {
+            return None;
+        }
         self.cx.order_slot(ty)?;
         self.cx.note_any_keys();
         let str_ = self.cx.str_ty();

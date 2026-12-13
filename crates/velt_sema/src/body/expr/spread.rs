@@ -362,18 +362,12 @@ impl FnCx<'_, '_> {
                 };
                 self.mk(field, fty, e.span)
             });
-            // A class's field it only declares keeps no flag: it is there while not `undefined`,
-            // which the guard tells, as for a source that may be missing.
-            let (place, guard) = match f.declared_only {
-                true => (None, place.map(|p| self.null_test(p, false, e.span))),
-                false => (place, None),
-            };
             let src = Src {
                 optional: f.optional,
-                presence: presence || guard.is_some(),
+                presence,
                 own: f.optional && kind == crate::hir::AdtKind::Class && !f.declared_only,
                 place,
-                guard,
+                guard: None,
             };
             out.push((f.name.clone(), read, src));
         }

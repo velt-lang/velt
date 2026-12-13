@@ -463,9 +463,7 @@ impl FnLower<'_, '_> {
         let hop = self.retained_hop(&bp, bty);
         let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(hop)));
         let out = self.temp(Ty::Bool);
-        let Some(slot) = self.cx.presence_slot(bty, index) else {
-            super::ice("`FieldPresent` of a field without a presence flag")
-        };
+        let slot = self.cx.presence_slot(bty, index);
         self.proxy_split(
             &ptr,
             |lw, _| {
@@ -482,10 +480,19 @@ impl FnLower<'_, '_> {
             },
             |lw| {
                 let mut fp = lw.proxy_hot_place(&ptr, bty, index);
-                if let Some(Proj::Field(f)) = fp.proj.last_mut() {
-                    *f = slot;
-                }
-                lw.assign(Place::local(out), Rvalue::Use(Operand::Copy(fp)));
+                // A class's declared field: by its rank (class_order.rs).
+                let present = match slot {
+                    Some(slot) => {
+                        if let Some(Proj::Field(f)) = fp.proj.last_mut() {
+                            *f = slot;
+                        }
+                        Operand::Copy(fp)
+                    }
+                    None => (lw.class_present(&fp, bty, index)).unwrap_or_else(|| {
+                        super::ice("`FieldPresent` of a field without a presence flag")
+                    }),
+                };
+                lw.assign(Place::local(out), Rvalue::Use(present));
             },
         );
         Operand::Copy(Place::local(out))

@@ -321,7 +321,19 @@ impl FnLower<'_, '_> {
             .map(|(name, i, optional)| ((std_prefix + i) as u32, name, optional))
             .collect();
         // In the object's own order when its type's is each object's own (key_order_word.rs):
-        // its string keys from a table, in one loop over its word (key_order_names.rs).
+        // its string keys from a table, in one loop over its word (key_order_names.rs). A class
+        // object's word lists them its own way (class_order.rs).
+        if let Some(wp) = self.class_word_place(vp, ty) {
+            let pairs: Vec<(u32, (String, bool))> = (items.into_iter())
+                .map(|(i, name, optional)| (i, (name, optional)))
+                .collect();
+            let refs: Vec<&(u32, (String, bool))> = pairs.iter().collect();
+            self.class_each_key(wp, ty, &refs, &mut |lw, (name, optional)| {
+                let index = pairs.iter().find(|p| p.1 .0 == *name).map_or(0, |p| p.0);
+                lw.push_field_key(vp, ty, (index, name, *optional), (&arr, str_));
+            });
+            return ap;
+        }
         let Some(wp) = self.order_place(vp, ty) else {
             for (index, name, optional) in &items {
                 self.push_field_key(vp, ty, (*index, name, *optional), (&arr, str_));
@@ -358,7 +370,10 @@ impl FnLower<'_, '_> {
         {
             let skip = optional.then(|| {
                 let fp = self.field_place(vp, ty, index);
+                let class = self.class_present(&fp, ty, index);
                 let present = match self.cx.presence_slot(ty, index) {
+                    // A class's declared field: by its rank (class_order.rs).
+                    _ if class.is_some() => class.unwrap_or_else(FnLower::ctrue),
                     Some(slot) => {
                         let mut f = fp.clone();
                         if let Some(vir::Proj::Field(x)) = f.proj.last_mut() {
