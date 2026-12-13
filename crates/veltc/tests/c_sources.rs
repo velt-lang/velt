@@ -409,17 +409,22 @@ fn includes_find_headers_under_native() {
     for d in ["native/inc/limits", "native/vendor/extra"] {
         std::fs::create_dir_all(tiny.join(d)).unwrap();
     }
-    std::fs::write(tiny.join("native/inc/limits/answer.h"), "#define TINY_LIMIT 41\n").unwrap();
-    std::fs::write(tiny.join("native/vendor/extra/more.h"), "#define EXTRA 100\n").unwrap();
+    std::fs::write(
+        tiny.join("native/inc/limits/answer.h"),
+        "#define TINY_LIMIT 41\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tiny.join("native/vendor/extra/more.h"),
+        "#define EXTRA 100\n",
+    )
+    .unwrap();
     std::fs::write(
         tiny.join("native/tiny.h"),
         format!("#include <limits/answer.h>\n{HEADER}"),
     )
     .unwrap();
-    let source = source(0).replace(
-        "return ANSWER + MORE + 0;",
-        "return ANSWER + MORE + EXTRA;",
-    );
+    let source = source(0).replace("return ANSWER + MORE + 0;", "return ANSWER + MORE + EXTRA;");
     std::fs::write(
         tiny.join("native/tiny.c"),
         format!("#include <extra/more.h>\n{source}"),
@@ -444,7 +449,11 @@ fn includes_find_headers_under_native() {
     assert_ne!(manifest, included);
     std::fs::write(tiny.join("package.velt"), included).unwrap();
     assert_eq!(run_host(&app, &home, &[], false), "142\n41\n");
-    std::fs::write(tiny.join("native/vendor/extra/more.h"), "#define EXTRA 200\n").unwrap();
+    std::fs::write(
+        tiny.join("native/vendor/extra/more.h"),
+        "#define EXTRA 200\n",
+    )
+    .unwrap();
     assert_eq!(run_host(&app, &home, &[], false), "242\n41\n");
 }
 

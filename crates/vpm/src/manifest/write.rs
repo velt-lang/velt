@@ -123,7 +123,8 @@ pub(super) fn to_velt(m: &Manifest) -> String {
                     fields.push(format!("defines: {}", inline_object(defines)));
                 }
                 if !lib.includes.is_empty() {
-                    let includes: Vec<String> = lib.includes.iter().map(|s| string_lit(s)).collect();
+                    let includes: Vec<String> =
+                        lib.includes.iter().map(|s| string_lit(s)).collect();
                     fields.push(format!("includes: [{}]", includes.join(", ")));
                 }
                 format!("{}: {}", key(name), inline_object(fields.into_iter()))

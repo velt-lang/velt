@@ -471,6 +471,9 @@ fn probes_of(
     for (name, value) in read_with.defines {
         h.update(format!("{name}={value}\0"));
     }
+    for dir in read_with.includes {
+        h.update(format!("-I{dir}\0"));
+    }
     h.update(velt_toolchain::zig::VERSION);
     h.update([0]);
     h.update(zig_target);

@@ -307,10 +307,10 @@ fn check_library(
             .and_then(|()| velt_toolchain::zig::zig(&home))
             .and_then(|zig| {
                 let read = LibraryHeaders {
-            headers,
-            defines,
-            includes,
-        };
+                    headers,
+                    defines,
+                    includes,
+                };
                 structs::check_layouts(
                     &zig,
                     &dir,
@@ -501,6 +501,9 @@ fn cache_key(root: &Path, read: LibraryHeaders, decls: &[Decl], target: &str) ->
     let mut h = Sha256::new();
     for (name, value) in read.defines {
         h.update(format!("{name}={value}\0"));
+    }
+    for dir in read.includes {
+        h.update(format!("-I{dir}\0"));
     }
     h.update(velt_toolchain::zig::VERSION);
     h.update([0]);

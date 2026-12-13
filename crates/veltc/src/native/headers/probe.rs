@@ -38,7 +38,7 @@ pub(super) fn run_clang(
     zig_target: &str,
     long_bits: u32,
 ) -> Result<(BTreeMap<String, Probe>, Vec<PathBuf>), String> {
-    let (headers, defines) = (read_with.headers, read_with.defines);
+    let headers = read_with.headers;
     let includes = super::includes(root, headers)?;
     let file = dir.join(SOURCE);
     std::fs::write(&file, probe_source(&includes, names)).map_err(|e| e.to_string())?;

@@ -583,7 +583,13 @@ mod tests {
             includes: vec!["native/g/include".into(), "native/x11".into()],
             ..CLibraryConfig::default()
         };
-        let args = compile_args("x86_64-linux-gnu", &config, "native/a.c", "/o/0.o", "/o/0.d");
+        let args = compile_args(
+            "x86_64-linux-gnu",
+            &config,
+            "native/a.c",
+            "/o/0.o",
+            "/o/0.d",
+        );
         let all = args.join(" ");
         assert!(
             all.contains("-I. -Inative/g/include -Inative/x11 -c native/a.c"),

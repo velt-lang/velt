@@ -381,7 +381,10 @@ fn c_includes_are_decoded_and_written_back() {
     let m = read(&with(
         "native: { c: { h: { headers: [\"native/h.h\"], includes: [\"native/inc\"] } } }",
     ));
-    assert_eq!(m.c_libraries.as_ref().unwrap()["h"].includes, ["native/inc"]);
+    assert_eq!(
+        m.c_libraries.as_ref().unwrap()["h"].includes,
+        ["native/inc"]
+    );
 }
 
 #[test]
