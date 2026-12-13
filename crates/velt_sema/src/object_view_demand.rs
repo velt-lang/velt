@@ -10,6 +10,7 @@
 //! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
 //! is without views, down to the std modules it loads.
 
+use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_common::Span;
 
 use crate::body::FnCx;
@@ -100,6 +101,10 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
     if cx.prelude_adt("Proxy").is_none() {
         cx.demand_std(PROXY_GLOBAL);
     }
+    // A view written as text is the object it views written as an `any`, with the hint of `+`
+    // or the string one (velt_vir `push_view_text`, #4795).
+    cx.hook_fn(&HOOKS[hook_index::any_string], Span::default());
+    cx.hook_fn(&HOOKS[hook_index::any_concat_text], Span::default());
     cx.note_dyn_members(None);
 }
 
