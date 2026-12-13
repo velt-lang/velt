@@ -1,0 +1,6 @@
+true false
+<meta name="description" content="a &quot;quoted&quot; &amp; text">
+<meta charset="utf-8">
+<script src="/app.js" type="module">go()</script>
+<meta property="og:title" content="T">
+<base target="_blank" href="/root/">

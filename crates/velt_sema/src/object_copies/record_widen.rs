@@ -33,25 +33,34 @@ pub(super) fn related_base(cx: &mut Ctx, t: TyId, of: TyId) -> bool {
     related(cx, t, of)
 }
 
-/// Where the program writes to a record the copy `c` (of a record) would differ from: one of its
-/// type or of the source's (`r[k] = v`, `delete r[k]`, `Object.assign`), or one held in a dynamic
-/// value (`a[k] = v`, `a.k = v` with `a: any`), once the program has made either one dynamic.
+/// Where the program writes to a record the copy `c` would differ from, among the writes
+/// `counts` keeps (those that can run while a copy that only lives during a call exists,
+/// `super::call_local`). Of a copy of an object's fields: a record of the copy's type. Of a copy
+/// of a record: one of its type or of the source's (`r[k] = v`, `delete r[k]`,
+/// `Object.assign`), or one held in a dynamic value (`a[k] = v`, `a.k = v` with `a: any`), once
+/// the program has made either one dynamic.
 pub(super) fn written(
     cx: &mut Ctx,
     (c, ci): (&Copy, usize),
-    record_writes: &[(TyId, Span)],
-    writes: &[Write],
+    (record_writes, writes): (&[(TyId, Span)], &[Write]),
     looks: &Dynamic,
+    counts: &dyn Fn(Span) -> bool,
 ) -> Option<Span> {
+    let record_writes = record_writes.iter().filter(|w| counts(w.1));
+    if !of_record(cx, c) {
+        return (record_writes.into_iter())
+            .find(|w| related_base(cx, w.0, c.to))
+            .map(|w| w.1);
+    }
     let hit = |cx: &mut Ctx, t: TyId| {
         // A write in generic code (`Record<string, V>`) may write any record of that shape.
         let generic = cx.has_type_params(t) && is_record(cx, base(cx, t));
         generic || related_base(cx, t, c.to) || related_base(cx, t, c.from)
     };
-    if let Some(&(_, at)) = record_writes.iter().find(|w| hit(cx, w.0)) {
+    if let Some(&(_, at)) = record_writes.into_iter().find(|w| hit(cx, w.0)) {
         return Some(at);
     }
-    let through_any = writes.iter().find(|w| w.dynamic && w.ty.is_none())?;
+    let through_any = (writes.iter()).find(|w| w.dynamic && w.ty.is_none() && counts(w.span))?;
     // The copy itself, as any value of its type the program makes dynamic (the copy flow doesn't
     // follow a record copy, so it can't rule one out).
     let copy_dynamic = looks.seen.iter().any(|&(t, _, how)| {
