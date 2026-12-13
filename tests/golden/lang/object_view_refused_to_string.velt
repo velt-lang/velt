@@ -1,0 +1,19 @@
+// A class instance that converts itself to a string or a number (`toString`, `valueOf`) makes no
+// view of a type without them, whose conversions would be a plain object's: the cast is what it
+// is without views, a stop (velt_sema `view_refusal.rs`).
+class A {
+  x = 1;
+  toString(): string {
+    return "str" + this.x;
+  }
+  valueOf(): number {
+    return 40 + this.x;
+  }
+}
+const a = new A();
+console.log(`${a}`, a + "");
+const v = a as unknown as { x: number };
+v.x = 2;
+console.log(`${v}`);
+console.log(String(v), [v].join());
+console.log(v + "");
