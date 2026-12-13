@@ -41,6 +41,14 @@ impl<T: Codec + Default> LazyValue<T> {
     }
 }
 
+impl<T> LazyValue<T> {
+    /// Whether the value is decoded (or was never a unit's).
+    #[cfg(test)]
+    pub(crate) fn decoded(&self) -> bool {
+        self.value.get().is_some()
+    }
+}
+
 impl<T: Codec + Default> Default for LazyValue<T> {
     fn default() -> Self {
         LazyValue::ready(T::default())
