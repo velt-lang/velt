@@ -1,0 +1,36 @@
+// `x as () => T` of a union whose function member throws more than the written type (sigx's
+// `keyArg as () => KeyValue | Falsy`, where the getter's site throws the error of the functions
+// stored into it): the member, keeping what it throws, so the error is still caught. It was
+// refused ("cannot cast").
+type Falsy = null | undefined | false | "";
+type KeyValue = string | readonly string[];
+
+function show(v: KeyValue | Falsy): string {
+  if (!v) {
+    return "idle";
+  }
+  return typeof v === "string" ? v : v.join("+");
+}
+
+function use(keyArg: string | (() => KeyValue | Falsy throws Error), getter: boolean): string {
+  if (getter) {
+    const read = keyArg as () => KeyValue | Falsy;
+    return show(read());
+  }
+  return keyArg as string;
+}
+
+function main(): void {
+  console.log(use("k", false));
+  console.log(use(() => ["a", "b"], true));
+  console.log(use(() => null, true));
+  try {
+    console.log(use(() => {
+      throw new Error("bad key");
+    }, true));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+main();

@@ -1,0 +1,19 @@
+// A call through a function value the callee reads from a field may run any code: a record copy
+// passed to such a callee stays refused where the program writes through `any` (Node prints
+// name,extra: one record).
+interface Meta {
+  name?: string;
+  [key: string]: string | undefined;
+}
+const ctx: any = { metas: [] };
+const hooks: { before: () => void } = { before: () => {} };
+function keys(obj: Record<string, string | boolean | undefined>): string {
+  hooks.before();
+  return Object.keys(obj).join(",");
+}
+const m: Meta = { name: "a" };
+ctx.metas.push(m);
+hooks.before = () => {
+  ctx.metas[0].extra = "x";
+};
+console.log(keys(m));
