@@ -2,10 +2,8 @@
 
 import { rmSync } from "velt/fs";
 import { VpmError } from "../vpm_error";
+import { AskingFailed } from "./asking_failed";
 import { git, gitOwn } from "./run_git";
-
-/** Asking the server for files by their ids failed: the commit is fetched whole instead. */
-export class AskingFailed extends VpmError {}
 
 /** A bare repository holding one commit of `url`. */
 export class ScratchRepo {
