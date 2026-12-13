@@ -10,7 +10,7 @@ use super::infer::{member_final, own_final, src_final};
 use super::ThrowCheck;
 use crate::ctx::Ctx;
 use crate::defs::{FnKind, ThrowSrc};
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, TyId, TyKind};
 
 /// The functions the late-found walks of one pass of checks went through
 /// ([`slots_found_late`], [`Ctx::recursion_found_late`]): each walks a function once between
@@ -215,7 +215,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         // is checked again with this one's errors (`fn_types`), which drops this report.
         let sites = cx.closure_sites_for(d, used_as);
         let site = sites.first().copied();
-        let matched = own_final(cx, d).is_some_and(|own| seed_sites(cx, used_as, own, &sites));
+        let matched = own_final(cx, d).is_some_and(|own| seed_sites(cx, d, used_as, own, &sites));
         // A std trap's type in the app's stage of a check by units keeps the error type std's
         // unit resolved it to; this round's seeds for its site already hold what the closure
         // throws, which is the round a whole-program check drops this report in.
@@ -230,7 +230,10 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
             }
         }
         // A report the next check drops (the function type's set grew) records nothing.
-        if !matched && cx.any_call_report(span, m, allowed) {
+        // A closure calling a value held as `any` as this function type throws what that
+        // call does: no caller of the type would catch it otherwise.
+        let dynamic = cx.dynamic_fn_closures.contains(&d);
+        if !matched && !dynamic && cx.any_call_report(span, m, allowed) {
             return;
         }
         let inferred = cx.ty.inferred_fns.contains(&used_as);
@@ -303,26 +306,41 @@ pub(super) fn seed_stored(cx: &mut Ctx, fns: &[DefId]) -> bool {
         if let (Some(own), Some(_)) = (own, cx.error_outside(decl.ty, own)) {
             let used_as = closure_type(cx, d, decl.ty);
             let sites = cx.closure_sites_for(d, used_as);
-            seed_sites(cx, used_as, own, &sites);
+            seed_sites(cx, d, used_as, own, &sites);
         }
     }
     cx.fn_sites.added > before
 }
 
-/// Add `own`, what a closure of type `used_as` throws, to `sites`, those it throws into
+/// Add `own`, what closure `d` of type `used_as` throws, to `sites`, those it throws into
 /// (`Ctx::closure_sites_for`), or with none known to the sites `used_as` matches
 /// (`Ctx::seed_fn_sites`). True when a site takes them.
-fn seed_sites(cx: &mut Ctx, used_as: TyId, own: TyId, sites: &[Span]) -> bool {
+fn seed_sites(cx: &mut Ctx, d: DefId, used_as: TyId, own: TyId, sites: &[Span]) -> bool {
     // What the call of a function returning a generator throws goes to the call's site of a
     // function type written without `throws` (#4470).
     if let Some(call) = cx.call_var_site(used_as) {
         return cx.seed_fn_sites(used_as, own, Some(call), None);
     }
+    // A closure that is neither `async` nor a generator throws its own errors from its call:
+    // for a function type returning a promise or a generator, that is the call's site, not the
+    // one its promise rejects with (an `async` closure's errors are its promise's).
+    let f = cx.fn_info(d);
+    let plain = !f.is_async && !f.is_generator && !f.is_async_gen;
+    let call = plain
+        && matches!(cx.ty.kind(used_as), TyKind::FnPtr { ret, .. }
+            if cx.rejection_error(*ret).is_some());
     if sites.is_empty() {
+        if call {
+            return cx.seed_fn_call_sites(used_as, own);
+        }
         return cx.seed_fn_sites(used_as, own, None, None);
     }
     let mut seeded = false;
     for &s in sites {
+        let s = match call && !super::fn_types::is_call_site(s) {
+            true => super::fn_types::call_site(s),
+            false => s,
+        };
         seeded |= cx.seed_fn_sites(used_as, own, Some(s), None);
     }
     seeded

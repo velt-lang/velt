@@ -43,7 +43,8 @@ impl FnCx<'_, '_> {
             let h = self.closure(e, Some(m), escaping);
             let dropped = matches!(self.dropped_promise, Some((_, true)));
             self.dropped_promise = saved;
-            let ok = self.cx.diags.len() == diags && h.ty == m && !(dropped && promising);
+            let fits = h.ty == m || self.same_but_throws(h.ty, m);
+            let ok = self.cx.diags.len() == diags && fits && !(dropped && promising);
             mark.rollback(self.cx);
             self.restore_trial_frames(frames);
             if ok {
@@ -51,6 +52,30 @@ impl FnCx<'_, '_> {
             }
         }
         members[0]
+    }
+
+    /// Are `a` and `b` function types alike but for what their calls throw? An `async` arrow's
+    /// call throws nothing, where a member returning a promise has the site of a function type
+    /// written without `throws` for what a call throws before its promise exists (`fn_types`):
+    /// the arrow fits it, as it fits that type alone.
+    fn same_but_throws(&self, a: TyId, b: TyId) -> bool {
+        match (self.cx.ty.kind(a), self.cx.ty.kind(b)) {
+            (
+                hir::TyKind::FnPtr {
+                    params: p,
+                    ret: r,
+                    rest: x,
+                    ..
+                },
+                hir::TyKind::FnPtr {
+                    params: q,
+                    ret: s,
+                    rest: y,
+                    ..
+                },
+            ) => p == q && r == s && x == y,
+            _ => false,
+        }
     }
 
     /// Does the function type `m` return a promise (or a promise or nothing)?
