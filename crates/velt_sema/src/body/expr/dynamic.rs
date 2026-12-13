@@ -72,7 +72,7 @@ impl FnCx<'_, '_> {
                 self.cx.any_unknown_views = true;
             }
             // A record a write through which may reach an object (`Write::view`).
-            if self.record_of_dynamic(exp) {
+            if self.record_of_strings(exp) {
                 self.cx.object_copies.dynamic_records = true;
             }
         }

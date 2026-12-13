@@ -97,16 +97,12 @@ impl FnCx<'_, '_> {
         self.cx.object_copies.record_writes.push((ty, span));
     }
 
-    /// A keyed write or delete on a record of `any` or `unknown` values with `string` keys, which
-    /// may be a view of an object an `any` held (record_view_cast.rs): a write through `any` to
-    /// that key (`note_dynamic_write`), so that an `Object.freeze` result it may reach is refused
-    /// as one written through `any` is (`object_views`).
+    /// A keyed write or delete on a record with `string` keys, which may be a view of an object
+    /// an `any` held (record_view_cast.rs; of any values, #4809): a write through `any` to that
+    /// key (`note_dynamic_write`), so that an `Object.freeze` result it may reach is refused as
+    /// one written through `any` is (`object_views`).
     fn note_view_write(&mut self, ty: TyId, key: &RecordKey<'_>, span: Span) {
-        let core = self.cx.ty.core(ty).unwrap_or(ty);
-        let dynamic = self
-            .record_args(core)
-            .is_some_and(|(k, v)| k == self.cx.ty.str_ && self.cx.dynamic(v).is_some());
-        if !dynamic {
+        if !self.record_of_strings(ty) {
             return;
         }
         let name = match key {

@@ -1,0 +1,28 @@
+// `Object.entries`, `Object.values`, a spread and a rest of an `any` pass a proxy on as the
+// `any` it came in, without boxing it again: boxing a `Proxy` counted as the program making
+// one, and every object type an `any` was converted to became one that holds proxies, so an
+// element of `l as R[]` was a view and read back a written `undefined` as a `TypeError`
+// (#4809, with the record views of `Object.entries`).
+interface Helper { isServer: boolean }
+interface P { h: Helper }
+interface R { x?: number }
+
+function main(): void {
+  const o = { h: { isServer: true }, pz: 1 };
+  const u: unknown = o;
+  const c = u as P;
+  c.h.isServer = false;
+  console.log("view", o.h.isServer);
+
+  const bag: any = { a: 1, b: 2 };
+  console.log("entries", Object.entries(bag).length, Object.values(bag).length);
+  const spread = { ...bag };
+  const { a, ...rest } = bag;
+  console.log("spread", Object.keys(spread).join(","), a, Object.keys(rest).join(","));
+
+  const l: unknown = [{ x: 1, q: 2 }];
+  const e = (l as R[])[0];
+  e.x = undefined;
+  console.log("element", e.x);
+}
+main();
