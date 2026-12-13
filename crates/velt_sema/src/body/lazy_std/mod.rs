@@ -51,6 +51,11 @@ pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
+/// The hook (its index in `HOOKS`) whose stub is `d` ([`hook_stubs`]).
+pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
+    cx.lazy.stubs.hook_of(d)
+}
+
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 pub(crate) use units_defs::{defs_of, defs_of_modules, exists, units_unreached_hooks, walked};
 

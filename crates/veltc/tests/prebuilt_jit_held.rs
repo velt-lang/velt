@@ -185,16 +185,40 @@ function main() {
 }
 "#;
 
-/// The reload that takes the library keeps the program's module state. The root file's
-/// initializer calls std's string hooks, through their functions while the modules are compiled
-/// in and through their entries once the library is loaded; the module state's key spelled the
-/// two apart (velt_codegen_cl `dev/facts.rs`), so the reload gave the new version a block of its
-/// own, and the count started over at 1.
-#[test]
-fn module_state_goes_on_through_the_reload_that_takes_the_library() {
+/// [`COUNT_WATCHED`] with a constant a pure hook initializes (`padStart`, velt_common
+/// `prebuilt.rs` `PURE`), evaluated at each use.
+const PAD_WATCHED: &str = r#"let n: i64 = 0;
+const pad = "7".padStart(3, "0");
+
+function main() {
+  setInterval(() => {
+    n += 1;
+    console.log(`A ${n} ${pad}`);
+  }, 100);
+}
+"#;
+
+/// [`PAD_WATCHED`] with the count and the constant static fields of a class.
+const STATIC_WATCHED: &str = r#"class Counter {
+  static n: i64 = 0;
+  static readonly pad: string = "7".padStart(3, "0");
+}
+
+function main() {
+  setInterval(() => {
+    Counter.n += 1;
+    console.log(`A ${Counter.n} ${Counter.pad}`);
+  }, 100);
+}
+"#;
+
+/// Under `velt dev`, `src` counts on through the reload that takes the library, which links the
+/// object of std module `module`: the reload restarts nothing, and the count `B` prints goes on
+/// from the one `A` printed.
+fn counts_on_through_the_reload_that_takes_the_library(src: &str, module: &str) {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
-    std::fs::write(dir.join("main.velt"), COUNT_WATCHED).unwrap();
+    std::fs::write(dir.join("main.velt"), src).unwrap();
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     fill(dir, &std);
     let cache = dir.join("cache").display().to_string();
@@ -208,8 +232,8 @@ fn module_state_goes_on_through_the_reload_that_takes_the_library() {
     let before = dev.stdout_after("A ").unwrap();
     let before: u64 = before.split(' ').next().unwrap().parse().unwrap();
     let mark = dev.mark();
-    std::fs::write(dir.join("main.velt"), COUNT_WATCHED.replace("`A ", "`B ")).unwrap();
-    dev.wait_stderr(mark, "std/lang/string/trim: object found")
+    std::fs::write(dir.join("main.velt"), src.replace("`A ", "`B ")).unwrap();
+    dev.wait_stderr(mark, &format!("{module}: object found"))
         .unwrap();
     let after = dev.stdout_after("B ").unwrap();
     let after: u64 = after.split(' ').next().unwrap().parse().unwrap();
@@ -220,4 +244,29 @@ fn module_state_goes_on_through_the_reload_that_takes_the_library() {
     );
     let said = dev.stderr_since(Default::default());
     assert!(!said.iter().any(|l| l.contains("restarted")), "{said:?}");
+}
+
+/// The reload that takes the library keeps the program's module state. The root file's
+/// initializer calls std's string hooks, through their functions while the modules are compiled
+/// in and through their entries once the library is loaded; the module state's key spelled the
+/// two apart (velt_codegen_cl `dev/facts.rs`), so the reload gave the new version a block of its
+/// own, and the count started over at 1.
+#[test]
+fn module_state_goes_on_through_the_reload_that_takes_the_library() {
+    counts_on_through_the_reload_that_takes_the_library(COUNT_WATCHED, "std/lang/string/trim");
+}
+
+/// A constant initialized by a pure hook is a value evaluated at each use, its module compiled in
+/// or its object in the library (velt_sema `body/pure_hooks.rs`): the stub its check called was
+/// pure and the library's entry was not, so the reload that took the library gave the module
+/// state a slot for `pad` and restarted the program, its count at 1.
+#[test]
+fn a_constant_of_a_pure_hook_is_no_module_state_with_the_library() {
+    counts_on_through_the_reload_that_takes_the_library(PAD_WATCHED, "std/lang/string/fill");
+}
+
+/// [`a_constant_of_a_pure_hook_is_no_module_state_with_the_library`] for static fields.
+#[test]
+fn a_static_field_of_a_pure_hook_is_no_module_state_with_the_library() {
+    counts_on_through_the_reload_that_takes_the_library(STATIC_WATCHED, "std/lang/string/fill");
 }
