@@ -76,7 +76,8 @@ describe("self-update", () => {
     const program = join(m.toolchain("99.0.0"), `bin/velt-launcher${EXE_SUFFIX}`);
     rmSync(program);
     putBytes(program, [0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
-    expect(await m.fails(m.work, UPDATE, AS_99)).toContain("does not run here");
+    // Linux gives a program the system can't start to the shell, which then fails.
+    expect(await m.fails(m.work, UPDATE, AS_99)).toMatch(/does not (run|work) here/);
     rmSync(program);
     expect(await m.fails(m.work, UPDATE, AS_99)).toContain("velt 99.0.0 has no launcher (");
     expect(sha256Of(bytesOf(m.launcher))).toBe(before);

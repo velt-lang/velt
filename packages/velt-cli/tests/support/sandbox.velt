@@ -49,6 +49,8 @@ export class Sandbox {
       CI: "",
       CLICOLOR_FORCE: "",
       NO_COLOR: "",
+      // A debug build would print its counts.
+      VELT_RC_STATS: "",
     };
   }
 

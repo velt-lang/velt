@@ -24,6 +24,8 @@ export async function runIn(
     ["VELT_INSTALL_PUBLIC_KEY", ""],
     ["VELT_TOOLCHAIN", ""],
     ["VELT_LAUNCHER_HOPS", ""],
+    // A debug build would print its counts.
+    ["VELT_RC_STATS", ""],
   ]);
   for (const [name, value] of Object.entries(env)) {
     all.set(name, value);
