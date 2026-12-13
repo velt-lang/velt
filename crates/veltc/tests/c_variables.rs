@@ -12,8 +12,6 @@ mod no_window;
 #[allow(dead_code)]
 // The `velt dev` session only: its HTTP and signal helpers serve tests/reload.rs.
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod test_dir;
 
 /// A package `cvars` (`lib`, calling the C libraries `native` maps, unchecked: the header check
@@ -141,7 +139,6 @@ fn c_variables_are_read_and_assigned_in_debug_and_release_builds() {
 /// variable no loaded library has is an error naming it, not a panic in the JIT.
 #[test]
 fn velt_dev_reaches_c_variables_and_reports_a_missing_one() {
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     project(dir.path(), LIB, MAIN, NATIVE);
     let dev = reload_support::Dev::start(&dir.path().join("app"), &[]);

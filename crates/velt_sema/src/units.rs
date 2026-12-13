@@ -354,6 +354,13 @@ pub fn units_std_modules(std_key: u64) -> Option<Vec<String>> {
     Some(modules)
 }
 
+/// Is std's unit kept on disk (`VELT_UNITS_DISK`) for any key of std's sources? `false` tells a
+/// check by units, before it loads the program, that no unit can serve it (a cold check), so it
+/// can be a whole-program check from the start.
+pub fn units_kept_any() -> bool {
+    std_facts::any_kept()
+}
+
 /// `VELT_UNITS=2`: std checked as a check of its own (its rounds and passes), then
 /// the app's rounds from a copy of it.
 pub(crate) fn stage2() -> bool {

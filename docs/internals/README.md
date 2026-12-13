@@ -11,7 +11,7 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
       ─▶ velt_vir (monomorphize, layouts, drops, async state machines) ─▶ VIR
       ─▶ velt_opt (inline, constant folding, SROA, DCE, numrep, …)  [all of it in release builds]
       ─▶ velt_codegen_cl (Cranelift: debug builds, JIT) | velt_codegen_llvm (LLVM IR → clang)
-      ─▶ object file ─▶ velt_link (bundled lld or system linker) + velt_rt (runtime static library)
+      ─▶ object file ─▶ velt_link (bundled lld or system linker) + velt_support (mimalloc archive)
 ```
 
 1. **Load** (`velt_loader`, called by the driver in `veltc`): reads the root file, follows
@@ -147,18 +147,18 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    function past velt_opt's caller limit are `noinline` (`velt_codegen_llvm::inlining`), so LLVM's
    inliner never merges a program into one huge function.
 7. **Link** (`velt_link`): the toolchain's bundled lld with a link kit for the target, else the
-   system linker (MSVC `link.exe`, or `cc`), with the runtime library ([Linking](linking.md)).
+   system linker (MSVC `link.exe`, or `cc`), with velt_support's archive ([Linking](linking.md)).
 
-The **runtime** (`velt_rt`) is a Rust static library: memory allocation (mimalloc), strings,
-formatting, JSON, regular expressions, promise combinators, and velt dev's listener handover. The
+The **runtime** is std: native programs have no Rust runtime since #2196 M5, only
+`velt_support`'s archive (mimalloc, which std's heap hooks call, and the compiler helpers). The
 standard library does its own I/O (file system, sockets, timers, processes) on its executor's
 reactor (`std/lang/hooks/reactor_*.velt`). TLS (`std/net/tls`) and HTTP are
 written in Velt (`std/net/http`), and the database drivers are packages (`packages/sqlite`,
 `packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
 call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
-own. `velt_rt_wasm` is the single-threaded WebAssembly runtime; its programs run on the same
-executor in Velt, on their one thread.
+own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one
+thread, and link velt_support's archive (Rust's compiler_builtins) and wasi-libc.
 
 ## Crates
 
@@ -173,9 +173,7 @@ executor in Velt, on their one thread.
 | `velt_codegen_cl` | Cranelift backend (objects and JIT, hot swap) |
 | `velt_codegen_llvm` | LLVM backend (textual IR, clang) |
 | `velt_link` | linker driver (bundled lld + link kits, or the system linker), runtime discovery; `velt-kit` builds the kits |
-| `velt_rt` | native runtime |
-| `velt_rt_shared` | the same runtime built as a shared library, which debug builds link against |
-| `velt_rt_wasm` | the WebAssembly runtime and its JavaScript glue |
+| `velt_support` | the archive every program links: mimalloc natively, Rust's compiler helpers on every target (no code) |
 | `velt_build_cache` | the machine-wide build cache: compiled code keyed by content, bounded in size |
 | `velt_fmt` | formatter |
 | `velt_lsp` | language server |
@@ -264,8 +262,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 
 - [The string core in std](design/string-core.md): the plan that moves velt_rt's strings
   (buffers, builder, `u8[]` conversions) into std, S0 to S5 (#2196)
-- [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt,
-  velt_rt_shared and velt_rt_wasm, the entry and statics in std, and what executables and
+- [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt
+  and velt_rt_wasm (both gone), the entry and statics in std, and what executables and
   `velt dev` link without them (#2196)
 - [Standard library layout](design/std-layout.md): `velt/<area>` imports and the rules
   `std-lint` enforces.

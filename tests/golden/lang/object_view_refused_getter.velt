@@ -1,0 +1,18 @@
+// A write to the field an interface's getter would read as a view refuses it: reading the field
+// is what it is without views, a stop and not a copy (velt_sema `rounds.rs`).
+interface Inner {
+  url: string;
+}
+interface Helper {
+  isServer: boolean;
+  ctx?: Inner;
+}
+interface Ctx {
+  name: string;
+  ssr: Helper;
+  hello(): string;
+}
+const raw = { isServer: true, ctx: { url: "/r" } };
+const c = { name: "c", ssr: raw, hello: () => "hi" } as unknown as Ctx;
+console.log(c.ssr.isServer);
+c.ssr = { isServer: true };

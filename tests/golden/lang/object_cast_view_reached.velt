@@ -1,0 +1,42 @@
+// The same conversions to a field-only interface (no methods) whose field has another layout.
+interface Counter {
+  n: number;
+  label?: string;
+}
+
+interface Holder {
+  counter: Counter;
+  name: string;
+}
+
+function asHolder(u: unknown): Holder {
+  return u as Holder;
+}
+
+const h1 = asHolder({ name: "a", counter: { n: 1, label: "x" } });
+h1.counter.n = 2;
+console.log(h1.counter.n, h1.counter === h1.counter);
+
+const counter = { n: 1, label: "c" };
+const init = { name: "b", counter };
+const u: unknown = init;
+const h2 = u as Holder;
+h2.counter.n = 3;
+console.log(counter.n, h2.counter === h2.counter);
+
+function cast<T>(u: unknown): T {
+  return u as T;
+}
+
+const h3 = cast<Holder>(init);
+counter.n = 4;
+console.log(h3.counter.n, h3.counter === h3.counter);
+
+const a: any = init;
+const h4: Holder = a;
+h4.counter.n = 5;
+console.log(counter.n, h4.counter === h4.counter, JSON.stringify(h4), Object.keys(h4.counter));
+
+// JSON.parse needs no view.
+const p = JSON.parse('{"name":"p","counter":{"n":9}}') as Holder;
+console.log(p.counter.n, p.name);

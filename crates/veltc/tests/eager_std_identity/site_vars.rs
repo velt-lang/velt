@@ -122,6 +122,13 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/proxy_typed_field_fallback_shapes.velt",
         Kind::Vir(" (Item, Item) => f64 throws SigxError }"),
     ),
+    // A generic function type whose result is a `Promise<T>` written without `throws` (#4785):
+    // its promise site is a method's result, which has no variable (`throws::promise_vars`).
+    // With variables, what an async closure stored into it rejects with is its own promise's
+    // variable, so `seed_generic_sites` checks the program again with the solved sets written in
+    // (`FnSites::fallback`); without them the set is known in the first round (#4831, #4836).
+    ("golden/lang/fn_type_decided_rest.velt", Kind::Rounds),
+    ("golden/lang/generic_fn_values_instances.velt", Kind::Rounds),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

@@ -1,0 +1,19 @@
+// A field of a union of literals that the program writes, which nothing writes through `any`
+// yet: no view (#4709). One it doesn't write is read through a view.
+type L = "a" | "b";
+function main() {
+  const o = { f: "a" as L, g: 1, h: 0 };
+  const v = o as unknown as { f: L; g: number };
+  const b: L = "b";
+  v.f = b;
+  console.log(v.f);
+  const q: "x" = "x";
+  const w = { only: q, g: 1, h: 0 } as unknown as { only?: "x"; g: number };
+  w.only = q;
+  console.log(w.only);
+  const r = { k: "a" as L, n: 1, h: 0 };
+  const s = r as unknown as { k: L; n: number };
+  s.n = 4;
+  console.log(s.k, r.k, r.n);
+}
+main();

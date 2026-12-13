@@ -47,7 +47,7 @@ three times); single runs on a shared machine swing by more than the differences
 `/updates` wait for the disk. For a single number that does not depend on load,
 `bench/web/instructions.sh SERVER_BIN [ROUTE...]` counts instructions per request.
 
-**Use a release `velt`** (`cargo build --release -p veltc -p velt_rt`, then
+**Use a release `velt`** (`cargo build --release -p veltc`, then
 `VELT=target/release/velt`): `velt` links the runtime library that sits next to it, so a debug
 `velt` produces servers on the *debug* runtime (debug assertions, checked allocator), which
 are several times slower. run.sh warns when `VELT` is a debug build.

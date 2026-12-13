@@ -11,7 +11,7 @@
 import { f64Bits } from "velt/lang/intrinsics/bits";
 import { G, G_K_MIN } from "velt/lang/number/pow10";
 
-declare function velt_rt_math_umulh(a: u64, b: u64): u64;
+declare function velt_math_umulh(a: u64, b: u64): u64;
 
 const MASK63: u64 = 0x7fffffffffffffff;
 const C_MIN: u64 = 0x10000000000000;
@@ -42,9 +42,9 @@ function flog2pow10(e: i64): i64 {
 
 // `g * cp / 2^127`, rounded to odd: the scaled value, with its last bit set when it is inexact.
 function rop(g1: u64, g0: u64, cp: u64): u64 {
-  const x1 = velt_rt_math_umulh(g0, cp);
+  const x1 = velt_math_umulh(g0, cp);
   const y0 = g1 * cp;
-  const y1 = velt_rt_math_umulh(g1, cp);
+  const y1 = velt_math_umulh(g1, cp);
   const z = (y0 >> 1) + x1;
   const vbp = y1 + (z >> 63);
   return vbp | (((z & MASK63) + MASK63) >> 63);
@@ -72,7 +72,7 @@ function toDecimal(q: i64, c: u64): Shortest {
   const s = vb >> 2;
   if (s >= 10) {
     // One digit shorter: the multiples of ten around the value, when exactly one is inside.
-    const sp10 = 10 * velt_rt_math_umulh(s, TENTH);
+    const sp10 = 10 * velt_math_umulh(s, TENTH);
     const tp10 = sp10 + 10;
     const upin = vbl + out <= sp10 << 2;
     const wpin = (tp10 << 2) + out <= vbr;

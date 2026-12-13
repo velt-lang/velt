@@ -13,7 +13,6 @@
 //! running tests side by side, are not the Worker's.
 
 mod no_window;
-mod runtime_support;
 mod wasm_tools;
 mod work_dir;
 mod worker_size;
@@ -67,7 +66,6 @@ fn fixtures(name: &str) -> Option<(PathBuf, PathBuf)> {
     }
     build_runtime(&root, TRIPLE);
     // The native runtime too: `req.json<T>()`'s generator runs natively while `velt build` compiles.
-    runtime_support::build_native_runtime(&root);
     let work =
         work_dir::work_dir(&root, "workerd-work").join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);

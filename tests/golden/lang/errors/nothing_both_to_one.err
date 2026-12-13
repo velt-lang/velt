@@ -1,0 +1,2 @@
+nothing_both_to_one.velt:4:10: error: type `string | null | undefined` is not assignable to type `string | null` (TypeScript's TS2322)
+  = note: `undefined` is not `null`; convert it with `?? null`, or change the type

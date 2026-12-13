@@ -1,7 +1,7 @@
 // velt/net (internal): `TcpListener`, a bound listening socket (`listen`, `listenTls`).
 
 import { unwrapIo } from "velt/native/result";
-import { listenerWorkers, velt_rt_tcp_accept, velt_rt_tcp_listener_close } from "#net-tcp";
+import { listenerWorkers, tcpAccept, tcpListenerClose } from "#net-tcp";
 import { TcpStream } from "velt/net/tcp_stream";
 
 /** A bound listening socket. */
@@ -15,7 +15,7 @@ export struct TcpListener {
    * handshake runs with the stream's first read or write, which throws if it fails (10 s limit).
    */
   async accept(): Promise<TcpStream> {
-    return { handle: unwrapIo(await velt_rt_tcp_accept(this.handle)) };
+    return { handle: unwrapIo(await tcpAccept(this.handle)) };
   }
 
   /**
@@ -34,6 +34,6 @@ export struct TcpListener {
    * again does nothing. An `accept` already waiting keeps the socket open until it completes.
    */
   close() {
-    velt_rt_tcp_listener_close(this.handle);
+    tcpListenerClose(this.handle);
   }
 }

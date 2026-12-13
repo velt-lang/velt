@@ -30,7 +30,7 @@ count() {
     echo "$3 ($1): the build failed, see $exe.build" >&2
     return
   }
-  if grep -q "debug build of the runtime" "$exe.build"; then
+  if grep -q "debug build of the runtime\|is a debug build" "$exe.build"; then
     echo "$3 ($1): linked a debug build of the runtime" >&2
   fi
   [ "$4" -gt 1 ] && n=3

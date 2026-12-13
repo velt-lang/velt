@@ -1,0 +1,31 @@
+// 20,000 small round trips over a streamPair: readiness wakes of readers and writers.
+// A/B: bench/std_ab.sh <velt> <base> <head> bench/async/scheduler/pair_pingpong.velt (instructions).
+import { streamPair } from "velt/net";
+
+async function main() {
+  const [a, b] = streamPair();
+  const echo = spawn(async () => {
+    let n = 0;
+    while (true) {
+      const d = await b.readString();
+      if (d.length == 0) {
+        return n;
+      }
+      await b.write(d);
+      n++;
+    }
+  });
+  let got = 0;
+  for (let i = 0; i < 20000; i++) {
+    await a.write("ping");
+    let r = "";
+    while (r.length < 4) {
+      r += await a.readString();
+    }
+    got += r.length;
+  }
+  a.shutdown();
+  console.log(got, await echo);
+  a.close();
+  b.close();
+}

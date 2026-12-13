@@ -1,2 +1,3 @@
 main.velt:5:18: error: `velt_rt_regex_free` is a runtime function: only the standard library may declare it
+main.velt:6:18: error: `velt_sched_latch_open` is a runtime function: only the standard library may declare it
 lib.velt:2:18: error: `velt_rt_regex_free` is a runtime function: only the standard library may declare it
