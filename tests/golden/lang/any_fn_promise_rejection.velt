@@ -1,0 +1,45 @@
+// A function held as `any` or `unknown` and called as a function type returning a
+// `Promise<T>` written without an error type: the promise its call returns rejects with what
+// the function's promise rejects with, as in JavaScript, also where the same type holds a
+// function that throws before returning its promise (#4871).
+class LookupError extends Error {}
+
+type Fetcher = (key: any, attempt: number) => Promise<number>;
+type Load = (key: string) => Promise<number>;
+
+const fetchOne = (key: string, attempt: number): Promise<unknown> => {
+  if (key === "one") return Promise.resolve(attempt);
+  throw new LookupError(`cannot fetch ${key}`);
+};
+
+const fetchLater = async (key: string, attempt: number): Promise<unknown> => {
+  if (key === "one") return attempt * 10;
+  throw new LookupError(`rejected ${key}`);
+};
+
+const loadLater = async (key: string): Promise<unknown> => {
+  if (key === "one") return 1;
+  throw new LookupError(`no ${key}`);
+};
+
+async function main(): Promise<void> {
+  const now = fetchOne as unknown as Fetcher;
+  try {
+    await now("x", 1);
+  } catch (e) {
+    console.log("thrown", (e as Error).message);
+  }
+  const later = fetchLater as unknown as Fetcher;
+  console.log(await later("one", 3));
+  try {
+    await later("five", 1);
+  } catch (e) {
+    console.log("rejected", (e as Error).message, e instanceof LookupError);
+  }
+  const held: any = loadLater;
+  const load = held as Load;
+  console.log(await load("one"));
+  await load("two").catch((e: unknown) => console.log("caught", (e as Error).message));
+}
+
+main();
