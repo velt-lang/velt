@@ -70,9 +70,13 @@ const B_PREV: usize = 96;
 const B_LIST: usize = 112;
 const B_NEXT: usize = 120;
 
+/** Its call is over: the block is in the free list. */
 const FREE: u32 = 0;
+/** Waiting for C. */
 export const PENDING: u32 = 1;
+/** Waiting for C, the waiting call gone: C's result is dropped. */
 export const LEFT: u32 = 2;
+/** C is completing it (one caller of velt.h claimed it). */
 export const BUSY: u32 = 3;
 /** Completed: the result is in the record. */
 export const DONE: u32 = 4;
