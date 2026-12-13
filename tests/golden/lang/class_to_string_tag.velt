@@ -1,0 +1,26 @@
+// A class with its own `[Symbol.toStringTag]` (a getter, a field, an inherited one) is
+// written as `[object <tag>]` by a template, `String(x)` and
+// `Object.prototype.toString.call(x)`, also through `any` (#4795), as in Node.
+class Tag {
+  y = 1;
+  get [Symbol.toStringTag](): string {
+    return "Tag";
+  }
+}
+class Sub extends Tag {}
+class Field {
+  [Symbol.toStringTag] = "Fld";
+}
+
+function main(): void {
+  const t = new Tag();
+  console.log(t[Symbol.toStringTag], Object.prototype.toString.call(t), `${t}`, String(t));
+  const s = new Sub();
+  console.log(Object.prototype.toString.call(s), `${s}`);
+  const f = new Field();
+  console.log(Object.prototype.toString.call(f), `${f}`);
+  const a: any = t;
+  console.log(`${a}`);
+}
+
+main();

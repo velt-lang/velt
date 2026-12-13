@@ -1,0 +1,22 @@
+// A type whose getter without a setter the program writes is no view of the literal.
+
+let n = 1;
+const ro = {
+  get value(): number {
+    return n;
+  },
+};
+const y: any = ro;
+try {
+  (y as { value: number }).value = 3;
+} catch {}
+console.log(n, ro.value);
+const only = {
+  set value(v: number) {
+    n = v;
+  },
+  k: 1,
+};
+const z: unknown = only;
+(z as { k: number }).k = 4;
+console.log(only.k, n);

@@ -1,12 +1,12 @@
 # Runtime C ABI, part 2: async, std/fs, std/net, process, shared state, strings & JSON
 
-Implemented by std on every target and by `crates/velt_rt_wasm` on WebAssembly (native programs
-have no Rust runtime since #2196 M5), tested by std's tests and the goldens. It changes only through a reviewed contract change.
+Implemented by std on every target (no runtime of Rust code is left since #2196 M5), tested by
+std's tests and the goldens. It changes only through a reviewed contract change.
 Everything from [rt_abi.md](rt_abi.md) holds (`bool` is `u8`, `VeltStr` = static / inline /
 counted heap string, see rt_abi.md "Strings"). All functions are `#[no_mangle]`, `extern "C"` or
 `extern "C-unwind"` (§1.5); VIR signatures are scalar/pointer only. Every `velt_rt_*` name in a
-table of this file is exported by velt_rt_wasm unless its row says no runtime defines it or marks
-it WebAssembly only (`crates/velt_rt_wasm/tests/documented_abi.rs` checks it).
+table of this file is in a row that says no runtime defines it
+(`crates/velt_common/tests/documented_abi.rs` checks it).
 
 Semantics follow https://veltlang.com/docs/reference/async/: a stored promise **starts when it
 is created** (`velt_rt_fut_start`, §1.1) and runs as a local promise of the task that created it;
@@ -22,7 +22,7 @@ library's thread, the program's thread before the executor started) and every sh
 without the executor go to std's off-task hub (std/lang/hooks/share_off.velt, #3782, #2196 J).
 Both WebAssembly targets run on the executor in Velt, on their one thread, as a native program
 does (#3905): `wasm32-wasip1` from `velt_main` to its end, `wasm32-unknown-unknown` (a JS host) in
-the turns the host drives (§2.5). velt_rt_wasm has no executor and no async function: std's
+the turns the host drives (§2.5). No runtime has an executor or an async function there: std's
 WebAssembly variants run file operations as blocking-pool jobs over its sync calls
 (std/fs/rt_wasi.velt), answer sockets without the runtime (std/net/rt_none.velt) and await no
 runtime leaf.
@@ -432,7 +432,7 @@ and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its w
 - `velt_start` (export) is `velt_main`: it returns the exit code, which the glue takes as the end
   only for a program that is not hosted.
 
-The turns call the host functions of the glue (crates/velt_rt_wasm/js/velt_web.mjs) of
+The turns call the host functions of the glue (crates/veltc/js/velt_web.mjs) of
 `velt:turns`: `hosted()`, `set_timer(f64 ms)` (call `velt_turn` in `ms` milliseconds, replacing
 the previous request; a negative `ms` cancels it), `done(i32 code)` (the program ended),
 `take(u32 id, u32 out)` and `forget(u32 id)` (§1.4). `velt:out.exit(code)` throws (`process.exit`, a
@@ -507,8 +507,9 @@ other value (string, array, struct, tuple, closure) is passed as a pointer to it
 is a `VeltFut*`; a non-scalar result becomes a **trailing out-pointer and a `void` return**. The
 runtime's definitions must be exactly that signature: native linkers tolerate an ignored return
 value or a `u64` where a 64-bit pointer is expected, but WebAssembly links only identical
-signatures (wasm32 pointers are 32 bits). `crates/velt_rt_wasm/tests/std_externs.rs` compares
-every declaration in `std/` with velt_rt_wasm's definitions.
+signatures (wasm32 pointers are 32 bits). No runtime defines any of them any more:
+`crates/velt_common/tests/std_externs.rs` checks that every declaration in `std/` is emitted
+inline by the backends or replaced by lowering.
 
 `declare host("m") function` (https://veltlang.com/docs/reference/host-functions/) is not this ABI
 either: it is a WebAssembly import the JS glue provides, called with the signature velt_vir's

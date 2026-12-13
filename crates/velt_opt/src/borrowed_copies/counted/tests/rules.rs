@@ -288,29 +288,16 @@ fn a_branch_to_the_impossible_is_not_a_path_that_never_returns() {
     }
 }
 
-/// Every runtime function taken as freeing no counted object is a real runtime export
-/// (velt_rt_wasm's; a native program's calls of them go to std's heap hooks): a rename cannot
-/// leave a stale name in the safe set while the new name is taken as freeing, nor move a freeing
-/// function into it unnoticed.
+/// Every runtime function taken as freeing no counted object is one of the allocator's externs
+/// lowering emits, which `heap_calls` turns into std's heap hooks on every target (no runtime
+/// defines them): a rename cannot leave a stale name in the safe set while the new name is taken
+/// as freeing, nor move a freeing function into it unnoticed.
 #[test]
-fn every_function_taken_as_freeing_nothing_is_a_runtime_export() {
-    fn sources(dir: &std::path::Path, out: &mut String) {
-        for e in std::fs::read_dir(dir).expect("velt_rt sources").flatten() {
-            let path = e.path();
-            if path.is_dir() {
-                sources(&path, out);
-            } else if path.extension().is_some_and(|x| x == "rs") {
-                out.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
-            }
-        }
-    }
-    let mut rt = String::new();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../velt_rt_wasm/src");
-    sources(&dir, &mut rt);
+fn every_function_taken_as_freeing_nothing_is_an_allocator_extern() {
     for name in NO_FREE {
         assert!(
-            rt.contains(&format!("fn {name}(")),
-            "`{name}` is not defined in velt_rt_wasm"
+            crate::heap_calls::HOOKS.iter().any(|(e, _)| *e == name),
+            "`{name}` is no allocator extern heap_calls replaces"
         );
     }
 }

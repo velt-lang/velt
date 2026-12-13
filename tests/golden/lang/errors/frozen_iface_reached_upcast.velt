@@ -1,0 +1,11 @@
+// A write through an interface reaches the objects of the types converted to it (#2623): here
+// a frozen object's own type, converted to another interface that is converted to it. Node throws.
+interface Sig { aborted: boolean; check(): string; }
+interface Wide { aborted: boolean; check(): string; size(): number; }
+const a = { aborted: false, check: () => "ok", size: () => 1 };
+Object.freeze(a);
+const held: any = a;
+const w: Wide = a;
+function flip(s: Sig): void { s.aborted = true; }
+flip(w);
+console.log(held.aborted);

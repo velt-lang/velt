@@ -161,7 +161,7 @@ fn analyze(
             crate::global_this::drop_site_errors(&mut cx);
         }
         if let Some(o) = &overloaded {
-            crate::overloads::report_misfits(&mut cx.diags, &o.sig_spans);
+            crate::overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
         }
         crate::std_load::report_added(&mut cx);
         cx

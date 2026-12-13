@@ -1,0 +1,17 @@
+// A view's type may make a field optional that the object has as a required one. A program that
+// deletes it makes no views: the object has nowhere to put the missing field.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; x?: number }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 };
+  const u: unknown = o;
+  const c = u as Q;
+  console.log(c.x, c.h.isServer);
+  c.x = undefined;
+  console.log(c.x);
+  c.x = 3;
+  console.log(c.x);
+  delete c.x;
+  console.log(c.x, "x" in c);
+}
+main();

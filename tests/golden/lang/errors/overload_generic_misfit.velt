@@ -1,0 +1,8 @@
+// An overload signature whose parameter, written with its type parameter, doesn't convert to
+// the implementation's: TS2394 says why TypeScript accepts it (its type parameters compared
+// as `any`) and Velt doesn't.
+function read<T>(get: () => T): string;
+function read(get: () => string): string {
+  return get();
+}
+console.log(read(() => "a"));

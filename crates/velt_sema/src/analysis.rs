@@ -85,6 +85,9 @@ fn check_definitions(cx: &mut ctx::Ctx) {
     timings::pass("build_fill_bodies", || {
         body::expr::virtual_defaults::build_fill_bodies(cx, 0)
     });
+    timings::pass("object_view_demand", || {
+        object_view_demand::demand_proxy(cx)
+    });
     timings::pass("body::check_bodies", || body::check_bodies(cx));
 }
 
