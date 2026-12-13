@@ -3,7 +3,7 @@
 # or built whole-program and by units (`VELT_UNITS=2`, std's unit kept in `VELT_UNITS_DISK`), with
 # one compiler, in these states of the caches:
 #
-#   cold      nothing kept
+#   cold      nothing kept; by units, the run makes std's unit (`VELT_UNITS_MAKE=1`)
 #   prewarm   std's unit kept, the build cache empty (units only)
 #   warm      the same command again
 #   body      a `console.log` added to `main` (builds only)
@@ -13,8 +13,15 @@
 #
 # program is hello, todo, all_std or sigx (SIGX: a checkout of sigx's core repository); mode is
 # check, debug or release. Prints `program mode state which rc=<velt's exit code> ins=<instructions
-# retired by velt and the processes it starts, clang and the linker left out> errors=<count>`.
-# Instructions (cachegrind) compare under load; compare base and head from the same machine.
+# retired by velt and the processes it starts, clang and the linker left out> errors=<count>`, and
+# for units `unit=made|served|whole`. Instructions (cachegrind) compare under load; compare base
+# and head from the same machine.
+#
+# A check by units that no unit on disk serves is a whole-program check and makes no unit unless
+# `VELT_UNITS_MAKE=1` is set, saying so only on stderr: a units row so measured is a whole-program
+# row. The script stops (exit 3) when the cold run made no unit, or a prewarm, warm or body run
+# didn't load it from disk. stdedit's unit is stale (another std key), so its row is whole-program
+# by design (`unit=whole`).
 set -u
 R=$(realpath "$1") V=$(realpath "$2") W=$3 SIGX=$4
 shift 4
@@ -23,10 +30,10 @@ W=$(realpath "$W")
 export VELT_THREADS=1 VELT_SEMA_THREADS=1 VELT_BUILD_STAMP=off
 one() { # program mode state which
   local out=$W/$1-$2-$4
+  unset VELT_UNITS VELT_UNITS_DISK VELT_UNITS_MAKE
   if [ "$4" = units ]; then
     export VELT_UNITS=2 VELT_UNITS_DISK=$out.units
-  else
-    unset VELT_UNITS VELT_UNITS_DISK
+    [ "$3" = cold ] && export VELT_UNITS_MAKE=1
   fi
   export VELT_BUILD_CACHE=$out.cache VELT_STD=$out.std
   local cmd
@@ -43,7 +50,23 @@ one() { # program mode state which
     --cachegrind-out-file=/dev/null --log-file="$W/cg/%p" "${cmd[@]}" > "$out.log" 2>&1
   local rc=$? ins
   ins=$(cat "$W"/cg/* | sed -n 's/.*I *refs: *\([0-9,]*\).*/\1/p' | tr -d , | awk '{s+=$1} END {print s}')
-  echo "$1 $2 $3 $4 rc=$rc ins=$ins errors=$(grep -c 'error:' "$out.log")"
+  local unit=
+  if [ "$4" = units ]; then
+    if grep -q "std's unit loaded from disk" "$out.log"; then
+      unit=served
+    elif [ "$3" = cold ] && ls "$out.units"/*.unit > /dev/null 2>&1; then
+      unit=made
+    else
+      unit=whole
+    fi
+    unit=" unit=$unit"
+  fi
+  echo "$1 $2 $3 $4 rc=$rc ins=$ins errors=$(grep -c 'error:' "$out.log")$unit"
+  case "$4 $3 $unit" in
+    "units cold unit=whole" | "units prewarm unit=whole" | "units warm unit=whole" | "units body unit=whole")
+      echo "units_rows.sh: the $3 run by units was checked whole-program (no std unit made or loaded); see $out.log" >&2
+      exit 3 ;;
+  esac
 }
 # Add a `console.log` as the first statement of `main` in file $1 (at its end without a `main`).
 edit_main() {
