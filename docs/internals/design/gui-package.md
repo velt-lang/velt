@@ -1,6 +1,7 @@
 # A GUI package (#2187 step 9's app layer)
 
-Status: proposed. Issue: [#2187](https://github.com/velt-lang/velt/issues/2187).
+Status: accepted (owner, 2026-12-13: every recommendation below); Linux/X11 implemented in
+`packages/gui`. Issues: [#4903](https://github.com/velt-lang/velt/issues/4903), [#2187](https://github.com/velt-lang/velt/issues/2187).
 
 Design for the app layer of #2187 step 9: a package under `packages/` that lets a Velt program open desktop windows, take input and run an event loop, GPUI-style, on top of the two generic primitives std already has (`spawn(t, { on: firstThread })` / `isFirstThread()`, and `ForeignLoop.run / runReady / fd` with `ForeignLoopWake`; #4605, #4612, #4689). Core Velt keeps no main-loop concept (owner, 2026-12-07): everything here is a package, Velt plus `declare c` to C built from bundled sources.
 
@@ -68,6 +69,8 @@ with `ForeignLoopWake.callback(gui_wake, null)`, a two-line C function in the pa
 
 **Posting work to the UI.** From any task: `await spawn(work(), { on: firstThread })` (std's primitive, documented by the package as "on the UI thread"). The spawn wakes worker 0, which wakes the loop through the `ForeignLoopWake`.
 
+**One app at a time.** GLFW is one per process, and an app's end terminates it: `App.run` throws while another app runs, nested in it or beside it.
+
 **Shutdown.** `app.quit()`, the body returning, or the last window closing sets `done` and posts a wake; the loop closure returns, `ForeignLoop.run` resolves (it waits for wakes in flight), windows are destroyed, `glfwTerminate()` runs, and `App.run` resolves with the body's result (or rethrows its error). Windows dropped earlier are destroyed by their `Disposable`. `process.exit()` from any task works as step 9 says (handed to worker 0, which wakes the loop). Closing a window is an event (`close`), not a destruction: the program decides (the counter quits).
 
 ## 3. Backend options
@@ -101,7 +104,7 @@ Rendering is a later PR: WebGPU through wgpu-native's C API (`webgpu.h`, a prebu
 2. Rendering (WebGPU or GL), text input/IME, cursors, multiple windows' focus.
 3. macOS (native AppKit or GLFW once item 4.2 lands) and Windows (after the relay).
 
-## Owner questions
+## Owner questions (all answered: the recommendations, 2026-12-13)
 
 - **Q1. Name.** Recommendation: `packages/gui`, imported as `"gui"`. Alternatives: `window`, `app`, `desktop`.
 - **Q2. Backend.** Recommendation: (c) hybrid, starting with GLFW 3.4 bundled from sources; native backends later behind the same API. Alternative: SDL3 (more features, ~15x the code to vendor).
