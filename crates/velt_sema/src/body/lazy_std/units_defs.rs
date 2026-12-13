@@ -14,9 +14,24 @@ use crate::hir::DefId;
 /// reads ([`super::walks`]), for a loop over every definition that asks before it reads one:
 /// reading a definition of std's unit decodes it. A list, so the loop may write `cx`.
 pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
-    (0..n)
-        .filter(|&i| super::walks(cx, DefId(i as u32)))
-        .collect()
+    // The walk's std definitions, listed in order with its memo (`units_live_set`): this list
+    // and the definitions from the unit's base on, without asking the set of each definition.
+    let listed = match (&cx.lazy.units_live_memo, &cx.units_walked_defs) {
+        (Some((defs, info, set)), Some((key, list))) if *key == (*defs, *info, set.len()) => {
+            Some(list)
+        }
+        _ => None,
+    };
+    match listed.filter(|_| cx.units_stage == crate::units::Stage::App) {
+        Some(list) => {
+            let base = (cx.unit_base as usize).min(n);
+            let below = list.partition_point(|&i| i < base);
+            (list[..below].iter().copied()).chain(base..n).collect()
+        }
+        None => (0..n)
+            .filter(|&i| super::walks(cx, DefId(i as u32)))
+            .collect(),
+    }
 }
 
 /// Is definition `d` one the program has: in the app's stage of a check by units, one of a

@@ -368,15 +368,22 @@ impl StdSnapshot {
                 if end > file_size {
                     return None;
                 }
-                let mut buf = vec![0u8; first as usize + second as usize];
-                read_at(file, &mut buf, at).ok()?;
-                if crc32fast::hash(&buf) != crc {
+                // Each part read into its own buffer, the checksum over both: one buffer split
+                // after the read copied the second part (a std check by units serves a thousand
+                // files' sources so).
+                let mut head = vec![0u8; first as usize];
+                let mut rest = vec![0u8; second as usize];
+                read_at(file, &mut head, at).ok()?;
+                read_at(file, &mut rest, at + u64::from(first)).ok()?;
+                let mut sum = crc32fast::Hasher::new();
+                sum.update(&head);
+                sum.update(&rest);
+                if sum.finalize() != crc {
                     return None;
                 }
-                let rest = buf.split_off(first as usize);
                 let (src, bytes) = match part {
-                    Part::Skeleton => (rest, buf),
-                    Part::Parse => (buf, rest),
+                    Part::Skeleton => (rest, head),
+                    Part::Parse => (head, rest),
                 };
                 Some((String::from_utf8(src).ok()?, bytes))
             }

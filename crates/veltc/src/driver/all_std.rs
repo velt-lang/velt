@@ -177,8 +177,7 @@ pub(crate) fn add_stubs(
     // Each std file by the module it is the file of.
     let mut file_of: std::collections::HashMap<String, PathBuf> = Default::default();
     for file in std_files_once(sess, &std)? {
-        if let Ok(rel) = file.strip_prefix(&std) {
-            let rel = rel.to_string_lossy().replace('\\', "/");
+        if let Some(rel) = rel_below(&std, &file) {
             let path = format!("std/{}", velt_loader::module_path(&rel));
             file_of.entry(path).or_insert(file);
         }
@@ -219,6 +218,34 @@ pub(crate) fn add_stubs(
         });
     }
     Ok(true)
+}
+
+/// The path of `file` below `root`, with `/` separators: the files [`std_files`] lists are
+/// `root` joined with their path, so their bytes start with `root`'s, which is told without
+/// `Path::strip_prefix`'s walk over the components of both (a thousand std files per check). A
+/// path not so written is compared by its components.
+fn rel_below(root: &Path, file: &Path) -> Option<String> {
+    let (r, f) = (
+        root.as_os_str().as_encoded_bytes(),
+        file.as_os_str().as_encoded_bytes(),
+    );
+    let rest = match f.strip_prefix(r) {
+        Some(rest) if r.ends_with(b"/") || r.ends_with(b"\\") => Some(rest),
+        Some([b'/' | b'\\', rest @ ..]) => Some(rest),
+        _ => None,
+    };
+    // Only a path written plainly: no empty or `.` component, which components drop.
+    let plain = |rest: &[u8]| {
+        let sep = |b: u8| b == b'/' || b == b'\\';
+        !rest.is_empty()
+            && !sep(rest[0])
+            && rest[0] != b'.'
+            && !(rest.windows(2)).any(|w| sep(w[0]) && (sep(w[1]) || w[1] == b'.'))
+    };
+    match rest.filter(|rest| plain(rest)) {
+        Some(rest) => Some(String::from_utf8_lossy(rest).replace('\\', "/")),
+        None => (file.strip_prefix(root).ok()).map(|rel| rel.to_string_lossy().replace('\\', "/")),
+    }
 }
 
 /// [`std_files`] of `std`, listed once per session: a check by units reads the list for its
@@ -278,4 +305,34 @@ pub(crate) fn unselected_variants(
 
 pub(crate) fn file_key(f: &Path) -> PathBuf {
     std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rel_below;
+    use std::path::Path;
+
+    #[test]
+    fn rel_below_gives_what_strip_prefix_gives() {
+        let root = Path::new("/home/u/velt/std");
+        let cases = [
+            ("/home/u/velt/std/net/pair.velt", Some("net/pair.velt")),
+            ("/home/u/velt/std/a.velt", Some("a.velt")),
+            ("/home/u/velt/stdx/a.velt", None),
+            ("/home/u/velt/other/a.velt", None),
+            ("/home/u/velt/std//net/./pair.velt", Some("net/./pair.velt")),
+        ];
+        for (file, want) in cases {
+            let file = Path::new(file);
+            let by_components = file
+                .strip_prefix(root)
+                .ok()
+                .map(|r| r.to_string_lossy().replace('\\', "/"));
+            assert_eq!(rel_below(root, file).as_deref(), want, "{file:?}");
+            assert_eq!(rel_below(root, file), by_components, "{file:?}");
+        }
+        let trailing = Path::new("/home/u/velt/std/");
+        let file = Path::new("/home/u/velt/std/net/pair.velt");
+        assert_eq!(rel_below(trailing, file).as_deref(), Some("net/pair.velt"));
+    }
 }
