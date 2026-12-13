@@ -263,7 +263,7 @@ impl Ctx<'_> {
     fn accessor_part(&mut self, iface: DefId, d: DefId, name: &str, write: Option<Span>) {
         // Through an intersection (`{ k: number } & I`), the interface part declaring the
         // field, as written.
-        let declared = (self.iface(iface).is_some_and(|i| i.decl.is_none()))
+        let declared = (self.iface(iface).is_some_and(|i| i.decl.get().is_none()))
             .then(|| self.declaring_iface(d, name))
             .flatten();
         let iname = declared.unwrap_or_else(|| self.iface_name(iface));

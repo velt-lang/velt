@@ -350,6 +350,29 @@ pub(crate) fn reuse_closure(cx: &mut Ctx, name: &str) -> Option<DefId> {
     }
 }
 
+/// The closures `old` that an earlier check of a body made, which is checked again from the start
+/// (`units::glue`): its next check creates them again in the same definitions, under the same
+/// names, as the check after a rollback does ([`renumber`]).
+pub(crate) fn reuse_closures(cx: &mut Ctx, old: &[DefId]) {
+    renumber(cx, old, &[]);
+}
+
+/// After the check [`reuse_closures`] prepared: the closures of `old` it did not make again,
+/// which nothing references now (as [`drop_orphan`] leaves them). Whether each was made again.
+pub(crate) fn drop_unmade_closures(cx: &mut Ctx, old: &[DefId]) -> Vec<bool> {
+    old.iter()
+        .map(|&c| {
+            let name = cx.fn_info(c).name.clone();
+            if cx.dropped_closures.get(&name) != Some(&c) {
+                return true;
+            }
+            cx.dropped_closures.remove(&name);
+            drop_orphan(cx, c);
+            false
+        })
+        .collect()
+}
+
 /// The closures `dropped` of a rolled-back check are numbered again from where they started,
 /// and kept by name for the check that creates them again (`reuse_closure`): a closure's
 /// name doesn't depend on what was tried, or which program reached its function first
@@ -532,7 +555,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     renumber(cx, &own_closures, &kept);
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
-    let place = |d: DefId| match cx.fn_info(d).source {
+    let place = |d: DefId| match cx.fn_info(d).source.get() {
         Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
         _ => cx.fn_info(d).span,
     };

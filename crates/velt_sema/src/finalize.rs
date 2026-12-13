@@ -22,13 +22,16 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
     }
     let base = (cx.unit_base as usize).min(cx.defs.len());
     // Functions and constants only: the program's tables name types of every module (an
-    // implementation's type, which lowering's scans of `Program::impls` read), so types stay.
+    // implementation's type, which lowering's scans of `Program::impls` read), so types stay,
+    // but in a check nothing lowers (`CheckOptions::check_only`).
+    let types = cx.lazy.check_only;
     let code = |i: usize| {
-        let kind = cx.unit_sums.places.get(i).map(|p| p.0);
-        matches!(
-            kind,
-            Some(crate::units::kind::FN | crate::units::kind::GLOBAL)
-        )
+        use crate::units::kind;
+        match cx.unit_sums.places.get(i).map(|p| p.0) {
+            Some(kind::FN | kind::GLOBAL) => true,
+            Some(kind::ADT | kind::ENUM) => types,
+            _ => false,
+        }
     };
     let absent: Vec<bool> = (0..base)
         .map(|i| code(i) && !crate::body::lazy_std::exists(cx, DefId(i as u32)))
@@ -52,7 +55,9 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
 /// it builds first (`body::lazy_std`).
 pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
     let absent = mark_absent(cx);
-    let unchecked = crate::body::lazy_std::stub_unreached(cx);
+    let mut unchecked = crate::body::lazy_std::stub_unreached(cx);
+    // By units, the std functions the program doesn't reach, as lazy std leaves them.
+    unchecked.extend(crate::body::lazy_std::units_stubs(cx));
     let mut memo: FxHashMap<DefId, Vec<Option<hir::Expr>>> = FxHashMap::default();
     cx.assigned_objects = crate::assigned_fields::assigned_objects(cx);
     // An object literal's slot method returning a promise that never rejects, in a group whose
@@ -64,52 +69,26 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
             crate::collect::forwarders::await_forwarded(cx, d, ret, never, span);
         }
     }
+    let std_defs = match cx.units_stage {
+        crate::units::Stage::App => cx.unit_base as usize,
+        _ => 0,
+    };
     for i in 0..cx.info.len() {
         let d = DefId(i as u32);
-        if absent.get(i).copied().unwrap_or(false) {
+        // std's unit's definitions were finished by std's own check (`units::finish_std`
+        // finishes its functions as below), and reading one decodes it; those it left to build
+        // are built here, and so are the bodies the app's check checked again (`units::glue`),
+        // whose errors are the program's.
+        let finished = i < std_defs && cx.defs.holds(i) && !cx.unit_glue.contains(&d);
+        if absent.get(i).copied().unwrap_or(false) || finished {
             continue;
         }
         if cx.defs[i].is_some() {
-            let mut throws = cx.try_fn(d).and_then(|f| f.throws);
-            // A synchronous forwarder to an async method: its group's errors reject the promise
-            // it returns, they are not thrown by the call (throws/groups.rs `Group::promise`).
-            if cx.try_fn(d).is_some_and(|f| !f.is_async) && cx.throw_groups().in_promise_group(d) {
-                throws = None;
-            }
-            // A generator's declared result carries its final error type as `E`.
-            let gen_ret = match &cx.defs[i] {
-                Some(Def::Fn(f)) if f.is_generator => Some(f.ret),
-                _ => None,
-            };
-            let gen_ret = gen_ret.map(|r| {
-                let e = throws.unwrap_or(cx.ty.never);
-                cx.with_generator_error(r, e)
-            });
-            if let Some(Def::Fn(f)) = &mut cx.defs[i] {
-                f.throws = throws;
-                if let Some(r) = gen_ret {
-                    f.ret = r;
-                }
-            }
+            finish_fn(cx, i);
             continue;
         }
         let def = match &cx.info[i] {
-            DefInfo::Fn(f) => Some(Def::ExternFn(ExternFnDef {
-                // A decorator's is qualified, as a function's: the name lowering finds the
-                // decorators the compiler acts on by (hir_encodings.md "Decorators").
-                name: match crate::decorators::decl_of(f) {
-                    Some(_) => format!("{}::{}", cx.modules[f.module].path, f.name),
-                    None => f.name.clone(),
-                },
-                symbol: f.name.clone(),
-                params: f.params.iter().map(|p| p.ty).collect(),
-                ret: f.ret,
-                is_async: f.is_async,
-                host: f.host.clone(),
-                c: f.c.clone(),
-                is_decorator: crate::decorators::decl_of(f).is_some(),
-                span: f.span,
-            })),
+            DefInfo::Fn(_) | DefInfo::Global(_) => fixed_def(cx, i),
             DefInfo::Adt(_) => {
                 let mut a = adt_def(cx, d, &mut memo);
                 if a.kind == hir::AdtKind::Class && !crate::body::lazy_std::exists(cx, d) {
@@ -119,23 +98,39 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
             }
             DefInfo::Enum(_) => Some(Def::Enum(enum_def(cx, d))),
             DefInfo::Iface(_) => Some(Def::Interface(iface_def(cx, d))),
-            DefInfo::Global(g) => g.init.clone().map(|init| {
-                Def::Global(GlobalDef {
-                    name: g.qual_name.clone(),
-                    ty: g.ty,
-                    init,
-                    span: g.span,
-                    is_slot: false,
-                    c_const: g.c_const.map(|ty| CConst { ty, value: None }),
-                    c_global: g.c_global.clone(),
-                    weak: g.weak,
-                })
-            }),
         };
         cx.defs[i] = def;
     }
     crate::collect::host_sig::same_imports(cx);
     unchecked
+}
+
+/// Give function definition `i` (a body's) the error type its calls take: what the function
+/// throws, but none for a synchronous forwarder in a promise group, and a generator's declared
+/// result carries it as `E`. std's unit's functions are finished by std's own check
+/// (`units::finish_std`), whose groups hold std's methods alone.
+pub(crate) fn finish_fn(cx: &mut Ctx, i: usize) {
+    let d = DefId(i as u32);
+    let mut throws = cx.try_fn(d).and_then(|f| f.throws);
+    // A synchronous forwarder to an async method: its group's errors reject the promise
+    // it returns, they are not thrown by the call (throws/groups.rs `Group::promise`).
+    if cx.try_fn(d).is_some_and(|f| !f.is_async) && cx.throw_groups().in_promise_group(d) {
+        throws = None;
+    }
+    let gen_ret = match &cx.defs[i] {
+        Some(Def::Fn(f)) if f.is_generator => Some(f.ret),
+        _ => None,
+    };
+    let gen_ret = gen_ret.map(|r| {
+        let e = throws.unwrap_or(cx.ty.never);
+        cx.with_generator_error(r, e)
+    });
+    if let Some(Def::Fn(f)) = &mut cx.defs[i] {
+        f.throws = throws;
+        if let Some(r) = gen_ret {
+            f.ret = r;
+        }
+    }
 }
 
 /// Class `a`, one of std's modules the program doesn't load (`mark_absent`), stays a type for the
@@ -149,6 +144,43 @@ fn without_values(a: &mut AdtDef) {
     a.vtable.clear();
     (a.ctor, a.dispose) = (None, None);
     (a.to_string, a.to_json, a.inspect) = (None, None, None);
+}
+
+/// The definition of declared function or constant `i` that has no body (`None` for one without
+/// a value), which depends on its record alone: std's unit keeps it built (`units::finish_std`),
+/// so a check by units doesn't decode the record.
+pub(crate) fn fixed_def(cx: &Ctx, i: usize) -> Option<Def> {
+    match &cx.info[i] {
+        DefInfo::Fn(f) => Some(Def::ExternFn(ExternFnDef {
+            // A decorator's is qualified, as a function's: the name lowering finds the
+            // decorators the compiler acts on by (hir_encodings.md "Decorators").
+            name: match crate::decorators::decl_of(f) {
+                Some(_) => format!("{}::{}", cx.modules[f.module].path, f.name),
+                None => f.name.clone(),
+            },
+            symbol: f.name.clone(),
+            params: f.params.iter().map(|p| p.ty).collect(),
+            ret: f.ret,
+            is_async: f.is_async,
+            host: f.host.clone(),
+            c: f.c.clone(),
+            is_decorator: crate::decorators::decl_of(f).is_some(),
+            span: f.span,
+        })),
+        DefInfo::Global(g) => g.init.clone().map(|init| {
+            Def::Global(GlobalDef {
+                name: g.qual_name.clone(),
+                ty: g.ty,
+                init,
+                span: g.span,
+                is_slot: false,
+                c_const: g.c_const.map(|ty| CConst { ty, value: None }),
+                c_global: g.c_global.clone(),
+                weak: g.weak,
+            })
+        }),
+        _ => None,
+    }
 }
 
 /// The `hir::InterfaceDef` of interface `d` (fields become getter slots after the methods, and
@@ -370,8 +402,8 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
         })
         .collect();
     let declared_struct = a.kind == AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);
-    let c_struct = a.decl.is_some_and(|t| t.c_struct);
-    let c_type = a.decl.is_some_and(|t| t.c_type);
+    let c_struct = a.c_struct;
+    let c_type = a.c_type;
     let (name, kind, base, ctor, vtable, span) = (
         a.qual_name.clone(),
         a.kind,
@@ -434,8 +466,9 @@ pub(crate) fn build_late_adts(cx: &mut Ctx, from: usize) {
 /// `number | (() => number)`, whose function type's errors were a variable) is interned there,
 /// before it erases the definitions.
 pub(crate) fn build_late_enums(cx: &mut Ctx) {
+    // `holds`: an entry of std's unit is not decoded to tell.
     for i in 0..cx.info.len() {
-        if cx.defs[i].is_none() && matches!(cx.info[i], DefInfo::Enum(_)) {
+        if !cx.defs.holds(i) && matches!(cx.info[i], DefInfo::Enum(_)) {
             let d = DefId(i as u32);
             cx.defs[i] = Some(Def::Enum(enum_def(cx, d)));
         }

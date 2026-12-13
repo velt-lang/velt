@@ -282,7 +282,7 @@ impl FnCx<'_, '_> {
         };
         loop {
             let a = self.cx.adt(d)?;
-            let decl = a.decl?;
+            let decl = a.decl.get()?;
             let field = decl
                 .fields
                 .iter()

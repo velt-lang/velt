@@ -20,7 +20,7 @@ pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
     (cx.glue_bodies.iter())
         .chain(cx.unit_sums.caught.keys())
         .chain(&cx.unit_sums.proxy_bodies)
-        .filter_map(|&d| match cx.try_fn(d)?.source? {
+        .filter_map(|&d| match cx.try_fn(d)?.source.get()? {
             FnSource::Decl(decl) => Some(decl as *const _ as usize),
             FnSource::Default(..) => None,
         })
@@ -62,12 +62,60 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
     }
 }
 
-/// Check std's body `d`, the program's glue, for the program.
+/// Check std's body `d`, the program's glue, for the program. The closures its last check made
+/// are made again in the same definitions, under the same names, as one check of a
+/// whole-program build makes them: new ones would leave the earlier ones behind, of the
+/// program's unit but made by no body (a closure the local-async check then finds no literal
+/// of, and takes as reached from anywhere).
 fn check_again(cx: &mut Ctx, d: DefId) {
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
+    let old = closures_of(cx, d);
+    if !old.is_empty() {
+        for &c in &old {
+            cx.thaw_def(c);
+            cx.unit_glue.insert(c);
+        }
+        // Listed again as they are made again (`Ctx::redefine_closure`).
+        let set: FxHashSet<DefId> = old.iter().copied().collect();
+        cx.fn_defs.retain(|f| !set.contains(f));
+        crate::body::recheck::reuse_closures(cx, &old);
+    }
     cx.fn_info_mut(d).state = BodyState::Unchecked;
     crate::body::ensure_body(cx, d);
+    if !old.is_empty() {
+        let made = crate::body::recheck::drop_unmade_closures(cx, &old);
+        for (c, made) in old.into_iter().zip(made) {
+            if !made {
+                cx.unit_glue.remove(&c);
+            }
+        }
+    }
+}
+
+/// The closures the last check of function `d`'s body made: the closure literals of its body
+/// and, transitively, of theirs.
+fn closures_of(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    let mut out: Vec<DefId> = vec![];
+    let mut work = vec![d];
+    while let Some(f) = work.pop() {
+        let Some(crate::hir::Def::Fn(def)) = &cx.defs[f.0 as usize] else {
+            continue;
+        };
+        let mut found = vec![];
+        crate::visit::exprs(&def.body.block, &mut |e| {
+            if let crate::hir::ExprKind::Closure(c) = e.kind {
+                found.push(c);
+            }
+        });
+        for c in found {
+            if c != d && !out.contains(&c) {
+                out.push(c);
+                work.push(c);
+            }
+        }
+    }
+    out
 }
 
 /// What `d` throws is asked while bodies are checked: a std body that is the program's glue

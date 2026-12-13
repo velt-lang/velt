@@ -248,6 +248,11 @@ pub(crate) fn apply(cx: &mut Ctx) {
     }
     for (d, t) in raised.throws {
         cx.fn_info_mut(d).throws = t;
+        // Its definition's error type too, which lowering reads: `finalize::build_defs` builds
+        // std's unit's definitions, which std's own check finished, again only for the glue.
+        if let Some(crate::hir::Def::Fn(_)) = &cx.defs[d.0 as usize] {
+            crate::finalize::finish_fn(cx, d.0 as usize);
+        }
     }
 }
 

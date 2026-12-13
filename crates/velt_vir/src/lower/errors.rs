@@ -54,7 +54,13 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
-            ice("error thrown outside a throwing function or try block")
+            let name = match self.cx.cur_def.map(|d| &self.cx.hir.defs[d.0 as usize]) {
+                Some(hir::Def::Fn(f)) => f.name.as_str(),
+                _ => "?",
+            };
+            ice(format_args!(
+                "error thrown outside a throwing function or try block (in `{name}`)"
+            ))
         };
         let err = self.widen_error(err, from, to);
         self.write_err(err);

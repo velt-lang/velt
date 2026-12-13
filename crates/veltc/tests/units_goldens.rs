@@ -298,3 +298,12 @@ fn the_program_s_conversions_write_nothing_of_std() {
         "lang/copy_conversion_view",
     ]);
 }
+
+/// A std body checked again for the program makes its closures again in their definitions, under
+/// their names: new ones left the earlier ones behind, of the program's unit but made by no body,
+/// and the local-async check took a stream's `pull` that changes what it captured as stored where
+/// another task may run it.
+#[test]
+fn std_s_bodies_checked_again_make_their_closures_once() {
+    run_by_units(&["std/streams_order_async_pull"]);
+}

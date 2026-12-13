@@ -65,3 +65,51 @@ const ACCESSORS: &str = "interface Box { value: number }\n\ninterface Computed {
 fn whether_the_program_makes_proxies_is_asked_of_the_program() {
     same_both_ways(ACCESSORS, true);
 }
+
+/// `velt check` of the golden `path` from its own directory, by units or not: its status and its
+/// output.
+fn check_golden(path: &str, units: bool) -> (bool, String) {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden")
+        .join(path);
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.arg("check")
+        .arg(file.file_name().unwrap())
+        .current_dir(file.parent().unwrap())
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_DISK")
+        .env_remove("VELT_UNITS_FREEZE")
+        .env_remove("VELT_STD_SUMMARY_EAGER");
+    match units {
+        true => cmd.env("VELT_UNITS", "2"),
+        false => cmd.env_remove("VELT_UNITS"),
+    };
+    let out = cmd.output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+    assert!(!said.contains("panicked"), "units={units}:\n{said}");
+    let said: Vec<&str> = (said.lines())
+        .filter(|l| !l.starts_with("velt-units:"))
+        .collect();
+    (out.status.success(), said.join("\n"))
+}
+
+/// std's check records the conversions and writes of every std body, the app's check those of
+/// the std code the program reaches, as a whole-program check does: a copy in a std body the
+/// program doesn't reach (`CustomEvent`'s options) was refused for the program's write through
+/// `any`, and a record write in one (`cookie.velt`, `Float32Array`) was named as the write a
+/// program's record copy would miss, instead of the program's own.
+#[test]
+fn std_s_copies_and_writes_in_code_the_program_does_not_reach_are_not_the_program_s() {
+    for path in [
+        "lang/errors/generic_key_constraint.velt",
+        "lang/errors/record_widen_fresh.velt",
+        "lang/errors/record_widen_spread_write.velt",
+        // A record write in std's JSON walk, which `JSON.stringify` reaches through the code its
+        // generator writes, not through a call the walk sees: it stays.
+        "lang/errors/index_signature_member_copies.velt",
+    ] {
+        let whole = check_golden(path, false);
+        assert!(!whole.0, "{path}: an error golden");
+        assert_eq!(whole, check_golden(path, true), "{path}");
+    }
+}

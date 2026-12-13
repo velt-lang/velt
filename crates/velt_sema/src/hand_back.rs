@@ -92,6 +92,7 @@ pub(crate) fn iface_returns_this(cx: &Ctx, iface: DefId, name: &str) -> bool {
         };
         let own = info
             .decl
+            .get()
             .and_then(|d| d.methods.iter().find(|m| m.sig.name.name == name));
         match own {
             Some(m) => {

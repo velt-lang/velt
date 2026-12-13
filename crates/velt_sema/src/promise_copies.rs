@@ -135,12 +135,13 @@ fn is_empty_array(e: &Expr) -> bool {
 
 /// The facts of every function body, in definition order (also `crate::weak_threads`).
 pub(crate) fn collect(cx: &mut Ctx) -> Vec<(DefId, Facts)> {
-    let ctors: FxHashMap<DefId, DefId> = (0..cx.info.len())
-        .filter_map(|i| match &cx.info[i] {
-            DefInfo::Adt(a) => a.ctor.map(|c| (DefId(i as u32), c)),
-            _ => None,
-        })
-        .collect();
+    let ctors: FxHashMap<DefId, DefId> =
+        (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT).into_iter())
+            .filter_map(|i| match &cx.info[i] {
+                DefInfo::Adt(a) => a.ctor.map(|c| (DefId(i as u32), c)),
+                _ => None,
+            })
+            .collect();
     let ctor_fns: FxHashSet<DefId> = ctors.values().copied().collect();
     let mut out = vec![];
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
