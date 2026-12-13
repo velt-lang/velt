@@ -5,13 +5,15 @@ import { readFileSync } from "velt/fs";
 import { arch } from "velt/os";
 import { dirname, join } from "velt/path";
 import { args, exit } from "velt/process";
+import { fromHost } from "vpm";
 
 function variable(name: string): string {
   return process.env[name] ?? "";
 }
 
 async function main() {
-  const prefix = dirname(dirname(process.argv[0]));
+  // Started as `C:\...\bin\velt.exe` on Windows.
+  const prefix = dirname(dirname(fromHost(process.argv[0])));
   const given = args();
   const line = given.join(" ");
   if (line == "--version") {
