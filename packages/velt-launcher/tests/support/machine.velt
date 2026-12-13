@@ -1,7 +1,14 @@
 // A machine with the launcher: a root with it in `bin/`, and a work directory. Their paths have a space and
 // a letter outside ASCII.
 
-import { existsSync, mkdirSync, readDirSync, readFileSync, realpathSync } from "velt/fs";
+import {
+  existsSync,
+  mkdirSync,
+  readDirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+} from "velt/fs";
 import { dirname, join } from "velt/path";
 import { exec } from "velt/process/child";
 import { EXE_SUFFIX, makeExecutable } from "vpm";
@@ -67,6 +74,8 @@ export class Machine {
       ["VELT_TOOLCHAIN_AUTO_INSTALL", ""],
       ["VELT_LAUNCHER_HOPS", ""],
       ["FAKE_VELT_LAUNCHER_VERSION", ""],
+      // A debug build would print its counts.
+      ["VELT_RC_STATS", ""],
       ["VELT_HOME", join(this.work, "home")],
     ]);
     for (const [name, value] of Object.entries(env)) {
@@ -120,8 +129,10 @@ export class Machine {
 /** Copies the program `from` to `to`, with the directories above it. */
 export function placeProgram(from: string, to: string): void {
   mkdirSync(dirname(to), { recursive: true });
-  putBytes(to, bytesOf(from));
-  makeExecutable(to);
+  // Renamed into place: Linux doesn't write to a program that runs.
+  putBytes(`${to}.new`, bytesOf(from));
+  makeExecutable(`${to}.new`);
+  renameSync(`${to}.new`, to);
 }
 
 /** The `prefix=` line the stand-in toolchain prints. */
