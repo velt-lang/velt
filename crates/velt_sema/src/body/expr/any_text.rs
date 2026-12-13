@@ -398,7 +398,9 @@ impl FnCx<'_, '_> {
     /// `hint`, if any.
     fn text_method(&mut self, c: DefId, hint: Hint) -> Option<TextMethod> {
         if self.cx.prelude_adt("Proxy") == Some(c) {
-            return Some(TextMethod::Proxy(hint));
+            // Only where the program has `Proxy` (`uses_proxy`: by units, a std body that asked
+            // is checked again for a program whose answer differs, as std's unit has `Proxy`).
+            return self.uses_proxy().then_some(TextMethod::Proxy(hint));
         }
         // Only a record can have no prototype, and only where `Object.create(null)` is called:
         // other values never pay for the test.
