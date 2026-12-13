@@ -40,6 +40,12 @@ macro_rules! with_ffi_hooks {
             ffi_str_bytes_of => ffi_str_bytes, "strBytesOf", sig((move string) -> string), lowered;
             // ffi/c_string.velt: the bytes a `CString` argument passes.
             ffi_c_string_bytes => ffi_c_string, "cStringBytes", sig((&CString) -> [u8]), lowered;
+            // ffi/native_handle.velt: a `NativeHandle` passed for a C function's `Ptr<T>` parameter
+            // (#2187 step 6, velt_vir `lower/c_handles.rs`): its pointer, entered for the call (0 when
+            // it was closed: `handleClosed` throws `HandleClosed`), then the call's end.
+            ffi_handle_enter => ffi_native_handle, "handleEnter", sig((usize) -> usize), lowered;
+            ffi_handle_leave => ffi_native_handle, "handleLeave", sig((usize) -> void), lowered;
+            ffi_handle_closed => ffi_native_handle, "handleClosed", sig(() -> void), lowered;
         }
     };
 }

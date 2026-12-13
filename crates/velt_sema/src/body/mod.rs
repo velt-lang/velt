@@ -419,6 +419,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub system_args: bool,
     /// ...and it is a C function's (`declare c`), for the messages.
     pub c_args: bool,
+    /// The argument being checked for a C function's `Ptr<T>` parameter, by its span: a
+    /// `NativeHandle<T>` converts there (`expr::native_handle_args`).
+    pub c_handle_arg: Option<Span>,
     /// Checking the `Object.keys(x)` of a plain value inside the typed proxy hooks (`proxy.rs`).
     pub proxy_keys_inner: bool,
     /// Checking the branch of the typed proxy hooks taken when `x` is one (`proxy.rs`
@@ -654,6 +657,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             asserted_target: false,
             system_args: false,
             c_args: false,
+            c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
             unsafe_depth: 0,

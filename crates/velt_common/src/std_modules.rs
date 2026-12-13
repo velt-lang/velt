@@ -251,6 +251,9 @@ table! {
     ffi_ptr => "ffi/ptr",
     ffi_c_function => "ffi/c_function",
     ffi_native_callback => "ffi/native_callback",
+    /// `NativeHandle<T>` and `HandleClosed` (#2187 step 6).
+    ffi_native_handle => "ffi/native_handle",
+    ffi_handle_closed => "ffi/handle_closed",
     ffi_callback_context => "ffi/callback_context",
     ffi_c_str => "ffi/c_str",
     ffi_callback_slots => "ffi/callback_slots",

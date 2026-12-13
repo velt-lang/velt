@@ -1,0 +1,180 @@
+// velt/ffi (internal): `NativeHandle<T>`, a native object's pointer with its release, after .NET's
+// `SafeHandle` (#2187 step 6, docs/internals/design/c-ffi.md "Native objects").
+//
+// The handle counts the calls in flight that use its pointer: a C call it is passed to (for a
+// `Ptr<T>` parameter) enters it for the call (velt_vir `lower/c_call.rs`: `handleEnter` before,
+// `handleLeave` after), and `use` for its closure. `dispose()` closes it: a closed handle can't be
+// entered (`HandleClosed`, a catchable error), and its release runs exactly once, when the last
+// call in flight ends, or at once when none is. The handle's last reference going disposes it.
+//
+// Its block in raw memory, shared by the handle and every call in flight: the state word, the
+// pointer, then the release closure. The state word holds the calls in flight in its low bits,
+// and flags: CLOSED (no call may enter), RELEASED (the release ran or is running: exactly once),
+// OWNED (the handle object is alive). Whichever of the handle and the last call goes last frees
+// the block. A call that ends on another thread (the pool thread of an async call) releases there.
+
+import { slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
+import * as m from "velt/lang/hooks/sched_mem";
+import { HandleClosed } from "./handle_closed";
+import { Ptr } from "./ptr";
+
+const CLOSED: u64 = 0x8000000000000000;
+const RELEASED: u64 = 0x4000000000000000;
+const OWNED: u64 = 0x2000000000000000;
+const CALLS: u64 = 0x1fffffffffffffff;
+
+const B_STATE: usize = 0;
+const B_PTR: usize = 8;
+const B_RELEASE: usize = 16;
+
+/** A release, as the block keeps it (a function value's layout doesn't depend on `T`). */
+type Release = (p: Ptr<void>) => void;
+
+/** The block's size: its state, its pointer and the release closure. */
+function blockSize(): usize {
+  return B_RELEASE + slotSize<Release>();
+}
+
+/**
+ * A native object's pointer and the function that releases it, which runs exactly once, after
+ * the last call that uses the pointer: `new NativeHandle(ptr, release)` takes ownership of the
+ * object. Pass the handle where a `declare c` function takes a `Ptr<T>`: the call enters it for
+ * its duration, so `dispose()` never frees the object under a call. A closed handle can't be
+ * used: a call it is passed to, or `use`, throws `HandleClosed`.
+ */
+export class NativeHandle<T> {
+  /** The block (read by lowering for a call's argument). */
+  private readonly block: usize;
+
+  /**
+   * Takes ownership of the native object at `ptr`. `release` frees it, once: on the thread of
+   * the last call in flight when the handle is closed, so it must reach no module state (as a
+   * `NativeCallback` with `thread: "any"`).
+   */
+  constructor(ptr: Ptr<T>, release: (p: Ptr<T>) => void) {
+    this.block = handleBlock<T>(ptr, release);
+  }
+
+  /** Whether the handle was closed (`dispose()`): its object is released, or will be. */
+  get closed(): bool {
+    return ((m.load(this.block + B_STATE) as u64) & CLOSED) !== 0;
+  }
+
+  /**
+   * Lends the pointer to `f` for its call, under a reference, so the object outlives the call:
+   * `f` must not keep it. Throws `HandleClosed` when the handle was closed.
+   */
+  unsafe use<R>(f: (p: Ptr<T>) => R): R throws HandleClosed {
+    const a = handleEnter(this.block);
+    if (a === 0) {
+      throw new HandleClosed();
+    }
+    // SAFETY: the pointer the constructor took, a `Ptr<T>` (never 0).
+    const p = unsafe { Ptr.orNull<T>(a) }!;
+    try {
+      return f(p);
+    } finally {
+      handleLeave(this.block);
+    }
+  }
+
+  /** Closes the handle: no call may use it any more; its release runs after the last one. */
+  dispose(): void {
+    handleClose(this.block, false);
+  }
+
+  /** As `dispose()`, when the handle's last reference goes too. */
+  [Symbol.dispose](): void {
+    handleClose(this.block, true);
+  }
+}
+
+/** A handle's block: pointer `ptr`, release `release`, owned by a handle object. */
+export function handleBlock<T>(ptr: Ptr<T>, release: (p: Ptr<T>) => void): usize {
+  const b = m.zeroed(blockSize());
+  m.st(b + B_PTR, Ptr.addressOf(ptr));
+  // SAFETY: the block's room for the closure, holding none; taken once, by `releaseOnce`. A
+  // `Ptr<T>` and a `Ptr<void>` are the same word, so the closure is called with the pointer.
+  unsafe {
+    slotPut<(p: Ptr<T>) => void>(b + B_RELEASE, release);
+  }
+  m.st(b + B_STATE, OWNED as usize);
+  return b;
+}
+
+/**
+ * Enters the handle of block `b` for a call: its pointer's address, counted in flight until
+ * `handleLeave`; 0 when it was closed (nothing counted).
+ */
+export function handleEnter(b: usize): usize {
+  while (true) {
+    const s = m.load(b + B_STATE) as u64;
+    if ((s & CLOSED) !== 0) {
+      return 0;
+    }
+    if (m.cas(b + B_STATE, s as usize, (s + 1) as usize) === (s as usize)) {
+      return m.ld(b + B_PTR);
+    }
+  }
+}
+
+/** Throws `HandleClosed`: a call was given a closed handle (`handleEnter` gave 0). */
+export function handleClosed(): void throws HandleClosed {
+  throw new HandleClosed();
+}
+
+/** Ends a call `handleEnter` let in: the last one of a closed handle releases its object. */
+export function handleLeave(b: usize): void {
+  while (true) {
+    const s = m.load(b + B_STATE) as u64;
+    let next = s - 1;
+    const last = (next & CALLS) === 0 && (s & CLOSED) !== 0;
+    if (last) {
+      next |= RELEASED;
+    }
+    if (m.cas(b + B_STATE, s as usize, next as usize) === (s as usize)) {
+      if (last && (s & RELEASED) === 0) {
+        releaseOnce(b);
+      }
+      if ((next & CALLS) === 0 && (next & OWNED) === 0) {
+        m.release(b, blockSize());
+      }
+      return;
+    }
+  }
+}
+
+/** Closes the handle of block `b`; `gone`: its object goes too. Releases when no call is in flight. */
+export function handleClose(b: usize, gone: bool): void {
+  while (true) {
+    const s = m.load(b + B_STATE) as u64;
+    let next = s | CLOSED;
+    if (gone) {
+      next &= ~OWNED;
+    }
+    const idle = (s & CALLS) === 0;
+    if (idle) {
+      next |= RELEASED;
+    }
+    if (s === next) {
+      return;
+    }
+    if (m.cas(b + B_STATE, s as usize, next as usize) === (s as usize)) {
+      if (idle && (s & RELEASED) === 0) {
+        releaseOnce(b);
+      }
+      if (idle && gone) {
+        m.release(b, blockSize());
+      }
+      return;
+    }
+  }
+}
+
+/** Runs the release of block `b` (its state just took RELEASED: once), dropping the closure. */
+function releaseOnce(b: usize): void {
+  // SAFETY: the closure the constructor put there, taken once (RELEASED was just set).
+  const release = unsafe { slotTake<Release>(b + B_RELEASE) };
+  // SAFETY: as in `use`.
+  release(unsafe { Ptr.orNull<void>(m.ld(b + B_PTR)) }!);
+}

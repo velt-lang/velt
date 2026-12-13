@@ -94,6 +94,8 @@ impl FnCx<'_, '_> {
         let collect = std::mem::take(&mut self.collect_iterable_args);
         let weak_key = std::mem::take(&mut self.weak_key_args);
         let system = std::mem::take(&mut self.system_args);
+        // Read now: a call among the arguments sets it for its own.
+        let c_fn = self.c_args;
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
@@ -171,7 +173,7 @@ impl FnCx<'_, '_> {
             }
         }
         let args_before = self.cx.diags.len();
-        let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system));
+        let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system, c_fn));
         let reported = self.cx.diags.len() > args_before;
         // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the
         // expected result does, as in TS (`const q: Promise<unknown> = first(rejected)`, #4362).
@@ -240,6 +242,9 @@ impl FnCx<'_, '_> {
             let site = self.arg_site(p, h.span);
             self.flow_into(&h, site);
             let outer_target = self.set_target(site);
+            // A `NativeHandle<T>` for a C function's `Ptr<T>` (`native_handle_args.rs`).
+            let handle_at = (c_fn && self.is_c_ptr(target)).then_some(h.span);
+            let outer_handle = std::mem::replace(&mut self.c_handle_arg, handle_at);
             // A view for a C or host function's byte buffer (`system_args.rs`), as it is.
             let mut h = if system && self.is_byte_array(target) && self.is_byte_view(h.ty) {
                 h
@@ -262,6 +267,7 @@ impl FnCx<'_, '_> {
                     Err(h) => self.coerce(h, target),
                 }
             };
+            self.c_handle_arg = outer_handle;
             self.set_target(outer_target);
             h = self.routed_param_arg(h);
             if let Some(d) = &p.default {
@@ -425,7 +431,7 @@ impl FnCx<'_, '_> {
         slots: &mut [Option<TyId>],
         context: &[Option<TyId>],
         args: &[ast::Expr],
-        (collect, system): (bool, bool),
+        (collect, system, c_fn): (bool, bool, bool),
     ) -> Vec<hir::Expr> {
         let order = self.arg_order(c, args, slots);
         // Slots fixed before any argument (explicit type arguments, the receiver's).
@@ -519,6 +525,8 @@ impl FnCx<'_, '_> {
             let site = self.param_site(p);
             let outer_target = self.set_target(site);
             let want = want_of(p.mode);
+            let handle_at = (c_fn && self.is_c_ptr(p.ty)).then_some(args[i].span);
+            let outer_handle = std::mem::replace(&mut self.c_handle_arg, handle_at);
             let view = system.then(|| self.system_view_arg(&args[i], p.ty, want));
             let h = match (view.flatten(), adapted, bound, arrow) {
                 (Some(h), ..) => h,
@@ -540,6 +548,7 @@ impl FnCx<'_, '_> {
                     }
                 },
             };
+            self.c_handle_arg = outer_handle;
             self.set_target(outer_target);
             self.std_callback = None;
             let h = match collect {
