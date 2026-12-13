@@ -9,8 +9,8 @@
 //! | `OP_INFO` | `*text` = `"<kind>\|<repr>\|<name>\|<hooks>"` (static) | 0 |
 //! | `OP_COUNT` | | the number of entries, or `u64::MAX` when they cannot be listed |
 //! | `OP_NAME` | `*text` = the name of entry `index` | 0 |
-//! | `OP_VALUE` | `*value` = the value of entry `index` | 0 |
-//! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`); for a `Map` or `Record` with string keys and `*text` = U+0001 `size`, its live entries' count | 0 |
+//! | `OP_VALUE` | `*value` = the value of entry `index` | 0, or 1 when its getter threw what is in `*value` |
+//! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`); for a `Map` or `Record` with string keys and `*text` = U+0001 `size`, its live entries' count | 0, or 1 when the `toJSON` or a trap threw what is in `*value` |
 //! | `OP_OPTIONAL` | | 1 when entry `index` is a field that may be absent (an object or struct type's optional field, not a class's; read from the type: no getter runs), else 0 |
 //!
 //! Entries: the fields of an object, class or struct in JavaScript's key order (ES private
@@ -67,6 +67,10 @@ const UNLISTED: i128 = -1;
 const MAP_SIZE: u32 = 0;
 const MAP_KEYS: u32 = 1;
 const MAP_VALUES: u32 = 2;
+
+/// `OP_VALUE`'s and `OP_HOOK`'s answer when the program's code they ran (a getter, a `toJSON`)
+/// threw: the error is in `*value`.
+pub(super) const THREW: i128 = 1;
 
 /// What `OP_NAME` / `OP_VALUE` read for a type.
 enum Entries {
@@ -151,6 +155,7 @@ impl FnLower<'_, '_> {
             }
             _ => {
                 let _ = ty;
+                self.reflect_threw(out, &Place::local(value));
                 self.owned_result(Some(value), any)
             }
         }
@@ -266,13 +271,9 @@ impl FnLower<'_, '_> {
             // A proxy: the value its traps give in Node's order (`Proxy[PROXY_JSON]`).
             let r = self.proxy_receiver(data, ty);
             let any = self.cx.any_ty();
-            if !self.proxy_invoke(
-                velt_common::std_key!(proxy_json),
-                data,
-                ty,
-                vec![(r, any)],
-                &vp,
-            ) {
+            let key = velt_common::std_key!(proxy_json);
+            let threw = cint(THREW, Ty::U64);
+            if !self.proxy_invoke_catching(key, (data, ty), vec![(r, any)], &vp, threw) {
                 self.any_nothing_into(Nothing::Undefined, &vp);
             }
             return self.ret_u64(0);
@@ -297,9 +298,23 @@ impl FnLower<'_, '_> {
             Some(m) => {
                 let obj = self.any_value_place(data, ty);
                 let key = tp;
-                let (res, rty) = self.call_hook(m, Operand::Copy(obj), ty, Some(&key));
+                let obj = Operand::Copy(obj);
                 let any = self.cx.any_ty();
-                self.any_into(Operand::Copy(res), rty, any, &vp);
+                match self.hook_throws(m, ty) {
+                    Some(e) => {
+                        let threw = cint(THREW, Ty::U64);
+                        let rty = self.hook_result(m, ty);
+                        let v = self.call_catching_as(e, &vp, threw, vec![], |lw| {
+                            let (res, _) = lw.call_hook(m, obj, ty, Some(&key));
+                            Operand::Copy(res)
+                        });
+                        self.any_into(v, rty, any, &vp);
+                    }
+                    None => {
+                        let (res, rty) = self.call_hook(m, obj, ty, Some(&key));
+                        self.any_into(Operand::Copy(res), rty, any, &vp);
+                    }
+                }
             }
             None => self.any_nothing_into(Nothing::Undefined, &vp),
         }
@@ -671,7 +686,7 @@ impl FnLower<'_, '_> {
     fn reflect_field_value(&mut self, data: vir::Local, ty: TyId, f: u32, name: &str, out: &Place) {
         if self.holds_literal_getter(ty, name) {
             let vp = self.any_value_place(data, ty);
-            match self.run_literal_getter(&vp, ty, name) {
+            match self.run_literal_getter(&vp, ty, name, out, cint(THREW, Ty::U64)) {
                 Some(got) => {
                     let v = Operand::Copy(got);
                     self.assign(out.clone(), Rvalue::Use(v));
