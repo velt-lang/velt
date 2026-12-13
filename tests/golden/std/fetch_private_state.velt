@@ -1,7 +1,7 @@
 // What a program sees of a `Response` and a `Request` stays their public state: `console.log`
 // and a spread show none of the fields std keeps the body and its state in, and a subclass may
-// declare fields and methods of its own (output from Node). That they have no JSON form and no
-// `any` form is errors/fetch_private_state.velt's.
+// declare fields and methods of its own (output from Node). That they have no JSON form is
+// errors/fetch_private_state.velt's.
 class Tagged extends Response {
   tag: string;
   reads: number = 0;
