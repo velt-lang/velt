@@ -31,8 +31,9 @@ pub(crate) fn with_all_std(
 
 /// The scope of a check by units or of the oracle's whole-std mode ([`wanted`]): with std as a
 /// unit of its own kept on disk (`VELT_UNITS=2`, `VELT_UNITS_DISK`), the program and the std
-/// it reaches, the rest of std as stubs ([`add_stubs`]) that std's unit on disk serves;
-/// otherwise [`with_all_std`].
+/// it reaches, the rest of std as stubs ([`add_stubs`]) that std's unit on disk serves, or the
+/// whole-program check it came from when the disk keeps no unit and the check makes none
+/// ([`making`]); otherwise [`with_all_std`].
 pub(crate) fn for_units(
     mut scope: CheckScope,
     opts: &BuildOptions,
@@ -45,6 +46,15 @@ pub(crate) fn for_units(
         && std::env::var_os("VELT_STD_SUMMARY_EAGER").is_none();
     if !disk {
         return with_all_std(scope, opts);
+    }
+    // No unit on disk for any std (a cold check that makes none): the whole-program check from the
+    // start, without the load with stubs it would throw away ([`load`]), which loads std eagerly
+    // and costs more than the whole-program check's own load.
+    if !making() && !velt_sema::units_kept_any() {
+        eprintln!("velt-units: no std unit on disk for these std sources: checked whole-program");
+        let mut whole = scope.clone();
+        whole.whole = None;
+        return Ok(whole);
     }
     scope.eager_std = true;
     scope.units = true;
