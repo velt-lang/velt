@@ -1,0 +1,102 @@
+// registry-core (internal): `dependencies` of `package.velt` and `velt.workspace.velt`
+// (crates/vpm/src/manifest/read.rs `dependencies`).
+
+import { checkDependencyName } from "../names";
+import { Data, DataKind } from "./data";
+import { Dependency } from "./dependency";
+import { checkDependency } from "./fields";
+import { Problems } from "./problems";
+
+/** Most leading directories `strip` removes. */
+const MAX_STRIP = 16;
+
+/** `v` as a small whole number, however the integer is written (`1`, `0x1`, `1_0`). */
+function smallInteger(p: Problems, v: Data, key: string): i32 | null {
+  const digits = v.kind == DataKind.Num && !v.str.includes(".") ? v.str.replaceAll("_", "") : "";
+  const decimal = !digits.toLowerCase().includes("e") || digits.toLowerCase().startsWith("0x");
+  const n = digits != "" && decimal ? Number(digits) : NaN;
+  if (n >= 0 && n <= MAX_STRIP) {
+    return n as i32;
+  }
+  p.problems.push(`\`${key}\` must be a whole number from 0 to ${MAX_STRIP}`);
+  return null;
+}
+
+function detailed(p: Problems, value: Data, dep: Dependency): void {
+  for (let i = 0; i < value.keys.length; i++) {
+    const field = value.keys[i];
+    if (field == "strip") {
+      dep.strip = smallInteger(p, value.items[i], field);
+      continue;
+    }
+    const known = ["version", "path", "git", "branch", "tag", "rev", "url", "sha256"];
+    if (!known.includes(field)) {
+      p.unknown(field);
+      continue;
+    }
+    const s = p.string(value.items[i], field);
+    switch (field) {
+      case "version":
+        dep.version = s;
+        break;
+      case "path":
+        dep.path = s;
+        break;
+      case "git":
+        dep.git = s;
+        break;
+      case "branch":
+        dep.branch = s;
+        break;
+      case "tag":
+        dep.tag = s;
+        break;
+      case "rev":
+        dep.rev = s;
+        break;
+      case "url":
+        dep.url = s;
+        break;
+      default:
+        dep.sha256 = s;
+    }
+  }
+}
+
+/** The dependencies by name, in the order written. */
+export function decodeDependencies(p: Problems, v: Data): Map<string, Dependency> {
+  const out: Map<string, Dependency> = new Map();
+  if (!p.object(v, "`dependencies`")) {
+    return out;
+  }
+  for (let i = 0; i < v.keys.length; i++) {
+    const name = v.keys[i];
+    const value = v.items[i];
+    p.check(checkDependencyName(name));
+    const dep: Dependency = {
+      simple: null,
+      version: null,
+      path: null,
+      git: null,
+      branch: null,
+      tag: null,
+      rev: null,
+      url: null,
+      sha256: null,
+      strip: null,
+    };
+    if (value.kind == DataKind.Str) {
+      dep.simple = value.str;
+    } else if (value.kind == DataKind.Object) {
+      detailed(p, value, dep);
+    } else {
+      p.problems.push(
+        `dependency \`${name}\` must be a version requirement or an object, not ${value.describe()}`,
+      );
+      continue;
+    }
+    p.check(checkDependency(name, dep));
+    out.set(name, dep);
+  }
+  return out;
+}

@@ -1,0 +1,386 @@
+// The fields of `package.velt` about where packages and native code come from: `url` dependencies,
+// `native.c`, `allowNative` and `lint`; and `velt.workspace.velt`.
+
+import { describe, expect, it } from "velt/test";
+import { Manifest, ManifestError, readManifest, readWorkspaceFile } from "../src/lib";
+
+const HASH = "0123456789abcdef".repeat(4);
+
+function read(fields: string): Manifest {
+  return readManifest(
+    `import type { Package } from "velt/package";\n\nexport const pkg: Package = { name: "a", version: "1.0.0", ${fields} };`,
+  );
+}
+
+function refusal(fields: string): string {
+  try {
+    read(fields);
+    return "accepted";
+  } catch (e) {
+    return e instanceof ManifestError ? e.message : `not a ManifestError: ${e.message}`;
+  }
+}
+
+describe("url dependencies", () => {
+  it("reads every field", () => {
+    const fields = `url: "https://h.example/x.tar.gz", sha256: "${HASH}", strip: 1, path: "packages/x", version: "^1"`;
+    const m = read(`dependencies: { x: { ${fields} } }`);
+    const x = m.dependencies.get("x");
+    expect(x?.url).toBe("https://h.example/x.tar.gz");
+    expect(x?.sha256).toBe(HASH);
+    expect(x?.strip).toBe(1);
+    expect(m.toJson()).toContain(
+      `"x":{"version":"^1","path":"packages/x","url":"https://h.example/x.tar.gz","sha256":"${HASH}","strip":1}`,
+    );
+  });
+
+  it("reads `strip` in any spelling of a whole number", () => {
+    const strip = (n: string): string => refusal(
+      `dependencies: { x: { url: "https://h/x.zip", sha256: "${HASH}", strip: ${n} } }`,
+    );
+    for (const ok of ["0", "16", "0x10", "1_0"]) {
+      expect(strip(ok)).toBe("accepted");
+    }
+    for (const bad of ["17", "1.5", "1.0", "1e1", "\"1\"", "true"]) {
+      expect(strip(bad)).toContain("`strip` must be a whole number from 0 to 16");
+    }
+  });
+
+  const url = `url: "https://h.example/x.zip"`;
+  const bad: [string, string][] = [
+    [`sha256: "${HASH}", path: "x"`, "`sha256` needs a `url`"],
+    [`strip: 1, path: "x"`, "`strip` needs a `url`"],
+    [`${url}, git: "https://h/x"`, "`url` and `git` both name where it comes from"],
+    [`${url}, rev: "abc"`, "needs a `git` repository"],
+    [url, "a `url` needs its `sha256`"],
+    [`${url}, sha256: "ABC"`, "`sha256` must be 64 lowercase hex digits"],
+    [`${url}, sha256: "${HASH.toUpperCase()}"`, "`sha256` must be 64 lowercase hex digits"],
+    [`${url}, sha256: "${HASH}", path: "../x"`, "a `/`-separated directory inside the archive"],
+    [`${url}, sha256: "${HASH}", path: "C:/x"`, "a `/`-separated directory inside the archive"],
+    [`url: "http://h.example/x.zip", sha256: "${HASH}"`, "plain http:// to another machine"],
+    [`url: "https://u:p@h/x.zip", sha256: "${HASH}"`, "holds credentials"],
+    ["", "needs a `version`, a `path`, a `git` repository or a `url`"],
+  ];
+  for (const [fields, why] of bad) {
+    it(`refuses { ${fields} }`, () => {
+      const message = refusal(`dependencies: { x: { ${fields} } }`);
+      expect(message).toContain("dependency `x`");
+      expect(message).toContain(why);
+    });
+  }
+});
+
+describe("native.c", () => {
+  it("reads the platform's libraries", () => {
+    const m = read(
+      `native: { c: { sqlite3: { system: { darwin: "sqlite3", win32: "winsqlite3" } }, blas: { system: { darwin: "framework:Accelerate", default: "openblas" } } } }`,
+    );
+    expect(m.native?.libraries.get("sqlite3")?.system).toEqual([
+      ["darwin", "sqlite3"],
+      ["win32", "winsqlite3"],
+    ]);
+    expect(m.toJson()).toContain(
+      `"native":{"c":{"sqlite3":{"system":{"darwin":"sqlite3","win32":"winsqlite3"}},"blas":{"system":{"darwin":"framework:Accelerate","default":"openblas"}}}}`,
+    );
+    // A package declaring only the C library's functions says so with an empty `c`.
+    expect(read("native: { c: {} }").toJson()).toContain(`"native":{"c":{}}`);
+    expect(read("define: {}").native).toBe(null);
+  });
+
+  it("reads headers, `unchecked`, sources and defines", () => {
+    const m = read(
+      `native: { targets: ["aarch64-apple-darwin"], c: { tiny: { sources: ["native/a.c", "native/sub/b.c"], headers: ["native/a.h", "<sys/stat.h>"], defines: { TINY_X: "2", _Y: "" } }, sdk: { unchecked: true }, c: { headers: ["<string.h>"] } } }`,
+    );
+    const tiny = m.native?.libraries.get("tiny");
+    expect(tiny?.sources).toEqual(["native/a.c", "native/sub/b.c"]);
+    expect(tiny?.headers).toEqual(["native/a.h", "<sys/stat.h>"]);
+    expect(tiny?.defines).toEqual([
+      ["TINY_X", "2"],
+      ["_Y", ""],
+    ]);
+    expect(m.native?.libraries.get("sdk")?.unchecked).toBe(true);
+    expect(m.native?.targets).toEqual(["aarch64-apple-darwin"]);
+    expect(m.toJson()).toContain(`"native":{"targets":["aarch64-apple-darwin"],"c":{"tiny":`);
+    expect(refusal("native: { c: { x: { headers: [\"<a.h>\"], unchecked: false } } }")).toBe(
+      "accepted",
+    );
+  });
+
+  function system(library: string, condition: string = "default"): string {
+    return refusal(
+      `native: { c: { x: { system: { ${condition}: ${JSON.stringify(library)} } } } }`,
+    );
+  }
+
+  it("takes a system library for a name, never a linker flag", () => {
+    for (const bad of ["-lfoo", "-Wl,-rpath,/x", "a b", "", "framework:", ".hidden", "a/b"]) {
+      expect(system(bad)).toContain("is not a system library");
+    }
+    for (const ok of ["python3.11", "foo.so.bar", "a.b", "stdc++"]) {
+      expect(system(ok)).toBe("accepted");
+    }
+  });
+
+  it("takes a framework only under `darwin`", () => {
+    for (const condition of ["linux", "win32", "native", "default"]) {
+      expect(system("framework:Accelerate", condition)).toContain("a framework is macOS-only");
+    }
+    expect(system("framework:Accelerate", "darwin")).toBe("accepted");
+    expect(system("x", "macos")).toContain("`macos` is not a condition of a native target");
+    expect(system("x", "wasm")).toContain("is not a condition of a native target");
+  });
+
+  const files: [string, string][] = [
+    ["foo.lib", "foo"],
+    ["FOO.LIB", "FOO"],
+    ["foo.dll", "foo"],
+    ["libfoo.lib", "libfoo"],
+    ["libfoo.a", "foo"],
+    ["foo.a", "foo"],
+    ["libfoo.so", "foo"],
+    ["libfoo.so.1", "foo"],
+    ["libfoo.so.1.2", "foo"],
+    ["libfoo.dylib", "foo"],
+    ["lib.a", "lib"],
+  ];
+  for (const [file, library] of files) {
+    it(`refuses the file ${file}`, () => {
+      expect(system(file)).toContain(`name the library, not its file: \`${library}\``);
+      expect(system(`framework:${file}`, "darwin")).toContain("name the library, not its file");
+    });
+  }
+
+  it("limits a library name's length", () => {
+    const over = "x".repeat(65);
+    const why = "is too long for a library name: 65 bytes, at most 64";
+    expect(system("x".repeat(64))).toBe("accepted");
+    expect(system(over)).toContain(why);
+    expect(system(`framework:${over}`, "darwin")).toContain(why);
+    expect(refusal(`native: { c: { ${over}: {} } }`)).toContain(why);
+    expect(refusal(`native: { c: { ${over}: {} } }`)).not.toContain(over);
+    expect(system("\u{ff4d}".repeat(40))).toContain("too long for a library name");
+    expect(refusal(`native: { c: { "a b": {} } }`)).toContain("is not a C library name");
+  });
+
+  for (const bad of [
+    "/usr/include/x.h",
+    "../x.h",
+    "a/../../x.h",
+    "C:\\x.h",
+    "<>",
+    "<../x.h>",
+    "</usr/include/x.h>",
+    "<a//b.h>",
+    "<a/>",
+    "",
+    "./x.h",
+    "native/./x.h",
+    "<./x.h>",
+    "-Dx",
+    "native/-Dx",
+    "<-Dx>",
+    "native/x\n.h",
+    "<x\n.h>",
+    "native/x y.h",
+    "native/x\".h",
+    "<x",
+    "<",
+  ]) {
+    it(`refuses the header ${JSON.stringify(bad)}`, () => {
+      expect(refusal(`native: { c: { x: { headers: [${JSON.stringify(bad)}] } } }`)).toContain(
+        "is not a header",
+      );
+    });
+  }
+
+  for (const bad of [
+    "a.c",
+    "/native/a.c",
+    "src/a.c",
+    "native/../a.c",
+    "native/./a.c",
+    "native//a.c",
+    "native\\a.c",
+    "C:/native/a.c",
+    "native/",
+    "",
+  ]) {
+    it(`refuses the source ${JSON.stringify(bad)}`, () => {
+      expect(refusal(`native: { c: { x: { sources: [${JSON.stringify(bad)}] } } }`)).toContain(
+        "is not a source of the package",
+      );
+    });
+  }
+
+  const libraries: [string, string][] = [
+    [`c: { system: { default: "c" } }`, "it has no `system`"],
+    [`c: { sources: ["native/a.c"] }`, "it has no `sources`"],
+    ["x: { sytem: {} }", "unknown key `sytem`"],
+    [`x: { sources: ["native/a.cc"] }`, "`native/a.cc` is not a C file"],
+    ["x: { sources: [] }", "`sources` is empty"],
+    [`x: { sources: "native/a.c" }`, "`sources` must be an array, not a string"],
+    [`x: { headers: "a.h" }`, "`headers` must be an array, not a string"],
+    [`x: { unchecked: "yes" }`, "`unchecked` must be a boolean, not a string"],
+    [`x: { headers: ["<a.h>"], unchecked: true }`, "lists `headers` and says `unchecked`"],
+    [`x: { sources: ["native/a.c"], system: { default: "x" } }`, "lists `sources` and `system`"],
+    [`x: { defines: { A: "1" } }`, "has `defines` but no `sources`"],
+    [`x: { sources: ["native/a.c"], defines: { "1A": "1" } }`, "is not a C macro name"],
+    [`x: { sources: ["native/a.c"], defines: { "A B": "1" } }`, "is not a C macro name"],
+    [`x: { sources: ["native/a.c"], headers: ["src/a.h"] }`, "is not under `native/`"],
+    ["x: 1", "a C library must be an object, not a number"],
+  ];
+  for (const [library, why] of libraries) {
+    it(`refuses ${library}`, () => {
+      expect(refusal(`native: { c: { ${library} } }`)).toContain(why);
+    });
+  }
+
+  it("refuses targets without sources, and unknown ones", () => {
+    expect(refusal(`native: { targets: ["aarch64-apple-darwin"], c: { x: {} } }`)).toContain(
+      "no library here has `sources`",
+    );
+    expect(refusal(`native: { targets: ["riscv"], c: {} }`)).toContain(
+      "target `riscv` is not supported",
+    );
+  });
+
+  it("refuses sources in a scoped package, and nothing else native", () => {
+    const scoped = (native: string): string => {
+      try {
+        readManifest(
+          `export const pkg: Package = { name: "@s/a", version: "1.0.0", native: { c: { ${native} } } };`,
+        );
+        return "accepted";
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    expect(scoped(`x: { sources: ["native/a.c"] }`)).toContain("cannot have `native` code yet");
+    expect(scoped(`x: { system: { default: "x" } }`)).toBe("accepted");
+  });
+});
+
+describe("allowNative", () => {
+  it("names a package and where it is allowed from", () => {
+    const m = read(
+      `allowNative: ["sqlite", { name: "llama", git: "https://github.com/o/llama" }, { name: "duck", url: "https://github.com/o/duck/releases/download/" }]`,
+    );
+    expect(m.allowNative).toEqual([
+      { name: "sqlite", git: null, url: null },
+      { name: "llama", git: "https://github.com/o/llama", url: null },
+      { name: "duck", git: null, url: "https://github.com/o/duck/releases/download/" },
+    ]);
+    expect(m.toJson()).toContain(
+      `"allowNative":["sqlite",{"name":"llama","git":"https://github.com/o/llama"},{"name":"duck","url":"https://github.com/o/duck/releases/download/"}]`,
+    );
+  });
+
+  const bad: [string, string][] = [
+    [`{ git: "https://github.com/o/llama" }`, "an `allowNative` entry needs a `name`"],
+    [`{ name: "llama" }`, "needs exactly one of `git` (a repository) and `url` (a URL prefix)"],
+    [`{ name: "x", git: "https://h/o/x", url: "https://h/o/x/" }`, "needs exactly one of `git`"],
+    [`{ name: "x", url: "https://github.com/" }`, "names a whole host"],
+    [`{ name: "x", url: "http://github.com/o/x/" }`, "is not an https URL"],
+    [`{ name: "x", url: "https://github.com/o/x/../../evil/" }`, "path segment"],
+    [`{ name: "x", git: "https://github.com/o/%2e%2e/x" }`, "contains `%2e`"],
+    [`{ name: "x", git: "https://u:token@github.com/o/x" }`, "credentials"],
+    [`{ name: "x", gti: "https://github.com/o/x" }`, "unknown key `gti`"],
+    ["1", "`allowNative` entries must be package names"],
+  ];
+  for (const [entry, why] of bad) {
+    it(`refuses ${entry}`, () => {
+      expect(refusal(`allowNative: [${entry}]`)).toContain(why);
+    });
+  }
+
+  it("is an array", () => {
+    expect(refusal(`allowNative: "sqlite"`)).toBe("`allowNative` must be an array, not a string");
+  });
+});
+
+describe("lint", () => {
+  it("reads levels", () => {
+    const m = read(`lint: { perf: "warn", rules: { "perf/number-double": "off" } }`);
+    expect(m.lint?.perf).toBe("warn");
+    expect(m.toJson()).toContain(`"lint":{"perf":"warn","rules":{"perf/number-double":"off"}}`);
+    expect(read("lint: {}").toJson()).toContain(`"lint":{}`);
+  });
+
+  it("refuses anything else", () => {
+    expect(refusal(`lint: { perf: "loud" }`)).toBe(
+      `\`lint.perf\` must be "off", "hint", "warn" or "deny", not "loud"`,
+    );
+    expect(refusal("lint: { rules: { a: 1 } }")).toBe(
+      "the level of `a` must be a string, not a number",
+    );
+    expect(refusal("lint: { pref: {} }")).toContain("unknown key `pref`");
+    expect(refusal("lint: 1")).toContain("`lint` must be an object");
+  });
+});
+
+describe("readWorkspaceFile", () => {
+  function workspace(body: string): string {
+    try {
+      readWorkspaceFile(
+        `import type { Workspace } from "velt/package";\n\nexport const workspace: Workspace = ${body};\n`,
+      );
+      return "accepted";
+    } catch (e) {
+      return e instanceof ManifestError ? e.message : `not a ManifestError: ${e.message}`;
+    }
+  }
+
+  it("reads every field", () => {
+    const ws = readWorkspaceFile(
+      `export const workspace: Workspace = { members: ["packages/*", "!packages/old", "."], velt: "0.2", registry: "https://r.example.com", dependencies: { json: "1.2", util: { path: "vendor/util" } } };`,
+    );
+    expect(ws.members).toEqual(["packages/*", "!packages/old", "."]);
+    expect(ws.toolchain).toBe("0.2");
+    expect(ws.registry).toBe("https://r.example.com");
+    expect(ws.dependencies.get("json")?.simple).toBe("1.2");
+    expect(ws.dependencies.get("util")?.path).toBe("vendor/util");
+  });
+
+  const patterns: [string, string][] = [
+    ["../x", "members must be inside the workspace (no `..`)"],
+    ["/abs", "must be relative to the workspace root"],
+    ["C:/abs", "must be relative to the workspace root"],
+    ["./a", "write it without `./`, `//` or a trailing `/`"],
+    ["a/", "write it without `./`, `//` or a trailing `/`"],
+    ["a\\\\b", "separate directories with `/`"],
+    ["a**", "`**` must be a whole segment"],
+    ["!.", "the root can't be excluded; leave out `\".\"`"],
+    ["!!a", "write `!` once"],
+    ["", "empty"],
+  ];
+  for (const [pattern, why] of patterns) {
+    it(`refuses the member ${JSON.stringify(pattern)}`, () => {
+      const message = workspace(`{ members: ["${pattern}"] }`);
+      expect(message.endsWith(why)).toBe(true);
+      expect(message.split("\n").length).toBe(1);
+    });
+  }
+
+  it("refuses missing members, repeated ones, other keys and other shapes", () => {
+    expect(workspace("{}")).toBe("the workspace is missing `members`");
+    expect(workspace("{ members: [] }")).toBe("`members` is empty: list the member packages");
+    expect(workspace(`{ members: ["a/*", "a/*"] }`)).toBe("`a/*` is listed twice");
+    expect(workspace(`{ members: ["a"], memebers: ["b"] }`)).toBe(
+      "unknown key `memebers` in the manifest",
+    );
+    expect(workspace(`{ members: ["a"], velt: "x y" }`)).toContain("not a version requirement");
+    expect(workspace(`{ members: ["a"], registry: "x" }`)).not.toBe("accepted");
+    expect(workspace(`{ members: ["a"], dependencies: { json: "workspace" } }`)).toBe(
+      "`json: \"workspace\"` is for members; here, write the requirement itself",
+    );
+    let shape = "accepted";
+    try {
+      readWorkspaceFile(`export const pkg: Package = { name: "a", version: "0.1.0" };`);
+    } catch (e) {
+      shape = (e as Error).message;
+    }
+    expect(shape).toBe(
+      "the workspace file must be one `export const workspace: Workspace = { … }`",
+    );
+  });
+});
