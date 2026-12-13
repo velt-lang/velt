@@ -266,7 +266,13 @@ fn from_headers(
         .map(|(name, lib)| {
             let headers = lib.headers.as_slice();
             let defines = lib.defines.as_slice();
-            (name, LibraryHeaders { headers, defines })
+            let includes = lib.includes.as_slice();
+            let read = LibraryHeaders {
+                headers,
+                defines,
+                includes,
+            };
+            (name, read)
         })
         .collect();
     if libraries.is_empty() {

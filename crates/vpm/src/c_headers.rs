@@ -51,6 +51,23 @@ pub struct LibraryRecord {
     pub defines: String,
 }
 
+/// The digest of what a library's headers are read with, its `defines` and `includes`: the
+/// defines' alone ([`defines_digest`]) when it has no includes, so the records of libraries
+/// without them stay as they were.
+pub fn compile_digest(defines: &[(String, String)], includes: &[String]) -> String {
+    use sha2::{Digest, Sha256};
+    if includes.is_empty() {
+        return defines_digest(defines);
+    }
+    let mut h = Sha256::new();
+    h.update(defines_digest(defines));
+    for dir in includes {
+        h.update((dir.len() as u64).to_le_bytes());
+        h.update(dir);
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The digest of a library's `defines` as a record holds it: empty when it has none, so the record
 /// of a library without them is the same as before they were recorded.
 pub fn defines_digest(defines: &[(String, String)]) -> String {
