@@ -125,6 +125,8 @@ describe("clashes", () => {
     ["\u{df}", "SS"],
     // HFS+ takes `a\u{200c}b` for `ab`.
     ["ab", "a\u{200c}b"],
+    // `U+0345` uppercases to a letter, so marks in either order fold alike only in form C first.
+    ["\u{3b1}\u{345}\u{301}", "\u{3b1}\u{301}\u{345}"],
   ];
   for (const [a, b] of folds) {
     it(`takes ${JSON.stringify(a)} and ${JSON.stringify(b)} for one name`, () => {

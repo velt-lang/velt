@@ -1,0 +1,142 @@
+// registry-core (internal): `velt.workspace.velt` (crates/vpm/src/manifest/read/workspace.rs), read
+// with the manifest's reader: the same data subset and bounds.
+//
+//   import type { Workspace } from "velt/package";
+//
+//   export const workspace: Workspace = { members: ["packages/*", "!packages/old"] };
+
+import { checkRegistry, checkToolchain } from "./checks";
+import { Data, DataKind } from "./data";
+import { decodeDependencies } from "./dependencies";
+import { Dependency } from "./dependency";
+import { ManifestError } from "./manifest_error";
+import { parseData, WORKSPACE_SHAPE } from "./parser";
+import { Problems } from "./problems";
+
+/** File name of the workspace file, at the workspace's root. */
+export const WORKSPACE_FILE = "velt.workspace.velt";
+
+/** What a workspace file declares. */
+export type WorkspaceFile = {
+  /** Globs of member directories, `!` in front to exclude; `.` is the root itself. */
+  members: string[];
+  toolchain: string | null;
+  registry: string | null;
+  /** What members get for `"workspace"`. */
+  dependencies: Map<string, Dependency>;
+};
+
+/** Why `pattern` is not a `members` glob, or null: relative, `/`-separated, in the workspace. */
+function patternProblem(pattern: string): string | null {
+  const excludes = pattern.startsWith("!");
+  const body = excludes ? pattern.slice(1) : pattern;
+  const bad = (why: string): string => `member pattern \`${pattern}\`: ${why}`;
+  if (body == "") {
+    return bad("empty");
+  }
+  if (body.startsWith("!")) {
+    return bad("write `!` once");
+  }
+  if (body.includes("\\")) {
+    return bad("separate directories with `/`");
+  }
+  if (body.startsWith("/") || body.slice(1, 2) == ":") {
+    return bad("must be relative to the workspace root");
+  }
+  if (body == ".") {
+    return excludes ? bad("the root can't be excluded; leave out `\".\"`") : null;
+  }
+  for (const segment of body.split("/")) {
+    if (segment == "" || segment == ".") {
+      return bad("write it without `./`, `//` or a trailing `/`");
+    }
+    if (segment == "..") {
+      return bad("members must be inside the workspace (no `..`)");
+    }
+    if (segment.includes("**") && segment != "**") {
+      return bad("`**` must be a whole segment");
+    }
+  }
+  return null;
+}
+
+function members(p: Problems, v: Data): string[] {
+  const out: string[] = [];
+  if (v.kind != DataKind.Array) {
+    p.problems.push(`\`members\` must be an array, not ${v.describe()}`);
+    return out;
+  }
+  if (v.items.length == 0) {
+    p.problems.push("`members` is empty: list the member packages");
+  }
+  const seen: Set<string> = new Set();
+  for (const e of v.items) {
+    const pattern = p.string(e, "members");
+    if (pattern == null) {
+      continue;
+    }
+    if (seen.has(pattern)) {
+      p.problems.push(`\`${pattern}\` is listed twice`);
+      continue;
+    }
+    seen.add(pattern);
+    p.check(patternProblem(pattern));
+    out.push(pattern);
+  }
+  return out;
+}
+
+function decode(p: Problems, value: Data): WorkspaceFile {
+  const ws: WorkspaceFile = {
+    members: [],
+    toolchain: null,
+    registry: null,
+    dependencies: new Map<string, Dependency>(),
+  };
+  if (!p.object(value, "the workspace")) {
+    return ws;
+  }
+  for (let i = 0; i < value.keys.length; i++) {
+    const key = value.keys[i];
+    const v = value.items[i];
+    if (key == "members") {
+      ws.members = members(p, v);
+    } else if (key == "velt") {
+      ws.toolchain = p.string(v, "velt");
+      const toolchain = ws.toolchain;
+      p.check(toolchain != null ? checkToolchain(toolchain) : null);
+    } else if (key == "registry") {
+      ws.registry = p.string(v, "registry");
+      const registry = ws.registry;
+      p.check(registry != null ? checkRegistry(registry) : null);
+    } else if (key == "dependencies") {
+      ws.dependencies = decodeDependencies(p, v);
+      for (const [name, dep] of ws.dependencies) {
+        if (dep.simple == "workspace") {
+          p.problems.push(
+            `\`${name}: "workspace"\` is for members; here, write the requirement itself`,
+          );
+        }
+      }
+    } else {
+      p.unknown(key);
+    }
+  }
+  if (!value.keys.includes("members")) {
+    p.problems.push("the workspace is missing `members`");
+  }
+  return ws;
+}
+
+/**
+ * The workspace `src` (a `velt.workspace.velt`'s text) declares; throws `ManifestError` with every
+ * problem.
+ */
+export function readWorkspaceFile(src: string): WorkspaceFile {
+  const p = new Problems();
+  const ws = decode(p, parseData(src, WORKSPACE_SHAPE));
+  if (p.problems.length > 0) {
+    throw new ManifestError(p.problems.join("\n"));
+  }
+  return ws;
+}
