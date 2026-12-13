@@ -129,15 +129,6 @@ const KNOWN: &[(&str, Kind)] = &[
     // (`FnSites::fallback`); without them the set is known in the first round (#4831, #4836).
     ("golden/lang/fn_type_decided_rest.velt", Kind::Rounds),
     ("golden/lang/generic_fn_values_instances.velt", Kind::Rounds),
-    // `Promise.allSettled` over elements of different types (#4802): the tuple's rejection type
-    // is the union of the elements' promise error types, which are variables while `main` is
-    // checked, so `(b.reason as Error)` is lowered as a cast of a union (a copy of the reason,
-    // dropped after) where the check without variables borrows a `LookupError`. Same layouts and
-    // output (#4831, #4837).
-    (
-        "golden/lang/promise_settled_any_tuple.velt",
-        Kind::Vir("_V4main"),
-    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
