@@ -282,6 +282,10 @@ const ALWAYS: &[&str] = &[
     "lang/any_literal_this_value_generic.velt",
     "lang/any_literal_this_value_identity.velt",
     "lang/any_literal_this_value_throws.velt",
+    // Views of objects, which demand `Proxy`'s module: with std up front it was not served, so
+    // the program had no views (and one with an interface's field written failed to build).
+    "lang/object_view_reads_whole.velt",
+    "lang/any_object_iface_write_view.velt",
 ];
 
 #[test]
@@ -451,13 +455,20 @@ fn a_module_with_every_kind_of_item_collects_in_the_check_as_up_front() {
         .filter(|l| l.starts_with("import "))
         .map(|l| format!("{l}\n"))
         .collect();
-    let module = format!("{imports}{RICH_ANY_RECORD}\n{}", &real[rest..]);
+    // The program's conversion is a view (velt_vir `record_view.rs`, #4809), so the rich items are
+    // reached from the view's source: the source holds what `touched` returns.
+    let made = "export function recordViewNew(o: any): RecordViewSource {\n  return new RecordViewSource(o);\n}";
+    let rich_made = "export function recordViewNew(o: any): RecordViewSource {\n  const rich: any = { touched: touched(), source: o };\n  return new RecordViewSource(rich);\n}";
+    assert!(real.contains(made), "any_record.velt's `recordViewNew`");
+    let module = format!(
+        "{imports}{RICH_ANY_RECORD}\n{}",
+        real[rest..].replace(made, rich_made)
+    );
     std::fs::write(&path, module).unwrap();
     let main = tmp.path().join("main.velt");
     std::fs::write(
         &main,
-        // A record of strings, which a conversion copies (`anyToRecord`): a `Record<string,
-        // any>` is a view of the object (velt_vir `record_view.rs`).
+        // A record of strings: a view of the object, whose source `recordViewNew` makes.
         "class Box {\n  size: string = \"1\";\n}\nfunction main() {\n  const a: any = new Box();\n  const r = a as Record<string, string>;\n  console.log(r[\"touched\"]);\n}\n",
     )
     .unwrap();

@@ -1,0 +1,2 @@
+overload_generic_shape_misfit.velt:4:10: error: this overload signature is not compatible with its implementation signature
+overload_generic_shape_misfit.velt:8:10: error: this overload signature is not compatible with its implementation signature

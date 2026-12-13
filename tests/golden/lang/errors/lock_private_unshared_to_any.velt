@@ -1,0 +1,26 @@
+// A class whose private `#` field holds a lock that is not behind a `shared`: a copy of the
+// value made through `any` (here a cast back, with a `Proxy` in the program) would copy the
+// lock and its value, and updates through the copy would be lost. Refused, as before; a `#`
+// lock behind a `shared` (an `AbortSignal`'s) converts (lock_private_field_dynamic).
+class Counter {
+  #m: Mutex<number> = new Mutex(0);
+  add(): number {
+    return this.#m.with((n) => {
+      n += 1;
+      return n;
+    });
+  }
+}
+
+class Sub extends Counter {
+  name = "sub";
+}
+
+const c = new Counter();
+const a: any = c;
+const k = a as Counter;
+console.log(k.add(), k.add(), c.add(), k === c);
+const s: unknown = new Sub();
+console.log(s instanceof Sub);
+const p = new Proxy({ k: 1 } as Record<string, number>, {});
+console.log(p["k"]);

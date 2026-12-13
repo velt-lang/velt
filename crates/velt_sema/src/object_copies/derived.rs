@@ -269,7 +269,9 @@ fn shows_derived(
     looks: &Dynamic,
 ) -> bool {
     match how {
-        Seen::Printed | Seen::Serialized | Seen::Keys | Seen::Dynamic(_) => looks.holds(cx, t, r),
+        Seen::Printed | Seen::Serialized | Seen::Keys | Seen::InAny | Seen::Dynamic(_) => {
+            looks.holds(cx, t, r)
+        }
         Seen::In(i) => {
             let k = &in_keys[i as usize];
             related(cx, t, r)

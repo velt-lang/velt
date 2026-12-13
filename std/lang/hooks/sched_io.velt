@@ -36,6 +36,7 @@ import * as r from "#reactor";
 import * as m from "./sched_mem";
 import * as tb from "./sched_io_table";
 import * as wt from "./sched_io_wait";
+import * as wa from "./sched_io_waiter";
 
 /** Worker 0's I/O block (0 until the executor starts). */
 const IO = new Atomic<u64>(0);
@@ -368,7 +369,7 @@ export function ready(s: usize, bits: u32): void {
   if ((bits & (WRITE | ERR | HUP)) !== 0 && m.ld(s + S_LEN) !== 0) {
     due(s);
   }
-  wt.wakeAll(s);
+  wa.wakeReady(s);
 }
 
 /**
@@ -449,7 +450,7 @@ export function register(fd: i32, flags: u32, ready: u32): usize {
  */
 export function free(s: usize): void {
   m.dec(m.ld(s + S_IOB) + IO_LIVE);
-  wt.wakeAll(s);
+  wa.wakeAll(s);
   const buf = m.ld(s + S_BUF);
   if (buf !== 0) {
     m.release(buf, m.ld(s + S_CAP));
