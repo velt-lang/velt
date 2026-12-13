@@ -352,67 +352,6 @@ impl Ctx<'_> {
             .all(|p| self.frozen_readable_in(p, frozen, seen))
     }
 
-    /// Does a value of type `t` reach a `Mutex` or `RwLock`, whose value is read only under
-    /// its lock (through a `shared`, a field, an element or a payload)? Interface and `any`
-    /// values are not looked into: what they hold was checked when it went in.
-    pub fn holds_lock(&mut self, t: TyId) -> bool {
-        self.holds_lock_in(t, false, &mut rustc_hash::FxHashSet::default())
-    }
-
-    /// [`Self::holds_lock`], leaving out classes' private `#` fields: what a value held as `any`
-    /// can be read through (printed, compared, written as JSON, its members named), which never
-    /// reaches a `#` field, as in JavaScript. Only the class's own methods read those, under
-    /// the lock. An `AbortSignal` (its `#cell`) or a `Request` holding one is such a value.
-    pub fn holds_visible_lock(&mut self, t: TyId) -> bool {
-        self.holds_lock_in(t, true, &mut rustc_hash::FxHashSet::default())
-    }
-
-    fn holds_lock_in(
-        &mut self,
-        t: TyId,
-        visible: bool,
-        seen: &mut rustc_hash::FxHashSet<TyId>,
-    ) -> bool {
-        if !seen.insert(t) || self.dynamic(t).is_some() {
-            return false;
-        }
-        let parts: Vec<TyId> = match self.ty.kind(t).clone() {
-            TyKind::Dyn(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => {
-                return false
-            }
-            TyKind::Adt(d, _) if Some(d) == self.mutex_ty() || Some(d) == self.rwlock_ty() => {
-                return true
-            }
-            // A growing type: the walk stops and `crate::expansive_types` reports it
-            // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
-                self.objects.expansive_cut = Some(d);
-                return false;
-            }
-            TyKind::Adt(d, args) => {
-                let tys: Vec<TyId> = match &self.info[d.0 as usize] {
-                    DefInfo::Adt(a) => (a.fields.iter())
-                        .filter(|f| {
-                            !(visible && a.kind == AdtKind::Class && f.name.starts_with('#'))
-                        })
-                        .map(|f| f.ty)
-                        .collect(),
-                    DefInfo::Enum(e) => e
-                        .variants
-                        .iter()
-                        .flat_map(|v| v.payload.iter().copied())
-                        .collect(),
-                    _ => vec![],
-                };
-                tys.into_iter().map(|f| self.subst(f, &args)).collect()
-            }
-            k => crate::types::contents(&k),
-        };
-        parts
-            .into_iter()
-            .any(|p| self.holds_lock_in(p, visible, seen))
-    }
-
     /// Is `d` a generic type that refers to itself at a growing type argument? Asked only of a
     /// type whose arguments nest deeper than `types::MAX_ARG_DEPTH`.
     pub(crate) fn expansive(&self, d: DefId) -> bool {
