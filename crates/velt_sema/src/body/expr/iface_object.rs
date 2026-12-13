@@ -296,6 +296,14 @@ impl FnCx<'_, '_> {
                         let g = self.method_generic_type(&raw, n_iface, &iargs, key.span);
                         let h = self.prop_value(&key, v, Some(g));
                         let h = self.coerce(h, g);
+                        // Its own written parameter types take what the interface's do.
+                        if let Some(ast::ExprKind::Arrow { params, .. }) = v.map(|v| &v.kind) {
+                            for (ip, ap) in raw.params.iter().zip(params) {
+                                if ap.ty.is_some() {
+                                    self.cx.link_written_params(ip.span, ap.name.span);
+                                }
+                            }
+                        }
                         values.push((key.name.clone(), h));
                         slots[slot] = Some(Slot::GenericCall(index));
                         this_values.resize(values.len(), false);

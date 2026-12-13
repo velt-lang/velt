@@ -606,13 +606,10 @@ fn iface_methods(cx: &mut Ctx, d: DefId) {
                 gp.name.span,
             );
         }
-        // No promise sites in a generic interface method's parameters: what a call stores there
-        // would not reach the implementations' own parameter types, which a generic method of
-        // an object literal does not compare (`throws::promise_sites`).
-        let off = !m.sig.generics.is_empty() || cx.fn_sites.async_ret;
-        let outer = std::mem::replace(&mut cx.fn_sites.async_ret, off);
+        // A generic method's parameters have promise sites too: an object literal's generic
+        // method that writes its own parameter types takes what is stored into these
+        // (`throws::written_params`).
         let ps = params(cx, &m.sig.params, &env);
-        cx.fn_sites.async_ret = outer;
         // Where its result is written, for the site there (`throws::promise_sites`).
         if let Some(t) = &m.sig.ret {
             cx.note_written_type(name.span, t.span);
