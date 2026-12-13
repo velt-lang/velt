@@ -1,0 +1,52 @@
+// `null!` (or `null as T`, `undefined!`) where a function or array type is expected: such a value
+// can't hold a nothing (only class and object types hold a view of one), so the conversion stops
+// with a `TypeError` where it runs. The compiler warns at each one, naming the type to declare
+// instead (#4805); the program still compiles, as one may never run it. These run as in Node.
+// lang/null_bang_chain_branch.velt runs the declared fix.
+
+class Unused {
+  items: string[] = null!;
+  onDone: () => void = null!;
+}
+
+function neverCalled(): number {
+  const f: () => number = null!;
+  const a: number[] = null!;
+  const g = null as (x: string) => boolean;
+  const u: number[] = undefined!;
+  return f() + a.length + (g("x") ? 1 : 0) + u.length;
+}
+
+function run(cb: () => number = null!): number {
+  return cb();
+}
+
+function scaler(k: number): (x: number) => number {
+  if (k > 100) return null!;
+  return (x) => x * k;
+}
+
+function take(cb: () => void): void {
+  cb();
+}
+
+function main(): void {
+  const flag = Math.random() > 2;
+  const f: () => number = flag ? null! : () => 1;
+  console.log(f());
+  console.log(run(() => 5), run(() => 6));
+  console.log(scaler(1)(3));
+  let cb: () => void = () => {};
+  if (flag) {
+    cb = null!;
+    take(null!);
+  }
+  const holder = { done: flag ? null! : () => {} };
+  const list: (() => void)[] = [flag ? null! : () => {}];
+  cb();
+  holder.done();
+  list[0]();
+  console.log("ok", list.length, flag ? neverCalled() : 0, flag ? new Unused().items.length : -1);
+}
+
+main();

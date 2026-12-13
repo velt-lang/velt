@@ -363,12 +363,32 @@ impl FnCx<'_, '_> {
 
     /// Does the program's own code construct a `Proxy` anywhere (`new Proxy(...)`)? Then a
     /// value of a class or object type may be a typed proxy, whose keys its traps list.
-    pub(crate) fn program_makes_proxies(&mut self) -> bool {
+    pub(crate) fn constructs_proxies(&mut self) -> bool {
         if let Some(b) = self.cx.object_copies.makes_proxies {
             return b;
         }
         if !self.uses_proxy() {
             self.cx.object_copies.makes_proxies = Some(false);
+            return false;
+        }
+        self.cx.program_constructs_proxies()
+    }
+
+    /// May a value be a typed proxy: one the program constructs, or a view of an object of
+    /// another layout (`crate::object_view_demand`)?
+    pub(crate) fn program_makes_proxies(&mut self) -> bool {
+        self.cx.object_impls.views.expected && self.uses_proxy() || self.constructs_proxies()
+    }
+}
+
+impl crate::ctx::Ctx<'_> {
+    /// [`FnCx::constructs_proxies`] after the bodies are checked.
+    pub(crate) fn program_constructs_proxies(&mut self) -> bool {
+        if let Some(b) = self.object_copies.makes_proxies {
+            return b;
+        }
+        if !self.loads_adt("Proxy") {
+            self.object_copies.makes_proxies = Some(false);
             return false;
         }
         struct Find(bool);
@@ -382,13 +402,15 @@ impl FnCx<'_, '_> {
             }
         }
         let mut f = Find(false);
-        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+        for m in self.modules.iter().filter(|m| !m.is_std) {
             velt_syntax::visit::walk_module(&m.ast, &mut f);
         }
-        self.cx.object_copies.makes_proxies = Some(f.0);
+        self.object_copies.makes_proxies = Some(f.0);
         f.0
     }
+}
 
+impl FnCx<'_, '_> {
     /// Can a value of type `t` be a typed proxy (a class instance or an object, not a record)
     /// in a program that makes proxies?
     pub(crate) fn may_be_typed_proxy(&mut self, t: hir::TyId) -> bool {

@@ -122,6 +122,22 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/proxy_typed_field_fallback_shapes.velt",
         Kind::Vir(" (Item, Item) => f64 throws SigxError }"),
     ),
+    // A generic function type whose result is a `Promise<T>` written without `throws` (#4785):
+    // its promise site is a method's result, which has no variable (`throws::promise_vars`).
+    // With variables, what an async closure stored into it rejects with is its own promise's
+    // variable, so `seed_generic_sites` checks the program again with the solved sets written in
+    // (`FnSites::fallback`); without them the set is known in the first round (#4831, #4836).
+    ("golden/lang/fn_type_decided_rest.velt", Kind::Rounds),
+    ("golden/lang/generic_fn_values_instances.velt", Kind::Rounds),
+    // `Promise.allSettled` over elements of different types (#4802): the tuple's rejection type
+    // is the union of the elements' promise error types, which are variables while `main` is
+    // checked, so `(b.reason as Error)` is lowered as a cast of a union (a copy of the reason,
+    // dropped after) where the check without variables borrows a `LookupError`. Same layouts and
+    // output (#4831, #4837).
+    (
+        "golden/lang/promise_settled_any_tuple.velt",
+        Kind::Vir("_V4main"),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

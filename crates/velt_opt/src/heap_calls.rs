@@ -1,9 +1,9 @@
-//! The allocator through `declare c` (#2196): calls of the runtime's allocator (`velt_rt_alloc`,
-//! `velt_rt_free`; rt_abi.md "Memory") become calls of std's hooks for them
-//! (std/lang/hooks/heap.velt: mimalloc, with the zero-size and out-of-memory checks in Velt),
-//! which the backend inlines. Lowering puts the hooks in the program only when the build asks
-//! (`velt_vir::LowerOptions::heap_hooks`: every native build and `velt dev`'s JIT, every
-//! wasm32-wasip1 build), so without them this does nothing. With std's checking allocator
+//! The allocator through `declare c` (#2196): lowering's allocator calls (`velt_rt_alloc`,
+//! `velt_rt_free`; rt_abi.md "Memory", which no runtime defines) become calls of std's hooks for
+//! them (std/lang/hooks/heap.velt: mimalloc, wasi-libc's `malloc` on WebAssembly, with the
+//! zero-size and out-of-memory checks in Velt), which the backend inlines. Lowering puts the hooks
+//! in the program only when the build asks (`velt_vir::LowerOptions::heap_hooks`: every build of
+//! a program, and `velt dev`'s JIT), so without them this does nothing. With std's checking allocator
 //! (`LowerOptions::heap_checks`) every call of std's `endProcess` (std/lang/hooks/exit.velt, out
 //! of line) becomes its `heapExit` too ([`exit_pair`]), which ends with the exit itself.
 //!
@@ -22,9 +22,9 @@
 //! - **Without the attributes:** an out-of-line wrapper without them cost
 //!   bench/permutations.velt 3.8% on arm64 (nothing on x86-64).
 //!
-//! A program without the hooks (a JS host's module, a build with `VELT_HEAP_HOOKS=0`) keeps
-//! the runtime's functions, which carry `allockind` too. An optimized one still sends every
-//! allocation that can fail through [`ALLOC_WRAPPER`], here a wrapper that calls `velt_rt_alloc`
+//! A program without the hooks (a hand-built one, as in velt_vir's own tests; every build has
+//! them) keeps lowering's calls, which carry `allockind` too, and links only where something
+//! defines them. An optimized one still sends every allocation that can fail through [`ALLOC_WRAPPER`], here a wrapper that calls `velt_rt_alloc`
 //! itself: a size known only at run time, and a constant one above [`LARGE`] (what `heapAlloc`
 //! sends out of line with the hooks). LLVM deletes an `allockind` call whose block nothing uses or
 //! frees with the out-of-memory stop it would make, and the wrapper is no allocator to it
@@ -48,8 +48,8 @@ use velt_vir::vir::{
 
 use crate::{constfold, copyprop, dce, inline, simplify_cfg};
 
-/// The runtime allocator's externs and std's hook for each.
-const HOOKS: [(&str, &str); 3] = [
+/// Lowering's allocator externs and std's hook for each.
+pub(crate) const HOOKS: [(&str, &str); 3] = [
     ("velt_rt_alloc", velt_common::std_hook!(heap_alloc)),
     ("velt_rt_realloc", velt_common::std_hook!(heap_realloc)),
     ("velt_rt_free", velt_common::std_hook!(heap_free)),

@@ -1,5 +1,5 @@
 // velt/host (internal): `HostRef`'s release and clone on a JS host (`#host-rt`'s `js` variant),
-// through the glue's table of values (crates/velt_rt_wasm/js/velt_web.mjs, its `velt:refs`
+// through the glue's table of values (crates/veltc/js/velt_web.mjs, its `velt:refs`
 // module), and the module exports the glue converts host functions' values with (rt_abi.md "Host
 // values", velt_vir `vir/host.rs`): the bytes of a string argument, a buffer for a string or
 // `u8[]` result, and the value made of it. Elsewhere no host function can make a `HostRef`

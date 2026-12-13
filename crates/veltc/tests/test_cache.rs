@@ -3,11 +3,10 @@
 //! reads the clock runs every time and says so, a change runs the file again, and a failure is
 //! never kept.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Output;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 struct Package {
@@ -16,7 +15,6 @@ struct Package {
 }
 
 fn package() -> Package {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path().to_path_buf();
     let p = Package { _tmp: tmp, dir };

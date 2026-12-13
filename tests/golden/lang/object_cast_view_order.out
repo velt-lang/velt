@@ -1,0 +1,7 @@
+keys [ 'name', 'counter' ]
+inner {"n":1,"label":"c"}
+name
+counter
+{ name: 'b', counter: { n: 1, label: 'c' } }
+b
+json {"name":"b","counter":{"n":1,"label":"c"}}

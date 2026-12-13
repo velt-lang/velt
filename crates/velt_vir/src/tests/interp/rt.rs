@@ -40,15 +40,15 @@ pub(super) fn js_num(v: f64) -> String {
     format!("{v}")
 }
 
-/// `velt_rt_math_*` (round = JS `Math.round`: half toward +infinity).
+/// `velt_math_*` (round = JS `Math.round`: half toward +infinity).
 fn math(sym: &str, x: f64) -> f64 {
     match sym {
-        "velt_rt_math_sqrt" => x.sqrt(),
-        "velt_rt_math_floor" => x.floor(),
-        "velt_rt_math_ceil" => x.ceil(),
-        "velt_rt_math_trunc" => x.trunc(),
-        "velt_rt_math_fabs" => x.abs(),
-        "velt_rt_math_round" => {
+        "velt_math_sqrt" => x.sqrt(),
+        "velt_math_floor" => x.floor(),
+        "velt_math_ceil" => x.ceil(),
+        "velt_math_trunc" => x.trunc(),
+        "velt_math_fabs" => x.abs(),
+        "velt_math_round" => {
             let f = x.floor();
             if x - f >= 0.5 {
                 f + 1.0
@@ -296,11 +296,11 @@ impl Interp<'_> {
                 }
             }
             // Bit-level helpers std's number printing declares (velt/lang/number).
-            "velt_rt_math_f64_bits" | "velt_rt_math_bits_f64" => return Ok(a[0]),
-            "velt_rt_math_clz64" => return Ok(a[0].leading_zeros() as u64),
-            "velt_rt_math_ctz64" => return Ok(a[0].trailing_zeros() as u64),
-            "velt_rt_math_popcount64" => return Ok(a[0].count_ones() as u64),
-            "velt_rt_math_umulh" => return Ok(((a[0] as u128 * a[1] as u128) >> 64) as u64),
+            "velt_math_f64_bits" | "velt_math_bits_f64" => return Ok(a[0]),
+            "velt_math_clz64" => return Ok(a[0].leading_zeros() as u64),
+            "velt_math_ctz64" => return Ok(a[0].trailing_zeros() as u64),
+            "velt_math_popcount64" => return Ok(a[0].count_ones() as u64),
+            "velt_math_umulh" => return Ok(((a[0] as u128 * a[1] as u128) >> 64) as u64),
             // The start-up CPU check's OS queries (std/lang/cpu): the interpreter has no CPU
             // to ask, so every feature reads as absent and programs take the baseline path.
             "sysctlbyname" => return Ok(-1i64 as u64),
@@ -311,9 +311,7 @@ impl Interp<'_> {
             "signal" => return Ok(0),
             "getauxval" => return Ok(0),
             "IsProcessorFeaturePresent" => return Ok(0),
-            m if m.starts_with("velt_rt_math_") => {
-                return Ok(math(m, f64::from_bits(a[0])).to_bits())
-            }
+            m if m.starts_with("velt_math_") => return Ok(math(m, f64::from_bits(a[0])).to_bits()),
             other => {
                 return self
                     .rt_async(other, a)

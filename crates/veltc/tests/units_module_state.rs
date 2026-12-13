@@ -22,6 +22,7 @@ fn vir(dir: &Path, src: &str, disk: Option<&Path>) -> String {
         Some(disk) => cmd
             .env("VELT_UNITS", "2")
             .env("VELT_UNITS_DISK", disk)
+            .env("VELT_UNITS_MAKE", "1")
             .env("VELT_BUILD_CACHE", dir.join("cache-units")),
         None => cmd
             .env_remove("VELT_UNITS")

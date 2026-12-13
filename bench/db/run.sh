@@ -48,7 +48,7 @@ BACKENDS=()
 for b in sqlite redis postgres; do wanted "$b" && BACKENDS+=("$b"); done
 
 echo "building velt (release) and the runtime..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 VELT="${CARGO_TARGET_DIR:-$ROOT/target}/release/velt"
 echo "building the Rust baselines..." >&2
 RUST_BIN=""

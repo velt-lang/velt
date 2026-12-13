@@ -53,11 +53,104 @@ pub(crate) fn fresh_callees(h: &Expr) -> Option<Vec<DefId>> {
 /// function that returns fresh values (`slice()`, `map`, `concat`)? Only the value itself is
 /// new: what it holds may be shared.
 pub(crate) fn fresh_value(cx: &Ctx, h: &Expr) -> bool {
+    if let Some(init) = filled_record(cx, h) {
+        return fresh_value(cx, init);
+    }
     let Some(cs) = fresh_callees(h) else {
         return false;
     };
     let fresh = fresh_functions(cx, cs.iter().copied());
     cs.iter().all(|c| fresh.contains(c))
+}
+
+/// A record the compiler builds and fills in a block (an object spread into a `Record`, the
+/// rest of a record pattern, `body::object_rest`): `{ let t = new Record(); t[recordExtend](x);
+/// t[recordDelete]("k"); t }`, where `t` is only the receiver of std's record methods that
+/// copy entries in or delete them, none of which keeps the record or its argument. Its value is
+/// new when `t`'s initializer is: that initializer.
+fn filled_record<'e>(cx: &Ctx, h: &'e Expr) -> Option<&'e Expr> {
+    let E::Block(b) = &h.kind else {
+        return None;
+    };
+    let E::Local(t, _) = b.value.as_deref()?.kind else {
+        return None;
+    };
+    let (first, rest) = b.stmts.split_first()?;
+    let S::Let {
+        local,
+        init: Some(init),
+    } = &first.kind
+    else {
+        return None;
+    };
+    if *local != t {
+        return None;
+    }
+    let names_t = |e: &Expr| {
+        let mut found = false;
+        crate::visit_ref::exprs_in(e, &mut |x: &Expr| {
+            found |= matches!(x.kind, E::Local(l, _) if l == t);
+        });
+        found
+    };
+    let fills = rest.iter().all(|s| match &s.kind {
+        S::Expr(Expr {
+            kind:
+                E::Call {
+                    callee: Callee::Def(d, _),
+                    args,
+                },
+            ..
+        }) => {
+            record_fill(cx, *d)
+                && args
+                    .first()
+                    .is_some_and(|a| matches!(a.kind, E::Local(l, _) if l == t))
+                && !args[1..].iter().any(names_t)
+        }
+        _ => false,
+    });
+    fills.then_some(init)
+}
+
+/// std's `Record` methods that fill a record in ([`record_fill`]), among the program's functions.
+pub(crate) fn record_fills(cx: &Ctx) -> FxHashSet<DefId> {
+    (0..cx.defs.len() as u32)
+        .map(DefId)
+        .filter(|&d| matches!(cx.defs[d.0 as usize], Some(Def::Fn(_))) && record_fill(cx, d))
+        .collect()
+}
+
+/// Is `d` one of std's `Record` methods that copy entries into the record or delete some, and
+/// keep neither the record nor what they are given?
+fn record_fill(cx: &Ctx, d: DefId) -> bool {
+    let Some(info) = cx.try_fn(d) else {
+        return false;
+    };
+    if !cx.scopes[info.module].is_std {
+        return false;
+    }
+    let Some(name) = info.name.rsplit("::").next() else {
+        return false;
+    };
+    // The class's own methods (`Record.`) and those std/lang/record adds (`Record<K, V>.`).
+    let Some((of, method)) = name.split_once('.') else {
+        return false;
+    };
+    if of != "Record" && !of.starts_with("Record<") {
+        return false;
+    }
+    let symbol = (method.find("Symbol(")).map(|i| method[i + 7..].trim_end_matches(')'));
+    matches!(
+        symbol,
+        Some(
+            "recordExtend"
+                | "recordExtendMaybe"
+                | "recordDelete"
+                | "recordDeleteKeyed"
+                | "recordDeleteSym"
+        )
+    )
 }
 
 /// Builtins whose result is a new value.

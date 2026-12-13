@@ -10,9 +10,9 @@ macro_rules! with_tls_hooks {
     ($($rows:tt)*) => {
         with_promise_hooks! {
             $($rows)*
-            sched_tls_listen => net_tls_fd_server, "velt_rt_tls_listen", sig(async (move string, move string, move string, move string, u64) -> IoResult(u64));
-            sched_tls_connect => net_tls_fd_client, "velt_rt_tls_connect", sig(async (move string, move string, move string, move string) -> IoResult(u64));
-            sched_tls_handshake => net_tls_fd_client, "velt_rt_tls_handshake", sig(async (u64, move string, move string, move string, i64, move or_null(AbortSignal)) -> IoResult(u64));
+            sched_tls_listen => net_tls_fd_server, "tlsListen", sig(async (move string, move string, move string, move string, u64) -> IoResult(u64));
+            sched_tls_connect => net_tls_fd_client, "tlsConnect", sig(async (move string, move string, move string, move string) -> IoResult(u64));
+            sched_tls_handshake => net_tls_fd_client, "tlsHandshake", sig(async (u64, move string, move string, move string, i64, move or_null(AbortSignal)) -> IoResult(u64));
         }
     };
 }

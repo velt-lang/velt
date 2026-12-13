@@ -313,7 +313,7 @@ mod tests {
     /// Std's declarations of `velt:fetch` (velt_web.mjs's `fetchHost`) are the glue's functions.
     #[test]
     fn glue_contract_fetch() {
-        let glue = include_str!("../../../velt_rt_wasm/js/velt_web.mjs");
+        let glue = include_str!("../../js/velt_web.mjs");
         let provided = glue_functions(glue, "export function fetchHost(", 4);
         let declared = std_declarations("velt:fetch");
         assert!(declared.contains("requestSend"), "{declared:?}");
@@ -323,7 +323,7 @@ mod tests {
     /// Std's declarations of `velt:random` (velt_web.mjs's `randomHost`) are the glue's functions.
     #[test]
     fn glue_contract_random() {
-        let glue = include_str!("../../../velt_rt_wasm/js/velt_web.mjs");
+        let glue = include_str!("../../js/velt_web.mjs");
         let provided = glue_functions(glue, "export function randomHost(", 4);
         let declared = std_declarations("velt:random");
         assert!(declared.contains("fill"), "{declared:?}");
@@ -333,7 +333,7 @@ mod tests {
     /// Std's declarations of `velt:clock` (velt_web.mjs's `clockHost`) are the glue's functions.
     #[test]
     fn glue_contract_clock() {
-        let glue = include_str!("../../../velt_rt_wasm/js/velt_web.mjs");
+        let glue = include_str!("../../js/velt_web.mjs");
         let provided = glue_functions(glue, "export function clockHost(", 4);
         let declared = std_declarations("velt:clock");
         assert!(
@@ -347,7 +347,7 @@ mod tests {
     /// compiler needs no table of the glue's functions: only std may declare them (sema).
     #[test]
     fn glue_contract() {
-        let glue = include_str!("../../../velt_rt_wasm/js/velt_serve.mjs");
+        let glue = include_str!("../../js/velt_serve.mjs");
         let provided = glue_functions(glue, "workerImports() {", 6);
         let declared = std_declarations("velt:worker");
         assert!(!declared.is_empty());

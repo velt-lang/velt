@@ -6,6 +6,81 @@
 mod no_window;
 mod test_dir;
 
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+/// How long one `velt` run here may take, and (on Linux) how much memory it may hold: a check
+/// whose rounds never end grows by hundreds of megabytes a second, and one took the memory of
+/// the CI runner it ran on (#4710). The goldens here take a few seconds and under 1 GB.
+const LIMIT: Duration = Duration::from_secs(300);
+const LIMIT_RSS_MB: u64 = 4096;
+
+trait Bounded {
+    /// The command's output, as `output()` gives it; it is stopped, failing the test, past
+    /// [`LIMIT`] or [`LIMIT_RSS_MB`].
+    fn bounded(&mut self, what: &str) -> Output;
+}
+
+impl Bounded for Command {
+    fn bounded(&mut self, what: &str) -> Output {
+        use std::io::Read;
+        let mut child = (self.stdout(Stdio::piped()).stderr(Stdio::piped()))
+            .spawn()
+            .unwrap();
+        let drain = |mut r: Box<dyn Read + Send>| {
+            std::thread::spawn(move || {
+                let mut b = vec![];
+                r.read_to_end(&mut b).map(|_| b).unwrap_or_default()
+            })
+        };
+        let out = drain(Box::new(child.stdout.take().unwrap()));
+        let err = drain(Box::new(child.stderr.take().unwrap()));
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            let rss = rss_mb(child.id());
+            if start.elapsed() > LIMIT || rss.is_some_and(|mb| mb > LIMIT_RSS_MB) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!(
+                    "{what}: stopped after {:.1} s holding {} MB",
+                    start.elapsed().as_secs_f64(),
+                    rss.unwrap_or(0)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let (stdout, stderr) = (out.join().unwrap(), err.join().unwrap());
+        Output {
+            status,
+            stdout,
+            stderr,
+        }
+    }
+}
+
+/// The resident memory of process `pid` in MB: Linux's `/proc`, `ps` on the other Unixes, none
+/// on Windows.
+fn rss_mb(pid: u32) -> Option<u64> {
+    let kb = match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+        Ok(status) => {
+            let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
+            line.split_whitespace().nth(1)?.to_owned()
+        }
+        Err(_) if cfg!(unix) => {
+            let ps = Command::new("ps")
+                .args(["-o", "rss=", "-p", &pid.to_string()])
+                .output()
+                .ok()?;
+            String::from_utf8_lossy(&ps.stdout).trim().to_owned()
+        }
+        Err(_) => return None,
+    };
+    Some(kb.parse::<u64>().ok()? / 1024)
+}
+
 /// The repository.
 fn root() -> std::path::PathBuf {
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent();
@@ -27,12 +102,12 @@ fn run_by_units(goldens: &[&str]) {
             .stdin(std::process::Stdio::null())
             .env("VELT_UNITS", "2")
             .env("VELT_UNITS_DISK", dir.path())
+            .env("VELT_UNITS_MAKE", "1")
             .env("VELT_BUILD_CACHE", "off")
             .env("VELT_RT_DEBUG_ALLOC", "1")
             .env_remove("VELT_UNITS_FREEZE")
             .env_remove("VELT_STD_SUMMARY_EAGER")
-            .output()
-            .unwrap();
+            .bounded(g);
         let code = read("code").map_or(0, |c| c.trim().parse::<i32>().unwrap());
         let out = String::from_utf8_lossy(&ran.stdout).replace('\r', "");
         let want = read("out").unwrap_or_default().replace('\r', "");
@@ -167,9 +242,10 @@ fn errors_by_units(goldens: &[&str]) {
                 .env("VELT_BUILD_CACHE", "off");
             if units {
                 cmd.env("VELT_UNITS", "2")
-                    .env("VELT_UNITS_DISK", dir.path());
+                    .env("VELT_UNITS_DISK", dir.path())
+                    .env("VELT_UNITS_MAKE", "1");
             }
-            let ran = cmd.output().unwrap();
+            let ran = cmd.bounded(g);
             let err = String::from_utf8_lossy(&ran.stderr).into_owned();
             let lines = err.lines().filter(|l| !l.starts_with("velt-units"));
             (ran.status.code(), lines.collect::<Vec<_>>().join("\n"))

@@ -13,14 +13,12 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod std_unix;
 mod test_dir;
 
 #[cfg(unix)]
 #[test]
 fn fd_accept_white_box_tests_pass() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     std_unix::velt_test_in_std_copy(
         "net/fd_accept.test.velt",
         include_str!("std_unix/net/fd_accept.test.velt"),
@@ -96,7 +94,6 @@ fn runs(
 /// test ("drops an event of a closed socket ...") is that one's regression test.
 #[test]
 fn many_short_connections_over_an_accept_loop_on_each_worker_are_all_served() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     for (env, n) in [(&[("VELT_SCHED_LEAD", "1")][..], 3), (&[][..], 1)] {
         for out in runs(dir.path(), "churn", SRC_CHURN, "4", env, n) {

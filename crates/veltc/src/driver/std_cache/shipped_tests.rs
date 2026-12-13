@@ -452,16 +452,33 @@ fn a_recorded_check_does_not_hide_an_edit() {
 }
 
 /// Objects that call mimalloc directly (std's heap hooks) serve only builds that allocate so too:
-/// a build without the hooks (`VELT_HEAP_HOOKS=0`, a runtime without mimalloc) makes its own,
-/// which call the runtime's allocator, and the other way round.
+/// a build with std's checking allocator (a debug runtime's) makes its own, and the other way
+/// round. The generator host's line has no allocator's mark.
 #[test]
 fn an_object_serves_builds_of_its_own_allocator() {
     let (tmp, std_root) = std_with("allocator", &FILES);
     let dir = tmp.path().join("prefix/lib/hooks/t");
     let hooks = compiler_line(false, ObjectHeap::Hooks);
-    let runtime = compiler_line(false, ObjectHeap::Runtime);
-    assert_ne!(hooks, runtime);
+    let checks = compiler_line(false, ObjectHeap::Checks);
+    assert_ne!(hooks, checks);
+    assert!(!host_compiler_line().contains("(heap-"));
     write(&dir, "m", &built(&std_root, &RELS), &std_root, &hooks, "t").unwrap();
     assert!(find(&Check::new(None), &dir, "m", &std_root, &hooks, "t").is_some());
-    assert!(find(&Check::new(None), &dir, "m", &std_root, &runtime, "t").is_none());
+    assert!(find(&Check::new(None), &dir, "m", &std_root, &checks, "t").is_none());
+}
+
+/// A build looks at each file once (`Check::stat`): the manifests of the modules `velt dev`'s
+/// library holds list 2,550 entries of 248 files for a 10,000-line program, and a look per entry
+/// cost its warm start about 475 ms on Windows. The second look answers from memory, even after
+/// the file changed (a later build looks again).
+#[test]
+fn a_build_looks_at_each_file_once() {
+    let (_tmp, std_root) = std_with("stat-once", &[("lang/a.velt", "export const A = 1;\n")]);
+    let file = under(&std_root, "lang/a.velt");
+    let check = Check::new(None);
+    let first = check.stat(&file);
+    assert_eq!(first.map(|(size, _)| size), Some(20));
+    std::fs::write(&file, "export const A = 12345;\n").unwrap();
+    assert_eq!(check.stat(&file), first);
+    assert_eq!(Check::new(None).stat(&file).map(|(size, _)| size), Some(24));
 }

@@ -2,10 +2,9 @@
 //! microtasks come before what its joiner prints after the join, as in Node (#3020). Built with
 //! the executor in Velt and run with `VELT_THREADS=4`, like std_scheduler_workers.rs.
 
-use sched_workers_support::{build_and_run, contended_runs_checked, has_threads, manifest};
+use sched_workers_support::{build_and_run, contended_runs_checked, has_threads};
 
 mod no_window;
-mod runtime_support;
 mod sched_workers_support;
 mod test_dir;
 
@@ -21,7 +20,6 @@ fn a_joined_tasks_output_and_microtasks_come_before_its_joiners() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run(dir.path(), "joined", JOINED_FIRST, "4");
     assert_eq!((code, joined_first(&out)), (0, Ok(())), "joined order");
