@@ -80,7 +80,7 @@ for s in base head; do
   for p in $PROGS; do
     R[dev_${p}_$s]=$(ir "dev.$p.$s" "$V" dev --host "$p.velt")
     cmp -s "dev.$p.base.out" "dev.$p.$s.out" || echo "OUTPUT DIFFERS: $p"
-    VELT_RT_LIB=$(dirname "$V")/libvelt_rt.a "$V" build "$p.velt" -o "$p.$s" >"build.$p.$s" 2>&1 ||
+    VELT_RT_LIB=$(dirname "$V")/libvelt_support.a "$V" build "$p.velt" -o "$p.$s" >"build.$p.$s" 2>&1 ||
       cat "build.$p.$s"
     R[run_${p}_$s]=$(ir "run.$p.$s" "./$p.$s")
     R[size_${p}_$s]=$(stat -c %s "$p.$s")

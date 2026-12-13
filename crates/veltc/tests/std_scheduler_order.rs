@@ -5,17 +5,10 @@
 //! reactions ran in the opposite order to Node's. Each program prints what Node prints, at two,
 //! four and eight workers.
 
-use std::path::Path;
-
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// `src` built, then run `runs` times at each of 2, 4 and 8 workers: it prints `want` every time.
 fn prints_in_order(name: &str, src: &str, want: &str, runs: usize) {
@@ -23,7 +16,6 @@ fn prints_in_order(name: &str, src: &str, want: &str, runs: usize) {
     if !cfg!(any(target_os = "macos", target_os = "linux")) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();

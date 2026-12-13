@@ -12,11 +12,10 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use no_window::command;
-use sched_workers_support::{has_threads, manifest};
+use sched_workers_support::has_threads;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod sched_workers_support;
 mod test_dir;
 
@@ -172,7 +171,6 @@ fn actors_a_burst_spread_come_back_to_worker_0() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("gather.velt");
     std::fs::write(&file, PROGRAM).unwrap();
@@ -249,7 +247,6 @@ fn a_fan_out_runs_and_reports_its_spread() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("fan_out.velt");
     std::fs::write(&file, FAN_OUT).unwrap();

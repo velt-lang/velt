@@ -3,12 +3,9 @@
 //! millisecond and never negative. (Node's is tens of milliseconds, its own start-up included, so
 //! a golden can't check this.) A program that only reads `Date.now()` stamps it too.
 
-use std::path::Path;
-
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 /// Builds `src` and returns the first line it prints, as a number.
@@ -50,7 +47,6 @@ fn first_read(name: &str, src: &str) -> f64 {
 
 #[test]
 fn performance_now_starts_near_zero() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     // timing: what this checks is the time origin itself.
     let t = first_read(
         "origin",

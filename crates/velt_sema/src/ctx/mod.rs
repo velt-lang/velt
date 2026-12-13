@@ -247,9 +247,12 @@ pub(crate) struct Ctx<'m> {
     pub hooked_classes: FxHashSet<DefId>,
     pub glue_bodies: FxHashSet<DefId>, // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)
-    pub module_slots: Vec<DefId>,      // module state, in initialization order (module_state.rs)
+    /// A `match` over a union holding error-set variables was made (`FnCx::map_members_in`): such
+    /// matches are collapsed once solved (`crate::solved_matches`).
+    pub var_union_matches: bool,
+    pub module_slots: Vec<DefId>, // module state, in initialization order (module_state.rs)
     pub lock_free_callbacks: FxHashSet<DefId>, // locked_props.rs
-    pub module_scripts: Vec<DefId>,    // imported modules' top-level statements (module_scripts.rs)
+    pub module_scripts: Vec<DefId>, // imported modules' top-level statements (module_scripts.rs)
     pub promoted_consts: FxHashSet<Span>, // `const`s kept in module state (module_chunks.rs)
     pub asserted_rmw: FxHashSet<Span>, // `e! op= v` / `e!++` whose read is `e!` (asserted_targets.rs)
     pub state_refused: Vec<DefId>, // module-level variables that can't be state (script_locals.rs)

@@ -12,13 +12,8 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod std_unix;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Workers only start where `#sched-thread` has threads (macOS, Linux and Windows).
 fn has_threads() -> bool {
@@ -35,7 +30,6 @@ fn has_threads() -> bool {
 #[cfg(unix)]
 #[test]
 fn the_turns_work_white_box_tests_pass() {
-    runtime_support::build_native_runtime(manifest());
     std_unix::velt_test_in_std_copy(
         "lang/hooks/sched_turn_moves.test.velt",
         include_str!("std_unix/lang/hooks/sched_turn_moves.test.velt"),
@@ -109,7 +103,6 @@ fn a_waiter_awaiting_a_promise_finished_on_another_worker_is_woken() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "resolves", RESOLVES);
     let mut bad = Vec::new();
@@ -144,7 +137,6 @@ fn a_promise_dropped_while_another_worker_finishes_it_drops_its_result_once() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "drops", DROPS);
     let mut bad = Vec::new();
@@ -322,7 +314,6 @@ fn a_value_settled_from_another_task_is_let_go_before_its_awaiter_sees_it() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "settled_across", SETTLED_ACROSS);
     let mut bad = Vec::new();
@@ -403,7 +394,6 @@ fn a_copy_of_a_promise_handed_over_from_its_task_is_handed_over_too() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let mut bad = Vec::new();
     for (name, src, want) in [
@@ -506,7 +496,6 @@ fn a_rejected_promise_handed_to_another_task_is_handled_by_the_hand_over() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let mut bad = Vec::new();
     for (name, src, want) in [
@@ -692,7 +681,6 @@ fn a_promise_settled_from_another_task_reaches_its_awaiter_handed_over() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let mut bad = Vec::new();
     for (name, src) in [

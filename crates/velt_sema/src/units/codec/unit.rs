@@ -105,6 +105,7 @@ unit_fields! {
         symbol_keys,
         held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
+        var_union_matches,
     ],
     // Saved in part (`special`).
     special: [sigq, type_level],

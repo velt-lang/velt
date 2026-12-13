@@ -1,0 +1,17 @@
+// `Object.entries`, `Object.values`, a rest and a spread of a proxy held as `any`: the
+// receiver its `get` trap sees is the proxy itself, as in Node.
+function main(): void {
+  let p: any = null;
+  const handler: any = {
+    get(t: any, k: any, r: any): any {
+      return r === p ? `${String(k)}:self` : "other";
+    },
+  };
+  p = new Proxy({ m: 1, n: 2 }, handler);
+  console.log("entries", Object.entries(p).map(([k, v]) => v).join(" "));
+  console.log("values", Object.values(p).join(" "));
+  const { m, ...more } = p;
+  console.log("rest", m, JSON.stringify(more));
+  console.log("spread", JSON.stringify({ ...p }));
+}
+main();

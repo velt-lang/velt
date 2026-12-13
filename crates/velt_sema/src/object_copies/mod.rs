@@ -35,8 +35,11 @@
 //! `Conversion::ProxyOnly` where no object literal builds the source type (a proxy keeps its
 //! identity through it, a plain value throws a `TypeError`).
 //!
-//! A record has no view: `x as Record<K, V>` of an object with fields is a copy too
-//! (`Copy::record`), an error once the program writes to such a record or to a field of `x`'s type.
+//! A record has no view by a cast of a typed value: `x as Record<K, V>` of an object with fields
+//! is a copy too (`Copy::record`), an error once the program writes to such a record or to a field
+//! of `x`'s type. Converted through `any` (`x as unknown as Record<string, V>`) it is a view
+//! (velt_vir lower/record_view.rs, #4809), and a write through one counts as one through `any`
+//! for the freeze checks (`Write::view`).
 
 mod codec;
 
@@ -48,7 +51,7 @@ use velt_common::Span;
 
 use crate::copy_flow::{CopyFlow, Store};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 use crate::object_views::Why;
 
 mod derived;
@@ -96,10 +99,14 @@ pub(crate) struct Write {
     /// An assignment of a field the next round can check against a frozen mark
     /// (`crate::freezable`, `FnCx::frozen_write_check`): `o.f = v` and its compound forms.
     pub checkable: bool,
-    /// A keyed write or delete through a record of `any` or `unknown` values, which may be a
-    /// view of an object an `any` holds (`dynamic` too): for the freeze checks only
+    /// A keyed write or delete through a record with `string` keys, which may be a view of an
+    /// object an `any` holds (`dynamic` too): for the freeze checks only
     /// (`object_views`), as the copy checks never followed writes through views.
     pub view: bool,
+    /// Written through interface `I` (`x.f = v` of an `x: I`, or of a type parameter bounded by
+    /// `I`): it reaches only objects of types converted to `I`, to an interface extending it or
+    /// to one converted to it (`object_views::iface_reaches`); read by the freeze checks only.
+    pub iface: Option<DefId>,
 }
 
 /// How a program looks at a value (other than reading its fields).
@@ -158,14 +165,14 @@ pub(crate) struct Copies {
     pub proxies: bool,
     /// Where the value of each `Seen::Dynamic` conversion may come from.
     pub dyn_sources: Vec<Vec<Store>>,
-    /// Whether the program's own code has a `new Proxy(...)` (`FnCx::program_makes_proxies`),
+    /// Whether the program's own code has a `new Proxy(...)` (`FnCx::constructs_proxies`),
     /// once asked.
     pub makes_proxies: Option<bool>,
     /// Whether one of those has a handler that is not an empty object literal
     /// (`FnCx::program_has_traps`), once asked.
     pub trap_proxies: Option<bool>,
-    /// The program's own code converts a dynamic value to a record of `any` or `unknown` values:
-    /// a record may be a view, and a write through one reaches an object (`Write::view`).
+    /// The program's own code converts a dynamic value to a record with `string` keys: a record
+    /// may be a view, and a write through one reaches an object (`Write::view`).
     pub dynamic_records: bool,
     /// Frozen objects seen as a type whose fields can be written (`object_views::check_frozen`).
     pub frozen: Vec<Frozen>,
@@ -275,6 +282,16 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic_records,
         ..
     } = taken(cx);
+    // Which writes there are decides which objects may be views (`Ctx::views_changed`).
+    if cx.object_impls.views.asked() {
+        let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
+            .map(|m| m.file)
+            .collect();
+        cx.object_impls.views.writes = (writes.iter())
+            .filter(|w| !std.contains(&w.span.file))
+            .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
+            .collect();
+    }
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.
@@ -325,7 +342,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic: Default::default(),
         generic: Default::default(),
     };
-    moved_copies(cx, &mut copies, (&writes, &in_keys), &looks);
+    moved_copies(cx, &mut copies, (&writes, &record_writes, &in_keys), &looks);
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
     let views = |cx: &Ctx, c: &Copy| {
@@ -341,7 +358,9 @@ pub(crate) fn check(cx: &mut Ctx) {
     // Conversions allowed only for proxies: a plain source throws instead of being copied.
     let mut strict = vec![];
     for (ci, c) in copies.iter().enumerate() {
-        if c.record {
+        // A fresh copy (`moved_copies`) is the one record the program holds: no write or
+        // comparison can tell it from an original nothing sees again.
+        if c.record && !c.fresh {
             let written = match record_widen::of_record(cx, c) {
                 true => record_widen::written(cx, (c, ci), &record_writes, &writes, &looks),
                 false => record_writes
@@ -419,7 +438,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
-    crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes);
+    crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
     crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes);
     crate::object_views::check_record_sources(cx, &copies, &view_casts);
     crate::object_views::check_view_spreads(cx, &seen, &view_casts);
@@ -436,22 +455,26 @@ pub(crate) fn check(cx: &mut Ctx) {
 fn moved_copies(
     cx: &mut Ctx,
     copies: &mut [Copy],
-    (writes, in_keys): (&[Write], &[String]),
+    (writes, record_writes, in_keys): (&[Write], &[(TyId, Span)], &[String]),
     looks: &Dynamic,
 ) {
     let compares = || (looks.seen.iter()).any(|s| matches!(s.2, Seen::Identity | Seen::Key));
-    if writes.is_empty() && !compares() {
+    if writes.is_empty() && record_writes.is_empty() && !compares() {
         return;
     }
     let spans: Vec<Span> = (copies.iter())
-        .filter(|c| !c.fresh && !c.generic && !c.record && c.span != Span::DUMMY)
+        .filter(|c| !c.fresh && !c.generic && c.span != Span::DUMMY)
         .filter(|c| c.source.is_some())
         .map(|c| c.span)
         .collect();
     if spans.is_empty() {
         return;
     }
-    let moved = crate::moved_copies::moved_sources(cx, &spans);
+    let records: Vec<Span> = (copies.iter())
+        .filter(|c| c.record && spans.contains(&c.span))
+        .map(|c| c.span)
+        .collect();
+    let moved = crate::moved_copies::moved_sources(cx, &spans, &records);
     for (ci, c) in copies.iter_mut().enumerate() {
         if !moved.contains(&(c.span, c.to)) {
             continue;

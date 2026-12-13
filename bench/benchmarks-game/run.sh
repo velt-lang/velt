@@ -34,7 +34,7 @@ fi
 mkdir -p "$OUT/bin"
 
 echo "building velt (release), the runtime and the Rust programs..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 PYTHON=$(command -v python3)
 # velt is where cargo put it: CARGO_TARGET_DIR, a cargo config, or <repo>/target.
 VELT=$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT/Cargo.toml" |

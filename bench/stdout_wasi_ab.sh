@@ -11,7 +11,7 @@
 #   bench/stdout_wasi_ab.sh BASE_TARGET HEAD_TARGET BASE_STD HEAD_STD [WORK]
 #
 # Each TARGET is a CARGO_TARGET_DIR with the release compiler (`cargo build --release -p veltc
-# --bin velt`) and the release WASI runtime (`cargo build --release -p velt_rt_wasm --target
+# --bin velt`) and the release WASI runtime (`cargo build --release -p velt_support --target
 # wasm32-wasip1`). Prints `<row> <what> base=<n> head=<n> <change>`.
 set -uo pipefail
 base_t=$(cd "$1" && pwd) head_t=$(cd "$2" && pwd)
@@ -58,7 +58,7 @@ for name in hello lines tasks; do
       if [ $side = base ]; then t=$base_t std=$base_std; else t=$head_t std=$head_std; fi
       dir=$([ $cache = off ] && echo off || echo "$work/cache-$side")
       out="$work/$name-$cache-$side.wasm"
-      export VELT_STD="$std" VELT_RT_LIB="$t/$target/release/libvelt_rt_wasm.a"
+      export VELT_STD="$std" VELT_RT_LIB="$t/$target/release/libvelt_support.a"
       if [ $cache = filled ]; then
         (cd "$work" && VELT_BUILD_CACHE="$dir" VELT_PREBUILT_HOOKS=fill \
           "$t/release/velt" build --release --target $target "$name.velt" -o "$out" >/dev/null 2>&1)

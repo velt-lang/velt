@@ -24,7 +24,7 @@ $out = Join-Path $targetDir "bench-compare"
 New-Item -ItemType Directory -Force $out | Out-Null
 if (-not $Candidate) {
     Write-Host "building velt (release) and the runtime..."
-    cargo build --release -q -p veltc -p velt_rt --manifest-path (Join-Path $root "Cargo.toml")
+    cargo build --release -q -p veltc --manifest-path (Join-Path $root "Cargo.toml")
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $Candidate = Join-Path $targetDir "release/velt.exe"
 }

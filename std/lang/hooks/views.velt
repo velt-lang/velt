@@ -1,17 +1,17 @@
 // velt/lang/hooks (internal): the live view of each object and array (#1485, #2196; rt_abi.md
 // "Views"; velt_vir lower/any_view.rs, record_view.rs, array_view.rs). An object has at most
-// one live view at a time, so a view's identity is its pointer: a conversion asks the table
+// one live view of each type, so a view's identity is its pointer: a conversion asks the table
 // first and fills it when it makes a view, and the view's drop empties its entry. The table
 // holds no reference to either: the view holds the object, so an entry lives exactly as long as
 // its view and an address is never reused while it is in the table.
 //
 // One table for the process, behind a lock: a task moves between worker threads at an `await`,
 // so a view made on one thread may be converted again, or dropped, on another. Two address maps
-// (fn_props_map.velt), each a static atomic's word: an object's view by the object's data
-// pointer (a record view's key has bit 0 set, which no typed proxy's can), and an array's views
-// by the array's data pointer, each a block holding a map of that array's views by the number
-// lowering gives the view type, plus one (keys are never 0). A map's blocks go when it empties,
-// so a program whose views are all dropped holds nothing here. The removals are calls, never
+// (fn_props_map.velt), each a static atomic's word: an object's typed proxy view by the
+// object's data pointer, and an array's views (and an object's record views, keyed by its data
+// pointer with bit 0 set) by the array's data pointer, each a block holding a map of its views by
+// the number lowering gives the view type, plus one (keys are never 0). A map's blocks go when it
+// empties, so a program whose views are all dropped holds nothing here. The removals are calls, never
 // inlined: a view's drop glue sits in the hot code of every value that may be one (a typed
 // proxy's drop tests whether it is a view), which their code would make larger and slower.
 
@@ -160,6 +160,30 @@ export function arrayViewRemove(arr: usize, ty: u64, object: usize): void {
       mapRemove(views, key);
       if (ld(views) === 0) {
         mapRemove(field, arr);
+        free(views);
+      }
+    }
+  }
+  unlock();
+}
+
+/**
+ * The record view `view` of type `ty` of the object keyed `obj` (velt_vir lower/record_view.rs,
+ * kept with the array views: one per object and view type) is dropped or stops being a view:
+ * its entry goes, if it is still the entry. A record view's entry is the record itself, so it is
+ * compared as it is, not read as a box (`arrayViewRemove`).
+ */
+@noInline
+export function recordViewRemove(obj: usize, ty: u64, view: usize): void {
+  const field = atomicAddress(ARRAYS);
+  lock();
+  const views = mapGet(field, obj);
+  if (views !== 0) {
+    const key = (ty as usize) + 1;
+    if (mapGet(views, key) === view) {
+      mapRemove(views, key);
+      if (ld(views) === 0) {
+        mapRemove(field, obj);
         free(views);
       }
     }

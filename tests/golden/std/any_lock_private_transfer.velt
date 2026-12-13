@@ -1,0 +1,52 @@
+// check: no leaks
+// An `any` holding a `Request` or an `AbortSignal` (whose lock is a private `#` field, a
+// `shared` cell) sent to a task on another worker: the copy made for the other thread shares
+// the cell instead of copying the lock, so an abort on this side is seen there, and nothing
+// leaks or is freed twice.
+import { channel, Channel } from "velt/sync";
+import { currentWorker, workerCount } from "velt/task";
+
+async function consume(ch: Channel<any>, ack: Channel<bool>, go: Channel<bool>): Promise<[string, i64]> {
+  let out = "";
+  for await (const v of ch) {
+    const held: any = v;
+    if (held instanceof Request) {
+      const r = held as Request;
+      out += `request ${r.method} ${new URL(r.url).pathname} aborted=${r.signal.aborted}; `;
+    } else if (held instanceof AbortSignal) {
+      const s = held as AbortSignal;
+      out += `signal aborted=${s.aborted}`;
+      await ack.send(true);
+      await go.receive();
+      out += ` then aborted=${s.aborted}; `;
+      continue;
+    }
+    await ack.send(true);
+  }
+  return [out, currentWorker()];
+}
+
+async function main(): Promise<void> {
+  const here = currentWorker();
+  const other = (here + 1) % workerCount();
+  const ch = channel<any>(1);
+  const ack = channel<bool>(1);
+  const go = channel<bool>(1);
+  const task = spawn(consume(ch, ack, go), { worker: other });
+  const request: any = new Request("http://example.com/items?page=2", { method: "POST" });
+  await ch.send(request);
+  await ack.receive();
+  const controller = new AbortController();
+  const signal: any = controller.signal;
+  await ch.send(signal);
+  await ack.receive();
+  controller.abort();
+  await go.send(true);
+  ch.close();
+  const [got, there] = await task;
+  console.log(got);
+  console.log((request as Request).method, controller.signal.aborted);
+  // One worker (a single-core machine) has no other thread to cross to.
+  console.log("crossed", workerCount() == 1 || there != here);
+}
+main();
