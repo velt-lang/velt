@@ -1,0 +1,284 @@
+// vpm (internal): the LZMA decoder: a range coder whose bits are predicted by probabilities that follow
+// the data, and the literals and matches they stand for. It decodes one LZMA2 chunk at a time, whose
+// compressed and decompressed sizes are known, so it never reads or writes outside them whatever the
+// data says.
+
+import { Window } from "./window";
+import { XzError } from "./xz_error";
+
+// Where each kind of probability starts in the one array. A state is one of 12, a position one of 16.
+const IS_MATCH: usize = 0;
+const IS_REP: usize = 192;
+const IS_REP0: usize = 204;
+const IS_REP1: usize = 216;
+const IS_REP2: usize = 228;
+const IS_REP0_LONG: usize = 240;
+const DISTANCE_SLOT: usize = 432;
+const DISTANCE_SPECIAL: usize = 688;
+const DISTANCE_ALIGN: usize = 803;
+const MATCH_LENGTH: usize = 819;
+const REP_LENGTH: usize = 1333;
+const LITERAL: usize = 1847;
+/** Probabilities of the literals, for the most contexts LZMA2 allows. */
+const COUNT: usize = 1847 + 0x300 * 16;
+
+const HALF: u16 = 1024;
+
+const DAMAGED = "its compressed data is damaged";
+
+/** Decodes the chunks of one stream, which share its probabilities until a chunk resets them. */
+export class Lzma {
+  #p: u16[] = new Array<u16>(COUNT).fill(HALF);
+  #window: Window;
+  #in: u8[];
+  #at: usize = 0;
+  #end: usize = 0;
+  #range: u32 = 0;
+  #code: u32 = 0;
+  #state: usize = 0;
+  /** The distances of the last four matches, less one. */
+  #rep0: u32 = 0;
+  #rep1: u32 = 0;
+  #rep2: u32 = 0;
+  #rep3: u32 = 0;
+  /** Bits of the byte before that choose a literal's probabilities, and the masks of positions. */
+  #lc: u32 = 0;
+  #literalMask: i64 = 0;
+  #positionMask: i64 = 0;
+
+  /** Decodes from `input` into `window`. */
+  constructor(input: u8[], window: Window) {
+    this.#in = input;
+    this.#window = window;
+  }
+
+  /** Takes the properties byte of a chunk. */
+  properties(byte: u8): void throws XzError {
+    if (byte > 224) {
+      throw new XzError(DAMAGED);
+    }
+    const lc = (byte % 9) as u32;
+    const lp = ((byte / 9) % 5) as u32;
+    if (lc + lp > 4) {
+      throw new XzError(DAMAGED);
+    }
+    this.#lc = lc;
+    this.#literalMask = ((1 << lp) - 1) as i64;
+    this.#positionMask = ((1 << ((byte / 45) as u32)) - 1) as i64;
+  }
+
+  /** Forgets what was learned from the data so far. */
+  reset(): void {
+    this.#p.fill(HALF);
+    this.#state = 0;
+    this.#rep0 = 0;
+    this.#rep1 = 0;
+    this.#rep2 = 0;
+    this.#rep3 = 0;
+  }
+
+  /** Decodes the chunk at `input[from..to]`, `size` bytes when decompressed, into the window. */
+  chunk(from: usize, to: usize, size: i64): void throws XzError {
+    if (to - from < 5 || this.#in[from] != 0) {
+      throw new XzError(DAMAGED);
+    }
+    this.#at = from + 1;
+    this.#end = to;
+    this.#range = 0xffff_ffff;
+    this.#code = 0;
+    for (let i = 0; i < 4; i++) {
+      this.#code = (this.#code << 8) | this.byte();
+    }
+    this.#window.reserve(size);
+    this.decode(this.#window.pos + size);
+    this.normalize();
+    // A whole chunk leaves nothing over.
+    if (this.#at != this.#end || this.#code != 0) {
+      throw new XzError(DAMAGED);
+    }
+  }
+
+  private byte(): u32 throws XzError {
+    if (this.#at >= this.#end) {
+      throw new XzError(DAMAGED);
+    }
+    const b = this.#in[this.#at];
+    this.#at++;
+    return b as u32;
+  }
+
+  private normalize(): void throws XzError {
+    if (this.#range < 0x0100_0000) {
+      this.#range <<= 8;
+      this.#code = (this.#code << 8) | this.byte();
+    }
+  }
+
+  /** The next bit, predicted by probability `i`, which learns from it. */
+  private bit(i: usize): u32 throws XzError {
+    this.normalize();
+    const p = this.#p[i] as u32;
+    const bound = (this.#range >> 11) * p;
+    if (this.#code < bound) {
+      this.#range = bound;
+      this.#p[i] = (p + ((2048 - p) >> 5)) as u16;
+      return 0;
+    }
+    this.#range -= bound;
+    this.#code -= bound;
+    this.#p[i] = (p - (p >> 5)) as u16;
+    return 1;
+  }
+
+  /** `count` bits, each predicted by those before it, the highest first. */
+  private tree(base: usize, count: u32): u32 throws XzError {
+    let m: u32 = 1;
+    for (let i: u32 = 0; i < count; i++) {
+      m = (m << 1) | this.bit(base + (m as usize));
+    }
+    return m - (1 << count);
+  }
+
+  /** As `tree`, the lowest first. */
+  private reverseTree(base: usize, count: u32): u32 throws XzError {
+    let m: u32 = 1;
+    let out: u32 = 0;
+    for (let i: u32 = 0; i < count; i++) {
+      const b = this.bit(base + (m as usize));
+      m = (m << 1) | b;
+      out |= b << i;
+    }
+    return out;
+  }
+
+  /** `count` bits that are not predicted. */
+  private direct(count: u32): u32 throws XzError {
+    let out: u32 = 0;
+    for (let i: u32 = 0; i < count; i++) {
+      this.normalize();
+      this.#range >>= 1;
+      if (this.#code >= this.#range) {
+        this.#code -= this.#range;
+        out = (out << 1) | 1;
+      } else {
+        out <<= 1;
+      }
+    }
+    return out;
+  }
+
+  private length(base: usize, position: usize): i64 throws XzError {
+    if (this.bit(base) == 0) {
+      return (2 + this.tree(base + 2 + 8 * position, 3)) as i64;
+    }
+    if (this.bit(base + 1) == 0) {
+      return (10 + this.tree(base + 130 + 8 * position, 3)) as i64;
+    }
+    return (18 + this.tree(base + 258, 8)) as i64;
+  }
+
+  /** The distance, less one, of a match of `length` bytes. */
+  private distance(length: i64): u32 throws XzError {
+    const kind = (length < 6 ? length - 2 : 3) as usize;
+    const slot = this.tree(DISTANCE_SLOT + 64 * kind, 6);
+    if (slot < 4) {
+      return slot;
+    }
+    const low = (slot >> 1) - 1;
+    const high = (2 | (slot & 1)) << low;
+    if (slot < 14) {
+      return high + this.reverseTree(DISTANCE_SPECIAL + ((high - slot) as usize), low);
+    }
+    const middle = this.direct(low - 4) << 4;
+    return high | middle | this.reverseTree(DISTANCE_ALIGN, 4);
+  }
+
+  /** A literal, whose bits follow those of the byte a match would copy when one just ended. */
+  private literal(data: u8[], pos: i64, origin: i64): u8 throws XzError {
+    const before = pos > origin ? (data[(pos - 1) as usize] as u32) : 0;
+    const row =
+      ((((pos - origin) & this.#literalMask) as u32) << this.#lc) + (before >> (8 - this.#lc));
+    const base = LITERAL + 0x300 * (row as usize);
+    let m: u32 = 1;
+    if (this.#state >= 7) {
+      let like = data[(pos - 1 - (this.#rep0 as i64)) as usize] as u32;
+      while (m < 0x100) {
+        const expected = (like >> 7) & 1;
+        like <<= 1;
+        const b = this.bit(base + (((1 + expected) << 8) as usize) + (m as usize));
+        m = (m << 1) | b;
+        if (b != expected) {
+          break;
+        }
+      }
+    }
+    while (m < 0x100) {
+      m = (m << 1) | this.bit(base + (m as usize));
+    }
+    return (m & 0xff) as u8;
+  }
+
+  /** Decodes until the window is at `stop`. */
+  private decode(stop: i64): void throws XzError {
+    const window = this.#window;
+    const data = window.data;
+    const origin = window.origin;
+    let pos = window.pos;
+    while (pos < stop) {
+      const position = ((pos - origin) & this.#positionMask) as usize;
+      const state = this.#state;
+      if (this.bit(IS_MATCH + 16 * state + position) == 0) {
+        data[pos as usize] = this.literal(data, pos, origin);
+        pos++;
+        this.#state = state < 4 ? 0 : state < 10 ? state - 3 : state - 6;
+        continue;
+      }
+      const length = this.match(state, position);
+      window.pos = pos;
+      const back = (this.#rep0 as i64) + 1;
+      if (back > window.reach || pos + length > stop) {
+        throw new XzError(DAMAGED);
+      }
+      // Byte by byte: a match may overlap what it writes.
+      for (let i: i64 = 0; i < length; i++) {
+        data[(pos + i) as usize] = data[(pos + i - back) as usize];
+      }
+      pos += length;
+    }
+    window.pos = pos;
+  }
+
+  /** The length of a match, whose distance becomes `#rep0`. */
+  private match(state: usize, position: usize): i64 throws XzError {
+    if (this.bit(IS_REP + state) == 0) {
+      this.#rep3 = this.#rep2;
+      this.#rep2 = this.#rep1;
+      this.#rep1 = this.#rep0;
+      const length = this.length(MATCH_LENGTH, position);
+      this.#rep0 = this.distance(length);
+      this.#state = state < 7 ? 7 : 10;
+      return length;
+    }
+    if (this.bit(IS_REP0 + state) == 0) {
+      if (this.bit(IS_REP0_LONG + 16 * state + position) == 0) {
+        this.#state = state < 7 ? 9 : 11;
+        return 1;
+      }
+    } else {
+      let again = this.#rep1;
+      if (this.bit(IS_REP1 + state) != 0) {
+        if (this.bit(IS_REP2 + state) == 0) {
+          again = this.#rep2;
+        } else {
+          again = this.#rep3;
+          this.#rep3 = this.#rep2;
+        }
+        this.#rep2 = this.#rep1;
+      }
+      this.#rep1 = this.#rep0;
+      this.#rep0 = again;
+    }
+    this.#state = state < 7 ? 8 : 11;
+    return this.length(REP_LENGTH, position);
+  }
+}

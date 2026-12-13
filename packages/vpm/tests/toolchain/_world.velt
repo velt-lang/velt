@@ -1,0 +1,71 @@
+// What the toolchain tests share: versions, toolchain prefixes and files in temporary directories.
+
+import { Version } from "registry-core";
+import { closeSync, mkdirSync, openSync, readDirSync, writeFileSync, writeSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { veltExe } from "../../src/toolchain/host";
+import { tempDir } from "../extract/_archives";
+
+export function v(text: string): Version {
+  return Version.parse(text);
+}
+
+/** Versions as texts, to compare. */
+export function shown(versions: Version[]): string[] {
+  return versions.map((x: Version): string => x.toString());
+}
+
+/** A new temporary directory. */
+export function temp(): string {
+  return tempDir();
+}
+
+/** Writes `text` to `<dir>/<path>`, with its directories. */
+export function put(dir: string, path: string, text: string = ""): string {
+  const at = join(dir, path);
+  mkdirSync(dirname(at), { recursive: true });
+  writeFileSync(at, text);
+  return at;
+}
+
+/** Writes `bytes` to the file `path`. */
+export function putBytes(path: string, bytes: u8[]): void {
+  const fd = openSync(path, "w");
+  let at = 0;
+  while (at < bytes.length) {
+    at += writeSync(fd, bytes, at);
+  }
+  closeSync(fd);
+}
+
+/** A toolchain's directories with an empty `bin/velt`. */
+export function fakePrefix(prefix: string): void {
+  mkdirSync(join(prefix, "bin"), { recursive: true });
+  mkdirSync(join(prefix, "std"), { recursive: true });
+  writeFileSync(veltExe(prefix), "");
+}
+
+/** The message `f` fails with, or "no error". */
+export function failure(f: () => void throws Error): string {
+  try {
+    f();
+  } catch (e) {
+    return e.message;
+  }
+  return "no error";
+}
+
+/** The message `f` fails with, or "no error". */
+export async function failureOf(f: () => Promise<void, Error>): Promise<string> {
+  try {
+    await f();
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return "no error";
+}
+
+/** The names in `dir`, sorted. */
+export function names(dir: string): string[] {
+  return readDirSync(dir).sort();
+}

@@ -7,6 +7,7 @@ import { describe, expect, it } from "velt/test";
 import { readIndex, search, searchDirectory, yank } from "../../src/registry/client";
 import { Locations } from "../../src/registry/locations";
 import { publish } from "../../src/registry/publish";
+import { lockRegistry } from "../../src/registry/registry_lock";
 import { tempDir } from "../extract/_archives";
 import { fails, makePackage, manifest, put, thrown } from "./_packages";
 
@@ -114,6 +115,31 @@ function listed(root: string, name: string, versions: string[], fields: string =
   });
   put(root, `${name}/index.json`, `{"versions": [${entries.join(", ")}]}`);
 }
+
+describe("the registry's lock", () => {
+  it("is waited for by every change", async () => {
+    const loc = new Locations(tempDir());
+    await publish(makePackage("lib", "1.0.0"), loc);
+    const lock = await lockRegistry(loc.registry);
+    const done: string[] = [];
+    const published = publish(makePackage("lib", "1.1.0"), loc).then((): void => {
+      done.push("publish");
+    });
+    const yanked = yank(loc, "lib", "1.0.0", true).then((): void => {
+      done.push("yank");
+    });
+    await sleep(30); // timing: a change that doesn't wait is done long before
+    expect(done).toEqual([]);
+    lock.release();
+    await published;
+    await yanked;
+    const versions = (await readIndex(loc, "lib"))?.versions ?? [];
+    expect(versions.map((v): string => `${v.version} ${v.yanked}`)).toEqual([
+      "1.0.0 true",
+      "1.1.0 false",
+    ]);
+  });
+});
 
 describe("searching a directory", () => {
   it("shows the version velt add picks, names first", async () => {

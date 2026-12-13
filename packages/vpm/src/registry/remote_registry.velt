@@ -40,11 +40,11 @@ import {
 import { parseIndex } from "./parse_index";
 import { Unreachable } from "./unreachable";
 
-/** What became of a token the registry was asked to revoke. */
-export type Revoked =
-  | "revoked"
-  | "not-valid"
-  | "unsupported"; // The registry revoked it. // No user's: revoked before, expired, or never valid. // The registry can't (an older server): the token still works there.
+/**
+ * What became of a token the registry was asked to revoke. `not-valid`: it was revoked before, expired,
+ * or never a token. `unsupported`: an older server, where the token still works.
+ */
+export type Revoked = "revoked" | "not-valid" | "unsupported";
 
 type HitJson = { name: string; version: string; description?: string; keywords?: string[] };
 type SearchJson = { packages: HitJson[] };

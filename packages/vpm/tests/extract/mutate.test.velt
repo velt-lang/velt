@@ -11,7 +11,11 @@ import { b, TarBuilder, ZipEntry, zip } from "./_archives";
 
 /** A small deterministic generator (xorshift), so a failure reproduces. */
 class Rng {
-  #state: u64 = 0x2367_5eed;
+  #state: u64;
+
+  constructor(seed: u64) {
+    this.#state = seed;
+  }
 
   below(n: usize): usize {
     this.#state ^= this.#state << 13;
@@ -20,6 +24,10 @@ class Rng {
     return (this.#state % ((n == 0 ? 1 : n) as u64)) as usize;
   }
 }
+
+/** More rounds, or others, than the tests take (fuzz/README.md). */
+const ROUNDS: i32 = Number(process.env["VELT_FUZZ_ROUNDS"] ?? "3000") as i32;
+const SEED: u64 = Number(process.env["VELT_FUZZ_SEED"] ?? "594009837") as u64;
 
 const VALUES: u8[] = [0, 0xff, 0x2f, 0x2e, 0x5c, 0x3a, 0x7f];
 
@@ -94,18 +102,18 @@ describe("mutated archives", () => {
       ],
       true,
     );
-    const rng = new Rng();
+    const rng = new Rng(SEED);
     let tars = 0;
     let zips = 0;
-    for (let i = 0; i < 3000; i++) {
+    for (let i = 0; i < ROUNDS; i++) {
       // The tar is mutated before compressing: a damaged gzip stream rarely gets further.
       tars += check(gzip(mutated(rng, tar)));
       zips += check(mutated(rng, z));
     }
     // Both outcomes happen, so the loop tests something.
     expect(tars).toBeGreaterThan(0);
-    expect(tars).toBeLessThan(3000);
+    expect(tars).toBeLessThan(ROUNDS);
     expect(zips).toBeGreaterThan(0);
-    expect(zips).toBeLessThan(3000);
+    expect(zips).toBeLessThan(ROUNDS);
   });
 });

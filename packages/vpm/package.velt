@@ -17,6 +17,21 @@ export const pkg: Package = {
       win32: "./src/files/lock_handle_win32.velt",
       default: "./src/files/lock_handle_posix.velt",
     },
+    // Another program in this one's place: `execvp`, or a child in a job object.
+    "#exec": {
+      win32: "./src/toolchain/exec_win32.velt",
+      default: "./src/toolchain/exec_posix.velt",
+    },
+    // A file's permissions: `chmod`, or Windows' read-only attribute.
+    "#file-mode": {
+      win32: "./src/toolchain/file_mode_win32.velt",
+      default: "./src/toolchain/file_mode_posix.velt",
+    },
+    // This process's arguments as the bytes it was given.
+    "#own-args": {
+      darwin: "./src/toolchain/own_args_darwin.velt",
+      default: "./src/toolchain/own_args_linux.velt",
+    },
   },
   // The platform's C library only: what std has no function for on every platform.
   // Its functions differ by platform, so no one list of headers has them all.

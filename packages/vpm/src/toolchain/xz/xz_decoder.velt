@@ -1,0 +1,237 @@
+// vpm (internal): the `.xz` file format (https://tukaani.org/xz/xz-file-format.txt): streams, one after
+// another, of a header, blocks, an index of the blocks and a footer. zig's archives for macOS and Linux
+// are `.tar.xz`, and std has no xz.
+//
+// The data is handed out as it is decompressed, at most 2 MiB at a time, so memory stays near the size of
+// the dictionary. Every checksum is checked: those of the headers, the index and the footer (CRC32), and
+// each block's (CRC32, CRC64 or SHA-256), as are the sizes in the headers and the index. A block's bytes
+// are handed out before its check is, so what they were used for counts only once `next` gives null.
+//
+// Blocks with a filter in front of LZMA2 (`--x86`, `--arm64`, `--delta`) are refused.
+
+import { Crc32 } from "../../extract/crc32";
+import { BlockCheck } from "./block_check";
+import { Lzma2 } from "./lzma2";
+import { XzError } from "./xz_error";
+import { XzReader } from "./xz_reader";
+
+const MAGIC: u8[] = [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0];
+const FOOTER_MAGIC: u8[] = [0x59, 0x5a];
+const LZMA2: u64 = 0x21;
+
+/** The bytes of a block: what its header takes with its data and check, and what it unpacks to. */
+type Sizes = { packed: u64; unpacked: u64 };
+
+/** A block being read, and the sizes its header claims. */
+class Block {
+  data: Lzma2;
+  headerAt: usize;
+  dataAt: usize = 0;
+  packed: u64 | null = null;
+  unpacked: u64 | null = null;
+  got: u64 = 0;
+
+  constructor(data: Lzma2, headerAt: usize) {
+    this.data = data;
+    this.headerAt = headerAt;
+  }
+}
+
+/** Decompresses a whole `.xz` file held in memory. */
+export class XzDecoder {
+  #in: XzReader;
+  #crc: Crc32 = new Crc32();
+  /** The flags of the stream being read (its check), or null between streams. */
+  #flags: u8 | null = null;
+  #check: BlockCheck;
+  #block: Block | null = null;
+  #blocks: Sizes[] = [];
+  #any: bool = false;
+
+  constructor(input: u8[]) throws XzError {
+    this.#in = new XzReader(input);
+    this.#check = new BlockCheck(0);
+  }
+
+  /** The next decompressed bytes (never empty), or null at the end of a whole, undamaged file. */
+  next(): u8[] | null throws XzError {
+    while (true) {
+      const block = this.#block;
+      if (block != null) {
+        const bytes = block.data.next();
+        if (bytes != null) {
+          block.got += bytes.length as u64;
+          this.#check.update(bytes);
+          return bytes;
+        }
+        this.endBlock(block);
+      } else if (this.#flags != null) {
+        this.blockOrIndex();
+      } else if (!this.streamHeader()) {
+        return null;
+      }
+    }
+  }
+
+  /** Reads the header of the next stream; false at the end of the file. */
+  private streamHeader(): bool throws XzError {
+    if (this.#any) {
+      this.streamPadding();
+      if (this.#in.left == 0) {
+        return false;
+      }
+    }
+    const header = this.#in.left < 12 ? [] : this.#in.take(12);
+    if (header.length == 0 || !same(header.slice(0, 6), MAGIC)) {
+      throw new XzError("it is not an .xz file");
+    }
+    this.checkCrc(header.slice(6, 8), header.slice(8), "header");
+    if (header[6] != 0 || header[7] > 15) {
+      throw new XzError("it uses an unknown version of the format");
+    }
+    this.#check = new BlockCheck(header[7]);
+    this.#flags = header[7];
+    this.#blocks = [];
+    this.#any = true;
+    return true;
+  }
+
+  /** The zeros that may follow a stream, four at a time. */
+  private streamPadding(): void throws XzError {
+    const input = this.#in;
+    while (input.left > 0 && input.input[input.at] == 0) {
+      if (!same(input.take(4), [0, 0, 0, 0])) {
+        throw new XzError("its padding is not zeros");
+      }
+    }
+  }
+
+  private checkCrc(data: u8[], stored: u8[], what: string): void throws XzError {
+    if (le(stored) != (this.#crc.of(data) as u64)) {
+      throw new XzError(`the checksum of its ${what} is wrong (a damaged file?)`);
+    }
+  }
+
+  private blockOrIndex(): void throws XzError {
+    const at = this.#in.at;
+    const size = this.#in.byte();
+    if (size == 0) {
+      this.index(at);
+      this.footer(at);
+      this.#flags = null;
+    } else {
+      this.blockHeader(at, (size as usize + 1) * 4);
+    }
+  }
+
+  private blockHeader(at: usize, size: usize): void throws XzError {
+    this.#in.at = at;
+    const bytes = this.#in.take(size);
+    this.checkCrc(
+      bytes.slice(0, (size - 4) as i64),
+      bytes.slice((size - 4) as i64),
+      "block header",
+    );
+    const header = new XzReader(bytes.slice(0, (size - 4) as i64));
+    header.at = 1;
+    const flags = header.byte();
+    if ((flags & 0x3c) != 0) {
+      throw new XzError("it uses an unknown version of the format");
+    }
+    const packed = (flags & 0x40) != 0 ? header.number() : null;
+    const unpacked = (flags & 0x80) != 0 ? header.number() : null;
+    if ((flags & 3) != 0 || header.number() != LZMA2) {
+      throw new XzError("it uses a filter that this decoder doesn't have (only LZMA2)");
+    }
+    if (header.number() != 1) {
+      throw new XzError("its block header is malformed");
+    }
+    const block = new Block(new Lzma2(this.#in, dictionarySize(header.byte())), at);
+    while (header.left > 0) {
+      if (header.byte() != 0) {
+        throw new XzError("its padding is not zeros");
+      }
+    }
+    block.packed = packed;
+    block.unpacked = unpacked;
+    block.dataAt = this.#in.at;
+    this.#block = block;
+  }
+
+  private endBlock(block: Block): void throws XzError {
+    const packed = (this.#in.at - block.dataAt) as u64;
+    const { got } = block;
+    if ((block.packed ?? packed) != packed || (block.unpacked ?? got) != got) {
+      throw new XzError("the sizes in a block header are wrong");
+    }
+    this.#in.padding(block.dataAt);
+    const check = this.#check.finish();
+    if (!same(this.#in.take(check.length), check)) {
+      throw new XzError("the check of its data is wrong (a damaged file?)");
+    }
+    const headerSize = (block.dataAt - block.headerAt) as u64;
+    this.#blocks.push({ packed: headerSize + packed + (check.length as u64), unpacked: got });
+    this.#block = null;
+  }
+
+  /** The index at `at`, which lists the blocks read. */
+  private index(at: usize): void throws XzError {
+    const input = this.#in;
+    const wrong = "its index doesn't match its blocks";
+    if (input.number() != (this.#blocks.length as u64)) {
+      throw new XzError(wrong);
+    }
+    for (const block of this.#blocks) {
+      if (input.number() != block.packed || input.number() != block.unpacked) {
+        throw new XzError(wrong);
+      }
+    }
+    input.padding(at);
+    const data = input.input.slice(at as i64, input.at as i64);
+    this.checkCrc(data, input.take(4), "index");
+  }
+
+  /** The footer of the stream whose index starts at `index`. */
+  private footer(index: usize): void throws XzError {
+    const indexSize = (this.#in.at - index) as u64;
+    const footer = this.#in.take(12);
+    this.checkCrc(footer.slice(4, 10), footer.slice(0, 4), "footer");
+    const size = (le(footer.slice(4, 8)) + 1) * 4;
+    const flags = footer[8] == 0 && footer[9] == this.#flags;
+    if (size != indexSize || !flags || !same(footer.slice(10), FOOTER_MAGIC)) {
+      throw new XzError("its footer doesn't match its header and index");
+    }
+  }
+}
+
+/** The dictionary's size in bytes, from the byte of LZMA2's properties. */
+function dictionarySize(bits: u8): i64 throws XzError {
+  if (bits > 40) {
+    throw new XzError("its block header is malformed");
+  }
+  if (bits == 40) {
+    return 0xffff_ffff;
+  }
+  return ((2 | (bits & 1)) as i64) << ((bits / 2 + 11) as i64);
+}
+
+function same(a: u8[], b: u8[]): bool {
+  if (a.length != b.length) {
+    return false;
+  }
+  for (let i: usize = 0; i < a.length; i++) {
+    if (a[i] != b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The little-endian number in `bytes`. */
+function le(bytes: u8[]): u64 {
+  let value: u64 = 0;
+  for (let i: usize = 0; i < bytes.length; i++) {
+    value |= (bytes[i] as u64) << (8 * (i as u64));
+  }
+  return value;
+}

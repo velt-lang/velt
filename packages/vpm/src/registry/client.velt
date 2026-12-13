@@ -12,19 +12,22 @@ import {
 } from "registry-core";
 import { join } from "velt/path";
 import { writeAtomic } from "../files/atomic";
+import { DEFAULT_LIMITS, HttpLimits } from "../http/limits";
 import { VpmError } from "../vpm_error";
 import { Locations } from "./locations";
 import { INDEX_FILE, packageNames, readIndexFile } from "./registry_dir";
+import { lockRegistry } from "./registry_lock";
 import { RemoteRegistry } from "./remote_registry";
 
 /** The index of package `name` in `loc`'s registry, or null when it was never published. */
 export async function readIndex(
   loc: Locations,
   name: string,
+  limits: HttpLimits = DEFAULT_LIMITS,
 ): Promise<PackageIndex | null> throws VpmError {
   const url = loc.remote;
   if (url != null) {
-    return await new RemoteRegistry(url).index(name);
+    return await new RemoteRegistry(url, limits).index(name);
   }
   return readIndexFile(loc.registry, name);
 }
@@ -41,10 +44,11 @@ export function writeIndex(loc: Locations, index: PackageIndex): void throws Vpm
 export async function search(
   loc: Locations,
   query: string,
+  limits: HttpLimits = DEFAULT_LIMITS,
 ): Promise<SearchEntry[]> throws VpmError {
   const url = loc.remote;
   return url != null
-    ? await new RemoteRegistry(url).search(query)
+    ? await new RemoteRegistry(url, limits).search(query)
     : searchDirectory(loc.registry, query);
 }
 
@@ -97,6 +101,16 @@ export async function yank(
     await new RemoteRegistry(url).yank(name, exact, yanked);
     return;
   }
+  const lock = await lockRegistry(loc.registry);
+  try {
+    yankIn(loc, name, exact, yanked);
+  } finally {
+    lock.release();
+  }
+}
+
+/** Changes the index of the directory registry, whose lock is held. */
+function yankIn(loc: Locations, name: string, exact: string, yanked: bool): void throws VpmError {
   const index = readIndexFile(loc.registry, name);
   if (index == null) {
     throw new VpmError(`\`${name}\` is not in the registry`);

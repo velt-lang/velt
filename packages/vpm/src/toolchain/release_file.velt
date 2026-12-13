@@ -1,0 +1,164 @@
+// vpm: downloading the files of a release, and checking them: the signed `SHA256SUMS`, and the archives it
+// lists. A release's files may come from any mirror, so nothing here is trusted before its signature or
+// its hash is checked.
+
+import { isTlsOrLoopback } from "registry-core";
+import { sha256 } from "velt/crypto";
+import { hexEncode, utf8Decode } from "velt/encoding";
+import { HttpLimits } from "../http/limits";
+import { HttpResponse, request } from "../http/request";
+import { isPlainHttp, resolveLocation } from "../url/download";
+import { VpmError } from "../vpm_error";
+import { signerOf } from "./signature";
+
+/** The most a toolchain archive or a target pack may be (they are under 100 MiB). */
+export const MAX_RELEASE_ARCHIVE: i64 = 256 * 1024 * 1024;
+
+/** The most a `SHA256SUMS`, a signature or the index of releases may be. */
+export const MAX_SMALL_FILE: i64 = 1024 * 1024;
+
+/** The requests one download may take: the first, and a redirect each. */
+const MAX_REQUESTS: i32 = 5;
+
+/** The limits of a download of at most `maxBody` bytes: a minute of silence, 10 minutes in all. */
+export function downloadLimits(maxBody: i64): HttpLimits {
+  return { idle: 60_000, total: 600_000, maxBody };
+}
+
+/** Throws unless `url` is `https://`, or `http://` to this machine. */
+export function checkDownloadUrl(url: string): void throws VpmError {
+  if (isTlsOrLoopback(url)) {
+    return;
+  }
+  const scheme = url.indexOf("://");
+  const what =
+    scheme < 0
+      ? "not a URL"
+      : url.slice(0, scheme) == "http"
+        ? "plain http:// to another machine"
+        : `a ${url.slice(0, scheme)}:// URL`;
+  throw new VpmError(
+    `refusing to download ${url}: ${what} (only https://, or http:// to this machine)`,
+  );
+}
+
+/**
+ * The bytes at `url`, or null when there is none (HTTP 404). Redirects are followed (release downloads
+ * redirect to a storage host), each checked as `url` is, and never from https to plain http.
+ */
+export async function downloadFile(
+  url: string,
+  limits: HttpLimits,
+): Promise<u8[] | null> throws VpmError {
+  let at = url;
+  for (let n: i32 = 0; n < MAX_REQUESTS; n++) {
+    checkDownloadUrl(at);
+    let response: HttpResponse;
+    try {
+      response = await request("GET", at, {
+        // The archive's own bytes are hashed, so no transfer compression on top.
+        headers: { "User-Agent": "velt", "Accept-Encoding": "identity" },
+        limits,
+      });
+    } catch (e) {
+      throw new VpmError(`cannot download ${at}: ${e.message}`);
+    }
+    const status = response.status;
+    if (status == 200) {
+      return response.body;
+    }
+    if (status == 404) {
+      return null;
+    }
+    if (![301, 302, 303, 307, 308].includes(status)) {
+      throw new VpmError(`cannot download ${at}: HTTP ${status}`);
+    }
+    const location = response.header("Location");
+    if (location == null) {
+      throw new VpmError(`${at}: a redirect without a Location`);
+    }
+    const next = resolveLocation(at, location) ?? location;
+    if (isPlainHttp(next) && !isPlainHttp(at)) {
+      throw new VpmError(`refusing to download ${next}: ${at} redirects to plain http://`);
+    }
+    at = next;
+  }
+  throw new VpmError(`too many redirects downloading ${at}`);
+}
+
+/** A signed text, and which of the keys signed it. */
+export type SignedText = { text: string; signer: usize };
+
+/**
+ * The text at `url`, checked against its signature at `<url>.sig` with `keys`; null when `url` does not
+ * exist.
+ */
+export async function signedText(
+  url: string,
+  keys: string[],
+): Promise<SignedText | null> throws VpmError {
+  const data = await downloadFile(url, downloadLimits(MAX_SMALL_FILE));
+  if (data == null) {
+    return null;
+  }
+  const signature = await downloadFile(`${url}.sig`, downloadLimits(MAX_SMALL_FILE));
+  if (signature == null) {
+    throw new VpmError(
+      `${url} has no signature (${url}.sig), so it cannot be checked; refusing it`,
+    );
+  }
+  let signer: usize = 0;
+  try {
+    signer = signerOf(data, signature, keys);
+  } catch (e) {
+    throw new VpmError(`${url}: ${e.message}; refusing it`);
+  }
+  try {
+    return { text: utf8Decode(data), signer };
+  } catch (e) {
+    throw new VpmError(`${url} is not text`);
+  }
+}
+
+/** The checked `SHA256SUMS` of the release at `releaseUrl`, or null when it has none (no such release). */
+export async function signedSums(
+  releaseUrl: string,
+  keys: string[],
+): Promise<string | null> throws VpmError {
+  return (await signedText(`${releaseUrl}/SHA256SUMS`, keys))?.text ?? null;
+}
+
+/** The hash of `name` in a `SHA256SUMS` text (`<hex>  <name>`, or `<hex> *<name>`), or null. */
+export function sha256Entry(sums: string, name: string): string | null {
+  for (const line of sums.split("\n")) {
+    const space = line.replaceAll("\t", " ").indexOf(" ");
+    if (space < 0) {
+      continue;
+    }
+    let file = line.slice(space).trim();
+    while (file.startsWith("*")) {
+      file = file.slice(1);
+    }
+    if (file == name) {
+      return line.slice(0, space).toLowerCase();
+    }
+  }
+  return null;
+}
+
+/** The SHA-256 of `bytes` as `SHA256SUMS` writes it. */
+export function sha256Of(bytes: u8[]): string {
+  return hexEncode(sha256(bytes));
+}
+
+/** Throws unless `bytes` have the hash that `sums` has for `name`. */
+export function checkSha256(bytes: u8[], sums: string, name: string): void throws VpmError {
+  const expected = sha256Entry(sums, name);
+  if (expected == null) {
+    throw new VpmError(`SHA256SUMS has no entry for ${name}`);
+  }
+  const actual = sha256Of(bytes);
+  if (actual != expected) {
+    throw new VpmError(`${name} has SHA-256 ${actual}, but the expected one is ${expected}`);
+  }
+}
