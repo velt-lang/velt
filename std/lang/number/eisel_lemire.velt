@@ -4,10 +4,11 @@
 // times a power of ten is multiplied by the 128-bit power of five (std/lang/number/pow5.velt); in the
 // rare case the product cannot settle the rounding, the caller takes the general parser.
 
+import { f64FromBits } from "velt/lang/intrinsics/bits";
 import { POW5, POW5_SMALLEST, POW5_LARGEST } from "velt/lang/number/pow5";
 
-declare function velt_rt_math_umulh(a: u64, b: u64): u64;
-declare function velt_rt_math_clz64(x: u64): u64;
+declare function velt_math_umulh(a: u64, b: u64): u64;
+declare function velt_math_clz64(x: u64): u64;
 
 /** `decide`'s answer: the double, or (`ok` false) no answer: take the general parser. */
 export struct Lemire {
@@ -30,16 +31,16 @@ export function decide(w: u64, q: i64): Lemire {
     return { ok: true, value: Infinity };
   }
   // Normalize the mantissa so its top bit is set.
-  const lz = velt_rt_math_clz64(w);
+  const lz = velt_math_clz64(w);
   const wn = w << lz;
   // The product's high 128 bits, enough for the mantissa and the rounding bits (55 of them).
   const index = ((q - POW5_SMALLEST) * 2) as usize;
   let lo = wn * POW5[index];
-  let hi = velt_rt_math_umulh(wn, POW5[index]);
+  let hi = velt_math_umulh(wn, POW5[index]);
   const mask: u64 = 0xffffffffffffffff >> ((MANTISSA_BITS + 3) as u64);
   if ((hi & mask) == mask) {
     // The truncated power may be too small here: add the next 64 bits of it.
-    const second = velt_rt_math_umulh(wn, POW5[index + 1]);
+    const second = velt_math_umulh(wn, POW5[index + 1]);
     const sum = lo + second;
     if (second > sum) {
       hi = hi + 1;
@@ -62,7 +63,7 @@ export function decide(w: u64, q: i64): Lemire {
     mantissa += mantissa & 1;
     mantissa = mantissa >> 1;
     power2 = mantissa < ((1 as u64) << (MANTISSA_BITS as u64)) ? 0 : 1;
-    return { ok: true, value: f64.fromBits(mantissa | ((power2 as u64) << 52)) };
+    return { ok: true, value: f64FromBits(mantissa | ((power2 as u64) << 52)) };
   }
   // A product exactly halfway: round to even.
   if (
@@ -84,7 +85,7 @@ export function decide(w: u64, q: i64): Lemire {
   if (power2 >= INFINITE_POWER) {
     return { ok: true, value: Infinity };
   }
-  return { ok: true, value: f64.fromBits(mantissa | ((power2 as u64) << 52)) };
+  return { ok: true, value: f64FromBits(mantissa | ((power2 as u64) << 52)) };
 }
 
 // floor(log2(10^q)) + 63, exact for q in the table's range.

@@ -48,7 +48,7 @@ impl Cx<'_> {
     /// The array types (without type parameters) of the fields a constructor may leave unset:
     /// only their values may be the box (a `u8[]` in a program whose unset field is a `number[]`
     /// is never tested).
-    fn undefined_array_types(&mut self) -> Vec<TyId> {
+    pub(super) fn undefined_array_types(&mut self) -> Vec<TyId> {
         let hir = self.hir;
         let mut out = vec![];
         for &(d, i) in hir.unset_fields.iter() {
@@ -142,6 +142,23 @@ impl FnLower<'_, '_> {
         let p = self.undefined_array();
         let payload = Ty::Agg(self.cx.array_agg());
         self.counted_free(p, payload);
+    }
+
+    /// `Intrinsic::MayBeUndefined` of the path `e`: whether it is the `undefined` box, `false`
+    /// for a type that never holds it (`never_undefined`).
+    pub(super) fn maybe_undefined(&mut self, e: &hir::Expr) -> Operand {
+        if self.never_undefined(e) {
+            return Operand::Const(Const::Bool(false), Ty::Bool);
+        }
+        let p = self.place_expr(e);
+        self.is_undefined_array(Operand::Copy(p))
+    }
+
+    /// Whether `e`'s type never holds the `undefined` box: `MayBeUndefined(e)` is `false`, and
+    /// sema's `If` on it lowers only its other branch, the code of a program without the box.
+    pub(super) fn never_undefined(&mut self, e: &hir::Expr) -> bool {
+        let t = self.sub(e.ty);
+        !self.cx.may_be_undefined_array(t)
     }
 
     /// Whether the array pointer `p` is the `undefined` box.

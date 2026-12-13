@@ -89,7 +89,11 @@ impl FnCx<'_, '_> {
         let dead =
             catch.is_some() && self.f.using_tries.contains(&span) && self.catches_nothing(&srcs);
         let c = match catch.filter(|_| !dead) {
-            Some((pat, blk)) => Some(self.catch_clause(srcs, pat.as_ref(), blk, calls_any, span)),
+            Some((pat, blk)) => {
+                // Only a call through `any` or a runtime fault widens a typed `catch` (#4690).
+                let widens = called_any || faulted;
+                Some(self.catch_clause(srcs, pat.as_ref(), blk, (calls_any, widens), span))
+            }
             None => {
                 srcs.into_iter().for_each(|s| self.throw_src(s));
                 None
@@ -111,7 +115,7 @@ impl FnCx<'_, '_> {
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        calls_any: super::catch_any::AnyTry,
+        (calls_any, widens): (super::catch_any::AnyTry, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
@@ -119,7 +123,7 @@ impl FnCx<'_, '_> {
             caught.entry(d).or_default().extend(srcs.iter().cloned());
         }
         let ety = self.catch_type(srcs.clone(), span);
-        let ety = self.not_fn_catch_type(ety, calls_any, pat, blk, &srcs, span);
+        let ety = self.not_fn_catch_type(ety, (calls_any, widens), pat, blk, &srcs, span);
         let ety = self.proxy_call_catch_type(ety, &srcs, calls_any);
         self.handler(srcs, pat, blk, ety, span)
     }

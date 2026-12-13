@@ -74,7 +74,14 @@ impl FnCx<'_, '_> {
                 (self.cond(&test), when_true)
             }
         };
-        let r = self.scoped(&facts, |s| s.expr_stmt(rhs));
+        // `false && e;`, `true || e;`: `e` never runs (`dead_code.rs`).
+        let known = crate::body::dead_code::const_bool(lhs);
+        let dead = match op {
+            ast::BinaryOp::And => known == Some(false),
+            ast::BinaryOp::Or => known == Some(true),
+            _ => false,
+        };
+        let r = self.dead_if(dead, |s| s.scoped(&facts, |s| s.expr_stmt(rhs)));
         let unit = self.cx.ty.unit;
         let run = hir::Stmt {
             kind: hir::StmtKind::Expr(r),

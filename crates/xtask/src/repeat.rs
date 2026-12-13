@@ -252,7 +252,7 @@ pub fn run(root: &Path, sel: &Selection, opts: &Options) -> Result<(), String> {
 /// Builds what the runs need: `velt` and the runtimes (a no-op after the gate's build, which
 /// resolves the same features), the golden test binary, and each `velt test` file's program.
 fn prepare(root: &Path, sel: &Selection, dry_run: bool) -> Result<Vec<Target>, String> {
-    let ws = workspace_args(root);
+    let ws = workspace_args();
     let mut build = cargo(&["build"]);
     build
         .args(&ws)
@@ -439,8 +439,7 @@ fn run_one(root: &Path, target: &Target, file: usize, rep: usize, work: &Path) -
                 .env("VELT_GOLDEN", &target.file)
                 .env("VELT_GOLDEN_MODES", "debug")
                 .env("VELT_GOLDEN_JOBS", "1")
-                .env("VELT_GOLDEN_WORK", dir.join("golden"))
-                .env("VELT_RT_PREBUILT", "1");
+                .env("VELT_GOLDEN_WORK", dir.join("golden"));
             if std::env::var_os("VELT_GOLDEN_TIMEOUT").is_none() {
                 c.env("VELT_GOLDEN_TIMEOUT", &timeout);
             }

@@ -94,7 +94,7 @@ fn kit() -> Kit {
         Ty::Unit,
         false,
     );
-    pb.ext("velt_rt_math_bits_f64", &[Ty::U64], Ty::F64, false);
+    pb.ext("velt_math_bits_f64", &[Ty::U64], Ty::F64, false);
     // quiet(a) = a.len
     let mut fb = FuncBuilder::internal("quiet", &[Ty::Ptr], Ty::U64);
     let (a, b) = (fb.param(0), fb.block());

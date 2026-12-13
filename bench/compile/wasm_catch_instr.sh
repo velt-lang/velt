@@ -10,7 +10,7 @@
 #
 # A tree is a checkout (its std is read), a target its CARGO_TARGET_DIR with the release compiler
 # built (`cargo build --release -p veltc --bin velt`) and the release WebAssembly runtimes
-# (`cargo build --release -p velt_rt_wasm --target <each wasm target>`). Prints
+# (`cargo build --release -p velt_support --target <each wasm target>`). Prints
 # `<row> <what> base=<n> head=<n> <change>`.
 set -uo pipefail
 base=$(cd "$1" && pwd) base_t=$(cd "$2" && pwd) head=$(cd "$3" && pwd) head_t=$(cd "$4" && pwd)
@@ -38,7 +38,7 @@ for target in wasm32-wasip1 wasm32-unknown-unknown; do
     for side in base head; do
       if [ $side = base ]; then tree=$base t=$base_t; else tree=$head t=$head_t; fi
       out="$work/$name-$side-$target.wasm"
-      n=$(cd "$work" && VELT_STD="$tree/std" VELT_RT_LIB="$t/$target/release/libvelt_rt_wasm.a" \
+      n=$(cd "$work" && VELT_STD="$tree/std" VELT_RT_LIB="$t/$target/release/libvelt_support.a" \
         count "$t/release/velt" build --release --target "$target" "$name.velt" -o "$out")
       eval "${side}_n=\$n; ${side}_size=\$(stat -c %s \"\$out\" 2>/dev/null || echo 0)"
     done

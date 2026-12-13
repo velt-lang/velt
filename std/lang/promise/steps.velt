@@ -4,7 +4,7 @@
 
 import { anyIsPromise, holdsDynamic } from "velt/lang/intrinsics";
 
-declare async function velt_rt_microtask(): Promise<void>;
+declare async function velt_sched_microtask(): Promise<void>;
 
 /** How a promise settled (`E`: what it rejects with); the prelude's `PromiseSettledResult`. */
 export type Settled<T, E> = { status: "fulfilled"; value: T } | { status: "rejected"; reason: E };
@@ -24,9 +24,9 @@ export async function settledOf<T, E>(p: Promise<T, E>): Promise<Settled<T, E>> 
  * promise settles when Node's would.
  */
 export async function adopted<U, F>(q: Promise<U, F>): Promise<U> throws F {
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   const r = await settledOf<U, F>(q);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     throw r.reason;
   }

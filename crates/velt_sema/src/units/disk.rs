@@ -38,7 +38,7 @@ pub(crate) fn path(opts: CheckOptions, found: [bool; 4]) -> Option<PathBuf> {
 /// of what a program adds to them. A program does when it
 /// - augments a module (`declare module "…" { interface … }`: `interface_merge` adds the
 ///   members, and imports of the program's types, to the module's own interface, std's too);
-/// - has overloads, or a class of a name std's overload rewrite looks up
+/// - has a class of a name std's overload rewrite looks up
 ///   (`overloads::reaches_std`);
 /// - defines a symbol brand or a global namespace (`brands`, `global_namespaces`: facts of the
 ///   whole program that std's check reads, a hidden key in a spread, a path no module resolves).
@@ -94,7 +94,7 @@ fn shaped_why(
         _ if !global_namespaces.is_empty() => Some("defines a global namespace"),
         _ if modules.iter().any(|m| !m.is_std && augments(m)) => Some("augments a module"),
         _ if crate::overloads::reaches_std(modules, facts.map(|f| &f.lookups)) => {
-            Some("has overloads, or a class named as one std's overloads look up")
+            Some("has a class named as one std's overloads look up")
         }
         _ => None,
     }

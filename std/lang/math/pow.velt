@@ -23,6 +23,7 @@
 // (velt/lang/math/pow_fast) gives the same bits from unfused steps it checks, and leaves the few
 // pairs it can't be sure of to the copy with each `fma` emulated (`fmaSoft`).
 
+import { f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
 import { abs, inline, noInline, sqrt, targetFeature } from "velt/lang/intrinsics";
 import { fma, fmaSoft } from "velt/lang/math/fma";
 import { EXP_TAB } from "velt/lang/math/exp_table";
@@ -146,8 +147,8 @@ function zeroInfNan(i: u64): bool {
 @inline("always")
 function libmPow(x: f64, y: f64, mode: i64): f64 {
   let signBias: u64 = 0;
-  let ix = x.toBits();
-  const iy = y.toBits();
+  let ix = f64Bits(x);
+  const iy = f64Bits(y);
   let topx = ix >> 52;
   const topy = iy >> 52;
   const ey = topy & 0x7ff;
@@ -200,7 +201,7 @@ function libmPow(x: f64, y: f64, mode: i64): f64 {
     }
     if (topx == 0) {
       // A subnormal x, normalized with its exponent below the normal range's.
-      ix = ((x * 4503599627370496.0).toBits() & 0x7fffffffffffffff) - ((52 as u64) << 52);
+      ix = (f64Bits(x * 4503599627370496.0) & 0x7fffffffffffffff) - ((52 as u64) << 52);
     }
   }
   if (mode == FAST) {
@@ -212,12 +213,12 @@ function libmPow(x: f64, y: f64, mode: i64): f64 {
   const i = (((tmp >> 45) & 127) * 3) as usize;
   // The exponent of x / OFF, signed (an arithmetic shift).
   const k = (tmp as i64) >> 52;
-  const z = f64.fromBits(ix - (tmp & 0xfff0000000000000));
+  const z = f64FromBits(ix - (tmp & 0xfff0000000000000));
   const kd = k as f64;
-  const r = step(mode, z, f64.fromBits(POW_LOG[i]), -1.0);
-  const t1 = step(mode, kd, LN2_HI, f64.fromBits(POW_LOG[i + 1]));
+  const r = step(mode, z, f64FromBits(POW_LOG[i]), -1.0);
+  const t1 = step(mode, kd, LN2_HI, f64FromBits(POW_LOG[i + 1]));
   const t2 = t1 + r;
-  const lo1 = step(mode, kd, LN2_LO, f64.fromBits(POW_LOG[i + 2]));
+  const lo1 = step(mode, kd, LN2_LO, f64FromBits(POW_LOG[i + 2]));
   const lo2 = t1 - t2 + r;
   const ar = A0 * r;
   const ar2 = r * ar;
@@ -239,7 +240,7 @@ function libmPow(x: f64, y: f64, mode: i64): f64 {
 // ±exp(x + xtail) (the sign from `signBias`), |xtail| tiny next to |x|.
 @inline("always")
 function expTail(x: f64, xtail: f64, signBias: u64, mode: i64): f64 {
-  const abstop = (x.toBits() >> 52) & 0x7ff;
+  const abstop = (f64Bits(x) >> 52) & 0x7ff;
   let edge = false;
   if (abstop < 0x3c9 || abstop >= 0x408) {
     if (abstop < 0x3c9) {
@@ -249,7 +250,7 @@ function expTail(x: f64, xtail: f64, signBias: u64, mode: i64): f64 {
     }
     if (abstop >= 0x409) {
       // |x| >= 1024: overflow or underflow.
-      if ((x.toBits() >> 63) != 0) {
+      if ((f64Bits(x) >> 63) != 0) {
         return signBias != 0 ? -0.0 : 0.0;
       }
       return signBias != 0 ? -Infinity : Infinity;
@@ -259,12 +260,12 @@ function expTail(x: f64, xtail: f64, signBias: u64, mode: i64): f64 {
   }
   // x = k ln2/128 + r, |r| <= ln2/256; 2^(k/128) from the table.
   const kdShifted = step(mode, INV_LN2_N, x, SHIFT);
-  const ki = kdShifted.toBits();
+  const ki = f64Bits(kdShifted);
   const kd = kdShifted - SHIFT;
   const r = step(mode, kd, NEG_LN2_LO_N, step(mode, kd, NEG_LN2_HI_N, x)) + xtail;
   const idx = ((ki & 127) * 2) as usize;
   const top = (ki + signBias) << 45;
-  const tail = f64.fromBits(EXP_TAB[idx]);
+  const tail = f64FromBits(EXP_TAB[idx]);
   const sbits = EXP_TAB[idx + 1] + top;
   const r2 = r * r;
   const tmp = step(
@@ -276,7 +277,7 @@ function expTail(x: f64, xtail: f64, signBias: u64, mode: i64): f64 {
   if (edge) {
     return expEdge(tmp, sbits, ki, mode);
   }
-  const scale = f64.fromBits(sbits);
+  const scale = f64FromBits(sbits);
   return step(mode, scale, tmp, scale);
 }
 
@@ -286,12 +287,12 @@ function expTail(x: f64, xtail: f64, signBias: u64, mode: i64): f64 {
 function expEdge(tmp: f64, sbits: u64, ki: u64, mode: i64): f64 {
   if ((ki & 0x80000000) == 0) {
     // k > 0: the result times 2^-1009, then 2^1009.
-    const scale = f64.fromBits(sbits - ((1009 as u64) << 52));
-    return step(mode, scale, tmp, scale) * f64.fromBits((2032 as u64) << 52);
+    const scale = f64FromBits(sbits - ((1009 as u64) << 52));
+    return step(mode, scale, tmp, scale) * f64FromBits((2032 as u64) << 52);
   }
   // k < 0: the result times 2^1022, rounded to the subnormal's precision before scaling back.
   const sb = sbits + ((1022 as u64) << 52);
-  const scale = f64.fromBits(sb);
+  const scale = f64FromBits(sb);
   // One product with two uses: glibc's build does not fuse these two.
   const st = scale * tmp;
   let y = scale + st;
@@ -302,8 +303,8 @@ function expEdge(tmp: f64, sbits: u64, ki: u64, mode: i64): f64 {
     lo = one - hi + y + lo;
     y = hi + lo - one;
     if (y == 0.0) {
-      y = f64.fromBits(sb & 0x8000000000000000);
+      y = f64FromBits(sb & 0x8000000000000000);
     }
   }
-  return f64.fromBits((1 as u64) << 52) * y;
+  return f64FromBits((1 as u64) << 52) * y;
 }

@@ -19,7 +19,7 @@ count() {
 }
 
 build() { # <checkout> <target dir> <source> <exe>
-  VELT_STD="$1/std" VELT_RT_LIB="$2/release/libvelt_rt.a" "$2/release/velt" build --release --backend llvm "$3" -o "$4" >/dev/null
+  VELT_STD="$1/std" VELT_RT_LIB="$2/release/libvelt_support.a" "$2/release/velt" build --release --backend llvm "$3" -o "$4" >/dev/null
 }
 
 rows=$(sed -n '/^function all() {/,/^}/s/.*console.log(\([A-Za-z]*\)()).*/\1/p' "$here/counted_field_args.velt")

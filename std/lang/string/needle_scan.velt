@@ -4,6 +4,7 @@
 // starts. A needle longer than 32 bytes whose candidates keep failing late switches to
 // Two-Way (two_way.velt), so that no search costs more than linear time.
 
+import { clz64, ctz64, popcount64 } from "velt/lang/intrinsics/bits";
 import { inline, noInline, strByteAt } from "velt/lang/intrinsics";
 import { eqAt, sameBytes } from "velt/lang/string/byte_scan";
 import { findTwoWay, rfindTwoWay } from "velt/lang/string/two_way";
@@ -59,7 +60,7 @@ function findBytesLong(s: string, needle: string, m: usize, from: usize, end: us
       if (k >= 0) {
         return k;
       }
-      spent += m * bits.countOnes();
+      spent += m * popcount64(bits);
       if (m > SHORT_NEEDLE && spent > 4 * (i + 32 - from) + 1024) {
         return findTwoWay(s, needle, 0, m, i + 32, end + m, 0);
       }
@@ -90,7 +91,7 @@ function findBytesLong(s: string, needle: string, m: usize, from: usize, end: us
 function firstCandidate(s: string, needle: string, m: usize, at: usize, bits: u64): i64 {
   let left = bits;
   while (left != 0) {
-    const k = at + (left.trailingZeros() as usize);
+    const k = at + (ctz64(left) as usize);
     if (sameBytes(s, k + 1, needle, 1, m - 2)) {
       return k as i64;
     }
@@ -140,7 +141,7 @@ function rfindBytesLong(s: string, needle: string, m: usize, last: usize): i64 {
       if (k >= 0) {
         return k;
       }
-      spent += m * bits.countOnes();
+      spent += m * popcount64(bits);
       if (m > SHORT_NEEDLE && spent > 4 * (last + 1 - at) + 1024) {
         return rfindTwoWay(s, needle, 0, m, at, 0);
       }
@@ -170,7 +171,7 @@ function rfindBytesLong(s: string, needle: string, m: usize, last: usize): i64 {
 function lastCandidate(s: string, needle: string, m: usize, at: usize, bits: u64): i64 {
   let left = bits;
   while (left != 0) {
-    const b = 63 - (left.leadingZeros() as usize);
+    const b = 63 - (clz64(left) as usize);
     const k = at + b;
     if (sameBytes(s, k + 1, needle, 1, m - 2)) {
       return k as i64;

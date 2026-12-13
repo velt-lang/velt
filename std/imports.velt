@@ -102,8 +102,8 @@ export const imports: Imports = {
    * `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
    */
   "#heap-c": {
-    wasi: "./lang/hooks/heap_wasi.velt",
-    js: "./lang/hooks/heap_mimalloc.velt",
+    wasi: "./lang/hooks/heap_wasm.velt",
+    js: "./lang/hooks/heap_wasm.velt",
     "debug-runtime": "./lang/hooks/heap_check.velt",
     default: "./lang/hooks/heap_mimalloc.velt",
   },
@@ -120,10 +120,8 @@ export const imports: Imports = {
     js: "./lang/hooks/heap_check_guard_none.velt",
     default: "./lang/hooks/heap_check_guard_posix.velt",
   },
-  /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
+  /** Blocks as long-lived as a thread: the C library's, which on a JS host has no environment. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
-  /** The memory of stdout's blocks: the C library's, or the runtime's on a JS host. */
-  "#out-mem": { js: "./lang/hooks/out_mem_js.velt", default: "./lang/hooks/out_mem_c.velt" },
   /**
    * stdout and stderr's writer, std's: `#stdout-buffer`: its buffers (one on WebAssembly's one
    * thread), `#stdout-os`: its OS calls (a JS host's glue), `#out-libc`: per C library.

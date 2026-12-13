@@ -1,0 +1,39 @@
+// A closure that changes what it captured, stored in a field of type `any` that a base class
+// declares, through a value of the base class (a parameter, an element), crosses with an object
+// of the subclass sent to another task (#4713): the field is the base class's, whichever class
+// the value is seen as.
+import { channel } from "velt/sync";
+
+class Base {
+  data: any = null;
+}
+
+class Sub extends Base {
+  more = 1;
+}
+
+function put(b: Base, f: any) {
+  b.data = f;
+}
+
+async function main() {
+  let f = 0;
+  const viaParam = () => {
+    f += 1;
+  };
+  const s2 = new Sub();
+  put(s2, viaParam);
+  await channel<Sub>().send(s2);
+
+  let g = 0;
+  const viaElement = () => {
+    g += 1;
+  };
+  const s3 = new Sub();
+  const all: Base[] = [s3];
+  all[0].data = viaElement;
+  await channel<Sub>().send(s3);
+  console.log(f, g);
+}
+
+main();

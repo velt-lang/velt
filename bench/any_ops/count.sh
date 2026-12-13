@@ -2,7 +2,7 @@
 # Instruction counts (cachegrind) of the `any` operator and method loops (#924): hot.ts, and
 # eq.ts (`==` of primitives), eq_num.ts (of numbers), eq_null.ts (`x == null`) and
 # cast_member.ts / cast_member_boxonce.ts (`(c as V).f` on a union) by default.
-#   bench/any_ops/count.sh <release velt> <std dir> <release libvelt_rt.a> [program.ts...]
+#   bench/any_ops/count.sh <release velt> <std dir> <release libvelt_support.a> [program.ts...]
 set -euo pipefail
 velt=$1 std=$2 rt=$3
 shift 3

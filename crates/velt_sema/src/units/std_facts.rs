@@ -51,8 +51,8 @@ pub(crate) fn path_for(key: u64) -> Option<PathBuf> {
 }
 
 /// The facts of all of std, from the modules as `call_sigs` read them (`call_sigs_input`) and
-/// as loaded (`loaded`, which `disk::shaped_by_program` reads), with what the overload rewrite
-/// of a program that adds nothing to std's found (`methods`, `has_overloads`).
+/// as loaded (`loaded`, which `disk::shaped_by_program` reads), with std's overloaded methods,
+/// when it has overloads (`overloads::Rewritten::std_methods`).
 fn of(
     call_sigs_input: &[SourceModule],
     loaded: &[SourceModule],

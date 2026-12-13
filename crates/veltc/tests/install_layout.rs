@@ -13,14 +13,6 @@ const RUNTIME_LIB: &str = if cfg!(windows) {
 } else {
     "libvelt_support.a"
 };
-/// The shared runtime debug builds link: the library (and on Windows its import library).
-const SHARED_RUNTIME: &[&str] = if cfg!(windows) {
-    &["velt_rt_shared.dll", "velt_rt_shared.dll.lib"]
-} else if cfg!(target_os = "macos") {
-    &["libvelt_rt_shared.dylib"]
-} else {
-    &["libvelt_rt_shared.so"]
-};
 const EXE: &str = if cfg!(windows) { "velt.exe" } else { "velt" };
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -52,12 +44,6 @@ fn install(root: &Path) -> Option<PathBuf> {
     }
     std::fs::copy(&built, prefix.join("bin").join(EXE)).unwrap();
     std::fs::copy(&runtime, prefix.join("lib").join(RUNTIME_LIB)).unwrap();
-    for name in SHARED_RUNTIME {
-        let lib = built.parent()?.join(name);
-        if lib.is_file() {
-            std::fs::copy(&lib, prefix.join("lib").join(name)).unwrap();
-        }
-    }
     let share = prefix.join("share").join("velt").join("lldb");
     std::fs::create_dir_all(&share).unwrap();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -81,7 +67,6 @@ fn velt(prefix: &Path, cwd: &Path, home: &Path, args: &[&str]) -> Output {
         .env_remove("VELT_STD")
         .env_remove("VELT_SHARE")
         .env_remove("VELT_RT_LIB")
-        .env_remove("VELT_RT_LINK")
         .env("VELT_REGISTRY", home.join("registry"))
         .env_remove("VELT_LAUNCHER")
         .env_remove("VELT_TOOLCHAIN_SELECTED")
@@ -104,7 +89,6 @@ fn velt_with(
         .env_remove("VELT_STD")
         .env_remove("VELT_SHARE")
         .env_remove("VELT_RT_LIB")
-        .env_remove("VELT_RT_LINK")
         .env_remove("VELT_BUILD_CACHE")
         .env_remove("VELT_PREBUILT_HOOKS")
         .env_remove("VELT_STD_OBJECT_FILL")
@@ -307,13 +291,6 @@ fn installed_prefix_runs_doctor_and_programs() {
         !o.status.success() && err.contains("is run by the velt launcher"),
         "{err}"
     );
-    if prefix.join("lib").join(SHARED_RUNTIME[0]).is_file() {
-        let shared = prefix.join("lib").join(SHARED_RUNTIME.last().unwrap());
-        assert!(
-            report.contains(&shared.display().to_string()),
-            "shared runtime not from the prefix:\n{report}"
-        );
-    }
 
     std::fs::write(
         work.join("hello.velt"),

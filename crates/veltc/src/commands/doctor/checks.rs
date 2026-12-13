@@ -16,7 +16,6 @@ pub fn environment() -> Vec<Check> {
     vec![
         Check::ok("velt", crate::commands::version::version_line()),
         runtime_lib(&host),
-        shared_runtime_lib(&host),
         std_lib(),
         linker(&host),
         targets(&host),
@@ -88,31 +87,6 @@ fn runtime_lib(host: &str) -> Check {
                 "an installed toolchain keeps it in <prefix>/lib/{} next to <prefix>/bin/velt; \
                  reinstall, or set $VELT_RT_LIB",
                 velt_link::runtime_lib_name(host)
-            ),
-        ),
-    }
-}
-
-/// The shared runtime is optional: without it debug builds link the static one, only slower.
-fn shared_runtime_lib(host: &str) -> Check {
-    const LABEL: &str = "shared runtime";
-    match velt_link::find_shared_runtime_lib(host) {
-        Some(path) => Check::ok(LABEL, format!("{} (debug builds)", path.display())),
-        None if std::env::var_os("VELT_RT_LINK").is_some_and(|v| v == "static")
-            || std::env::var_os("VELT_RT_LIB").is_some_and(|v| !v.is_empty()) =>
-        {
-            Check::ok(LABEL, "not used ($VELT_RT_LINK=static or $VELT_RT_LIB is set)")
-        }
-        None => Check::bad(
-            LABEL,
-            Status::Warn,
-            "not found: debug builds link the static runtime (slower)",
-            format!(
-                "an installed toolchain keeps it in <prefix>/lib/{} (`cargo build -p velt_rt_shared` \
-                 in a checkout)",
-                velt_link::shared_runtime_lib_name(
-                    velt_link::TargetOs::from_triple(host).unwrap_or_else(velt_link::TargetOs::host)
-                )
             ),
         ),
     }

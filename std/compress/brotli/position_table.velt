@@ -131,7 +131,7 @@ export class PositionTable extends MetaBlock {
     let p = from;
     if (this.stream) {
       while (p < fast) {
-        const h = (word(d, p) << shift).wrappingMul(multiplier) >> drop;
+        const h = (word(d, p) << shift) * multiplier >> drop;
         if (!this.used(h)) {
           this.firstUse(h, base + p);
         }
@@ -140,7 +140,7 @@ export class PositionTable extends MetaBlock {
       }
     } else if (wayBits <= 2) {
       while (p < fast) {
-        const h = (word(d, p) << shift).wrappingMul(multiplier) >> drop;
+        const h = (word(d, p) << shift) * multiplier >> drop;
         const abs = (base + p) as u64;
         put32(table, ((h << wayBits) + ((abs >> 3) & mask)) * 4, abs & MASK32);
         p++;
@@ -148,7 +148,7 @@ export class PositionTable extends MetaBlock {
     } else {
       const num = this.num;
       while (p < fast) {
-        const h = (word(d, p) << shift).wrappingMul(multiplier) >> drop;
+        const h = (word(d, p) << shift) * multiplier >> drop;
         const n = num[h as i64] as u64;
         num[h as i64] = ((n + 1) & 255) as u8;
         put32(table, ((h << wayBits) + (n & mask)) * 4, ((base + p) as u64) & MASK32);
@@ -156,7 +156,7 @@ export class PositionTable extends MetaBlock {
       }
     }
     while (p < to) {
-      const h = (this.key(p) << shift).wrappingMul(multiplier) >> drop;
+      const h = (this.key(p) << shift) * multiplier >> drop;
       if (this.stream && !this.used(h)) {
         this.firstUse(h, base + p);
       }

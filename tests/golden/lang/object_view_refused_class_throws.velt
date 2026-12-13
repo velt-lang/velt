@@ -1,0 +1,13 @@
+// A class's accessor that may throw refuses a view of the instance, as a literal's does.
+class T {
+  private n = 1;
+  get v(): number { if (this.n > 5) { throw new Error("big"); } return this.n; }
+  set v(x: number) { if (x < 0) { throw new Error("neg"); } this.n = x; }
+}
+const t = new T();
+const m = t as unknown as { v: number };
+try { m.v = -1; } catch (e) { console.log("caught", (e as Error).message); }
+m.v = 9;
+try { console.log(m.v); } catch (e) { console.log("caught get", (e as Error).message); }
+m.v = 2;
+console.log("end", m.v);

@@ -1,0 +1,15 @@
+/fine0 /31
+7
+/f
+fetcher TypeError
+1s
+caught TypeError
+quiet ab
+quiet abcdef
+quiet http://h/p
+short ab
+limit 3
+limit 3
+other TypeError
+other TypeError
+/p

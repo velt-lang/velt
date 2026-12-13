@@ -26,6 +26,7 @@
 //! written is just not cached.
 
 mod files;
+mod index;
 mod pack;
 
 use std::collections::HashMap;

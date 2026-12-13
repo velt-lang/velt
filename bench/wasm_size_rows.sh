@@ -33,9 +33,9 @@ runtime() {
   local dir prof flag=()
   dir=$(target_dir "$1") prof=$(profile "$1")
   [ "$prof" = release ] && flag=(--release)
-  (cd "$(dirname "$2")" && CARGO_TARGET_DIR=$dir cargo build -q "${flag[@]}" -p velt_rt_wasm \
+  (cd "$(dirname "$2")" && CARGO_TARGET_DIR=$dir cargo build -q "${flag[@]}" -p velt_support \
     --target "$3")
-  echo "$dir/$3/$prof/libvelt_rt_wasm.a"
+  echo "$dir/$3/$prof/libvelt_support.a"
 }
 
 # size <velt> <std> <target> <mode flag or empty> <program> <out dir>: the module's size.
@@ -65,7 +65,7 @@ for t in "${targets[@]}"; do
   done
 done
 echo
-echo "| libvelt_rt_wasm.a | base | head | Δ |"
+echo "| libvelt_support.a | base | head | Δ |"
 echo "|---|---:|---:|---:|"
 for l in "${libs[@]}"; do
   set -- $l

@@ -3,6 +3,7 @@
 // are compared and their lanes taken as the bits of a word, which the words of the other offsets
 // and tuples are combined with: the same places as the sixteen-byte steps, in half the steps.
 
+import { ctz64 } from "velt/lang/intrinsics/bits";
 import { inline, strLoadU8x16 } from "velt/lang/intrinsics";
 import { Avx2 } from "velt/arch/x86/avx2";
 import { Vector256 } from "velt/arch/x86/vector256";
@@ -235,7 +236,7 @@ function wide32(
       bits = (tail >> skip) << skip;
     }
     while (bits != 0) {
-      const p = at + (bits.trailingZeros() as usize);
+      const p = at + (ctz64(bits) as usize);
       const floor = m != null ? m.floor : 0;
       const into = m != null ? m.found : null;
       const found = hitIn(m, hit(prog, into, floor, s, p, len, mode));

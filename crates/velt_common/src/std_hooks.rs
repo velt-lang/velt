@@ -85,6 +85,8 @@ mod stdout_hooks;
 mod inspect_hooks;
 #[macro_use]
 mod ffi_hooks;
+#[macro_use]
+mod fault_variant_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
 /// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
@@ -92,7 +94,7 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_ffi_hooks! {
+with_fault_variant_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -445,16 +447,16 @@ with_ffi_hooks! {
     /// `velt_rt_await_tick`'s: `(cx)`, the ticket; then `velt_rt_await_ready`'s: `(ticket, cx)`.
     sched_await_tick => lang_hooks_sched, "schedAwaitTick", sig((usize) -> u64), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
-    /// `velt_rt_microtask`'s (std/prelude/promise.velt's extern): the heap future.
+    /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
-    /// `velt_rt_latch_new`'s, `_free`'s, `_open`'s and `_wait`'s (std/lang/promise/settle.velt's
+    /// `velt_sched_latch_new`'s, `_free`'s, `_open`'s and `_wait`'s (std/lang/promise/settle.velt's
     /// externs): a latch is its address; a wait is a heap future.
     sched_latch_new => lang_hooks_sched, "schedLatchNew", sig(() -> u64), lowered, prebuilt;
     sched_latch_free => lang_hooks_sched, "schedLatchFree", sig((u64) -> void), lowered, prebuilt;
     sched_latch_open => lang_hooks_sched, "schedLatchOpen", sig((u64) -> void), lowered, prebuilt;
     sched_latch_wait => lang_hooks_sched, "schedLatchWait", sig((u64) -> usize), lowered, prebuilt;
-    /// The process lifetime's: `velt_rt_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
-    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (on
+    /// The process lifetime's: `velt_sched_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
+    /// `velt_sched_timer_unref_due`'s (a heap future), and where the top-level `await` waits (on
     /// every target; velt_vir `async_fn/suspend.rs`).
     sched_keep_alive_acquire => lang_hooks_sched, "schedKeepAliveAcquire", sig(() -> void), lowered, prebuilt;
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered, prebuilt;
@@ -465,8 +467,8 @@ with_ffi_hooks! {
     /// `velt_rt_spawn_target`'s (`(worker)`: the next spawn is pinned to that worker).
     sched_spawn_fut => lang_hooks_sched_spawn, "schedSpawnFut", sig((usize, u64, usize, bool) -> usize), lowered, prebuilt;
     sched_pinned => lang_hooks_sched, "schedPinned", sig((i64) -> void), lowered, prebuilt;
-    /// `velt_rt_sleep`'s: `(ms)`, a heap future; then the Node timer order's `velt_rt_timer_new`,
-    /// `_turn`, `_again`, `_clear`, `_free`, then `velt_rt_uncaught_now`.
+    /// `velt_rt_sleep`'s: `(ms)`, a heap future; then the Node timer order's `velt_sched_timer_new`,
+    /// `_turn`, `_again`, `_clear`, `_free`, then `velt_sched_uncaught_now`.
     sched_sleep => lang_hooks_sched, "schedSleep", sig((i64) -> usize), lowered, prebuilt;
     sched_timer_new => lang_hooks_sched, "schedTimerNew", sig((i64) -> u64), lowered, prebuilt;
     sched_timer_turn => lang_hooks_sched, "schedTimerTurn", sig((u64, u64) -> usize), lowered, prebuilt;
@@ -474,7 +476,7 @@ with_ffi_hooks! {
     sched_timer_clear => lang_hooks_sched, "schedTimerClear", sig((u64) -> void), lowered, prebuilt;
     sched_timer_free => lang_hooks_sched, "schedTimerFree", sig((u64) -> void), lowered, prebuilt;
     sched_uncaught_now => lang_hooks_sched, "schedUncaughtNow", sig(() -> void), lowered, prebuilt;
-    /// `velt_rt_task_id`'s (std/lang/promise/settle.velt's extern): the id of the task being
+    /// `velt_sched_task_id`'s (std/lang/promise/settle.velt's extern): the id of the task being
     /// polled, 0 outside a task.
     sched_task_id => lang_hooks_sched, "schedTaskId", sig(() -> u64), lowered, prebuilt;
     // sched_cells.velt: the debug cell check under the executor in Velt (debug builds).
@@ -497,21 +499,21 @@ with_ffi_hooks! {
     /// Has this program's worker a reactor (an OS the executor's I/O supports)?
     sched_io_supported => lang_hooks_sched_io, "supported", sig(() -> bool);
     /// The `std-scheduler` variant of `#net-dns`'s resolver (std/net/dns/lookup_sched.velt).
-    sched_dns_lookup => net_dns_lookup_sched, "velt_rt_dns_lookup", sig(async (move string) -> IoResult([string]));
+    sched_dns_lookup => net_dns_lookup_sched, "dnsLookup", sig(async (move string) -> IoResult([string]));
     // The child processes on the executor's reactor (std/process/child/child_reactor.velt), which
-    // the `std-scheduler` variant of `#child-rt` calls by role, each the twin of the runtime's
-    // function of its name (std/process/child/rt.velt).
-    sched_child_spawn => process_child_reactor, "velt_rt_child_spawn", sig((&CommandSpec) -> IoResult(u64));
-    sched_child_pid => process_child_reactor, "velt_rt_child_pid", sig((u64) -> u32);
-    sched_child_exit_code => process_child_reactor, "velt_rt_child_exit_code", sig((u64) -> i64);
-    sched_child_wait => process_child_reactor, "velt_rt_child_wait", sig(async (u64) -> IoResult(i32));
-    sched_child_kill => process_child_reactor, "velt_rt_child_kill", sig((u64, i32) -> IoStatus);
-    sched_child_close => process_child_reactor, "velt_rt_child_close", sig((u64) -> void);
-    sched_child_read => process_child_reactor, "velt_rt_child_read", sig(async (u64, u32, u64) -> IoResult([u8]));
-    sched_child_read_string => process_child_reactor, "velt_rt_child_read_string", sig(async (u64, u32, u64) -> IoResult(string));
-    sched_child_write => process_child_reactor, "velt_rt_child_write", sig(async (u64, move string) -> IoStatus);
-    sched_child_close_stdin => process_child_reactor, "velt_rt_child_close_stdin", sig(async (u64) -> IoStatus);
-    sched_child_output => process_child_reactor, "velt_rt_child_output", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
+    // the `std-scheduler` variant of `#child-rt` calls by role, each the twin of the default
+    // variant's function of its name (std/process/child/rt.velt).
+    sched_child_spawn => process_child_reactor, "childSpawn", sig((&CommandSpec) -> IoResult(u64));
+    sched_child_pid => process_child_reactor, "childPid", sig((u64) -> u32);
+    sched_child_exit_code => process_child_reactor, "childExitCode", sig((u64) -> i64);
+    sched_child_wait => process_child_reactor, "childWait", sig(async (u64) -> IoResult(i32));
+    sched_child_kill => process_child_reactor, "childKill", sig((u64, i32) -> IoStatus);
+    sched_child_close => process_child_reactor, "childClose", sig((u64) -> void);
+    sched_child_read => process_child_reactor, "childRead", sig(async (u64, u32, u64) -> IoResult([u8]));
+    sched_child_read_string => process_child_reactor, "childReadString", sig(async (u64, u32, u64) -> IoResult(string));
+    sched_child_write => process_child_reactor, "childWrite", sig(async (u64, move string) -> IoStatus);
+    sched_child_close_stdin => process_child_reactor, "childCloseStdin", sig(async (u64) -> IoStatus);
+    sched_child_output => process_child_reactor, "childOutput", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
     /// The exit after an uncaught error's report (`endProcess(code)` there): `(code)`.
     sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered, prebuilt;
     /// Before a spawned task's root reports its uncaught error (`velt_vir` `async_fn/value.rs`):
@@ -784,9 +786,11 @@ mod scheduler;
 pub use scheduler::{std_scheduler, SCHEDULER_ENV, SCHED_EXTERNS, SCHED_UNREF_DUE};
 mod lookup;
 pub use lookup::{find, is_lowered};
+mod fault_variants;
 mod on_demand;
 pub mod prebuilt;
 mod text_faults;
+pub use fault_variants::{fault_variant, FAULT_VARIANTS};
 pub use on_demand::*;
 pub use text_faults::{is_text_fault, TEXT_FAULTS};
 

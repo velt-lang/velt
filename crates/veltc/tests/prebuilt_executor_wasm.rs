@@ -431,10 +431,10 @@ fn a_toolchain_s_executor_object_is_linked() {
     std::fs::copy(&exe, prefix.join("bin").join(exe.file_name().unwrap())).unwrap();
     copy_tree(&repo().join("std"), &prefix.join("std"));
     let runtime =
-        (exe.parent().unwrap().parent().unwrap()).join(format!("{TARGET}/debug/libvelt_rt_wasm.a"));
+        (exe.parent().unwrap().parent().unwrap()).join(format!("{TARGET}/debug/libvelt_support.a"));
     let lib = prefix.join("lib").join(TARGET);
     std::fs::create_dir_all(&lib).unwrap();
-    std::fs::copy(&runtime, lib.join("libvelt_rt_wasm.a")).unwrap();
+    std::fs::copy(&runtime, lib.join("libvelt_support.a")).unwrap();
     let velt = |args: &[&str]| {
         let o = no_window::command(prefix.join("bin").join(exe.file_name().unwrap()))
             .args(args)

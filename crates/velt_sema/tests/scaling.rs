@@ -15,6 +15,8 @@ mod common;
 mod concat_operands;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
+#[path = "scaling/promise_tuples.rs"]
+mod promise_tuples;
 #[path = "scaling/stringify_args.rs"]
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]

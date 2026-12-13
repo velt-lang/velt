@@ -247,9 +247,7 @@ export function unlock(s: usize): void {
 
 /**
  * Moves source `s` (locked) to the reactor of the running task's home worker when it is another's
- * and the source is that task's alone (#2370): registered there first (an edge-triggered registration reports what is there
- * already, so nothing that arrived meanwhile is lost), then taken out of the old one. A
- * listener stays (tasks on every worker may accept on it); so does a source used outside a task.
+ * and the source is that task's alone (#2370; `moveTo`). A listener stays (tasks on every worker may accept on it); so does a source used outside a task.
  *
  * A socket that tasks take turns with (a pool's connection) stays where it is, and the task
  * follows it instead (`join`).
@@ -307,13 +305,27 @@ function join(k: usize, s: usize): void {
   }
 }
 
+/**
+ * Moves source `s` (locked) from the reactor of I/O block `ob` to `hb`'s: taken out of the old one
+ * first, then registered with the new one, whose registration reports what is there already (an
+ * edge-triggered epoll or kqueue registration, a first AFD poll), so nothing that arrived
+ * meanwhile is lost. Never in both at once: on Windows, data that comes while two reactors' polls
+ * wait on one socket completes only one of them (#4793), and the old one's, taken out next, would
+ * keep the news from the new one's, whose poll then waits on with the bytes there. When the new
+ * reactor refuses it, the source goes back to the old one (failing that, the error is the
+ * socket's, as `rearm`'s).
+ */
 @noInline
 function moveTo(s: usize, ob: usize, hb: usize): void {
   const fd = m.ld(s + io.S_FD) as i32;
+  const from = m.ld(ob + io.IO_REACTOR);
+  r.del(from, fd);
   if (r.add(m.ld(hb + io.IO_REACTOR), fd, io.tagOf(s)) !== 0) {
+    if (r.add(from, fd, io.tagOf(s)) !== 0 && m.ld32(s + io.S_ERR) === 0) {
+      m.st32(s + io.S_ERR, r.errno() as u32);
+    }
     return;
   }
-  r.del(m.ld(ob + io.IO_REACTOR), fd);
   m.st(s + io.S_IOB, hb);
   m.inc(hb + io.IO_LIVE);
   m.dec(ob + io.IO_LIVE);

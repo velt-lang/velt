@@ -208,7 +208,7 @@ function closePipes(rec: usize): void {
   closePipe(rec, C_ERR);
 }
 
-export function velt_rt_child_spawn(spec: CommandSpec): IoResult<u64> {
+export function childSpawn(spec: CommandSpec): IoResult<u64> {
   const got = startChild(spec, spec.stdio);
   if (got.code !== 0) {
     return fs.failed({ code: got.code, message: got.message }, 0);
@@ -226,7 +226,7 @@ export function velt_rt_child_spawn(spec: CommandSpec): IoResult<u64> {
   return fs.value(tb.handleOf(s));
 }
 
-export function velt_rt_child_pid(c: u64): u32 {
+export function childPid(c: u64): u32 {
   const rec = acquire(c);
   if (rec === 0) {
     return 0;
@@ -236,7 +236,7 @@ export function velt_rt_child_pid(c: u64): u32 {
   return pid;
 }
 
-export function velt_rt_child_exit_code(c: u64): i64 {
+export function childExitCode(c: u64): i64 {
   const rec = acquire(c);
   if (rec === 0) {
     return -1;
@@ -247,7 +247,7 @@ export function velt_rt_child_exit_code(c: u64): i64 {
   return st === RUNNING || st === LOST ? -1 : st as i64;
 }
 
-export async function velt_rt_child_wait(c: u64): Promise<IoResult<i32>> {
+export async function childWait(c: u64): Promise<IoResult<i32>> {
   const rec = acquire(c);
   if (rec === 0) {
     return fs.failed(fs.closed(), 0);
@@ -261,7 +261,7 @@ export async function velt_rt_child_wait(c: u64): Promise<IoResult<i32>> {
   return fs.value(st as i32);
 }
 
-export function velt_rt_child_kill(c: u64, signal: i32): IoStatus {
+export function childKill(c: u64, signal: i32): IoStatus {
   const rec = acquire(c);
   if (rec === 0) {
     return fs.closed();
@@ -290,7 +290,7 @@ export function velt_rt_child_kill(c: u64, signal: i32): IoStatus {
   return st;
 }
 
-export function velt_rt_child_close(c: u64) {
+export function childClose(c: u64) {
   if (!tb.ours(c)) {
     return;
   }
@@ -324,7 +324,7 @@ function streamOf(c: u64, which: u32): IoResult<usize> {
   return fs.value(p);
 }
 
-export async function velt_rt_child_read(c: u64, which: u32, max: u64): Promise<IoResult<u8[]>> {
+export async function childRead(c: u64, which: u32, max: u64): Promise<IoResult<u8[]>> {
   const p = streamOf(c, which === 2 ? 2 : 1);
   if (p.code !== 0) {
     return fs.failed({ code: p.code, message: p.message }, []);
@@ -332,11 +332,7 @@ export async function velt_rt_child_read(c: u64, which: u32, max: u64): Promise<
   return await pw.read(p.value, max);
 }
 
-export async function velt_rt_child_read_string(
-  c: u64,
-  which: u32,
-  max: u64,
-): Promise<IoResult<string>> {
+export async function childReadString(c: u64, which: u32, max: u64): Promise<IoResult<string>> {
   const p = streamOf(c, which === 2 ? 2 : 1);
   if (p.code !== 0) {
     return fs.failed({ code: p.code, message: p.message }, "");
@@ -344,7 +340,7 @@ export async function velt_rt_child_read_string(
   return await pw.readString(p.value, max);
 }
 
-export async function velt_rt_child_write(c: u64, data: string): Promise<IoStatus> {
+export async function childWrite(c: u64, data: string): Promise<IoStatus> {
   const p = streamOf(c, 0);
   if (p.code !== 0) {
     return { code: p.code, message: p.message };
@@ -352,7 +348,7 @@ export async function velt_rt_child_write(c: u64, data: string): Promise<IoStatu
   return await pw.write(p.value, utf8Encode(data));
 }
 
-export async function velt_rt_child_close_stdin(c: u64): Promise<IoStatus> {
+export async function childCloseStdin(c: u64): Promise<IoStatus> {
   const rec = acquire(c);
   if (rec === 0) {
     return fs.closed();
@@ -367,10 +363,7 @@ async function feed(p: usize, input: u8[]): Promise<void> {
   const st = await pw.write(p, input);
 }
 
-export async function velt_rt_child_output(
-  spec: CommandSpec,
-  input: string,
-): Promise<IoResult<RawOutput>> {
+export async function childOutput(spec: CommandSpec, input: string): Promise<IoResult<RawOutput>> {
   const none: RawOutput = { code: 0, stdout: "", stderr: "" };
   // Stdin is a pipe only when there is input; the child reads end of stream otherwise.
   const modes: u32 = (input == "" ? 2 : 1) | (1 << 2) | (1 << 4);

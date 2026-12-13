@@ -8,6 +8,7 @@
 // strings it is handed (velt_opt `map_probe`, velt_vir `math::effects`). LLVM's code
 // (velt_codegen_llvm `string_compare.rs`) writes the order against a one-byte literal inline.
 
+import { ctz64 } from "velt/lang/intrinsics/bits";
 import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 import { wordAt } from "velt/lang/hooks/str_key";
 
@@ -44,7 +45,7 @@ export function strCompare(a: string, b: string): i32 {
     // SAFETY: bytes `at` to `at + 7` of both, which have at least `n` bytes.
     const d = unsafe { wordAt(pa + at) } ^ unsafe { wordAt(pb + at) };
     if (d != 0) {
-      return orderAt(pa, na, pb, nb, at + ((d.trailingZeros() as usize) >> 3));
+      return orderAt(pa, na, pb, nb, at + ((ctz64(d) as usize) >> 3));
     }
     i += 8;
   }
