@@ -4,13 +4,7 @@
 import { describe, expect, it } from "velt/test";
 import * as m from "velt/lang/hooks/sched_mem";
 import { HandleClosed } from "./handle_closed";
-import {
-  handleBlock,
-  handleClose,
-  handleEnter,
-  handleLeave,
-  NativeHandle,
-} from "./native_handle";
+import { handleBlock, handleClose, handleEnter, handleLeave, NativeHandle } from "./native_handle";
 import { Ptr } from "./ptr";
 
 /** A pointer nobody reads. */

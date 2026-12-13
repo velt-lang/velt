@@ -1,0 +1,8 @@
+main.velt:21:13: error: `NativeHandle<u8>` can't be passed for a `Ptr<i32>`: the handle's pointer is a `Ptr<u8>`
+  = note: a `NativeHandle<T>` passes only as the argument of a C function's `Ptr<T>` parameter, entered for the call; `handle.use(p => …)` lends its pointer to other code
+
+main.velt:22:17: error: `NativeHandle<u8>` can't be passed for a `Ptr<u8>`: here it is a value of its own, not a pointer
+  = note: a `NativeHandle<T>` passes only as the argument of a C function's `Ptr<T>` parameter, entered for the call; `handle.use(p => …)` lends its pointer to other code
+
+main.velt:24:10: error: `NativeHandle<u8>` can't be passed for a `Ptr<u8>`: here it is a value of its own, not a pointer
+  = note: a `NativeHandle<T>` passes only as the argument of a C function's `Ptr<T>` parameter, entered for the call; `handle.use(p => …)` lends its pointer to other code

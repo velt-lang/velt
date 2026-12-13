@@ -16,7 +16,9 @@ function block(name: string, n: usize): NativeHandle<u8> {
   const p = unsafe { malloc(n) }!;
   return new NativeHandle<u8>(p, (q) => {
     // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
-    unsafe { free(q) };
+    unsafe {
+      free(q);
+    }
     console.log(`released ${name}`);
   });
 }
@@ -47,7 +49,9 @@ function main() {
   }
   try {
     // SAFETY: as above.
-    unsafe { h.use((p) => Ptr.read(p, 0)) };
+    unsafe {
+      h.use((p) => Ptr.read(p, 0));
+    }
   } catch (e) {
     console.log(e instanceof HandleClosed);
   }

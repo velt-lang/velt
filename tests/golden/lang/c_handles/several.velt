@@ -17,13 +17,16 @@ function block(name: string, n: usize): NativeHandle<u8> {
   const p = unsafe { malloc(n) }!;
   return new NativeHandle<u8>(p, (q) => {
     // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
-    unsafe { free(q) };
+    unsafe {
+      free(q);
+    }
     console.log(`released ${name}`);
   });
 }
 
 /** The number of the next argument, counting the arguments evaluated. */
 let evaluated = 0;
+
 function count(n: usize): usize {
   evaluated++;
   return n;
@@ -42,13 +45,17 @@ function main() {
   b.dispose();
   try {
     // SAFETY: as above; `b` is closed, so the call is not made.
-    unsafe { memcpy(a, b, count(8)) };
+    unsafe {
+      memcpy(a, b, count(8));
+    }
   } catch (e) {
     console.log(e instanceof HandleClosed, evaluated);
   }
   try {
     // SAFETY: as above.
-    unsafe { memcpy(b, a, count(8)) };
+    unsafe {
+      memcpy(b, a, count(8));
+    }
   } catch (e) {
     console.log(e instanceof HandleClosed, evaluated);
   }
