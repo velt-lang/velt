@@ -15,6 +15,7 @@ import { listen, connect } from "velt/net";
 import { tmpdir } from "velt/os";
 import { dirname, join } from "velt/path";
 import { afterAll } from "velt/test";
+import { fromHost } from "vpm";
 import { addUser } from "../src/users";
 import { readOwners } from "../src/owners";
 import { RegistryServer } from "../src/registry_server";
@@ -37,7 +38,8 @@ afterAll(() => {
 
 /** A new, empty directory, removed after the file's last test. */
 export function tempDir(): string {
-  const dir = join(tmpdir(), `velt-registry-${process.pid}-${Date.now()}-${made.length}`);
+  // With `/` on Windows too, as every path the package manager is given.
+  const dir = join(fromHost(tmpdir()), `velt-registry-${process.pid}-${Date.now()}-${made.length}`);
   mkdirSync(dir, { recursive: true });
   made.push(dir);
   return dir;

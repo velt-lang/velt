@@ -9,6 +9,7 @@ import { afterAll, expect } from "velt/test";
 import { Crc32 } from "../../src/extract/crc32";
 import { readTree } from "../../src/extract/extract";
 import { ExtractError } from "../../src/extract/extract_error";
+import { fromHost } from "../../src/files/paths";
 import { Limits } from "../../src/extract/limits";
 import { discardTree } from "../../src/toolchain/read_only";
 
@@ -294,7 +295,8 @@ afterAll(() => {
 
 /** A new, empty directory, removed after the file's last test. */
 export function tempDir(): string {
-  const dir = join(tmpdir(), `velt-vpm-${process.pid}-${Date.now()}-${made.length}`);
+  // With `/` on Windows too, as every path the package manager is given (src/files/paths.velt).
+  const dir = join(fromHost(tmpdir()), `velt-vpm-${process.pid}-${Date.now()}-${made.length}`);
   mkdirSync(dir, { recursive: true });
   made.push(dir);
   return dir;

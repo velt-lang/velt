@@ -3,7 +3,7 @@
 // failure is kept in a file next to the cache with its time and why; the builds after it fall back at once,
 // until it is `RETRY_AFTER` old, `velt doctor` takes it back, or a download succeeds.
 
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "velt/fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "velt/fs";
 import { join } from "velt/path";
 
 /** Seconds a failed download is remembered. */
@@ -53,7 +53,7 @@ export function remember(dir: string, now: i64, why: string): void {
 export function forget(dir: string, now: i64): string | null {
   const failure = kept(dir, now);
   try {
-    unlinkSync(join(dir, STAMP));
+    rmSync(join(dir, STAMP));
   } catch (e) {
     // None there, or it stays until it is old.
   }

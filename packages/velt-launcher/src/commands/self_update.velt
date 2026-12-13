@@ -1,23 +1,14 @@
 // velt-launcher: `velt toolchain self-update`.
 
 import { Version } from "registry-core";
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  openSync,
-  readFileBytesSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeSync,
-} from "velt/fs";
+import { existsSync, readFileBytesSync, realpathSync, renameSync, rmSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { execSync } from "velt/process/child";
 import {
   EXE_SUFFIX,
   exitStatus,
+  FileHandle,
   isFile,
   makeExecutable,
   Root,
@@ -143,15 +134,12 @@ function copyProgram(from: string, to: string): void throws VpmError {
     throw new VpmError(`cannot copy ${from}: ${(e as Error).message}`);
   }
   try {
-    const fd = openSync(to, "w");
+    const file = FileHandle.open(to, "replace");
     try {
-      let at = 0;
-      while (at < bytes.length) {
-        at += writeSync(fd, bytes, at);
-      }
-      fsyncSync(fd);
+      file.writeAll(bytes);
+      file.sync();
     } finally {
-      closeSync(fd);
+      file.close();
     }
   } catch (e) {
     throw new VpmError(`cannot write ${to}: ${(e as Error).message}`);
