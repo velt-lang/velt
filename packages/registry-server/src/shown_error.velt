@@ -1,0 +1,12 @@
+// registry-server (internal): what a client hears of a failure on the server's disk.
+
+import { StoreError } from "registry-core";
+
+/**
+ * The error to answer (500) for `e`, thrown while working in the registry directory `root`: its
+ * message, with paths relative to the registry, as where that is on the server is nobody's business.
+ */
+export function shownError(root: string, e: unknown): StoreError {
+  const message = e instanceof Error ? e.message : "the registry failed";
+  return new StoreError(message.replaceAll(`${root}/`, "").replaceAll(root, "the registry"));
+}

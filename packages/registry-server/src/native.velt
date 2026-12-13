@@ -1,0 +1,178 @@
+// registry-server (internal): `GET` and `PUT /api/v1/<name>/<version>/native/<target>`, the prebuilt C
+// libraries of a published version, one bundle for each target. registry-core's `Registry` doesn't
+// serve them. A bundle is checked before anything of it is written: its checksum, that it says it is
+// this package's, version's and target's, and that it has only files a bundle may have. One that is
+// published is never replaced.
+
+import {
+  ArchiveEntry,
+  ArchiveError,
+  archiveAnswer,
+  authorize,
+  isValidDependencyName,
+  NATIVE_TARGETS,
+  publishPathProblem,
+  readArchive,
+  Refusal,
+  refusedAnswer,
+  RegistryLimits,
+  textAnswer,
+  uploadBody,
+  Version,
+} from "registry-core";
+import {
+  isDirectory,
+  lockRegistry,
+  metaOf,
+  openBundleArchive,
+  pack,
+  placeFiles,
+  readBundle,
+  VpmError,
+} from "vpm";
+import { callerNow } from "./folder_auth";
+import { nativeDir } from "./layout";
+import { shownError } from "./shown_error";
+import { storedPackage } from "./stored_package";
+import { writeIndex } from "./write_package";
+
+/** Which library a request is about. */
+export type NativeId = { name: string; version: string; target: string };
+
+type Bundle = { entries: ArchiveEntry[]; checksum: string; abi: i64 };
+
+/** Throws the 400 for a name that can't be part of a path, or a target no library is built for. */
+function checkId(id: NativeId): void throws Refusal {
+  if (
+    !isValidDependencyName(id.name) ||
+    !Version.isValid(id.version) ||
+    !NATIVE_TARGETS.includes(id.target)
+  ) {
+    throw new Refusal(400, "invalid package name, version or target");
+  }
+}
+
+/** Throws the refusal unless the sender of `authorization` may change package `name` now. */
+function checkWriter(root: string, authorization: string | null, name: string): void {
+  const caller = callerNow(root, authorization);
+  if (caller.refused) {
+    throw new Refusal(
+      401,
+      "a valid `Authorization: Bearer <token>` is required (your registry user's token)",
+    );
+  }
+  authorize(storedPackage(root, name), name, caller);
+}
+
+/** The bundle in `body`, whose checksum the request says is `checksum`, once it is `id`'s. */
+function checkedBundle(
+  id: NativeId,
+  body: u8[],
+  checksum: string,
+  limits: RegistryLimits,
+): Bundle throws Refusal {
+  try {
+    // What a client couldn't unpack as it was sent is refused as in a package (one path twice, two
+    // that are one file on Windows), and so is more than a server should be made to write.
+    const all = readArchive(body, (path: string): bool => true, limits.maxEntries);
+    const entries = openBundleArchive(body, checksum, id, "the upload");
+    const problem = publishPathProblem(all);
+    if (problem != null) {
+      throw new Refusal(400, problem);
+    }
+    return { entries, checksum, abi: metaOf(entries, "the upload").abi };
+  } catch (e) {
+    if (e instanceof VpmError || e instanceof ArchiveError) {
+      throw new Refusal(400, e.message);
+    }
+    throw e;
+  }
+}
+
+/** Adds `bundle` to the published version `id` names. The caller holds the lock. */
+function store(root: string, id: NativeId, bundle: Bundle): void throws VpmError | Refusal {
+  const { name, version, target } = id;
+  const index = storedPackage(root, name)?.index ?? null;
+  const entry = index?.entry(version) ?? null;
+  if (index == null || entry == null) {
+    throw new Refusal(404, `\`${name}\` ${version} is not published`);
+  }
+  const existing = entry.native.get(target);
+  if (existing == bundle.checksum) {
+    return;
+  }
+  if (existing != null) {
+    throw new Refusal(
+      409,
+      `\`${name}\` ${version} already has a native library for ${target} (published libraries are never replaced; bump \`version\`)`,
+    );
+  }
+  placeFiles(bundle.entries, nativeDir(root, name, version, target));
+  entry.native.set(target, bundle.checksum);
+  const abi = entry.nativeAbi ?? 0;
+  entry.nativeAbi = abi > bundle.abi ? abi : bundle.abi;
+  writeIndex(root, index);
+}
+
+async function upload(
+  root: string,
+  limits: RegistryLimits,
+  req: Request,
+  id: NativeId,
+): Promise<Response> {
+  checkId(id);
+  const authorization = req.headers.get("authorization");
+  // Only an owner gets a body read.
+  checkWriter(root, authorization, id.name);
+  const checksum = req.headers.get("x-velt-checksum");
+  if (checksum == null) {
+    throw new Refusal(400, "missing X-Velt-Checksum");
+  }
+  const body = await uploadBody(req, limits.maxArchiveBytes);
+  const bundle = checkedBundle(id, body, checksum, limits);
+  const lock = await lockRegistry(root);
+  try {
+    // Again, now that nothing can change: the user or the owner may be another since.
+    checkWriter(root, authorization, id.name);
+    store(root, id, bundle);
+  } finally {
+    lock.release();
+  }
+  return textAnswer(
+    201,
+    `published the ${id.target} native library of \`${id.name}\` ${id.version}\n`,
+  );
+}
+
+function download(root: string, id: NativeId): Response {
+  checkId(id);
+  const { name, version, target } = id;
+  const dir = nativeDir(root, name, Version.parse(version).toString(), target);
+  if (!isDirectory(dir)) {
+    throw new Refusal(404, `no ${target} native library for \`${name}\` ${version}`);
+  }
+  return archiveAnswer(pack(readBundle(dir)));
+}
+
+/** Answers the `GET` or `PUT` request `req` for the library `id`. */
+export async function answerNative(
+  root: string,
+  limits: RegistryLimits,
+  req: Request,
+  id: NativeId,
+): Promise<Response> {
+  try {
+    if (req.method == "PUT") {
+      return await upload(root, limits, req, id);
+    }
+    const answer = download(root, id);
+    // As every `GET` of registry-core's: what anyone may read, a page on any site may.
+    answer.headers.set("access-control-allow-origin", "*");
+    return answer;
+  } catch (e) {
+    if (e instanceof Refusal) {
+      return e.status == 400 ? refusedAnswer(e.message) : textAnswer(e.status, e.message);
+    }
+    return textAnswer(500, shownError(root, e).message);
+  }
+}

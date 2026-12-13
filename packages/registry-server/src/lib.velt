@@ -1,0 +1,10 @@
+// registry-server: a package registry server over a registry directory (`velt registry serve`,
+// #4893), and the administrator's changes to its users and owners (`velt registry user` and `velt
+// registry owner`), which may be made while a server runs.
+
+export { checkDir } from "./check_dir";
+export { setOwnerByAdmin } from "./admin";
+export { addUser, isOpen, removeUser, rotateToken, userNames } from "./users";
+export { Removed } from "./owners";
+export { RegistryServer } from "./registry_server";
+export { registryHandler, serveRegistry } from "./serve";

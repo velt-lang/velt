@@ -1,0 +1,199 @@
+// Prebuilt C libraries: who adds one, what it is checked for, and that it is never replaced.
+
+import { ArchiveEntry, contentChecksum, readArchive, RegistryLimits } from "registry-core";
+import { utf8Decode } from "velt/encoding";
+import { connect } from "velt/net";
+import { describe, expect, it } from "velt/test";
+import { libraryFiles, NativeMeta } from "vpm";
+import { rotateToken } from "../src/users";
+import { Answer, file, packageFiles, rawArchive, registryWithLib, TestRegistry } from "./_registry";
+
+const LINUX: string = "x86_64-unknown-linux-gnu";
+const MAC: string = "aarch64-apple-darwin";
+
+/** A bundle of `name` 1.0.0's library `z` for `target`, whose files hold `content`. */
+function bundle(content: string, target: string = LINUX, name: string = "lib"): ArchiveEntry[] {
+  const files = libraryFiles(name, "z", target);
+  const meta = new NativeMeta(name, "1.0.0", target);
+  meta.libraries.set("z", files);
+  return [
+    file("native.json", meta.toJson()),
+    file(files.shared, content),
+    file(files.staticLib ?? "", content),
+  ];
+}
+
+async function add(
+  registry: TestRegistry,
+  entries: ArchiveEntry[],
+  token: string,
+  path: string = `lib/1.0.0/native/${LINUX}`,
+): Promise<Answer, Error> {
+  return await registry.upload(path, rawArchive(entries), contentChecksum(entries), token);
+}
+
+describe("a native library", () => {
+  it("is added to a published version, once for each target", async () => {
+    const { registry, alice } = await registryWithLib();
+    const path = `lib/1.0.0/native/${LINUX}`;
+    const missing = await registry.call("GET", path);
+    expect(missing.status).toBe(404);
+    expect(missing.text).toBe(`no ${LINUX} native library for \`lib\` 1.0.0`);
+    const added = await add(registry, bundle("v1"), alice);
+    expect(added.status).toBe(201);
+    expect(added.text).toBe(`published the ${LINUX} native library of \`lib\` 1.0.0\n`);
+    const sum = contentChecksum(bundle("v1"));
+    expect(registry.read("lib/index.json")).toContain(
+      `"native_abi": 0,\n      "native": {\n        "${LINUX}": "${sum}"\n      }`,
+    );
+    expect(registry.has(`lib/1.0.0.native/${LINUX}/shared/libvelt_c_lib__z.so`)).toBe(true);
+    const got = await registry.call("GET", path);
+    expect(got.type).toBe("application/octet-stream");
+    expect(contentChecksum(readArchive(got.bytes, (p: string): bool => true))).toBe(sum);
+
+    // The same again changes nothing; another one is refused.
+    expect((await add(registry, bundle("v1"), alice)).status).toBe(201);
+    const replaced = await add(registry, bundle("v2"), alice);
+    expect(replaced.status).toBe(409);
+    expect(replaced.text).toBe(
+      `\`lib\` 1.0.0 already has a native library for ${LINUX} (published libraries are never replaced; bump \`version\`)`,
+    );
+    expect(registry.read(`lib/1.0.0.native/${LINUX}/shared/libvelt_c_lib__z.so`)).toBe("v1");
+    const mac = await add(registry, bundle("v1", MAC), alice, `lib/1.0.0/native/${MAC}`);
+    expect(mac.status).toBe(201);
+    // The package's versions are as they were, and a new one can be published.
+    expect((await registry.publish("lib", "1.1.0", alice)).status).toBe(201);
+    expect(registry.read("lib/index.json")).toContain(sum);
+    registry.close();
+  });
+
+  it("is added by an owner only", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    expect((await add(registry, bundle("v1"), "")).status).toBe(401);
+    const denied = await add(registry, bundle("v1"), bob);
+    expect(denied.status).toBe(403);
+    expect(denied.text).toBe("`bob` is not an owner of `lib` (owners: alice)");
+    await rotateToken(registry.root, "alice");
+    expect((await add(registry, bundle("v1"), alice)).status).toBe(401);
+    expect(registry.has("lib/1.0.0.native")).toBe(false);
+    registry.close();
+  });
+
+  it("is refused before it is read, and when its sender's token ends while it is", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    const body = utf8Decode(rawArchive(bundle("v1")));
+    const head = (token: string): string => [
+      `PUT /api/v1/lib/1.0.0/native/${LINUX} HTTP/1.1`,
+      "Host: x",
+      "Connection: close",
+      `Authorization: Bearer ${token}`,
+      `X-Velt-Checksum: ${contentChecksum(bundle("v1"))}`,
+      `Content-Length: ${body.length}`,
+      "\r\n",
+    ].join("\r\n");
+    // None of the body is sent, and the answer comes all the same.
+    const early = await connect(registry.server.address);
+    await early.write(head(bob));
+    expect(await early.readString()).toContain(" 403 ");
+    early.close();
+
+    const late = await connect(registry.server.address);
+    await late.write(`${head(alice)}${body.slice(0, 20)}`);
+    // timing: long enough for the server to check the token and wait for the rest of the body.
+    await sleep(300);
+    await rotateToken(registry.root, "alice");
+    await late.write(body.slice(20));
+    expect(await late.readString()).toContain(" 401 ");
+    late.close();
+    expect(registry.has("lib/1.0.0.native")).toBe(false);
+    registry.close();
+  });
+
+  it("is checked before it is stored", async () => {
+    const { registry, alice } = await registryWithLib();
+    const path = `lib/1.0.0/native/${LINUX}`;
+    const body = rawArchive(bundle("v1"));
+    const refused = async (answer: Answer, message: string) => {
+      expect(answer.status).toBe(400);
+      expect(answer.text).toContain(message);
+      expect(answer.text.includes(registry.root)).toBe(false);
+    };
+    await refused(await registry.call("PUT", path, alice, body), "missing X-Velt-Checksum");
+    await refused(
+      await registry.upload(path, body, "sha256:0", alice),
+      `checksum mismatch for the ${LINUX} native library of \`lib\` 1.0.0 from the upload: expected sha256:0`,
+    );
+    await refused(
+      await add(registry, bundle("v1", MAC), alice),
+      `not of \`lib 1.0.0\` for ${LINUX}`,
+    );
+    await refused(
+      await add(registry, bundle("v1", LINUX, "other"), alice),
+      "is the native library of `other 1.0.0`",
+    );
+    await refused(
+      await add(registry, bundle("v1"), alice, `lib/2.0.0/native/${LINUX}`),
+      "not of `lib 2.0.0`",
+    );
+    await refused(await add(registry, bundle("v1").slice(0, 2), alice), "has no `static/");
+    await refused(await add(registry, bundle("v1").slice(1), alice), "has no native.json");
+    for (const evil of ["../evil", "shared/../../evil", "evil", "shared/a/b", "src/x"]) {
+      await refused(
+        await add(registry, [...bundle("v1"), file(evil, "x")], alice),
+        "archive contains a disallowed path",
+      );
+    }
+    await refused(
+      await add(registry, [...bundle("v1"), file("static/zz", "1"), file("static/zz", "2")], alice),
+      "twice",
+    );
+    await refused(await add(registry, [...bundle("v1"), file("static/zz?", "")], alice), "Windows");
+    await refused(await add(registry, packageFiles("lib", "1.0.0"), alice), "disallowed path");
+    expect(registry.has("lib/1.0.0.native")).toBe(false);
+    registry.close();
+  });
+
+  it("with too many files is refused", async () => {
+    const limits = new RegistryLimits();
+    limits.maxEntries = 2;
+    const registry = await TestRegistry.start(undefined, limits);
+    expect((await registry.publish("lib", "1.0.0")).status).toBe(201);
+    const answer = await add(registry, bundle("v1"), "");
+    expect(answer.status).toBe(400);
+    expect(answer.text).toContain("more than 2 files");
+    expect(registry.has("lib/1.0.0.native")).toBe(false);
+    registry.close();
+  });
+
+  it("is for a published version, a known target and a valid name", async () => {
+    const { registry, alice } = await registryWithLib();
+    const entries = bundle("v1", LINUX, "nope");
+    const unpublished = await add(registry, entries, alice, `nope/1.0.0/native/${LINUX}`);
+    expect(unpublished.status).toBe(404);
+    expect(unpublished.text).toBe("`nope` 1.0.0 is not published");
+    expect(registry.has("nope")).toBe(false);
+    for (const path of [
+      "lib/1.0.0/native/sparc-sun-solaris",
+      "lib/1.0.0/native/..",
+      `lib/one/native/${LINUX}`,
+      `Lib/1.0.0/native/${LINUX}`,
+      `../1.0.0/native/${LINUX}`,
+    ]) {
+      for (const method of ["GET", "PUT"]) {
+        const head = [`${method} /api/v1/${path} HTTP/1.1`, "Content-Length: 0"];
+        const answer = await registry.raw(head);
+        expect(`${path} ${answer.split(" ")[1]}`).toBe(`${path} 400`);
+        expect(answer).toContain("invalid package name, version or target");
+      }
+    }
+    registry.close();
+  });
+
+  it("of a scoped package has the scope in its path", async () => {
+    const { registry, alice } = await registryWithLib();
+    await registry.publish("@acme/z", "1.0.0", alice);
+    const answer = await registry.call("GET", `@acme/z/1.0.0/native/${LINUX}`);
+    expect(answer.text).toBe(`no ${LINUX} native library for \`@acme/z\` 1.0.0`);
+    registry.close();
+  });
+});
