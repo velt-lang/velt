@@ -85,6 +85,7 @@ pub(crate) mod downcast;
 mod dynamic;
 mod dynamic_arith;
 mod dynamic_concat;
+mod dynamic_discriminants;
 mod dynamic_enum;
 mod dynamic_fill;
 pub(crate) mod dynamic_fn_views;

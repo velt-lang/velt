@@ -1,9 +1,10 @@
 //! A dynamic value converted to a union (`FnCx::dynamic_to_members`), and which members it is
-//! told apart by: the one interface or object type member with no test of its own, and the one
-//! function type member, told by `typeof`. Of several function type members (`((e: Event) =>
-//! void) | (() => void)`, std's listeners), a function converts to the one with the most
-//! parameters (two with as many are ambiguous, an error): it is called through the `any` it came from, which passes the arguments a
-//! function without them leaves alone, as in JavaScript.
+//! told apart by: the one interface or object type member with no test of its own (several are
+//! told apart by their literal fields, dynamic_discriminants.rs), and the one function type
+//! member, told by `typeof`. Of several function type members (`((e: Event) => void) | (() =>
+//! void)`, std's listeners), a function converts to the one with the most parameters (two with
+//! as many are ambiguous, an error): it is called through the `any` it came from, which passes
+//! the arguments a function without them leaves alone, as in JavaScript.
 
 use velt_common::{Diagnostic, Span};
 
@@ -65,7 +66,12 @@ impl FnCx<'_, '_> {
                 _ if self.unique_symbol_of(m).is_some() => {
                     self.unique_member_from_any(tmp, dty, m, span)
                 }
-                _ => self.member_test(tmp, dty, m, span),
+                // An interface or object type among several: told apart by its literal fields
+                // (dynamic_discriminants.rs).
+                _ => match self.member_test(tmp, dty, m, span) {
+                    Some(t) => Some(t),
+                    None => self.discriminated_member_test(tmp, dty, m, &members, span),
+                },
             };
             let Some((test, value)) = tested else {
                 if catch_all.is_some() {
