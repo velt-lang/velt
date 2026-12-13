@@ -1,0 +1,2 @@
+frozen_iface_reached_method.velt:5:1: error: `Object.freeze` of a `{ run: () => string }`, in a program that assigns field `run`, is not supported yet
+frozen_iface_reached_method.velt:7:3: assigned here
