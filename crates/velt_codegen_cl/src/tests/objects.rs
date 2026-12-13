@@ -264,7 +264,7 @@ fn rt_abi_calls() {
     ];
     // ToInt32 is a statement (`math.to_int32`) of an extern declared here, all inline, its cold
     // path too: the object references no math symbol (#2196).
-    pb.ext("velt_rt_math_to_int32", &[Ty::F64], Ty::I32, false);
+    pb.ext("velt_math_to_int32", &[Ty::F64], Ty::I32, false);
     let to_int32 = velt_vir::vir::Intrinsic::Math(velt_vir::math::MathOp::ToInt32);
     let i = fb.local(Ty::I32);
     let x = velt_vir::vir::Operand::Const(velt_vir::vir::Const::Float(1e20), Ty::F64);

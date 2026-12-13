@@ -1,13 +1,12 @@
 # Runtime C ABI, part 2: async, std/fs, std/net, process, shared state, strings & JSON
 
-Implemented in `crates/velt_rt` (native targets), `crates/velt_rt_wasm` (WebAssembly) and std,
-tested from C in `crates/velt_rt/tests/link_check.rs` and by std's tests and the goldens. It changes only through a reviewed contract change.
+Implemented by std on every target and by `crates/velt_rt_wasm` on WebAssembly (native programs
+have no Rust runtime since #2196 M5), tested by std's tests and the goldens. It changes only through a reviewed contract change.
 Everything from [rt_abi.md](rt_abi.md) holds (`bool` is `u8`, `VeltStr` = static / inline /
 counted heap string, see rt_abi.md "Strings"). All functions are `#[no_mangle]`, `extern "C"` or
 `extern "C-unwind"` (§1.5); VIR signatures are scalar/pointer only. Every `velt_rt_*` name in a
-table of this file is exported by velt_rt
-(`crates/velt_rt/tests/documented_abi.rs` checks it); a symbol only velt_rt_wasm defines is
-named in prose.
+table of this file is exported by velt_rt_wasm unless its row says no runtime defines it or marks
+it WebAssembly only (`crates/velt_rt_wasm/tests/documented_abi.rs` checks it).
 
 Semantics follow https://veltlang.com/docs/reference/async/: a stored promise **starts when it
 is created** (`velt_rt_fut_start`, §1.1) and runs as a local promise of the task that created it;
@@ -17,8 +16,8 @@ directly awaited calls are embedded state machines.
 (std/lang/hooks/sched*.velt): lowering calls its hooks in place of the task and promise
 functions of §1 and §2 (velt_vir `lower/sched.rs`; the externs std declares are listed in
 velt_common `std_hooks::SCHED_EXTERNS`), and the hooks keep the semantics this file states. No
-runtime has a future of its own: files, sockets and timers are std's (§5, §6, §14). On native
-targets velt_rt has none of the promise functions: a promise shared outside any task (a C
+runtime has a future of its own: files, sockets and timers are std's (§5, §6, §14). Native
+targets have no runtime: a promise shared outside any task (a C
 library's thread, the program's thread before the executor started) and every share in a program
 without the executor go to std's off-task hub (std/lang/hooks/share_off.velt, #3782, #2196 J).
 Both WebAssembly targets run on the executor in Velt, on their one thread, as a native program
@@ -234,8 +233,9 @@ waiter, as below, and a holder of it shared on a task is another holder of the s
 - On native targets a promise shared on a C library's own thread (in an exported function it
   calls) stops the program with a panic naming #3782, whatever the executor's workers run
   meanwhile and before the executor started too, until such a share can be handed to the
-  executor in Velt (std/lang/hooks/sched_share.velt `offWorker`). velt_rt's own hub serves only
-  a program that runs nothing on the executor: its promises are runtime futures, driven by
+  executor in Velt (std/lang/hooks/sched_share.velt `offWorker`). The off-task hub
+  (std/lang/hooks/share_off.velt) serves only a program that runs nothing on the executor: its
+  promises are runtime futures, driven by
   their first waiter.
 - A started original's result is claimed (`OWNER_DELIVERED`) only under the hub's lock, by the
   hub's waker on the promise's task or by the holder that saw it finish, whichever comes first;
@@ -334,7 +334,7 @@ WebAssembly `take` gives no handle, and `catchPanic` awaits the promise.
 A native program runs on the executor in Velt (std/lang/hooks/sched*.velt): lowering calls its
 hooks (`sched_block_on`, `sched_spawn`, `sched_spawn_fut`, `sched_yield`, `sched_finish`) in place
 of the runtime's task functions, which are gone (#2196), and so does a WebAssembly program
-(#3905). The symbols below are velt_rt's, except where a row says that no runtime defines it.
+(#3905). Each row below says what serves its symbol.
 
 | Symbol | Signature | Notes |
 |---|---|---|
@@ -343,9 +343,8 @@ of the runtime's task functions, which are gone (#2196), and so does a WebAssemb
 | `velt_rt_keep_alive_release` | `()` | No runtime defines it, as `velt_rt_keep_alive_acquire` (`keepRelease`). Releases one reference taken with `velt_rt_keep_alive_acquire`; the caller keeps them balanced. |
 | `velt_rt_timer_unref_due` | `() -> VeltFut*` (result `bool`) | No runtime defines it: lowering calls the executor in Velt's hook on every target (std/lang/hooks/sched_end.velt `unrefDue`): a due `unref()`'d timer asks whether to drop its callback, true once the process was seen with nothing left that can happen, as Node exits without running it (std/prelude/timers.velt). |
 
-velt_rt has no async runtime of its own: it starts no threads and runs no tasks. Its remaining
-leaf (`velt_rt_latch_wait`'s) is polled by the executor in Velt like any other future; velt dev's
-listener handover is std's (§13.1).
+No runtime starts threads or runs tasks: the executor in Velt polls every future, and velt
+dev's listener handover is std's (§13.1).
 Neither the compiler nor the runtime reads `VELT_SCHEDULER`.
 Programs run on the executor in Velt (std/lang/hooks/sched*.velt), with `VELT_THREADS` workers
 (a positive integer) or one per core. With more than one worker it rescues a stalled one
@@ -508,8 +507,8 @@ other value (string, array, struct, tuple, closure) is passed as a pointer to it
 is a `VeltFut*`; a non-scalar result becomes a **trailing out-pointer and a `void` return**. The
 runtime's definitions must be exactly that signature: native linkers tolerate an ignored return
 value or a `u64` where a 64-bit pointer is expected, but WebAssembly links only identical
-signatures (wasm32 pointers are 32 bits). `crates/velt_rt/tests/std_externs.rs` compares every
-declaration in `std/` with velt_rt's and velt_rt_wasm's definitions.
+signatures (wasm32 pointers are 32 bits). `crates/velt_rt_wasm/tests/std_externs.rs` compares
+every declaration in `std/` with velt_rt_wasm's definitions.
 
 `declare host("m") function` (https://veltlang.com/docs/reference/host-functions/) is not this ABI
 either: it is a WebAssembly import the JS glue provides, called with the signature velt_vir's
@@ -1002,8 +1001,7 @@ built and edited in place, docs/internals/design/json-engine.md); it has no runt
 
 ### 12.6 Performance
 
-`cargo test -p velt_rt --release --lib text_perf -- --nocapture` prints the builder's time for
-1M `push_str` + 1M `push_byte` into one string. The reader's speed is `bench/json/`'s.
+The reader's speed is `bench/json/`'s.
 
 ## 13. Dev mode (`velt dev`, [hot-reload.md](../design/hot-reload.md))
 

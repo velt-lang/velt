@@ -28,7 +28,7 @@ pub(crate) fn math_intrinsic(op: MathOp) -> Option<&'static str> {
     })
 }
 
-/// JS ToInt32 (`velt_rt_math_to_int32`): for |x| < 2^63 one `fptosi` to `i64` and a truncation,
+/// JS ToInt32 (`velt_math_to_int32`): for |x| < 2^63 one `fptosi` to `i64` and a truncation,
 /// which is exact (ToInt32 is the value modulo 2^32). NaN, ±Infinity and larger values take the
 /// cold path ([`TO_INT32_SLOW`]). The guard compares the double itself, so a value converted from
 /// a 32-bit integer folds to that integer.
@@ -72,7 +72,7 @@ memory(none) {
   ret i32 %s
 }";
 
-/// JS `(a * b) | 0` on int32 numbers (`velt_rt_math_mul_int32`): the exact `i64` product; within
+/// JS `(a * b) | 0` on int32 numbers (`velt_math_mul_int32`): the exact `i64` product; within
 /// 2^53 its low 32 bits, past it converted to a double and back first, which rounds it exactly
 /// like the double multiply (|p| < 2^62, so the conversions are in range).
 const MUL_INT32: &str =
@@ -93,7 +93,7 @@ round:
   ret i32 %r2
 }";
 
-/// JS `(a + x) | 0` for an int32 `a` and a double `x` (`velt_rt_math_add_int32`): when `x` is a
+/// JS `(a + x) | 0` for an int32 `a` and a double `x` (`velt_math_add_int32`): when `x` is a
 /// whole number of at most 2^52 the double sum is exact, so it is the 32-bit sum of `a` and `x`'s
 /// low bits; otherwise the doubles are added and converted (`@velt.to_int32`).
 const ADD_INT32: &str =
@@ -120,7 +120,7 @@ slow:
 /// The declaration `math_intrinsic` also emits for `Math.abs` (one line, so the two coincide).
 const FABS: &str = "declare double @llvm.fabs.f64(double)";
 
-/// `x.leadingZeros()` / `trailingZeros()` / `countOnes()` on 64 bits (`velt_rt_math_clz64`,
+/// `x.leadingZeros()` / `trailingZeros()` / `countOnes()` on 64 bits (`velt_math_clz64`,
 /// `_ctz64`, `_popcount64`): `ctlz`, `cttz` (both defined for 0: 64) and `ctpop`.
 const CLZ64_DECL: &str = "declare i64 @llvm.ctlz.i64(i64, i1)";
 const CLZ64: &str = "define internal i64 @velt.clz64(i64 %x) alwaysinline nounwind {
@@ -139,14 +139,14 @@ const POPCOUNT64: &str = "define internal i64 @velt.popcount64(i64 %x) alwaysinl
   ret i64 %r
 }";
 
-/// `Math.clz32` (`velt_rt_math_clz32`): `ctlz`, defined for 0 (32).
+/// `Math.clz32` (`velt_math_clz32`): `ctlz`, defined for 0 (32).
 const CLZ32: &str = "declare i32 @llvm.ctlz.i32(i32, i1)
 define internal i32 @velt.clz32(i32 %x) alwaysinline nounwind {
   %r = call i32 @llvm.ctlz.i32(i32 %x, i1 false)
   ret i32 %r
 }";
 
-/// `Math.umulh` (`velt_rt_math_umulh`): the high 64 bits of the unsigned 128-bit product, which
+/// `Math.umulh` (`velt_math_umulh`): the high 64 bits of the unsigned 128-bit product, which
 /// is one multiply instruction on x86-64 and AArch64.
 const UMULH: &str = "define internal i64 @velt.umulh(i64 %a, i64 %b) alwaysinline nounwind {
   %x = zext i64 %a to i128
@@ -157,7 +157,7 @@ const UMULH: &str = "define internal i64 @velt.umulh(i64 %a, i64 %b) alwaysinlin
   ret i64 %r
 }";
 
-/// `x.toBits()` / `f64.fromBits(b)` (`velt_rt_math_f64_bits`, `_bits_f64`): one bitcast.
+/// `x.toBits()` / `f64.fromBits(b)` (`velt_math_f64_bits`, `_bits_f64`): one bitcast.
 const F64_BITS: &str = "define internal i64 @velt.f64_bits(double %x) alwaysinline nounwind {
   %r = bitcast double %x to i64
   ret i64 %r

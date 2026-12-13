@@ -90,7 +90,8 @@ std/lang/hooks/heap_wasi.velt); on `wasm32-unknown-unknown` it still calls the r
 Some names start with `velt_rt_` without being runtime symbols:
 - std functions written in Velt that kept the extern's name (`velt_rt_child_spawn`,
   `velt_rt_tcp_listen`, `velt_rt_fs_open_read`, …);
-- the backends' intrinsics `velt_rt_math_*` (`std/prelude/math.velt`);
+- the backends' intrinsics `velt_rt_math_*` (`std/prelude/math.velt`), `velt_math_*` since
+  M5's renames;
 - `velt_rt_module_state` and `velt_rt_module_block`, which lowering emits for WebAssembly until
   the executor in Velt takes them (#3905);
 - the deleted-hook lists of velt_common `std_hooks/deleted.rs`.
