@@ -231,6 +231,10 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.instance_spreads(props);
+        // A literal with getters where a union with a view is expected: the view (union_view.rs).
+        if let Some(h) = self.union_view_literal(props, exp, span) {
+            return h;
+        }
         if props
             .iter()
             .any(|p| matches!(p, ast::ObjectProp::Method(_)))
