@@ -5,16 +5,18 @@
 //! for it (veltc `build.rs`): one allocator.
 //!
 //! **Which modules.** A module stays in the program when live code may hold the address of one
-//! of its functions, or when code on other threads shares its private state: a reload that moved
-//! it between the program and a library would restart the program (velt_codegen_cl
-//! `dev/classify.rs`: a function live values may call was removed), or leave threads that never
-//! return (workers in a loop) on the other copy of its state while the reloaded code uses this
-//! one. Those are the modules whose object takes a function's address (its manifest's `address`
-//! lines, `prebuilt_object::address_taken`): std's writer, whose start hands the C library its
-//! exit flush, and the mutex slow path, whose thread end call goes to `pthread_key_create` and
-//! whose park table and reader list the workers share; and [`COMPILED_IN`]. Every other
-//! prebuilt module whose object the cache or the toolchain has is in the library, where
-//! `velt` defines the words of the process statics it imports (its `static` lines): `velt`
+//! of its functions, or when the module keeps state of its own that the running program holds: a
+//! reload that moved it between the program and a library would restart the program
+//! (velt_codegen_cl `dev/classify.rs`: a function live values may call was removed), or leave
+//! the program's state in the other copy (every version of a `velt dev` program shares the
+//! program's one copy of a word, a library has its own): module state would start over, and
+//! threads that never return (workers in a loop) would park and read through one copy while
+//! reloaded code wakes and writes through the other. Those are the modules whose manifest has
+//! `held` lines (`prebuilt_object::held`): std's writer (its exit flush, handed to the C library,
+//! and its buffers), the mutex slow path (its thread end call, handed to `pthread_key_create`,
+//! and its park table and reader list), the blocks of module state (their table), and the
+//! process's arguments (kept once read). Every other prebuilt module whose object the cache or
+//! the toolchain has is in the library, where `velt` defines the words of the process statics it imports (its `static` lines): `velt`
 //! exports them (src/dev/process_statics.rs), and the JIT session takes them for the program's,
 //! so the program and every library loaded in the process use the same words. The loader can't
 //! resolve a symbol defined in the JIT's memory, so the library defines the objects' thread-local
@@ -46,12 +48,6 @@
 use std::sync::OnceLock;
 
 use super::*;
-
-/// The modules kept compiled into the JIT program, out of the library, although their objects
-/// take no function's address (module docs): the process's arguments, whose executable path on
-/// Windows is a constant computed on first use, a thunk the JIT program takes the address of
-/// (the object's optimized code has none).
-const COMPILED_IN: &[&str] = &["lang_hooks_process_argv"];
 
 /// The build cache's kind for hook libraries.
 const LIB_KIND: &str = "stdhooklib";
@@ -194,7 +190,7 @@ impl Finder {
     /// The objects of the modules that qualify (module docs), and their library's key.
     pub(super) fn qualifying(&self) -> Result<(Modules, Key), String> {
         let mut modules: Vec<&'static str> = (HOOKS.iter())
-            .filter(|h| h.prebuilt && !COMPILED_IN.contains(&h.module_entry))
+            .filter(|h| h.prebuilt)
             .map(|h| h.module_entry)
             .collect();
         modules.sort_unstable();
@@ -213,8 +209,8 @@ impl Finder {
                 let defined = |s: &String| crate::dev::process_statics::defines(s);
                 f.statics.iter().all(defined)
             };
-            // A live value of the program may hold the address of one of its functions.
-            let held = |f: &Found| !f.addresses.is_empty();
+            // The running program holds a function's address or a word of it (module docs).
+            let held = |f: &Found| !f.held.is_empty();
             let Some(f) = self.find(m).filter(|f| hosted(f) && !held(f)) else {
                 continue;
             };

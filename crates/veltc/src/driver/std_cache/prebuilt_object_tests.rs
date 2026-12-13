@@ -529,3 +529,50 @@ fn the_functions_whose_address_the_code_takes_are_listed() {
     assert_eq!(address_taken(&p), ["_V3stdN5thunk", "std_at_exit"]);
     assert!(address_taken(&program(vec![], &[], vec![literal()])).is_empty());
 }
+
+/// What a running program holds of an object: the functions whose address its code takes, and
+/// the writable words of its own its code reaches (by symbol, or by stable id), not a process
+/// static it imports, nor a word nothing reaches.
+#[test]
+fn the_held_lines_name_taken_functions_and_own_words() {
+    use velt_vir::vir::FuncId;
+    let word = |id: u64, symbol: Option<&str>, linkage: Linkage| StaticData {
+        bytes: vec![0; 8],
+        align: 8,
+        mutable: Some(id),
+        symbol: symbol.map(str::to_string),
+        linkage,
+        ..StaticData::default()
+    };
+    let statics = vec![
+        word(0xab, None, Linkage::Internal),
+        word(0xcd, Some("velt_process_str_epoch"), Linkage::Import),
+        word(0xef, None, Linkage::Internal),
+        word(0x12, Some("std_word"), Linkage::Export),
+    ];
+    let mut reads = body("_V3stdN1f", Terminator::Goto(BlockId(1)));
+    reads.ret = Ty::Ptr;
+    let at = |s: u32| Operand::Const(Const::Static(StaticId(s)), Ty::Ptr);
+    reads.blocks[0].term = Terminator::Call {
+        callee: Callee::Func(FuncId(1)),
+        args: vec![
+            at(0),
+            at(1),
+            at(3),
+            Operand::Const(Const::Func(FuncId(1)), Ty::Ptr),
+        ],
+        dest: None,
+        next: BlockId(1),
+        unwind: None,
+    };
+    let funcs = vec![reads, body("std_at_exit", Terminator::Goto(BlockId(1)))];
+    let p = program(funcs, &[], statics);
+    assert_eq!(
+        held(&p),
+        [
+            "address std_at_exit",
+            "state 00000000000000ab",
+            "state std_word"
+        ]
+    );
+}

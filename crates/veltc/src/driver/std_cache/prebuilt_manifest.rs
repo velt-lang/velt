@@ -1,6 +1,6 @@
 //! A cached object's manifest (module docs of `prebuilt`): its object's key, entry points,
-//! thread-local values, process statics, the functions whose address its code takes, and
-//! the std files it was compiled from.
+//! thread-local values, process statics, what of it a running program holds, and the std files
+//! it was compiled from.
 
 use velt_common::std_hooks::prebuilt;
 
@@ -13,9 +13,8 @@ pub(super) struct Manifest {
     pub files: Vec<String>,
     pub tls: Vec<String>,
     pub statics: Vec<String>,
-    /// `address` lines: the functions whose address the object's code takes
-    /// (`prebuilt_object::address_taken`).
-    pub addresses: Vec<String>,
+    /// `held` lines: what of the object a running program holds (`prebuilt_object::held`).
+    pub held: Vec<String>,
 }
 
 impl Manifest {
@@ -29,7 +28,7 @@ impl Manifest {
         let mut files = vec![];
         let mut tls = vec![];
         let mut statics = vec![];
-        let mut addresses = vec![];
+        let mut held = vec![];
         for line in lines {
             if let Some(e) = line.strip_prefix("entry ") {
                 entries.push(e.to_string());
@@ -39,8 +38,8 @@ impl Manifest {
             } else if let Some(t) = line.strip_prefix("static ") {
                 prebuilt::of_static_symbol(t)?;
                 statics.push(t.to_string());
-            } else if let Some(f) = line.strip_prefix("address ") {
-                addresses.push(f.to_string());
+            } else if let Some(f) = line.strip_prefix("held ") {
+                held.push(f.to_string());
             } else if line.starts_with("file ") {
                 files.push(line.to_string());
             } else {
@@ -53,7 +52,7 @@ impl Manifest {
             files,
             tls,
             statics,
-            addresses,
+            held,
         })
     }
 
@@ -68,8 +67,8 @@ impl Manifest {
         for t in &self.statics {
             s.push_str(&format!("static {t}\n"));
         }
-        for f in &self.addresses {
-            s.push_str(&format!("address {f}\n"));
+        for f in &self.held {
+            s.push_str(&format!("held {f}\n"));
         }
         for f in &self.files {
             s.push_str(f);

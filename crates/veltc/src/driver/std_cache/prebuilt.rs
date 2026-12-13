@@ -36,8 +36,9 @@
 //! program (`prebuilt.rs` "State"): the manifest lists them (`static` lines), and [`link`] defines
 //! those the program's own code doesn't reach.
 //!
-//! **Addresses.** The manifest also lists the functions whose address the object's code takes
-//! (`address` lines): `velt dev` keeps such a module compiled into its program ([`jit`]).
+//! **Held.** The manifest also lists what of the object a running program holds (`held` lines:
+//! the functions whose address its code takes, the words of its own it writes): `velt dev`
+//! keeps such a module compiled into its program ([`jit`]).
 //!
 //! **Pinned.** Once sema has called the object's entry points, the build has to link it: a build
 //! that links takes the object found out of the cache's reach at once ([`pin`]: a hard link or a
@@ -80,9 +81,9 @@ pub(crate) struct Found {
     pub tls: Vec<String>,
     /// The symbols of the process statics it imports (`static` lines), which the program defines.
     pub statics: Vec<String>,
-    /// The functions whose address its code takes (`address` lines): `velt dev` keeps such a
-    /// module compiled into the program.
-    pub addresses: Vec<String>,
+    /// What of it a running program holds (`held` lines): `velt dev` keeps such a module
+    /// compiled into the program.
+    pub held: Vec<String>,
     /// It is the toolchain's (`shipped`), found there by this build.
     pub shipped: bool,
     /// The temporary directory holding the pinned object, removed when the last copy goes.
@@ -284,7 +285,7 @@ impl Finder {
             files: s.files,
             tls: s.tls,
             statics: s.statics,
-            addresses: s.addresses,
+            held: s.held,
             shipped: true,
             _pinned: None,
         })
@@ -327,7 +328,7 @@ impl Finder {
             files: manifest.files,
             tls: manifest.tls,
             statics: manifest.statics,
-            addresses: manifest.addresses,
+            held: manifest.held,
             shipped: false,
             _pinned: pinned,
         })
@@ -393,7 +394,7 @@ impl Finder {
             files: built.files,
             tls: built.tls,
             statics: built.statics,
-            addresses: built.addresses,
+            held: built.held,
         };
         let path = self.manifest_path(&key);
         write_atomically(&path, &manifest.render()).map_err(|e| format!("{}: {e}", path.display()))

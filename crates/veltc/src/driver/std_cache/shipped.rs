@@ -51,7 +51,7 @@ pub(super) struct Shipped {
     pub entries: Vec<String>,
     pub tls: Vec<String>,
     pub statics: Vec<String>,
-    pub addresses: Vec<String>,
+    pub held: Vec<String>,
     pub files: Vec<String>,
 }
 
@@ -65,7 +65,7 @@ struct Manifest {
     entries: Vec<String>,
     tls: Vec<String>,
     statics: Vec<String>,
-    addresses: Vec<String>,
+    held: Vec<String>,
     /// Per std file: its content hash and its path below the std root, `/`-separated.
     files: Vec<(String, String)>,
 }
@@ -82,7 +82,7 @@ impl Manifest {
         let target = lines.next()?.strip_prefix("target ")?.to_string();
         let object = lines.next()?.strip_prefix("object ")?.to_string();
         let (mut entries, mut tls, mut statics, mut files) = (vec![], vec![], vec![], vec![]);
-        let mut addresses = vec![];
+        let mut held = vec![];
         for line in lines {
             if let Some(e) = line.strip_prefix("entry ") {
                 entries.push(e.to_string());
@@ -92,8 +92,8 @@ impl Manifest {
             } else if let Some(t) = line.strip_prefix("static ") {
                 velt_common::std_hooks::prebuilt::of_static_symbol(t)?;
                 statics.push(t.to_string());
-            } else if let Some(f) = line.strip_prefix("address ") {
-                addresses.push(f.to_string());
+            } else if let Some(f) = line.strip_prefix("held ") {
+                held.push(f.to_string());
             } else {
                 let (hash, path) = line.strip_prefix("file ")?.split_once('\t')?;
                 files.push((hash.to_string(), path.to_string()));
@@ -111,7 +111,7 @@ impl Manifest {
             entries,
             tls,
             statics,
-            addresses,
+            held,
             files,
         })
     }
@@ -130,8 +130,8 @@ impl Manifest {
         for t in &self.statics {
             s.push_str(&format!("static {t}\n"));
         }
-        for f in &self.addresses {
-            s.push_str(&format!("address {f}\n"));
+        for f in &self.held {
+            s.push_str(&format!("held {f}\n"));
         }
         for (hash, path) in &self.files {
             s.push_str(&format!("file {hash}\t{path}\n"));
@@ -191,7 +191,7 @@ pub(super) fn find(
         entries: manifest.entries,
         tls: manifest.tls,
         statics: manifest.statics,
-        addresses: manifest.addresses,
+        held: manifest.held,
         files,
     })
 }
@@ -230,7 +230,7 @@ pub(super) fn write(
         entries: built.entries.clone(),
         tls: built.tls.clone(),
         statics: built.statics.clone(),
-        addresses: built.addresses.clone(),
+        held: built.held.clone(),
         files,
     };
     let said = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());

@@ -174,12 +174,13 @@ runtime:
    stay in the program. The rule: a module whose function's address the C library or a live
    value may hold, or whose private state live code on other threads shares, stays in the
    program, as moving it between the program and the library would make that reload restart the
-   program, or leave workers on the other copy of its state. A module's manifest lists the
-   functions whose address its object's code takes (`address` lines), and veltc keeps each such
-   module out: std's writer of stdout and stderr (its exit flush, registered with the C library)
-   and the mutex slow path (its thread end call, handed to `pthread_key_create`, and its park
-   table and reader list). The process's arguments stay out too, by name: the JIT program takes
-   the address of their executable path's thunk on Windows. On Linux each library takes about
+   program, or leave its state in the other copy (module state would start over; workers would
+   park on one copy while reloaded code wakes the other). A module's manifest lists the
+   functions whose address its object's code takes and the words of its own it writes (`held`
+   lines), and veltc keeps each such module out: std's writer of stdout and stderr (its exit
+   flush, registered with the C library, and its buffers), the mutex slow path (its thread end
+   call, handed to `pthread_key_create`, and its park table and reader list), the blocks of
+   module state (their table), and the process's arguments (kept once read). On Linux each library takes about
    0x90 bytes of glibc's static TLS surplus and is never closed; once that runs out, a library
    no longer loads and the modules are compiled in.
 2. **The allocator.** The JIT program, the library and `velt` must use one mimalloc, so a block
