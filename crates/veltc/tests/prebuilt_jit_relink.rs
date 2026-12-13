@@ -103,7 +103,19 @@ fn a_library_importing_from_another_executable_is_linked_again() {
     std::fs::write(&copied, &other).unwrap();
     let cache = velt_build_cache::Cache::new(&dir.join("cache"), u64::MAX);
     let key = key_of(&stored[0]);
-    assert!(cache.remove_file("stdhooklib", &key));
+    // The link says `is linked` before its process exits, and a host that opened the library
+    // has just been killed: Windows keeps the file in use until both are gone, and refuses to
+    // remove it until then.
+    // timing: a limit on a release that never comes, which only a process left running reaches.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !cache.remove_file("stdhooklib", &key) {
+        assert!(
+            std::time::Instant::now() < limit,
+            "the library stays in use: {}",
+            stored[0].display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     assert!(cache.put_file("stdhooklib", &key, &copied));
     // The next start refuses it, compiles the modules in, and links the library again.
     let said = dev_until(dir, &["imports from `velx.exe`", linked]);
