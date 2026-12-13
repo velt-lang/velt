@@ -7,8 +7,8 @@
 //!
 //! `__keyOrder(v, k)` is the index of the field of `v`'s `k`-th key, the number of its fields
 //! past the last: also of a class value whose objects carry their own order (a class with a
-//! field it only declares, `key_order::ordered_classes`), whose word is of another kind and
-//! whose fields may be more than a word's nibbles hold.
+//! field it only declares, `key_order::ordered_classes`), whose order record is of another kind
+//! and of any size.
 
 use velt_common::Span;
 use velt_syntax::ast;

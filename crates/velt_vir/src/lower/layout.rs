@@ -43,9 +43,9 @@ pub(super) struct Layouts {
     objs: FxHashMap<TyId, AggId>,
     /// Roots of the class hierarchies whose objects start with a vtable pointer (built once).
     headers: Option<FxHashSet<DefId>>,
-    /// Roots of the class hierarchies whose objects carry their own key order after the header
-    /// (class_order.rs, built once).
-    pub(super) ordered: Option<FxHashSet<DefId>>,
+    /// The classes whose objects carry their own key order, each with the most rank slots a
+    /// class of its hierarchy needs (class_order.rs, built once).
+    pub(super) ordered: Option<FxHashMap<DefId, usize>>,
     /// The classes some class of the program extends (`Cx::has_subclasses`).
     extended: Option<FxHashSet<DefId>>,
     /// The classes some subclass of which declares a `toString()`, and a `valueOf()` (hooks.rs,
@@ -266,8 +266,12 @@ impl Cx<'_> {
     pub(super) fn vir_field(&mut self, t: TyId, i: u32) -> u32 {
         let (tys, base) = match self.kind(t) {
             TyKind::Tuple(es) => (es, self.tuple_view_base(t)),
-            TyKind::Adt(..) if self.is_class(t) => {
-                let base = self.obj_field_base(t);
+            TyKind::Adt(d, _) if self.is_class(t) => {
+                let mut base = self.obj_field_base(t);
+                // Past the key order record (class_order.rs).
+                if let Some(rec) = self.class_record(d).filter(|r| i as usize >= r.after) {
+                    base += rec.words;
+                }
                 (self.adt_field_tys(t), base)
             }
             TyKind::Adt(..) => (self.adt_field_tys(t), 0),
@@ -348,10 +352,15 @@ impl Cx<'_> {
         if self.has_header(d) {
             tys.push(Ty::Ptr);
         }
-        if self.class_order(d) {
-            tys.push(Ty::U64);
+        let mut fields = self.adt_field_tys(t);
+        // The key order record, after the fields of a standard library base class
+        // (class_order.rs).
+        if let Some(rec) = self.class_record(d) {
+            let rest = fields.split_off(rec.after.min(fields.len()));
+            tys.extend(self.stored_tys(fields));
+            tys.extend((0..rec.words).map(|_| Ty::U64));
+            fields = rest;
         }
-        let fields = self.adt_field_tys(t);
         tys.extend(self.stored_tys(fields));
         let name = format!("{}{}", self.type_name(t), crate::OBJECT_AGG_SUFFIX);
         let a = self.new_agg(name, &tys);
@@ -359,11 +368,11 @@ impl Cx<'_> {
         a
     }
 
-    /// VIR field index of HIR field 0 in a class object: after the vtable pointer and the key
-    /// order word, when it has them.
+    /// VIR field index of HIR field 0 in a class object: after the vtable pointer, when it has
+    /// one.
     pub(super) fn obj_field_base(&mut self, t: TyId) -> u32 {
         match self.kind(t) {
-            TyKind::Adt(d, _) => self.has_header(d) as u32 + self.class_order(d) as u32,
+            TyKind::Adt(d, _) => self.has_header(d) as u32,
             _ => ice("object field of a non-class type"),
         }
     }

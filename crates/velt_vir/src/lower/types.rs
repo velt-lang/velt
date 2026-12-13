@@ -589,7 +589,7 @@ impl<'h> Cx<'h> {
             return None;
         };
         if self.is_class(t) {
-            return self.class_order_slot(d);
+            return self.class_word_index(t);
         }
         if !self.per_object(d) {
             return None;

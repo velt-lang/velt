@@ -2249,7 +2249,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `Intrinsic::KeyOrderWord(x, k)` (additive, #4866), `(borrow T, u64) -> u64`: `__keyOrder(x, k)`,
   the field index of `x`'s `k`-th key (the absent declared fields after the present keys, the
   field count past the end). It also takes a class whose objects order their declared fields
-  (a class's order word ranks any number of them, so it has no fixed nibble layout).
+  (a class's order record ranks any number of them, so it has no fixed nibble layout).
 - `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
   `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
   it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of

@@ -65,9 +65,10 @@ pub fn may_carry_order(a: &crate::hir::AdtDef) -> bool {
 
 /// What [`ordered_class_roots`] needs to know of a class.
 pub struct ClassFacts {
-    /// The class its chain of base classes starts at (itself without a base class).
+    /// The class its chain of base classes starts at below the standard library's: itself when
+    /// it has no base class or extends a std class ([`classes_of_ordered_roots`]).
     pub root: DefId,
-    /// The rank slots its objects' order word needs ([`class_order_slots`]).
+    /// The rank slots its objects' order record needs ([`class_order_slots`]).
     pub slots: usize,
     /// It declares a field without defining it (`declare x?: T`, a bodyless `m?(): R`;
     /// `FieldDef::declared_only`).
@@ -76,8 +77,8 @@ pub struct ClassFacts {
     pub std: bool,
 }
 
-/// The most rank slots a class object's order word holds: 4 bits each after a 4-bit count, in a
-/// `u64` (velt_vir `class_order.rs`).
+/// The rank slots a class's word holds in its first `u64` (4 bits each after a 4-bit count):
+/// a hierarchy that needs more takes wider ranks and more words (velt_vir `class_order.rs`).
 pub const MAX_CLASS_ORDER_SLOTS: usize = 15;
 
 /// The rank slots of a class whose chain of classes, from the root down, gives `levels`: per
@@ -93,29 +94,41 @@ pub fn class_order_slots(levels: impl IntoIterator<Item = (usize, usize)>) -> us
     n
 }
 
-/// The roots of the class hierarchies whose objects carry their own key order: one where some
-/// class only declares a field, which Node's object gets when the program assigns it, as its
-/// last key, after the fields the constructors defined. Each object of the hierarchy then holds
-/// a word right after its class header (velt_vir `class_order.rs`), every other class keeps its
-/// layout. Not a hierarchy with a standard library class or a class whose word would need more
-/// than [`MAX_CLASS_ORDER_SLOTS`] rank slots, which keeps its declaration order.
-pub fn ordered_class_roots(classes: impl IntoIterator<Item = ClassFacts>) -> FxHashSet<DefId> {
-    let (mut wanted, mut barred) = (FxHashSet::default(), FxHashSet::default());
+/// The roots of the class hierarchies whose objects carry their own key order, with the most
+/// rank slots a class of each needs: one where some class only declares a field, which Node's
+/// object gets when the program assigns it, as its last key, after the fields the constructors
+/// defined. Each object of the hierarchy then holds an order record before the root's own fields
+/// (velt_vir `class_order.rs`); every other class keeps its layout. Not a standard library
+/// class's hierarchy, whose layout std's code was built for (a program's class extending one,
+/// `extends Error`, is a root of its own).
+pub fn ordered_class_roots(
+    classes: impl IntoIterator<Item = ClassFacts>,
+) -> FxHashMap<DefId, usize> {
+    let mut wanted: FxHashMap<DefId, usize> = FxHashMap::default();
+    let (mut declaring, mut barred) = (FxHashSet::default(), FxHashSet::default());
     for c in classes {
+        let most = wanted.entry(c.root).or_default();
+        *most = (*most).max(c.slots);
         if c.declares {
-            wanted.insert(c.root);
+            declaring.insert(c.root);
         }
-        if c.std || c.slots > MAX_CLASS_ORDER_SLOTS {
+        if c.std {
             barred.insert(c.root);
         }
     }
-    wanted.retain(|r| !barred.contains(r));
+    wanted.retain(|r, _| declaring.contains(r) && !barred.contains(r));
     wanted
 }
 
 /// The classes of `hir` whose objects carry their own key order: every class of a hierarchy
 /// [`ordered_class_roots`] gives.
 pub fn ordered_classes(hir: &crate::hir::Program) -> FxHashSet<DefId> {
+    class_order_slot_counts(hir).into_keys().collect()
+}
+
+/// [`ordered_classes`], each with the most rank slots a class of its hierarchy needs: the size
+/// of the hierarchy's order record (velt_vir `class_order.rs`).
+pub fn class_order_slot_counts(hir: &crate::hir::Program) -> FxHashMap<DefId, usize> {
     use crate::hir::{AdtKind, Def, TyKind};
     let prefix = velt_common::std_modules::CANONICAL_PREFIX;
     let class = |d: DefId| match hir.def(d) {
@@ -156,6 +169,8 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
         Some((base, a.fields.len(), declared, cx.scopes[a.module].is_std))
     };
     classes_of_ordered_roots(cx.info.len(), class)
+        .into_keys()
+        .collect()
 }
 
 /// What [`classes_of_ordered_roots`] reads of a class: its base class, its number of fields and
@@ -164,13 +179,19 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
 type ClassOf = (Option<DefId>, usize, usize, bool);
 
 /// The classes of [`ordered_class_roots`]' hierarchies among the `n` definitions, `class`
-/// giving what it reads of each.
+/// giving what it reads of each, with their hierarchy's most rank slots. A hierarchy starts
+/// below the standard library's classes: their fields come first, as their constructors define
+/// them, and their layout stays.
 fn classes_of_ordered_roots(
     n: usize,
     class: impl Fn(DefId) -> Option<ClassOf>,
-) -> FxHashSet<DefId> {
+) -> FxHashMap<DefId, usize> {
+    let user_base = |d: DefId| {
+        let b = class(d)?.0?;
+        class(b).filter(|c| !c.3).map(|_| b)
+    };
     let root = |mut d: DefId| {
-        while let Some(b) = class(d).and_then(|c| c.0) {
+        while let Some(b) = user_base(d) {
             d = b;
         }
         d
@@ -183,7 +204,7 @@ fn classes_of_ordered_roots(
             let own = fields.saturating_sub(bf);
             let own_declared = declared.saturating_sub(bd);
             out.push((own - own_declared.min(own), own_declared));
-            match base {
+            match user_base(d) {
                 Some(b) => d = b,
                 None => break,
             }
@@ -201,10 +222,11 @@ fn classes_of_ordered_roots(
         })
     }));
     if roots.is_empty() {
-        return roots;
+        return FxHashMap::default();
     }
     ids()
-        .filter(|&d| class(d).is_some() && roots.contains(&root(d)))
+        .filter(|&d| class(d).is_some())
+        .filter_map(|d| roots.get(&root(d)).map(|&s| (d, s)))
         .collect()
 }
 
