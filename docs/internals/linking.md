@@ -193,7 +193,7 @@ lld links every format on every host, and the kits are plain files built from th
 lists, so nothing in them depends on the build machine. A **target pack** is a kit plus the
 target's runtime library (`velt-<version>-target-<triple>.tar.gz`, a release asset made by
 `scripts/package.*` on each host, and for musl on Linux); `velt target add` installs it into
-`lib/targets/<triple>/` (`packages/velt-cli/src/target/`). For a target other than the
+`lib/targets/<triple>/` (`packages/velt-cli/src/target_packs/`). For a target other than the
 host's, `velt_link` takes the archive from there only (`host.rs`: same architecture, OS and C
 library as the host, the vendor field ignored). Code generation needs nothing more: both backends take the target triple, and
 the standard library picks its per-platform and per-processor code at compile time from the

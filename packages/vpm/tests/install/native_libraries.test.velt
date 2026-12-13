@@ -2,12 +2,14 @@
 // that build here.
 
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "velt/fs";
-import { Version } from "registry-core";
+import { ArchiveEntry, contentChecksum, Version } from "registry-core";
+import { utf8Encode } from "velt/encoding";
 import { join } from "velt/path";
 import { removeEnv, setEnv } from "velt/process";
 import { describe, expect, it } from "velt/test";
 import { FetchedTree, Installed, InstallOptions } from "../../src/install/installed";
-import { libraryFiles } from "../../src/native/native_meta";
+import { placeFiles } from "../../src/files/place";
+import { libraryFiles, NativeMeta, pathsOf } from "../../src/native/native_meta";
 import { addNative } from "../../src/registry/publish";
 import { bundle, LINUX, MAC, placed, WINDOWS } from "../native/_bundles";
 import { makePackage } from "../registry/_packages";
@@ -109,6 +111,32 @@ describe("a published library", () => {
           : `checksum mismatch for the ${LINUX} native library of \`db\` 1.0.0: velt.lock.json has ${was}, the registry has ${now} (the published library changed)`,
       );
     }
+  });
+
+  it("that its registry's checksum fits is still refused for another package's files", async () => {
+    // What a registry that doesn't check its uploads, or a hostile one, can serve.
+    const served = async (entries: ArchiveEntry[]): Promise<string, Error> => {
+      const w = await world();
+      const index = join(w.loc.registry, "db/index.json");
+      const was = contentChecksum(bundle(LINUX, "linux v1"));
+      const text = readFileSync(index);
+      expect(text.includes(was)).toBe(true);
+      writeFileSync(index, text.replace(was, contentChecksum(entries)));
+      const dir = w.loc.registryNative("db", Version.parse("1.0.0"), LINUX);
+      rmSync(dir, { recursive: true });
+      placeFiles(entries, dir);
+      return await w.error(FOR_LINUX);
+    };
+    expect(await served(bundle(LINUX, "linux v2"))).toBe("");
+    expect(await served(bundle(LINUX, "linux v1", "other"))).toContain("`other");
+    const meta = new NativeMeta("db", "1.0.0", LINUX);
+    const files = libraryFiles("db", "unknown", LINUX);
+    meta.libraries.set("unknown", files);
+    const entries: ArchiveEntry[] = [{ path: "native.json", bytes: utf8Encode(meta.toJson()) }];
+    for (const path of pathsOf(files)) {
+      entries.push({ path, bytes: utf8Encode("x") });
+    }
+    expect(await served(entries)).toContain("`db");
   });
 
   it("of a Rust crate is refused", async () => {
