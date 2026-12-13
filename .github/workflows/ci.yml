@@ -146,10 +146,11 @@ jobs:
       # the build above: a test that orders events by timing fails here instead of in the merge
       # queue (crates/xtask/src/repeat.rs). 50, not the default 20: on the 4-vCPU runner a race
       # with a few milliseconds of slack passed 20 runs. With no test file changed it says so and
-      # stops, before building anything.
+      # stops, before building anything. Under an X server of its own (`xvfb-run`): the tests of
+      # packages/gui and the apps using it open windows.
       - name: cargo xtask repeat (the changed tests, under load)
         if: matrix.part == 'test'
-        run: cargo xtask repeat --base HEAD^1 --times 50
+        run: xvfb-run -a cargo xtask repeat --base HEAD^1 --times 50
 
   # Whether the change touches OS-specific code, so the pull request is linted on Windows or
   # macOS too (`other_os`, xtask builds with the runner's stable Rust in seconds, as for queue-plan).

@@ -90,8 +90,10 @@ describe("App", () => {
         if (e === null) {
           break;
         }
-        // Focus and the pointer's place depend on the X server, not on what the test sent.
-        if (e.kind === "focus" || e.kind === "mouseMove") {
+        // Focus and the pointer's place depend on the X server, not on what the test sent, and
+        // so do releases: GLFW releases the keys held when the window loses focus (to the other
+        // windows of a loaded X server).
+        if (e.kind === "focus" || e.kind === "mouseMove" || (e.kind === "key" && !e.pressed)) {
           continue;
         }
         seen.push(describeEvent(e));
@@ -109,7 +111,7 @@ describe("App", () => {
       return seen.join(", ");
     });
     expect(seen).toBe(
-      `key ${Key.A} down, text a, key ${Key.A} up, key ${Key.Space} down, text  , key ${Key.B} down, text b, close`,
+      `key ${Key.A} down, text a, key ${Key.Space} down, text  , key ${Key.B} down, text b, close`,
     );
   });
 
