@@ -30,14 +30,14 @@ const PATHS: &[&str] = &[
     "crates/veltc/tests/zig_env/",
     "crates/veltc/tests/c_struct_shapes/",
     "crates/velt_toolchain/src/zig.rs",
-    "crates/velt_toolchain/examples/zig.rs",
+    // Its checksums, and the script that downloads it for CI.
+    "packages/vpm/src/toolchain/zig.velt",
+    "scripts/fetch-zig.sh",
     "crates/vpm/src/c_headers.rs",
-    // A package's C `sources`: built with zig, and found at install (tests/c_sources.rs).
+    // A package's C `sources`: built with zig (tests/c_sources.rs).
     "crates/vpm/src/native/c_build.rs",
-    "crates/vpm/src/install/c_sources.rs",
     // Which package may declare C functions, and from which source (#2379): the fetched-package
     // tests here depend on it.
-    "crates/vpm/src/install/allow_native.rs",
     "crates/vpm/src/manifest/allow_native.rs",
     "crates/vpm/src/manifest/c_library.rs",
     "crates/vpm/src/manifest/read/native.rs",

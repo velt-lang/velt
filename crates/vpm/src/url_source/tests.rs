@@ -1,63 +1,6 @@
-//! The url source's lock form and fields; installs over a local HTTP server are in `install`.
-
-mod install;
+//! The url source's fields.
 
 use super::*;
-
-fn spec(strip: u32, subdir: Option<&str>) -> UrlSpec {
-    UrlSpec {
-        url: "https://github.com/o/vue/releases/download/v3.6.0/vue-3.6.0.tar.gz".into(),
-        sha256: "ab".repeat(32),
-        strip,
-        subdir: subdir.map(String::from),
-    }
-}
-
-#[test]
-fn sources_round_trip_through_the_lockfile() {
-    let plain = spec(0, None);
-    assert_eq!(
-        plain.source(),
-        format!("url+{}#sha256:{}", plain.url, plain.sha256)
-    );
-    let full = spec(1, Some("packages/vue"));
-    assert_eq!(
-        full.source(),
-        format!(
-            "url+{}?strip=1&path=packages/vue#sha256:{}",
-            full.url, full.sha256
-        )
-    );
-    // Delimiters in the URL (a query, a fragment) are escaped, and come back.
-    let odd = UrlSpec {
-        url: "https://h.example/get?file=a.tar.gz&v=1".into(),
-        ..spec(0, Some("a#b"))
-    };
-    for s in [plain, full, odd] {
-        assert_eq!(
-            UrlSpec::parse_source(&s.source()),
-            Some(s.clone()),
-            "{}",
-            s.source()
-        );
-    }
-    for bad in [
-        "url+https://h/x.tar.gz",
-        "url+https://h/x.tar.gz#sha256:short",
-        "url+https://h/x.tar.gz#abab",
-        "url+https://h/x.tar.gz?strip=x#sha256:"
-            .to_string()
-            .as_str(),
-        "url+https://h/x.tar.gz?other=1#sha256:",
-        "git+https://h/x#0123",
-    ] {
-        let bad = match bad.ends_with("sha256:") {
-            true => format!("{bad}{}", "a".repeat(64)),
-            false => bad.to_string(),
-        };
-        assert_eq!(UrlSpec::parse_source(&bad), None, "{bad}");
-    }
-}
 
 fn detailed(fields: &[(&str, &str)]) -> DetailedDependency {
     let mut d = DetailedDependency::default();

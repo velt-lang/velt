@@ -10,8 +10,8 @@
 //! ]
 //! ```
 //!
-//! [`crate::install`] checks each package with native code against these after resolution
-//! (`install/allow_native.rs`); the URLs compare as [`crate::source_url`] says.
+//! An install checks each package with native code against these after resolution
+//! (`packages/vpm/src/install/allow_native.velt`).
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

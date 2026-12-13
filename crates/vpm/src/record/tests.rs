@@ -1,0 +1,193 @@
+//! A record is used only while everything it depends on is as it was.
+
+use super::*;
+
+const TARGET: &str = "x86_64-unknown-linux-gnu";
+
+struct World {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    loc: Locations,
+}
+
+/// A package `app` with a directory dependency `util` and a registry one `json`, and its record.
+fn world() -> World {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = crate::relpath::absolute(tmp.path());
+    let w = World {
+        root: base.join("app"),
+        loc: Locations::under(&base.join("home")),
+        _tmp: tmp,
+    };
+    w.package(
+        &w.root,
+        "app",
+        "allowNative: [\"sqlite\"], define: { DEBUG: \"true\" }",
+    );
+    w.package(&w.util(), "util", "");
+    w.package(&w.json(), "json", "paths: { \"@/*\": \"./src/*\" }");
+    std::fs::write(w.root.join("velt.lock.json"), "{}").unwrap();
+    w.write(|_| {});
+    w
+}
+
+impl World {
+    fn util(&self) -> PathBuf {
+        self.root.with_file_name("util")
+    }
+
+    fn json(&self) -> PathBuf {
+        self.loc.cache.join("json-1.0.0")
+    }
+
+    fn package(&self, dir: &Path, name: &str, fields: &str) {
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let text = format!(
+            "export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\", {fields} }};"
+        );
+        std::fs::write(dir.join("package.velt"), text).unwrap();
+        std::fs::write(dir.join("src/lib.velt"), "export const v = 1;\n").unwrap();
+    }
+
+    /// Writes the record of this package as it is now, changed by `edit`.
+    fn write(&self, edit: impl FnOnce(&mut serde_json::Value)) {
+        let text = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        let inputs: BTreeMap<String, String> = [
+            self.root.join("package.velt"),
+            self.util().join("package.velt"),
+            self.root.join("velt.lock.json"),
+        ]
+        .iter()
+        .map(|p| (text(p), hash_of(p)))
+        .collect();
+        let package = |name: &str, root: &Path, deps: &[(&str, PathBuf)], fetched: bool| {
+            let deps: BTreeMap<&str, String> = deps.iter().map(|(n, d)| (*n, text(d))).collect();
+            serde_json::json!({
+                "name": name, "root": text(root), "dependencies": deps, "npm": {},
+                "fetched": fetched, "checkout": false, "prebuilt": null, "fromSource": null,
+            })
+        };
+        let mut record = serde_json::json!({
+            "format": FORMAT,
+            "velt": env!("CARGO_PKG_VERSION"),
+            "target": TARGET,
+            "registry": text(&self.loc.registry),
+            "cache": text(&self.loc.cache),
+            "fromSource": false,
+            "locked": true,
+            "workspace": null,
+            "members": [],
+            "inputs": inputs,
+            "warnings": ["`json` 1.0.0 was yanked"],
+            "packages": [
+                package("app", &self.root, &[("util", self.util()), ("json", self.json())], false),
+                package("util", &self.util(), &[], false),
+                package("json", &self.json(), &[], true),
+            ],
+            "trees": [{
+                "kind": "package",
+                "dir": text(&self.json()),
+                "checksum": crate::contents::checksum(&self.json()).unwrap(),
+                "fetchedAt": text(&self.json()),
+            }],
+        });
+        edit(&mut record);
+        let file = record_file(&self.root, Some(TARGET));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, record.to_string()).unwrap();
+    }
+
+    fn read(&self) -> Option<Opened> {
+        self.read_with(false)
+    }
+
+    fn read_with(&self, locked: bool) -> Option<Opened> {
+        let target = Some(TARGET);
+        read(&self.root, OpenOptions { target, locked }, &self.loc)
+    }
+}
+
+#[test]
+fn a_current_record_is_the_graph() {
+    let w = world();
+    let opened = w.read().unwrap();
+    assert_eq!(opened.warnings, ["`json` 1.0.0 was yanked"]);
+    let packages = opened.graph.packages();
+    let names: Vec<&str> = packages.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["app", "util", "json"]);
+    assert_eq!(packages[0].dependencies["util"], w.util());
+    assert_eq!(packages[0].define["DEBUG"], "true");
+    assert_eq!(packages[2].paths["@/*"], "./src/*");
+    assert!(packages[2].fetched && !packages[1].fetched);
+    // Sources are no input: only what the install looked at.
+    std::fs::write(w.util().join("src/lib.velt"), "export const v = 2;\n").unwrap();
+    assert!(w.read().is_some());
+}
+
+#[test]
+fn a_changed_input_or_fetched_package_ends_a_record() {
+    for file in [
+        "app/package.velt",
+        "util/package.velt",
+        "app/velt.lock.json",
+        "home/cache/json-1.0.0/src/lib.velt",
+    ] {
+        let w = world();
+        assert!(w.read().is_some());
+        std::fs::write(w.root.with_file_name("").join(file), "changed").unwrap();
+        assert!(w.read().is_none(), "{file}");
+    }
+    let w = world();
+    std::fs::remove_file(w.root.join("velt.lock.json")).unwrap();
+    assert!(w.read().is_none(), "a removed lock");
+}
+
+#[test]
+fn another_environment_ends_a_record() {
+    use serde_json::json;
+    for (field, value) in [
+        ("format", json!(FORMAT + 1)),
+        ("velt", json!("0.0.1")),
+        ("target", json!("aarch64-apple-darwin")),
+        ("registry", json!("https://registry.example")),
+        ("cache", json!("/elsewhere/cache")),
+        ("fromSource", json!(true)),
+        ("workspace", json!("/elsewhere")),
+        ("packages", json!(7)),
+    ] {
+        let w = world();
+        w.write(|r| r[field] = value);
+        assert!(w.read().is_none(), "{field}");
+    }
+}
+
+#[test]
+fn locked_needs_a_lock_that_was_accepted() {
+    let w = world();
+    assert!(w.read_with(true).is_some());
+    w.write(|r| r["locked"] = false.into());
+    assert!(w.read_with(false).is_some());
+    assert!(w.read_with(true).is_none());
+}
+
+/// A new directory that one of the workspace's globs matches is a member, without any file that
+/// was there changing.
+#[test]
+fn a_new_member_ends_a_record() {
+    let w = world();
+    let base = w.root.parent().unwrap().to_path_buf();
+    std::fs::write(
+        base.join(WORKSPACE_FILE),
+        "export const workspace: Workspace = { members: [\"app\", \"util\", \"new*\"] };",
+    )
+    .unwrap();
+    assert!(w.read().is_none(), "there was no workspace");
+    let text = |p: PathBuf| serde_json::json!(p.to_string_lossy().replace('\\', "/"));
+    w.write(|r| {
+        r["workspace"] = text(base.clone());
+        r["members"] = serde_json::json!([text(w.util()), text(w.root.clone())]);
+    });
+    assert!(w.read().is_some());
+    w.package(&base.join("new1"), "new1", "");
+    assert!(w.read().is_none());
+}

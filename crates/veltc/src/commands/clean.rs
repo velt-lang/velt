@@ -1,41 +1,9 @@
-//! `velt clean`: delete the package's `target/` directory (build outputs, test binaries, docs)
-//! and report how much space that freed. `velt clean --cache`: delete the machine's build cache
-//! (`crate::build_cache`) instead.
+//! `velt clean --cache`: delete the machine's build cache (`crate::build_cache`) and report how much
+//! space that freed. `velt` removes a package's `target/` itself.
 
 use std::path::Path;
 
-use super::project::Project;
 use crate::style;
-
-/// `velt clean` in the package around the current directory.
-pub fn clean_command() -> Result<(), String> {
-    let root = Project::current_root()?;
-    let target = root.join("target");
-    if !target.is_dir() {
-        style::status(
-            "Clean",
-            &format!("nothing to remove ({} does not exist)", target.display()),
-        );
-        return Ok(());
-    }
-    let (files, bytes) = measure(&target);
-    std::fs::remove_dir_all(&target).map_err(|e| {
-        format!(
-            "cannot remove `{}`: {e} (is a program from it still running?)",
-            target.display()
-        )
-    })?;
-    style::status(
-        "Removed",
-        &format!(
-            "{} ({files} file{}, {})",
-            target.display(),
-            if files == 1 { "" } else { "s" },
-            human_bytes(bytes)
-        ),
-    );
-    Ok(())
-}
 
 /// `velt clean --cache`: remove the build cache that every build on this machine shares.
 pub fn clean_cache_command() -> Result<(), String> {
