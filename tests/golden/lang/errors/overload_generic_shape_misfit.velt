@@ -1,0 +1,12 @@
+// Overload signatures whose type parameter sits inside a shape that doesn't fit the
+// implementation's even as `any` (`T[]` against `number`, `() => T[]` against `() => string`):
+// TypeScript rejects them too, so TS2394 has no note about `any`.
+function s<T>(x: T[]): string;
+function s(x: number): string {
+  return "" + x;
+}
+function t<T>(get: () => T[]): string;
+function t(get: () => string): string {
+  return get();
+}
+console.log(s(1), t(() => "a"));
