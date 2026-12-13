@@ -194,7 +194,10 @@ mod tests {
         assert_ne!(one, compile_digest(&defines, &["native/other".to_string()]));
         let two = ["native/inc".to_string(), "native/x".to_string()];
         let swapped = ["native/x".to_string(), "native/inc".to_string()];
-        assert_ne!(compile_digest(&defines, &two), compile_digest(&defines, &swapped));
+        assert_ne!(
+            compile_digest(&defines, &two),
+            compile_digest(&defines, &swapped)
+        );
         assert_eq!(one, compile_digest(&defines, &inc));
     }
 
