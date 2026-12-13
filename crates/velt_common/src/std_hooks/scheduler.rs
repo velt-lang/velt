@@ -1,5 +1,5 @@
-//! Which executor lowering calls (#2649): the executor in Velt (std/lang/hooks/sched.velt) on every
-//! native target since the switch; a wasm target keeps `velt_rt_wasm`'s (lowering's `std_sched`).
+//! Which executor lowering calls (#2649): the executor in Velt (std/lang/hooks/sched.velt), on every
+//! native target since the switch and on WebAssembly since #3905 (lowering's `std_sched`).
 
 /// The environment variable that selected the executor in Velt at compile time before the
 /// switch (`VELT_SCHEDULER=std`, #2649 step 3.1). The compiler no longer reads it: it is accepted

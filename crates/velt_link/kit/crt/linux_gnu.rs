@@ -7,8 +7,7 @@
 //! (`cargo run -p velt_link --bin velt-kit`):
 //! `rustc --crate-type lib --emit obj -C panic=abort -C opt-level=2 -C relocation-model=pic`.
 //! It must not reference anything but glibc: the object is linked on its own, without `core` (no
-//! panic handler either: the runtime's `std` defines one, and nothing here can panic). See
-//! docs/internals/linking.md.
+//! panic handler either: nothing here can panic). See docs/internals/linking.md.
 
 #![no_std]
 #![allow(non_upper_case_globals, clippy::missing_safety_doc)]

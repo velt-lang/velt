@@ -7,86 +7,21 @@
 
 use velt_vir::vir::Program;
 
-/// The runtime's function groups (`velt_rt_<group>_…`) that touch nothing outside the program:
-/// strings, collections, numbers, JSON, futures, tasks, threads, channels and locks,
-/// timers, `any`, proxies, memory management, and output (printing is not input). Any other
-/// runtime function counts as outside, so one added later is safe until it is listed here.
+/// The groups (`velt_rt_<group>_…`) of lowering's async markers (velt_vir `lower/rt.rs`), which
+/// the executor's hooks replace: futures, tasks, `Promise.all` and `race`, `await`, sleeps and
+/// yields, none of which touches anything outside the program. No runtime defines a function any
+/// more (#2196), so any other `velt_rt_` name counts as outside.
 const PURE_RUNTIME: &[&str] = &[
     "all",
-    "any",
-    "array",
     "await",
-    "bigint",
     "block",
-    "bytes",
-    "catch",
-    "cell",
-    "chan",
-    "check",
-    "clear",
-    "deep",
-    "drop",
-    "err",
-    "exit",
-    "f64",
-    "flush",
-    "free",
     "fut",
     "futs",
-    "global",
-    "group",
-    "i64",
-    "json",
-    "lk",
-    "module",
-    "mutex",
-    "panic",
-    "parse",
-    "pow",
-    "proxy",
     "race",
-    "rc",
-    // Reading rows by column from a `RowSource` written in Velt.
-    "rows",
-    "rwlock",
-    "set",
-    "signal",
     "sleep",
     "spawn",
-    "statics",
-    "stdout",
-    "str",
-    "strbuf",
-    "symbol",
-    "thread",
-    "throw",
-    "tla",
-    "u64",
-    "uncaught",
     "unhandled",
-    "view",
-    "weak",
-    "weakmap",
-    "weakref",
-    "write",
-    "xfer",
     "yield",
-];
-
-/// What the impure runtime groups reach, for the message (others: `a runtime function …`).
-const RUNTIME_REACH: &[(&str, &str)] = &[
-    ("fs", "the file system"),
-    ("tcp", "the network"),
-    ("udp", "the network"),
-    ("http", "the network"),
-    ("tls", "the network"),
-    ("dns", "the network"),
-    ("child", "child processes"),
-    ("env", "the environment"),
-    ("process", "the environment"),
-    ("memory", "the environment"),
-    ("worker", "the environment"),
-    ("current", "the environment"),
 ];
 
 /// C library functions std calls that touch only the program's memory or this thread's error
@@ -330,8 +265,8 @@ fn is_cpu_start(symbol: &str) -> bool {
 }
 
 /// std's writer of standard output and standard error (std/lang/hooks/stdout.velt and the
-/// files behind `#stdout-sys`, #2196): printing is not input, as the runtime's writer was not
-/// (`write` in [`PURE_RUNTIME`]). What it calls besides `write` doesn't change what the program
+/// files behind `#stdout-sys`, #2196): printing is not input, as the deleted runtime's writer was
+/// not. What it calls besides `write` doesn't change what the program
 /// computes either: whether stdout is a terminal (line flushing), `VELT_STDOUT_STATS`, waiting on
 /// a full pipe or for its lock at an exit, `sched_yield` at its lock, the flushes it
 /// registers for the end of the process and of a thread, the clock it times a wait by, and ending
@@ -446,10 +381,7 @@ fn reason(symbol: &str) -> Option<String> {
         if PURE_RUNTIME.contains(&group) {
             return None;
         }
-        return Some(match RUNTIME_REACH.iter().find(|(g, _)| *g == group) {
-            Some((_, what)) => what.to_string(),
-            None => format!("a runtime function `{symbol}`"),
-        });
+        return Some(format!("a runtime function `{symbol}`"));
     }
     // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which grows.
     if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
@@ -545,7 +477,7 @@ mod tests {
         let program = Program {
             aggs: vec![],
             funcs: vec![r0, r2, main],
-            externs: vec![ext("clock_gettime"), ext("velt_rt_fs_open_read")],
+            externs: vec![ext("clock_gettime"), ext("open")],
             statics: vec![],
             files: vec![],
             debug_types: vec![],
@@ -698,8 +630,6 @@ mod tests {
     #[test]
     fn only_what_is_known_to_be_pure_is_inside() {
         let outside = |s: &str| reason(s).unwrap_or_else(|| panic!("{s} counted as inside"));
-        assert_eq!(outside("velt_rt_fs_open_read"), "the file system");
-        assert_eq!(outside("velt_rt_tcp_connect"), "the network");
         assert_eq!(outside("clock_gettime"), "the clock");
         assert_eq!(outside("QueryPerformanceCounter"), "the clock");
         assert_eq!(outside("getrandom"), "random numbers");
@@ -707,7 +637,6 @@ mod tests {
         assert_eq!(outside("BCryptGenRandom"), "random numbers");
         assert_eq!(outside("velt_wasm_memory_size"), "the environment");
         assert_eq!(outside("isatty"), "a C function `isatty`");
-        assert_eq!(outside("velt_rt_worker_count"), "the environment");
         // C functions (also named like Velt's own prefixes), runtime functions not listed pure.
         assert_eq!(outside("open"), "the file system");
         assert_eq!(outside("CreateFileW"), "the file system");
@@ -724,17 +653,23 @@ mod tests {
             outside("velt_atomic_ops__cas"),
             "a C function `velt_atomic_ops__cas`"
         );
-        assert_eq!(
-            outside("velt_rt_newthing_x"),
-            "a runtime function `velt_rt_newthing_x`"
-        );
+        // The deleted runtime's functions, and any other name with its prefix.
+        for gone in [
+            "velt_rt_fs_open_read",
+            "velt_rt_json_parse",
+            "velt_rt_newthing_x",
+        ] {
+            assert_eq!(outside(gone), format!("a runtime function `{gone}`"));
+        }
         assert_eq!(
             outside("velt_std_sqlite_open"),
             "a runtime function `velt_std_sqlite_open`"
         );
         for inside in [
             "velt_sched_timer_new",
-            "velt_rt_json_parse",
+            "velt_rt_fut_start",
+            "velt_rt_spawn",
+            "velt_rt_await_tick",
             "velt_heap_alloc",
             "velt_heap_realloc",
             "velt_heap_free",
@@ -742,7 +677,6 @@ mod tests {
             "velt_module_block",
             "mi_malloc",
             "mi_free",
-            "velt_rt_signal_new",
             "velt_sched_uncaught_now",
             "velt_atomic_load_u64",
             "velt_simd_add_f32x4",
