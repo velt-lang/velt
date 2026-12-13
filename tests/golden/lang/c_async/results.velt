@@ -1,12 +1,20 @@
 // check: no leaks
 // Async C functions (#2187 step 6): a call runs on the C library's threads and its promise
-// resolves with C's result. A `CString` argument is moved into the call and freed once C is
-// done; several calls run at once.
-import { CString } from "velt/ffi";
+// resolves with C's result: a number, a pointer, a C struct by value, or nothing. A `CString`
+// argument is moved into the call and freed once C is done; several calls run at once.
+import { CString, Ptr } from "velt/ffi";
+
+declare c struct div_t {
+  quot: i32;
+  rem: i32;
+}
 
 declare c("c") async function strlen(s: CString): usize;
 declare c("c") async function abs(n: i32): i32;
 declare c("c") async function llabs(n: i64): i64;
+declare c("c") async function div(n: i32, d: i32): div_t;
+declare c("c") async function malloc(n: usize): Ptr<u8> | null;
+declare c("c") async function free(p: Ptr<u8> | null): void;
 
 async function lengths(words: string[]): Promise<usize[]> {
   const calls: Promise<usize>[] = [];
@@ -26,4 +34,13 @@ async function main() {
   const [a, b] = await Promise.all([unsafe { abs(-3) }, unsafe { llabs(-40000000000) }]);
   console.log(a, b);
   console.log(await lengths(["a", "bb", "", "dddd", "héllo"]));
+  // SAFETY: `div` takes numbers and returns its struct by value.
+  const d = await unsafe { div(47, 5) };
+  console.log(d.quot, d.rem);
+  // SAFETY: the block is freed once, by the second call.
+  const p = await unsafe { malloc(64) };
+  console.log(p !== null);
+  // SAFETY: `p` came from `malloc` and is not used again.
+  await unsafe { free(p) };
+  console.log("freed");
 }
