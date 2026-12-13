@@ -25,13 +25,13 @@ macro_rules! with_inspect_hooks {
                 fallback, constructs(Format, Dynamic);
             /// The start of an object that may hold itself: false after `[Circular *N]` when it is open.
             inspect_enter => lang_hooks_inspect_cycles, "inspectEnter", sig((&mut string, u64) -> bool),
-                lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_enter");
+                lowered, fallback, constructs(Format, Dynamic);
             /// The end of the innermost object `inspect_enter` started: its `<ref *N> ` prefix.
             inspect_leave => lang_hooks_inspect_cycles, "inspectLeave", sig((&mut string) -> void),
-                lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_leave");
+                lowered, fallback, constructs(Format, Dynamic);
             /// Past the depth limit: `[Circular *N]` (true) when the object is being printed.
             inspect_circular => lang_hooks_inspect_cycles, "inspectCircular", sig((&mut string, u64) -> bool),
-                lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_circular");
+                lowered, fallback, constructs(Format, Dynamic);
             /// An object that may hold itself: the depth limit and the cycle check, before its fields.
             open_object => lang_hooks_inspect_cycles, "openObject", sig((&mut string, &string, u64, u32) -> bool),
                 lowered, fallback, constructs(Format, Dynamic);
@@ -42,16 +42,16 @@ macro_rules! with_inspect_hooks {
                 lowered, fallback, constructs(Format, Dynamic);
             /// `, ... n more items` after the first 100 entries of an array, `Map` or `Set`.
             inspect_more => lang_hooks_inspect, "inspectMore", sig((&mut string, u64) -> void),
-                lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_more");
+                lowered, constructs(Format, Dynamic);
             /// An array's hidden `[length]: n` at `%o`'s depth (Node's `showHidden`), after its elements.
             inspect_length => lang_hooks_inspect, "inspectLength", sig((&mut string, u64) -> void),
                 lowered, constructs(FormatHidden);
             /// A string inside a container: quoted and escaped as Node's `util.inspect` writes it.
             inspect_str => lang_hooks_inspect, "inspectStr", sig((&mut string, &string) -> void),
-                lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_push_inspect_str");
+                lowered, constructs(Format, Dynamic);
             /// An object key: bare when it is an identifier, else quoted as `inspect_str` quotes it.
             inspect_key => lang_hooks_inspect, "inspectKey", sig((&mut string, &string) -> void),
-                lowered, constructs(Format, Dynamic), replaces("velt_rt_strbuf_push_inspect_key");
+                lowered, constructs(Format, Dynamic);
             /// The text of a string quoted and escaped as Node's `util.inspect` writes it in a container
             /// (called by role from `inspectStr`; inspect_quote.velt).
             inspect_quote => lang_hooks_inspect_quote, "quotedText", sig((&string) -> string), prebuilt;

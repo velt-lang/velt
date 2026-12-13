@@ -110,7 +110,7 @@ fn a_function_of_exactly_the_type_is_called_without_the_closure() {
         )
     });
     // The runtime's allocator, or std's hook in a build with the heap hooks (driver/heap_hooks.rs).
-    let envs: HashSet<String> = ["velt_rt_alloc(", "N9heapAlloc("]
+    let envs: HashSet<String> = ["velt_heap_alloc(", "N9heapAlloc("]
         .iter()
         .flat_map(|call| has(&format!("{call}{}_u64", size + 8)))
         .collect();

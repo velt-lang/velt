@@ -57,7 +57,7 @@ impl Webs {
 /// A constant size (and alignment) a web's allocations, frees and fills use, with the offset
 /// (relative to the group's root, see [`Groups`]) of the pointer it is given.
 enum Size {
-    /// `velt_rt_alloc` result / `velt_rt_free` argument and its size and alignment.
+    /// `velt_heap_alloc` result / `velt_heap_free` argument and its size and alignment.
     Block(i128, i128, i128),
     /// `memset` start and length.
     Fill(i128, i128),

@@ -264,7 +264,7 @@ fn key_in_a_local(middle: Middle) -> Program {
     let mut kit = kit();
     let alloc = kit
         .pb
-        .ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
+        .ext("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
     let mut fb = FuncBuilder::export("f", &[Ty::Ptr, Ty::Ptr, Ty::Ptr], Ty::I64);
     let (holder, k, other) = (fb.param(0), fb.param(1), fb.param(2));
     let entry = fb.block();

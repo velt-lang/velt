@@ -1,0 +1,44 @@
+// A generic intersection `T & { … }` at `T = Record<string, any>` (or `unknown`) is the record
+// viewed with the members, as the intersection written out is (`Record<string, any> & { … }`).
+// sigx's `signal(props)`: `Signal<T> = T & { $set(v: T): void }` at a props record.
+
+type Primitive = string | number | boolean | null | undefined;
+type Signal<T> = T & { $set: (newValue: T) => void };
+type PrimitiveSignal<T> = { value: T };
+
+function signal<T extends Primitive>(target: T): PrimitiveSignal<T>;
+function signal<T extends object>(target: T): Signal<T>;
+function signal<T>(target: T): PrimitiveSignal<T> | Signal<T & object> {
+    if (typeof target !== "object" || target === null) {
+        return { value: target } as unknown as PrimitiveSignal<T>;
+    }
+    const o = target as any;
+    o.$set = (v: any) => {
+        for (const k in v) o[k] = v[k];
+    };
+    return o as Signal<T & object>;
+}
+
+function untracked<T>(fn: () => T): T {
+    return fn();
+}
+
+const props: Record<string, any> = { a: 1, b: "x" };
+const sp = untracked(() => signal(props));
+sp.c = 3;
+sp.$set({ a: 2, b: "y", c: 4 });
+console.log(sp.a, sp.b, sp.c);
+console.log(Object.keys(sp).filter((k: string) => k !== "$set").join(","));
+console.log(props.a, props.c);
+console.log(signal(5).value);
+
+// The same through a generic alias of its own, at `Record<string, unknown>`.
+type Tagged<T> = T & { tag: string };
+function tagged<T extends object>(v: T, tag: string): Tagged<T> {
+    const o = v as any;
+    o.tag = tag;
+    return o as Tagged<T>;
+}
+const bag: Record<string, unknown> = { n: 1 };
+const t = tagged(bag, "bag");
+console.log(t.tag, t.n, Object.keys(t).join(","));

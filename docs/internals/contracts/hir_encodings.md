@@ -938,7 +938,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   functions from a user module's body is a runtime fault (q105): sema adds it to no throws set,
   and lowering throws its `TypeError` to the innermost `catch` of the same function that takes
   one, and anywhere else ends the process with Node's `Uncaught TypeError: …` report, as for a
-  call through `any` that holds no function (#1422).
+  call through `any` that holds no function (#1422). A write through `any` (`AnySet`), or through
+  a record view of an object an `any` holds (`RecordViewSet`), reaches a freezable type's object
+  through its write glue, which tests the mark too: the field is left as it was and the write's
+  call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
+  freezable too).
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
   `Intrinsic::IsFrozen(value)` (additive, tag 231; `(borrow T) -> bool`, `T` an object type):
@@ -1221,7 +1225,7 @@ a method, which sema rejects too.
 or in std, has no slot: it is a `GlobalDef` with `is_slot: false` and that `AdtLit` as `init`.
 Lowering gives it one writable 8-byte-or-smaller `StaticData` (`mutable: Some(id)`, `id` the
 `tls::stable_id` of its qualified name and value type) starting as the literal, made once, and its
-`Global` is the place of that word wherever it is used: no `velt_rt_module_state`, so no module
+`Global` is the place of that word wherever it is used: no `velt_module_state`, so no module
 lock. The references such words hold are released at exit by a function `velt_main` hands the
 runtime (rt_abi.md "Process statics").
 
@@ -1241,10 +1245,10 @@ doesn't hold, so a std global is the same definition in every program (#2943).
   modified in place. A use that takes the value (`Want::Move`) is wrapped in
   `Intrinsic::Share` by sema; moving a part out of it (`Field { base: Global(d) }` with mode
   `Move`) is a share too (lowering).
-- Lowering emits `velt_rt_module_state(&DESC, i) -> ptr` (on a native target std's hook for
+- Lowering emits `velt_module_state(&DESC, i) -> ptr` (on a native target std's hook for
   it) for each access to slot `i` (rt_abi.md "Module state") and projects slot `i` of the tuple
   behind it; `DESC` is `{ size, align, init, drop, names, rest }`, `init` the function evaluating
-  every slot's `init` in order into the zeroed block (calling `velt_rt_module_ready` after each),
+  every slot's `init` in order into the zeroed block (calling `velt_module_ready` after each),
   `drop` the tuple's drop glue, `names` the slots' names, `rest` below (null when `init` writes
   every slot). A slot is never read from its initializer's stored data (a module constant table's
   `table_read`). `velt_main` touches the state before calling `main` (sync or async), so every
@@ -1253,7 +1257,7 @@ doesn't hold, so a std global is the same definition in every program (#2943).
   `ModuleState::deferred..` (the root module is evaluated last, so they are the last ones).
   `init` stops before them; `main` holds `Intrinsic::InitSlots(from, to)` statements (no args,
   `void`) before the first statement after each run of them in the source, and lowering calls
-  the initializer of slots `from..to` there on the block (`velt_rt_module_block`). The
+  the initializer of slots `from..to` there on the block (`velt_module_block`). The
   initializer that stores the last slot reports it with `u64::MAX`. The descriptor's `rest`
   initializes slots `deferred..` for a block made for swapped-in code (rt_abi.md).
 
@@ -2184,6 +2188,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   std/encoding/json/generate/parse_check.velt) and `JSON.parse(text, reviver)`. `for...of` over
   an `any` iterates an array and stops with a `TypeError` on any other value (velt_sema
   `body/for_any.rs`).
+- `Program::object_views` (additive, #4709) lists where an object becomes a view at an object
+  type of another layout (velt_vir `lower/any_view.rs`): an `AnyTo` of a value at one of `casts`
+  (the value's span), or in one of the interface-field getters `getters`, and a field read through
+  such a view. It makes one of an object of type `s` converted to `t` for a pair `(s, t)` of
+  `pairs`, which velt_sema `view_refusal.rs` accepts. Any other conversion, and one of another
+  object, is what it is in a program without views, but that a view the program holds, converted
+  to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
+  slot, every conversion to a proxiable type makes a view instead (typed proxies).
 - `Program::any_fn_views` (additive, #1935) lists functions `(f: any) => F` (one `Owned`
   parameter), one per function type `F`, their result type, with no other function of that
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`

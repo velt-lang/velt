@@ -31,7 +31,9 @@ pub(super) fn load_options<'a>(
         skip_std_variants: scope.units,
         extra_roots: &scope.extra_roots,
         std_ast_cache: crate::build_cache::std_ast_cache(),
-        demand_std: !scope.eager_std && loader::demand_std_on(),
+        // By units with std's unit on disk the modules a demand could ask for are its stubs
+        // (`all_std::add_stubs`), not loaded up front.
+        demand_std: (!scope.eager_std || scope.std_stubs) && loader::demand_std_on(),
         // `VELT_EAGER_STD`: all of std up front but the executor's modules, which are served on
         // demand still (`StdLoad::serve`). `velt check --std` and `VELT_CHECK_ALL_STD`, which check
         // with laziness off (no live set demands the executor), load them up front too.
@@ -106,9 +108,9 @@ impl<'a> StdLoad<'a> {
         // and server's, `JSON.stringify`'s replacer function's, and a run-time format line's
         // (its formatter's and `%j`'s of an `any`) are left to demand (the TLS ones are refused,
         // so the program is checked again with them up front, as without it), the iterator
-        // helpers' and the walks through `any`'s, and the hook of an object literal's method
-        // read as a value (velt_sema `lazy_std/literal_method.rs`); anything else demanded is
-        // not served, as without a loader.
+        // helpers' and the walks through `any`'s, the hook of an object literal's method read
+        // as a value (velt_sema `lazy_std/literal_method.rs`), and `Proxy`'s, which views of
+        // objects demand; anything else demanded is not served, as without a loader.
         let executor_only: Vec<String>;
         let demanded = match loader::demand_std_on() {
             true => demanded,
@@ -119,6 +121,7 @@ impl<'a> StdLoad<'a> {
                             || loader::tls_module(p)
                             || loader::json_replace_module(p)
                             || velt_sema::iteration_module(p)
+                            || velt_sema::object_views_module(p)
                             || p.as_str() == velt_common::std_module!(lang_this_fn_literal_method)
                     })
                     .cloned()

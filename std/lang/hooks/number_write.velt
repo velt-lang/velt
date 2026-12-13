@@ -11,7 +11,7 @@
 import { hookCall, inline, noInline, strAsciiWords, trunc } from "velt/lang/intrinsics";
 import { writeByte, writeStr } from "./stdout";
 
-declare function velt_rt_math_ctz64(x: u64): u64;
+declare function velt_math_ctz64(x: u64): u64;
 
 /**
  * Writes a float as `console.log` prints it and `end` to `stream`: a whole number below 2^53
@@ -66,7 +66,7 @@ export function wholeNumberWrite(stream: u32, v: i64, end: u8): void {
   }
   // All eight digits with their leading zeros, then the zeros shifted out.
   const all = digits8(a);
-  const z = velt_rt_math_ctz64((all ^ 0x3030303030303030) | 0x0100000000000000) & 56;
+  const z = velt_math_ctz64((all ^ 0x3030303030303030) | 0x0100000000000000) & 56;
   const d = all >> z;
   const n = 8 - (z >> 3);
   const e = end as u64;

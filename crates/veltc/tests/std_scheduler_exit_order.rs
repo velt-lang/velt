@@ -8,11 +8,10 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use sched_workers_support::{build_and_run_with, has_threads, manifest};
+use sched_workers_support::{build_and_run_with, has_threads};
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod sched_workers_support;
 mod test_dir;
 
@@ -22,7 +21,6 @@ fn reports_after_mains_lines(name: &str, src: &str) {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     for run in 0..3 {
@@ -139,7 +137,6 @@ fn an_uncaught_error_ends_the_program_while_worker_0_never_yields() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     for (name, src) in [
         ("never_yields_sync", NEVER_YIELDS_SYNC),
@@ -169,7 +166,6 @@ fn an_uncaught_exit_with_tasks_live_is_no_leak_verdict() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let counted = [("VELT_RC_STATS", "1")];
     for (name, src) in [

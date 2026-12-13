@@ -1,0 +1,73 @@
+// The rest of a record pattern copied where a record of wider values is expected stays an error
+// when something can still see the original: the rest is also kept elsewhere, it is declared
+// outside the loop that copies it (one record, copied each turn), a closure captures it, or the
+// program deletes a key from it after the call (the callee may keep the copy, which would miss
+// the delete: Node prints `size,flag undefined` for `deletedAfter`). The accepted form is
+// lang/record_rest_moved_copy.velt.
+
+interface Style {
+  innerHTML: string;
+  [key: string]: string | undefined;
+}
+
+function serializeAttrs(obj: Record<string, string | boolean | undefined>): string {
+  obj["seen"] = true;
+  return Object.keys(obj).join(" ");
+}
+
+const kept: Record<string, string | undefined>[] = [];
+
+function alsoKept(style: Style): string {
+  const { innerHTML, ...rest } = style;
+  kept.push(rest);
+  return serializeAttrs(rest) + innerHTML;
+}
+
+function outsideTheLoop(style: Style, n: number): string {
+  const { innerHTML, ...rest } = style;
+  let out = innerHTML;
+  for (let i = 0; i < n; i++) {
+    out += serializeAttrs(rest);
+  }
+  return out;
+}
+
+function captured(style: Style): () => string {
+  const { innerHTML, ...rest } = style;
+  const later = () => String(rest["media"]);
+  console.log(serializeAttrs(rest), innerHTML);
+  return later;
+}
+
+function keepIt(
+  r: Record<string, string | boolean | undefined>,
+): Record<string, string | boolean | undefined> {
+  r["flag"] = true;
+  return r;
+}
+
+function deletedAfter(): void {
+  const style: Record<string, string | undefined> = { innerHTML: "x", color: "red", size: "2" };
+  const { innerHTML, ...rest } = style;
+  const k = keepIt(rest);
+  delete rest["color"];
+  console.log(Object.keys(k).join(","), k["color"], innerHTML);
+}
+
+let held: Record<string, string | boolean | undefined> | null = null;
+
+function keptInAGlobal(style: Style): void {
+  const { innerHTML, ...rest } = style;
+  held = keepIt(rest);
+  delete rest["size"];
+  console.log(innerHTML);
+}
+
+function main() {
+  deletedAfter();
+  keptInAGlobal({ innerHTML: "", color: "c", size: "s" });
+  const h = held;
+  console.log(h === null ? "" : Object.keys(h).join(","));
+  const s: Style = { media: "print", innerHTML: "" };
+  console.log(alsoKept(s), outsideTheLoop(s, 2), captured(s)());
+}

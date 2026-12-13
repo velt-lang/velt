@@ -61,7 +61,9 @@ pub(super) fn declare(cx: &mut Ctx, from: u32) {
             implements: vec![],
             has_dispose: false,
             statics: FxHashMap::default(),
-            decl: None,
+            c_struct: false,
+            c_type: false,
+            decl: Default::default(),
         };
         let span = i.span;
         let adt = cx.alloc_def(span, DefInfo::Adt(Box::new(info)));
@@ -87,7 +89,7 @@ fn is_field_only(
     let Some(i) = cx.iface(d) else {
         return false;
     };
-    let Some(decl) = i.decl else {
+    let Some(decl) = i.decl.get() else {
         return false;
     };
     let module = i.module;
@@ -134,7 +136,11 @@ pub(super) fn fill(cx: &mut Ctx, from: u32) {
         .collect();
     for (iface, adt) in &pairs {
         let i = cx.iface(*iface).expect("ICE: iface");
-        let own = i.decl.map_or(0, |d| d.fields.len()).min(i.fields.len());
+        let own = i
+            .decl
+            .get()
+            .map_or(0, |d| d.fields.len())
+            .min(i.fields.len());
         let mut fields = i.fields[own..].to_vec();
         fields.extend(i.fields[..own].iter().cloned());
         let bounds = i.generics.bounds.clone();

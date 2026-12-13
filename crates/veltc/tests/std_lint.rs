@@ -6,12 +6,10 @@
 use std::path::Path;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 #[test]
 fn std_lint_rules_pass_their_tests() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let home = test_dir::TestDir::new();
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))

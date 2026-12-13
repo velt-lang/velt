@@ -77,7 +77,7 @@
 //!   space and have no VIR field (later fields shift down);
 //! * class → `Ptr` to a heap object `[vtable: ptr]? + fields` (base-class fields first; the vtable
 //!   pointer exists when the class hierarchy has a subclass or a virtual method). Objects are
-//!   allocated with `velt_rt_alloc`, zero-filled, then the constructors and field initializers
+//!   allocated with `velt_heap_alloc`, zero-filled, then the constructors and field initializers
 //!   run in JavaScript's order (`lower/ctor_init.rs`);
 //! * C-like enum → `I64` discriminant; other enums → `{ tag: u32 }` base sized for the largest
 //!   `{ tag, payload… }` variant view (tag = variant index);
@@ -152,7 +152,7 @@ pub const ARRAY_APPEND_PREFIX: &str = "_Garray_append_";
 
 /// The most elements an array holds, and the most bytes its buffer holds: 2^52 - 1 (JS allows
 /// 2^32 - 1 elements; Velt goes further, rt_abi.md "Array length limit"). Generated code checks
-/// it where it chooses a length (`lower/array`), `velt_rt_realloc` where an array grows, and the
+/// it where it chooses a length (`lower/array`), `velt_heap_realloc` where an array grows, and the
 /// runtime where it hands a Rust `Vec` over (`velt_rt` `bytes::MAX_ARRAY_LEN`), so `numrep` can
 /// rely on it: an index that runs to `len` inclusive stays below 2^53. Far beyond any memory:
 /// 2^52 bytes are 4 PiB.
@@ -239,6 +239,8 @@ pub fn compiler_symbol(symbol: &str) -> bool {
 pub mod mangle;
 pub mod math;
 pub mod parallel;
+mod refusing;
+pub use refusing::{refusing, Refusal};
 pub mod simd;
 pub mod start_up;
 pub mod tls;

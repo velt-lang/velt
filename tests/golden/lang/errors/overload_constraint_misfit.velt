@@ -1,0 +1,7 @@
+// An implementation whose type parameter's constraint a signature's parameter doesn't meet:
+// TypeScript compares them with the type parameter as `any` and accepts it; TS2394 says so.
+function g(x: number): string;
+function g<T extends string>(x: T): string {
+  return x;
+}
+console.log(g(1));

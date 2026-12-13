@@ -413,7 +413,7 @@ pub(crate) fn report_added(cx: &mut Ctx) {
     };
     for b in loads.batches(cx.loads_added) {
         if b.has_overloads {
-            crate::overloads::report_misfits(&mut cx.diags, &b.sig_spans);
+            crate::overloads::report_misfits(&mut cx.diags, &b.sig_spans, &Default::default());
             crate::overload_adapter::check_identity(cx, &b.adapted);
         }
     }

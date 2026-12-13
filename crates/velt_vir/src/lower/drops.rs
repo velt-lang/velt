@@ -469,7 +469,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `velt_rt_free(ptr, size, align)` of a heap block holding one `layout` value.
+    /// `velt_heap_free(ptr, size, align)` of a heap block holding one `layout` value.
     pub(super) fn free(&mut self, ptr: Operand, layout: Ty) {
         let (size, align) = self.cx.size_align(layout);
         self.call_rt(
@@ -483,7 +483,7 @@ impl FnLower<'_, '_> {
         );
     }
 
-    /// `velt_rt_alloc(size, align)` of a heap block for one `layout` value.
+    /// `velt_heap_alloc(size, align)` of a heap block for one `layout` value.
     pub(super) fn alloc(&mut self, layout: Ty) -> Operand {
         let (size, align) = self.cx.size_align(layout);
         let p = self.temp(Ty::Ptr);

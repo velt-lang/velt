@@ -28,7 +28,7 @@ pub(crate) fn math_intrinsic(op: MathOp) -> Option<&'static str> {
     })
 }
 
-/// JS ToInt32 (`velt_rt_math_to_int32`): for |x| < 2^63 one `fptosi` to `i64` and a truncation,
+/// JS ToInt32 (`velt_math_to_int32`): for |x| < 2^63 one `fptosi` to `i64` and a truncation,
 /// which is exact (ToInt32 is the value modulo 2^32). NaN, ±Infinity and larger values take the
 /// cold path ([`TO_INT32_SLOW`]). The guard compares the double itself, so a value converted from
 /// a 32-bit integer folds to that integer.
@@ -72,7 +72,7 @@ memory(none) {
   ret i32 %s
 }";
 
-/// JS `(a * b) | 0` on int32 numbers (`velt_rt_math_mul_int32`): the exact `i64` product; within
+/// JS `(a * b) | 0` on int32 numbers (`velt_math_mul_int32`): the exact `i64` product; within
 /// 2^53 its low 32 bits, past it converted to a double and back first, which rounds it exactly
 /// like the double multiply (|p| < 2^62, so the conversions are in range).
 const MUL_INT32: &str =
@@ -93,7 +93,7 @@ round:
   ret i32 %r2
 }";
 
-/// JS `(a + x) | 0` for an int32 `a` and a double `x` (`velt_rt_math_add_int32`): when `x` is a
+/// JS `(a + x) | 0` for an int32 `a` and a double `x` (`velt_math_add_int32`): when `x` is a
 /// whole number of at most 2^52 the double sum is exact, so it is the 32-bit sum of `a` and `x`'s
 /// low bits; otherwise the doubles are added and converted (`@velt.to_int32`).
 const ADD_INT32: &str =
@@ -120,7 +120,7 @@ slow:
 /// The declaration `math_intrinsic` also emits for `Math.abs` (one line, so the two coincide).
 const FABS: &str = "declare double @llvm.fabs.f64(double)";
 
-/// `x.leadingZeros()` / `trailingZeros()` / `countOnes()` on 64 bits (`velt_rt_math_clz64`,
+/// `x.leadingZeros()` / `trailingZeros()` / `countOnes()` on 64 bits (`velt_math_clz64`,
 /// `_ctz64`, `_popcount64`): `ctlz`, `cttz` (both defined for 0: 64) and `ctpop`.
 const CLZ64_DECL: &str = "declare i64 @llvm.ctlz.i64(i64, i1)";
 const CLZ64: &str = "define internal i64 @velt.clz64(i64 %x) alwaysinline nounwind {
@@ -139,14 +139,14 @@ const POPCOUNT64: &str = "define internal i64 @velt.popcount64(i64 %x) alwaysinl
   ret i64 %r
 }";
 
-/// `Math.clz32` (`velt_rt_math_clz32`): `ctlz`, defined for 0 (32).
+/// `Math.clz32` (`velt_math_clz32`): `ctlz`, defined for 0 (32).
 const CLZ32: &str = "declare i32 @llvm.ctlz.i32(i32, i1)
 define internal i32 @velt.clz32(i32 %x) alwaysinline nounwind {
   %r = call i32 @llvm.ctlz.i32(i32 %x, i1 false)
   ret i32 %r
 }";
 
-/// `Math.umulh` (`velt_rt_math_umulh`): the high 64 bits of the unsigned 128-bit product, which
+/// `Math.umulh` (`velt_math_umulh`): the high 64 bits of the unsigned 128-bit product, which
 /// is one multiply instruction on x86-64 and AArch64.
 const UMULH: &str = "define internal i64 @velt.umulh(i64 %a, i64 %b) alwaysinline nounwind {
   %x = zext i64 %a to i128
@@ -157,7 +157,7 @@ const UMULH: &str = "define internal i64 @velt.umulh(i64 %a, i64 %b) alwaysinlin
   ret i64 %r
 }";
 
-/// `x.toBits()` / `f64.fromBits(b)` (`velt_rt_math_f64_bits`, `_bits_f64`): one bitcast.
+/// `x.toBits()` / `f64.fromBits(b)` (`velt_math_f64_bits`, `_bits_f64`): one bitcast.
 const F64_BITS: &str = "define internal i64 @velt.f64_bits(double %x) alwaysinline nounwind {
   %r = bitcast double %x to i64
   ret i64 %r
@@ -230,8 +230,8 @@ pub(crate) use velt_vir::math::{effects, Effects};
 /// block of `size` bytes aligned to `align` that nothing else points to, that the calls touch
 /// no program memory except the block they are given (so values loaded before a `push` that
 /// grows an array stay in registers across it), and that an alloc/free pair of the same family
-/// whose block is never used can be deleted. velt_rt's mem.rs upholds this: the functions only
-/// call mimalloc (or the Rust global allocator) and abort on failure. So do velt_opt's wrappers
+/// whose block is never used can be deleted. std's heap hooks uphold this: they only call
+/// mimalloc (wasi-libc's `malloc` on WebAssembly) and stop the program on failure. So do velt_opt's wrappers
 /// of std's hooks (`velt.heap.alloc`, `velt.heap.realloc`: std/lang/hooks/heap.velt), which a
 /// release build calls in their place for an allocation of a run-time size and for growth: their
 /// definitions get the same attributes, but for the alloc wrapper's `allockind` and family (below),
@@ -254,11 +254,11 @@ pub(crate) use velt_vir::math::{effects, Effects};
 /// - `heapAlloc` sends a constant size above its bound to a function of its own, out of line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Allocator {
-    /// `velt_rt_alloc(size: u64, align: u64) -> ptr`
+    /// `velt_heap_alloc(size: u64, align: u64) -> ptr`
     Alloc,
-    /// `velt_rt_realloc(p: ptr, old_size: u64, align: u64, new_size: u64) -> ptr`
+    /// `velt_heap_realloc(p: ptr, old_size: u64, align: u64, new_size: u64) -> ptr`
     Realloc,
-    /// `velt_rt_free(p: ptr, size: u64, align: u64)`
+    /// `velt_heap_free(p: ptr, size: u64, align: u64)`
     Free,
     /// velt_opt's `velt.heap.alloc(size: u64, align: u64) -> ptr`: not an allocator to LLVM
     /// (the type's docs).
@@ -281,7 +281,7 @@ pub(crate) enum Allocator {
 
 /// `"alloc-family"` of the runtime's three functions and velt_opt's wrappers (a block is freed
 /// by the same family).
-const ALLOC_FAMILY: &str = "\"alloc-family\"=\"velt_rt_alloc\"";
+const ALLOC_FAMILY: &str = "\"alloc-family\"=\"velt_heap_alloc\"";
 
 /// `"alloc-family"` of mimalloc's functions: another family than the wrappers', so that a block
 /// of a run-time size, which the wrapper allocates and `mi_free` frees, is never a pair LLVM can
@@ -295,12 +295,12 @@ impl Allocator {
         let (kind, want_params, want_ret): (_, &[Ty], _) = match symbol {
             // velt_opt's wrappers of std's hooks are these functions where a release build
             // allocates through mimalloc (velt_opt's heap_calls), with the same contract.
-            "velt_rt_alloc" => (Allocator::Alloc, &[U64, U64], Ptr),
+            "velt_heap_alloc" => (Allocator::Alloc, &[U64, U64], Ptr),
             velt_vir::heap::ALLOC_WRAPPER => (Allocator::AllocWrapper, &[U64, U64], Ptr),
-            "velt_rt_realloc" | velt_vir::heap::REALLOC_WRAPPER => {
+            "velt_heap_realloc" | velt_vir::heap::REALLOC_WRAPPER => {
                 (Allocator::Realloc, &[Ptr, U64, U64, U64], Ptr)
             }
-            "velt_rt_free" => (Allocator::Free, &[Ptr, U64, U64], Unit),
+            "velt_heap_free" => (Allocator::Free, &[Ptr, U64, U64], Unit),
             "mi_malloc" => (Allocator::MiMalloc, &[U64], Ptr),
             "mi_malloc_aligned" => (Allocator::MiMallocAligned, &[U64, U64], Ptr),
             "mi_zalloc" => (Allocator::MiZalloc, &[U64], Ptr),
@@ -421,15 +421,15 @@ mod tests {
             }
         }
         assert_eq!(
-            Allocator::of("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr),
+            Allocator::of("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr),
             Some(Allocator::Alloc)
         );
         assert_eq!(
-            Allocator::of("velt_rt_free", &[Ty::Ptr, Ty::U64, Ty::U64], Ty::Unit),
+            Allocator::of("velt_heap_free", &[Ty::Ptr, Ty::U64, Ty::U64], Ty::Unit),
             Some(Allocator::Free)
         );
         // A different signature is not the runtime allocator.
-        assert_eq!(Allocator::of("velt_rt_alloc", &[Ty::U64], Ty::Ptr), None);
+        assert_eq!(Allocator::of("velt_heap_alloc", &[Ty::U64], Ty::Ptr), None);
         // mimalloc's functions are allocators to LLVM, of the runtime's family (the type's docs).
         let mi = Allocator::of("mi_malloc", &[Ty::U64], Ty::Ptr);
         assert_eq!(mi, Some(Allocator::MiMalloc));

@@ -96,7 +96,9 @@ impl FnCx<'_, '_> {
         let t = self.hint(exp)?;
         let param = matches!(self.cx.ty.kind(t), TyKind::Param(_));
         let dynamic = self.cx.dynamic(t).is_some();
-        if !self.wants_own_iface(props) || !(param || dynamic || self.may_be_typed_proxy(t)) {
+        if !self.wants_own_iface(props)
+            || !(param || dynamic || self.constructs_proxies() && self.may_be_typed_proxy(t))
+        {
             return None;
         }
         if !param && !dynamic && props.iter().all(|p| !is_getter(p)) {
@@ -567,7 +569,7 @@ impl FnCx<'_, '_> {
             fields,
             methods: vec![],
             parents: vec![],
-            decl: None,
+            decl: Default::default(),
         };
         let d = self.cx.alloc_def(span, DefInfo::Iface(Box::new(info)));
         self.cx.literal_ifaces.insert(d);

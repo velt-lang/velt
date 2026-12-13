@@ -33,7 +33,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         let d = self.body_def?;
-        let src = self.cx.fn_info(d).source?;
+        let src = self.cx.fn_info(d).source.get()?;
         let name = &crate::body::defaults::fn_sig_ast(src).name.name;
         sig_of(name).is_some().then(|| name.clone())
     }

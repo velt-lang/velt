@@ -13,7 +13,6 @@ use no_window::command;
 
 mod no_window;
 mod process_tree;
-mod runtime_support;
 mod test_dir;
 
 const PROGRAM: &str = r#"function main() {
@@ -143,7 +142,6 @@ fn spaced_dir(dir: &Path) -> PathBuf {
 
 #[test]
 fn run_and_built_program_follow_node() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let spaced = spaced_dir(dir.path());
     let src = spaced.join("argv_prog.velt");
@@ -211,7 +209,6 @@ fn run_and_built_program_follow_node() {
 /// passes them (and the script) in variables std reads. `process.argv[0]` is the running `velt`.
 #[test]
 fn dev_passes_the_arguments_and_script() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let spaced = spaced_dir(dir.path());
     let src = spaced.join("argv_prog.velt");
@@ -242,7 +239,6 @@ fn dev_passes_the_arguments_and_script() {
 /// the variables velt passes them in hidden from the program and its children.
 #[test]
 fn std_arguments_and_hidden_variables() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let spaced = spaced_dir(dir.path());
     let src = spaced.join("std_args.velt");
@@ -306,7 +302,6 @@ function main() {
 
 #[test]
 fn arguments_are_read_once() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let src = dir.path().join("read_once.velt");
     std::fs::write(&src, READ_ONCE_PROGRAM).unwrap();
@@ -354,7 +349,6 @@ function main() {
 
 #[test]
 fn arguments_are_read_before_the_environment_changes() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let src = dir.path().join("changed_first.velt");
     std::fs::write(&src, CHANGED_FIRST_PROGRAM).unwrap();
@@ -454,7 +448,6 @@ fn argv_reader_is_compiled_once() {
 /// and reads the same lists: `process.argv`, `argv()` and `args()`, and the hidden variables.
 #[test]
 fn prebuilt_readers_give_the_same_lists() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let spaced = spaced_dir(dir.path());
     let cache = dir.path().join("cache");
@@ -523,7 +516,6 @@ fn prebuilt_readers_give_the_same_lists() {
 #[test]
 fn removed_executable_keeps_its_path() {
     use std::io::Write;
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let src = dir.path().join("gone.velt");
     std::fs::write(
@@ -557,7 +549,6 @@ fn removed_executable_keeps_its_path() {
 /// `velt test`: `process.argv[1]` is the test file, as with `node --test`.
 #[test]
 fn test_files_see_themselves_as_the_script() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let spaced = spaced_dir(dir.path());
     let file = spaced.join("argv.test.velt");
@@ -583,7 +574,6 @@ fn test_files_see_themselves_as_the_script() {
 #[test]
 fn stdout_is_flushed_before_stdin_is_read() {
     use std::io::Write;
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("prompt.velt");
     std::fs::write(

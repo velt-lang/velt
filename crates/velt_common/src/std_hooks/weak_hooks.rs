@@ -15,43 +15,43 @@ macro_rules! with_weak_hooks {
             /// A weakly held object's cold release: `(obj)`, true when that was the last reference
             /// (the caller drops and frees it).
             weak_release => lang_hooks_weak, "weakRelease", sig((usize) -> bool), lowered, constructs(Weak),
-                replaces("velt_rt_weak_release"), prebuilt;
+                prebuilt;
             /// A new weak map: `(key trace, value retain, value release, value trace)`, its handle.
             weak_map_new => lang_hooks_weak, "weakMapNew", sig((usize, usize, usize, usize) -> u32),
-                lowered, constructs(Weak), replaces("velt_rt_weakmap_new"), prebuilt;
+                lowered, constructs(Weak), prebuilt;
             /// `map.set(key, value)`: `(map, key, value word)`, the value's reference taken over.
             weak_map_set => lang_hooks_weak, "weakMapSet", sig((u32, usize, u64) -> void), lowered, constructs(Weak),
-                replaces("velt_rt_weakmap_set"), prebuilt;
+                prebuilt;
             /// `weak_map_set` with the key's own trace glue (a `WeakMap<object, V>`).
             weak_map_set_traced => lang_hooks_weak, "weakMapSetTraced", sig((u32, usize, u64, usize) -> void),
-                lowered, constructs(Weak), replaces("velt_rt_weakmap_set_traced"), prebuilt;
+                lowered, constructs(Weak), prebuilt;
             /// `map.get(key)`: the value word, retained, or 0.
             weak_map_get => lang_hooks_weak, "weakMapGet", sig((u32, usize) -> u64), lowered, constructs(Weak),
-                replaces("velt_rt_weakmap_get"), prebuilt;
+                prebuilt;
             /// `map.has(key)`.
             weak_map_has => lang_hooks_weak, "weakMapHas", sig((u32, usize) -> bool), lowered, constructs(Weak),
-                replaces("velt_rt_weakmap_has"), prebuilt;
+                prebuilt;
             /// `map.delete(key)`: whether there was an entry.
             weak_map_delete => lang_hooks_weak, "weakMapDelete", sig((u32, usize) -> bool), lowered, constructs(Weak),
-                replaces("velt_rt_weakmap_delete"), prebuilt;
+                prebuilt;
             /// A weak map's drop (std's `WeakMap` and `WeakSet`, through `weakMapDrop`'s intrinsic).
             weak_map_drop => lang_hooks_weak, "weakMapDrop", sig((u32) -> void), lowered,
-                constructs(Weak), replaces("velt_rt_weakmap_drop"), prebuilt;
+                constructs(Weak), prebuilt;
             /// `new WeakRef(obj)`: its handle.
             weak_ref_new => lang_hooks_weak, "weakRefNew", sig((usize) -> u32), lowered, constructs(Weak),
-                replaces("velt_rt_weakref_new"), prebuilt;
+                prebuilt;
             /// `new WeakRef(obj)` keeping a word for the compiler (an `object` target's descriptor).
             weak_ref_new_with => lang_hooks_weak, "weakRefNewWith", sig((usize, u64) -> u32), lowered, constructs(Weak),
-                replaces("velt_rt_weakref_new_with"), prebuilt;
+                prebuilt;
             /// The word `weak_ref_new_with` kept.
             weak_ref_word => lang_hooks_weak, "weakRefWord", sig((u32) -> u64), lowered, constructs(Weak),
-                replaces("velt_rt_weakref_word"), prebuilt;
+                prebuilt;
             /// `ref.deref()`: the target's word, retained, or 0.
             weak_ref_deref => lang_hooks_weak, "weakRefDeref", sig((u32) -> usize), lowered, constructs(Weak),
-                replaces("velt_rt_weakref_deref"), prebuilt;
+                prebuilt;
             /// A `WeakRef`'s drop (std's `WeakRef`, through `weakRefDrop`'s intrinsic).
             weak_ref_drop => lang_hooks_weak, "weakRefDrop", sig((u32) -> void), lowered,
-                constructs(Weak), replaces("velt_rt_weakref_drop"), prebuilt;
+                constructs(Weak), prebuilt;
             /// The slot of a `weak T` reference to `(obj)`, with one more reference
             /// (weak_slots.velt; cycles.md "`weak T`").
             weak_slot => lang_hooks_weak, "weakSlot", sig((usize) -> usize), lowered, constructs(Weak),
@@ -64,27 +64,27 @@ macro_rules! with_weak_hooks {
             // program that writes through `any` (velt_vir `any_fn_props.rs`).
             /// The identity environment of a declared function's code, made on first use.
             fn_prop_identity => lang_hooks_fn_props, "fnPropIdentity", sig((u64) -> u64), lowered,
-                constructs(FnProps), replaces("velt_rt_fnprop_identity");
+                constructs(FnProps);
             /// That identity if it was made, else 0.
             fn_prop_identity_of => lang_hooks_fn_props, "fnPropIdentityOf", sig((u64) -> u64),
-                lowered, constructs(FnProps), replaces("velt_rt_fnprop_identity_of");
+                lowered, constructs(FnProps);
             /// `(env, key)`: the property's index, or -1; `fn_prop_at` gives a share of its value.
             fn_prop_index => lang_hooks_fn_props, "fnPropIndex", sig((u64, &string) -> i64),
-                lowered, constructs(FnProps), replaces("velt_rt_fnprop_get");
+                lowered, constructs(FnProps);
             /// `(env, index)`: a share of the value of the property at `index` (`fn_prop_index`).
             fn_prop_at => lang_hooks_fn_props, "fnPropAt", sig((u64, i64) -> any), lowered,
                 constructs(FnProps);
             /// `(env, key, value)`: the property set, the value taken over.
             fn_prop_set => lang_hooks_fn_props, "fnPropSet", sig((u64, &string, move any) -> void),
-                lowered, constructs(FnProps), replaces("velt_rt_fnprop_set");
+                lowered, constructs(FnProps);
             /// `(env, key)`: the property removed; whether there was one.
             fn_prop_delete => lang_hooks_fn_props, "fnPropDelete", sig((u64, &string) -> bool),
-                lowered, constructs(FnProps), replaces("velt_rt_fnprop_delete");
+                lowered, constructs(FnProps);
             /// `(env)`: how many properties; `(env, i)`: the name of property `i`.
             fn_prop_len => lang_hooks_fn_props, "fnPropLen", sig((u64) -> u64), lowered,
-                constructs(FnProps), replaces("velt_rt_fnprop_len");
+                constructs(FnProps);
             fn_prop_key => lang_hooks_fn_props, "fnPropKey", sig((u64, u64) -> string), lowered,
-                constructs(FnProps), replaces("velt_rt_fnprop_key");
+                constructs(FnProps);
             /// The program's normal end: the identities released for the leak counters.
             fn_props_exit => lang_hooks_fn_props, "fnPropsExit", sig(() -> void), lowered,
                 constructs(FnProps);
@@ -93,28 +93,31 @@ macro_rules! with_weak_hooks {
             /// `(obj)`: the object's live view, not counted, or 0 (velt_vir `any_view.rs`,
             /// `record_view.rs`).
             view_get => lang_hooks_views, "viewGet", sig((usize) -> usize), lowered,
-                constructs(View), replaces("velt_rt_view_get");
+                constructs(View);
             /// `(obj, view)`: the object's live view, unless it has one.
             view_put => lang_hooks_views, "viewPut", sig((usize, usize) -> void), lowered,
-                constructs(View), replaces("velt_rt_view_put");
+                constructs(View);
             /// `(obj, view)`: the view's entry gone, if it is still the object's.
             view_remove => lang_hooks_views, "viewRemove", sig((usize, usize) -> void), lowered,
-                constructs(View), replaces("velt_rt_view_remove");
+                constructs(View);
             /// `(arr, type)`: the array's live view of that type (its box), not counted, or 0
             /// (velt_vir `array_view.rs`).
             array_view_get => lang_hooks_views, "arrayViewGet", sig((usize, u64) -> usize),
-                lowered, constructs(View, TupleView), replaces("velt_rt_array_view_get");
+                lowered, constructs(View, TupleView);
             /// `(arr, type, box)`: the array's live view of that type, unless it has one.
             array_view_put => lang_hooks_views, "arrayViewPut", sig((usize, u64, usize) -> void),
-                lowered, constructs(View, TupleView), replaces("velt_rt_array_view_put");
+                lowered, constructs(View, TupleView);
             /// `(arr, type, object)`: the entry gone, if its box holds the view object `object`.
             array_view_remove => lang_hooks_views, "arrayViewRemove",
-                sig((usize, u64, usize) -> void), lowered, constructs(View, TupleView),
-                replaces("velt_rt_array_view_remove");
+                sig((usize, u64, usize) -> void), lowered, constructs(View, TupleView);
+            /// `(obj, type, view)`: the record view's entry gone, if it is still that type's
+            /// entry of the object (velt_vir `record_view.rs`).
+            record_view_remove => lang_hooks_views, "recordViewRemove",
+                sig((usize, u64, usize) -> void), lowered, constructs(View);
             /// Called on the way into a loop's original when a view is found
             /// (`view_unswitch.rs`): cold, so the plain array's copy is the hot loop.
             view_cold => lang_hooks_views, "viewCold", sig(() -> void), lowered,
-                constructs(View, TupleView), replaces("velt_rt_array_view_cold");
+                constructs(View, TupleView);
         }
     };
 }

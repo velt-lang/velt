@@ -180,15 +180,14 @@ fn layouts(program: &Program, canon: &Canon) -> FxHashMap<String, FxHashMap<Stri
 }
 
 /// The module state of `program`: its descriptor is the static every function reaching the
-/// block passes to `velt_rt_module_state`, or on a native target to std's hooks instead (the
+/// block passes to `velt_module_state`, or on a native target to std's hooks instead (the
 /// executor in Velt's `schedModuleState` and `schedModuleBlock`, module_blocks.velt's
 /// `moduleState` and `moduleBlock` without it), which take it cast to a `usize`.
 fn module_state(program: &Program, canon: &Canon) -> Option<ModuleState> {
-    // `velt_rt_module_state(desc, slot)` for a slot, `velt_rt_module_block(desc)` for the block.
+    // `velt_module_state(desc, slot)` for a slot, `velt_module_block(desc)` for the block.
     let reaches = |e: usize| {
-        (program.externs.get(e)).is_some_and(|e| {
-            e.symbol == "velt_rt_module_state" || e.symbol == "velt_rt_module_block"
-        })
+        (program.externs.get(e))
+            .is_some_and(|e| e.symbol == "velt_module_state" || e.symbol == "velt_module_block")
     };
     let hooks = [
         velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_state)),

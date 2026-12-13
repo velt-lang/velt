@@ -36,40 +36,40 @@ macro_rules! with_string_hooks {
             /// `String(b)`, `${b}`, `b.toString()` and `"a" + b` of a boolean: the literal `"true"`
             /// or `"false"` (static, nothing allocated), which lowering calls (`stringify.rs`).
             bool_text => lang_hooks_string, "boolText", sig((bool) -> string), lowered,
-                replaces("velt_rt_str_from_bool"), bench("string_join");
+                bench("string_join");
 
             // velt/lang/string/trim and fill: the methods that return part of a string or build one
             // (#2198), called by role as the searches are.
             /// `s.trim()`.
             string_trim => lang_string_trim, "trim", sig((&string) -> string),
-                replaces("velt_rt_str_trim"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// `s.trimStart()`.
             string_trim_start => lang_string_trim, "trimStart", sig((&string) -> string),
-                replaces("velt_rt_str_trim_start"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// `s.trimEnd()`.
             string_trim_end => lang_string_trim, "trimEnd", sig((&string) -> string),
-                replaces("velt_rt_str_trim_end"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// `parts.join(sep)` of the `count` strings at `parts` (the elements of an array of
             /// strings, which the prelude's `join` passes by their address: an array does not
             /// cross into a prebuilt object), at least two.
             string_join => lang_string_join, "joinAt", sig((usize, usize, &string) -> string),
-                replaces("velt_rt_str_join"), bench("string_join"), prebuilt;
+                bench("string_join"), prebuilt;
             /// `s.split(sep, limit)` with a string separator; `limit` after JavaScript's `ToUint32`.
             string_split => lang_string_split, "split", sig((&string, &string, u32) -> [string]),
-                replaces("velt_rt_str_split"), bench("string_methods");
+                bench("string_methods");
             /// `s.replace(from, to)` with a string pattern.
             string_replace => lang_string_replace, "replace", sig((&string, &string, &string) -> string),
-                replaces("velt_rt_str_replace"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// `s.replaceAll(from, to)` with a string pattern.
             string_replace_all => lang_string_replace, "replaceAll",
                 sig((&string, &string, &string) -> string),
-                replaces("velt_rt_str_replace_all"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// `s.toUpperCase()`: full Unicode default case mapping.
             string_to_upper => lang_string_case, "toUpperCase", sig((&string) -> string),
-                replaces("velt_rt_str_to_upper"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// `s.toLowerCase()`, as `string_to_upper`.
             string_to_lower => lang_string_case, "toLowerCase", sig((&string) -> string),
-                replaces("velt_rt_str_to_lower"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
 
             // velt/lang/string/positions: a code unit of a string that is not ASCII, which lowering
             // calls past `strCharCodeAt`'s inline ASCII read (#2816). Prebuilt: the translation's
@@ -77,8 +77,7 @@ macro_rules! with_string_hooks {
             // object imports the program's `STR_EPOCH`.
             /// `s.charCodeAt(i)` of a string that is not ASCII: the code unit, or -1 out of range.
             string_char_code_at => lang_string_positions, "charCodeAtWide", sig((&string, i64) -> i64),
-                lowered, constructs(CharCode), replaces("velt_rt_str_char_code_at"),
-                bench("string_methods"), prebuilt;
+                lowered, constructs(CharCode), bench("string_methods"), prebuilt;
             /// `s.charCodeAt(i)` stepping from the unit `at` read at position `p` before:
             /// `unit << 32 | position`, or all ones out of range. velt_opt's `char_cursor` calls it
             /// in place of `string_char_code_at` in a loop, which keeps `at` and `p` (#4099).
@@ -88,7 +87,7 @@ macro_rules! with_string_hooks {
             /// `s.slice(start, end)` of a string that is not ASCII (the prelude's `sliceOf` and
             /// `charAt` past their inline ASCII paths; `substring` and `at` through them).
             string_slice => lang_string_positions, "sliceWide", sig((&string, i64, i64) -> string),
-                replaces("velt_rt_str_slice"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
 
             // velt/lang/hooks/str_core: a string's copy and drop (#2196 track K S4), which lowering
             // calls for every copy and drop of a heap string, so they load with the prelude and
@@ -96,17 +95,17 @@ macro_rules! with_string_hooks {
             // velt_codegen_llvm `strings.rs` tests a drop's form inline before the call.
             /// A copy of a string: one more reference to its buffer when it has one.
             str_clone => lang_hooks_str_core, "strClone", sig((&string) -> string), lowered,
-                replaces("velt_rt_str_clone"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// Gives up a heap string's reference to its buffer; the caller zeroes the string.
             str_drop => lang_hooks_str_core, "strDrop", sig((&string) -> void), lowered,
-                replaces("velt_rt_str_drop"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// `s += t` in place (S4 step 2): `s`'s buffer when it holds the only reference and has
             /// room or can grow, else a new string; `t` may be `s` or lie in its buffer.
             str_append => lang_hooks_str_core, "strAppend", sig((&mut string, &string) -> void),
-                lowered, replaces("velt_rt_str_append"), bench("string_methods"), prebuilt;
+                lowered, bench("string_methods"), prebuilt;
             /// `a + b` as one new string of its size (an empty operand: the other one, shared).
             str_concat => lang_hooks_str_core, "strConcat", sig((&string, &string) -> string),
-                lowered, replaces("velt_rt_str_concat"), bench("string_methods"), prebuilt;
+                lowered, bench("string_methods"), prebuilt;
             // The builder (S4 step 3, std/lang/string/builder.velt): template literals, chains of
             // `+` and the glue of printing and `JSON.stringify` build into a string in place; a
             // piece that is a string is `str_append`, a drop is `str_drop`.
@@ -129,7 +128,7 @@ macro_rules! with_string_hooks {
             /// path).
             str_push_words => lang_hooks_str_core, "strPushWords",
                 sig((&mut string, u64, u64, u64, u64) -> void), lowered,
-                replaces("velt_rt_strbuf_push_words"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// One byte appended (generated glue's punctuation).
             str_push_byte => lang_hooks_str_core, "strPushByte", sig((&mut string, u8) -> void),
                 lowered, bench("string_methods"), prebuilt;
@@ -140,24 +139,24 @@ macro_rules! with_string_hooks {
             // velt_codegen_llvm `strings.rs` writes their common cases inline in their place.
             /// `a == b` on strings: the same UTF-8 bytes.
             str_equals => lang_hooks_str_key, "strEquals", sig((&string, &string) -> bool), lowered,
-                replaces("velt_rt_str_eq"), bench("string_methods");
+                bench("string_methods");
             /// The hash a string key is stored under (`Map`, `Set`, `Record` keys).
             str_hash => lang_hooks_str_key, "strHash", sig((&string) -> u64), lowered,
-                replaces("velt_rt_str_hash"), bench("map_get_utf8");
+                bench("map_get_utf8");
 
             // velt/lang/hooks/str_order: the order of strings (#2196), which lowering calls for a
             // comparison (`StrOrder`) and the prelude's `compareTo` by role.
             /// `a < b` and the other orderings of strings, `compareTo`: -1, 0 or 1 in UTF-16
             /// code-unit order.
             str_compare => lang_hooks_str_order, "strCompare", sig((&string, &string) -> i32),
-                lowered, constructs(StrOrder), replaces("velt_rt_str_cmp"), bench("string_order"),
+                lowered, constructs(StrOrder), bench("string_order"),
                 prebuilt;
 
             // velt/lang/bytes/range_text: a byte range as a string (#2196), which the prelude's
             // `utf8Slice` calls by role, so a program loads the decoder only when live code calls it.
             /// `b.utf8Slice(start, end)` with its positions clamped (`from <= to <= b.length`).
             bytes_range_text => lang_bytes_range_text, "rangeText", sig((&[u8], usize, usize) -> string),
-                replaces("velt_rt_bytes_range_to_str_lossy"), bench("bytes_utf8");
+                bench("bytes_utf8");
 
             // velt/lang/hooks/process_argv: the command-line arguments (#2196), which `argList`
             // (`process.argv`, velt/process's `argv`) reads by role, one at a time, so a program
@@ -193,13 +192,13 @@ macro_rules! with_string_hooks {
             number_to_i32 => lang_hooks_int_store, "toInt32", sig((f64) -> i32);
             /// `s.repeat(count)` of a count the prelude's method has checked.
             string_repeat => lang_string_fill, "repeat", sig((&string, i64) -> string),
-                replaces("velt_rt_str_repeat"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// `s.padStart(target, fill)`.
             string_pad_start => lang_string_fill, "padStart", sig((&string, i64, &string) -> string),
-                replaces("velt_rt_str_pad_start"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
             /// `s.padEnd(target, fill)`.
             string_pad_end => lang_string_fill, "padEnd", sig((&string, i64, &string) -> string),
-                replaces("velt_rt_str_pad_end"), bench("string_methods"), prebuilt;
+                bench("string_methods"), prebuilt;
 
             // velt/lang/hooks/date_zone_name: the zone name `Date`'s `toString()` and
             // `toTimeString()` end with (#3152), called by role, so a program loads the table of

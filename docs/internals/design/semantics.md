@@ -402,7 +402,7 @@ reaches it through one of the places above, never through a runtime hook of its 
   peak memory beyond noise; and the count statistics of `bench/rc_stats.ps1`
   (`VELT_RC_STATS=1`, debug runtime), where hot loops show no count operations.
 - `// check: no leaks` goldens (`tests/golden/lang/share_*.velt` and others) assert
-  `blocks=A/F` with A = F: the runtime counts every `velt_rt_alloc` / `velt_rt_free` block.
+  `blocks=A/F` with A = F: the runtime counts every `velt_heap_alloc` / `velt_heap_free` block.
 
 ## Diagnostics
 

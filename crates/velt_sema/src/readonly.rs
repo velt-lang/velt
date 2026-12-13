@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, Def, DefId, TyId, TyKind};
@@ -79,11 +79,28 @@ pub(crate) fn erase(
     // A type with error-set variables is its solved type (`throws::vars`), erased; unions of
     // one erased member list are one def, of one erased member that member.
     let solved = cx.solved_types();
+    let var_union_matches = cx.var_union_matches;
+    // The unions of types with error-set variables: a `match` over one that solving left one
+    // type is collapsed below (`crate::solved_matches`).
+    let solved_unions: FxHashSet<DefId> = (solved.iter())
+        .filter(|_| var_union_matches)
+        .filter_map(|&(t, _)| match cx.ty.kind(t) {
+            TyKind::Adt(d, _) if matches!(&cx.defs[d.0 as usize], Some(Def::Enum(en)) if en.is_union) => {
+                Some(*d)
+            }
+            _ => None,
+        })
+        .collect();
     cx.name_solved_defs();
     if !cx.fn_sites.vars.is_empty() {
         cx.name_unions_as_written(&solved);
     }
-    let mut plan = crate::union_layouts::plan(&mut cx.ty, &twins, &mut cache, &cx.defs, &solved);
+    // The unions and object types the program has: by units, std's of the modules it loads.
+    let mut cands = crate::body::lazy_std::defs_of(cx, crate::units::kind::ENUM);
+    cands.extend(crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT));
+    cands.sort_unstable();
+    let mut plan =
+        crate::union_layouts::plan(&mut cx.ty, &twins, &mut cache, &cx.defs, &cands, &solved);
     let merged = std::mem::take(&mut plan.merged);
     cx.replaced_unions = std::mem::take(&mut plan.replaced);
     // Unions solving made (first written with an unsolved member) get their defs, erased below.
@@ -107,6 +124,7 @@ pub(crate) fn erase(
         counted_objects,
         assigned_objects,
         type_level,
+        object_impls,
         ..
     } = cx;
     for def in defs.iter_mut().flatten() {
@@ -140,6 +158,11 @@ pub(crate) fn erase(
         .map(|(_, to)| to)
         .collect();
     assigned_objects.extend(also);
+    let unions: FxHashSet<DefId> = (defs.iter().enumerate())
+        .filter(|(_, d)| matches!(d, Some(Def::Enum(en)) if en.is_union))
+        .map(|(i, _)| DefId(i as u32))
+        .collect();
+    let is_union = |d: DefId| unions.contains(&d);
     for def in defs.iter_mut().flatten() {
         match def {
             Def::Fn(f) => {
@@ -195,6 +218,9 @@ pub(crate) fn erase(
     for t in counted_objects.iter_mut() {
         *t = e(*t);
     }
+    for (s, t) in object_impls.views.accepted.iter_mut() {
+        (*s, *t) = (e(*s), e(*t));
+    }
     // The instances of generated functions, by the type arguments lowering sees.
     *generated = erase_instances(std::mem::take(generated), &mut e);
     type_level.reduced = std::mem::take(&mut type_level.reduced)
@@ -205,6 +231,26 @@ pub(crate) fn erase(
         imp.ty = e(imp.ty);
         for a in &mut imp.iface_args {
             *a = e(*a);
+        }
+    }
+    // Then the captures of the closures those bodies make name their renumbered locals.
+    let mut renumbered = vec![];
+    for def in defs.iter_mut().flatten() {
+        if let Def::Fn(f) = def {
+            if let Some(r) =
+                crate::solved_matches::collapse_body(&mut f.body, ty, &solved_unions, &is_union)
+            {
+                renumbered.push(r);
+            }
+        }
+    }
+    for r in &renumbered {
+        for d in &r.closures {
+            if let Some(Def::Fn(c)) = &mut defs[d.0 as usize] {
+                for cap in &mut c.captures {
+                    cap.outer = r.local(cap.outer);
+                }
+            }
         }
     }
     unique_names(named)

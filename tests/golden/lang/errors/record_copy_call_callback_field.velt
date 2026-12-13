@@ -1,0 +1,17 @@
+// A record copy passed to a parameter the callee only reads is still a copy the program can
+// tell from the original when a callback the call runs writes one of the original's fields
+// (Node prints name=b).
+interface Meta {
+  name?: string;
+  [key: string]: string | undefined;
+}
+function ser(obj: Record<string, string | boolean | undefined>, before: () => void): string {
+  before();
+  return Object.entries(obj)
+    .map(([k, v]) => `${k}=${String(v)}`)
+    .join(" ");
+}
+const m: Meta = { name: "a" };
+console.log(ser(m, () => {
+  m.name = "b";
+}));

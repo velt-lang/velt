@@ -120,6 +120,24 @@ impl Ctx<'_> {
         self.canon(s)
     }
 
+    /// The fields of anonymous object type `d<args>`: name, type, optional. The types aren't
+    /// made canonical, which may make a definition (`view_refusal.rs` `one_shape`).
+    pub(crate) fn shape_fields(
+        &mut self,
+        d: DefId,
+        args: &[TyId],
+    ) -> Option<Vec<(String, TyId, bool)>> {
+        let a = self.adt(d).filter(|a| a.kind == AdtKind::Anon)?;
+        let fields: Vec<_> = (a.fields.iter())
+            .map(|f| (f.name.clone(), f.ty, f.optional))
+            .collect();
+        Some(
+            (fields.into_iter())
+                .map(|(n, t, o)| (n, self.ty.subst(t, args), o))
+                .collect(),
+        )
+    }
+
     /// Gives each deferred type in `t`, as `sub` substitutes it, the site and module of the one
     /// written (`TypeLevel::op_sites`), so a reduction reports where the type was written.
     pub(crate) fn carry_op_sites(&mut self, t: TyId, sub: &mut dyn FnMut(&mut Self, TyId) -> TyId) {
@@ -615,7 +633,9 @@ impl Ctx<'_> {
             implements: vec![],
             has_dispose: false,
             statics: FxHashMap::default(),
-            decl: None,
+            c_struct: false,
+            c_type: false,
+            decl: Default::default(),
         };
         let d = self.alloc_def(Span::DUMMY, DefInfo::Adt(Box::new(info)));
         let fields = norm

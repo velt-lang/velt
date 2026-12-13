@@ -11,7 +11,7 @@ build again), `body` (one `console.log` added at the top of `main`) and `let` (o
 what the caches give a rebuild.
 
 ```sh
-cargo build --release -p veltc -p velt_rt -p velt_rt_shared   # a release compiler and runtime
+cargo build --release -p veltc                              # a release compiler
 WORK=/tmp/bb CG=0 bench/build/measure.sh                     # wall clock, best of 3, in order
 for p in hello sync_fs async_fs notes_cli http_hello todo_api app10k fetch_loop; do
   WORK=/tmp/bb RUNS=0 bench/build/measure.sh $p &              # instructions, side by side
@@ -21,7 +21,11 @@ bench/build/table.py /tmp/bb/results.txt "<machine, commit>"
 ```
 
 `measure.sh` takes the compiler from `VELT` (default `target/release/velt`) and passes any `VELT_*`
-variable through, so `VELT_UNITS=2 bench/build/measure.sh` measures a build by units. Compare two
+variable through, so `VELT_UNITS=2 bench/build/measure.sh` measures a build by units. With
+`VELT_UNITS_DISK` too, a build that no unit on disk serves is whole-program and makes no unit
+unless `VELT_UNITS_MAKE=1` is set, saying so only on stderr (`velt-units: no std unit on disk`):
+make the unit first and check that the measured runs print `std's unit loaded from disk`, as
+`units_rows.sh`, `units_check.sh` and `units_edit.sh` do (they stop otherwise). Compare two
 compilers on one machine, interleaved, and use the instruction counts (cachegrind, every process
 a build starts) for changes of a few percent: wall clock moves with the load.
 

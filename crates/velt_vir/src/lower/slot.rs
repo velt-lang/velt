@@ -166,7 +166,7 @@ impl FnLower<'_, '_> {
         self.owned_result(Some(tmp), t)
     }
 
-    /// `rawAlloc(n)`: `n` bytes aligned to 8 from `velt_rt_alloc` (the allocator generated code
+    /// `rawAlloc(n)`: `n` bytes aligned to 8 from `velt_heap_alloc` (the allocator generated code
     /// uses, on every target), as an address of type `ty` (`usize`). 8 is every VIR type's
     /// alignment at most ([`Ty::scalar_align`](crate::vir::Ty::scalar_align)); asking mimalloc
     /// for 16 takes its aligned path, which over-allocates whenever the size's page has no
@@ -184,7 +184,7 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(t, Rvalue::Cast(Operand::Copy(Place::local(p)), t))
     }
 
-    /// `rawFree(p, n)`: gives `rawAlloc(n)`'s block back (`velt_rt_free`).
+    /// `rawFree(p, n)`: gives `rawAlloc(n)`'s block back (`velt_heap_free`).
     pub(super) fn raw_free(&mut self, p: &hir::Expr, n: &hir::Expr) -> Operand {
         let p = self.expr(p);
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(p, Ty::Ptr));
@@ -195,7 +195,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `rawRealloc(p, old, n)`: `rawAlloc(old)`'s block `p` resized to `n` bytes
-    /// (`velt_rt_realloc`, which the backends know as the allocator's resize: `p` is freed when
+    /// (`velt_heap_realloc`, which the backends know as the allocator's resize: `p` is freed when
     /// the block moves), as an address of type `ty` (`usize`).
     pub(super) fn raw_realloc(
         &mut self,

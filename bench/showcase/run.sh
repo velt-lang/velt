@@ -89,7 +89,7 @@ TARGET=$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT/Carg
   "$PYTHON" -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["target_directory"])')
 if [[ -z $VELT ]]; then
   echo "building velt (release) and the runtimes..." >&2
-  cargo build --release -q -p veltc -p velt_rt -p velt_rt_shared --manifest-path "$ROOT/Cargo.toml"
+  cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
   VELT="$TARGET/release/velt"
 fi
 export VELT_STD=${VELT_STD:-$ROOT/std}

@@ -4,7 +4,6 @@
 //! `VELT_SCHEDULER=std`, runs with `VELT_THREADS=4` and must print what Node prints.
 
 mod no_window;
-mod runtime_support;
 mod sched_workers_support;
 mod test_dir;
 
@@ -13,7 +12,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use sched_workers_support::{build_and_run_with, has_threads, manifest, prints};
+use sched_workers_support::{build_and_run_with, has_threads, prints};
 
 #[test]
 fn a_socket_serves_from_another_worker() {
@@ -331,7 +330,6 @@ fn a_task_follows_a_socket_tasks_take_turns_with() {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (code, out) = build_and_run_with(
         dir.path(),
@@ -398,7 +396,6 @@ async function main() {
 /// so a hang fails naming the step that hung, with the end of its output (the trace's last
 /// lines), instead of a nextest timeout with no output. Only stdout is compared.
 fn prints_traced(name: &str, src: &str, want: &str) {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();

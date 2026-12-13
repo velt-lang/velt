@@ -168,7 +168,9 @@ pub(crate) struct Dispatch {
 impl Dispatch {
     pub(crate) fn new(cx: &Ctx) -> Dispatch {
         let mut virtuals: FxHashMap<(DefId, u32), Vec<DefId>> = FxHashMap::default();
-        for i in 0..cx.info.len() {
+        // The classes of the modules the program has (`lazy_std::defs_of`: by units, std's unit
+        // holds every std class, and reading one decodes it).
+        for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
             // Slots a vtable the program extended only pads are none (`Ctx::vtable_entries`).
             let entries = cx.vtable_entries(DefId(i as u32));
             let own = entries

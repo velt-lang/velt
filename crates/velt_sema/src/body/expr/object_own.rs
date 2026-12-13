@@ -314,9 +314,7 @@ impl FnCx<'_, '_> {
                     && !held_by_std.contains(&d)
                     && self.cx.adt(d).is_some_and(|a| {
                         // A `declare c type` is never an object (#4125).
-                        a.kind == AdtKind::Class
-                            && !is_internal(&a.name)
-                            && !a.decl.is_some_and(|t| t.c_type)
+                        a.kind == AdtKind::Class && !is_internal(&a.name) && !a.c_type
                     })
             })
             .collect::<Vec<_>>()
@@ -373,12 +371,13 @@ impl FnCx<'_, '_> {
             s,
             str_,
             |v| hooks::any_object_tag(ty::Any::of(v)),
-            |lw, c, _| {
+            |lw, c, read| {
                 let n = lw.cx.adt(c).map_or(0, |a| a.generics.len());
                 let params: Vec<TyId> = (0..n as u32).map(|i| lw.cx.ty.param(i)).collect();
                 let t = lw.cx.ty.intern(TyKind::Adt(c, params));
                 match lw.string_tag(t) {
                     Some(tag) => lw.str_lit(&format!("[object {tag}]"), span),
+                    None if lw.own_string_tag(c) => lw.own_tag_text(read, span),
                     None => {
                         let name = lw.cx.adt(c).map_or(String::new(), |a| a.name.clone());
                         let lit = synth(ast::ExprKind::Lit(ast::Lit::Str(name)), span);
@@ -402,6 +401,17 @@ impl FnCx<'_, '_> {
         let sty = s.ty;
         if self.spreads_dynamic(sty) && self.cx.ty.opt_payload(sty).is_none() {
             return self.dynamic_to_string(s, span);
+        }
+        // A class declaring its own `[Symbol.toStringTag]`: read through `any`, as its subclasses'
+        // instances are.
+        if let (TyKind::Adt(d, _), Some(any)) = (self.cx.ty.kind(sty).clone(), self.any_ty()) {
+            if self.own_string_tag(d) {
+                let s = self.share_if_place(s);
+                if let Ok(a) = self.try_coerce(s, any) {
+                    return self.dynamic_to_string(a, span);
+                }
+                return self.error_expr(span);
+            }
         }
         let mut arms = vec![];
         for (pat, t) in self.member_patterns(sty, span) {
@@ -433,6 +443,67 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, str_, span)
+    }
+
+    /// Does class `c` or a base of it below the standard library's declare its own
+    /// `[Symbol.toStringTag]` (a getter or a field), which [`Self::string_tag`] can't know?
+    pub(crate) fn own_string_tag(&self, c: DefId) -> bool {
+        let mut cur = Some(c);
+        while let Some(d) = cur {
+            let Some(a) = self.cx.adt(d) else {
+                return false;
+            };
+            if a.kind != AdtKind::Class || self.cx.scopes[a.module].is_std {
+                return false;
+            }
+            if a.methods.contains_key("[Symbol.toStringTag]")
+                || a.methods.contains_key("get [Symbol.toStringTag]")
+                || a.fields.iter().any(|f| f.name == "[Symbol.toStringTag]")
+            {
+                return true;
+            }
+            cur = a.base.and_then(|b| self.cx.class_of(b)).map(|(b, _)| b);
+        }
+        false
+    }
+
+    /// `Object.prototype.toString` of the instance `read` (an `any`) of a class with its own
+    /// `[Symbol.toStringTag]` ([`Self::own_string_tag`]): `[object <tag>]` for a string tag, read
+    /// once, else `[object Object]`, as in Node.
+    fn own_tag_text(&mut self, read: ast::Expr, span: Span) -> hir::Expr {
+        let prop = ast::Ident {
+            name: "[Symbol.toStringTag]".into(),
+            span,
+        };
+        let member = ast::ExprKind::Member {
+            object: Box::new(read),
+            prop,
+            optional: false,
+        };
+        let tag = self.expr(&synth(member, span), None, Want::Move);
+        self.with_temp("<tag>", tag, span, span, |lw, v| {
+            let lit = |s: &str| synth(ast::ExprKind::Lit(ast::Lit::Str(s.into())), span);
+            let bin = |op, l: ast::Expr, r: ast::Expr| {
+                let kind = ast::ExprKind::Binary {
+                    op,
+                    lhs: Box::new(l),
+                    rhs: Box::new(r),
+                };
+                synth(kind, span)
+            };
+            let type_of = ast::ExprKind::Unary {
+                op: ast::UnaryOp::TypeOf,
+                expr: Box::new(v.clone()),
+            };
+            let string = bin(ast::BinaryOp::StrictEq, synth(type_of, span), lit("string"));
+            let add = |l, r| bin(ast::BinaryOp::Add, l, r);
+            let text = ast::ExprKind::Cond {
+                cond: Box::new(string),
+                then: Box::new(add(add(lit("[object "), v.clone()), lit("]"))),
+                els: Box::new(lit("[object Object]")),
+            };
+            lw.expr(&synth(text, span), None, Want::Move)
+        })
     }
 
     /// The `Symbol.toStringTag` JavaScript gives values of type `t` (`None`: not known).

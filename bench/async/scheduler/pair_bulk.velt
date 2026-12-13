@@ -1,0 +1,25 @@
+// 64 MiB through a streamPair in 64 KiB writes, read on another task: writes that wait for their
+// bytes to go out, and the sends' wakes.
+// A/B: bench/std_ab.sh <velt> <base> <head> bench/async/scheduler/pair_bulk.velt (instructions).
+import { streamPair } from "velt/net";
+
+async function main() {
+  const [a, b] = streamPair();
+  const chunk = "x".repeat(65536);
+  const reader = spawn(async () => {
+    let total = 0;
+    while (true) {
+      const d = await b.read();
+      if (d.length == 0) {
+        return total;
+      }
+      total += d.length;
+    }
+  });
+  for (let i = 0; i < 1024; i++) {
+    await a.write(chunk);
+  }
+  a.close();
+  console.log(await reader);
+  b.close();
+}

@@ -1,5 +1,5 @@
 //! The counts of the debug runtime's `rc stats:` report (`VELT_RC_STATS=1`): `blocks=A/F` counts
-//! the blocks generated code and std allocate and free (`velt_rt_alloc` / `velt_rt_free`), and
+//! the blocks generated code and std allocate and free (`velt_heap_alloc` / `velt_heap_free`), and
 //! `alloc=`/`free=` the heap string buffers the runtime's own string code makes and frees. A
 //! buffer is counted by the side that makes it and by the side that frees it, and since std frees
 //! buffers the runtime made (#2196 track K, S4: std's `strDrop`), neither pair balances alone:

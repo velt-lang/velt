@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x11";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x16";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -84,7 +84,7 @@ macro_rules! unit_fields {
 
 unit_fields! {
     save: [
-        fn_shapes, ty, defs, info, def_spans, scopes, prelude, prelude_type_keys, unit_sums,
+        fn_shapes, ty, defs, info, std_stubs, def_spans, scopes, prelude, prelude_type_keys, unit_sums,
         aliases, extensions, impls, iface_writes, part_ifaces, synth_ifaces, generic_fns,
         generic_called, union_views, any, ext_impls, ext_by_iface, anon, readonly_twins,
         array_twins,
@@ -105,6 +105,7 @@ unit_fields! {
         symbol_keys,
         held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
+        var_union_matches,
     ],
     // Saved in part (`special`).
     special: [sigq, type_level],
@@ -134,7 +135,7 @@ unit_fields! {
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walked,
+        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.

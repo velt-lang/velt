@@ -36,7 +36,7 @@ Timings are in [../RESULTS.md](../RESULTS.md).
   loops) is slower than `main.velt`. The optimized inner pair loop has no bounds checks left.
 - **`main_opt.velt` (1.85×): arrays built with `push` in a loop stay in memory.** It uses the
   Rust #3 shape with `dPos: Vec3[]` and `mags: f64[]` created by `push`ing 10 elements in a
-  loop, so the buffer pointer LLVM sees is a loop phi of `velt_rt_alloc` / `velt_rt_realloc`
+  loop, so the buffer pointer LLVM sees is a loop phi of `velt_heap_alloc` / `velt_heap_realloc`
   results, which its alias analysis does not see through: after LLVM unrolls the step loop, every
   step loads and stores the arrays' elements. Built as literals or with 10 straight-line `push`
   calls (one allocation), the step loop has the load and store counts of a Rust `Vec` version,

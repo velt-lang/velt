@@ -381,7 +381,7 @@ changes).
   alignment, which depends on its type arguments, needs no check per instance. The size is a
   multiple of the alignment, so arrays are padded, and a struct holding one takes its
   alignment. Every home of a value keeps it:
-  - array buffers and other heap blocks of one value come from `velt_rt_alloc` with the
+  - array buffers and other heap blocks of one value come from `velt_heap_alloc` with the
     layout's alignment;
   - a counted box (a closure's environment, a captured `let` that is assigned) puts a header of
     `max(8, n)` bytes in front of its payload, the count in the header's last word;

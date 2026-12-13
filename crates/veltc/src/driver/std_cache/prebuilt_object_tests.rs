@@ -75,8 +75,8 @@ fn program(funcs: Vec<vir::Function>, externs: &[&str], statics: Vec<StaticData>
 /// takes its address; one only listed is not.
 #[test]
 fn an_extern_of_shared_state_is_refused() {
-    for symbol in ["velt_rt_module_state", "velt_tls_get_i64"] {
-        let externs = ["velt_rt_alloc", symbol];
+    for symbol in ["velt_module_state", "velt_tls_get_i64"] {
+        let externs = ["velt_heap_alloc", symbol];
         let calls = program(vec![body("_V3stdN1f", call(1))], &externs, vec![]);
         let err =
             shares_nothing(&calls, &HashSet::new(), &HashSet::new(), &HashMap::new()).unwrap_err();
@@ -142,7 +142,7 @@ fn the_blocks_of_module_state_are_one_module_s_own() {
     let own = velt_common::std_hooks::prebuilt::private("lang_hooks_module_blocks");
     assert_eq!(holds_no_module_state(&code(), own, false), Ok(()));
     for entry in ["velt_hook_module_state", "velt_hook_module_drop"] {
-        let externs = ["velt_rt_alloc", entry];
+        let externs = ["velt_heap_alloc", entry];
         let calls = || program(vec![body("_V3stdN1f", call(1))], &externs, vec![]);
         for private in [&[][..], own] {
             let err = holds_no_module_state(&calls(), private, false).unwrap_err();
@@ -481,22 +481,22 @@ fn undefined(object: &[u8]) -> Vec<String> {
 }
 
 /// An object allocates as its kind says, end to end: the object of `toPrecision`'s module,
-/// compiled for the host, makes strings. Only a `Runtime` object calls the runtime's allocator.
-/// A release build's (`Hooks`) and a debug build's (`Checks`) call mimalloc directly, through
-/// std's hooks. Tests link a debug runtime, so no build of theirs makes a `Hooks` object; this one
+/// compiled for the host, makes strings. A release build's (`Hooks`) and a debug build's
+/// (`Checks`) call mimalloc directly, through std's hooks, and neither calls the runtime's
+/// allocator. Tests link a debug runtime, so no build of theirs makes a `Hooks` object; this one
 /// checks that kind's lowering.
 #[test]
 fn an_object_allocates_as_its_kind_says() {
     let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     let target = velt_codegen_llvm::host_triple();
-    for heap in [ObjectHeap::Runtime, ObjectHeap::Hooks, ObjectHeap::Checks] {
+    for heap in [ObjectHeap::Hooks, ObjectHeap::Checks] {
         let built = build("lang_hooks_number_digits", &std_root, &target, None, heap)
             .unwrap_or_else(|e| panic!("{heap:?}: {e}"));
         let u = undefined(&built.object);
         let calls = |names: &[&str]| u.iter().any(|s| names.contains(&s.as_str()));
-        let runtime = calls(&["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"]);
+        let runtime = calls(&["velt_heap_alloc", "velt_heap_realloc", "velt_heap_free"]);
         let mimalloc = calls(&["mi_malloc", "mi_realloc", "mi_free"]);
-        assert_eq!(runtime, heap == ObjectHeap::Runtime, "{heap:?}: {u:?}");
-        assert_eq!(mimalloc, heap != ObjectHeap::Runtime, "{heap:?}: {u:?}");
+        assert!(!runtime, "{heap:?}: {u:?}");
+        assert!(mimalloc, "{heap:?}: {u:?}");
     }
 }

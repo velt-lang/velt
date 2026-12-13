@@ -1,0 +1,56 @@
+// check: no leaks
+// A value nested a million deep through `any` drops without overflowing the stack (#4822): an
+// `any[]` that `any` values hold drops the `any[]` boxes it holds the last reference of in one
+// loop (velt_vir any_array_drop.rs), and object types that can nest are bracketed (drop_depth.rs).
+// Arrays of one element and of three, object literals and the two mixed, each held by a module
+// constant and dropped when the program ends, and a deep `any[]` made and dropped in a function.
+function arrays(n: number): any {
+  let v: any = [];
+  for (let i = 0; i < n; i++) {
+    v = [v];
+  }
+  return v;
+}
+
+function wide(n: number): any {
+  let v: any = [];
+  for (let i = 0; i < n; i++) {
+    v = [v, i, "s"];
+  }
+  return v;
+}
+
+function objects(n: number): any {
+  let v: any = { end: true };
+  for (let i = 0; i < n; i++) {
+    v = { next: v };
+  }
+  return v;
+}
+
+function mixed(n: number): any {
+  let v: any = [];
+  for (let i = 0; i < n; i++) {
+    v = i % 2 === 0 ? [v] : { next: v };
+  }
+  return v;
+}
+
+// Made and dropped in this function, a round at a time.
+function round(n: number): boolean {
+  const v = arrays(n);
+  return Array.isArray(v);
+}
+
+const a = arrays(1000000);
+const w = wide(1000000);
+const o = objects(1000000);
+const m = mixed(1000000);
+console.log("arrays");
+console.log("wide");
+console.log("objects");
+console.log("mixed");
+for (let r = 0; r < 3; r++) {
+  console.log("round", r, round(300000));
+}
+console.log("done");

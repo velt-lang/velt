@@ -54,14 +54,14 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
             continue;
         };
         let Some(a) = cx.adt(d) else { continue };
-        let value = a.kind == AdtKind::Struct
-            && a.decl.is_some_and(|decl| !decl.c_struct)
-            && !cx.place_struct(d);
+        let value =
+            a.kind == AdtKind::Struct && a.decl.is_some() && !a.c_struct && !cx.place_struct(d);
         if !value {
             continue;
         }
         let name = a
             .decl
+            .get()
             .map(|decl| decl.name.name.clone())
             .unwrap_or_default();
         let def_span = a.span;
@@ -147,9 +147,10 @@ fn stored_types(cx: &mut Ctx, ty: TyId, w: &mut Walk, out: &mut Vec<TyId>, depth
     }
     let kind = cx.ty.kind(ty).clone();
     if let TyKind::Adt(d, args) = &kind {
-        let value = cx.adt(*d).is_some_and(|a| {
-            a.kind == AdtKind::Struct && a.decl.is_some_and(|decl| !decl.c_struct)
-        }) && !cx.place_struct(*d);
+        let value = cx
+            .adt(*d)
+            .is_some_and(|a| a.kind == AdtKind::Struct && a.decl.is_some() && !a.c_struct)
+            && !cx.place_struct(*d);
         if value {
             w.structs += 1;
             let fields: Vec<TyId> = cx

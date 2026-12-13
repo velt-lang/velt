@@ -32,9 +32,9 @@ for v in base branch; do
   ref=$BASE; [[ $v == branch ]] && ref=$HEAD_REF
   rm -rf "$W/$v-src"; mkdir -p "$W/$v-src"
   git -C "$ROOT" archive "$ref" | tar -x -C "$W/$v-src"
-  (cd "$W/$v-src" && CARGO_TARGET_DIR=$W/target-$v cargo build --release -q -p veltc -p velt_rt)
+  (cd "$W/$v-src" && CARGO_TARGET_DIR=$W/target-$v cargo build --release -q -p veltc)
   mkdir -p "$W/tc-$v"
-  cp "$W/target-$v/release/velt" "$W/target-$v/release/libvelt_rt.a" "$W/tc-$v/"
+  cp "$W/target-$v/release/velt" "$W/target-$v/release/libvelt_support.a" "$W/tc-$v/"
 done
 
 OUT=$W/cg
@@ -44,7 +44,7 @@ one() {
   for v in base branch; do
     exe=$OUT/$name-$v
     s=$W/$v-src/bench/$rel
-    if ! VELT_STD=$W/$v-src/std VELT_RT_LIB=$W/tc-$v/libvelt_rt.a "$W/tc-$v/velt" build --release --backend llvm "$s" -o "$exe" > "$exe.build" 2>&1; then res="$res FAIL"; exits="$exits/0"; continue; fi
+    if ! VELT_STD=$W/$v-src/std VELT_RT_LIB=$W/tc-$v/libvelt_support.a "$W/tc-$v/velt" build --release --backend llvm "$s" -o "$exe" > "$exe.build" 2>&1; then res="$res FAIL"; exits="$exits/0"; continue; fi
     st=0
     (cd "$OUT" && VELT_THREADS=1 timeout "${TO:-1800}" valgrind --vgdb=no --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$exe" < /dev/null > "$exe.out" 2> "$exe.vg") || st=$?
     exits="$exits/$st"

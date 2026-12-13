@@ -12,7 +12,7 @@
 //!
 //! Refused (no object, and builds load the module as before): an entry point whose signature is
 //! not what `prebuilt.rs` says crosses, and code with state a program shares with it, which a
-//! copy in the object would split in two: module state (`velt_rt_module_state`, the executor's
+//! copy in the object would split in two: module state (`velt_module_state`, the executor's
 //! module hooks and the blocks of module_blocks.velt: [`holds_no_module_state`]), thread-local
 //! values (`velt_tls_*`), static atomics (process statics such as `STR_EPOCH` among them) and
 //! named statics. The exceptions are state of the module's own: the thread-local values and
@@ -107,11 +107,10 @@ pub(super) fn build(
         no_cpu_extensions: false,
         counted_seed: None,
         jit: false,
-        // The objects allocate as the program does: through std's hooks (mimalloc), or through
-        // std's checking allocator in a build that links a debug runtime, whose state is the
-        // program's (the process static `HEAP_CHECK`). WebAssembly's keep the
-        // runtime's allocator.
-        heap_hooks: heap != ObjectHeap::Runtime,
+        // The objects allocate as the program does: through std's hooks (mimalloc, or on
+        // WebAssembly wasi-libc's `malloc`), or through std's checking allocator in a build that
+        // links a debug runtime, whose state is the program's (the process static `HEAP_CHECK`).
+        heap_hooks: true,
         heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
     };
@@ -500,7 +499,7 @@ fn shares_nothing(
     names: &HashMap<u64, String>,
 ) -> Result<(), String> {
     let (externs, statics) = reached(program);
-    let shared = ["velt_rt_module_state", "velt_tls_"];
+    let shared = ["velt_module_state", "velt_tls_"];
     let mut found = std::collections::BTreeSet::new();
     for e in externs.iter().map(|&e| &program.externs[e]) {
         if !shared.iter().any(|s| e.symbol.starts_with(s)) {

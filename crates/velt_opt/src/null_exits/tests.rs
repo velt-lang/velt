@@ -66,7 +66,7 @@ impl Default for Shape {
 /// `s`, and `user(s)`, which calls it. Returns the program, `drop`'s and `user`'s ids.
 fn program(s: &Shape) -> (Program, FuncId, usize) {
     let mut pb = ProgramBuilder::new();
-    let free = pb.ext("velt_rt_free", &[Ty::Ptr], Ty::Unit, false);
+    let free = pb.ext("velt_heap_free", &[Ty::Ptr], Ty::Unit, false);
     let mut fb = FuncBuilder::internal("drop", &s.params, s.ret);
     let (t, c, k) = (fb.local(Ty::Ptr), fb.local(Ty::Bool), fb.local(Ty::Ptr));
     let (entry, exit, body) = (fb.block(), fb.block(), fb.block());

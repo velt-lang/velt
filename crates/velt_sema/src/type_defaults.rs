@@ -43,11 +43,11 @@ pub(crate) fn check_from(cx: &mut Ctx, from: crate::collect::Added) {
     let mut decls = vec![];
     for (i, info) in cx.info.iter().enumerate().skip(from.defs as usize) {
         let (module, gs) = match info {
-            DefInfo::Adt(a) => match a.decl {
+            DefInfo::Adt(a) => match a.decl.get() {
                 Some(x) => (a.module, &x.generics[..]),
                 None => continue,
             },
-            DefInfo::Iface(i) => match i.decl {
+            DefInfo::Iface(i) => match i.decl.get() {
                 Some(x) => (i.module, &x.generics[..]),
                 None => continue,
             },
@@ -97,7 +97,7 @@ impl Ctx<'_> {
     /// slots a `new` leaves to inference.
     pub(crate) fn adt_param_defaults(&mut self, d: DefId) -> Vec<Option<TyId>> {
         let decl = match &self.info[d.0 as usize] {
-            DefInfo::Adt(a) => a.decl.map(|x| (a.module, &x.generics[..])),
+            DefInfo::Adt(a) => a.decl.get().map(|x| (a.module, &x.generics[..])),
             _ => None,
         };
         let Some((module, gs)) = decl else {

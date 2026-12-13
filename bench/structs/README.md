@@ -26,13 +26,13 @@ Run (Linux, needs cargo, rustc, clang, valgrind, python3, and node 22.6+ for the
 table's Node columns, which `--no-node` leaves out; the results below have none):
 
 ```
-bench/structs/run.sh                       # builds velt and the debug runtime first
-bench/structs/run.sh --velt target/release/velt --rt-debug target/debug/libvelt_rt.a --only mapkey
+bench/structs/run.sh                       # builds a release and a debug velt first
+bench/structs/run.sh --velt target/release/velt --velt-debug target/debug/velt --only mapkey
 ```
 
 It checks that every version prints the same output, then prints the instructions each one
 executes (cachegrind, `VELT_THREADS=1`; counts repeat to within 0.1%) and the heap
-allocations (Velt: `velt_rt_alloc` calls counted by the debug runtime linked into the same
+allocations (Velt: `velt_heap_alloc` calls counted by the debug runtime linked into the same
 optimized program, `VELT_RC_STATS=1`; Rust: valgrind DHAT).
 
 ## Results

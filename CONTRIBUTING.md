@@ -156,8 +156,7 @@ did, the file-size rule (below) on the changed Rust files, and clippy with
 `-D warnings` on the changed crates and the crates depending on them (`tests/difftest` too when
 it changed), the timing lint (above) on the changed test files and goldens, and the std hook table's tests
 (`cargo test -p velt_sema --test std_hooks` when `std/` or the table changed,
-`-p velt_common --test hook_replaces` when the compiler crates, the runtime or `bench/stdport/`
-did). It runs every check and then lists what failed with how to fix it; warm, it takes
+`-p velt_common --test hook_benches` when `bench/stdport/` or the warm-up list did). It runs every check and then lists what failed with how to fix it; warm, it takes
 well under a minute. `cargo xtask install-hooks` installs a git `pre-push` hook that runs it
 before every push; worktrees share the clone's hooks, so once per clone is enough. The hook never
 replaces a `pre-push` hook it didn't install (`--force` does, keeping the old one as
@@ -238,7 +237,7 @@ Enforced by review, clippy and `cargo test -p veltc --test standards`:
   shaped so the next step slots in.
 - **Dependencies**: few and mainstream; add them with `cargo add -p <crate> <dep>`.
 - **Platforms**: Windows (MSVC), macOS and Linux, x86_64 and aarch64. No platform-specific code
-  outside `velt_link` and `velt_rt` without `cfg`.
+  outside `velt_link` and `velt_support` without `cfg`.
 
 ### The standard library
 

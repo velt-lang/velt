@@ -85,7 +85,7 @@ fn module_lets_in_loops_ask_for_the_module_state_once_per_call() {
             // The runtime's entry (WebAssembly), std's hook for it (#2196 9c) or lowering's
             // lookup function.
             body.iter().any(|l| {
-                l.contains("velt_rt_module_state(")
+                l.contains("velt_module_state(")
                     || l.contains("N11moduleState(")
                     || l.contains(" _Gmodule_state(")
             })

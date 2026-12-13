@@ -2,10 +2,9 @@
 //! rescue moves that task to another worker while the poll still runs (#4184; a wake on a shared
 //! worker publishes first, std/lang/hooks/sched_wake.velt `schedule`).
 
-use sched_workers_support::{build_and_run_with, has_threads, manifest};
+use sched_workers_support::{build_and_run_with, has_threads};
 
 mod no_window;
-mod runtime_support;
 mod sched_workers_support;
 mod test_dir;
 
@@ -56,7 +55,6 @@ fn runs_in_order(program: &str, wakes: usize, threads: &str) {
     if !has_threads() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let src = format!("{program}{UNTIL}").replace("$WAKES", &wakes.to_string());
     let woken: Vec<String> = (0..wakes).map(|i| format!("woke {i}")).collect();

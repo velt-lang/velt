@@ -1,6 +1,8 @@
-# Runtime C ABI (velt_rt) — CONTRACT
+# Runtime C ABI — CONTRACT
 
-Implemented by `crates/velt_rt` (Rust, `extern "C"`, `#[no_mangle]`). Called by code emitted
+Implemented by std (its hooks and `declare c` functions); no program has a Rust runtime since
+#2196 M5: every program links `crates/velt_support`'s archive (mimalloc natively, Rust's
+compiler helpers on every target). Called by code emitted
 from VIR (`vir::ExternFn` entries created by lowering). All pointers are 64-bit. `bool` is `u8`
 (0/1). Integers narrower than 64 bits are sign/zero-extended by the caller to the parameter type
 listed.
@@ -207,7 +209,7 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 - `VELT_RC_STATS=1` with a **debug** `velt` prints one line to stderr at exit,
   `rc stats: retain=<n> release=<n> alloc=<n> free=<n> blocks=<allocated>/<freed>`
   (retain = increments, release = decrements of shared buffers, alloc/free = heap string
-  buffers, blocks = every non-empty `velt_rt_alloc`/`velt_rt_free` and array buffer handed over).
+  buffers, blocks = every non-empty `velt_heap_alloc`/`velt_heap_free` and array buffer handed over).
   A release `velt` compiles the counters out; to count optimized code, build the program with a
   debug `velt` and `--release`.
 - `VELT_STDOUT_STATS=1` prints `stdout stats: writes=<n>` to stderr at exit, in any build of a
@@ -227,7 +229,7 @@ A number has no text here: an integer's is std's `intText` / `uintText` (velt/la
 ## Counted objects
 Compiled code only (no runtime functions): values the program shares
 ([design/semantics.md](../design/semantics.md#which-types-are-counted)) live in heap blocks
-`[count: u64][value]` allocated with `velt_rt_alloc(8 + size, 8)`; the value pointer is the
+`[count: u64][value]` allocated with `velt_heap_alloc(8 + size, 8)`; the value pointer is the
 block address + 8, so it is also what a borrow of the value passes (`T*`). Counts are plain
 (non-atomic) — counted objects never cross threads — and are updated inline. The runtime only
 ever sees values in their unboxed layout: an extern parameter or result whose type holds boxed
@@ -513,9 +515,9 @@ Which form runs:
 
 ## Math operations
 
-The scalar math operations `velt_rt_math_*` (`sqrt floor ceil round trunc fabs f64_bits bits_f64
+The scalar math operations `velt_math_*` (`sqrt floor ceil round trunc fabs f64_bits bits_f64
 umulh to_int32 mul_int32 add_int32 clz32 clz64 ctz64 popcount64`) have **no runtime function**
-(velt_rt defined them until #2196; the names stay, as sema and std call them by these names):
+(velt_rt defined them until #2196, as `velt_rt_math_*` until M5 of #2196 renamed them):
 `velt_vir::math::MathOp` gives each symbol's operation and VIR signature, the verifier rejects one
 of these externs with another signature, and every backend emits all of them inline (an
 instruction, or a short sequence: JS's `Math.round`, and ToInt32 whose cold path for |x| ≥ 2^63,
@@ -532,7 +534,7 @@ emits a math operation as `Rvalue::Intrinsic(Intrinsic::Math(op), …)` (vir.rs 
 statement that means the same as the call, and never as a direct call (the verifier rejects
 one); the extern stays declared but no backend calls it or links its symbol.
 
-The math operations named `velt_math_*`, the newer ones, have no runtime function either: like
+The newer math operations have no runtime function either: like
 the SIMD externs, std declares them and every backend emits them inline, so no runtime defines
 them and nothing may call them. They are `f32_bits bits_f32` (`x.toBits()` / `f32.fromBits(b)` on `f32`),
 `f16_bits bits_f16 bf16_bits bits_bf16` (`(u16) -> u16`, the identity: an `f16` or `bf16` value
@@ -847,10 +849,10 @@ struct ModuleDesc {
   const char *names;   /* each slot's name, NUL-terminated, in slot order */
   void (*rest)(void *state); /* the root file's slots, or NULL */
 };
-/* velt_rt_wasm only (#2196 9c): */
-void *velt_rt_module_state(const struct ModuleDesc *desc, uint64_t slot);
-void *velt_rt_module_block(const struct ModuleDesc *desc);
-void velt_rt_module_ready(void *state, uint64_t n);
+/* no runtime defines these any more (velt_rt_wasm did, #2196 9c): */
+void *velt_module_state(const struct ModuleDesc *desc, uint64_t slot);
+void *velt_module_block(const struct ModuleDesc *desc);
+void velt_module_ready(void *state, uint64_t n);
 ```
 
 On native targets the three are std's hooks instead (#2196 9c; no runtime entry): the executor
@@ -870,11 +872,11 @@ state: the executor's lock reaches them by role (`hookCall`), never by import, s
 one copy, the object's or the loaded module's. velt_opt's pass (#1571) knows the entry point
 `velt_hook_module_state` as it knows the hooks.
 
-`velt_rt_module_state` returns the process's module state block, for an access to slot `slot`:
+`velt_module_state` returns the process's module state block, for an access to slot `slot`:
 allocated zeroed with `size`/`align` and filled by `init` on the first call (the block is current
-while `init` runs). `init` calls `velt_rt_module_ready(state, i + 1)` after it stored slot `i`
+while `init` runs). `init` calls `velt_module_ready(state, i + 1)` after it stored slot `i`
 (`u64::MAX` after the last slot); it stops before the root file's slots, which the root file's
-`main` initializes where its statements reach them, on the block `velt_rt_module_block` returns
+`main` initializes where its statements reach them, on the block `velt_module_block` returns
 (the same block, allocated and initialized the same way, without the slot check). An access to a
 slot whose initializer has not run yet (through a function an earlier initializer or statement
 calls) prints `Uncaught ReferenceError: Cannot access '<name>' before initialization` and exits
@@ -910,7 +912,7 @@ their `Mutex` only waits for them to finish. A catching poll that a panic ends g
 callback took (std/task/catch_sched.velt).
 
 Within one call of a compiled function (until the poll ends, or until `main`'s root starts or
-`main` returns), a successful `velt_rt_module_state(desc, s)` stays valid for every slot `<= s`:
+`main` returns), a successful `velt_module_state(desc, s)` stays valid for every slot `<= s`:
 the same block, still initialized up to `s`, with the lock still held. The compiler reuses it
 instead of calling again (`velt_opt` `module_state`), so a runtime change must keep this.
 
@@ -955,8 +957,8 @@ frees a buffer's table with the buffer and bumps the epoch when it frees or move
   there), is 0 (none), 1 (no table, but a thread remembers a position in a slice of the buffer, so
   freeing it bumps the epoch) or a table's address.
 - **Table.** `[len: u64][cap: u64][prev: u64][entries: u32 × cap]` on every target (`prev` an
-  address, or 0), allocated with `velt_rt_alloc(size, 8)` (std's `rawAlloc`) and freed with
-  `velt_rt_free`. Entry `k` is the byte offset of unit `k × 64`, with bit 31 set when that unit is
+  address, or 0), allocated with `velt_heap_alloc(size, 8)` (std's `rawAlloc`) and freed with
+  `velt_heap_free`. Entry `k` is the byte offset of unit `k × 64`, with bit 31 set when that unit is
   the second half of the 4-byte sequence there; entry 0 is 0.
 - **Publishing.** Entries below `len` never change. A writer stores an entry (relaxed) before `len`
   covers it, raising `len` with an atomic `max` (release); a reader loads `len` (acquire) first. A
@@ -974,10 +976,9 @@ frees a buffer's table with the buffer and bumps the epoch when it frees or move
 An array (`{ data, len, cap }`) holds at most `MAX_ARRAY_LEN` = 2^52 - 1 elements, and its buffer at
 most 2^52 - 1 bytes (`cap * size(T)`), so a byte size never wraps. Generated code checks it where it
 chooses a length (`velt_vir` `lower/array`: `with_capacity`, `reserve`, an array adopted from native
-code, and the growth of an array of zero-sized elements); `velt_rt_realloc`, which generated code
-calls only to grow an array, refuses a `new_size` past it (`velt_rt_alloc` does not check: it is on
-every `new`); the runtime checks the length in `VeltBytes::from_vec` before handing a Rust `Vec`
-over. Past it, both stop with `panic:
+code, and the growth of an array of zero-sized elements); `velt_heap_realloc`, which generated code
+calls only to grow an array, refuses a `new_size` past it (`velt_heap_alloc` does not check: it is on
+every `new`). Past it, it stops with `panic:
 RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and its elements at most
 2^52 - 1 bytes` (exit code 101). Optimizations may rely on it: `velt_opt`'s `numrep` takes an
 array's `len` to be at most 2^53 - 3 (all an index running to `len` inclusive needs). A typed
@@ -985,8 +986,8 @@ array's byte length is below 2^52 for the same reason (its buffer is a `u8[]`).
 `Buffer.alloc(n)` and `allocUnsafe(n)` (std/lang/bytes/raw.velt) allocate through generated code's
 array allocation (`Buffer.alloc` through `arrayZeroed`, hir_encodings.md), which checks `n` against
 the limit too. A buffer within the limit that the target cannot allocate is out of memory
-(`velt_rt_alloc` above), never a smaller block: on wasm32 a byte size past 2^31 - 1 stops the
-program there or in `velt_rt_realloc` (and std checks it before allocating, `#bytes-limit`).
+(`velt_heap_alloc` above), never a smaller block: on wasm32 a byte size past 2^31 - 1 stops the
+program there or in `velt_heap_realloc` (and std checks it before allocating, `#bytes-limit`).
 
 `cap` read as an `i64` says whose the buffer is: positive, a capacity in elements of a buffer the
 array owns; 0, no buffer or memory the array does not own (a constant table, std's `addressArray`);
@@ -1046,7 +1047,7 @@ in velt_web.mjs).
 
 The live view of each object and array lives in std (std/lang/hooks/views.velt, #2196), which
 lowering calls through the hooks `viewGet`, `viewPut`, `viewRemove`, `arrayViewGet`,
-`arrayViewPut`, `arrayViewRemove` and `viewCold` (velt_common `std_hooks`, `Construct::View`:
+`arrayViewPut`, `arrayViewRemove`, `recordViewRemove` and `viewCold` (velt_common `std_hooks`, `Construct::View`:
 sema demands them where live code has the `Proxy` class, the record conversion hooks, or a
 conversion of an `any` in the program's own code; velt_vir `lower/view_table.rs`). A program that
 can make no view loads none of it; a conversion that makes one where they were not demanded is
@@ -1068,11 +1069,14 @@ process, behind a lock (a task moves between worker threads at an `await`): two 
 (std/lang/hooks/fn_props_map.velt) in static atomics' words, whose blocks are freed as they
 empty.
 
-Record views (velt_vir `lower/record_view.rs`) use the same object table: the live
-`Record<string, any>` view of the object an `any` held, keyed by that object's address with bit 0
-set (`obj | 1`), which no `Proxy` entry (keyed by an object's address, always even) can be.
-`view` is the record object, and its drop glue (`[Symbol.dispose]` time, before its fields drop)
-removes the entry before it releases the source.
+Record views (velt_vir `lower/record_view.rs`) use the array views' table below, one per object
+and record type (records of two value types are laid out differently, so one object's views as
+`Record<string, number>` and `Record<string, any>` are two): keyed by the object's address with
+bit 0 set (`obj | 1`), which no array's data pointer (always even) can be, and the record type's
+number. `view` is the record object, put and read with `arrayViewPut` and `arrayViewGet`; its
+drop glue (`[Symbol.dispose]` time, before its fields drop) removes the entry with
+`recordViewRemove(obj, ty, view)`, which compares the entry with `view` itself (not a box's
+header, as `arrayViewRemove` does), before it releases the source.
 
 The `arrayView*` hooks keep a second table the same way for array views (velt_vir
 `lower/array_view.rs`, hir_encodings.md "Array views"): from (`arr`, the data pointer of the
@@ -1092,8 +1096,7 @@ word is the tagged `TupleView` object (`object | 1`), as an array view's header 
 A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
 (`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
 its data pointer. So an empty array the runtime hands to generated code never has an odd data
-pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
-`NonNull::dangling()`, which is 1 for bytes).
+pointer.
 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
@@ -1175,11 +1178,11 @@ above), anything else through `write_f64`; `velt_opt` numrep calls `intWrite` in
 known whole number where the program has `intWrite`, else `wholeNumberWrite`).
 
 ## Memory
-| Symbol | Signature |
-|---|---|
-| `velt_rt_alloc` | `(uint64_t size, uint64_t align) -> void*` — never null for size > 0: a request it cannot satisfy stops the program with `panic: memory allocation of <size> bytes failed` (exit code 101), as does `velt_rt_realloc`. On a 32-bit target (wasm32) a size past `isize::MAX` is such a request: the 64-bit size is never truncated |
-| `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` |
-| `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` |
+| Symbol | Signature | Defined by |
+|---|---|---|
+| `velt_heap_alloc` | `(uint64_t size, uint64_t align) -> void*` — never null for size > 0: a request it cannot satisfy stops the program with `panic: memory allocation of <size> bytes failed` (exit code 101), as does `velt_heap_realloc`. On a 32-bit target (wasm32) a size past `isize::MAX` is such a request: the 64-bit size is never truncated | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
+| `velt_heap_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
+| `velt_heap_free` | `(void* p, uint64_t size, uint64_t align)` | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
 
 In every build for a native target, debug or release, and under the `velt dev` JIT, every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
 functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc`, `heapRealloc`,
@@ -1189,7 +1192,7 @@ size of 0 gives `align` back and its free does nothing, an alignment of 8 or les
 function, and growth past the array length limit or a request mimalloc refuses stops the program
 with the runtime's message and exit code (through `flushForExit`, `writeStr` and `processExit`, not a
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
-calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates).
+calls `velt_heap_realloc` for an empty buffer too (an old size of 0 allocates).
 
 A debug `velt`'s builds take std's checking variant of the hooks instead
 (std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
@@ -1200,26 +1203,20 @@ fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the var
 after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
 of std's `processExit` into `heapExit`, which reports and checks before it exits. Behind the
 variant's mode test an allocation is a call that stays, so a debug `velt`'s release build
-keeps the objects that don't escape, which a release `velt`'s doesn't allocate. A debug build
-links the shared runtime, which keeps its mimalloc to itself: velt_support's archive is searched
-last for mimalloc's functions (velt_link's helpers archive), so the program has its own copy, whose
-blocks the runtime's Rust never frees. On macOS the shared runtime exports the mimalloc functions
-the hooks call instead (crates/velt_rt/mimalloc_exports.txt) and no archive is searched: a static
-mimalloc there bound its `___dso_handle` to a zig-built C package dylib's. The runtime's start
-sets up only its own copy (arenas commit memory as it is used), so every native build's `velt_main` calls `heapStart` first, which sets the
-same default on the copy the hooks call (`mi_option_set_default`).
+keeps the objects that don't escape, which a release `velt`'s doesn't allocate. Every native build's
+`velt_main` calls `heapStart` first, which sets mimalloc up: arenas commit memory as it is used
+(`mi_option_set_default`).
 
-Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
-instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
+Every WebAssembly build, debug or release, calls the same hooks, over wasi-libc's allocator
+instead (std/lang/hooks/heap_wasm.velt, the `wasi` and `js` variants of `#heap-c`; a JS host's
+module links wasi-libc's `libc.a` for it): `malloc` for an
 alignment of 8 or less, `aligned_alloc` above it, `calloc` for `heapAllocZeroed`, `realloc` for
 growth of a block aligned to 8 or less (a larger alignment allocates, copies and frees), and `free`.
-A size past 2^31 - 1 is refused there and stops the program as above. velt_rt_wasm's Rust
-allocates through the same functions (Rust's global allocator on wasm32-wasip1), so blocks move
-both ways there too. A JS host's module (`wasm32-unknown-unknown`) keeps the runtime's functions.
+A size past 2^31 - 1 is refused there and stops the program as above.
 
 An allocation of a constant size and a free call the hook itself, inlined. An allocation of a
 run-time size (an array buffer) and growth call a wrapper of the hook instead, `velt.heap.alloc`
-and `velt.heap.realloc`: internal functions with `velt_rt_alloc`'s and `velt_rt_realloc`'s
+and `velt.heap.realloc`: internal functions with `velt_heap_alloc`'s and `velt_heap_realloc`'s
 signatures and contracts, whose bodies are the hook. velt_codegen_llvm gives the wrappers'
 definitions and declarations the attributes it gives the runtime's two declarations, and keeps them
 out of line (`noinline`), so to the loops that fill or grow an array they are the same call (with
@@ -1228,9 +1225,9 @@ which later passes and backends must keep:
 
 | Function | Result | Parameters | Function attributes |
 |---|---|---|---|
-| `velt_rt_alloc`, `velt.heap.alloc` | `noalias noundef` | `align`: `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
-| `velt_rt_realloc`, `velt.heap.realloc` | `noalias noundef` | `p`: `allocptr`; `align`: `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
-| `velt_rt_free` | | `p`: `allocptr` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
+| `velt_heap_alloc`, `velt.heap.alloc` | `noalias noundef` | `align`: `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `velt_heap_realloc`, `velt.heap.realloc` | `noalias noundef` | `p`: `allocptr`; `align`: `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `velt_heap_free` | | `p`: `allocptr` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
 | `mi_malloc`, `mi_malloc_aligned` | `noalias` | | `nounwind memory(inaccessiblemem: readwrite)` |
 | `mi_realloc`, `mi_realloc_aligned`, `mi_free` | | | `nounwind memory(argmem: readwrite, inaccessiblemem: readwrite)` |
 
@@ -1243,9 +1240,8 @@ calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A debug `velt` compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
 every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
-too. A JS host
-keeps calling the runtime's functions, and so do WASI's prebuilt objects and a wasm32-wasip1
-build with `VELT_HEAP_HOOKS=0`. A toolchain ships the objects its builds take, in
+too. Every WebAssembly build, WASI's or a JS host's, calls them over wasi-libc's `malloc`, its
+prebuilt objects included. A toolchain ships the objects its builds take, in
 `lib/hooks/<target>` (veltc's std_cache/shipped.rs).
 
 An array buffer (generated code's `T[]`) has its element's alignment, or 128 bytes when the
@@ -1322,7 +1318,7 @@ mutex, hashing, the other string and byte-array functions).
 
 ## Byte arrays, number formatting, binary stdio
 Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.md, handles are
-`u64`), checked against the runtime by `crates/velt_rt/tests/std_externs.rs`:
+`u64`; `crates/velt_common/tests/std_externs.rs` checks that no runtime has to define them):
 - `u8[]`: `Buffer.alloc`, `allocUnsafe`, `set`, `copy`, `copyWithin` and `slice` are Velt code
   (`std/lang/bytes/raw.velt`: generated code's array allocation, zeroed by `arrayZeroed`, and the
   C library's `memmove`), and so are searching (`indexOf`,
@@ -1345,8 +1341,8 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   (`lower/str_data.rs`).
 - Numbers (`toFixed`, `toExponential`, `toPrecision` and `toString(radix)` are std's:
   velt/lang/number, velt/lang/hooks/number_digits):
-  the math operations `velt_rt_math_umulh(a: u64, b: u64): u64` (high 64 bits of the product),
-  `velt_rt_math_f64_bits(x: f64): u64` and `velt_rt_math_bits_f64(b: u64): f64` (IEEE 754 bit
+  the math operations `velt_math_umulh(a: u64, b: u64): u64` (high 64 bits of the product),
+  `velt_math_f64_bits(x: f64): u64` and `velt_math_bits_f64(b: u64): f64` (IEEE 754 bit
   casts, `x.toBits()` / `f64.fromBits(b)`; no runtime functions, "Math operations").
 - Binary stdio: std's `stdoutWriteBytes(bytes: u8[])` (std/lang/hooks/stdout.velt; synchronous,
   ordered with `console.log`).

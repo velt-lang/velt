@@ -1,5 +1,5 @@
 //! Module state (module-level `let`s, hir_encodings.md "Module state"): every slot lives in the
-//! process-wide block that `velt_rt_module_state(&DESC)` returns, allocated and initialized by
+//! process-wide block that `velt_module_state(&DESC)` returns, allocated and initialized by
 //! `init` on the first access (rt_abi.md "Module state"). A program without module
 //! state gets none of this.
 //!
@@ -245,12 +245,9 @@ impl FnLower<'_, '_> {
             let b = b.emit(self).op();
             return self.rvalue_temp(Ty::Ptr, Rvalue::Cast(b, Ty::Ptr));
         }
-        let f = self.cx.extern_sym(
-            "velt_rt_module_state",
-            vec![Ty::Ptr, Ty::U64],
-            Ty::Ptr,
-            false,
-        );
+        let f = self
+            .cx
+            .extern_sym("velt_module_state", vec![Ty::Ptr, Ty::U64], Ty::Ptr, false);
         let p = self.temp(Ty::Ptr);
         self.call(
             vir::Callee::Extern(f),
@@ -411,7 +408,7 @@ impl FnLower<'_, '_> {
         }
         let f = self
             .cx
-            .extern_sym("velt_rt_module_block", vec![Ty::Ptr], Ty::Ptr, false);
+            .extern_sym("velt_module_block", vec![Ty::Ptr], Ty::Ptr, false);
         let p = self.temp(Ty::Ptr);
         let args = vec![Operand::Const(Const::Static(desc), Ty::Ptr)];
         self.call(vir::Callee::Extern(f), args, Some(Place::local(p)), false);
@@ -579,12 +576,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             hooks::module_ready(self, ty::USize::arg(st), ty::U64::arg(n)).emit(self);
             return;
         }
-        let ready = self.cx.extern_sym(
-            "velt_rt_module_ready",
-            vec![Ty::Ptr, Ty::U64],
-            Ty::Unit,
-            false,
-        );
+        let ready =
+            self.cx
+                .extern_sym("velt_module_ready", vec![Ty::Ptr, Ty::U64], Ty::Unit, false);
         self.call(vir::Callee::Extern(ready), vec![state, n], None, false);
     }
 }

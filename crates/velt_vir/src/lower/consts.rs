@@ -5,7 +5,7 @@ use crate::vir::{Const, FuncId, Operand, Ty};
 
 /// Internal-compiler-error: lowering was handed something sema should never produce.
 pub(super) fn ice(msg: impl std::fmt::Display) -> ! {
-    panic!("ICE: {msg}")
+    crate::refusing::ice(msg)
 }
 
 pub(super) fn unit() -> Operand {

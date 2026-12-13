@@ -37,6 +37,10 @@ pub struct CheckOptions {
     /// and [`crate::take_stubs_refused`] says so, and the driver checks again with every std
     /// module. Additive.
     pub std_stubs: bool,
+    /// Nothing lowers the checked program (`velt check`): by units, the std functions the
+    /// program doesn't reach are left absent, not given the stubs lowering reads
+    /// (`lazy_std::units_stubs`). Additive.
+    pub check_only: bool,
 }
 
 impl Default for CheckOptions {
@@ -50,6 +54,7 @@ impl Default for CheckOptions {
             wasm32: false,
             jit: false,
             std_stubs: false,
+            check_only: false,
         }
     }
 }

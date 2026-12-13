@@ -7,9 +7,9 @@
 #
 #   bench/wasm_js_rows.sh <base velt> <base std> <base glue> <head velt> <head std> <head glue> [program.velt ...]
 #
-# A glue is crates/velt_rt_wasm/js/velt_web.mjs of that tree. A `velt` links the runtime library
+# A glue is crates/veltc/js/velt_web.mjs of that tree. A `velt` links the runtime library
 # of its own profile (a debug `velt`, a debug one): BASE_RT_LIB and HEAD_RT_LIB name each side's
-# `libvelt_rt_wasm.a` instead (`$VELT_RT_LIB`; a release one, cargo's
+# `libvelt_support.a` instead (`$VELT_RT_LIB`; a release one, cargo's
 # `wasm32-unknown-unknown/release/`). Needs node and the wasm32-unknown-unknown Rust target. RUNS
 # (default 5) sets N. Prints a Markdown table.
 set -euo pipefail

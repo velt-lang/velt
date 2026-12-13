@@ -25,12 +25,25 @@ use crate::body::FnCx;
 use crate::hir::{self, DefId, ExprKind as H};
 use crate::hook_calls::{self as hooks, ty, Call, HookTy};
 
+/// What [`FnCx::uses_proxy`] answers for code of std module `path` in std's stage of a check by
+/// units. std's unit holds all of std, `Proxy` too, but most programs don't load it: std's code
+/// is checked as such a program has it, apart from the code that implements `Proxy` and
+/// `Reflect` (std/lang/proxy) and the hooks' versions that ask a proxy's traps
+/// (std/lang/hooks/proxy*), which a program has with `Proxy`. A program whose answer differs
+/// checks the bodies that asked again (`units::glue`), so this only decides which programs do.
+pub(crate) fn proxy_in_std_stage(path: &str) -> bool {
+    path.starts_with("std/lang/proxy") || path.starts_with("std/lang/hooks/proxy")
+}
+
 impl FnCx<'_, '_> {
     /// Has the program loaded `Proxy` (a module names it: std/prelude/global/proxy.velt)? Only
-    /// then can a value be a proxy.
+    /// then can a value be a proxy. In std's stage of a check by units, [`proxy_in_std_stage`].
     pub(crate) fn uses_proxy(&self) -> bool {
         self.asked_proxy.set(true);
-        self.cx.loads_adt("Proxy")
+        match self.cx.units_stage {
+            crate::units::Stage::Std => proxy_in_std_stage(&self.cx.modules[self.module].path),
+            _ => self.cx.loads_adt("Proxy"),
+        }
     }
 
     /// The prelude class `name` for an operation on `any`, or, in a program that has loaded
@@ -363,12 +376,32 @@ impl FnCx<'_, '_> {
 
     /// Does the program's own code construct a `Proxy` anywhere (`new Proxy(...)`)? Then a
     /// value of a class or object type may be a typed proxy, whose keys its traps list.
-    pub(crate) fn program_makes_proxies(&mut self) -> bool {
+    pub(crate) fn constructs_proxies(&mut self) -> bool {
         if let Some(b) = self.cx.object_copies.makes_proxies {
             return b;
         }
         if !self.uses_proxy() {
             self.cx.object_copies.makes_proxies = Some(false);
+            return false;
+        }
+        self.cx.program_constructs_proxies()
+    }
+
+    /// May a value be a typed proxy: one the program constructs, or a view of an object of
+    /// another layout (`crate::object_view_demand`)?
+    pub(crate) fn program_makes_proxies(&mut self) -> bool {
+        self.cx.object_impls.views.expected && self.uses_proxy() || self.constructs_proxies()
+    }
+}
+
+impl crate::ctx::Ctx<'_> {
+    /// [`FnCx::constructs_proxies`] after the bodies are checked.
+    pub(crate) fn program_constructs_proxies(&mut self) -> bool {
+        if let Some(b) = self.object_copies.makes_proxies {
+            return b;
+        }
+        if !self.loads_adt("Proxy") {
+            self.object_copies.makes_proxies = Some(false);
             return false;
         }
         struct Find(bool);
@@ -382,13 +415,15 @@ impl FnCx<'_, '_> {
             }
         }
         let mut f = Find(false);
-        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+        for m in self.modules.iter().filter(|m| !m.is_std) {
             velt_syntax::visit::walk_module(&m.ast, &mut f);
         }
-        self.cx.object_copies.makes_proxies = Some(f.0);
+        self.object_copies.makes_proxies = Some(f.0);
         f.0
     }
+}
 
+impl FnCx<'_, '_> {
     /// Can a value of type `t` be a typed proxy (a class instance or an object, not a record)
     /// in a program that makes proxies?
     pub(crate) fn may_be_typed_proxy(&mut self, t: hir::TyId) -> bool {
@@ -399,7 +434,7 @@ impl FnCx<'_, '_> {
                     && self.cx.adt(d).is_some_and(|a| match a.kind {
                         hir::AdtKind::Class | hir::AdtKind::Anon => true,
                         // A fields-only interface; not a Velt `struct`, a value type.
-                        hir::AdtKind::Struct => a.decl.is_none(),
+                        hir::AdtKind::Struct => a.decl.get().is_none(),
                     })
             }
             _ => false,

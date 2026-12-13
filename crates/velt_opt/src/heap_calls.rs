@@ -1,15 +1,15 @@
-//! The allocator through `declare c` (#2196): calls of the runtime's allocator (`velt_rt_alloc`,
-//! `velt_rt_free`; rt_abi.md "Memory") become calls of std's hooks for them
-//! (std/lang/hooks/heap.velt: mimalloc, with the zero-size and out-of-memory checks in Velt),
-//! which the backend inlines. Lowering puts the hooks in the program only when the build asks
-//! (`velt_vir::LowerOptions::heap_hooks`: every native build and `velt dev`'s JIT, every
-//! wasm32-wasip1 build), so without them this does nothing. With std's checking allocator
+//! The allocator through `declare c` (#2196): lowering's allocator calls (`velt_heap_alloc`,
+//! `velt_heap_free`; rt_abi.md "Memory", which no runtime defines) become calls of std's hooks for
+//! them (std/lang/hooks/heap.velt: mimalloc, wasi-libc's `malloc` on WebAssembly, with the
+//! zero-size and out-of-memory checks in Velt), which the backend inlines. Lowering puts the hooks
+//! in the program only when the build asks (`velt_vir::LowerOptions::heap_hooks`: every build of
+//! a program, and `velt dev`'s JIT), so without them this does nothing. With std's checking allocator
 //! (`LowerOptions::heap_checks`) every call of std's `endProcess` (std/lang/hooks/exit.velt, out
 //! of line) becomes its `heapExit` too ([`exit_pair`]), which ends with the exit itself.
 //!
 //! An allocation of a size that is a constant here (objects, closure environments, counted
 //! boxes) calls the hook itself, which folds to the mimalloc call and its null check. An array
-//! buffer of a run-time length and array growth (`velt_rt_realloc`) call a wrapper of the hook
+//! buffer of a run-time length and array growth (`velt_heap_realloc`) call a wrapper of the hook
 //! instead ([`ALLOC_WRAPPER`], [`REALLOC_WRAPPER`]): a function with the runtime function's own
 //! signature that calls the hook (inlined into it) and stays out of line. velt_codegen_llvm gives
 //! it the runtime function's allocator attributes (rt_abi.md "Memory"), so the loops that fill
@@ -22,9 +22,9 @@
 //! - **Without the attributes:** an out-of-line wrapper without them cost
 //!   bench/permutations.velt 3.8% on arm64 (nothing on x86-64).
 //!
-//! A program without the hooks (a JS host's module, a build with `VELT_HEAP_HOOKS=0`) keeps
-//! the runtime's functions, which carry `allockind` too. An optimized one still sends every
-//! allocation that can fail through [`ALLOC_WRAPPER`], here a wrapper that calls `velt_rt_alloc`
+//! A program without the hooks (a hand-built one, as in velt_vir's own tests; every build has
+//! them) keeps lowering's calls, which carry `allockind` too, and links only where something
+//! defines them. An optimized one still sends every allocation that can fail through [`ALLOC_WRAPPER`], here a wrapper that calls `velt_heap_alloc`
 //! itself: a size known only at run time, and a constant one above [`LARGE`] (what `heapAlloc`
 //! sends out of line with the hooks). LLVM deletes an `allockind` call whose block nothing uses or
 //! frees with the out-of-memory stop it would make, and the wrapper is no allocator to it
@@ -48,11 +48,11 @@ use velt_vir::vir::{
 
 use crate::{constfold, copyprop, dce, inline, simplify_cfg};
 
-/// The runtime allocator's externs and std's hook for each.
-const HOOKS: [(&str, &str); 3] = [
-    ("velt_rt_alloc", velt_common::std_hook!(heap_alloc)),
-    ("velt_rt_realloc", velt_common::std_hook!(heap_realloc)),
-    ("velt_rt_free", velt_common::std_hook!(heap_free)),
+/// Lowering's allocator externs and std's hook for each.
+pub(crate) const HOOKS: [(&str, &str); 3] = [
+    ("velt_heap_alloc", velt_common::std_hook!(heap_alloc)),
+    ("velt_heap_realloc", velt_common::std_hook!(heap_realloc)),
+    ("velt_heap_free", velt_common::std_hook!(heap_free)),
 ];
 
 /// std's `endProcess` and `heapExit`, where the program has both: a build with std's checking
@@ -238,13 +238,13 @@ fn large_constant(term: &Terminator) -> bool {
     )
 }
 
-/// Without the hooks: every `velt_rt_alloc` that can fail (a run-time size, or a constant one
+/// Without the hooks: every `velt_heap_alloc` that can fail (a run-time size, or a constant one
 /// above [`LARGE`]) calls [`ALLOC_WRAPPER`], whose body calls the extern; whether there was one.
 fn runtime_wrapper(program: &mut Program) -> bool {
     let Some(e) = program
         .externs
         .iter()
-        .position(|e| e.symbol == "velt_rt_alloc")
+        .position(|e| e.symbol == "velt_heap_alloc")
     else {
         return false;
     };
@@ -340,8 +340,8 @@ fn paired(pairs: &[(ExternId, FuncId)], term: &Terminator) -> Option<(ExternId, 
 /// The wrapper the call `term` of `ext` goes through, if not the hook itself (module docs).
 fn wrapped(ext: &ExternFn, term: &Terminator) -> Option<&'static str> {
     match ext.symbol.as_str() {
-        "velt_rt_alloc" if !constant_size(term) => Some(ALLOC_WRAPPER),
-        "velt_rt_realloc" => Some(REALLOC_WRAPPER),
+        "velt_heap_alloc" if !constant_size(term) => Some(ALLOC_WRAPPER),
+        "velt_heap_realloc" => Some(REALLOC_WRAPPER),
         _ => None,
     }
 }
@@ -462,15 +462,15 @@ mod tests {
     /// runtime's externs; with `hooks` the program has std's hooks too (functions 0 to 2).
     fn program(hooks: bool) -> Program {
         let mut pb = ProgramBuilder::new();
-        let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
+        let alloc = pb.ext("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
         let realloc = pb.ext(
-            "velt_rt_realloc",
+            "velt_heap_realloc",
             &[Ty::Ptr, Ty::U64, Ty::U64, Ty::U64],
             Ty::Ptr,
             false,
         );
         let free = pb.ext(
-            "velt_rt_free",
+            "velt_heap_free",
             &[Ty::Ptr, Ty::U64, Ty::U64],
             Ty::Unit,
             false,
@@ -657,7 +657,7 @@ mod tests {
     #[test]
     fn without_the_hooks_a_large_constant_size_goes_through_the_wrapper() {
         let mut pb = ProgramBuilder::new();
-        let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
+        let alloc = pb.ext("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
         let mut fb = FuncBuilder::export("main", &[], Ty::Unit);
         let p = fb.local(Ty::Ptr);
         let b = fb.block();

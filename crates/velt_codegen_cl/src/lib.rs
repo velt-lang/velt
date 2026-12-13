@@ -12,7 +12,7 @@
 //!   module.
 //! - `abi`: VIR type → Cranelift type / C-ABI signature mapping, layout lookups.
 //! - `function`: per-function translation (places, operands, ops, casts, terminators).
-//! - `entry`: the `main` of executables linked against the shared runtime ([`emit_entry_object`]).
+//! - `entry`: the `main` of executables ([`emit_entry_object`]).
 //! - `debug_info`: DWARF line tables (objects, and JIT code through the GDB JIT interface).
 //! - `unwind`: unwind tables (Windows x64/arm64 `.pdata`/`.xdata`, ELF/Mach-O eh_frame), and their
 //!   run-time registration for JIT code.
@@ -65,7 +65,10 @@ pub use cpu::{
     X86_FEATURE_MACROS,
 };
 pub use dev::{DevSession, JitProgram, Reload};
-pub use hook_libraries::{hook_library_open, load_hook_library, open_hook_library};
+pub use hook_libraries::{
+    hook_library_foreign_import, hook_library_open, load_hook_library, open_hook_library,
+    ForeignImport,
+};
 pub use isa::has_thread_local_data;
 
 /// Internal result type: errors are human-readable messages.

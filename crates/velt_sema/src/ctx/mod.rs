@@ -78,6 +78,10 @@ pub(crate) struct Ctx<'m> {
     pub defs: DefTable<Option<Def>>,
     /// Sema information per `DefId`.
     pub info: DefTable<DefInfo<'m>>,
+    /// In std's unit, the stub of each of its functions with a body (`lazy_std::fn_stub`): a
+    /// check by units holds it for a std function its walk doesn't reach, as a whole-program
+    /// check holds one for a function lazy std leaves unchecked, without decoding the function.
+    pub(crate) std_stubs: DefTable<Option<Def>>,
     pub def_spans: DefTable<Span>,
     /// The check is by units (`CheckOptions::units`, `crate::units`).
     pub units: bool,
@@ -92,7 +96,9 @@ pub(crate) struct Ctx<'m> {
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
-    pub scopes: Vec<ModuleScope>,
+    /// Each module's scope: by units, std's unit's are decoded on first use (`DefTable`), so a
+    /// program pays for the scopes of the std modules it reads.
+    pub scopes: DefTable<ModuleScope>,
     /// Exports of `std/prelude/*` modules, visible everywhere.
     pub prelude: FxHashMap<String, Item>,
     /// Some prelude name has a type key (`crate::type_meanings`).
@@ -247,9 +253,12 @@ pub(crate) struct Ctx<'m> {
     pub hooked_classes: FxHashSet<DefId>,
     pub glue_bodies: FxHashSet<DefId>, // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)
-    pub module_slots: Vec<DefId>,      // module state, in initialization order (module_state.rs)
+    /// A `match` over a union holding error-set variables was made (`FnCx::map_members_in`): such
+    /// matches are collapsed once solved (`crate::solved_matches`).
+    pub var_union_matches: bool,
+    pub module_slots: Vec<DefId>, // module state, in initialization order (module_state.rs)
     pub lock_free_callbacks: FxHashSet<DefId>, // locked_props.rs
-    pub module_scripts: Vec<DefId>,    // imported modules' top-level statements (module_scripts.rs)
+    pub module_scripts: Vec<DefId>, // imported modules' top-level statements (module_scripts.rs)
     pub promoted_consts: FxHashSet<Span>, // `const`s kept in module state (module_chunks.rs)
     pub asserted_rmw: FxHashSet<Span>, // `e! op= v` / `e!++` whose read is `e!` (asserted_targets.rs)
     pub state_refused: Vec<DefId>, // module-level variables that can't be state (script_locals.rs)
@@ -586,6 +595,10 @@ pub(crate) struct Ctx<'m> {
     /// (`body::lazy_std::units_live_set`): the next walk goes on from it over the definitions
     /// added since, instead of walking again from the roots.
     pub units_walked: Option<crate::body::lazy_std::UnitsWalked>,
+    /// The std definitions of the last units walk's set (`Lazy::units_live_memo`), in order, with
+    /// that memo's sizes and set length: the passes over every definition that ask
+    /// `lazy_std::walked` read this list instead of asking the set of each definition.
+    pub units_walked_defs: Option<((usize, usize, usize), Vec<usize>)>,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,

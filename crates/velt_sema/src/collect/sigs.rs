@@ -41,7 +41,7 @@ pub(super) fn resolve_def_sigs(cx: &mut Ctx, items: &ItemDefs) {
     for d in defs {
         match &cx.info[d.0 as usize] {
             DefInfo::Fn(f) => {
-                let (module, source) = (f.module, f.source);
+                let (module, source) = (f.module, f.source.get());
                 let sig = match source {
                     Some(FnSource::Decl(decl)) => &decl.sig,
                     _ => extern_sig(cx, d, module),
@@ -124,7 +124,10 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
             true => cx.resolve_type(&crate::weak_types::without_weak(&p.ty), env),
             false => cx.resolve_type(&p.ty, env),
         };
-        if p.rest && !rest_param_type(cx, p.ty.span, ty) {
+        // A rest parameter typed by a type parameter (`...xs: S` with `S extends unknown[]`):
+        // the tuple of the arguments a call passes (`body::expr::args`).
+        let param_rest = p.rest && matches!(cx.ty.kind(ty), TyKind::Param(_));
+        if p.rest && !param_rest && !rest_param_type(cx, p.ty.span, ty) {
             ty = cx.ty.error;
         }
         if out.iter().any(|q| q.name == p.name.name) {
@@ -299,7 +302,7 @@ fn infers_ret(cx: &Ctx, d: DefId) -> bool {
     let key = f.name.rsplit('.').next().unwrap_or_default();
     matches!(f.kind, FnKind::Free | FnKind::Method | FnKind::Static)
         && !is_setter_key(key)
-        && super::ret_infer::returns_value(f.source)
+        && super::ret_infer::returns_value(f.source.get())
 }
 
 /// The result and error type of a function whose promise carries its errors (an async function,
@@ -408,7 +411,7 @@ struct Owner<'a> {
 fn adt_methods(cx: &mut Ctx, d: DefId) {
     let a = cx.adt(d).expect("ICE: adt");
     let (decl, module, qual, generics) = (
-        a.decl.expect("ICE: adt decl"),
+        a.decl.get().expect("ICE: adt decl"),
         a.module,
         a.qual_name.clone(),
         a.generics.clone(),
@@ -569,7 +572,7 @@ fn ctor_def<'m>(cx: &mut Ctx<'m>, o: &Owner, c: &'m ast::FnDecl) -> DefId {
 fn iface_methods(cx: &mut Ctx, d: DefId) {
     let i = cx.iface(d).expect("ICE: iface");
     let (decl, module, qual, generics) = (
-        i.decl.expect("ICE: iface decl"),
+        i.decl.get().expect("ICE: iface decl"),
         i.module,
         i.qual_name.clone(),
         i.generics.clone(),

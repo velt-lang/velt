@@ -11,12 +11,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// `src` built in `dir`: the binary's path.
 fn build(dir: &Path, name: &str, src: &str) -> std::path::PathBuf {
@@ -82,7 +77,6 @@ const DIAL_IN_VELT: &[u8] = b"std/net/http/fetch/client/dial_sched.velt:";
 /// Builds `src` and runs it at one and four workers: each run prints `want`, and the binary dials
 /// in Velt (`DIAL_IN_VELT`).
 fn same_everywhere(name: &str, src: &str, want: &str) {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), name, src);
     for threads in [1, 4] {

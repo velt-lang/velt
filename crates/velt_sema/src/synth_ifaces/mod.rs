@@ -367,7 +367,7 @@ impl Ctx<'_> {
                 fields: vec![],
                 methods: vec![],
                 parents: vec![],
-                decl: None,
+                decl: Default::default(),
             })),
         );
         self.synth_ifaces.by_form.insert(generic.clone(), d);

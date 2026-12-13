@@ -4,7 +4,7 @@
 //! into no program. The library calls the mimalloc inside `velt`, which exports its functions
 //! for it (veltc `build.rs`): one allocator.
 //!
-//! **Which modules.** Those whose object keeps no thread-local value (no `tls` line in its
+//! **Which modules.** Those but [`COMPILED_IN`] whose object keeps no thread-local value (no `tls` line in its
 //! manifest): the program defines those (module docs of `prebuilt`), and the loader can't resolve
 //! a symbol defined in the JIT's memory. The others are compiled into the program, as before. The
 //! process statics an object imports (its `static` lines) are the exception: `velt` defines and
@@ -28,6 +28,14 @@
 use std::sync::OnceLock;
 
 use super::*;
+
+/// The modules kept compiled into the JIT program, out of the library, because a live value of
+/// the program holds the address of one of their functions: the process's arguments, whose
+/// executable path on Windows is a constant computed on first use (a thunk). A reload that moved
+/// such a module between the program and the library would have to restart the program
+/// (velt_codegen_cl `dev/classify.rs`: a function live values may call was removed), and every
+/// first reload after a start without the library would.
+const COMPILED_IN: &[&str] = &["lang_hooks_process_argv"];
 
 /// The build cache's kind for hook libraries.
 const LIB_KIND: &str = "stdhooklib";
@@ -117,17 +125,31 @@ impl Finder {
     pub(super) fn library(&self) -> Result<Modules, String> {
         let cache = self.cache.ok_or("the build cache is off")?;
         let (found, key) = self.qualifying()?;
+        let link = || Link {
+            target: self.target.clone(),
+            cache,
+            key,
+            objects: found.iter().map(|(_, f)| f.object.clone()).collect(),
+            verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
+        };
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
-            let link = Link {
-                target: self.target.clone(),
-                cache,
-                key,
-                objects: found.iter().map(|(_, f)| f.object.clone()).collect(),
-                verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
-            };
-            link_in_background(link);
+            link_in_background(link());
             return Err("their library is being linked, for the next start or reload".into());
         };
+        // One that imports from another executable (copied from another `velt`'s cache entry)
+        // never loads here: out of the cache, and linked again for this one, or every start
+        // would refuse it again.
+        if let Some(foreign) = velt_codegen_cl::hook_library_foreign_import(&library) {
+            if !cache.remove_file(LIB_KIND, &key) {
+                return Err(format!(
+                    "their library {foreign}, and stays in the build cache"
+                ));
+            }
+            link_in_background(link());
+            return Err(format!(
+                "their library {foreign}: it is linked again, for the next start or reload"
+            ));
+        }
         if self.jit.as_ref().is_some_and(|l| l.verbose)
             && velt_codegen_cl::hook_library_open(&library)
         {
@@ -154,7 +176,7 @@ impl Finder {
     /// The objects of the modules that qualify (module docs), and their library's key.
     pub(super) fn qualifying(&self) -> Result<(Modules, Key), String> {
         let mut modules: Vec<&'static str> = (HOOKS.iter())
-            .filter(|h| h.prebuilt)
+            .filter(|h| h.prebuilt && !COMPILED_IN.contains(&h.module_entry))
             .map(|h| h.module_entry)
             .collect();
         modules.sort_unstable();

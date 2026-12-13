@@ -40,15 +40,15 @@ pub(super) fn js_num(v: f64) -> String {
     format!("{v}")
 }
 
-/// `velt_rt_math_*` (round = JS `Math.round`: half toward +infinity).
+/// `velt_math_*` (round = JS `Math.round`: half toward +infinity).
 fn math(sym: &str, x: f64) -> f64 {
     match sym {
-        "velt_rt_math_sqrt" => x.sqrt(),
-        "velt_rt_math_floor" => x.floor(),
-        "velt_rt_math_ceil" => x.ceil(),
-        "velt_rt_math_trunc" => x.trunc(),
-        "velt_rt_math_fabs" => x.abs(),
-        "velt_rt_math_round" => {
+        "velt_math_sqrt" => x.sqrt(),
+        "velt_math_floor" => x.floor(),
+        "velt_math_ceil" => x.ceil(),
+        "velt_math_trunc" => x.trunc(),
+        "velt_math_fabs" => x.abs(),
+        "velt_math_round" => {
             let f = x.floor();
             if x - f >= 0.5 {
                 f + 1.0
@@ -224,7 +224,7 @@ impl Interp<'_> {
             }
             "velt_test_set_thrown_at" => self.throw_loc = a[0],
             "velt_test_thrown_at" => return Ok(self.throw_loc),
-            "velt_rt_alloc" => {
+            "velt_heap_alloc" => {
                 assert!(
                     a[1].is_power_of_two() && a[1] <= 8,
                     "interp: alignment {}",
@@ -232,7 +232,7 @@ impl Interp<'_> {
                 );
                 return Ok(self.heap_alloc(a[0]));
             }
-            "velt_rt_realloc" => return Ok(self.realloc(a[0], a[1], a[3])),
+            "velt_heap_realloc" => return Ok(self.realloc(a[0], a[1], a[3])),
             // The C library std's clocks call (std/lang/hooks/clock_darwin.velt, clock_linux.velt): its buffer is
             // C memory, kept for the thread's life, so not counted as a leak; the clocks read the
             // emulated time (`exec.now`, ms), the wall clock from 2023-11-14.
@@ -273,7 +273,7 @@ impl Interp<'_> {
                     (h ^ x as u64).wrapping_mul(0x100_0000_01b3)
                 }));
             }
-            "velt_rt_free" => {
+            "velt_heap_free" => {
                 assert_eq!(
                     self.allocs.get(&a[0]).copied(),
                     Some(a[1].max(1)),
@@ -296,11 +296,11 @@ impl Interp<'_> {
                 }
             }
             // Bit-level helpers std's number printing declares (velt/lang/number).
-            "velt_rt_math_f64_bits" | "velt_rt_math_bits_f64" => return Ok(a[0]),
-            "velt_rt_math_clz64" => return Ok(a[0].leading_zeros() as u64),
-            "velt_rt_math_ctz64" => return Ok(a[0].trailing_zeros() as u64),
-            "velt_rt_math_popcount64" => return Ok(a[0].count_ones() as u64),
-            "velt_rt_math_umulh" => return Ok(((a[0] as u128 * a[1] as u128) >> 64) as u64),
+            "velt_math_f64_bits" | "velt_math_bits_f64" => return Ok(a[0]),
+            "velt_math_clz64" => return Ok(a[0].leading_zeros() as u64),
+            "velt_math_ctz64" => return Ok(a[0].trailing_zeros() as u64),
+            "velt_math_popcount64" => return Ok(a[0].count_ones() as u64),
+            "velt_math_umulh" => return Ok(((a[0] as u128 * a[1] as u128) >> 64) as u64),
             // The start-up CPU check's OS queries (std/lang/cpu): the interpreter has no CPU
             // to ask, so every feature reads as absent and programs take the baseline path.
             "sysctlbyname" => return Ok(-1i64 as u64),
@@ -311,9 +311,7 @@ impl Interp<'_> {
             "signal" => return Ok(0),
             "getauxval" => return Ok(0),
             "IsProcessorFeaturePresent" => return Ok(0),
-            m if m.starts_with("velt_rt_math_") => {
-                return Ok(math(m, f64::from_bits(a[0])).to_bits())
-            }
+            m if m.starts_with("velt_math_") => return Ok(math(m, f64::from_bits(a[0])).to_bits()),
             other => {
                 return self
                     .rt_async(other, a)
@@ -324,7 +322,7 @@ impl Interp<'_> {
     }
 
     fn realloc(&mut self, p: u64, old: u64, new: u64) -> u64 {
-        // An old size of 0 allocates, as `velt_rt_realloc` does (array growth from empty).
+        // An old size of 0 allocates, as `velt_heap_realloc` does (array growth from empty).
         if old == 0 {
             return self.heap_alloc(new);
         }

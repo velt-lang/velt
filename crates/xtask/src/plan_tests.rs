@@ -27,9 +27,7 @@ fn graph() -> Graph {
         krate("velt_toolchain", &["velt_syntax"]),
         krate("velt_launcher", &["velt_toolchain"]),
         krate("vpm", &["velt_fmt", "velt_toolchain"]),
-        krate("velt_rt", &[]),
-        krate("velt_rt_shared", &[]),
-        krate("velt_rt_wasm", &[]),
+        krate("velt_support", &[]),
         krate("veltc", &["velt_sema", "velt_lsp", "vpm"]),
         krate("xtask", &[]),
     ])
@@ -162,24 +160,20 @@ fn prose_and_editor_files_select_nothing() {
 fn a_pipeline_crate_runs_its_dependents_and_every_end_to_end_test() {
     let p = plan(&["crates/velt_sema/src/check.rs"]);
     assert!(!p.full && p.rust);
-    assert_eq!(p.packages, set(&["velt_common", "velt_lsp", "velt_sema"]));
+    assert_eq!(p.packages, set(&["velt_lsp", "velt_sema"]));
     assert_eq!(p.veltc, Veltc::All);
     assert_eq!(p.goldens, Goldens::All);
     assert_eq!(
         p.filterset().unwrap(),
-        "(package(velt_common) | package(velt_lsp) | package(velt_sema) | package(veltc)) - \
+        "(package(velt_lsp) | package(velt_sema) | package(veltc)) - \
          binary_id(veltc::golden) - binary_id(veltc::wasm_goldens)"
     );
 }
 
 #[test]
-fn the_runtime_has_no_dependents_but_runs_every_end_to_end_test() {
-    let p = plan(&["crates/velt_rt/src/http.rs"]);
-    // The crates compiling the runtime's sources run their tests too.
-    assert_eq!(
-        p.packages,
-        set(&["velt_common", "velt_rt", "velt_rt_shared", "velt_rt_wasm"])
-    );
+fn the_archive_has_no_dependents_but_runs_every_end_to_end_test() {
+    let p = plan(&["crates/velt_support/build.rs"]);
+    assert_eq!(p.packages, set(&["velt_support"]));
     assert_eq!(p.veltc, Veltc::All);
     assert_eq!(p.goldens, Goldens::All);
 }
@@ -196,16 +190,13 @@ fn a_tooling_crate_runs_veltc_unit_tests_and_its_binaries_only() {
         "(package(velt_lsp) | (package(veltc) & (kind(lib) | kind(bin) | binary(standards)))) \
          - binary_id(veltc::golden)"
     );
-    let wasm = plan(&["crates/velt_rt_wasm/src/lib.rs"]);
-    assert_eq!(
-        wasm.veltc,
-        Veltc::Some(set(&[
-            "cloudflare",
-            "playground",
-            "wasm_goldens",
-            "workerd",
-            "workers"
-        ]))
+    let fmt = plan(&["crates/velt_fmt/src/lib.rs"]);
+    let Veltc::Some(binaries) = fmt.veltc else {
+        panic!("{:?}", fmt.veltc);
+    };
+    assert!(
+        binaries.contains("templates") && binaries.contains("cli_package"),
+        "{binaries:?}"
     );
 }
 
@@ -337,7 +328,7 @@ fn shared_golden_files_select_their_directory() {
 fn the_standard_library_runs_every_test_but_no_clippy() {
     let p = plan(&["std/encoding/json/index.velt"]);
     assert!(!p.full && !p.rust);
-    assert!(p.packages.contains("velt_rt") && p.packages.contains("velt_fmt"));
+    assert!(p.packages.contains("velt_support") && p.packages.contains("velt_fmt"));
     assert!(!p.packages.contains("veltc"));
     assert_eq!(
         p.filterset().unwrap(),
@@ -361,7 +352,7 @@ fn the_readme_runs_the_documentation_tests() {
 #[test]
 fn internals_docs_run_only_the_tests_that_read_them() {
     let p = plan(&["docs/internals/contracts/rt_abi.md"]);
-    assert_eq!(p.packages, set(&["velt_rt"]));
+    assert_eq!(p.packages, set(&["velt_common"]));
     for path in ["docs/internals/design/semantics.md", "docs/README.md"] {
         let p = plan(&[path]);
         assert!(p.packages.is_empty() && !p.needs_build(), "{path}");
@@ -497,22 +488,13 @@ fn the_differential_tester_exists() {
 #[test]
 fn comment_only_changes_check_the_crate_alone_on_linux() {
     let paths = vec![
-        "crates/velt_rt/src/postgres/batch/abi.rs".to_string(),
+        "crates/velt_support/build.rs".to_string(),
         "crates/velt_sema/src/check.rs".to_string(),
         "README.md".to_string(),
     ];
     let p = Plan::for_changes(&graph(), &paths, &paths[..2].iter().cloned().collect());
     assert!(!p.full && p.rust);
-    assert_eq!(
-        p.packages,
-        set(&[
-            "velt_common",
-            "velt_rt",
-            "velt_rt_shared",
-            "velt_rt_wasm",
-            "velt_sema"
-        ])
-    );
+    assert_eq!(p.packages, set(&["velt_sema", "velt_support"]));
     assert_eq!(p.veltc, Veltc::Some(set(&["docs"])));
     assert_eq!(p.goldens, Goldens::None);
     assert!(!p.velt_fmt);
@@ -527,10 +509,10 @@ fn comment_only_changes_check_the_crate_alone_on_linux() {
 #[test]
 fn a_code_change_in_the_same_crate_outweighs_comment_only_files() {
     let paths = vec![
-        "crates/velt_rt/src/a.rs".to_string(),
-        "crates/velt_rt/src/b.rs".to_string(),
+        "crates/velt_support/build.rs".to_string(),
+        "crates/velt_support/src/lib.rs".to_string(),
     ];
-    let p = Plan::for_changes(&graph(), &paths, &set(&["crates/velt_rt/src/a.rs"]));
+    let p = Plan::for_changes(&graph(), &paths, &set(&["crates/velt_support/build.rs"]));
     assert_eq!(p.veltc, Veltc::All);
     assert_eq!(p.goldens, Goldens::All);
     assert!(p.other_os.is_some());
@@ -539,25 +521,39 @@ fn a_code_change_in_the_same_crate_outweighs_comment_only_files() {
     assert!(Plan::for_changes(&graph(), &tooling, &tooling.iter().cloned().collect()).full);
 }
 
-/// A comment edit in the runtime runs the tests of the crates that compile its sources too.
+/// velt_opt and velt_codegen_llvm, whose tests build their programs with velt_opt's test
+/// builders (`SHARED_SOURCES`), with no dependency between them.
+fn shared_sources_graph() -> Graph {
+    let krate = |dir: &str| {
+        (
+            dir.to_string(),
+            format!("[package]\nname = \"{dir}\"\n\n[dependencies]\n"),
+        )
+    };
+    Graph::from_manifests(&[krate("velt_opt"), krate("velt_codegen_llvm")])
+}
+
+/// A comment edit in a crate whose sources another crate's tests read runs those tests too.
 #[test]
-fn a_comment_only_runtime_change_runs_the_runtime_crates_tests() {
-    let paths = vec!["crates/velt_rt/src/http/server.rs".to_string()];
-    let p = Plan::for_changes(&graph(), &paths, &paths.iter().cloned().collect());
-    assert_eq!(
-        p.packages,
-        set(&["velt_common", "velt_rt", "velt_rt_shared", "velt_rt_wasm"])
+fn a_comment_only_change_runs_the_tests_reading_the_sources() {
+    let paths = vec!["crates/velt_opt/src/lib.rs".to_string()];
+    let p = Plan::for_changes(
+        &shared_sources_graph(),
+        &paths,
+        &paths.iter().cloned().collect(),
     );
+    assert!(p.packages.contains("velt_codegen_llvm"), "{:?}", p.packages);
     assert_eq!(p.goldens, Goldens::None);
-    assert_eq!(p.other_os, None);
 }
 
 #[test]
 fn crates_reading_other_crates_sources_run_with_them() {
-    let p = plan(&["crates/velt_rt_wasm/src/lib.rs"]);
-    assert!(p.packages.contains("velt_rt"), "{:?}", p.packages);
-    let p = plan(&["crates/velt_rt/src/str/mod.rs"]);
-    assert!(p.packages.contains("velt_rt_wasm") && p.packages.contains("velt_rt_shared"));
+    let paths = vec!["crates/velt_opt/src/lib.rs".to_string()];
+    let p = Plan::for_paths(&shared_sources_graph(), &paths);
+    assert!(p.packages.contains("velt_codegen_llvm"), "{:?}", p.packages);
+    // No test of velt_common reads the compiler crates' sources.
+    let p = plan(&["crates/velt_sema/src/check.rs"]);
+    assert!(!p.packages.contains("velt_common"), "{:?}", p.packages);
 }
 
 #[test]
@@ -571,7 +567,7 @@ fn example_apps_run_their_velt_tests() {
     // `example_apps` with them.
     for path in [
         "crates/velt_sema/src/lib.rs",
-        "crates/velt_rt/src/lib.rs",
+        "crates/velt_support/src/lib.rs",
         "std/fs/index.velt",
     ] {
         assert_eq!(plan(&[path]).veltc, Veltc::All, "{path}");
@@ -620,7 +616,7 @@ fn the_webassembly_goldens_run_only_for_webassembly_code() {
     let skipped = " - binary_id(veltc::wasm_goldens)";
     for paths in [
         &["crates/velt_sema/src/check.rs"][..],
-        &["crates/velt_rt/src/http.rs"],
+        &["crates/velt_opt/src/lib.rs"],
         &["std/encoding/json/index.velt"],
         // Changes that select everything else leave them to the nightly too.
         &["Cargo.lock"],
@@ -635,29 +631,24 @@ fn the_webassembly_goldens_run_only_for_webassembly_code() {
     for paths in [
         &[
             "crates/velt_sema/src/check.rs",
-            "crates/velt_rt_wasm/src/io.rs",
+            "crates/velt_support/build.rs",
         ][..],
         &["crates/velt_link/src/wasm.rs"],
         &["crates/veltc/tests/wasm_goldens.rs"],
         &["crates/velt_codegen_llvm/src/target.rs"],
         &["rust-toolchain.toml"],
         &[".cargo/config.toml"],
-        &["Cargo.lock", "crates/velt_rt_wasm/Cargo.toml"],
+        &["Cargo.lock", "crates/velt_support/build.rs"],
     ] {
         let p = plan(paths);
         assert!(p.wasm, "{paths:?}");
         assert!(!p.filterset().unwrap().contains(skipped), "{paths:?}");
         assert!(p.describe().contains("WebAssembly goldens: yes"));
     }
-    // A changed golden, or the WebAssembly runtime alone, names the binary.
-    for paths in [
-        &["tests/golden/lang/foo.velt"][..],
-        &["crates/velt_rt_wasm/src/lib.rs"],
-    ] {
-        let filterset = plan(paths).filterset().unwrap();
-        assert!(filterset.contains("binary(wasm_goldens)"), "{filterset}");
-        assert!(!filterset.contains(skipped), "{filterset}");
-    }
+    // A changed golden alone names the binary.
+    let filterset = plan(&["tests/golden/lang/foo.velt"]).filterset().unwrap();
+    assert!(filterset.contains("binary(wasm_goldens)"), "{filterset}");
+    assert!(!filterset.contains(skipped), "{filterset}");
     assert!(Plan::everything("--full").wasm);
 }
 

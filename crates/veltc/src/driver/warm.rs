@@ -72,6 +72,7 @@ fn warm_inner(
             jit: true,
             std_stubs: false,
             whole: None,
+            check_only: false,
         };
         let sema_opts = velt_sema::CheckOptions {
             require_main: scope.require_main,
@@ -82,6 +83,7 @@ fn warm_inner(
             wasm32: super::wasm32(opts),
             jit: scope.jit,
             std_stubs: false,
+            check_only: false,
         };
         let t = Instant::now();
         match reparsed(sess, kept, cold_files, &edited, sema_opts) {
@@ -89,7 +91,7 @@ fn warm_inner(
                 sess.record("sema (warm)", t);
                 sess.splice_files = Some(edited_files);
                 sess.keep_lowering = true;
-                let lowered = lower_checked(sess, opts, VirFor::Jit, *checked);
+                let lowered = lower_checked(sess, opts, VirFor::Jit, *checked, None);
                 return warm_lowered(sess, lowered);
             }
             Fast::Refused(why) => {
@@ -165,7 +167,7 @@ fn warm_inner(
         sess.record("sema (warm)", t);
         sess.splice_files = Some(edited_files);
         sess.keep_lowering = true;
-        let lowered = lower_checked(sess, opts, VirFor::Jit, checked);
+        let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
         warm_lowered(sess, lowered)
     }
 }

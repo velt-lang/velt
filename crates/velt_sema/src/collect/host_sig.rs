@@ -19,7 +19,7 @@ pub(crate) const HOST_REF: &str = velt_common::std_item!(host_host_ref, "HostRef
 /// std/prelude/global/host_async.velt).
 const IO_ERROR: &str = velt_common::std_item!(io_error, "IoError");
 
-/// The import module the runtime's own imports come from (crates/velt_rt_wasm/js/velt_web.mjs):
+/// The import module the runtime's own imports come from (crates/veltc/js/velt_web.mjs):
 /// a program's host functions cannot share it.
 const RUNTIME_MODULE: &str = "velt";
 
@@ -241,8 +241,17 @@ pub(crate) fn same_imports(cx: &mut Ctx) {
     type Sig = (Vec<TyId>, TyId, Vec<HostTy>, HostTy);
     let mut seen: rustc_hash::FxHashMap<(String, String), Sig> = Default::default();
     let mut errors = vec![];
-    for info in &cx.info {
-        let crate::defs::DefInfo::Fn(f) = info else {
+    // By units, std's own host functions as its unit lists them (reading every record decodes
+    // it), then the app's.
+    let all: Vec<usize> = match cx.units_stage {
+        crate::units::Stage::App => (cx.unit_sums.host_fns.iter())
+            .map(|d| d.0 as usize)
+            .chain(cx.unit_base as usize..cx.info.len())
+            .collect(),
+        _ => (0..cx.info.len()).collect(),
+    };
+    for i in all {
+        let crate::defs::DefInfo::Fn(f) = &cx.info[i] else {
             continue;
         };
         let Some(h) = &f.host else { continue };

@@ -408,7 +408,7 @@ pub(super) fn forwarded(cx: &Ctx, lits: &Literals, m: DefId) -> Option<Option<Ve
 /// interface it is written as), whose methods are the functions in its fields? A class or a
 /// declared `struct` has methods of its own.
 fn object_type(a: &crate::defs::AdtInfo) -> bool {
-    a.kind == AdtKind::Anon || (a.kind == AdtKind::Struct && a.decl.is_none())
+    a.kind == AdtKind::Anon || (a.kind == AdtKind::Struct && a.decl.get().is_none())
 }
 
 /// Can extern `d` hand the program a value made outside it that may be a function: a host

@@ -17,7 +17,7 @@ $out = Join-Path $target "bench"
 New-Item -ItemType Directory -Force $out | Out-Null
 
 Write-Host "building velt (release) and the runtime..."
-cargo build --release -q -p veltc -p velt_rt --manifest-path (Join-Path $root "Cargo.toml")
+cargo build --release -q -p veltc --manifest-path (Join-Path $root "Cargo.toml")
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 $velt = Join-Path $target "release/velt.exe"
 

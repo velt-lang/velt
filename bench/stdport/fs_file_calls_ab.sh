@@ -7,14 +7,14 @@
 #
 #   bench/stdport/fs_file_calls_ab.sh <checkout> <target dir> <work dir> <std-relative path> <head version of it>
 #
-# Builds release velt, velt_rt and velt_rt_shared into the target dir first. Needs: cargo, valgrind.
+# Builds release velt and velt_rt into the target dir first. Needs: cargo, valgrind.
 set -u
 [ $# -eq 5 ] || { sed -n '8p' "$0"; exit 2; }
 T=$1 W=$3 REL=$4 NEW=$5
 export CARGO_TARGET_DIR=$2
 mkdir -p "$W"
 (cd "$T" && cargo build --release -q -p veltc --bin velt &&
-  cargo build --release -q -p velt_rt -p velt_rt_shared) || { echo "build failed"; exit 1; }
+  cargo build --release -q $(ls -d crates/velt_rt crates/velt_rt_shared crates/velt_support 2>/dev/null | sed 's|/*$||; s|.*/|-p |')) || { echo "build failed"; exit 1; }
 V=$CARGO_TARGET_DIR/release/velt
 rm -rf "$W/std-head"
 cp -r "$T/std" "$W/std-head"

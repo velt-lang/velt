@@ -368,7 +368,7 @@ fn align_raises_a_struct_s_alignment_and_pads_its_size() {
     let (alloc, free) = if vir.contains("N9heapAlloc(") {
         ("N9heapAlloc(", "N8heapFree(")
     } else {
-        ("velt_rt_alloc(", "velt_rt_free(")
+        ("velt_heap_alloc(", "velt_heap_free(")
     };
     // `pairs`' buffer: a heap block aligned to 32 (with the hooks, through the wrapper that
     // carries the allocator's attributes, velt_opt's heap_calls).

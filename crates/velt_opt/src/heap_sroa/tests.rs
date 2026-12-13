@@ -21,12 +21,12 @@ struct HeapHost {
 impl crate::interp::Host for HeapHost {
     fn call(&mut self, ext: &ExternFn, args: &[u64], mem: &mut Memory) -> Result<u64, Trap> {
         match ext.symbol.as_str() {
-            "velt_rt_alloc" => {
+            "velt_heap_alloc" => {
                 self.live += 1;
                 self.allocs += 1;
                 mem.alloc_heap(args[0], args[1])
             }
-            "velt_rt_free" => {
+            "velt_heap_free" => {
                 self.live -= 1;
                 Ok(0)
             }
@@ -66,8 +66,8 @@ struct Env {
 
 fn env() -> Env {
     let mut pb = ProgramBuilder::new();
-    let alloc = pb.ext("velt_rt_alloc", &[U64, U64], Ptr, false);
-    let free = pb.ext("velt_rt_free", &[Ptr, U64, U64], Unit, false);
+    let alloc = pb.ext("velt_heap_alloc", &[U64, U64], Ptr, false);
+    let free = pb.ext("velt_heap_free", &[Ptr, U64, U64], Unit, false);
     let keep = pb.ext("keep", &[Ptr, I64], Unit, false);
     let make = pb.ext("make", &[], Ptr, false);
     let num = pb.ext("num", &[], I64, false);

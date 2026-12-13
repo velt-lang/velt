@@ -8,19 +8,13 @@
 //! drain reached the end of the backlog (without a budget the drain reads it all in one go). The accept loop's test queues connections before
 //! the server accepts any. Built with `VELT_SCHEDULER=std`, run with `VELT_THREADS=4`.
 
-use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Workers only start where `#sched-thread` has threads (macOS and Linux for now).
 fn has_threads() -> bool {
@@ -29,7 +23,6 @@ fn has_threads() -> bool {
 
 /// `src` built with `VELT_SCHEDULER=std` and run with 4 workers: its stdout and stderr.
 fn run_std(name: &str, src: &str) -> String {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();

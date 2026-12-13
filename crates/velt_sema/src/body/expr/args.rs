@@ -107,8 +107,12 @@ impl FnCx<'_, '_> {
             Ok(None) => args,
             Err(()) => return self.failed_call(c, &slots),
         };
+        let tupled = self.rest_param_tuple(c, args, &mut slots);
         let packed;
-        let args = match self.pack_rest(c, args) {
+        let args = match tupled
+            .as_ref()
+            .map_or_else(|| self.pack_rest(c, args), |t| Some((t.clone(), 0..0)))
+        {
             Some((p, skip)) if !skip.is_empty() => {
                 return self.check_call_skipping(c, skip, slots, &p, exp, span)
             }

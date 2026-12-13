@@ -214,7 +214,7 @@ fn declarations(cx: &mut Ctx) {
         match info {
             // Synthesized methods (forwarders, getters, trampolines) and closures have no name
             // of their own in the source.
-            DefInfo::Fn(f) if f.source.is_none() && f.kind != FnKind::Extern => {}
+            DefInfo::Fn(f) if !f.source.is_some() && f.kind != FnKind::Extern => {}
             DefInfo::Fn(f) => refs.push((f.name_span, Target::Def(d))),
             DefInfo::Adt(a) if a.decl.is_some() => {
                 refs.push((span, Target::Def(d)));
@@ -233,11 +233,11 @@ fn declarations(cx: &mut Ctx) {
             }
             DefInfo::Iface(x) if x.decl.is_some() => {
                 refs.push((span, Target::Def(d)));
-                let own_fields = x.decl.map_or(0, |dd| dd.fields.len());
+                let own_fields = x.decl.get().map_or(0, |dd| dd.fields.len());
                 for (k, f) in x.fields.iter().enumerate().take(own_fields) {
                     refs.push((f.span, Target::Field(d, k as u32)));
                 }
-                let own_methods = x.decl.map_or(0, |dd| dd.methods.len());
+                let own_methods = x.decl.get().map_or(0, |dd| dd.methods.len());
                 for k in 0..own_methods.min(x.methods.len()) {
                     refs.push((x.methods[k].span, Target::IfaceMethod(d, k as u32)));
                 }

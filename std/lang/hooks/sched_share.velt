@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): shared promises in the executor in Velt (`velt_rt_fut_share`'s job,
-// #212, #2854; velt_rt_wasm's task/shared.rs does it for WebAssembly's executor): a promise of
+// #212, #2854; on WebAssembly too since #3905): a promise of
 // this executor (a node, sched_node.velt) that several places hold, each of which may await it
 // and gets the result, as in JS.
 //

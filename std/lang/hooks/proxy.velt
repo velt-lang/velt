@@ -46,8 +46,9 @@ import {
 
 /** `{ ...o }` of an `any` `o` into `r`: a proxy's enumerable own entries, else `spreadAny`. */
 export function spreadAnyProxy(r: Record<string, any>, o: any): void {
+  const recv: any = o;
   if (o instanceof Proxy) {
-    for (const [k, v] of proxyEntries(o)) {
+    for (const [k, v] of proxyEntries(o, recv, null)) {
       r[RECORD_SET](k, v);
     }
     return;
@@ -57,16 +58,11 @@ export function spreadAnyProxy(r: Record<string, any>, o: any): void {
 
 /** `const { a, ...rest } = o` of an `any` `o`: a proxy's other enumerable own entries, else `restAny`. */
 export function restAnyProxy(o: any, taken: any): any {
+  const recv: any = o;
   if (o instanceof Proxy) {
-    // As Node: the keys, then a descriptor and a value of each key the pattern didn't take.
     const r: Record<string, any> = {};
-    for (const k of o[PROXY_OWN_KEYS]()) {
-      if (typeof k === "string" && !restTaken(taken, k)) {
-        const d = o[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
-        if (d !== undefined && d.enumerable === true) {
-          r[RECORD_SET](k, o[PROXY_GET](k, o));
-        }
-      }
+    for (const [k, v] of proxyEntries(o, recv, taken)) {
+      r[RECORD_SET](k, v);
     }
     return r;
   }
@@ -98,9 +94,10 @@ function arrayIndexKey(o: any, key: any): boolean {
 
 /** `Object.values(o)` of an `any` `o`. */
 export function anyValuesProxy(o: any): any[] {
+  const recv: any = o;
   if (o instanceof Proxy) {
     const out: any[] = [];
-    for (const [_, v] of proxyEntries(o)) {
+    for (const [_, v] of proxyEntries(o, recv, null)) {
       out.push(v);
     }
     return out;
@@ -110,23 +107,27 @@ export function anyValuesProxy(o: any): any[] {
 
 /** `Object.entries(o)` of an `any` `o`. */
 export function anyEntriesProxy(o: any): [string, any][] {
+  const recv: any = o;
   if (o instanceof Proxy) {
-    return proxyEntries(o);
+    return proxyEntries(o, recv, null);
   }
   return anyEntries(o);
 }
 
 /**
  * The enumerable own entries of the proxy `p`, in Node's order: its keys, then for each string
- * key its property and, when that is enumerable, its value.
+ * key (but those a rest pattern took, `taken`) its property and, when that is enumerable, its
+ * value. `recv` is `p` as the `any` it came in: boxing the `Proxy` again would count as the
+ * program making one (velt_vir `note_proxy_new`), and every object type it converts an `any` to
+ * would hold proxies (#4809).
  */
-function proxyEntries(p: Proxy): [string, any][] {
+function proxyEntries(p: Proxy, recv: any, taken: any): [string, any][] {
   const out: [string, any][] = [];
   for (const k of p[PROXY_OWN_KEYS]()) {
-    if (typeof k === "string") {
+    if (typeof k === "string" && (taken === null || !restTaken(taken, k))) {
       const d = p[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
       if (d !== undefined && d.enumerable === true) {
-        out.push([k, p[PROXY_GET](k, p)]);
+        out.push([k, p[PROXY_GET](k, recv)]);
       }
     }
   }

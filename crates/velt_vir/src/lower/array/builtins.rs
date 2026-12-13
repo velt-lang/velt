@@ -10,7 +10,7 @@ use velt_sema::hir::TyId;
 
 impl<'c, 'h> FnLower<'c, 'h> {
     /// `(arr: ptr, stride: u64, align: u64)`: double the capacity (4 when empty). One call of the
-    /// reallocator whether the buffer is empty or not (`velt_rt_realloc` of an old size of 0
+    /// reallocator whether the buffer is empty or not (`velt_heap_realloc` of an old size of 0
     /// allocates), so a loop that pushes has one call on its rare path, not two (and, in a
     /// release build, std's allocator hooks inlined there: LLVM then peeled such loops and kept
     /// more induction variables in their hot path).
