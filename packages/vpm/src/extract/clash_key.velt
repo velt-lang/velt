@@ -1,0 +1,44 @@
+// vpm (internal): the key by which two paths macOS or Windows would take for one file are equal.
+
+import { isAscii } from "velt/encoding";
+import { Nfc } from "./nfc";
+
+const nfc = new Nfc();
+
+/** The code points HFS+ drops when it compares names (git's `is_hfs_dotgit` list). */
+export function isHfsIgnorable(c: string): bool {
+  const p = c.codePointAt(0) ?? 0;
+  return (
+    (p >= 0x200c && p <= 0x200f) ||
+    (p >= 0x202a && p <= 0x202e) ||
+    (p >= 0x206a && p <= 0x206f) ||
+    p == 0xfeff
+  );
+}
+
+/** `s` without the code points HFS+ ignores. */
+export function withoutIgnorable(s: string): string {
+  let kept = "";
+  for (const c of s) {
+    if (!isHfsIgnorable(c)) {
+      kept += c;
+    }
+  }
+  return kept;
+}
+
+/**
+ * The same string for two paths that macOS or Windows would take for one file: `path` with the
+ * code points HFS+ ignores removed (a link through one spelling reaches the other), in
+ * normalisation form C, case-folded. Uppercasing before lowercasing folds what lowercasing alone
+ * keeps apart (`ſ` and `s`), and a second round folds what one round leaves apart (`ẞ` lowercases
+ * to `ß`, which uppercases to `SS`). Writing never goes through what is on disk (write.velt), so
+ * a fold this misses is an error, not an escape.
+ */
+export function clashKey(path: string): string {
+  if (isAscii(path)) {
+    return path.toLowerCase();
+  }
+  const once = nfc.normalize(withoutIgnorable(path)).toUpperCase().toLowerCase();
+  return nfc.normalize(once.toUpperCase().toLowerCase());
+}

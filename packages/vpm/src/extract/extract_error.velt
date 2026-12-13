@@ -1,0 +1,4 @@
+// vpm (internal): the error of an archive the extractor refuses.
+
+/** An archive that is damaged, hostile, or holds what a tree can't hold on every OS. */
+export class ExtractError extends Error {}

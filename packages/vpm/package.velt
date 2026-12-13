@@ -1,0 +1,12 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "vpm",
+  version: "0.1.0",
+  description:
+    "The Velt package manager: manifests, resolution, the lockfile, registries, git and url sources, and the install record the compiler reads",
+  entry: "src/lib.velt",
+  dependencies: {
+    "registry-core": { path: "../registry-core" },
+  },
+};
