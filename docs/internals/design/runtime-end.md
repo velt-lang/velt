@@ -165,11 +165,12 @@ runtime:
    them for the program's words, and the library imports them from `velt`; `dev/calls_out.rs`
    does the same for the hooks std's objects call out to. That keeps one word per process static
    across reloads, which load a new library, so M4 keeps it: the words of each module it moves
-   into the library join veltc's list. A module's thread-locals are defined by the library, and
-   the JIT program imports their addresses through `dlsym`, as it imports functions.
-   Thread-locals in a library opened at run time use the general-dynamic model on all three OSes.
-   The library of each cache key grows with the modules it holds; its size per key is reported
-   next to #4279's.
+   into the library join veltc's list. A module's thread-locals are defined by the library, in
+   one more unit compiled at its link (velt_codegen_llvm `tls_library.rs`) with both accessors of
+   each, exported; a JIT program that uses one calls its accessors there, as it calls the hooks.
+   The objects keep their `initialexec` accesses, which a linked program needs: on Linux a
+   library opened at run time takes them from glibc's spare static TLS, which the few words fit;
+   Mach-O and COFF have one model. Done: every prebuilt module is in the library.
 2. **The allocator.** The JIT program, the library and `velt` must use one mimalloc, so a block
    allocated on one side can be freed on the other. veltc depends on the `mimalloc` crate and names
    it as `velt`'s global allocator: compiler code, not runtime. `velt` exports the mimalloc entry

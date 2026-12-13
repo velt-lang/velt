@@ -231,6 +231,8 @@ with_fault_variant_hooks! {
         sig((&string, usize, usize, bool) -> f64), prebuilt;
     /// `STR_EPOCH` as the object reads it: the program's word (`prebuilt.rs` "State").
     prebuilt_probe_epoch => lang_hooks_prebuilt_probe, "probeEpoch", sig(() -> u64), prebuilt;
+    /// `PROBE_MARK` as the object reads it: one value per thread with the program's.
+    prebuilt_probe_mark => lang_hooks_prebuilt_probe, "probeMark", sig(() -> u64), prebuilt;
 
     // process_statics.velt: the process-wide statics std shares between a program and the
     // prebuilt objects it links (#2779).

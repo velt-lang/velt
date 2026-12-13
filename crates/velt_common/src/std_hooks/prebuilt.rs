@@ -325,6 +325,11 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
+    // The test of prebuilt hook modules: a value a program sets and the object reads.
+    (
+        "lang_hooks_prebuilt_probe",
+        &["std/lang/hooks/prebuilt_probe_mark"],
+    ),
     // The executor on WebAssembly prints, translates string positions and reads the clock as the
     // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
     // the thread's record of `RwLock` readers, which the executor reads too (a pool thread
