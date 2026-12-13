@@ -1,0 +1,16 @@
+// velt/ffi (internal): `Lease<T>`, a `PinnedBuffer<T>`'s elements as a C function that writes
+// them takes them (`T *`; #2187 step 6, docs/internals/design/c-ffi.md "Buffers C keeps").
+
+import { repr } from "velt/lang/intrinsics/decorators";
+import { Ptr } from "./ptr";
+
+/**
+ * A `PinnedBuffer<T>`'s elements, lent to a C function declared to take `Lease<T>` (C's
+ * `T *`): what `buf.lend()` gives (or an owned lease's `lease`). It crosses as the elements'
+ * address, at no cost. The compiler checks a lease from `lend()` as a borrow of the buffer: the
+ * buffer can't be used until the lease's last use, and the lease can only be passed to calls.
+ */
+@repr("transparent")
+export struct Lease<T> {
+  readonly ptr: Ptr<T>;
+}

@@ -1,0 +1,133 @@
+// velt/ffi (internal): `PinnedBuffer<T>`, memory lent to native code past one call (#2187 step 6,
+// docs/internals/design/c-ffi.md "Buffers C keeps"). The elements live in a block outside the
+// counted heap (pinned_block.velt); Velt reads and writes them through `view`, and C gets their
+// address only through a lease: `lend()` and `lendReadonly()` for a call, which the compiler
+// checks as a borrow of the buffer (velt_sema `ownership/leases.rs`), and `lendOwned(buf)`
+// (owned_lease.velt), which keeps one past the function.
+
+import { addressCopy } from "velt/lang/intrinsics/address";
+import { slotSize } from "velt/lang/intrinsics/slot";
+import { toIndex } from "velt/lang/typed_array/core";
+import { Lease } from "./lease";
+import { ReadonlyLease } from "./readonly_lease";
+import { PinnedView } from "./pinned_view";
+import { Ptr } from "./ptr";
+import {
+  blockCheckHome,
+  blockData,
+  blockLength,
+  blockNew,
+  blockRelease,
+} from "./pinned_block";
+
+/**
+ * `length` elements of `T` (a number type, `bool` or a C struct) that never move, for C code to
+ * read or write past one call: a model's output, a GPU upload, an audio ring. Starts zeroed.
+ * Velt reads and writes the elements through `view`; a C function declared to take a
+ * `Lease<T>` gets their address from `lend()` (or `lendReadonly()` for `const T *`), which lends
+ * the buffer for the call: the compiler refuses a use of the buffer while the lease lives, and
+ * the program stops if the elements are touched while an owned lease (`lendOwned`) is out.
+ */
+export class PinnedBuffer<T> {
+  // The block (pinned_block.velt), 0 once disposed or given to an owned lease.
+  #block: usize;
+
+  /** `length` zeroed elements (`RangeError` for a negative or fractional length past 2^53). */
+  constructor(length: number) {
+    const n = toIndex(length);
+    if (n < 0 || (n as number) != length) {
+      throw new RangeError(`a PinnedBuffer's length is a whole number of elements, not ${length}`);
+    }
+    this.#block = blockNew(n as usize, slotSize<T>());
+  }
+
+  /** The buffer of block `b`, which it holds from now on (std only: `OwnedLease.end`). */
+  static ofBlock<T>(b: usize): PinnedBuffer<T> {
+    try {
+      const buf = new PinnedBuffer<T>(0);
+      buf.#adopt(b);
+      return buf;
+    } catch (e) {
+      panic(`ICE: PinnedBuffer.ofBlock: ${e.message}`);
+    }
+  }
+
+  #adopt(b: usize): void {
+    blockRelease(this.#block);
+    this.#block = b;
+  }
+
+  /** Its block, which the caller takes over (std only: `lendOwned`); the buffer is empty after. */
+  static takeBlock<T>(buf: PinnedBuffer<T>): usize {
+    const b = buf.#live();
+    buf.#block = 0;
+    return b;
+  }
+
+  #live(): usize {
+    if (this.#block == 0) {
+      panic("this PinnedBuffer was disposed or lent with `lendOwned`; use the buffer the lease's `end()` gives back");
+    }
+    return this.#block;
+  }
+
+  /** The number of elements. */
+  get length(): number {
+    return blockLength(this.#live()) as number;
+  }
+
+  /**
+   * The elements, to read and write (`view[i]`, `view[i] = x`). Stops the program while an owned
+   * lease of the buffer is out.
+   */
+  get view(): PinnedView<T> {
+    const b = this.#live();
+    blockCheckHome(b);
+    return PinnedView.of<T>(b);
+  }
+
+  /**
+   * The elements' address for one call of a C function taking `Lease<T>` (`T *`): the buffer is
+   * lent until the lease's last use, and using the buffer meanwhile is an error. Unsafe: C must
+   * not keep the address past the calls the lease is passed to.
+   */
+  unsafe lend(): Lease<T> {
+    return { ptr: this.#address() } as Lease<T>;
+  }
+
+  /**
+   * As `lend()`, for a C function that only reads the elements (`ReadonlyLease<T>`,
+   * `const T *`): other read-only leases of the buffer may live at the same time.
+   */
+  unsafe lendReadonly(): ReadonlyLease<T> {
+    return { ptr: this.#address() } as ReadonlyLease<T>;
+  }
+
+  #address(): Ptr<T> {
+    const b = this.#live();
+    blockCheckHome(b);
+    // SAFETY: a block's data is never 0, and holds `length` `T`s.
+    return unsafe { Ptr.at<T>(blockData(b)) };
+  }
+
+  /** A new buffer with a copy of the elements (also what a task given the buffer gets). */
+  clone(): PinnedBuffer<T> {
+    const b = this.#live();
+    blockCheckHome(b);
+    const n = blockLength(b);
+    const copy = blockNew(n, slotSize<T>());
+    // SAFETY: two live blocks of `n` elements of `T` each, the new one not yet handed out.
+    unsafe {
+      addressCopy(blockData(copy), blockData(b), n * slotSize<T>());
+    }
+    return PinnedBuffer.ofBlock<T>(copy);
+  }
+
+  /** Lets go of the elements: they are freed once no view or owned lease holds them. */
+  [Symbol.dispose](): void {
+    if (this.#block != 0) {
+      blockRelease(this.#block);
+      this.#block = 0;
+    }
+  }
+}

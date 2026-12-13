@@ -1,0 +1,108 @@
+// velt/ffi (internal): the block behind a `PinnedBuffer<T>` (#2187 step 6,
+// docs/internals/design/c-ffi.md "Buffers C keeps"): memory outside the counted heap that never
+// moves or grows, with its own atomic counts, so a lease moved to another thread keeps it.
+//
+// A block, `rawAlloc`ed once:
+//   0 u64 holders: the buffer, its views and the leases that keep it (freed when none is left)
+//   8 u64 leases out: owned leases (`lendOwned`) and leases moved into an async call; while any
+//     is out, Velt code doesn't read or write the elements
+//  16 u64 the block's bytes (what `rawFree` takes)
+//  24 u64 the elements
+//  32 the elements, aligned to 8 (`rawAlloc`'s alignment)
+
+import { rawAlloc, rawFree } from "velt/lang/intrinsics/slot";
+import {
+  addressAtomicLoad,
+  addressAtomicRmw,
+  addressLoad,
+  addressStore,
+} from "velt/lang/intrinsics/address";
+
+const HEADER: usize = 32;
+
+/** A new block of `length` elements of `size` bytes, zeroed, held once. */
+export function blockNew(length: usize, size: usize): usize {
+  const data = length * size;
+  if (size != 0 && data / size != length) {
+    panic("a PinnedBuffer of that many elements doesn't fit in memory");
+  }
+  const bytes = HEADER + data;
+  const b = rawAlloc(bytes);
+  // SAFETY: `b` is a new block of `bytes` bytes, aligned to 8, nothing else holds yet.
+  unsafe {
+    addressStore<u64>(b, 1);
+    addressStore<u64>(b + 8, 0);
+    addressStore<u64>(b + 16, bytes as u64);
+    addressStore<u64>(b + 24, length as u64);
+    let at: usize = 0;
+    while (at + 8 <= data) {
+      addressStore<u64>(b + HEADER + at, 0);
+      at += 8;
+    }
+    while (at < data) {
+      addressStore<u8>(b + HEADER + at, 0);
+      at += 1;
+    }
+  }
+  return b;
+}
+
+/** The address of block `b`'s first element. */
+export function blockData(b: usize): usize {
+  return b + HEADER;
+}
+
+/** Block `b`'s elements. */
+export function blockLength(b: usize): usize {
+  // SAFETY: a live block's header, written once before it was handed out.
+  return unsafe { addressLoad<u64>(b + 24) } as usize;
+}
+
+/** One more holder of block `b`. */
+export function blockRetain(b: usize): void {
+  // SAFETY: a live block's holders, changed only atomically.
+  unsafe {
+    addressAtomicRmw<u64>(b, "add", 1, "relaxed");
+  }
+}
+
+/** One holder of block `b` less: the last one frees it. */
+export function blockRelease(b: usize): void {
+  // SAFETY: a live block's holders, changed only atomically; the last holder frees it, once.
+  unsafe {
+    if (addressAtomicRmw<u64>(b, "sub", 1, "acqrel") == 1) {
+      rawFree(b, addressLoad<u64>(b + 16) as usize);
+    }
+  }
+}
+
+/** Block `b`'s leases out (owned ones and those moved into async calls). */
+export function blockLeases(b: usize): u64 {
+  // SAFETY: a live block's count, changed only atomically.
+  return unsafe { addressAtomicLoad<u64>(b + 8, "acquire") };
+}
+
+/** A lease of block `b` goes out: it holds the block too. */
+export function blockLend(b: usize): void {
+  blockRetain(b);
+  // SAFETY: as in `blockLeases`.
+  unsafe {
+    addressAtomicRmw<u64>(b + 8, "add", 1, "acqrel");
+  }
+}
+
+/** A lease of block `b` comes back, and lets go of the block. */
+export function blockReturn(b: usize): void {
+  // SAFETY: as in `blockLeases`; the lease held the block, so it is live here.
+  unsafe {
+    addressAtomicRmw<u64>(b + 8, "sub", 1, "acqrel");
+  }
+  blockRelease(b);
+}
+
+/** Stops the program when block `b` is lent: Velt code may not touch C's memory then. */
+export function blockCheckHome(b: usize): void {
+  if (blockLeases(b) != 0) {
+    panic("a PinnedBuffer was read or written while it is lent to native code: end its lease (or await `returned()`) first");
+  }
+}

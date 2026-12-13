@@ -263,6 +263,10 @@ table! {
     ffi_ref => "ffi/ref",
     ffi_export => "ffi/export",
     ffi_c_var_args => "ffi/c_var_args",
+    ffi_pinned_buffer => "ffi/pinned_buffer",
+    ffi_lease => "ffi/lease",
+    ffi_readonly_lease => "ffi/readonly_lease",
+    ffi_owned_lease => "ffi/owned_lease",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",
