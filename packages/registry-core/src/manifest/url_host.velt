@@ -1,5 +1,5 @@
 // registry-core (internal): the host part of an `http://` or `https://` URL, and whether it is this
-// machine (crates/velt_http `url_host`). The one parser of a URL's host for the download rules, the
+// machine. The one parser of a URL's host for the download rules, the
 // HTTP client and the rules about where tokens are sent.
 
 import { ManifestError } from "./manifest_error";

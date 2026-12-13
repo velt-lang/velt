@@ -1,4 +1,4 @@
-// registry-core: an `AuthProvider` of users with tokens (crates/velt_registry/src/auth.rs): it
+// registry-core: an `AuthProvider` of users with tokens: it
 // keeps the SHA-256 of each user's token (`sha256:<hex>`), never the token. A request names its
 // user with `Authorization: Bearer <token>`. The registry is open (anyone may write) only while
 // it has no users list at all; an empty list refuses every write, so an emptied store never
