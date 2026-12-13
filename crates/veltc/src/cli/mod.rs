@@ -213,9 +213,23 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
     let Some(sub) = it.next() else {
         return Err("missing command: this is Velt's compiler, which `velt` runs".into());
     };
-    let rest: Vec<OsString> = it.collect();
-    let sub = sub.to_string_lossy();
-    match &*sub {
+    let name = sub.to_string_lossy();
+    parse_command(&name, it.collect()).map_err(|e| {
+        if HAVE_HELP.contains(&&*name) {
+            format!("{e}\n\nFor more information, try `velt {name} --help`.")
+        } else {
+            e
+        }
+    })
+}
+
+/// The commands `velt` passes on that have a `--help` of their own (packages/velt-cli has the texts).
+const HAVE_HELP: [&str; 11] = [
+    "build", "run", "check", "dev", "test", "fmt", "lsp", "doc", "manifest", "native", "cache",
+];
+
+fn parse_command(sub: &str, rest: Vec<OsString>) -> Result<Command, String> {
+    match sub {
         "build" => build::parse_build(rest, "build").map(|(b, _)| Command::Build(b)),
         "run" => build::parse_build(rest, "run").map(|(build, args)| Command::Run { build, args }),
         "check" => check::parse_check(rest),
@@ -232,7 +246,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             _ => Err("the compiler only removes its cache: `velt clean --cache`".into()),
         },
         "--version" | "-V" | "version" => Ok(Command::Version),
-        _ => match internal::parse(&sub, strings(rest)?)? {
+        _ => match internal::parse(sub, strings(rest)?)? {
             Some(question) => Ok(Command::Ask(question)),
             None => Err(format!(
                 "`{sub}` is no command of the compiler; run it with `velt`"
@@ -419,7 +433,12 @@ mod tests {
             p(&["cache", "warm", "--background"]).unwrap(),
             Command::CacheWarm { background: true }
         );
-        assert!(p(&["cache"]).unwrap_err().contains("missing action"));
+        assert_eq!(
+            p(&["cache"]).unwrap_err(),
+            "missing action: `velt cache warm`\n\nFor more information, try `velt cache --help`."
+        );
+        // Not for what only `velt` asks, or a command that isn't the compiler's.
+        assert!(!p(&["new"]).unwrap_err().contains("For more information"));
         assert!(p(&["cache", "cool"])
             .unwrap_err()
             .contains("unknown action"));
