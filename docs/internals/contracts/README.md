@@ -14,7 +14,7 @@ and reviewed. When one must change, propose it in an issue or in your pull reque
 | HIR | `crates/velt_sema/src/hir/mod.rs`, `hir/intrinsic.rs`, `hir/module_state.rs`, `hir/const_array.rs` (`ExprKind::ConstArray`: an array of number literals of one number type, as the `ArrayLit` of its elements) + `hir_encodings.md` + `check`, `SourceModule` (`is_std`: loaded from the std root; `is_dependency`: loaded from a package the program depends on, a library like std for the analyses that report at the program's call into one, with no privilege; drivers set both, sema never derives them from the path; `extra`, additive: a std module in the load only because a check by units, or one that loads up front what a check demands, holds it; with `CheckOptions::std_stubs` (additive) a std module the program does not load may be a stub: its path, `is_std` and file with its text, an empty `ast` and no `imports`, which std's unit on disk serves, #2943), `effects::may_change_memory` (can evaluating an expression run code that changes memory: a call other than an intrinsic, an intrinsic handed a place to modify or move, an assignment, `new`, `await`; IR lowering holds earlier operands and re-forms element addresses on it) | sema → IR |
 | VIR | `crates/velt_vir/src/vir.rs` + `lower`, `verify`, `fingerprint::{Canon, Mode, Fingerprint, fingerprint, attrs_hold, is_state_layout}` (function fingerprints for `velt dev` and the cached std object; `Canon::reaches_mutable_static`); values are built with `Function::new`, `LocalDecl::new` and `Program::default()` (struct update for the rest), where a new field gets its "no information" default | IR → codegen |
 | Codegen API | `crates/velt_codegen_cl/src/lib.rs` (`emit_object`, `emit_object_cached`, `emit_object_timed`, `emit_entry_object`, `host_triple`), `crates/velt_codegen_llvm/src/lib.rs` (`emit_object`, `emit_objects_timed`, `emit_objects_cached`, `emit_ir`, `required_features`, `host_triple`) | codegen → driver |
-| Link API | `crates/velt_link/src/lib.rs` (`link`, `link_bundled`, `find_runtime_lib`, `find_shared_runtime_lib`, `linker_report`, `linker_identity`, `link_hook_library`, `hook_library_extension`), `velt_link::wasm::link` | tooling → driver |
+| Link API | `crates/velt_link/src/lib.rs` (`link`, `link_bundled`, `find_runtime_lib`, `linker_report`, `linker_identity`, `link_hook_library`, `hook_library_extension`), `velt_link::wasm::link` | tooling → driver |
 | Runtime ABI | `docs/internals/contracts/rt_abi.md` + `rt_abi_async.md` | runtime ↔ IR lowering |
 | CLI | `docs/internals/contracts/cli.md` | tooling ↔ golden tests |
 | Manifest, lockfile, registry | `docs/internals/contracts/manifest.md` | vpm ↔ tooling, registries |
@@ -310,7 +310,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 | tooling | `crates/veltc` (except `tests/golden.rs`), `crates/velt_loader`, `crates/velt_link`, `crates/vpm`, `crates/velt_build_cache`, `crates/velt_toolchain`, `crates/velt_launcher`, `crates/velt_doc`, `crates/velt_tscompat`, `crates/velt_lint`, `crates/velt_registry`, `crates/velt_http`, `crates/velt_lsp`, `crates/velt_fmt`, `crates/xtask` |
 | packages | `packages/**` |
 | runtime (wasm) | `crates/velt_rt_wasm` |
-| runtime packaging | `crates/velt_rt_shared` (the runtime as a shared library for debug builds; mirror of velt_rt deps) |
+| the archive programs link | `crates/velt_support` |
 
 ## SIMD (additive VIR and HIR extension)
 - `vir::Ty::V128`: a 128-bit vector, a scalar (registers, signatures) of 16 bytes aligned to 8

@@ -23,9 +23,9 @@ has both, so no system linker, SDK or C compiler is needed (`crates/velt_link/sr
 ## Windows MSVC (x86_64-pc-windows-msvc)
 
 ```
-link.exe /NOLOGO /SUBSYSTEM:CONSOLE /OUT:prog.exe prog.obj prog.entry.obj velt_support.lib ^
-    kernel32.lib advapi32.lib ntdll.lib userenv.lib ws2_32.lib bcrypt.lib dbghelp.lib ^
-    synchronization.lib msvcrt.lib
+link.exe /NOLOGO /SUBSYSTEM:CONSOLE /OUT:prog.exe prog.obj prog.entry.obj ^
+    kernel32.lib advapi32.lib ws2_32.lib ntdll.lib synchronization.lib bcrypt.lib msvcrt.lib ^
+    velt_support.lib
 ```
 
 - The CRT's `mainCRTStartup` (from `msvcrt.lib`, the dynamic UCRT) calls the entry object's `main`. `/SUBSYSTEM:CONSOLE` selects it;
@@ -41,7 +41,7 @@ link.exe /NOLOGO /SUBSYSTEM:CONSOLE /OUT:prog.exe prog.obj prog.entry.obj velt_s
 ## Linux (x86_64/aarch64-unknown-linux-gnu)
 
 ```
-cc -pie -o prog prog.o prog.entry.o libvelt_support.a -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc
+cc -pie -o prog prog.o prog.entry.o -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc libvelt_support.a
 ```
 
 Newer glibc/rustc may print a shorter list such as `-lgcc_s -lc`; extra libs are harmless.
@@ -51,7 +51,7 @@ adds `-Wl,--gc-sections -s` for release builds.
 ## macOS (x86_64/aarch64-apple-darwin)
 
 ```
-cc -o prog prog.o prog.entry.o libvelt_support.a -liconv -lc -lm
+cc -o prog prog.o prog.entry.o libvelt_support.a
 ```
 
 `cc` always links libSystem, so `-lSystem` is left out (passing it again makes ld64 warn
@@ -59,23 +59,6 @@ about duplicate libraries). `velt` adds `-Wl,-dead_strip` for release builds. Fr
 a package's C libraries need come from their `system` entries (`framework:Name`,
 [c-ffi.md](../../docs/internals/design/c-ffi.md) "Where libraries come from"), so only programs
 that call them link them.
-
-## Shared runtime (debug builds)
-
-`velt` links debug builds against the shared runtime when it is installed
-(`crates/velt_rt_shared`): the same sources as a shared library without `main`
-(`libvelt_rt_shared.so` / `.dylib`, `velt_rt_shared.dll` + import library
-`velt_rt_shared.dll.lib`). The executable's `main`, as with the archive, comes from a small
-generated object (`velt_codegen_cl::emit_entry_object`) that returns `velt_main()`:
-
-```
-cc -pie -o prog prog.o prog.entry.o -L<dir> -lvelt_rt_shared -Wl,-rpath,<dir> -lm -lc
-link.exe ... prog.obj prog.entry.obj velt_rt_shared.dll.lib <native libs>   (DLL copied next to prog.exe)
-```
-
-The program's own objects call only the runtime and the C library, so the native library list is
-shorter (`shared_native_libs` in `crates/velt_link/src/system.rs`). Release builds and
-`$VELT_RT_LIB` link the archive.
 
 ## Verification
 

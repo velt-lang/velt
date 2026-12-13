@@ -5,7 +5,7 @@
 #   bench/compile/any_bigint_ab.sh BASE_TREE BASE_TARGET HEAD_TREE HEAD_TARGET [WORK]
 #
 # Each target directory must hold `debug/velt`, and the debug and the release runtime (`cargo build
-# -p veltc --bin velt`, `cargo build [--release] -p velt_rt -p velt_rt_shared`). Programs: hello,
+# -p veltc --bin velt`, `cargo build [--release] -p velt_rt`). Programs: hello,
 # tests/golden/std/array_flat_map_reduce (adds and compares `any`s, makes no bigint) and the
 # 10k-line application (scale/app.py), each built debug and `--release` (the `velt` process only),
 # with the executable's size and the instructions of one run; and one run of

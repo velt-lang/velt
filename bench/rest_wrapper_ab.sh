@@ -7,7 +7,7 @@
 # usage: BASE=<base checkout> HEAD=<head checkout> BASE_T=<base target dir> HEAD_T=<head target dir> \
 #   WORK=<dir> bench/rest_wrapper_ab.sh <program.velt>...
 # Each target dir holds `release/velt` and the release runtime (`cargo build --release -p veltc
-# --bin velt -p velt_rt -p velt_rt_shared`). Prints `<program> <step> base=<n> head=<n> change=<%>`
+# --bin velt -p velt_rt`). Prints `<program> <step> base=<n> head=<n> change=<%>`
 # rows; a step either side fails is shown as `failed`.
 set -u
 : "${BASE:?}" "${HEAD:?}" "${BASE_T:?}" "${HEAD_T:?}" "${WORK:?}"

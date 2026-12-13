@@ -12,16 +12,10 @@ use std::process::Stdio;
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Builds `src` in `dir` and runs it there with `args`: its exit code and output.
 fn build_and_run(dir: &Path, name: &str, src: &str, args: &[&str]) -> (Option<i32>, String) {
-    runtime_support::build_native_runtime(manifest());
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
     let exe = dir.join(format!("{name}.exe"));
@@ -130,7 +124,7 @@ fn execsync_finds_a_program_as_exec_does() {
         "finder",
         r#"import { exec, execSync } from "velt/process/child";
 import { argv, args, cwd } from "velt/process";
-import { copyFileSync, existsSync, mkdirSync } from "velt/fs";
+import { copyFileSync, mkdirSync } from "velt/fs";
 
 async function main(): Promise<i32> {
   if (args().length > 0) {
@@ -139,10 +133,6 @@ async function main(): Promise<i32> {
   }
   mkdirSync("sub");
   copyFileSync(argv()[0], "sub\\helper.exe");
-  // A debug build loads the runtime's DLL from beside it or from its working directory.
-  if (existsSync("velt_rt_shared.dll")) {
-    copyFileSync("velt_rt_shared.dll", "sub\\velt_rt_shared.dll");
-  }
   const opts = { cwd: `${cwd()}\\sub` };
   console.log(`exec ${(await exec("helper", ["x"], opts)).stdout.trim()}`);
   console.log(`execSync ${execSync("helper", ["x"], opts).stdout.trim()}`);

@@ -17,10 +17,10 @@ set -euo pipefail
 SRC=$(cd "${1:?checkout}" && pwd)
 P=${2:?prefix}
 T=${CARGO_TARGET_DIR:-$SRC/target}
-(cd "$SRC" && CARGO_TARGET_DIR=$T cargo build -q --release -p veltc -p velt_rt -p velt_rt_shared)
+(cd "$SRC" && CARGO_TARGET_DIR=$T cargo build -q --release -p veltc $(ls -d crates/velt_rt crates/velt_rt_shared crates/velt_support 2>/dev/null | sed 's|/*$||; s|.*/|-p |'))
 mkdir -p "$P/bin" "$P/lib" "$P/std" "$P/share/velt/warm"
 cp "$T/release/velt" "$P/bin/"
-cp "$T/release/libvelt_rt.a" "$T/release/libvelt_rt_shared.so" "$P/lib/"
+cp $(ls "$T"/release/libvelt_rt.a "$T"/release/libvelt_rt_shared.so "$T"/release/libvelt_support.a 2>/dev/null) "$P/lib/"
 cp -R "$SRC/std/." "$P/std/"
 if [[ -d $SRC/share/velt/warm ]]; then
   cp -R "$SRC/share/velt/warm/." "$P/share/velt/warm/"

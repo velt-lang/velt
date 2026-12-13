@@ -422,13 +422,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   stderr, then the check and lint of the result as without `--fix`. JSON: the report of the
   result with `"fixed": {"fixes", "files", "undone": [string]}`. Not with `--std`; any other
   `--fix=<mode>` is an error.
-- Linking: debug builds (no `--release`) link the runtime as a
-  shared library (`libvelt_rt_shared.so` / `.dylib`, `velt_rt_shared.dll` + `.dll.lib`) found
-  next to `velt`, its parent directory or `<prefix>/lib`, with an rpath to it (Windows: the DLL is
-  copied next to the executable), plus a generated `<stem>.entry.<o|obj>` holding `main`.
-  Release builds, `$VELT_RT_LIB` and `$VELT_RT_LINK=static` link `velt_support`'s archive
-  (`libvelt_support.a` / `velt_support.lib`: mimalloc and compiler helpers); so do debug
-  builds when no shared runtime is installed. The linker: the bundled lld
+- Linking: a program links `velt_support`'s archive (`libvelt_support.a` / `velt_support.lib`:
+  mimalloc and compiler helpers), found at `$VELT_RT_LIB`, next to `velt`, its parent directory or
+  `<prefix>/lib`, plus a generated `<stem>.entry.<o|obj>` holding `main`. The linker: the bundled lld
   (`<prefix>/lib/velt/lld[.exe]`, in a checkout the Rust toolchain's `rust-lld`) with the
   target's link kit (`<prefix>/lib/targets/<triple>/`, `kit.stamp` of the current format) when
   both exist, else the system linker (`link.exe` / `cc`); `$VELT_LINKER=bundled` makes a missing
@@ -986,7 +982,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (a token for every registry server,
     overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
     for `https://` registries).
-  - `VELT_RT_LIB` (runtime lib), `VELT_RT_LINK` (`static`: no shared runtime in debug builds),
+  - `VELT_RT_LIB` (the archive programs link),
     `VELT_LINKER` (`bundled`, `system`, or a linker program), `VELT_HEAP_HOOKS` (`0`:
     wasm32-wasip1 builds allocate through the runtime's allocator instead of wasi-libc's).
   - `VELT_CLANG` (clang for the LLVM backend), `VELT_CLANG_PROBE_LIMIT_MS` (how long a clang gets
