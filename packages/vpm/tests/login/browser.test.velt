@@ -108,7 +108,9 @@ describe("a browser sign-in", () => {
       );
     }
     registry.close();
-    expect(await fails(() => exchange("http://example.com", "c", "v"))).toContain("http");
+    expect(await fails(() => exchange("http://example.com", "c", "v"))).toContain(
+      "refusing to send the sign-in to http://example.com",
+    );
   });
 
   it("says to open the page without a browser, and gives up in time", async () => {

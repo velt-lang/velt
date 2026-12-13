@@ -1,0 +1,65 @@
+// vpm (internal): remembering that zig couldn't be downloaded, so builds aren't held up: release builds ask
+// for it on every machine without zig (#4195), and fall back to a system clang when it can't be had. A
+// failure is kept in a file next to the cache with its time and why; the builds after it fall back at once,
+// until it is `RETRY_AFTER` old, `velt doctor` takes it back, or a download succeeds.
+
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+
+/** Seconds a failed download is remembered. */
+export const RETRY_AFTER: i64 = 600;
+
+const STAMP = "download-failed";
+
+/** A remembered failure: why, and how many seconds ago (null when the clock can't say). */
+export type Failure = { why: string; age: i64 | null };
+
+/** The failure kept in `dir`, however old, at `now` (Unix seconds). */
+function kept(dir: string, now: i64): Failure | null {
+  let text = "";
+  try {
+    text = readFileSync(join(dir, STAMP));
+  } catch (e) {
+    return null;
+  }
+  const end = text.indexOf("\n");
+  if (end < 0) {
+    return null;
+  }
+  const time = Number(text.slice(0, end).trim());
+  // One from the future (a clock set back) has no age.
+  const known = Number.isInteger(time) && time >= 0 && time <= (now as f64);
+  return { why: text.slice(end).trim(), age: known ? now - (time as i64) : null };
+}
+
+/** The failure remembered in `dir` at `now`, when it is less than `RETRY_AFTER` old. */
+export function failed(dir: string, now: i64): Failure | null {
+  const failure = kept(dir, now);
+  const age = failure?.age ?? RETRY_AFTER;
+  return age < RETRY_AFTER ? failure : null;
+}
+
+/** Remembers in `dir` that the download failed at `now`. Best effort: else the next build tries again. */
+export function remember(dir: string, now: i64, why: string): void {
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, STAMP), `${now}\n${why.split("\n")[0].trim()}\n`);
+  } catch (e) {
+    // Not remembered.
+  }
+}
+
+/** Takes back the failure remembered in `dir`, and says what it was, or null. */
+export function forget(dir: string, now: i64): string | null {
+  const failure = kept(dir, now);
+  try {
+    unlinkSync(join(dir, STAMP));
+  } catch (e) {
+    // None there, or it stays until it is old.
+  }
+  if (failure == null) {
+    return null;
+  }
+  const age = failure.age;
+  return age == null ? failure.why : `${failure.why} ${age / 60} min ago`;
+}

@@ -1,0 +1,271 @@
+// vpm: the pinned zig (docs/internals/design/c-ffi.md "Checking declarations against C headers", "Where
+// libraries come from"): its clang parses C headers for every target, with zig's own libc headers, so a
+// package author's build can check `declare c` functions against them; `zig cc` builds a package's C
+// `sources` for every target from one machine; and its clang compiles native release builds (#4195). It is
+// downloaded on first use into `$VELT_HOME/cache/zig/<version>/`, checked against the hash below, and kept.
+// `$VELT_ZIG` names a zig of the same version to use instead (offline machines, CI). Users installing a
+// published package never run it.
+
+import { mkdirSync, renameSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { readTree } from "../extract/extract";
+import { Limits } from "../extract/limits";
+import { writeInto } from "../extract/write";
+import { FileLock } from "../files/file_lock";
+import { isFile } from "../files/kind";
+import { fromHost } from "../files/paths";
+import { HttpLimits } from "../http/limits";
+import { VpmError } from "../vpm_error";
+import { EXE_SUFFIX, exitStatus, hostArch } from "./host";
+import { unixNow } from "./index_trust";
+import { discardTree } from "./read_only";
+import { downloadFile, sha256Of } from "./release_file";
+import { unique } from "./root_file";
+import { unxzed } from "./tar_source";
+import { unpackTar } from "./unpack";
+import { failed, forget, remember, RETRY_AFTER } from "./zig_failure";
+
+/** The zig release velt uses. A new one changes `ARCHIVES` and `LLVM_VERSION` too. */
+export const ZIG_VERSION: string = "0.17.1";
+
+/**
+ * The LLVM version that zig's clang reports (`zig clang --version`). Release builds compile with a system
+ * clang that reports exactly this version, else with zig's clang.
+ */
+export const LLVM_VERSION: string = "22.1.8";
+
+/** zig's archive per host, as zig names them, and its SHA-256 (https://ziglang.org/download/index.json). */
+const ARCHIVES: string[][] = [
+  ["aarch64-macos", "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"],
+  ["x86_64-macos", "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7"],
+  ["x86_64-linux", "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"],
+  ["aarch64-linux", "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795"],
+  ["x86_64-windows", "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"],
+  ["aarch64-windows", "4789895bdb1e312a2ea73b2a7c0a0cc8d2ab62ba6976e834a7c54cf443377c15"],
+];
+
+/** The most a zig archive may be (they are about 100 MiB at most). */
+const MAX_ARCHIVE: i64 = 256 * 1024 * 1024;
+
+const ZIG = `zig${EXE_SUFFIX}`;
+
+/** This machine as zig names hosts. */
+function hostName(): string {
+  const os = platform();
+  return `${hostArch()}-${os == "darwin" ? "macos" : os == "win32" ? "windows" : os}`;
+}
+
+/** The SHA-256 of zig's archive for `host`, or null when zig has no release for it. */
+export function zigSha256(host: string): string | null {
+  for (const [name, sha] of ARCHIVES) {
+    if (name == host) {
+      return sha;
+    }
+  }
+  return null;
+}
+
+/** Where the pinned release is kept in `home`. */
+function cacheDir(home: string): string {
+  return join(home, `cache/zig/${ZIG_VERSION}`);
+}
+
+/** `$VELT_ZIG`, or null. */
+function chosen(): string | null {
+  const path = process.env["VELT_ZIG"] ?? "";
+  return path == "" ? null : fromHost(path);
+}
+
+/**
+ * The pinned zig to run: `$VELT_ZIG`, or the one in the cache of `home`, downloaded and unpacked first
+ * when it isn't there. Throws saying why there is none. A failed download is remembered for a while, and
+ * the calls meanwhile fail at once.
+ */
+export async function zig(home: string): Promise<string> throws VpmError {
+  const own = chosen();
+  if (own != null) {
+    checkVersion(own);
+    return own;
+  }
+  const host = hostName();
+  const sha = zigSha256(host);
+  if (sha == null) {
+    throw new VpmError(
+      `zig ${ZIG_VERSION} has no release for this machine (${host}): set VELT_ZIG to a zig ` +
+        ZIG_VERSION,
+    );
+  }
+  const dir = cacheDir(home);
+  const top = `zig-${host}-${ZIG_VERSION}`;
+  const exe = join(dir, `${top}/${ZIG}`);
+  if (isFile(exe)) {
+    return exe;
+  }
+  // Builds at once take turns, so one downloads and the others find what it left: zig, or why not.
+  const lock = await FileLock.take(join(dir, ".lock"));
+  try {
+    if (isFile(exe)) {
+      return exe;
+    }
+    const zip = platform() == "win32";
+    const url = `https://ziglang.org/download/${ZIG_VERSION}/${top}.${zip ? "zip" : "tar.xz"}`;
+    const bytes = await fetchZig(dir, url, sha, zigLimits(MAX_ARCHIVE), unixNow());
+    try {
+      installZig(dir, top, (into: string): void => {
+        if (zip) {
+          unzip(bytes, into);
+        } else {
+          unpackTar(unxzed(bytes), top, join(into, top), "zig archive");
+        }
+      });
+    } catch (e) {
+      throw new VpmError(`${url}: ${e.message}`);
+    }
+    return exe;
+  } finally {
+    lock.release();
+  }
+}
+
+/** The pinned zig if there is one without downloading: `$VELT_ZIG`, or the one in `home`'s cache. */
+export function installedZig(home: string): string | null {
+  const own = chosen();
+  if (own != null) {
+    try {
+      checkVersion(own);
+      return own;
+    } catch (e) {
+      return null;
+    }
+  }
+  const exe = join(cacheDir(home), `zig-${hostName()}-${ZIG_VERSION}/${ZIG}`);
+  return isFile(exe) ? exe : null;
+}
+
+/**
+ * Takes back a failed download remembered in `home`'s cache, so the next call tries again (`velt doctor`);
+ * what failed, or null when none was remembered.
+ */
+export function retryZigDownload(home: string): string | null {
+  return forget(cacheDir(home), unixNow());
+}
+
+/**
+ * The limits of the archive's download: 10 s of silence, connecting included (a stalled server, a dead
+ * proxy: waiting longer would cost every build that), and 10 minutes for one that keeps arriving.
+ */
+export function zigLimits(maxBody: i64): HttpLimits {
+  return { idle: 10_000, total: 600_000, maxBody };
+}
+
+/**
+ * The archive at `url`, checked against `sha`, unless a download into `dir` failed lately (at `now`). A
+ * failure is remembered there, also a body that isn't the archive (a captive portal's page, a damaged
+ * mirror); an archive that checks takes back what was.
+ */
+export async function fetchZig(
+  dir: string,
+  url: string,
+  sha: string,
+  limits: HttpLimits,
+  now: i64,
+): Promise<u8[]> throws VpmError {
+  const before = failed(dir, now);
+  if (before != null) {
+    throw new VpmError(
+      `zig ${ZIG_VERSION} could not be downloaded ${before.age ?? 0} s ago (${before.why}); it is ` +
+        `tried again ${RETRY_AFTER / 60} min after that or after \`velt doctor\`, or set VELT_ZIG to ` +
+        `a zig ${ZIG_VERSION}`,
+    );
+  }
+  console.error(
+    `Downloading zig ${ZIG_VERSION} for release builds and C headers and sources (once): ${url}`,
+  );
+  try {
+    const bytes = await downloadFile(url, limits);
+    if (bytes == null) {
+      throw new VpmError(`${url} does not exist`);
+    }
+    verifyZig(bytes, sha, url);
+    forget(dir, now);
+    return bytes;
+  } catch (e) {
+    remember(dir, now, e.message);
+    throw e;
+  }
+}
+
+/** Throws unless `bytes`, which are `what`, hash to `sha`. */
+export function verifyZig(bytes: u8[], sha: string, what: string): void throws VpmError {
+  const got = sha256Of(bytes);
+  if (got != sha) {
+    throw new VpmError(`${what}: SHA-256 is ${got}, not the pinned ${sha}; refusing to use it`);
+  }
+}
+
+/**
+ * Puts the directory `top` in `dir`, as `unpack` writes it into the directory it is given: unpacked next
+ * to its place and renamed, so a cut-off unpack is never used. Each call unpacks into a directory of its
+ * own.
+ */
+export function installZig(
+  dir: string,
+  top: string,
+  unpack: (into: string) => void throws Error,
+): void throws VpmError {
+  const partial = join(dir, `.unpacking-${unique()}`);
+  const exe = join(dir, `${top}/${ZIG}`);
+  discardTree(partial);
+  try {
+    mkdirSync(partial, { recursive: true });
+  } catch (e) {
+    throw new VpmError(`${partial}: ${(e as Error).message}`);
+  }
+  try {
+    unpack(partial);
+  } catch (e) {
+    discardTree(partial);
+    throw new VpmError(`unpacking: ${e.message}`);
+  }
+  let why: string | null = null;
+  try {
+    renameSync(join(partial, top), join(dir, top));
+  } catch (e) {
+    why = (e as Error).message;
+  }
+  discardTree(partial);
+  // Another build may have put it there meanwhile.
+  if (!isFile(exe)) {
+    throw new VpmError(why == null ? `no ${top}/${ZIG}` : `${join(dir, top)}: ${why}`);
+  }
+}
+
+/** Writes the tree of the `.zip` `archive` into the directory `into`. */
+export function unzip(archive: u8[], into: string): void throws Error {
+  writeInto(readTree(archive, new Limits(2 << 30, 200_000, 1000)), into, "files");
+}
+
+/** Throws unless the program `path` (`$VELT_ZIG`) is a zig of `ZIG_VERSION`. */
+export function checkVersion(path: string): void throws VpmError {
+  let said = "";
+  let code: i64 = 0;
+  let complaint = "";
+  try {
+    const run = execSync(path, ["version"]);
+    said = run.stdout.trim();
+    complaint = run.stderr.trim();
+    code = run.code as i64;
+  } catch (e) {
+    throw new VpmError(`VELT_ZIG=${path}: ${(e as Error).message}`);
+  }
+  if (code != 0) {
+    throw new VpmError(
+      `VELT_ZIG=${path}: \`zig version\` failed (${exitStatus(code)}): ${complaint}`,
+    );
+  }
+  if (said != ZIG_VERSION) {
+    throw new VpmError(`VELT_ZIG=${path} is zig ${said}, not the pinned zig ${ZIG_VERSION}`);
+  }
+}

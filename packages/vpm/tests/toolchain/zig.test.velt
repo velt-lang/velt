@@ -1,0 +1,237 @@
+// The pinned zig: its download, the failure that is remembered, and how it is unpacked. The real download
+// is zig_download.test.velt.
+
+import { utf8Encode } from "velt/encoding";
+import { existsSync, readFileSync, readDirSync } from "velt/fs";
+import { listen, TcpListener } from "velt/net";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { makeExecutable } from "#file-mode";
+import { EXE_SUFFIX } from "../../src/toolchain/host";
+import { sha256Of } from "../../src/toolchain/release_file";
+import { unpackTar } from "../../src/toolchain/unpack";
+import { unxzed } from "../../src/toolchain/tar_source";
+import {
+  checkVersion,
+  fetchZig,
+  installedZig,
+  installZig,
+  retryZigDownload,
+  unzip,
+  verifyZig,
+  zig,
+  zigLimits,
+  zigSha256,
+} from "../../src/toolchain/zig";
+import { failed, forget, remember, RETRY_AFTER } from "../../src/toolchain/zig_failure";
+import { zigBuildTarget, zigTarget } from "../../src/toolchain/zig_targets";
+import { zip, ZipEntry } from "../extract/_archives";
+import { FileServer, tar } from "./_releases";
+import { failure, failureOf, names, put, temp } from "./_world";
+import { stored } from "./_xz_stored";
+
+/** A SHA-256 no body here has. */
+const SHA = "0".repeat(64);
+
+const HOSTS: string[] = [
+  "aarch64-macos",
+  "x86_64-macos",
+  "x86_64-linux",
+  "aarch64-linux",
+  "x86_64-windows",
+  "aarch64-windows",
+];
+
+async function fetchFails(dir: string, url: string, now: i64, idle: i64 = 10_000): Promise<string> {
+  return await failureOf(async (): Promise<void, Error> => {
+    await fetchZig(dir, url, SHA, { idle, total: 600_000, maxBody: 1 << 20 }, now);
+  });
+}
+
+describe("zig's targets", () => {
+  it("name the oldest system the runtime supports, for building", () => {
+    expect(zigBuildTarget("aarch64-apple-darwin")).toBe("aarch64-macos.11.0");
+    expect(zigBuildTarget("x86_64-apple-darwin")).toBe("x86_64-macos.10.12");
+    expect(zigBuildTarget("x86_64-unknown-linux-gnu")).toBe("x86_64-linux-gnu.2.17");
+    expect(zigBuildTarget("aarch64-unknown-linux-gnu")).toBe("aarch64-linux-gnu.2.17");
+    expect(zigBuildTarget("x86_64-unknown-linux-musl")).toBe("x86_64-linux-musl");
+    expect(zigBuildTarget("x86_64-pc-windows-msvc")).toBe("x86_64-windows-gnu");
+    expect(zigBuildTarget("wasm32-wasip1")).toBeNull();
+    expect(zigTarget("aarch64-apple-darwin")).toBe("aarch64-macos");
+    expect(zigTarget("aarch64-pc-windows-msvc")).toBe("aarch64-windows-gnu");
+  });
+});
+
+describe("the download", () => {
+  it("has a checksum for every host, and refuses another archive", () => {
+    for (const host of HOSTS) {
+      expect(zigSha256(host)?.length ?? 0).toBe(64);
+    }
+    expect(zigSha256("vax-vms")).toBeNull();
+    const hello = utf8Encode("hello");
+    const sha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+    expect(failure((): void => verifyZig(hello, sha, "x"))).toBe("no error");
+    expect(failure((): void => verifyZig(utf8Encode("hellp"), sha, "zig.tar.xz"))).toContain(
+      "not the pinned",
+    );
+  });
+
+  it("waits little for a silent server", () => {
+    const limits = zigLimits(123);
+    expect(limits.idle <= 10_000).toBe(true);
+    expect(limits.total).toBe(600_000);
+    expect(limits.maxBody).toBe(123);
+  });
+
+  it("remembers a failure for a while, not from the future, and takes it back", () => {
+    const dir = join(temp(), "zig");
+    expect(failed(dir, 1000)).toBeNull();
+    remember(dir, 1000, "cannot download x: timed out\nsecond line");
+    expect(failed(dir, 1000)?.why ?? "").toBe("cannot download x: timed out");
+    expect(failed(dir, 1000 + RETRY_AFTER - 1)?.age ?? -1).toBe(RETRY_AFTER - 1);
+    expect(failed(dir, 1000 + RETRY_AFTER)).toBeNull();
+    expect(failed(dir, 999)).toBeNull();
+    expect(forget(dir, 1000 + 180)).toBe("cannot download x: timed out 3 min ago");
+    expect(failed(dir, 1000)).toBeNull();
+    expect(forget(dir, 1000)).toBeNull();
+  });
+
+  it("costs one build its limit when the server is silent", async () => {
+    const dir = temp();
+    const listener: TcpListener = await listen("127.0.0.1:0");
+    const url = `http://127.0.0.1:${listener.port}/zig.tar.xz`;
+    const taken: i32[] = [0];
+    const accepting = async (): Promise<void, Error> => {
+      while (true) {
+        // Kept open and never answered.
+        const conn = await listener.accept();
+        taken[0]++;
+        await conn.readString();
+        await conn.read();
+      }
+    };
+    accepting().catch((e) => {});
+    expect(await fetchFails(dir, url, 1000, 200)).toContain(url);
+    expect(taken[0]).toBe(1);
+    const again = await fetchFails(dir, url, 1060, 200);
+    expect(again).toContain("could not be downloaded 60 s ago");
+    expect(again).toContain("velt doctor");
+    expect(again).toContain("VELT_ZIG");
+    expect(taken[0]).toBe(1);
+    await fetchFails(dir, url, 1000 + RETRY_AFTER, 200);
+    expect(taken[0]).toBe(2);
+    listener.close();
+  });
+
+  it("remembers a body that isn't the archive, and forgets once it is", async () => {
+    const dir = temp();
+    const server = await FileServer.start();
+    const url = `${server.url}/zig.tar.xz`;
+    server.files.set("/zig.tar.xz", utf8Encode("<html>sign in</html>"));
+    expect(await fetchFails(dir, url, 1000)).toContain("SHA-256");
+    expect(await fetchFails(dir, url, 1060)).toContain("could not be downloaded");
+    expect(server.log.length).toBe(1);
+    const real = utf8Encode("zig");
+    server.files.set("/zig.tar.xz", real);
+    const later = 1000 + RETRY_AFTER;
+    expect(await fetchZig(dir, url, sha256Of(real), zigLimits(100), later)).toEqual(real);
+    expect(forget(dir, later)).toBeNull();
+    server.close();
+  });
+});
+
+describe("a zig of your own", () => {
+  it("is asked for its version, and says why it can't run", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const dir = temp();
+    const broken = put(dir, "broken", "#!/bin/sh\necho no loader >&2\nexit 3\n");
+    const old = put(dir, "old", "#!/bin/sh\necho 0.1.0\n");
+    const right = put(dir, "my zig", "#!/bin/sh\necho 0.17.1\n");
+    for (const path of [broken, old, right]) {
+      makeExecutable(path);
+    }
+    const said = failure((): void => checkVersion(broken));
+    expect(said).toContain("`zig version` failed (exit status: 3): ");
+    expect(said).toContain("no loader");
+    expect(failure((): void => checkVersion(old))).toContain("is zig 0.1.0, not the pinned zig");
+    expect(failure((): void => checkVersion(join(dir, "none")))).toContain("VELT_ZIG=");
+    setEnv("VELT_ZIG", right);
+    expect(await zig(dir)).toBe(right);
+    expect(installedZig(dir)).toBe(right);
+    setEnv("VELT_ZIG", old);
+    expect(installedZig(dir)).toBeNull();
+    setEnv("VELT_ZIG", "");
+    expect(installedZig(dir)).toBeNull();
+    expect(retryZigDownload(dir)).toBeNull();
+  });
+});
+
+describe("unpacking", () => {
+  const program = `zig${EXE_SUFFIX}`;
+
+  it("gives two installs at once a tree each", () => {
+    const dir = temp();
+    const files = (into: string, from: i32, to: i32): void => {
+      for (let i = from; i < to; i++) {
+        put(into, `top/f${i}`, "x");
+      }
+    };
+    const places: string[] = [];
+    // The second starts and ends while the first is half done.
+    installZig(dir, "top", (into: string): void => {
+      places.push(into);
+      files(into, 0, 10);
+      installZig(dir, "top", (other: string): void => {
+        places.push(other);
+        files(other, 0, 20);
+        put(other, `top/${program}`, "second");
+      });
+      files(into, 10, 20);
+      put(into, `top/${program}`, "first");
+    });
+    expect(places[0]).not.toBe(places[1]);
+    expect(names(dir)).toEqual(["top"]);
+    expect(readDirSync(join(dir, "top")).length).toBe(21);
+    expect(readFileSync(join(dir, `top/${program}`))).toBe("second");
+  });
+
+  it("leaves nothing behind when it fails", () => {
+    const dir = temp();
+    expect(
+      failure(
+        (): void => installZig(dir, "top", (into: string): void => {
+          put(into, "top/half", "x");
+          throw new Error("no space left on device");
+        }),
+      ),
+    ).toBe("unpacking: no space left on device");
+    expect(
+      failure(
+        (): void => installZig(dir, "top", (into: string): void => {
+          put(into, "top/README", "x");
+        }),
+      ),
+    ).toBe(`no top/${program}`);
+    expect(names(dir)).toEqual(["top"]);
+  });
+
+  it("reads both kinds of archive, and keeps what can be run", () => {
+    const dir = temp();
+    unzip(zip([new ZipEntry("zig-x/zig", utf8Encode("binary"))]), dir);
+    expect(readFileSync(join(dir, "zig-x/zig"))).toBe("binary");
+    const data = utf8Encode("exe");
+    const archive = stored(tar([{ path: "zig-y/zig", data, mode: 0o755 }]));
+    unpackTar(unxzed(archive), "zig-y", join(dir, "zig-y"), "zig archive");
+    expect(readFileSync(join(dir, "zig-y/zig"))).toBe("exe");
+    expect(
+      failure((): void => {
+        unpackTar(unxzed(utf8Encode("not xz")), "zig-y", join(dir, "no"), "zig archive");
+      }),
+    ).toContain("not an xz archive");
+    expect(existsSync(join(dir, "no"))).toBe(false);
+  });
+});

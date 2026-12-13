@@ -1,0 +1,163 @@
+// vpm: fetching the index of releases and trusting it: its signature, the revocations it carries, and
+// that it isn't older than one seen before.
+//
+// The newest `generated` time seen is kept in `<root>/index-seen/<series>`, and an older index of those
+// releases is refused: its signature is valid, but a mirror serving it (behind, or on purpose) would hide
+// later releases and yanks. The official releases are one series whichever key signs, so it survives a
+// rotation.
+
+import { readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { VpmError } from "../vpm_error";
+import { INDEX_CACHE } from "./notices";
+import { checkDownloadUrl, signedText } from "./release_file";
+import { ReleaseIndex } from "./release_index";
+import { Root } from "./root";
+import { writeRootFile } from "./root_file";
+import { OFFICIAL_SERIES, recordRevoked, Trust, trustOf } from "./trust";
+
+/** The directory in the root with the time of the newest index seen, a file per series. */
+const INDEX_SEEN = "index-seen";
+
+/**
+ * Where 0.2.0 kept the official series: under its signing key. Fixed, so a launcher built after that key
+ * is rotated out still takes over the time 0.2.0 kept.
+ */
+export const LEGACY_SERIES: string =
+  "95704338078ff393e38d91fa0b35407bef91f2c6a23e01786cd60151006105cb";
+
+/**
+ * How far ahead of this machine's clock an index may be written, in seconds: a day, for clocks that are
+ * off. One later than that is refused and not remembered, or one dated years ahead (by a leaked key)
+ * would make every later index look older.
+ */
+export const MAX_INDEX_AHEAD: i64 = 24 * 60 * 60;
+
+/** Now, in Unix seconds. */
+export function unixNow(): i64 {
+  return (Date.now() / 1000) as i64;
+}
+
+/** Where the index of the releases at `base` is. */
+export function indexUrl(base: string): string {
+  return `${base}/releases/download/index/releases.json`;
+}
+
+/**
+ * The index of the releases at `base`, checked with the keys `root` trusts and against the newest index
+ * `root` has seen, which it then remembers. `say` gets what the user should know about a revoked key.
+ */
+export async function fetchIndex(
+  root: Root,
+  base: string,
+  say: (note: string) => void throws VpmError,
+  trusted: Trust | null = null,
+): Promise<ReleaseIndex> throws VpmError {
+  const url = indexUrl(base);
+  checkDownloadUrl(url);
+  const trust = trusted ?? trustOf(root);
+  const signed = await signedText(url, trust.keys);
+  if (signed == null) {
+    throw new VpmError(`${url} does not exist (HTTP 404)`);
+  }
+  const index = ReleaseIndex.parse(signed.text);
+  // Revocations first, from any validly signed index: an old one can't harm (they only grow, and only a
+  // later key revokes), and an index a leaked key dated far ahead can't block the one revoking it.
+  for (const note of applyRevocations(root, trust, trust.keys[signed.signer], index.revokedKeys)) {
+    say(note);
+  }
+  rememberIndex(root, index.generated, url, trust.series, unixNow());
+  try {
+    // For notices about the version that runs, which ask no network.
+    writeRootFile(join(root.dir, INDEX_CACHE), signed.text);
+  } catch (e) {
+    // Without it there are no notices.
+  }
+  return index;
+}
+
+/**
+ * Revokes the keys of `revoked` that come before `signer` in `trust.all`: the backup revokes the signing
+ * key, and a leaked signing key can't revoke the backup. Only the official keys revoke: the list of
+ * revoked keys is shared by every series, and another build's keys must not withdraw them. Returns what
+ * to tell the user.
+ */
+export function applyRevocations(
+  root: Root,
+  trust: Trust,
+  signer: string,
+  revoked: string[],
+): string[] throws VpmError {
+  const notes: string[] = [];
+  const signerAt = trust.all.indexOf(signer);
+  if (trust.series != OFFICIAL_SERIES || signerAt < 0) {
+    return notes;
+  }
+  for (const key of revoked) {
+    const at = trust.all.indexOf(key);
+    if (at < 0) {
+      // Not a key this launcher knows.
+      continue;
+    }
+    if (at < signerAt && trust.keys.includes(key)) {
+      recordRevoked(root, key);
+      notes.push(
+        `release key ${key.slice(0, 8)}… is revoked (the index of releases says so, signed with a ` +
+          `later key, ${signer.slice(0, 8)}…); it is no longer trusted`,
+      );
+    } else if (at > signerAt) {
+      // A release never does this: either it is misconfigured, or the signing key leaked and its holder
+      // is trying to revoke the backup.
+      notes.push(
+        `warning: the index of releases, signed with release key ${signer.slice(0, 8)}…, revokes ` +
+          `the later key ${key.slice(0, 8)}…; ignored: only a later key may revoke an earlier one. ` +
+          "Please report this to the velt project (https://github.com/velt-lang/velt/issues)",
+      );
+    }
+  }
+  return notes;
+}
+
+/** The time kept in the file `path`, or null. */
+function timeIn(path: string): i64 | null {
+  try {
+    const text = readFileSync(path).trim();
+    const time = Number(text);
+    return text != "" && Number.isInteger(time) && time >= 0 ? (time as i64) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Refuses an index written (`generated`) before the newest `root` has seen in `series`, or more than
+ * `MAX_INDEX_AHEAD` after `now`; remembers a newer one.
+ */
+export function rememberIndex(
+  root: Root,
+  generated: i64,
+  url: string,
+  series: string,
+  now: i64,
+): void throws VpmError {
+  if (generated > now + MAX_INDEX_AHEAD) {
+    throw new VpmError(
+      `${url} was written in the future (at ${generated}, more than a day after this machine's clock, ` +
+        `${now}): check the clock; otherwise the mirror is serving a forged index`,
+    );
+  }
+  const file = join(root.dir, `${INDEX_SEEN}/${series}`);
+  const legacy =
+    series == OFFICIAL_SERIES ? timeIn(join(root.dir, `${INDEX_SEEN}/${LEGACY_SERIES}`)) : null;
+  const seen = timeIn(file) ?? legacy ?? 0;
+  if (generated < seen) {
+    throw new VpmError(
+      `${url} is older than an index seen before (written at ${generated}, the newest seen at ` +
+        `${seen}): the mirror is behind, or is hiding newer releases; use an up-to-date one, or ` +
+        `delete ${file} to accept it`,
+    );
+  }
+  if (generated > seen) {
+    writeRootFile(file, `${generated}\n`);
+  }
+}

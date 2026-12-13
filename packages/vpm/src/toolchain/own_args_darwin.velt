@@ -1,0 +1,31 @@
+// vpm (internal): the `#own-args` variant of macOS (package.velt `imports`): what C's `main` got, which
+// the system's library keeps.
+
+import { Ptr, readBytes } from "velt/ffi";
+import { VpmError } from "../vpm_error";
+
+declare c("c") function _NSGetArgc$become(): Ptr<i32>;
+declare c("c") function _NSGetArgv$become(): Ptr<Ptr<Ptr<u8> | null>>;
+declare c("c") function strlen$become(text: Ptr<u8>): usize;
+
+/** `SIG_SETMASK`. */
+export const SIG_SETMASK: i32 = 3;
+
+/** This process's arguments, its program's name first, each with a NUL at its end. */
+export function ownArgs(): u8[][] throws VpmError {
+  const out: u8[][] = [];
+  // SAFETY: both give the address of a variable of the system's, set before the program started;
+  // `argv` holds `argc` pointers to NUL-terminated texts that live as long as the process.
+  unsafe {
+    const count = Ptr.read<i32>(_NSGetArgc$become(), 0);
+    const argv = Ptr.read<Ptr<Ptr<u8> | null>>(_NSGetArgv$become(), 0);
+    for (let i: i32 = 0; i < count; i++) {
+      const arg = Ptr.read<Ptr<u8> | null>(argv, i as usize);
+      if (arg == null) {
+        break;
+      }
+      out.push(readBytes(arg, strlen$become(arg) + 1));
+    }
+  }
+  return out;
+}

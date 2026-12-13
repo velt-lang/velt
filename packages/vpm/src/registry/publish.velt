@@ -25,6 +25,7 @@ import { VpmError } from "../vpm_error";
 import { Locations } from "./locations";
 import { readIndex, writeIndex } from "./client";
 import { INDEX_FILE, packageNames, readIndexFile } from "./registry_dir";
+import { lockRegistry } from "./registry_lock";
 import { RemoteRegistry } from "./remote_registry";
 
 /** The bundle directories to publish, by target. */
@@ -34,7 +35,7 @@ export type Bundles = Map<string, string>;
 type CheckedBundle = { target: string; abi: i64; checksum: string; entries: ArchiveEntry[] };
 
 /** The targets whose prebuilt libraries `manifest` promises; null for a package without any. */
-function promisedTargets(manifest: Manifest): string[] | null {
+export function promisedTargets(manifest: Manifest): string[] | null {
   const native = manifest.native;
   return native != null && hasSources(native) ? native.targets : null;
 }
@@ -150,6 +151,23 @@ async function publishFiles(
   loc: Locations,
   manifest: Manifest,
 ): Promise<IndexEntry> throws VpmError {
+  if (loc.remote != null) {
+    return await publishUnlocked(root, loc, manifest);
+  }
+  const lock = await lockRegistry(loc.registry);
+  try {
+    return await publishUnlocked(root, loc, manifest);
+  } finally {
+    lock.release();
+  }
+}
+
+/** `publishFiles` with the lock of a directory registry held. */
+async function publishUnlocked(
+  root: string,
+  loc: Locations,
+  manifest: Manifest,
+): Promise<IndexEntry> throws VpmError {
   const name = manifest.name;
   const version = parsedVersion(manifest);
   const requirements = publishedRequirements(manifest);
@@ -205,7 +223,12 @@ async function addBundle(
 ): Promise<void> throws VpmError {
   const url = loc.remote;
   if (url == null) {
-    storeBundle(loc, name, version, bundle);
+    const lock = await lockRegistry(loc.registry);
+    try {
+      storeBundle(loc, name, version, bundle);
+    } finally {
+      lock.release();
+    }
     return;
   }
   const archive = pack(bundle.entries);
@@ -218,6 +241,7 @@ async function addBundle(
   );
 }
 
+/** Adds `bundle` to the directory registry, whose lock is held. */
 function storeBundle(
   loc: Locations,
   name: string,

@@ -6,7 +6,13 @@ import { hexEncode } from "velt/encoding";
 import { existsSync, readFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
-import { addDependency, addUrl, describeDependency, latestVersion } from "../../src/install/add";
+import {
+  addDependency,
+  addUrl,
+  describeDependency,
+  latestVersion,
+  Format,
+} from "../../src/install/add";
 import { NO_FIELDS } from "../../src/manifest/dependencies";
 import { manifestAt } from "../../src/manifest/manifest_at";
 import { yank } from "../../src/registry/client";
@@ -17,7 +23,7 @@ import { FileServer } from "../url/_files";
 import { PLAIN, World } from "./_world";
 
 const version = (text: string): Dependency => ({ ...NO_FIELDS, simple: text });
-const noFormat = (path: string): void => {};
+const noFormat: Format = (path: string): void => {};
 
 describe("velt add", () => {
   it("writes the dependency, formats the manifest and installs", async () => {
@@ -42,15 +48,12 @@ describe("velt add", () => {
       expect(readFileSync(join(w.app, "package.velt"))).toBe(before);
       expect(existsSync(join(w.app, "velt.lock.json"))).toBe(false);
     };
-    const add = (
-      req: string,
-      format: (path: string) => void throws VpmError,
-    ): Promise<string> => fails(
+    const add = (req: string, format: Format): Promise<string> => fails(
       async () => await addDependency(w.app, "lib", version(req), w.loc, PLAIN, format),
     );
     expect(await add("^9", noFormat)).toContain("no version of `lib`");
     same();
-    const broken = (path: string): void => {
+    const broken: Format = (path: string): void => {
       throw new VpmError("not formatted");
     };
     expect(await add("1", broken)).toBe("not formatted");
@@ -86,14 +89,16 @@ describe("velt add", () => {
       .gz();
     const url = s.put("/vue.tar.gz", { body: vue });
     w.depends("");
+    const names: string[] = [];
     const add = (path: string | null): Promise<string> => fails(async () => {
       const added = await addUrl(w.app, url, path, w.loc, PLAIN, noFormat);
-      expect(`${added.name} ${added.spec.strip}`).toBe("vue 1");
+      names.push(`${added.name} ${added.spec.strip}`);
     });
     expect(await add(null)).toContain("name the package's directory with `--path`");
     expect(manifestAt(w.app).dependencies.size).toBe(0);
     const before = s.paths.length;
     expect(await add("packages/vue")).toBe("");
+    expect(names).toEqual(["vue 1"]);
     expect(s.paths.length).toBe(before + 1);
     const dep = manifestAt(w.app).dependencies.get("vue") ?? NO_FIELDS;
     expect(dep.url).toBe(url);

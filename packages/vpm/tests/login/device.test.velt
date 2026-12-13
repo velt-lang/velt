@@ -40,6 +40,13 @@ describe("a device sign-in", () => {
     registry.close();
   });
 
+  it("doesn't start over plain http to another machine", async () => {
+    const user = new User(false);
+    expect(await fails(() => signInWithDevice("http://example.com", user))).toContain(
+      "refusing to send the sign-in to http://example.com",
+    );
+  });
+
   it("ends when it is declined, or when the code expires", async () => {
     const registry = await SignInRegistry.start();
     const error = async (word: string): Promise<string, Error> => {

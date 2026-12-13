@@ -5,3 +5,126 @@ export { ExtractError } from "./extract/extract_error";
 export { Limits } from "./extract/limits";
 export { Entry, Node, Tree } from "./extract/tree";
 export { Links, Place, WriteOptions, writeTree } from "./extract/write";
+export { becomeProgram } from "./toolchain/become";
+// Toolchains: the launcher's root, installing releases and target packs, and the pinned zig.
+export {
+  EXE_SUFFIX,
+  exitStatus,
+  hostArch,
+  hostTriple,
+  toolchainProgram,
+  veltExe,
+} from "./toolchain/host";
+export { makeExecutable } from "#file-mode";
+export { Link } from "./toolchain/root";
+export { checkLinkName, Toolchain } from "./toolchain/toolchain";
+export { directorySize, installedTargetPacks, predecessor, prunable } from "./toolchain/installed";
+export { findPin, lockedVersion, Pin } from "./toolchain/pin";
+export { discardTree, removeToolchainTree, setStdReadOnly } from "./toolchain/read_only";
+export {
+  archiveStem,
+  baseUrl,
+  FromFile,
+  installFromFile,
+  installToolchain,
+  readAtMost,
+  releaseUrl,
+} from "./toolchain/release";
+export {
+  checkDownloadUrl,
+  checkSha256,
+  downloadFile,
+  downloadLimits,
+  MAX_RELEASE_ARCHIVE,
+  sha256Entry,
+  sha256Of,
+  SignedText,
+  signedSums,
+  signedText,
+} from "./toolchain/release_file";
+export { Published, ReleaseIndex } from "./toolchain/release_index";
+export { fetchIndex } from "./toolchain/index_trust";
+export { cachedIndex, displayText, noticeFor } from "./toolchain/notices";
+export { signerOf } from "./toolchain/signature";
+export { Trust, trustOf } from "./toolchain/trust";
+export { Existing, installDir, InstallDirOptions, swapIntoPlace } from "./toolchain/install_dir";
+export { unpack, UnpackLimits } from "./toolchain/unpack";
+export { installedZig, LLVM_VERSION, retryZigDownload, zig, ZIG_VERSION } from "./toolchain/zig";
+export { zigBuildTarget, zigTarget } from "./toolchain/zig_targets";
+export { VpmError } from "./vpm_error";
+export { FileLock } from "./files/file_lock";
+export { isDirectory, isFile } from "./files/kind";
+export { writeAtomic, writePrivate } from "./files/atomic";
+export {
+  absolute,
+  below,
+  fromHost,
+  isAbsolute,
+  normalize,
+  parentOf,
+  relative,
+} from "./files/paths";
+export { HttpError } from "./http/http_error";
+export { HttpLimits } from "./http/limits";
+export { HttpResponse, request, RequestOptions } from "./http/request";
+export { download } from "./url/download";
+export { UrlSpec } from "./url/url_spec";
+export { Dependency } from "registry-core";
+export { isWorkspace, NO_FIELDS } from "./manifest/dependencies";
+export { ManifestRefused, manifestAt } from "./manifest/manifest_at";
+export { findPackageRoot, findWorkspaceRoot, workspaceListing } from "./workspace/find";
+export { segmentMatches } from "./workspace/globs";
+export { Member } from "./workspace/member";
+export { Workspace } from "./workspace/workspace";
+export { pinAccepts, pinFor, ToolchainRequirement } from "./toolchain/toolchain_requirement";
+export { LOCK_FILE, Lockfile } from "./lock/lockfile";
+export { libraryFiles, META_FILE, NativeMeta } from "./native/native_meta";
+export {
+  addDependency,
+  AddedUrl,
+  addUrl,
+  describeDependency,
+  Format,
+  latestVersion,
+} from "./install/add";
+export {
+  FetchedTree,
+  GraphPackage,
+  Installed,
+  InstallOptions,
+  RootPackage,
+} from "./install/installed";
+export { install, installWorkspace } from "./install/install";
+export { hasRecord, recordFile, writeRecord } from "./install/record";
+export { signInWithBrowser } from "./login/browser";
+export { signInWithDevice } from "./login/device";
+export { discover, Discovery, SignedIn, SignInUi } from "./login/sign_in";
+export { readIndex, search, yank } from "./registry/client";
+export {
+  checkTransport,
+  Credentials,
+  credentialsPath,
+  login,
+  logout,
+  registryKey,
+  TOKEN_VAR,
+  tokenFor,
+} from "./registry/credentials";
+export { DEFAULT_REGISTRY, Locations, veltHome } from "./registry/locations";
+export { addNative, Bundles, publish } from "./registry/publish";
+export { RemoteRegistry, Revoked } from "./registry/remote_registry";
+export { checksumOf, listFiles, pack, readFiles } from "./cache/contents";
+export { placeFiles } from "./files/place";
+export { metaOf, openBundleArchive, readBundle } from "./native/bundle";
+export { searchEntries } from "./registry/client";
+export { parseIndex } from "./registry/parse_index";
+export {
+  INDEX_FILE,
+  LEGACY_INDEX_FILE,
+  legacyIndexError,
+  packageNames,
+} from "./registry/registry_dir";
+export { promisedTargets } from "./registry/publish";
+export { lockRegistry, REGISTRY_LOCK } from "./registry/registry_lock";
+export { isOpenable } from "./login/sign_in";
+export { Root } from "./toolchain/root";

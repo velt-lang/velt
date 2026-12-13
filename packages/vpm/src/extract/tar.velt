@@ -2,15 +2,13 @@
 // one) holding a ustar, pax or GNU tar archive. Read as a stream (tar_stream.velt), so the limits
 // hold while decompressing: nothing is allocated before its size is checked against what is left.
 //
-// Accepted: files, directories, symbolic and hard links; pax headers (`path` and `linkpath`
-// taken, `size` and sparse keys refused, the rest ignored, global ones too: `git archive` writes
-// its commit in one); GNU long names (`L`, `K`). Refused: devices, FIFOs, sparse files, sizes in
-// base-256, a header whose checksum is wrong, and anything after the archive ends but zeros.
+// Accepted: files, directories, symbolic and hard links (their headers as tar_entries.velt reads
+// them; modes are not kept). Refused: devices, FIFOs, sparse files, and what that file refuses.
 
-import { utf8Decode } from "velt/encoding";
 import { ExtractError } from "./extract_error";
 import { Limits } from "./limits";
 import { shown } from "./names";
+import { TarEntries } from "./tar_entries";
 import { TarStream } from "./tar_stream";
 import { Entry, Tree } from "./tree";
 
@@ -24,72 +22,50 @@ const CHARACTER_DEVICE: u8 = 0x33;
 const BLOCK_DEVICE: u8 = 0x34;
 const DIRECTORY: u8 = 0x35;
 const FIFO: u8 = 0x36;
-const PAX: u8 = 0x78;
-const PAX_GLOBAL: u8 = 0x67;
-const GNU_LONG_NAME: u8 = 0x4c;
-const GNU_LONG_LINK: u8 = 0x4b;
 const GNU_SPARSE: u8 = 0x53;
 
 /** Adds the entries of the `.tar.gz` `archive` to `tree`. */
 export function readTarGz(archive: u8[], limits: Limits, tree: Tree): void throws ExtractError {
   const packed = archive.length as i64;
   const stream = new TarStream(archive, limits);
-  let next = new Pending();
+  const entries = new TarEntries(
+    (): u8[] | null => stream.block(),
+    (size: i64): u8[] => stream.meta(size),
+  );
   while (true) {
-    const block = stream.block();
-    if (block == null) {
-      throw new ExtractError("the tar archive ends without its end marker");
-    }
-    if (allZero(block)) {
-      endOfArchive(stream, next);
+    const entry = entries.next();
+    if (entry == null) {
       return;
     }
-    const header = new Header(block);
-    switch (header.kind) {
-      case PAX:
-        next.pax(stream.meta(header.size));
-        break;
-      case PAX_GLOBAL:
-        new Pending().pax(stream.meta(header.size));
-        break;
-      case GNU_LONG_NAME:
-        next.path = text(field(stream.meta(header.size)));
-        break;
-      case GNU_LONG_LINK:
-        next.link = text(field(stream.meta(header.size)));
-        break;
-      default:
-        const path = next.path ?? header.path;
-        const entry = entryOf(stream, header, path, next.link ?? header.link);
-        next = new Pending();
-        tree.add(path, entry, packed);
-    }
+    const { kind, size } = entry.header;
+    tree.add(entry.path, entryOf(stream, kind, size, entry.path, entry.link), packed);
   }
 }
 
-/** The entry `header` starts, its data read (or skipped, when its type has none). */
+/** The entry of type `kind`, its data read (or skipped, when its type has none). */
 function entryOf(
   stream: TarStream,
-  header: Header,
+  kind: u8,
+  size: i64,
   path: string,
   link: string,
 ): Entry throws ExtractError {
-  switch (header.kind) {
+  switch (kind) {
     case FILE:
     case OLD_FILE:
     case CONTIGUOUS:
-      return { kind: "file", bytes: stream.file(header.size) };
+      return { kind: "file", bytes: stream.file(size) };
     case DIRECTORY:
-      stream.meta(header.size);
+      stream.meta(size);
       return { kind: "dir" };
     case SYMBOLIC_LINK:
-      stream.meta(header.size);
+      stream.meta(size);
       return { kind: "symlink", target: link };
     case HARD_LINK:
-      stream.meta(header.size);
+      stream.meta(size);
       return { kind: "hardlink", target: link };
     default:
-      throw new ExtractError(`\`${shown(path)}\`: ${refused(header.kind)}`);
+      throw new ExtractError(`\`${shown(path)}\`: ${refused(kind)}`);
   }
 }
 
@@ -105,170 +81,4 @@ function refused(kind: u8): string {
     default:
       return `an entry of unknown type '${shown(String.fromCodePoint(kind as number))}'`;
   }
-}
-
-/** After the first zero block: the rest must be zeros, and no header may wait for an entry. */
-function endOfArchive(stream: TarStream, pending: Pending): void throws ExtractError {
-  if (pending.path != null || pending.link != null) {
-    throw new ExtractError("the tar archive ends after a header that names no entry");
-  }
-  while (true) {
-    const block = stream.block();
-    if (block == null) {
-      return;
-    }
-    if (!allZero(block)) {
-      throw new ExtractError("data after the end of the tar archive");
-    }
-  }
-}
-
-function allZero(block: u8[]): bool {
-  for (const b of block) {
-    if (b != 0) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** What the headers before an entry say about it. */
-class Pending {
-  path: string | null = null;
-  link: string | null = null;
-
-  /** Takes a pax header's records: `<length> <key>=<value>\n`. */
-  pax(data: u8[]): void throws ExtractError {
-    const bad = "a malformed pax header";
-    const end = data.length as i64;
-    let at: i64 = 0;
-    while (at < end) {
-      const space: i64 = data.indexOf(0x20, at);
-      if (space < 0) {
-        throw new ExtractError(bad);
-      }
-      const length = decimal(data, at, space);
-      const stop = at + length;
-      if (length <= space - at + 1 || stop > end || data[(stop - 1) as usize] != 0x0a) {
-        throw new ExtractError(bad);
-      }
-      const equals: i64 = data.indexOf(0x3d, space + 1);
-      if (equals < 0 || equals >= stop - 1) {
-        throw new ExtractError(bad);
-      }
-      this.record(data.slice(space + 1, equals), data.slice(equals + 1, stop - 1));
-      at = stop;
-    }
-  }
-
-  private record(key: u8[], value: u8[]): void throws ExtractError {
-    // A key that isn't UTF-8 is none of these, so it is ignored as any other.
-    const name = utf8OrNull(key) ?? "";
-    if (name == "path") {
-      this.path = text(value);
-    } else if (name == "linkpath") {
-      this.link = text(value);
-    } else if (name == "size") {
-      throw new ExtractError("a size in a pax header (a file over 8 GiB)");
-    } else if (name.startsWith("GNU.sparse.")) {
-      throw new ExtractError("a sparse file");
-    }
-  }
-}
-
-/** The decimal number in `data[from..to]`, or -1 (also for one past any header's size). */
-function decimal(data: u8[], from: i64, to: i64): i64 {
-  if (to == from || to - from > 10) {
-    return -1;
-  }
-  let n: i64 = 0;
-  for (let i = from; i < to; i++) {
-    const b = data[i as usize];
-    if (b < 0x30 || b > 0x39) {
-      return -1;
-    }
-    n = n * 10 + ((b - 0x30) as i64);
-  }
-  return n;
-}
-
-/** The parts of a header block the extractor uses. */
-class Header {
-  path: string;
-  link: string;
-  size: i64;
-  kind: u8;
-
-  constructor(b: u8[]) throws ExtractError {
-    const stored = octal(b, 148, 156);
-    if (stored < 0) {
-      throw new ExtractError("a tar header with a malformed checksum");
-    }
-    // The checksum counts its own field as spaces.
-    let sum: i64 = 8 * 32;
-    for (let i: usize = 0; i < b.length; i++) {
-      if (i < 148 || i >= 156) {
-        sum += b[i] as i64;
-      }
-    }
-    if (sum != stored) {
-      throw new ExtractError("a tar header whose checksum is wrong (a damaged archive?)");
-    }
-    if ((b[124] & 0x80) != 0) {
-      throw new ExtractError("a size in base-256 (a file over 8 GiB)");
-    }
-    const size = octal(b, 124, 136);
-    if (size < 0) {
-      throw new ExtractError("a tar header with a malformed size");
-    }
-    const name = text(field(b.slice(0, 100)));
-    // ustar's prefix; GNU tar (`ustar  \0`) keeps other fields there.
-    const ustar = text(field(b.slice(257, 263))) == "ustar" && b[262] == 0;
-    this.path = ustar && b[345] != 0 ? `${text(field(b.slice(345, 500)))}/${name}` : name;
-    this.link = text(field(b.slice(157, 257)));
-    this.size = size;
-    this.kind = b[156];
-  }
-}
-
-/** A NUL-padded field, without its padding. */
-function field(b: u8[]): u8[] {
-  const end: i64 = b.indexOf(0);
-  return end < 0 ? b : b.slice(0, end);
-}
-
-/** The octal number in `b[from..to]`, padded with spaces or NULs; -1 when it isn't one. */
-function octal(b: u8[], from: usize, to: usize): i64 {
-  let start = from;
-  let end = to;
-  while (start < end && (b[start] == 0x20 || b[start] == 0)) {
-    start++;
-  }
-  while (end > start && (b[end - 1] == 0x20 || b[end - 1] == 0)) {
-    end--;
-  }
-  let n: i64 = 0;
-  for (let i = start; i < end; i++) {
-    if (b[i] < 0x30 || b[i] > 0x37) {
-      return -1;
-    }
-    n = n * 8 + ((b[i] - 0x30) as i64);
-  }
-  return n;
-}
-
-function utf8OrNull(b: u8[]): string | null {
-  try {
-    return utf8Decode(b);
-  } catch (e) {
-    return null;
-  }
-}
-
-function text(b: u8[]): string throws ExtractError {
-  const s = utf8OrNull(b);
-  if (s == null) {
-    throw new ExtractError("a name that is not UTF-8");
-  }
-  return s;
 }
