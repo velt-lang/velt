@@ -81,6 +81,15 @@ export class Window {
     }
   }
 
+  /** The title bar's text. */
+  get title(): string {
+    const h = this.#live("Window.title");
+    // SAFETY: a live window, on the first thread; GLFW's copy is read before its next call.
+    const p = unsafe { c.glfwGetWindowTitle(h) };
+    // SAFETY: as above; a NUL-terminated string GLFW keeps until the title changes.
+    return p === null ? "" : unsafe { readCString(p) };
+  }
+
   /** The window's width in screen coordinates, as of the last event read. */
   get width(): i64 {
     return this.#width;
@@ -91,9 +100,9 @@ export class Window {
     return this.#height;
   }
 
-  /** Whether the window is still open. */
+  /** Whether the window is still open (not closed, and the app still runs). */
   get open(): bool {
-    return this.#handle !== null;
+    return this.#handle !== null && !this.#state.ended.load();
   }
 
   /** Closes the window: `next()` returns null from then on. Closing twice does nothing. */
@@ -104,6 +113,10 @@ export class Window {
       return;
     }
     this.#handle = null;
+    if (this.#state.ended.load()) {
+      // The app's end destroyed it.
+      return;
+    }
     this.#state.routes.trySend({ window: Ptr.addressOf(h) as u64, events: null });
     this.#events.close();
     // SAFETY: a live window, on the first thread; no event of it is used after this.
@@ -129,7 +142,7 @@ export class Window {
   #live(what: string): Ptr<c.GLFWwindow> {
     onFirst(what);
     const h = this.#handle;
-    if (h === null) {
+    if (h === null || this.#state.ended.load()) {
       throw new Error(`${what}: the window is closed`);
     }
     return h;

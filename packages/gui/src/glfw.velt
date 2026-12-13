@@ -32,6 +32,7 @@ export declare c("gui") function glfwCreateWindow(
 ): Ptr<GLFWwindow> | null;
 export declare c("gui") function glfwDestroyWindow(window: Ptr<GLFWwindow>): void;
 export declare c("gui") function glfwSetWindowTitle(window: Ptr<GLFWwindow>, title: CString): void;
+export declare c("gui") function glfwGetWindowTitle(window: Ptr<GLFWwindow>): Ptr<u8> | null;
 export declare c("gui") function glfwSetWindowSize(window: Ptr<GLFWwindow>, w: i32, h: i32): void;
 export declare c("gui") function glfwWaitEvents(): void;
 export declare c("gui") function glfwWaitEventsTimeout(seconds: f64): void;

@@ -3,6 +3,6 @@
 // the executor's work there between its waits: timers, sockets and tasks go on while windows are
 // open, and the program's code, on that thread, may await.
 
-export { App, AppOptions } from "./app";
+export { App, AppHandle, AppOptions } from "./app";
 export { Event, Key, Mods } from "./event";
 export { Window, WindowOptions } from "./window";

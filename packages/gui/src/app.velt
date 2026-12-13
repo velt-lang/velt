@@ -19,7 +19,6 @@ export type AppOptions = { headless?: bool };
  */
 export class App {
   #state: shared<Hosted>;
-  #windows: Window[] = [];
 
   private constructor(state: shared<Hosted>) {
     this.#state = state;
@@ -28,19 +27,21 @@ export class App {
   /**
    * Runs `body` on the first thread with the app, from any task: GLFW starts, its loop hosts the
    * executor until the body's promise settles or `quit()` is called, then every window closes,
-   * GLFW ends, and `run` resolves (or rethrows the body's error). The body may await; work for
+   * GLFW ends, and `run` resolves with the body's result (or rethrows its error). The body runs
+   * in a task of its own, so it gives its results back by returning them. It may await; work for
    * the UI from other tasks goes through `spawn(work(), { on: firstThread })`.
    */
-  static async run(body: (app: App) => Promise<void>, options: AppOptions = {}): Promise<void> {
-    await spawn(host(body, options.headless ?? false), { on: firstThread });
+  static async run<T>(body: (app: App) => Promise<T>, options: AppOptions = {}): Promise<T> {
+    return await spawn(host<T>(body, options.headless ?? false), { on: firstThread });
   }
 
-  /** Opens a window. */
+  /** Opens a window. Refused once the app is ending (`quit()`, or the body returned). */
   openWindow(options: WindowOptions = {}): Window {
     onFirst("App.openWindow");
-    const w = new Window(this.#state, options);
-    this.#windows.push(w);
-    return w;
+    if (this.#state.quit.load()) {
+      throw new Error("App.openWindow: the app is ending");
+    }
+    return new Window(this.#state, options);
   }
 
   /** Ends the app: its loop returns at its next turn, and `App.run` resolves once the body did. */
@@ -48,17 +49,14 @@ export class App {
     this.#state.quit.store(true);
   }
 
+  /** A handle other tasks may hold, on any thread, to end the app. */
+  handle(): AppHandle {
+    return new AppHandle(this.#state);
+  }
+
   /** Events dropped so far because a window's queue was full (the program didn't read them). */
   get dropped(): i64 {
     return this.#state.dropped.load();
-  }
-
-  /** The windows' end: those still open close. */
-  closeAll(): void {
-    for (const w of this.#windows) {
-      w.close();
-    }
-    this.#windows = [];
   }
 
   static create(state: shared<Hosted>): App {
@@ -66,7 +64,24 @@ export class App {
   }
 }
 
-async function host(body: (app: App) => Promise<void>, headless: bool): Promise<void> {
+/** What a task holds to end an app from any thread (`app.handle()`). */
+export class AppHandle {
+  #state: shared<Hosted>;
+
+  constructor(state: shared<Hosted>) {
+    this.#state = state;
+  }
+
+  /** Ends the app, as `App.quit()`, from any thread. */
+  quit(): void {
+    this.#state.quit.store(true);
+    // An empty task on the first thread: the executor wakes the loop for it (ForeignLoopWake),
+    // and the loop sees `quit` at that turn.
+    spawn(async () => {}, { on: firstThread });
+  }
+}
+
+async function host<T>(body: (app: App) => Promise<T>, headless: bool): Promise<T> {
   // SAFETY: on the first thread (spawned there), before any other GLFW call.
   unsafe {
     c.glfwInitHint(c.GLFW_PLATFORM, headless ? c.GLFW_PLATFORM_NULL : c.GLFW_PLATFORM_X11);
@@ -82,12 +97,12 @@ async function host(body: (app: App) => Promise<void>, headless: bool): Promise<
   unsafe {
     c.glfwWindowHint(c.GLFW_CLIENT_API, c.GLFW_NO_API);
   }
-  const state = shared(new Hosted(channel<Route>(1024)));
+  const state = shared(new Hosted(channel<Route>()));
   const app = App.create(state);
   const finished = spawn(
     async () => {
       try {
-        await body(app);
+        return await body(app);
       } finally {
         state.quit.store(true);
       }
@@ -97,10 +112,14 @@ async function host(body: (app: App) => Promise<void>, headless: bool): Promise<
   // SAFETY: GLFW's empty event is safe to post from any thread (glfwPostEmptyEvent).
   const wake = ForeignLoopWake.callback(unsafe { c.gui_wake_fn() }, null);
   await ForeignLoop.run(() => eventLoop(state), wake);
-  app.closeAll();
-  // SAFETY: every window is closed; on the first thread.
-  unsafe {
-    c.glfwTerminate();
+  // The loop closed every window when it returned; the body may still run (a window's `next()`
+  // now gives null), and GLFW ends after it.
+  try {
+    return await finished;
+  } finally {
+    // SAFETY: every window is destroyed, the body is done; on the first thread.
+    unsafe {
+      c.glfwTerminate();
+    }
   }
-  await finished;
 }

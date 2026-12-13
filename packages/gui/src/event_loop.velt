@@ -10,7 +10,10 @@ import { Event } from "./event";
 import { toEvent } from "./convert";
 import { Hosted } from "./route";
 
-/** Runs until `state.quit`: what the first thread does while the app runs. */
+/**
+ * Runs until `state.quit`: what the first thread does while the app runs. Then it destroys the
+ * windows still open and closes their channels (a task waiting in `next()` gets null).
+ */
 export function eventLoop(state: shared<Hosted>): i64 {
   const routes = new Map<u64, Channel<Event>>();
   let turns: i64 = 0;
@@ -20,6 +23,7 @@ export function eventLoop(state: shared<Hosted>): i64 {
     turns += 1;
     take(state, routes);
     if (state.quit.load()) {
+      end(state, routes);
       return turns;
     }
     // SAFETY: on the first thread, where GLFW was initialized, outside its callbacks.
@@ -34,6 +38,20 @@ export function eventLoop(state: shared<Hosted>): i64 {
     }
     deliver(state, routes);
   }
+}
+
+/** The app's end: every window still open is destroyed, and its channel closed. */
+function end(state: shared<Hosted>, routes: Map<u64, Channel<Event>>): void {
+  state.ended.store(true);
+  for (const [window, events] of routes) {
+    events.close();
+    // SAFETY: a window the program opened and has not closed (closing takes its route away), on
+    // the first thread, outside GLFW's callbacks; `ended` keeps its `Window` from using it again.
+    unsafe {
+      c.glfwDestroyWindow(Ptr.at<c.GLFWwindow>(window as usize));
+    }
+  }
+  routes.clear();
 }
 
 /** The windows opened and closed since the last turn. */

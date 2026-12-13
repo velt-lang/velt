@@ -1,0 +1,150 @@
+// gui: an app on X11 (the tests run under Xvfb: crates/veltc/tests/packages.rs starts one). Each
+// test opens real windows, and GLFW's loop hosts the executor on the first thread while they are
+// open: timers, other workers' tasks and the program's awaits must all go on while it waits for
+// input, which only a working wake allows (else the test hangs, and the harness's limit fails it).
+import { App, Event, Key } from "../src/lib";
+import { channel } from "velt/sync";
+import { currentWorker, firstThread, isFirstThread, workerCount } from "velt/task";
+import { describe, expect, it } from "velt/test";
+
+// X keysyms of the keys the tests press.
+const XK_A: i32 = 0x61;
+const XK_B: i32 = 0x62;
+const XK_SPACE: i32 = 0x20;
+
+/** What a test records of an event. */
+function describeEvent(e: Event): string {
+  switch (e.kind) {
+    case "key":
+      return `key ${e.key} ${e.pressed ? "down" : "up"}`;
+    case "text":
+      return `text ${e.text}`;
+    case "close":
+      return "close";
+    default:
+      return e.kind;
+  }
+}
+
+describe("App", () => {
+  it("opens a window of the size asked for, with its title", async () => {
+    const seen = await App.run(async (app) => {
+      const win = app.openWindow({ title: "first", width: 320, height: 200 });
+      expect(win.open).toBe(true);
+      expect(win.title).toBe("first");
+      win.setTitle("second");
+      return `${win.width}x${win.height} ${win.title} ${isFirstThread()}`;
+    });
+    expect(seen).toBe("320x200 second true");
+  });
+
+  it("fires a timer while the window is open and the loop waits", async () => {
+    const seen = await App.run(async (app) => {
+      const win = app.openWindow({ title: "timer" });
+      // timing: the loop waits for input meanwhile; only the executor's wake ends the sleep.
+      await sleep(30);
+      return `timer, still open: ${win.open}, ${isFirstThread()}`;
+    });
+    expect(seen).toBe("timer, still open: true, true");
+  });
+
+  it("finishes another worker's task while the window is open", async () => {
+    const got = await App.run(async (app) => {
+      const win = app.openWindow({ title: "worker" });
+      const last = workerCount() - 1;
+      const ch = channel<i64>(1);
+      spawn(
+        async () => {
+          let s: i64 = 0;
+          for (let i: i64 = 1; i <= 1000; i++) {
+            s += i;
+          }
+          await ch.send(s * 10 + (currentWorker() === last ? 1 : 0));
+        },
+        { worker: last },
+      );
+      // The loop waits in GLFW; the other worker's send wakes it.
+      const r = await ch.receive();
+      expect(win.open).toBe(true);
+      expect(isFirstThread()).toBe(true);
+      return r ?? -1;
+    });
+    expect(got).toBe(5005001);
+  });
+
+  it("delivers input events in order to a handler that awaits", async () => {
+    const seen = await App.run(async (app) => {
+      const seen: string[] = [];
+      let count = 0;
+      const win = app.openWindow({ title: "input" });
+      expect(win.sendKeyForTest(XK_A, true)).toBe(true);
+      expect(win.sendKeyForTest(XK_A, false)).toBe(true);
+      expect(win.sendKeyForTest(XK_SPACE, true)).toBe(true);
+      expect(win.sendKeyForTest(XK_B, true)).toBe(true);
+      expect(win.sendCloseForTest()).toBe(true);
+      for (;;) {
+        const e = await win.next();
+        if (e === null) {
+          break;
+        }
+        // Focus and the pointer's place depend on the X server, not on what the test sent.
+        if (e.kind === "focus" || e.kind === "mouseMove") {
+          continue;
+        }
+        seen.push(describeEvent(e));
+        if (e.kind === "key" && e.pressed && e.key === Key.Space) {
+          // timing: the handler awaits; the events after it wait in order meanwhile.
+          await sleep(5);
+          count += 1;
+          win.setTitle(`Count: ${count}`);
+        }
+        if (e.kind === "close") {
+          expect(win.title).toBe("Count: 1");
+          win.close();
+        }
+      }
+      return seen.join(", ");
+    });
+    expect(seen).toBe(
+      `key ${Key.A} down, text a, key ${Key.A} up, key ${Key.Space} down, text  , key ${Key.B} down, text b, close`,
+    );
+  });
+
+  it("ends when quit() is called from another task, closing its windows", async () => {
+    const seen = await App.run(async (app) => {
+      const win = app.openWindow({ title: "quit" });
+      const quitter = app.handle();
+      spawn(
+        async () => {
+          // timing: any time after the body waits for input.
+          await sleep(1);
+          quitter.quit();
+        },
+        { on: firstThread },
+      );
+      // The app ends while this waits: the window closes, and next() gives null (after what the
+      // X server sent it meanwhile: focus, the pointer).
+      let events: i64 = 0;
+      while ((await win.next()) !== null) {
+        events += 1;
+      }
+      return `ended after ${events < 10 ? "a few" : "many"} events, open: ${win.open}`;
+    });
+    expect(seen).toBe("ended after a few events, open: false");
+  });
+
+  it("rethrows the body's error after ending, and runs again", async () => {
+    let caught = "";
+    try {
+      await App.run(async (app) => {
+        app.openWindow({ title: "throws" });
+        throw new Error("boom");
+      });
+    } catch (e) {
+      caught = (e as Error).message;
+    }
+    expect(caught).toBe("boom");
+    const again = await App.run(async (app) => app.openWindow({ title: "again" }).open);
+    expect(again).toBe(true);
+  });
+});
