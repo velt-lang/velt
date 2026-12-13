@@ -12,7 +12,8 @@ import { ExtractError } from "./extract_error";
 import { Limits } from "./limits";
 import { shown } from "./names";
 import { Entry, Tree } from "./tree";
-import { Central, ZipHeaders } from "./zip_headers";
+import { Central } from "./zip_central";
+import { ZipHeaders } from "./zip_headers";
 
 const FLAG_ENCRYPTED: i64 = 1;
 const FLAG_STRONG_ENCRYPTION: i64 = 64;

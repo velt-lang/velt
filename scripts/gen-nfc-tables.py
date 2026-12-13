@@ -9,7 +9,7 @@ import unicodedata as u
 OUT = "packages/vpm/src/extract/nfc_tables.velt"
 HANGUL = range(0xAC00, 0xD7A4)
 
-decompositions, classes = [], []
+decompositions, excluded, classes = [], [], []
 for cp in range(sys.maxunicode + 1):
     if cp in HANGUL or 0xD800 <= cp <= 0xDFFF:
         continue
@@ -19,9 +19,9 @@ for cp in range(sys.maxunicode + 1):
     d = u.decomposition(c)
     if d and not d.startswith("<"):
         parts = [int(x, 16) for x in d.split()]
-        # 1: the pair composes back to this character (it is not excluded from composition).
-        composes = int(len(parts) == 2 and u.normalize("NFC", c) == c)
-        decompositions.append((cp, parts[0], parts[1] if len(parts) == 2 else 0, composes))
+        decompositions.append((cp, parts[0], parts[1] if len(parts) == 2 else 0))
+        if len(parts) == 2 and u.normalize("NFC", c) != c:
+            excluded.append((cp,))
 
 # Runs of consecutive characters with one class: first, last, class.
 runs = []
@@ -50,9 +50,11 @@ lines = [
     "",
     *table(
         "DECOMPOSITIONS",
-        "Character, first, second (0: none), 1 when the pair composes back; by character.",
+        "Character, first, second (0: none); by character.",
         decompositions,
     ),
+    "",
+    *table("EXCLUDED", "Characters whose pair doesn't compose back to them.", excluded),
     "",
     *table("CLASSES", "First, last, canonical combining class; by character.", runs),
 ]

@@ -1,0 +1,7 @@
+// vpm (internal): where the data of a zip's entry is.
+
+/** Where an entry's data starts, and where the entry (with any data descriptor) ends. */
+export struct DataRange {
+  start: i64;
+  end: i64;
+}

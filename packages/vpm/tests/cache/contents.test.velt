@@ -1,0 +1,83 @@
+// The files a package is distributed with, and their checksum.
+
+import { existsSync, mkdirSync, writeFileSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { copyPackage, listFiles, packageChecksum } from "../../src/cache/contents";
+import { tempDir } from "../extract/_archives";
+
+/** The message `f` throws, or "". */
+function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function put(root: string, path: string, text: string): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+describe("a package's files", () => {
+  it("are its manifest, its sources and its header record", () => {
+    const a = tempDir();
+    put(a, "package.velt", "");
+    put(a, "src/lib.velt", "export function f() {}");
+    put(a, "src/sub/x.velt", "");
+    put(a, "src/.git/config", "");
+    put(a, "target/junk", "ignored");
+    put(a, "readme.md", "ignored");
+    put(a, "c-headers.json", "{}");
+    expect(listFiles(a)).toEqual([
+      "c-headers.json",
+      "package.velt",
+      "src/lib.velt",
+      "src/sub/x.velt",
+    ]);
+  });
+
+  it("have one checksum, wherever they are copied", () => {
+    const a = tempDir();
+    put(a, "package.velt", `export const pkg: Package = { name: "a", version: "1.0.0" };`);
+    put(a, "src/lib.velt", "export function f() {}");
+    put(a, "readme.md", "ignored");
+    const b = join(tempDir(), "copy");
+    copyPackage(a, b);
+    expect(existsSync(join(b, "readme.md"))).toBe(false);
+    const sum = packageChecksum(a);
+    // What `velt publish` of velt 0.6 wrote in the index for the same package.
+    expect(sum).toBe("sha256:49f0cd0797bfef4074c0759a60a461a0b88c1b5d29114e2bed259ff9caf0ef62");
+    expect(packageChecksum(b)).toBe(sum);
+    put(b, "src/lib.velt", "export function g() {}");
+    expect(packageChecksum(b) == sum).toBe(false);
+  });
+
+  it("include the C sources of a manifest that lists some", () => {
+    const a = tempDir();
+    put(a, "src/lib.velt", "");
+    put(a, "native/x.c", "");
+    put(a, "native/sub/x.h", "");
+    put(a, "native/target/t/native.json", "");
+    put(a, "rs/Cargo.toml", "");
+    const manifest = (
+      native: string,
+    ): string => `export const pkg: Package = { name: "a", version: "1.0.0"${native} };`;
+    put(a, "package.velt", manifest(""));
+    expect(listFiles(a)).toEqual(["package.velt", "src/lib.velt"]);
+    const c = `, native: { c: { x: { sources: ["native/x.c"], unchecked: true } } }`;
+    put(a, "package.velt", manifest(c));
+    expect(listFiles(a)).toEqual(["native/sub/x.h", "native/x.c", "package.velt", "src/lib.velt"]);
+  });
+
+  it("can't be listed without a manifest, and an old one says what to do", () => {
+    const a = tempDir();
+    expect(thrown(() => listFiles(a))).toBe(`\`${a}\` has no package.velt`);
+    put(a, "package.vlt", ""); // velt-ext: keep
+    expect(thrown(() => listFiles(a))).toContain("must publish a new version");
+    put(a, "velt.toml", "");
+    expect(thrown(() => listFiles(a))).toContain("published with a `velt.toml`");
+  });
+});

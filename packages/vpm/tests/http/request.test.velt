@@ -179,6 +179,7 @@ describe("the limits", () => {
         await conn.write(head);
         for (let i = 0; i < 1000; i++) {
           await conn.write("x");
+          // timing: a server slower than the request's total limit, which is what ends it
           await sleep(20);
         }
       },
