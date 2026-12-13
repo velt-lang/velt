@@ -128,7 +128,7 @@ function allDigits(s: string): bool {
  * numeric ones numerically and before the others, the others in ASCII order; more identifiers
  * order after fewer.
  */
-function comparePre(a: string, b: string): i32 {
+export function comparePre(a: string, b: string): i32 {
   if (a == b) {
     return 0;
   }
