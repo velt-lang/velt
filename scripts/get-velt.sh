@@ -41,7 +41,7 @@ modify_path=1
 make_default=0
 force=0
 
-# The velt release keys (velt_toolchain::signature::RELEASE_PUBLIC_KEYS), as the base64 of the DER
+# The velt release keys (RELEASE_PUBLIC_KEYS of packages/vpm), as the base64 of the DER
 # OpenSSL reads, one per line: the signing key, then the backup (its private half offline). A
 # signature by either is accepted.
 release_keys='MCowBQYDK2VwAyEAlXBDOAeP85PjjZH6CzVAe++R8saiPgF4bNYBUQBhBcs=
@@ -100,7 +100,7 @@ detect_target() {
 }
 
 # --- downloads ----------------------------------------------------------------------------------
-# https only, redirects included, as the launcher downloads (velt_toolchain::install); plain http
+# https only, redirects included, as the launcher downloads (packages/vpm/src/toolchain); plain http
 # only to this machine, for tests and local mirrors.
 case "$base_url" in
     https://*) protocols='=https' ;;
@@ -290,7 +290,7 @@ done
 [ -n "$dist" ] || err "$archive is not a Velt release archive (no */bin/velt inside)"
 [ -f "$dist/bin/velt-launcher" ] ||
     err "$archive has no launcher (bin/velt-launcher): velt 0.1.0 predates it; this installer installs later releases"
-chmod +x "$dist/bin/velt" "$dist/bin/velt-launcher"
+chmod +x "$dist/bin/"*
 # `velt <version> (<commit> <triple>)`
 installed=$("$dist/bin/velt" --version) || err "the velt in $archive does not run on this system"
 version=$(printf '%s\n' "$installed" | awk '{ print $2 }')
