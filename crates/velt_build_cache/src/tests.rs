@@ -404,6 +404,7 @@ fn file_entries_are_handed_out_by_path() {
 
     // Removed: a miss, and the next store puts another file there (not the old one kept).
     assert!(cache.remove_file("std", &key));
+    assert!(!path.exists(), "the file itself goes, not only its sidecar");
     assert_eq!(cache.path_of("std", &key), None);
     assert!(
         cache.remove_file("std", &key),

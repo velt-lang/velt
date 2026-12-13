@@ -52,18 +52,58 @@ pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(
     Ok(())
 }
 
+/// A hook library's import from an executable other than the running one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignImport {
+    /// The executable the library imports from.
+    pub other: String,
+    /// The running executable's file name (`velt.exe`, or what it was renamed to).
+    pub host: String,
+}
+
+impl std::fmt::Display for ForeignImport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "imports from `{}`, not from this `{}`",
+            self.other, self.host
+        )
+    }
+}
+
+/// The last library [`hook_library_foreign_import`] found clean, by path, length and change
+/// time: the check before its load (`open`) takes that verdict instead of reading the whole file
+/// again.
+#[cfg(windows)]
+static CLEAN: Mutex<Option<(std::path::PathBuf, u64, std::time::SystemTime)>> = Mutex::new(None);
+
 /// The executable other than the running one that the hook library `file` imports from, if any:
 /// on Windows a library imports from the executable that linked it, by its file name (velt_link
 /// `hook_library.rs`), so one copied from another `velt` (a damaged or mixed cache) would load
 /// that executable as a second image, whose code its calls then run uninitialized. Elsewhere,
 /// or for a file that can't be read, none.
-pub fn hook_library_foreign_import(file: &std::path::Path) -> Option<String> {
+pub fn hook_library_foreign_import(file: &std::path::Path) -> Option<ForeignImport> {
     #[cfg(windows)]
     {
         let exe = std::env::current_exe().ok()?;
         let host = exe.file_name()?.to_str()?;
+        let meta = std::fs::metadata(file).ok()?;
+        let stamp = (file.to_path_buf(), meta.len(), meta.modified().ok()?);
+        let mut clean = CLEAN.lock().unwrap_or_else(|e| e.into_inner());
+        if clean.as_ref() == Some(&stamp) {
+            return None;
+        }
         let image = std::fs::read(file).ok()?;
-        crate::pe_imports::foreign_executable(&image, host)
+        match crate::pe_imports::foreign_executable(&image, host) {
+            Some(other) => Some(ForeignImport {
+                other,
+                host: host.to_string(),
+            }),
+            None => {
+                *clean = Some(stamp);
+                None
+            }
+        }
     }
     #[cfg(not(windows))]
     {
@@ -185,8 +225,8 @@ mod platform {
             return Err(format!("`{}`: a NUL in the path", file.display()));
         }
         // A library that imports from another executable: refused before the loader sees it.
-        if let Some(other) = super::hook_library_foreign_import(file) {
-            return Err(format!("it imports from `{other}`, not from this `velt`"));
+        if let Some(foreign) = super::hook_library_foreign_import(file) {
+            return Err(format!("it {foreign}"));
         }
         // SAFETY: `LoadLibraryExW` reads the NUL-terminated wide name. The library's start-up
         // (the kit's DLL entry, or the C library's) runs no code of std's objects.

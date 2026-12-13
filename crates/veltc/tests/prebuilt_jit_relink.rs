@@ -111,6 +111,8 @@ fn a_library_importing_from_another_executable_is_linked_again() {
     // The next start refuses it, compiles the modules in, and links the library again.
     let said = dev_until(dir, &["imports from `velx.exe`", linked]);
     assert!(said.contains("it is linked again"), "{said}");
+    // The refusal names the running executable, which a renamed `velt` makes another name.
+    assert!(said.contains("not from this `velt.exe`"), "{said}");
     assert!(!said.contains(found), "{said}");
     let relinked = std::fs::read(&stored[0]).unwrap();
     assert_eq!(
