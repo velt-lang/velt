@@ -1,7 +1,7 @@
 // velt/net (internal): reading and writing a socket on the reactor of the executor in Velt
 // (#2649 step 2, std/net/tcp_sched.velt), with the runtime functions' results: `tryRead` and
-// `tryWrite` straight between the caller's bytes and the socket; `readable`, `drained` and a
-// `write`'s end as waits on the reactor (std/lang/hooks/sched_io_wait.velt); `writeLater`'s bytes
+// `tryWrite` straight between the caller's bytes and the socket; `readable` as a wait on the
+// reactor (std/lang/hooks/sched_io_wait.velt; a `write` and `drained`: fd_write.velt); `writeLater`'s bytes
 // in the stream's buffer, sent when the poll ends (std/lang/hooks/sched_io_write.velt). Each
 // operation holds the source's lock (`tb.enter`, `tb.leave`) while it touches it, never across
 // an `await`: a task on another worker, or the reactor delivering the socket's events, may use
@@ -11,7 +11,7 @@ import { IoResult } from "velt/native/result";
 import { IoStatus } from "velt/native/status";
 import { arrayTruncate, promiseAt, strByteLen } from "velt/lang/intrinsics";
 import { Ptr } from "velt/ffi/ptr";
-import { utf8DecodeLossy, utf8Encode } from "velt/encoding/utf8";
+import { utf8DecodeLossy } from "velt/encoding/utf8";
 import { bcopy$text, read$net, recv$net, shutdown$net } from "#net-calls";
 import * as r from "#reactor";
 import * as bd from "velt/lang/hooks/sched_budget";
@@ -24,7 +24,7 @@ import * as wa from "velt/lang/hooks/sched_io_waiter";
 import * as wr from "velt/lang/hooks/sched_io_write";
 import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
 import { readReady, readyNow } from "velt/net/fd_ready";
-import { pairPeer, peerGone } from "velt/net/fd_pair";
+import { pairPeer, peerGone, relink } from "velt/net/fd_pair";
 import { incompleteTail } from "velt/net/fd_utf8";
 import * as wk from "velt/lang/hooks/sched_wake";
 
@@ -43,7 +43,7 @@ export function addressOf(data: u8[], at: u64): usize {
 }
 
 /** The state of stream `s` (locked, or 0) before an operation: closed, aborted, failed, or fine. */
-function check(s: usize): IoStatus {
+export function check(s: usize): IoStatus {
   if (s === 0) {
     return closed();
   }
@@ -55,7 +55,7 @@ function check(s: usize): IoStatus {
 }
 
 /** The state of the stream of handle `h` now (`check` under its lock). */
-function checkNow(h: u64): IoStatus {
+export function checkNow(h: u64): IoStatus {
   const s = tb.enter(h);
   const st = check(s);
   if (s !== 0) {
@@ -70,7 +70,7 @@ function checkNow(h: u64): IoStatus {
  * socket writes). Nothing to do with one worker and no monitor; a lazy worker 0 (`E_LAZY`) does
  * it too, as the monitor may move the peer to a spare while this poll runs on.
  */
-function handOff(): void {
+export function handOff(): void {
   const w = t.here();
   if (w !== 0 && (m.ld32(w + t.E_MODE) !== 0 || m.ld(w + t.E_LAZY) !== 0)) {
     wk.publish(w);
@@ -81,18 +81,6 @@ function handOff(): void {
 async function waitOn(h: u64, kind: u32, arg: u64, deadline: u64): Promise<void> {
   // SAFETY: `waitFor` makes a heap future, given up to the promise.
   await unsafe { promiseAt<void>(wt.waitFor(h, kind, arg, deadline)) };
-}
-
-/**
- * Waits on the source of `h` until the bytes a `K_WRITTEN` or `K_DRAINED` wait with `arg` is for
- * are out, then its state: fine when they went out before a close of the stream (another task's,
- * while this one had yet to run again), as a Node write's callback that completed before a
- * `destroy()`.
- */
-async function waitOut(h: u64, kind: u32, arg: u64): Promise<IoStatus> {
-  // SAFETY: `waitFor` makes a heap future, given up to the promise; its result is a bool.
-  const out = await unsafe { promiseAt<bool>(wt.waitFor(h, kind, arg, 0)) };
-  return out && tb.lookup(h) === 0 ? ok() : checkNow(h);
 }
 
 /** Reads into `data[start..end]` now: the count, 0 at the end, -1 when nothing has arrived. */
@@ -294,43 +282,6 @@ export function tryWriteRange(h: u64, data: u8[], start: u64, end: u64): u64 {
   return n;
 }
 
-/** Resolves once every byte of `data[start..end]` is sent, after the bytes buffered before. */
-export async function writeRange(h: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {
-  handOff();
-  const s = tb.enter(h);
-  const st = check(s);
-  if (st.code !== 0 || start >= end) {
-    if (s !== 0) {
-      tb.leave(s);
-    }
-    return st;
-  }
-  const p = addressOf(data, start);
-  const n = (end - start) as usize;
-  let done: usize = 0;
-  if (m.ld(s + io.S_LEN) === 0 && (m.ld32(s + io.S_READY) & io.WRITE) !== 0) {
-    done = wr.sendNow(s, p, n);
-    if (m.ld32(s + io.S_ERR) !== 0 || done === n) {
-      const after = check(s);
-      tb.leave(s);
-      return after;
-    }
-  }
-  wr.append(s, p + done, n - done);
-  if ((m.ld32(s + io.S_READY) & io.WRITE) !== 0) {
-    io.due(s);
-  }
-  const queued = m.ld(s + io.S_QUEUED) as u64;
-  tb.leave(s);
-  return await waitOut(h, io.K_WRITTEN, queued);
-}
-
-/** `write` of a string: its UTF-8. */
-export async function writeText(h: u64, data: string): Promise<IoStatus> {
-  const bytes = utf8Encode(data);
-  return await writeRange(h, bytes, 0, bytes.length as u64);
-}
-
 /** Queues `data[start..end]` to be sent when the poll ends: the bytes still to send. */
 export function writeLaterRange(h: u64, data: u8[], start: u64, end: u64): IoResult<u64> {
   const s = tb.enter(h);
@@ -375,21 +326,6 @@ export function writeLaterText(h: u64, data: string): IoResult<u64> {
   return value(left);
 }
 
-/** Resolves once at most `max` buffered bytes are still to send. */
-export async function drained(h: u64, max: u64): Promise<IoStatus> {
-  const s = tb.enter(h);
-  const st = check(s);
-  if (st.code !== 0) {
-    if (s !== 0) {
-      tb.leave(s);
-    }
-    return st;
-  }
-  const done = wt.satisfied(s, io.K_DRAINED, max as usize);
-  tb.leave(s);
-  return done ? checkNow(h) : await waitOut(h, io.K_DRAINED, max);
-}
-
 /** Half-close once the buffered bytes are sent. */
 export function shutdown(h: u64): IoStatus {
   handOff();
@@ -427,8 +363,10 @@ export function abort(h: u64): void {
 }
 
 /**
- * Releases the handle; the socket closes once its buffered bytes are sent. A `streamPair` end's
- * other end can't send to it from now on (`peerGone`).
+ * Releases the handle; the socket closes once its buffered bytes are sent, as Node's `end()`: a
+ * `write` or `drained` waiting for them goes on waiting and succeeds once they are out
+ * (sched_io_waiter.velt `wakeReady`). A `streamPair` end's other end can't send to it from now on
+ * (`peerGone`).
  */
 export function close(h: u64): void {
   handOff();
@@ -438,8 +376,10 @@ export function close(h: u64): void {
   }
   const peer = pairPeer(s);
   tb.forget(h);
-  wa.wakeAll(s);
+  const left = peer !== 0 && m.ld(s + io.S_LEN) !== 0 ? tb.handleOf(s) : 0;
+  wa.wakeReady(s);
   wr.endSource(s, true);
   tb.leave(s);
   peerGone(peer);
+  relink(peer, h, left);
 }
