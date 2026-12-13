@@ -4,10 +4,12 @@
 // at once, and native code completes the call later, through velt.h (_native.velt plays the C
 // side). Here `_beginthread` is the C function: the thread it starts gets the completion as its
 // argument and completes the call with a number, nothing, a string and bytes it allocated with
-// `velt_alloc` (adopted), a failure (an `IoError`), text that is not UTF-8 (the promise fails), and
+// `velt_alloc` (copied out, its block freed), a failure (an `IoError`), text that is not UTF-8 (the promise fails), and
 // for a call nothing awaits any more (a race's loser, which still runs), a result that is freed.
 // `qsort_s` completes its call on the calling thread, inside the call (its comparison).
-// thread_unix.velt is this program on the C library of macOS and Linux.
+// crates/veltc/tests/c_completion.rs has this from C on every system (a C library of macOS
+// or Linux has no `void` function that starts a thread, which a completion's C function
+// must be).
 import { CFunction, Completion, Ptr } from "velt/ffi";
 import * as native from "./_native";
 

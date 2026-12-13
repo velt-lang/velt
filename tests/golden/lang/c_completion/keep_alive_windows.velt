@@ -4,7 +4,9 @@
 // does: `main` returns before the C thread completes the call, and its continuation still runs.
 // The thread completes it after 0.3 s of its clock, so a process that ended with `main` would
 // end before it.
-// keep_alive_unix.velt is this program on the C library of macOS and Linux.
+// crates/veltc/tests/c_completion.rs has this from C on every system (a C library of macOS
+// or Linux has no `void` function that starts a thread, which a completion's C function
+// must be).
 import { CFunction, Completion, Ptr } from "velt/ffi";
 import * as native from "./_native";
 
