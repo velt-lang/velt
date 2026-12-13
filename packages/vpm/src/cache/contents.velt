@@ -14,6 +14,7 @@ import {
   LEGACY_MANIFEST_FILE,
   MANIFEST_FILE,
   OLD_MANIFEST_FILE,
+  packArchive,
   readManifest,
   SRC_DIR,
 } from "registry-core";
@@ -93,14 +94,27 @@ export function readFiles(root: string, files: string[]): ArchiveEntry[] throws 
   return entries;
 }
 
+/** The content checksum (`sha256:<hex>`) of `entries`. */
+export function checksumOf(entries: ArchiveEntry[]): string throws VpmError {
+  try {
+    return contentChecksum(entries);
+  } catch (e) {
+    throw new VpmError(e.message);
+  }
+}
+
+/** The archive of `entries`. */
+export function pack(entries: ArchiveEntry[]): u8[] throws VpmError {
+  try {
+    return packArchive(entries);
+  } catch (e) {
+    throw new VpmError(e.message);
+  }
+}
+
 /** The content checksum (`sha256:<hex>`) of the package at `root`. */
 export function packageChecksum(root: string): string throws VpmError {
-  const files = readFiles(root, listFiles(root));
-  try {
-    return contentChecksum(files);
-  } catch (e) {
-    throw new VpmError(`cannot hash \`${root}\`: ${e.message}`);
-  }
+  return checksumOf(readFiles(root, listFiles(root)));
 }
 
 /** Copies the files of the package at `from` to the directory `to`, which is made. */

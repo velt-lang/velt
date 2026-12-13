@@ -45,11 +45,7 @@ export function writeTree(tree: Tree, dest: string, options: WriteOptions = {}):
   try {
     writeInto(tree, staging, options.links ?? NATIVE_LINKS);
     options.ready?.(staging);
-    if (there) {
-      replace(staging, dest);
-    } else {
-      move(staging, dest);
-    }
+    moveInto(staging, dest);
   } catch (e) {
     removeTree(staging);
     throw e;
@@ -66,7 +62,16 @@ function isThere(path: string): bool {
   }
 }
 
-function replace(staging: string, dest: string): void {
+/** Renames the directory `staging` to `dest`, what is there moved aside first and then removed. */
+export function moveInto(staging: string, dest: string): void throws ExtractError {
+  if (isThere(dest)) {
+    replace(staging, dest);
+  } else {
+    move(staging, dest);
+  }
+}
+
+function replace(staging: string, dest: string): void throws ExtractError {
   const aside = `${staging}.old`;
   move(dest, aside);
   try {
@@ -117,7 +122,7 @@ export function writeInto(tree: Tree, root: string, links: Links): void throws E
 }
 
 /** Writes a file that must not exist yet (never through a link that is already there). */
-function writeNew(path: string, bytes: u8[]): void {
+export function writeNew(path: string, bytes: u8[]): void {
   const fd = openSync(path, "wx");
   try {
     let at: usize = 0;
