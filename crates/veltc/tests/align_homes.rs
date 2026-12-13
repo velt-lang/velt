@@ -176,7 +176,7 @@ fn a_generator_object_and_a_channel_slot_are_laid_out_for_the_alignment() {
     );
     assert!(
         (vir.lines()).any(|l| {
-            (l.contains("velt_rt_free(") || l.contains("N8heapFree(")) && l.contains(", 32_u64)")
+            (l.contains("velt_heap_free(") || l.contains("N8heapFree(")) && l.contains(", 32_u64)")
         }),
         "the generator object is not freed with its block's alignment in:\n{vir}"
     );
@@ -199,7 +199,7 @@ struct Placement {
 }
 
 /// Every allocation aligned beyond 8 whose block is then written as a generator object
-/// (`agg#K <name> generator … { …, agg#S@<state offset> }`): `_b = call … velt_rt_alloc(n, align)`
+/// (`agg#K <name> generator … { …, agg#S@<state offset> }`): `_b = call … velt_heap_alloc(n, align)`
 /// (std's `heapAlloc(n, align)` in a build with the heap hooks, driver/heap_hooks.rs),
 /// `_o = ptradd _b, lead`, then `ptradd _o, -8` for a count, and `(*_x as agg#K)` stores.
 fn generator_placements(vir: &str) -> Vec<Placement> {
@@ -216,7 +216,7 @@ fn generator_placements(vir: &str) -> Vec<Placement> {
     let mut out = vec![];
     for (i, l) in lines.iter().enumerate() {
         let alloc = |call: &str| l.split(call).nth(1);
-        let Some(args) = alloc("velt_rt_alloc(").or_else(|| alloc("N9heapAlloc(")) else {
+        let Some(args) = alloc("velt_heap_alloc(").or_else(|| alloc("N9heapAlloc(")) else {
             continue;
         };
         let Some(align) = (args.split(", ").nth(1))

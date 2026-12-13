@@ -56,7 +56,7 @@ const DESC = new Atomic<u64>(0);
 const BLOCK = new Atomic<u64>(0);
 const READY = new Atomic<u64>(0);
 
-/** `velt_rt_module_state`: the block, to reach slot `slot` of the program's descriptor `desc`. */
+/** `velt_module_state`: the block, to reach slot `slot` of the program's descriptor `desc`. */
 export function state(desc: usize, slot: u64): usize {
   if (HELD.get() < IN_POLL) {
     take(t.here());
@@ -91,7 +91,7 @@ function keep(desc: usize, p: usize, n: u64): void {
   DESC.store(desc as u64, "release");
 }
 
-/** `velt_rt_module_block`: the block without the slot check (the root file's `main`). */
+/** `velt_module_block`: the block without the slot check (the root file's `main`). */
 export function block(desc: usize): usize {
   if (HELD.get() < IN_POLL) {
     take(t.here());
@@ -105,7 +105,7 @@ export function block(desc: usize): usize {
   return p;
 }
 
-/** `velt_rt_module_ready`: the slots of `state` below `n` are initialized. */
+/** `velt_module_ready`: the slots of `state` below `n` are initialized. */
 export function ready(state: usize, n: u64): void {
   hookCall("module_ready", state, n);
   if (BLOCK.load("relaxed") as usize === state && DESC.load("relaxed") !== 0) {

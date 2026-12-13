@@ -1,6 +1,6 @@
 //! Which builds allocate with a C allocator directly, through std's hooks
 //! (`velt_vir::LowerOptions::heap_hooks`, std/lang/hooks/heap.velt, #2196), rather than through
-//! the runtime's allocator (`velt_rt_alloc`/`velt_rt_free`).
+//! the runtime's allocator (`velt_heap_alloc`/`velt_heap_free`).
 //!
 //! Every WebAssembly build, WASI's or a JS host's, debug or release: wasi-libc's `malloc`, which
 //! neither checks nor counts blocks. It has no other allocator.
@@ -106,7 +106,7 @@ mod tests {
         let mut sess = crate::driver::Session::new();
         let program = crate::driver::compile_for_jit(&mut sess, &opts)
             .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()));
-        let runtime = ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"];
+        let runtime = ["velt_heap_alloc", "velt_heap_realloc", "velt_heap_free"];
         for f in &program.funcs {
             for b in &f.blocks {
                 if let Terminator::Call {

@@ -6,8 +6,8 @@ use super::{Construct, Receiver, Sig};
 
 /// One hook: its entry name, its module's canonical path, its name there, its signature, whether
 /// lowering calls it, whether lowering may find it missing and fall back to the runtime
-/// (`fallback`), whether a build may call a prebuilt object of its module instead (`prebuilt`),
-/// the runtime externs it replaces and the benchmark that measures it.
+/// (`fallback`), whether a build may call a prebuilt object of its module instead (`prebuilt`)
+/// and the benchmark that measures it.
 #[derive(Clone, Copy, Debug)]
 pub struct Hook {
     /// The entry's name (`f64_to_string`).
@@ -21,13 +21,6 @@ pub struct Hook {
     pub sig: Sig,
     /// Lowering, the optimizer or a backend calls it by name.
     pub lowered: bool,
-    /// The runtime externs (`velt_rt_*`) whose job this hook does: the compiler must call the
-    /// hook, not the extern, for the feature the hook implements (`velt_common`'s test
-    /// `hook_replaces.rs` lists every place left that still names one, #2197). An extern the
-    /// hook only wraps is not listed. A hook may also call an extern it
-    /// replaces for some of its inputs: what counts is that the compiler no longer calls it in
-    /// the hook's place.
-    pub replaces: &'static [&'static str],
     /// Lowering does without it when the program doesn't load its module or sema left it
     /// unchecked (its module loaded without it is an internal error, `velt_vir` std_defs.rs). It
     /// is one of [`super::ON_DEMAND_FLOAT`], whose place `number_text` / `number_push` take, or of
@@ -84,14 +77,13 @@ impl Hook {
 }
 
 /// An entry is `name => module, "item", sig(…)` (or `class`, `decorator`), then optional flags
-/// after commas, in any order: `lowered`, `fallback`, `prebuilt`, `replaces("velt_rt_…", …)`,
-/// `bench("row")`, `constructs(TextInt, …)` and `method(Str)` (the fields of [`Hook`]).
+/// after commas, in any order: `lowered`, `fallback`, `prebuilt`, `bench("row")`,
+/// `constructs(TextInt, …)` and `method(Str)` (the fields of [`Hook`]).
 macro_rules! hooks {
     // Each flag is one of these (an unknown one fails here).
     (@flag lowered) => {};
     (@flag fallback) => {};
     (@flag prebuilt) => {};
-    (@flag replaces) => {};
     (@flag bench) => {};
     (@flag constructs) => {};
     (@flag method) => {};
@@ -104,9 +96,6 @@ macro_rules! hooks {
     (@prebuilt) => { false };
     (@prebuilt prebuilt $($rest:tt)*) => { true };
     (@prebuilt $skip:tt $($rest:tt)*) => { hooks!(@prebuilt $($rest)*) };
-    (@replaces) => { &[] };
-    (@replaces replaces ($($r:literal),* $(,)?) $($rest:tt)*) => { &[$($r),*] };
-    (@replaces $skip:tt $($rest:tt)*) => { hooks!(@replaces $($rest)*) };
     (@bench) => { None };
     (@bench bench ($b:literal) $($rest:tt)*) => { Some($b) };
     (@bench $skip:tt $($rest:tt)*) => { hooks!(@bench $($rest)*) };
@@ -152,7 +141,6 @@ macro_rules! hooks {
             sig: $crate::hook_sig!($kind $(($($sig)*))?),
             lowered: hooks!(@lowered $($flag $(($($arg)*))?)*),
             fallback: hooks!(@fallback $($flag $(($($arg)*))?)*),
-            replaces: hooks!(@replaces $($flag $(($($arg)*))?)*),
             bench: hooks!(@bench $($flag $(($($arg)*))?)*),
             constructs: hooks!(@constructs $($flag $(($($arg)*))?)*),
             prebuilt: hooks!(@prebuilt $($flag $(($($arg)*))?)*),

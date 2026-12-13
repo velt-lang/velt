@@ -1,7 +1,7 @@
 //! Module state lookups once per function call (#1571).
 //!
 //! Every access to a module-level `let` asks the runtime for the module state block,
-//! `velt_rt_module_state(&DESC, slot)` (rt_abi.md "Module state"): it takes the module lock unless
+//! `velt_module_state(&DESC, slot)` (rt_abi.md "Module state"): it takes the module lock unless
 //! the thread holds it, finds the block and checks that `slot` is initialized. That is a call
 //! with two thread-local lookups, opaque to the backends, at every read and write, so a loop over
 //! module state does it each iteration.
@@ -15,7 +15,7 @@
 //!
 //! So this pass gives a function two locals per descriptor, `checked` (slots below it were
 //! checked in this call; 0 on entry) and `block`, and turns each call into
-//! `if checked <= slot { block = velt_rt_module_state(&DESC, slot); checked = slot + 1 }`
+//! `if checked <= slot { block = velt_module_state(&DESC, slot); checked = slot + 1 }`
 //! followed by a copy of `block`. The first access asks the runtime as before (an uninitialized
 //! slot still stops with its `ReferenceError` at the same point); later ones, in loops too, are a
 //! compare and a predictable branch. `velt_rt_block_on` (on a JS host `velt_rt_host_main`, which
@@ -73,7 +73,7 @@ impl Lookups {
                 .map(|i| FuncId(i as u32))
         };
         Lookups {
-            state: ext("velt_rt_module_state"),
+            state: ext("velt_module_state"),
             state_entry: ext(&velt_common::std_hooks::prebuilt::symbol(
                 &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::module_state],
             )),
@@ -91,7 +91,7 @@ impl Lookups {
     }
 }
 
-/// One `velt_rt_module_state(desc, slot)` call (or std's hook for it): its block, descriptor,
+/// One `velt_module_state(desc, slot)` call (or std's hook for it): its block, descriptor,
 /// slot, destination and the destination's type.
 struct Site {
     block: usize,

@@ -1,6 +1,6 @@
 //! A module constant made by `new Atomic<T>(literal)` is a word in the program's data (velt_vir
 //! `lower/static_atomic.rs`): its uses reach no module state, so they never take the module lock
-//! (rt_abi.md `velt_rt_module_state`), which would serialize every task that uses the atomic.
+//! (rt_abi.md `velt_module_state`), which would serialize every task that uses the atomic.
 
 use std::path::Path;
 

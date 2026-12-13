@@ -209,7 +209,7 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 - `VELT_RC_STATS=1` with a **debug** `velt` prints one line to stderr at exit,
   `rc stats: retain=<n> release=<n> alloc=<n> free=<n> blocks=<allocated>/<freed>`
   (retain = increments, release = decrements of shared buffers, alloc/free = heap string
-  buffers, blocks = every non-empty `velt_rt_alloc`/`velt_rt_free` and array buffer handed over).
+  buffers, blocks = every non-empty `velt_heap_alloc`/`velt_heap_free` and array buffer handed over).
   A release `velt` compiles the counters out; to count optimized code, build the program with a
   debug `velt` and `--release`.
 - `VELT_STDOUT_STATS=1` prints `stdout stats: writes=<n>` to stderr at exit, in any build of a
@@ -229,7 +229,7 @@ A number has no text here: an integer's is std's `intText` / `uintText` (velt/la
 ## Counted objects
 Compiled code only (no runtime functions): values the program shares
 ([design/semantics.md](../design/semantics.md#which-types-are-counted)) live in heap blocks
-`[count: u64][value]` allocated with `velt_rt_alloc(8 + size, 8)`; the value pointer is the
+`[count: u64][value]` allocated with `velt_heap_alloc(8 + size, 8)`; the value pointer is the
 block address + 8, so it is also what a borrow of the value passes (`T*`). Counts are plain
 (non-atomic) — counted objects never cross threads — and are updated inline. The runtime only
 ever sees values in their unboxed layout: an extern parameter or result whose type holds boxed
@@ -850,9 +850,9 @@ struct ModuleDesc {
   void (*rest)(void *state); /* the root file's slots, or NULL */
 };
 /* no runtime defines these any more (velt_rt_wasm did, #2196 9c): */
-void *velt_rt_module_state(const struct ModuleDesc *desc, uint64_t slot);
-void *velt_rt_module_block(const struct ModuleDesc *desc);
-void velt_rt_module_ready(void *state, uint64_t n);
+void *velt_module_state(const struct ModuleDesc *desc, uint64_t slot);
+void *velt_module_block(const struct ModuleDesc *desc);
+void velt_module_ready(void *state, uint64_t n);
 ```
 
 On native targets the three are std's hooks instead (#2196 9c; no runtime entry): the executor
@@ -872,11 +872,11 @@ state: the executor's lock reaches them by role (`hookCall`), never by import, s
 one copy, the object's or the loaded module's. velt_opt's pass (#1571) knows the entry point
 `velt_hook_module_state` as it knows the hooks.
 
-`velt_rt_module_state` returns the process's module state block, for an access to slot `slot`:
+`velt_module_state` returns the process's module state block, for an access to slot `slot`:
 allocated zeroed with `size`/`align` and filled by `init` on the first call (the block is current
-while `init` runs). `init` calls `velt_rt_module_ready(state, i + 1)` after it stored slot `i`
+while `init` runs). `init` calls `velt_module_ready(state, i + 1)` after it stored slot `i`
 (`u64::MAX` after the last slot); it stops before the root file's slots, which the root file's
-`main` initializes where its statements reach them, on the block `velt_rt_module_block` returns
+`main` initializes where its statements reach them, on the block `velt_module_block` returns
 (the same block, allocated and initialized the same way, without the slot check). An access to a
 slot whose initializer has not run yet (through a function an earlier initializer or statement
 calls) prints `Uncaught ReferenceError: Cannot access '<name>' before initialization` and exits
@@ -912,7 +912,7 @@ their `Mutex` only waits for them to finish. A catching poll that a panic ends g
 callback took (std/task/catch_sched.velt).
 
 Within one call of a compiled function (until the poll ends, or until `main`'s root starts or
-`main` returns), a successful `velt_rt_module_state(desc, s)` stays valid for every slot `<= s`:
+`main` returns), a successful `velt_module_state(desc, s)` stays valid for every slot `<= s`:
 the same block, still initialized up to `s`, with the lock still held. The compiler reuses it
 instead of calling again (`velt_opt` `module_state`), so a runtime change must keep this.
 
@@ -957,8 +957,8 @@ frees a buffer's table with the buffer and bumps the epoch when it frees or move
   there), is 0 (none), 1 (no table, but a thread remembers a position in a slice of the buffer, so
   freeing it bumps the epoch) or a table's address.
 - **Table.** `[len: u64][cap: u64][prev: u64][entries: u32 × cap]` on every target (`prev` an
-  address, or 0), allocated with `velt_rt_alloc(size, 8)` (std's `rawAlloc`) and freed with
-  `velt_rt_free`. Entry `k` is the byte offset of unit `k × 64`, with bit 31 set when that unit is
+  address, or 0), allocated with `velt_heap_alloc(size, 8)` (std's `rawAlloc`) and freed with
+  `velt_heap_free`. Entry `k` is the byte offset of unit `k × 64`, with bit 31 set when that unit is
   the second half of the 4-byte sequence there; entry 0 is 0.
 - **Publishing.** Entries below `len` never change. A writer stores an entry (relaxed) before `len`
   covers it, raising `len` with an atomic `max` (release); a reader loads `len` (acquire) first. A
@@ -976,10 +976,9 @@ frees a buffer's table with the buffer and bumps the epoch when it frees or move
 An array (`{ data, len, cap }`) holds at most `MAX_ARRAY_LEN` = 2^52 - 1 elements, and its buffer at
 most 2^52 - 1 bytes (`cap * size(T)`), so a byte size never wraps. Generated code checks it where it
 chooses a length (`velt_vir` `lower/array`: `with_capacity`, `reserve`, an array adopted from native
-code, and the growth of an array of zero-sized elements); `velt_rt_realloc`, which generated code
-calls only to grow an array, refuses a `new_size` past it (`velt_rt_alloc` does not check: it is on
-every `new`); the runtime checks the length in `VeltBytes::from_vec` before handing a Rust `Vec`
-over. Past it, both stop with `panic:
+code, and the growth of an array of zero-sized elements); `velt_heap_realloc`, which generated code
+calls only to grow an array, refuses a `new_size` past it (`velt_heap_alloc` does not check: it is on
+every `new`). Past it, it stops with `panic:
 RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and its elements at most
 2^52 - 1 bytes` (exit code 101). Optimizations may rely on it: `velt_opt`'s `numrep` takes an
 array's `len` to be at most 2^53 - 3 (all an index running to `len` inclusive needs). A typed
@@ -987,8 +986,8 @@ array's byte length is below 2^52 for the same reason (its buffer is a `u8[]`).
 `Buffer.alloc(n)` and `allocUnsafe(n)` (std/lang/bytes/raw.velt) allocate through generated code's
 array allocation (`Buffer.alloc` through `arrayZeroed`, hir_encodings.md), which checks `n` against
 the limit too. A buffer within the limit that the target cannot allocate is out of memory
-(`velt_rt_alloc` above), never a smaller block: on wasm32 a byte size past 2^31 - 1 stops the
-program there or in `velt_rt_realloc` (and std checks it before allocating, `#bytes-limit`).
+(`velt_heap_alloc` above), never a smaller block: on wasm32 a byte size past 2^31 - 1 stops the
+program there or in `velt_heap_realloc` (and std checks it before allocating, `#bytes-limit`).
 
 `cap` read as an `i64` says whose the buffer is: positive, a capacity in elements of a buffer the
 array owns; 0, no buffer or memory the array does not own (a constant table, std's `addressArray`);
@@ -1181,9 +1180,9 @@ known whole number where the program has `intWrite`, else `wholeNumberWrite`).
 ## Memory
 | Symbol | Signature | Defined by |
 |---|---|---|
-| `velt_rt_alloc` | `(uint64_t size, uint64_t align) -> void*` — never null for size > 0: a request it cannot satisfy stops the program with `panic: memory allocation of <size> bytes failed` (exit code 101), as does `velt_rt_realloc`. On a 32-bit target (wasm32) a size past `isize::MAX` is such a request: the 64-bit size is never truncated | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
-| `velt_rt_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
-| `velt_rt_free` | `(void* p, uint64_t size, uint64_t align)` | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
+| `velt_heap_alloc` | `(uint64_t size, uint64_t align) -> void*` — never null for size > 0: a request it cannot satisfy stops the program with `panic: memory allocation of <size> bytes failed` (exit code 101), as does `velt_heap_realloc`. On a 32-bit target (wasm32) a size past `isize::MAX` is such a request: the 64-bit size is never truncated | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
+| `velt_heap_realloc` | `(void* p, uint64_t old_size, uint64_t align, uint64_t new_size) -> void*` | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
+| `velt_heap_free` | `(void* p, uint64_t size, uint64_t align)` | No runtime defines it: `velt_opt`'s `heap_calls` turns every call into std's hook (below) |
 
 In every build for a native target, debug or release, and under the `velt dev` JIT, every allocation, growth and free calls mimalloc directly: the optimizer's last step (`velt_opt` `heap_calls`) turns each call of the three
 functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc`, `heapRealloc`,
@@ -1193,7 +1192,7 @@ size of 0 gives `align` back and its free does nothing, an alignment of 8 or les
 function, and growth past the array length limit or a request mimalloc refuses stops the program
 with the runtime's message and exit code (through `flushForExit`, `writeStr` and `processExit`, not a
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
-calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates).
+calls `velt_heap_realloc` for an empty buffer too (an old size of 0 allocates).
 
 A debug `velt`'s builds take std's checking variant of the hooks instead
 (std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
@@ -1217,7 +1216,7 @@ A size past 2^31 - 1 is refused there and stops the program as above.
 
 An allocation of a constant size and a free call the hook itself, inlined. An allocation of a
 run-time size (an array buffer) and growth call a wrapper of the hook instead, `velt.heap.alloc`
-and `velt.heap.realloc`: internal functions with `velt_rt_alloc`'s and `velt_rt_realloc`'s
+and `velt.heap.realloc`: internal functions with `velt_heap_alloc`'s and `velt_heap_realloc`'s
 signatures and contracts, whose bodies are the hook. velt_codegen_llvm gives the wrappers'
 definitions and declarations the attributes it gives the runtime's two declarations, and keeps them
 out of line (`noinline`), so to the loops that fill or grow an array they are the same call (with
@@ -1226,9 +1225,9 @@ which later passes and backends must keep:
 
 | Function | Result | Parameters | Function attributes |
 |---|---|---|---|
-| `velt_rt_alloc`, `velt.heap.alloc` | `noalias noundef` | `align`: `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
-| `velt_rt_realloc`, `velt.heap.realloc` | `noalias noundef` | `p`: `allocptr`; `align`: `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
-| `velt_rt_free` | | `p`: `allocptr` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
+| `velt_heap_alloc`, `velt.heap.alloc` | `noalias noundef` | `align`: `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `velt_heap_realloc`, `velt.heap.realloc` | `noalias noundef` | `p`: `allocptr`; `align`: `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `velt_heap_free` | | `p`: `allocptr` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
 | `mi_malloc`, `mi_malloc_aligned` | `noalias` | | `nounwind memory(inaccessiblemem: readwrite)` |
 | `mi_realloc`, `mi_realloc_aligned`, `mi_free` | | | `nounwind memory(argmem: readwrite, inaccessiblemem: readwrite)` |
 

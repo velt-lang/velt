@@ -13,7 +13,6 @@ use velt_vir::vir::Program;
 /// runtime function counts as outside, so one added later is safe until it is listed here.
 const PURE_RUNTIME: &[&str] = &[
     "all",
-    "alloc",
     "any",
     "array",
     "await",
@@ -47,7 +46,6 @@ const PURE_RUNTIME: &[&str] = &[
     "proxy",
     "race",
     "rc",
-    "realloc",
     // Reading rows by column from a `RowSource` written in Velt.
     "rows",
     "rwlock",
@@ -174,11 +172,14 @@ const DESCRIPTOR_C: &[&str] = &[
     "NtCreateFile",
 ];
 
-/// Velt's own functions besides the runtime's that touch nothing outside: SIMD, the math and
-/// field operations, the executor's (`velt_sched_*`), atomics, thread-local storage, CPU feature
-/// checks and catching a Velt panic (with the underscore, and no `__`: a C library's function may
-/// be called `velt_simdjson__parse` or `velt_atomic_ops__cas`).
+/// Velt's own functions besides the runtime's that touch nothing outside: the allocator
+/// (`velt_heap_*`), a module's state (`velt_module_*`), SIMD, the math and field operations, the
+/// executor's (`velt_sched_*`), atomics, thread-local storage, CPU feature checks and catching a
+/// Velt panic (with the underscore, and no `__`: a C library's function may be called
+/// `velt_simdjson__parse` or `velt_atomic_ops__cas`).
 const PURE_OWN: &[&str] = &[
+    "velt_heap_",
+    "velt_module_",
     "velt_simd_",
     "velt_math_",
     "velt_sched_",
@@ -734,7 +735,11 @@ mod tests {
         for inside in [
             "velt_sched_timer_new",
             "velt_rt_json_parse",
-            "velt_rt_alloc",
+            "velt_heap_alloc",
+            "velt_heap_realloc",
+            "velt_heap_free",
+            "velt_module_state",
+            "velt_module_block",
             "mi_malloc",
             "mi_free",
             "velt_rt_signal_new",

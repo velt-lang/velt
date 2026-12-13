@@ -490,11 +490,11 @@ pub enum Intrinsic {
     /// std only: `promiseAt<T>(f: usize) -> Promise<T>`: the heap future at `f`, owned. Additive.
     PromiseAt,
     /// std only: `rawAlloc(n: usize) -> usize`: `n` bytes (aligned to 8) from the allocator
-    /// generated code uses (`velt_rt_alloc`), on every target. Additive.
+    /// generated code uses (`velt_heap_alloc`), on every target. Additive.
     RawAlloc,
-    /// std only: `rawFree(p: usize, n: usize)`: `velt_rt_free` of a `rawAlloc(n)` result. Additive.
+    /// std only: `rawFree(p: usize, n: usize)`: `velt_heap_free` of a `rawAlloc(n)` result. Additive.
     RawFree,
-    /// std only, unsafe: `rawRealloc(p, old, n: usize) -> usize`: `velt_rt_realloc`. Additive.
+    /// std only, unsafe: `rawRealloc(p, old, n: usize) -> usize`: `velt_heap_realloc`. Additive.
     RawRealloc,
     /// `(s, i: u64)` → u8: byte `i` of the UTF-8 bytes of `s`, unchecked (std checks the range
     /// against `StrByteLen`). The bytes are read where the string keeps them.

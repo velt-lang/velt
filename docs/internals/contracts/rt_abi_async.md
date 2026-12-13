@@ -371,7 +371,7 @@ stored (§13.5).
 ### 2.2 Channels (`velt/sync`)
 
 `Channel<T>` (std/sync/channel.velt) is std code with no runtime functions. A channel is a
-handle struct around a `shared` core whose block is raw memory from `velt_rt_alloc` (the
+handle struct around a `shared` core whose block is raw memory from `velt_heap_alloc` (the
 std-only intrinsics `rawAlloc`/`rawFree`): the items in a ring, moved in and out with
 `slotStore`/`slotTake` under a spin lock (a sent value is transferred like a `spawn` argument by
 `slotTransfer` before the lock is taken, so a deep copy never runs under it), and the tasks
@@ -549,7 +549,7 @@ and returns the same `u64`, in argument lists, results and result slots alike.
 typedef struct { uint8_t* ptr; uint64_t len; uint64_t cap; } VeltBytes;     // a u8[] (Vec<u8>)
 typedef struct { VeltStr* ptr; uint64_t len; uint64_t cap; } VeltStrArray;  // Vec<VeltStr>
 ```
-Heap buffers come from the rt allocator (`velt_rt_alloc(cap, 1)` / `(cap*24, 8)`), so generated
+Heap buffers come from the rt allocator (`velt_heap_alloc(cap, 1)` / `(cap*24, 8)`), so generated
 code may adopt them as `u8[]` / `string[]` storage. `VeltBytes` is not a `VeltStr` (strings have
 their own forms); functions taking one never accept the other.
 

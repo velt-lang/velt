@@ -160,12 +160,12 @@ fn prose_and_editor_files_select_nothing() {
 fn a_pipeline_crate_runs_its_dependents_and_every_end_to_end_test() {
     let p = plan(&["crates/velt_sema/src/check.rs"]);
     assert!(!p.full && p.rust);
-    assert_eq!(p.packages, set(&["velt_common", "velt_lsp", "velt_sema"]));
+    assert_eq!(p.packages, set(&["velt_lsp", "velt_sema"]));
     assert_eq!(p.veltc, Veltc::All);
     assert_eq!(p.goldens, Goldens::All);
     assert_eq!(
         p.filterset().unwrap(),
-        "(package(velt_common) | package(velt_lsp) | package(velt_sema) | package(veltc)) - \
+        "(package(velt_lsp) | package(velt_sema) | package(veltc)) - \
          binary_id(veltc::golden) - binary_id(veltc::wasm_goldens)"
     );
 }
@@ -494,10 +494,7 @@ fn comment_only_changes_check_the_crate_alone_on_linux() {
     ];
     let p = Plan::for_changes(&graph(), &paths, &paths[..2].iter().cloned().collect());
     assert!(!p.full && p.rust);
-    assert_eq!(
-        p.packages,
-        set(&["velt_common", "velt_sema", "velt_support"])
-    );
+    assert_eq!(p.packages, set(&["velt_sema", "velt_support"]));
     assert_eq!(p.veltc, Veltc::Some(set(&["docs"])));
     assert_eq!(p.goldens, Goldens::None);
     assert!(!p.velt_fmt);
@@ -524,19 +521,39 @@ fn a_code_change_in_the_same_crate_outweighs_comment_only_files() {
     assert!(Plan::for_changes(&graph(), &tooling, &tooling.iter().cloned().collect()).full);
 }
 
+/// velt_opt and velt_codegen_llvm, whose tests build their programs with velt_opt's test
+/// builders (`SHARED_SOURCES`), with no dependency between them.
+fn shared_sources_graph() -> Graph {
+    let krate = |dir: &str| {
+        (
+            dir.to_string(),
+            format!("[package]\nname = \"{dir}\"\n\n[dependencies]\n"),
+        )
+    };
+    Graph::from_manifests(&[krate("velt_opt"), krate("velt_codegen_llvm")])
+}
+
 /// A comment edit in a crate whose sources another crate's tests read runs those tests too.
 #[test]
 fn a_comment_only_change_runs_the_tests_reading_the_sources() {
-    let paths = vec!["crates/velt_sema/src/check.rs".to_string()];
-    let p = Plan::for_changes(&graph(), &paths, &paths.iter().cloned().collect());
-    assert!(p.packages.contains("velt_common"), "{:?}", p.packages);
+    let paths = vec!["crates/velt_opt/src/lib.rs".to_string()];
+    let p = Plan::for_changes(
+        &shared_sources_graph(),
+        &paths,
+        &paths.iter().cloned().collect(),
+    );
+    assert!(p.packages.contains("velt_codegen_llvm"), "{:?}", p.packages);
     assert_eq!(p.goldens, Goldens::None);
 }
 
 #[test]
 fn crates_reading_other_crates_sources_run_with_them() {
+    let paths = vec!["crates/velt_opt/src/lib.rs".to_string()];
+    let p = Plan::for_paths(&shared_sources_graph(), &paths);
+    assert!(p.packages.contains("velt_codegen_llvm"), "{:?}", p.packages);
+    // No test of velt_common reads the compiler crates' sources.
     let p = plan(&["crates/velt_sema/src/check.rs"]);
-    assert!(p.packages.contains("velt_common"), "{:?}", p.packages);
+    assert!(!p.packages.contains("velt_common"), "{:?}", p.packages);
 }
 
 #[test]

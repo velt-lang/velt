@@ -32,7 +32,7 @@ bench/structs/run.sh --velt target/release/velt --velt-debug target/debug/velt -
 
 It checks that every version prints the same output, then prints the instructions each one
 executes (cachegrind, `VELT_THREADS=1`; counts repeat to within 0.1%) and the heap
-allocations (Velt: `velt_rt_alloc` calls counted by the debug runtime linked into the same
+allocations (Velt: `velt_heap_alloc` calls counted by the debug runtime linked into the same
 optimized program, `VELT_RC_STATS=1`; Rust: valgrind DHAT).
 
 ## Results

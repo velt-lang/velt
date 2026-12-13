@@ -89,7 +89,7 @@ fn main_allocates(p: &Program) -> bool {
 fn allocates(vir: &str) -> bool {
     let start = vir.find("_V4main(").expect("main in the VIR");
     let rest = &vir[start..];
-    rest[..rest.find("\n}\n").unwrap_or(rest.len())].contains("velt_rt_alloc")
+    rest[..rest.find("\n}\n").unwrap_or(rest.len())].contains("velt_heap_alloc")
 }
 
 #[test]

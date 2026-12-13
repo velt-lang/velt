@@ -96,8 +96,8 @@ macro_rules! with_module_hooks {
             sched_module_touch => lang_hooks_sched, "schedModuleTouch", sig(() -> void), lowered, prebuilt;
             /// The module lock around a `with`, `read` or `write` callback that may reach them:
             /// taken before the lock (whether it was) and given back after the unlock (workers).
-            sched_module_with => lang_hooks_sched, "schedModuleWith", sig(() -> u8), lowered, replaces("velt_rt_module_with"), prebuilt;
-            sched_module_with_end => lang_hooks_sched, "schedModuleWithEnd", sig((u8) -> void), lowered, replaces("velt_rt_module_with_end"), prebuilt;
+            sched_module_with => lang_hooks_sched, "schedModuleWith", sig(() -> u8), lowered, prebuilt;
+            sched_module_with_end => lang_hooks_sched, "schedModuleWithEnd", sig((u8) -> void), lowered, prebuilt;
         }
     };
 }

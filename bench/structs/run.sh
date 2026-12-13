@@ -15,7 +15,7 @@
 # repeats to within 0.1% from run to run, unlike wall time on a shared machine), of the best
 # wall-clock time of 3 interleaved runs (the only column for Node, whose JIT valgrind cannot
 # always run), and of the heap allocations: for
-# Velt the `velt_rt_alloc` calls (VELT_RC_STATS=1 `blocks=` plus heap string buffers `alloc=`,
+# Velt the `velt_heap_alloc` calls (VELT_RC_STATS=1 `blocks=` plus heap string buffers `alloc=`,
 # counted by std's counters in a debug `velt`'s build of the same optimized program), for Rust
 # the blocks valgrind's DHAT sees.
 # --velt: a release `velt` (default: build one); --velt-debug: a debug `velt`, whose programs
@@ -100,7 +100,7 @@ def grind(cmd):
     return int(m.group(1).replace(",", ""))
 def velt_blocks(exe):
     r = subprocess.run([exe], capture_output=True, text=True, env=dict(env, VELT_RC_STATS="1"))
-    # Heap blocks plus heap string buffers (`alloc=`): both are `velt_rt_alloc` calls.
+    # Heap blocks plus heap string buffers (`alloc=`): both are `velt_heap_alloc` calls.
     m = re.search(r"alloc=(\d+) .*blocks=(\d+)/", r.stderr)
     return int(m.group(1)) + int(m.group(2)) if m else None
 def rust_blocks(exe):
@@ -144,7 +144,7 @@ print("| workload | " + " | ".join(wcols) + " |")
 print("|---|" + "---:|" * len(wcols))
 for n, _, _, w in rows:
     print(f"| {n} | " + " | ".join(f"{w[k]:.0f}" if k in w else "–" for k in wcols) + " |")
-print("\nHeap blocks allocated (Velt: `velt_rt_alloc`, VELT_RC_STATS; Rust: DHAT):\n")
+print("\nHeap blocks allocated (Velt: `velt_heap_alloc`, VELT_RC_STATS; Rust: DHAT):\n")
 print("| workload | " + " | ".join(cols) + " |")
 print("|---|" + "---:|" * len(cols))
 for n, _, b, _ in rows:
