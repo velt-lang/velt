@@ -29,6 +29,8 @@ fn calls(vir: &str, name: &str) -> bool {
         .any(|l| !l.starts_with("fn#") && l.contains("call fn#") && l.contains(name))
 }
 
+/// An annotated `const`, no written cast: a written cast of a class instance may be a view of it
+/// in a program without proxies too (velt_sema `view_refusal.rs`, #4730).
 const CONVERSION: &str = "
 type Item = { name: string; price: number };
 
@@ -39,7 +41,7 @@ class Product {
 }
 
 function price(a: any): number {
-  const item = a as Item;
+  const item: Item = a;
   const back: any = item;
   return back === a ? item.price : 0;
 }
