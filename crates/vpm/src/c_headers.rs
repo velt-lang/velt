@@ -182,6 +182,23 @@ mod tests {
     }
 
     #[test]
+    fn a_library_s_includes_change_its_record_s_digest() {
+        let defines = [("X".to_string(), "1".to_string())];
+        // Without includes, the digest a record already holds: older records stay valid.
+        assert_eq!(compile_digest(&defines, &[]), defines_digest(&defines));
+        assert_eq!(compile_digest(&[], &[]), "");
+        let inc = ["native/inc".to_string()];
+        let one = compile_digest(&defines, &inc);
+        assert_ne!(one, defines_digest(&defines));
+        assert_ne!(compile_digest(&[], &inc), "");
+        assert_ne!(one, compile_digest(&defines, &["native/other".to_string()]));
+        let two = ["native/inc".to_string(), "native/x".to_string()];
+        let swapped = ["native/x".to_string(), "native/inc".to_string()];
+        assert_ne!(compile_digest(&defines, &two), compile_digest(&defines, &swapped));
+        assert_eq!(one, compile_digest(&defines, &inc));
+    }
+
+    #[test]
     fn the_record_round_trips() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();

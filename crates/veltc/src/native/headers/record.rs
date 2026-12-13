@@ -83,12 +83,12 @@ pub(super) fn compare_record(
         diags.push(
             Diagnostic::error(
                 format!(
-                    "C library `{library}` in package `{name}` has other `defines` than its author checked its headers with for {zig_target}"
+                    "C library `{library}` in package `{name}` has other `defines` or `includes` than its author checked its headers with for {zig_target}"
                 ),
                 at,
             )
             .with_note(format!(
-                "{RECORD} records other `defines`: the package changed after the check"
+                "{RECORD} records other `defines` or `includes`: the package changed after the check"
             )),
         );
     }
@@ -521,10 +521,47 @@ mod tests {
                 assert!(
                     diags.iter().any(|d| d
                         .message
-                        .contains("has other `defines` than its author checked")),
+                        .contains("has other `defines` or `includes` than its author checked")),
                     "{defines:?}"
                 );
             }
+        }
+    }
+
+    /// So do `includes`: a record made with some refuses a package read with others or none.
+    #[test]
+    fn a_fetched_package_s_includes_are_compared() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut graph = PackageGraph::default();
+        graph.add("bind", tmp.path(), BTreeMap::new()).fetched = true;
+        let package = &graph.packages()[0];
+        let g = decl("g", vec![]);
+        let inc = ["native/inc".to_string()];
+        let mut record = CHeaders::default();
+        let checked = library_record(tmp.path(), std::slice::from_ref(&g), (&[], &inc), &[]);
+        record
+            .checked
+            .entry(TARGET.into())
+            .or_default()
+            .insert("own".into(), checked);
+        record.write(tmp.path()).unwrap();
+        let other = ["native/other".to_string()];
+        for (includes, refused) in [(&inc[..], false), (&other[..], true), (&[][..], true)] {
+            let mut diags = Diagnostics::default();
+            let read = LibraryHeaders {
+                headers: &[],
+                defines: &[],
+                includes,
+            };
+            let passed = compare_record(
+                package,
+                "own",
+                std::slice::from_ref(&g),
+                read,
+                TARGET,
+                &mut diags,
+            );
+            assert_eq!(passed.is_none(), refused, "{includes:?}");
         }
     }
 }

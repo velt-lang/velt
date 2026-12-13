@@ -353,7 +353,7 @@ fn changed_defines_are_refused_from_a_git_dependency() {
         let out = text(&o);
         assert!(!o.status.success(), "{args:?}: {out}");
         assert!(
-            out.contains("C library `tiny` in package `tiny` has other `defines` than its author checked its headers with"),
+            out.contains("C library `tiny` in package `tiny` has other `defines` or `includes` than its author checked its headers with"),
             "{args:?}: {out}"
         );
     }
