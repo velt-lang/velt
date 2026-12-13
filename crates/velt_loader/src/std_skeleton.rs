@@ -12,7 +12,8 @@
 //! - functions with overloads (an import of one takes its signatures too, `overloads`),
 //!   generated functions (`veltc`'s `generate`), and `unsafe` ones, without bodies;
 //! - C functions, `unsafe` and decorator declarations, and the names of classes and structs: what
-//!   only trusted packages may import (`veltc`'s `native/trust.rs`);
+//!   only trusted packages may import (`veltc`'s `native/trust.rs`), with a class's base and
+//!   overloaded methods, which a program's class that extends it may override (`overloads`);
 //! - aliases of function types and of named types, and interfaces with call signatures, which
 //!   become such aliases (`generic_arrows`, `call_sigs`);
 //! - exported string constants, and those that may be a symbol's key (`global_this`).
@@ -73,7 +74,11 @@ fn kept(kind: &ItemKind, exported: bool) -> Option<ItemKind> {
         ItemKind::ExternFn(sig) if sig.is_unsafe || sig.c.is_some() || sig.is_decorator => {
             kind.clone()
         }
-        ItemKind::Class(t) => ItemKind::Class(named(t)),
+        ItemKind::Class(t) => ItemKind::Class(ast::TypeDecl {
+            extends: t.extends.clone(),
+            methods: overloaded(&t.methods),
+            ..named(t)
+        }),
         ItemKind::Struct(t) => ItemKind::Struct(named(t)),
         ItemKind::TypeAlias(a) => match &a.ty.kind {
             TypeExprKind::Function { .. }
@@ -108,6 +113,18 @@ fn named(t: &ast::TypeDecl) -> ast::TypeDecl {
         c_struct: t.c_struct,
         decorators: vec![],
     }
+}
+
+/// The methods of a class that have overloads, without bodies.
+fn overloaded(methods: &[ast::Method]) -> Vec<ast::Method> {
+    (methods.iter())
+        .filter(|m| !m.decl.overloads.is_empty())
+        .map(|m| {
+            let mut m = m.clone();
+            m.decl.body.stmts.clear();
+            m
+        })
+        .collect()
 }
 
 /// May `init` be a constant's string or registry symbol (`velt_sema`'s `global_this::keys`
@@ -154,6 +171,7 @@ mod tests {
              export unsafe function raw(): void {}\n\
              declare function velt_rt_x(): void;\n\
              export class C { x: i64 = 1; m(): i64 { return this.x; } }\n\
+             export class O extends C { n(x: i64): i64; n(x: string): string; n(x: i64 | string): i64 | string { return x; } }\n\
              export interface Plain { x: i64; }\n\
              export interface Called { (x: i64): i64; }\n\
              export type F = (x: i64) => i64;\n\
@@ -184,7 +202,12 @@ mod tests {
         for item in &skeleton(&parse(src)).items {
             match &item.kind {
                 ItemKind::Function(f) => assert!(f.body.stmts.is_empty()),
-                ItemKind::Class(c) => assert!(c.methods.is_empty() && c.fields.is_empty()),
+                ItemKind::Class(c) => {
+                    assert!(c.fields.is_empty() && c.methods.len() <= 1);
+                    let o = c.name.name == "O";
+                    assert_eq!((c.methods.len() == 1, c.extends.is_some()), (o, o));
+                    assert!(c.methods.iter().all(|m| m.decl.body.stmts.is_empty()));
+                }
                 _ => {}
             }
             if let ItemKind::Function(f) = &item.kind {

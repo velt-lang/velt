@@ -246,6 +246,16 @@ impl Copies {
     }
 }
 
+/// The conversions and looks recorded so far, taken for [`check`]. std's unit keeps them for the
+/// app's check (`units::Summaries::copies`).
+fn taken(cx: &mut Ctx) -> Copies {
+    let copies = std::mem::take(&mut cx.object_copies);
+    if cx.units_stage == crate::units::Stage::Std {
+        cx.unit_sums.copies = copies.clone();
+    }
+    copies
+}
+
 /// Report the conversions whose copy the program could tell from the original (module docs).
 pub(crate) fn check(cx: &mut Ctx) {
     let Copies {
@@ -262,7 +272,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         spread_after,
         dynamic_records,
         ..
-    } = std::mem::take(&mut cx.object_copies);
+    } = taken(cx);
     // Which writes there are decides which objects may be views (`Ctx::views_changed`).
     if cx.object_impls.views.asked() {
         let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
@@ -323,7 +333,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic: Default::default(),
         generic: Default::default(),
     };
-    moved_copies(cx, &mut copies, (&writes, &in_keys), &looks);
+    moved_copies(cx, &mut copies, (&writes, &record_writes, &in_keys), &looks);
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
     let views = |cx: &Ctx, c: &Copy| {
@@ -339,7 +349,9 @@ pub(crate) fn check(cx: &mut Ctx) {
     // Conversions allowed only for proxies: a plain source throws instead of being copied.
     let mut strict = vec![];
     for (ci, c) in copies.iter().enumerate() {
-        if c.record {
+        // A fresh copy (`moved_copies`) is the one record the program holds: no write or
+        // comparison can tell it from an original nothing sees again.
+        if c.record && !c.fresh {
             let written = match record_widen::of_record(cx, c) {
                 true => record_widen::written(cx, (c, ci), &record_writes, &writes, &looks),
                 false => record_writes
@@ -434,22 +446,26 @@ pub(crate) fn check(cx: &mut Ctx) {
 fn moved_copies(
     cx: &mut Ctx,
     copies: &mut [Copy],
-    (writes, in_keys): (&[Write], &[String]),
+    (writes, record_writes, in_keys): (&[Write], &[(TyId, Span)], &[String]),
     looks: &Dynamic,
 ) {
     let compares = || (looks.seen.iter()).any(|s| matches!(s.2, Seen::Identity | Seen::Key));
-    if writes.is_empty() && !compares() {
+    if writes.is_empty() && record_writes.is_empty() && !compares() {
         return;
     }
     let spans: Vec<Span> = (copies.iter())
-        .filter(|c| !c.fresh && !c.generic && !c.record && c.span != Span::DUMMY)
+        .filter(|c| !c.fresh && !c.generic && c.span != Span::DUMMY)
         .filter(|c| c.source.is_some())
         .map(|c| c.span)
         .collect();
     if spans.is_empty() {
         return;
     }
-    let moved = crate::moved_copies::moved_sources(cx, &spans);
+    let records: Vec<Span> = (copies.iter())
+        .filter(|c| c.record && spans.contains(&c.span))
+        .map(|c| c.span)
+        .collect();
+    let moved = crate::moved_copies::moved_sources(cx, &spans, &records);
     for (ci, c) in copies.iter_mut().enumerate() {
         if !moved.contains(&(c.span, c.to)) {
             continue;

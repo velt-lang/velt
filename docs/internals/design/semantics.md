@@ -270,6 +270,15 @@ object another way and replace or free what the borrow points to. Such borrows a
 Every stabilized borrow is a fact: a container that becomes counted makes the values borrowed
 through it counted too, so uncounted values stay reachable only through unique owners.
 
+That leaves one way to two names for an uncounted object: two arguments of one call where one
+holds the other (`g(b.o, b)`, `b.o.m(b)`, `f(b, b)`, `b.o.xs.forEach((x) => S(b))`). Both are
+borrows, which the exclusivity rule allows, but code the call runs without naming it (a hook
+converting a value, a function value) may replace a part between them through the outer one.
+Sema makes the inner argument a share where the call may run such code and an object on the way,
+or the inner value itself, may hold a class whose hooks or function values replace something
+(`velt_sema` `ownership/exclusive/overlap.rs`, #4579); the same for a `for...of` over a part of
+such an argument. From then on its type is counted, and the callee reaches it as above.
+
 ### `noalias`, `readonly` and exclusivity
 
 `noalias` (and, for borrowed parameters, `readonly`) is set only when `Cx::unique_refs` holds:

@@ -1,0 +1,31 @@
+// Code under a condition that is `false` while compiling (a package's `define` makes one:
+// `__DEV__: "false"` turns `if (__DEV__ && ...)` into `if (false && ...)`) never runs. What
+// Velt couldn't compile there is no error: here `"k" in fn` on a function, whose other
+// properties it can't tell, on the right of `false &&`, `true ||`, in the branch of `?:` and
+// of `if` the condition never takes, under `!true`, and in a `false && e;` statement.
+function stamped(fn: () => string): boolean {
+  if (false && ("__tag" in fn || "__key" in fn)) {
+    return true;
+  }
+  const viaOr = true || "__tag" in fn;
+  const viaTernary = false ? "__tag" in fn : "length" in fn;
+  if (false) {
+    console.log("__tag" in fn);
+  } else {
+    console.log("else runs");
+  }
+  if (!true) {
+    console.log("__key" in fn);
+  }
+  if (true) {
+    console.log("then runs");
+  } else {
+    console.log("__key" in fn);
+  }
+  false && console.log("__tag" in fn);
+  return viaOr && viaTernary;
+}
+
+function main() {
+  console.log(stamped(() => "a"));
+}

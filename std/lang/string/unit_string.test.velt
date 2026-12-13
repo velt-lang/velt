@@ -1,6 +1,7 @@
 // velt/lang/string (internal): white-box tests of unit_string.velt, run by `velt test std/`:
 // `unitString` of every UTF-16 code unit against the runtime function it replaced
 // (#2196 track K S5a), and `String.fromCharCode` against Node.
+import "velt/prelude/int_arith_wide";
 import { describe, expect, it } from "velt/test";
 import { strWord0, strWord1, strWord2 } from "velt/lang/intrinsics";
 import { unitString } from "velt/lang/string/unit_string";

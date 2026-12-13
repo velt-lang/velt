@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Stdio};
 
 mod no_window;
-mod runtime_support;
 // Only `root` and `copy_dir`.
 #[allow(dead_code)]
 mod wasm_tools;
@@ -64,7 +63,6 @@ fn serve(dir: &Path) -> (Kill, BufReader<ChildStderr>, String) {
 /// The package and registry-core in a work directory of their own.
 fn work(name: &str) -> (PathBuf, PathBuf) {
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let base = work_dir::work_dir(&root, "registry-conformance-work")
         .join(format!("{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);

@@ -1,0 +1,6 @@
+closure_in_class_field_seen_as_another.velt:27:5: error: this closure modifies captured `c`, so it must stay on the task that created it
+closure_in_class_field_seen_as_another.velt:32:9: but it is stored in a `Job`, which is sent on a channel here
+closure_in_class_field_seen_as_another.velt:36:5: error: this closure modifies captured `d`, so it must stay on the task that created it
+closure_in_class_field_seen_as_another.velt:32:9: but it is stored in a `Job`, which is sent on a channel here
+closure_in_class_field_seen_as_another.velt:44:5: error: this closure modifies captured `e`, so it must stay on the task that created it
+closure_in_class_field_seen_as_another.velt:48:9: but it is stored in a `Leaf`, which is sent on a channel here

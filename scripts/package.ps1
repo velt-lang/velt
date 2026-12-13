@@ -3,14 +3,14 @@
 #
 # Layout (see https://veltlang.com/docs/tooling/platforms/):
 #   bin/velt.exe  bin/velt-launcher.exe (installed as <root>\bin\velt.exe, #948)
-#   lib/velt_support.lib  lib/velt_rt_shared.dll(.lib)  lib/NATIVE_LIBS.md
+#   lib/velt_support.lib  lib/NATIVE_LIBS.md
 #   lib/velt/lld.exe  lib/targets/<triple>/ (link kit)
-#   lib/wasm32-unknown-unknown/libvelt_rt_wasm.a (the runtime WebAssembly programs and Workers link)
+#   lib/wasm32-unknown-unknown/{libvelt_support.a,libc.a} (what WebAssembly programs and Workers link)
 #   lib/hooks/<host>/*.{o,manifest} (the prebuilt hook modules' objects)
 # and the target pack dist/velt-<version>-target-<triple>.tar.gz (`velt target add`).
 #   std/** (without its *.test.velt files)  share/velt/lldb/velt_lldb.py  share/velt/warm/*.velt  README.md  LICENSE-MIT  LICENSE-APACHE  NOTICE
 #
-# With the bundled linker, velt.exe, velt-launcher.exe and velt_rt_shared.dll are linked with it
+# With the bundled linker, velt.exe and velt-launcher.exe are linked with it
 # too (lld-link, the kit's startup object and the Universal CRT), so none needs the Visual C++ runtime
 # (vcruntime140.dll) on the machine they run on.
 #
@@ -48,11 +48,11 @@ if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 foreach ($d in @("bin", "lib", "std", "share\velt\lldb", "share\velt\warm")) { New-Item -ItemType Directory -Force (Join-Path $Out $d) | Out-Null }
 
 if (-not $SkipBuild) {
-    Write-Host "building release velt + velt_support + velt_rt_shared + velt-kit..."
-    cargo build --release -p veltc -p velt_launcher -p velt_support -p velt_rt_shared -p velt_link --manifest-path $Manifest
+    Write-Host "building release velt + velt_support + velt-kit..."
+    cargo build --release -p veltc -p velt_launcher -p velt_support -p velt_link --manifest-path $Manifest
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     Write-Host "building the WebAssembly runtime..."
-    cargo build --release -p velt_rt_wasm --target wasm32-unknown-unknown --manifest-path $Manifest
+    cargo build --release -p velt_support --target wasm32-unknown-unknown --manifest-path $Manifest
     if ($LASTEXITCODE -ne 0) { throw "cargo build of the WebAssembly runtime failed" }
 }
 
@@ -76,7 +76,7 @@ if (-not $NoBundledLinker) {
     if ($LASTEXITCODE -ne 0) { throw "building the link kit failed" }
 
     if (-not $SkipBuild) {
-        # Relink velt.exe and the shared runtime DLL with lld-link (lld picks the flavor from its
+        # Relink velt.exe and the launcher with lld-link (lld picks the flavor from its
         # file name) against the kit instead of the MSVC libraries.
         $LinkDir = Join-Path $TargetDir "lld-link"
         New-Item -ItemType Directory -Force $LinkDir | Out-Null
@@ -89,30 +89,34 @@ if (-not $NoBundledLinker) {
         Write-Host "linking velt-launcher.exe with lld-link..."
         cargo rustc --release -p velt_launcher --bin velt-launcher --manifest-path $Manifest -- @Common "-Clink-arg=$(Join-Path $Kit 'velt_crt.obj')"
         if ($LASTEXITCODE -ne 0) { throw "linking velt-launcher.exe with lld-link failed" }
-        Write-Host "linking velt_rt_shared.dll with lld-link..."
-        cargo rustc --release -p velt_rt_shared --lib --manifest-path $Manifest -- @Common "-Clink-arg=$(Join-Path $Kit 'velt_crt_dll.obj')"
-        if ($LASTEXITCODE -ne 0) { throw "linking velt_rt_shared.dll with lld-link failed" }
     }
 }
 
 $Exe = Join-Path $Release "velt.exe"
 $Launcher = Join-Path $Release "velt-launcher.exe"
 $RtLib = Join-Path $Release "velt_support.lib"
-# The shared runtime debug builds link (crates/velt_rt_shared): the DLL and its import library.
-$SharedRt = @((Join-Path $Release "velt_rt_shared.dll"), (Join-Path $Release "velt_rt_shared.dll.lib"))
-$WasmRt = Join-Path $TargetDir "wasm32-unknown-unknown/release/libvelt_rt_wasm.a"
-foreach ($f in @($Exe, $Launcher, $RtLib, $WasmRt) + $SharedRt) {
+$WasmRt = Join-Path $TargetDir "wasm32-unknown-unknown/release/libvelt_support.a"
+foreach ($f in @($Exe, $Launcher, $RtLib, $WasmRt)) {
     if (-not (Test-Path $f -PathType Leaf)) { throw "missing build output: $f" }
 }
 
 Copy-Item $Exe, $Launcher (Join-Path $Out "bin")
 Copy-Item $RtLib (Join-Path $Out "lib")
-foreach ($f in $SharedRt) { Copy-Item $f (Join-Path $Out "lib") }
-Copy-Item (Join-Path $Repo "crates/velt_rt/NATIVE_LIBS.md") (Join-Path $Out "lib")
+Copy-Item (Join-Path $Repo "crates/velt_support/NATIVE_LIBS.md") (Join-Path $Out "lib")
 # Where `velt` looks for it beside the toolchain (crates/velt_link: find_runtime_lib_for).
 $WasmDir = Join-Path $Out "lib\wasm32-unknown-unknown"
 New-Item -ItemType Directory -Force $WasmDir | Out-Null
 Copy-Item $WasmRt $WasmDir
+# Its allocator: wasi-libc's libc.a from rustup's copy (velt_link wasm.rs looks for it beside the
+# runtime), with its licenses.
+$RustLib = Join-Path (rustc --print sysroot) "lib\rustlib"
+Copy-Item (Join-Path $RustLib "wasm32-wasip1\lib\self-contained\libc.a") $WasmDir
+$Licenses = Join-Path $Repo "crates\velt_link\kit\licenses"
+Copy-Item (Join-Path $Licenses "wasi-libc-LICENSE.txt") (Join-Path $WasmDir "LICENSE-wasi-libc.txt")
+Copy-Item (Join-Path $Licenses "musl-COPYRIGHT.txt") (Join-Path $WasmDir "COPYRIGHT")
+# The archives' compiler_builtins includes LLVM's compiler-rt (NOTICE): its license beside each.
+Copy-Item (Join-Path $Licenses "LLVM-LICENSE.txt") (Join-Path $WasmDir "LICENSE-LLVM.txt")
+Copy-Item (Join-Path $Licenses "LLVM-LICENSE.txt") (Join-Path $Out "lib\LICENSE-LLVM.txt")
 Copy-Item (Join-Path $Repo "editors/lldb/velt_lldb.py") (Join-Path $Out "share\velt\lldb")
 # The programs `velt cache warm` compiles std into the build cache with.
 $WarmDir = Join-Path $Repo "share/velt/warm"

@@ -163,6 +163,7 @@ mod recursive_aliases;
 mod recursive_unions;
 mod replaced_holders;
 mod resolve;
+mod rest_tuples;
 mod rounds;
 mod script_locals;
 mod script_tdz;
@@ -185,6 +186,7 @@ mod type_reach;
 mod typeof_generic;
 mod types;
 mod undefined_args;
+mod undefined_tests;
 mod union_layouts;
 mod union_views;
 mod unions;
@@ -192,6 +194,7 @@ mod unique_symbols;
 mod units;
 mod utility_partial;
 mod utility_types;
+mod view_classes;
 mod view_refusal;
 mod visit;
 mod visit_ref;
@@ -215,12 +218,13 @@ pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
+pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
 pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
-pub use units::{take_stubs_refused, units_std_modules};
+pub use units::{set_program_load, take_stubs_refused, units_std_modules};
 pub use visit::rebase_detached_locals;
 
 /// Stack for the checking thread: the passes recurse over the AST/HIR (bounded by the parser's
@@ -515,15 +519,7 @@ fn check_renaming(
             cx.generic_arrow_all = l.all_fns.clone();
             cx.unsafe_arrow_fns = l.unsafe_fns.clone();
         }
-        if let Some(o) = &overloaded {
-            cx.has_overloads = true;
-            cx.overloaded_methods = o.methods.clone();
-        }
-        // std's, when its modules the program does not reach are stubs.
-        if let Some(f) = &std_facts {
-            cx.has_overloads |= f.has_overloads;
-            cx.overloaded_methods.extend(f.methods.iter().cloned());
-        }
+        overloads::note(cx, overloaded.as_ref(), std_facts.as_ref());
         cx.objects.null_proto_records = null_proto;
         cx.objects.record_accessors = record_accessors;
         cx.objects.ctor_reads = ctor_reads;
@@ -636,6 +632,7 @@ fn check_renaming(
                 cx.objects.brands = brands.clone();
                 cx.ns_private = ns_private.clone();
                 cx.global_namespaces = global_ns.clone();
+                overloads::note(&mut cx, overloaded.as_ref(), std_facts.as_ref());
                 cx.recovered = (recovered.iter())
                     .map(|&(m, src)| (m, collect::exports::words(src)))
                     .collect();
@@ -649,7 +646,6 @@ fn check_renaming(
             cx.units_stage = stage.get();
             install(&mut cx);
             body::lazy_std::assume(&mut cx, &assumed.borrow());
-            cx.assume_views(&assumed.borrow());
             cx.union_views.assumed = views.clone();
             cx.fn_sites = throws::FnSites::new(seeds.clone(), last);
             cx.held_borrows = held_borrows;
@@ -657,6 +653,8 @@ fn check_renaming(
                 rewrite_diags(&mut cx);
             }
         }
+        // A round of the app's stage starts from std's unit, not fresh: it takes them too.
+        cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
@@ -687,7 +685,7 @@ fn check_renaming(
                 // Loaded by a check of all of std: the facts kept with the unit are missing or
                 // damaged, or the check would have had stubs.
                 if !opts.std_stubs {
-                    let methods = overloaded.as_ref().map(|o| &o.methods);
+                    let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
                     units::std_facts::keep(opts, call_sigs_input, input, methods);
                 }
                 cx
@@ -704,9 +702,8 @@ fn check_renaming(
                     if !units::disk::direct_writes_differ(&std_cx, &brands) {
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
                         // What a check with stubs of std's modules reads before the unit loads:
-                        // this program adds nothing to std's rewrites (`shaped_by_program`), so
-                        // its overload rewrite found std's alone.
-                        let methods = overloaded.as_ref().map(|o| &o.methods);
+                        // this program changes nothing of std's rewrites (`shaped_by_program`).
+                        let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
                         units::std_facts::keep(opts, call_sigs_input, input, methods);
                     }
                 }

@@ -1,0 +1,4 @@
+closure_any_field_fn_call.velt:20:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_any_field_fn_call.velt:14:3: but it is sent on a channel here
+closure_any_field_fn_call.velt:27:5: error: this closure modifies captured `m`, so it must stay on the task that created it
+closure_any_field_fn_call.velt:14:3: but it is sent on a channel here

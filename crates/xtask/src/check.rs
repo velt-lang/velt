@@ -125,7 +125,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         timings: vec![],
     };
     crate::old_extension::check(root)?;
-    let ws = workspace_args(root);
+    let ws = workspace_args();
     // The build leaves this running binary alone (rebuilding it fails on Windows); clippy and
     // the tests only build `xtask`'s check data and test harness, not the binary.
     let mut build_ws = ws.clone();
@@ -151,7 +151,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         && ((part.has(Part::Test) && plan.needs_build()) || goldens || wasm || identity);
     if build {
         // Every later step reuses this build: the same packages and targets resolve the same
-        // features, so nothing compiles twice (`VELT_RT_PREBUILT` below). Any test target makes
+        // features, so nothing compiles twice below. Any test target makes
         // cargo resolve the dev-dependencies' features too, so the goldens alone (the libraries,
         // `velt`, the runtimes and the golden test) resolve like `--all-targets`.
         let mut b = cargo(&["build"]);
@@ -310,7 +310,6 @@ fn golden_test(root: &Path, ws: &[String], test: Option<&str>) -> Command {
         }
     };
     c.args(["--nocapture", "--exact", "golden"]);
-    c.env("VELT_RT_PREBUILT", "1");
     c
 }
 
@@ -482,7 +481,6 @@ impl Gate<'_> {
             c.args(["--", "--skip", "golden", "--exact"]);
             c
         };
-        tests.env("VELT_RT_PREBUILT", "1");
         // The WebAssembly goldens follow the golden selection (the subset runs none, and its
         // selection may be longer than Windows allows an environment variable).
         if let Some(filter) = plan.golden_env().filter(|_| !plan.os_subset) {
@@ -623,20 +621,8 @@ pub(crate) fn cargo(args: &[&str]) -> Command {
     c
 }
 
-/// `--workspace`, minus the shared runtime on musl hosts (musl links statically and cannot build
-/// a cdylib; `velt` falls back to the static runtime).
-pub(crate) fn workspace_args(root: &Path) -> Vec<String> {
-    let mut args = vec!["--workspace".to_string()];
-    let host = Command::new("rustc").arg("-vV").current_dir(root).output();
-    let musl = host.is_ok_and(|o| {
-        String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .any(|l| l.starts_with("host:") && l.ends_with("-musl"))
-    });
-    if musl {
-        args.extend(["--exclude".into(), "velt_rt_shared".into()]);
-    }
-    args
+pub(crate) fn workspace_args() -> Vec<String> {
+    vec!["--workspace".to_string()]
 }
 
 fn difftest_manifest(root: &Path) -> PathBuf {
@@ -670,11 +656,9 @@ pub fn target_dir(root: &Path) -> PathBuf {
 }
 
 /// Linux: `PATH` with the Rust toolchain's `ld.lld` in front (`<sysroot>/lib/rustlib/<host>/
-/// bin/gcc-ld`, rustc's own wrapper around `rust-lld`), so the goldens link static runtimes the
+/// bin/gcc-ld`, rustc's own wrapper around `rust-lld`), so the goldens link the
 /// way `velt` does wherever lld is installed (`cc -fuse-ld=lld`, `velt_link`'s `fast_ld`)
-/// instead of with GNU ld, which takes about five times as long (#1135). Debug builds still link
-/// the shared runtime with GNU ld, and the other tests link static runtimes with it. `None`
-/// elsewhere or when the toolchain has no wrapper.
+/// instead of with GNU ld, which is slower (#1135). `None` elsewhere or when the toolchain has no wrapper.
 fn path_with_rust_lld(root: &Path) -> Option<std::ffi::OsString> {
     if !cfg!(target_os = "linux") {
         return None;

@@ -19,7 +19,6 @@ fn the_warm_up_stores_what_debug_builds_link() {
     std::fs::create_dir_all(share.join("warm")).unwrap();
     std::fs::write(share.join("warm/a.velt"), PROGRAM).unwrap();
     std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
     let warm = (cmd.args(["cache", "warm"]))
         .current_dir(dir)
@@ -46,7 +45,6 @@ fn a_failed_warm_up_program_is_not_warmed_again() {
     std::fs::create_dir_all(share.join("warm")).unwrap();
     std::fs::write(share.join("warm/a.velt"), PROGRAM).unwrap();
     std::fs::write(share.join("warm/b.velt"), "function main() { let }\n").unwrap();
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let warm = || {
         let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
         (cmd.args(["cache", "warm"]))
@@ -78,7 +76,6 @@ fn the_warm_up_stores_what_release_builds_link() {
     std::fs::create_dir_all(share.join("warm")).unwrap();
     std::fs::write(share.join("warm/a.velt"), NO_INLINE_PROGRAM).unwrap();
     std::fs::write(dir.join("a.velt"), NO_INLINE_PROGRAM).unwrap();
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
     let warm = (cmd.args(["cache", "warm"]))
         .current_dir(dir)

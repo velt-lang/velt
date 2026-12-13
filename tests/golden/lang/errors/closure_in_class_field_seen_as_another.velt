@@ -1,0 +1,52 @@
+// A closure that changes what it captured, stored in a class's field of type `any` through
+// another view of the same object, crosses with the object (#4713): through an interface it
+// implements, and sent as its base class or as that interface.
+import { channel } from "velt/sync";
+
+interface Runner {
+  data: any;
+  go(): void;
+}
+
+class Job implements Runner {
+  data: any = null;
+  go() {}
+}
+
+class Top {
+  tag = 0;
+}
+
+class Leaf extends Top {
+  data: any = null;
+}
+
+async function main() {
+  let c = 0;
+  const viaInterface = () => {
+    c += 1;
+  };
+  const j = new Job();
+  const r: Runner = j;
+  r.data = viaInterface;
+  await channel<Job>().send(j);
+
+  let d = 0;
+  const asInterface = () => {
+    d += 1;
+  };
+  const j2 = new Job();
+  j2.data = asInterface;
+  await channel<Runner>().send(j2);
+
+  let e = 0;
+  const asBase = () => {
+    e += 1;
+  };
+  const leaf = new Leaf();
+  leaf.data = asBase;
+  await channel<Top>().send(leaf);
+  console.log(c, d, e);
+}
+
+main();

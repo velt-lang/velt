@@ -48,7 +48,7 @@ impl FnCx<'_, '_> {
         is_eq: bool,
         span: Span,
     ) -> hir::Expr {
-        let mut s = self.test_operand(other, None, Want::Borrow);
+        let mut s = self.chain_operand(other, |s| s.test_operand(other, None, Want::Borrow));
         // A narrowed value may be tested again (TS allows it): compare the value itself.
         while let H::UnwrapSome(base, _) = s.kind {
             s = *base;
@@ -60,13 +60,7 @@ impl FnCx<'_, '_> {
         // A type parameter (or a union with one, `T | string`): which nothings the value holds
         // depends on the instantiation (`T = number | null`), so the test is made there.
         if self.param_shaped(s.ty) {
-            let b = self.cx.ty.bool_;
-            let e = match (strict, word) {
-                (true, "null") => self.intrinsic(hir::Intrinsic::IsNull, vec![s], b, span),
-                (true, _) => self.undefined_test(s, span),
-                _ => self.intrinsic(hir::Intrinsic::IsNullish, vec![s], b, span),
-            };
-            return self.negated(e, !is_eq, span);
+            return self.null_compare_test(s, word, strict, is_eq, span);
         }
         // A `void` result (a field `{ k: log() }.k`, an element `[log()][0]`) is `undefined`
         // at run time, as in JavaScript: `=== undefined` and `== null` hold, `=== null` doesn't.
@@ -83,16 +77,14 @@ impl FnCx<'_, '_> {
         }
         if self.never_nullish(s.ty) {
             if self.may_hold_nothing(s.ty) {
-                let b = self.cx.ty.bool_;
-                let e = match (strict, word) {
-                    (true, "null") => self.intrinsic(hir::Intrinsic::IsNull, vec![s], b, span),
-                    (true, _) => self.undefined_test(s, span),
-                    _ => self.intrinsic(hir::Intrinsic::IsNullish, vec![s], b, span),
-                };
-                return self.negated(e, !is_eq, span);
+                return self.null_compare_test(s, word, strict, is_eq, span);
             }
-            // TS accepts a test of a value that is never nullish (a defensive check).
-            return self.never_null_compare(other, s, is_eq, span);
+            // TS accepts a test of a value that is never nullish (a defensive check). An array
+            // may be the `undefined` box of an unset field (maybe_undefined.rs).
+            let held = s.clone();
+            let fold = self.never_null_compare(other, s, is_eq, span);
+            let holds = !(strict && word == "null");
+            return self.bool_if_undefined(&held, holds == is_eq, fold);
         }
         // An option of a type parameter that allows `undefined` (`x?: T`): which nothings the
         // value can hold depends on the instantiation (`T = string | null` holds `null` too), so
@@ -508,7 +500,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.asserted_dynamic_nullish(lhs, rhs, exp, span) {
             return h;
         }
-        let s = self.test_operand(lhs, None, Want::Borrow);
+        let s = self.chain_operand(lhs, |s| s.test_operand(lhs, None, Want::Borrow));
         // A read narrowed to no member stops before the right side.
         if s.ty == self.cx.ty.never {
             self.expr(rhs, exp, Want::Move);
@@ -532,7 +524,7 @@ impl FnCx<'_, '_> {
                 return self.unset_param_nullish(s, rhs, span);
             }
             // TS accepts `??` on a value that is never nullish: the value itself.
-            return self.never_null_nullish(lhs, s, rhs, span);
+            return self.never_null_nullish(lhs, s, rhs, exp, span);
         }
         self.nullish_checked(s, rhs, exp, span)
     }
@@ -590,6 +582,17 @@ impl FnCx<'_, '_> {
         // undefined` `?? null`).
         let hint = match (nothing_lit(rhs), exp) {
             (Some(n), _) => self.cx.ty.option_of(payload, n),
+            // An expected `P | undefined` of the payload `P` itself (`n.f = o.f ?? (c ? a : b)`
+            // on an optional field): a default that is never nothing gives a `P`, as in
+            // TypeScript, where the expected option would make it a `P | undefined`.
+            (_, Some(e))
+                if !super::ops::untyped(rhs)
+                    && e != payload
+                    && self.cx.ty.core(e) == Some(payload)
+                    && self.never_nothing_with(rhs, payload) =>
+            {
+                payload
+            }
             (_, Some(e)) if !super::ops::untyped(rhs) => e,
             // `x ?? (c ? y : null)`: a default that may be nothing makes the result an option
             // too, as in TypeScript.

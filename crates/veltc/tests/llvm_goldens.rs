@@ -7,7 +7,6 @@
 use std::path::{Path, PathBuf};
 
 mod no_window;
-mod runtime_support;
 mod work_dir;
 
 fn root() -> PathBuf {
@@ -30,7 +29,6 @@ fn goldens_split_into_codegen_units() {
         return;
     }
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let work = work_dir::work_dir(&root, "golden-work-llvm-units");
     std::fs::create_dir_all(&work).expect("work dir");
     let failures: Vec<String> = [
@@ -79,7 +77,6 @@ fn inline_helpers_with_llvm() {
         return;
     }
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let work = work_dir::work_dir(&root, "golden-work-llvm-helpers");
     std::fs::create_dir_all(&work).expect("work dir");
     let failures: Vec<String> = [
@@ -126,7 +123,6 @@ fn a_small_program_with_tasks_is_one_codegen_unit() {
         return;
     }
     let root = root();
-    runtime_support::build_native_runtime(&root);
     let work = work_dir::work_dir(&root, "golden-work-llvm-one-unit");
     std::fs::create_dir_all(&work).expect("work dir");
     let exe = work.join(format!(

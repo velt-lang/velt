@@ -37,7 +37,7 @@ use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Why};
 pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::DynConv;
-pub(super) use fields::{untraced_field, untraced_value, AnyStore, Read};
+pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
 pub(super) use untyped::UntypedCall;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -53,8 +53,8 @@ pub(super) enum Node {
     UntypedArg(u32, u32),
     /// The value called, or the receiver, in the call of an `any` numbered `0`.
     UntypedCallee(u32),
-    /// What the program stores in the fields of dynamic type (`any`, `unknown`) named by entry `0`
-    /// of `Graph::dyn_fields`.
+    /// What the program stores in the fields of dynamic type (`any`, `unknown`) of one
+    /// [`FieldKey`], entry `0` of `Graph::dyn_fields`.
     DynField(u32),
     /// The value stored in a member of an `any`, entry `0` of `Graph::any_stores`.
     AnyStore(u32),
@@ -129,8 +129,8 @@ pub(super) struct Graph {
     pub roots: Vec<(TyId, Why)>,
     /// Calls of a value of type `any` ([`UntypedCall`]).
     pub untyped_calls: Vec<UntypedCall>,
-    /// The [`Node::DynField`] of each name the program stores in a field of dynamic type under.
-    pub dyn_fields: FxHashMap<String, usize>,
+    /// The [`Node::DynField`] of each field of a dynamic type the program stores in ([`FieldKey`]).
+    pub dyn_fields: FxHashMap<FieldKey, usize>,
     /// The stores in a member of an `any` (`x.key = v`).
     pub any_stores: Vec<AnyStore>,
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value

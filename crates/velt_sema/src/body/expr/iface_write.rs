@@ -221,6 +221,7 @@ impl FnCx<'_, '_> {
                 self.flow_into(v, site);
             }
         }
+        let recv_ty = recv.ty;
         let recv = self.receiver(recv, None, PassMode::BorrowMut, false);
         let mut args = vec![recv];
         args.extend(ck.args);
@@ -231,6 +232,11 @@ impl FnCx<'_, '_> {
             args: f.args.clone(),
             span,
         });
+        if f.on_param && !f.method {
+            // A generic value may be a typed proxy (`T extends { count: number }`, #4747): the
+            // write runs its `set` trap, as a read runs its `get` trap (`iface_field.rs`).
+            self.proxy_field_src(recv_ty, true, span);
+        }
         let callee = if f.on_param {
             Callee::ParamMethod {
                 iface: f.iface,

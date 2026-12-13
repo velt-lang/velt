@@ -306,8 +306,22 @@ impl FnLower<'_, '_> {
         self.test_unset(p, t, &msg);
     }
 
-    /// Is `cond` `fieldLeftUnset(x.f)` of a field whose reads aren't tested, a constant `false`?
+    /// Is `cond` `fieldLeftUnset(x.f)` of a field whose reads aren't tested, or `mayBeUndefined(e)`
+    /// of a type that never holds the `undefined` box (undefined_array.rs), a constant `false`?
     pub(super) fn never_left_unset(&mut self, cond: &hir::Expr) -> bool {
+        // `a ? true : b` (sema maybe_undefined.rs `or_undefined_test`): when neither holds.
+        if let hir::ExprKind::If { cond: a, then, els } = &cond.kind {
+            return matches!(then.kind, hir::ExprKind::Lit(hir::Lit::Bool(true)))
+                && self.never_left_unset(a)
+                && self.never_left_unset(els);
+        }
+        if let hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::MayBeUndefined),
+            args,
+        } = &cond.kind
+        {
+            return args.first().is_some_and(|a| self.never_undefined(a));
+        }
         let hir::ExprKind::Call {
             callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldLeftUnset),
             args,

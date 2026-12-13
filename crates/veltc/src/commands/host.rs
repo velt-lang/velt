@@ -17,7 +17,7 @@ use vpm::PackageGraph;
 use crate::driver::HostBuild;
 
 /// The glue's host-neutral server core (see the file's header).
-const CORE: &str = include_str!("../../../velt_rt_wasm/js/velt_serve.mjs");
+const CORE: &str = include_str!("../../js/velt_serve.mjs");
 const CORE_FILE: &str = "velt_serve.mjs";
 /// The map of the package host modules the module imports, which the entry passes to the core.
 const MODULES_FILE: &str = "velt_modules.mjs";

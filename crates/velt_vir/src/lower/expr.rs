@@ -332,12 +332,15 @@ impl FnLower<'_, '_> {
         let saved = std::mem::take(&mut self.targs);
         let v = self.consume(&g.init);
         self.targs = saved;
-        if !self.cx.needs_drop(g.ty) {
+        // Its type as the initializer's value has it: anonymous object types canonical (a
+        // `Rw<string>`'s `{ value: T }` at `string` is a written `{ value: string }`, #4728).
+        let gty = self.cx.canon(g.ty);
+        if !self.cx.needs_drop(gty) {
             return v;
         }
-        let vt = self.cx.ty(g.ty);
+        let vt = self.cx.ty(gty);
         let t = self.copy_to_temp(v, vt);
-        self.own_temp(t, g.ty);
+        self.own_temp(t, gty);
         Operand::Copy(Place::local(t))
     }
 

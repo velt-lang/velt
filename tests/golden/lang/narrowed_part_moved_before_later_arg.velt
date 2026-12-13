@@ -1,0 +1,72 @@
+// An argument that moves a part out of a narrowed union, while a later argument of the same call
+// still reads another part of it (#4779): the later one sees the value, as in Node. Awaited and
+// synchronous calls, a constructor, a template string, and the parts read in other operands.
+class Sock {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+type Route = { type: "ok"; socket: Sock; from: string } | { type: "refused"; error: string };
+
+function route(id: number, from: string): Route {
+  return { type: "ok", socket: new Sock(id), from };
+}
+
+async function reply(s: Sock, text: string): Promise<void> {
+  console.log(s.id, text);
+}
+
+async function replyN(s: Sock, text: string, n: number): Promise<void> {
+  console.log(s.id, text, n);
+}
+
+const kept: Sock[] = [];
+
+function keep(s: Sock, text: string): void {
+  kept.push(s);
+  console.log(s.id, text);
+}
+
+class Holder {
+  s: Sock;
+  text: string;
+  constructor(s: Sock, text: string) {
+    this.s = s;
+    this.text = text;
+  }
+}
+
+async function main(): Promise<void> {
+  const r = route(1, "p1");
+  if (r.type === "ok") {
+    await reply(r.socket, "plain " + r.from);
+  }
+  const r2 = route(2, "p2");
+  if (r2.type !== "refused") {
+    await reply(r2.socket, `template ${r2.from}`);
+  }
+  const r3 = route(3, "p3");
+  if (r3.type === "refused") {
+    console.log(r3.error);
+  } else {
+    await replyN(r3.socket, r3.from + "!", r3.from.length);
+  }
+  const r4 = route(4, "p4");
+  if (r4.type === "ok") {
+    keep(r4.socket, "kept " + r4.from);
+  }
+  const r5 = route(5, "p5");
+  if (r5.type === "ok") {
+    const h = new Holder(r5.socket, "held " + r5.from);
+    console.log(h.s.id, h.text);
+  }
+  const r6 = route(6, "p6");
+  if (r6.type === "ok") {
+    await Promise.all([reply(r6.socket, "all " + r6.from)]);
+  }
+  console.log(kept.length);
+}
+
+main();

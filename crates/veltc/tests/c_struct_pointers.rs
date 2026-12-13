@@ -15,8 +15,6 @@ use std::process::Output;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
-#[allow(dead_code)]
-mod runtime_support;
 mod test_dir;
 mod zig_env;
 
@@ -233,7 +231,6 @@ fn structs_with_pointer_fields_cross_to_c_and_back() {
     let Some(_zig) = zig_env::zig("build C sources sharing structs with pointer fields") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project(dir.path(), MAIN);
@@ -263,7 +260,6 @@ fn a_null_in_an_out_struct_stops_the_read_of_its_value() {
     let Some(_zig) = zig_env::zig("build C sources filling an out-struct with a NULL") else {
         return;
     };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project(dir.path(), MAIN_NULL);

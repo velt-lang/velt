@@ -1,0 +1,4 @@
+closure_in_base_class_field.velt:22:5: error: this closure modifies captured `f`, so it must stay on the task that created it
+closure_in_base_class_field.velt:26:9: but it is stored in a `Sub`, which is sent on a channel here
+closure_in_base_class_field.velt:30:5: error: this closure modifies captured `g`, so it must stay on the task that created it
+closure_in_base_class_field.velt:26:9: but it is stored in a `Sub`, which is sent on a channel here

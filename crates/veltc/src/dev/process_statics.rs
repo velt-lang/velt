@@ -96,4 +96,18 @@ mod tests {
         assert!(defines("velt_process_str_epoch"));
         assert!(!defines("velt_process_nothing"));
     }
+
+    /// Windows exports by name (`host_exports.rs`): every word as data, every function of
+    /// mimalloc's the objects call, and the forwards of `calls_out.rs` (its own test), no other.
+    #[test]
+    fn windows_exports_the_words_and_mimalloc_by_name() {
+        use super::super::host_exports::{HOST_DATA, HOST_FUNCTIONS};
+        let words: Vec<&str> = words().iter().map(|(s, _)| *s).collect();
+        assert_eq!(HOST_DATA, words);
+        let mimalloc: Vec<&str> = mimalloc().iter().map(|(s, _)| *s).collect();
+        let exported: Vec<&str> = (HOST_FUNCTIONS.iter().copied())
+            .filter(|f| f.starts_with("mi_"))
+            .collect();
+        assert_eq!(exported, mimalloc);
+    }
 }

@@ -16,7 +16,7 @@ build() {
     mkdir -p "$WORK/$sha"
     git archive "$sha" | tar -x -C "$WORK/$sha"
     (cd "$WORK/$sha" && CARGO_TARGET_DIR="$WORK/$sha/target" cargo build --release -q -p veltc --bin velt &&
-      CARGO_TARGET_DIR="$WORK/$sha/target" cargo build --release -q -p velt_rt)
+      CARGO_TARGET_DIR="$WORK/$sha/target" cargo build --release -q -p velt_support)
   fi
   echo "$sha"
 }
@@ -31,7 +31,7 @@ for ref in "$1" "$2"; do
   dir=$WORK/$sha
   for p in proxy/proxy_signal proxy/proxy_tick_proxiable; do
     exe=$dir/$(basename $p)
-    (cd "$dir" && VELT_RT_LIB="$dir/target/release/libvelt_rt.a" "$dir/target/release/velt" build \
+    (cd "$dir" && VELT_RT_LIB="$dir/target/release/libvelt_support.a" "$dir/target/release/velt" build \
       --release "bench/$p.velt" -o "$exe" >/dev/null)
     echo "$ref $(basename $p) instr=$(refs "$exe")"
   done

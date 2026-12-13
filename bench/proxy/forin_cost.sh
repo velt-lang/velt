@@ -91,9 +91,9 @@ for r in "$@"; do
     # The archive's files carry the commit's time: newer ones make cargo rebuild in the shared
     # target directory.
     find "$W/$n" -type f -exec touch {} +
-    (cd "$W/$n" && CARGO_TARGET_DIR="$W/target" cargo build --release -q -p veltc -p velt_rt) ||
+    (cd "$W/$n" && CARGO_TARGET_DIR="$W/target" cargo build --release -q -p veltc) ||
       echo "build $n failed"
-    cp "$W/target/release/velt" "$W/target/release/libvelt_rt.a" "$W/bin-$n/"
+    cp "$W/target/release/velt" "$W/target/release/libvelt_support.a" "$W/bin-$n/"
   fi
   for prog in q3_perf q3_noproxy q4_any; do
     a=$(count "${prog}_2k" "$n")

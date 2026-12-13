@@ -1,0 +1,45 @@
+// A value made dynamic as its base class may be of a subclass whose override of the method called
+// through the `any` sends its argument on a channel (#4713): a closure that changes what it
+// captured, passed to it, is an error, read from a field of type `any` or as a local `any`.
+import { channel } from "velt/sync";
+
+const CH = channel<() => void>(10);
+
+class Reg {
+  api: any = null;
+}
+
+class Base {
+  send(f: () => void) {
+    f();
+  }
+}
+
+class Api extends Base {
+  override send(f: () => void) {
+    CH.trySend(f);
+  }
+}
+
+function mk(): Base {
+  return new Api();
+}
+
+async function main() {
+  let n = 0;
+  const hit = () => {
+    n += 1;
+  };
+  const r = new Reg();
+  r.api = mk();
+  r.api.send(hit);
+
+  let m = 0;
+  const bump = () => {
+    m += 1;
+  };
+  const a: any = mk();
+  a.send(bump);
+  console.log(n, m);
+}
+main();

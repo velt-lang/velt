@@ -78,10 +78,10 @@ impl Crates {
     }
 
     /// The package arguments for cargo (`None`: nothing to check).
-    fn args(&self, root: &Path) -> Option<Vec<String>> {
+    fn args(&self) -> Option<Vec<String>> {
         match self {
             Crates::None => None,
-            Crates::Workspace => Some(workspace_args(root)),
+            Crates::Workspace => Some(workspace_args()),
             Crates::Packages(packages) => Some(
                 packages
                     .iter()
@@ -257,7 +257,7 @@ pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
     // `cargo fmt` names the whole workspace `--all`.
     let fmt_args = match &sel.rustfmt {
         Crates::Workspace => Some(vec!["--all".to_string()]),
-        other => other.args(root),
+        other => other.args(),
     };
     if let Some(packages) = fmt_args {
         let mut fmt = cargo(&["fmt", "--check"]);
@@ -390,7 +390,7 @@ fn file_sizes(r: &mut Runner, files: &[String]) {
 }
 
 fn clippy(r: &mut Runner, which: &Crates) {
-    let Some(packages) = which.args(r.root) else {
+    let Some(packages) = which.args() else {
         return;
     };
     let mut cmd = cargo(&["clippy"]);

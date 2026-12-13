@@ -3,10 +3,6 @@
 
 use std::path::Path;
 
-pub fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
-
 /// `src` built with `VELT_SCHEDULER=std`, run with `threads` workers: its exit code and stdout.
 #[allow(dead_code)] // std_scheduler_workers_net uses only `build_and_run_with`
 pub fn build_and_run(dir: &Path, name: &str, src: &str, threads: &str) -> (i32, String) {
@@ -55,7 +51,6 @@ pub fn build_and_run_with(
 /// Builds and runs `src` with 4 workers: it prints `want` and exits with 0.
 #[allow(dead_code)] // std_scheduler_join_order and std_scheduler_exit_order use none of the plain runs
 pub fn prints(name: &str, src: &str, want: &str) {
-    super::runtime_support::build_native_runtime(manifest());
     let dir = super::test_dir::TestDir::new();
     let (code, std) = build_and_run(dir.path(), name, src, "4");
     assert_eq!((code, std.as_str()), (0, want), "{name}: 4 workers");

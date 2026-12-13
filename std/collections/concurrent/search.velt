@@ -1,6 +1,7 @@
 // velt/collections (internal): searching `ConcurrentMap`'s nodes: an inner node's child for a key,
 // a leaf's slot for a key, its free slots.
 
+import "velt/prelude/bits";
 import { u16x8, u64x2 } from "velt/simd";
 import { ConcurrentMap } from "velt/collections/concurrent_map";
 import {

@@ -46,7 +46,7 @@ OUT_FILE=${OUT_FILE:-$OUT/counts.tsv}
 
 if [ -z "$VELT" ]; then
   echo "building velt (release) and the runtime..." >&2
-  cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+  cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
   VELT="$TARGET/release/velt"
 fi
 

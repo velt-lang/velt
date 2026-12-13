@@ -5,7 +5,7 @@
 # generated code does not depend on the profile the compilers were built with. Also the
 # instructions of `velt check` on the first program, which do; give both binaries the same profile.
 #
-# usage: WORK=<dir> VELT_STD=<std> VELT_RT_LIB=<release libvelt_rt.a> \
+# usage: WORK=<dir> VELT_STD=<std> VELT_RT_LIB=<release libvelt_support.a> \
 #   bench/two_compilers_instr.sh <base velt> <head velt> <program.velt>...
 # Prints `<program> base=<n> head=<n> change=<%>` lines, and `check <program> ...` first.
 set -eu

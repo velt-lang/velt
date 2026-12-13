@@ -1,7 +1,9 @@
 // Prelude modules loaded on use (#2248): like the ones std/prelude/index.velt lists, implicitly
-// imported, but loaded only for a program whose loaded code (its own or std's) mentions one of the
-// names a module exports or one of the members its `extend` blocks add, as the std index lists
-// them (crates/velt_loader/src/std_index). Only side-effect imports of files in this folder
+// imported, but loaded only for a program whose own code mentions one of the names a module
+// exports or one of the members its `extend` blocks add: the conditional global of the same name
+// (std/prelude/global) lists them, and imports the module. std's own code that calls one imports
+// the module (`import "velt/prelude/bits";`), or calls what the method calls
+// (velt/lang/intrinsics/bits), which a file most programs load does. Only side-effect imports of files in this folder
 // (`import "./name";`) and comments may appear; every prelude file is listed here or in
 // index.velt, once.
 //
@@ -17,4 +19,5 @@
 //    `method(…)` rows of the hook table). A run-time key path added later dispatches the same
 //    way, or loads every module listed here that adds members to that receiver.
 //
-// Nothing is listed yet: the loader still loads these up front with the rest.
+import "./bits";
+import "./int_arith_wide";

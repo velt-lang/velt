@@ -5,6 +5,7 @@
 // Integers are exact over the whole `i64` and `u64` range. `NaN`, the infinities and the radix's
 // range are the caller's (velt/lang/hooks/number).
 
+import { f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
 import {
   arraySetLen,
   arrayTruncate,
@@ -26,7 +27,7 @@ function byteDigit(c: u8): i64 {
 
 // V8's `Double::Exponent`: the binary exponent of the significand read as an integer.
 function exponentOf(x: f64): i64 {
-  const biased = ((x.toBits() >> 52) & 0x7ff) as i64;
+  const biased = ((f64Bits(x) >> 52) & 0x7ff) as i64;
   return biased == 0 ? -1074 : biased - 1075;
 }
 
@@ -44,8 +45,8 @@ export function f64Radix(x: f64, radix: i64): string {
   let fraction = value - integer;
   // Half the gap to the next double (`value` is positive and finite, so its bits plus one), and
   // at least the smallest double.
-  let delta = 0.5 * (f64.fromBits(value.toBits() + 1) - value);
-  const tiny = f64.fromBits(1);
+  let delta = 0.5 * (f64FromBits(f64Bits(value) + 1) - value);
+  const tiny = f64FromBits(1);
   if (delta < tiny) {
     delta = tiny;
   }

@@ -4,7 +4,8 @@
 //! ([`Ctx::accepted_views`]). A cast makes a view of an object of an accepted pair only; any
 //! other conversion is what it is in a program without views.
 //!
-//! **The fields.** Each field of the view's type must be:
+//! **The fields.** Each field of the view's type must be, a literal's getter counting as a field
+//! of the type it returns:
 //! - of the type of the object's;
 //! - of an object type for an object type whose fields fit in turn, both or neither optional;
 //! - an optional field of the type of the object's, which the object always has (`x?: T` of an
@@ -13,7 +14,12 @@
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a union of
 //! literals, say) is one no write names either, and one of an enum, which it can't read, fits
-//! none.
+//! none. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
+//! class's `readonly` field. A view of a class instance or of a literal with accessors goes
+//! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
+//! end the process on an error: no delete may name a field of one, and no accessor of one in the
+//! view's type may throw. Nor may one convert itself to a string or a number (`toString`,
+//! `valueOf`, `[Symbol.toPrimitive]`): the view's type converts as a plain object.
 //!
 //! Any other field of another type would be converted at each read, so a write into it would
 //! go to a value nothing else holds.
@@ -71,8 +77,9 @@ enum Fit {
     Same,
     /// A type whose writes are checked (the two types, where both are object types).
     Checked(Option<(TyId, TyId)>),
-    /// An optional field the object lacks, which no write may name.
-    Absent,
+    /// An optional field the object lacks, or a getter without a setter (its part, as in
+    /// `Checked`), which no write may name.
+    Unwritten(Option<(TyId, TyId)>),
     /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
     Read,
 }
@@ -113,8 +120,11 @@ impl Ctx<'_> {
         casts.retain(|&t| !self.declared_by_std(t));
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
-        for &t in &casts {
-            pairs.extend(self.object_impls.sources.iter().map(|&s| (s, t)));
+        if !casts.is_empty() {
+            let sources = self.view_sources();
+            for &t in &casts {
+                pairs.extend(sources.iter().map(|&s| (s, t)));
+            }
         }
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
         if pairs.is_empty() {
@@ -134,7 +144,7 @@ impl Ctx<'_> {
                 continue;
             }
             let mut seen = FxHashSet::default();
-            if self.view_object(s)
+            if (self.view_object(s) || self.literal_struct(s) || self.view_class(s))
                 && self.view_object(t)
                 && !self.may_hold_frozen(s)
                 && !self.may_hold_frozen(t)
@@ -178,6 +188,9 @@ impl Ctx<'_> {
         if !seen.insert((from, to)) {
             return true;
         }
+        if self.converts_itself(from) {
+            return false;
+        }
         let Some(fits) = self.view_fits(from, to) else {
             return false;
         };
@@ -189,7 +202,15 @@ impl Ctx<'_> {
             return false;
         }
         let (mut parts, mut dynamic) = (vec![], None);
+        // Nothing deletes a property of a class instance or of a literal with accessors
+        // through `any` yet.
+        let undeletable = self.view_class(from) || self.literal_struct(from);
         for (name, have, fit) in &fits {
+            if undeletable
+                && (uses.writes.iter()).any(|w| w.delete && (w.name.is_empty() || w.name == *name))
+            {
+                return false;
+            }
             let part = match fit {
                 // Nothing deletes a dynamic field through `any` yet.
                 Fit::Same if self.dynamic(self.view_core(*have)).is_some() => {
@@ -199,8 +220,8 @@ impl Ctx<'_> {
                     continue;
                 }
                 Fit::Same => continue,
-                Fit::Absent | Fit::Read => &None,
-                Fit::Checked(part) => part,
+                Fit::Read => &None,
+                Fit::Checked(part) | Fit::Unwritten(part) => part,
             };
             let hit = |n: &str| n.is_empty() || n == name;
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
@@ -210,7 +231,7 @@ impl Ctx<'_> {
                     Some(t) => (self.view_fields(t))
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
-                let never = matches!(fit, Fit::Absent | Fit::Read);
+                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read);
                 if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
                     return false;
                 }
@@ -238,17 +259,29 @@ impl Ctx<'_> {
     /// doesn't.
     fn view_fits(&mut self, from: TyId, to: TyId) -> Option<Vec<(String, TyId, Fit)>> {
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
-        let mut out = vec![];
+        let (mut out, mut shared) = (vec![], false);
         for (name, w, optional) in want {
             let (h, fit) = match have.iter().find(|h| h.0 == name) {
-                Some(&(_, h, o)) => (h, self.view_fit((h, o), (w, optional))?),
-                None if optional && self.undefined_option(w) => (w, Fit::Absent),
+                Some(&(_, h, o)) => {
+                    shared = true;
+                    if self.accessor_throws(from, &name) {
+                        return None;
+                    }
+                    let unwritten =
+                        self.getter_alone(from, &name) || self.readonly_field(from, &name);
+                    let fit = match self.view_fit((h, o), (w, optional))? {
+                        Fit::Same if unwritten => Fit::Unwritten(None),
+                        Fit::Checked(p) if unwritten => Fit::Unwritten(p),
+                        fit => fit,
+                    };
+                    (h, fit)
+                }
+                None if optional && self.undefined_option(w) => (w, Fit::Unwritten(None)),
                 None => return None,
             };
             out.push((name, h, fit));
         }
         // An object with none of the type's fields (all optional) is no object of that type.
-        let shared = out.iter().any(|f| !matches!(f.2, Fit::Absent));
         shared.then_some(out)
     }
 
@@ -279,7 +312,11 @@ impl Ctx<'_> {
                 false => Fit::Read,
             });
         }
-        (self.view_object(h) && self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
+        let h = match self.view_object(h) || self.view_class(h) {
+            true => h,
+            false => self.literal_object(h)?,
+        };
+        (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
     }
 
     /// Is `t` (or its payload) an enum, or a union with one: nothing reads such a field through
@@ -442,6 +479,12 @@ impl Ctx<'_> {
         let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
             return None;
         };
+        if self.literal_structs.contains(&d) {
+            return self.literal_fields(d, &args);
+        }
+        if self.view_class(t) {
+            return Some(self.class_fields(t));
+        }
         if !self.is_object_type(t) {
             return None;
         }

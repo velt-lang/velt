@@ -5,7 +5,7 @@ import { unwrapIo } from "velt/native/result";
 import { Stats } from "velt/fs/stats";
 import { DROP, EOF, GOT, op, takeLine } from "velt/fs/line_buffer";
 import { bytesOf, lineOf, textOf } from "velt/fs/line_reads";
-import { velt_rt_fs_reader_close, velt_rt_fs_reader_opened_stats } from "#fs-rt";
+import { fsReaderClose, fsReaderOpenedStats } from "#fs-rt";
 
 /** A file open for reading. */
 export struct FileReader {
@@ -66,12 +66,12 @@ export struct FileReader {
    * a file that grows after the open isn't seen to (`stat(path)` reads it now).
    */
   openedStats(): Stats {
-    return unwrapIo(velt_rt_fs_reader_opened_stats(this.handle));
+    return unwrapIo(fsReaderOpenedStats(this.handle));
   }
 
   /** Closes the file (reads in flight finish first). */
   close() {
     op(this.handle, DROP, 0, null);
-    velt_rt_fs_reader_close(this.handle);
+    fsReaderClose(this.handle);
   }
 }

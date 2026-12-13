@@ -19,8 +19,8 @@ $out = Join-Path $target "bench/compile"
 New-Item -ItemType Directory -Force $out | Out-Null
 
 if (-not $Velt) {
-    Write-Host "building velt and the runtimes (release)..."
-    cargo build --release -q -p veltc -p velt_rt -p velt_rt_shared --manifest-path (Join-Path $root "Cargo.toml")
+    Write-Host "building velt (release)..."
+    cargo build --release -q -p veltc --manifest-path (Join-Path $root "Cargo.toml")
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $Velt = Join-Path $target "release/velt.exe"
 }
