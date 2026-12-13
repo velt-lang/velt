@@ -19,7 +19,6 @@ class Model {
     unsafe {
       memset(lease, 0, 8);
     }
-    ;
     // Another field: allowed.
     console.log(this.other.view[0]);
     // The lent field: refused.
@@ -28,7 +27,6 @@ class Model {
     unsafe {
       memset(lease, 1, 8);
     }
-    ;
     console.log(this.logits.view[0]);
   }
 
@@ -46,13 +44,11 @@ function rules(buf: PinnedBuffer<u8>): u8 {
   unsafe {
     memset(lease, 0, 8);
   }
-  ;
   // The buffer for the same call.
   // SAFETY: the C function uses the memory during the call only.
   unsafe {
     memset(buf.lend(), buf.length as i32, 8);
   }
-  ;
   // Read-only leases together: allowed; with a mutable one: refused.
   // SAFETY: the C function uses the memory during the call only.
   const same = unsafe { memcmp(buf.lendReadonly(), buf.lendReadonly(), 8) };
@@ -62,12 +58,10 @@ function rules(buf: PinnedBuffer<u8>): u8 {
   unsafe {
     memset(buf.lend(), 0, 8);
   }
-  ;
   // SAFETY: the C function uses the memory during the call only.
   unsafe {
     memcmp(ro, ro, 8);
   }
-  ;
   return first + (same as u8);
 }
 
@@ -79,7 +73,6 @@ function loops(buf: PinnedBuffer<u8>): void {
     unsafe {
       memset(lease, i as i32, 8);
     }
-    ;
     // The lease is used again on the next turn.
     console.log(buf.length);
   }
@@ -102,7 +95,6 @@ function owned(buf: PinnedBuffer<u8>): void {
   unsafe {
     memset(lease.lease, 0, 8);
   }
-  ;
   console.log(buf.length);
   buf = lease.end();
   console.log(buf.length);
@@ -143,6 +135,5 @@ class Binding {
     unsafe {
       memset(lease, 0, 4);
     }
-    ;
   }
 }

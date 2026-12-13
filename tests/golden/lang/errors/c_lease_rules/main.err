@@ -1,22 +1,22 @@
-main.velt:44:17: error: `buf` is lent to native code until `lease` ends; it can't be read here
+main.velt:42:17: error: `buf` is lent to native code until `lease` ends; it can't be read here
   = note: C may read and write the elements while the lease lives: use the buffer after the lease's last use
-main.velt:53:24: error: `buf` is lent to native code for this call; it can't be read here
+main.velt:50:24: error: `buf` is lent to native code for this call; it can't be read here
   = note: C may read and write the elements while the lease lives: use the buffer after the lease's last use
-main.velt:63:12: error: `buf` is lent to native code until `ro` ends; it can't be read here
+main.velt:59:12: error: `buf` is lent to native code until `ro` ends; it can't be read here
   = note: C reads the elements while the lease lives; only other `lendReadonly()` leases of the buffer may be made meanwhile
-main.velt:84:17: error: `buf` is lent to native code until `lease` ends; it can't be read here
+main.velt:77:17: error: `buf` is lent to native code until `lease` ends; it can't be read here
   = note: C may read and write the elements while the lease lives: use the buffer after the lease's last use
-main.velt:91:16: error: `lease` from `lend()` can only be passed to calls
+main.velt:84:16: error: `lease` from `lend()` can only be passed to calls
   = note: a lease borrows its buffer for the calls it is passed to: bind it to a `const` or pass it straight to the C function; `lendOwned(buf)` lends a buffer past the function
-main.velt:93:13: error: `lease` from `lend()` can only be passed to calls
+main.velt:86:13: error: `lease` from `lend()` can only be passed to calls
   = note: a lease borrows its buffer for the calls it is passed to: bind it to a `const` or pass it straight to the C function; `lendOwned(buf)` lends a buffer past the function
-main.velt:106:15: error: `buf` was lent to native code by `lendOwned`; it can't be used after
+main.velt:98:15: error: `buf` was lent to native code by `lendOwned`; it can't be used after
   = note: the lease took the buffer: use the buffer its `end()` gives back (`buf = lease.end()`)
-main.velt:26:17: error: `this.logits` is lent to native code until `lease` ends; it can't be read here
+main.velt:25:17: error: `this.logits` is lent to native code until `lease` ends; it can't be read here
   = note: C may read and write the elements while the lease lives: use the buffer after the lease's last use
-main.velt:37:26: error: this lease from `lend()` can only be passed to calls
+main.velt:35:26: error: this lease from `lend()` can only be passed to calls
   = note: a lease borrows its buffer for the calls it is passed to: bind it to a `const` or pass it straight to the C function; `lendOwned(buf)` lends a buffer past the function
-main.velt:132:17: error: `this.buf` was lent to native code by `lendOwned`; it can't be used after
+main.velt:124:17: error: `this.buf` was lent to native code by `lendOwned`; it can't be used after
   = note: the lease took the buffer: use the buffer its `end()` gives back (`buf = lease.end()`)
-main.velt:141:5: error: `this` holds `this.buf`, which is lent to native code until `lease` ends; it can't be used here
+main.velt:133:5: error: `this` holds `this.buf`, which is lent to native code until `lease` ends; it can't be used here
   = note: C may read and write the elements while the lease lives: use the buffer after the lease's last use
