@@ -276,6 +276,9 @@ function afterMoves(g: usize, self: usize): bool {
 
 /** Tries the decision (`drained`) under the list's lock (`self`: the worker about to run, or 0). */
 function tryDecide(g: usize, self: usize = 0): void {
+  if (dbg.decidesElsewhere()) {
+    return;
+  }
   const k = lock(g);
   const head = m.ld(g + t.E_HR_HEAD);
   if (UNCLAIMED.load("relaxed") !== 0 && (head === 0 || !anyUnclaimed(head))) {
@@ -425,6 +428,8 @@ function decide(g: usize, upTo: usize): void {
   // Under the lock: the program's end sees these entries listed or this decision under way.
   BUSY.add(1);
   unlock(g, k);
+  // A test's window: the turns another worker's decision would wake must wait for this one.
+  th.decidingWindow();
   while (done !== 0) {
     const n = done;
     done = m.ld(n + nd.N_UNHANDLED_NEXT);
