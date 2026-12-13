@@ -52,6 +52,7 @@ impl FnCx<'_, '_> {
         }
         let skip = |m: &TyId| Some(*m) != catch_all && Some(*m) != rest;
         let arrays = self.array_members(&members);
+        let mut reads = None;
         for &m in members.iter().rev().filter(|m| skip(m)) {
             // `Array.isArray` tells one array member from the others, not two arrays apart.
             let tested = match self.cx.ty.kind(m) {
@@ -70,7 +71,9 @@ impl FnCx<'_, '_> {
                 // (dynamic_discriminants.rs).
                 _ => match self.member_test(tmp, dty, m, span) {
                     Some(t) => Some(t),
-                    None => self.discriminated_member_test(tmp, dty, m, &members, span),
+                    None => {
+                        self.discriminated_member_test((tmp, dty), m, &members, &mut reads, span)
+                    }
                 },
             };
             let Some((test, value)) = tested else {
@@ -96,14 +99,19 @@ impl FnCx<'_, '_> {
             };
             result = self.mk(kind, exp, span);
         }
+        let mut stmts = vec![hir::Stmt {
+            kind: hir::StmtKind::Let {
+                local: tmp,
+                init: Some(init),
+            },
+            span,
+        }];
+        // The fields the literal-field tests read, once (dynamic_discriminants.rs).
+        if let Some(r) = reads {
+            stmts.extend(r.stmts);
+        }
         let block = hir::Block {
-            stmts: vec![hir::Stmt {
-                kind: hir::StmtKind::Let {
-                    local: tmp,
-                    init: Some(init),
-                },
-                span,
-            }],
+            stmts,
             value: Some(Box::new(result)),
             span,
         };
