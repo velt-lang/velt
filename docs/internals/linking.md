@@ -1,7 +1,7 @@
 # Linking
 
 `velt build` compiles in-process (Cranelift, or LLVM through clang) and then links the program's
-objects with the runtime (`velt_rt`) into an executable. Released toolchains bring their own linker,
+objects with `velt_support`'s archive (mimalloc and compiler helpers) into an executable. Released toolchains bring their own linker,
 so no system linker or SDK (Visual Studio Build Tools on Windows, Xcode's command line tools on
 macOS, `build-essential` on Linux) is needed: **LLVM's `lld`** and, per target, a **link kit** that
 stands in for the SDK ([#803](https://github.com/velt-lang/velt/issues/803)). This page explains how

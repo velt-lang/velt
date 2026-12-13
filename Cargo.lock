@@ -1522,16 +1522,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "velt_rt"
-version = "0.6.0"
-dependencies = [
- "cc",
- "libc",
- "libmimalloc-sys",
- "mimalloc",
-]
-
-[[package]]
 name = "velt_rt_wasm"
 version = "0.6.0"
 

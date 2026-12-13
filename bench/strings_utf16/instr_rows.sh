@@ -3,8 +3,8 @@
 #
 #   bench/strings_utf16/instr_rows.sh BASE_TREE HEAD_TREE WORK [PART...]
 #
-# Each tree is a checkout with a release build (`target/release/velt` and `libvelt_rt.a`:
-# `cargo build --release -p veltc --bin velt`, then `-p velt_rt`), each with
+# Each tree is a checkout with a release build (`target/release/velt` and `libvelt_support.a`:
+# `cargo build --release -p veltc --bin velt`, then `-p velt_support`), each with
 # its own std. Prints, for each side and the change:
 # - `check` and `build` of hello (tests/golden/m1/hello.velt) and of a generated 10k-line app
 #   (bench/compile/scale/app.py), with a build cache of each tree's own that one build of the same
@@ -32,7 +32,7 @@ cp "$HEAD/tests/golden/m1/hello.velt" "$WORK/hello.velt"
 ir() { # <tree> <cache> <args...>: velt's instructions
   local tree=$1 cache=$2
   shift 2
-  VELT_THREADS=1 VELT_STD="$tree/std" VELT_RT_LIB="$tree/target/release/libvelt_rt.a" \
+  VELT_THREADS=1 VELT_STD="$tree/std" VELT_RT_LIB="$tree/target/release/libvelt_support.a" \
     VELT_BUILD_CACHE="$cache" valgrind --tool=cachegrind --cache-sim=no \
     --cachegrind-out-file=/dev/null "$tree/target/release/velt" "$@" 2>&1 >/dev/null |
     sed -n 's/.*I[[:space:]]*refs:[[:space:]]*\([0-9,]*\).*/\1/p' | tr -d ,
@@ -54,7 +54,7 @@ for prog in hello app10k; do
       cache=off
       if [ $mode = cache ]; then
         cache=$WORK/cache-$side
-        VELT_PREBUILT_HOOKS=fill VELT_STD="$tree/std" VELT_RT_LIB="$tree/target/release/libvelt_rt.a" VELT_BUILD_CACHE="$cache" \
+        VELT_PREBUILT_HOOKS=fill VELT_STD="$tree/std" VELT_RT_LIB="$tree/target/release/libvelt_support.a" VELT_BUILD_CACHE="$cache" \
           "$tree/target/release/velt" build "$src" -o "$WORK/$prog-$side-warm" >/dev/null
       fi
       c=$(ir "$tree" "$cache" check "$src")
@@ -77,7 +77,7 @@ for part in "${PARTS[@]}"; do
     exe=$WORK/$part-$side
     # Twice: the second build finds std's objects the first one left in the cache.
     for _ in 1 2; do
-      VELT_PREBUILT_HOOKS=fill VELT_STD="$tree/std" VELT_RT_LIB="$tree/target/release/libvelt_rt.a" \
+      VELT_PREBUILT_HOOKS=fill VELT_STD="$tree/std" VELT_RT_LIB="$tree/target/release/libvelt_support.a" \
         VELT_BUILD_CACHE="$WORK/cache-$side" \
         "$tree/target/release/velt" build --release "$src" -o "$exe" >/dev/null
     done

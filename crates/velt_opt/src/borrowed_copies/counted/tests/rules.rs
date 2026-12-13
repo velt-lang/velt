@@ -288,9 +288,10 @@ fn a_branch_to_the_impossible_is_not_a_path_that_never_returns() {
     }
 }
 
-/// Every runtime function taken as freeing no counted object is a real `velt_rt` export: a
-/// rename cannot leave a stale name in the safe set while the new name is taken as freeing,
-/// nor move a freeing function into it unnoticed.
+/// Every runtime function taken as freeing no counted object is a real runtime export
+/// (velt_rt_wasm's; a native program's calls of them go to std's heap hooks): a rename cannot
+/// leave a stale name in the safe set while the new name is taken as freeing, nor move a freeing
+/// function into it unnoticed.
 #[test]
 fn every_function_taken_as_freeing_nothing_is_a_runtime_export() {
     fn sources(dir: &std::path::Path, out: &mut String) {
@@ -304,12 +305,12 @@ fn every_function_taken_as_freeing_nothing_is_a_runtime_export() {
         }
     }
     let mut rt = String::new();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../velt_rt/src");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../velt_rt_wasm/src");
     sources(&dir, &mut rt);
     for name in NO_FREE {
         assert!(
             rt.contains(&format!("fn {name}(")),
-            "`{name}` is not defined in velt_rt"
+            "`{name}` is not defined in velt_rt_wasm"
         );
     }
 }

@@ -6,7 +6,7 @@
 #   bench/stdport/from_char_code_ab.sh BASE_TREE HEAD_TREE TARGET [WORK]
 #
 # TARGET must hold `release/velt` and the release runtime of the BASE tree (`cargo build
-# --release -p veltc --bin velt` and `cargo build --release -p velt_rt`).
+# --release -p veltc --bin velt` and `cargo build --release -p velt_support`).
 # Build rows (the `velt` process only: the linker is not followed): hello and
 # bench/stdport/from_char_code.velt. Run rows, built with `--release` from the head tree's copy of
 # each program: bench/strings_utf16/*.velt, bench/stdport/string_methods_wide.velt and

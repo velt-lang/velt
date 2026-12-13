@@ -102,7 +102,7 @@ foreach ($f in @($Exe, $Launcher, $RtLib, $WasmRt)) {
 
 Copy-Item $Exe, $Launcher (Join-Path $Out "bin")
 Copy-Item $RtLib (Join-Path $Out "lib")
-Copy-Item (Join-Path $Repo "crates/velt_rt/NATIVE_LIBS.md") (Join-Path $Out "lib")
+Copy-Item (Join-Path $Repo "crates/velt_support/NATIVE_LIBS.md") (Join-Path $Out "lib")
 # Where `velt` looks for it beside the toolchain (crates/velt_link: find_runtime_lib_for).
 $WasmDir = Join-Path $Out "lib\wasm32-unknown-unknown"
 New-Item -ItemType Directory -Force $WasmDir | Out-Null

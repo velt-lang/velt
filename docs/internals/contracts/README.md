@@ -39,7 +39,7 @@ velt build main.velt
       ├─ velt_opt::optimize                           → vir::Program (release: all passes)
       ├─ velt_codegen_cl::emit_object                 → main.o / main.obj (debug builds)
       │  or velt_codegen_llvm::emit_objects_timed     → one object per codegen unit (release)
-      └─ velt_link::link  (+ velt_rt staticlib)       → executable
+      └─ velt_link::link  (+ velt_support archive)    → executable
 ```
 Diagnostics from any stage are rendered with `Diagnostic::render` to stderr; exit code 1 on errors.
 A `velt_common::Diagnostic` may carry a lint `code` (`Option<Box<str>>`: `perf/number-double`,
@@ -306,7 +306,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 | ir | `crates/velt_vir` (except `vir.rs` data types — `Display` impl may be improved) |
 | optimizer | `crates/velt_opt` |
 | codegen | `crates/velt_codegen_cl`, `crates/velt_codegen_llvm` |
-| runtime | `crates/velt_rt`, `std/**` |
+| runtime | `std/**`, `crates/velt_rt_wasm`, `crates/velt_support` |
 | tooling | `crates/veltc` (except `tests/golden.rs`), `crates/velt_loader`, `crates/velt_link`, `crates/vpm`, `crates/velt_build_cache`, `crates/velt_toolchain`, `crates/velt_launcher`, `crates/velt_doc`, `crates/velt_tscompat`, `crates/velt_lint`, `crates/velt_registry`, `crates/velt_http`, `crates/velt_lsp`, `crates/velt_fmt`, `crates/xtask` |
 | packages | `packages/**` |
 | runtime (wasm) | `crates/velt_rt_wasm` |

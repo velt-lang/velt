@@ -5,7 +5,7 @@
 #   bench/compile/any_bigint_ab.sh BASE_TREE BASE_TARGET HEAD_TREE HEAD_TARGET [WORK]
 #
 # Each target directory must hold `debug/velt`, and the debug and the release runtime (`cargo build
-# -p veltc --bin velt`, `cargo build [--release] -p velt_rt`). Programs: hello,
+# -p veltc --bin velt`, `cargo build [--release] -p velt_support`). Programs: hello,
 # tests/golden/std/array_flat_map_reduce (adds and compares `any`s, makes no bigint) and the
 # 10k-line application (scale/app.py), each built debug and `--release` (the `velt` process only),
 # with the executable's size and the instructions of one run; and one run of
@@ -30,7 +30,7 @@ build() { # side mode source exe
   local tree=$BASE t=$BASE_T flag=() rt=debug
   [[ $1 == head ]] && tree=$HEAD t=$HEAD_T
   [[ $2 == release ]] && flag=(--release) rt=release
-  VELT_STD=$tree/std VELT_RT_LIB=$t/$rt/libvelt_rt.a cg "$4.build" "$t/debug/velt" build "${flag[@]}" "$3" -o "$4"
+  VELT_STD=$tree/std VELT_RT_LIB=$t/$rt/libvelt_support.a cg "$4.build" "$t/debug/velt" build "${flag[@]}" "$3" -o "$4"
 }
 row() {
   awk -v r="$1" -v b="$2" -v h="$3" 'BEGIN { printf "%-26s %14d %14d %+7.2f%%\n", r, b, h, (h - b) * 100 / b }'

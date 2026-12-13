@@ -5,8 +5,8 @@
 # cache is otherwise the one next to the compiler's target directory).
 #
 # usage: bench/stdport/s3a_rows.sh <base-tree> <base-target> <head-tree> <head-target> <work>
-# Each target holds `release/velt` and `release/libvelt_rt.a` built from its tree
-# (`cargo build --release -p veltc -p velt_rt`). Prints one line per row:
+# Each target holds `release/velt` and `release/libvelt_support.a` built from its tree
+# (`cargo build --release -p veltc`). Prints one line per row:
 # `<row> base=<Ir> head=<Ir> change=<%>`, after checking that both sides print the same output.
 set -eu
 btree=$1 btarget=$2 htree=$3 htarget=$4 work=$5
@@ -26,7 +26,7 @@ velt() { # <side> <home> <args...>
   local s=$1 home=$2
   shift 2
   read -r tree target <<<"$(side "$s")"
-  VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_rt.a" \
+  VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_support.a" \
     "$target/release/velt" "$@"
 }
 
@@ -87,9 +87,9 @@ compile_rows() {
       read -r tree target <<<"$(side "$s")"
       args=("$hello")
       [ "$cmd" = build ] && args+=(-o "$work/hello-$s")
-      cold[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_rt.a" \
+      cold[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_support.a" \
         ir "$target/release/velt" "$cmd" "${args[@]}")
-      warm[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_rt.a" \
+      warm[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_support.a" \
         ir "$target/release/velt" "$cmd" "${args[@]}")
       i=$((i + 1))
     done

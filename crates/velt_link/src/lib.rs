@@ -1,4 +1,4 @@
-//! Native linking: object files + velt_rt staticlib → executable, per platform.
+//! Native linking: object files + velt_support's archive → executable, per platform.
 //! The public API below is a contract (maintainer-owned).
 //!
 //! - The bundled linker ([`bundled`]): the toolchain's own `lld` plus a link kit for the target

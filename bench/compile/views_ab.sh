@@ -5,8 +5,8 @@
 #   bench/compile/views_ab.sh BASE_TREE BASE_TARGET HEAD_TREE HEAD_TARGET [WORK]
 #
 # Each TARGET is the CARGO_TARGET_DIR its TREE was built into, with both profiles:
-# `cargo build -p veltc --bin velt -p velt_rt` and
-# `cargo build --release -p veltc -p velt_rt`. Each side compiles with its own tree's std.
+# `cargo build -p veltc --bin velt` and
+# `cargo build --release -p veltc`. Each side compiles with its own tree's std.
 #
 # Run rows (programs built `--release` by each side's release velt, run with VELT_THREADS=1):
 # bench/proxy/proxy_get.ts (proxy and plain at 100,000 and 200,000), proxy_signal.velt,
