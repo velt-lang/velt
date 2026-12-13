@@ -65,6 +65,7 @@ impl FnCx<'_, '_> {
         let g = self.exact_or_forwarding(h.clone(), exp, n);
         if self.cx.diags.len() == diags {
             self.report_dynamic_throws(exp, span);
+            self.cx.seed_dynamic_rejection(exp);
             // It may hold a function taking more parameters (`crate::fn_hiding`).
             self.cx.note_dynamic_fn(exp, h.span);
             return Ok(g);

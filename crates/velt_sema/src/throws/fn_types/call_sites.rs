@@ -75,4 +75,32 @@ impl Ctx<'_> {
         here.any(|&i| self.fn_sites.sites[i] == (s, to))
             .then_some(s)
     }
+
+    /// A value held as `any` called as function type `exp` (`dynamic_as_fn`), whose result is a
+    /// `Promise<T>` written without an error type: the promise its call returns may reject
+    /// with anything, so that site takes `any`'s error, as a call through `any` throws it
+    /// (#4871). Seeded at each check, as the wrapper is made in each.
+    pub(crate) fn seed_dynamic_rejection(&mut self, exp: TyId) {
+        let Some(any) = self.any_type() else {
+            return;
+        };
+        let TyKind::FnPtr { ret, .. } = *self.ty.kind(exp) else {
+            return;
+        };
+        let Some(e) = self.ty.promise_error(ret) else {
+            return;
+        };
+        if self.error_outside(Some(e), Some(any)).is_none() {
+            return;
+        }
+        let written: Vec<Span> = (self.fn_sites.sites.iter())
+            .filter(|&&(s, g)| g == exp && !is_call_site(s))
+            .map(|&(s, _)| s)
+            .collect();
+        for s in written {
+            if let Some(p) = self.promise_site_in(s, ret) {
+                self.seed_site_with(p, any);
+            }
+        }
+    }
 }
