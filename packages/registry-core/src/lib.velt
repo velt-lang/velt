@@ -58,7 +58,8 @@ export { ManifestError } from "./manifest/manifest_error";
 export { readManifest } from "./manifest/decode";
 export { Data, DataKind } from "./manifest/data";
 export { Span } from "./manifest/span";
-export { parseData, parseManifest, WORKSPACE_SHAPE } from "./manifest/parser";
+export { parseData, parseManifest } from "./manifest/parser";
+export { workspaceShape } from "./manifest/shape";
 export { readPackageArchive } from "./package_archive";
 export { AuthProvider } from "./stores/auth_provider";
 export { BlobStore } from "./stores/blob_store";
@@ -96,3 +97,18 @@ export { MemoryMetadataDb } from "./memory/memory_metadata_db";
 export { MemoryNameReservations } from "./memory/memory_name_reservations";
 export { RecordingCachePurge } from "./memory/recording_cache_purge";
 export { bearerToken, TokenAuth, tokenHash } from "./memory/token_auth";
+// For the launcher, which reads one field of a manifest of any velt version.
+export { tokens } from "./manifest/lexer";
+export { Token, TokenKind } from "./manifest/token";
+// For a server that answers requests of its own beside `Registry`'s (`registry-server`'s native
+// libraries), with the same callers, refusals and upload limits.
+export { NATIVE_TARGETS } from "./manifest/checks";
+export { authorize, ownerOf, writer } from "./server/access";
+export {
+  archive as archiveAnswer,
+  refused as refusedAnswer,
+  text as textAnswer,
+} from "./server/answer";
+export { publishPathProblem } from "./server/publish_policy";
+export { Refusal } from "./server/refusal";
+export { uploadBody } from "./server/upload_body";

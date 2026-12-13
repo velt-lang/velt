@@ -1,5 +1,4 @@
-// Package archives (src/archive.velt). crates/veltc/tests/registry_core.rs compares checksums and
-// refusals with vpm's.
+// Package archives (src/archive.velt).
 import { utf8Encode } from "velt/encoding";
 import { describe, expect, it } from "velt/test";
 import {

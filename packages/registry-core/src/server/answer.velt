@@ -1,5 +1,4 @@
-// registry-core (internal): the answers the handler sends, with the content types of the Rust
-// server's (velt_http's `Response::text` and `Response::bytes`).
+// registry-core (internal): the answers the handler sends, with their content types.
 
 /** A `text/plain` answer. */
 export function text(status: i64, body: string): Response {

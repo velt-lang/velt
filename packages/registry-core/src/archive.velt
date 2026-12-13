@@ -1,5 +1,4 @@
-// registry-core (internal): the package archive a registry receives and serves
-// (crates/vpm/src/archive.rs): the package's files in one byte stream,
+// registry-core (internal): the package archive a registry receives and serves: the package's files in one byte stream,
 //
 //     VELTPKG1\n
 //     <relative path>\n<byte length>\n<bytes>      (repeated, paths sorted)

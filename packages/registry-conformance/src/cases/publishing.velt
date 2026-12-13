@@ -1,5 +1,4 @@
-// registry-conformance: publishing, reading back, and the checks of an upload
-// (crates/velt_registry/src/tests/mod.rs, uploads.rs).
+// registry-conformance: publishing, reading back, and the checks of an upload.
 
 import { utf8Decode, utf8Encode } from "velt/encoding";
 import { ArchiveEntry, contentChecksum, packArchive, readArchive } from "registry-core";

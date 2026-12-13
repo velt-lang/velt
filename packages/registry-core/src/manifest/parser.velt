@@ -9,6 +9,7 @@ import { Data, DataKind } from "./data";
 import { ManifestError } from "./manifest_error";
 import { tokens } from "./lexer";
 import { numberKey } from "./number_key";
+import { packageShape, Shape } from "./shape";
 import { Span } from "./span";
 import { KEYWORDS, SOFT_KEYWORDS, WELL_KNOWN_SYMBOLS } from "./symbol_names";
 import { Token, TokenKind } from "./token";
@@ -19,31 +20,6 @@ export const MAX_BYTES = 64 * 1024;
 export const MAX_VALUES = 10_000;
 /** Deepest nesting of arrays and objects read. */
 const MAX_DEPTH = 64;
-
-/** What a data file declares. */
-type Shape = {
-  file: string;
-  binding: string;
-  typeName: string;
-  /** The message for a file of another shape. */
-  message: string;
-};
-
-/** `package.velt`: `export const pkg: Package = { … }`. */
-const PACKAGE_SHAPE: Shape = {
-  file: "package.velt",
-  binding: "pkg",
-  typeName: "Package",
-  message: "the manifest must be one `export const pkg: Package = { … }`",
-};
-
-/** `velt.workspace.velt`: `export const workspace: Workspace = { … }`. */
-export const WORKSPACE_SHAPE: Shape = {
-  file: "velt.workspace.velt",
-  binding: "workspace",
-  typeName: "Workspace",
-  message: "the workspace file must be one `export const workspace: Workspace = { … }`",
-};
 
 /** Whether `t` can be a name: an identifier, or a keyword that is only reserved in context. */
 function isIdentLike(t: Token): bool {
@@ -411,7 +387,7 @@ class Parser {
 
 /** `pkg`'s data in the manifest text `src`; throws `ManifestError` for anything else. */
 export function parseManifest(src: string): Data {
-  return parseData(src, PACKAGE_SHAPE);
+  return parseData(src, packageShape());
 }
 
 /** The data a file of `shape` declares. */
