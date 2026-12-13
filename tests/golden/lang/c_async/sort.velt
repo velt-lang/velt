@@ -1,0 +1,57 @@
+// check: no leaks
+// An async C function given a Velt function pointer (`CFunction<F>`, #2187 steps 5 and 6): the
+// C library's `qsort` runs on the pool's thread and calls the comparator there. The numbers are
+// in memory from `malloc`, which the call may keep until it returns.
+import { CFunction, Ptr } from "velt/ffi";
+
+type Compare = (a: Ptr<void>, b: Ptr<void>) => i32;
+
+declare c("c") function malloc(n: usize): Ptr<i32>;
+declare c("c") function free(p: Ptr<i32>): void;
+declare c("c") async function qsort(
+  base: Ptr<i32>,
+  n: usize,
+  size: usize,
+  cmp: CFunction<Compare>,
+): void;
+
+function at(p: Ptr<void>): i32 {
+  // SAFETY: qsort passes pointers to elements of the i32 block it sorts.
+  return unsafe { Ptr.read(Ptr.cast<i32>(p), 0) };
+}
+
+function ascending(a: Ptr<void>, b: Ptr<void>): i32 {
+  return at(a) - at(b);
+}
+
+function show(p: Ptr<i32>, n: usize): string {
+  const out: i32[] = [];
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: `p` has `n` elements.
+    out.push(unsafe { Ptr.read(p, i) });
+  }
+  return out.join(",");
+}
+
+async function main() {
+  const xs = [5, 3, 9, 1, 4];
+  // SAFETY: room for the five numbers, freed below once no call has it.
+  const p = unsafe { malloc(20) };
+  for (let i = 0; i < xs.length; i++) {
+    // SAFETY: `i` is below 5.
+    unsafe {
+      Ptr.write(p, i as usize, xs[i] as i32);
+    }
+  }
+  // SAFETY: `p` holds 5 elements of 4 bytes, which qsort only permutes, and nothing else touches
+  // them until the call is done.
+  await unsafe { qsort(p, 5, 4, ascending) };
+  console.log(show(p, 5));
+  // SAFETY: as above; an arrow that captures nothing sorts the other way.
+  await unsafe { qsort(p, 5, 4, (a, b) => at(b) - at(a)) };
+  console.log(show(p, 5));
+  // SAFETY: from `malloc`, and no call has it any more.
+  unsafe {
+    free(p);
+  }
+}
