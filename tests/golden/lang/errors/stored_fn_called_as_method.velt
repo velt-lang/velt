@@ -1,7 +1,8 @@
 // A function from a variable stored in an object literal of an object type, of the type of a
 // method that reads `this`, stays refused when the program calls a property of that name as a
 // method in any of the ways Node passes the object as `this`, or when it is a method Node calls
-// without the program writing the call (`toString`).
+// without the program writing the call (`toString`). A property named as a class's method (`text`)
+// is refused by its name when the program calls it on the literal, not for the class's own calls.
 class Label {
   name = "k";
   text(): string {
@@ -18,6 +19,7 @@ type Fns = {
   f: () => string;
   toString: () => string;
   quiet: () => string;
+  text: () => string;
 };
 
 function make(g: () => string): Fns {
@@ -29,7 +31,8 @@ function make(g: () => string): Fns {
   const f = g;
   const toString = g;
   const quiet = g;
-  return { a, b, c, d, e, f, toString, quiet };
+  const text = g;
+  return { a, b, c, d, e, f, toString, quiet, text };
 }
 
 function main(): void {
@@ -44,6 +47,7 @@ function main(): void {
   console.log(bound());
   const { quiet } = o;
   console.log(quiet());
+  console.log(o.text());
 }
 
 main();

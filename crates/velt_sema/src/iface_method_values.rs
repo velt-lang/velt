@@ -30,6 +30,14 @@
 //! own. A method value that passes through a function's result or a field and is stored under
 //! another name and type is not followed (#3650).
 //!
+//! A literal of an object type (not one written where an interface is expected, whose slots std
+//! and the compiler call as methods) passes itself as `this` only through a call the program
+//! writes. Its property is refused only when the program calls a property of that name as a
+//! method (`o.f()`, `o?.f()`, `o["f"]()`, `o.f.call(…)`; not a class's own method, which is no
+//! literal's property), when it calls one whose name isn't written (`r[k]()` of no array), or
+//! when Node calls it without the program writing the call (`toString`, `valueOf`, `toJSON`,
+//! `then`). A property only destructured or read and called as a function is no difference.
+//!
 //! The fact is the whole program's: std's stage of a separate check (`crate::units`) and a kept
 //! check's reload (`crate::kept_reload`) keep the reads for the check that sees every body.
 
@@ -51,7 +59,8 @@ pub(crate) struct MethodValues {
     /// The functions stored as object-literal properties they aren't written in.
     pub reads: Vec<StoredRead>,
     /// The property names the program calls as methods (`o.f()`, `o?.f()`, `o["f"]()`,
-    /// `o.f.call(…)`, `o.f.bind(…)`), on any receiver (`FnCx::note_method_call`).
+    /// `o.f.call(…)`, `o.f.bind(…)`), on any receiver but a class's own method
+    /// (`FnCx::note_method_call`).
     pub called: FxHashSet<String>,
     /// The program calls a property whose name isn't written (`o[k]()` of a value that is no
     /// array): any property may be called as a method.
@@ -134,9 +143,28 @@ pub(crate) fn check(cx: &mut Ctx) {
 }
 
 impl FnCx<'_, '_> {
-    /// Record the property a call of `callee` calls as a method, which Node passes the object
-    /// it is read from as `this` (`MethodValues::called`).
-    pub(crate) fn note_method_call(&mut self, callee: &ast::Expr) {
+    /// Record the properties `names` ([`Self::method_call_names`]) the checked call `h` calls
+    /// as methods (`MethodValues::called`), unless `h` calls a class's (or struct's) own
+    /// method, directly or through its table: an object literal's property is never one.
+    pub(crate) fn note_method_call(&mut self, names: Vec<String>, h: &hir::Expr) {
+        if let hir::ExprKind::Call {
+            callee: hir::Callee::Def(..) | hir::Callee::Virtual { .. },
+            ..
+        } = &h.kind
+        {
+            return;
+        }
+        let called = &mut self.cx.object_impls.method_values.called;
+        for n in names {
+            if !called.contains(&n) {
+                called.insert(n);
+            }
+        }
+    }
+
+    /// The properties a call of `callee` calls as methods, which Node passes the object they
+    /// are read from as `this`.
+    pub(crate) fn method_call_names(&mut self, callee: &ast::Expr) -> Vec<String> {
         let callee = unwrapped(callee);
         let mut names = vec![];
         match &callee.kind {
@@ -150,7 +178,7 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Index { .. } => names.extend(self.prop_name(callee)),
             _ => {}
         }
-        self.cx.object_impls.method_values.called.extend(names);
+        names
     }
 
     /// A call of `f`, the value of `callee` read with a key that isn't written (`o[k]()`):

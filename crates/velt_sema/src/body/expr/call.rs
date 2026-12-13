@@ -24,8 +24,23 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         // A property called as a method gets the object as `this` in Node
-        // (`crate::iface_method_values`).
-        self.note_method_call(callee);
+        // (`crate::iface_method_values`); a class's own method is no literal's property.
+        let names = self.method_call_names(callee);
+        let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
+        self.note_method_call(names, &h);
+        h
+    }
+
+    #[allow(clippy::too_many_arguments)] // as `call`
+    fn call_unnoted(
+        &mut self,
+        callee: &ast::Expr,
+        type_args: &[ast::TypeExpr],
+        args: &[ast::Expr],
+        optional: bool,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         if optional {
             if let Some(h) = self.promise_member_optional_call(callee, args, span) {
                 return h;
