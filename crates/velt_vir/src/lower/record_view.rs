@@ -22,16 +22,22 @@
 //! | a spread or `Object.assign` into it | each key written to the source |
 //! | deep copy, transfer | a plain record of the mirror (field 4 none) |
 //!
-//! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`, so each of these
-//! runs its traps, and a symbol key too. In a program that makes proxies the record types with
-//! string keys and values of another type are view types as well, for a proxy alone: a trap's
-//! answer is converted to the value type, another object is copied as before. No view type is
-//! proxiable (proxy_typed.rs): a record is never a tagged pointer.
+//! **Typed values.** A record type with string keys and values of another type an `any` is
+//! converted to in the program's own code is a view type too (#4809): a read converts the
+//! source's value to the value type (a `TypeError` where it isn't one), a write converts the
+//! value to `any` and writes it to the source. Before, only a proxy got a view there, and any
+//! other object a copy that writes through the record never reached.
 //!
-//! **Identity.** An object has at most one live view: std's table of object views
-//! (rt_abi.md "Views") keys it by the object's address with bit 0 set, which no typed proxy's
-//! entry (keyed by the address itself) can be. So two conversions of one object are one value
-//! (`===`). A view's drop removes its entry before it releases the source.
+//! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`, so each of these
+//! runs its traps, and a symbol key too. No view type is proxiable (proxy_typed.rs): a record is
+//! never a tagged pointer.
+//!
+//! **Identity.** An object has at most one live view per record type: std's table of views
+//! (rt_abi.md "Views") keeps it with the array views, keyed by the object's address with bit 0
+//! set (which no array's data pointer can be) and the view type's number (`view_key`). So two
+//! conversions of one object to one type are one value (`===`); a conversion to another record
+//! type is another view, laid out as its type, of the same source. A view's drop removes its
+//! entry before it releases the source.
 
 use velt_sema::hir::{self, DefId, Intrinsic, TyId, TyKind};
 
@@ -40,7 +46,7 @@ use super::any_proxy::ProxyKey;
 use super::any_try_set::{SLOT_TRY_SET, ST_FROZEN_FIELD};
 use super::boxing::Boxing;
 use super::glue::Glue;
-use super::hook_calls::{self as hooks, ty, HookTy};
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::record_view_own::literal_true;
 use super::{cint, unit, Cx, FnLower, Work};
@@ -97,10 +103,7 @@ impl Cx<'_> {
         if self.facts.record_view_targets.is_empty() || !self.views_demanded(VIEW_NEW) {
             return;
         }
-        let any = self.any_ty();
-        let targets: Vec<TyId> = (self.facts.record_view_targets.iter().copied())
-            .filter(|&t| self.facts.proxy_new || self.view_record_value(t) == Some(any))
-            .collect();
+        let targets = self.facts.record_view_targets.iter().copied();
         next.record_views.extend(targets);
     }
 
@@ -644,8 +647,9 @@ impl FnLower<'_, '_> {
     /// view, moved into `out`, and on to `done`.
     pub(super) fn record_view_make(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
         let key = self.record_view_key(p);
+        let tyn = self.record_view_tyn(ty);
         let live = Place::local(self.temp(Ty::Ptr));
-        self.view_get(key.clone(), live.clone());
+        self.array_view_get(Construct::View, key.clone(), tyn.clone(), live.clone());
         let has = self.non_null(Operand::Copy(live.clone()));
         let (hit, miss) = (self.new_block(), self.new_block());
         self.branch(has, hit, miss);
@@ -674,25 +678,18 @@ impl FnLower<'_, '_> {
         let word = self.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(src), Ty::U64));
         let slot = self.field_place(&r, ty, VIEW_FIELD);
         self.assign(slot, Rvalue::Use(word));
-        self.view_put(key, Operand::Copy(r.clone()));
+        self.array_view_put(Construct::View, key, tyn, Operand::Copy(r.clone()));
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(r)));
         self.goto(done);
     }
 
-    /// Where the `any` at `p` (owned) holds a `Proxy` and `ty` is a view type: the proxy's view
-    /// into `out`, then on to `done`. Any other value goes on in the current block.
-    pub(super) fn record_of_proxy(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
-        if !self.cx.record_view(ty) || self.cx.boxing.proxy_class.is_none() {
-            return;
-        }
-        let table = self.proxy_table();
-        let desc = Operand::Copy(proj(p, Proj::Field(1)));
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
-        let (proxy, other) = (self.new_block(), self.new_block());
-        self.branch(is, proxy, other);
-        self.switch_to(proxy);
-        self.record_view_make(p, ty, out, done);
-        self.switch_to(other);
+    /// The number std's table keys the live views of the view type `ty` by. An object has a live
+    /// view per record type (a `Record<string, number>` and a `Record<string, any>` of one
+    /// object are two records, laid out each as its type), kept with the array views' (module
+    /// docs "Identity").
+    fn record_view_tyn(&mut self, ty: TyId) -> Operand {
+        let t = self.cx.ph_rep(ty);
+        self.cx.view_key(t)
     }
 
     /// `ToDyn` of a record of the view type `t` (`data`, owned, with the descriptor `table`): a
@@ -784,7 +781,8 @@ impl FnLower<'_, '_> {
             let sp = lw.record_place(src);
             let target = lw.field_place(&sp, sty, 0);
             let key = lw.record_view_key(&target);
-            lw.view_remove(key, me);
+            let tyn = lw.record_view_tyn(ty);
+            lw.record_view_remove(key, tyn, me);
             lw.drop_glue(sp, sty);
             let slot = lw.field_place(&at, ty, VIEW_FIELD);
             lw.assign(slot, Rvalue::Use(cint(0, Ty::U64)));
@@ -805,7 +803,8 @@ impl FnLower<'_, '_> {
             let sp = lw.record_place(src);
             let target = lw.field_place(&sp, sty, 0);
             let key = lw.record_view_key(&target);
-            lw.view_remove(key, me);
+            let tyn = lw.record_view_tyn(ty);
+            lw.record_view_remove(key, tyn, me);
             lw.drop_glue(sp, sty);
         });
     }

@@ -1,0 +1,46 @@
+// An object converted through `unknown` or `any` to a record of typed values is a view of that
+// one object, as in Node (#4809): a write through either name is seen through the other, and
+// the record lists the object's keys and values as they are now. It was a copy, which a write
+// through the record never reached.
+class Point {
+  x = 1;
+  y = 2;
+}
+
+function bump(r: Record<string, number>, k: string): void {
+  r[k] = r[k]! + 10;
+}
+
+function main(): void {
+  const g = { a: 1, b: 2 };
+  const r = g as unknown as Record<string, number>;
+  r.a = 5;
+  console.log(g.a, r.a);
+  g.b = 7;
+  console.log(r.b, Object.keys(r).join(","), Object.values(r).join(","), "a" in r, "z" in r);
+  bump(r, "b");
+  console.log(g.b, JSON.stringify(r));
+  for (const [k, v] of Object.entries(r)) console.log(k, v);
+
+  // Through `any`, of a class instance, and of string values.
+  const p = new Point();
+  const q = p as any as Record<string, number>;
+  q["x"] = 3;
+  console.log(p.x, q.y);
+  const names = { first: "Ada", last: "L" };
+  const n = names as unknown as Record<string, string>;
+  n.last = "Lovelace";
+  console.log(names.last, Object.values(n).join(" "));
+
+  // Two conversions of one object are one record.
+  const r2 = g as unknown as Record<string, number>;
+  console.log(r2 === r, r2.a);
+
+  // An `any` holding the object: the record and the `any` name one object too.
+  const held: any = g;
+  const viaAny = held as Record<string, number>;
+  viaAny.a = 9;
+  console.log(held.a, g.a);
+}
+
+main();
