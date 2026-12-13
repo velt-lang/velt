@@ -11,7 +11,6 @@ mod no_window;
 // The `velt dev` session only: its HTTP and signal helpers serve tests/reload.rs.
 #[allow(dead_code)]
 mod reload_support;
-mod runtime_support;
 mod test_dir;
 
 /// Calls of the trim and case modules' objects, printed once.
@@ -66,7 +65,6 @@ fn dev_until(dir: &Path, said: &[&str]) -> String {
 
 #[test]
 fn a_library_importing_from_another_executable_is_linked_again() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     std::fs::write(dir.join("main.velt"), PROGRAM).unwrap();
@@ -76,7 +74,6 @@ fn a_library_importing_from_another_executable_is_linked_again() {
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_PREBUILT_HOOKS", "fill")
-        .env_remove("VELT_RT_LINK")
         .output()
         .unwrap();
     assert!(
