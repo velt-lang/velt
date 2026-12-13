@@ -1,5 +1,4 @@
-// registry-conformance: owners, yanking and search on a registry with users
-// (crates/velt_registry/src/tests/mod.rs `owners_yank_and_search`, access.rs).
+// registry-conformance: owners, yanking and search on a registry with users.
 
 import { Case } from "../case";
 import { IndexBody } from "../index_body";

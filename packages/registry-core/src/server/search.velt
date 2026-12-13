@@ -1,4 +1,4 @@
-// registry-core (internal): `GET /api/v1/search?q=<text>` (crates/vpm/src/search.rs). The query
+// registry-core (internal): `GET /api/v1/search?q=<text>`. The query
 // is lowercased and split into terms on whitespace; a package matches when every term is in its
 // name, one of its keywords or its description, each shown for the version `velt add` picks.
 // Ranked by the best tier any term reaches, then by how many terms don't reach it, then by

@@ -10,7 +10,8 @@ import { Data, DataKind } from "./data";
 import { decodeDependencies } from "./dependencies";
 import { Dependency } from "./dependency";
 import { ManifestError } from "./manifest_error";
-import { parseData, WORKSPACE_SHAPE } from "./parser";
+import { parseData } from "./parser";
+import { workspaceShape } from "./shape";
 import { Problems } from "./problems";
 
 /** File name of the workspace file, at the workspace's root. */
@@ -134,7 +135,7 @@ function decode(p: Problems, value: Data): WorkspaceFile {
  */
 export function readWorkspaceFile(src: string): WorkspaceFile {
   const p = new Problems();
-  const ws = decode(p, parseData(src, WORKSPACE_SHAPE));
+  const ws = decode(p, parseData(src, workspaceShape()));
   if (p.problems.length > 0) {
     throw new ManifestError(p.problems.join("\n"));
   }

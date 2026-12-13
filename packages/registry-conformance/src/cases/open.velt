@@ -1,5 +1,4 @@
-// registry-conformance: a registry without users (crates/velt_registry/src/tests/mod.rs
-// `an_open_registry_has_no_owners`).
+// registry-conformance: a registry without users.
 
 import { Case } from "../case";
 import { Run } from "../run";
