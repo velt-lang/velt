@@ -1,12 +1,7 @@
 // velt/net (internal): `listen` and `listenTls`, which bind a `TcpListener`.
 
 import { unwrapIo } from "velt/native/result";
-import {
-  connectionsSpread,
-  velt_rt_tcp_listen,
-  velt_rt_tcp_listen_tls,
-  velt_rt_tcp_listener_port,
-} from "#net-tcp";
+import { connectionsSpread, tcpListen, tcpListenTls, tcpListenerPort } from "#net-tcp";
 import { TcpListener } from "velt/net/tcp_listener";
 
 /**
@@ -23,8 +18,8 @@ export function spreadsConnections(): bool {
 
 /** Listens on "host:port" (port 0 picks a free port; read it back from `.port`). */
 export async function listen(addr: string): Promise<TcpListener> {
-  const handle = unwrapIo(await velt_rt_tcp_listen(addr));
-  return { port: velt_rt_tcp_listener_port(handle), handle: handle };
+  const handle = unwrapIo(await tcpListen(addr));
+  return { port: tcpListenerPort(handle), handle: handle };
 }
 
 export type TlsListenOptions = {
@@ -42,6 +37,6 @@ export type TlsListenOptions = {
  */
 export async function listenTls(addr: string, opts: TlsListenOptions): Promise<TcpListener> {
   const alpn = (opts.alpn ?? []).join(",");
-  const handle = unwrapIo(await velt_rt_tcp_listen_tls(addr, opts.cert, opts.key, alpn));
-  return { port: velt_rt_tcp_listener_port(handle), handle: handle };
+  const handle = unwrapIo(await tcpListenTls(addr, opts.cert, opts.key, alpn));
+  return { port: tcpListenerPort(handle), handle: handle };
 }
