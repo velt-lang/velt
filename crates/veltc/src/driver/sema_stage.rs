@@ -59,13 +59,9 @@ pub(super) fn sema_stage(
         scope.to_mut().preload.extend(fresh);
         // The load again numbers its files as the first one did: what the check makes without a
         // file of its own (`Span::DUMMY`, file 0) stays in the first std module.
-        let mut sm = velt_common::SourceMap::new();
-        for (_, f) in sess.sm.files().take(before_load as usize) {
-            sm.add(f.path.clone(), f.src.clone());
-        }
-        sess.sm = sm;
+        sess.sm.truncate(before_load as usize);
         *loaded = load_modules(sess, opts, &scope)?;
-        sess.stop_if_errors()?;
+        super::all_std::settled(sess)?;
     }
 }
 
@@ -161,6 +157,6 @@ fn finish_sema(
         sess.c_libs = crate::native::c_links(hir, &sess.sm, opts.packages.as_ref(), &opts.target());
         std_summary::write(hir, &opts.input.display().to_string());
     }
-    sess.stop_if_errors()?;
+    super::all_std::settled(sess)?;
     hir.ok_or_else(|| BuildError::Ice("sema returned no program but reported no errors".into()))
 }

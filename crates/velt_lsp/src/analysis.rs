@@ -50,12 +50,12 @@ impl Analysis {
 
     /// The document's text as analyzed.
     pub fn text(&self) -> &str {
-        &self.sm.get(self.file()).src
+        self.sm.get(self.file()).text()
     }
 
     /// Source text of `span` (empty if out of range).
     pub fn snippet(&self, span: Span) -> &str {
-        let src = &self.sm.get(span.file).src;
+        let src = self.sm.get(span.file).text();
         src.get(span.lo as usize..span.hi as usize).unwrap_or("")
     }
 
@@ -247,7 +247,7 @@ fn standalone(path: &Path, overlay: &HashMap<PathBuf, String>, msg: String) -> A
     let mut sm = SourceMap::new();
     let src = overlay.get(path).cloned().unwrap_or_default();
     let file = sm.add(path, src);
-    let (ast, mut diagnostics) = parse(file, &sm.get(file).src);
+    let (ast, mut diagnostics) = parse(file, sm.get(file).text());
     diagnostics.push(Diagnostic::error(msg, Span::new(file, 0, 0)));
     let module = SourceModule {
         path: "main".into(),
