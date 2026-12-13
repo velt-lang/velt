@@ -31,7 +31,6 @@ fn build_then_run(
     for run in 0..runs {
         let o = no_window::command(&exe)
             .env("VELT_THREADS", threads)
-            .env_remove("VELT_SCHEDULER")
             .env_remove("VELT_RESCUE")
             .envs(env.iter().copied())
             .output()

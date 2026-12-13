@@ -203,7 +203,7 @@ const TIMER_THROWS: &str = r#"async function main() {
 }
 "#;
 
-/// `src` built with `VELT_SCHEDULER=std` and run at 4 workers with `env`, killed if it still runs
+/// `src` built and run at 4 workers with `env`, killed if it still runs
 /// after a minute: its exit code (`None`: killed) and output (stdout, then stderr).
 fn build_and_run_bounded(
     dir: &Path,
@@ -220,7 +220,6 @@ fn build_and_run_bounded(
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -231,7 +230,6 @@ fn build_and_run_bounded(
     let mut child = no_window::command(&exe)
         .env("VELT_THREADS", "4")
         .envs(env.iter().copied())
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

@@ -44,7 +44,6 @@ fn runs(
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -56,7 +55,6 @@ fn runs(
     for run in 0..runs {
         let mut child = command(&exe)
             .env("VELT_THREADS", threads)
-            .env_remove("VELT_SCHEDULER")
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

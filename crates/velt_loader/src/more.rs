@@ -48,7 +48,7 @@ pub struct LoadState {
 
 impl LoadState {
     /// The conditions the load selected each `#name`'s variant by (the target's, and the
-    /// build's: `VELT_SCHEDULER`, a debug runtime): which of std's files the load may have.
+    /// build's: the executor's reactor, a debug runtime): which of std's files the load may have.
     pub fn conditions(&self) -> &[String] {
         &self.conditions
     }

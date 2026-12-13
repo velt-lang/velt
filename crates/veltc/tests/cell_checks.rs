@@ -16,33 +16,17 @@ const CELL: &str = "function main() {
 ";
 
 fn velt(dir: &test_dir::TestDir, args: &[&str]) -> std::process::Output {
-    velt_on(dir, args, None)
+    velt_src(dir, args, CELL)
 }
 
-/// [`velt`] with `VELT_SCHEDULER` set to `scheduler` (removed for `None`).
-fn velt_on(
-    dir: &test_dir::TestDir,
-    args: &[&str],
-    scheduler: Option<&str>,
-) -> std::process::Output {
-    velt_src(dir, args, scheduler, CELL)
-}
-
-/// [`velt_on`] for program `src`.
-fn velt_src(
-    dir: &test_dir::TestDir,
-    args: &[&str],
-    scheduler: Option<&str>,
-    src: &str,
-) -> std::process::Output {
+/// [`velt`] for program `src`.
+fn velt_src(dir: &test_dir::TestDir, args: &[&str], src: &str) -> std::process::Output {
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
-    let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(args).current_dir(dir.path());
-    match scheduler {
-        Some(s) => cmd.env("VELT_SCHEDULER", s),
-        None => cmd.env_remove("VELT_SCHEDULER"),
-    };
-    let out = cmd.output().unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(args)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -85,12 +69,7 @@ const CELL_ASYNC: &str = "async function main() {
 #[test]
 fn debug_builds_under_std_report_cells_to_std() {
     let dir = test_dir::TestDir::new();
-    let debug = velt_src(
-        &dir,
-        &["build", "main.velt", "--emit", "vir"],
-        Some("std"),
-        CELL_ASYNC,
-    );
+    let debug = velt_src(&dir, &["build", "main.velt", "--emit", "vir"], CELL_ASYNC);
     let debug = String::from_utf8_lossy(&debug.stdout);
     let checked = cfg!(debug_assertions);
     for hook in ["schedCellNew", "schedCellUse", "schedCellFree"] {
@@ -100,7 +79,6 @@ fn debug_builds_under_std_report_cells_to_std() {
     let release = velt_src(
         &dir,
         &["build", "--release", "main.velt", "--emit", "vir"],
-        Some("std"),
         CELL_ASYNC,
     );
     let release = String::from_utf8_lossy(&release.stdout);
@@ -110,11 +88,9 @@ fn debug_builds_under_std_report_cells_to_std() {
 
 #[test]
 fn a_cell_used_by_one_task_runs() {
-    for scheduler in [None, Some("std")] {
-        let dir = test_dir::TestDir::new();
-        let out = velt_on(&dir, &["run", "main.velt"], scheduler);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "a\n", "{scheduler:?}");
-    }
+    let dir = test_dir::TestDir::new();
+    let out = velt(&dir, &["run", "main.velt"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "a\n");
 }
 
 /// #2737: a closure stored in module state and called from tasks on several workers shares its
@@ -149,27 +125,22 @@ async function main() {
 
 #[test]
 fn a_closure_in_module_state_called_from_several_tasks_runs() {
-    // Under std too (#2832): its check knows the module lock (sched_module.velt `held`).
-    for scheduler in [None, Some("std")] {
-        let dir = test_dir::TestDir::new();
-        std::fs::write(dir.path().join("main.velt"), MODULE_STATE).unwrap();
-        let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
-        cmd.args(["run", "main.velt"])
-            .env("VELT_THREADS", "4")
-            .current_dir(dir.path());
-        match scheduler {
-            Some(s) => cmd.env("VELT_SCHEDULER", s),
-            None => cmd.env_remove("VELT_SCHEDULER"),
-        };
-        let out = cmd.output().unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{scheduler:?}: {stderr}");
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
-            "hits 640\n",
-            "{scheduler:?}: {stderr}"
-        );
-    }
+    // The check knows the module lock (sched_module.velt `held`, #2832).
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), MODULE_STATE).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["run", "main.velt"])
+        .env("VELT_THREADS", "4")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "hits 640\n",
+        "{stderr}"
+    );
 }
 
 /// Copies directory `from` into `to` (made), recursively.
@@ -202,7 +173,6 @@ fn std_white_box(name: &str, src: &str, threads: &str) -> (Option<i32>, String) 
         .arg(&test)
         .current_dir(dir.path())
         .env("VELT_STD", &std_copy)
-        .env_remove("VELT_SCHEDULER")
         .env("VELT_THREADS", threads)
         .output()
         .unwrap();

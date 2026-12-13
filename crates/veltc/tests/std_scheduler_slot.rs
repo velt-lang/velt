@@ -2,7 +2,7 @@
 //! (std/lang/hooks/sched_queue.velt `pushNext`, `pop`, `popNextOwn`; sched_loop.velt `runLocal`,
 //! sched_run.velt `again`, #2786), end to end: two tasks waking each other through the slot let
 //! the other tasks of their worker run, and a task woken during its own poll waits behind what
-//! its worker has queued. Built with `VELT_SCHEDULER=std`, run with `VELT_THREADS=4`; a program
+//! its worker has queued. Run with `VELT_THREADS=4`; a program
 //! that hangs is killed after a minute.
 
 use std::process::Stdio;
@@ -18,7 +18,7 @@ fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` and run with 4 workers: its exit code and stdout.
+/// `src` built and run with 4 workers: its exit code and stdout.
 fn run_std(name: &str, src: &str) -> (Option<i32>, String) {
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
@@ -32,7 +32,6 @@ fn run_std(name: &str, src: &str) -> (Option<i32>, String) {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -42,7 +41,6 @@ fn run_std(name: &str, src: &str) -> (Option<i32>, String) {
     );
     let mut child = command(&exe)
         .env("VELT_THREADS", "4")
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

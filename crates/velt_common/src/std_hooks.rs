@@ -357,7 +357,7 @@ with_fault_variant_hooks! {
     process_exit => lang_hooks_exit, "endProcess", sig((i32) -> never), lowered;
     /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered;
-    // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).
+    // sched.velt: the executor in Velt (#2649), which runs every program's tasks.
     /// The program's thread, marked by `velt_main` first thing (#3085): the executor's worker 0
     /// starts only there (program_thread.velt).
     program_thread => lang_hooks_program_thread, "programThread", sig(() -> void), lowered, prebuilt;
@@ -767,7 +767,7 @@ with_fault_variant_hooks! {
 mod keys;
 pub use keys::{Key, KEYS};
 mod scheduler;
-pub use scheduler::{std_scheduler, SCHEDULER_ENV, SCHED_EXTERNS, SCHED_UNREF_DUE};
+pub use scheduler::{SCHED_EXTERNS, SCHED_UNREF_DUE};
 mod lookup;
 pub use lookup::{find, is_lowered};
 mod fault_variants;

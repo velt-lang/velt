@@ -1,21 +1,13 @@
-//! The executor in Velt (std/lang/hooks/sched.velt, #2649 step 3.1): with `VELT_SCHEDULER=std`
-//! when the compiler starts (velt_common `std_hooks::std_scheduler`), lowering calls its hooks
-//! where it would call the runtime's executor: `velt_main`'s root (`velt_rt_block_on`), a spawn
-//! from an initial state (`velt_rt_spawn`, `velt_rt_spawn_transfer`) or of a heap future
-//! (`velt_rt_spawn_fut`), the pin of the next spawn to a worker (`velt_rt_spawn_target`),
-//! `await yieldNow()` (`velt_rt_yield_now`) and a stored `yieldNow()` (`velt_rt_yield_now_fut`),
-//! boxed and started promises (`velt_rt_fut_box`, `velt_rt_fut_start`, `_start_rejecting`), what
-//! `console.log` peeks at (`velt_rt_fut_peek`), the hand-over of a promise to another task
-//! (`velt_rt_fut_transfer`), the microtask step of `await`
-//! (`velt_rt_await_tick`, `_ready`), the
-//! prelude's microtasks (`velt_sched_microtask`), the process lifetime (keep-alive references,
-//! a due `unref()`'d timer's question),
-//! `sleep` (`velt_rt_sleep`) and the prelude's Node timer order (`velt_sched_timer_new`, `_turn`,
-//! `_again`, `_clear`, `_free`), and at the end of `velt_main` the tasks still alive. A pinned
-//! spawn (`spawn(p, { worker })`) is a task of the executor's worker it names. The choice is made
-//! here, at compile time: a program pays no branch for it when it runs. Everything else
-//! (combinators, shared promises) still goes to the runtime, whose leaves wake the Velt
-//! executor's tasks through their C waker.
+//! The executor in Velt (std/lang/hooks/sched.velt, #2649), which runs every program's tasks,
+//! natively and on WebAssembly (#3905). Lowering calls its hooks for `velt_main`'s root, a spawn
+//! from an initial state or of a heap future, the pin of the next spawn to a worker,
+//! `await yieldNow()` and a stored `yieldNow()`, boxed and started promises, what `console.log`
+//! peeks at, the hand-over of a promise to another task, the microtask step of `await`, the
+//! prelude's microtasks (`velt_sched_microtask`), the process lifetime (keep-alive references, a
+//! due `unref()`'d timer's question), `sleep` and the prelude's Node timer order
+//! (`velt_sched_timer_new`, `_turn`, `_again`, `_clear`, `_free`), and at the end of `velt_main`
+//! the tasks still alive. A pinned spawn (`spawn(p, { worker })`) is a task of the executor's
+//! worker it names.
 
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -29,20 +21,13 @@ pub(super) use velt_common::std_hooks::SCHED_EXTERNS as EXTERNS;
 pub(super) use velt_common::std_hooks::SCHED_UNREF_DUE as UNREF_DUE;
 
 impl FnLower<'_, '_> {
-    /// Does this program run on the executor in Velt? On every target (#3905): WASI runs it on its
-    /// one thread, and a JS host in the turns the host drives (entry.rs, sched_host.velt).
-    pub(super) fn std_sched(&self) -> bool {
-        velt_common::std_hooks::std_scheduler() && self.cx.runs_std_executor()
-    }
-
     /// Are cells checked (the executor in Velt's table, sched_cells.velt)? Only where it runs the
     /// program and sema loaded the table or declared its hooks from the executor's object: a
     /// program without tasks doesn't load the executor (velt_sema `lazy_std` `sched_hooks`,
     /// #2649 P3(a)), and with no task to tell apart it has nothing to check.
     pub(super) fn std_cells(&self) -> bool {
         let name = velt_common::std_hook!(sched_cell_new);
-        self.std_sched()
-            && (self.cx.std_hook_if_loaded(name).is_some() || self.cx.std_hook_callable(name))
+        self.cx.std_hook_if_loaded(name).is_some() || self.cx.std_hook_callable(name)
     }
 
     /// Did sema check the executor's hook `name` (the program runs something on the executor)?
@@ -51,7 +36,7 @@ impl FnLower<'_, '_> {
     /// (program_thread.velt, #3085), the only one the executor's worker 0 starts on. Nothing for a
     /// program that runs nothing on the executor.
     pub(super) fn mark_program_thread(&mut self) {
-        if self.std_sched() && self.sched_hook_live(velt_common::std_hook!(program_thread)) {
+        if self.sched_hook_live(velt_common::std_hook!(program_thread)) {
             hooks::program_thread(self).emit(self);
             // A function C calls may share a promise on a C library's own thread, where no task
             // is: the executor's share goes to the off-task hub there (share_off.velt, #2196 J),
@@ -71,7 +56,7 @@ impl FnLower<'_, '_> {
         } else {
             velt_common::std_hook!(sched_export_exit)
         };
-        if !self.std_sched() || !self.sched_hook_live(hook) {
+        if !self.sched_hook_live(hook) {
             return;
         }
         if enter {
@@ -100,9 +85,7 @@ impl FnLower<'_, '_> {
     /// module state (velt_sema `lazy_std` `module_hooks`, #2196 9c) and without the executor (which
     /// has its own, `module_sched`)? Else the runtime's entries (a wasm target's).
     pub(super) fn module_hooks(&self) -> bool {
-        self.std_sched()
-            && !self.cx.module_sched()
-            && self.module_hook_live(velt_common::std_hook!(module_state))
+        !self.cx.module_sched() && self.module_hook_live(velt_common::std_hook!(module_state))
     }
 
     /// Can lowering call module_blocks.velt's hook `name`: sema declared the hooks in the
@@ -122,7 +105,7 @@ impl FnLower<'_, '_> {
     /// own hooks or the executor's (sched_module.velt), and without tasks no `schedFinish` drops
     /// them.
     pub(super) fn module_exit_live(&self) -> bool {
-        self.std_sched() && self.module_hook_live(velt_common::std_hook!(module_exit))
+        self.module_hook_live(velt_common::std_hook!(module_exit))
     }
 
     /// The exit with 1 after an uncaught error's report: under the executor in Velt its hook
@@ -131,7 +114,7 @@ impl FnLower<'_, '_> {
     /// executor blocks to give back, and its hooks are neither loaded nor checked (velt_sema
     /// `lazy_std` `sched_hooks`, #2880): it calls `endProcess` too, in either std mode.
     pub(super) fn exit_uncaught(&mut self) {
-        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_exit)) {
+        if !self.sched_hook_live(velt_common::std_hook!(sched_exit)) {
             return self.exit_process(cint(1, Ty::I32));
         }
         if self.dead() {
@@ -145,8 +128,7 @@ impl FnLower<'_, '_> {
     /// error, the rejections that wait for a turn's end, which came first, are reported first
     /// (#4271). Nothing where the executor in Velt isn't loaded.
     pub(super) fn uncaught_first(&mut self) {
-        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_uncaught_first))
-        {
+        if !self.sched_hook_live(velt_common::std_hook!(sched_uncaught_first)) {
             return;
         }
         if self.dead() {
@@ -158,7 +140,7 @@ impl FnLower<'_, '_> {
     /// `schedQuiet()` (sched_node_report.velt): whether the unclaimed rejection being dropped goes
     /// quietly, as a `bool` temporary; `None` where the executor in Velt isn't loaded.
     pub(super) fn sched_quiet(&mut self) -> Option<Operand> {
-        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_quiet)) {
+        if !self.sched_hook_live(velt_common::std_hook!(sched_quiet)) {
             return None;
         }
         let q = hooks::sched_quiet(self).emit(self).op();
@@ -169,7 +151,7 @@ impl FnLower<'_, '_> {
     /// executor is loaded: a program that runs nothing on it has none of its nodes, and every
     /// promise it shares is the runtime's, for the runtime's hub.
     pub(super) fn sched_share_live(&self) -> bool {
-        self.std_sched() && self.sched_hook_live(velt_common::std_hook!(sched_share))
+        self.sched_hook_live(velt_common::std_hook!(sched_share))
     }
 
     /// The off-task hub's hooks are live where lowering calls them: sema loads them for every
@@ -298,7 +280,7 @@ impl FnLower<'_, '_> {
     /// completion.
     pub(super) fn sched_finish(&mut self, code: &Operand) {
         // A JS host's turns end the program themselves (sched_host.velt).
-        if self.std_sched() && !super::host::js_host(&self.cx.target) {
+        if !super::host::js_host(&self.cx.target) {
             let code = self.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
             hooks::sched_finish(self, ty::I32::arg(code)).emit(self);
         }
@@ -365,8 +347,7 @@ impl FnLower<'_, '_> {
                 | Rt::YieldNowFut
                 | Rt::HostMain
                 | Rt::HostPromise
-        ) || !self.std_sched()
-        {
+        ) {
             return Err((args, dest));
         }
         // A program that runs nothing on the executor has no node of it to peek at, and its hooks

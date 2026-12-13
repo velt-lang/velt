@@ -36,8 +36,7 @@ pub(super) fn share_off_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
     // With the executor live, its own hub shares every promise of a task: the off-task hub serves
     // only a C library's thread, which only a function C calls runs Velt code on.
     let live = &cx.lazy.live;
-    let wanted =
-        cx.lazy.native_executor && ((live.has_promises() && !live.tasks) || exports_to_c(cx));
+    let wanted = (live.has_promises() && !live.tasks) || exports_to_c(cx);
     if cx.lazy.share_off_hooks || !wanted {
         return;
     }
