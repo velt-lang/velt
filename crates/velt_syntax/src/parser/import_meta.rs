@@ -4,6 +4,7 @@
 
 use super::{Fail, PResult, Parser};
 use crate::ast::*;
+use crate::ast_names::{COMPLETION_PROMISE, NATIVE_COMPLETE_FN, NATIVE_COMPLETE_MODULE};
 use crate::lexer::Tok;
 use velt_common::Span;
 
