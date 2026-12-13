@@ -1,0 +1,33 @@
+// The keys of a view (`x as unknown as T` of an object of another layout, #4709): JSON, keys,
+// spread, `for...in` and printing list the object's own keys in its order, as in Node, also
+// where the type's key order is each object's own (literals in other orders, `JSON.parse<T>`),
+// and after a `delete` and a later assignment through the view.
+interface Counter {
+  n: number;
+  label: string;
+}
+interface Holder {
+  counter: Counter;
+}
+const a: Counter = { label: "b", n: 2 };
+const parsed = JSON.parse<Counter>('{"label":"p","n":9}');
+const counter = { n: 1, label: "c" };
+const h = { counter } as unknown as Holder;
+console.log(JSON.stringify(h.counter), Object.keys(h.counter), JSON.stringify(h));
+console.log({ ...h.counter }, a.n, parsed.n);
+for (const k in h.counter) console.log(k);
+console.log(h.counter);
+
+interface Tagged {
+  n: number;
+  tag?: string;
+}
+interface Box {
+  item: Tagged;
+}
+const item: { n: number; tag?: string } = { n: 1, tag: "c" };
+const box = { item } as unknown as Box;
+delete box.item.tag;
+console.log(JSON.stringify(box.item), Object.keys(box.item), JSON.stringify(item));
+box.item.tag = "z";
+console.log(JSON.stringify(box), Object.keys(item));

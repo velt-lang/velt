@@ -28,7 +28,6 @@ fn graph() -> Graph {
         krate("velt_launcher", &["velt_toolchain"]),
         krate("vpm", &["velt_fmt", "velt_toolchain"]),
         krate("velt_support", &[]),
-        krate("velt_rt_wasm", &[]),
         krate("veltc", &["velt_sema", "velt_lsp", "vpm"]),
         krate("xtask", &[]),
     ])
@@ -191,16 +190,13 @@ fn a_tooling_crate_runs_veltc_unit_tests_and_its_binaries_only() {
         "(package(velt_lsp) | (package(veltc) & (kind(lib) | kind(bin) | binary(standards)))) \
          - binary_id(veltc::golden)"
     );
-    let wasm = plan(&["crates/velt_rt_wasm/src/lib.rs"]);
-    assert_eq!(
-        wasm.veltc,
-        Veltc::Some(set(&[
-            "cloudflare",
-            "playground",
-            "wasm_goldens",
-            "workerd",
-            "workers"
-        ]))
+    let fmt = plan(&["crates/velt_fmt/src/lib.rs"]);
+    let Veltc::Some(binaries) = fmt.veltc else {
+        panic!("{:?}", fmt.veltc);
+    };
+    assert!(
+        binaries.contains("templates") && binaries.contains("cli_package"),
+        "{binaries:?}"
     );
 }
 
@@ -356,7 +352,7 @@ fn the_readme_runs_the_documentation_tests() {
 #[test]
 fn internals_docs_run_only_the_tests_that_read_them() {
     let p = plan(&["docs/internals/contracts/rt_abi.md"]);
-    assert_eq!(p.packages, set(&["velt_rt_wasm"]));
+    assert_eq!(p.packages, set(&["velt_common"]));
     for path in ["docs/internals/design/semantics.md", "docs/README.md"] {
         let p = plan(&[path]);
         assert!(p.packages.is_empty() && !p.needs_build(), "{path}");
@@ -528,24 +524,19 @@ fn a_code_change_in_the_same_crate_outweighs_comment_only_files() {
     assert!(Plan::for_changes(&graph(), &tooling, &tooling.iter().cloned().collect()).full);
 }
 
-/// A comment edit in the runtime runs the tests of the crates that compile its sources too.
+/// A comment edit in a crate whose sources another crate's tests read runs those tests too.
 #[test]
-fn a_comment_only_runtime_change_runs_the_runtime_crates_tests() {
-    let paths = vec!["crates/velt_rt_wasm/src/mem.rs".to_string()];
+fn a_comment_only_change_runs_the_tests_reading_the_sources() {
+    let paths = vec!["crates/velt_sema/src/check.rs".to_string()];
     let p = Plan::for_changes(&graph(), &paths, &paths.iter().cloned().collect());
-    assert_eq!(
-        p.packages,
-        set(&["velt_common", "velt_opt", "velt_rt_wasm"])
-    );
+    assert!(p.packages.contains("velt_common"), "{:?}", p.packages);
     assert_eq!(p.goldens, Goldens::None);
-    assert_eq!(p.other_os, None);
 }
 
 #[test]
 fn crates_reading_other_crates_sources_run_with_them() {
-    let p = plan(&["crates/velt_rt_wasm/src/lib.rs"]);
+    let p = plan(&["crates/velt_sema/src/check.rs"]);
     assert!(p.packages.contains("velt_common"), "{:?}", p.packages);
-    assert!(p.packages.contains("velt_opt"), "{:?}", p.packages);
 }
 
 #[test]
@@ -608,7 +599,7 @@ fn the_webassembly_goldens_run_only_for_webassembly_code() {
     let skipped = " - binary_id(veltc::wasm_goldens)";
     for paths in [
         &["crates/velt_sema/src/check.rs"][..],
-        &["crates/velt_support/build.rs"],
+        &["crates/velt_opt/src/lib.rs"],
         &["std/encoding/json/index.velt"],
         // Changes that select everything else leave them to the nightly too.
         &["Cargo.lock"],
@@ -623,29 +614,24 @@ fn the_webassembly_goldens_run_only_for_webassembly_code() {
     for paths in [
         &[
             "crates/velt_sema/src/check.rs",
-            "crates/velt_rt_wasm/src/io.rs",
+            "crates/velt_support/build.rs",
         ][..],
         &["crates/velt_link/src/wasm.rs"],
         &["crates/veltc/tests/wasm_goldens.rs"],
         &["crates/velt_codegen_llvm/src/target.rs"],
         &["rust-toolchain.toml"],
         &[".cargo/config.toml"],
-        &["Cargo.lock", "crates/velt_rt_wasm/Cargo.toml"],
+        &["Cargo.lock", "crates/velt_support/build.rs"],
     ] {
         let p = plan(paths);
         assert!(p.wasm, "{paths:?}");
         assert!(!p.filterset().unwrap().contains(skipped), "{paths:?}");
         assert!(p.describe().contains("WebAssembly goldens: yes"));
     }
-    // A changed golden, or the WebAssembly runtime alone, names the binary.
-    for paths in [
-        &["tests/golden/lang/foo.velt"][..],
-        &["crates/velt_rt_wasm/src/lib.rs"],
-    ] {
-        let filterset = plan(paths).filterset().unwrap();
-        assert!(filterset.contains("binary(wasm_goldens)"), "{filterset}");
-        assert!(!filterset.contains(skipped), "{filterset}");
-    }
+    // A changed golden alone names the binary.
+    let filterset = plan(&["tests/golden/lang/foo.velt"]).filterset().unwrap();
+    assert!(filterset.contains("binary(wasm_goldens)"), "{filterset}");
+    assert!(!filterset.contains(skipped), "{filterset}");
     assert!(Plan::everything("--full").wasm);
 }
 

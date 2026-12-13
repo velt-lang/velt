@@ -204,6 +204,8 @@ pub(crate) enum Glue {
     /// `(src, out)`: the `any` at `src` (taken) converted to the type at `out`, or the
     /// `TypeError` (shape/glue.rs).
     FromAny,
+    /// [`Glue::FromAny`] at a conversion that may make a view (any_view.rs `any_unbox_view`).
+    FromAnyView,
 }
 
 /// Vtable slots below 0 (interface/virtual methods use slots 0..n).
@@ -296,6 +298,7 @@ impl Glue {
             Glue::ToAny => "toany",
             Glue::ToAnyParam => "toanyparam",
             Glue::FromAny => "fromany",
+            Glue::FromAnyView => "fromanyview",
         }
     }
 
@@ -317,7 +320,9 @@ impl Glue {
             | Glue::MirrorDrop => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share | Glue::ShareSlot => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
-            Glue::ToAny | Glue::ToAnyParam | Glue::FromAny => (vec![Ptr, Ptr], Unit),
+            Glue::ToAny | Glue::ToAnyParam | Glue::FromAny | Glue::FromAnyView => {
+                (vec![Ptr, Ptr], Unit)
+            }
             Glue::ObjClone
             | Glue::DynClone
             | Glue::DynShare
@@ -450,7 +455,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.drop_body(args[0], ty);
             }
             Glue::ToAny | Glue::ToAnyParam => lw.glue_to_any_body(args[0], args[1], ty, g),
-            Glue::FromAny => lw.glue_from_any_body(args[0], args[1], ty),
+            Glue::FromAny | Glue::FromAnyView => lw.glue_from_any_body(args[0], args[1], (ty, g)),
         }
         let sym = format!("_G{}_{}", g.name(), lw.cx.type_symbol(ty));
         let mut f = lw.finish(sym, params, ret);

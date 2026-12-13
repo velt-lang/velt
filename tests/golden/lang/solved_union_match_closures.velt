@@ -1,0 +1,37 @@
+// A cast of a value whose type held error-set variables, once solving left it one class, reads
+// the place (#4837): the `match` over the union is gone, and so are its bindings, so the locals
+// after it are renumbered. Closures made after it capture those locals, and a closure whose own
+// body has such a cast captures its function's: each reads the value it captured.
+class LookupError extends Error {
+  code = 404;
+}
+async function str(s: string): Promise<string> {
+  if (s === "bad") throw new LookupError("missing");
+  return s + "!";
+}
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function main() {
+  const [b, d] = await Promise.allSettled([str("bad"), sleep(1)]);
+  console.log(b.status === "rejected" ? (b.reason as Error).message : "-");
+  const later = 41;
+  const tag = "post";
+  let count = 0;
+  const f = () => later + 1;
+  const g = () => tag + " " + d.status;
+  const h = () => {
+    count += 1;
+    return count;
+  };
+  console.log(f(), g(), h(), h());
+  const go = async (k: number) => {
+    const [e, s] = await Promise.allSettled([str("bad"), sleep(k)]);
+    const m = e.status === "rejected" ? (e.reason as Error).message : "-";
+    const after = () => tag + " " + m + " " + k + " " + s.status;
+    return after();
+  };
+  console.log(await go(1), await go(2));
+}
+main();

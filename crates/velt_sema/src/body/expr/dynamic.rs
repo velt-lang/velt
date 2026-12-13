@@ -72,7 +72,7 @@ impl FnCx<'_, '_> {
                 self.cx.any_unknown_views = true;
             }
             // A record a write through which may reach an object (`Write::view`).
-            if self.record_of_dynamic(exp) {
+            if self.record_of_strings(exp) {
                 self.cx.object_copies.dynamic_records = true;
             }
         }
@@ -80,8 +80,9 @@ impl FnCx<'_, '_> {
             (None, None) => Err(h),
             (None, Some(d)) if !self.takes_static(d, h.ty) => Err(h),
             // A lock's value is read only under its lock, and what `any` holds is read (printed,
-            // compared, written as JSON) without it. A typed proxy holds none of its fields.
-            (None, Some(d)) if !self.typed_proxy_branch && self.cx.holds_lock(h.ty) => {
+            // compared, written as JSON) without it; a class's `#` fields are never read so.
+            // A typed proxy holds none of its fields.
+            (None, Some(d)) if !self.typed_proxy_branch && self.cx.holds_visible_lock(h.ty) => {
                 let (tn, to) = (self.cx.display(h.ty), d.name());
                 self.cx.error(
                     velt_common::Diagnostic::error(

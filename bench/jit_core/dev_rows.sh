@@ -25,7 +25,9 @@ mkdir -p "$W"
 cd "$W"
 mkdir -p progs
 printf 'function main() {\n  console.log("Hello, Velt!");\n}\n' >progs/hello.velt
-[ -d progs/app10k ] || python3 "$HERE/../compile/scale/app.py" 10000 progs/app10k >/dev/null
+# Windows installs Python as `python`.
+PY=$(command -v python3 || command -v python)
+[ -d progs/app10k ] || "$PY" "$HERE/../compile/scale/app.py" 10000 progs/app10k >/dev/null
 # The edit a reload measures: the last line of the entry file holding a string literal (a
 # `console.log` in `main`, not an import), changed in place.
 edit() {

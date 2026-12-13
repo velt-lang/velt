@@ -106,4 +106,56 @@ impl Ctx<'_> {
         };
         (members.into_iter()).any(|m| self.site_takes(m, narrow, depth + 1))
     }
+
+    /// Is function type `t` an instance of site type `g`, written in terms of type parameters
+    /// whose rest parameter is one (`(...args: TArgs) => R` at `TArgs = [T1]`), there or in a
+    /// function type inside it (a method's result `(...args: A) => R` at `A = []`, sigx's
+    /// `ServerFnDataRef.with`, #4823)? Only for a site already known to be `t`'s: matching every
+    /// site this way would relate any function type to such a site (#3033).
+    pub(in crate::throws) fn instance_of_site(&self, g: TyId, t: TyId) -> bool {
+        self.instance_at(g, t, 0)
+    }
+
+    fn instance_at(&self, g: TyId, t: TyId, depth: u32) -> bool {
+        if self.site_matches(g, t, depth) {
+            return true;
+        }
+        if depth > 8 {
+            return false;
+        }
+        let m = |a: TyId, b: TyId| self.instance_at(a, b, depth + 1);
+        match (self.ty.kind(g), self.ty.kind(t)) {
+            (
+                TyKind::FnPtr {
+                    params: p,
+                    ret: r,
+                    rest: pr,
+                    ..
+                },
+                TyKind::FnPtr {
+                    params: q,
+                    ret: s,
+                    rest: qr,
+                    ..
+                },
+            ) => {
+                let rest_param = p
+                    .last()
+                    .is_some_and(|l| matches!(self.ty.kind(*l), TyKind::Param(_)));
+                if *pr && rest_param {
+                    let fixed = &p[..p.len() - 1];
+                    return q.len() >= fixed.len()
+                        && fixed.iter().zip(q).all(|(a, b)| m(*a, *b))
+                        && m(*r, *s);
+                }
+                pr == qr
+                    && p.len() == q.len()
+                    && p.iter().zip(q).all(|(a, b)| m(*a, *b))
+                    && m(*r, *s)
+            }
+            (TyKind::Promise(a, _), TyKind::Promise(b, _)) => m(*a, *b),
+            (TyKind::Option(a, n), TyKind::Option(b, o)) => n == o && m(*a, *b),
+            _ => false,
+        }
+    }
 }

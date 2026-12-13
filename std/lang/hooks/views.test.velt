@@ -1,12 +1,14 @@
 // velt/lang/hooks (tests): the table of live views (views.velt), run by `velt test std/`. The
 // keys are made-up addresses (the table reads no object but an array view's box), except the
-// boxes of array views, whose first word the removal reads: blocks of their own here.
+// boxes of array views, whose first word the removal reads: blocks of their own here (a record
+// view's removal reads nothing).
 import { describe, expect, it } from "velt/test";
 import { alloc, free } from "velt/lang/hooks/fn_props_mem";
 import {
   arrayViewGet,
   arrayViewPut,
   arrayViewRemove,
+  recordViewRemove,
   viewGet,
   viewPut,
   viewRemove,
@@ -94,5 +96,27 @@ describe("views", () => {
     expect(arrayViewGet(arr, 2)).toBe(0);
     free(a);
     free(b);
+  });
+
+  it("keeps an object's record views per record type", () => {
+    // A record view's key: the object's address with bit 0 set; its entry is the record itself.
+    const obj: usize = 0x8000 | 1;
+    const [r1, r2, other]: usize[] = [0x8100, 0x8200, 0x8300];
+    arrayViewPut(obj, 3, r1);
+    arrayViewPut(obj, 4, r2);
+    expect(arrayViewGet(obj, 3)).toBe(r1);
+    expect(arrayViewGet(obj, 4)).toBe(r2);
+    // Another record's drop, or this record under another type, leaves the entry.
+    recordViewRemove(obj, 3, other);
+    recordViewRemove(obj, 4, r1);
+    expect(arrayViewGet(obj, 3)).toBe(r1);
+    expect(arrayViewGet(obj, 4)).toBe(r2);
+    recordViewRemove(obj, 3, r1);
+    expect(arrayViewGet(obj, 3)).toBe(0);
+    expect(arrayViewGet(obj, 4)).toBe(r2);
+    recordViewRemove(obj, 4, r2);
+    expect(arrayViewGet(obj, 4)).toBe(0);
+    // Object views are another table.
+    expect(viewGet(obj)).toBe(0);
   });
 });

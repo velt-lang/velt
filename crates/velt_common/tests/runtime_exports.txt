@@ -1,3 +1,0 @@
-velt_rt_wasm velt_rt_alloc
-velt_rt_wasm velt_rt_free
-velt_rt_wasm velt_rt_realloc

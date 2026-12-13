@@ -1,0 +1,11 @@
+// A write through a key known only at run time, in a generic function: no views (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+function set<T, K extends keyof T>(t: T, k: K, v: T[K]) { t[k] = v; }
+interface Q { h: Helper; x: number | string; y: number | string }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1, y: 2 };
+  const u: unknown = o;
+  const c = u as Q;
+  set(c, "x", "q"); console.log(c.x);
+}
+main();
