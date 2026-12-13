@@ -39,6 +39,7 @@ fn bundle_of(package: &GraphPackage, target: &str) -> Result<NativeLib, String> 
                 target,
                 out,
                 origin: NativeOrigin::BuiltFromSource,
+                velt_h: velt_h_dir().as_deref(),
             })
         }
         None => Err(format!(
@@ -112,4 +113,11 @@ pub fn dev_libraries(
     let host = velt_codegen_cl::host_triple();
     let found = bundled(graph, c_libs, &host)?;
     Ok(found.into_iter().map(|(d, f)| d.join(f.shared)).collect())
+}
+
+/// The directory of std's velt.h (std/ffi/include), which C sources include as `<velt.h>` and the
+/// header check reads (#2187 step 6); `None` without std or the file.
+pub fn velt_h_dir() -> Option<std::path::PathBuf> {
+    let dir = velt_loader::std_root()?.join("ffi").join("include");
+    dir.join(vpm::native::c_build::VELT_H).is_file().then_some(dir)
 }

@@ -1,0 +1,150 @@
+// velt/ffi (internal): velt.h's functions (std/ffi/include/velt.h, #2187 step 6,
+// docs/internals/design/c-ffi.md "Completions"): `velt_complete`, `velt_fail`, `velt_cancelled`
+// and `velt_alloc`, which native code calls through the table a completion points at (so a DLL
+// reaches them as a static library does), and by name where it links against the program. The
+// completions themselves are completion_table.velt's.
+//
+// They use no module state (C calls them on its own threads): the table, made once by the first
+// completion (`list`), is reached through the completion's block.
+
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
+import { readCString, readUtf8 } from "velt/ffi/read";
+import { VeltCompletion } from "./completion";
+import * as c from "./completion_table";
+import { exportedAddress } from "velt/lang/intrinsics";
+import { heapAlloc } from "velt/lang/hooks/heap";
+import * as m from "velt/lang/hooks/sched_mem";
+
+/** The list of completions, with velt.h's table (0: not made yet). */
+const LIST = new Atomic<usize>(0);
+/** The lock that makes the list once. */
+const LIST_LOCK = new Atomic<u32>(0);
+
+/** The list of completions, made on first use with velt.h's table. */
+export function list(): usize {
+  const l = LIST.load("acquire");
+  if (l != 0) {
+    return l;
+  }
+  while (LIST_LOCK.compareExchange(0, 1, "acquire", "relaxed") != 0) {
+    m.yieldCore();
+  }
+  let made = LIST.load("acquire");
+  if (made == 0) {
+    made = m.lastingZeroed(c.L_SIZE);
+    // SAFETY: `@export`ed functions with velt.h's signatures, in its table's order.
+    unsafe {
+      c.setTable(
+        made,
+        exportedAddress(veltComplete),
+        exportedAddress(veltFail),
+        exportedAddress(veltCancelled),
+        exportedAddress(veltAlloc),
+      );
+    }
+    LIST.store(made, "release");
+  }
+  LIST_LOCK.store(0, "release");
+  return made;
+}
+
+/** The block behind the pointer C passed to velt.h's function `fn`; stops the program on NULL. */
+function blockOf(done: Ptr<VeltCompletion> | null, fn: string): usize {
+  const h = Ptr.addressOf(done);
+  if (h == 0) {
+    panic(`${fn}: the completion is NULL`);
+  }
+  return h & ~(c.BLOCK - 1);
+}
+
+/** The generation (modulo 8) the pointer C passed names. */
+function generationOf(done: Ptr<VeltCompletion> | null): u32 {
+  return ((Ptr.addressOf(done) & (c.BLOCK - 1)) >> 3) as u32;
+}
+
+/**
+ * Takes block `b` (C's pointer `done`) to BUSY for velt.h's function `fn`, which completes it:
+ * the state it was in (PENDING, or LEFT when the waiting call is gone). A completion already
+ * completed or failed stops the program, naming the C function.
+ */
+function claim(b: usize, done: Ptr<VeltCompletion> | null, fn: string): u32 {
+  const gen = generationOf(done);
+  const at = c.wordAt(b);
+  let w = m.load32(at);
+  while (true) {
+    const now = (w >> 4) & 7;
+    if (now != gen) {
+      // The block went on to another call: this completion was completed before.
+      const which = c.nameOf(b, ((now + 7) & 7) == gen);
+      panic(`${fn}: the completion of ${which} was completed already (a completion is completed or failed once)`);
+    }
+    const s = w & 15;
+    if (s != c.PENDING && s != c.LEFT) {
+      panic(`${fn}: the completion of ${c.nameOf(b, false)} was completed already (a completion is completed or failed once)`);
+    }
+    const was = m.cas32(at, w, (w & ~15) | c.BUSY);
+    if (was == w) {
+      return s;
+    }
+    w = was;
+  }
+}
+
+/**
+ * `velt_complete(done, result)`: the call's result is the bytes at `result` (as many as `R`
+ * takes; nothing is read for `void`).
+ */
+@cExport("velt_complete")
+function veltComplete(done: Ptr<VeltCompletion> | null, result: Ptr<void> | null): void {
+  const b = blockOf(done, "velt_complete");
+  const was = claim(b, done, "velt_complete");
+  c.storeResult(b, Ptr.addressOf(result));
+  c.finish(b, was, c.DONE);
+}
+
+/**
+ * `velt_fail(done, code, message, len)`: the call's promise rejects with an `IoError` of `code`
+ * (a NUL-terminated string, or NULL for none) and the `len` bytes of UTF-8 at `message` (an
+ * invalid sequence becomes U+FFFD).
+ */
+@cExport("velt_fail")
+function veltFail(
+  done: Ptr<VeltCompletion> | null,
+  code: Ptr<u8> | null,
+  message: Ptr<u8> | null,
+  len: usize,
+): void {
+  const b = blockOf(done, "velt_fail");
+  const was = claim(b, done, "velt_fail");
+  // SAFETY: C passes a NUL-terminated code and `len` bytes of message, read during the call.
+  const name = code === null ? "" : unsafe { readCString(code) };
+  const text = message === null || len == 0 ? "" : unsafe { readUtf8(message, len) };
+  c.storeFailure(b, name, text);
+  c.finish(b, was, c.FAILED);
+}
+
+/**
+ * `velt_cancelled(done)`: whether nothing awaits the call any more (its task went away, or the
+ * call is over), so native code may stop early. It still completes or fails it.
+ */
+@cExport("velt_cancelled")
+function veltCancelled(done: Ptr<VeltCompletion> | null): bool {
+  const w = m.load32(c.wordAt(blockOf(done, "velt_cancelled")));
+  return ((w >> 4) & 7) != generationOf(done) || (w & 15) != c.PENDING;
+}
+
+/**
+ * `velt_alloc(done, size, align)`: a block for an owned result (a `u8[]`'s or a `string`'s
+ * bytes: `velt_alloc(done, cap, 1)`), which the completion frees once its bytes are taken. Stops the program when memory runs
+ * out or `align` is not a power of two.
+ */
+@cExport("velt_alloc")
+function veltAlloc(done: Ptr<VeltCompletion> | null, size: usize, align: usize): Ptr<void> | null {
+  const b = blockOf(done, "velt_alloc");
+  if (align == 0 || (align & (align - 1)) != 0) {
+    panic(`velt_alloc: the alignment ${align} for ${c.nameOf(b, false)} is not a power of two`);
+  }
+  // SAFETY: a block of the allocator compiled code frees arrays with; never NULL.
+  return unsafe { Ptr.orNull<void>(heapAlloc(size as u64, align as u64) as usize) };
+}

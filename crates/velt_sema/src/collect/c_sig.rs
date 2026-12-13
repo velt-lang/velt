@@ -100,6 +100,8 @@ fn c_import(
     if cx.c_async_fns.contains(&sig.name.span) {
         async_params(cx, name, sig, &params, variadic);
     }
+    let param_tys: Vec<TyId> = ps.iter().map(|p| p.ty).collect();
+    super::c_async::check_completions(cx, name, sig, &param_tys, ret);
     if let Some(t) = sig.ret.as_ref().filter(|t| mentions_ref(cx, module, t)) {
         cx.error(
             Diagnostic::error(

@@ -1,0 +1,8 @@
+a number: 42
+nothing
+a string: héllo
+bytes: [ 1, 2, 3 ]
+no bytes: []
+failed: ECONNRESET the peer went away
+failed: EILSEQ pthread_create$text completed its call with a string that is not UTF-8
+race: [ 9 ]
