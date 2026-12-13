@@ -1,0 +1,14 @@
+// A generic interface with its type arguments, as the target of a conversion out of `unknown`:
+// a view of the one object, as a plain interface's (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Box<V> { v: V; h: Helper }
+function main() {
+  const a = { v: 1, h: { isServer: true, ctx: { url: "/" } } };
+  const ua: unknown = a;
+  const c = ua as Box<number>;
+  const s: any = c.h;
+  s.isServer = false;
+  c.v = 2;
+  console.log(c.h.isServer, a.h.isServer, a.v);
+}
+main();

@@ -1,0 +1,28 @@
+// A tuple or an array a view's field holds, written by an assignment whose right-hand side puts
+// another in the field and makes more: the one held before it is kept for the write (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; t: [number, string]; xs: number[] }
+function main() {
+  const kept: [number, string][] = [];
+  const arrs: number[][] = [];
+  const swap = (p: Q): number => {
+    p.t = [1, "new"];
+    p.xs = [1, 2];
+    for (let i = 0; i < 4000; i++) {
+      kept.push([1, "k"]);
+      arrs.push([1, 2]);
+    }
+    return 7;
+  };
+  const q: Q = { h: { isServer: true }, t: [1, "a"], xs: [1, 2] };
+  q.t[0] = swap(q);
+  q.xs[0] = swap(q);
+  console.log(q.t[0], q.xs[0], kept.filter((k) => k[0] === 7).length, arrs.filter((k) => k[0] === 7).length);
+  const o = { h: { isServer: true, ctx: { url: "/" } }, t: [1, "a"] as [number, string], xs: [1, 2] };
+  const u: unknown = o;
+  const c = u as Q;
+  c.t[0] = swap(c);
+  c.xs[0] = swap(c);
+  console.log(o.t[0], o.xs[0], kept.filter((k) => k[0] === 7).length, arrs.filter((k) => k[0] === 7).length);
+}
+main();

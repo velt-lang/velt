@@ -1,0 +1,4 @@
+object_view_refused_upcast.velt:10:16: error: a value of type `Q` converts to `X` by copying its fields, and this program assigns field `x`, which the other object would not see
+object_view_refused_upcast.velt:11:5: `x` is assigned here
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `X` made from a `Q` value is a new object with the same field values
+  = note: build the new object explicitly, `{ x: c.x }` (a new object in TypeScript too), or declare the parameter or variable as `Q`
