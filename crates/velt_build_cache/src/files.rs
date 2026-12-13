@@ -111,6 +111,24 @@ pub(crate) fn path_of(dir: &Path, key: &Key) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Remove `key`'s file entry, under the lock (a store in progress finishes first): whether there
+/// is none now. A file the OS keeps open (a loaded library on Windows) stays, and so does its
+/// entry then.
+pub(crate) fn remove_file(dir: &Path, key: &Key) -> bool {
+    let path = path(dir, key);
+    let Ok(_lock) = lock(dir) else {
+        return false;
+    };
+    let gone = match fs::remove_file(&path) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    if gone {
+        let _ = fs::remove_file(sidecar(&path));
+    }
+    gone
+}
+
 /// Mark `key`'s file entry used now (an object a link used, say): its sidecar's time.
 pub(crate) fn touch(dir: &Path, key: &Key) {
     if let Ok(f) = fs::OpenOptions::new()
