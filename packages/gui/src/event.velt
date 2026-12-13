@@ -1,0 +1,115 @@
+// gui (internal): a window's input events, as Velt values.
+
+/** Modifier keys held during a key or mouse button event (`Mods.Shift | Mods.Control`). */
+export const Mods = {
+  Shift: 0x1 as i32,
+  Control: 0x2 as i32,
+  Alt: 0x4 as i32,
+  Super: 0x8 as i32,
+  CapsLock: 0x10 as i32,
+  NumLock: 0x20 as i32,
+};
+
+/** A key, by its place on a US keyboard (GLFW's key codes): `e.key === Key.Space`. */
+export const Key = {
+  Unknown: -1 as i32,
+  Space: 32 as i32,
+  Apostrophe: 39 as i32,
+  Comma: 44 as i32,
+  Minus: 45 as i32,
+  Period: 46 as i32,
+  Slash: 47 as i32,
+  Digit0: 48 as i32,
+  Digit1: 49 as i32,
+  Digit2: 50 as i32,
+  Digit3: 51 as i32,
+  Digit4: 52 as i32,
+  Digit5: 53 as i32,
+  Digit6: 54 as i32,
+  Digit7: 55 as i32,
+  Digit8: 56 as i32,
+  Digit9: 57 as i32,
+  Semicolon: 59 as i32,
+  Equal: 61 as i32,
+  A: 65 as i32,
+  B: 66 as i32,
+  C: 67 as i32,
+  D: 68 as i32,
+  E: 69 as i32,
+  F: 70 as i32,
+  G: 71 as i32,
+  H: 72 as i32,
+  I: 73 as i32,
+  J: 74 as i32,
+  K: 75 as i32,
+  L: 76 as i32,
+  M: 77 as i32,
+  N: 78 as i32,
+  O: 79 as i32,
+  P: 80 as i32,
+  Q: 81 as i32,
+  R: 82 as i32,
+  S: 83 as i32,
+  T: 84 as i32,
+  U: 85 as i32,
+  V: 86 as i32,
+  W: 87 as i32,
+  X: 88 as i32,
+  Y: 89 as i32,
+  Z: 90 as i32,
+  LeftBracket: 91 as i32,
+  Backslash: 92 as i32,
+  RightBracket: 93 as i32,
+  Backquote: 96 as i32,
+  Escape: 256 as i32,
+  Enter: 257 as i32,
+  Tab: 258 as i32,
+  Backspace: 259 as i32,
+  Insert: 260 as i32,
+  Delete: 261 as i32,
+  Right: 262 as i32,
+  Left: 263 as i32,
+  Down: 264 as i32,
+  Up: 265 as i32,
+  PageUp: 266 as i32,
+  PageDown: 267 as i32,
+  Home: 268 as i32,
+  End: 269 as i32,
+  F1: 290 as i32,
+  F2: 291 as i32,
+  F3: 292 as i32,
+  F4: 293 as i32,
+  F5: 294 as i32,
+  F6: 295 as i32,
+  F7: 296 as i32,
+  F8: 297 as i32,
+  F9: 298 as i32,
+  F10: 299 as i32,
+  F11: 300 as i32,
+  F12: 301 as i32,
+  LeftShift: 340 as i32,
+  LeftControl: 341 as i32,
+  LeftAlt: 342 as i32,
+  LeftSuper: 343 as i32,
+  RightShift: 344 as i32,
+  RightControl: 345 as i32,
+  RightAlt: 346 as i32,
+  RightSuper: 347 as i32,
+};
+
+/**
+ * An input event of a window (`await window.next()`), told apart by `kind`: a key pressed,
+ * repeated or released (`key`, GLFW's code, `Key`), text typed (`text`, one code point as a
+ * string), the mouse moved (`x`, `y` in the window's coordinates) or a button changed
+ * (`button`: 0 left, 1 right, 2 middle), a scroll (`dx`, `dy`), a new size, focus gained or
+ * lost, and the close button: the window stays open until the program closes it.
+ */
+export type Event =
+  | { kind: "key"; key: i32; pressed: bool; repeat: bool; mods: i32; scancode: i32 }
+  | { kind: "text"; text: string }
+  | { kind: "mouseMove"; x: f64; y: f64 }
+  | { kind: "mouseButton"; button: i32; pressed: bool; mods: i32; x: f64; y: f64 }
+  | { kind: "scroll"; dx: f64; dy: f64 }
+  | { kind: "resize"; width: i64; height: i64 }
+  | { kind: "focus"; focused: bool }
+  | { kind: "close" };

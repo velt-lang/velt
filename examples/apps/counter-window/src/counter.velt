@@ -1,0 +1,48 @@
+// The counter: its window's title shows the count. Up, Space or a click adds one, Down takes one
+// away, Escape or the close button ends it. Each change is saved by a task on another thread (a
+// stand-in for real I/O), and the window keeps taking input while it runs.
+
+import { Key, Window } from "gui";
+
+/** The title the window shows for `count`. */
+export function title(count: i64): string {
+  return `Count: ${count}`;
+}
+
+/** What saving `count` gives back: its square, worked out off the first thread. */
+async function save(count: i64): Promise<i64> {
+  return count * count;
+}
+
+/** Counts in `win` until Escape or its close button; the last count, and its last save. */
+export async function count(win: Window): Promise<string> {
+  let n: i64 = 0;
+  let saved: i64 = 0;
+  win.setTitle(title(n));
+  for (;;) {
+    const e = await win.next();
+    if (e === null || e.kind === "close") {
+      break;
+    }
+    let change: i64 = 0;
+    if (e.kind === "key" && e.pressed) {
+      if (e.key === Key.Up || e.key === Key.Space) {
+        change = 1;
+      } else if (e.key === Key.Down) {
+        change = -1;
+      } else if (e.key === Key.Escape) {
+        break;
+      }
+    } else if (e.kind === "mouseButton" && e.pressed) {
+      change = 1;
+    }
+    if (change !== 0) {
+      n += change;
+      win.setTitle(title(n));
+      // The handler awaits: the window's events wait for it in order, and the loop runs on.
+      saved = await spawn(save(n));
+    }
+  }
+  win.close();
+  return `count ${n}, saved ${saved}`;
+}
