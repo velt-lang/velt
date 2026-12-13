@@ -295,7 +295,12 @@ jobs:
         run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value --test c_struct_varargs --test c_struct_export -- --nocapture
       # The pin itself: the release still downloads and matches its SHA-256.
       - name: the pinned zig downloads
-        run: env -u VELT_ZIG cargo test -p velt_toolchain zig -- --ignored
+        working-directory: packages/vpm
+        env:
+          VELT_ZIG_DOWNLOAD: "1"
+        run: |
+          cargo build -p veltc -p velt_support
+          ../../target/debug/velt test tests/toolchain/zig_download.test.velt
 
   # std/crypto's constant-time check under valgrind (ci.yml's `ct-counts`), whatever changed: a
   # change to the optimizer or the code generator can turn a mask into a branch too (#3368), and
