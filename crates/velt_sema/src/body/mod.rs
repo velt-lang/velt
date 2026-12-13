@@ -104,6 +104,7 @@ mod predicate_unrelated;
 mod predicates;
 mod property_pattern;
 pub(crate) mod pure_hooks;
+pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
 pub(crate) mod recheck;

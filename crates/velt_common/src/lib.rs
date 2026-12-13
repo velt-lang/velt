@@ -8,6 +8,7 @@ pub mod cpu_features;
 pub mod half;
 pub mod hook_demand;
 pub mod hook_sig;
+pub mod pure_std;
 pub mod std_hooks;
 pub mod std_modules;
 
