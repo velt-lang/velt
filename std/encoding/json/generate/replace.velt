@@ -163,10 +163,18 @@ function dispatch(out: Output, model: Model, id: i64, hook: bool, w: Walk): bool
   if (hook && m >= 0) {
     const ret = t.methods[m].ret;
     const arg = t.methods[m].params > 0 ? w.key : "";
+    // What it throws ends the walk, when the walk may throw it (std/lang/hooks/json_fault.velt).
+    const called = out.fresh("called");
+    out.line(`let ${called} = false;`);
+    out.line(`try {`);
     out.line(`const j = ${v}.toJSON(${arg});`);
+    out.line(`${called} = true;`);
     // What it returns is walked as it is (`return this` too): its own `toJSON` isn't called.
     const call = walkCall(out, model, ret, false, "j", w.key, "null", w, w.depth);
     out.line(`return ${call};`);
+    out.line(`} catch (e) {`);
+    out.line(`jsonWalkThrew(e, ${called});`);
+    out.line(`}`);
     return true;
   }
   return false;

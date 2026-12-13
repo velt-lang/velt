@@ -19,26 +19,26 @@
 import { JsonValue } from "velt/prelude/json/json_value";
 import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonNumber, appendJsonString, appendJsonUint } from "velt/encoding/json/append";
-import { holdsJsonValue, jsonPresent, recordOrder, unsupported } from "velt/encoding/json/any";
+import {
+  holdsJsonValue,
+  jsonHookResult,
+  jsonMemberValue,
+  jsonPresent,
+  recordOrder,
+  unsupported,
+} from "velt/encoding/json/any";
 import {
   jsonReplacedText,
   jsonReplacerDepth,
   jsonReplacerDepthNow,
   jsonReplacerDepthRestore,
 } from "velt/encoding/json/replace_ops";
-import {
-  callToJSON,
-  dynamicOf,
-  entryCount,
-  entryName,
-  entryValue,
-  identity,
-  typeOf,
-} from "velt/reflect";
+import { dynamicOf, entryCount, entryName, identity, typeOf } from "velt/reflect";
 import { checkJsonStringify } from "velt/encoding/json/generated";
 import { entryOptional, resumeVisits, suspendVisits } from "velt/reflect/reflect";
 import { anyIsPromise, noInline, stdUsed } from "velt/lang/intrinsics";
 import { lent } from "velt/lang/intrinsics/decorators";
+import { jsonFaulted, jsonStopIfFaulted } from "velt/lang/hooks/json_fault";
 import { callOn } from "velt/lang/this_fn";
 import { relayout } from "velt/encoding/json/relayout";
 
@@ -53,7 +53,7 @@ function jsonStringifyThisSpaced(
   space: [string, bool],
 ): string throws RangeError | TypeError {
   const text = jsonStringifyThis(value, f);
-  return space[1] ? relayout(text, null, true, space[0]) : text;
+  return space[1] && !jsonFaulted() ? relayout(text, null, true, space[0]) : text;
 }
 
 /** How the walk calls the replacer: with the object holding the member, its key and its value. */
@@ -86,13 +86,14 @@ function jsonStringifyReplacedAnySpaced<T>(
   const text = jsonStringifyLive(dynamicOf(value), (holder: any, key: string, v: any): any => {
     return replacer(key, v);
   });
-  return space[1] ? relayout(text, null, true, space[0]) : text;
+  return space[1] && !jsonFaulted() ? relayout(text, null, true, space[0]) : text;
 }
 
 /**
  * `JSON.stringify(value, replacer)` as compact JSON text, the replacer called through `call`:
  * `undefined` for the value itself throws a `TypeError`. A call made inside another walk has
- * visits of its own (`suspendVisits`).
+ * visits of its own (`suspendVisits`). After what the program's code threw (kept, #4372), the
+ * text is `""` and `jsonChecked` throws the error.
  */
 @lent("call")
 function jsonStringifyLive(value: any, call: JsonLiveCall): string throws RangeError | TypeError {
@@ -107,6 +108,11 @@ function jsonStringifyLive(value: any, call: JsonLiveCall): string throws RangeE
       return jsonReplacedText(undefined);
     }
     return w.take();
+  } catch (e) {
+    if (jsonFaulted()) {
+      return "";
+    }
+    throw e;
   } finally {
     resumeVisits(aside);
     jsonReplacerDepthRestore(depth);
@@ -132,16 +138,19 @@ function replaced(
     let t = typeOf(value);
     while (t.kind == "shared") {
       // The value the cell holds, as the program reads it.
-      value = entryValue(value, 0);
+      value = jsonMemberValue(value, 0);
       if (typeof value !== "object" || value === null) {
+        jsonStopIfFaulted();
         return call(holder, key, value);
       }
       t = typeOf(value);
     }
     if (t.kind == "proxy" || (t.kind == "class" && t.hasHook("toJSON"))) {
-      value = callToJSON(value, key);
+      value = jsonHookResult(value, key);
     }
   }
+  // What a `toJSON` or a getter threw ends the walk.
+  jsonStopIfFaulted();
   return call(holder, key, value);
 }
 
@@ -180,7 +189,7 @@ function serializeValue(
   const t = typeOf(v0);
   if (t.kind == "shared") {
     // The value the cell holds, written as the program reads it.
-    return serializeValue(w, entryValue(v0, 0), call, seen, depth);
+    return serializeValue(w, jsonMemberValue(v0, 0), call, seen, depth);
   }
   const v = v0;
   const kind = t.kind;
@@ -230,7 +239,7 @@ function serializeElements(
     if (
       !serializeValue(
         w,
-        replaced(v, `${i}`, entryValue(v, i), call, depth + 1),
+        replaced(v, `${i}`, jsonMemberValue(v, i), call, depth + 1),
         call,
         seen,
         depth + 1,
@@ -268,7 +277,7 @@ function serializeMembers(
   let first = true;
   for (let k: i64 = 0; k < count; k++) {
     const at = order == null ? k : order[k];
-    const x = entryValue(v, at);
+    const x = jsonMemberValue(v, at);
     if (typeof x === "undefined" && entryOptional(v, at)) {
       // An absent optional field of an object type, which Node has no key for. One set to
       // `undefined` is held as none too, so it is left out as well (Node gives it to the

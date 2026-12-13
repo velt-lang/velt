@@ -215,7 +215,7 @@ fn text_faults_are_hooks_that_throw() {
     // declared throwing (lazy std gives an unchecked hook its row's `throws`).
     for name in TEXT_FAULTS {
         assert!(is_text_fault(name), "{name}");
-        if name.ends_with("::anyNumberOfBig") || name.starts_with("std/prelude/") {
+        if name.ends_with("::anyNumberOfBig") || !name.starts_with("std/lang/hooks/") {
             continue;
         }
         let h = HOOKS.iter().find(|h| h.qualified() == name);

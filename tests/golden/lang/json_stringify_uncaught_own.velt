@@ -1,0 +1,14 @@
+// A `toJSON` that throws the program's own class, not an `Error`: uncaught, it ends the program
+// with Node's report of that value, the report a program whose functions throw only std's
+// errors doesn't compile (#4372).
+class Mine {
+  tag = 1;
+}
+class C {
+  toJSON(): string {
+    throw new Mine();
+  }
+}
+console.log("before");
+console.log(JSON.stringify(new C()));
+console.log("unreached");
