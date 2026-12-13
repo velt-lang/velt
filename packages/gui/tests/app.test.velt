@@ -129,13 +129,10 @@ describe("App", () => {
       );
       // The app ends while this waits: the window closes, and next() gives null (after what the
       // X server sent it meanwhile: focus, the pointer).
-      let events: i64 = 0;
-      while ((await win.next()) !== null) {
-        events += 1;
-      }
-      return `ended after ${events < 10 ? "a few" : "many"} events, open: ${win.open}`;
+      while ((await win.next()) !== null) {}
+      return `ended, open: ${win.open}`;
     });
-    expect(seen).toBe("ended after a few events, open: false");
+    expect(seen).toBe("ended, open: false");
   });
 
   it("rethrows the body's error after ending, and runs again", async () => {

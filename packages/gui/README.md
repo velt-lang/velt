@@ -38,7 +38,8 @@ async function main() {
   result (or rethrows its error) once it returned and the app ended: every window closes, GLFW
   ends. The body is a task of its own: it returns its results rather than changing what it
   captured. `app.quit()` ends the app early; `app.handle()` gives a handle any task may hold to
-  end it from another thread.
+  end it from another thread. One app runs at a time: `App.run` throws while
+  another runs.
 - **`app.openWindow({ title, width, height })`** opens a `Window`. Its methods may be called only
   on the first thread (the body, or a task spawned `{ on: firstThread }`); elsewhere they stop the
   program with a message.
@@ -47,13 +48,11 @@ async function main() {
   `pressed`, `repeat`, `mods`, `scancode`), `text` (one code point), `mouseMove`, `mouseButton`,
   `scroll`, `resize`, `focus`, `close` (the close button: the window stays open until the program
   closes it). Up to 1024 events wait per window; past that they are dropped and counted
-  (`app.dropped`).
+  (`app.dropped`), except a close, which is never dropped.
 - **Handlers may await**: while one does, the loop goes on, and the window's later events wait
   for it in order. Work for the UI from other tasks goes through
   `spawn(work(), { on: firstThread })`.
 - `win.setTitle`, `win.title`, `win.width`, `win.height`, `win.open`, `win.close()`.
-- `App.run(body, { headless: true })` uses GLFW's null platform: windows without a display, and
-  no input.
 
 ## Platforms
 

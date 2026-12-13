@@ -10,9 +10,6 @@ import { Hosted, Route } from "./route";
 import { AppHandle } from "./app_handle";
 import { onFirst, Window, WindowOptions } from "./window";
 
-/** How `App.run` starts: `headless` uses GLFW's null platform (no display needed, no input). */
-export type AppOptions = { headless?: bool };
-
 /**
  * The application (`App.run(body)`): while it runs, GLFW's loop owns the process's first thread
  * and runs the executor's work there between waits, so timers, sockets, spawned tasks and the
@@ -30,10 +27,11 @@ export class App {
    * executor until the body's promise settles or `quit()` is called, then every window closes,
    * GLFW ends, and `run` resolves with the body's result (or rethrows its error). The body runs
    * in a task of its own, so it gives its results back by returning them. It may await; work for
-   * the UI from other tasks goes through `spawn(work(), { on: firstThread })`.
+   * the UI from other tasks goes through `spawn(work(), { on: firstThread })`. One app runs at a
+   * time: `run` throws while another runs (GLFW is one per process, and ending an app ends it).
    */
-  static async run<T>(body: (app: App) => Promise<T>, options: AppOptions = {}): Promise<T> {
-    return await spawn(host<T>(body, options.headless ?? false), { on: firstThread });
+  static async run<T>(body: (app: App) => Promise<T>): Promise<T> {
+    return await spawn(host<T>(body), { on: firstThread });
   }
 
   /** Opens a window. Refused once the app is ending (`quit()`, or the body returned). */
@@ -45,9 +43,12 @@ export class App {
     return new Window(this.#state, options);
   }
 
-  /** Ends the app: its loop returns at its next turn, and `App.run` resolves once the body did. */
+  /**
+   * Ends the app: its loop returns at its next turn, and `App.run` resolves once the body did.
+   * From any thread, as `AppHandle.quit()`.
+   */
   quit(): void {
-    this.#state.quit.store(true);
+    new AppHandle(this.#state).quit();
   }
 
   /** A handle other tasks may hold, on any thread, to end the app. */
@@ -65,16 +66,23 @@ export class App {
   }
 }
 
-async function host<T>(body: (app: App) => Promise<T>, headless: bool): Promise<T> {
-  // SAFETY: on the first thread (spawned there), before any other GLFW call.
+async function host<T>(body: (app: App) => Promise<T>): Promise<T> {
+  // SAFETY: on the first thread (spawned there), which the flag belongs to.
+  if (unsafe { c.gui_begin() } !== 0) {
+    throw new Error("App.run: an app is already running");
+  }
+  // SAFETY: on the first thread, no app running: before any other GLFW call.
   unsafe {
-    c.glfwInitHint(c.GLFW_PLATFORM, headless ? c.GLFW_PLATFORM_NULL : c.GLFW_PLATFORM_X11);
-    c.glfwWindowHint(c.GLFW_CLIENT_API, c.GLFW_NO_API);
+    c.glfwInitHint(c.GLFW_PLATFORM, c.GLFW_PLATFORM_X11);
   }
   // SAFETY: as above.
   if (unsafe { c.glfwInit() } === 0) {
     // SAFETY: GLFW's own text, valid until its next call on this thread.
     const why = unsafe { readCString(c.gui_last_error()) };
+    // SAFETY: on the first thread; this app never started.
+    unsafe {
+      c.gui_end();
+    }
     throw new Error(`gui: cannot start: ${why}`);
   }
   // SAFETY: after glfwInit: no window hint survives it.
@@ -104,6 +112,7 @@ async function host<T>(body: (app: App) => Promise<T>, headless: bool): Promise<
     // SAFETY: every window is destroyed, the body is done; on the first thread.
     unsafe {
       c.glfwTerminate();
+      c.gui_end();
     }
   }
 }

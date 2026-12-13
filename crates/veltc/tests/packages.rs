@@ -22,8 +22,8 @@
 //! and sets them, as CI does; without them this test says which were not set.
 //!
 //! packages/gui opens windows: its tests run on Linux only, against an X server of their own
-//! (`Xvfb`, which must be installed: GitHub's Ubuntu runners have it), started per run and named
-//! to the tests by `DISPLAY`.
+//! (`Xvfb`: GitHub's Ubuntu runners have it; without it they are skipped, except in CI), started
+//! per run and named to the tests by `DISPLAY`.
 //!
 //! Filter with `VELT_PACKAGES=<name>` (several separated by `,`).
 
@@ -319,7 +319,14 @@ fn package_passes(name: &str, release: bool, shard: Option<(usize, usize)>) {
     let lock = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("packages-{name}.lock"));
     let lock = std::fs::File::create(lock).expect("the package's lock");
     lock.lock().expect("lock the package");
-    let x = (name == "gui").then(xvfb::Xvfb::start);
+    let x = if name == "gui" {
+        match xvfb::Xvfb::start() {
+            Some(x) => Some(x),
+            None => return,
+        }
+    } else {
+        None
+    };
     let display = x.as_ref().map(|x| x.display.as_str());
     if let Some(report) = run_tests(&package, release, shard, lock, display) {
         panic!("{report}");

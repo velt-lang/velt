@@ -38,6 +38,8 @@ export declare c("gui") function glfwWaitEvents(): void;
 export declare c("gui") function glfwWaitEventsTimeout(seconds: f64): void;
 export declare c("gui") function glfwPollEvents(): void;
 
+export declare c("gui") function gui_begin(): i32;
+export declare c("gui") function gui_end(): void;
 export declare c("gui") function gui_watch(window: Ptr<GLFWwindow>): void;
 export declare c("gui") function gui_next_event(): gui_event;
 export declare c("gui") function gui_dropped(): i64;
@@ -52,7 +54,6 @@ export declare c("gui") function gui_test_send_close(window: Ptr<GLFWwindow>): i
 
 export const GLFW_PLATFORM: i32 = 0x00050003;
 export const GLFW_PLATFORM_X11: i32 = 0x00060004;
-export const GLFW_PLATFORM_NULL: i32 = 0x00060005;
 export const GLFW_CLIENT_API: i32 = 0x00022001;
 export const GLFW_NO_API: i32 = 0;
 export const GLFW_VISIBLE: i32 = 0x00020004;

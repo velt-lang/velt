@@ -17,9 +17,25 @@ static gui_event queue[QUEUE];
 static int head, count;
 static int64_t dropped;
 
+static int running;
+
+int32_t gui_begin(void) {
+  if (running) {
+    return 1;
+  }
+  running = 1;
+  return 0;
+}
+
+void gui_end(void) { running = 0; }
+
 static void push(gui_event e) {
   if (count == QUEUE) {
     dropped++;
+    if (e.kind == GUI_CLOSE) {
+      // The newest event gives way: a window must stay closable.
+      queue[(head + count - 1) % QUEUE] = e;
+    }
     return;
   }
   queue[(head + count) % QUEUE] = e;
@@ -140,7 +156,13 @@ typedef Atom (*atom_fn)(Display *, const char *, Bool);
 
 static void *x11(const char *name) {
   void *lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_NOLOAD);
-  return lib ? dlsym(lib, name) : NULL;
+  if (!lib) {
+    return NULL;
+  }
+  void *f = dlsym(lib, name);
+  // GLFW holds its own reference, which keeps `f` loaded until glfwTerminate.
+  dlclose(lib);
+  return f;
 }
 
 static int32_t send(Display *d, Window w, long mask, XEvent *e) {

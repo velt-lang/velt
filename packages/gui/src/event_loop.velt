@@ -8,7 +8,7 @@ import { ForeignLoop } from "velt/task";
 import * as c from "./glfw";
 import { Event } from "./event";
 import { toEvent } from "./convert";
-import { Hosted } from "./route";
+import { Hosted, WINDOW_QUEUE } from "./route";
 
 /**
  * Runs until `state.quit`: what the first thread does while the app runs. Then it destroys the
@@ -87,8 +87,11 @@ function deliver(state: shared<Hosted>, routes: Map<u64, Channel<Event>>): void 
     if (events === undefined || ev === null) {
       continue;
     }
-    if (!events.trySend(ev)) {
+    // Unbounded, so a close always fits: other events past the limit are dropped.
+    if (events.length >= WINDOW_QUEUE && ev.kind !== "close") {
       state.dropped.add(1);
+    } else {
+      events.trySend(ev);
     }
   }
   // SAFETY: on the first thread.

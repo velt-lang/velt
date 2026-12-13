@@ -7,8 +7,8 @@ import * as c from "./glfw";
 import { Event } from "./event";
 import { Hosted } from "./route";
 
-/** How many of a window's events wait for `next()` before more are dropped (counted). */
-const QUEUE: i64 = 1024;
+/** The largest side of a window, in screen coordinates (X11's limit). */
+const MAX_SIZE: i64 = 32767;
 
 /** What `App.openWindow` makes: its size in screen coordinates, and its title. */
 export type WindowOptions = { title?: string; width?: i64; height?: i64 };
@@ -29,6 +29,11 @@ export class Window {
     onFirst("App.openWindow");
     const width = options.width ?? 640;
     const height = options.height ?? 480;
+    if (width < 1 || width > MAX_SIZE || height < 1 || height > MAX_SIZE) {
+      throw new RangeError(
+        `App.openWindow: a size of ${width}x${height}: each side is 1 to ${MAX_SIZE}`,
+      );
+    }
     const title = new CString(options.title ?? "");
     const [w, h] = [width as i32, height as i32];
     // SAFETY: on the first thread, between `glfwInit` and `glfwTerminate` (the app runs).
@@ -43,7 +48,7 @@ export class Window {
       c.gui_watch(handle);
     }
     this.#handle = handle;
-    this.#events = channel<Event>(QUEUE);
+    this.#events = channel<Event>();
     this.#state = state;
     this.#width = width;
     this.#height = height;

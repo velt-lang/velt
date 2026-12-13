@@ -34,9 +34,15 @@ typedef struct gui_event {
   GLFWwindow *window;
 } gui_event;
 
+// An app starts: 0, or 1 when one already runs (GLFW is one per process). First thread only.
+int32_t gui_begin(void);
+// The app that started ended.
+void gui_end(void);
+
 // Sends `window`'s events to the queue.
 void gui_watch(GLFWwindow *window);
-// The oldest queued event, taken off the queue; kind GUI_NONE when there is none.
+// The oldest queued event, taken off the queue; kind GUI_NONE when there is none. A full queue
+// drops new events (counted), but never a close: it takes the newest event's place.
 gui_event gui_next_event(void);
 // Events dropped because the queue was full, since the last call.
 int64_t gui_dropped(void);

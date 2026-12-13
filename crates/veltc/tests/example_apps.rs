@@ -86,7 +86,12 @@ fn run_tests(app: &Path) -> Option<String> {
     let dir = tmp.path().join("examples/apps").join(&name);
     copy_app(app, &dir);
     link_packages(&root(), tmp.path());
-    let x = WINDOWED.contains(&name.as_str()).then(xvfb::Xvfb::start);
+    let x = if WINDOWED.contains(&name.as_str()) {
+        // Without Xvfb (outside CI) the app is skipped.
+        Some(xvfb::Xvfb::start()?)
+    } else {
+        None
+    };
     let mut command = no_window::command(env!("CARGO_BIN_EXE_velt"));
     if let Some(x) = &x {
         command.env("DISPLAY", &x.display);

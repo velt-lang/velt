@@ -3,6 +3,12 @@
 import { Channel } from "velt/sync";
 import { Event } from "./event";
 
+/**
+ * How many of a window's events wait for `next()` before more are dropped (counted in
+ * `dropped`); a close is never dropped.
+ */
+export const WINDOW_QUEUE: i64 = 1024;
+
 /** A window's events go to `events` (null: the window closed, its events go nowhere). */
 export type Route = { window: u64; events: Channel<Event> | null };
 

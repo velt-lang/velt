@@ -12,9 +12,12 @@ pub struct Xvfb {
 
 impl Xvfb {
     /// Starts one on a display number it picks itself, which it reports once it accepts
-    /// connections (`-displayfd 1`: on its stdout).
-    pub fn start() -> Xvfb {
-        let mut child = std::process::Command::new("Xvfb")
+    /// connections (`-displayfd 1`: on its stdout). `-noreset`: by default an X server resets
+    /// when its last client leaves, and a program connecting meanwhile fails to open the display
+    /// (each `App.run` connects and leaves). None when Xvfb isn't installed, outside CI (`CI`
+    /// set): the caller says so and skips; in CI that fails.
+    pub fn start() -> Option<Xvfb> {
+        let spawned = std::process::Command::new("Xvfb")
             .args([
                 "-displayfd",
                 "1",
@@ -23,14 +26,20 @@ impl Xvfb {
                 "1024x768x24",
                 "-nolisten",
                 "tcp",
+                "-noreset",
             ])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap_or_else(|e| {
-                panic!("tests that open windows need Xvfb (apt install xvfb): cannot start it: {e}")
-            });
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) if std::env::var_os("CI").is_none() => {
+                eprintln!("skipped: tests that open windows need Xvfb (apt install xvfb): {e}");
+                return None;
+            }
+            Err(e) => panic!("tests that open windows need Xvfb (apt install xvfb): {e}"),
+        };
         let mut out = child.stdout.take().expect("Xvfb's stdout");
         let mut number = String::new();
         let mut byte = [0u8; 1];
@@ -42,10 +51,10 @@ impl Xvfb {
             let _ = child.wait();
             panic!("Xvfb ended without reporting its display");
         }
-        Xvfb {
+        Some(Xvfb {
             child,
             display: format!(":{}", number.trim()),
-        }
+        })
     }
 }
 
