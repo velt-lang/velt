@@ -1,6 +1,5 @@
-// A class instance that converts itself to a string or a number (`toString`, `valueOf`) makes no
-// view of a type without them, whose conversions would be a plain object's: the cast is what it
-// is without views, a stop (velt_sema `view_refusal.rs`).
+// A view of a class instance that converts itself to a string or a number (`toString`,
+// `valueOf`) converts as the instance does, though its type has neither (#4795), as in Node.
 class A {
   x = 1;
   toString(): string {
