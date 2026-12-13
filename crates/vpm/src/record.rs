@@ -1,0 +1,269 @@
+//! The install record: what `velt install` found, in `<package>/target/velt/install-<target>.json`,
+//! so that a build opens its packages without resolving them
+//! (docs/internals/contracts/install-record.md; `packages/vpm/src/install/record.velt` writes it).
+//!
+//! [`open`] gives the graph of a record whose inputs are all unchanged. Otherwise it has `velt`
+//! install the package first ([`velt_toolchain::cli`]). A record is only a cache: one that can't be read,
+//! or names something that is gone, is written again.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use velt_toolchain::cli::Cli;
+
+use crate::graph::{CBundle, GraphPackage, PackageGraph};
+use crate::locations::Locations;
+use crate::manifest::Manifest;
+use crate::native::{NativeLib, NativeOrigin};
+use crate::tree_stamp::{Fetched, TreeCheck, TreeKind};
+use crate::workspace::{self, WorkspaceFile, WORKSPACE_FILE};
+
+/// The format this reads (`RECORD_FORMAT` of record.velt).
+const FORMAT: u32 = 1;
+
+/// The environment variable that allows building registry packages' C sources here.
+pub const FROM_SOURCE_VAR: &str = "VELT_NATIVE_FROM_SOURCE";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    format: u32,
+    velt: String,
+    target: Option<String>,
+    registry: String,
+    cache: String,
+    from_source: bool,
+    /// Whether `--locked` accepts the lockfile as it is.
+    locked: bool,
+    workspace: Option<String>,
+    members: Vec<String>,
+    /// Every file the result depends on, with its SHA-256 ("" for one that wasn't there).
+    inputs: BTreeMap<String, String>,
+    warnings: Vec<String>,
+    packages: Vec<Package>,
+    trees: Vec<Tree>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Package {
+    name: String,
+    root: String,
+    dependencies: BTreeMap<String, String>,
+    npm: BTreeMap<String, String>,
+    fetched: bool,
+    checkout: bool,
+    prebuilt: Option<String>,
+    from_source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Tree {
+    kind: TreeKind,
+    dir: String,
+    checksum: String,
+    fetched_at: String,
+}
+
+/// What a build needs of its packages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OpenOptions<'a> {
+    /// The target triple to have native libraries for (`None`: none).
+    pub target: Option<&'a str>,
+    /// Fail when the lockfile would change.
+    pub locked: bool,
+}
+
+/// The packages of a build.
+#[derive(Debug)]
+pub struct Opened {
+    /// The root package first.
+    pub graph: PackageGraph,
+    /// What every command tells the user (a yanked version).
+    pub warnings: Vec<String>,
+}
+
+/// The packages of the package rooted at `root` (absolute), installed by `cli` when the record
+/// isn't up to date.
+pub fn open(root: &Path, opts: OpenOptions, cli: &Cli) -> Result<Opened, String> {
+    let loc = Locations::from_env()?;
+    if let Some(opened) = read(root, opts, &loc) {
+        return Ok(opened);
+    }
+    install(root, opts, cli)?;
+    read(root, opts, &loc).ok_or_else(|| {
+        format!(
+            "`{}` installed the packages of `{}` but {} is not up to date (was a file changed meanwhile? try again)",
+            cli.path().display(),
+            root.display(),
+            record_file(root, opts.target).display()
+        )
+    })
+}
+
+/// Has `cli` install the package rooted at `root` and write its record.
+fn install(root: &Path, opts: OpenOptions, cli: &Cli) -> Result<(), String> {
+    let mut args: Vec<&OsStr> = vec!["install".as_ref()];
+    if let Some(target) = opts.target {
+        args.extend([OsStr::new("--target"), target.as_ref()]);
+    }
+    if opts.locked {
+        args.push("--locked".as_ref());
+    }
+    cli.ask(&args, Some(root), &[]).map(drop)
+}
+
+fn record_file(root: &Path, target: Option<&str>) -> PathBuf {
+    root.join("target")
+        .join("velt")
+        .join(format!("install-{}.json", target.unwrap_or("none")))
+}
+
+/// The record's packages, when it is there and nothing it depends on changed.
+fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
+    let text = std::fs::read_to_string(record_file(root, opts.target)).ok()?;
+    let record: Record = serde_json::from_str(&text).ok()?;
+    if !record.is_current(root, opts, loc) {
+        return None;
+    }
+    let fetched: Vec<Fetched> = record.trees.iter().map(|t| t.fetched(loc)).collect();
+    if !trees_unchanged(&fetched) {
+        return None;
+    }
+    let mut graph = PackageGraph::default();
+    for (i, package) in record.packages.iter().enumerate() {
+        let manifest = Manifest::from_dir(&path(&package.root)).ok()?;
+        if i == 0 {
+            let allowed: Vec<String> = (manifest.allow_native.iter())
+                .map(|a| a.name.clone())
+                .collect();
+            graph.set_allow_native(root, &allowed);
+        }
+        package.add_to(&mut graph, &manifest)?;
+    }
+    graph.set_fetched(fetched);
+    Some(Opened {
+        graph,
+        warnings: record.warnings,
+    })
+}
+
+/// Whether every fetched tree still holds what the lock says, as far as a no-op build looks
+/// ([`TreeCheck::Directories`]).
+fn trees_unchanged(trees: &[Fetched]) -> bool {
+    trees
+        .iter()
+        .all(|t| t.check(TreeCheck::Directories).is_ok())
+}
+
+/// A path of the record, which writes `/` on every system.
+fn path(text: &str) -> PathBuf {
+    Path::new(text).components().collect()
+}
+
+impl Record {
+    fn is_current(&self, root: &Path, opts: OpenOptions, loc: &Locations) -> bool {
+        self.format == FORMAT
+            && self.velt == env!("CARGO_PKG_VERSION")
+            && self.target.as_deref() == opts.target
+            && same_place(&self.registry, &loc.describe())
+            && path(&self.cache) == path(&loc.cache.to_string_lossy())
+            && self.from_source == from_source_allowed()
+            && (self.locked || !opts.locked)
+            && self.in_same_workspace(root)
+            && (self.inputs.iter()).all(|(file, hash)| hash_of(&path(file)) == *hash)
+    }
+
+    /// Whether the package is below the same workspace as before, with the same members: a new
+    /// directory that one of its globs matches is a member without any file changing.
+    fn in_same_workspace(&self, root: &Path) -> bool {
+        let now = workspace::find_root(root);
+        if now != self.workspace.as_deref().map(path) {
+            return false;
+        }
+        let Some(ws) = now.filter(|_| !self.members.is_empty()) else {
+            return true;
+        };
+        let Ok(file) = WorkspaceFile::from_path(&ws.join(WORKSPACE_FILE)) else {
+            return false;
+        };
+        let mut members: Vec<PathBuf> = self.members.iter().map(|m| path(m)).collect();
+        members.sort();
+        workspace::member_dirs(&ws, &file) == members
+    }
+}
+
+/// Whether two registries, each a URL or a directory, are the same one.
+fn same_place(a: &str, b: &str) -> bool {
+    a == b || path(a) == path(b)
+}
+
+fn from_source_allowed() -> bool {
+    std::env::var(FROM_SOURCE_VAR).is_ok_and(|v| v == "1")
+}
+
+/// The SHA-256 of the file at `path`, or "" without one.
+fn hash_of(path: &Path) -> String {
+    let Ok(bytes) = std::fs::read(path) else {
+        return String::new();
+    };
+    let hash = Sha256::digest(&bytes);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Tree {
+    fn fetched(&self, loc: &Locations) -> Fetched {
+        Fetched {
+            kind: self.kind,
+            dir: path(&self.dir),
+            checksum: self.checksum.clone(),
+            fetched_at: path(&self.fetched_at),
+            cache: loc.cache.clone(),
+        }
+    }
+}
+
+impl Package {
+    /// Adds the package to `graph`; `None` when its prebuilt library can't be read.
+    fn add_to(&self, graph: &mut PackageGraph, manifest: &Manifest) -> Option<()> {
+        let paths = |map: &BTreeMap<String, String>| {
+            (map.iter())
+                .map(|(name, dir)| (name.clone(), path(dir)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let added = graph.add(&self.name, &path(&self.root), paths(&self.dependencies));
+        configure(added, manifest);
+        added.npm = paths(&self.npm);
+        added.fetched = self.fetched;
+        added.checkout = self.checkout;
+        added.c_bundle = match (&self.prebuilt, &self.from_source) {
+            (Some(dir), _) => {
+                let lib = NativeLib::open(&path(dir), NativeOrigin::Prebuilt).ok()?;
+                Some(CBundle::Prebuilt(Box::new(lib)))
+            }
+            (None, Some(dir)) => Some(CBundle::FromSource(path(dir))),
+            (None, None) => None,
+        };
+        Some(())
+    }
+}
+
+/// The per-package compile settings of `manifest`: `paths`, `imports`, `hostModules`, `host`,
+/// `jsx`, `define` and `native.c`.
+pub(crate) fn configure(package: &mut GraphPackage, manifest: &Manifest) {
+    package.paths = manifest.paths.clone();
+    package.imports = manifest.imports.clone();
+    package.host_modules = manifest.host_modules.clone();
+    package.host = manifest.host.clone();
+    package.jsx_import_source = manifest.jsx.as_ref().and_then(|j| j.import_source.clone());
+    package.define = manifest.define.clone();
+    package.c_libraries = manifest.c_libraries.clone().unwrap_or_default();
+    package.has_native_code = manifest.has_native_code();
+}
+
+#[cfg(test)]
+mod tests;

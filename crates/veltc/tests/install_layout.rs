@@ -1,6 +1,6 @@
-//! The installed toolchain layout (`<prefix>/bin/velt`, `<prefix>/lib/<runtime libs>`,
-//! `<prefix>/std`) works without any `VELT_*` variables: the debug `velt` binary, runtime library
-//! and std are copied into a temp prefix, then `velt doctor` and `velt run` run from there.
+//! The installed toolchain layout (`<prefix>/bin/veltc`, `<prefix>/lib/<runtime libs>`,
+//! `<prefix>/std`) works without any `VELT_*` variables: the debug compiler, runtime library and std
+//! are copied into a temp prefix, and it finds its parts and runs programs from there.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -13,7 +13,7 @@ const RUNTIME_LIB: &str = if cfg!(windows) {
 } else {
     "libvelt_support.a"
 };
-const EXE: &str = if cfg!(windows) { "velt.exe" } else { "velt" };
+const EXE: &str = if cfg!(windows) { "veltc.exe" } else { "veltc" };
 
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -69,9 +69,16 @@ fn velt(prefix: &Path, cwd: &Path, home: &Path, args: &[&str]) -> Output {
         .env_remove("VELT_RT_LIB")
         .env("VELT_REGISTRY", home.join("registry"))
         .env_remove("VELT_LAUNCHER")
+        .env_remove("VELT_CLI")
         .env_remove("VELT_TOOLCHAIN_SELECTED")
         .output()
         .unwrap()
+}
+
+/// `path` as JSON writes it in a string.
+fn json_text(path: &Path) -> String {
+    let quoted = serde_json::Value::from(path.display().to_string()).to_string();
+    quoted.trim_matches('"').to_string()
 }
 
 /// [`velt`] with the variables `env` set too.
@@ -96,6 +103,7 @@ fn velt_with(
         .env("VELT_STD_OBJECT_STATS", "1")
         .env("VELT_BUILD_STAMP", "off")
         .env_remove("VELT_LAUNCHER")
+        .env_remove("VELT_CLI")
         .env_remove("VELT_TOOLCHAIN_SELECTED");
     for (k, v) in env {
         cmd.env(k, v);
@@ -246,7 +254,7 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
 }
 
 #[test]
-fn installed_prefix_runs_doctor_and_programs() {
+fn an_installed_prefix_finds_its_parts_and_runs_programs() {
     let tmp = test_dir::TestDir::new();
     let Some(prefix) = install(tmp.path()) else {
         return;
@@ -265,33 +273,20 @@ fn installed_prefix_runs_doctor_and_programs() {
     let lib = prefix.join("lib").join(RUNTIME_LIB);
     let std = prefix.join("std");
     assert!(
-        report.contains(&lib.display().to_string()),
+        report.contains(&json_text(&lib)),
         "runtime lib not from the prefix:\n{report}"
     );
     assert!(
-        report.contains(&std.display().to_string()),
+        report.contains(&json_text(&std)),
         "std not from the prefix:\n{report}"
     );
     let script = ["share", "velt", "lldb", "velt_lldb.py"]
         .iter()
         .fold(prefix.clone(), |p, part| p.join(part));
     assert!(
-        report.contains(&script.display().to_string()),
+        report.contains(&json_text(&script)),
         "debugger scripts not from the prefix:\n{report}"
     );
-    assert!(report.contains("✓ hello (debug)"), "{report}");
-    // Not run by the launcher (#948): doctor says so, and `velt toolchain` points at it.
-    assert!(
-        report.contains("toolchain") && report.contains("started directly"),
-        "{report}"
-    );
-    let o = velt(&prefix, &work, &home, &["toolchain", "list"]);
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        !o.status.success() && err.contains("is run by the velt launcher"),
-        "{err}"
-    );
-
     std::fs::write(
         work.join("hello.velt"),
         "function main() {\n  console.log(\"installed ok\");\n}\n",
@@ -314,10 +309,10 @@ fn installed_prefix_runs_doctor_and_programs() {
     let out: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(out["errors"], 0, "{out}");
     // On Windows the default (Cranelift) build keeps its DWARF only when the bundled lld links it,
-    // which doctor's `linker` line names.
-    let bundled = report
-        .lines()
-        .any(|l| l.split_whitespace().skip(1).take(2).collect::<Vec<_>>() == ["linker", "bundled"]);
+    // which doctor's `linker` check names.
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    let bundled = (report["checks"].as_array().unwrap().iter())
+        .any(|c| c["name"] == "linker" && c["detail"].as_str().unwrap().starts_with("bundled"));
     assert_eq!(
         out["debugInfo"],
         !cfg!(windows) || bundled,

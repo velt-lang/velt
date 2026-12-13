@@ -1,32 +1,26 @@
-//! Hand-rolled argument parsing for the `velt` CLI (see docs/internals/contracts/cli.md). No
-//! clap: keeps the binary small and startup fast. [`build`] parses `build`/`run`, [`check`] `check`, [`package`]
-//! the vpm and test subcommands plus `new`/`init`, [`fmt`] the formatter, [`tools`] the servers
-//! and `doc`; `lsp` takes no arguments besides the conventional `--stdio`, `doctor` and `clean`
-//! none.
-//! [`help`] holds every command's help text (also the source of [`completions`] and of the flag
-//! lists behind [`suggest`]'s "did you mean").
+//! Hand-rolled argument parsing for the compiler's commands (see docs/internals/contracts/cli.md).
+//! `velt` (packages/velt-cli) has read the command line before it starts the compiler with it: it
+//! shows help, checks options against each command's and suggests the one that was meant. Here the
+//! same arguments become a [`Command`], with short errors for what `velt` would have refused.
+//!
+//! [`build`] parses `build` and `run`, [`check`] `check`, [`dev`] `dev`, [`test`] `test`, [`fmt`]
+//! the formatter, [`tools`] `doc`, [`internal`] the questions `velt` asks the compiler.
 
 mod build;
 mod check;
-pub mod completions;
 mod dev;
 mod fmt;
-pub mod help;
-mod package;
-pub mod registry;
+mod internal;
 pub mod suggest;
-pub mod target;
+mod test;
 mod tools;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::backend::Backend;
-use crate::playground::PlaygroundArgs;
-use crate::templates::{Editor, Template};
-pub(crate) use build::run_options;
 pub use check::{CheckArgs, FixMode};
-use completions::Shell;
+pub use internal::Question;
 
 /// `velt doc` arguments.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,16 +46,6 @@ pub enum DocFormat {
     Json,
     /// The standard library's TypeScript declarations as the `velt` type package (`types`).
     Types,
-}
-
-/// `velt registry serve` arguments.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RegistryArgs {
-    /// Registry directory (`None`: `$VELT_REGISTRY` when it is a directory, else
-    /// `$VELT_HOME/registry`; never the public registry).
-    pub dir: Option<PathBuf>,
-    /// Address to listen on.
-    pub addr: String,
 }
 
 /// What `--emit` asks for.
@@ -177,32 +161,8 @@ pub enum Command {
     Fmt { paths: Vec<PathBuf>, check: bool },
     /// `velt lsp`: language server on stdin/stdout.
     Lsp,
-    /// `velt playground`: the browser playground server.
-    Playground(PlaygroundArgs),
     /// `velt doc`: HTML API documentation.
     Doc(DocArgs),
-    /// `velt registry serve`: the package registry server.
-    RegistryServe(RegistryArgs),
-    /// `velt doctor`: diagnose the installation.
-    Doctor,
-    /// `velt new <name> [--template <t>]` (`--lib` = `--template lib`).
-    New { name: String, template: Template },
-    /// `velt init [--template <t>] [--name <n>] [--force]`: a package in the current directory.
-    Init {
-        /// Package name; `None` → the directory's name.
-        name: Option<String>,
-        template: Template,
-        /// Overwrite existing files.
-        force: bool,
-    },
-    /// `velt init --editor <e> [--dir <d>]`: only the editor's files, in `dir`, else at the root
-    /// of the current package (or in the current directory).
-    InitEditor {
-        editor: Editor,
-        dir: Option<PathBuf>,
-    },
-    /// `velt clean`: remove the package's `target/`; `--cache`: the machine's build cache instead.
-    Clean { cache: bool },
     /// `velt cache warm [--background]`: compile std into the build cache.
     CacheWarm { background: bool },
     /// `velt cache hooks --out <dir> [--target <triple>]`: write the prebuilt hook modules'
@@ -230,27 +190,6 @@ pub enum Command {
         say: bool,
         objects: Vec<PathBuf>,
     },
-    /// `velt completions <shell>`.
-    Completions(Shell),
-    /// `velt add <name>[@<req>] [--path <dir>]`.
-    Add {
-        name: String,
-        version: Option<String>,
-        path: Option<String>,
-    },
-    /// `velt add <url> [--path <dir>]`: a release archive, its hash written by `velt add`.
-    AddUrl { url: String, path: Option<String> },
-    /// `velt install [--locked]`.
-    Install { locked: bool },
-    /// `velt update`: re-resolve ignoring the lockfile.
-    Update,
-    /// `velt publish [--native-artifacts <dir>] [--native-only]`.
-    Publish {
-        /// Where prebuilt native bundles are collected from (`<dir>/<triple>/`).
-        native_artifacts: Option<PathBuf>,
-        /// Add native libraries for new targets to the already published version.
-        native_only: bool,
-    },
     /// `velt native build [--target <triple>]`: build the package's native library bundle.
     NativeBuild { target: Option<String> },
     /// `velt native headers`: check the package's C declarations against their headers on every
@@ -260,156 +199,51 @@ pub enum Command {
     /// `velt manifest [--json]`: check the package's manifest, or (`json`) print it as JSON for
     /// other tools.
     Manifest { json: bool },
-    /// `velt yank <pkg>@<version> [--undo]`.
-    Yank {
-        name: String,
-        version: String,
-        undo: bool,
-    },
-    /// `velt owner list|add|remove <pkg> [<user>]`.
-    Owner {
-        action: registry::OwnerAction,
-        package: String,
-    },
-    /// `velt search <text>`.
-    Search { query: String, json: bool },
-    /// `velt login [<registry-url>] [--device | --token-stdin]`: sign in (through the browser, or
-    /// with a token read from stdin) and store the token for that registry (`None`: the current
-    /// package's, as `velt publish` picks it).
-    Login {
-        url: Option<String>,
-        how: registry::LoginHow,
-    },
-    /// `velt logout [<registry-url>]`: forget the stored token of that registry.
-    Logout { url: Option<String> },
-    /// `velt registry owner add|remove <pkg> <user> [--dir <d>]`: an administrator's change.
-    RegistryOwner {
-        add: bool,
-        package: String,
-        user: String,
-        /// Registry directory (`None`: as for [`RegistryArgs::dir`]).
-        dir: Option<PathBuf>,
-    },
-    /// `velt registry user add|remove|token <name> [--dir <d>] [--open]`.
-    RegistryUser {
-        action: registry::UserAction,
-        name: String,
-        /// Registry directory (`None`: as for [`RegistryArgs::dir`]).
-        dir: Option<PathBuf>,
-    },
-    /// `velt target list|add|remove`: target packs for cross-compiling.
-    Target(target::TargetAction),
-    /// `velt toolchain …`: the launcher's command (#948); a toolchain started directly only
-    /// says so.
-    Toolchain,
     /// `velt --version`.
     Version,
-    /// `velt --help` or no arguments (`None`), `velt help <cmd>` / `velt <cmd> --help` (`Some`).
-    Help(Option<String>),
+    /// `velt clean --cache`: remove the machine's build cache.
+    CleanCache,
+    /// What `velt` asks the compiler (not in the help).
+    Ask(Question),
 }
 
-/// Parse `args` (without the program name). Errors about a command end with a pointer to its
-/// `--help`.
+/// Parse `args` (without the program name).
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     let mut it = args.into_iter();
     let Some(sub) = it.next() else {
-        return Ok(Command::Help(None));
+        return Err("missing command: this is Velt's compiler, which `velt` runs".into());
     };
     let rest: Vec<OsString> = it.collect();
-    let name = sub.to_string_lossy().into_owned();
-    // `velt run file.velt --help` passes `--help` to the program.
-    let own = if name == "run" {
-        build::run_options(&rest)
-    } else {
-        &rest[..]
-    };
-    if help::find(&name).is_some() && wants_help(own) {
-        return Ok(Command::Help(Some(name)));
-    }
-    parse_command(&name, rest).map_err(|e| match help::find(&name) {
-        Some(_) => format!("{e}\n\nFor more information, try `velt {name} --help`."),
-        None => e,
-    })
-}
-
-/// `-h`/`--help` among the arguments before `--` (after it they belong to the program).
-fn wants_help(rest: &[OsString]) -> bool {
-    rest.iter()
-        .take_while(|a| *a != "--")
-        .any(|a| a == "-h" || a == "--help")
-}
-
-fn parse_command(sub: &str, rest: Vec<OsString>) -> Result<Command, String> {
-    match sub {
+    let sub = sub.to_string_lossy();
+    match &*sub {
         "build" => build::parse_build(rest, "build").map(|(b, _)| Command::Build(b)),
         "run" => build::parse_build(rest, "run").map(|(build, args)| Command::Run { build, args }),
         "check" => check::parse_check(rest),
         "dev" => dev::parse_dev(rest),
+        "test" => test::parse_test(rest),
         "fmt" => fmt::parse_fmt(rest),
         "lsp" => parse_lsp(rest),
-        "manifest" => parse_manifest(rest),
-        "playground" => tools::parse_playground(rest),
         "doc" => tools::parse_doc(rest),
-        "registry" => tools::parse_registry(rest),
-        "doctor" => no_arguments(sub, rest),
-        "clean" => parse_clean(rest),
+        "manifest" => parse_manifest(rest),
+        "native" => parse_native(rest),
         "cache" => parse_cache(rest),
-        "completions" => parse_completions(rest),
-        "help" => parse_help(rest),
+        "clean" => match strings(rest)?.as_slice() {
+            [cache] if cache == "--cache" => Ok(Command::CleanCache),
+            _ => Err("the compiler only removes its cache: `velt clean --cache`".into()),
+        },
         "--version" | "-V" | "version" => Ok(Command::Version),
-        "--help" | "-h" => Ok(Command::Help(None)),
-        "test" | "new" | "init" | "add" | "install" | "update" | "publish" | "native" => {
-            package::parse(sub, rest)
-        }
-        "yank" => registry::parse_yank(rest),
-        "owner" => registry::parse_owner(rest),
-        "search" => registry::parse_search(rest),
-        "target" => target::parse_target(rest),
-        "toolchain" => Ok(Command::Toolchain),
-        "login" | "logout" => registry::parse_login(sub, rest),
-        _ => Err(unknown_command(sub)),
+        _ => match internal::parse(&sub, strings(rest)?)? {
+            Some(question) => Ok(Command::Ask(question)),
+            None => Err(format!(
+                "`{sub}` is no command of the compiler; run it with `velt`"
+            )),
+        },
     }
 }
 
-fn unknown_command(sub: &str) -> String {
-    if sub.starts_with('+') {
-        return format!(
-            "`velt {sub} …` picks a toolchain, which the velt launcher does (<root>/bin/velt, \
-             which the installer puts on PATH); this velt was started directly"
-        );
-    }
-    let mut msg = format!("unknown command `{sub}`");
-    if sub.starts_with('-') {
-        msg = format!("unknown option `{sub}`");
-    }
-    match suggest::closest(sub, &help::command_names()) {
-        Some(c) => msg.push_str(&format!("; did you mean `velt {c}`?")),
-        None if vpm::sources::is_source_name(sub) => {
-            msg.push_str(&format!(" (to run a file: `velt run {sub}`)"))
-        }
-        None => {}
-    }
-    msg.push_str("\n\nRun `velt --help` for the list of commands.");
-    msg
-}
-
-/// Error for an unknown option `flag` of `velt <cmd>`, with the closest known flag.
+/// Error for an unknown option `flag` of `velt <cmd>`.
 pub(crate) fn unknown_option(cmd: &str, flag: &str) -> String {
-    let command = cmd.split(' ').next().unwrap_or(cmd);
-    let flags = help::find(command).map(|c| c.flags()).unwrap_or_default();
-    let flag_name = flag.split_once('=').map_or(flag, |(f, _)| f);
-    format!(
-        "unknown option `{flag}` for `velt {cmd}`{}",
-        suggest::hint(flag_name, &flags)
-    )
-}
-
-/// Commands without arguments (`doctor`).
-fn no_arguments(sub: &str, rest: Vec<OsString>) -> Result<Command, String> {
-    if let Some(other) = strings(rest)?.first() {
-        return Err(format!("unexpected argument `{other}` for `velt {sub}`"));
-    }
-    Ok(Command::Doctor)
+    format!("unknown option `{flag}` for `velt {cmd}`")
 }
 
 /// `velt cache warm [--background]`.
@@ -494,42 +328,6 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
     }
 }
 
-/// `velt clean [--cache]`.
-fn parse_clean(rest: Vec<OsString>) -> Result<Command, String> {
-    let mut cache = false;
-    for arg in strings(rest)? {
-        match arg.as_str() {
-            "--cache" => cache = true,
-            flag if flag.starts_with('-') => return Err(unknown_option("clean", flag)),
-            other => return Err(format!("unexpected argument `{other}` for `velt clean`")),
-        }
-    }
-    Ok(Command::Clean { cache })
-}
-
-/// `velt completions <shell>`.
-fn parse_completions(rest: Vec<OsString>) -> Result<Command, String> {
-    match strings(rest)?.as_slice() {
-        [shell] => Shell::parse(shell).map(Command::Completions),
-        [] => {
-            Err("missing shell (e.g. `velt completions bash`; also zsh, fish, powershell)".into())
-        }
-        [_, extra, ..] => Err(format!(
-            "unexpected argument `{extra}` for `velt completions`"
-        )),
-    }
-}
-
-/// `velt help [<command>]`.
-fn parse_help(rest: Vec<OsString>) -> Result<Command, String> {
-    match strings(rest)?.as_slice() {
-        [] => Ok(Command::Help(None)),
-        [cmd] if help::find(cmd).is_some() => Ok(Command::Help(Some(cmd.clone()))),
-        [cmd] => Err(unknown_command(cmd)),
-        [_, extra, ..] => Err(format!("unexpected argument `{extra}` for `velt help`")),
-    }
-}
-
 /// `velt lsp [--stdio]` (editors' LSP clients pass `--stdio`; stdio is the only transport).
 fn parse_lsp(args: Vec<OsString>) -> Result<Command, String> {
     match strings(args)?.iter().find(|a| *a != "--stdio") {
@@ -550,6 +348,26 @@ fn parse_manifest(args: Vec<OsString>) -> Result<Command, String> {
         }
     }
     Ok(Command::Manifest { json })
+}
+
+/// `velt native build [--target <triple>]` and `velt native headers [--std]`.
+fn parse_native(args: Vec<OsString>) -> Result<Command, String> {
+    const USAGE: &str =
+        "usage: velt native build [--target <triple>] | velt native headers [--std]";
+    let args = strings(args)?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["build"] => Ok(Command::NativeBuild { target: None }),
+        ["build", "--target", triple] => Ok(Command::NativeBuild {
+            target: Some(triple.to_string()),
+        }),
+        ["build", target] if target.starts_with("--target=") => Ok(Command::NativeBuild {
+            target: Some(target["--target=".len()..].to_string()),
+        }),
+        ["headers"] => Ok(Command::NativeHeaders { std: false }),
+        ["headers", "--std"] => Ok(Command::NativeHeaders { std: true }),
+        _ => Err(USAGE.into()),
+    }
 }
 
 /// Split into strings; non-UTF-8 arguments are rejected for these commands.
@@ -581,7 +399,7 @@ mod tests {
         assert!(err.contains("unexpected argument `foo`"), "{err}");
         let err = p(&["manifest", "--jsn"]).unwrap_err();
         assert!(
-            err.contains("unknown option `--jsn`") && err.contains("--json"),
+            err.contains("unknown option `--jsn` for `velt manifest`"),
             "{err}"
         );
         assert!(p(&["manifest", "--json", "--json"]).is_err());
@@ -590,16 +408,9 @@ mod tests {
     #[test]
     fn misc_commands() {
         assert_eq!(p(&["--version"]).unwrap(), Command::Version);
-        assert_eq!(p(&[]).unwrap(), Command::Help(None));
-        assert_eq!(p(&["doctor"]).unwrap(), Command::Doctor);
-        assert_eq!(p(&["toolchain", "list"]).unwrap(), Command::Toolchain);
-        assert!(p(&["+0.2", "build"]).unwrap_err().contains("velt launcher"));
-        assert_eq!(p(&["clean"]).unwrap(), Command::Clean { cache: false });
-        assert_eq!(
-            p(&["clean", "--cache"]).unwrap(),
-            Command::Clean { cache: true }
-        );
-        assert!(p(&["clean", "--cash"]).unwrap_err().contains("--cache"));
+        assert!(p(&[]).unwrap_err().contains("missing command"));
+        assert_eq!(p(&["clean", "--cache"]).unwrap(), Command::CleanCache);
+        assert!(p(&["clean"]).is_err(), "`velt` removes `target/` itself");
         assert_eq!(
             p(&["cache", "warm"]).unwrap(),
             Command::CacheWarm { background: false }
@@ -694,86 +505,41 @@ mod tests {
                 objects: vec![PathBuf::from("a.o")],
             }
         );
-        assert!(p(&["doctor", "-x"])
+        assert!(p(&["frobnicate"])
             .unwrap_err()
-            .contains("unexpected argument"));
-        assert!(p(&["clean", "all"])
-            .unwrap_err()
-            .contains("unexpected argument"));
-        assert!(p(&["frobnicate"]).unwrap_err().contains("unknown command"));
+            .contains("no command of the compiler"));
     }
 
     #[test]
-    fn help_for_every_command() {
-        for c in help::COMMANDS {
-            assert_eq!(
-                p(&[c.name, "--help"]).unwrap(),
-                Command::Help(Some(c.name.into()))
-            );
-            assert_eq!(
-                p(&["help", c.name]).unwrap(),
-                Command::Help(Some(c.name.into()))
-            );
+    fn native_args() {
+        let triple = "aarch64-apple-darwin";
+        let build = |target: Option<&str>| Command::NativeBuild {
+            target: target.map(str::to_string),
+        };
+        assert_eq!(p(&["native", "build"]).unwrap(), build(None));
+        assert_eq!(
+            p(&["native", "build", "--target", triple]).unwrap(),
+            build(Some(triple))
+        );
+        assert_eq!(
+            p(&["native", "build", "--target=aarch64-apple-darwin"]).unwrap(),
+            build(Some(triple))
+        );
+        assert_eq!(
+            p(&["native", "headers"]).unwrap(),
+            Command::NativeHeaders { std: false }
+        );
+        assert_eq!(
+            p(&["native", "headers", "--std"]).unwrap(),
+            Command::NativeHeaders { std: true }
+        );
+        for bad in [
+            &["native"][..],
+            &["native", "test"],
+            &["native", "build", "x"],
+        ] {
+            assert!(p(bad).unwrap_err().contains("usage: velt native build"));
         }
-        assert_eq!(
-            p(&["build", "a.velt", "-h"]).unwrap(),
-            Command::Help(Some("build".into()))
-        );
-        assert_eq!(p(&["-h"]).unwrap(), Command::Help(None));
-        // After `--` or the file, `--help` is the program's.
-        assert!(matches!(
-            p(&["run", "a.velt", "--", "--help"]).unwrap(),
-            Command::Run { .. }
-        ));
-        assert!(matches!(
-            p(&["run", "a.velt", "--help"]).unwrap(),
-            Command::Run { .. }
-        ));
-        assert_eq!(
-            p(&["run", "-h", "a.velt"]).unwrap(),
-            Command::Help(Some("run".into()))
-        );
-        assert!(p(&["help", "biuld"])
-            .unwrap_err()
-            .contains("did you mean `velt build`?"));
-    }
-
-    #[test]
-    fn typo_suggestions() {
-        let err = p(&["biuld"]).unwrap_err();
-        assert!(
-            err.contains("unknown command `biuld`; did you mean `velt build`?"),
-            "{err}"
-        );
-        assert!(p(&["tset"]).unwrap_err().contains("`velt test`"));
-        assert!(p(&["hello.velt"])
-            .unwrap_err()
-            .contains("`velt run hello.velt`"));
-        let err = p(&["build", "--relase"]).unwrap_err();
-        assert!(
-            err.contains("unknown option `--relase` for `velt build`; did you mean `--release`?"),
-            "{err}"
-        );
-        assert!(err.contains("try `velt build --help`"), "{err}");
-        assert!(p(&["test", "--wach"]).unwrap_err().contains("`--watch`"));
-        assert!(p(&["fmt", "--chek"]).unwrap_err().contains("`--check`"));
-        assert!(p(&["new", "x", "--templat", "api"])
-            .unwrap_err()
-            .contains("`--template`"));
-        assert!(p(&["doc", "--sdt"]).unwrap_err().contains("`--std`"));
-        assert!(p(&["run", "--emit=vir"])
-            .unwrap_err()
-            .contains("unknown option"));
-    }
-
-    #[test]
-    fn completions_args() {
-        assert_eq!(
-            p(&["completions", "zsh"]).unwrap(),
-            Command::Completions(Shell::Zsh)
-        );
-        assert!(p(&["completions"]).unwrap_err().contains("missing shell"));
-        assert!(p(&["completions", "fsh"]).unwrap_err().contains("`fish`"));
     }
 
     #[test]

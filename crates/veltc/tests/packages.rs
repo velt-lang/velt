@@ -158,6 +158,9 @@ fn run_tests(
             .current_dir(package)
             // A registry of their own: never the public one (they have only path dependencies).
             .env("VELT_REGISTRY", registry.path())
+            // What the tests of velt-cli and velt-launcher build the programs they start with.
+            .env("VELT_TEST_COMPILER", env!("CARGO_BIN_EXE_velt"))
+            .env_remove("VELT_CLI")
             .env_remove("CLICOLOR_FORCE")
             .env("NO_COLOR", "1");
         let left = limit.saturating_sub(start.elapsed());
@@ -350,6 +353,7 @@ package_tests! {
     redis = "redis",
     registry_conformance = "registry-conformance",
     registry_core = "registry-core",
+    registry_server = "registry-server",
     // Its 23 test files take about 470 s one after another in a debug build on Linux, several
     // times that on Windows: eight shards, each well under the limit beside the other tests, and
     // only on Linux; elsewhere the nightly flake run has them (`-- --include-ignored`).
@@ -369,6 +373,9 @@ package_tests! {
     sqlite_7 = "sqlite" in 7 of 8,
     #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
     sqlite_8 = "sqlite" in 8 of 8,
+    velt_cli = "velt-cli",
+    velt_launcher = "velt-launcher",
+    vpm = "vpm",
     web = "web",
 }
 
