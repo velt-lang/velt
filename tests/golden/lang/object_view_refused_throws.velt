@@ -1,0 +1,10 @@
+// A literal's setter that may throw refuses a view of the literal: a view's accessor calls go
+// through `any`, where an error would end the process instead of reaching a `catch`.
+let n = 1;
+const o = {
+  get value(): number { return n; },
+  set value(v: number) { if (v < 0) { throw new Error("neg"); } n = v; },
+};
+const m = o as unknown as { value: number };
+m.value = 3;
+console.log(m.value);
