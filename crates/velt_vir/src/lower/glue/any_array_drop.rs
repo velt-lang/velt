@@ -1,15 +1,17 @@
-//! The drop of an `any[]` that `any` values hold, in a loop (#4822). An `any` holding an `any[]`
-//! holding an `any` …: dropped level by level through each element's table, a chain of them
-//! nests one drop per level and overflows the stack a few hundred thousand levels deep.
+//! The drop of an `any[]` that `any` values hold, without a frame per level (#4822). An `any`
+//! holding an `any[]` holding an `any` …: dropped level by level through each element's table,
+//! a chain of them nests one drop per level and overflows the stack a few hundred thousand levels
+//! deep.
 //!
-//! This glue drops such an array's elements in one loop: an element whose table is this type's
-//! own (an `any` holding an `any[]`) is released, and when that was its last reference, its box
-//! goes on a stack of boxes to drop next instead of being dropped inside this one. The stack is
-//! linked through the boxes' count words, which nothing reads once the last reference is gone, so
-//! it allocates nothing; an element of another type drops as it would anyway (a class, an object
-//! type, a `Map`: those that can nest are bracketed, drop_depth.rs). A program's arrays of `any`
-//! pay one comparison of each element's table more than before, and skip the call through it
-//! when the element is such an array.
+//! The array's own drop is a boxed array's (`drop_boxed`, its elements in a loop inline), so its
+//! box is never handed to a call and velt_opt's `heap_sroa` still keeps an array whose whole life
+//! is in one function in registers. Each element drops through its table's drop entry, except
+//! one whose entry is this type's own (an `any` holding an `any[]`): that one is released, and on
+//! its last reference its box goes to `Glue::AnyArrayLoop` (out of line). That loop drops the box
+//! and every `any[]` box it holds the last reference of: those go on a stack linked through their
+//! count words, which nothing reads once the last reference is gone, so nothing nests and
+//! nothing is allocated. Elements of other types drop as before (a class, an object type, a
+//! `Map`: those that can nest are bracketed, drop_depth.rs).
 //!
 //! Only for an `any[]` counted plainly (not lock-counted, freezable, weak-capable or a proxy
 //! target): the others keep the plain glue.
@@ -38,19 +40,81 @@ impl FnLower<'_, '_> {
             && !self.cx.proxiable(ty)
     }
 
-    /// The drop of the `any[]` box at `place`: its reference released as any box's, and the
-    /// loop (`Glue::AnyArrayLoop`, out of line) when that was the last one (module docs).
+    /// The drop of the `any[]` box at `place`, as any boxed array's (`drop_boxed`): its own box
+    /// is never handed on, so an array whose whole life is in one function still lives in
+    /// registers (velt_opt `heap_sroa`). Only an element holding the last reference of another
+    /// `any[]` goes to the loop (`Glue::AnyArrayLoop`, out of line), which drops that one and
+    /// the ones it holds (module docs).
     pub(super) fn drop_any_array(&mut self, place: &Place, ty: TyId) {
-        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
-        let done = self.new_block();
-        let nn = self.non_null(p.clone());
-        self.when(nn, done);
-        let b = p.clone();
-        self.release_of(p, ty, false, |lw| {
-            lw.call_glue(Glue::AnyArrayLoop, ty, vec![b]);
+        let TyKind::Array(e) = self.cx.kind(ty) else {
+            return;
+        };
+        let own = cfunc(self.cx.func(Work::Glue(Glue::DynDrop, ty)));
+        self.drop_boxed(place, ty, |lw, v| {
+            let arr = v.clone();
+            lw.view_drop(v, e, |lw| {
+                let k = lw.temp(Ty::U64);
+                lw.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+                let rest = lw.temp(Ty::U64);
+                let len = Operand::Copy(proj(&arr, Proj::Field(1)));
+                lw.count_loop(k, len, |lw, k| {
+                    let next = Rvalue::Binary(BinOp::Add, k.clone(), cint(1, Ty::U64));
+                    lw.assign(Place::local(rest), next);
+                    let held = lw.pads.popped.len();
+                    lw.pads.popped.push(DropEntry::ConsumedArray {
+                        arr: arr.clone(),
+                        next: rest,
+                        elem: e,
+                    });
+                    let ep = lw.elem_place(&arr, k, e);
+                    lw.drop_any_elem(ep, ty, own.clone(), |lw, b| {
+                        lw.call_glue(Glue::AnyArrayLoop, ty, vec![b]);
+                    });
+                    lw.pads.popped.truncate(held);
+                });
+                lw.free_buffer(&arr, e);
+            });
         });
-        self.goto(done);
-        self.switch_to(done);
+    }
+
+    /// Drop the `any` element at `ep` of an `any[]` of type `ty`: through its table's drop entry,
+    /// unless that entry is `own` (the element holds an `any[]`), whose box `last` gets when this
+    /// was its last reference.
+    fn drop_any_elem(
+        &mut self,
+        ep: Place,
+        ty: TyId,
+        own: Operand,
+        last: impl FnOnce(&mut Self, Operand),
+    ) {
+        let next_elem = self.new_block();
+        // An element with no table holds nothing.
+        let vt = self.rvalue_temp(
+            Ty::Ptr,
+            Rvalue::Use(Operand::Copy(proj(&ep, Proj::Field(1)))),
+        );
+        let has = self.non_null(vt.clone());
+        self.when(has, next_elem);
+        let f = self.dispatch(vt, SLOT_DROP);
+        let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, f.clone(), own));
+        let (nested, other) = (self.new_block(), self.new_block());
+        self.branch(same, nested, other);
+        self.switch_to(nested);
+        // An `any` holding an `any[]`: its data is the array's box.
+        let b = self.rvalue_temp(
+            Ty::Ptr,
+            Rvalue::Use(Operand::Copy(proj(&ep, Proj::Field(0)))),
+        );
+        let bn = self.non_null(b.clone());
+        self.when(bn, next_elem);
+        let given = b.clone();
+        self.release_of(b, ty, false, |lw| last(lw, given));
+        self.goto(next_elem);
+        self.switch_to(other);
+        let data = Operand::Copy(proj(&ep, Proj::Field(0)));
+        self.call_entry(f, vec![data], vec![Ty::Ptr], Ty::Unit);
+        self.goto(next_elem);
+        self.switch_to(next_elem);
     }
 
     /// `Glue::AnyArrayLoop`: drop the `any[]` box `b`, whose last reference this is, and the
@@ -94,30 +158,7 @@ impl FnLower<'_, '_> {
                     elem: e,
                 });
                 let ep = lw.elem_place(&arr, k, e);
-                let next_elem = lw.new_block();
-                // An element with no table holds nothing; else its drop entry, compared with
-                // this type's own.
-                let vt = lw.rvalue_temp(
-                    Ty::Ptr,
-                    Rvalue::Use(Operand::Copy(proj(&ep, Proj::Field(1)))),
-                );
-                let has = lw.non_null(vt.clone());
-                lw.when(has, next_elem);
-                let f = lw.dispatch(vt, SLOT_DROP);
-                let same =
-                    lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, f.clone(), own.clone()));
-                let (nested, other) = (lw.new_block(), lw.new_block());
-                lw.branch(same, nested, other);
-                lw.switch_to(nested);
-                // An `any` holding an `any[]`: its data is the array's box.
-                let b = lw.rvalue_temp(
-                    Ty::Ptr,
-                    Rvalue::Use(Operand::Copy(proj(&ep, Proj::Field(0)))),
-                );
-                let bn = lw.non_null(b.clone());
-                lw.when(bn, next_elem);
-                let pushed = b.clone();
-                lw.release_of(b, ty, false, |lw| {
+                lw.drop_any_elem(ep, ty, own.clone(), |lw, pushed| {
                     // Its last reference: onto the stack, linked through its count word.
                     let link = lw.rvalue_temp(
                         Ty::U64,
@@ -127,12 +168,6 @@ impl FnLower<'_, '_> {
                     lw.assign(c, Rvalue::Use(link));
                     lw.assign(Place::local(stack), Rvalue::Use(pushed));
                 });
-                lw.goto(next_elem);
-                lw.switch_to(other);
-                let data = Operand::Copy(proj(&ep, Proj::Field(0)));
-                lw.call_entry(f, vec![data], vec![Ty::Ptr], Ty::Unit);
-                lw.goto(next_elem);
-                lw.switch_to(next_elem);
                 lw.pads.popped.truncate(held);
             });
             lw.free_buffer(&arr, e);
