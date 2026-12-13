@@ -211,6 +211,9 @@ impl FnCx<'_, '_> {
         let Some((sdef, _)) = self.cx.union_def(h.ty) else {
             return Err(h);
         };
+        if !self.cx.var_union_matches && self.cx.mentions_err_var(h.ty) {
+            self.cx.var_union_matches = true;
+        }
         let src = self.cx.union_members(h.ty).unwrap_or_default();
         let live = live.unwrap_or_else(|| (0..src.len() as u32).collect());
         let span = h.span;
