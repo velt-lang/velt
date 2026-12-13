@@ -19,14 +19,6 @@ mod job;
 /// first `--exe` build took over 30 s there.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Build the runtime libraries `velt` links, in this test's profile, and check they are current
-/// (`tests/runtime_support/mod.rs`).
-pub fn build_runtime() {
-    crate::runtime_support::build_native_runtime(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
-    );
-}
-
 /// Captured lines of both output streams, with the time each arrived.
 #[derive(Default)]
 struct Log {

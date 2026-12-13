@@ -1,0 +1,10 @@
+stored_closure_runs_given.velt:15:21: error: cannot use `hooks` here: this call may modify it through another argument
+stored_closure_runs_given.velt:15:14: may be modified through this argument
+stored_closure_runs_given.velt:19:14: error: cannot use `hooks` here: this call may modify it through another argument
+stored_closure_runs_given.velt:19:3: may be modified through this argument
+stored_closure_runs_given.velt:26:23: error: cannot use `props` here: this call may modify it through another argument
+stored_closure_runs_given.velt:26:3: may be modified through this argument
+stored_closure_runs_given.velt:30:11: error: cannot use `xs` here: this call may modify it through another argument
+stored_closure_runs_given.velt:30:3: may be modified through this argument
+stored_closure_runs_given.velt:50:26: error: cannot use `t` here: this call may modify it through another argument
+stored_closure_runs_given.velt:50:14: may be modified through this argument

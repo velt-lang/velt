@@ -7,7 +7,7 @@
 #   bench/zig_clang_run_rows.sh VELT SYSTEM_CLANG WORK
 #
 # zig comes from WORK/home (`$VELT_HOME`), downloaded on the first build, as a user's would be.
-# The release runtime must sit next to VELT (`cargo build --release -p velt_rt -p velt_rt_shared`).
+# VELT must be a release build (`cargo build --release -p veltc`).
 set -euo pipefail
 VELT=$1 SYS=$2 WORK=$3
 HERE=$(cd "$(dirname "$0")" && pwd)

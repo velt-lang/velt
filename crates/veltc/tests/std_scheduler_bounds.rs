@@ -9,7 +9,6 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -35,7 +34,6 @@ fn std_runs_with(
     runs: &[(&str, &str)],
     env: &[(&str, &str)],
 ) -> Vec<String> {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -775,25 +773,25 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// The module of [`a_latch_with_many_waiters_frees_its_waker_buffer_by_size`]'s std copy: the
 /// latch functions (which only std may declare).
-const LATCH_PROBE: &str = r#"declare function velt_rt_latch_new(): u64;
-declare function velt_rt_latch_free(latch: u64);
-declare function velt_rt_latch_open(latch: u64);
-declare async function velt_rt_latch_wait(latch: u64): Promise<void>;
+const LATCH_PROBE: &str = r#"declare function velt_sched_latch_new(): u64;
+declare function velt_sched_latch_free(latch: u64);
+declare function velt_sched_latch_open(latch: u64);
+declare async function velt_sched_latch_wait(latch: u64): Promise<void>;
 
 export function latchNew(): u64 {
-  return velt_rt_latch_new();
+  return velt_sched_latch_new();
 }
 
 export function latchOpen(l: u64): void {
-  velt_rt_latch_open(l);
+  velt_sched_latch_open(l);
 }
 
 export function latchFree(l: u64): void {
-  velt_rt_latch_free(l);
+  velt_sched_latch_free(l);
 }
 
 export async function latchWait(l: u64): Promise<void> {
-  await velt_rt_latch_wait(l);
+  await velt_sched_latch_wait(l);
 }
 "#;
 

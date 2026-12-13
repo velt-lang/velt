@@ -80,6 +80,7 @@ mod fn_hiding;
 mod fn_types;
 mod freezable;
 mod fresh_returns;
+mod frozen_reach;
 pub mod generated;
 mod generating;
 mod generic_arrows;
@@ -646,7 +647,6 @@ fn check_renaming(
             cx.units_stage = stage.get();
             install(&mut cx);
             body::lazy_std::assume(&mut cx, &assumed.borrow());
-            cx.assume_views(&assumed.borrow());
             cx.union_views.assumed = views.clone();
             cx.fn_sites = throws::FnSites::new(seeds.clone(), last);
             cx.held_borrows = held_borrows;
@@ -654,6 +654,8 @@ fn check_renaming(
                 rewrite_diags(&mut cx);
             }
         }
+        // A round of the app's stage starts from std's unit, not fresh: it takes them too.
+        cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));

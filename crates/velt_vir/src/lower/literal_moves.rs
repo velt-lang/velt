@@ -135,7 +135,7 @@ impl FnLower<'_, '_> {
     }
 
     /// For each of `es`: the local it moves a part out of, when a later one reads that local.
-    fn part_moves_read_later(&mut self, es: &[hir::Expr]) -> Vec<Option<LocalId>> {
+    pub(super) fn part_moves_read_later(&mut self, es: &[hir::Expr]) -> Vec<Option<LocalId>> {
         let roots: Vec<Option<LocalId>> = es.iter().map(|e| self.zeroing_move_root(e)).collect();
         let wanted: FxHashSet<LocalId> = roots.iter().flatten().copied().collect();
         if wanted.is_empty() {
@@ -154,7 +154,7 @@ impl FnLower<'_, '_> {
     /// Can the part `e` moves be shared instead? A string: a share is a reference of its own.
     /// A value holding objects is not shared here, as sharing it shares its parts with the
     /// local's (an inline object's fields); it is lowered later instead.
-    fn shareable_part(&mut self, e: &hir::Expr) -> bool {
+    pub(super) fn shareable_part(&mut self, e: &hir::Expr) -> bool {
         let ty = self.sub(e.ty);
         matches!(self.cx.kind(ty), hir::TyKind::Str)
     }
@@ -165,7 +165,7 @@ impl FnLower<'_, '_> {
     /// reference of its own, which the next pass counts (`note_share`) when its type is not
     /// counted yet (until then the part is moved where it is). A plain value is copied as it is
     /// moved.
-    fn shared_part(&mut self, e: &hir::Expr) -> bool {
+    pub(super) fn shared_part(&mut self, e: &hir::Expr) -> bool {
         let ty = self.sub(e.ty);
         match self.cx.share_kind(ty) {
             ShareKind::Value | ShareKind::Closure | ShareKind::Dyn | ShareKind::Shared => true,
@@ -182,7 +182,7 @@ impl FnLower<'_, '_> {
     /// `e` for a `shareable_part` or a `shared_part`: the moved part read in place, then
     /// shared. The share is owned by the caller, as `consume` hands over a value: the literal
     /// takes it, and `consume_each` registers it for dropping while later operands may throw.
-    fn consume_shared(&mut self, e: &hir::Expr) -> Operand {
+    pub(super) fn consume_shared(&mut self, e: &hir::Expr) -> Operand {
         let mut borrowed = e.clone();
         set_outer_mode(&mut borrowed, UseMode::Borrow);
         let ty = self.sub(e.ty);
@@ -193,7 +193,7 @@ impl FnLower<'_, '_> {
     /// The local `e` moves a part out of, when the move empties or drops that part in the
     /// local itself (`field_expr`): not a whole local, not a field the local just stops
     /// dropping (`moved_fields`), not a proxied field (read through the proxy).
-    fn zeroing_move_root(&mut self, e: &hir::Expr) -> Option<LocalId> {
+    pub(super) fn zeroing_move_root(&mut self, e: &hir::Expr) -> Option<LocalId> {
         use hir::ExprKind as K;
         match &e.kind {
             K::Field {

@@ -48,7 +48,7 @@ use velt_common::Span;
 
 use crate::copy_flow::{CopyFlow, Store};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 use crate::object_views::Why;
 
 mod derived;
@@ -100,6 +100,10 @@ pub(crate) struct Write {
     /// view of an object an `any` holds (`dynamic` too): for the freeze checks only
     /// (`object_views`), as the copy checks never followed writes through views.
     pub view: bool,
+    /// Written through interface `I` (`x.f = v` of an `x: I`, or of a type parameter bounded by
+    /// `I`): it reaches only objects of types converted to `I`, to an interface extending it or
+    /// to one converted to it (`object_views::iface_reaches`); read by the freeze checks only.
+    pub iface: Option<DefId>,
 }
 
 /// How a program looks at a value (other than reading its fields).
@@ -333,7 +337,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic: Default::default(),
         generic: Default::default(),
     };
-    moved_copies(cx, &mut copies, (&writes, &in_keys), &looks);
+    moved_copies(cx, &mut copies, (&writes, &record_writes, &in_keys), &looks);
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
     let views = |cx: &Ctx, c: &Copy| {
@@ -349,7 +353,9 @@ pub(crate) fn check(cx: &mut Ctx) {
     // Conversions allowed only for proxies: a plain source throws instead of being copied.
     let mut strict = vec![];
     for (ci, c) in copies.iter().enumerate() {
-        if c.record {
+        // A fresh copy (`moved_copies`) is the one record the program holds: no write or
+        // comparison can tell it from an original nothing sees again.
+        if c.record && !c.fresh {
             let written = match record_widen::of_record(cx, c) {
                 true => record_widen::written(cx, (c, ci), &record_writes, &writes, &looks),
                 false => record_writes
@@ -427,7 +433,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
-    crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes);
+    crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
     crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes);
     crate::object_views::check_record_sources(cx, &copies, &view_casts);
     crate::object_views::check_view_spreads(cx, &seen, &view_casts);
@@ -444,22 +450,26 @@ pub(crate) fn check(cx: &mut Ctx) {
 fn moved_copies(
     cx: &mut Ctx,
     copies: &mut [Copy],
-    (writes, in_keys): (&[Write], &[String]),
+    (writes, record_writes, in_keys): (&[Write], &[(TyId, Span)], &[String]),
     looks: &Dynamic,
 ) {
     let compares = || (looks.seen.iter()).any(|s| matches!(s.2, Seen::Identity | Seen::Key));
-    if writes.is_empty() && !compares() {
+    if writes.is_empty() && record_writes.is_empty() && !compares() {
         return;
     }
     let spans: Vec<Span> = (copies.iter())
-        .filter(|c| !c.fresh && !c.generic && !c.record && c.span != Span::DUMMY)
+        .filter(|c| !c.fresh && !c.generic && c.span != Span::DUMMY)
         .filter(|c| c.source.is_some())
         .map(|c| c.span)
         .collect();
     if spans.is_empty() {
         return;
     }
-    let moved = crate::moved_copies::moved_sources(cx, &spans);
+    let records: Vec<Span> = (copies.iter())
+        .filter(|c| c.record && spans.contains(&c.span))
+        .map(|c| c.span)
+        .collect();
+    let moved = crate::moved_copies::moved_sources(cx, &spans, &records);
     for (ci, c) in copies.iter_mut().enumerate() {
         if !moved.contains(&(c.span, c.to)) {
             continue;

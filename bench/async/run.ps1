@@ -22,7 +22,7 @@ $out = Join-Path $target "bench-async"
 New-Item -ItemType Directory -Force $out | Out-Null
 
 Write-Host "building velt (release), the runtime and the tokio benchmarks..."
-cargo build --release -q -p veltc -p velt_rt --manifest-path (Join-Path $root "Cargo.toml")
+cargo build --release -q -p veltc --manifest-path (Join-Path $root "Cargo.toml")
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 # The tokio benchmarks are their own workspace: build them next to velt, where they are run from.
 cargo build --release -q --manifest-path (Join-Path $PSScriptRoot "rust/Cargo.toml") --target-dir $target

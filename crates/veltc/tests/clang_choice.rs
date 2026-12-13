@@ -11,7 +11,6 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 const HELLO: &str = "function main() {\n  console.log(\"hello\");\n}\n";
@@ -79,7 +78,6 @@ fn velt_with_limit(
     path: &std::ffi::OsStr,
     limit_ms: u32,
 ) -> Output {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(args)
         .current_dir(dir)
@@ -89,7 +87,6 @@ fn velt_with_limit(
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_ZIG", dir.join("no-zig"))
         .env_remove("VELT_CLANG")
-        .env_remove("VELT_RT_LINK")
         .env_remove("VELT_STD_OBJECT")
         .output()
         .unwrap()
@@ -104,7 +101,6 @@ fn real_clang() -> Option<PathBuf> {
 
 /// `velt <args>` in `dir`, with clang's compiles logged to `log`.
 fn velt(dir: &Path, args: &[&str], log: &Path, env: &[(&str, &Path)]) -> Output {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd: Command = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
         .current_dir(dir)
@@ -112,7 +108,6 @@ fn velt(dir: &Path, args: &[&str], log: &Path, env: &[(&str, &Path)]) -> Output 
         .env("VELT_CLANG_PROBE_LIMIT_MS", AMPLE_MS.to_string())
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_ZIG", dir.join("no-zig"))
-        .env_remove("VELT_RT_LINK")
         .env_remove("VELT_STD_OBJECT");
     for (k, v) in env {
         cmd.env(k, v);
@@ -404,7 +399,6 @@ fn a_file_that_cannot_start_does_not_hide_the_clang_behind_it() {
     fake_clang(&second.join("clang"), "clang version 97.0.0", &real);
     let log = dir.join("log");
     let path = path_with(&[&first, &second]);
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(RELEASE_BUILD)
         .current_dir(dir)
@@ -414,7 +408,6 @@ fn a_file_that_cannot_start_does_not_hide_the_clang_behind_it() {
         .env("VELT_CLANG", "clang")
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_ZIG", dir.join("no-zig"))
-        .env_remove("VELT_RT_LINK")
         .env_remove("VELT_STD_OBJECT")
         .output()
         .unwrap();
@@ -450,7 +443,6 @@ fn doctor_with_fakes(dir: &Path, real: &Path, log: &Path) -> String {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path =
         std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap();
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .arg("doctor")
         .current_dir(dir)
@@ -460,7 +452,6 @@ fn doctor_with_fakes(dir: &Path, real: &Path, log: &Path) -> String {
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_ZIG", dir.join("no-zig"))
         .env_remove("VELT_CLANG")
-        .env_remove("VELT_RT_LINK")
         .env_remove("VELT_STD_OBJECT")
         .output()
         .unwrap();

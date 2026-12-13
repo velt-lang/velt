@@ -21,11 +21,11 @@ import {
   WAIT,
   op,
 } from "velt/fs/line_buffer";
-import { velt_rt_fs_reader_read } from "#fs-rt";
+import { fsReaderRead } from "#fs-rt";
 
 /** Reader `h` was closed while it was read: the runtime's next read reports it (`EBADF`). */
 async function closedRead(h: u64): Promise<void> {
-  unwrapIo(await velt_rt_fs_reader_read(h, CHUNK));
+  unwrapIo(await fsReaderRead(h, CHUNK));
 }
 
 /** Reader `h`'s next line, or null at the end of the file (`first`: what `takeLine` answered). */
@@ -43,7 +43,7 @@ export async function lineOf(h: u64, first: Took): Promise<string | null> {
       t = takeLine(h);
       continue;
     }
-    const r = await velt_rt_fs_reader_read(h, CHUNK);
+    const r = await fsReaderRead(h, CHUNK);
     if (r.code != 0) {
       op(h, FAILED, 0, null);
       unwrapIo(r);
@@ -71,7 +71,7 @@ export async function bytesOf(h: u64, max: u64): Promise<u8[]> {
       t = op(h, BYTES, max, null);
       continue;
     }
-    const r = await velt_rt_fs_reader_read(h, max);
+    const r = await fsReaderRead(h, max);
     if (t.status == CLAIMED) {
       op(h, RELEASE, 0, null);
     }
@@ -96,7 +96,7 @@ export async function textOf(h: u64, max: u64): Promise<string> {
     }
     // A raw read into the buffer, as for lines, so no decoder holds a byte back from the reads
     // after this one.
-    const r = await velt_rt_fs_reader_read(h, CHUNK);
+    const r = await fsReaderRead(h, CHUNK);
     if (r.code != 0) {
       op(h, FAILED, 0, null);
       unwrapIo(r);

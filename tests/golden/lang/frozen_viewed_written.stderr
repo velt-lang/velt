@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot assign to read only property 'n' of object '#<Object>' at
+frozen_viewed_written.velt:6:1

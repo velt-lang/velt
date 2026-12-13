@@ -127,6 +127,7 @@ impl FnCx<'_, '_> {
             dynamic: true,
             checkable: false,
             view: true,
+            iface: None,
         };
         self.cx.object_copies.writes.push(write);
     }

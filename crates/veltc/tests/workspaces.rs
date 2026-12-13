@@ -3,11 +3,10 @@
 //! member's program and build stamp apart, wherever `velt` runs from, while the workspace's own
 //! files are inputs of every member's stamp.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Output;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 struct Repo {
@@ -16,7 +15,6 @@ struct Repo {
 }
 
 fn repo() -> Repo {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path().to_path_buf();
     let repo = Repo { _tmp: tmp, dir };

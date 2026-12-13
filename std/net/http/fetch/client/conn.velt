@@ -19,7 +19,7 @@ import { stdUsed } from "velt/lang/intrinsics";
 import { tunnel } from "velt/net/http/fetch/client/tunnel";
 import { Via } from "velt/net/http/fetch/client/proxy";
 import { dialFd, dialPlain, dialTls, reactorUp } from "#fetch-dial";
-import { velt_rt_tcp_connect } from "#net-tcp";
+import { tcpConnect } from "#net-tcp";
 
 /** How long connecting may take (milliseconds) before `ETIMEDOUT`, as undici's default. */
 const CONNECT_MS: i64 = 10000;
@@ -339,7 +339,7 @@ async function rtSocket(
   const stop = new AbortController();
   // The connect itself races the limits: when it loses, it is dropped, which stops connecting
   // (a function around it would go on and make a connection nobody closes).
-  const connecting = velt_rt_tcp_connect(addr);
+  const connecting = tcpConnect(addr);
   const racers: Promise<IoResult<u64>>[] = [connecting, expire(stop.signal)];
   if (signal != null) {
     racers.push(aborted(signal, stop.signal));

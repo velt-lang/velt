@@ -19,7 +19,7 @@ for ref in "$base" "$head"; do
   [ -d "$tree" ] || git -C "$repo" worktree add -q --detach "$tree" "$ref"
   export CARGO_TARGET_DIR=$W/target-$name CARGO_INCREMENTAL=0
   (cd "$tree" && cargo build -q --release -p veltc --bin velt)
-  (cd "$tree" && cargo build -q --release -p velt_rt -p velt_rt_shared)
+  (cd "$tree" && cargo build -q --release $(ls -d crates/velt_rt crates/velt_rt_shared crates/velt_support 2>/dev/null | sed 's|/*$||; s|.*/|-p |'))
   d=$W/run-$name
   mkdir -p "$d/home"
   printf 'function main() {\n  console.log("hi");\n}\n' > "$d/main.velt"
