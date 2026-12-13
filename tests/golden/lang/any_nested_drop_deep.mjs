@@ -7,6 +7,14 @@ function arrays(n) {
   return v;
 }
 
+function wide(n) {
+  let v = [];
+  for (let i = 0; i < n; i++) {
+    v = [v, i, "s"];
+  }
+  return v;
+}
+
 function objects(n) {
   let v = { end: true };
   for (let i = 0; i < n; i++) {
@@ -23,12 +31,21 @@ function mixed(n) {
   return v;
 }
 
+// Made and dropped in this function, a round at a time.
+function round(n) {
+  const v = arrays(n);
+  return Array.isArray(v);
+}
 
-// Held by module constants, dropped when the program ends (as the issue's program does).
 const a = arrays(1000000);
+const w = wide(1000000);
 const o = objects(1000000);
 const m = mixed(1000000);
 console.log("arrays");
+console.log("wide");
 console.log("objects");
 console.log("mixed");
+for (let r = 0; r < 3; r++) {
+  console.log("round", r, round(300000));
+}
 console.log("done");
