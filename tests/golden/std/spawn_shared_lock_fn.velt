@@ -1,0 +1,41 @@
+// check: also with VELT_THREADS=1
+// Closures passed to a spawned task (#4855): one written at the call, and one held in a local
+// bound to it, are judged by what they capture. A `shared` lock is one lock for both tasks, and a
+// closure capturing nothing passes, though a closure of the same type in this program uses a
+// lock not behind a `shared` on this task only (std/errors/send_unshared_lock_closure refuses
+// such a closure where it crosses).
+import { workerCount } from "velt/task";
+
+async function run(f: () => number): Promise<number> {
+  return f();
+}
+
+async function main(): Promise<void> {
+  const m = new Mutex(0);
+  const local = () =>
+    m.with((n) => {
+      n += 1;
+      return n;
+    });
+  console.log("local", local());
+  const s = shared(new Mutex(0));
+  const there = await spawn(
+    run(() =>
+      s.with((n) => {
+        n += 1;
+        return n;
+      }),
+    ),
+    { worker: 1 % workerCount() },
+  );
+  console.log("there", there, "here", s.with((n) => n));
+  const g = () =>
+    s.with((n) => {
+      n += 1;
+      return n;
+    });
+  console.log("there", await spawn(run(g), { worker: 1 % workerCount() }), "here", g());
+  const plain = () => 7;
+  console.log("plain", await spawn(run(plain), { worker: 1 % workerCount() }));
+}
+main();
