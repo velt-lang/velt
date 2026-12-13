@@ -1,8 +1,8 @@
 // gui: an app's start and end, on X11 under Xvfb (crates/veltc/tests/packages.rs): one app at a
 // time, quitting from another worker, many windows and many apps, and what is refused once an
 // app ends.
-import { App } from "../src/lib";
-import { firstThread, workerCount } from "velt/task";
+import { App, Window } from "../src/lib";
+import { timeout, workerCount } from "velt/task";
 import { describe, expect, it } from "velt/test";
 
 /** The message of what `f` threw, or "" when it returned. */
@@ -119,5 +119,33 @@ describe("App's lifecycle", () => {
       });
     });
     expect(seen).toBe("App.openWindow: a size of 4294967396x10: each side is 1 to 32767");
+  });
+
+  it("keeps every window's close when its input overflows the queue", async () => {
+    const seen = await App.run(async (app) => {
+      const a = app.openWindow({ title: "a" });
+      const b = app.openWindow({ title: "b" });
+      // More than the queue holds (4096), then a close for each window, before the loop reads
+      // any of it: the closes must both survive the keys dropped.
+      a.queueForTest(false, 5000);
+      a.queueForTest(true, 1);
+      b.queueForTest(true, 1);
+      const closed = async (w: Window): Promise<i64> => {
+        let keys: i64 = 0;
+        for (;;) {
+          const e = await w.next();
+          if (e === null || e.kind === "close") {
+            return e === null ? -1 : keys;
+          }
+          if (e.kind === "key") {
+            keys += 1;
+          }
+        }
+      };
+      const ka = await timeout(closed(a), 10000);
+      const kb = await timeout(closed(b), 10000);
+      return `a: ${ka > 0} after keys, b: ${kb}, dropped: ${app.dropped > 0}`;
+    });
+    expect(seen).toBe("a: true after keys, b: 0, dropped: true");
   });
 });

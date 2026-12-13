@@ -145,6 +145,18 @@ export class Window {
     return unsafe { c.gui_test_send_close(h) } === 0;
   }
 
+  /**
+   * Test support: `count` key events (or close requests, with `close`) queued for this window at
+   * once, as GLFW's callbacks queue them while it waits.
+   */
+  queueForTest(close: bool, count: i64): void {
+    const h = this.#live("Window.queueForTest");
+    // SAFETY: a live window, on the first thread, which the queue belongs to.
+    unsafe {
+      c.gui_test_queue(h, close ? c.GUI_CLOSE : c.GUI_KEY, count as i32);
+    }
+  }
+
   #live(what: string): Ptr<c.GLFWwindow> {
     onFirst(what);
     const h = this.#handle;

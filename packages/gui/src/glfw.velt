@@ -51,6 +51,11 @@ export declare c("gui") function gui_test_send_key(
   press: i32,
 ): i32;
 export declare c("gui") function gui_test_send_close(window: Ptr<GLFWwindow>): i32;
+export declare c("gui") function gui_test_queue(
+  window: Ptr<GLFWwindow>,
+  kind: i32,
+  count: i32,
+): void;
 
 export const GLFW_PLATFORM: i32 = 0x00050003;
 export const GLFW_PLATFORM_X11: i32 = 0x00060004;

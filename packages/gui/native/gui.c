@@ -32,10 +32,22 @@ void gui_end(void) { running = 0; }
 static void push(gui_event e) {
   if (count == QUEUE) {
     dropped++;
-    if (e.kind == GUI_CLOSE) {
-      // The newest event gives way: a window must stay closable.
-      queue[(head + count - 1) % QUEUE] = e;
+    if (e.kind != GUI_CLOSE) {
+      return;
     }
+    // A window must stay closable: the newest event that is no close gives way, the closes
+    // after it move up, and this one goes last. Only a queue of closes alone drops one.
+    int i = count - 1;
+    while (i >= 0 && queue[(head + i) % QUEUE].kind == GUI_CLOSE) {
+      i--;
+    }
+    if (i < 0) {
+      return;
+    }
+    for (; i < count - 1; i++) {
+      queue[(head + i) % QUEUE] = queue[(head + i + 1) % QUEUE];
+    }
+    queue[(head + count - 1) % QUEUE] = e;
     return;
   }
   queue[(head + count) % QUEUE] = e;
@@ -147,6 +159,14 @@ void gui_wake(void *context) {
 }
 
 void *gui_wake_fn(void) { return (void *)gui_wake; }
+
+void gui_test_queue(GLFWwindow *window, int32_t kind, int32_t count) {
+  for (int32_t i = 0; i < count; i++) {
+    gui_event e = event(window, kind);
+    e.a = i;
+    push(e);
+  }
+}
 
 // Xlib's functions, from the libX11 GLFW loaded (a second dlopen gives the same library).
 typedef Status (*send_event_fn)(Display *, Window, Bool, long, XEvent *);

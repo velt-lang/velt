@@ -42,7 +42,7 @@ void gui_end(void);
 // Sends `window`'s events to the queue.
 void gui_watch(GLFWwindow *window);
 // The oldest queued event, taken off the queue; kind GUI_NONE when there is none. A full queue
-// drops new events (counted), but never a close: it takes the newest event's place.
+// drops new events (counted), but never a close: the newest other event gives way.
 gui_event gui_next_event(void);
 // Events dropped because the queue was full, since the last call.
 int64_t gui_dropped(void);
@@ -56,5 +56,7 @@ void *gui_wake_fn(void);
 // Tests: synthetic X11 events sent to the window, as the X server would (X11 only; 0 when sent).
 int32_t gui_test_send_key(GLFWwindow *window, int32_t keysym, int32_t press);
 int32_t gui_test_send_close(GLFWwindow *window);
+// Tests: `count` events of `kind` for `window` queued at once, as GLFW's callbacks queue them.
+void gui_test_queue(GLFWwindow *window, int32_t kind, int32_t count);
 
 #endif
