@@ -23,6 +23,7 @@ use rustc_hash::FxHashMap;
 /// The well-known symbols a computed key `[Symbol.<name>]` may name: JavaScript's and Velt's
 /// operator symbols.
 pub use ast_names::{is_well_known_symbol, JS_WELL_KNOWN_SYMBOLS, OPERATOR_SYMBOLS};
+pub use ast_names::{COMPLETION_PROMISE, NATIVE_COMPLETE_FN, NATIVE_COMPLETE_MODULE};
 /// A parsed module in a compact binary form, for caches of parsed modules (`codec`).
 pub use codec::{
     decode_fragment, decode_module, encode_fragment, encode_module, Fragment, FORMAT as AST_FORMAT,
@@ -92,8 +93,8 @@ pub fn is_synthesized_import(import: &ast::Import) -> bool {
     let meta = hidden_import(import, ast::IMPORT_META_MODULE, ast::IMPORT_META_CLASS);
     meta || is_suppressed_error_import(import)
         || hidden_import(import, ast::NATIVE_CALL_MODULE, ast::NATIVE_CALL_FN)
-        || hidden_import(import, ast::NATIVE_COMPLETE_MODULE, ast::NATIVE_COMPLETE_FN)
-        || hidden_import(import, ast::NATIVE_COMPLETE_MODULE, ast::COMPLETION_PROMISE)
+        || hidden_import(import, NATIVE_COMPLETE_MODULE, NATIVE_COMPLETE_FN)
+        || hidden_import(import, NATIVE_COMPLETE_MODULE, COMPLETION_PROMISE)
         || (import.namespace.as_ref()).is_some_and(|n| n.name.starts_with("import("))
 }
 

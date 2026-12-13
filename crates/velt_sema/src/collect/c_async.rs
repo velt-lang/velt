@@ -244,7 +244,7 @@ fn completed(
         ast::ExprKind::Call {
             callee: Box::new(synth(
                 ast::ExprKind::Ident(ast::Ident {
-                    name: ast::NATIVE_COMPLETE_FN.to_string(),
+                    name: velt_syntax::NATIVE_COMPLETE_FN.to_string(),
                     span: at,
                 }),
                 at,
@@ -276,7 +276,11 @@ fn completed(
         kind: ast::ItemKind::Function(ast::FnDecl {
             sig: ast::FnSig {
                 params,
-                ret: Some(named(ast::COMPLETION_PROMISE, vec![result], done.ty.span)),
+                ret: Some(named(
+                    velt_syntax::COMPLETION_PROMISE,
+                    vec![result],
+                    done.ty.span,
+                )),
                 throws: None,
                 is_async: false,
                 is_unsafe: true,
