@@ -1,0 +1,214 @@
+// `package.velt` is read twice: by the compiler (crates/vpm) and by the package manager and the registry
+// (packages/registry-core). Both must read the same data from a manifest, and refuse the same ones: a
+// package one accepts and the other doesn't could be published and not built, or mean two things.
+
+import { readManifest } from "registry-core";
+import { mkdirSync, readFileSync, writeFileSync } from "velt/fs";
+import { cpus } from "velt/os";
+import { join } from "velt/path";
+import { exec } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { tempDir } from "../../../vpm/tests/extract/_archives";
+import { REPO, testCompiler } from "../../../vpm/tests/support/build_program";
+import { bigCases, folderCases, keywordCases, randomCases, tokenCases, withFields } from "./_drift";
+import { FIELDS, KEYS, NAME_KEYS, NAMES, STRINGS, VERSIONS } from "./_parts";
+import { ANNOTATIONS, BODIES, HEAD, IMPORTS, WHOLE } from "./_whole";
+
+const REFUSED = "refused";
+
+/** Whether the answers `a` and `b` say the same: an object's members may be in any order. */
+function same(a: string, b: string): bool {
+  if (a == b || !a.startsWith("{") || !b.startsWith("{")) {
+    return a == b;
+  }
+  try {
+    expect(JSON.parse<JsonValue>(a)).toEqual(JSON.parse<JsonValue>(b));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** What the package manager reads from `text`: JSON, or `REFUSED`. */
+function ours(text: string): string {
+  try {
+    return readManifest(text).toJson();
+  } catch (e) {
+    return REFUSED;
+  }
+}
+
+/** What the compiler reads from the `package.velt` in `dir`. */
+async function theirs(compiler: string, dir: string): Promise<string> {
+  const ran = await exec(compiler, ["manifest", "--json"], {
+    cwd: dir,
+    env: new Map([["VELT_CLI", ""]]),
+  });
+  if (ran.code != 0 && ran.code != 1) {
+    return `exit code ${ran.code}: ${ran.stderr}`;
+  }
+  return ran.ok ? ran.stdout : REFUSED;
+}
+
+/** Expects one answer from both readers for each of `cases`. */
+async function agree(cases: string[]): Promise<void> {
+  const root = tempDir();
+  const compiler = testCompiler();
+  const wrong: string[] = [];
+  let next: usize = 0;
+  const worker = async (n: i64): Promise<void> => {
+    const dir = join(root, `${n}`);
+    mkdirSync(dir);
+    while (next < cases.length) {
+      const text = cases[next];
+      next++;
+      writeFileSync(join(dir, "package.velt"), text);
+      const want = await theirs(compiler, dir);
+      const got = ours(text);
+      if (!same(got, want)) {
+        const shown = text.length > 600 ? `${text.slice(0, 600)}…` : text;
+        wrong.push(`${JSON.stringify(shown)}\n  compiler: ${want}\n  package manager: ${got}`);
+      }
+    }
+  };
+  const workers: Promise<void>[] = [];
+  for (let n: i64 = 0; n < (cpus().length as i64); n++) {
+    workers.push(worker(n));
+  }
+  await Promise.all(workers);
+  expect(cases.length).toBeGreaterThan(0);
+  if (wrong.length > 0) {
+    throw new Error(
+      `${wrong.length} of ${cases.length} manifests are read differently:\n${wrong.slice(0, 10).join("\n")}`,
+    );
+  }
+}
+
+const A = `{ name: "a", version: "1.0.0" }`;
+
+describe("both readers of package.velt agree", () => {
+  it("on whole files", async () => {
+    await agree([
+      ...WHOLE,
+      ...BODIES.map((body): string => `${HEAD}{ ${body} };`),
+      ...ANNOTATIONS.map((type): string => `export const pkg: ${type} = ${A};`),
+      ...IMPORTS.map(
+        (
+          names,
+        ): string => `import ${names} from "velt/package";\nexport const pkg: Package = ${A};`,
+      ),
+    ]);
+  });
+
+  it("on keys, strings and fields", async () => {
+    await agree([
+      ...NAME_KEYS.map((key): string => `${HEAD}{ ${key}: "a", version: "1.0.0" };`),
+      ...KEYS.map(
+        (key): string => withFields(
+          `host: { target: "wasm32-unknown-unknown", condition: "edge", entry: "./src/e.mjs", scaffold: { ${key}: "./src/x" } }`,
+        ),
+      ),
+      ...STRINGS.map((text): string => withFields(`description: ${text}`)),
+      ...NAMES.map((name): string => `${HEAD}{ name: ${name}, version: "1.0.0" };`),
+      ...VERSIONS.map((version): string => `${HEAD}{ name: "a", version: ${version} };`),
+      ...FIELDS.map((field): string => withFields(field)),
+    ]);
+  });
+
+  it("on names and version requirements", async () => {
+    const cases: string[] = [];
+    const letters = ["a", "z", "A", "0", "-", "_", ".", "@", "/", "é"];
+    const names = [
+      ..."std velt rt sig native rt-x rt_x rtx sigma con CON prn aux nul com0 com9 COM5 lpt1".split(
+        " ",
+      ),
+    ];
+    names.push(
+      ..."lpt10 com console my-pkg my--pkg my__pkg my-_pkg pkg- pkg_ -pkg a1-b2_c3 @sigx/con".split(
+        " ",
+      ),
+    );
+    names.push(
+      ..."@con/x @1x/y @x/y/z @x @/x @x/ @X/y @x/y- @x--y/z comé a😀 com😀 @😀/x rt😀 @x/😀 ǅ".split(
+        " ",
+      ),
+    );
+    for (const a of letters) {
+      names.push(a);
+      for (const b of letters) {
+        names.push(a + b);
+      }
+    }
+    for (const name of names) {
+      cases.push(`${HEAD}{ name: "${name}", version: "1.0.0" };`);
+      cases.push(withFields(`dependencies: { "${name}": "1" }`));
+    }
+    const versions = [
+      ..."1 1.2 1.2.3 1.* 1.x 1.2.X 1.*.3 1.2.3-rc.1 1.2-rc 1.2.3+b 01 1.02 * x 1.2.3-01 1.2.3-".split(
+        " ",
+      ),
+    ];
+    versions.push("18446744073709551616", "");
+    const requirements = [
+      "* ",
+      "*, 1",
+      "* 1",
+      ">=1, <2",
+      ">=1,<2",
+      ">=1 ,<2",
+      ">=1 <2",
+      ">=1,",
+      ",1",
+    ];
+    requirements.push("1,,2", "1 || 2", "  ^1.2  ", "1.2.3 ", "1, x", "v1");
+    for (const op of ["", "=", ">", ">=", "<", "<=", "~", "^", "= ", ">=  ", "=>", "~>", "!"]) {
+      for (const version of versions) {
+        requirements.push(op + version);
+      }
+    }
+    for (const n of [32, 33]) {
+      requirements.push(Array.from({ length: n }, (): string => ">=1").join(", "));
+    }
+    for (const requirement of requirements) {
+      cases.push(withFields(`dependencies: { b: "${requirement}" }`));
+    }
+    await agree(cases);
+  });
+
+  it("at the limits of size and nesting", async () => {
+    const cases = bigCases();
+    for (const n of [3, 300, 20_000]) {
+      cases.push(withFields(`keywords: ${"[".repeat(n)}${"]".repeat(n)}`));
+      cases.push(withFields(`x: ${"{a:".repeat(n)}1${"}".repeat(n)}`));
+    }
+    // 65,536 bytes, with a character of two at the edge too.
+    const base = `export const pkg: Package = ${A};\n//`;
+    for (const total of [65_535, 65_536, 65_537]) {
+      cases.push(base + "x".repeat(total - base.length));
+      cases.push(`${base}${"x".repeat(total - base.length - 2)}é`);
+    }
+    await agree(cases);
+  });
+
+  it("on every word of the language where a manifest can hold one", async () => {
+    // The lexer's own list, so a keyword added there is tested without anyone writing a case.
+    const lexer = readFileSync(join(REPO, "crates/velt_syntax/src/lexer/token.rs"));
+    const symbols = readFileSync(join(REPO, "crates/velt_syntax/src/ast_names.rs"));
+    const words = new Set<string>();
+    for (const m of lexer.matchAll(/\("([a-z]+)", /g)) {
+      words.add(m[1] ?? "");
+    }
+    expect(words.size).toBeGreaterThan(40);
+    expect(words.has("yield")).toBe(true);
+    const list = symbols.slice(symbols.indexOf("JS_WELL_KNOWN_SYMBOLS"));
+    for (const m of list.slice(0, list.indexOf("];")).matchAll(/"([A-Za-z]+)"/g)) {
+      words.add(m[1] ?? "");
+    }
+    expect(words.has("asyncDispose")).toBe(true);
+    await agree(keywordCases([...words]));
+  });
+
+  it("on folders that overlap", async () => await agree(folderCases()));
+  it("on a valid file with a token more or less", async () => await agree(tokenCases()));
+  it("on a valid file edited at random", async () => await agree(randomCases(4000)));
+});

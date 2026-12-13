@@ -1,0 +1,134 @@
+// A machine with `velt`: a directory to work in, with a `VELT_HOME` and a registry of its own.
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { exec } from "velt/process/child";
+import { tempDir } from "../../../vpm/tests/extract/_archives";
+import { putBytes } from "../../../vpm/tests/toolchain/_world";
+import { buildProgram, testCompiler } from "../../../vpm/tests/support/build_program";
+
+/** Variables for one command. Empty is as unset. */
+export type Env = Record<string, string>;
+
+/** What a command printed, and its exit code. */
+export class Ran {
+  readonly code: i64;
+  readonly out: string;
+  readonly err: string;
+
+  constructor(code: i64, out: string, err: string) {
+    this.code = code;
+    this.out = out;
+    this.err = err;
+  }
+
+  /** Everything it printed. */
+  get text(): string {
+    return this.out + this.err;
+  }
+}
+
+export class Sandbox {
+  readonly dir: string;
+  /** The `velt` to start. */
+  readonly velt: string;
+  /** Set for every command. */
+  readonly env: Env;
+
+  private constructor(dir: string, velt: string) {
+    this.dir = dir;
+    this.velt = velt;
+    this.env = {
+      VELT_COMPILER: testCompiler(),
+      VELT_HOME: join(dir, "home"),
+      VELT_REGISTRY: join(dir, "home/registry"),
+      VELT_REGISTRY_TOKEN: "",
+      VELT_CLI: "",
+      VELT_LAUNCHER: "",
+      VELT_TOOLCHAIN_SELECTED: "",
+      CI: "",
+      CLICOLOR_FORCE: "",
+      NO_COLOR: "",
+    };
+  }
+
+  static async make(): Promise<Sandbox> {
+    return new Sandbox(tempDir(), await buildProgram("velt-cli", "src/main.velt", "velt"));
+  }
+
+  /** This directory with another program as `velt`, and `env` set for every command too. */
+  with(velt: string, env: Env): Sandbox {
+    const other = new Sandbox(this.dir, velt);
+    for (const [name, value] of [...Object.entries(this.env), ...Object.entries(env)]) {
+      other.env[name] = value;
+    }
+    return other;
+  }
+
+  path(rel: string): string {
+    return rel == "" ? this.dir : join(this.dir, rel);
+  }
+
+  write(rel: string, text: string): void {
+    mkdirSync(dirname(this.path(rel)), { recursive: true });
+    writeFileSync(this.path(rel), text);
+  }
+
+  writeBytes(rel: string, bytes: u8[]): void {
+    putBytes(this.path(rel), bytes);
+  }
+
+  read(rel: string): string {
+    return readFileSync(this.path(rel));
+  }
+
+  has(rel: string): bool {
+    return existsSync(this.path(rel));
+  }
+
+  /** Replaces `from`, which must be there, in the file `rel`. */
+  edit(rel: string, from: string, to: string): void {
+    const text = this.read(rel);
+    if (!text.includes(from)) {
+      throw new Error(`${rel} has no \`${from}\`:\n${text}`);
+    }
+    this.write(rel, text.replace(from, to));
+  }
+
+  /** Runs `velt <args>` in the directory `cwd`, with `input` on its stdin. */
+  async run(cwd: string, args: string[], env: Env = {}, input: string = ""): Promise<Ran> {
+    const all = new Map<string, string>(Object.entries(this.env));
+    for (const [name, value] of Object.entries(env)) {
+      all.set(name, value);
+    }
+    const ran = await exec(this.velt, args, { cwd: this.path(cwd), env: all, input });
+    return new Ran(ran.code as i64, ran.stdout, ran.stderr);
+  }
+
+  /** `run`, which must succeed; everything it printed. */
+  async ok(cwd: string, args: string[], env: Env = {}, input: string = ""): Promise<string> {
+    const ran = await this.run(cwd, args, env, input);
+    if (ran.code != 0) {
+      throw new Error(`\`velt ${args.join(" ")}\` failed (${ran.code}):\n${ran.text}`);
+    }
+    return ran.text;
+  }
+
+  /** `run`, which must succeed; what it printed on stdout. */
+  async out(cwd: string, args: string[], env: Env = {}): Promise<string> {
+    const ran = await this.run(cwd, args, env);
+    if (ran.code != 0) {
+      throw new Error(`\`velt ${args.join(" ")}\` failed (${ran.code}):\n${ran.text}`);
+    }
+    return ran.out;
+  }
+
+  /** `run`, which must fail; everything it printed. */
+  async fails(cwd: string, args: string[], env: Env = {}, input: string = ""): Promise<string> {
+    const ran = await this.run(cwd, args, env, input);
+    if (ran.code == 0) {
+      throw new Error(`\`velt ${args.join(" ")}\` should fail:\n${ran.text}`);
+    }
+    return ran.text;
+  }
+}
