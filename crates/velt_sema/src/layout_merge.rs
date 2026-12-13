@@ -302,7 +302,12 @@ pub(crate) fn check_looks(cx: &mut Ctx) {
         return;
     }
     let looks: Vec<(TyId, velt_common::Span, Seen)> = (cx.object_copies.seen.iter())
-        .filter(|s| matches!(s.2, Seen::Keys | Seen::Spread(_) | Seen::In(_)))
+        .filter(|s| {
+            matches!(
+                s.2,
+                Seen::Keys | Seen::Spread(_) | Seen::In(_) | Seen::InAny
+            )
+        })
         .cloned()
         .collect();
     let mut reported = vec![];
