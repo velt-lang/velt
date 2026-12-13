@@ -1,0 +1,37 @@
+// requires: unix
+// check: no leaks
+// A pending completion keeps the process alive (#2187 step 6), as a call on a library's pool
+// does: `main` returns before the C thread completes the call, and its continuation still runs.
+// keep_alive_windows.velt is this program on the C library of Windows.
+import { CFunction, Completion, Ptr } from "velt/ffi";
+import * as native from "./_native";
+
+type Start = (arg: Ptr<void> | null) => Ptr<void> | null;
+
+declare c("c") async function pthread_create(t: Ptr<u64>, attr: null, start: CFunction<Start>, done: Completion<u8[]>): void;
+declare c("c") function pthread_detach(t: u64): i32;
+declare c("c") function pthread_self(): u64;
+declare c("c") function malloc(n: usize): Ptr<u64>;
+declare c("c") function free(p: Ptr<u64>): void;
+
+function later(arg: Ptr<void> | null): Ptr<void> | null {
+  // SAFETY: the calling thread, detached once.
+  unsafe {
+    pthread_detach(pthread_self());
+  }
+  native.completeBytes(native.doneOf(arg), [4, 2], 2);
+  return null;
+}
+
+function main() {
+  // SAFETY: room for the thread's id, freed once the call returned (the thread doesn't read it).
+  const t = unsafe { malloc(8) };
+  // SAFETY: the thread completes the call once.
+  const p = unsafe { pthread_create(t, null, later) };
+  // SAFETY: as above.
+  unsafe {
+    free(t);
+  }
+  p.then((bytes) => console.log(`after main: ${bytes}`));
+  console.log("main returns");
+}

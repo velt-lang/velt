@@ -122,7 +122,10 @@ function copyOut(at: usize, name: string): u8[] throws IoError {
   const cap = m.ld(at + 16);
   if (len > cap) {
     dropBytes(at);
-    throw new IoError("EINVAL", `${name} completed its call with ${len} bytes in a block of ${cap}`);
+    throw new IoError(
+      "EINVAL",
+      `${name} completed its call with ${len} bytes in a block of ${cap}`,
+    );
   }
   const bytes: u8[] = arrayWithCapacity<u8>(len);
   arraySetLen(bytes, len);

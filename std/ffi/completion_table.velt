@@ -306,14 +306,19 @@ function giveBack(b: usize): void {
   unlock(l);
 }
 
-
 /** The address of block `b`'s state word. */
 export function wordAt(b: usize): usize {
   return b + B_WORD;
 }
 
 /** The functions of list `l`'s table, velt.h's, in its order (its first use). */
-export function setTable(l: usize, complete: usize, fail: usize, cancelled: usize, alloc: usize): void {
+export function setTable(
+  l: usize,
+  complete: usize,
+  fail: usize,
+  cancelled: usize,
+  alloc: usize,
+): void {
   m.st(l + L_FNS, complete);
   m.st(l + L_FNS + 8, fail);
   m.st(l + L_FNS + 16, cancelled);

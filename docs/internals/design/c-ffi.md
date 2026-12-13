@@ -649,6 +649,55 @@ thread of the library's own pool so the executor's threads never wait. Calls sta
   it into a module that declares an async C function. Nothing else changes for a program without
   one.
 
+### Completions: `Completion<R>` and velt.h
+
+```ts
+declare c("pg") async function pg_query(conn: Ptr<pg_conn>, sql: CString, done: Completion<PgRows>): void;
+
+// SAFETY: `conn` outlives the call: the binding closes it only after every query settled.
+const rows = await unsafe { pg_query(this.#conn, new CString(sql)) };
+```
+
+A non-blocking C function takes a completion as its last parameter and returns at once; native
+code completes the call later, from any thread, through the toolchain's `velt.h`
+(std/ffi/include/velt.h): `velt_complete(done, &result)`, `velt_fail(done, code, message, len)`
+(the promise rejects with an `IoError`), `velt_cancelled(done)` and `velt_alloc(done, size,
+align)`. Velt calls it without the completion: `pg_query(conn, sql)` is a `Promise<PgRows>`
+that rejects with an `IoError`. Calls are `unsafe`.
+
+- **What `R` is**: what a C function returns (a number, `bool`, `Ptr<T>`, a C struct), `void`,
+  or an owned `u8[]` or `string`, written so: native code fills a `VeltBytes { data, len, cap }`
+  whose block came from `velt_alloc(done, cap, 1)`; the bytes are copied into the result once
+  (a string's checked as UTF-8: invalid text rejects the promise with `EILSEQ`) and the block
+  freed. The declaration returns `void`, and a `Completion<R>` anywhere but the last parameter
+  of an async C function is an error, as is an `R` that can't cross or `string` written through
+  an alias.
+- **Exactly once**: a second `velt_complete` or `velt_fail` stops the program naming the C
+  function (``velt_complete: the completion of `pg_query` was completed already``), never a write
+  into a call that is over. A completion is a block that is never freed: one whose call is over
+  goes back to a free list, reused after 64 others with its generation counted up, and the
+  pointer C holds is the block's address plus 8 times the generation modulo 8, so a completion
+  completed again after its block was reused still names its call (until eight more reuses).
+- **What the call holds** (its arguments, a `CString`) is kept until C completes it, whatever
+  happens to the waiting task; a pending completion keeps the process alive, as a call on the
+  library's pool does. A task that goes away first (cancelled: an HTTP request whose client
+  left) leaves the call: `velt_cancelled` then says so, and the result that comes later is
+  dropped (an owned block freed). A `Promise.race` loser still runs, as any started promise does.
+- **velt.h's functions are inline**, calls through a table the completion points at (as JNI's
+  `env` or N-API's): a library linked as a DLL (every Windows build) or loaded by `velt dev`
+  reaches them as a static one does, with no symbol to resolve. The table's functions are
+  `@export`ed Velt functions in std (std/ffi/velt_h.velt, under velt.h's names, which only std
+  may export) and the completions' blocks are std's (std/ffi/completion_table.velt): no runtime
+  code. `<velt.h>` is on the include path of a package's C sources (their build's key covers it)
+  and of the header check, which compares a `Completion<R>` parameter with `VeltCompletion *`.
+- **How it compiles**: sema writes the declaration as two, as for a pool call
+  (`collect/c_async.rs`): the C import, synchronous, under a hidden name, and `unsafe function
+  f(a: A): CompletionPromise<R> { return nativeComplete<R>("f", <owned>, (done: Completion<R>) =>
+  <import>(a, done)); }`; std's `nativeComplete` (std/ffi/native_complete.velt) makes the
+  completion, calls C on the calling thread, keeps the closure until C completes, and waits on a
+  `HandOff` that the completion's `wake` gives. The parser imports both names into a module that
+  declares such a function. Nothing changes for a program without one.
+
 ### Exported functions: `@export("c_name")`
 
 A top-level Velt function that C calls by name or through its address (the Velt scheduler's
@@ -925,6 +974,9 @@ classes, templates) is a non-goal.
 - An async call allocates its closure, a queue node and a hand-off, takes the pool's spin lock
   twice and wakes a pool thread and then the waiting task, for calls that block far longer. A
   program without async C functions has none of it.
+- A completed call allocates its record, its closures and a hand-off, takes the completions'
+  spin lock twice (a block taken, one given back), and its completion is a compare-and-swap, a
+  copy of the result and a wake; an owned `u8[]` or `string` result is one copy of its bytes.
 - A `declare c const` is a constant compiled in; a C variable is a load or store per use.
 - At compile time, the header check runs clang once per library and target when its inputs
   change (about 0.2 s per library), and is remembered otherwise; installs compare digests only.
@@ -1017,10 +1069,11 @@ must not depend on code elsewhere.
   sees; one moved into an async call keeps the memory until C is done, whatever happens to the
   task.
 - **More of `declare c async`**: a pool's size in the package's manifest (`threads`) and the
-  root's (`nativeThreads: { lib: n }`); `NativeHandle` and lease arguments moved into the call;
-  and non-blocking calls, which take a `Completion<R>` that native code completes once from any
-  thread through a small public C header, `velt.h` (`velt_complete`, `velt_fail`,
-  `velt_cancelled`, `velt_alloc`).
+  root's (`nativeThreads: { lib: n }`); and `NativeHandle` and lease arguments moved into the
+  call.
+- **An owned result adopted without a copy**: a `u8[]`'s value differs between programs (a word
+  or three), so `nativeComplete` copies the bytes out of native code's block; adopting the block
+  needs an intrinsic that makes an array of a buffer.
 - **Rust crates through `declare c`**: a `crate` library kind, built with cargo, exporting
   `extern "C"` functions checked against a header generated from the crate, called like any C
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and

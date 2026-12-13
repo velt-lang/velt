@@ -8,7 +8,13 @@ import * as native from "./_native";
 
 type Compare = (ctx: Ptr<void> | null, a: Ptr<void>, b: Ptr<void>) => i32;
 
-declare c("c") async function qsort_s(base: Ptr<void>, n: usize, size: usize, compare: CFunction<Compare>, done: Completion<i32>): void;
+declare c("c") async function qsort_s(
+  base: Ptr<void>,
+  n: usize,
+  size: usize,
+  compare: CFunction<Compare>,
+  done: Completion<i32>,
+): void;
 declare c("c") function malloc(n: usize): Ptr<void>;
 
 function twice(ctx: Ptr<void> | null, a: Ptr<void>, b: Ptr<void>): i32 {

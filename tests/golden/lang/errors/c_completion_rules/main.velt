@@ -1,0 +1,26 @@
+// The rules for a completion (#2187 step 6): a `Completion<R>` is the last parameter of an async C
+// function, which then returns `void` (C returns at once; the call's result is `R`, which native
+// code completes it with); `R` is what crosses from C as a result, `void`, or an owned `u8[]` or
+// `string`, written as such.
+import { Completion, Ptr } from "velt/ffi";
+
+type Text = string;
+
+declare c("c") function start$sync(n: i32, done: Completion<i32>): void;
+declare c("c") async function start$first(done: Completion<i32>, n: i32): void;
+declare c("c") async function start$result(n: i32, done: Completion<i32>): i32;
+declare c("c") async function start$array(n: i32, done: Completion<i32[]>): void;
+declare c("c") async function start$alias(n: i32, done: Completion<Text>): void;
+declare c("c") async function start$generic(n: i32, done: Completion<Array<u8>>): void;
+
+// Allowed: numbers, pointers, `void`, owned bytes and text.
+declare c("c") async function start$number(n: i32, done: Completion<f64>): void;
+declare c("c") async function start$pointer(n: i32, done: Completion<Ptr<u8> | null>): void;
+declare c("c") async function start$nothing(n: i32, done: Completion<void>): void;
+declare c("c") async function start$bytes(n: i32, done: Completion<u8[]>): void;
+declare c("c") async function start$text(n: i32, done: Completion<string>): void;
+
+async function main() {
+  // A call passes the arguments before the completion, and is unsafe.
+  const p: Promise<string> = start$text(1);
+}
