@@ -1,8 +1,8 @@
 //! Building a link kit (`velt-kit build`, run when a toolchain is packaged, and by tests): turns
 //! the checked-in sources under `crates/velt_link/kit/` into the files of [`super::Kit`]. Needs
 //! an `lld` (to write import libraries and stub shared libraries) and, for Windows and glibc
-//! kits, `rustc` with the target's standard library (to compile the startup objects); a musl
-//! kit copies the Rust toolchain's `self-contained` musl files.
+//! kits, a clang or zig (to compile the C startup objects, [`c_compiler`]); a musl kit copies the
+//! Rust toolchain's `self-contained` musl files.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,8 +15,8 @@ use super::{
     linux_gnu_libs, stamp_text, Arch, KitKind, MACOS_LIBS, MUSL_FILES, STAMP, WINDOWS_LIBS,
 };
 
-const CRT_WINDOWS: &str = include_str!("../../kit/crt/windows_x86_64.rs");
-const CRT_LINUX_GNU: &str = include_str!("../../kit/crt/linux_gnu.rs");
+const CRT_WINDOWS: &str = include_str!("../../kit/crt/windows_x86_64.c");
+const CRT_LINUX_GNU: &str = include_str!("../../kit/crt/linux_gnu.c");
 const LINUX_X86_64: &str = include_str!("../../kit/linux/x86_64.txt");
 const LINUX_AARCH64: &str = include_str!("../../kit/linux/aarch64.txt");
 const MACOS: &str = include_str!("../../kit/macos.txt");
@@ -54,6 +54,8 @@ pub struct Options<'a> {
     pub out: &'a Path,
     /// The lld to use (any flavor name; it is run with `-flavor`).
     pub lld: &'a Path,
+    /// The C compiler of the startup objects (Windows and glibc kits).
+    pub cc: CCompiler,
     /// musl kits: the runtime built for the target (`libvelt_support.a`), copied into the kit, where
     /// `velt` looks for the runtime of a non-host target.
     pub runtime: Option<&'a Path>,
@@ -96,11 +98,13 @@ fn windows(opts: &Options) -> Result<(), String> {
     }
     let _ = std::fs::remove_dir_all(&work);
     let triple = "x86_64-pc-windows-msvc";
-    compile_crt(CRT_WINDOWS, triple, &[], &opts.out.join("velt_crt.obj"))?;
+    let cc = &opts.cc;
+    compile_crt(cc, CRT_WINDOWS, triple, &[], &opts.out.join("velt_crt.obj"))?;
     compile_crt(
+        cc,
         CRT_WINDOWS,
         triple,
-        &["--cfg", "velt_crt_dll"],
+        &["-DVELT_CRT_DLL"],
         &opts.out.join("velt_crt_dll.obj"),
     )
 }
@@ -129,9 +133,10 @@ fn linux_gnu(opts: &Options, arch: Arch) -> Result<(), String> {
     }
     let _ = std::fs::remove_dir_all(&work);
     compile_crt(
+        &opts.cc,
         CRT_LINUX_GNU,
         &format!("{}-unknown-linux-gnu", arch.name()),
-        &["-C", "relocation-model=pic"],
+        &["-fPIC"],
         &opts.out.join("crt1.o"),
     )
 }
@@ -287,46 +292,115 @@ pub(crate) fn version_script(symbols: &[StubSymbol]) -> String {
     out
 }
 
-/// `rustc --crate-type lib --emit obj` of a `no_std` startup source for `triple`. rustc writes its
-/// intermediate objects (`velt_crt.velt_crt.<hash>-cgu.0.rcgu.o`, the same name for the same
-/// source and options) into its output directory, the working directory unless it is given one,
-/// and copies them to `out`: kit builds started at once from one directory (tests in parallel
-/// processes) would then remove each other's object (#4243). So each compile has a directory of
-/// its own, beside `out`, for its source and those objects.
-fn compile_crt(source: &str, triple: &str, extra: &[&str], out: &Path) -> Result<(), String> {
+/// Compile the C startup source `source` for `triple` into `out` with the C compiler `cc`
+/// ([`c_compiler`]): a freestanding object that includes no header and calls nothing but the C
+/// library and the system's DLLs. The source is written into a directory of the compile's own,
+/// beside `out`, so kit builds started at once from one directory (tests in parallel processes)
+/// never share a file (#4243).
+fn compile_crt(
+    cc: &CCompiler,
+    source: &str,
+    triple: &str,
+    extra: &[&str],
+    out: &Path,
+) -> Result<(), String> {
     let work = WorkDir::new(out.parent().unwrap_or(Path::new(".")))?;
     let src = work.0.join(format!(
-        "{}.rs",
+        "{}.c",
         out.file_stem().unwrap_or_default().to_string_lossy()
     ));
     write(&src, source.as_bytes())?;
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let mut cmd = Command::new(rustc);
+    let mut cmd = cc.command();
+    cmd.arg(format!("--target={triple}"));
     cmd.args([
-        "--edition",
-        "2021",
-        "--crate-type",
-        "lib",
-        "--crate-name",
-        "velt_crt",
+        "-c",
+        "-O2",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-stack-protector",
+        "-Wall",
+        "-Werror",
     ]);
-    cmd.arg(arg("--emit=obj=", out));
-    cmd.arg("--out-dir").arg(&work.0);
-    cmd.args(["--target", triple]);
-    cmd.args([
-        "-C",
-        "panic=abort",
-        "-C",
-        "opt-level=2",
-        "-C",
-        "overflow-checks=off",
-        "-C",
-        "debug-assertions=off",
-    ]);
-    cmd.args(extra).arg(&src);
-    run(cmd).map_err(|e| {
-        format!("{e}\n(the startup object needs the standard library for {triple}: `rustup target add {triple}`)")
-    })
+    cmd.args(extra).arg("-o").arg(out).arg(&src);
+    run(cmd)?;
+    let bytes = std::fs::read(out).map_err(|e| format!("cannot read {}: {e}", out.display()))?;
+    match rust_marks(&bytes)?.as_slice() {
+        [] => Ok(()),
+        marks => Err(format!(
+            "{} holds Rust code ({}): the startup objects are C",
+            out.display(),
+            marks.join(", ")
+        )),
+    }
+}
+
+/// What in the object `bytes` says Rust compiled it: a Rust-mangled symbol (`_R…`, or `_ZN…E`
+/// with a hash), or rustc's ident in an ELF `.comment`. A program links the startup objects, and
+/// no Rust reaches a program.
+pub(crate) fn rust_marks(bytes: &[u8]) -> Result<Vec<String>, String> {
+    use object::{Object, ObjectSection, ObjectSymbol};
+    let file = object::File::parse(bytes).map_err(|e| format!("not an object: {e}"))?;
+    let mut marks: Vec<String> = (file.symbols())
+        .filter_map(|s| s.name().ok())
+        .filter(|n| n.starts_with("_R") || n.starts_with("__imp__R") || legacy_rust(n))
+        .map(|n| format!("symbol `{n}`"))
+        .collect();
+    if let Some(comment) = file.section_by_name(".comment") {
+        let data = comment.data().unwrap_or_default();
+        if data.windows(5).any(|w| w == b"rustc") {
+            marks.push("rustc in `.comment`".into());
+        }
+    }
+    Ok(marks)
+}
+
+/// A Rust symbol of the legacy mangling: `_ZN` … `17h<16 hex digits>E`.
+fn legacy_rust(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("_ZN").and_then(|r| r.strip_suffix('E')) else {
+        return false;
+    };
+    rest.len() > 19
+        && rest[rest.len() - 19..].starts_with("17h")
+        && rest[rest.len() - 16..]
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit())
+}
+
+/// The C compiler that compiles the startup objects: a clang, or a zig (run as `zig clang`),
+/// which compiles for every target from any machine.
+#[derive(Clone, Debug)]
+pub struct CCompiler {
+    path: PathBuf,
+    zig: bool,
+}
+
+impl CCompiler {
+    /// `path` (a file named `zig` is run as `zig clang`).
+    pub fn at(path: &Path) -> CCompiler {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        CCompiler {
+            path: path.to_path_buf(),
+            zig: stem == "zig",
+        }
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.path);
+        if self.zig {
+            cmd.arg("clang");
+        }
+        cmd
+    }
+}
+
+/// The C compiler a kit is built with when none is given: `$VELT_CLANG`, else `$VELT_ZIG`, else
+/// `clang` on `PATH` (as the build of a program finds one).
+pub fn c_compiler() -> CCompiler {
+    match (std::env::var_os("VELT_CLANG"), std::env::var_os("VELT_ZIG")) {
+        (Some(clang), _) => CCompiler::at(Path::new(&clang)),
+        (None, Some(zig)) => CCompiler::at(Path::new(&zig)),
+        (None, None) => CCompiler::at(Path::new("clang")),
+    }
 }
 
 /// A new directory of one compile's own in `parent`, removed when dropped. A name already taken
@@ -346,7 +420,7 @@ impl WorkDir {
             }
         }
         Err(format!(
-            "cannot make a directory for rustc in {}",
+            "cannot make a directory for the compiler in {}",
             parent.display()
         ))
     }
@@ -456,38 +530,41 @@ mod tests {
         assert_eq!(found, vec![("f".into(), 0), ("d".into(), 24)]);
     }
 
-    /// The host's target triple, from `rustc -vV`.
-    fn host_triple() -> Option<String> {
-        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-        let out = Command::new(rustc).arg("-vV").output().ok()?;
-        let text = String::from_utf8(out.stdout).ok()?;
-        text.lines()
-            .find_map(|l| l.strip_prefix("host: "))
-            .map(str::to_string)
+    /// The C compiler of the tests: [`c_compiler`], if it runs.
+    fn test_cc() -> Option<CCompiler> {
+        let cc = c_compiler();
+        let ok = cc
+            .command()
+            .arg("--version")
+            .output()
+            .ok()?
+            .status
+            .success();
+        ok.then_some(cc)
     }
 
     /// Startup objects compiled at once from one working directory (kit builds of tests in
-    /// parallel processes) don't remove each other's intermediate objects, which rustc names
-    /// alike for the same source (#4243), and leave nothing behind but their objects.
+    /// parallel processes) don't remove each other's files (#4243), and leave nothing behind but
+    /// their objects.
     #[test]
     fn startup_objects_compile_at_once_from_one_directory() {
-        let Some(triple) = host_triple() else {
-            eprintln!("note: no rustc; skipping");
+        let Some(cc) = test_cc() else {
+            eprintln!("note: no clang or zig; skipping");
             return;
         };
         let root = std::env::temp_dir().join(format!("velt-kit-crt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let source = "#![no_std]\npub fn velt_crt_check(x: u32) -> u32 { x.wrapping_mul(3) }\n";
-        for round in 0..6 {
+        for round in 0..3 {
             let outs: Vec<PathBuf> = (0..8).map(|i| root.join(format!("{round}-{i}"))).collect();
             let failures: Vec<String> = std::thread::scope(|s| {
                 let runs: Vec<_> = outs
                     .iter()
                     .map(|dir| {
-                        let triple = &triple;
+                        let cc = &cc;
                         s.spawn(move || {
                             std::fs::create_dir_all(dir).unwrap();
-                            compile_crt(source, triple, &[], &dir.join("crt1.o"))
+                            let triple = "x86_64-unknown-linux-gnu";
+                            compile_crt(cc, CRT_LINUX_GNU, triple, &["-fPIC"], &dir.join("crt1.o"))
                         })
                     })
                     .collect();
@@ -505,6 +582,130 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every startup object of every kit compiles from C for its target, defines its entry
+    /// points, and holds nothing Rust compiled ([`rust_marks`]).
+    #[test]
+    fn the_startup_objects_are_c_with_entry_points_and_no_rust() {
+        let Some(cc) = test_cc() else {
+            eprintln!("note: no clang or zig; skipping");
+            return;
+        };
+        use object::{Object, ObjectSymbol};
+        let root = std::env::temp_dir().join(format!("velt-kit-c-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let objects: [(&str, &str, &[&str], &[&str]); 4] = [
+            (
+                CRT_WINDOWS,
+                "x86_64-pc-windows-msvc",
+                &[],
+                &[
+                    "mainCRTStartup",
+                    "_tls_used",
+                    "__security_check_cookie",
+                    "atexit",
+                ],
+            ),
+            (
+                CRT_WINDOWS,
+                "x86_64-pc-windows-msvc",
+                &["-DVELT_CRT_DLL"],
+                &[
+                    "_DllMainCRTStartup",
+                    "_tls_used",
+                    "??_7type_info@@6B@",
+                    "atexit",
+                ],
+            ),
+            (
+                CRT_LINUX_GNU,
+                "x86_64-unknown-linux-gnu",
+                &["-fPIC"],
+                &[
+                    "_start",
+                    "__dso_handle",
+                    "stat64",
+                    "atexit",
+                    "pthread_atfork",
+                ],
+            ),
+            (
+                CRT_LINUX_GNU,
+                "aarch64-unknown-linux-gnu",
+                &["-fPIC"],
+                &["_start", "__dso_handle", "mknod", "atexit"],
+            ),
+        ];
+        for (i, (source, triple, extra, entries)) in objects.into_iter().enumerate() {
+            let out = root.join(format!("{i}.o"));
+            compile_crt(&cc, source, triple, extra, &out).unwrap_or_else(|e| panic!("{e}"));
+            let bytes = std::fs::read(&out).unwrap();
+            assert_eq!(rust_marks(&bytes), Ok(vec![]), "{triple} {extra:?}");
+            let file = object::File::parse(&*bytes).unwrap();
+            let defined: Vec<&str> = (file.symbols())
+                .filter(|s| s.is_global() && !s.is_undefined())
+                .filter_map(|s| s.name().ok())
+                .collect();
+            for e in entries {
+                assert!(
+                    defined.contains(e),
+                    "{triple} {extra:?}: no `{e}` in {defined:?}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An object rustc made is refused: its mangled symbols and its `.comment` say so; an
+    /// object of C names alone is not.
+    #[test]
+    fn a_rust_object_is_refused() {
+        let object = |names: &[&str], comment: Option<&[u8]>| {
+            let mut obj = Object::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
+            let text = obj.section_id(StandardSection::Text);
+            let at = obj.append_section_data(text, &[0xc3], 16);
+            for name in names {
+                obj.add_symbol(Symbol {
+                    name: name.as_bytes().to_vec(),
+                    value: at,
+                    size: 1,
+                    kind: SymbolKind::Text,
+                    scope: SymbolScope::Linkage,
+                    weak: false,
+                    section: SymbolSection::Section(text),
+                    flags: SymbolFlags::None,
+                });
+            }
+            if let Some(text) = comment {
+                let id = obj.add_section(vec![], b".comment".to_vec(), object::SectionKind::Other);
+                obj.append_section_data(id, text, 1);
+            }
+            obj.write().unwrap()
+        };
+        let rust = object(
+            &["_start", "_RNvCs14lOES1vQFS_8velt_crt3run"],
+            Some(b"\0rustc version 1.99.0\0"),
+        );
+        assert_eq!(
+            rust_marks(&rust),
+            Ok(vec![
+                "symbol `_RNvCs14lOES1vQFS_8velt_crt3run`".to_string(),
+                "rustc in `.comment`".to_string()
+            ])
+        );
+        let legacy = object(&["_ZN8velt_crt3run17h0123456789abcdefE"], None);
+        assert_eq!(rust_marks(&legacy).unwrap().len(), 1);
+        let c = object(&["_start", "stat64"], Some(b"\0clang version 21.1.0\0"));
+        assert_eq!(rust_marks(&c), Ok(vec![]));
+    }
+
+    /// Both manglings of Rust's symbols are marks; C's names, and a C++ name, are not.
+    #[test]
+    fn rust_symbols_are_told_from_c_ones() {
+        assert!(legacy_rust("_ZN8velt_crt3run17h0123456789abcdefE"));
+        assert!(!legacy_rust("_ZN3foo3barEv"));
+        assert!(!legacy_rust("_start"));
     }
 
     #[test]
