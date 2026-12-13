@@ -119,3 +119,56 @@ fn a_build_by_units_with_get_message_and_a_generated_writer_is_whole_program() {
     assert!(out.status.success(), "{said}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "{\"x\":1} Error: g\n");
 }
+
+/// How many times `velt check -v` of HELLO by units with std's unit kept in `disk` loaded the
+/// program (its `velt: parse` timings), and its stderr.
+fn loads(dir: &std::path::Path, disk: &std::path::Path) -> (usize, String) {
+    std::fs::write(dir.join("main.velt"), HELLO).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["check", "-v", "main.velt"])
+        .current_dir(dir)
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", disk)
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_FREEZE")
+        .env_remove("VELT_UNITS_MAKE")
+        .env_remove("VELT_STD_SUMMARY_EAGER")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{said}");
+    let n = said
+        .lines()
+        .filter(|l| l.starts_with("velt: parse"))
+        .count();
+    (n, said)
+}
+
+/// A cold check by units (no unit on disk at all) loads the program once, as the whole-program
+/// check it is, not first with stubs of std, which loads std eagerly and is thrown away. With
+/// some other std's unit on disk only the key of std's sources tells, which the load finds.
+#[test]
+fn a_cold_check_by_units_loads_the_program_once() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (n, said) = loads(dir.path(), &disk);
+    assert!(said.contains("checked whole-program"), "{said}");
+    assert_eq!(n, 1, "{said}");
+    // std's unit made, then its files replaced by facts of the same format for another key of
+    // std's sources: the load with stubs runs, finds no unit for its key, and the check is
+    // whole-program still.
+    let (ok, said) = check(dir.path(), &disk, HELLO, true);
+    assert!(ok, "{said}");
+    let made: Vec<_> = std::fs::read_dir(&disk).unwrap().flatten().collect();
+    for e in made {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(rest) = name.strip_suffix(".facts") {
+            let (_, format) = rest.split_once('-').unwrap();
+            std::fs::write(disk.join(format!("{:016x}-{format}.facts", 1u64)), "").unwrap();
+        }
+        std::fs::remove_file(e.path()).unwrap();
+    }
+    let (n, said) = loads(dir.path(), &disk);
+    assert!(said.contains("checked whole-program"), "{said}");
+    assert_eq!(n, 2, "{said}");
+}
