@@ -604,3 +604,39 @@ fn a_check_by_units_generates_the_code_of_earlier_rounds_once() {
     assert!(whole[0].1.len() > 2, "{whole:?}");
     assert_eq!(emitted(true), whole);
 }
+
+/// `deepEqual` of a proxy by units (the goldens `std/deep_equal_proxy*.velt`): std's unit has
+/// the bodies that ask for `Proxy` as a program without it does, and the program's `deepEqual`
+/// reaches std's `equalDynamic` and `equalProxied` only through its generated instance, so they
+/// are checked again for the program after the generated phase (`units::glue::after_generated`).
+/// Before, they kept std's bodies, which compare a proxy as a plain object.
+#[test]
+fn a_build_by_units_compares_proxies_through_std_code_its_generated_functions_reach() {
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std");
+    for name in [
+        "deep_equal_proxy",
+        "deep_equal_proxy_named",
+        "deep_equal_proxy_trap_throws",
+    ] {
+        let dir = test_dir::TestDir::new();
+        let src = std::fs::read_to_string(golden.join(format!("{name}.velt"))).unwrap();
+        std::fs::write(dir.path().join("main.velt"), src).unwrap();
+        let built = velt_by_units(dir.path(), &["build", "main.velt", "-o", "main"]);
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{name}: {stderr}");
+        assert!(checked_by_units(&stderr), "{name}: not by units:\n{stderr}");
+        let exe = dir
+            .path()
+            .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+        let ran = no_window::command(exe).output().unwrap();
+        let want = std::fs::read_to_string(golden.join(format!("{name}.out"))).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+            want.replace("\r\n", "\n"),
+            "{name}"
+        );
+        let code = std::fs::read_to_string(golden.join(format!("{name}.code")));
+        let code: i32 = code.map_or(0, |c| c.trim().parse().unwrap());
+        assert_eq!(ran.status.code(), Some(code), "{name}");
+    }
+}
