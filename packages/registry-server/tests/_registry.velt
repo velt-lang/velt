@@ -1,0 +1,256 @@
+// A registry server over a directory of its own on this machine, and requests to it.
+
+import { ArchiveEntry, contentChecksum, packArchive, RegistryLimits } from "registry-core";
+import { utf8Decode, utf8Encode } from "velt/encoding";
+import { existsSync, mkdirSync, readDirSync, readFileSync, statSync, writeFileSync } from "velt/fs";
+import { listen, connect } from "velt/net";
+import { tmpdir } from "velt/os";
+import { dirname, join } from "velt/path";
+import { addUser } from "../src/users";
+import { readOwners } from "../src/owners";
+import { RegistryServer } from "../src/registry_server";
+import { serveRegistry } from "../src/serve";
+
+let made: i64 = 0;
+
+/** A new, empty directory. */
+export function tempDir(): string {
+  made++;
+  const dir = join(tmpdir(), `velt-registry-${process.pid}-${Date.now()}-${made}`);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** Writes the file `path` below `root`. */
+export function put(root: string, path: string, text: string): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+/** The entry `path` with the text `text`. */
+export function file(path: string, text: string): ArchiveEntry {
+  return { path, bytes: utf8Encode(text) };
+}
+
+/** The manifest of package `name` `version` with more `fields`. */
+export function manifest(name: string, version: string, fields: string = ""): string {
+  return `export const pkg: Package = { name: "${name}", version: "${version}", ${fields} };\n`;
+}
+
+/** A package's files. */
+export function packageFiles(name: string, version: string, fields: string = ""): ArchiveEntry[] {
+  return [
+    file("package.velt", manifest(name, version, fields)),
+    file("src/lib.velt", `export const V: i64 = 1; // ${version}\n`),
+  ];
+}
+
+/** An archive of `entries` as given: `packArchive` refuses some that a client may send. */
+export function rawArchive(entries: ArchiveEntry[]): u8[] {
+  const out: u8[] = [...utf8Encode("VELTPKG1\n")];
+  for (const e of entries) {
+    out.push(...utf8Encode(`${e.path}\n${e.bytes.length}\n`));
+    out.push(...e.bytes);
+  }
+  return out;
+}
+
+/** An answer, read. */
+export class Answer {
+  readonly status: i64;
+  readonly type: string;
+  readonly bytes: u8[];
+
+  constructor(status: i64, type: string, bytes: u8[]) {
+    this.status = status;
+    this.type = type;
+    this.bytes = bytes;
+  }
+
+  get text(): string {
+    return utf8Decode(this.bytes);
+  }
+}
+
+/** Every file below `dir`, relative to it, sorted; directories with nothing in them end in `/`. */
+export function filesIn(dir: string, rel: string = ""): string[] {
+  const out: string[] = [];
+  for (const name of readDirSync(join(dir, rel))) {
+    const path = rel == "" ? name : `${rel}/${name}`;
+    if (!statSync(join(dir, path)).isDirectory()) {
+      out.push(path);
+      continue;
+    }
+    const inner = filesIn(dir, path);
+    out.push(...(inner.length == 0 ? [`${path}/`] : inner));
+  }
+  return out;
+}
+
+/** A running registry; `close` it when the test is done. */
+export class TestRegistry {
+  readonly root: string;
+  readonly server: RegistryServer;
+
+  private constructor(root: string, server: RegistryServer) {
+    this.root = root;
+    this.server = server;
+  }
+
+  /** Serves `root`. */
+  static async start(
+    root: string = join(tempDir(), "server"),
+    limits: RegistryLimits = new RegistryLimits(),
+  ): Promise<TestRegistry, Error> {
+    mkdirSync(root, { recursive: true });
+    return new TestRegistry(root, await serveRegistry(root, "127.0.0.1", 0, limits));
+  }
+
+  get url(): string {
+    return this.server.url;
+  }
+
+  close(): void {
+    this.server.close();
+  }
+
+  /** Adds user `name`; returns the user's token. */
+  async user(name: string): Promise<string, Error> {
+    return await addUser(this.root, name);
+  }
+
+  owners(name: string): string[] throws Error {
+    return readOwners(this.root, name);
+  }
+
+  has(path: string): bool {
+    return existsSync(join(this.root, path));
+  }
+
+  read(path: string): string {
+    return readFileSync(join(this.root, path));
+  }
+
+  /** `method` `path` (from the root of the URL). */
+  async send(
+    method: string,
+    path: string,
+    headers: Record<string, string>,
+    body: u8[] | null = null,
+  ): Promise<Answer, Error> {
+    const init: RequestInit = { method, headers, proxy: "" };
+    if (body != null) {
+      init.body = body;
+    }
+    const res = await fetch(`${this.url}${path}`, init);
+    const bytes = (await res.bytes()).toBytes();
+    return new Answer(res.status as i64, res.headers.get("content-type") ?? "", bytes);
+  }
+
+  /** `method` `/api/v1/<path>` as the user with `token` ("": no token). */
+  async call(
+    method: string,
+    path: string,
+    token: string = "",
+    body: u8[] | null = null,
+  ): Promise<Answer, Error> {
+    return await this.send(method, `/api/v1/${path}`, bearer(token), body);
+  }
+
+  /** Uploads `body` to `/api/v1/<path>` with the checksum `sum`. */
+  async upload(path: string, body: u8[], sum: string, token: string = ""): Promise<Answer, Error> {
+    const headers = { ...bearer(token), "X-Velt-Checksum": sum };
+    return await this.send("PUT", `/api/v1/${path}`, headers, body);
+  }
+
+  /** Publishes `entries` as `name` `version`. */
+  async uploadFiles(
+    name: string,
+    version: string,
+    entries: ArchiveEntry[],
+    token: string = "",
+  ): Promise<Answer, Error> {
+    return await this.upload(
+      `${name}/${version}`,
+      rawArchive(entries),
+      contentChecksum(entries),
+      token,
+    );
+  }
+
+  /** Publishes the package `name` `version` with more `fields` in its manifest. */
+  async publish(
+    name: string,
+    version: string,
+    token: string = "",
+    fields: string = "",
+  ): Promise<Answer, Error> {
+    const files = packageFiles(name, version, fields);
+    return await this.upload(
+      `${name}/${version}`,
+      packArchive(files),
+      contentChecksum(files),
+      token,
+    );
+  }
+
+  /** Sends `head` (its lines) and `body` as they are, and reads until the server closes or answers. */
+  async raw(head: string[], body: string = ""): Promise<string, Error> {
+    const conn = await connect(this.server.address);
+    try {
+      await conn.write(`${head.join("\r\n")}\r\nHost: x\r\nConnection: close\r\n\r\n${body}`);
+      let text = "";
+      while (true) {
+        const piece = await conn.readString();
+        if (piece == "") {
+          return text;
+        }
+        text += piece;
+      }
+    } finally {
+      conn.close();
+    }
+  }
+}
+
+function bearer(token: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (token != "") {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+/** A registry with the users `alice`, who owns the published `lib` 1.0.0, and `bob`. */
+export type WithLib = { registry: TestRegistry; alice: string; bob: string };
+
+export async function registryWithLib(): Promise<WithLib, Error> {
+  const registry = await TestRegistry.start();
+  const alice = await registry.user("alice");
+  const bob = await registry.user("bob");
+  const published = await registry.publish("lib", "1.0.0", alice);
+  if (published.status != 201) {
+    throw new Error(published.text);
+  }
+  return { registry, alice, bob };
+}
+
+/** The message `f` fails with, or "". */
+export async function fails<T>(f: () => Promise<T, Error> throws Error): Promise<string, never> {
+  try {
+    await f();
+    return "";
+  } catch (e) {
+    return e.message;
+  }
+}
+
+/** The message `f` throws, or "". */
+export function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
