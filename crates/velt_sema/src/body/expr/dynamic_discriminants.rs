@@ -185,7 +185,7 @@ impl FnCx<'_, '_> {
 
     /// The fields of the interface or object type `t` that have a literal type (a string, a
     /// boolean or a number), with their literals; `None` for another type.
-    fn literal_fields(&mut self, t: TyId) -> Option<Vec<(String, LitValue)>> {
+    pub(super) fn literal_fields(&mut self, t: TyId) -> Option<Vec<(String, LitValue)>> {
         let names: Vec<String> = match self.cx.iface_member(t) {
             Some((d, _)) => (self.cx.iface(d)?.fields.iter())
                 .map(|f| f.name.clone())

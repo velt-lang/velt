@@ -4,7 +4,7 @@
 //! the union where the program writes the conversion. This is the glue's conversion of the
 //! union, which a field, an element or a member of another conversion converts through
 //! (`{ inner: X | Y }` of an object through `any`). Each field a member is told apart by is
-//! read once through the `any` (a getter runs once), compared with the string or boolean
+//! read once through the `any` (a getter runs once), compared with the string, boolean or number
 //! literals of the members, and released. Only where every object member has such fields and
 //! the tests are exclusive: every other object member has one of those fields with another
 //! literal, so a value passes at most one of them. Anything else goes on as before (an
@@ -12,7 +12,7 @@
 
 use velt_sema::hir::{Def, LitValue, TyId, TyKind};
 
-use crate::lower::any::TAG_OBJECT;
+use crate::lower::any::{SLOT_NUMBER, TAG_NUMBER, TAG_OBJECT};
 use crate::lower::glue::VtableKey;
 use crate::lower::operand::proj;
 use crate::lower::{cint, FnLower};
@@ -21,11 +21,12 @@ use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 /// The literal fields of a member, by name.
 type Fields = Vec<(String, Lit)>;
 
-/// A literal a member's field has: a string or a boolean.
+/// A literal a member's field has: a string, a boolean or a number.
 #[derive(Clone, PartialEq)]
 enum Lit {
     Str(String),
     Bool(bool),
+    Num(f64),
 }
 
 impl FnLower<'_, '_> {
@@ -167,35 +168,53 @@ impl FnLower<'_, '_> {
             match self.cx.kind(ft) {
                 TyKind::Literal(LitValue::Str(s)) => out.push((name, Lit::Str(s.to_string()))),
                 TyKind::Literal(LitValue::Bool(b)) => out.push((name, Lit::Bool(b))),
+                // As sema's tests take them (`dynamic_discriminants.rs` `literal_fields`).
+                TyKind::Literal(LitValue::Int(_, v)) => out.push((name, Lit::Num(v as f64))),
                 _ => {}
             }
         }
         Some(out)
     }
 
-    /// Does the `any` at `fp` (borrowed) hold the string or boolean `l`?
+    /// Does the `any` at `fp` (borrowed) hold the string, boolean or number `l`? A number of any
+    /// width compares by value, as `===` compares it (any_eq.rs).
     fn any_is_lit(&mut self, fp: &Place, l: &Lit) -> Operand {
         let data = Operand::Copy(proj(fp, Proj::Field(0)));
         let desc = Operand::Copy(proj(fp, Proj::Field(1)));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
-        let held = match l {
-            Lit::Str(_) => self.cx.str_ty(),
-            Lit::Bool(_) => self.cx.intern(TyKind::Bool),
+        let is = match l {
+            Lit::Num(_) => {
+                let tag = self.any_tag_of(desc.clone());
+                let num = cint(TAG_NUMBER as i128, Ty::U64);
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, num))
+            }
+            Lit::Str(_) | Lit::Bool(_) => {
+                let imp = self.cx.hir.any_impl.unwrap_or(0);
+                let held = match l {
+                    Lit::Str(_) => self.cx.str_ty(),
+                    _ => self.cx.intern(TyKind::Bool),
+                };
+                let own = self.vtable_addr(VtableKey::Impl(imp, held));
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), own))
+            }
         };
-        let own = self.vtable_addr(VtableKey::Impl(imp, held));
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
         let r = Place::local(self.temp(Ty::Bool));
         let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(is, test, no);
         self.switch_to(test);
         let eq = match l {
+            Lit::Num(n) => {
+                let x = self.any_slot_call(desc, SLOT_NUMBER, vec![data], Ty::F64);
+                let want = Operand::Const(Const::Float(*n), Ty::F64);
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x, want))
+            }
             Lit::Str(s) => {
                 let lit = self.str_lit(s);
                 let sa = self.operand_addr(lit, Ty::Agg(STR_AGG));
                 self.str_eq(data, sa)
             }
             Lit::Bool(b) => {
-                let vt = self.cx.ty(held);
+                let bool_ = self.cx.intern(TyKind::Bool);
+                let vt = self.cx.ty(bool_);
                 let dp = self.operand_place(data, Ty::Ptr);
                 let v =
                     self.rvalue_temp(vt, Rvalue::Use(Operand::Copy(proj(&dp, Proj::Deref(vt)))));

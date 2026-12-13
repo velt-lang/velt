@@ -76,9 +76,18 @@ pub(crate) struct ObjectImpls {
     /// Interface methods read as object-literal properties' values, and the slots literals fill
     /// with methods reading `this` (`crate::iface_method_values`).
     pub method_values: crate::iface_method_values::MethodValues,
+    /// The unions an `any` conversion converts through the glue whose members no test tells
+    /// apart (`body/expr/any_nested_unions.rs`).
+    pub(crate) nested_unions: crate::body::expr::any_nested_unions::NestedUnions,
 }
 
 impl ObjectImpls {
+    /// The types of the values converted to dynamic types, and the types in them the walk of
+    /// [`Ctx::note_dyn_object_source`] reached.
+    pub(crate) fn converted_to_dyn(&self) -> Vec<TyId> {
+        self.seen.iter().copied().collect()
+    }
+
     /// Is `d` a function of an implementation (made for an object type, or a slot added to a
     /// table later, `crate::impl_fns`)?
     pub(crate) fn keeps(&self, d: DefId) -> bool {
@@ -791,6 +800,6 @@ crate::units::codec::structs! {
         made, sources, seen, targets, views, generic_targets,
         param_fillable, assign_setters,
         kept_fns,
-        throw_checks, fresh_checks, downcast_from, widen, method_values,
+        throw_checks, fresh_checks, downcast_from, widen, method_values, nested_unions,
     }
 }
