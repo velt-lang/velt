@@ -39,3 +39,40 @@ impl FnCx<'_, '_> {
         ok
     }
 }
+
+impl FnCx<'_, '_> {
+    /// Does closure `def`, made for the generic function type whose signature is `want`, take
+    /// the values that type passes as they are? Each parameter type it writes is `want`'s, up
+    /// to what promises in it reject with and functions in it throw, or `any` / `unknown`,
+    /// which takes anything. Another type (`string` for `T`, `() => Promise<T>` for `() => T |
+    /// Promise<T>`; TypeScript accepts one, as method parameters are bivariant) would read the
+    /// values with another layout: reported, false.
+    pub(super) fn closure_takes(
+        &mut self,
+        def: crate::hir::DefId,
+        want: crate::hir::TyId,
+        at: velt_common::Span,
+    ) -> bool {
+        let crate::hir::TyKind::FnPtr { params, .. } = self.cx.ty.kind(want).clone() else {
+            return true;
+        };
+        let own: Vec<(String, crate::hir::TyId)> = (self.cx.fn_info(def).params.iter())
+            .map(|p| (p.name.clone(), p.ty))
+            .collect();
+        for ((name, t), w) in own.into_iter().zip(params) {
+            if self.cx.dynamic(t).is_some() || self.cx.same_up_to_errors(t, w, 0) {
+                continue;
+            }
+            let (shown, wanted) = (self.cx.display(t), self.cx.display(w));
+            self.cx.error(
+                Diagnostic::error(
+                    format!("parameter `{name}` has type `{shown}`, but this function is used as one whose callers pass a `{wanted}`"),
+                    at,
+                )
+                .with_note("write the parameter's type as the function type writes it, or leave it out: TypeScript accepts another one, as method parameters are bivariant, but the values passed would be read with another layout"),
+            );
+            return false;
+        }
+        true
+    }
+}
