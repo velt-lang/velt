@@ -67,6 +67,7 @@ pub use cpu::{
 pub use dev::{DevSession, JitProgram, Reload};
 pub use hook_libraries::{
     hook_library_foreign_import, hook_library_open, load_hook_library, open_hook_library,
+    ForeignImport,
 };
 pub use isa::has_thread_local_data;
 

@@ -131,17 +131,15 @@ impl Finder {
         // One that imports from another executable (copied from another `velt`'s cache entry)
         // never loads here: out of the cache, and linked again for this one, or every start
         // would refuse it again.
-        if let Some(other) = velt_codegen_cl::hook_library_foreign_import(&library) {
+        if let Some(foreign) = velt_codegen_cl::hook_library_foreign_import(&library) {
             if !cache.remove_file(LIB_KIND, &key) {
                 return Err(format!(
-                    "their library imports from `{other}`, not from this `velt`, and stays in \
-                     the build cache"
+                    "their library {foreign}, and stays in the build cache"
                 ));
             }
             link_in_background(link());
             return Err(format!(
-                "their library imports from `{other}`, not from this `velt`: it is linked \
-                 again, for the next start or reload"
+                "their library {foreign}: it is linked again, for the next start or reload"
             ));
         }
         if self.jit.as_ref().is_some_and(|l| l.verbose)
