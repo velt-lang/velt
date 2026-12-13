@@ -1,0 +1,39 @@
+// A view of a class instance inside an array is written as the instance is (#4795), as in
+// Node: `join`, a template and `+` write each element with its own `toString` (not `valueOf`:
+// an element is converted with the string hint), its `[Symbol.toStringTag]`, an error as
+// `Error: message`, a view of `null` as nothing, and any other object as `[object Object]`.
+class A {
+  x = 1;
+  toString(): string {
+    return "s" + this.x;
+  }
+}
+class B {
+  x = 5;
+  valueOf(): number {
+    return 10 + this.x;
+  }
+}
+class Tag {
+  x = 0;
+  get [Symbol.toStringTag](): string {
+    return "Tag";
+  }
+}
+class Failed extends Error {
+  x = 4;
+}
+
+const v = new A() as unknown as { x: number };
+const w = new B() as unknown as { x: number };
+const t = new Tag() as unknown as { x: number };
+const e = new Failed("boom") as unknown as { x: number };
+const n = null as unknown as { x: number };
+const plain: { x: number } = { x: 3 };
+v.x = 2;
+console.log([v, plain].join("|"));
+console.log(`${[v, w]}`);
+console.log("" + [w, v]);
+console.log([plain].join(), String([plain, plain]));
+console.log([t, e, v].join(" "), e.x);
+console.log(`[${[n, v, n]}]`);
