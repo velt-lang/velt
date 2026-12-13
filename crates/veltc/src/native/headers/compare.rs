@@ -139,8 +139,15 @@ fn describe_as(shape: &Shape, recorded: bool) -> String {
         Shape::OutPtr(p @ Pointee::Fn(..)) => format!("Out<CFunction<{}> | null>", pointee(p)),
         Shape::OutPtr(p) => format!("Out<Ptr<{}> | null>", pointee(p)),
         Shape::OutStruct(name) => format!("Out<{name}>"),
-        Shape::Lease { pointee: p, readonly } => {
-            format!("{}Lease<{}>", if *readonly { "Readonly" } else { "" }, pointee(p))
+        Shape::Lease {
+            pointee: p,
+            readonly,
+        } => {
+            format!(
+                "{}Lease<{}>",
+                if *readonly { "Readonly" } else { "" },
+                pointee(p)
+            )
         }
         Shape::RefStruct {
             name,
