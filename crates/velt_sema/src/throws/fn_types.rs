@@ -14,6 +14,7 @@
 //! [`Portable`] type, classes and interfaces (`unknown` is one) by `DefId` and declaration span
 //! (collected before any body is checked, so the same in every check of one program).
 
+mod call_sites;
 mod codec;
 mod rounds;
 mod site_match;
@@ -399,9 +400,7 @@ impl Ctx<'_> {
         // a generator has a second site for those, at `call_site`, which only the functions
         // stored into it whose calls throw fill (`seed_fn_sites`, through `var_site`).
         let call = match self.rejection_error(ret) {
-            Some(_)
-                if throws_clause.is_none() && !matches!(self.ty.kind(ret), TyKind::Promise(..)) =>
-            {
+            Some(_) if throws_clause.is_none() => {
                 let key = call_site(span);
                 match gets_var {
                     true => self.site_var(key, env.module),
@@ -425,6 +424,11 @@ impl Ctx<'_> {
             throws,
             rest,
         });
+        // Written with `throws` in a program's module: a value held as `any` doesn't convert to
+        // it when its `throws` can't hold what that value throws (`report_dynamic_throws`).
+        if throws_clause.is_some() && self.scopes.get(env.module).is_some_and(|s| !s.is_std) {
+            self.written_throws_fns.insert(t);
+        }
         if throws_clause.is_none() {
             self.record_fn_site(span, env.module, t);
             if self.site_module(env.module) && span != Span::DUMMY {
