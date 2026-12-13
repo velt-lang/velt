@@ -3,6 +3,7 @@
 //! written `throws` can't hold them refuses the conversion.
 
 use velt_common::{Diagnostic, Span};
+use velt_syntax::ast;
 
 use crate::body::FnCx;
 use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
@@ -15,6 +16,50 @@ pub(crate) struct DynFnState {
 }
 
 impl FnCx<'_, '_> {
+    /// An argument held as `any` or `unknown` for parameter type `pat`, a function type whose
+    /// `throws` is a type parameter not yet inferred (`apply<E>(f: (x: string) => number throws
+    /// E)`, std's `forEach` callback): the function it holds throws what a call through `any`
+    /// throws, so in a program where such calls throw ([`crate::ctx::Ctx::any_calls_now`]) the
+    /// parameter takes that error, not `never`, which would leave the wrapper's errors nowhere
+    /// to go.
+    pub(super) fn any_arg_error_slot(
+        &mut self,
+        arg: &ast::Expr,
+        pat: TyId,
+        known: &mut [Option<TyId>],
+        slots: &mut [Option<TyId>],
+    ) {
+        let pat = self.cx.ty.core(pat).unwrap_or(pat);
+        let TyKind::FnPtr { throws, .. } = *self.cx.ty.kind(pat) else {
+            return;
+        };
+        let TyKind::Param(k) = *self.cx.ty.kind(throws) else {
+            return;
+        };
+        let k = k as usize;
+        if known.get(k).is_none_or(|s| s.is_some()) {
+            return;
+        }
+        // A value read from a name or a member (`held`, `o.f`), looked at as a trial: a function
+        // written there is typed by the parameter, and other forms are left as they are.
+        if !read_of_place(arg) {
+            return;
+        }
+        let held = self
+            .trial_type(arg)
+            .is_some_and(|t| self.cx.dynamic(t).is_some());
+        if !held || !self.cx.any_calls_now() {
+            return;
+        }
+        let Some(any) = self.cx.any_type() else {
+            return;
+        };
+        known[k] = Some(any);
+        if let Some(s) = slots.get_mut(k) {
+            *s = Some(any);
+        }
+    }
+
     /// A value held as `any` called as function type `exp`: what the function it holds throws
     /// is known only when it runs, and leaves the call (`any_calls`). A function type written
     /// without `throws` takes it (a site: its errors are inferred from what is stored into it).
@@ -60,5 +105,15 @@ pub(super) fn closure_def(e: &hir::Expr) -> Option<DefId> {
         H::Closure(d) => Some(*d),
         H::Block(b) => b.value.as_deref().and_then(closure_def),
         _ => None,
+    }
+}
+
+/// Is `e` a read of a name or a member (`held`, `o.f`, `(o.f)`)?
+fn read_of_place(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Ident(_) => true,
+        ast::ExprKind::Paren(x) => read_of_place(x),
+        ast::ExprKind::Member { object, .. } => read_of_place(object),
+        _ => false,
     }
 }

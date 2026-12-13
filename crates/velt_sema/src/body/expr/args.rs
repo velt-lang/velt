@@ -468,6 +468,7 @@ impl FnCx<'_, '_> {
                 known[k] = slots[k];
             }
             self.fix_for_context_sensitive(c, &args[i], p.ty, slots, &mut known);
+            self.any_arg_error_slot(&args[i], p.ty, &mut known, slots);
             // `(rq, a: number) => …` for `(rq, ...args: A) => R`: `A = [number]` (`rest_tuple`).
             self.rest_tuple_slot(&args[i], p.ty, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
