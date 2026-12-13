@@ -22,8 +22,10 @@ macro_rules! with_any_hooks {
             any_prim_text => lang_hooks_any_text, "anyPrimText", sig((move any, &string) -> string throws TypeError), lowered;
             /// `any_prim_text` of a primitive, `null` for an object (`ToPrimitive` tries the next method).
             any_prim_try => lang_hooks_any_text, "anyPrimTry", sig((move any, &string) -> or_null(string) throws TypeError), lowered;
-            /// `String(p)` of a proxy through `any`, which reports that it is not supported yet.
-            any_text_unsupported => lang_hooks_any_text, "anyTextUnsupported", sig((&string, &string) -> string), lowered;
+            /// `String(p)` of a proxy through `any` with a hint: `ToPrimitive` through its traps.
+            any_proxy_text => lang_proxy_traps, "proxyText", sig((move any, &string, &string) -> string throws TypeError), lowered;
+            /// `ToPrimitive(p, hint)` of a proxy through `any`, through its traps.
+            any_proxy_primitive => lang_proxy_traps, "proxyPrimitive", sig((move any, &string, &string) -> any throws TypeError), lowered;
             /// `String(v)` of an `any` holding no class instance with `toString()` or `[Symbol.toPrimitive]`.
             any_text => lang_hooks_any_text, "anyText", sig((move any, &string) -> string throws TypeError), lowered;
             /// `String(r)` of an `any` holding a record, where `Object.create(null)` is called.

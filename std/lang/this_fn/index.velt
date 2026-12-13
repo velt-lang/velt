@@ -7,7 +7,7 @@
 // `callOn`, and `call` (`[THIS_FN_APPLY]`), `apply` and `bind` (`[THIS_FN_BIND]`) below; a plain call `f(x)`
 // passes `undefined`. `typeof` is `"function"`.
 
-import { anyIsList, hash, noInline } from "velt/lang/intrinsics";
+import { anyIsList, hash, noInline, noteStdUse } from "velt/lang/intrinsics";
 import { anyArgList } from "velt/lang/hooks/any_ops";
 import { THIS_FN_APPLY, THIS_FN_BIND, THIS_FN_HASH, THIS_FN_SAME } from "velt/lang/hooks/keys";
 
@@ -32,6 +32,8 @@ export class ThisFn {
     name: any = undefined,
     length: any = undefined,
   ) {
+    // std code that calls a function with a `this` asks whether one can exist (`stdUsed`).
+    noteStdUse("ThisFn");
     this.#f = f;
     this.#ownsArguments = ownsArguments;
     this.#key = key;
