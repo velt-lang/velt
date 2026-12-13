@@ -1,0 +1,8 @@
+// A union bound whose array element mixes a primitive and a mutable array stays refused as the
+// bound (#4815): an instantiation's inner array may be narrower (`"a"[]`) and the view would let
+// wider elements be written into it.
+type Key = string | readonly (string | string[])[];
+function up<K extends Key>(k: K): Key {
+  return k;
+}
+console.log(up("a"));

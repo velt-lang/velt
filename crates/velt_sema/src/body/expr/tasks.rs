@@ -376,6 +376,14 @@ impl FnCx<'_, '_> {
             self.note_any_call();
             return;
         }
+        if self.cx.scopes[f.module].is_std
+            && velt_common::std_hooks::fault_variant(&f.name).is_some()
+        {
+            // A `TypeError` of `Proxy` or `Reflect`, a runtime fault (velt_common
+            // `std_hooks::fault_variants`): its `try` is typed as a frozen write's is
+            // (catch_any.rs); what else the function throws counts as it does.
+            self.note_frozen_fault();
+        }
         if !self.rejects_through_promise(d) {
             self.throw_src(ThrowSrc::Call(d, targs.to_vec(), span));
             return;

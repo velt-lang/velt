@@ -12,12 +12,7 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
-
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// `src` built with `VELT_SCHEDULER=std` and run, which must exit with `code`: its stdout, and
 /// its binary.
@@ -165,7 +160,6 @@ fn checked(dir: &Path, name: &str, src: &str, want: &str, code: i32) {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let (out, bin) = build_and_run(dir, name, src, code);
     assert_eq!(out, want, "{name}");
     assert!(
@@ -632,7 +626,6 @@ fn a_rejection_finishing_while_woken_keeps_the_woken_stack_whole() {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let src = include_str!("../../../tests/golden/lang/promise_combinators_kept_array.velt");
     let want = include_str!("../../../tests/golden/lang/promise_combinators_kept_array.out");
@@ -817,7 +810,6 @@ fn a_long_poll_on_the_only_worker_starts_no_spare() {
     if !std_builds_here() {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let (out, _) = build_and_run(dir.path(), "no_spare", NO_SPARE, 0);
     assert_eq!(out, "sum 299995, off worker 0 0\n", "the default");

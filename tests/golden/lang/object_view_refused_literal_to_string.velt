@@ -1,0 +1,13 @@
+// A literal with accessors and its own `toString` makes no view of a type without it, as a class
+// with one doesn't: the cast is what it is without views.
+const o = {
+  n: 1,
+  get twice(): number {
+    return this.n * 2;
+  },
+  toString(): string {
+    return "o" + this.n;
+  },
+};
+const w = o as unknown as { n: number; twice: number };
+console.log(w.n, w.twice, `${o}`);

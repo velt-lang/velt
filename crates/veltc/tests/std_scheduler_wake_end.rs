@@ -15,7 +15,6 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 /// The program: a synchronous `main` that starts promises and a timer.
@@ -51,7 +50,6 @@ fn a_wake_giving_its_reference_back_at_the_end_frees_every_block() {
     if !cfg!(any(target_os = "macos", target_os = "linux", windows)) {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("sync_main.velt");
     std::fs::write(&file, SRC).unwrap();
