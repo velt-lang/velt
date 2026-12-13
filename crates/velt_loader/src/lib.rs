@@ -356,7 +356,7 @@ impl Loader<'_, '_> {
         if self.modules[index].is_std || self.globals.is_empty() {
             return;
         }
-        let src = &self.sm.get(self.modules[index].file).src;
+        let src = self.sm.get(self.modules[index].file).text();
         let ast = &self.modules[index].ast;
         let own = globals::bound_names(ast);
         let words = globals::Words::of(src);
@@ -406,7 +406,7 @@ impl Loader<'_, '_> {
                 tsx: path.extension().is_some_and(|e| e == "tsx"),
                 defines: self.ambient.defines(),
             };
-            let parsed = velt_syntax::parse_with(file, &self.sm.get(file).src, &opts);
+            let parsed = velt_syntax::parse_with(file, self.sm.get(file).text(), &opts);
             self.diags.extend(parsed.diags);
             let typed = ambient::global_vars(&parsed.ambient);
             if !typed.is_empty() {
@@ -526,7 +526,7 @@ impl Loader<'_, '_> {
         let vars = std::mem::take(&mut self.global_vars);
         let (modules, sm) = (&self.modules, &*self.sm);
         let names = |m: &SourceModule| {
-            let src = &sm.get(m.file).src;
+            let src = sm.get(m.file).text();
             globals::mentions(src, "globalThis")
                 || src.contains("global.")
                 || src.contains("global[")
@@ -548,7 +548,7 @@ impl Loader<'_, '_> {
                 .iter()
                 .filter(|m| !m.is_std && owner.is_none_or(|f| f == m.file))
                 .any(|m| {
-                    globals::mentions(&sm.get(m.file).src, name)
+                    globals::mentions(sm.get(m.file).text(), name)
                         && !velt_syntax::scope::free_values(&m.ast, &|n| n == name).is_empty()
                 })
         };
