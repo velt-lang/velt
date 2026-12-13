@@ -5,7 +5,7 @@
 //! for it (veltc `build.rs`): one allocator. On Windows the library is a DLL that imports them,
 //! and the process statics' words, from `velt.exe` (the list: src/dev/velt.def).
 //!
-//! **Which modules.** Those whose object keeps no thread-local value (no `tls` line in its
+//! **Which modules.** Those but [`COMPILED_IN`] whose object keeps no thread-local value (no `tls` line in its
 //! manifest): the program defines those (module docs of `prebuilt`), and the loader can't resolve
 //! a symbol defined in the JIT's memory. The others are compiled into the program, as before. The
 //! process statics an object imports (its `static` lines) are the exception: `velt` defines and
@@ -29,6 +29,14 @@
 use std::sync::OnceLock;
 
 use super::*;
+
+/// The modules kept compiled into the JIT program, out of the library, because a live value of
+/// the program holds the address of one of their functions: the process's arguments, whose
+/// executable path on Windows is a constant computed on first use (a thunk). A reload that moved
+/// such a module between the program and the library would have to restart the program
+/// (velt_codegen_cl `dev/classify.rs`: a function live values may call was removed), and every
+/// first reload after a start without the library would.
+const COMPILED_IN: &[&str] = &["lang_hooks_process_argv"];
 
 /// The build cache's kind for hook libraries.
 const LIB_KIND: &str = "stdhooklib";
@@ -168,7 +176,7 @@ impl Finder {
     /// The objects of the modules that qualify (module docs), and their library's key.
     pub(super) fn qualifying(&self) -> Result<(Modules, Key), String> {
         let mut modules: Vec<&'static str> = (HOOKS.iter())
-            .filter(|h| h.prebuilt)
+            .filter(|h| h.prebuilt && !COMPILED_IN.contains(&h.module_entry))
             .map(|h| h.module_entry)
             .collect();
         modules.sort_unstable();
