@@ -12,7 +12,6 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -106,7 +105,6 @@ async function main() {
 /// (`blocks=A/F` with A = F), with one worker and several.
 #[test]
 fn a_socket_program_frees_every_block_it_counted() {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "churn", CHURN, None);
     for threads in ["1", "4"] {
@@ -139,7 +137,6 @@ fn a_closed_sockets_poll_completion_never_reaches_its_next_source() {
     if !cfg!(windows) {
         return;
     }
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     for deregisters in [true, false] {
         let std_copy = dir.path().join(format!("std_{deregisters}"));

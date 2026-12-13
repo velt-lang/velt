@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn write(root: &Path, rel: &str, text: &str) {
@@ -132,7 +131,6 @@ fn upstream(root: &Path, greeting: &str) -> PathBuf {
 
 #[test]
 fn an_app_builds_against_a_package_of_a_git_monorepo() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let root = tmp.path();
     let home = root.join("home");
@@ -290,7 +288,6 @@ fn walk(dir: &Path) -> usize {
 /// `node_modules`; and the same dependency written once in a workspace for its members.
 #[test]
 fn npm_packages_come_straight_from_a_git_monorepo() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let root = tmp.path();
     let home = root.join("home");

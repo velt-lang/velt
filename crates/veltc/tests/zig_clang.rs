@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 const HELLO: &str = "function main() {\n  console.log(\"hello\");\n}\n";
@@ -69,13 +68,11 @@ fn text(bytes: &[u8]) -> String {
 
 /// `velt <args>` in `dir` with its own build cache, no `$VELT_CLANG` unless `env` sets one.
 fn velt(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Output {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd: Command = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
         .current_dir(dir)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env_remove("VELT_CLANG")
-        .env_remove("VELT_RT_LINK")
         .env_remove("VELT_STD_OBJECT");
     for (k, v) in env {
         cmd.env(k, v);
@@ -380,7 +377,6 @@ fn a_silent_network_costs_one_build_not_every_build() {
     let url = format!("http://{}", proxy.local_addr().unwrap());
     let home = dir.join("home");
     let run = |args: &[&str]| {
-        runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let mut cmd: Command = no_window::command(env!("CARGO_BIN_EXE_velt"));
         cmd.args(args)
             .current_dir(dir)
@@ -393,7 +389,6 @@ fn a_silent_network_costs_one_build_not_every_build() {
             .env_remove("no_proxy")
             .env_remove("VELT_ZIG")
             .env_remove("VELT_CLANG")
-            .env_remove("VELT_RT_LINK")
             .env_remove("VELT_STD_OBJECT");
         cmd.output().unwrap()
     };

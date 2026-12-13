@@ -5,7 +5,7 @@
 use velt_common::{Diagnostic, Span};
 
 use crate::body::FnCx;
-use crate::hir::{self, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     pub fn report_mismatch(&mut self, expected: TyId, found: &hir::Expr) {
@@ -115,7 +115,13 @@ impl FnCx<'_, '_> {
             self.cx.ty.nothing_of(expected),
         ) {
             if !have.within(want) {
-                let (x, y) = (have.word(), want.word());
+                // The nothing `want` lacks: on a `T | null | undefined` the other one.
+                let missing = match (have, want) {
+                    (Nothing::Both, Nothing::Null) => Nothing::Undefined,
+                    (Nothing::Both, Nothing::Undefined) => Nothing::Null,
+                    (h, _) => h,
+                };
+                let (x, y) = (missing.word(), want.word());
                 self.cx.error(
                     Diagnostic::error(
                         format!("type `{f}` is not assignable to type `{e}` (TypeScript's TS2322)"),

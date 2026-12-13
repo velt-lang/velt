@@ -1,0 +1,30 @@
+// A view of a class instance under `+` converts with the hint "default" (`valueOf()` first),
+// also as an optional value, a parameter, an element and an array's text; plain objects of
+// the view's type keep their own text (#4795), as in Node.
+class A {
+  x = 1;
+  toString(): string {
+    return "str" + this.x;
+  }
+  valueOf(): number {
+    return 40 + this.x;
+  }
+}
+type V = { x: number };
+function opt(flag: boolean): V | undefined {
+  return flag ? (new A() as unknown as V) : undefined;
+}
+const o = opt(true);
+const n = opt(false);
+console.log(o + "", n + "", `${o}`, `${n}`, String(o));
+const plain: V = { x: 5 };
+const u: V | undefined = plain;
+console.log(plain + "", u + "", `${plain}`, String(u));
+function show(p: V): string {
+  return `${p}|` + String(p) + "|" + (p + "");
+}
+console.log(show(new A() as unknown as V), show(plain));
+const list: V[] = [plain, new A() as unknown as V];
+console.log(list + "", `${list}`, list.join());
+const both = [o, plain];
+console.log(`${both[0]}`, both[0] + "", `${both[1]}`);

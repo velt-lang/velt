@@ -2,18 +2,135 @@
 //! and assignment blocks sema writes for `s.f++`, `++s.f` and `(s.f = v)` used as values, which
 //! run the `get` trap at most once, as in JavaScript.
 
+use std::collections::VecDeque;
+
 use velt_sema::hir::{self, TyId};
 
 use super::{cint, FnLower, Glue, Work};
 use crate::vir::{Callee, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
+    /// Is `e` a field of a proxiable type (a view or a typed proxy may hold it) whose value is a
+    /// reference to an object no proxy stands for (an array, a function with properties, a
+    /// class instance that is not proxiable)? A write into it (`c.xs[0] = 7`, `c.f.tag = "w"`)
+    /// reads the field once, through the trap on a proxy, and writes into what it read: the
+    /// one object, as in JavaScript (`place_indices` evaluates it as a root).
+    pub(super) fn proxy_field_root(&mut self, e: &hir::Expr) -> bool {
+        let hir::ExprKind::Field { base, index, .. } = &e.kind else {
+            return false;
+        };
+        let bty = self.sub(base.ty);
+        if !self.cx.proxiable(bty) || self.is_unit_field(bty, *index) {
+            return false;
+        }
+        let fty = self.sub(e.ty);
+        self.cx.ty(fty) == Ty::Ptr && !self.cx.proxiable(fty)
+    }
+
+    /// [`Self::proxy_field_root`] `e` evaluated ahead of the right-hand side (`place_indices`),
+    /// and held for the statement: the right-hand side may put another object in the field.
+    pub(super) fn proxy_root_index(&mut self, e: &hir::Expr, out: &mut VecDeque<Operand>) {
+        let v = self.expr(e);
+        let v = self.freeze(v, e.ty);
+        let ty = self.sub(e.ty);
+        if !self.dead() && self.cx.counted(ty) {
+            let held = self.copy_to_temp(v.clone(), Ty::Ptr);
+            let count = self.count_ptr(Operand::Copy(Place::local(held)), ty);
+            self.retain_of(count, ty);
+            self.own_temp(held, ty);
+        }
+        out.push_back(v);
+    }
+
+    /// The place of [`Self::proxy_field_root`] `e`, evaluated by `place_indices` or here.
+    pub(super) fn proxy_root_place(&mut self, e: &hir::Expr, pre: &mut VecDeque<Operand>) -> Place {
+        let v = match pre.pop_front() {
+            Some(v) => v,
+            None => self.expr(e),
+        };
+        let ty = self.sub(e.ty);
+        self.place_of(v, ty)
+    }
+
+    /// The value of `e`, the object a field is written of. Where only the conversions of
+    /// `Program::object_views` make views, an element of an array or tuple view (array_view.rs,
+    /// tuple_view.rs) on the way to it may be a copy of the original's: it is written back after
+    /// the assignment, as in a program without views (a `TypeError` where the original can't
+    /// hold it).
+    fn proxy_target(&mut self, e: &hir::Expr) -> Operand {
+        if self.cx.boxing.proxies_anywhere || !self.view_element(e) {
+            return self.expr(e);
+        }
+        match &e.kind {
+            hir::ExprKind::Field { base, index, .. } if self.reads_proxy(base, *index) => {
+                let bty = self.sub(base.ty);
+                let v = self.proxy_target(base);
+                let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
+                if self.dead() {
+                    return super::unit();
+                }
+                Operand::Copy(self.proxy_read_at(&ptr, bty, *index))
+            }
+            hir::ExprKind::UnwrapSome(inner, _) if self.through_proxy(inner) => {
+                let (oty, ety) = (self.sub(inner.ty), self.sub(e.ty));
+                let v = self.proxy_target(inner);
+                if self.dead() {
+                    return super::unit();
+                }
+                let p = self.place_of(v, oty);
+                Operand::Copy(self.unwrapped_place(p, oty, ety))
+            }
+            hir::ExprKind::UnwrapVariant { .. } | hir::ExprKind::Downcast(_)
+                if self.through_proxy(e) =>
+            {
+                self.expr(e)
+            }
+            _ => Operand::Copy(self.place_expr_with(e, &mut VecDeque::new())),
+        }
+    }
+
+    /// Is the place `e` reached through an element of an array or tuple view?
+    fn view_element(&mut self, e: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &e.kind {
+            K::Index { base, .. } | K::Field { base, .. } => {
+                let t = self.sub(base.ty);
+                self.cx.array_view(t) || self.cx.tuple_view(t) || self.view_element(base)
+            }
+            K::UnwrapSome(x, _) | K::UnwrapVariant { expr: x, .. } | K::Downcast(x) => {
+                self.view_element(x)
+            }
+            _ => false,
+        }
+    }
+
+    /// Is field `index` of `base` read through a trap where `base` is a view?
+    fn reads_proxy(&mut self, base: &hir::Expr, index: u32) -> bool {
+        let t = self.sub(base.ty);
+        self.cx.proxiable(t) && !self.is_unit_field(t, index)
+    }
+
+    /// Is a field of the place `e` one of those?
+    fn through_proxy(&mut self, e: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &e.kind {
+            K::Field { base, index, .. } => {
+                self.reads_proxy(base, *index) || self.through_proxy(base)
+            }
+            K::Index { base: x, .. }
+            | K::UnwrapSome(x, _)
+            | K::UnwrapVariant { expr: x, .. }
+            | K::Downcast(x) => self.through_proxy(x),
+            _ => false,
+        }
+    }
+
     /// The base of a write to a field of the proxiable `bty`, held (shared) for the statement
     /// when the right-hand side `value` may write memory (and so drop the object), and always
     /// when it holds a proxy: a trap is user code, which may drop the last other reference
     /// (a `get` trap reassigning the variable `s.f += 1` read). The hold is on the cold path.
     fn proxy_hold(&mut self, base: &hir::Expr, bty: TyId, value: &hir::Expr) -> Operand {
-        let v = self.expr(base);
+        let v = self.proxy_target(base);
         if self.may_write(value) {
             let s = self.share_value(v, bty);
             let o = self.own_value(s, bty);
@@ -46,16 +163,17 @@ impl FnLower<'_, '_> {
     ) {
         let hop = self.retained_hop(base, bty);
         let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(hop)));
-        self.proxy_write_at(&ptr, bty, index, place, v);
+        self.proxy_write_at(&ptr, bty, (index, false), place, v);
     }
 
     /// Store the owned `v` into field `index` of the `bty` value at `ptr`, through the `set`
-    /// trap when it holds a proxy. `place` is the HIR target (for a presence flag).
+    /// trap when it holds a proxy. `place` is the HIR target (for a presence flag); `absent`:
+    /// `v` is `Intrinsic::FieldAbsent` (`delete s.f`), which leaves the object's field absent.
     fn proxy_write_at(
         &mut self,
         ptr: &Operand,
         bty: TyId,
-        index: u32,
+        (index, absent): (u32, bool),
         place: &hir::Expr,
         v: Operand,
     ) {
@@ -82,7 +200,19 @@ impl FnLower<'_, '_> {
             |lw| {
                 let fp = lw.proxy_hot_place(ptr, bty, index);
                 let v = Operand::Copy(Place::local(val));
+                // `delete s.f`: the field's presence flag cleared, as `store_assigned_absent`
+                // clears it where the value is no proxy's.
+                let flag = match absent {
+                    true => lw.presence_place(place, &fp),
+                    false => None,
+                };
                 lw.proxy_hot_store(place, fp, (bty, index), v, drops);
+                if let Some(fp) = flag {
+                    lw.assign(
+                        fp,
+                        Rvalue::Use(Operand::Const(crate::vir::Const::Bool(false), Ty::Bool)),
+                    );
+                }
             },
         );
     }
@@ -194,7 +324,13 @@ impl FnLower<'_, '_> {
                 self.own_value(s, fty)
             }
         };
-        self.proxy_write_at(&ptr, bty, index, place, v);
+        self.proxy_write_at(
+            &ptr,
+            bty,
+            (index, super::field_absent::is_field_absent(value)),
+            place,
+            v,
+        );
         out
     }
 
@@ -241,7 +377,7 @@ impl FnLower<'_, '_> {
             Some(false) => Operand::Copy(Place::local(self.copy_to_temp(v.clone(), fvt))),
             None => super::unit(),
         };
-        self.proxy_write_at(&ptr, bty, index, place, v);
+        self.proxy_write_at(&ptr, bty, (index, false), place, v);
         out
     }
 
@@ -292,7 +428,9 @@ impl FnLower<'_, '_> {
             {
                 return None;
             }
-            return Some(self.proxy_assign_as(place, (base, *index), rhs, true));
+            return Some(
+                self.with_view_writes(|lw| lw.proxy_assign_as(place, (base, *index), rhs, true)),
+            );
         }
         let hir::ExprKind::CompoundAssign {
             op,
@@ -323,7 +461,9 @@ impl FnLower<'_, '_> {
         {
             return None;
         }
-        Some(self.proxy_update(*op, place, (base, *index), one, Some(want_old)))
+        Some(self.with_view_writes(|lw| {
+            lw.proxy_update(*op, place, (base, *index), one, Some(want_old))
+        }))
     }
 }
 

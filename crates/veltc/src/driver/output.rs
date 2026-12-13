@@ -160,7 +160,6 @@ pub(super) fn link_stage(
         target,
         objects,
         &paths.executable,
-        opts.release,
         // Release settings strip debug info (and PDB generation on Windows).
         opts.release && !opts.debug_info,
         &native.map_err(BuildError::Failed)?,

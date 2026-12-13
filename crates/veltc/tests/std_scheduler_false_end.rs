@@ -15,7 +15,6 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 /// The spawned task runs on a worker of its own (`main` keeps worker 0 busy meanwhile) and
@@ -51,7 +50,6 @@ fn a_pending_read_line_keeps_the_program_alive() {
     if !cfg!(any(target_os = "macos", target_os = "linux", windows)) {
         return;
     }
-    runtime_support::build_native_runtime(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), SRC).unwrap();
     let exe = dir

@@ -29,7 +29,6 @@ use std::time::{Duration, Instant};
 
 mod no_window;
 mod process_tree;
-mod runtime_support;
 mod test_dir;
 mod timed_output;
 
@@ -298,7 +297,6 @@ fn package_passes(name: &str, release: bool, shard: Option<(usize, usize)>) {
         eprintln!("skipped (VELT_PACKAGES)");
         return;
     };
-    runtime_support::build_native_runtime(&root);
     let urls: &[&str] = match name {
         "postgres" => &["VELT_TEST_PG_URL"],
         "redis" => &["VELT_TEST_REDIS_URL", "VELT_TEST_REDISS_URL"],
