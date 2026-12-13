@@ -306,6 +306,13 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         }
     }
     let set = walk_units_live_set(cx);
+    let base = cx.unit_base;
+    let mut std_defs: Vec<usize> = (set.iter())
+        .filter(|d| d.0 < base)
+        .map(|d| d.0 as usize)
+        .collect();
+    std_defs.sort_unstable();
+    cx.units_walked_defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));
     set
 }

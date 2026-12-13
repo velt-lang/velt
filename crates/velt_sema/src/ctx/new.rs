@@ -30,6 +30,7 @@ impl<'m> Ctx<'m> {
             gen: Default::default(),
             export_memo: Default::default(),
             units_walked: None,
+            units_walked_defs: None,
             import_targets,
             unit_imports: Vec::new(),
             loads: None,

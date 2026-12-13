@@ -595,6 +595,10 @@ pub(crate) struct Ctx<'m> {
     /// (`body::lazy_std::units_live_set`): the next walk goes on from it over the definitions
     /// added since, instead of walking again from the roots.
     pub units_walked: Option<crate::body::lazy_std::UnitsWalked>,
+    /// The std definitions of the last units walk's set (`Lazy::units_live_memo`), in order, with
+    /// that memo's sizes and set length: the passes over every definition that ask
+    /// `lazy_std::walked` read this list instead of asking the set of each definition.
+    pub units_walked_defs: Option<((usize, usize, usize), Vec<usize>)>,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,
