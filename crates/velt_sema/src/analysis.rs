@@ -222,6 +222,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("undefined_args::check_instantiations", || {
         undefined_args::check_instantiations(cx)
     });
+    timings::pass("ownership::check_leases", || ownership::check_leases(cx));
     timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
     timings::pass("ownership::validate_moves", || {
         ownership::validate_moves(cx)
