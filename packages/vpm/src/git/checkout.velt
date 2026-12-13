@@ -15,10 +15,11 @@ import { pid } from "velt/process";
 import { isDirectory } from "../files/kind";
 import { Locations } from "../registry/locations";
 import { VpmError } from "../vpm_error";
+import { AskingFailed } from "./asking_failed";
 import { GitSpec, isCommit } from "./git_spec";
 import { Listing } from "./listing";
 import { git } from "./run_git";
-import { AskingFailed, ScratchRepo } from "./scratch_repo";
+import { ScratchRepo } from "./scratch_repo";
 import { SparseFiles } from "./sparse";
 import { checkLinks, isLink } from "./tree";
 
