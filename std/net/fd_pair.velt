@@ -4,8 +4,9 @@
 // `EPIPE` (std/lang/hooks/sched_io_write.velt `sendSome`): what a `socketpair` does, and what
 // Windows' loopback TCP, which takes a send after the peer's close, would not. An end closed
 // while its bytes still go out stays the other's peer until they are out (`relink`), so the
-// other's close fails them on every OS: macOS's kqueue reports nothing to a `socketpair` end
-// whose peer went while its buffer was full.
+// other's close fails them on every OS: the OS need not report anything to a `socketpair` end
+// whose peer went while its buffer was full (macOS's kqueue doesn't, nor did a Linux 6.18 run),
+// and its pending write would wait for ever.
 
 import * as r from "#reactor";
 import * as io from "velt/lang/hooks/sched_io";
@@ -57,10 +58,10 @@ export function peerGone(h: u64): void {
 /**
  * `streamPair` end `old` closed with bytes still to send, its source now reached by handle `left`
  * (0: nothing left to send): the other end `peer` keeps `left` as its peer, so its close or abort
- * fails those bytes (`peerGone`); a `peer` closed already does so now. The handle dies when the
- * source is freed, once the bytes are out. Called with no lock held, as `peerGone`; a `peer`
- * closing or aborting at once reads its peer under the hold of its lock that closes or aborts it,
- * so it sees `left`, or this finds it closed or aborted.
+ * fails those bytes (`peerGone`); a `peer` closed or aborted already does so now. The handle
+ * dies when the source is freed, once the bytes are out. Called with no lock held, as
+ * `peerGone`; a `peer` closing or aborting at once reads its peer under the hold of its lock that
+ * closes or aborts it, so it sees `left`, or this finds it closed or aborted.
  */
 export function relink(peer: u64, old: u64, left: u64): void {
   if (left === 0) {
@@ -72,7 +73,9 @@ export function relink(peer: u64, old: u64, left: u64): void {
     peerGone(left);
     return;
   }
-  // An aborted peer read its peer under the same hold of its lock as it set `F_ABORTED`.
+  // An aborted peer read its peer under the same hold of its lock as it set `F_ABORTED`. A peer
+  // that is a closed end has nothing left to send here: this end's `peerGone` just failed its
+  // bytes, and an end whose peer went buffers no more (`F_PEER_GONE`).
   const aborted = (m.ld32(p + io.S_FLAGS) & io.F_ABORTED) !== 0;
   if (!aborted && (m.ld(p + io.S_PEER) as u64) === old) {
     m.st(p + io.S_PEER, left as usize);
