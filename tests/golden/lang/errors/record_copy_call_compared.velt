@@ -1,0 +1,13 @@
+// A callee that compares its parameter by identity sees the copy, which is another record than
+// the original it was given before (Node prints true: one record).
+interface Meta {
+  name?: string;
+  [key: string]: string | undefined;
+}
+let seen: unknown = null;
+function same(obj: Record<string, string | boolean | undefined>): boolean {
+  return obj === seen;
+}
+const m: Meta = { name: "a" };
+seen = m;
+console.log(same(m));

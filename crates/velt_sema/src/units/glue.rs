@@ -4,8 +4,9 @@
 //! program, which throws when the program's do (`throws::any_calls`). std's unit is checked before any of
 //! those classes is known, so its copies dispatch over std's alone; the check of the program
 //! checks the ones its code reaches again, over every class, as a whole-program check has them
-//! (#2943). So are std's functions that do what they do because a program may have `Proxy`, in a
-//! program that doesn't load it. The unit keeps their source for it ([`sources`]), which it keeps of no other body.
+//! (#2943). So are std's functions that do what they do because a program may have `Proxy` where
+//! the program's answer is not the one std's stage checked them with: std's unit has most as a
+//! program without `Proxy` does, as most are (`FnCx::uses_proxy`). The unit keeps their source for it ([`sources`]), which it keeps of no other body.
 
 use rustc_hash::FxHashSet;
 
@@ -31,10 +32,20 @@ pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
 /// the program (the definitions from `app` on) are checked. A body checked here may reach
 /// others.
 pub(super) fn check(cx: &mut Ctx, app: u32) {
-    let proxy = cx.loads_adt("Proxy");
+    check_from(cx, app, true);
+}
+
+/// [`check`]; `again`: a body checked already is checked again when the walk loads more std
+/// modules (the dispatches are over the classes of those), else only the bodies the walk
+/// reaches anew are. Whether any was checked.
+fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
+    let proxy: Vec<DefId> = (cx.unit_sums.proxy_bodies.iter())
+        .copied()
+        .filter(|&d| proxy_differs(cx, d))
+        .collect();
     let mut glue: Vec<DefId> = (cx.glue_bodies.iter())
         .chain(&cx.fn_sites.seeds.std_catches)
-        .chain(cx.unit_sums.proxy_bodies.iter().filter(|_| !proxy))
+        .chain(&proxy)
         .copied()
         .filter(|d| d.0 < app)
         .collect();
@@ -42,9 +53,10 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
     // The std modules the program loaded when the bodies checked so far were: a dispatch is
     // over the classes of those.
     let mut loaded = vec![];
+    let mut any = false;
     loop {
         let live = crate::body::lazy_std::units_live_set(cx);
-        if cx.lazy.units_loaded_memo != loaded {
+        if again && cx.lazy.units_loaded_memo != loaded {
             loaded = cx.lazy.units_loaded_memo.clone();
             cx.unit_glue.clear();
         }
@@ -52,8 +64,9 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
             .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
             .collect();
         if reached.is_empty() {
-            return;
+            return any;
         }
+        any = true;
         for d in reached {
             check_again(cx, d);
         }
@@ -62,12 +75,34 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
     }
 }
 
+/// [`check`] again once the generated phase has bound the instances of generated functions
+/// (`generated::phase`): std's bodies the program reaches only through an instance's body (the
+/// program's `deepEqual` calling std's generated `equalDynamic`) are live only then, as a
+/// whole-program check reaches them only from the generated code it checks. Then what the bodies
+/// checked here refer to, as `body::check_generated` does.
+pub(crate) fn after_generated(cx: &mut Ctx) {
+    if !cx.units || cx.units_stage == super::Stage::Std {
+        return;
+    }
+    // A whole-program check checks a std body once, when its walk first reaches it: the ones
+    // [`check`] checked are not checked again for the modules the instances load.
+    if check_from(cx, cx.unit_base, false) {
+        crate::body::lazy_std::reach(cx);
+        crate::body::returns::check_deferred(cx);
+    }
+}
+
 /// Check std's body `d`, the program's glue, for the program. The closures its last check made
 /// are made again in the same definitions, under the same names, as one check of a
 /// whole-program build makes them: new ones would leave the earlier ones behind, of the
 /// program's unit but made by no body (a closure the local-async check then finds no literal
 /// of, and takes as reached from anywhere).
+/// `VELT_UNITS_GLUE_TRACE`: each such body by name.
 fn check_again(cx: &mut Ctx, d: DefId) {
+    if std::env::var_os("VELT_UNITS_GLUE_TRACE").is_some() {
+        let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
+        eprintln!("velt-units: glue checked again: {name}");
+    }
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
     let old = closures_of(cx, d);
@@ -128,8 +163,19 @@ pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
         && !cx.unit_glue.contains(&d)
         && (cx.glue_bodies.contains(&d)
             || cx.fn_sites.seeds.std_catches.contains(&d)
-            || (cx.unit_sums.proxy_bodies.contains(&d) && !cx.loads_adt("Proxy")))
+            || (cx.unit_sums.proxy_bodies.contains(&d) && proxy_differs(cx, d)))
     {
         check_again(cx, d);
     }
+}
+
+/// Did std's stage check body `d`, which asked whether the program has `Proxy`, with another
+/// answer than this program's (`FnCx::uses_proxy`, `proxy_in_std_stage`)?
+fn proxy_differs(cx: &Ctx, d: DefId) -> bool {
+    let module = cx.try_fn(d).map(|f| f.module);
+    let path = module
+        .and_then(|m| cx.modules.get(m))
+        .map(|m| m.path.as_str());
+    let std_stage = path.is_some_and(crate::body::expr::proxy::proxy_in_std_stage);
+    cx.loads_adt("Proxy") != std_stage
 }

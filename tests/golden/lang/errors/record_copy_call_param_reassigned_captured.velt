@@ -1,0 +1,24 @@
+// A record copy passed to a parameter the callee only reads is still a copy the program can
+// tell from the original when a closure in the callee assigns the function parameter it
+// captures before the callee calls it, and the function assigned writes the original (Node
+// prints "bumped bumped").
+interface Meta {
+  name?: string;
+  [key: string]: string | undefined;
+}
+const m: Meta = { name: "a" };
+const G: any = m;
+function bump(): void {
+  G.name = "bumped";
+}
+function run(f: () => void): void {
+  f();
+}
+function show(obj: Record<string, string | boolean | undefined>, cb: () => void): string {
+  run(() => {
+    cb = bump;
+  });
+  cb();
+  return String(obj["name"]);
+}
+console.log(show(m, () => {}), m.name);
