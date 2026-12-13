@@ -80,6 +80,7 @@ mod fn_hiding;
 mod fn_types;
 mod freezable;
 mod fresh_returns;
+mod frozen_reach;
 pub mod generated;
 mod generating;
 mod generic_arrows;
