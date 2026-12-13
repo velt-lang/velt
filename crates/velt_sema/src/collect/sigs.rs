@@ -124,7 +124,10 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
             true => cx.resolve_type(&crate::weak_types::without_weak(&p.ty), env),
             false => cx.resolve_type(&p.ty, env),
         };
-        if p.rest && !rest_param_type(cx, p.ty.span, ty) {
+        // A rest parameter typed by a type parameter (`...xs: S` with `S extends unknown[]`):
+        // the tuple of the arguments a call passes (`body::expr::args`).
+        let param_rest = p.rest && matches!(cx.ty.kind(ty), TyKind::Param(_));
+        if p.rest && !param_rest && !rest_param_type(cx, p.ty.span, ty) {
             ty = cx.ty.error;
         }
         if out.iter().any(|q| q.name == p.name.name) {

@@ -80,10 +80,7 @@ impl Ctx<'_> {
                 let e = self.resolve_type(e, env);
                 self.ty.array(e)
             }
-            ast::TypeExprKind::Tuple(ts) => {
-                let ts = ts.iter().map(|t| self.resolve_type(t, env)).collect();
-                self.ty.intern(TyKind::Tuple(ts))
-            }
+            ast::TypeExprKind::Tuple(ts) => self.resolve_tuple(ts, env),
             ast::TypeExprKind::Function { .. } => self.resolve_function_type(t, env),
             ast::TypeExprKind::TupleRest(_) => {
                 self.error(
