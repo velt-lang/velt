@@ -10,10 +10,17 @@
 // Everything in vpm takes a `Locations`, so a test uses directories of its own and never asks the
 // public registry.
 
-import { Version } from "registry-core";
+import { Manifest, Version } from "registry-core";
 import { join } from "velt/path";
 import { fromHost } from "../files/paths";
+import { manifestAt } from "../manifest/manifest_at";
 import { VpmError } from "../vpm_error";
+import {
+  findPackageRoot,
+  findWorkspaceRoot,
+  workspaceFileAt,
+  workspaceListing,
+} from "../workspace/find";
 import { packageNames } from "./registry_dir";
 
 /** The public registry: where packages come from and go to when nothing names another one. */
@@ -99,6 +106,28 @@ export class Locations {
       loc.remoteIsDefault = false;
     }
     return loc;
+  }
+
+  /**
+   * These locations with the registry of the package at `root`: its workspace's when one lists it as a
+   * member, else its own.
+   */
+  forPackage(root: string, manifest: Manifest): Locations throws VpmError {
+    return this.withRegistry(workspaceListing(root)?.registry ?? manifest.registry);
+  }
+
+  /**
+   * These locations with the registry of the package around the directory `dir`, else of the workspace
+   * around it: every command asks this, so a member of a private workspace never asks the public
+   * registry.
+   */
+  forDir(dir: string): Locations throws VpmError {
+    const root = findPackageRoot(dir);
+    if (root != null) {
+      return this.forPackage(root, manifestAt(root));
+    }
+    const workspace = findWorkspaceRoot(dir);
+    return this.withRegistry(workspace == null ? null : workspaceFileAt(workspace).file.registry);
   }
 
   /** The same directories as a directory registry: what a registry server does with its own. */

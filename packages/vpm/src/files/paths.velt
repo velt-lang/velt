@@ -5,6 +5,7 @@
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { cwd } from "velt/process";
+import { VpmError } from "../vpm_error";
 
 /** The anchor of a path, which `..` can't leave, and the names after it. */
 type Parts = { root: string; names: string[] };
@@ -78,8 +79,15 @@ export function normalize(path: string, windows: bool = platform() == "win32"): 
 }
 
 /** `path` made absolute against the working directory, and normalized. */
-export function absolute(path: string): string {
-  return isAbsolute(path) ? normalize(path) : normalize(join(fromHost(cwd()), path));
+export function absolute(path: string): string throws VpmError {
+  if (isAbsolute(path)) {
+    return normalize(path);
+  }
+  try {
+    return normalize(join(fromHost(cwd()), path));
+  } catch (e) {
+    throw new VpmError(`cannot find the working directory: ${(e as Error).message}`);
+  }
 }
 
 /** The directory `path` is in, or null for a root (and for a relative path of one name). */

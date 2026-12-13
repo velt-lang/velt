@@ -56,6 +56,9 @@ export { readWorkspaceFile, WORKSPACE_FILE, WorkspaceFile } from "./manifest/wor
 export { Variant } from "./manifest/variant";
 export { ManifestError } from "./manifest/manifest_error";
 export { readManifest } from "./manifest/decode";
+export { Data, DataKind } from "./manifest/data";
+export { Span } from "./manifest/span";
+export { parseData, parseManifest, WORKSPACE_SHAPE } from "./manifest/parser";
 export { readPackageArchive } from "./package_archive";
 export { AuthProvider } from "./stores/auth_provider";
 export { BlobStore } from "./stores/blob_store";
@@ -86,6 +89,7 @@ export { PackageIndex } from "./server/package_index";
 export { Registry } from "./server/registry";
 export { RegistryLimits } from "./server/registry_limits";
 export { RegistryStores } from "./server/registry_stores";
+export { rankPackages, searchJson } from "./server/search";
 export { reservationKeys } from "./server/reserved";
 export { MemoryBlobStore } from "./memory/memory_blob_store";
 export { MemoryMetadataDb } from "./memory/memory_metadata_db";

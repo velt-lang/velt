@@ -1,0 +1,256 @@
+// A registry server as its client uses it: what is asked, what its refusals become, where a token
+// goes, and that nothing invalid is asked at all.
+
+import { IndexEntry, SearchEntry } from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { join } from "velt/path";
+import { removeEnv, setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { Credentials, login } from "../../src/registry/credentials";
+import { readIndex, search, yank } from "../../src/registry/client";
+import { DEFAULT_REGISTRY, Locations } from "../../src/registry/locations";
+import { publish } from "../../src/registry/publish";
+import { DENY_DEFAULT_VAR, RemoteRegistry } from "../../src/registry/remote_registry";
+import { Unreachable } from "../../src/registry/unreachable";
+import { HttpLimits } from "../../src/http/limits";
+import { tempDir } from "../extract/_archives";
+import { says, wire } from "../http/_server";
+import { fails, makePackage, plainEnv } from "./_packages";
+import { RegistryServer } from "./_server";
+
+/** Locations of the server at `url` with a `$VELT_HOME` of their own. */
+function at(url: string): Locations {
+  plainEnv();
+  const home = tempDir();
+  setEnv("VELT_HOME", home);
+  return Locations.fromValues(home, url);
+}
+
+describe("a registry server", () => {
+  it("is published to, read, searched and yanked from", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(`${server.url}/`);
+    const dir = makePackage("lib", "1.0.0", `description: "a \\"lib\\"", keywords: ["k"]`);
+    expect(await readIndex(loc, "lib")).toBe(null);
+    const entry = await publish(dir, loc);
+    const index = await readIndex(loc, "lib");
+    expect(index?.versions.map((e: IndexEntry): string => e.checksum) ?? []).toEqual([
+      entry.checksum,
+    ]);
+    expect(index?.versions[0].description).toBe(`a "lib"`);
+    expect(await fails(() => publish(dir, loc))).toBe(
+      "`lib` 1.0.0 is already published (bump `version` in package.velt)",
+    );
+    const found = await search(loc, "a lib&k");
+    expect(found.length).toBe(0);
+    const hits = await search(loc, "LIB k");
+    expect(hits.map((h: SearchEntry): string => `${h.name} ${h.entry.version}`)).toEqual([
+      "lib 1.0.0",
+    ]);
+    expect(hits[0].entry.keywords).toEqual(["k"]);
+    await yank(loc, "lib", "1.0.0", true);
+    expect((await readIndex(loc, "lib"))?.versions[0].yanked).toBe(true);
+    await yank(loc, "lib", "1.0.0", false);
+    expect((await readIndex(loc, "lib"))?.versions[0].yanked).toBe(false);
+    expect(server.log.slice(-5)).toEqual([
+      "GET /api/v1/search?q=LIB%20k",
+      "PUT /api/v1/lib/1.0.0/yank",
+      "GET /api/v1/lib/index",
+      "DELETE /api/v1/lib/1.0.0/yank",
+      "GET /api/v1/lib/index",
+    ]);
+    server.close();
+  });
+
+  it("gets the user's token with a write, and only then", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url);
+    const alice = server.user("alice");
+    const dir = makePackage("lib", "1.0.0");
+    const refused = await fails(() => publish(dir, loc));
+    expect(refused).toContain(`registry ${server.url} refused the request (`);
+    expect(refused).toContain(
+      `sign in with \`velt login ${server.url}\` (or set $VELT_REGISTRY_TOKEN)`,
+    );
+    login(join(loc.cache, "../credentials.json"), server.url, alice);
+    server.log = [];
+    server.tokens = [];
+    await publish(dir, loc);
+    expect(server.log).toEqual(["GET /api/v1/lib/index", "PUT /api/v1/lib/1.0.0"]);
+    expect(server.tokens).toEqual(["", `Bearer ${alice}`]);
+    server.close();
+  });
+
+  it("lists and changes owners of packages and scopes", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url);
+    setEnv("VELT_REGISTRY_TOKEN", server.user("alice"));
+    server.user("bob");
+    const r = new RemoteRegistry(server.url);
+    await publish(makePackage("lib", "1.0.0"), loc);
+    await publish(makePackage("@acme/lib", "1.0.0"), loc);
+    expect(await r.owners("lib")).toEqual(["alice"]);
+    await r.setOwner("lib", "bob", true);
+    expect(await r.owners("lib")).toEqual(["alice", "bob"]);
+    await r.setOwner("lib", "bob", false);
+    expect(await r.owners("lib")).toEqual(["alice"]);
+    expect(await r.scopeOwners("acme")).toEqual(["alice"]);
+    await r.setScopeOwner("acme", "bob", true);
+    expect(await r.scopeOwners("acme")).toEqual(["alice", "bob"]);
+    await r.setScopeOwner("acme", "bob", false);
+    expect(await fails(() => r.owners("nope"))).toBe(
+      `\`nope\` is not in the registry ${server.url}`,
+    );
+    expect(await fails(() => r.scopeOwners("nope"))).toBe(
+      `no package in the registry ${server.url} has claimed \`@nope\``,
+    );
+    server.canned.set("PUT /api/v1/lib/owners/carol", {
+      status: 403,
+      type: "text/plain",
+      body: utf8Encode("not an owner\n"),
+    });
+    expect(await fails(() => r.setOwner("lib", "carol", true))).toBe(
+      `registry ${server.url}: 403: not an owner`,
+    );
+    removeEnv("VELT_REGISTRY_TOKEN");
+    server.close();
+  });
+
+  it("is never asked about a name that isn't one", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url);
+    const r = new RemoteRegistry(server.url);
+    expect((await fails(() => r.index("../x"))) == "").toBe(false);
+    expect((await fails(() => r.archive("../x", "1.0.0"))) == "").toBe(false);
+    expect((await fails(() => r.nativeArchive("../x", "1.0.0", "t"))) == "").toBe(false);
+    expect((await fails(() => r.publish("../x", "1.0.0", "s", []))) == "").toBe(false);
+    expect((await fails(() => r.publishNative("../x", "1.0.0", "t", "s", []))) == "").toBe(false);
+    expect((await fails(() => r.publishReadme("../x", "1.0.0", ""))) == "").toBe(false);
+    expect((await fails(() => r.yank("../x", "1.0.0", true))) == "").toBe(false);
+    expect((await fails(() => r.owners("../x"))) == "").toBe(false);
+    expect((await fails(() => r.setOwner("../x", "bob", true))) == "").toBe(false);
+    expect((await fails(() => r.setOwner("lib", "../x", true))) == "").toBe(false);
+    expect((await fails(() => r.scopeOwners("Acme"))) == "").toBe(false);
+    expect((await fails(() => r.setScopeOwner("acme/x", "bob", true))) == "").toBe(false);
+    expect((await fails(() => r.setScopeOwner("acme", "../x", true))) == "").toBe(false);
+    expect((await fails(() => yank(loc, "../x", "1.0.0", true))) == "").toBe(false);
+    expect(await fails(() => yank(loc, "lib", "../x", true))).toContain("`../x` is not a version");
+    expect(server.log).toEqual([]);
+    server.close();
+  });
+
+  it("revokes a token, or says it can't", async () => {
+    const server = await RegistryServer.start();
+    at(server.url);
+    const r = new RemoteRegistry(server.url);
+    const answer = async (status: i32): Promise<string, Error> => {
+      server.canned.set("DELETE /api/v1/token", {
+        status,
+        type: "text/plain",
+        body: utf8Encode("why"),
+      });
+      return await r.revokeToken("good");
+    };
+    expect(await answer(200)).toBe("revoked");
+    expect(await answer(401)).toBe("not-valid");
+    expect(await answer(404)).toBe("unsupported");
+    expect(await answer(405)).toBe("unsupported");
+    expect(await fails(() => answer(500))).toBe(`registry ${server.url}: 500: why`);
+    expect(server.tokens).toEqual(new Array<string>(5).fill("Bearer good"));
+    server.close();
+    // Refused by the rule, before any connection.
+    expect(
+      await fails(() => new RemoteRegistry("http://registry.example.com").revokeToken("good")),
+    ).toContain("refusing to send the token to http://registry.example.com");
+  });
+
+  it("takes a README, or is told apart when it can't", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url);
+    const r = new RemoteRegistry(server.url);
+    await publish(makePackage("lib", "1.0.0"), loc);
+    expect(await r.publishReadme("lib", "1.0.0", "# lib é\n")).toBe(true);
+    expect(server.log[server.log.length - 1]).toBe("PUT /api/v1/lib/1.0.0/readme");
+    for (const status of [404 as i32, 405 as i32]) {
+      server.canned.set("PUT /api/v1/lib/1.0.0/readme", { status, type: "", body: [] });
+      expect(await r.publishReadme("lib", "1.0.0", "x")).toBe(false);
+    }
+    server.canned.set("PUT /api/v1/lib/1.0.0/readme", {
+      status: 413,
+      type: "",
+      body: utf8Encode("the upload is larger than 8 bytes"),
+    });
+    expect(await fails(() => r.publishReadme("lib", "1.0.0", "x"))).toBe(
+      `registry ${server.url}: 413: the upload is larger than 8 bytes`,
+    );
+    server.close();
+  });
+
+  it("may answer with something that isn't an index", async () => {
+    const server = await RegistryServer.start();
+    at(server.url);
+    const r = new RemoteRegistry(server.url);
+    const answer = async (status: i32, type: string, body: string): Promise<string> => {
+      server.canned.set("GET /api/v1/lib/index", { status, type, body: utf8Encode(body) });
+      return await fails(() => r.index("lib"));
+    };
+    expect(await answer(200, "application/TOML; charset=utf-8", "[[version]]")).toBe(
+      `registry ${server.url} answered with an \`index.toml\` for \`lib\` (an older \`velt registry serve\`): upgrade the server, which now serves \`index.json\``,
+    );
+    expect(await answer(200, "application/json", "{")).toContain(
+      `invalid registry index \`${server.url} (lib)\`: `,
+    );
+    expect(await answer(503, "text/plain", "busy\n")).toBe(
+      `registry ${server.url}: 503 for \`lib\`: busy`,
+    );
+    server.close();
+  });
+});
+
+describe("a registry that doesn't answer", () => {
+  it("is told apart from an answer that can't be read", async () => {
+    plainEnv();
+    const server = await wire([
+      says(`HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n${"x".repeat(1000)}`),
+      says("HTTP/1.1 200 OK\r\nno colon here\r\n\r\n"),
+    ]);
+    const limits: HttpLimits = { idle: 5_000, total: 5_000, maxBody: 100 };
+    const url = `http://${server.authority}`;
+    const kind = async (of: string): Promise<string> => {
+      try {
+        await new RemoteRegistry(of, limits).index("lib");
+        return "";
+      } catch (e) {
+        return `${e instanceof Unreachable}: ${e.message}`;
+      }
+    };
+    expect(await kind(url)).toContain(
+      `false: the registry ${url} sent an index for \`lib\` that can't be read: `,
+    );
+    expect(await kind(url)).toContain(
+      `false: the registry ${url} sent an index for \`lib\` that can't be read: `,
+    );
+    server.close();
+    // Nothing listens on port 1.
+    expect(await kind("http://127.0.0.1:1")).toContain(
+      "true: cannot reach the registry http://127.0.0.1:1 to read the index of `lib`: ",
+    );
+  });
+});
+
+describe("the public registry", () => {
+  it("isn't asked while $VELT_DENY_DEFAULT_REGISTRY is set", async () => {
+    plainEnv();
+    setEnv(DENY_DEFAULT_VAR, "1");
+    const refusal = `refusing to ask ${DEFAULT_REGISTRY}: $VELT_DENY_DEFAULT_REGISTRY is set`;
+    for (const url of [DEFAULT_REGISTRY, `${DEFAULT_REGISTRY}/`]) {
+      const r = new RemoteRegistry(url);
+      expect(await fails(() => r.index("json"))).toContain(refusal);
+      expect(await fails(() => r.search("json"))).toContain(refusal);
+      expect(await fails(() => r.archive("json", "1.0.0"))).toContain(refusal);
+    }
+    // Another registry is asked (and nothing listens there).
+    const other = await fails(() => new RemoteRegistry("http://127.0.0.1:1").index("json"));
+    expect(other).toContain("cannot reach the registry");
+  });
+});
