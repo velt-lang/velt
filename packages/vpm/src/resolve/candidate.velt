@@ -6,7 +6,7 @@ import { realpathSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { isFile } from "../files/kind";
-import { relative } from "../files/paths";
+import { fromHost, relative } from "../files/paths";
 import { checkout, linkWarnings, resolveRef } from "../git/checkout";
 import { GitSpec } from "../git/git_spec";
 import { treeChecksum } from "../git/tree";
@@ -38,8 +38,9 @@ export type Fetched = { candidate: Candidate; warnings: string[] };
  */
 function inside(dir: string, root: string): bool {
   try {
-    const real = realpathSync(dir);
-    const top = realpathSync(root);
+    // With `/` on Windows too, where the system's answer has `\`.
+    const real = fromHost(realpathSync(dir));
+    const top = fromHost(realpathSync(root));
     return real == top || real.startsWith(`${top}/`);
   } catch (e) {
     return true;
