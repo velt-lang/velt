@@ -43,6 +43,9 @@ pub(crate) struct Rewritten {
     /// The span of every signature (and of its body's statements) with the span of its name:
     /// an error there is TS2394, reported at the name.
     pub sig_spans: FxHashMap<Span, Span>,
+    /// The signatures that TypeScript may accept only because it compares them with their
+    /// implementation with the type parameters as `any` (`crate::overload_erasure`).
+    pub generic_sigs: FxHashSet<Span>,
     /// Names of overloaded methods (a method call with one of them may need resolving).
     pub methods: FxHashSet<String>,
     /// The names among them of std's; `None` when std has no overloads at all.
@@ -65,6 +68,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
     let mut out = Rewritten {
         modules: vec![],
         sig_spans: FxHashMap::default(),
+        generic_sigs: FxHashSet::default(),
         methods: FxHashSet::default(),
         std_methods: None,
         adapted: FxHashSet::default(),
@@ -93,6 +97,9 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
                 ast::ItemKind::Function(f) if !f.overloads.is_empty() => {
                     for (k, sig) in std::mem::take(&mut f.overloads).into_iter().enumerate() {
                         out.sig_spans.insert(sig.span, sig.name.span);
+                        if crate::overload_erasure::erasure_fits(&sig, &f.sig) {
+                            out.generic_sigs.insert(sig.name.span);
+                        }
                         note_adapted(&mut out, &sig, &f.sig);
                         let decl = signature_fn(sig, k, &f.sig.name.name, false, &f.sig);
                         items.push(ast::Item {
@@ -318,6 +325,9 @@ fn methods(
             .enumerate()
         {
             out.sig_spans.insert(sig.span, sig.name.span);
+            if crate::overload_erasure::erasure_fits(&sig, &m.decl.sig) {
+                out.generic_sigs.insert(sig.name.span);
+            }
             note_adapted(out, &sig, &m.decl.sig);
             let is_override =
                 m.is_override && base_has_signature(classes, base.as_deref(), &name, k);
@@ -612,8 +622,14 @@ pub(crate) fn same_type(a: &ast::TypeExpr, b: &ast::TypeExpr) -> bool {
 }
 
 /// Errors reported in a signature's body: the signature doesn't fit the implementation
-/// (TypeScript's TS2394), with what didn't fit as a note; one per signature, the first.
-pub(crate) fn report_misfits(diags: &mut Vec<Diagnostic>, sig_spans: &FxHashMap<Span, Span>) {
+/// (TypeScript's TS2394), with what didn't fit as a note; one per signature, the first. A type
+/// mismatch in a signature with type parameters (`generic`, by name span) also says why
+/// TypeScript may accept it: it compares the two with their type parameters as `any`.
+pub(crate) fn report_misfits(
+    diags: &mut Vec<Diagnostic>,
+    sig_spans: &FxHashMap<Span, Span>,
+    generic: &FxHashSet<Span>,
+) {
     let mut reported = FxHashSet::default();
     diags.retain(|d| {
         let at = d.labels.first().map(|l| l.span);
@@ -632,7 +648,16 @@ pub(crate) fn report_misfits(diags: &mut Vec<Diagnostic>, sig_spans: &FxHashMap<
             "this overload signature is not compatible with its implementation signature"
                 .to_string(),
         );
+        let mismatch = what == "mismatched types"
+            || what.contains("is not assignable")
+            || what.contains("does not satisfy the constraint");
         d.notes.insert(0, what);
+        if mismatch && generic.contains(&name) {
+            d.notes.push(
+                "TypeScript compares a signature with its implementation with their type parameters as `any`, so it may accept this; Velt passes the signature's arguments to the implementation, so each must convert to the implementation's parameter type"
+                    .to_string(),
+            );
+        }
     }
 }
 
