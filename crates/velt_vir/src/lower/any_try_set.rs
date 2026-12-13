@@ -11,7 +11,9 @@
 //!   `readonly` field answers `ST_KIND`: the view becomes the copy that takes it
 //!   (std/lang/hooks/any_record.velt, module docs);
 //! - a key the shape has no member for answers `ST_ABSENT`: std stops with Node's `TypeError`
-//!   for an object that takes no new keys (#4472).
+//!   for an object that takes no new keys (#4472);
+//! - a field of a frozen object (a freezable type's mark, frozen_mark.rs) answers
+//!   `ST_FROZEN_FIELD`: the view's write site throws Node's `TypeError` (record_view.rs).
 //!
 //! A record takes a value of its own type under any key the same way; another source (an array,
 //! a proxy) answers `ST_UNSUPPORTED`, and std decides. `*v` is the caller's unless the answer is
@@ -36,6 +38,9 @@ pub(super) const ST_KIND: i128 = 4;
 pub(super) const ST_SLOW: i128 = 5;
 /// A key the shape has no member for: std stops (module docs).
 pub(super) const ST_ABSENT: i128 = 6;
+/// A field of a frozen object (`Object.freeze`, #2623): not written; the view's write site throws
+/// Node's `TypeError` (record_view.rs).
+pub(super) const ST_FROZEN_FIELD: i128 = 7;
 
 impl FnLower<'_, '_> {
     /// The body of `Glue::AnyTrySet` for `ty` (module docs).
@@ -80,12 +85,17 @@ impl FnLower<'_, '_> {
             .collect();
         let fields = self.member_fields(d);
         let vp = self.any_value_place(data, ty);
+        // A frozen object's fields are not written (`ST_FROZEN_FIELD`); its setters still run.
+        let frozen = self.frozen_test(&vp, ty);
         for (i, name) in fields.iter().enumerate() {
             if name.starts_with('#') {
                 continue;
             }
             let next = self.on_key(key, name);
             let i = i as u32;
+            if !readonly.contains(name) {
+                self.unless_frozen(&frozen, |s| s.ret_status(ST_FROZEN_FIELD));
+            }
             if readonly.contains(name) {
                 self.ret_status(ST_KIND);
             } else if self.cx.cell_field(ty, i).is_some() || self.cx.weak_field(ty, i).is_some() {
