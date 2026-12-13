@@ -1,0 +1,190 @@
+//! Views of objects (`Ctx::field_views`, #4705, #4709): an object cast to an object type of
+//! another layout through `unknown` or `any` is a view of that object where the pair of types
+//! is one a view works for (`crate::view_refusal`). Only casts and the getters of interface
+//! fields make views ([`Views::casts`], [`Views::getters`]).
+//!
+//! Which pairs are accepted is known once every body is checked, and a program with views is
+//! checked differently (a value that may be a view takes the typed proxy paths,
+//! `FnCx::program_makes_proxies`: `Object.keys`, `for...in` and `in` of a view ask the object it
+//! views), with `Proxy` loaded, so it is checked again then (`Ctx::views_changed`,
+//! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
+//! is without views, down to the std modules it loads.
+
+use velt_common::Span;
+
+use crate::body::FnCx;
+use crate::ctx::Ctx;
+use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
+
+/// The global module that declares `Proxy`.
+pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
+
+/// What decides whether conversions make views (`ObjectImpls::views`).
+#[derive(Clone, Default)]
+pub(crate) struct Views {
+    /// The object types dynamic values are cast to (`FnCx::note_view_cast`).
+    pub targets: Vec<TyId>,
+    /// A cast's type mentions type parameters (`u as Box<T>`): what it becomes is found where
+    /// its function is instantiated.
+    pub generic: bool,
+    /// Bodies are checked as in a program whose values may be views: a round before found one
+    /// (`Assumed::views`).
+    pub expected: bool,
+    /// A round before found that the program can't have views (`Ctx::views_changed`).
+    pub refused: bool,
+    /// The pairs (field type, interface's field type) `Ctx::field_views` was asked about.
+    pub pairs: Vec<(TyId, TyId)>,
+    /// The names of the fields of those getters.
+    pub fields: Vec<String>,
+    /// The program's field writes (`object_copies::Write`: the type, the field's name, empty
+    /// for a key known only at run time, and whether it goes through `any`), once its bodies
+    /// are checked.
+    pub writes: Vec<(Option<TyId>, String, bool)>,
+    /// The setter calls that write back the value just read, after a part of it changed
+    /// (`iface_nested.rs`), by span.
+    pub write_backs: Vec<Span>,
+    /// Where the casts that may make views are, by the span of the value cast
+    /// (`hir::ObjectViews::casts`).
+    pub casts: Vec<Span>,
+    /// The getters of interface fields that may make views (`hir::ObjectViews::getters`).
+    pub getters: Vec<DefId>,
+    /// The pairs (object type, view type) a view works for (`Ctx::accepted_views`).
+    pub accepted: Vec<(TyId, TyId)>,
+    /// The types the program calls `Object.freeze` at.
+    pub frozen: Vec<TyId>,
+    /// The types of the values whose keys the program copies: spreads (`{ ...x }`, a rest
+    /// pattern, `FnCx::spread_fields`) and `Object.assign`'s sources (`Ctx::note_copied_keys`).
+    pub spreads: Vec<TyId>,
+}
+
+impl Views {
+    /// What lowering makes views of.
+    pub(crate) fn into_program(mut self) -> hir::ObjectViews {
+        // Types that are one once lowered need no view.
+        self.accepted.retain(|(s, t)| s != t);
+        if self.accepted.is_empty() {
+            return hir::ObjectViews::default();
+        }
+        self.casts.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
+        hir::ObjectViews {
+            pairs: self.accepted,
+            casts: self.casts,
+            getters: self.getters,
+        }
+    }
+
+    /// Does the program have a conversion that may make a view?
+    pub(crate) fn asked(&self) -> bool {
+        !self.targets.is_empty() || !self.pairs.is_empty() || self.generic
+    }
+}
+
+crate::units::codec::structs! {
+    Views { targets, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, frozen, spreads }
+}
+
+/// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
+/// expects views demands ([`demand_proxy`]) and a caller with std up front (`VELT_EAGER_STD`) still
+/// serves on demand, as without it? Up front it holds only the global modules a module names.
+pub fn object_views_module(path: &str) -> bool {
+    path == PROXY_GLOBAL
+}
+
+/// Demand `Proxy` in a check that expects views (module docs).
+pub(crate) fn demand_proxy(cx: &mut Ctx) {
+    if cx.any.is_none() || !cx.object_impls.views.expected {
+        return;
+    }
+    if cx.prelude_adt("Proxy").is_none() {
+        cx.demand_std(PROXY_GLOBAL);
+    }
+    cx.note_dyn_members(None);
+}
+
+impl Ctx<'_> {
+    /// The program copies the keys of a value of type `t` (`Views::spreads`).
+    pub(crate) fn note_copied_keys(&mut self, t: TyId) {
+        if !self.object_impls.views.spreads.contains(&t) {
+            self.object_impls.views.spreads.push(t);
+        }
+    }
+
+    /// Start this check with what an earlier round learned about views too late
+    /// (`Ctx::views_changed`).
+    pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
+        self.object_impls.views.expected = assumed.views && !assumed.no_views;
+        // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
+        let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
+        self.object_impls.views.refused = assumed.no_views || off;
+    }
+
+    /// A dynamic value cast to object type `t` (`x as Holder` of an `x: unknown`).
+    fn note_view_target(&mut self, t: TyId) {
+        let core = self.ty.opt_payload(t).unwrap_or(t);
+        if self.view_object(core) {
+            if !self.object_impls.views.targets.contains(&core) {
+                self.object_impls.views.targets.push(core);
+            }
+        } else if self.has_type_params(core) {
+            self.object_impls.views.generic = true;
+        }
+    }
+
+    /// Is `t` a type a view can be made at: an object type (an anonymous one or a field-only
+    /// interface's, also one with type arguments, `Box<number>`) that mentions no type
+    /// parameter? Not a function with properties, which is called (velt_vir `add_proxiable`).
+    pub(crate) fn view_object(&self, t: TyId) -> bool {
+        matches!(self.ty.kind(t), TyKind::Adt(..))
+            && self.is_object_type(t)
+            && self.typeof_tag(t) != "function"
+            && !self.has_type_params(t)
+    }
+
+    /// `u as T` in `cast<T>`, `u as Box<T>`: the object types such a target becomes where its
+    /// function is instantiated.
+    pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
+        if !self.object_impls.views.generic || self.object_impls.sources.is_empty() {
+            return vec![];
+        }
+        let mut keep = |cx: &mut Ctx, t: TyId| {
+            let t = cx.ty.opt_payload(t).unwrap_or(t);
+            matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
+        };
+        let mut out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
+        for t in &mut out {
+            *t = self.ty.opt_payload(*t).unwrap_or(*t);
+        }
+        out.retain(|&t| self.view_object(t));
+        out
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// `h`, what a cast in the program's source made of its value: where that is a dynamic value
+    /// converted to an object type (or a type parameter, which may be one), a place a view may
+    /// be made ([`Views::casts`]).
+    pub(crate) fn note_view_cast(&mut self, h: &hir::Expr) {
+        let H::Call {
+            callee: Callee::Intrinsic(Intrinsic::AnyTo),
+            args,
+        } = &h.kind
+        else {
+            return;
+        };
+        let [value] = args.as_slice() else {
+            return;
+        };
+        if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
+            return;
+        }
+        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let param = matches!(self.cx.ty.kind(core), TyKind::Param(_));
+        if !param && !self.cx.is_object_type(core) {
+            return;
+        }
+        self.cx.note_view_target(h.ty);
+        if !self.cx.object_impls.views.casts.contains(&value.span) {
+            self.cx.object_impls.views.casts.push(value.span);
+        }
+    }
+}

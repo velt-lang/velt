@@ -33,7 +33,7 @@ impl FnLower<'_, '_> {
         let res = Place::local(self.temp(avt));
         let out = self.addr(res.clone());
         self.proxy_get_direct((obj, pty, &r), ProxyKey::Str(key), out);
-        Some(self.any_unbox(&res, any, fty))
+        Some(self.any_unbox_view(&res, any, fty))
     }
 
     /// Field `name` of the proxy `u` set to the owned value at `value` (of type `vty`) through
