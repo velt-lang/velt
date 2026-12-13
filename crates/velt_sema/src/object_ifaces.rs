@@ -181,6 +181,13 @@ impl Ctx<'_> {
                 TyKind::Dyn(i, _) if self.literal_ifaces.contains(&i) => {
                     self.object_impls.sources.push(t);
                 }
+                TyKind::Adt(d, _)
+                    if self.class_of(t).is_some()
+                        && !self.has_type_params(t)
+                        && !crate::any_iface_sites::std_def(self, d) =>
+                {
+                    self.object_impls.views.classes.push(t);
+                }
                 TyKind::Array(e) | TyKind::Option(e, _) => todo.push(e),
                 TyKind::Map(k, v) => todo.extend([k, v]),
                 // A function called through `any` converts each argument to its parameter's
