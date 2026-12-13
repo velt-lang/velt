@@ -1,0 +1,143 @@
+// velt/ffi (internal): `nativeComplete`, what a call of an async C function with a `Completion<R>`
+// goes through (#2187 step 6, docs/internals/design/c-ffi.md "Completions"). Sema writes
+// `declare c("lib") async function f(a: A, done: Completion<R>): void` as `unsafe function f(a: A):
+// CompletionPromise<R> { return nativeComplete<R>("f", <R is string>, (done) => <the C call>(a,
+// done)); }` (velt_sema `collect/c_async.rs`): the closure owns the arguments and makes the call
+// here, on the calling thread; C returns at once and completes the call later through velt.h
+// (completion_table.velt), from any thread, waking this task through a `HandOff`.
+//
+// What the call holds is released once C completed it, whatever happens to the waiting task: a
+// task that goes away first leaves (`Waiting`, dropped with the task's frame), and the result that
+// comes later is dropped with the arguments then.
+
+import { HandOff, parkAfterWake } from "velt/sync/hand_off";
+import { IoError } from "velt/io/error";
+import {
+  arrayDataAddress,
+  arraySetLen,
+  arrayWithCapacity,
+  slotPut,
+  slotSize,
+  slotTake,
+} from "velt/lang/intrinsics";
+import { heapFree } from "velt/lang/hooks/heap";
+import { strictText } from "velt/lang/bytes/utf8_text";
+import { Completion } from "./completion";
+import * as c from "./completion_table";
+import { list } from "./velt_h";
+import * as m from "velt/lang/hooks/sched_mem";
+
+/** What a call of an async C function with a `Completion<R>` returns. */
+export type CompletionPromise<R> = Promise<R, IoError>;
+
+/** A call waiting for its completion, which it leaves when it is dropped. */
+class Waiting {
+  #block: usize;
+
+  constructor(block: usize) {
+    this.#block = block;
+  }
+
+  [Symbol.dispose](): void {
+    c.leave(this.#block);
+  }
+}
+
+/** Drops the `T` at `at`, which nobody took. */
+function dropAt<T>(at: usize): void {
+  // SAFETY: a `T` stored there and not taken (the record's flag says so), taken once here.
+  const v = unsafe { slotTake<T>(at) };
+}
+
+/** No owned result: `R`'s bytes as C stored them. */
+const PLAIN: u32 = 0;
+/** A `u8[]` C made (`VeltBytes`: a `velt_alloc` block, its length and its size). */
+const BYTES: u32 = 1;
+/** A `VeltBytes`' size: three words, whatever an array's value is in this program. */
+const VELT_BYTES: usize = 24;
+
+/**
+ * Calls `call` with a completion of C function `name` and resolves with the result C completes
+ * it with: `R`'s bytes, or for an owned result (`owned`: `BYTES` for `u8[]`, 2 for `string`) the
+ * bytes of the block C made with `velt_alloc`, copied once into the result (a string's checked
+ * as UTF-8, or the promise fails) and the block freed. Unsafe: `call` passes the completion to C, which completes it once.
+ */
+export unsafe async function nativeComplete<R>(
+  name: string,
+  owned: u32,
+  call: (done: Completion<R>) => void,
+): Promise<R> throws IoError {
+  const b = c.start(list(), name, owned == PLAIN ? slotSize<R>() : VELT_BYTES);
+  const rec = c.record(b);
+  const h = shared(new HandOff<bool>());
+  const at = c.resultAt(rec);
+  c.hold(
+    b,
+    () => {
+      const left = h.give(true);
+    },
+    owned != PLAIN ? () => dropBytes(at) : () => dropAt<R>(at),
+  );
+  using waiting = new Waiting(b);
+  call({ done: c.handle(b) });
+  c.keep(b, () => {
+    const held = call;
+  });
+  await parkAfterWake<bool>(h);
+  if (c.state(b) == c.FAILED) {
+    const [code, message] = c.failure(b);
+    throw new IoError(code, message);
+  }
+  c.taken(b);
+  if (owned == PLAIN) {
+    // SAFETY: C stored the result's bytes before it set DONE; taken once (`taken` above).
+    return unsafe { slotTake<R>(at) };
+  }
+  const bytes = copyOut(at, name);
+  if (owned == BYTES) {
+    // SAFETY: `R` is `u8[]` here (sema passes `BYTES` only then); the slot is empty again.
+    unsafe {
+      slotPut<u8[]>(at, bytes);
+      return slotTake<R>(at);
+    }
+  }
+  const s = strictText(bytes);
+  if (s === null) {
+    throw new IoError("EILSEQ", `${name} completed its call with a string that is not UTF-8`);
+  }
+  // SAFETY: `R` is `string` here (sema passes 2 only then); the slot is empty again.
+  unsafe {
+    slotPut<string>(at, s);
+    return slotTake<R>(at);
+  }
+}
+
+/**
+ * The bytes of the `VeltBytes` C stored at `at` (its block, length and size), copied into a
+ * `u8[]`, and its block freed. An empty block may be NULL; a length past the size is C's mistake,
+ * which fails the call.
+ */
+function copyOut(at: usize, name: string): u8[] throws IoError {
+  const len = m.ld(at + 8);
+  const cap = m.ld(at + 16);
+  if (len > cap) {
+    dropBytes(at);
+    throw new IoError("EINVAL", `${name} completed its call with ${len} bytes in a block of ${cap}`);
+  }
+  const bytes: u8[] = arrayWithCapacity<u8>(len);
+  arraySetLen(bytes, len);
+  if (len > 0) {
+    // SAFETY: the array holds `len` bytes; C's block holds `cap` >= `len`.
+    m.copy(unsafe { arrayDataAddress(bytes) }, m.ld(at), len);
+  }
+  dropBytes(at);
+  return bytes;
+}
+
+/** Frees the block of the `VeltBytes` at `at` (from `velt_alloc`, `cap` bytes aligned to 1). */
+function dropBytes(at: usize): void {
+  const cap = m.ld(at + 16);
+  if (cap > 0) {
+    heapFree(m.ld(at) as u64, cap as u64, 1);
+  }
+}

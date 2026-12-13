@@ -325,6 +325,7 @@ fn build_bundle(root: &Path, manifest: &vpm::Manifest, target: &str) -> Result<P
         target,
         out: &out,
         origin: NativeOrigin::BuiltFromSource,
+        velt_h: crate::native::velt_h_dir().as_deref(),
     })?;
     Ok(out)
 }

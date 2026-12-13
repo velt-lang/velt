@@ -128,6 +128,21 @@ impl<'a> Parser<'a> {
         self.hidden_import("nativeCall", NATIVE_CALL_FN, NATIVE_CALL_MODULE)
     }
 
+    /// `import { nativeComplete as __nativeComplete } from "velt/ffi/native_complete"` and the
+    /// type its calls return (`CompletionPromise as __CompletionPromise`), for an async C function
+    /// with a `Completion<R>` (velt_sema `collect/c_async.rs`). As [`Self::native_call_import`].
+    pub(super) fn native_complete_imports(&self) -> [Item; 2] {
+        let mut promise =
+            self.hidden_import("CompletionPromise", COMPLETION_PROMISE, NATIVE_COMPLETE_MODULE);
+        if let ItemKind::Import(i) = &mut promise.kind {
+            i.names[0].type_only = true;
+        }
+        [
+            self.hidden_import("nativeComplete", NATIVE_COMPLETE_FN, NATIVE_COMPLETE_MODULE),
+            promise,
+        ]
+    }
+
     /// `import { name as alias } from "from"`, with an empty span at the start of the file.
     fn hidden_import(&self, name: &str, alias: &str, from: &str) -> Item {
         let span = Span::new(self.file, 0, 0);

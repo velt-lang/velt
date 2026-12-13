@@ -1,0 +1,32 @@
+// requires: unix
+// A completion is completed once (#2187 step 6): native code that completes it again stops the
+// program with an error naming the C function, never writing into a call that is over. Here the
+// thread `pthread_create` starts completes the call twice while `main` waits for it to end
+// (`pthread_join`). twice_windows.velt is this program on the C library of Windows.
+import { CFunction, Completion, Ptr } from "velt/ffi";
+import * as native from "./_native";
+
+type Start = (arg: Ptr<void> | null) => Ptr<void> | null;
+
+declare c("c") async function pthread_create(t: Ptr<u64>, attr: null, start: CFunction<Start>, done: Completion<i32>): void;
+declare c("c") function pthread_join(t: u64, result: null): i32;
+declare c("c") function malloc(n: usize): Ptr<u64>;
+
+function twice(arg: Ptr<void> | null): Ptr<void> | null {
+  const done = native.doneOf(arg);
+  native.completeI32(done, 1);
+  native.completeI32(done, 2);
+  return null;
+}
+
+async function main() {
+  console.log("before");
+  // SAFETY: room for the thread's id, which `pthread_create` wrote when the call returned; the
+  // thread is joined once.
+  unsafe {
+    const t = malloc(8);
+    const p = pthread_create(t, null, twice);
+    pthread_join(Ptr.read<u64>(t, 0), null);
+    console.log("not reached", await p);
+  }
+}

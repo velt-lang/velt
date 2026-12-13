@@ -1,0 +1,26 @@
+// requires: windows
+// A completion is completed once (#2187 step 6): native code that completes it again stops the
+// program with an error naming the C function, never writing into a call that is over. Here
+// `qsort_s` completes its call twice inside the call (in its one comparison), before it returns.
+// twice_unix.velt is this program on the C library of macOS and Linux.
+import { CFunction, Completion, Ptr } from "velt/ffi";
+import * as native from "./_native";
+
+type Compare = (ctx: Ptr<void> | null, a: Ptr<void>, b: Ptr<void>) => i32;
+
+declare c("c") async function qsort_s(base: Ptr<void>, n: usize, size: usize, compare: CFunction<Compare>, done: Completion<i32>): void;
+declare c("c") function malloc(n: usize): Ptr<void>;
+
+function twice(ctx: Ptr<void> | null, a: Ptr<void>, b: Ptr<void>): i32 {
+  const done = native.doneOf(ctx);
+  native.completeI32(done, 1);
+  native.completeI32(done, 2);
+  return 0;
+}
+
+async function main() {
+  console.log("before");
+  // SAFETY: two elements of 8 bytes, which `qsort_s` compares once.
+  const p = unsafe { qsort_s(malloc(16), 2, 8, twice) };
+  console.log("not reached", await p);
+}
