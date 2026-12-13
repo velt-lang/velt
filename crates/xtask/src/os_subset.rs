@@ -29,8 +29,8 @@ pub(crate) const OS_LAYERS: &[&str] = &[
     // Code generation: object formats, calling conventions, unwinding, thread locals.
     "crates/velt_codegen_cl/",
     "crates/velt_codegen_llvm/",
-    // The WebAssembly runtime and the archive native programs link (mimalloc built per OS).
-    "crates/velt_rt_wasm/",
+    // The archive programs link (mimalloc built per OS natively, compiler_builtins for
+    // WebAssembly).
     "crates/velt_support/",
     // Linking, the toolchain (zig, clang, the SDKs) and the launcher.
     "crates/velt_link/",

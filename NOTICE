@@ -83,3 +83,14 @@ lib/targets/; docs/internals/linking.md):
   system DLLs' exported names, Linux stub libraries generated from lists of glibc's exported
   symbol names and versions, and macOS .tbd stubs listing the system libraries' exported symbol
   names. They contain no code from Microsoft, the GNU C Library or Apple.
+
+  The archive every program links, lib/libvelt_support.a (lib/velt_support.lib on Windows, and
+  the copies in the target packs, lib/wasm32-unknown-unknown/ and lib/targets/wasm32-wasip1/
+  included; crates/velt_support in the repository), holds the compiler helpers of Rust's
+  compiler_builtins (https://github.com/rust-lang/compiler-builtins), as shipped with the Rust
+  toolchain, which include code from LLVM's compiler-rt. Licensed MIT AND Apache-2.0 WITH
+  LLVM-exception AND (MIT OR Apache-2.0); the texts are LICENSE-MIT, LICENSE-APACHE and
+  LICENSE-LLVM.txt beside each archive (crates/velt_link/kit/licenses/LLVM-LICENSE.txt in the
+  repository). The native archives also hold mimalloc (https://github.com/microsoft/mimalloc),
+  Copyright (c) 2018-2021 Microsoft Corporation, Daan Leijen, licensed under the MIT license,
+  whose text is in LICENSE-MIT with them as the copyright holders.

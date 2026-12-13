@@ -107,11 +107,10 @@ pub(super) fn build(
         no_cpu_extensions: false,
         counted_seed: None,
         jit: false,
-        // The objects allocate as the program does: through std's hooks (mimalloc), or through
-        // std's checking allocator in a build that links a debug runtime, whose state is the
-        // program's (the process static `HEAP_CHECK`). WebAssembly's keep the
-        // runtime's allocator.
-        heap_hooks: heap != ObjectHeap::Runtime,
+        // The objects allocate as the program does: through std's hooks (mimalloc, or on
+        // WebAssembly wasi-libc's `malloc`), or through std's checking allocator in a build that
+        // links a debug runtime, whose state is the program's (the process static `HEAP_CHECK`).
+        heap_hooks: true,
         heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
     };

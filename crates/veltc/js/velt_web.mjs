@@ -4,7 +4,6 @@
 // std/lang/hooks/out_js.velt and exit_js.velt):
 //   write(stream, ptr, len)  bytes for stdout (1) / stderr (2)
 //   exit(code)               stop the program at once (thrown as VeltExit: `process.exit`, a panic)
-// from `velt` (crates/velt_rt_wasm/src/platform.rs: the runtime's own failures) the same two,
 // and, for a program that runs tasks, the host functions of `velt:turns` (the executor in Velt's
 // turns, std/lang/hooks/sched_host.velt):
 //   hosted()                 the root was handed to the turns: their `done` is the end
@@ -156,14 +155,12 @@ export async function loadVelt(source, host = {}) {
       p?.deferred?.forgotten();
     },
   };
-  const imports = {
-    velt: {
-      write(stream, ptr, len) {
-        write(stream, new Uint8Array(rt.memory.buffer, ptr, len).slice());
-      },
-      exit(code) {
-        throw new VeltExit(code);
-      },
+  const out = {
+    write(stream, ptr, len) {
+      write(stream, new Uint8Array(rt.memory.buffer, ptr, len).slice());
+    },
+    exit(code) {
+      throw new VeltExit(code);
     },
   };
   const module = await compile(await source);
@@ -178,11 +175,10 @@ export async function loadVelt(source, host = {}) {
       release: (slot) => refs.release(slot),
       clone: (slot) => refs.add(refs.get(slot)),
     },
-    "velt:out": { write: imports.velt.write, exit: imports.velt.exit },
+    "velt:out": out,
     ...host.imports,
   };
-  Object.assign(imports, hostImports(module, provided, rt));
-  const instance = await WebAssembly.instantiate(module, imports);
+  const instance = await WebAssembly.instantiate(module, hostImports(module, provided, rt));
   rt.exports = {
     ...instance.exports,
     velt_start() {
