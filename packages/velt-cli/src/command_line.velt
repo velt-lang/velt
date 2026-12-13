@@ -17,8 +17,8 @@ import { ownerCommand, parseOwner, parseYank, yankCommand } from "./registry/pac
 import { parseRegistry, registryCommand } from "./registry/registry_command";
 import { parseSearch, searchCommand } from "./registry/search_command";
 import { error, line } from "./terminal/style";
-import { parseTarget } from "./target/target_args";
-import { targetCommand } from "./target/target_command";
+import { parseTarget } from "./target_packs/target_args";
+import { targetCommand } from "./target_packs/target_command";
 import { AlreadySaid } from "./toolchain/already_said";
 import { ownPath } from "./toolchain/own_path";
 import { cleanPackage, parseClean } from "./tools/clean_command";
