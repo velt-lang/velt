@@ -35,11 +35,13 @@
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
+use velt_syntax::ast;
 
+use crate::body::FnCx;
 use crate::collect::static_this::uses_this;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{DefId, TyId};
+use crate::hir::{self, DefId, TyId, TyKind};
 
 /// What this check gathers while bodies are checked (`ObjectImpls::method_values`).
 #[derive(Clone, Debug, Default)]
@@ -48,6 +50,12 @@ pub(crate) struct MethodValues {
     pub this_slots: FxHashSet<(DefId, u32)>,
     /// The functions stored as object-literal properties they aren't written in.
     pub reads: Vec<StoredRead>,
+    /// The property names the program calls as methods (`o.f()`, `o?.f()`, `o["f"]()`,
+    /// `o.f.call(…)`, `o.f.bind(…)`), on any receiver (`FnCx::note_method_call`).
+    pub called: FxHashSet<String>,
+    /// The program calls a property whose name isn't written (`o[k]()` of a value that is no
+    /// array): any property may be called as a method.
+    pub called_computed: bool,
 }
 
 /// A function not written in an object literal, stored as its property `name`
@@ -66,7 +74,14 @@ pub(crate) struct StoredRead {
     /// The value is an `any` or a type parameter's, which may hold a function: checked by the
     /// property's name.
     pub dynamic: bool,
+    /// The literal is of an object type, not an interface's: only a call the program writes
+    /// passes it as `this`, so a property the program never calls as a method is no difference.
+    pub plain: bool,
 }
+
+/// The methods Node's runtime calls on an object without the program writing the call: string
+/// and number conversion, `JSON.stringify`, `await`.
+const IMPLICIT_CALLS: [&str; 4] = ["toString", "valueOf", "toJSON", "then"];
 
 /// Report the functions stored where a method reading `this` may be (module docs).
 pub(crate) fn check(cx: &mut Ctx) {
@@ -82,6 +97,15 @@ pub(crate) fn check(cx: &mut Ctx) {
     if names.is_empty() {
         return;
     }
+    // A property of an object type's literal that is never called as a method is only ever
+    // called as a function (`const { f } = o; f()`), where Node passes no `this` either.
+    let mv = &cx.object_impls.method_values;
+    reads.retain(|r| {
+        !r.plain
+            || mv.called_computed
+            || mv.called.contains(&r.name)
+            || IMPLICIT_CALLS.contains(&r.name.as_str())
+    });
     // In source order, not the order the bodies were checked in, which a check by units changes.
     reads.sort_by_key(|r| (r.span.file, r.span.lo, r.span.hi));
     let mut seen = FxHashSet::default();
@@ -106,6 +130,69 @@ pub(crate) fn check(cx: &mut Ctx) {
         };
         let d = crate::body::expr::stored_method_error(&r.name, why, r.read.as_deref(), r.span);
         cx.error(d);
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// Record the property a call of `callee` calls as a method, which Node passes the object
+    /// it is read from as `this` (`MethodValues::called`).
+    pub(crate) fn note_method_call(&mut self, callee: &ast::Expr) {
+        let callee = unwrapped(callee);
+        let mut names = vec![];
+        match &callee.kind {
+            ast::ExprKind::Member { object, prop, .. } => {
+                names.push(prop.name.clone());
+                // `o.f.call(x)`, `o.f.apply(x, args)`, `o.f.bind(x)`: `f` with another `this`.
+                if matches!(prop.name.as_str(), "call" | "apply" | "bind") {
+                    names.extend(self.prop_name(unwrapped(object)));
+                }
+            }
+            ast::ExprKind::Index { .. } => names.extend(self.prop_name(callee)),
+            _ => {}
+        }
+        self.cx.object_impls.method_values.called.extend(names);
+    }
+
+    /// A call of `f`, the value of `callee` read with a key that isn't written (`o[k]()`):
+    /// unless `f` is an array's or tuple's element, any property may be called as a method.
+    pub(crate) fn note_computed_call(&mut self, callee: &ast::Expr, f: &hir::Expr) {
+        let ast::ExprKind::Index { index, .. } = &unwrapped(callee).kind else {
+            return;
+        };
+        if matches!(&index.kind, ast::ExprKind::Lit(ast::Lit::Str(_))) {
+            return;
+        }
+        let element = match &f.kind {
+            hir::ExprKind::Index { base, .. } => {
+                let t = self.cx.ty.opt_payload(base.ty).unwrap_or(base.ty);
+                matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_))
+            }
+            _ => false,
+        };
+        if !element {
+            self.cx.object_impls.method_values.called_computed = true;
+        }
+    }
+
+    /// The property `e` reads when its name is written: `o.f`, `o["f"]`, `o[SYMBOL]`.
+    fn prop_name(&mut self, e: &ast::Expr) -> Option<String> {
+        match &e.kind {
+            ast::ExprKind::Member { prop, .. } => Some(prop.name.clone()),
+            ast::ExprKind::Index { index, .. } => match &index.kind {
+                ast::ExprKind::Lit(ast::Lit::Str(s)) => Some(s.clone()),
+                _ => self.symbol_key_of(index),
+            },
+            _ => None,
+        }
+    }
+}
+
+/// `e` without the wrappers that keep a method call one (`(o.f)()`, `o.f!()`, `(o.f as F)()`).
+fn unwrapped(e: &ast::Expr) -> &ast::Expr {
+    match &e.kind {
+        ast::ExprKind::Paren(x) | ast::ExprKind::NonNull(x) => unwrapped(x),
+        ast::ExprKind::Cast { expr, .. } => unwrapped(expr),
+        _ => e,
     }
 }
 
@@ -165,6 +252,6 @@ fn this_methods(cx: &Ctx) -> (FxHashSet<String>, Vec<(String, Span, Sig)>) {
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
-    MethodValues { this_slots, reads }
-    StoredRead { name, read, span, methods, sig, dynamic }
+    MethodValues { this_slots, reads, called, called_computed }
+    StoredRead { name, read, span, methods, sig, dynamic, plain }
 }

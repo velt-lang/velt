@@ -23,6 +23,9 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        // A property called as a method gets the object as `this` in Node
+        // (`crate::iface_method_values`).
+        self.note_method_call(callee);
         if optional {
             if let Some(h) = self.promise_member_optional_call(callee, args, span) {
                 return h;
@@ -156,6 +159,7 @@ impl FnCx<'_, '_> {
                     _ => self.receiver_expr(callee),
                 };
                 let f = self.record_present_callee(f, callee);
+                self.note_computed_call(callee, &f);
                 self.call_value_with(f, type_args, args, exp, span)
             }
         }

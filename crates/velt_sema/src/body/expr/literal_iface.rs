@@ -275,7 +275,7 @@ impl FnCx<'_, '_> {
                     };
                     let Some(ty) = h else {
                         // Reported where the literal checks it.
-                        self.prop_value(&key, v, None);
+                        self.prop_value(&key, v, None, false);
                         return None;
                     };
                     fields.push(field(&key, ty));

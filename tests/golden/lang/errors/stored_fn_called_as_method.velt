@@ -1,0 +1,49 @@
+// A function from a variable stored in an object literal of an object type, of the type of a
+// method that reads `this`, stays refused when the program calls a property of that name as a
+// method in any of the ways Node passes the object as `this`, or when it is a method Node calls
+// without the program writing the call (`toString`).
+class Label {
+  name = "k";
+  text(): string {
+    return "label " + this.name;
+  }
+}
+
+type Fns = {
+  a: () => string;
+  b: () => string;
+  c: () => string;
+  d: () => string;
+  e: (() => string) | undefined;
+  f: () => string;
+  toString: () => string;
+  quiet: () => string;
+};
+
+function make(g: () => string): Fns {
+  const a = g;
+  const b = g;
+  const c = g;
+  const d = g;
+  const e = g;
+  const f = g;
+  const toString = g;
+  const quiet = g;
+  return { a, b, c, d, e, f, toString, quiet };
+}
+
+function main(): void {
+  const o = make(() => "x");
+  console.log(new Label().text());
+  console.log(o.a());
+  console.log(o["b"]());
+  console.log(o.c.call(o));
+  console.log((o.d)());
+  console.log(o.e?.());
+  const bound = o.f.bind(o);
+  console.log(bound());
+  const { quiet } = o;
+  console.log(quiet());
+}
+
+main();

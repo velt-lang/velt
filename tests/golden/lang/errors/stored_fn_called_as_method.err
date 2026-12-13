@@ -1,0 +1,7 @@
+stored_fn_called_as_method.velt:32:12: error: the value of property `a` is a function not written in the literal, and it has the type of method `text`, which may use `this`, so it is not supported yet
+stored_fn_called_as_method.velt:32:15: error: the value of property `b` is a function not written in the literal, and it has the type of method `text`, which may use `this`, so it is not supported yet
+stored_fn_called_as_method.velt:32:18: error: the value of property `c` is a function not written in the literal, and it has the type of method `text`, which may use `this`, so it is not supported yet
+stored_fn_called_as_method.velt:32:21: error: the value of property `d` is a function not written in the literal, and it has the type of method `text`, which may use `this`, so it is not supported yet
+stored_fn_called_as_method.velt:32:24: error: the value of property `e` is a function not written in the literal, and it has the type of method `text`, which may use `this`, so it is not supported yet
+stored_fn_called_as_method.velt:32:27: error: the value of property `f` is a function not written in the literal, and it has the type of method `text`, which may use `this`, so it is not supported yet
+stored_fn_called_as_method.velt:32:30: error: the value of property `toString` is a function not written in the literal, and it has the type of method `text`, which may use `this`, so it is not supported yet
