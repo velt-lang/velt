@@ -549,3 +549,67 @@ fn a_build_by_units_lowers_the_error_types_the_program_raises_of_std_functions()
         want.replace("\r\n", "\n")
     );
 }
+
+/// JSON written of a class, of an `any` and with an indent: the check takes two rounds of
+/// generating.
+const JSON_ROUNDS: &str = r#"
+class Link {
+  v: number = 0;
+  next: Link | null = null;
+}
+
+function main() {
+  const l = new Link();
+  l.next = new Link();
+  const a: any = { name: "a", next: null as any };
+  console.log(JSON.stringify(l), JSON.stringify(a), JSON.stringify(l, null, 1));
+}
+"#;
+
+/// A check by units generates the code of a round once, as a whole-program check does: each of
+/// its app rounds starts from std's unit, which holds no generated module, and gets the modules
+/// the generator made in the check's earlier rounds. Without them a later round generated all
+/// of them again, into a module of its own (`<generated>/…/2`), which a panic in generated code
+/// then named.
+#[test]
+fn a_check_by_units_generates_the_code_of_earlier_rounds_once() {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), JSON_ROUNDS).unwrap();
+    let emitted = |units: bool| -> Vec<String> {
+        let to = dir.path().join(if units { "by-units" } else { "whole" });
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["check", "main.velt"])
+            .current_dir(dir.path())
+            .env("VELT_EMIT_GENERATED", &to)
+            .env("VELT_SEMA_TIMINGS", "1")
+            .env("VELT_BUILD_CACHE", "off")
+            .env_remove("VELT_UNITS_FREEZE");
+        if units {
+            cmd.env("VELT_UNITS", "2");
+        } else {
+            cmd.env_remove("VELT_UNITS");
+        }
+        let out = cmd.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        assert_eq!(checked_by_units(&stderr), units, "{stderr}");
+        let mut files = vec![];
+        let mut dirs = vec![to.clone()];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else {
+                    let rel = p.strip_prefix(&to).unwrap().to_string_lossy();
+                    files.push(rel.replace('\\', "/"));
+                }
+            }
+        }
+        files.sort();
+        files
+    };
+    let whole = emitted(false);
+    assert_eq!(whole, ["std/encoding/json/generated/1.velt"]);
+    assert_eq!(emitted(true), whole);
+}

@@ -85,7 +85,7 @@ pub(crate) fn install<'m>(
     let mut input = gen.input.clone();
     // std's unit in a check by units holds no generated module, not even one generated for a
     // std module's declarations: what it holds would then depend on what was built before
-    // (`units::Order`). The app's copies get them ([`add_sources`]).
+    // (`units::Order`). The app's copies of it get them, installed again for the app.
     let std_unit = cx.units_stage == crate::units::Stage::Std;
     if !std_unit {
         add_sources(cx, Some(gen));
@@ -132,7 +132,7 @@ pub(crate) fn add_waiting(cx: &mut crate::ctx::Ctx) {
 /// Add the generated modules given apart from the program's (`GenArgs::sources`) to `cx`, each
 /// after the module it was generated for: in a fresh context ([`install`]), and in the app's
 /// copies of std's unit in a check by units, which holds none.
-pub(crate) fn add_sources<'m>(cx: &mut crate::ctx::Ctx<'m>, gen: Option<generated::GenArgs<'m>>) {
+fn add_sources<'m>(cx: &mut crate::ctx::Ctx<'m>, gen: Option<generated::GenArgs<'m>>) {
     let Some(gen) = gen else {
         return;
     };
