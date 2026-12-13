@@ -50,10 +50,10 @@ macro_rules! with_prelude_hooks {
             json_any => prelude_json_any, "jsonAny", sig((&any) -> string);
             /// `JSON.stringify(value, null, space)`: the value's text laid out with `space` (its
             /// gap and whether it has one), the arguments evaluated before the value is written.
-            json_stringify_spaced => prelude_json_layout, "jsonStringifySpaced", sig(<A>(&A, &tuple(string, bool)) -> string);
+            json_stringify_spaced => prelude_json_layout, "jsonStringifySpaced", sig(<A>(&A, &tuple(string, bool)) -> string throws any);
             /// `JSON.stringify(value, keys, space)` with a replacer array (its JSON text): the
             /// value written while the list applies (#3767), laid out with it and `space`.
-            json_stringify_listed => prelude_json_layout, "jsonStringifyListed", sig(<A>(&A, move string, &tuple(string, bool)) -> string);
+            json_stringify_listed => prelude_json_layout, "jsonStringifyListed", sig(<A>(&A, move string, &tuple(string, bool)) -> string throws any);
             /// `JSON.stringify(value, f, space)` with a replacer function: its walk
             /// (`jsonStringifyReplaced`, #3774), laid out with `space`.
             json_stringify_replaced_spaced => prelude_json_layout, "jsonStringifyReplacedSpaced", sig(<A>(&A, &Fn((string, JsonValue) -> or_undefined(JsonValue)), &tuple(string, bool)) -> string throws union(RangeError, TypeError));

@@ -18,6 +18,17 @@ use velt_sema::hir::{self, TyId, TyKind};
 /// hooks' own calls of each other are ordinary).
 pub(super) const FROZEN_HOOKS: &str = concat!(velt_common::std_dir!(lang_hooks), "frozen::");
 
+/// How an uncaught error is reported (`FnLower::uncaught_error`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UncaughtVia {
+    /// Here, as the function's code.
+    Inline,
+    /// By a call of `Glue::Uncaught` ([`FnLower::frozen_fault`]).
+    Glue,
+    /// As `Glue`, an `any` error as the `Error` it can only be ([`FnLower::json_fault`]).
+    StdErrorGlue,
+}
+
 /// The frozen bit of a counted object's count word.
 pub(super) const FROZEN: i128 = 1 << 60;
 
@@ -144,11 +155,53 @@ impl FnLower<'_, '_> {
     /// one. Anywhere else it ends the process with Node's `Uncaught TypeError: …` report: it
     /// never leaves the function.
     pub(super) fn frozen_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
+        self.fault_as(UncaughtVia::Glue, call)
+    }
+
+    /// [`Self::frozen_fault`] of a call of `callee`, one of `JSON.stringify`'s
+    /// (`is_json_fault`): its error is an `any`, which only the program's own code can make
+    /// anything but one of std's errors (a `toJSON`, a getter or a trap that throws). In a
+    /// program none of whose functions throws, an uncaught one is reported as the `Error` it is
+    /// (`UncaughtVia::StdErrorGlue`), without what writes any other value.
+    pub(super) fn json_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
+        let hir = self.cx.hir;
+        let user_throws = hir.defs.iter().any(|d| match d {
+            hir::Def::Fn(f) if !f.name.starts_with("std/") => {
+                f.throws.is_some_and(|t| !self.std_errors_only(t))
+            }
+            _ => false,
+        });
+        let via = match user_throws {
+            true => UncaughtVia::Glue,
+            false => UncaughtVia::StdErrorGlue,
+        };
+        self.fault_as(via, call)
+    }
+
+    /// Does error type `t` hold only std's classes (`Error`, `TypeError`, …), or nothing?
+    fn std_errors_only(&mut self, t: TyId) -> bool {
+        if self.cx.is_union(t) {
+            return (0..self.union_len(t)).all(|k| {
+                let m = self.cx.variant_tys(t, k)[0];
+                self.std_errors_only(m)
+            });
+        }
+        match self.cx.kind(t) {
+            TyKind::Never => true,
+            TyKind::Adt(d, _) => {
+                self.cx.is_class(t)
+                    && matches!(self.cx.hir.def(d), hir::Def::Adt(a) if a.name.starts_with("std/"))
+            }
+            _ => false,
+        }
+    }
+
+    fn fault_as(&mut self, via: UncaughtVia, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
         if self.routes_type_error() {
             return call(self);
         }
         self.push_scope(ScopeKind::Uncaught);
-        let outlined = std::mem::replace(&mut self.uncaught_glue, true);
+        let outlined = std::mem::replace(&mut self.uncaught_glue, via);
         let v = call(self);
         self.uncaught_glue = outlined;
         self.pop_uncaught();
@@ -157,6 +210,27 @@ impl FnLower<'_, '_> {
 
     /// Ends the `ScopeKind::Uncaught` scope around a call: what it owns (the call's result and
     /// argument temporaries) is the enclosing scope's to drop, as if the scope had not been there.
+    /// The uncaught `any` error at `p` of a [`Self::json_fault`] in a program whose own code
+    /// throws nothing: one of std's errors, reported by `Error`'s `Glue::Uncaught` (no glue that
+    /// writes any value, which would change what the program's hot code inlines).
+    pub(super) fn uncaught_std_error(&mut self, p: Place) {
+        let any = self.cx.any_ty();
+        let Some(e) = self.cx.prelude_error() else {
+            return self.terminate(vir::Terminator::Unreachable);
+        };
+        let et = self.cx.intern(TyKind::Adt(e, vec![]));
+        let hit = self.instance_test(&p, any, e);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(hit, yes, no);
+        self.switch_to(yes);
+        let obj = self.downcast_value(Operand::Copy(p), (any, et), true, false);
+        self.uncaught_glue = UncaughtVia::Glue;
+        self.uncaught_error(obj, et);
+        self.uncaught_glue = UncaughtVia::StdErrorGlue;
+        self.switch_to(no);
+        self.terminate(vir::Terminator::Unreachable);
+    }
+
     pub(super) fn pop_uncaught(&mut self) {
         let Some(s) = self.scopes.pop() else {
             ice("an uncaught scope's end without the scope");
