@@ -12,7 +12,6 @@ use std::process::Output;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
-mod runtime_support;
 mod test_dir;
 mod zig_env;
 
@@ -132,7 +131,6 @@ fn run_host(app: &Path, home: &Path, envs: &[(&str, &str)], release: bool) -> St
 #[test]
 fn a_package_s_c_sources_build_and_link_in_every_mode() {
     let Some(_zig) = zig() else { return };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home_with_zig_cache(dir.path());
     let app = project(dir.path());
@@ -196,7 +194,6 @@ fn host_triple(bundles: &Path) -> String {
 #[test]
 fn a_changed_source_rebuilds_and_an_unchanged_one_does_not() {
     let Some(_zig) = zig() else { return };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home_with_zig_cache(dir.path());
     let app = project(dir.path());
@@ -367,7 +364,6 @@ fn changed_defines_are_refused_from_a_git_dependency() {
 #[test]
 fn a_define_changes_a_constant_s_value() {
     let Some(_zig) = zig() else { return };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home_with_zig_cache(dir.path());
     let app = project(dir.path());
@@ -534,7 +530,6 @@ fn every_target_cross_builds_reproducibly() {
 #[test]
 fn a_published_package_needs_no_zig() {
     let Some(_zig) = zig() else { return };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home_with_zig_cache(dir.path());
     let tiny = dir.path().join("tiny");
@@ -642,7 +637,6 @@ fn globals_project(dir: &Path) -> PathBuf {
 #[test]
 fn a_package_reads_and_writes_its_c_library_s_variables() {
     let Some(_zig) = zig() else { return };
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = home_with_zig_cache(dir.path());
     let app = globals_project(dir.path());
@@ -696,7 +690,6 @@ fn c_variables_are_checked_against_the_package_s_headers() {
 #[cfg(unix)]
 #[test]
 fn a_package_reads_the_c_library_s_environ() {
-    reload_support::build_runtime();
     let dir = test_dir::TestDir::new();
     let home = dir.path().join("home");
     let app = project(dir.path());

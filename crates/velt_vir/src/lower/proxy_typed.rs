@@ -63,9 +63,15 @@ impl Cx<'_> {
         self.intern(TyKind::Adt(d, vec![]))
     }
 
-    /// Record that the program constructs a `Proxy`.
+    /// Record that the program constructs a `Proxy`. Those the `Proxy` module itself makes
+    /// don't count: its views exist only in a program that has proxiable types already, and the
+    /// one an array method runs on (`arrayMethodApply`) never reaches a typed value.
     pub(super) fn note_proxy_new(&mut self) {
-        self.facts.proxy_new = true;
+        let own = self.cur_def.is_some_and(|d| match self.hir.def(d) {
+            hir::Def::Fn(f) => f.name.starts_with(velt_common::std_module!(lang_proxy)),
+            _ => false,
+        });
+        self.facts.proxy_new |= !own;
     }
 
     /// Record an `AnyTo` to the concrete type `t` (rule 1 of #823's design: in a program that
@@ -93,9 +99,14 @@ impl Cx<'_> {
     /// The proxiable types implied by this pass's facts (rules 1 to 3 of #823's design), and
     /// the counts they need.
     pub(super) fn close_proxies(&mut self, next: &mut Boxing) {
-        if !self.facts.proxy_new && !self.hir.nothing_slots {
+        // The pairs of `Program::object_views` make their types hold a view; any conversion does
+        // where the program makes proxies of its own.
+        let anywhere = self.facts.proxy_new || self.hir.nothing_slots;
+        let views = self.object_view_pairs();
+        if !anywhere && views.is_empty() {
             return;
         }
+        next.proxies_anywhere |= anywhere;
         if next.proxy_class.is_none() {
             next.proxy_class = (0..self.hir.defs.len() as u32)
                 .map(DefId)
@@ -104,7 +115,10 @@ impl Cx<'_> {
         let Some(proxy) = next.proxy_class else {
             return;
         };
-        let mut targets: Vec<TyId> = self.facts.proxy_targets.iter().copied().collect();
+        let mut targets: Vec<TyId> = views.into_iter().map(|p| p.1).collect();
+        if next.proxies_anywhere {
+            targets.extend(self.facts.proxy_targets.iter().copied());
+        }
         // A proxy held as a record is a record view of it (record_view.rs), no tagged pointer.
         targets.retain(|t| !next.record_views.contains(t));
         for &t in &targets {
@@ -148,6 +162,11 @@ impl Cx<'_> {
                 next.roots.insert(root);
             }
             TyKind::Adt(d, _) => {
+                // A function with properties (`#call`, a class value `#new`) is called, which
+                // a proxy of it can't be yet: its conversions stay the function itself.
+                if self.is_function_object(t) {
+                    return;
+                }
                 if matches!(self.hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon) {
                     next.proxy_types.insert(t);
                     next.boxes.insert(t);
@@ -399,8 +418,7 @@ impl FnLower<'_, '_> {
         // zero (nothing to drop) when the field was read directly.
         let slot = self.cx.needs_drop(fty).then(|| {
             let slot = self.temp(fvt);
-            let zero = self.zero_value(fvt);
-            self.assign(Place::local(slot), Rvalue::Use(zero));
+            self.zero_slot(&Place::local(slot), fvt);
             self.own_temp(slot, fty);
             slot
         });
@@ -723,7 +741,7 @@ impl FnLower<'_, '_> {
         ) {
             super::ice("the `Proxy` class without `[PROXY_GET]`");
         }
-        let v = self.any_unbox(&res, any, fty);
+        let v = self.any_unbox_view(&res, any, fty);
         let op = self.deref_param(out, fty);
         self.store(op, v);
         self.scopes.pop();

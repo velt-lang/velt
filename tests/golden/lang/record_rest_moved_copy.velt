@@ -1,0 +1,37 @@
+// The rest of a record pattern (`const { innerHTML, ...rest } = style`) is a new record. Passed
+// where a record of wider values is expected, it is copied; when that is its only use, nothing
+// sees the original again, so the copy is the one record, as in JavaScript. Writes to records
+// of either type elsewhere in the program, and identity tests, can't tell them apart (sigx's
+// server head rendering). The Node twin is record_rest_moved_copy.mjs; the forms that stay
+// errors are in errors/record_rest_moved_copy_kept.velt.
+
+interface Style {
+  innerHTML: string;
+  [key: string]: string | undefined;
+}
+
+function serializeAttrs(obj: Record<string, string | boolean | undefined>): string {
+  obj["seen"] = true;
+  return Object.entries(obj)
+    .filter(([, v]) => v !== undefined && v !== false)
+    .map(([k, v]) => (v === true ? k : `${k}="${String(v)}"`))
+    .join(" ");
+}
+
+function render(styles: Style[]): string[] {
+  const out: string[] = [];
+  for (const style of styles) {
+    const { innerHTML, ...rest } = style;
+    out.push(`<style ${serializeAttrs(rest)}>${innerHTML}</style>`);
+  }
+  return out;
+}
+
+// A record of the source's type written elsewhere, and records compared by identity.
+const bag: Record<string, string | undefined> = { a: "1" };
+bag["b"] = "2";
+const same = (x: unknown, y: unknown): boolean => x === y;
+
+const styles: Style[] = [{ media: "print", innerHTML: "a{}" }, { title: "t", innerHTML: "" }];
+console.log(render(styles).join("\n"));
+console.log(Object.keys(styles[0]).join(","), same(bag, bag), Object.keys(bag).join(","));

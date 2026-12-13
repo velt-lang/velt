@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn repo() -> PathBuf {
@@ -19,7 +18,6 @@ fn repo() -> PathBuf {
 /// `velt run -v a.velt` in `dir` with the repository's std and the build cache `dir/cache`;
 /// `env` adds variables.
 fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
-    runtime_support::build_native_runtime(&repo());
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["run", "-v", "a.velt"])
         .current_dir(dir)
@@ -29,8 +27,7 @@ fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
         // A build the stamp finds up to date checks nothing: every build here compiles.
         .env("VELT_BUILD_STAMP", "off")
         .env_remove("VELT_STD_OBJECT_FILL")
-        .env_remove("VELT_PREBUILT_HOOKS")
-        .env_remove("VELT_RT_LINK");
+        .env_remove("VELT_PREBUILT_HOOKS");
     for (k, v) in env {
         cmd.env(k, v);
     }

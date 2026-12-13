@@ -1,15 +1,13 @@
 # Refcount counters per benchmark (docs/internals/design/semantics.md "Runtime cost"): builds
-# every bench/*.velt (and bench/async/*.velt) with the release compiler in LLVM release mode,
-# links the *debug* runtime (the only one with counters) and runs it with VELT_RC_STATS=1.
+# every bench/*.velt (and bench/async/*.velt) in LLVM release mode with a *debug* compiler (whose
+# programs have std's counters, also with `--release`) and runs it with VELT_RC_STATS=1.
 #
-#   pwsh bench/rc_stats.ps1        # needs `cargo build -p velt_rt` and `cargo build --release -p veltc`
+#   pwsh bench/rc_stats.ps1        # needs `cargo build -p veltc --bin velt`
 param([string]$Only = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
-$velt = Join-Path $target "release/velt.exe"
-$rtName = if ($IsWindows) { "velt_rt.lib" } else { "libvelt_rt.a" }
-$env:VELT_RT_LIB = Join-Path $target "debug/$rtName"
+$velt = Join-Path $target "debug/velt.exe"
 $out = Join-Path $target "bench-rc"
 New-Item -ItemType Directory -Force $out | Out-Null
 Write-Output "| benchmark | retain | release | heap alloc | heap free |"

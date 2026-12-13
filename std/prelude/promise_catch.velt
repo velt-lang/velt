@@ -3,7 +3,7 @@
 
 import { adopted, notAdopted, settledOf } from "velt/lang/promise/steps";
 
-declare async function velt_rt_microtask(): Promise<void>;
+declare async function velt_sched_microtask(): Promise<void>;
 
 /** `p.catch(g)` where `g` returns a value. */
 export async function promiseCatch<T, E, G>(
@@ -11,7 +11,7 @@ export async function promiseCatch<T, E, G>(
   g: (reason: E) => T throws G,
 ): Promise<T> throws G {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     return notAdopted(g(r.reason));
   }
@@ -27,7 +27,7 @@ export async function promiseCatchNever<E, U, G>(
   g: (reason: E) => U throws G,
 ): Promise<U> throws G {
   const r = await settledOf<never, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     return notAdopted(g(r.reason));
   }
@@ -40,7 +40,7 @@ export async function promiseCatchNeverAsync<E, U, G>(
   g: (reason: E) => Promise<U, G>,
 ): Promise<U> throws G {
   const r = await settledOf<never, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     return await adopted<U, G>(g(r.reason));
   }
@@ -53,7 +53,7 @@ export async function promiseCatchAsync<T, E, G>(
   g: (reason: E) => Promise<T, G>,
 ): Promise<T> throws G {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     return await adopted<T, G>(g(r.reason));
   }
@@ -69,7 +69,7 @@ export async function promiseCatchOtherAsync<T, E, U, G>(
   g: (reason: E) => Promise<U, G>,
 ): Promise<T | U> throws G {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     return await adopted<U, G>(g(r.reason));
   }
@@ -85,7 +85,7 @@ export async function promiseVoidCatch<E, U, G>(
   g: (reason: E) => U throws G,
 ): Promise<U | undefined> throws G {
   const r = await settledOf<void, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     return notAdopted(g(r.reason));
   }
@@ -98,7 +98,7 @@ export async function promiseVoidCatchAsync<E, U, G>(
   g: (reason: E) => Promise<U, G>,
 ): Promise<U | undefined> throws G {
   const r = await settledOf<void, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     return await adopted<U, G>(g(r.reason));
   }
@@ -114,7 +114,7 @@ export async function promiseCatchVoid<T, E, G>(
   g: (reason: E) => void throws G,
 ): Promise<T | undefined> throws G {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     g(r.reason);
     return undefined;
@@ -128,7 +128,7 @@ export async function promiseCatchVoidAsync<T, E, G>(
   g: (reason: E) => Promise<void, G>,
 ): Promise<T | undefined> throws G {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     await adopted<void, G>(g(r.reason));
     return undefined;

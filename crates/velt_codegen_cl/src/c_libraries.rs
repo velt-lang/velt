@@ -190,7 +190,7 @@ mod platform {
     const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
 
     /// The system DLLs a linked debug build gets std's own `declare c("c")` functions from
-    /// (velt_link `system.rs`'s Windows `shared_native_libs`, whose import libraries name them):
+    /// (velt_link `system.rs`'s Windows `native_libs`, whose import libraries name them):
     /// the C library (`msvcrt.lib` brings the UCRT), kernel32, advapi32 (the time zones of
     /// std/time/localtime_win32.velt), Winsock, ntdll and the synchronization library
     /// (std/lang/hooks/reactor_afd.velt), and bcrypt (std/lang/random/os_win32.velt's

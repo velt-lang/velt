@@ -11,7 +11,6 @@ use std::path::Path;
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 const GOLDEN: &str = "../../tests/golden/lang/module_let_parallel";
@@ -55,7 +54,6 @@ fn a_mutex_wait_keeps_the_module_lock() {
 /// Build golden `golden` with `VELT_SCHEDULER=std` and run it `runs` times with one worker and
 /// with four: every run prints its `.out`.
 fn runs_the_same_every_time(golden: &str, runs: u32) {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let src = manifest().join(format!("{golden}.velt"));
     let exe = dir

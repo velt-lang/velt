@@ -675,8 +675,8 @@ jobs:
         run: |
           cargo build --workspace --exclude xtask --all-targets
           cargo clippy --workspace --all-targets
-          cargo build -p velt_rt_wasm --target wasm32-wasip1
-          cargo build -p velt_rt_wasm --target wasm32-unknown-unknown
+          cargo build -p velt_support --target wasm32-wasip1
+          cargo build -p velt_support --target wasm32-unknown-unknown
           cargo build -p xtask
       # A job that hits its time limit ends cancelled, not failed: that gets the issue too.
       - if: failure() || cancelled()

@@ -1,0 +1,1 @@
+frozen_view_without_proxies.velt:6:19: error: an `Object.freeze` result converted to a dynamic type, in a program that assigns field `name`, is not supported yet

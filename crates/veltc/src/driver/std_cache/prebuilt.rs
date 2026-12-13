@@ -120,7 +120,7 @@ pub(crate) struct Finder {
     /// variants: in the key and the toolchain's line.
     debug_runtime: bool,
     /// How the objects allocate: as the program does, through std's hooks or its checking
-    /// allocator, or through the runtime's allocator (`driver::heap_hooks::prebuilt_heap`).
+    /// allocator (`driver::heap_hooks::prebuilt_heap`).
     heap: ObjectHeap,
 }
 
@@ -180,16 +180,10 @@ impl Finder {
             .part(cpu.as_deref().unwrap_or("").as_bytes())
             .part(std_root.as_os_str().as_encoded_bytes())
             .part(&[u8::from(debug_runtime)]);
-        // Only where they do: the keys of the other objects stay as they were.
-        match heap {
-            ObjectHeap::Runtime => {}
-            ObjectHeap::Hooks => {
-                base.part(b"heap-hooks");
-            }
-            ObjectHeap::Checks => {
-                base.part(b"heap-checks");
-            }
-        }
+        base.part(match heap {
+            ObjectHeap::Hooks => b"heap-hooks",
+            ObjectHeap::Checks => b"heap-checks",
+        });
         Some(Finder {
             cache,
             manifests,

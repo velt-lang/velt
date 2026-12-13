@@ -147,7 +147,7 @@ impl FnLower<'_, '_> {
 
     /// The place of `e` (formed as `place_expr_with` does), with every object pointer (class or box) on
     /// its trailing run of fields: the projections up to that pointer and the class type, from
-    /// the root inwards.
+    /// the root inwards. A view's field read through its trap is a root (`proxy_field_root`).
     fn class_path(
         &mut self,
         e: &hir::Expr,
@@ -156,6 +156,9 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::Field { base, index, .. } = &e.kind else {
             return (self.place_expr_with(e, pre), Vec::new());
         };
+        if self.proxy_field_root(e) {
+            return (self.place_expr_with(e, pre), Vec::new());
+        }
         let bty = self.sub(base.ty);
         let (bp, mut hops) = self.class_path(base, pre);
         if self.holder(bty) {

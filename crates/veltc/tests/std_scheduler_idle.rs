@@ -6,16 +6,12 @@
 //! white-box tests are (std_unix/).
 #![cfg(unix)]
 
-use std::path::Path;
-
 mod no_window;
-mod runtime_support;
 mod std_unix;
 mod test_dir;
 
 #[test]
 fn sched_idle_white_box_tests_pass() {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     std_unix::velt_test_in_std_copy(
         "lang/hooks/sched_idle.test.velt",
         include_str!("std_unix/lang/hooks/sched_idle.test.velt"),

@@ -1,8 +1,9 @@
 # Velt — TypeScript syntax, native code, Rust-level performance
 
 Compiler written in Rust: `.velt` → AST → HIR (typed, ownership-checked) → VIR (MIR-like) →
-Cranelift (debug, JIT) or LLVM (release) → object → system linker + `velt_rt` (Rust staticlib
-runtime; async runs on the executor in Velt, std/lang/hooks/sched.velt). Architecture:
+Cranelift (debug, JIT) or LLVM (release) → object → system linker + `velt_support` (mimalloc
+and compiler helpers; std is the runtime, and async runs on the executor in Velt,
+std/lang/hooks/sched.velt). Architecture:
 `docs/internals/README.md`. Language and std docs for users: https://veltlang.com/docs/ (the
 website repository, `velt-lang/velt-lang.github.io`). Interfaces between crates: `docs/internals/contracts/README.md`.
 
