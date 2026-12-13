@@ -297,12 +297,8 @@ impl FnCx<'_, '_> {
                         let h = self.prop_value(&key, v, Some(g));
                         let h = self.coerce(h, g);
                         // Its own written parameter types take what the interface's do.
-                        if let Some(ast::ExprKind::Arrow { params, .. }) = v.map(|v| &v.kind) {
-                            for (ip, ap) in raw.params.iter().zip(params) {
-                                if ap.ty.is_some() {
-                                    self.cx.link_written_params(ip.span, ap.name.span);
-                                }
-                            }
+                        if !self.link_literal_params(&raw.params, v, (&iname, &raw.name)) {
+                            ok = false;
                         }
                         values.push((key.name.clone(), h));
                         slots[slot] = Some(Slot::GenericCall(index));
@@ -321,6 +317,14 @@ impl FnCx<'_, '_> {
                         Some(v) => self.slot_fn(v, exp, (iface, slot), dyn_ty),
                         None => (self.slot_shorthand(&key, exp, (iface, slot)), false),
                     };
+                    // Its written parameter types (known once it is checked) take what the
+                    // interface's do.
+                    let m = &methods[slot];
+                    let (params, name) = (m.params.clone(), m.name.clone());
+                    if !self.link_literal_params(&params, v, (&iname, &name)) {
+                        ok = false;
+                    }
+                    let m = &methods[slot];
                     // A function not written here, stored as a method (`literal_this.rs`).
                     self.stored_value(&key, v, &h);
                     let h = self.overload_impl_results(&methods, &m.name, (h, v), key.span);
