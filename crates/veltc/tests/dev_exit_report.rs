@@ -8,7 +8,6 @@ use std::path::Path;
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 /// The note std/prelude/process.velt writes at `process.exit` with the counters on.
@@ -44,7 +43,6 @@ fn dev_reports_the_counts_at_process_exit() {
     if !cfg!(debug_assertions) {
         return;
     }
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let programs = [
         (

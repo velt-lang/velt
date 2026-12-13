@@ -3,7 +3,7 @@
 // it replaced and Node's lib/internal/timers.js: one list per delay, the lists by
 // (expiry, list id), a timers pass reading the clock once, the check phase for immediates
 // (sched_order_list.velt, sched_order_pass.velt). The prelude's timers (std/prelude/timers.velt)
-// call `velt_rt_timer_new`, `_turn`, `_again`, `_clear` and `_free`, which route here.
+// call `velt_sched_timer_new`, `_turn`, `_again`, `_clear` and `_free`, which route here.
 //
 // One order for the process, as the runtime's: its block (sched_order_list.velt `order`) is made
 // with the first Node timer, and every worker changes it under its lock word, which only programs
@@ -61,7 +61,7 @@ const F_TIMER: usize = 16;
 const F_SIZE: usize = 24;
 
 /**
- * `velt_rt_timer_new`: a timer due `ms` milliseconds from now (negative: 0), queued; its handle.
+ * `velt_sched_timer_new`: a timer due `ms` milliseconds from now (negative: 0), queued; its handle.
  * Its callback runs on the task being polled (`e`'s current one).
  */
 export function timerNew(e: usize, ms: i64): u64 {
@@ -138,7 +138,7 @@ function insert(b: usize, h: usize, ms: i64, from: u64): void {
 }
 
 /**
- * `velt_rt_timer_again` (on worker `e`, from the timer's task): timer `h` queued again, due `ms`
+ * `velt_sched_timer_again` (on worker `e`, from the timer's task): timer `h` queued again, due `ms`
  * after its last turn was taken.
  */
 export function timerAgain(e: usize, h: usize, ms: i64): void {
@@ -156,7 +156,7 @@ export function timerAgain(e: usize, h: usize, ms: i64): void {
 }
 
 /**
- * `velt_rt_timer_clear` (from any task): timer `h` leaves the order (a no-op once its turn was
+ * `velt_sched_timer_clear` (from any task): timer `h` leaves the order (a no-op once its turn was
  * taken); its turn completes now.
  */
 export function timerClear(h: usize): void {
@@ -166,7 +166,7 @@ export function timerClear(h: usize): void {
   }
 }
 
-/** `velt_rt_timer_free`: timer `h` leaves the order, and its handle is freed. */
+/** `velt_sched_timer_free`: timer `h` leaves the order, and its handle is freed. */
 export function timerFree(h: usize): void {
   const w = leave(h);
   if (w !== 0) {
@@ -244,7 +244,7 @@ function withdraw(b: usize, h: usize): usize {
   return 0;
 }
 
-/** `velt_rt_timer_turn`: a heap future that completes once timer `h`'s turn has come (at once when it is not queued). */
+/** `velt_sched_timer_turn`: a heap future that completes once timer `h`'s turn has come (at once when it is not queued). */
 export function turn(h: usize): usize {
   const f = m.alloc(F_SIZE);
   m.st(f, fnAddress(turnPoll));

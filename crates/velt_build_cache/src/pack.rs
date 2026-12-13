@@ -4,7 +4,8 @@
 //! - `<nn>.idx`: one [`RECORD`]-byte record per value stored or used: its key, where it is in the
 //!   pack, its length, a checksum of it, and when it was stored or last used (minutes since 1970).
 //!   The last record of a key wins, unless it points below the one before (a touch of a value
-//!   replaced since); one of length `GONE` removes the entry.
+//!   replaced since); one of length `GONE` removes the entry. Garbage collection writes it
+//!   sorted by key, so that a reader searches it in place (index.rs), and appends follow.
 //!
 //! One file per entry wasted half the disk: most compiled functions are a few hundred bytes to a
 //! few kilobytes, and every file takes at least a whole block.
@@ -25,13 +26,13 @@
 //! using the shard would wait for the file lock behind them. Within a `Packs`, the mutex also means
 //! two threads never wait on each other for the file lock.
 
-use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
+use crate::index::{self, encode, read_index, Entries, Index};
 use crate::{checksum, Key, LARGE, TOUCH_EVERY};
 
 /// Shards per kind.
@@ -40,7 +41,7 @@ pub(crate) const SHARDS: usize = 64;
 pub(crate) const RECORD: usize = 56;
 
 /// The length in a record that removes its key's entry (`Packs::remove`).
-const GONE: u32 = u32::MAX;
+pub(crate) const GONE: u32 = u32::MAX;
 
 /// Where a value is, and when it was last used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,8 +56,8 @@ pub(crate) struct Entry {
 /// One shard as this process knows it.
 #[derive(Default)]
 struct Shard {
-    /// The index, read on first use (later appends by other processes are not seen: misses).
-    entries: Option<HashMap<[u8; 32], Entry>>,
+    /// The index, opened on first use (later appends by other processes are not seen: misses).
+    index: Option<Index>,
     /// The pack, opened on first read.
     pack: Option<File>,
     /// Values stored during a batch ([`crate::Cache::batch`]), not written yet: [`Packs::flush`]
@@ -89,10 +90,8 @@ impl Packs {
         if let Some((_, value)) = shard.pending.iter().find(|(k, _)| *k == key.0) {
             return Some(value.clone());
         }
-        let entries = shard
-            .entries
-            .get_or_insert_with(|| read_index(&self.idx(n)).unwrap_or_default());
-        let entry = *entries.get(&key.0)?;
+        let index = shard.index.get_or_insert_with(|| Index::open(&self.idx(n)));
+        let entry = index.get(&key.0)?;
         if shard.pack.is_none() {
             shard.pack = File::open(self.pack(n)).ok();
         }
@@ -105,8 +104,8 @@ impl Packs {
                 (checksum(&value) == entry.check).then_some(value)
             });
         let Some(value) = value else {
-            if let Some(entries) = &mut shard.entries {
-                entries.remove(&key.0);
+            if let Some(index) = &mut shard.index {
+                index.forget(key.0);
             }
             return None;
         };
@@ -114,8 +113,8 @@ impl Packs {
         if now.saturating_sub(entry.time) * 60 > TOUCH_EVERY.as_secs() as u32 {
             let touched = Entry { time: now, ..entry };
             if self.append(n, &[], &[(key.0, touched)]).is_ok() {
-                if let Some(entries) = &mut shard.entries {
-                    entries.insert(key.0, touched);
+                if let Some(index) = &mut shard.index {
+                    index.insert(key.0, touched);
                 }
             }
         }
@@ -143,10 +142,8 @@ impl Packs {
         if replace {
             self.flush_shard(n, &mut shard);
         }
-        let entries = shard
-            .entries
-            .get_or_insert_with(|| read_index(&self.idx(n)).unwrap_or_default());
-        let seen = entries.contains_key(&key.0) || shard.pending.iter().any(|(k, _)| *k == key.0);
+        let index = shard.index.get_or_insert_with(|| Index::open(&self.idx(n)));
+        let seen = index.get(&key.0).is_some() || shard.pending.iter().any(|(k, _)| *k == key.0);
         if !replace && seen {
             return true;
         }
@@ -162,8 +159,8 @@ impl Packs {
         };
         match self.append(n, &[value], &[(key.0, entry)]) {
             Ok(entry) => {
-                if let Some(entries) = &mut shard.entries {
-                    entries.insert(key.0, entry);
+                if let Some(index) = &mut shard.index {
+                    index.insert(key.0, entry);
                 }
                 true
             }
@@ -180,8 +177,8 @@ impl Packs {
             .unwrap_or_else(PoisonError::into_inner);
         // What the batch holds goes first: the removal's record is after it.
         self.flush_shard(n, &mut shard);
-        if let Some(entries) = &mut shard.entries {
-            entries.remove(&key.0);
+        if let Some(index) = &mut shard.index {
+            index.forget(key.0);
         }
         let gone = Entry {
             offset: 0, // The pack's length, set by `append`.
@@ -241,10 +238,10 @@ impl Packs {
             .collect();
         let values: Vec<&[u8]> = pending.iter().map(|(_, v)| v.as_slice()).collect();
         if let Ok(written) = self.append_all(n, &values, &records) {
-            let entries = shard
-                .entries
-                .get_or_insert_with(|| read_index(&self.idx(n)).unwrap_or_default());
-            entries.extend(written);
+            let index = shard.index.get_or_insert_with(|| Index::open(&self.idx(n)));
+            for (key, entry) in written {
+                index.insert(key, entry);
+            }
         }
     }
 
@@ -320,7 +317,7 @@ impl Packs {
     }
 
     /// The live entries of every shard (for garbage collection and usage).
-    pub(crate) fn scan(&self) -> Vec<(usize, HashMap<[u8; 32], Entry>)> {
+    pub(crate) fn scan(&self) -> Vec<(usize, Entries)> {
         (0..SHARDS)
             .filter_map(|n| read_index(&self.idx(n)).map(|e| (n, e)))
             .collect()
@@ -357,14 +354,23 @@ impl Packs {
         let live: u64 = keep.iter().map(|(_, e)| u64::from(e.len)).sum();
         let idx_len = fs::metadata(self.idx(n)).map_or(0, |m| m.len());
         let wasted = pack_len - live.min(pack_len) > pack_len / 4
-            || idx_len > (keep.len() * RECORD * 2) as u64;
+            // The sorted index's header is no waste: an index of no entries stays as it is.
+            || idx_len > ((keep.len() + 1) * RECORD * 2) as u64;
         if keep.len() == entries.len() && !wasted {
+            // Sorted, so that a reader searches it in place (index.rs); the pack stays.
+            if !Index::open(&self.idx(n)).sorted_only() {
+                let mut records: Vec<_> = keep.iter().map(|(k, e)| (**k, **e)).collect();
+                let idx = index::sorted(&mut records);
+                // This process re-reads the index on its next use (its file closed first).
+                *shard = Shard::default();
+                self.replace_index(n, &idx)?;
+            }
             return Ok(false);
         }
         let mut old = File::open(self.pack(n))?;
         let mut old_bytes = Vec::with_capacity(pack_len as usize);
         old.read_to_end(&mut old_bytes)?;
-        let (mut pack, mut idx) = (Vec::with_capacity(live as usize), Vec::new());
+        let (mut pack, mut records) = (Vec::with_capacity(live as usize), Vec::new());
         for (key, e) in keep {
             let value = &old_bytes[e.offset as usize..(e.offset + u64::from(e.len)) as usize];
             if checksum(value) != e.check {
@@ -375,21 +381,27 @@ impl Packs {
                 ..*e
             };
             pack.extend_from_slice(value);
-            encode(&mut idx, key, &moved);
+            records.push((*key, moved));
         }
+        let idx = index::sorted(&mut records);
         let tmp_pack = self
             .dir
             .join(format!("{n:02}.pack.{}.tmp", std::process::id()));
+        fs::write(&tmp_pack, &pack)?;
+        // This process re-reads the shard on its next use.
+        *shard = Shard::default();
+        fs::rename(&tmp_pack, self.pack(n))?;
+        self.replace_index(n, &idx)?;
+        Ok(true)
+    }
+
+    /// Write `idx` as shard `n`'s index, renamed into place (the caller holds the file lock).
+    fn replace_index(&self, n: usize, idx: &[u8]) -> std::io::Result<()> {
         let tmp_idx = self
             .dir
             .join(format!("{n:02}.idx.{}.tmp", std::process::id()));
-        fs::write(&tmp_pack, &pack)?;
-        fs::write(&tmp_idx, &idx)?;
-        fs::rename(&tmp_pack, self.pack(n))?;
-        fs::rename(&tmp_idx, self.idx(n))?;
-        // This process re-reads the shard on its next use.
-        *shard = Shard::default();
-        Ok(true)
+        fs::write(&tmp_idx, idx)?;
+        fs::rename(&tmp_idx, self.idx(n))
     }
 
     /// Record `time` as the time of use of `key`'s entry (tests).
@@ -426,46 +438,6 @@ impl Packs {
 
 fn shard_of(key: &Key) -> usize {
     usize::from(key.0[0]) % SHARDS
-}
-
-/// The entries of an index file (the last record of each key), `None` if it cannot be read.
-fn read_index(path: &Path) -> Option<HashMap<[u8; 32], Entry>> {
-    let bytes = fs::read(path).ok()?;
-    let mut entries = HashMap::with_capacity(bytes.len() / RECORD);
-    for r in bytes.as_chunks::<RECORD>().0 {
-        let mut key = [0; 32];
-        key.copy_from_slice(&r[..32]);
-        let entry = Entry {
-            offset: u64::from_le_bytes(r[32..40].try_into().ok()?),
-            len: u32::from_le_bytes(r[40..44].try_into().ok()?),
-            check: u64::from_le_bytes(r[44..52].try_into().ok()?),
-            time: u32::from_le_bytes(r[52..56].try_into().ok()?),
-        };
-        // Zeroed past its key by a crash (writes are not synced): no record, and the key's
-        // earlier one stands. No value has check 0 and length 0 ([`checksum`]).
-        if entry.len == 0 && entry.check == 0 {
-            continue;
-        }
-        // Values are appended, so a record below its key's last one is a stale reader's touch
-        // of a value replaced since (until garbage collection rewrites the shard).
-        if entries
-            .get(&key)
-            .is_none_or(|e: &Entry| entry.offset >= e.offset)
-        {
-            entries.insert(key, entry);
-        }
-    }
-    // Removed entries, and damaged records: packed values are under `LARGE` bytes.
-    entries.retain(|_, e| (e.len as usize) < LARGE);
-    Some(entries)
-}
-
-fn encode(out: &mut Vec<u8>, key: &[u8; 32], e: &Entry) {
-    out.extend_from_slice(key);
-    out.extend_from_slice(&e.offset.to_le_bytes());
-    out.extend_from_slice(&e.len.to_le_bytes());
-    out.extend_from_slice(&e.check.to_le_bytes());
-    out.extend_from_slice(&e.time.to_le_bytes());
 }
 
 fn now_minutes() -> u32 {

@@ -45,11 +45,11 @@ rm -rf "$WORK/base-src"
 mkdir -p "$WORK/base-src"
 git -C "$ROOT" archive "$BASE_SHA" | tar -x -C "$WORK/base-src"
 echo "building A's runtime (release)..." >&2
-(cd "$WORK/base-src" && CARGO_TARGET_DIR="$WORK/base-target" cargo build --release -q -p velt_rt)
-cp "$WORK/base-target/release/libvelt_rt.a" "$WORK/rt-a.a"
+(cd "$WORK/base-src" && CARGO_TARGET_DIR="$WORK/base-target" cargo build --release -q -p velt_support)
+cp "$WORK/base-target/release/libvelt_support.a" "$WORK/rt-a.a"
 echo "building velt and B's runtime (release)..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
-cp "$TARGET/release/libvelt_rt.a" "$WORK/rt-b.a"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
+cp "$TARGET/release/libvelt_support.a" "$WORK/rt-b.a"
 VELT="$TARGET/release/velt"
 
 # name|source|arguments: the string-heavy benchmarks, the ones a string runtime change can move,

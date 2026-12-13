@@ -27,6 +27,7 @@ use velt_sema::hir::{self, DefId, Intrinsic, PassMode, TyId, TyKind, UseMode};
 use std::rc::Rc;
 
 use super::AsyncInfo;
+use crate::lower::arg_moves::PartArg;
 use crate::lower::cleanup::Awaited;
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::operand::proj;
@@ -200,43 +201,82 @@ impl FnLower<'_, '_> {
     ) -> Vec<Option<Operand>> {
         let mut out = vec![];
         let later = self.later_each(args);
+        // Owned arguments moving a part of a local a later one reads (#4779, arg_moves.rs).
+        let parts = self.part_moves_read_later(args);
+        let mut deferred = vec![];
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             let later = later.or(after);
-            let t = self.vty(a.ty);
-            let v = match (t, mode) {
-                (Ty::Unit, _) => {
-                    self.expr(a);
-                    None
-                }
-                (Ty::Agg(_), PassMode::Borrow) => {
-                    let v = self.expr_held(a, later);
-                    Some(self.operand_addr(v, t))
-                }
-                (Ty::Agg(_), PassMode::BorrowMut) => {
-                    let v = self.expr(a);
-                    Some(self.operand_addr(v, t))
-                }
-                (Ty::Agg(_), _) => {
-                    let v = self.consume(a);
-                    let v = self.maybe_transfer(v, a.ty);
-                    let tmp = Place::local(self.copy_to_temp(v, t));
-                    if *mode == PassMode::Owned {
-                        self.pending_owned(tmp.clone(), a.ty, later, pending);
-                    }
-                    Some(Operand::Copy(tmp))
-                }
-                (_, PassMode::Owned) => {
-                    let view = self.converted_early(a, &args[i + 1..]);
-                    let v = self.view_widened(view, |lw| lw.consume(a));
-                    let v = self.hold_owned(v, a.ty, later);
-                    let v = self.maybe_transfer(v, a.ty);
-                    Some(self.pending_scalar(v, a.ty, later, pending))
-                }
-                _ => Some(self.expr_held(a, later)),
+            let how = match (mode, parts[i]) {
+                (PassMode::Owned, Some(l)) => self.part_arg(args, i, l, later, false),
+                _ => PartArg::Here,
             };
+            if how == PartArg::Deferred {
+                deferred.push(i);
+                out.push(None);
+                continue;
+            }
+            let shared = how == PartArg::Shared;
+            let v = self.async_arg(a, *mode, &args[i + 1..], later, shared, pending);
             out.push(v);
         }
+        for i in deferred {
+            out[i] = self.async_arg(&args[i], modes[i], &[], after, false, pending);
+        }
         out
+    }
+
+    /// One argument of `async_args_held`, with `rest` the arguments after it and `later` what
+    /// they and the code after the call may do; `shared`: the part it moves is shared instead
+    /// (arg_moves.rs).
+    fn async_arg(
+        &mut self,
+        a: &hir::Expr,
+        mode: PassMode,
+        rest: &[hir::Expr],
+        later: Later,
+        shared: bool,
+        pending: &mut Vec<Place>,
+    ) -> Option<Operand> {
+        let t = self.vty(a.ty);
+        match (t, mode) {
+            (Ty::Unit, _) => {
+                self.expr(a);
+                None
+            }
+            (Ty::Agg(_), PassMode::Borrow) => {
+                let v = self.expr_held(a, later);
+                Some(self.operand_addr(v, t))
+            }
+            (Ty::Agg(_), PassMode::BorrowMut) => {
+                let v = self.expr(a);
+                Some(self.operand_addr(v, t))
+            }
+            (Ty::Agg(_), _) => {
+                let v = match shared {
+                    true => self.consume_shared(a),
+                    false => self.consume(a),
+                };
+                let v = self.maybe_transfer(v, a.ty);
+                let tmp = Place::local(self.copy_to_temp(v, t));
+                if mode == PassMode::Owned {
+                    self.pending_owned(tmp.clone(), a.ty, later, pending);
+                }
+                Some(Operand::Copy(tmp))
+            }
+            (_, PassMode::Owned) => {
+                let v = match shared {
+                    true => self.consume_shared(a),
+                    false => {
+                        let view = self.converted_early(a, rest);
+                        self.view_widened(view, |lw| lw.consume(a))
+                    }
+                };
+                let v = self.hold_owned(v, a.ty, later);
+                let v = self.maybe_transfer(v, a.ty);
+                Some(self.pending_scalar(v, a.ty, later, pending))
+            }
+            _ => Some(self.expr_held(a, later)),
+        }
     }
 
     /// `await f(args)` with `f` compiled: the child state is embedded in this state.

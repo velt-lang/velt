@@ -16,6 +16,7 @@ fn check_on_disk(disk: &std::path::Path, src: &str, trace: Option<&str>) -> (boo
         .current_dir(dir.path())
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
+        .env("VELT_UNITS_MAKE", "1")
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_UNITS_FREEZE")
         .env_remove("VELT_UNITS_DECODE_TRACE");
@@ -205,6 +206,7 @@ fn std_s_unit_is_found_whether_std_comes_from_its_snapshot_or_from_disk() {
             .current_dir(dir.path())
             .env("VELT_UNITS", "2")
             .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_UNITS_MAKE", "1")
             .env("VELT_BUILD_CACHE", &cache)
             .env_remove("VELT_UNITS_FREEZE")
             .env_remove("VELT_UNITS_DECODE_TRACE")
@@ -232,6 +234,7 @@ fn check_hello(disk: &std::path::Path, target: Option<&str>) -> String {
         .current_dir(dir.path())
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
+        .env("VELT_UNITS_MAKE", "1")
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_UNITS_FREEZE")
         .env_remove("VELT_UNITS_DECODE_TRACE");
@@ -318,7 +321,10 @@ console.log(1);
             .env_remove("VELT_UNITS_FREEZE")
             .env_remove("VELT_UNITS_DECODE_TRACE");
         match units {
-            true => cmd.env("VELT_UNITS", "2").env("VELT_UNITS_DISK", &disk),
+            true => cmd
+                .env("VELT_UNITS", "2")
+                .env("VELT_UNITS_DISK", &disk)
+                .env("VELT_UNITS_MAKE", "1"),
             false => cmd.env_remove("VELT_UNITS"),
         };
         let said = String::from_utf8_lossy(&cmd.output().unwrap().stderr).into_owned();

@@ -8,24 +8,24 @@ import { checkIo } from "velt/native/status";
 import { tryWriteTo, writeBytesTo } from "velt/net/bytes";
 import { clampTo, toIndex } from "velt/net/offsets";
 import {
-  velt_rt_tcp_abort,
-  velt_rt_tcp_alpn,
-  velt_rt_tcp_close,
-  velt_rt_tcp_drained,
-  velt_rt_tcp_park,
-  velt_rt_tcp_peer_addr,
-  velt_rt_tcp_read,
-  velt_rt_tcp_read_string,
-  velt_rt_tcp_readable,
-  velt_rt_tcp_readable_within,
-  velt_rt_tcp_shutdown,
-  velt_rt_tcp_try_read_into,
-  velt_rt_tcp_try_write_range,
-  velt_rt_tcp_unpark,
-  velt_rt_tcp_write,
-  velt_rt_tcp_write_later,
-  velt_rt_tcp_write_later_range,
-  velt_rt_tcp_write_range,
+  tcpAbort,
+  tcpAlpn,
+  tcpClose,
+  tcpDrained,
+  tcpPark,
+  tcpPeerAddr,
+  tcpRead,
+  tcpReadString,
+  tcpReadable,
+  tcpReadableWithin,
+  tcpShutdown,
+  tcpTryReadInto,
+  tcpTryWriteRange,
+  tcpUnpark,
+  tcpWrite,
+  tcpWriteLater,
+  tcpWriteLaterRange,
+  tcpWriteRange,
 } from "#net-tcp";
 import { Uint8Array } from "velt/lang/typed_array/uint8_array";
 import { AbortSignal } from "velt/task";
@@ -36,7 +36,7 @@ export struct TcpStream implements TryStream {
 
   /** The next 1..max bytes (`max == 0`: up to 64 KiB); an empty array means end of stream. */
   async read(max: u64 = 0): Promise<u8[]> {
-    return unwrapIo(await velt_rt_tcp_read(this.handle, max));
+    return unwrapIo(await tcpRead(this.handle, max));
   }
 
   /**
@@ -44,7 +44,7 @@ export struct TcpStream implements TryStream {
    * invalid bytes become U+FFFD); "" means end of stream.
    */
   async readString(max: u64 = 0): Promise<string> {
-    return unwrapIo(await velt_rt_tcp_read_string(this.handle, max));
+    return unwrapIo(await tcpReadString(this.handle, max));
   }
 
   /**
@@ -61,11 +61,11 @@ export struct TcpStream implements TryStream {
       return 0;
     }
     while (true) {
-      const n = unwrapIo(velt_rt_tcp_try_read_into(this.handle, buf.buf.bytes, start, end));
+      const n = unwrapIo(tcpTryReadInto(this.handle, buf.buf.bytes, start, end));
       if (n >= 0) {
         return n === 0 ? null : n as number;
       }
-      checkIo(await velt_rt_tcp_readable(this.handle));
+      checkIo(await tcpReadable(this.handle));
     }
   }
 
@@ -97,7 +97,7 @@ export struct TcpStream implements TryStream {
       throw new RangeError(`tryRead: the range ${from}..${to} is empty or outside 0..${len}`);
     }
     const n = unwrapIo(
-      velt_rt_tcp_try_read_into(this.handle, bytes, base + (from as u64), base + (to as u64)),
+      tcpTryReadInto(this.handle, bytes, base + (from as u64), base + (to as u64)),
     );
     if (n > 0) {
       return n as number;
@@ -110,7 +110,7 @@ export struct TcpStream implements TryStream {
    * find nothing yet: wait again). Holds no buffer while it waits.
    */
   async readable(): Promise<void> {
-    checkIo(await velt_rt_tcp_readable(this.handle));
+    checkIo(await tcpReadable(this.handle));
   }
 
   /**
@@ -121,18 +121,18 @@ export struct TcpStream implements TryStream {
    */
   async readableWithin(ms: number, signal: AbortSignal | null = null): Promise<bool> {
     const h = signal == null ? 0u64 : signal.handle();
-    return unwrapIo(await velt_rt_tcp_readable_within(this.handle, ms as i64, h)) == 1;
+    return unwrapIo(await tcpReadableWithin(this.handle, ms as i64, h)) == 1;
   }
 
   /** The protocol TLS's ALPN chose (`"h2"`), or null (none, not TLS); waits for the handshake. */
   async alpnProtocol(): Promise<string | null> {
-    const p = unwrapIo(await velt_rt_tcp_alpn(this.handle));
+    const p = unwrapIo(await tcpAlpn(this.handle));
     return p == "" ? null : p;
   }
 
   /** Resolves once every byte is written; `data` is copied at the call. */
   async write(data: string): Promise<void> {
-    checkIo(await velt_rt_tcp_write(this.handle, data));
+    checkIo(await tcpWrite(this.handle, data));
   }
 
   /**
@@ -145,9 +145,7 @@ export struct TcpStream implements TryStream {
       const at = data.off as u64;
       const bytes = data.buf.bytes;
       const from = at + clampTo(start, len);
-      checkIo(
-        await velt_rt_tcp_write_range(this.handle, bytes, from, at + clampTo(end ?? len, len)),
-      );
+      checkIo(await tcpWriteRange(this.handle, bytes, from, at + clampTo(end ?? len, len)));
       return;
     }
     if (start === 0 && end == null) {
@@ -156,7 +154,7 @@ export struct TcpStream implements TryStream {
     }
     const len = data.length as number;
     const from = clampTo(start, len);
-    checkIo(await velt_rt_tcp_write_range(this.handle, data, from, clampTo(end ?? len, len)));
+    checkIo(await tcpWriteRange(this.handle, data, from, clampTo(end ?? len, len)));
   }
 
   /**
@@ -171,14 +169,14 @@ export struct TcpStream implements TryStream {
       const at = data.off as u64;
       const from = at + clampTo(start, len);
       const to = at + clampTo(end ?? len, len);
-      return velt_rt_tcp_try_write_range(this.handle, data.buf.bytes, from, to) as i64;
+      return tcpTryWriteRange(this.handle, data.buf.bytes, from, to) as i64;
     }
     if (start === 0 && end == null) {
       return tryWriteTo(this.handle, data);
     }
     const len = data.length as number;
     const from = clampTo(start, len);
-    return velt_rt_tcp_try_write_range(this.handle, data, from, clampTo(end ?? len, len)) as i64;
+    return tcpTryWriteRange(this.handle, data, from, clampTo(end ?? len, len)) as i64;
   }
 
   /**
@@ -190,7 +188,7 @@ export struct TcpStream implements TryStream {
    * the stream was aborted or the handle closed.
    */
   writeLater(data: string): i64 {
-    return unwrapIo(velt_rt_tcp_write_later(this.handle, data)) as i64;
+    return unwrapIo(tcpWriteLater(this.handle, data)) as i64;
   }
 
   /** `writeLater` of bytes `start..end` of `data` (copied at the call). */
@@ -200,12 +198,12 @@ export struct TcpStream implements TryStream {
       const at = data.off as u64;
       const from = at + clampTo(start, len);
       const to = at + clampTo(end ?? len, len);
-      return unwrapIo(velt_rt_tcp_write_later_range(this.handle, data.buf.bytes, from, to)) as i64;
+      return unwrapIo(tcpWriteLaterRange(this.handle, data.buf.bytes, from, to)) as i64;
     }
     const len = data.length as number;
     const from = clampTo(start, len);
     const to = clampTo(end ?? len, len);
-    return unwrapIo(velt_rt_tcp_write_later_range(this.handle, data, from, to)) as i64;
+    return unwrapIo(tcpWriteLaterRange(this.handle, data, from, to)) as i64;
   }
 
   /**
@@ -214,7 +212,7 @@ export struct TcpStream implements TryStream {
    * Throws `IoError` when sending failed.
    */
   async drained(max: number = 0): Promise<void> {
-    checkIo(await velt_rt_tcp_drained(this.handle, (max < 0 ? 0 : max) as u64));
+    checkIo(await tcpDrained(this.handle, (max < 0 ? 0 : max) as u64));
   }
 
   /**
@@ -222,7 +220,7 @@ export struct TcpStream implements TryStream {
    * before; this side can still read.
    */
   shutdown() {
-    checkIo(velt_rt_tcp_shutdown(this.handle));
+    checkIo(tcpShutdown(this.handle));
   }
 
   /** `shutdown()`, as `ByteStream` has it: a transport that must send something first can wait. */
@@ -237,7 +235,7 @@ export struct TcpStream implements TryStream {
 
   /** The peer's "ip:port" ("" once the handle is closed). */
   peerAddr(): string {
-    return velt_rt_tcp_peer_addr(this.handle);
+    return tcpPeerAddr(this.handle);
   }
 
   /**
@@ -246,7 +244,7 @@ export struct TcpStream implements TryStream {
    * handle stays open until `close()`.
    */
   abort() {
-    velt_rt_tcp_abort(this.handle);
+    tcpAbort(this.handle);
   }
 
   /**
@@ -254,7 +252,7 @@ export struct TcpStream implements TryStream {
    * again does nothing. The socket closes once the operations in flight have finished.
    */
   close() {
-    velt_rt_tcp_close(this.handle);
+    tcpClose(this.handle);
   }
 
   /**
@@ -264,7 +262,7 @@ export struct TcpStream implements TryStream {
    * copy must not be used any more.
    */
   private park(key: string) {
-    velt_rt_tcp_park(this.handle, key);
+    tcpPark(this.handle, key);
   }
 
   /**
@@ -273,7 +271,7 @@ export struct TcpStream implements TryStream {
    * arrived (for a request that may not be sent twice). One idle too long is closed.
    */
   private static unpark(key: string, settled: bool = false): TcpStream | null {
-    const h = velt_rt_tcp_unpark(key, settled ? 1 : 0);
+    const h = tcpUnpark(key, settled ? 1 : 0);
     return h == 0 ? null : { handle: h };
   }
 

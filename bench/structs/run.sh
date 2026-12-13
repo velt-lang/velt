@@ -8,7 +8,7 @@
 # with a `#[derive(Clone, Copy)]` struct (rust/<name>.rs) and, for reference, the class and
 # flat versions in Node (they are TypeScript as written; the harness appends `main();`).
 #
-#   bench/structs/run.sh [--velt PATH] [--rt-debug PATH] [--only NAME] [--no-node] [--out DIR] [--reuse]
+#   bench/structs/run.sh [--velt PATH] [--velt-debug PATH] [--only NAME] [--no-node] [--out DIR] [--reuse]
 #
 # Checks that every version prints the same output, then prints Markdown tables of the
 # instructions each Velt and Rust version executes (valgrind cachegrind, VELT_THREADS=1: the count
@@ -16,17 +16,17 @@
 # wall-clock time of 3 interleaved runs (the only column for Node, whose JIT valgrind cannot
 # always run), and of the heap allocations: for
 # Velt the `velt_rt_alloc` calls (VELT_RC_STATS=1 `blocks=` plus heap string buffers `alloc=`,
-# counted by the debug runtime linked into the same optimized program), for Rust the blocks
-# valgrind's DHAT sees.
-# --velt: a release `velt` (default: build one); --rt-debug: the debug runtime library
-# (default: `cargo build -p velt_rt`). Needs: cargo, rustc, clang, valgrind, python3; node for
+# counted by std's counters in a debug `velt`'s build of the same optimized program), for Rust
+# the blocks valgrind's DHAT sees.
+# --velt: a release `velt` (default: build one); --velt-debug: a debug `velt`, whose programs
+# have std's counters (default: `cargo build -p veltc --bin velt`). Needs: cargo, rustc, clang, valgrind, python3; node for
 # the Node column. Linux (valgrind). --reuse: keep the programs already built in --out.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 PYTHON=$(command -v python3 || command -v python)
 VELT=
-RT_DEBUG=
+VELT_DEBUG=
 ONLY=
 NODE=1
 OUT=
@@ -34,25 +34,25 @@ REUSE=
 while [ $# -gt 0 ]; do
   case "$1" in
     --velt) VELT=$2; shift 2 ;;
-    --rt-debug) RT_DEBUG=$2; shift 2 ;;
+    --velt-debug) VELT_DEBUG=$2; shift 2 ;;
     --only) ONLY=$2; shift 2 ;;
     --no-node) NODE=; shift ;;
     --out) OUT=$2; shift 2 ;;
     --reuse) REUSE=1; shift ;;
-    *) echo "usage: bench/structs/run.sh [--velt PATH] [--rt-debug PATH] [--only NAME] [--no-node] [--out DIR] [--reuse]" >&2; exit 2 ;;
+    *) echo "usage: bench/structs/run.sh [--velt PATH] [--velt-debug PATH] [--only NAME] [--no-node] [--out DIR] [--reuse]" >&2; exit 2 ;;
   esac
 done
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 OUT=${OUT:-$TARGET/bench-structs}
 mkdir -p "$OUT"
 if [ -z "$VELT" ]; then
-  echo "building velt (release) and the runtime..." >&2
-  cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+  echo "building velt (release)..." >&2
+  cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
   VELT="$TARGET/release/velt"
 fi
-if [ -z "$RT_DEBUG" ]; then
-  cargo build -q -p velt_rt --manifest-path "$ROOT/Cargo.toml"
-  RT_DEBUG="$TARGET/debug/libvelt_rt.a"
+if [ -z "$VELT_DEBUG" ]; then
+  cargo build -q -p veltc --bin velt --manifest-path "$ROOT/Cargo.toml"
+  VELT_DEBUG="$TARGET/debug/velt"
 fi
 
 names=()
@@ -67,7 +67,7 @@ for src in "$HERE"/*_struct.velt; do
   for kind in "${kinds[@]}"; do
     [[ -n "$REUSE" && -f "$OUT/$name-$kind" && -f "$OUT/$name-$kind-counting" ]] && continue
     "$VELT" build --release --backend llvm "$HERE/${name}_$kind.velt" -o "$OUT/$name-$kind"
-    VELT_RT_LIB="$RT_DEBUG" "$VELT" build --release --backend llvm "$HERE/${name}_$kind.velt" \
+    "$VELT_DEBUG" build --release --backend llvm "$HERE/${name}_$kind.velt" \
       -o "$OUT/$name-$kind-counting"
   done
   rustc -O --edition 2021 -o "$OUT/$name-rust" "$HERE/rust/$name.rs"

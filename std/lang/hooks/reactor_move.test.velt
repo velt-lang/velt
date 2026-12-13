@@ -1,0 +1,75 @@
+// velt/lang/hooks (tests): input that comes while two reactors wait on one socket reaches its
+// source (#4793). On Windows such data completes only one of the two AFD polls; a source that
+// follows its task to another worker (sched_io_table.velt `moveTo`) takes the socket out of the
+// old reactor first, so it never has two, and a request taken out still hands what its poll found
+// of input to the source (reactor_afd_poll.velt `dead`). Here the test's thread waits in two
+// reactors of its own, which no worker waits in.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import { close$net, recv$net, send$io } from "#net-calls";
+import { connectedPair } from "#net-pair";
+import * as r from "#reactor";
+
+/** The source tag the socket registers with (any but 0, the reactor's own wake). */
+const TAG: usize = 0x77;
+const READ: u32 = 1;
+const WRITE: u32 = 2;
+/** `MSG_PEEK`: the same on Linux, macOS and Windows. */
+const MSG_PEEK: i32 = 2;
+
+/** The readiness bits reactor `rb`'s next wait (at most `ms`) reports for `TAG`. */
+function bitsWithin(rb: usize, ms: i64): u32 {
+  let bits: u32 = 0;
+  const n = r.wait(rb, ms);
+  for (let i: usize = 0; i < n; i++) {
+    if (r.source(rb, i) === TAG) {
+      bits = bits | r.bits(rb, i);
+    }
+  }
+  return bits;
+}
+
+/** Sends one byte on `from` and waits until `to` has it (a peek finds it), at most 10 s. */
+function deliverByte(from: i32, to: i32): void {
+  const b = m.zeroed(16);
+  // SAFETY: one byte at `b`.
+  expect(unsafe { send$io(from, m.ptr(b), 1, r.SEND_FLAGS) }).toBe(1);
+  const until = Date.now() + 10000;
+  let n: isize = 0;
+  while (n !== 1 && Date.now() < until) {
+    // SAFETY: room for one byte at `b`.
+    n = unsafe { recv$net(to, m.ptr(b), 1, MSG_PEEK) };
+  }
+  m.release(b, 16);
+  expect(n).toBe(1);
+}
+
+describe("a socket in two reactors", () => {
+  it("reports input that came while both waited, after the old one let it go", () => {
+    if (!r.SUPPORTED) {
+      return;
+    }
+    const fds = connectedPair();
+    expect(fds.code).toBe(0);
+    const [a, b] = [fds.value[0], fds.value[1]];
+    const old = r.open();
+    const next = r.open();
+    expect(old !== 0 && next !== 0).toBe(true);
+    // Both report the socket writable, then wait for input: the moment a move went wrong at.
+    expect(r.add(old, a, TAG)).toBe(0);
+    expect(bitsWithin(old, 5000) & WRITE).toBe(WRITE);
+    expect(r.add(next, a, TAG)).toBe(0);
+    expect(bitsWithin(next, 5000) & WRITE).toBe(WRITE);
+    deliverByte(b, a);
+    r.del(old, a);
+    // The old reactor's last report, or the new one's: the byte is news to the source either way.
+    const got = bitsWithin(old, 0) | bitsWithin(next, 2000);
+    expect(got & READ).toBe(READ);
+    r.del(next, a);
+    // SAFETY: the pair's sockets, not used after.
+    unsafe {
+      close$net(a);
+      close$net(b);
+    }
+  });
+});

@@ -9,7 +9,6 @@ use std::path::Path;
 use std::process::Output;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn velt_test(dir: &Path, args: &[&str]) -> Output {
@@ -154,7 +153,6 @@ describe("interfaces", () => {
 #[test]
 #[ignore = "#2922"]
 fn to_equal_compares_interface_values_by_their_objects() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     let path = dir.join("t/iface.test.velt");

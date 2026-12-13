@@ -3,7 +3,7 @@
 //! When their operands are numbers (`f64`, or a type that converts to one exactly next to a
 //! number), `| & ^ << >> ~` apply ToInt32 to the operands and `>>>` applies ToUint32. They
 //! compile to 32-bit integer operations:
-//! - a number goes through the runtime's ToInt32 (`velt_rt_math_to_int32`), which the backends
+//! - a number goes through the runtime's ToInt32 (`velt_math_to_int32`), which the backends
 //!   emit inline (one conversion on the common path), and which `numrep` drops where it proves
 //!   the value an int32 already;
 //! - a product inside an operand is rounded the way JS's double multiply rounds it past 2^53:
@@ -209,7 +209,7 @@ impl FnCx<'_, '_> {
                 span,
             )
         } else {
-            self.helper_call("velt_rt_math_clz32", vals, i32_, span)?
+            self.helper_call("velt_math_clz32", vals, i32_, span)?
         };
         Some(self.widen32(r))
     }
@@ -282,10 +282,10 @@ impl FnCx<'_, '_> {
         self.f64_to_int32(x)
     }
 
-    /// ToInt32 of the float `x` (`velt_rt_math_to_int32`).
+    /// ToInt32 of the float `x` (`velt_math_to_int32`).
     fn f64_to_int32(&mut self, x: hir::Expr) -> hir::Expr {
         let (i32_, span) = (self.cx.ty.i32, x.span);
-        match self.helper_call("velt_rt_math_to_int32", vec![x], i32_, span) {
+        match self.helper_call("velt_math_to_int32", vec![x], i32_, span) {
             Some(call) => call,
             None => self.error_expr(span),
         }

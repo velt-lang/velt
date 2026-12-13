@@ -22,8 +22,8 @@ build() {
     git archive "$sha" | tar -x -C "$WORK/$sha"
     (cd "$WORK/$sha" && CARGO_TARGET_DIR="$WORK/$sha/target" cargo build --release -q -p veltc --bin velt)
   fi
-  if [ ! -f "$WORK/$sha/target/release/libvelt_rt.a" ]; then
-    (cd "$WORK/$sha" && CARGO_TARGET_DIR="$WORK/$sha/target" cargo build --release -q -p velt_rt)
+  if [ ! -f "$WORK/$sha/target/release/libvelt_support.a" ]; then
+    (cd "$WORK/$sha" && CARGO_TARGET_DIR="$WORK/$sha/target" cargo build --release -q -p velt_support)
   fi
   echo "$sha"
 }

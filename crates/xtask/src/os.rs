@@ -34,7 +34,6 @@ pub(crate) const PORTABLE_CRATES: &[&str] = &[
     "velt_lint",
     "velt_registry",
     "velt_http",
-    "velt_rt_wasm",
 ];
 
 /// Paths outside `crates/` whose behavior differs by OS: the parts of the standard library that
@@ -80,9 +79,7 @@ pub fn other_os_reason(graph: &Graph, paths: &[String], full: bool) -> Option<St
 /// queue's runners only macOS runs. Code under `cfg(unix)` that does the same on both needs no
 /// entry: Linux checks it. A new file with a macOS branch needs one.
 pub(crate) const MACOS_PATHS: &[&str] = &[
-    // The runtime, in all its builds: kqueue, signals, thread and memory calls, dylib names.
-    "crates/velt_rt/",
-    "crates/velt_rt_shared/",
+    // The archive native programs link: mimalloc built for each OS, the compiler helpers.
     "crates/velt_support/",
     // Linking and the toolchain: ld64, the SDK kit, the archives' target names.
     "crates/velt_link/",
@@ -107,7 +104,6 @@ pub(crate) const MACOS_PATHS: &[&str] = &[
     "crates/veltc/src/generate/process.rs",
     "crates/veltc/tests/debugger.rs",
     "crates/veltc/tests/install_layout.rs",
-    "crates/veltc/tests/runtime_support/",
     // The standard library where it talks to the OS, and its suites of servers, sockets and files.
     "std/fs/",
     "std/host/",
@@ -165,7 +161,7 @@ pub fn after_merge_reason(paths: &[String]) -> Option<String> {
 
 /// The host side of the WebAssembly goldens: what finds and runs the tools that turn a program
 /// into a `.wasm` module and run it. The module is the same on every OS (the guest: the
-/// runtime `velt_rt_wasm`, the WebAssembly code generation, std, the goldens); what differs by
+/// archive of velt_support, the WebAssembly code generation, std, the goldens); what differs by
 /// OS is only the host's tooling: the paths and `.exe` names of LLVM's `opt`/`llc` and of
 /// `rust-lld` (`VELT_LLVM_BIN` on Windows, Homebrew's LLVM on macOS), the wasi-libc in the
 /// toolchain, how wasmtime and node are started, and the test that drives them all. The pinned
@@ -181,6 +177,8 @@ pub(crate) const WASM_HOST_PATHS: &[&str] = &[
     "crates/veltc/src/commands/wasm.rs",
     "crates/veltc/tests/wasm_goldens.rs",
     "crates/veltc/tests/wasm_tools/",
+    // WebAssembly's archive, made with the host's `llvm-ar` (its paths and command-line limit).
+    "crates/velt_support/build.rs",
 ];
 
 /// Why the merge queue runs the WebAssembly goldens on the other OSes it checks, or `None` when

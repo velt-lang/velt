@@ -1,0 +1,19 @@
+// Writes of values the object's own fields take keep the views: an optional field given a value.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; x?: number }
+interface Other { x?: string }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 };
+  const u: unknown = o;
+  const c = u as Q;
+  c.x = 4;
+  c.x = (c.x ?? 0) + 1;
+  // An unrelated type's field of the same name.
+  const other: Other & { z: number } = { x: "x", z: 1 };
+  other.x = undefined;
+  const s: any = c.h;
+  s.isServer = false;
+  console.log(c.x, c.h.isServer, other.x);
+  console.log(o.x, o.h.isServer);
+}
+main();
