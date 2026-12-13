@@ -32,7 +32,7 @@ export type WriteOptions = {
    * Runs on the staging directory once the tree is written, before it is renamed: what is
    * recorded about the tree is there before anyone can see it.
    */
-  ready?: (staging: string) => void;
+  ready?: (staging: string) => void throws Error;
 };
 
 /** Writes `tree` to `dest` through a staging directory beside it. */

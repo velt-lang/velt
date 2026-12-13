@@ -1,0 +1,90 @@
+// vpm (internal): LZMA2, the one compression of `.xz` files made without a filter: chunks of at most
+// 2 MiB, each compressed or stored, which say what they reset.
+
+import { Lzma } from "./lzma";
+import { Window } from "./window";
+import { XzError } from "./xz_error";
+import { XzReader } from "./xz_reader";
+
+// Control bytes. A compressed chunk's says what it resets, and the top bits of its size.
+const END: u8 = 0;
+const STORED_NEW: u8 = 1;
+const STORED: u8 = 2;
+const COMPRESSED: u8 = 0x80;
+const RESET_STATE: u8 = 0xa0;
+const RESET_PROPERTIES: u8 = 0xc0;
+const RESET_ALL: u8 = 0xe0;
+
+const DAMAGED = "its compressed data is damaged";
+
+/** Decompresses the LZMA2 data of one block. */
+export class Lzma2 {
+  #in: XzReader;
+  #window: Window;
+  #lzma: Lzma;
+  /** Whether the next chunk must forget the dictionary, or bring the properties. */
+  #needDictionary: bool = true;
+  #needProperties: bool = true;
+
+  /** Reads from `input`, with a dictionary of `dictionary` bytes. */
+  constructor(input: XzReader, dictionary: i64) throws XzError {
+    this.#in = input;
+    this.#window = new Window(dictionary);
+    this.#lzma = new Lzma(input.input, this.#window);
+  }
+
+  /** The bytes of the next chunk (never empty), or null at the end of the data. */
+  next(): u8[] | null throws XzError {
+    const control = this.#in.byte();
+    if (control == END) {
+      return null;
+    }
+    if (control == STORED_NEW || control >= RESET_ALL) {
+      this.#window.reset();
+      this.#needDictionary = false;
+      this.#needProperties = true;
+    } else if (this.#needDictionary) {
+      throw new XzError(DAMAGED);
+    }
+    if (control >= COMPRESSED) {
+      return this.compressed(control);
+    }
+    if (control > STORED) {
+      throw new XzError(DAMAGED);
+    }
+    const size = this.size16() + 1;
+    const bytes = this.#in.take(size);
+    const window = this.#window;
+    window.reserve(size as i64);
+    for (const b of bytes) {
+      window.data[window.pos as usize] = b;
+      window.pos++;
+    }
+    return bytes;
+  }
+
+  private size16(): usize throws XzError {
+    const high = this.#in.byte() as usize;
+    return (high << 8) | (this.#in.byte() as usize);
+  }
+
+  private compressed(control: u8): u8[] throws XzError {
+    const size = ((((control & 0x1f) as i64) << 16) | (this.size16() as i64)) + 1;
+    const packed = this.size16() + 1;
+    if (control >= RESET_PROPERTIES) {
+      this.#lzma.properties(this.#in.byte());
+      this.#needProperties = false;
+    } else if (this.#needProperties) {
+      throw new XzError(DAMAGED);
+    }
+    if (control >= RESET_STATE) {
+      this.#lzma.reset();
+    }
+    this.#in.need(packed);
+    const from = this.#in.at;
+    this.#lzma.chunk(from, from + packed, size);
+    this.#in.at = from + packed;
+    const window = this.#window;
+    return window.data.slice(window.pos - size, window.pos);
+  }
+}

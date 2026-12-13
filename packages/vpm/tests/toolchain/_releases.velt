@@ -1,0 +1,136 @@
+// A server of release files on this machine, and the archives, sums and indexes it serves.
+
+import { gzip } from "velt/compress";
+import { sha256 } from "velt/crypto";
+import { hexEncode, utf8Encode } from "velt/encoding";
+import { listen, TcpListener, TcpStream } from "velt/net";
+import { zeros } from "../extract/_archives";
+import { Signer } from "./_ed25519";
+
+/** One member of a tar archive; a file unless `kind` says otherwise. */
+export type Member = { path: string; data?: u8[]; mode?: i64; kind?: string; link?: string };
+
+function putText(out: u8[], at: usize, bytes: u8[]): void {
+  for (let i: usize = 0; i < bytes.length; i++) {
+    out[at + i] = bytes[i];
+  }
+}
+
+/** The blocks of one member, its name written as given. */
+function blocks(member: Member): u8[] {
+  const data = member.data ?? [];
+  const h = zeros(512);
+  putText(h, 0, utf8Encode(member.path));
+  putText(h, 100, utf8Encode(`${(member.mode ?? 0o644).toString(8).padStart(7, "0")}\0`));
+  putText(h, 124, utf8Encode(`${data.length.toString(8).padStart(11, "0")}\0`));
+  putText(h, 148, utf8Encode("        "));
+  putText(h, 156, utf8Encode(member.kind ?? "0"));
+  putText(h, 157, utf8Encode(member.link ?? ""));
+  putText(h, 257, utf8Encode("ustar  \0"));
+  let sum: i64 = 0;
+  for (const b of h) {
+    sum += b as i64;
+  }
+  putText(h, 148, utf8Encode(`${sum.toString(8).padStart(6, "0")}\0 `));
+  const padding = (512 - ((data.length as i64) % 512)) % 512;
+  return h.concat(data).concat(zeros(padding));
+}
+
+/** A tar archive of `members`. */
+export function tar(members: Member[]): u8[] {
+  let out: u8[] = [];
+  for (const member of members) {
+    out = out.concat(blocks(member));
+  }
+  return out.concat(zeros(1024));
+}
+
+/** A `.tar.gz` of `members`. */
+export function tgz(members: Member[]): u8[] {
+  return gzip(tar(members));
+}
+
+/** A server of files by path, each request's path logged; `close` it when the test is done. */
+export class FileServer {
+  readonly url: string;
+  files: Map<string, u8[]> = new Map<string, u8[]>();
+  /** Where a path redirects to. */
+  moved: Map<string, string> = new Map<string, string>();
+  /** Paths whose answer ends after half of the body it promised. */
+  cut: string[] = [];
+  /** The path of each request, in order. */
+  log: string[] = [];
+  #listener: TcpListener;
+
+  private constructor(listener: TcpListener) {
+    this.#listener = listener;
+    this.url = `http://127.0.0.1:${listener.port}`;
+  }
+
+  static async start(): Promise<FileServer> {
+    const server = new FileServer(await listen("127.0.0.1:0"));
+    server.#run().catch((e) => {});
+    return server;
+  }
+
+  close(): void {
+    this.#listener.close();
+  }
+
+  /** Serves `data` at `path`, with the signature of `by`. */
+  signed(path: string, data: u8[], by: Signer | null): void {
+    this.files.set(path, data);
+    if (by == null) {
+      this.files.delete(`${path}.sig`);
+    } else {
+      this.files.set(`${path}.sig`, by.sign(data));
+    }
+  }
+
+  /** Publishes the archive `name` as the release `version`. */
+  release(version: string, name: string, archive: u8[], by: Signer | null): void {
+    const dir = `/releases/download/v${version}`;
+    this.files.set(`${dir}/${name}`, archive);
+    const sums = `${hexEncode(sha256(archive))}  ${name}\n`;
+    this.signed(`${dir}/SHA256SUMS`, utf8Encode(sums), by);
+  }
+
+  /** Publishes `text` as the index of releases. */
+  index(text: string, by: Signer | null): void {
+    this.signed("/releases/download/index/releases.json", utf8Encode(text), by);
+  }
+
+  async #run(): Promise<void, Error> {
+    while (true) {
+      this.#answer(await this.#listener.accept()).catch((e) => {});
+    }
+  }
+
+  async #answer(conn: TcpStream): Promise<void, Error> {
+    try {
+      let head = "";
+      while (!head.includes("\r\n\r\n")) {
+        const piece = await conn.readString();
+        if (piece == "") {
+          return;
+        }
+        head += piece;
+      }
+      const path = head.split(" ")[1];
+      this.log.push(path);
+      const to = this.moved.get(path);
+      const body = this.files.get(path);
+      const status = to != null ? "302 Found" : body != null ? "200 OK" : "404 Not Found";
+      const where = to != null ? `Location: ${to}\r\n` : "";
+      const length = body?.length ?? 0;
+      await conn.write(
+        `HTTP/1.1 ${status}\r\n${where}Content-Length: ${length}\r\nConnection: close\r\n\r\n`,
+      );
+      if (body != null) {
+        await conn.writeBytes(this.cut.includes(path) ? body.slice(0, length / 2) : body);
+      }
+    } finally {
+      conn.close();
+    }
+  }
+}

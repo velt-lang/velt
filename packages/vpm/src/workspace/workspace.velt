@@ -10,7 +10,7 @@ import {
   Manifest,
   parseData,
   WORKSPACE_FILE,
-  WORKSPACE_SHAPE,
+  workspaceShape,
   WorkspaceFile,
 } from "registry-core";
 import { join } from "velt/path";
@@ -78,7 +78,7 @@ export class Workspace {
     const { file, text } = workspaceFileAt(at);
     let data: Data;
     try {
-      data = parseData(text, WORKSPACE_SHAPE);
+      data = parseData(text, workspaceShape());
     } catch (e) {
       throw new ManifestRefused(join(at, WORKSPACE_FILE), (e as Error).message);
     }

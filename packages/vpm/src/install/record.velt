@@ -1,7 +1,7 @@
 // vpm: the install record (docs/internals/contracts/install-record.md): what an install found, in
 // `target/velt/` of the package, so the compiler opens the project without resolving it again. It lists
 // everything the result depends on; the compiler compares that with what is there, and runs
-// `velt install --record` when something differs.
+// `velt for-compiler install` when something differs.
 
 import {
   jsonArray,
