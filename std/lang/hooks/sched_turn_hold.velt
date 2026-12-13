@@ -44,7 +44,9 @@ function hold(w: usize): void {
 /** A decision ran (sched_node_handed.velt `tryDecide`): with nothing listed, the held turns go on. */
 @inline("always")
 export function decided(): void {
-  if (HELD.load("relaxed") !== 0) {
+  // Sequentially consistent, as `hold`'s push and look: a decision that ends after the push sees
+  // the cell, or the push's look sees it ended (sched_node_handed.velt `pending`).
+  if (HELD.load() !== 0) {
     decidedSlow();
   }
 }
