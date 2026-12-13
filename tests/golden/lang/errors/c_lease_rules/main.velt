@@ -1,6 +1,6 @@
 // Leases of a `PinnedBuffer<T>` (#2187 step 6): `lend()` and `lendReadonly()` borrow the buffer
 // for as long as the lease lives, a lease lives only for calls, and `lendOwned` takes the buffer.
-import { Lease, PinnedBuffer, ReadonlyLease, lendOwned } from "velt/ffi";
+import { Lease, OwnedLease, PinnedBuffer, ReadonlyLease, lendOwned } from "velt/ffi";
 
 declare c("c") function memset(p: Lease<u8>, c: i32, n: usize): Ptr<u8>;
 declare c("c") function memcmp(a: ReadonlyLease<u8>, b: ReadonlyLease<u8>, n: usize): i32;
@@ -117,4 +117,32 @@ function main() {
   loops(buf);
   escapes(buf);
   owned(buf);
+  new Binding().open();
+}
+
+class Binding {
+  buf: PinnedBuffer<u8> = new PinnedBuffer<u8>(4);
+  out: OwnedLease<u8> | null = null;
+
+  open(): void {
+    // SAFETY: C uses the memory until `close`.
+    this.out = unsafe { lendOwned(this.buf) };
+    // `this` may still be used; its lent field not.
+    this.helper();
+    console.log(this.buf.length);
+  }
+
+  helper(): void {}
+
+  decode(): void {
+    // SAFETY: memset writes during the calls only.
+    const lease = unsafe { this.buf.lend() };
+    // A method of what holds the buffer may read it.
+    this.helper();
+    // SAFETY: as above.
+    unsafe {
+      memset(lease, 0, 4);
+    }
+    ;
+  }
 }

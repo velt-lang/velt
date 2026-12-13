@@ -156,6 +156,8 @@ fn within(s: Span, of: Span, lo: u32, hi: u32) -> bool {
 /// A place read in the function.
 struct Use {
     path: Path,
+    /// The place as written.
+    shown: String,
     span: Span,
     /// The buffer of a `lendReadonly()`, which a shared borrow allows.
     readonly_lend: bool,
@@ -240,6 +242,7 @@ impl Visit for Walker<'_, '_, '_> {
             if let Some(p) = path(e) {
                 self.w.uses.push(Use {
                     path: p,
+                    shown: super::validate::place_text(self.cx, self.locals, e),
                     span: e.span,
                     readonly_lend: self.w.readonly_lends.contains(&a),
                     assigned: self.w.assigned.contains(&a),
@@ -301,6 +304,16 @@ fn is_lease(cx: &Ctx, t: TyId) -> bool {
 }
 
 fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>) {
+    // Most functions lend nothing: one look at their calls, without the walk's tables.
+    let mut any = f.params.iter().any(|p| is_lease(cx, p.ty));
+    if !any {
+        visit_ref::exprs(&f.body.block, &mut |e| {
+            any = any || modules.lend(cx, e).is_some();
+        });
+    }
+    if !any {
+        return;
+    }
     let mut v = Walker {
         cx,
         modules,
@@ -309,9 +322,6 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
     };
     visit_ref::block(&f.body.block, &mut v);
     let w = v.w;
-    if w.lends.is_empty() && !f.params.iter().any(|p| is_lease(cx, p.ty)) {
-        return;
-    }
     let name = |l: LocalId| f.body.locals[l.0 as usize].name.clone();
     for at in &w.escaping {
         errors.push(escaping(*at, "this lease"));
@@ -356,14 +366,15 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
                     .max()
                     .unwrap_or(last.hi);
                 let lease = name(var);
-                for u in borrowed_uses(&w, lent, lent.at.hi, hi) {
+                for (u, holder) in borrowed_uses(&w, lent, lent.at.hi, hi) {
+                    let what = match holder {
+                        Some(h) => format!("`{h}` holds `{buffer}`, which is lent to native code until `{lease}` ends; it can't be used here"),
+                        None => format!("`{buffer}` is lent to native code until `{lease}` ends; it can't be read here"),
+                    };
                     errors.push(
-                        Diagnostic::error(
-                            format!("`{buffer}` is lent to native code until `{lease}` ends; it can't be read here"),
-                            u,
-                        )
-                        .with_label(last, format!("`{lease}` ends here"))
-                        .with_note(note(lent.lend)),
+                        Diagnostic::error(what, u)
+                            .with_label(last, format!("`{lease}` ends here"))
+                            .with_note(note(lent.lend)),
                     );
                 }
                 for (span, captured) in &w.closures {
@@ -379,14 +390,15 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
                 }
             }
             (_, None, Some(call)) => {
-                for u in borrowed_uses(&w, lent, call.lo, call.hi) {
+                for (u, holder) in borrowed_uses(&w, lent, call.lo, call.hi) {
+                    let what = match holder {
+                        Some(h) => format!("`{h}` holds `{buffer}`, which is lent to native code for this call; it can't be used here"),
+                        None => format!("`{buffer}` is lent to native code for this call; it can't be read here"),
+                    };
                     errors.push(
-                        Diagnostic::error(
-                            format!("`{buffer}` is lent to native code for this call; it can't be read here"),
-                            u,
-                        )
-                        .with_label(lent.at, "lent here")
-                        .with_note(note(lent.lend)),
+                        Diagnostic::error(what, u)
+                            .with_label(lent.at, "lent here")
+                            .with_note(note(lent.lend)),
                     );
                 }
             }
@@ -395,14 +407,22 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
     }
 }
 
-/// The uses of `lent`'s buffer between `lo` and `hi` its borrow forbids.
-fn borrowed_uses(w: &Walk, lent: &Lent, lo: u32, hi: u32) -> Vec<Span> {
+/// The uses of `lent`'s buffer between `lo` and `hi` its borrow forbids, each with what it
+/// names when that is a place holding the buffer (`this` of `this.#logits`).
+fn borrowed_uses<'w>(
+    w: &'w Walk,
+    lent: &'w Lent,
+    lo: u32,
+    hi: u32,
+) -> impl Iterator<Item = (Span, Option<&'w str>)> + 'w {
     (w.uses.iter())
-        .filter(|u| u.span != lent.buffer_span && within(u.span, lent.at, lo, hi))
+        .filter(move |u| u.span != lent.buffer_span && within(u.span, lent.at, lo, hi))
         .filter(|u| overlaps(&u.path, &lent.buffer))
         .filter(|u| !(lent.lend == Lend::Readonly && u.readonly_lend && u.path == lent.buffer))
-        .map(|u| u.span)
-        .collect()
+        .map(|u| {
+            let holder = (u.path.1.len() < lent.buffer.1.len()).then_some(u.shown.as_str());
+            (u.span, holder)
+        })
 }
 
 fn note(lend: Lend) -> &'static str {
@@ -425,7 +445,10 @@ fn owned(w: &Walk, lent: &Lent, buffer: &str, errors: &mut Vec<Diagnostic>) {
             || u.span.file != lent.at.file
             || u.span.lo < after
             || u.span.hi > until
-            || !overlaps(&u.path, &lent.buffer)
+            // The buffer or a part of it; what holds it may still be used (`this` of
+            // `this.#buf`): the buffer was taken from it.
+            || u.path.0 != lent.buffer.0
+            || !u.path.1.starts_with(&lent.buffer.1)
         {
             continue;
         }
