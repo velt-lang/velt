@@ -223,6 +223,11 @@ describe("the package in an archive", () => {
       expect(await failure(loc, spec)).toContain(
         "the part `strip` and `path` choose has a symbolic link `src/secret.velt` that points out of that part",
       );
+    } else {
+      expect(treeFiles((await checkoutUrl(loc, spec, null)).dir)).toEqual([
+        "package.velt",
+        "src/secret.velt",
+      ]);
     }
     // On Windows it is a file, and the warning says so.
     const dir = join(rawDir(loc, hex(leaky)), "pkg");

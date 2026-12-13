@@ -8,6 +8,7 @@ import { join } from "velt/path";
 import { fetchNative } from "../cache/fetch";
 import { readFiles } from "../cache/contents";
 import { Lockfile } from "../lock/lockfile";
+import { fromHost } from "../files/paths";
 import { manifestAt } from "../manifest/manifest_at";
 import { bundleFiles, checkBundle, checkHasLibraries, metaOf } from "../native/bundle";
 import { META_FILE, NATIVE_ABI } from "../native/native_meta";
@@ -134,7 +135,7 @@ async function registryLibrary(
 /** The real directory of `dir`: a link to a package builds where the package is. */
 function realDirectory(dir: string): string {
   try {
-    return realpathSync(dir);
+    return fromHost(realpathSync(dir));
   } catch (e) {
     return dir;
   }
