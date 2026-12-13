@@ -1,0 +1,21 @@
+// `u as T` in a generic function, with `T` a field-only interface of other field layouts given
+// where the function is called (#4709): the conversion is decided there, a view of the object,
+// not a copy. The program has no other conversion out of `unknown`.
+interface Counter {
+  n: number;
+  label?: string;
+}
+interface Holder {
+  name: string;
+  counter: Counter;
+}
+function cast<T>(u: unknown): T {
+  return u as T;
+}
+const counter = { n: 1, label: "c" };
+const init = { name: "b", counter };
+const h = cast<Holder>(init);
+h.counter.n = 2;
+counter.label = "d";
+console.log(counter.n, h.counter.n, h.counter.label, h.counter === h.counter);
+console.log(Object.keys(h), JSON.stringify(h));
