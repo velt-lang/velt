@@ -109,12 +109,15 @@ pub(super) fn look_words(
             "tests {a} `{shown}` for \"{}\" with `in`",
             in_keys[i as usize]
         ),
+        Seen::InAny => format!("tests {a} `{shown}` with `in` for a key known only at run time"),
     };
     let why = match how {
         Seen::Identity => "two copies of one object are not `===`",
         Seen::Key => "two copies of one object are different keys",
         Seen::Spread(_) => "Node would copy all the original object's fields, in its order",
-        Seen::In(_) => "the copy lacks the original's other fields, which Node would find",
+        Seen::In(_) | Seen::InAny => {
+            "the copy lacks the original's other fields, which Node would find"
+        }
         _ => "Node would show the original object's fields, in its order",
     };
     (what, why)

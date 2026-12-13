@@ -1,0 +1,15 @@
+// As object_cast_view_args, with the type argument a type parameter of the function converting.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Res<V> { w: V; h: Helper }
+function get<V>(x: unknown): Res<V> {
+  return x as Res<V>;
+}
+function main() {
+  const b = { w: "b", h: { isServer: true, ctx: { url: "/" } } };
+  const d = get<string>(b);
+  const t: any = d.h;
+  t.isServer = false;
+  d.w += "!";
+  console.log(d.h.isServer, b.h.isServer, b.w);
+}
+main();

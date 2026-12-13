@@ -4,8 +4,8 @@
 /// entry here is a finished port): hooks took over the externs of [`Hook::replaces`](crate::std_hooks::Hook::replaces), which keep
 /// their place there as the record of what the hook replaced, and ordinary std code the ones only
 /// std called, which no hook replaces. `velt_common`'s test `hook_replaces.rs` checks that every
-/// replaced extern is defined by `velt_rt` unless it is listed here, and that one listed here is
-/// defined nowhere and named by no compiler source, runtime or std file.
+/// replaced extern is listed here (no runtime is left, #2196 M5), and that one listed here is
+/// named by no compiler source or std file.
 pub const DELETED: &[&str] = &[
     // #2196 9c: the module lock around a callback (std/lang/hooks/sched_module.velt `withStart`,
     // `withEnd`), with the rest of the runtime's module lock.

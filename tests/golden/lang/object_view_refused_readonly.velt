@@ -1,0 +1,12 @@
+// A write to a class's `readonly` field through the type of the cast refuses the view: nothing
+// writes such a field through `any` yet (velt_sema `view_refusal.rs`), so the conversion is what
+// it is without views.
+const _q: any = { q: 1 }; _q.q;
+class A { x = 1; readonly r: number = 4; }
+const v = new A() as unknown as { x: number; r: number };
+v.r = 5;
+console.log(v.r, v.x);
+class B { constructor(readonly r: number, public x: number) {} }
+const w = new B(1, 2) as unknown as { x: number; r: number };
+w.r = 7;
+console.log(w.r, w.x);

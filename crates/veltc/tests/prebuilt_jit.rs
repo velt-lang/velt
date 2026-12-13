@@ -12,7 +12,6 @@ mod rc_stats;
 // The `velt dev` session only: its HTTP and signal helpers serve tests/reload.rs.
 #[allow(dead_code)]
 mod reload_support;
-mod runtime_support;
 mod test_dir;
 #[allow(dead_code)]
 mod wasm_tools;
@@ -55,7 +54,6 @@ fn text(bytes: &[u8]) -> String {
 
 /// `velt run a.velt` in `dir`, with the build cache `dir/cache` and `env` added.
 fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     // A build that links a debug runtime (this profile's) fills objects that allocate through
     // std's checking allocator, as `velt dev`'s JIT in a debug `velt` does (veltc
@@ -64,8 +62,7 @@ fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
         .current_dir(dir)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_BUILD_STAMP", "off")
-        .env_remove("VELT_PREBUILT_HOOKS")
-        .env_remove("VELT_RT_LINK");
+        .env_remove("VELT_PREBUILT_HOOKS");
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -143,7 +140,6 @@ fn dev(
         .env("VELT_RT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env_remove("VELT_PREBUILT_HOOKS")
-        .env_remove("VELT_RT_LINK")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     for (k, v) in env {
@@ -449,7 +445,6 @@ const TRIM_EDITED: &str = "return byteSlice(s, 0, trailing(s, start, n)";
 
 /// `velt build main.velt` in `dir`, storing the hook objects it misses (std from `std`).
 fn fill(dir: &Path, std: &Path) {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "main.velt", "-o", "filled"])
         .current_dir(dir)
@@ -457,7 +452,6 @@ fn fill(dir: &Path, std: &Path) {
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_PREBUILT_HOOKS", "fill")
-        .env_remove("VELT_RT_LINK")
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -535,6 +529,11 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     let mark = edit("]v3333");
     dev.wait_stdout(mark, &line("[  x]v3333")).unwrap();
     found(mark);
+    // Each reload kept the program, also the ones that moved modules between it and a library:
+    // a module a live value of the program holds a function of stays in it (`COMPILED_IN`).
+    let said = dev.stderr_since(Default::default());
+    let restarts: Vec<&String> = said.iter().filter(|l| l.contains("restarted")).collect();
+    assert!(restarts.is_empty(), "{restarts:?}");
 }
 
 /// A link of a std state the host has left (an edit undone while it ran) that ends during a check

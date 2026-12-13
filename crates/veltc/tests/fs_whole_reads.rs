@@ -10,7 +10,6 @@ use std::process::Stdio;
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 /// Reads the file named by its argument `rounds` times (the second argument), and prints the
@@ -42,7 +41,6 @@ function main() {
 "#;
 
 fn build(dir: &Path) -> std::path::PathBuf {
-    runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let src = dir.join("reads.velt");
     std::fs::write(&src, PROGRAM).unwrap();
     let exe = dir.join(if cfg!(windows) { "reads.exe" } else { "reads" });

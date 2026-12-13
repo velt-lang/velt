@@ -35,13 +35,16 @@ impl FnLower<'_, '_> {
             params,
             ret,
             throws,
-            ..
+            rest,
         } = self.cx.kind(fty)
         else {
             return None;
         };
         let simple = params.iter().all(|&p| self.cx.ty(p) != Ty::Unit);
-        if self.cx.error_ty(Some(throws)).is_some() || !simple || !self.cx.any_boxable(ret) {
+        // A rest parameter's array would be boxed as one argument (Node passes its elements):
+        // such a field is read (through the trap) and called as usual.
+        if rest || self.cx.error_ty(Some(throws)).is_some() || !simple || !self.cx.any_boxable(ret)
+        {
             return None;
         }
         let ret = self.sub(ty);

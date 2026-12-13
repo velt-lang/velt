@@ -1,0 +1,2 @@
+frozen_iface_reached_structural.velt:5:1: error: `Object.freeze` of a `{ aborted: boolean; check: () => string }`, in a program that assigns field `aborted`, is not supported yet
+frozen_iface_reached_structural.velt:7:33: assigned here

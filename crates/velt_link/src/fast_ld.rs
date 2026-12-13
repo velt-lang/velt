@@ -1,10 +1,7 @@
 //! A faster linker where the system has one.
 //!
-//! On Linux: `cc -fuse-ld=mold` or `-fuse-ld=lld` when `mold` / `ld.lld` is on `PATH`, for
-//! static links and for debug links against the shared runtime alike. The default GNU ld takes
-//! seconds to link the static runtime (lld about a seventh of that), and against the shared
-//! runtime it still costs twice what lld does (108M instructions against 49M for hello). Not
-//! used with `$VELT_LINKER`, and a link that fails with it is retried with the default linker,
+//! On Linux: `cc -fuse-ld=mold` or `-fuse-ld=lld` when `mold` / `ld.lld` is on `PATH`: the
+//! default GNU ld takes several times as long. Not used with `$VELT_LINKER`, and a link that fails with it is retried with the default linker,
 //! so an old `cc` that rejects the flag costs one failed attempt only.
 //!
 //! A system may have lld under a versioned name only: Debian's and Ubuntu's `lld-18` package
@@ -352,7 +349,6 @@ mod tests {
         assert!(!applies_on_windows(TargetOs::MacOs, false));
     }
 
-    /// Debug links against the shared runtime use the faster linker too (they used GNU ld).
     #[test]
     fn applies_on_linux_unless_the_linker_is_overridden() {
         assert!(applies(TargetOs::Linux, false));

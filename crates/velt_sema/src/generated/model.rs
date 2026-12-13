@@ -401,6 +401,9 @@ impl Builder {
                     .collect();
                 let (kind, base, span) = (a.kind, a.base, a.span);
                 let decl_c_struct = a.decl.is_some_and(|t| t.c_struct);
+                // A fields-only interface's (no `struct` declaration): a typed proxy or a view
+                // may stand for it, as for an object type (`FnCx::may_be_typed_proxy`).
+                let fields_only = kind == AdtKind::Struct && a.decl.is_none();
                 m.factories = cx.factory_names(d);
                 m.ctor_access = match cx.ctor_visibility(d) {
                     velt_syntax::ast::CtorVisibility::Public => "",
@@ -452,7 +455,7 @@ impl Builder {
                     }
                 }
                 m.at = Some(self.span(span));
-                m.may_be_proxy = kind != AdtKind::Struct && cx.loads_adt("Proxy");
+                m.may_be_proxy = (kind != AdtKind::Struct || fields_only) && cx.loads_adt("Proxy");
                 m.args = args.iter().map(|t| self.id(*t)).collect();
                 if let Some(b) = base {
                     let b = cx.subst(b, args);

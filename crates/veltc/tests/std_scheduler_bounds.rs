@@ -9,7 +9,6 @@ use no_window::command;
 
 mod no_window;
 mod rc_stats;
-mod runtime_support;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -35,7 +34,6 @@ fn std_runs_with(
     runs: &[(&str, &str)],
     env: &[(&str, &str)],
 ) -> Vec<String> {
-    runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -267,18 +265,27 @@ fn patch_std(std_dir: &Path, variant: &str) {
         return;
     }
     let mut wait = read_std(std_dir, "lang/hooks/sched_io_wait.velt");
+    // The wakes and the count of linked waits (sched_io_waiter.velt `wakeSome`, `waiting`).
+    let mut waiter = read_std(std_dir, "lang/hooks/sched_io_waiter.velt");
     let mut io = read_std(std_dir, "lang/hooks/sched_io.velt");
     let mut end = read_std(std_dir, "lang/hooks/sched_end.velt");
     wait.push_str(PAUSE);
+    waiter.push_str(&PAUSE.replace("now()", "wt.now()"));
+    let imports = "import * as io from \"./sched_io\";\n";
+    patch(
+        &mut waiter,
+        imports,
+        &format!("{imports}import * as wt from \"./sched_io_wait\";\n"),
+    );
     io.push_str(&PAUSE.replace("now()", "wt.now()"));
     end.push_str(&PAUSE.replace("now()", "wt.now()"));
     patch(
-        &mut wait,
+        &mut waiter,
         "  let n: isize = 0;\n",
         "  let n: isize = 0;\n  pause(200);\n",
     );
     patch(
-        &mut wait,
+        &mut waiter,
         "  waiting(-n);\n}\n",
         "  waiting(-n);\n  pause(400);\n}\n",
     );
@@ -308,12 +315,12 @@ fn patch_std(std_dir: &Path, variant: &str) {
     match variant {
         "unguarded" => {
             patch(&mut io, awake, "");
-            patch(&mut wait, count_first.0, count_first.1);
-            patch(&mut wait, "  waiting(-n);\n", "");
+            patch(&mut waiter, count_first.0, count_first.1);
+            patch(&mut waiter, "  waiting(-n);\n", "");
         }
         "awake_only" => {
-            patch(&mut wait, count_first.0, count_first.1);
-            patch(&mut wait, "  waiting(-n);\n", "");
+            patch(&mut waiter, count_first.0, count_first.1);
+            patch(&mut waiter, "  waiting(-n);\n", "");
             patch(&mut end, &in_order, &format!("{queues}{pause}{waits}"));
         }
         "order_only" => {
@@ -336,6 +343,7 @@ fn patch_std(std_dir: &Path, variant: &str) {
         _ => patch(&mut end, &in_order, &format!("{waits}{pause}{queues}")),
     }
     std::fs::write(std_dir.join("lang/hooks/sched_io_wait.velt"), wait).unwrap();
+    std::fs::write(std_dir.join("lang/hooks/sched_io_waiter.velt"), waiter).unwrap();
     std::fs::write(std_dir.join("lang/hooks/sched_io.velt"), io).unwrap();
     std::fs::write(std_dir.join("lang/hooks/sched_end.velt"), end).unwrap();
 }
@@ -775,25 +783,25 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// The module of [`a_latch_with_many_waiters_frees_its_waker_buffer_by_size`]'s std copy: the
 /// latch functions (which only std may declare).
-const LATCH_PROBE: &str = r#"declare function velt_rt_latch_new(): u64;
-declare function velt_rt_latch_free(latch: u64);
-declare function velt_rt_latch_open(latch: u64);
-declare async function velt_rt_latch_wait(latch: u64): Promise<void>;
+const LATCH_PROBE: &str = r#"declare function velt_sched_latch_new(): u64;
+declare function velt_sched_latch_free(latch: u64);
+declare function velt_sched_latch_open(latch: u64);
+declare async function velt_sched_latch_wait(latch: u64): Promise<void>;
 
 export function latchNew(): u64 {
-  return velt_rt_latch_new();
+  return velt_sched_latch_new();
 }
 
 export function latchOpen(l: u64): void {
-  velt_rt_latch_open(l);
+  velt_sched_latch_open(l);
 }
 
 export function latchFree(l: u64): void {
-  velt_rt_latch_free(l);
+  velt_sched_latch_free(l);
 }
 
 export async function latchWait(l: u64): Promise<void> {
-  await velt_rt_latch_wait(l);
+  await velt_sched_latch_wait(l);
 }
 "#;
 

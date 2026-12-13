@@ -31,12 +31,14 @@ fn renamed_fn(mut p: hir::Program, name: &str, to: &str) -> hir::Program {
 const TO_RECORD: &str = "function main() {\n  const a: any = { x: 1 };\n  \
      const r = a as Record<string, number>;\n  console.log(r[\"x\"]);\n}\n";
 
+/// The program's conversion of an object to a record of numbers is a view of it (#4809): the
+/// view's hook makes it (`anyToRecord`'s copy is std's conversions').
 #[test]
 fn a_record_conversion_lowers_with_its_hook() {
     let v = lower_ok(&std_src::check_src(TO_RECORD));
     assert!(
-        v.funcs.iter().any(|f| f.symbol.contains("anyToRecord")),
-        "no call of anyToRecord:\n{v}"
+        v.funcs.iter().any(|f| f.symbol.contains("recordViewMake")),
+        "no call of recordViewMake:\n{v}"
     );
 }
 

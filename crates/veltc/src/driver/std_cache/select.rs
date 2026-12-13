@@ -364,8 +364,7 @@ const HEAP_HOOKS: [(&str, &str); 4] = [
 /// std's heap hooks whose calls ([`HEAP_HOOKS`]) the code of `set` makes, where the program has
 /// them: the object's optimizer makes those calls the hooks' (`heap_calls`), which it declares, so
 /// that its blocks come from the program's allocator, as the program's own do. A runtime call
-/// instead would allocate from the runtime's mimalloc, a heap of its own beside a debug build's
-/// (the shared runtime keeps it to itself), and beside std's checking allocator's counts.
+/// instead would not link.
 pub(super) fn heap_hooks(program: &vir::Program, set: &[usize]) -> Vec<usize> {
     static EXIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let exit = EXIT.get_or_init(|| velt_vir::mangle::mangle(HEAP_HOOKS[3].0));

@@ -3,7 +3,7 @@
 # instructions retired (macOS: `/usr/bin/time -l`; elsewhere CPU time only). For #2497 / #4167:
 # which LLVM settings (SLP threshold, unrolling) change the code velt's IR gets.
 #
-# usage: VELT_STD=<std> VELT_RT_LIB=<release libvelt_rt.a> CLANG=<clang> WORK=<dir> \
+# usage: VELT_STD=<std> VELT_RT_LIB=<release libvelt_support.a> CLANG=<clang> WORK=<dir> \
 #   bench/llvm_options_ab.sh <program.velt> "<args>" "" "-mllvm -slp-threshold=-4" "-fno-unroll-loops" ...
 # Each option set after the arguments is one build ("" = as velt builds). The options reach
 # clang through a wrapper named as VELT_CLANG, so the build, cache key and link are velt's own.

@@ -1,0 +1,3 @@
+x=true y=true z=false toString=true w=false
+x=true y=true z=true toString=true w=false
+x=true y=true z=false toString=true w=false

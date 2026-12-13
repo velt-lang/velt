@@ -1,0 +1,50 @@
+// A view of a class instance converts itself to a string as the instance does (#4795), as
+// in Node: a subclass's `toString` behind a base-typed value, a `valueOf` (`+` uses it,
+// a template does not), a `[Symbol.toStringTag]` getter, an `Error` subclass, and a
+// plain object as `[object Object]`.
+class B {
+  x = 1;
+}
+class S extends B {
+  toString(): string {
+    return "S" + this.x;
+  }
+}
+class N {
+  n = 5;
+}
+class NV extends N {
+  valueOf(): number {
+    return this.n * 10;
+  }
+}
+class Tag {
+  y = 1;
+  get [Symbol.toStringTag](): string {
+    return "Tag";
+  }
+}
+class E2 extends Error {
+  code = 1;
+}
+
+function main(): void {
+  const a: B = new S();
+  const v = a as unknown as { x: number };
+  v.x = 2;
+  console.log(`${v}`, String(v), v + "", a.x);
+  const ns: N[] = [new NV()];
+  const w = ns[0] as unknown as { n: number };
+  console.log(w + "", `${w}`);
+  const t = new Tag() as unknown as { y: number };
+  t.y = 3;
+  console.log(`${t}`, String(t));
+  const e = new E2("boom") as unknown as { code: number; message: string };
+  e.code = 7;
+  console.log(e.code, e.message, `${e}`);
+  const plain = { x: 9 };
+  const pv = plain as unknown as { x: number };
+  console.log(`${pv}`, pv + "", String(pv));
+}
+
+main();
