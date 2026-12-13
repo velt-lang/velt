@@ -1,0 +1,7 @@
+// An optional generic method called without a test that it is present: an error, as in
+// TypeScript (TS2722), with the way to check it.
+interface Engine {
+  wrapAction?<A>(action: A): A;
+}
+const e: Engine = {};
+console.log(e.wrapAction(1));
