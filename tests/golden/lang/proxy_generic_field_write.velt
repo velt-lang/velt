@@ -1,0 +1,86 @@
+// A generic body's write to a typed proxy (`T extends { count: number }` given a proxy held as
+// an object type) runs the `set` trap, whose error a caller's `catch` takes, as in Node
+// (#4747): a field write, a compound write, a key write, a literal-typed key's compound write
+// and an async generic. A `toString` writing such a field, which cannot throw, has its trap
+// errors turned off on its own: the other writes keep theirs. A plain object takes the same
+// writes. The Node twin is proxy_generic_field_write.mjs.
+class TrapError extends Error {}
+
+type Counter = { count: number; name: string };
+
+function grow<T extends { count: number }>(s: T, by: number): void {
+  s.count = by;
+}
+
+function bump<T extends { count: number }>(s: T, by: number): number {
+  s.count += by;
+  return s.count;
+}
+
+function put<T extends object, K extends keyof T>(s: T, k: K, v: T[K]): void {
+  s[k] = v;
+}
+
+function bumpKey<T extends { count: number }>(s: T, k: "count", by: number): void {
+  s[k] += by;
+}
+
+async function growLater<T extends { count: number }>(s: T, by: number): Promise<void> {
+  await Promise.resolve(0);
+  s.count = by;
+}
+
+class Shown<T extends { count: number }> {
+  constructor(public s: T) {}
+  toString(): string {
+    this.s.count = 3;
+    return `shown ${this.s.count}`;
+  }
+}
+
+function make(): Counter {
+  return new Proxy({ count: 1, name: "a" }, {
+    set(t, k, v, r) {
+      if (k === "count" && v === 7) {
+        throw new TrapError("no seven");
+      }
+      return Reflect.set(t, k, v, r);
+    },
+  });
+}
+
+async function main(): Promise<void> {
+  const g = make();
+  const plain: Counter = { count: 1, name: "p" };
+  try {
+    grow(g, 7);
+  } catch (e) {
+    console.log("grow caught", e instanceof TrapError);
+  }
+  grow(g, 2);
+  grow(plain, 7);
+  console.log("after grow", g.count, plain.count);
+  try {
+    bump(g, 5);
+  } catch (e) {
+    console.log("bump caught", e instanceof TrapError);
+  }
+  console.log("bump", bump(plain, 5));
+  try {
+    put(g, "count", 7);
+  } catch (e) {
+    console.log("put caught", e instanceof TrapError);
+  }
+  try {
+    bumpKey(g, "count", 5);
+  } catch (e) {
+    console.log("bumpKey caught", e instanceof TrapError);
+  }
+  try {
+    await growLater(g, 7);
+  } catch (e) {
+    console.log("async caught", e instanceof TrapError);
+  }
+  console.log(`${new Shown(plain)}`, `${new Shown(g)}`);
+  console.log("end", g.count, plain.count);
+}

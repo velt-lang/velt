@@ -24,7 +24,7 @@ OUT="$TARGET/bench-stdport"
 mkdir -p "$OUT"
 
 echo "building velt (release), the runtime and the Rust ports..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 # The Rust ports are their own workspace: build them into a directory of their own, so a binary
 # never has the name of one of velt's.
 cargo build --release -q --manifest-path "$HERE/rust/Cargo.toml" --target-dir "$OUT/rust"

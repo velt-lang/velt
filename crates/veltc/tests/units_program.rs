@@ -180,7 +180,9 @@ fn a_program_that_compares_functions_releases_no_properties() {
     assert!(!vir_functions(src, true).is_empty());
 }
 
-/// `velt build --emit vir` by units of `src` in `dir`, std's unit kept in `dir/units`.
+/// `velt build --emit vir` by units of `src` in `dir`, std's unit kept in `dir/units`. The build
+/// makes std's unit when none on disk serves it (`VELT_UNITS_MAKE`): without it a cold build by
+/// units is a whole-program build, and cold would equal warm only as whole-program does.
 fn vir_by_units(dir: &std::path::Path, src: &str) -> String {
     std::fs::write(dir.join("main.velt"), src).unwrap();
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -188,6 +190,7 @@ fn vir_by_units(dir: &std::path::Path, src: &str) -> String {
         .current_dir(dir)
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", dir.join("units"))
+        .env("VELT_UNITS_MAKE", "1")
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_UNITS_FREEZE")
         .output()

@@ -115,6 +115,7 @@ impl<'m> Ctx<'m> {
             hooked_classes: FxHashSet::default(),
             glue_bodies: FxHashSet::default(),
             replaced_unions: FxHashSet::default(),
+            var_union_matches: false,
             module_slots: Vec::new(),
             lock_free_callbacks: FxHashSet::default(),
             module_scripts: Vec::new(),

@@ -4,12 +4,12 @@
 //! velt_link).
 //!
 //! Two kinds of modules:
-//! - **shared with velt_rt**, compiled from `crates/velt_rt/src` (`#[path]`): memory, which a JS
-//!   host's programs allocate with (WASI's use wasi-libc's `malloc`).
+//! - **portable**, which the native runtime shared until #2196 M5 deleted it: byte buffers and
+//!   memory, which a JS host's programs allocate with (WASI's use wasi-libc's `malloc`).
 //! - **own**: `platform` (host services per target) and `panic` (the allocator's failures;
 //!   stdout, stderr and the exit are std's). Every function has exactly the signature
 //!   `std/*.velt` declares (WebAssembly links only exact matches;
-//!   crates/velt_rt/tests/std_externs.rs checks both runtimes).
+//!   tests/std_externs.rs checks them).
 //!
 //! The entry is the program's: the LLVM backend gives `velt_main` the name a module's start calls.
 //!
@@ -21,9 +21,7 @@
 //! programs that only build `Response`s run.
 #![allow(clippy::missing_safety_doc)]
 
-#[path = "../../velt_rt/src/bytes.rs"]
 pub mod bytes;
-#[path = "../../velt_rt/src/mem.rs"]
 pub mod mem;
 pub mod panic;
 pub mod platform;

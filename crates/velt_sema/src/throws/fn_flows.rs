@@ -268,44 +268,19 @@ impl Ctx<'_> {
         if !same.is_empty() {
             return same;
         }
-        let value_of = (typed.iter())
-            .find(|&&(_, g)| self.site_matches(g, used_as, 0) || self.instance_of_site(g, used_as));
-        if let Some(&(s, _)) = value_of {
-            return vec![s];
+        // Every one of them: sites written alike can't be told apart by type (a conversion's
+        // adapters for a call signature and for a method's result, #4823).
+        let value_of: Vec<Span> = (typed.iter())
+            .filter(|&&(_, g)| {
+                self.site_matches(g, used_as, 0) || self.instance_of_site(g, used_as)
+            })
+            .map(|&(s, _)| s)
+            .collect();
+        if !value_of.is_empty() {
+            return value_of;
         }
         let taken = (typed.iter()).find(|&&(_, g)| self.site_accepts(g, used_as));
         taken.map(|&(s, _)| s).into_iter().collect()
-    }
-
-    /// Is function type `t` an instance of site type `g`, written in terms of type parameters
-    /// whose rest parameter is one (`(...args: TArgs) => R` at `TArgs = [T1]`)? Only for a site
-    /// already known to be `t`'s: matching every site this way would relate any function type to
-    /// such a site (#3033).
-    pub(super) fn instance_of_site(&self, g: TyId, t: TyId) -> bool {
-        let (
-            TyKind::FnPtr {
-                params: p,
-                ret: r,
-                rest: true,
-                ..
-            },
-            TyKind::FnPtr {
-                params: q, ret: s, ..
-            },
-        ) = (self.ty.kind(g), self.ty.kind(t))
-        else {
-            return false;
-        };
-        let Some((last, fixed)) = p.split_last() else {
-            return false;
-        };
-        matches!(self.ty.kind(*last), TyKind::Param(_))
-            && q.len() >= fixed.len()
-            && fixed
-                .iter()
-                .zip(q)
-                .all(|(a, b)| self.site_matches(*a, *b, 0))
-            && self.site_matches(*r, *s, 0)
     }
 
     /// Values read from site `from` are stored into site `to`.
@@ -672,6 +647,68 @@ mod tests {
         assert_eq!(cx.earlier_closure_sites(at(300), used), []);
         (cx.fn_sites.seeds.closure_targets).insert(closures, vec![setup]);
         assert_eq!(cx.earlier_closure_sites(closures, used), []);
+    }
+
+    /// Two sites written alike (`(...args: A) => R | Promise<R>` as an interface's call
+    /// signature and as its method's result): a conversion's adapter at their shared span, of
+    /// a type that is an instance of both, throws into both, since its type can't tell which is
+    /// its own (sigx's `ServerFnDataRef`, #4823). Only the first got its errors, and the other's
+    /// set never grew.
+    #[test]
+    fn an_adapter_of_sites_written_alike_throws_into_each_of_them() {
+        let mut cx = Ctx::new(&[], 0);
+        let ty = &mut cx.ty;
+        let (a, r) = (ty.intern(TyKind::Param(0)), ty.intern(TyKind::Param(1)));
+        let (never, f64_) = (ty.never, ty.f64);
+        let written = ty.intern(TyKind::FnPtr {
+            params: vec![a],
+            ret: r,
+            throws: never,
+            rest: true,
+        });
+        let used = ty.intern(TyKind::FnPtr {
+            params: vec![],
+            ret: f64_,
+            throws: never,
+            rest: false,
+        });
+        let at = |lo: u32| Span::new(FileId(0), lo, lo + 10);
+        let (adapters, call, with_result) = (at(0), at(100), at(200));
+        cx.fn_sites.sites = vec![(call, written), (with_result, written)];
+        (cx.fn_sites.seeds.closure_targets).insert(adapters, vec![call, with_result]);
+        assert_eq!(
+            cx.earlier_closure_sites(adapters, used),
+            [call, with_result]
+        );
+    }
+
+    /// A method whose result is written with a type parameter rest (`with(o: Opts): (...args:
+    /// A) => R`): its adapter at `A = []` has type `(o: Opts) => () => number`, an instance of
+    /// the method's site one level in, and throws into it (sigx's `ServerFnDataRef.with`,
+    /// #4823). Only the outer function type's rest was matched, so it found no site.
+    #[test]
+    fn an_adapter_of_a_method_returning_a_rest_form_throws_into_its_site() {
+        let mut cx = Ctx::new(&[], 0);
+        let ty = &mut cx.ty;
+        let (a, r) = (ty.intern(TyKind::Param(0)), ty.intern(TyKind::Param(1)));
+        let (never, f64_, str_) = (ty.never, ty.f64, ty.str_);
+        let mut fn_ty = |params: Vec<TyId>, ret: TyId, rest: bool| {
+            ty.intern(TyKind::FnPtr {
+                params,
+                ret,
+                throws: never,
+                rest,
+            })
+        };
+        let written = fn_ty(vec![a], r, true);
+        let method = fn_ty(vec![str_], written, false);
+        let instance = fn_ty(vec![], f64_, false);
+        let used = fn_ty(vec![str_], instance, false);
+        let at = |lo: u32| Span::new(FileId(0), lo, lo + 10);
+        let (adapter, with) = (at(0), at(100));
+        cx.fn_sites.sites = vec![(with, method)];
+        (cx.fn_sites.seeds.closure_targets).insert(adapter, vec![with]);
+        assert_eq!(cx.earlier_closure_sites(adapter, used), [with]);
     }
 
     /// One closure made at a span (a conversion out of `any` to a function type) stands for

@@ -51,18 +51,18 @@ fn a_runtime_abi_change_runs_velt_rts_tests() {
         let plan = repo_plan(files);
         runs_every_test_and_golden(&plan);
         // (`--full` lists no packages: its filterset is every test.)
-        assert!(plan.full || plan.packages.contains("velt_rt"));
+        assert!(plan.full || plan.packages.contains("velt_rt_wasm"));
     }
     // Each part alone: the contract's tables, and the runtime's sources.
     for path in [
         "docs/internals/contracts/rt_abi.md",
         "docs/internals/contracts/rt_abi_async.md",
-        "crates/velt_rt/src/str/abi.rs",
+        "crates/velt_rt_wasm/src/mem.rs",
     ] {
         let plan = repo_plan(path);
         let tests = plan.filterset().expect("tests run");
         assert!(
-            plan.all_tests || tests.contains("package(velt_rt)"),
+            plan.all_tests || tests.contains("package(velt_rt_wasm)"),
             "{path}: {tests}"
         );
     }

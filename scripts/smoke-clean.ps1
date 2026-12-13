@@ -78,7 +78,7 @@ Pop-Location
 $Want = ([IO.File]::ReadAllText((Join-Path $Repo "tests\golden\std\fs_dirents.out"))) -replace "`r`n", "`n"
 if ($Code -ne 0 -or $Out -ne $Want) { throw "fs_dirents printed '$Out' (exit $Code), not tests\golden\std\fs_dirents.out" }
 Write-Host "ok: directory entries"
-Step "debug build (shared runtime)"
+Step "debug build"
 RunBoth "debug" @()
 Step "release build"
 RunBoth "release" @("--release")

@@ -21,6 +21,7 @@ mod fault;
 mod fault_unix;
 pub mod handover;
 mod host;
+pub(crate) mod host_exports;
 mod interrupt;
 #[cfg(windows)]
 pub(crate) mod job;

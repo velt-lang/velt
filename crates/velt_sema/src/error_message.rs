@@ -55,6 +55,9 @@ pub(crate) fn mark_getters(cx: &mut Ctx, from: u32) {
             .map(|m| m.decl.sig.name.span);
         for span in getters.collect::<Vec<_>>() {
             if cx.units {
+                // The driver checks such a program whole-program instead; the error is for a
+                // caller that doesn't.
+                crate::units::refuse_stubs("`get message()` on a class extending `Error`");
                 cx.error(
                     Diagnostic::error(
                         "`get message()` on a class extending `Error` is not supported in a check by units (`VELT_UNITS`)",
@@ -136,6 +139,8 @@ pub(crate) fn check_throws(cx: &mut Ctx) {
             continue;
         };
         let (span, tn) = (cx.fn_info(m).name_span, cx.display(t));
+        // As for `toString` (`hooks::check_throws`).
+        cx.fn_sites.proxy_refused.insert(cx.def_spans[m.0 as usize]);
         cx.error(
             Diagnostic::error(format!("`get message()` of an error class cannot throw (it throws `{tn}`)"), span)
                 .with_note("`String(e)`, `console.log` and the report of an uncaught error read `message`, and the error would have nowhere to go")

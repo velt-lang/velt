@@ -230,12 +230,11 @@ impl FnCx<'_, '_> {
 
     /// May a value of the object type `core` be a view of another object?
     fn viewable(&mut self, core: TyId) -> bool {
+        if !self.constructs_proxies() {
+            return false;
+        }
         match self.cx.ty.kind(core) {
-            TyKind::Dyn(..) => {
-                self.cx.dynamic(core).is_none()
-                    && !self.cx.is_generic_fn(core)
-                    && self.program_makes_proxies()
-            }
+            TyKind::Dyn(..) => self.cx.dynamic(core).is_none() && !self.cx.is_generic_fn(core),
             _ => self.cx.class_of(core).is_none() && self.may_be_typed_proxy(core),
         }
     }

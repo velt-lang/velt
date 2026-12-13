@@ -26,7 +26,7 @@ use crate::vir::{Callee, ExternFn, FuncId, Terminator, Ty};
 
 /// Runtime functions that never call back into the program, and families of them.
 const LEAF_RT: &[&str] = &["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"];
-const LEAF_RT_FAMILIES: &[&str] = &["velt_rt_write_", "velt_rt_str", "velt_rt_math_"];
+const LEAF_RT_FAMILIES: &[&str] = &["velt_rt_write_", "velt_rt_str", "velt_math_"];
 
 /// Can a call of runtime function `e` run code of the program? Only through a pointer to it,
 /// or by running drop glue queued earlier.

@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot assign to read only property 'a' of object '#<Object>' at
+frozen_any_key_written.velt:7:1

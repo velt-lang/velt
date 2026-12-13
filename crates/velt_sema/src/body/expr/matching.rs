@@ -582,6 +582,17 @@ impl FnCx<'_, '_> {
         // undefined` `?? null`).
         let hint = match (nothing_lit(rhs), exp) {
             (Some(n), _) => self.cx.ty.option_of(payload, n),
+            // An expected `P | undefined` of the payload `P` itself (`n.f = o.f ?? (c ? a : b)`
+            // on an optional field): a default that is never nothing gives a `P`, as in
+            // TypeScript, where the expected option would make it a `P | undefined`.
+            (_, Some(e))
+                if !super::ops::untyped(rhs)
+                    && e != payload
+                    && self.cx.ty.core(e) == Some(payload)
+                    && self.never_nothing_with(rhs, payload) =>
+            {
+                payload
+            }
             (_, Some(e)) if !super::ops::untyped(rhs) => e,
             // `x ?? (c ? y : null)`: a default that may be nothing makes the result an option
             // too, as in TypeScript.

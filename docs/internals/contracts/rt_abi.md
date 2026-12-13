@@ -1,6 +1,8 @@
-# Runtime C ABI (velt_rt) — CONTRACT
+# Runtime C ABI — CONTRACT
 
-Implemented by `crates/velt_rt` (Rust, `extern "C"`, `#[no_mangle]`). Called by code emitted
+Implemented by std (its hooks and `declare c` functions) and, for WebAssembly, by
+`crates/velt_rt_wasm` (Rust, `extern "C"`, `#[no_mangle]`); native programs have no Rust runtime
+since #2196 M5, and link `crates/velt_support`'s archive (mimalloc). Called by code emitted
 from VIR (`vir::ExternFn` entries created by lowering). All pointers are 64-bit. `bool` is `u8`
 (0/1). Integers narrower than 64 bits are sign/zero-extended by the caller to the parameter type
 listed.
@@ -513,9 +515,9 @@ Which form runs:
 
 ## Math operations
 
-The scalar math operations `velt_rt_math_*` (`sqrt floor ceil round trunc fabs f64_bits bits_f64
+The scalar math operations `velt_math_*` (`sqrt floor ceil round trunc fabs f64_bits bits_f64
 umulh to_int32 mul_int32 add_int32 clz32 clz64 ctz64 popcount64`) have **no runtime function**
-(velt_rt defined them until #2196; the names stay, as sema and std call them by these names):
+(velt_rt defined them until #2196, as `velt_rt_math_*` until M5 of #2196 renamed them):
 `velt_vir::math::MathOp` gives each symbol's operation and VIR signature, the verifier rejects one
 of these externs with another signature, and every backend emits all of them inline (an
 instruction, or a short sequence: JS's `Math.round`, and ToInt32 whose cold path for |x| ≥ 2^63,
@@ -532,7 +534,7 @@ emits a math operation as `Rvalue::Intrinsic(Intrinsic::Math(op), …)` (vir.rs 
 statement that means the same as the call, and never as a direct call (the verifier rejects
 one); the extern stays declared but no backend calls it or links its symbol.
 
-The math operations named `velt_math_*`, the newer ones, have no runtime function either: like
+The newer math operations have no runtime function either: like
 the SIMD externs, std declares them and every backend emits them inline, so no runtime defines
 them and nothing may call them. They are `f32_bits bits_f32` (`x.toBits()` / `f32.fromBits(b)` on `f32`),
 `f16_bits bits_f16 bf16_bits bits_bf16` (`(u16) -> u16`, the identity: an `f16` or `bf16` value
@@ -1095,7 +1097,7 @@ word is the tagged `TupleView` object (`object | 1`), as an array view's header 
 A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
 (`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
 its data pointer. So an empty array the runtime hands to generated code never has an odd data
-pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
+pointer: it has an even dangling pointer (`velt_rt_wasm::bytes::empty_data`, not Rust's
 `NonNull::dangling()`, which is 1 for bytes).
 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box
@@ -1203,14 +1205,9 @@ fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the var
 after the static atomics' release, and the quarantine's check), and `heap_calls` turns every call
 of std's `processExit` into `heapExit`, which reports and checks before it exits. Behind the
 variant's mode test an allocation is a call that stays, so a debug `velt`'s release build
-keeps the objects that don't escape, which a release `velt`'s doesn't allocate. A debug build
-links the shared runtime, which keeps its mimalloc to itself: velt_support's archive is searched
-last for mimalloc's functions (velt_link's helpers archive), so the program has its own copy, whose
-blocks the runtime's Rust never frees. On macOS the shared runtime exports the mimalloc functions
-the hooks call instead (crates/velt_rt/mimalloc_exports.txt) and no archive is searched: a static
-mimalloc there bound its `___dso_handle` to a zig-built C package dylib's. The runtime's start
-sets up only its own copy (arenas commit memory as it is used), so every native build's `velt_main` calls `heapStart` first, which sets the
-same default on the copy the hooks call (`mi_option_set_default`).
+keeps the objects that don't escape, which a release `velt`'s doesn't allocate. Every native build's
+`velt_main` calls `heapStart` first, which sets mimalloc up: arenas commit memory as it is used
+(`mi_option_set_default`).
 
 Every wasm32-wasip1 build, debug or release, calls the same hooks, over wasi-libc's allocator
 instead (std/lang/hooks/heap_wasi.velt, the `wasi` variant of `#heap-c`): `malloc` for an
@@ -1325,7 +1322,7 @@ mutex, hashing, the other string and byte-array functions).
 
 ## Byte arrays, number formatting, binary stdio
 Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.md, handles are
-`u64`), checked against the runtime by `crates/velt_rt/tests/std_externs.rs`:
+`u64`), checked against the runtime by `crates/velt_rt_wasm/tests/std_externs.rs`:
 - `u8[]`: `Buffer.alloc`, `allocUnsafe`, `set`, `copy`, `copyWithin` and `slice` are Velt code
   (`std/lang/bytes/raw.velt`: generated code's array allocation, zeroed by `arrayZeroed`, and the
   C library's `memmove`), and so are searching (`indexOf`,
@@ -1348,8 +1345,8 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   (`lower/str_data.rs`).
 - Numbers (`toFixed`, `toExponential`, `toPrecision` and `toString(radix)` are std's:
   velt/lang/number, velt/lang/hooks/number_digits):
-  the math operations `velt_rt_math_umulh(a: u64, b: u64): u64` (high 64 bits of the product),
-  `velt_rt_math_f64_bits(x: f64): u64` and `velt_rt_math_bits_f64(b: u64): f64` (IEEE 754 bit
+  the math operations `velt_math_umulh(a: u64, b: u64): u64` (high 64 bits of the product),
+  `velt_math_f64_bits(x: f64): u64` and `velt_math_bits_f64(b: u64): f64` (IEEE 754 bit
   casts, `x.toBits()` / `f64.fromBits(b)`; no runtime functions, "Math operations").
 - Binary stdio: std's `stdoutWriteBytes(bytes: u8[])` (std/lang/hooks/stdout.velt; synchronous,
   ordered with `console.log`).

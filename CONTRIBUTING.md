@@ -238,7 +238,7 @@ Enforced by review, clippy and `cargo test -p veltc --test standards`:
   shaped so the next step slots in.
 - **Dependencies**: few and mainstream; add them with `cargo add -p <crate> <dep>`.
 - **Platforms**: Windows (MSVC), macOS and Linux, x86_64 and aarch64. No platform-specific code
-  outside `velt_link` and `velt_rt` without `cfg`.
+  outside `velt_link` and `velt_support` without `cfg`.
 
 ### The standard library
 

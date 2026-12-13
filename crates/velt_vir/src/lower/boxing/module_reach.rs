@@ -33,7 +33,7 @@ impl Cx<'_> {
     /// or contain. Called once this pass has built every function, so the facts are complete.
     pub(in crate::lower) fn unfreeze_module_reach(&mut self) {
         let params = std::mem::take(&mut self.unique_params);
-        let Some(state) = self.hir.module_state.as_ref().map(|m| m.ty) else {
+        let Some(state) = self.module_state_ty() else {
             return;
         };
         if params.is_empty() {

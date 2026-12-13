@@ -7,8 +7,8 @@ Status: proposed. Issue: [#2196](https://github.com/velt-lang/velt/issues/2196).
 The other tracks of #2196 each move one area of `crates/velt_rt` into std. What none of them owns
 is what is left once those areas have moved:
 - the process entry (the C `main`, `velt_rt_start`, the start and end of a run);
-- the package that rebuilds velt_rt's sources: `velt_rt_shared`, the shared library debug builds
-  link (`velt_rt_host`, the runtime inside `velt` for `velt dev`, is gone);
+- velt_rt itself (the packages that rebuilt its sources are gone: `velt_rt_host`, the runtime
+  inside `velt` for `velt dev`, and `velt_rt_shared`, the shared library debug builds linked);
 - what WebAssembly keeps of `velt_rt_wasm`.
 
 This note lists what is left in each crate, symbol by symbol with its callers, and the track that
@@ -21,8 +21,8 @@ The end state:
 - `velt dev` loads std's prebuilt objects as one shared library, as it loads the prebuilt hook
   modules ([#4279](https://github.com/velt-lang/velt/issues/4279)). That library and the JIT
   program call the mimalloc linked into `velt`.
-- No `velt_rt_*` symbol is left, and the workspace has no `velt_rt` or
-  `velt_rt_shared` package.
+- No `velt_rt_*` symbol is left, and the workspace has no `velt_rt`
+  package.
 
 ## What is left
 
@@ -62,15 +62,6 @@ Besides its exports, velt_rt holds what no other track names:
 | The debug runtime's marker | `build_profile.rs` `VELT_RT_DEBUG_BUILD` | velt_link `runtime_profile.rs`: warns when a release build links a debug runtime; `velt doctor` |
 | Old ABI layouts | `bytes.rs`, `freed.rs`, `str/mod.rs` (the string value's layout) | `mem.rs`'s array bound (`bytes.rs`), the debug allocator (`freed.rs`), velt_rt_wasm's output and `panic.rs` (`bytes.rs`, `str/mod.rs`); they leave with their last users (B2 [#3998](https://github.com/velt-lang/velt/issues/3998), velt_rt_wasm's own files below) |
 
-### `velt_rt_shared`
-
-It has no source file of its own: it builds `crates/velt_rt/src` again, as a `cdylib` (`libvelt_rt_shared.so`, `.dylib`, `velt_rt_shared.dll`).
-Debug builds link it instead of the static runtime, which takes milliseconds instead of seconds
-(velt_link `shared.rs`). The executable's `main` is the generated entry object every native
-executable carries (velt_codegen_cl `entry.rs`).
-
-It goes when `crates/velt_rt/src` has nothing left to build.
-
 ### `velt_rt_wasm`: 8 exported functions of its own
 
 `velt_rt_wasm` also compiles 2 of velt_rt's files in by `#[path]`: `mem.rs` (memory) and
@@ -97,15 +88,18 @@ std/lang/hooks/heap_wasi.velt); on `wasm32-unknown-unknown` it still calls the r
 ### Names that keep the prefix
 
 Some names start with `velt_rt_` without being runtime symbols:
-- std functions written in Velt that kept the extern's name (`velt_rt_child_spawn`,
-  `velt_rt_tcp_listen`, `velt_rt_fs_open_read`, …);
-- the backends' intrinsics `velt_rt_math_*` (`std/prelude/math.velt`);
+- the externs lowering emits that a std hook replaces on every target, and the deleted-hook
+  lists of velt_common `std_hooks/deleted.rs` (M5 step 4d);
 - `velt_rt_module_state` and `velt_rt_module_block`, which lowering emits for WebAssembly until
-  the executor in Velt takes them (#3905);
-- the deleted-hook lists of velt_common `std_hooks/deleted.rs`.
+  the executor in Velt takes them (#3905).
 
-M5 renames the std functions and intrinsics, so that a `velt_rt_` name always means a runtime
-symbol until none is left.
+M5's renames gave the others names of their own: the std functions written in Velt that kept
+the name of the extern they replaced are camelCase (`velt_rt_child_spawn` is `childSpawn`,
+`velt_rt_tcp_listen` `tcpListen`), the backends' intrinsics `velt_rt_math_*` are `velt_math_*`,
+and the externs only the executor in Velt serves (`velt_rt_timer_*`, `velt_rt_latch_*`,
+`velt_rt_keep_alive_*`, `velt_rt_microtask`, `velt_rt_task_id`, `velt_rt_uncaught_now`, through
+velt_common's `SCHED_EXTERNS`) are `velt_sched_*`. The rest follow, so that a `velt_rt_` name
+always means a runtime symbol until none is left.
 
 ## Design
 
@@ -195,29 +189,30 @@ runtime:
    calls it with the JIT's `velt_main`.
 5. **When the library is missing.** No linker, or a library that doesn't load: the modules are
    compiled into the JIT program, as #4279 does for its modules. That is never an error.
-6. **Windows.** `velt.exe` exports nothing, so a library cannot call into it. Windows compiles the
-   modules in until `velt.exe` exports what the library needs
-   ([#4281](https://github.com/velt-lang/velt/issues/4281): a module-definition file from veltc
-   `build.rs`, `velt.lib` shipped, `lld-link /DLL`, `LoadLibraryExW`). That file lists what
-   `velt` exports at the time: `velt_rt_*` before the JIT step, the mimalloc entry points after.
-   The JIT step itself is built and measured on Linux and macOS.
+6. **Windows.** A DLL resolves its imports in the modules its import libraries name, so
+   `velt.exe` exports what the library takes by name: a module-definition file from veltc
+   `build.rs` (`src/dev/host_exports.rs`: the process statics' words, mimalloc's functions, the
+   calls-out forwards). The link writes an import library of those names under the running
+   executable's file name first, then links the DLL with `lld-link /DLL` (or `link.exe`), which
+   exports each `velt_hook_*` entry point; the host loads it with `LoadLibraryExW`
+   ([#4281](https://github.com/velt-lang/velt/issues/4281), velt_link `hook_library.rs`). The
+   words are data, which a DLL reads through its import address table, so the objects declare
+   them `dllimport` on Windows; a static link makes that slot itself.
 
 `velt dev`'s programs in a debug `velt` use std's checking allocator (`VELT_RT_DEBUG_ALLOC`,
 `VELT_RC_STATS`), as linked programs do.
 
-### Debug builds once `velt_rt_shared` is gone
+### Debug builds
 
 A debug build links the program's object, the entry object, std's prebuilt objects and mimalloc,
-all statically: there is no shared runtime library, and no `-rpath`, DLL copy or install name.
-velt_link's `shared.rs` goes. `velt_rt_shared` saves a static link of the whole Rust runtime,
-seconds, and that runtime (with Rust's standard library inside) is what goes; std's prebuilt
-objects are linked statically into every debug build already, and mimalloc is one C library.
+all statically, as a release build does: there is no shared runtime library, and no `-rpath`, DLL
+copy or install name. `velt_rt_shared` saved a static link of the whole Rust runtime (with Rust's
+standard library inside), seconds; mimalloc is one C library.
 
 The static link is judged by #2196's rule for build cost: hello, a medium program and app10k;
 check, debug and release; instructions with a fresh `VELT_HOME`, within 3 percent, and binary
 size. Cachegrind does not follow the linker, so the link step is also timed by wall clock,
-interleaved, best of N, on Linux, macOS and Windows. A link that misses the rule is profiled
-before a shared library comes back.
+interleaved, best of N, on Linux, macOS and Windows.
 
 ### mimalloc without velt_rt
 
@@ -281,6 +276,14 @@ debug and release; within 3 percent).
 | M5 the crates | every track, M1 to M4, the wasm executor, F1, F2 | `velt_rt`, `velt_rt_shared`, velt_link `shared.rs` and `runtime_profile.rs`, `velt_rt_wasm` (its boundary to std); the `velt_rt_` names left in std | the link time of debug builds of hello and app10k on three OSes (wall clock, best of N, interleaved), `velt`'s binary size and the toolchain's size on disk, against the shared runtime |
 
 M1 is done: `Backoff` yields through std's `#thread-yield` (std/sync/yield_*.velt).
+
+M5 goes in four steps: (1) native programs link `velt_support`'s archive (mimalloc and the
+compiler helpers) in place of velt_rt's static library (#4748); (2) debug builds link it
+statically too, and `velt_rt_shared` is deleted (#4762); (3) `velt_rt` is deleted: velt_rt_wasm
+owns the two files it still compiled from it (`bytes.rs`, `mem.rs`) and its
+two ABI tests (`documented_abi`, `std_externs`), and `link_check` goes, since every test that
+builds a program links the archive the same way; (4) the `velt_rt_` names left in std and the
+compiler.
 
 ## Alternatives considered
 
