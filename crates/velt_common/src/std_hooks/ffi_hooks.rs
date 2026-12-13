@@ -45,7 +45,7 @@ macro_rules! with_ffi_hooks {
             // it was closed: `handleClosed` throws `HandleClosed`), then the call's end.
             ffi_handle_enter => ffi_native_handle, "handleEnter", sig((usize) -> usize), lowered;
             ffi_handle_leave => ffi_native_handle, "handleLeave", sig((usize) -> void), lowered;
-            ffi_handle_closed => ffi_native_handle, "handleClosed", sig(() -> void), lowered;
+            ffi_handle_closed => ffi_native_handle, "handleClosed", sig(() -> void throws HandleClosed), lowered;
         }
     };
 }
