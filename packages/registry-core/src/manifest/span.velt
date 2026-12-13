@@ -1,0 +1,7 @@
+// registry-core (internal): where a key or a value is written in `package.velt`.
+
+/** Where something is in the file: its bytes `lo..hi`. */
+export struct Span {
+  lo: i64;
+  hi: i64;
+}

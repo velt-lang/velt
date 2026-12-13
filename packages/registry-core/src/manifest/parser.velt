@@ -9,6 +9,7 @@ import { Data, DataKind } from "./data";
 import { ManifestError } from "./manifest_error";
 import { tokens } from "./lexer";
 import { numberKey } from "./number_key";
+import { Span } from "./span";
 import { KEYWORDS, SOFT_KEYWORDS, WELL_KNOWN_SYMBOLS } from "./symbol_names";
 import { Token, TokenKind } from "./token";
 
@@ -264,6 +265,7 @@ class Parser {
     } else {
       this.fail("the manifest is data only");
     }
+    data.span = this.since(t.lo);
     const after = this.peek();
     const ends =
       after.kind == TokenKind.End ||
@@ -279,17 +281,26 @@ class Parser {
     return data;
   }
 
+  /** From the byte `lo` to the end of the token just read. */
+  private since(lo: i64): Span {
+    return { lo, hi: this.toks[this.at - 1].hi };
+  }
+
   private array(): Data {
     this.at++;
     const items: Data[] = [];
+    let comma = false;
     while (!this.punct("]")) {
       items.push(this.value());
-      if (!this.punct(",")) {
+      comma = this.punct(",");
+      if (!comma) {
         this.expectPunct("]");
         break;
       }
     }
-    return new Data(DataKind.Array, "", false, items, []);
+    const data = new Data(DataKind.Array, "", false, items, []);
+    data.trailingComma = comma;
+    return data;
   }
 
   private object(): Data {
@@ -297,8 +308,12 @@ class Parser {
     const keys: string[] = [];
     const seen: Set<string> = new Set();
     const items: Data[] = [];
+    const spans: Span[] = [];
+    let comma = false;
     while (!this.punct("}")) {
+      const lo = this.peek().lo;
       const key = this.key();
+      spans.push(this.since(lo));
       if (seen.has(key)) {
         this.fail(`duplicate key \`${key}\``);
       }
@@ -306,12 +321,16 @@ class Parser {
       seen.add(key);
       keys.push(key);
       items.push(this.value());
-      if (!this.punct(",")) {
+      comma = this.punct(",");
+      if (!comma) {
         this.expectPunct("}");
         break;
       }
     }
-    return new Data(DataKind.Object, "", false, items, keys);
+    const data = new Data(DataKind.Object, "", false, items, keys);
+    data.keySpans = spans;
+    data.trailingComma = comma;
+    return data;
   }
 
   /** A property's key: a name, a string, a number, or `[` a string or (negative) number `]`. */

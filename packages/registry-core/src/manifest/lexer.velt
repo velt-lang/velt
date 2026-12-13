@@ -107,6 +107,15 @@ class Lexer {
   /** The next token. */
   next(): Token {
     const line = this.trivia();
+    const lo = this.pos;
+    const t = this.token(line);
+    t.lo = lo;
+    t.hi = this.pos;
+    return t;
+  }
+
+  /** The token at `pos`; `line` is whether a line break precedes it. */
+  private token(line: bool): Token {
     if (this.pos >= (this.src.length as i64)) {
       return new Token(TokenKind.End, "", line);
     }
