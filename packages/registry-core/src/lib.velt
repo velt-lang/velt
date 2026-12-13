@@ -34,10 +34,18 @@ export {
   SRC_DIR,
 } from "./archive";
 export { isValidRequirement } from "./semver/requirement";
+export { AllowNative } from "./manifest/allow_native";
+export { CLibrary } from "./manifest/c_library";
 export { Dependency } from "./manifest/dependency";
+export { gitUrlProblem } from "./manifest/git_url";
 export { HostConfig } from "./manifest/host_config";
+export { LintConfig } from "./manifest/lint_config";
 export { Manifest } from "./manifest/manifest";
 export { NativeConfig } from "./manifest/native_config";
+export { gitIdentity, prefixMatches } from "./manifest/source_url";
+export { archiveUrlProblem, downloadUrlProblem, isSha256 } from "./manifest/url_fields";
+export { hostName, isLoopback, isTlsOrLoopback, UrlHost, urlHost } from "./manifest/url_host";
+export { readWorkspaceFile, WORKSPACE_FILE, WorkspaceFile } from "./manifest/workspace_file";
 export { Variant } from "./manifest/variant";
 export { ManifestError } from "./manifest/manifest_error";
 export { readManifest } from "./manifest/decode";
