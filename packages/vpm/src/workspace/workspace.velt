@@ -14,7 +14,7 @@ import {
   WorkspaceFile,
 } from "registry-core";
 import { join } from "velt/path";
-import { absolute, normalize, relative } from "../files/paths";
+import { absolute, below, normalize, relative } from "../files/paths";
 import { isWorkspace, localPath, NO_FIELDS } from "../manifest/dependencies";
 import { ManifestRefused } from "../manifest/manifest_at";
 import { Report } from "../manifest/report";
@@ -143,6 +143,6 @@ export class Workspace {
       throw new VpmError(`no member and no workspace dependency is named \`${name}\``);
     }
     const path = localPath(dep);
-    return path == null ? dep : { ...dep, path: absolute(join(this.root, path)) };
+    return path == null ? dep : { ...dep, path: below(this.root, path) };
   }
 }

@@ -1,0 +1,170 @@
+// Installs in a workspace: one lockfile for its members, each with the graph of what it uses.
+
+import { WORKSPACE_FILE } from "registry-core";
+import { existsSync, rmSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { install, installWorkspace } from "../../src/install/install";
+import { GraphPackage, Installed, InstallOptions } from "../../src/install/installed";
+import { LockedPackage } from "../../src/lock/locked_package";
+import { Workspace } from "../../src/workspace/workspace";
+import { fails, makePackage, put } from "../registry/_packages";
+import { LOCKED, lockIn, packageOf, PLAIN, World } from "./_world";
+
+/** A workspace in `repo` of a machine with a registry. */
+class Repo extends World {
+  readonly dir: string;
+
+  constructor() {
+    super();
+    this.dir = join(this.root, "repo");
+  }
+
+  file(fields: string): void {
+    put(this.dir, WORKSPACE_FILE, `export const workspace: Workspace = { ${fields} };\n`);
+  }
+
+  member(at: string, name: string, deps: string = "", fields: string = ""): string {
+    return makePackage(name, "0.1.0", `${fields} dependencies: { ${deps} }`, join(this.dir, at));
+  }
+
+  async at(dir: string, options: InstallOptions = PLAIN): Promise<Installed, Error> {
+    return await install(join(this.dir, dir), this.loc, options);
+  }
+
+  async all(options: InstallOptions = PLAIN): Promise<Installed, Error> {
+    return await installWorkspace(Workspace.load(this.dir), null, this.loc, options);
+  }
+}
+
+function names(installed: Installed): string[] {
+  return installed.packages.map((p: GraphPackage): string => p.name);
+}
+
+/** `name source` of each package in the lockfile in `dir`. */
+function locked(dir: string): string[] {
+  return lockIn(dir).packages.map((p: LockedPackage): string => `${p.name} ${p.source}`);
+}
+
+describe("a member's install", () => {
+  it("has what the member uses, and locks every member", async () => {
+    const r = new Repo();
+    await r.publish("util", "1.0.0");
+    await r.publish("other", "1.0.0");
+    r.file(`members: ["app", "lib", "tool"]`);
+    r.member("app", "app", `lib: "workspace"`);
+    r.member("lib", "lib", `util: "1", out: { path: "../../out" }`);
+    r.member("tool", "tool", `other: "1"`);
+    r.local("out");
+    const installed = await r.at("app");
+    expect(names(installed)).toEqual(["app", "lib", "out", "util"]);
+    expect(packageOf(installed, "app").dependencies.get("lib")).toBe(join(r.dir, "lib"));
+    expect(installed.lockRoot).toBe(r.dir);
+    expect(locked(r.dir)).toEqual([
+      "app workspace+app",
+      "lib workspace+lib",
+      "other registry",
+      "out path+../out",
+      "tool workspace+tool",
+      "util registry",
+    ]);
+    expect(existsSync(join(r.dir, "app/velt.lock.json"))).toBe(false);
+    // `other` is locked, but not fetched for a member that doesn't use it.
+    expect(existsSync(join(r.loc.cache, "other-1.0.0"))).toBe(false);
+    expect((await r.at("tool", LOCKED)).lockChanged).toBe(false);
+    expect(existsSync(join(r.loc.cache, "other-1.0.0"))).toBe(true);
+    // Everything the one resolution read is what another install depends on.
+    expect(installed.manifests.length).toBe(4);
+  });
+
+  it("uses the workspace's versions for the members'", async () => {
+    const r = new Repo();
+    await r.publish("util", "1.0.0");
+    await r.publish("util", "2.0.0");
+    r.file(`members: ["a", "b"], dependencies: { util: "1" }`);
+    r.member("a", "a", `util: "workspace"`);
+    r.member("b", "b", `util: "^2"`);
+    const error = await fails(() => r.at("a"));
+    expect(error).toContain("conflicting requirements for `util`");
+    r.member("b", "b", `util: "workspace"`);
+    await r.at("a");
+    expect(lockIn(r.dir).get("util")?.version).toBe("1.0.0");
+  });
+
+  it("can use a package outside the workspace that depends back on it", async () => {
+    const r = new Repo();
+    r.file(`members: ["a"]`);
+    const a = r.member("a", "a", `b: { path: "../../b" }`);
+    r.local("b", `dependencies: { a: { path: "../repo/a" } }`);
+    const installed = await r.at("a");
+    expect(names(installed)).toEqual(["a", "b"]);
+    expect(packageOf(installed, "b").dependencies.get("a")).toBe(a);
+  });
+
+  it("locks the workspace's toolchain, without any allowNative", async () => {
+    const r = new Repo();
+    r.file(`members: ["a"], velt: "0.6"`);
+    r.member("a", "a", "", `allowNative: ["db"],`);
+    await r.at("a");
+    const lock = lockIn(r.dir);
+    expect(lock.velt).toBe("0.6.0");
+    expect(lock.allowNative.length).toBe(0);
+  });
+
+  it("is an error while a member has a lockfile of its own", async () => {
+    const r = new Repo();
+    r.file(`members: ["a"]`);
+    put(r.member("a", "a"), "velt.lock.json", `{ "version": 1 }`);
+    const why = `a member of a workspace has no lockfile of its own; the workspace's is the velt.lock.json beside ${WORKSPACE_FILE}`;
+    expect(await fails(() => r.at("a"))).toBe(
+      `a/velt.lock.json: ${why} (move it there to keep its versions, or delete it)`,
+    );
+    put(r.dir, "velt.lock.json", `{ "version": 1 }`);
+    expect(await fails(() => r.at("a"))).toBe(`a/velt.lock.json: ${why} (delete this one)`);
+    rmSync(join(r.dir, "a/velt.lock.json"));
+    await r.at("a");
+  });
+
+  it("of a package the workspace doesn't list is the package's own", async () => {
+    const r = new Repo();
+    r.file(`members: ["a"]`);
+    // Broken members don't matter to it.
+    put(r.dir, "a/package.velt", "broken");
+    const tool = makePackage("tool", "0.1.0", "", join(r.dir, "tools/tool"));
+    const installed = await r.at("tools/tool");
+    expect(installed.lockRoot).toBe(tool);
+    expect(installed.notes).toEqual([
+      `${join(r.dir, WORKSPACE_FILE)} does not list this package, so it is installed on its own, with its own velt.lock.json`,
+    ]);
+  });
+});
+
+describe("a whole workspace's install", () => {
+  it("has every member and package, and no root", async () => {
+    const r = new Repo();
+    await r.publish("util", "1.0.0");
+    r.file(`members: ["a", "b"]`);
+    r.member("a", "a", `util: "1"`);
+    r.member("b", "b");
+    const installed = await r.all();
+    expect(names(installed)).toEqual(["a", "b", "util"]);
+    expect(existsSync(join(r.loc.cache, "util-1.0.0"))).toBe(true);
+    expect((await r.all(LOCKED)).lockChanged).toBe(false);
+  });
+
+  it("checks the native code each member uses against that member's list", async () => {
+    const r = new Repo();
+    r.file(`members: ["a", "b"]`);
+    makePackage("db", "0.1.0", "native: { c: {} }", join(r.root, "db"));
+    const dep = `db: { path: "../../db" }`;
+    r.member("a", "a", dep, `allowNative: ["db"],`);
+    r.member("b", "b", dep);
+    expect(await fails(() => r.all())).toContain(
+      "workspace member `b`: package `db` has native code",
+    );
+    // For `a` alone, its own list is the one that counts.
+    await r.at("a");
+    r.member("b", "b", dep, `allowNative: ["db"],`);
+    await r.all();
+  });
+});
