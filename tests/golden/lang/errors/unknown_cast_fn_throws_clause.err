@@ -1,0 +1,2 @@
+unknown_cast_fn_throws_clause.velt:14:11: error: cannot convert a value held as `any` or `unknown` to `(string) => f64 throws TypeError`: the function it holds may throw anything, and `(string) => f64 throws TypeError` allows only `TypeError`
+  = note: call the function from an arrow of that type instead (`(k) => f(k) as R`), whose errors are checked, or write the function type without `throws`: its errors are then inferred from what is stored into it
