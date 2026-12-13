@@ -57,7 +57,7 @@ const VIEW_NEW: &str = velt_common::std_hook!(record_view_new);
 /// The hook class a view's field 4 points at.
 pub(super) const VIEW_SOURCE: &str = velt_common::std_hook!(record_view_source);
 /// The record field that holds a view's source (std/prelude/record.velt).
-const VIEW_FIELD: u32 = 4;
+pub(super) const VIEW_FIELD: u32 = 4;
 impl Cx<'_> {
     /// May a value of the record type `t` be a view?
     pub(super) fn record_view(&self, t: TyId) -> bool {
@@ -129,7 +129,12 @@ impl FnLower<'_, '_> {
 
     /// For the record of the view type `ty` at `r`: its source (field 4) when it is a view, then
     /// `body` with that source, on to the block after; nothing more for a plain record.
-    fn when_view(&mut self, r: &Place, ty: TyId, body: impl FnOnce(&mut Self, Operand, Place)) {
+    pub(super) fn when_view(
+        &mut self,
+        r: &Place,
+        ty: TyId,
+        body: impl FnOnce(&mut Self, Operand, Place),
+    ) {
         let word = Operand::Copy(self.field_place(r, ty, VIEW_FIELD));
         let is = self.rvalue_temp(
             Ty::Bool,
@@ -589,7 +594,7 @@ impl FnLower<'_, '_> {
 
     /// The mirror (field 0, at `mirror`) of the view of type `ty` whose source is `src` replaced by
     /// a new one built from the source (`recordViewSyncAll`), the old one dropped.
-    fn view_resync(&mut self, src: Operand, mirror: Place, ty: TyId) {
+    pub(super) fn view_resync(&mut self, src: Operand, mirror: Place, ty: TyId) {
         let map_ty = self.cx.adt_field_tys(ty)[0];
         let fresh = Place::local(self.temp(Ty::Ptr));
         let vt = self
@@ -608,7 +613,7 @@ impl FnLower<'_, '_> {
     /// one when it has none (a declared function's value gets the runtime's identity for its
     /// code). Each boxing of a function into `any` has its own data pointer, so that pointer
     /// would make a view per conversion (#3507).
-    fn record_view_key(&mut self, p: &Place) -> Operand {
+    pub(super) fn record_view_key(&mut self, p: &Place) -> Operand {
         let data = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(proj(p, Proj::Field(0)))));
         let out = Place::local(self.temp(Ty::Ptr));
         let key = self.proxy_tag(data.clone());
@@ -687,7 +692,7 @@ impl FnLower<'_, '_> {
     /// view per record type (a `Record<string, number>` and a `Record<string, any>` of one
     /// object are two records, laid out each as its type), kept with the array views' (module
     /// docs "Identity").
-    fn record_view_tyn(&mut self, ty: TyId) -> Operand {
+    pub(super) fn record_view_tyn(&mut self, ty: TyId) -> Operand {
         let t = self.cx.ph_rep(ty);
         self.cx.view_key(t)
     }
@@ -750,62 +755,5 @@ impl FnLower<'_, '_> {
             Operand::Copy(Place::local(d)),
             Operand::Copy(Place::local(tb)),
         )
-    }
-
-    /// Before the record of the view type `ty` at `r` goes to another thread (moved: its only
-    /// reference): a view becomes a plain record of its mirror, brought up to date first; its
-    /// entry leaves the table of views, its source is released and field 4 is 0. As in Node,
-    /// where what a worker gets is a structured clone. (A shared one is copied: clone glue.)
-    pub(super) fn record_view_detach(&mut self, r: &Place, ty: TyId) {
-        self.record_view_unview(r, ty, true);
-    }
-
-    /// The record of the view type `ty` at `r` made a plain record of its mirror, as
-    /// [`Self::record_view_detach`] makes it (`resync`: the mirror brought up to date first;
-    /// else it is already what the record holds): before a write or delete its source's fixed
-    /// shape can't take, it is the copy the conversion made before views (std/lang/hooks/
-    /// any_record.velt).
-    fn record_view_unview(&mut self, r: &Place, ty: TyId, resync: bool) {
-        if !self.cx.record_view(ty) {
-            return;
-        }
-        let Some(sty) = self.cx.view_source_ty() else {
-            return;
-        };
-        let me = Operand::Copy(r.clone());
-        let at = r.clone();
-        self.when_view(r, ty, |lw, src, mirror| {
-            if resync {
-                lw.view_resync(src.clone(), mirror, ty);
-            }
-            let sp = lw.record_place(src);
-            let target = lw.field_place(&sp, sty, 0);
-            let key = lw.record_view_key(&target);
-            let tyn = lw.record_view_tyn(ty);
-            lw.record_view_remove(key, tyn, me);
-            lw.drop_glue(sp, sty);
-            let slot = lw.field_place(&at, ty, VIEW_FIELD);
-            lw.assign(slot, Rvalue::Use(cint(0, Ty::U64)));
-        });
-    }
-
-    /// The drop of the record of the view type `ty` at `r` (its object, about to be freed): for
-    /// a view, its entry leaves the table of views and its source is released.
-    pub(super) fn record_view_drop(&mut self, r: &Place, ty: TyId) {
-        if !self.cx.record_view(ty) {
-            return;
-        }
-        let Some(sty) = self.cx.view_source_ty() else {
-            return;
-        };
-        let me = Operand::Copy(r.clone());
-        self.when_view(r, ty, |lw, src, _| {
-            let sp = lw.record_place(src);
-            let target = lw.field_place(&sp, sty, 0);
-            let key = lw.record_view_key(&target);
-            let tyn = lw.record_view_tyn(ty);
-            lw.record_view_remove(key, tyn, me);
-            lw.drop_glue(sp, sty);
-        });
     }
 }
