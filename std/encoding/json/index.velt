@@ -13,4 +13,4 @@ export {
   appendJsonUint,
   appendJsonValue,
 } from "velt/encoding/json/append";
-export { writeJson } from "velt/encoding/json/generated";
+export { writeJson } from "velt/encoding/json/write_json";

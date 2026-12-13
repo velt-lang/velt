@@ -1,0 +1,55 @@
+// What a `toJSON` or a getter throws out of `JSON.stringify` is freed once caught (#4372).
+// check: no leaks
+
+class Bad {
+  toJSON(): string {
+    throw new RangeError("bad toJSON");
+  }
+}
+
+function anyMade(): any {
+  return { p: 1, l: [1, 2], b: new Bad(), q: { r: "s" } };
+}
+
+function getter(): any {
+  return {
+    keep: ["a"],
+    get bad(): number {
+      throw new Error("x");
+    },
+    after: ["b"],
+  };
+}
+
+function typed(): string {
+  try {
+    return JSON.stringify({ a: [new Bad(), new Bad()] });
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function dynamic(v: any): string {
+  try {
+    return JSON.stringify(v);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function replaced(v: any): string {
+  try {
+    return JSON.stringify(v, (k: string, x: any): any => x, 1);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+for (let i = 0; i < 3; i++) {
+  console.log(typed());
+  console.log(dynamic(anyMade()));
+  console.log(dynamic(getter()));
+  console.log(replaced(anyMade()));
+  console.log(replaced(getter()));
+  console.log(dynamic([BigInt(5), "x"]));
+}

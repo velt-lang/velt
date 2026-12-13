@@ -409,7 +409,7 @@ export class Date implements Comparable<Date> {
     // As JS's `toJSON`: the time through `valueOf()` (ToPrimitive), then `toISOString()`, both of
     // which a subclass may override. A finite `valueOf()` of an invalid date reaches the base
     // `toISOString()`, which stops the program with JS's `RangeError: Invalid time value` (JS
-    // throws it; a `toJSON` cannot throw in Velt).
+    // throws it; here `toISOString()` has no error in its type).
     const tv = this.valueOf();
     return tv - tv == 0 ? this.toISOString() : null;
   }
