@@ -12,6 +12,7 @@ import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import * as wt from "velt/lang/hooks/sched_io_wait";
+import * as wa from "velt/lang/hooks/sched_io_waiter";
 import { adopt, closed, closeFd, discard, failed, osError, setOn } from "velt/net/fd_socket";
 
 const IPPROTO_TCP: i32 = 6;
@@ -88,7 +89,7 @@ export function closeListener(l: u64): void {
     // last such accept is out.
     tb.forget(l);
     m.st32(s + io.S_FLAGS, m.ld32(s + io.S_FLAGS) | io.F_CLOSING);
-    wt.wakeAll(s);
+    wa.wakeAll(s);
   }
   tb.leave(s);
 }

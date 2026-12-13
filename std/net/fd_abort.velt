@@ -17,6 +17,7 @@ import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import * as wt from "velt/lang/hooks/sched_io_wait";
+import * as wa from "velt/lang/hooks/sched_io_waiter";
 
 // The record: its future header (poll, drop), a poll context whose waker word follows it, the
 // waker (its header, then its table: clone, wake, wake by ref, drop), its references, the
@@ -134,9 +135,9 @@ function wakeByRef(k: usize): void {
  */
 function wakeFlagged(s: usize, flag: usize): void {
   const tagged = flag | wt.ALSO_FLAG;
-  for (let w = m.ld(s + io.S_WAITERS); w !== 0; w = m.ld(w + wt.W_NEXT)) {
-    const k = m.ld(w + wt.W_WAKER);
-    if (m.ld(w + wt.W_ALSO) === tagged && k !== 0) {
+  for (let w = m.ld(s + io.S_WAITERS); w !== 0; w = m.ld(w + wa.W_NEXT)) {
+    const k = m.ld(w + wa.W_WAKER);
+    if (m.ld(w + wa.W_ALSO) === tagged && k !== 0) {
       m.wakeByRef(k);
     }
   }

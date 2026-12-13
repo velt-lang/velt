@@ -20,6 +20,7 @@ import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import * as t from "velt/lang/hooks/sched_task";
 import * as wt from "velt/lang/hooks/sched_io_wait";
+import * as wa from "velt/lang/hooks/sched_io_waiter";
 import * as wr from "velt/lang/hooks/sched_io_write";
 import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
 import { readReady, readyNow } from "velt/net/fd_ready";
@@ -80,6 +81,18 @@ function handOff(): void {
 async function waitOn(h: u64, kind: u32, arg: u64, deadline: u64): Promise<void> {
   // SAFETY: `waitFor` makes a heap future, given up to the promise.
   await unsafe { promiseAt<void>(wt.waitFor(h, kind, arg, deadline)) };
+}
+
+/**
+ * Waits on the source of `h` until the bytes a `K_WRITTEN` or `K_DRAINED` wait with `arg` is for
+ * are out, then its state: fine when they went out before a close of the stream (another task's,
+ * while this one had yet to run again), as a Node write's callback that completed before a
+ * `destroy()`.
+ */
+async function waitOut(h: u64, kind: u32, arg: u64): Promise<IoStatus> {
+  // SAFETY: `waitFor` makes a heap future, given up to the promise; its result is a bool.
+  const out = await unsafe { promiseAt<bool>(wt.waitFor(h, kind, arg, 0)) };
+  return out && tb.lookup(h) === 0 ? ok() : checkNow(h);
 }
 
 /** Reads into `data[start..end]` now: the count, 0 at the end, -1 when nothing has arrived. */
@@ -309,8 +322,7 @@ export async function writeRange(h: u64, data: u8[], start: u64, end: u64): Prom
   }
   const queued = m.ld(s + io.S_QUEUED) as u64;
   tb.leave(s);
-  await waitOn(h, io.K_WRITTEN, queued, 0);
-  return checkNow(h);
+  return await waitOut(h, io.K_WRITTEN, queued);
 }
 
 /** `write` of a string: its UTF-8. */
@@ -375,10 +387,7 @@ export async function drained(h: u64, max: u64): Promise<IoStatus> {
   }
   const done = wt.satisfied(s, io.K_DRAINED, max as usize);
   tb.leave(s);
-  if (!done) {
-    await waitOn(h, io.K_DRAINED, max, 0);
-  }
-  return checkNow(h);
+  return done ? checkNow(h) : await waitOut(h, io.K_DRAINED, max);
 }
 
 /** Half-close once the buffered bytes are sent. */
@@ -412,7 +421,7 @@ export function abort(h: u64): void {
   unsafe {
     shutdown$net(m.ld(s + io.S_FD) as i32, 2);
   }
-  wt.wakeAll(s);
+  wa.wakeAll(s);
   tb.leave(s);
   peerGone(peer);
 }
@@ -429,7 +438,7 @@ export function close(h: u64): void {
   }
   const peer = pairPeer(s);
   tb.forget(h);
-  wt.wakeAll(s);
+  wa.wakeAll(s);
   wr.endSource(s, true);
   tb.leave(s);
   peerGone(peer);
