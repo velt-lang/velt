@@ -1,0 +1,12 @@
+// `x++` of an element's field, as `lang/object_view_array_write`, also of one within it.
+interface In { n: number }
+interface Q { x: number; i: In }
+const p = { x: 1, y: "a", i: { n: 1, m: 2 } };
+const one = p as unknown as Q;
+one.x++;
+one.i.n++;
+const arr = [{ x: 1, y: "b", i: { n: 4, m: 2 } }];
+const views = arr as unknown as Q[];
+console.log(p.x, p.i.n, views[0].x, views[0].i.n);
+const old = views[0].x++;
+console.log("not reached", old);

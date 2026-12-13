@@ -1,0 +1,35 @@
+// A view converted to `any` is its object there, and converted back to the view's type, also at
+// a place that makes no view itself, it is that view again (#4709): one object, as in Node.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface P { h: Helper; n: number }
+function cast<T>(v: unknown): T {
+  return v as T;
+}
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, n: 1, pz: 1 };
+  const u: unknown = o;
+  const c = u as P;
+  const f: any = (e: P) => {
+    e.n = 5;
+  };
+  f(c);
+  console.log(c.n, o.n);
+  const l: unknown = [c];
+  const d = (l as P[])[0];
+  d.n = 7;
+  console.log(c.n, o.n, d === c);
+  const w: unknown = c;
+  const again: P = w as P;
+  again.h.isServer = false;
+  console.log(c.h.isServer, again === c, again.h === c.h);
+  const g = cast<P>(c);
+  g.n = 3;
+  console.log(c.n, o.n, g === c, cast<P>(o) === c);
+  const a: any = o;
+  const t: P = a;
+  t.n = 9;
+  console.log(c.n, o.n, t === c);
+  const maybe = u as P | undefined;
+  console.log(maybe === c, (undefined as unknown) as P | undefined);
+}
+main();
