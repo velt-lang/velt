@@ -66,3 +66,13 @@ function same(a: unknown, b: unknown): boolean {
 }
 console.log(same(slots, slots), same(slots, 1));
 console.log(render(configs));
+
+// A callback the call runs that writes no record, and a write after the call.
+function serThen(obj: Record<string, string | boolean | undefined>, before: () => void): string {
+    before();
+    return serializeAttrs(obj);
+}
+const late: Meta = { name: "late" };
+console.log(serThen(late, () => console.log("before")));
+late.name = "later";
+console.log(late.name);

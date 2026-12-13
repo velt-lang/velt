@@ -177,7 +177,9 @@ impl Sites<'_> {
                 callee: d,
                 targs: targs.to_vec(),
                 param: i,
-                pure_after: !args[i + 1..].iter().any(crate::effects::may_change_memory),
+                // Making a closure runs none of its code; `reach` follows the calls of it.
+                pure_after: !(args[i + 1..].iter())
+                    .any(|a| given(a).is_none() && crate::effects::may_change_memory(a)),
                 given: args.iter().filter_map(given).collect(),
                 others: (args.iter())
                     .filter(|a| given(a).is_none())

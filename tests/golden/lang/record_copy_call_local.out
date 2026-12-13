@@ -4,3 +4,6 @@ true false
 <script src="/app.js" type="module">go()</script>
 <meta property="og:title" content="T">
 <base target="_blank" href="/root/">
+before
+name="late"
+later

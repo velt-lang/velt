@@ -45,3 +45,12 @@ function same(a, b) {
 }
 console.log(same(slots, slots), same(slots, 1));
 console.log(render(configs));
+
+function serThen(obj, before) {
+    before();
+    return serializeAttrs(obj);
+}
+const late = { name: "late" };
+console.log(serThen(late, () => console.log("before")));
+late.name = "later";
+console.log(late.name);
