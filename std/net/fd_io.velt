@@ -24,7 +24,7 @@ import * as wa from "velt/lang/hooks/sched_io_waiter";
 import * as wr from "velt/lang/hooks/sched_io_write";
 import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
 import { readReady, readyNow } from "velt/net/fd_ready";
-import { pairPeer, peerGone } from "velt/net/fd_pair";
+import { pairPeer, peerGone, relink } from "velt/net/fd_pair";
 import { incompleteTail } from "velt/net/fd_utf8";
 import * as wk from "velt/lang/hooks/sched_wake";
 
@@ -376,8 +376,10 @@ export function close(h: u64): void {
   }
   const peer = pairPeer(s);
   tb.forget(h);
+  const left = peer !== 0 && m.ld(s + io.S_LEN) !== 0 ? tb.handleOf(s) : 0;
   wa.wakeReady(s);
   wr.endSource(s, true);
   tb.leave(s);
   peerGone(peer);
+  relink(peer, h, left);
 }
