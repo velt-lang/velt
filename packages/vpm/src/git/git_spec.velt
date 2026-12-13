@@ -1,0 +1,219 @@
+// vpm (internal): a git dependency's source: the repository, the commit it follows, and the
+// package's directory in it; and how `velt.lock.json` writes it:
+// `git+<url>?branch=main&path=packages/x&sparse=1#<commit>`.
+
+import { Dependency } from "registry-core";
+import { utf8Decode, utf8Encode } from "velt/encoding";
+
+/** The `source` prefix of a git package in `velt.lock.json`. */
+export const GIT_SOURCE: string = "git";
+
+/** Which commit of a repository a dependency follows: `"default"` is its default branch. */
+export type GitRefKind = "default" | "branch" | "tag" | "rev";
+
+/** What a lockfile's git `source` says: the spec, its commit, and whether only `path` is checked out. */
+export type LockedGit = { spec: GitSpec; commit: string; sparse: bool };
+
+/** The characters a lockfile source uses as delimiters, and `%`. */
+const DELIMITERS: string = "%&=#?";
+
+/** `value` with the delimiters percent-encoded: git allows them in branch and directory names. */
+export function encodePart(value: string): string {
+  let out = "";
+  for (const c of value) {
+    out += DELIMITERS.includes(c) ? `%${c.charCodeAt(0).toString(16).toUpperCase()}` : c;
+  }
+  return out;
+}
+
+function hexDigit(byte: u8): i32 {
+  if (byte >= 48 && byte <= 57) {
+    return (byte as i32) - 48;
+  }
+  const lower = (byte | 0x20) as i32;
+  return lower >= 97 && lower <= 102 ? lower - 87 : -1;
+}
+
+/** `encodePart` undone; null for a malformed escape. */
+export function decodePart(value: string): string | null {
+  const bytes = utf8Encode(value);
+  const out: u8[] = [];
+  let i: usize = 0;
+  while (i < bytes.length) {
+    if (bytes[i] != 0x25) {
+      out.push(bytes[i]);
+      i++;
+      continue;
+    }
+    if (i + 2 >= bytes.length) {
+      return null;
+    }
+    const high = hexDigit(bytes[i + 1]);
+    const low = hexDigit(bytes[i + 2]);
+    if (high < 0 || low < 0) {
+      return null;
+    }
+    out.push((high * 16 + low) as u8);
+    i += 3;
+  }
+  try {
+    return utf8Decode(out);
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Whether `s` is a full commit hash (SHA-1 or SHA-256, lowercase hex). */
+export function isCommit(s: string): bool {
+  if (s.length != 40 && s.length != 64) {
+    return false;
+  }
+  for (const c of s) {
+    if (!((c >= "0" && c <= "9") || (c >= "a" && c <= "f"))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** A git dependency's source. */
+export class GitSpec {
+  url: string;
+  kind: GitRefKind;
+  /** The branch, tag or full commit hash; "" for the default branch. */
+  ref: string;
+  /** The package's directory in the repository (`/`-separated), null for its root. */
+  subdir: string | null;
+
+  constructor(url: string, kind: GitRefKind, ref: string, subdir: string | null) {
+    this.url = url;
+    this.kind = kind;
+    this.ref = ref;
+    this.subdir = subdir;
+  }
+
+  /** The git source of `dep`, or null when it has none. */
+  static of(dep: Dependency): GitSpec | null {
+    const url = dep.git;
+    if (url == null) {
+      return null;
+    }
+    const branch = dep.branch;
+    if (branch != null) {
+      return new GitSpec(url, "branch", branch, dep.path);
+    }
+    const tag = dep.tag;
+    if (tag != null) {
+      return new GitSpec(url, "tag", tag, dep.path);
+    }
+    const rev = dep.rev;
+    return rev != null
+      ? new GitSpec(url, "rev", rev, dep.path)
+      : new GitSpec(url, "default", "", dep.path);
+  }
+
+  /** The lockfile's `source` at `commit`; `sparse` when the checkout is `subdir` alone. */
+  lockedSource(commit: string, sparse: bool): string {
+    const query: string[] = [];
+    if (this.kind != "default") {
+      query.push(`${this.kind}=${this.kind == "rev" ? this.ref : encodePart(this.ref)}`);
+    }
+    const dir = this.subdir;
+    if (dir != null) {
+      query.push(`path=${encodePart(dir)}`);
+    }
+    if (sparse) {
+      query.push("sparse=1");
+    }
+    const asked = query.length == 0 ? "" : `?${query.join("&")}`;
+    return `${GIT_SOURCE}+${this.url}${asked}#${commit}`;
+  }
+
+  /** What a lockfile `source` written by `lockedSource` says, or null for any other text. */
+  static parseLocked(source: string): LockedGit | null {
+    const prefix = `${GIT_SOURCE}+`;
+    const hash = source.lastIndexOf("#");
+    if (!source.startsWith(prefix) || hash < 0) {
+      return null;
+    }
+    const commit = source.slice(hash + 1);
+    const rest = source.slice(prefix.length as i64, hash);
+    const mark = rest.indexOf("?");
+    const spec = new GitSpec(mark < 0 ? rest : rest.slice(0, mark), "default", "", null);
+    let sparse = false;
+    for (const pair of mark < 0 ? [] : rest.slice(mark + 1).split("&")) {
+      if (pair == "") {
+        continue;
+      }
+      const eq = pair.indexOf("=");
+      const value = eq < 0 ? null : decodePart(pair.slice(eq + 1));
+      if (value == null) {
+        return null;
+      }
+      switch (pair.slice(0, eq)) {
+        case "branch":
+          spec.kind = "branch";
+          spec.ref = value;
+          break;
+        case "tag":
+          spec.kind = "tag";
+          spec.ref = value;
+          break;
+        case "rev":
+          spec.kind = "rev";
+          spec.ref = value;
+          break;
+        case "path":
+          spec.subdir = value;
+          break;
+        case "sparse":
+          if (value != "1") {
+            return null;
+          }
+          sparse = true;
+          break;
+        default:
+          return null;
+      }
+    }
+    // Only a `path` is checked out alone.
+    if (!isCommit(commit) || (sparse && spec.subdir == null)) {
+      return null;
+    }
+    return { spec, commit, sparse };
+  }
+
+  /** The reference as a message names it: ``branch `main` ``. */
+  describeRef(): string {
+    switch (this.kind) {
+      case "default":
+        return "default branch";
+      case "rev":
+        return `commit \`${this.ref}\``;
+      default:
+        return `${this.kind} \`${this.ref}\``;
+    }
+  }
+
+  /** How the spec reads in messages: `https://github.com/x/y (branch main), path z`. */
+  describe(): string {
+    let at = "";
+    if (this.kind == "rev") {
+      at = ` (commit ${this.ref.slice(0, 12)})`;
+    } else if (this.kind != "default") {
+      at = ` (${this.kind} ${this.ref})`;
+    }
+    const dir = this.subdir;
+    return `${this.url}${at}${dir == null ? "" : `, path ${dir}`}`;
+  }
+
+  /** Whether `other` names the same source. */
+  equals(other: GitSpec): bool {
+    return (
+      this.url == other.url &&
+      this.kind == other.kind &&
+      this.ref == other.ref &&
+      this.subdir == other.subdir
+    );
+  }
+}

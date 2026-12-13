@@ -1,0 +1,85 @@
+// A commit's listing, and where its links lead.
+
+import { describe, expect, it } from "velt/test";
+import { Leads, ListedFile, Listing } from "../../src/git/listing";
+
+/** The message `f` throws, or "". */
+function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function listing(files: string[], links: string[]): Listing {
+  const entries = files.map((p: string): string => `100644 blob 01\t${p}`);
+  entries.push(...links.map((p: string): string => `120000 blob 02\t${p}`));
+  return Listing.parse(entries.join("\0"));
+}
+
+function shown(l: Leads): string {
+  return l.kind == "to" ? `to ${l.path}` : l.kind == "through" ? `through ${l.path}` : l.kind;
+}
+
+describe("a commit's listing", () => {
+  it("finds what is at a path and below it", () => {
+    const l = listing(["b/lib-x/f", "b/lib/z", "b/lib.velt", "b/lib/a", "a"], ["b/lib/l"]);
+    const under = l.under("b/lib").map((f: ListedFile): string => f.path);
+    expect(under).toEqual(["b/lib/a", "b/lib/l", "b/lib/z"]);
+    expect(l.under("").length).toBe(6);
+    expect(l.has("b/lib")).toBe(true);
+    expect(l.has("b/li")).toBe(false);
+    expect(l.has("b/lib.velt")).toBe(true);
+    expect(l.has("c")).toBe(false);
+    expect(l.isLink("b/lib/l")).toBe(true);
+    // A submodule has no files here.
+    expect(Listing.parse("160000 commit 01\tsub").has("sub")).toBe(false);
+  });
+
+  it("is refused with a path that is none in a repository", () => {
+    for (const path of ["../victim/package.json", "a/../../package.json", "a/./b", "a//b", ".."]) {
+      expect(thrown(() => listing([path], []))).toBe(
+        `has a file path \`${path}\` that is no path in a repository`,
+      );
+    }
+    expect(listing(["a/..b/c.d"], []).has("a/..b")).toBe(true);
+  });
+});
+
+describe("a link", () => {
+  const l = listing(["b/file", "c/d/file"], ["a/link", "a/loop", "a/up", "b/next"]);
+  const leads = (link: string, ...texts: [string, string][]): string => shown(
+    l.leads(new Map<string, string>(texts), link),
+  );
+
+  it("leads where its text says", () => {
+    expect(leads("a/link", ["a/link", "../b/file"])).toBe("to b/file");
+    // A part that doesn't exist is taken as written; `.` and `//` are no steps.
+    expect(leads("a/link", ["a/link", ".//../b/./nope/x"])).toBe("to b/nope/x");
+    // `:` and `\` are characters of a name, as git and Linux take them.
+    expect(leads("a/up", ["a/up", "../b/a:b.txt"])).toBe("to b/a:b.txt");
+    expect(leads("a/up", ["a/up", "x\\y"])).toBe("to a/x\\y");
+  });
+
+  it("leads through other links", () => {
+    expect(leads("a/link")).toBe("through a/link");
+    expect(leads("a/link", ["a/link", "../b/next/file"])).toBe("through b/next");
+    expect(leads("a/link", ["a/link", "../b/next/file"], ["b/next", "../c/d"])).toBe("to c/d/file");
+    expect(leads("a/loop", ["a/loop", "loop"])).toBe("loop");
+  });
+
+  it("leads out above the root and to an absolute path", () => {
+    expect(leads("a/up", ["a/up", ".."])).toBe("to ");
+    expect(leads("a/up", ["a/up", "../.."])).toBe("out");
+    expect(leads("a/up", ["a/up", "/etc/passwd"])).toBe("out");
+    expect(leads("a/link", ["a/link", "../b/next"], ["b/next", "/etc"])).toBe("out");
+  });
+
+  it("is followed on a path from the root too", () => {
+    const texts = new Map<string, string>([["b/next", "../c/d"]]);
+    expect(shown(l.follow(texts, [], "b/next/file"))).toBe("to c/d/file");
+    expect(shown(l.follow(new Map<string, string>(), [], "b/next/file"))).toBe("through b/next");
+  });
+});
