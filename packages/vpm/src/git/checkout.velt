@@ -1,0 +1,276 @@
+// vpm (internal): git dependencies (#1860): a reference resolved to a commit, and the commit checked
+// out into the cache. A checkout is fetched with the `git` command, stored once under
+// `<cache>/git/<repository>/` and never changed; nothing in it runs.
+//
+// Without `only` a checkout holds the commit's whole tree, in `<commit>/`. With it, that directory
+// alone and what it needs (./sparse.velt), at its place in the repository, in `<commit>-<hash>/`.
+// Beside a checkout and outside its checksum are `<checkout>.links`, its symbolic links one per line,
+// and for a sparse one `<checkout>.only`: the repository's URL, then the paths it holds. The compiler
+// reads the latter to say why a file of the repository is not there.
+
+import { sha256Hex } from "velt/crypto";
+import { mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { pid } from "velt/process";
+import { isDirectory } from "../files/kind";
+import { Locations } from "../registry/locations";
+import { VpmError } from "../vpm_error";
+import { GitSpec, isCommit } from "./git_spec";
+import { Listing } from "./listing";
+import { git } from "./run_git";
+import { AskingFailed, ScratchRepo } from "./scratch_repo";
+import { SparseFiles } from "./sparse";
+import { checkLinks, isLink } from "./tree";
+
+/** The commit `spec`'s reference names now, asked of the repository. */
+export function resolveRef(spec: GitSpec): string throws VpmError {
+  if (spec.kind == "rev") {
+    return spec.ref;
+  }
+  let pattern = "HEAD";
+  if (spec.kind != "default") {
+    pattern = `refs/${spec.kind == "branch" ? "heads" : "tags"}/${spec.ref}`;
+  }
+  let listed: string;
+  try {
+    listed = git(null, ["ls-remote", "--", spec.url, pattern, `${pattern}^{}`]);
+  } catch (e) {
+    throw new VpmError(`cannot reach ${spec.url}: ${e.message}`);
+  }
+  // An annotated tag is two entries: the tag object, and `^{}` with the commit it points to.
+  let found = "";
+  for (const line of listed.split("\n")) {
+    const tab = line.indexOf("\t");
+    const name = tab < 0 ? "" : line.slice(tab + 1).trim();
+    if (name == `${pattern}^{}`) {
+      found = line.slice(0, tab);
+      break;
+    }
+    if (name == pattern && found == "") {
+      found = line.slice(0, tab);
+    }
+  }
+  if (!isCommit(found)) {
+    throw new VpmError(`${spec.url} has no ${spec.describeRef()}`);
+  }
+  return found;
+}
+
+/** Where commit `commit` of `url` is checked out in the cache, whole or `only` one directory. */
+export function checkoutDir(
+  loc: Locations,
+  url: string,
+  commit: string,
+  only: string | null,
+): string {
+  // Named by a hash of the URL, so two URLs never share checkouts.
+  const repository = join(join(loc.cache, "git"), sha256Hex(url).slice(0, 20));
+  const name = only == null ? commit : `${commit}-${sha256Hex(only).slice(0, 12)}`;
+  return join(repository, name);
+}
+
+function write(path: string, text: string): void throws VpmError {
+  try {
+    writeFileSync(path, text);
+  } catch (e) {
+    throw new VpmError(`cannot write \`${path}\`: ${(e as Error).message}`);
+  }
+}
+
+/** Removes the scratch directory; one left behind is only litter. */
+function discard(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (e) {
+    // Nothing reads it.
+  }
+}
+
+// The commit's whole tree into `tree`; its symbolic links.
+function whole(
+  scratch: string,
+  url: string,
+  commit: string,
+  tree: string,
+): string[] throws VpmError {
+  let repo: ScratchRepo;
+  try {
+    repo = ScratchRepo.fetch(join(scratch, "repo"), url, commit, false);
+  } catch (e) {
+    throw new VpmError(`cannot fetch commit ${commit} of ${url}: ${e.message}`);
+  }
+  try {
+    repo.checkOut(tree, ["."]);
+  } catch (e) {
+    throw new VpmError(`cannot check out commit ${commit} of ${url}: ${e.message}`);
+  }
+  // As git lists them: on Windows they are checked out as files.
+  const links: string[] = [];
+  try {
+    for (const file of Listing.parse(repo.listing()).files) {
+      if (file.link) {
+        links.push(file.path);
+      }
+    }
+  } catch (e) {
+    throw new VpmError(`commit ${commit} of ${url} ${e.message}`);
+  }
+  return links;
+}
+
+// The files a checkout of `path` holds, fetched: without the commit's other files where git and the
+// server can leave them out, else with them. The checkout is the same either way.
+function sparseFiles(
+  scratch: string,
+  url: string,
+  commit: string,
+  path: string,
+): [ScratchRepo, SparseFiles] throws VpmError {
+  const dir = join(scratch, "repo");
+  const find = (repo: ScratchRepo): SparseFiles throws VpmError => {
+    const files = new SparseFiles(repo, join(scratch, "skeleton"));
+    files.collect(path);
+    return files;
+  };
+  let partial: ScratchRepo | null = null;
+  try {
+    partial = ScratchRepo.fetch(dir, url, commit, true);
+  } catch (e) {
+    // A git that can't fetch partially, or can't list what was left out.
+  }
+  if (partial != null) {
+    try {
+      return [partial, find(partial)];
+    } catch (e) {
+      if (!(e instanceof AskingFailed)) {
+        throw new VpmError(`commit ${commit} of ${url} ${e.message}`);
+      }
+    }
+  }
+  let repo: ScratchRepo;
+  try {
+    repo = ScratchRepo.fetch(dir, url, commit, false);
+  } catch (e) {
+    throw new VpmError(`cannot fetch commit ${commit} of ${url}: ${e.message}`);
+  }
+  try {
+    return [repo, find(repo)];
+  } catch (e) {
+    throw new VpmError(`commit ${commit} of ${url} ${e.message}`);
+  }
+}
+
+// Fetches into a staging directory and moves that into place: a checkout in the cache is always
+// complete, and its links are checked before it enters.
+function fetch(
+  url: string,
+  commit: string,
+  only: string | null,
+  dir: string,
+): void throws VpmError {
+  const scratch = join(dirname(dir), `.fetch-${dir.slice(dirname(dir).length + 1)}-${pid()}`);
+  const tree = join(scratch, "tree");
+  discard(scratch);
+  try {
+    mkdirSync(tree, { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot create \`${tree}\`: ${(e as Error).message}`);
+  }
+  try {
+    let links: string[];
+    let held: string[] = [];
+    if (only == null) {
+      links = whole(scratch, url, commit, tree);
+    } else {
+      const [repo, files] = sparseFiles(scratch, url, commit, only);
+      try {
+        repo.checkOut(tree, files.pathSpecs());
+      } catch (e) {
+        throw new VpmError(
+          `cannot check out \`${only}\` of commit ${commit} of ${url}: ${e.message}`,
+        );
+      }
+      links = files.links();
+      held = files.held;
+    }
+    try {
+      checkLinks(tree);
+    } catch (e) {
+      throw new VpmError(`commit ${commit} of ${url} ${e.message}`);
+    }
+    write(`${dir}.links`, links.join("\n"));
+    if (only != null) {
+      write(`${dir}.only`, `${url}\n${held.join("\n")}\n`);
+    }
+    try {
+      renameSync(tree, dir);
+    } catch (e) {
+      // Another velt may have put the same checkout in place meanwhile.
+      if (!isDirectory(dir)) {
+        throw new VpmError(`cannot move the checkout to \`${dir}\`: ${(e as Error).message}`);
+      }
+    }
+  } finally {
+    discard(scratch);
+  }
+}
+
+/**
+ * The checkout of `commit` of the repository at `url`, from the cache or fetched into it. Its
+ * checksum is the caller's to compare with the lock's; one in the cache is trusted as it is, since
+ * only velt writes there.
+ */
+export function checkout(
+  loc: Locations,
+  url: string,
+  commit: string,
+  only: string | null,
+): string throws VpmError {
+  const dir = checkoutDir(loc, url, commit, only);
+  if (!isDirectory(dir)) {
+    fetch(url, commit, only, dir);
+  }
+  return dir;
+}
+
+/** The symbolic links of the commit checked out at `dir`. */
+export function checkoutLinks(dir: string): string[] {
+  try {
+    return readFileSync(`${dir}.links`).split("\n").filter((l: string): bool => l != "");
+  } catch (e) {
+    return [];
+  }
+}
+
+/**
+ * On Windows, a warning per symbolic link inside the package at `subdir` of the checkout `dir`: it is
+ * a file holding its target there, so importing through it fails with errors that don't say why.
+ */
+export function linkWarnings(
+  dir: string,
+  url: string,
+  subdir: string | null,
+  windows: bool,
+): string[] {
+  const warnings: string[] = [];
+  if (!windows) {
+    return warnings;
+  }
+  const prefix = subdir == null ? "" : `${subdir}/`;
+  for (const link of checkoutLinks(dir)) {
+    if (!link.startsWith(prefix)) {
+      continue;
+    }
+    const path = join(dir, link);
+    let target = "";
+    try {
+      target = (isLink(path) ? readlinkSync(path) : readFileSync(path)).trim();
+    } catch (e) {
+      // The warning is worth having without it.
+    }
+    warnings.push(
+      `\`${link}\` is a symbolic link in ${url}; on Windows a git dependency's links are checked out as files holding their target (\`${target}\`), so it can't be imported or read through`,
+    );
+  }
+  return warnings;
+}

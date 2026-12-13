@@ -1,0 +1,269 @@
+// vpm (internal): sparse checkouts (#3786): which paths of a commit a git dependency with a `path`
+// checks out, found from the commit's own listing and manifests, so it is the same set on every
+// machine:
+// - the dependency's `path`, through the commit's links where it goes through one (`alias/pkg` with
+//   `alias -> real` is `real/pkg`, and the link);
+// - what npm's lookups read above it (`around`): each directory above's `package.json`,
+//   `pnpm-workspace.yaml` and `node_modules`, and the package directories of each npm workspace
+//   rooted there, which a package imports by name;
+// - what the symbolic links in all of those lead to (a link's target, and each link on the way);
+// - the `.gitattributes` of each directory above any of those, which git applies to the files it
+//   checks out below (`eol`, `working-tree-encoding`).
+//
+// A package's `path` dependencies are packages of their own, each with its own checkout.
+
+import { mkdirSync, writeFileSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { relative } from "../files/paths";
+import { PNPM_WORKSPACE, workspacePatterns } from "../npm/workspace_patterns";
+import { VpmError } from "../vpm_error";
+import { NPM_PACKAGE, packageDirs } from "../workspace/package_dirs";
+import { Leads, ListedFile, Listing, within } from "./listing";
+import { ScratchRepo } from "./scratch_repo";
+
+/** How many rounds of following links a checkout takes: each adds what the last one's lead to. */
+const MAX_ROUNDS: i32 = 64;
+
+/** The directories above `path`, nearest first, ending with the repository's root (""). */
+function above(path: string): string[] {
+  const out: string[] = [];
+  let at = path;
+  while (at != "") {
+    const slash = at.lastIndexOf("/");
+    at = slash < 0 ? "" : at.slice(0, slash);
+    out.push(at);
+  }
+  return out;
+}
+
+/** `name` in the repository's directory `dir` (its root when empty). */
+function child(dir: string, name: string): string {
+  return dir == "" ? name : `${dir}/${name}`;
+}
+
+/** Finds and fetches the files one checkout holds. */
+export class SparseFiles {
+  #repo: ScratchRepo;
+  #listing: Listing;
+  // A directory to work in.
+  #skeleton: string;
+  // The texts of the links read so far.
+  #texts: Map<string, string> = new Map();
+  #held: string[] = [];
+
+  /** For the commit in `repo`; `skeleton` is a directory of its own to work in. */
+  constructor(repo: ScratchRepo, skeleton: string) throws VpmError {
+    this.#repo = repo;
+    this.#listing = Listing.parse(repo.listing());
+    this.#skeleton = skeleton;
+  }
+
+  /** The paths held, in the order they were found; none is below another. */
+  get held(): string[] {
+    return this.#held;
+  }
+
+  /** The symbolic links among the files held. */
+  links(): string[] {
+    const links = new Set<string>();
+    for (const path of this.#held) {
+      for (const file of this.#listing.under(path)) {
+        if (file.link) {
+          links.add(file.path);
+        }
+      }
+    }
+    return [...links];
+  }
+
+  /** Git's path specs of what is held and exists: each path as it is written, not as a pattern. */
+  pathSpecs(): string[] {
+    return this.#held
+      .filter((p: string): bool => this.#listing.has(p))
+      .map((p: string): string => (p == "" ? "." : `:(literal)${p}`));
+  }
+
+  #holds(path: string): bool {
+    return this.#held.some((p: string): bool => within(path, p));
+  }
+
+  // A path at or below one that is held is not named again, and replaces those below it.
+  #hold(path: string): void {
+    if (!this.#holds(path)) {
+      this.#held = this.#held.filter((p: string): bool => !within(p, path));
+      this.#held.push(path);
+    }
+  }
+
+  #read(link: string): void throws VpmError {
+    const file = this.#listing.get(link);
+    if (file != null && !this.#texts.has(link)) {
+      this.#repo.ask([file.id]);
+      this.#texts.set(link, this.#repo.text(file.id));
+    }
+  }
+
+  #linkError(link: string, why: Leads): VpmError {
+    const what = why.kind == "loop" ? "loops" : "points out of the repository";
+    const text = this.#texts.get(link) ?? "";
+    return new VpmError(`has a symbolic link \`${link}\` that ${what} (\`${text}\`)`);
+  }
+
+  /** Finds what a checkout of `path` holds, and fetches every file of it. */
+  collect(path: string): void throws VpmError {
+    const way = new Set<string>();
+    const target = this.#resolve(path, way);
+    if (!this.#listing.has(target)) {
+      throw new VpmError(`has no \`${path}\``);
+    }
+    // What npm reads above the path as it is written, and above where it leads.
+    const near = this.#around(path);
+    if (target != path) {
+      near.push(...this.#around(target));
+    }
+    this.#hold(target);
+    for (const found of near) {
+      this.#hold(found);
+    }
+    for (let round: i32 = 0; round < MAX_ROUNDS; round++) {
+      const more = this.#next(way);
+      if (more.length == 0) {
+        return;
+      }
+      for (const found of more) {
+        this.#hold(found);
+      }
+    }
+    throw new VpmError(
+      `has symbolic links below \`${path}\` that lead on through more than ${MAX_ROUNDS} others`,
+    );
+  }
+
+  // Where `path` is in the commit. Each link on the way is held with it, as a step only: what else
+  // it leads to is not the package's.
+  #resolve(path: string, way: Set<string>): string throws VpmError {
+    let last = "";
+    for (let round: i32 = 0; round < MAX_ROUNDS; round++) {
+      const leads = this.#listing.follow(this.#texts, [], path);
+      if (leads.kind == "to") {
+        return leads.path;
+      }
+      if (leads.kind != "through") {
+        // Only a link's text leads out or around: `path` itself is plain names.
+        throw this.#linkError(last, leads);
+      }
+      last = leads.path;
+      this.#read(last);
+      const own = this.#listing.leads(this.#texts, last);
+      if (own.kind == "out" || own.kind == "loop") {
+        throw this.#linkError(last, own);
+      }
+      way.add(last);
+      this.#hold(last);
+    }
+    throw new VpmError(
+      `has symbolic links on the way to \`${path}\` that lead on through more than ${MAX_ROUNDS} others`,
+    );
+  }
+
+  // Fetches the files held, and returns what they need besides: where their links lead, and the
+  // attributes git applies to them.
+  #next(way: Set<string>): string[] throws VpmError {
+    const files: ListedFile[] = [];
+    for (const path of this.#held) {
+      files.push(...this.#listing.under(path));
+    }
+    this.#repo.ask(files.map((f: ListedFile): string => f.id));
+    const links = files.filter((f: ListedFile): bool => f.link);
+    for (const link of links) {
+      this.#read(link.path);
+    }
+    const more: string[] = [];
+    for (const link of links) {
+      if (way.has(link.path)) {
+        continue;
+      }
+      const leads = this.#listing.leads(this.#texts, link.path);
+      if (leads.kind == "out" || leads.kind == "loop") {
+        throw this.#linkError(link.path, leads);
+      }
+      if (!this.#holds(leads.path) && this.#listing.has(leads.path)) {
+        more.push(leads.path);
+      }
+    }
+    for (const path of this.#held) {
+      for (const dir of above(path)) {
+        const file = child(dir, ".gitattributes");
+        const found = this.#listing.get(file);
+        if (found != null && !found.link && !this.#holds(file)) {
+          more.push(file);
+        }
+      }
+    }
+    return more;
+  }
+
+  // What npm's lookups for a package at `path` read above it. The workspaces' globs are read as a
+  // checkout's are, over a skeleton: the manifests above `path` and a stand-in for every other
+  // `package.json` of the commit.
+  #around(path: string): string[] throws VpmError {
+    const out: string[] = [];
+    const manifests: ListedFile[] = [];
+    const roots: string[] = [];
+    for (const dir of above(path)) {
+      const modules = child(dir, "node_modules");
+      if (this.#listing.has(modules)) {
+        out.push(modules);
+      }
+      for (const name of ["package.json", PNPM_WORKSPACE]) {
+        const file = this.#listing.get(child(dir, name));
+        if (file != null && !file.link) {
+          manifests.push(file);
+          if (!roots.includes(dir)) {
+            roots.push(dir);
+          }
+        }
+      }
+    }
+    if (manifests.length == 0) {
+      return out;
+    }
+    this.#repo.ask(manifests.map((f: ListedFile): string => f.id));
+    // Which directories hold a `package.json` is all a workspace's globs ask of the others.
+    for (const file of this.#listing.files) {
+      if (file.path == "package.json" || file.path.endsWith("/package.json")) {
+        this.#sketch(file.path, "{}");
+      }
+    }
+    for (const file of manifests) {
+      this.#sketch(file.path, this.#repo.text(file.id));
+      out.push(file.path);
+    }
+    for (const dir of roots) {
+      const root = join(this.#skeleton, dir);
+      const patterns = workspacePatterns(root);
+      if (patterns != null) {
+        for (const member of packageDirs(root, patterns, NPM_PACKAGE).dirs) {
+          const rel = relative(member, this.#skeleton);
+          out.push(rel == "." ? "" : rel);
+        }
+      }
+    }
+    return out;
+  }
+
+  // Writes `text` at `rel` of the skeleton. Only a path of plain names, without the `\` and `:`
+  // Windows reads as a separator and a drive, is joined to a directory of this machine.
+  #sketch(rel: string, text: string): void throws VpmError {
+    if (rel.includes("\\") || rel.includes(":")) {
+      return;
+    }
+    const file = join(this.#skeleton, rel);
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    } catch (e) {
+      throw new VpmError(`cannot write \`${file}\`: ${(e as Error).message}`);
+    }
+  }
+}
