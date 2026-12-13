@@ -45,7 +45,7 @@ export { LintConfig } from "./manifest/lint_config";
 export { Manifest } from "./manifest/manifest";
 export { hasSources, NativeConfig } from "./manifest/native_config";
 export { gitIdentity, prefixMatches } from "./manifest/source_url";
-export { archiveUrlProblem, downloadUrlProblem, isSha256 } from "./manifest/url_fields";
+export { archiveUrlProblem, downloadUrlProblem, isInnerPath, isSha256 } from "./manifest/url_fields";
 export { hostName, isLoopback, isTlsOrLoopback, UrlHost, urlHost } from "./manifest/url_host";
 export { readWorkspaceFile, WORKSPACE_FILE, WorkspaceFile } from "./manifest/workspace_file";
 export { Variant } from "./manifest/variant";

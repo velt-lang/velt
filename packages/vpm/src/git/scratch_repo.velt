@@ -1,0 +1,100 @@
+// vpm (internal): the scratch repository a checkout is made from: one commit, fetched alone.
+
+import { rmSync } from "velt/fs";
+import { VpmError } from "../vpm_error";
+import { git, gitOwn } from "./run_git";
+
+/** Asking the server for files by their ids failed: the commit is fetched whole instead. */
+export class AskingFailed extends VpmError {}
+
+/** A bare repository holding one commit of `url`. */
+export class ScratchRepo {
+  #dir: string;
+  #commit: string;
+  // Ids of objects of the commit that the fetch left out.
+  #missing: Set<string> = new Set();
+
+  private constructor(dir: string, commit: string) {
+    this.#dir = dir;
+    this.#commit = commit;
+  }
+
+  /**
+   * A new repository at `dir` with `commit` of `url` alone: `partial` without its files (the commit
+   * and its directory listings), which takes a git that can fetch so and list what is left out.
+   */
+  static fetch(
+    dir: string,
+    url: string,
+    commit: string,
+    partial: bool,
+  ): ScratchRepo throws VpmError {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      throw new VpmError(`cannot remove \`${dir}\`: ${(e as Error).message}`);
+    }
+    // No template: hooks from the user's `init.templateDir` would run at the checkout.
+    git(null, ["init", "-q", "--bare", "--template=", dir]);
+    // A named remote: git notes on it that objects left out can be asked for.
+    git(dir, ["remote", "add", "origin", url]);
+    const filter = partial ? ["--filter=blob:none"] : [];
+    git(dir, ["fetch", "-q", "--depth", "1", "--no-tags", ...filter, "origin", commit]);
+    const repo = new ScratchRepo(dir, commit);
+    if (partial) {
+      // Each object the commit names and the repository lacks, as `?<id>`.
+      const listed = git(dir, ["rev-list", "--objects", "--missing=print", commit]);
+      for (const line of listed.split("\n")) {
+        if (line.startsWith("?")) {
+          repo.#missing.add(line.slice(1).trim());
+        }
+      }
+    }
+    return repo;
+  }
+
+  /** The commit's files, as `git ls-tree -r -z` prints them. */
+  listing(): string throws VpmError {
+    return git(this.#dir, ["ls-tree", "-r", "-z", "--full-tree", this.#commit]);
+  }
+
+  /** Fetches those of the objects `ids` that the repository lacks, asked for by id. */
+  ask(ids: string[]): void throws VpmError {
+    const wanted = ids.filter((id: string): bool => this.#missing.has(id));
+    if (wanted.length == 0) {
+      return;
+    }
+    const args = [
+      "-c",
+      "fetch.negotiationAlgorithm=noop",
+      "fetch",
+      "-q",
+      "--no-tags",
+      "--no-write-fetch-head",
+      "--recurse-submodules=no",
+      "--filter=blob:none",
+      "--stdin",
+      "origin",
+    ];
+    try {
+      git(this.#dir, args, wanted.join("\n"));
+    } catch (e) {
+      throw new AskingFailed(e.message);
+    }
+    for (const id of wanted) {
+      this.#missing.delete(id);
+    }
+  }
+
+  /** The text of the file stored as object `id` (a symbolic link's, a manifest's). */
+  text(id: string): string throws VpmError {
+    return git(this.#dir, ["cat-file", "blob", id]);
+  }
+
+  /** Checks `paths` (git's path specs) of the commit out into the directory `tree`. */
+  checkOut(tree: string, paths: string[]): void throws VpmError {
+    const noHooks = `core.hooksPath=${this.#dir}/no-hooks`;
+    const args = ["-c", noHooks, `--work-tree=${tree}`, "checkout", "-q", "-f", this.#commit, "--"];
+    gitOwn(this.#dir, [...args, ...paths]);
+  }
+}

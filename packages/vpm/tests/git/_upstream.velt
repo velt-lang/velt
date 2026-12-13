@@ -1,0 +1,99 @@
+// A git repository to depend on, in a directory of its own.
+
+import { mkdirSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { dirname, join } from "velt/path";
+import { setEnv } from "velt/process";
+import { execSync } from "velt/process/child";
+import { Locations } from "../../src/registry/locations";
+import { tempDir } from "../extract/_archives";
+
+/** Writes `text` at `path` below `root`. */
+export function write(root: string, path: string, text: string): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+/** The `package.velt` of a package `name` with the dependencies `deps`. */
+export function manifestOf(name: string, deps: string = ""): string {
+  return `export const pkg: Package = { name: "${name}", version: "0.1.0", dependencies: { ${deps} } };`;
+}
+
+/** An upstream repository, and the directories a machine that depends on it uses. */
+export class Upstream {
+  root: string;
+  dir: string;
+  loc: Locations;
+
+  constructor() {
+    this.root = tempDir();
+    this.dir = join(this.root, "upstream");
+    this.loc = new Locations(join(this.root, "home"));
+    mkdirSync(this.dir);
+    // Only the repository's own configuration counts.
+    setEnv("GIT_CONFIG_NOSYSTEM", "1");
+    setEnv("GIT_CONFIG_GLOBAL", platform() == "win32" ? "NUL" : "/dev/null");
+    this.git(["init", "-q", "-b", "main"]);
+    for (const setting of ["user.name=t", "user.email=t@example.com", "core.autocrlf=false"]) {
+      const eq = setting.indexOf("=");
+      this.git(["config", setting.slice(0, eq), setting.slice(eq + 1)]);
+    }
+    // Commits are asked for by their hash.
+    this.git(["config", "uploadpack.allowAnySHA1InWant", "true"]);
+  }
+
+  /** Runs git in the repository; what it prints. */
+  git(args: string[], input: string = ""): string {
+    const out = execSync("git", ["-C", this.dir, ...args], { input });
+    if (!out.ok) {
+      throw new Error(`git ${args.join(" ")}: ${out.stderr}`);
+    }
+    return out.stdout.trim();
+  }
+
+  get url(): string {
+    return `file://${this.dir.startsWith("/") ? "" : "/"}${this.dir}`;
+  }
+
+  write(path: string, text: string): void {
+    write(this.dir, path, text);
+  }
+
+  /** Commits everything; the commit. */
+  commit(message: string): string {
+    this.git(["add", "-A"]);
+    return this.commitStaged(message);
+  }
+
+  commitStaged(message: string): string {
+    this.git(["commit", "-q", "-m", message]);
+    return this.git(["rev-parse", "HEAD"]);
+  }
+
+  /** Stages a symbolic link at `path` holding `text`, as git stores one on every OS. */
+  stageLink(path: string, text: string): void {
+    const blob = this.git(["hash-object", "-w", "--stdin"], text);
+    this.git(["update-index", "--add", "--cacheinfo", `120000,${blob},${path}`]);
+  }
+
+  /**
+   * Two packages (`packages/lib` depends on its sibling `packages/util` by path) and a large file
+   * that changes in every commit; the repository serves partial fetches when `partial`. The last
+   * commit.
+   */
+  monorepo(partial: bool): string {
+    this.write("packages/lib/package.velt", manifestOf("lib", `util: { path: "../util" }`));
+    this.write("packages/lib/src/lib.velt", `export const says = "lib";\n`);
+    this.write("packages/util/package.velt", manifestOf("util"));
+    this.write("packages/util/src/lib.velt", `export const says = "util";\n`);
+    let last = "";
+    for (const round of ["one", "two", "three"]) {
+      this.write("docs/big.txt", round.repeat(1000));
+      last = this.commit(round);
+    }
+    if (partial) {
+      this.git(["config", "uploadpack.allowFilter", "true"]);
+    }
+    return last;
+  }
+}

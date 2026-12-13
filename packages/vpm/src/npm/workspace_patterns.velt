@@ -1,0 +1,122 @@
+// vpm (internal): the globs an npm workspace lists its packages with: `packages` of a
+// `pnpm-workspace.yaml`, or `workspaces` of a `package.json` as npm and Yarn write it.
+
+import { readFileSync } from "velt/fs";
+import { join } from "velt/path";
+
+/** File name of a pnpm workspace's manifest. */
+export const PNPM_WORKSPACE: string = "pnpm-workspace.yaml";
+
+/** The text of the file at `path`, or null when it can't be read. */
+function textOf(path: string): string | null {
+  try {
+    return readFileSync(path);
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * `text` as JSON, after a byte order mark if it starts with one: editors on Windows write it, and
+ * npm reads such a `package.json`.
+ */
+export function parseNpmJson(text: string): JsonValue {
+  return JSON.parse<JsonValue>(text.startsWith("﻿") ? text.slice(1) : text);
+}
+
+function withoutComment(line: string): string {
+  let quote = "";
+  let before = " ";
+  let at: i64 = 0;
+  for (const c of line) {
+    if (quote != "") {
+      quote = c == quote ? "" : quote;
+    } else if (c == "\"" || c == "'") {
+      quote = c;
+    } else if (c == "#" && before == " ") {
+      return line.slice(0, at);
+    }
+    before = c;
+    at += c.length as i64;
+  }
+  return line;
+}
+
+function unquoted(text: string): string {
+  const s = text.trim();
+  for (const quote of ["\"", "'"]) {
+    if (s.length >= 2 && s.startsWith(quote) && s.endsWith(quote)) {
+      return s.slice(1, -1);
+    }
+  }
+  return s;
+}
+
+/**
+ * The `packages:` list of a `pnpm-workspace.yaml`: its `- item` lines or its `[a, b]`, read without
+ * a YAML library since that is all velt reads of it.
+ */
+export function pnpmPackages(text: string): string[] {
+  const out: string[] = [];
+  const add = (item: string): void => {
+    const name = unquoted(item);
+    if (name != "") {
+      out.push(name);
+    }
+  };
+  let inside = false;
+  for (const raw of text.split("\n")) {
+    const line = withoutComment(raw);
+    const content = line.trim();
+    if (content == "") {
+      continue;
+    }
+    const nested = line.startsWith(" ") || line.startsWith("\t") || content.startsWith("-");
+    if (nested) {
+      if (inside && content.startsWith("-")) {
+        add(content.slice(1));
+      }
+      continue;
+    }
+    inside = content == "packages:";
+    const inline = content.startsWith("packages:") ? content.slice(9).trim() : "";
+    if (inline.startsWith("[") && inline.endsWith("]")) {
+      for (const item of inline.slice(1, -1).split(",")) {
+        add(item);
+      }
+    }
+  }
+  return out;
+}
+
+/** The workspace globs of directory `dir`, or null when it is no npm workspace's root. */
+export function workspacePatterns(dir: string): string[] | null {
+  const pnpm = textOf(join(dir, PNPM_WORKSPACE));
+  if (pnpm != null) {
+    return pnpmPackages(pnpm);
+  }
+  const text = textOf(join(dir, "package.json"));
+  if (text == null) {
+    return null;
+  }
+  try {
+    const value = parseNpmJson(text).get("workspaces");
+    if (value == null) {
+      return null;
+    }
+    const list = value.isArray() ? value : value.get("packages");
+    if (list == null || !list.isArray()) {
+      return null;
+    }
+    const out: string[] = [];
+    for (let i: i64 = 0; i < list.len(); i++) {
+      const item = list.at(i)?.asString() ?? null;
+      if (item != null) {
+        out.push(item);
+      }
+    }
+    return out;
+  } catch (e) {
+    return null;
+  }
+}
