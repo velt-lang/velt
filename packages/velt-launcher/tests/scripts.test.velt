@@ -1,0 +1,147 @@
+// The other scripts a release and its installer use: install.sh, release-index.sh and release-sign.sh.
+
+import { existsSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execShellSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { Published, ReleaseIndex, setStdReadOnly, toolchainProgram } from "vpm";
+import { RELEASE_PUBLIC_KEYS } from "../../vpm/src/toolchain/signature";
+import { put, temp } from "../../vpm/tests/toolchain/_world";
+import { leftovers, refusedBy, runIn, Said, script, succeeded } from "./support/installer";
+import { placeProgram, textOf } from "./support/machine";
+import { fakeVelt, launcher, REPO } from "./support/programs";
+
+const UNIX = platform() != "win32";
+
+function has(program: string): bool {
+  return UNIX && execShellSync(`command -v ${program}`).ok;
+}
+
+describe("install.sh", () => {
+  it("installs a dist directory as a version", async () => {
+    if (!UNIX) {
+      return;
+    }
+    const dir = temp();
+    const root = join(dir, "root");
+    const fake = await fakeVelt();
+    const real = await launcher();
+    const dist = (version: string): string => {
+      const at = join(dir, `dist-${version}`);
+      placeProgram(fake, toolchainProgram(at, "velt"));
+      placeProgram(real, toolchainProgram(at, "velt-launcher"));
+      put(at, "bin/veltc");
+      put(at, "lib/libvelt_support.a", "!<arch>\n");
+      put(at, "std/VERSION", version);
+      return at;
+    };
+    const install = async (at: string): Promise<void, Error> => {
+      succeeded(await script("install.sh", dir, [at, root]));
+    };
+    const a = dist("0.1.1");
+    await install(a);
+    // Over one with a read-only std, as velt's own installer leaves it: replaced whole.
+    setStdReadOnly(join(root, "toolchains/0.1.1"), true);
+    put(a, "std/REBUILT");
+    await install(a);
+    expect(existsSync(join(root, "toolchains/0.1.1/std/REBUILT"))).toBe(true);
+    expect(leftovers(root)).toEqual([]);
+    await install(dist("0.2.0"));
+    expect(textOf(join(root, "default"))).toBe("0.1.1\n");
+    const velt = join(root, "bin/velt");
+    expect(succeeded(await runIn(dir, velt, ["--version"]))).toMatch(/^velt 0\.1\.1 /);
+    expect(succeeded(await runIn(dir, velt, ["toolchain", "list"]))).toBe("   0.2.0\n*> 0.1.1\n");
+  });
+});
+
+describe("release-index.sh", () => {
+  const SIGNED = `["velt-x.tar.gz", "SHA256SUMS", "SHA256SUMS.sig"]`;
+  const release = (
+    tag: string,
+    draft: bool,
+    assets: string,
+  ): string => `{"tag": "${tag}", "draft": ${draft}, "assets": ${assets}}`;
+
+  it("writes what the launcher reads", async () => {
+    if (!has("jq")) {
+      return;
+    }
+    const dir = temp();
+    const releases = put(
+      dir,
+      "releases",
+      [
+        // Before signing: the launcher can't install it.
+        release("v0.1.0", false, `["SHA256SUMS"]`),
+        release("v0.1.1", false, SIGNED),
+        release("v0.1.10", false, SIGNED),
+        release("v0.1.9", false, SIGNED),
+        release("v0.2.0-rc.1", false, SIGNED),
+        release("v0.3.0", true, SIGNED),
+        release("index", false, `["releases.json"]`),
+      ].join("\n"),
+    );
+    const leaked = "11".repeat(32);
+    const revoked = put(dir, "revoked.json", `["${leaked}"]`);
+    const write = async (yanks: string): Promise<Said> => {
+      const file = put(dir, "yanks.json", yanks);
+      return await script("release-index.sh", dir, [releases, file, revoked, "1700000000"]);
+    };
+    const index = ReleaseIndex.parse(
+      succeeded(await write(`{"0.1.10": "miscompiles \\"closures\\"; use 0.1.11",
+            "0.1.9": {"advisory": "TLS certificates are not checked", "security": true}}`)),
+    );
+    expect(index.generated).toBe(1_700_000_000);
+    expect(index.revokedKeys).toEqual([leaked]);
+    // The newest release that isn't yanked: 0.1.10 is newer than 0.1.9, and yanked.
+    expect(index.launcher?.toString()).toBe("0.1.9");
+    const shown = index.releases.map((r: Published): string => {
+      return `${r.version} ${r.yanked ?? "-"} ${r.advisory ?? "-"} ${r.security}`;
+    });
+    expect(shown).toEqual([
+      "0.1.1 - - false",
+      "0.1.9 - TLS certificates are not checked true",
+      "0.1.10 miscompiles \"closures\"; use 0.1.11 - false",
+      "0.2.0-rc.1 - - false",
+    ]);
+    // A typo fails the script, instead of publishing an index that every launcher refuses, or one that
+    // drops a version as if it were yanked.
+    for (const [yanks, says] of [
+      [`{"0.1.9": {"security": "yes"}}`, "`security` is \"yes\""],
+      [`{"0.1.9": {"yanked": true}}`, "`yanked` is true"],
+      [`{"0.1.9": {"yanked": false}}`, "`yanked` is false"],
+      [`{"0.1.9": {"advisory": 1}}`, "`advisory` is 1"],
+      [`{"0.1.9": {"advisroy": "x"}}`, "unknown fields advisroy"],
+      [`{"0.1.9": 3}`, "is not a string"],
+      ["[]", "not an object"],
+    ]) {
+      expect(refusedBy(await write(yanks))).toContain(says);
+    }
+  });
+});
+
+describe("the release keys", () => {
+  it("are the same in the installer, the signing script and velt", async () => {
+    if (!has("openssl")) {
+      return;
+    }
+    const said = succeeded(await script("release-sign.sh", temp(), ["--public-key"]));
+    const signing = said
+      .split("\n")
+      .filter((line: string): bool => line != "" && !line.startsWith("-----"));
+    const installer = textOf(join(REPO, "scripts/get-velt.sh"));
+    const block = installer.split("release_keys='")[1].split("'")[0].split("\n");
+    // The DER is a fixed header and the raw key.
+    const built = RELEASE_PUBLIC_KEYS.map(
+      (key: string): string => `302a300506032b6570032100${key}`,
+    );
+    const decoded = signing.map((line: string): string => {
+      return execShellSync(
+        `printf '%s\\n' '${line}' | openssl base64 -d -A | od -An -v -tx1 | tr -d ' \\n'`,
+      ).stdout;
+    });
+    expect(decoded).toEqual(built);
+    expect(block).toEqual(signing);
+  });
+});

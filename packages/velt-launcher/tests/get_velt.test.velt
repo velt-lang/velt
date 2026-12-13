@@ -1,0 +1,269 @@
+// scripts/get-velt.sh against fake releases: versions install side by side under `<root>/toolchains/`, the
+// launcher goes into `<root>/bin`, the first version becomes the default, and a download is checked
+// against the signed SHA256SUMS. scripts/get-velt.ps1 installs on Windows only and isn't run here.
+
+import { hexEncode, utf8Encode } from "velt/encoding";
+import { existsSync, mkdirSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execShellSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { makeExecutable, setStdReadOnly, sha256Of } from "vpm";
+import { Signer } from "../../vpm/tests/toolchain/_ed25519";
+import { FileServer } from "../../vpm/tests/toolchain/_releases";
+import { names, put, putBytes, temp } from "../../vpm/tests/toolchain/_world";
+import { leftovers, refusedBy, runIn, Said, script, succeeded } from "./support/installer";
+import { Env, placeProgram, textOf } from "./support/machine";
+import { launcher } from "./support/programs";
+import { archive, archiveName } from "./support/releases";
+
+const UNIX = platform() != "win32";
+
+/** Whether this machine's OpenSSL checks Ed25519 signatures. */
+function checksSignatures(): bool {
+  return execShellSync("openssl pkeyutl -help 2>&1 | grep -q -- -rawin").ok;
+}
+
+async function getVelt(home: string, args: string[], env: Env = {}): Promise<Said> {
+  return await script("get-velt.sh", home, args, env);
+}
+
+/** Runs the launcher that was installed in `home`. */
+async function velt(home: string, args: string[]): Promise<string> {
+  return succeeded(await runIn(home, join(home, ".velt/bin/velt"), args));
+}
+
+/** Writes the archive of `version` as the file `name` in `dir`; its path. */
+async function saved(
+  dir: string,
+  name: string,
+  version: string,
+  withLauncher: "real" | "none" = "real",
+): Promise<string> {
+  const path = join(dir, name);
+  putBytes(path, await archive(version, withLauncher));
+  return path;
+}
+
+describe("get-velt.sh", () => {
+  it("installs versions side by side", async () => {
+    if (!UNIX) {
+      return;
+    }
+    const dir = temp();
+    const home = join(dir, "home");
+    const root = join(home, ".velt");
+    const a = await saved(dir, "a.tar.gz", "0.1.1");
+    const b = await saved(dir, "b.tar.gz", "0.2.0");
+    // Not named as a release's, with nothing beside them: unchecked.
+    const install = async (file: string, extra: string[]): Promise<Said> => await getVelt(home, [
+      "--no-modify-path",
+      "--unverified",
+      "--archive",
+      file,
+      ...extra,
+    ]);
+
+    expect(succeeded(await install(a, []))).toContain("velt 0.1.1 is the default");
+    expect(existsSync(join(root, "toolchains/0.1.1/std/VERSION"))).toBe(true);
+    expect(textOf(join(root, "default"))).toBe("0.1.1\n");
+    expect(await velt(home, ["--version"])).toMatch(/^velt 0\.1\.1 /);
+    expect(await velt(home, ["toolchain", "--version"])).toMatch(/^velt-launcher /);
+
+    // Another version goes beside it; the default stays.
+    expect(succeeded(await install(b, []))).not.toContain("is the default");
+    expect(await velt(home, ["toolchain", "list"])).toBe("   0.2.0\n*> 0.1.1\n");
+    expect(succeeded(await install(a, []))).toContain("velt 0.1.1 is already installed");
+    expect(succeeded(await install(a, ["--force"]))).toContain("installed velt 0.1.1");
+    succeeded(await install(b, ["--default"]));
+    expect(textOf(join(root, "default"))).toBe("0.2.0\n");
+    expect(leftovers(root)).toEqual([]);
+
+    // A release from before the launcher is refused.
+    const old = await saved(dir, "old.tar.gz", "0.1.0", "none");
+    expect(refusedBy(await install(old, []))).toContain("has no launcher");
+    // Profiles get <root>/bin.
+    succeeded(await getVelt(home, ["--unverified", "--archive", a]));
+    expect(textOf(join(home, ".profile"))).toContain(`${root}/bin`);
+  });
+
+  it("checks a download against the signed sums", async () => {
+    if (!UNIX) {
+      return;
+    }
+    const signatures = checksSignatures();
+    const dir = temp();
+    const server = await FileServer.start();
+    const [signer, forger] = [new Signer(), new Signer()];
+    const bytes = await archive("0.3.0", "real");
+    const name = archiveName("0.3.0");
+    const signature = "/releases/download/v0.3.0/SHA256SUMS.sig";
+    const run = async (
+      label: string,
+      keys: string,
+      extra: string[] = [],
+    ): Promise<Said> => await getVelt(
+      join(dir, label),
+      ["--no-modify-path", "--version", "0.3.0", ...extra],
+      { VELT_INSTALL_BASE_URL: server.url, VELT_INSTALL_PUBLIC_KEY: keys },
+    );
+    const installedIn = (label: string): bool => existsSync(
+      join(dir, `${label}/.velt/toolchains/0.3.0/bin/velt`),
+    );
+
+    server.release("0.3.0", name, bytes, signer);
+    expect(succeeded(await run("good", signer.key))).toContain(
+      signatures ? "checked the signature of SHA256SUMS" : "only the checksum was checked",
+    );
+    expect(installedIn("good")).toBe(true);
+    if (signatures) {
+      // A list of keys passes with any of them: here only the second signed.
+      expect(succeeded(await run("list", `${forger.key}, ${signer.key}`))).toContain(
+        "checked the signature of SHA256SUMS",
+      );
+      // Not a key: refused, and a `*` is not expanded to file names; a key with an extra byte too
+      // (OpenSSL would read the first 32 and ignore the rest).
+      for (const bad of ["*", `${signer.key},zz`, " , ", `${signer.key}00`]) {
+        expect(refusedBy(await run("list", bad, ["--force"]))).toContain("VELT_INSTALL_PUBLIC_KEY");
+      }
+      // A signature written in hex, as the launcher also reads it.
+      const raw = server.files.get(signature) ?? [];
+      server.files.set(signature, utf8Encode(`${hexEncode(raw)}\n`));
+      expect(succeeded(await run("hex", signer.key))).toContain("checked the signature of");
+      server.release("0.3.0", name, bytes, forger);
+      expect(refusedBy(await run("forged", signer.key))).toContain("does not match its signature");
+      expect(installedIn("forged")).toBe(false);
+    }
+    // Signed sums, and an archive that isn't theirs.
+    server.release("0.3.0", name, bytes, signer);
+    server.files.set(`/releases/download/v0.3.0/${name}`, await archive("0.3.9", "real"));
+    expect(refusedBy(await run("tampered", signer.key))).toContain("checksum mismatch");
+    expect(installedIn("tampered")).toBe(false);
+    server.close();
+  });
+
+  it("checks a downloaded archive against the sums beside it", async () => {
+    if (!UNIX) {
+      return;
+    }
+    const signatures = checksSignatures();
+    const dir = temp();
+    const [signer, forger] = [new Signer(), new Signer()];
+    const name = archiveName("0.3.0");
+    const bytes = await archive("0.3.0", "real");
+    const file = join(dir, name);
+    putBytes(file, bytes);
+    const from = async (label: string, extra: string[] = []): Promise<Said> => {
+      const args = ["--no-modify-path", "--archive", file, ...extra];
+      return await getVelt(join(dir, label), args, { VELT_INSTALL_PUBLIC_KEY: signer.key });
+    };
+    expect(refusedBy(await from("bare"))).toContain("pass --unverified");
+    expect(succeeded(await from("unverified", ["--unverified"]))).toContain("without checking it");
+    expect(refusedBy(await getVelt(join(dir, "x"), ["--unverified"]))).toContain(
+      "--unverified goes with --archive",
+    );
+    // A raw signature with a NUL byte in it: no shell warning about it.
+    const line = `${sha256Of(bytes)}  ${name}\n`;
+    let sums = utf8Encode(line);
+    let signature = signer.sign(sums);
+    for (let i = 0; !signature.includes(0); i++) {
+      sums = utf8Encode(`${line}${"0".repeat(64)}  padding-${i}\n`);
+      signature = signer.sign(sums);
+    }
+    putBytes(join(dir, "SHA256SUMS"), sums);
+    putBytes(join(dir, "SHA256SUMS.sig"), signature);
+    const checked = succeeded(await from("checked"));
+    expect(checked).not.toContain("null byte");
+    if (signatures) {
+      expect(checked).toContain("checked the signature of SHA256SUMS");
+    }
+    expect(names(join(dir, "checked/.velt/toolchains"))).toEqual(["0.3.0"]);
+    putBytes(file, await archive("0.3.9", "real"));
+    expect(refusedBy(await from("tampered"))).toContain("checksum mismatch");
+    if (signatures) {
+      putBytes(file, bytes);
+      putBytes(join(dir, "SHA256SUMS.sig"), forger.sign(sums));
+      expect(refusedBy(await from("forged"))).toContain("does not match its signature");
+    }
+  });
+
+  it("reinstalls over a read-only std", async () => {
+    if (!UNIX) {
+      return;
+    }
+    const dir = temp();
+    const home = join(dir, "home");
+    const file = await saved(dir, "a.tar.gz", "0.1.1");
+    const args = ["--no-modify-path", "--unverified", "--archive", file];
+    succeeded(await getVelt(home, args));
+    const prefix = join(home, ".velt/toolchains/0.1.1");
+    setStdReadOnly(prefix, true);
+    expect(succeeded(await getVelt(home, [...args, "--force"]))).toContain("installed");
+    expect(textOf(join(prefix, "std/VERSION"))).toBe("0.1.1");
+    expect(leftovers(join(home, ".velt"))).toEqual([]);
+  });
+
+  it("replaces the launcher only with one that isn't older", async () => {
+    if (!UNIX) {
+      return;
+    }
+    const dir = temp();
+    const home = join(dir, "home");
+    const bin = join(home, ".velt/bin");
+    mkdirSync(bin, { recursive: true });
+    // A launcher that says it is `says`, and otherwise runs the real one, in the same bin/.
+    placeProgram(await launcher(), join(bin, "real"));
+    const pretend = (says: string): void => {
+      const text =
+        `#!/bin/sh\nif [ "$1 $2" = "toolchain --version" ]; then echo '${says}'; exit 0; fi\n` +
+        `exec "$(dirname "$0")/real" "$@"\n`;
+      makeExecutable(put(bin, "velt", text));
+    };
+    const keeps = async (version: string): Promise<bool, Error> => {
+      const file = await saved(dir, `${version}.tar.gz`, version);
+      succeeded(await getVelt(home, ["--no-modify-path", "--unverified", "--archive", file]));
+      return execShellSync(`head -c 2 '${join(bin, "velt")}'`).stdout == "#!";
+    };
+    // A pre-release is older than its release.
+    pretend("velt-launcher 0.2.0");
+    expect(await keeps("0.2.0-rc.1")).toBe(true);
+    expect(await keeps("0.1.9")).toBe(true);
+    expect(await keeps("0.2.0")).toBe(false);
+    // Anything that doesn't answer as a launcher is replaced.
+    pretend("velt 0.9.0 (abc x86_64-apple-darwin)");
+    expect(await keeps("0.1.8")).toBe(false);
+    pretend("velt-launcher 0.3.0-rc.1");
+    expect(await keeps("0.3.0")).toBe(false);
+  });
+
+  it("downloads only over https, or from this machine", async () => {
+    if (!UNIX) {
+      return;
+    }
+    for (const base of ["http://releases.example", "file:///tmp/releases", "ftp://x.example"]) {
+      const said = await getVelt(temp(), ["--version", "0.3.0"], { VELT_INSTALL_BASE_URL: base });
+      expect(refusedBy(said)).toContain("VELT_INSTALL_BASE_URL must be an https:// URL");
+    }
+  });
+
+  it("asks the C library whether it is musl", async () => {
+    if (platform() != "linux") {
+      return;
+    }
+    const dir = temp();
+    const withLdd = async (says: string): Promise<string, Error> => {
+      makeExecutable(put(dir, "fake bin/ldd", `#!/bin/sh\necho '${says}' >&2\n`));
+      // A closed port: a glibc machine gets as far as the download.
+      return refusedBy(
+        await getVelt(dir, ["--no-modify-path", "--version", "0.3.0"], {
+          PATH: `${join(dir, "fake bin")}:${process.env["PATH"] ?? ""}`,
+          VELT_INSTALL_BASE_URL: "http://127.0.0.1:9",
+        }),
+      );
+    };
+    expect(await withLdd("musl libc (x86_64)")).toContain("no prebuilt Velt for musl");
+    const glibc = await withLdd("ldd (Debian GLIBC 2.36-9) 2.36");
+    expect(glibc).not.toContain("musl");
+    expect(glibc).toContain("download failed");
+  });
+});
