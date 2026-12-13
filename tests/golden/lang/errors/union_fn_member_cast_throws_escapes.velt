@@ -1,0 +1,21 @@
+// A cast to a union's function member that throws more than the written type keeps the member's
+// type, so what it throws still counts: an `Error` leaving a function declared
+// `throws RangeError` is refused, whether the cast is called at once or stored first.
+function read(k: string | (() => string throws Error)): string throws RangeError {
+  return (k as () => string throws RangeError)();
+}
+
+function held(k: string | (() => string throws Error)): string throws RangeError {
+  const f = k as () => string throws never;
+  return f();
+}
+
+function main(): void {
+  try {
+    console.log(read(() => "a"), held(() => "b"));
+  } catch (e) {
+    console.log("caught");
+  }
+}
+
+main();

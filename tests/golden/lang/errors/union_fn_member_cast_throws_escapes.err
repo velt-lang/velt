@@ -1,0 +1,7 @@
+union_fn_member_cast_throws_escapes.velt:5:10: error: `read` throws `Error`, which its `throws` clause does not allow
+  union_fn_member_cast_throws_escapes.velt:4:71: declared here
+  = note: add `Error` to the `throws` clause, or catch it
+
+union_fn_member_cast_throws_escapes.velt:10:10: error: `held` throws `Error`, which its `throws` clause does not allow
+  union_fn_member_cast_throws_escapes.velt:8:71: declared here
+  = note: add `Error` to the `throws` clause, or catch it
