@@ -41,6 +41,12 @@ use crate::hir::{self, TyId, TyKind};
 /// throwing function (a call through `any` throws `any`, which is always sound).
 pub(super) const MAX_TYPES: usize = 1 << 14;
 
+/// How many generic classes and object types deep the search follows fields and methods, at
+/// most, with the type arguments of each: a method of `Box<T>` that returns a `Box<{ value: T }>` makes a
+/// deeper type at each step, and each costs more to make (#4883). A program past it counts as
+/// [`MAX_TYPES`] does.
+pub(super) const MAX_NESTING: u32 = 64;
+
 impl FnCx<'_, '_> {
     /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
     /// converts a throwing function to `any` (module docs), it throws `any`; so does one in a
@@ -389,12 +395,16 @@ impl Before {
 /// share their error type: `groups`), the implementations of an interface?
 fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
-    let mut todo: Vec<TyId> = held.to_vec();
-    while let Some(t) = todo.pop() {
+    // Each type with how many generic classes and object types deep it was reached.
+    let mut work: Vec<(TyId, u32)> = held.iter().map(|&t| (t, 0)).collect();
+    // What the type taken holds, at its depth; the parts of a class or object type with type
+    // arguments are one deeper.
+    let (mut todo, mut deeper): (Vec<TyId>, Vec<TyId>) = (vec![], vec![]);
+    while let Some((t, n)) = work.pop() {
         if !seen.insert(t) {
             continue;
         }
-        if seen.len() > MAX_TYPES {
+        if seen.len() > MAX_TYPES || n > MAX_NESTING {
             return true;
         }
         let k = cx.ty.kind(t).clone();
@@ -404,7 +414,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                 if known_throwing(cx, Some(*throws), now) {
                     return true;
                 }
-                todo.push(*ret);
+                work.push((*ret, n));
                 continue;
             }
             TyKind::Closure(d) => {
@@ -419,7 +429,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                 if generator_throws(cx, args) {
                     return true;
                 }
-                todo.extend(args.iter().copied());
+                work.extend(args.iter().map(|&a| (a, n)));
                 continue;
             }
             // A standard library class holds the program's functions only through its type
@@ -428,14 +438,15 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
             // errors are carried back too). An object type is the shape of the program's values
             // wherever it was first written.
             TyKind::Adt(d, args) if std_class(cx, *d) => {
-                todo.extend(args.iter().copied());
+                work.extend(args.iter().map(|&a| (a, n)));
                 continue;
             }
             TyKind::Adt(d, args) => {
                 let Some(a) = cx.adt(*d) else {
                     // A union holds what its members hold.
-                    todo.extend(cx.union_members(t).unwrap_or_default());
-                    todo.extend(crate::types::children(&k));
+                    let members = cx.union_members(t).unwrap_or_default();
+                    work.extend(members.into_iter().map(|m| (m, n)));
+                    work.extend(crate::types::children(&k).into_iter().map(|c| (c, n)));
                     continue;
                 };
                 let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
@@ -449,12 +460,16 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                         return true;
                     }
                     let r = cx.fn_info(m).ret;
-                    todo.push(subst(cx, r, args));
+                    deeper.push(subst(cx, r, args));
                 }
                 for f in fields {
-                    todo.push(subst(cx, f, args));
+                    deeper.push(subst(cx, f, args));
                 }
-                todo.extend(base);
+                deeper.extend(base);
+                // Without arguments the parts are types already made: no deeper.
+                if args.is_empty() {
+                    todo.append(&mut deeper);
+                }
             }
             TyKind::Dyn(i, _) if cx.dynamic(t).is_none() => {
                 let impls: Vec<TyId> = (cx.impls.iter())
@@ -466,6 +481,8 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
             _ => {}
         }
         todo.extend(crate::types::children(&k));
+        work.extend(todo.drain(..).map(|c| (c, n)));
+        work.extend(deeper.drain(..).map(|c| (c, n + 1)));
     }
     false
 }
