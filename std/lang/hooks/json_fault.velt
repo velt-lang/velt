@@ -6,7 +6,7 @@
 // (velt_common `std_hooks::text_faults`, #4372): a `catch` of the function that calls
 // `JSON.stringify` takes it; anywhere else it ends the program with Node's `Uncaught …` report.
 
-import { noInline, rawAlloc, rawFree, slotStore, slotTake } from "velt/lang/intrinsics";
+import { noInline, rawAlloc, rawFree, slotStore, slotTake, stdUsed } from "velt/lang/intrinsics";
 import { JSON_DEPTH, JSON_FAULTED } from "velt/encoding/json/deep";
 
 /** An object that contains itself. */
@@ -58,7 +58,9 @@ function taken(): any {
   if (f == JSON_CIRCULAR) {
     return new TypeError("Converting circular structure to JSON");
   }
-  if (f == JSON_BIGINT) {
+  // Only a program that can hold a bigint as `any` keeps this one (velt/encoding/json/any): the
+  // others carry none of its text.
+  if (stdUsed("anyBigint") && f == JSON_BIGINT) {
     return new TypeError("Do not know how to serialize a BigInt");
   }
   if (f == JSON_TOO_DEEP) {
