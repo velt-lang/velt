@@ -1,7 +1,7 @@
 //! JavaScript's `ToString` and `ToPrimitive` of a value held as `any` (std/lang/hooks/any_text.velt,
-//! any_ops.velt, `string.concat`): a symbol, or an object whose `toString` / `valueOf` return
-//! objects, throws Node's `TypeError` (#4376). Like a write to a frozen value (owner decision
-//! q105), that error is a runtime fault outside the typed throw sets: these functions throw it
+//! any_ops.velt, `string.concat`, a proxy's in std/lang/proxy/traps.velt): a symbol, or an
+//! object whose `toString` / `valueOf` return objects, throws Node's `TypeError` (#4376). Like a
+//! write to a frozen value (owner decision q105), that error is a runtime fault outside the typed throw sets: these functions throw it
 //! to one another as typed errors, but a call of one from any other function (a program's code,
 //! the rest of std) adds nothing to what the caller throws (velt_sema `call_throws`), and
 //! lowering throws the `TypeError` to the innermost `catch` of the calling function that takes
@@ -13,7 +13,7 @@
 
 /// The functions that throw the error to one another (each calls another or throws it), by full
 /// name.
-pub const TEXT_FAULTS: [&str; 30] = [
+pub const TEXT_FAULTS: [&str; 32] = [
     "std/lang/hooks/any_text::anyString",
     "std/lang/hooks/any_text::anyConcatText",
     "std/lang/hooks/any_text::anyConcatPlain",
@@ -36,6 +36,8 @@ pub const TEXT_FAULTS: [&str; 30] = [
     "std/lang/hooks/any_ops::anyAdd",
     "std/lang/hooks/any_ops::anyRelational",
     "std/lang/hooks/any_ops::anyLooseEq",
+    "std/lang/proxy/traps::proxyText",
+    "std/lang/proxy/traps::proxyPrimitive",
     "std/prelude/string::string.concat",
     // `JSON.stringify`'s (#4372): what the value's writers kept (std/lang/hooks/json_fault.velt).
     "std/lang/hooks/json_fault::jsonChecked",
@@ -57,6 +59,7 @@ pub fn is_json_fault(name: &str) -> bool {
 pub fn is_text_fault(name: &str) -> bool {
     // Every name is in one of a few modules: most calls are of none of them.
     (name.starts_with("std/lang/hooks/any_")
+        || name.starts_with("std/lang/proxy/traps::proxy")
         || name.starts_with("std/prelude/string::")
         || name.starts_with("std/prelude/json/")
         || name.starts_with("std/lang/hooks/json_fault::")
