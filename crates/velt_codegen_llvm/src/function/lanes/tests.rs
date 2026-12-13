@@ -22,7 +22,7 @@ fn program(body: impl FnOnce(&mut FuncBuilder, BlockId, Aggs)) -> Program {
 /// The same with the params `params`.
 fn program_of(params: &[Ty], body: impl FnOnce(&mut FuncBuilder, BlockId, Aggs)) -> Program {
     let mut pb = ProgramBuilder::new();
-    pb.ext("velt_rt_math_sqrt", &[F64], F64, false);
+    pb.ext("velt_math_sqrt", &[F64], F64, false);
     let aggs = Aggs {
         vec3: pb.agg("Vec3", 24, 8, &[(F64, 0), (F64, 8), (F64, 16)]),
         quad: pb.agg("Quad", 32, 8, &[(F64, 0), (F64, 8), (F64, 16), (F64, 24)]),

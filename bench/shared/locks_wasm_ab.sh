@@ -7,7 +7,7 @@
 #
 #   bench/shared/locks_wasm_ab.sh <base checkout> <base target dir> <head checkout> <head target dir> <work dir>
 #
-# Each checkout is built into its target dir first (release velt, velt_rt, velt_rt_shared, and
+# Each checkout is built into its target dir first (release velt, velt_rt and
 # velt_rt_wasm for wasm32-wasip1). Needs: cargo, valgrind, wasmtime, the wasm32-wasip1 target.
 set -u
 [ $# -eq 5 ] || { sed -n '8p' "$0"; exit 2; }
@@ -23,7 +23,7 @@ for side in base head; do
   T=${TREE[$side]}
   export CARGO_TARGET_DIR=${TGT[$side]}
   echo "$side $(git -C "$T" log --oneline -1)"
-  (cd "$T" && cargo build --release -q -p veltc --bin velt && cargo build --release -q -p velt_rt -p velt_rt_shared &&
+  (cd "$T" && cargo build --release -q -p veltc --bin velt && cargo build --release -q $(ls -d crates/velt_rt crates/velt_rt_shared crates/velt_support 2>/dev/null | sed 's|/*$||; s|.*/|-p |') &&
     cargo build --release -q -p velt_rt_wasm --target wasm32-wasip1) || { echo "$side: build failed"; exit 1; }
   V=$CARGO_TARGET_DIR/release/velt O=$W/$side
   mkdir -p "$O"

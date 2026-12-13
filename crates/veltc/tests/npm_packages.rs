@@ -7,7 +7,6 @@ use std::path::Path;
 use std::process::Output;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 fn write(root: &Path, rel: &str, text: &str) {
@@ -104,7 +103,6 @@ fn workspace(root: &Path) {
 
 #[test]
 fn workspace_packages_compile_from_source_with_defines() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let root = tmp.path();
     workspace(root);
@@ -166,7 +164,6 @@ fn workspace_packages_compile_from_source_with_defines() {
 /// package's `index.d.ts` is that module's, not a global the app's own `version` must define.
 #[test]
 fn define_leaves_the_programs_own_names_alone() {
-    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let tmp = test_dir::TestDir::new();
     let root = tmp.path();
     write(

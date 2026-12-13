@@ -19,7 +19,7 @@ OUT="$TARGET/bench-concurrent-map"
 mkdir -p "$OUT"
 
 echo "building velt (release) and the runtime..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 "$TARGET/release/velt" build --release --backend llvm "$HERE/map.velt" -o "$OUT/map-velt"
 (cd "$HERE/rust" && cargo build --release -q --target-dir "$OUT/rust")
 cp "$OUT/rust/release/concurrent_map_bench" "$OUT/map-bbtree"

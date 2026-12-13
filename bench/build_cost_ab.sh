@@ -5,7 +5,7 @@
 # binaries with the same std and runtime. The build cache is off, and every build writes a new
 # output file (an existing output of the same path can skip the link).
 #
-# usage: VELT_STD=<std> VELT_RT_LIB=<release libvelt_rt.a> WORK=<dir> \
+# usage: VELT_STD=<std> VELT_RT_LIB=<release libvelt_support.a> WORK=<dir> \
 #   bench/build_cost_ab.sh <base velt> <head velt> <program.velt>...
 # Prints `<program> build base=<n> head=<n> change=<%> ir base=<lines> head=<lines> change=<%>`.
 set -eu

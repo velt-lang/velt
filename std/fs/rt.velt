@@ -11,17 +11,17 @@ import { copyAt, readlinkAt, realpathAt, renameAt, symlinkAt } from "#fs-paths";
 
 // File streams: none on WebAssembly (`ENOTSUP`).
 export {
-  velt_rt_fs_open_read,
-  velt_rt_fs_open_read_range,
-  velt_rt_fs_open_write,
-  velt_rt_fs_reader_close,
-  velt_rt_fs_reader_opened_stats,
-  velt_rt_fs_reader_read,
-  velt_rt_fs_writer_close,
-  velt_rt_fs_writer_flush,
-  velt_rt_fs_writer_free,
-  velt_rt_fs_writer_write,
-  velt_rt_fs_writer_write_bytes,
+  fsOpenRead,
+  fsOpenReadRange,
+  fsOpenWrite,
+  fsReaderClose,
+  fsReaderOpenedStats,
+  fsReaderRead,
+  fsWriterClose,
+  fsWriterFlush,
+  fsWriterFree,
+  fsWriterWrite,
+  fsWriterWriteBytes,
 } from "./stream_none";
 
 // Renaming, linking and copying, as std/fs/rt_sched.velt names them for native builds: Velt code

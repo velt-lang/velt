@@ -8,13 +8,11 @@
 //! (`localhost` tries both): fifteen refusals, each about 2 s before the fix, so it ran well over
 //! 30 s; with it, the whole program takes about as long as starting it.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use no_window::command;
 
 mod no_window;
-mod runtime_support;
 mod test_dir;
 
 const PROGRAM: &str = r#"import { IoError } from "velt/io";
@@ -44,8 +42,6 @@ const LIMIT: Duration = Duration::from_secs(5);
 
 #[test]
 fn a_connect_to_a_closed_loopback_port_fails_at_once() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    runtime_support::build_native_runtime(manifest);
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("refused.velt"), PROGRAM).unwrap();
     let exe = dir.path().join(format!(

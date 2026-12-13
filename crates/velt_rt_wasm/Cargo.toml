@@ -2,11 +2,9 @@
 name = "velt_rt_wasm"
 version.workspace = true
 edition.workspace = true
-# The runtime for the WebAssembly targets (wasm32-wasip1, wasm32-unknown-unknown): a
-# single-threaded counterpart of crates/velt_rt. It compiles velt_rt's portable modules (strings,
-# formatting, JSON, memory) from their sources and adds its own entry, output,
-# panics, process state and shared-state helpers; programs run their tasks on std's executor
-# (#3905). Build it for a wasm target with `cargo build -p velt_rt_wasm --target wasm32-wasip1`.
+# The runtime for the WebAssembly targets (wasm32-wasip1, wasm32-unknown-unknown), the one
+# runtime left (native programs have none since #2196 M5): byte buffers and memory, the
+# allocator's panics and host services; programs run their tasks on std's executor (#3905). Build it for a wasm target with `cargo build -p velt_rt_wasm --target wasm32-wasip1`.
 
 [lib]
 # staticlib: linked into every wasm program by velt_link. rlib: host unit tests.
@@ -15,6 +13,6 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 
 [lints.rust]
-# crates/velt_rt/src/mem.rs (compiled here) has a fast path behind velt_rt's `mimalloc` feature,
-# which this crate never has.
+# mem.rs, the native runtime's until #2196 M5, keeps a fast path behind a `mimalloc` feature
+# this crate never has.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mimalloc"))'] }

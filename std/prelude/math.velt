@@ -187,12 +187,12 @@ export class Math {
    * numbers compiles to one 32-bit multiply (sema `int32.rs`); this body serves function values.
    */
   static imul(a: f64, b: f64): i64 {
-    return (velt_rt_math_to_int32(a) * velt_rt_math_to_int32(b)) as i64;
+    return (velt_math_to_int32(a) * velt_math_to_int32(b)) as i64;
   }
 
   /** JS `Math.clz32`: leading zero bits of ToUint32 of `x` (32 for 0). */
   static clz32(x: f64): i64 {
-    return velt_rt_math_clz32(velt_rt_math_to_int32(x)) as i64;
+    return velt_math_clz32(velt_math_to_int32(x)) as i64;
   }
 
   /**
@@ -200,11 +200,11 @@ export class Math {
    * `a * b`, which wraps). Not in JS; like C#'s `Math.BigMul` / Rust's widening multiply.
    */
   static umulh(a: u64, b: u64): u64 {
-    return velt_rt_math_umulh(a, b);
+    return velt_math_umulh(a, b);
   }
 }
 
-declare function velt_rt_math_umulh(a: u64, b: u64): u64;
+declare function velt_math_umulh(a: u64, b: u64): u64;
 
 function max2(a: f64, b: f64): f64 {
   if (a > b) {
@@ -270,8 +270,8 @@ function hypotScaled(x: f64, y: f64, z: f64, w: f64, scale: f64): f64 {
 
 // JS's ToInt32 (`x | 0`): truncated, modulo 2^32, in the signed 32-bit range; NaN and ±Infinity
 // give 0. Bitwise operators on numbers call it (sema `int32.rs`), and the backends emit it inline.
-declare function velt_rt_math_to_int32(x: f64): i32;
+declare function velt_math_to_int32(x: f64): i32;
 // Leading zero bits of a 32-bit value (`Math.clz32`), one instruction.
-declare function velt_rt_math_clz32(x: i32): i32;
+declare function velt_math_clz32(x: i32): i32;
 // JS's `(a + x) | 0` for an int32 number `a` (backends emit it inline).
-declare function velt_rt_math_add_int32(a: i32, x: f64): i32;
+declare function velt_math_add_int32(a: i32, x: f64): i32;

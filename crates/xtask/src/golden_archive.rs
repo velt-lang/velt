@@ -10,10 +10,7 @@
 //! WebAssembly goldens also their test binary and the WebAssembly runtime libraries
 //! ([`WASM_RUNTIMES`]). A test binary has that checkout's absolute paths compiled in
 //! (`CARGO_MANIFEST_DIR`, `CARGO_BIN_EXE_velt`), so it unpacks only into a checkout at the same
-//! path (each CI runner of an OS has its workspace at the same path). Cargo's dep-info files
-//! stay out: the runtime's freshness check (crates/veltc/tests/runtime_support) compares them
-//! with the sources' modification times, which a fresh checkout sets to the time of the
-//! checkout. The WebAssembly goldens build their runtime with cargo unless
+//! path (each CI runner of an OS has its workspace at the same path). The WebAssembly goldens build their runtime with cargo unless
 //! `VELT_RT_WASM_PREBUILT=1`, which the run from an archive sets.
 
 use std::path::Path;
@@ -86,20 +83,14 @@ pub const WASM_RUNTIMES: &[(&str, &str)] = &[
 ];
 
 /// The files besides the test binary and the manifest, relative to the checkout: the `velt`
-/// and `velt-kit` binaries and the runtime libraries of the host, those of `existing` that
-/// exist (musl has no shared runtime).
+/// and `velt-kit` binaries and the archive programs link, those of `existing` that
+/// exist.
 pub fn files(existing: impl Fn(&str) -> bool) -> Vec<String> {
     let mut names = vec![exe("velt"), exe("velt-kit")];
     let libs: &[&str] = if cfg!(windows) {
-        &[
-            "velt_support.lib",
-            "velt_rt_shared.dll",
-            "velt_rt_shared.dll.lib",
-        ]
-    } else if cfg!(target_os = "macos") {
-        &["libvelt_support.a", "libvelt_rt_shared.dylib"]
+        &["velt_support.lib"]
     } else {
-        &["libvelt_support.a", "libvelt_rt_shared.so"]
+        &["libvelt_support.a"]
     };
     names.extend(libs.iter().map(|s| s.to_string()));
     names
@@ -307,7 +298,7 @@ mod tests {
         let all = files(|_| true);
         assert!(all.iter().all(|f| f.starts_with("target/debug/")));
         assert!(all.contains(&format!("target/debug/{}", exe("velt"))));
-        assert!(files(|f| !f.contains("shared")).len() < all.len());
+        assert!(files(|f| !f.contains("velt_support")).len() < all.len());
     }
 
     #[test]
