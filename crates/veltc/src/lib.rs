@@ -1,8 +1,7 @@
-//! Library side of the `velt` CLI: argument parsing ([`cli`]), module loading ([`loader`]), the
-//! compilation pipeline ([`driver`], with [`backend`] selection and the [`link`] step), command
-//! execution ([`commands`], incl. vpm and `velt test`)
-//! the `velt dev` supervisor and JIT host ([`dev`]), and the `velt playground` server
-//! ([`playground`]), terminal colors ([`style`]) and the `velt new` project [`templates`].
+//! Library side of Velt's compiler: argument parsing ([`cli`]), the compilation pipeline
+//! ([`driver`], with [`backend`] selection and the [`link`] step), command execution ([`commands`],
+//! with `velt test`), the `velt dev` supervisor and JIT host ([`dev`]) and terminal colors
+//! ([`style`]).
 //! The binary (`src/main.rs`) is a thin wrapper so tests can drive everything directly.
 
 /// `velt`'s allocator, the compiler's and, for the JIT's programs, the one their blocks come from
@@ -39,6 +38,5 @@ pub mod generate;
 pub mod link;
 pub mod native;
 mod numbers_report;
-pub mod playground;
+
 pub mod style;
-pub mod templates;

@@ -485,7 +485,7 @@ fn a_manifest_with_the_old_name_is_found_and_told_to_rename() {
     let err = Manifest::from_dir(tmp.path()).unwrap_err();
     assert!(err.contains("rename it to `package.velt`"), "{err}");
     assert_eq!(find_package_root(tmp.path()).as_deref(), Some(tmp.path()));
-    let renamed = crate::scaffold::manifest_text("p");
+    let renamed = "export const pkg: Package = { name: \"p\", version: \"0.1.0\" };";
     std::fs::write(tmp.path().join(MANIFEST_FILE), renamed).unwrap();
     let read = Manifest::from_dir(tmp.path());
     assert!(read.is_ok(), "{read:?}");

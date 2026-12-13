@@ -5,7 +5,7 @@
 //! and package names to completion, checks the requirements and explains each dependency
 //! ([`crate::registry`] fetches in the background; until the data is there it says nothing).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
@@ -48,12 +48,12 @@ pub fn diagnostics(
     }
     if let Some(loc) = locations_for(text, dir) {
         let registry = loc.describe();
-        let lock = lockfile(dir);
+        let locked = locked(dir);
         diags.extend(reg::diagnostics(
             text,
             &registry,
             &mut known_index(data, &loc),
-            &|name| locked(lock.as_ref(), name),
+            &|name| locked.get(name).cloned(),
         ));
     }
     let index = LineIndex::new(text);
@@ -80,12 +80,9 @@ fn convert(index: &LineIndex, d: &Diagnostic) -> lsp_types::Diagnostic {
     }
 }
 
-fn lockfile(dir: Option<&Path>) -> Option<vpm::lockfile::Lockfile> {
-    vpm::lockfile::Lockfile::read(dir?).ok().flatten()
-}
-
-fn locked(lock: Option<&vpm::lockfile::Lockfile>, name: &str) -> Option<String> {
-    Some(lock?.get(name)?.version.clone())
+/// The versions `velt.lock.json` in `dir` pins.
+fn locked(dir: Option<&Path>) -> BTreeMap<String, String> {
+    dir.map(vpm::lockfile::locked_versions).unwrap_or_default()
 }
 
 /// How long completion waits for registry data that is already on its way (editors do not ask
@@ -180,7 +177,7 @@ pub fn hover(text: &str, offset: u32, data: &RegistryData, dir: Option<&Path>) -
                 }
                 Lookup::Pending | Lookup::Unavailable => return None,
             };
-            let locked = locked(lockfile(dir).as_ref(), &dep.name);
+            let locked = locked(dir).remove(&dep.name);
             let text = reg::hover(&dep, index.as_ref(), locked.as_deref());
             (text, dep.name_range)
         }
@@ -212,10 +209,8 @@ pub fn code_actions(
     };
     let index = LineIndex::new(text);
     let mut lookup = known_index(data, &loc);
-    let lock = lockfile(dir);
-    let fixes = reg::fixes(text, lo, hi, &mut lookup, &|name| {
-        locked(lock.as_ref(), name)
-    });
+    let locked = locked(dir);
+    let fixes = reg::fixes(text, lo, hi, &mut lookup, &|name| locked.get(name).cloned());
     fixes
         .into_iter()
         .map(|fix| {
