@@ -31,6 +31,13 @@ pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
 /// the program (the definitions from `app` on) are checked. A body checked here may reach
 /// others.
 pub(super) fn check(cx: &mut Ctx, app: u32) {
+    check_from(cx, app, true);
+}
+
+/// [`check`]; `again`: a body checked already is checked again when the walk loads more std
+/// modules (the dispatches are over the classes of those), else only the bodies the walk
+/// reaches anew are. Whether any was checked.
+fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     let proxy = cx.loads_adt("Proxy");
     let mut glue: Vec<DefId> = (cx.glue_bodies.iter())
         .chain(&cx.fn_sites.seeds.std_catches)
@@ -42,9 +49,10 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
     // The std modules the program loaded when the bodies checked so far were: a dispatch is
     // over the classes of those.
     let mut loaded = vec![];
+    let mut any = false;
     loop {
         let live = crate::body::lazy_std::units_live_set(cx);
-        if cx.lazy.units_loaded_memo != loaded {
+        if again && cx.lazy.units_loaded_memo != loaded {
             loaded = cx.lazy.units_loaded_memo.clone();
             cx.unit_glue.clear();
         }
@@ -52,13 +60,31 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
             .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
             .collect();
         if reached.is_empty() {
-            return;
+            return any;
         }
+        any = true;
         for d in reached {
             check_again(cx, d);
         }
         // The walk that found them read the bodies std's unit had.
         crate::body::lazy_std::forget_walk(cx);
+    }
+}
+
+/// [`check`] again once the generated phase has bound the instances of generated functions
+/// (`generated::phase`): std's bodies the program reaches only through an instance's body (the
+/// program's `deepEqual` calling std's generated `equalDynamic`) are live only then, as a
+/// whole-program check reaches them only from the generated code it checks. Then what the bodies
+/// checked here refer to, as `body::check_generated` does.
+pub(crate) fn after_generated(cx: &mut Ctx) {
+    if !cx.units || cx.units_stage == super::Stage::Std {
+        return;
+    }
+    // A whole-program check checks a std body once, when its walk first reaches it: the ones
+    // [`check`] checked are not checked again for the modules the instances load.
+    if check_from(cx, cx.unit_base, false) {
+        crate::body::lazy_std::reach(cx);
+        crate::body::returns::check_deferred(cx);
     }
 }
 
