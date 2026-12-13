@@ -151,6 +151,7 @@ mod object_views;
 mod object_widen;
 mod options;
 mod overload_adapter;
+mod overload_erasure;
 mod overloads;
 mod ownership;
 mod par;
@@ -664,7 +665,7 @@ fn check_renaming(
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
-            overloads::report_misfits(&mut cx.diags, &o.sig_spans);
+            overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
             overload_adapter::check_identity(&mut cx, &o.adapted);
         }
         std_load::report_added(&mut cx);
