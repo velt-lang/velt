@@ -4,7 +4,7 @@
 # Shared by scripts/test-linux.sh and scripts/check-all.sh.
 #
 # Usage: scripts/smoke.sh [<path to velt>]   (default: target/debug/velt of this checkout)
-# cargo's `velt` is the compiler alone, without a `veltc` beside it: `velt` (packages/velt-cli) is
+# cargo's `velt` is the compiler alone: the `velt` command (packages/velt-cli) is
 # built with it first.
 set -eu
 
@@ -37,7 +37,7 @@ http_smoke() {
     echo "ok: $body"
 }
 
-if ! [ -x "$(dirname "$velt")/veltc" ]; then
+if ! "$velt" new --help >/dev/null 2>&1; then
     step "packages/velt-cli"
     export VELT_COMPILER="$velt"
     velt="$repo/target/smoke/velt"
