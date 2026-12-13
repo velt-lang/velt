@@ -570,7 +570,7 @@ environment `release` (Settings → Environments), which allows only `main` and 
 it, so a workflow run from another branch, with changed scripts, can't read the key. The jobs that
 sign (`signing-key` and `publish` in `release.yml`, `index` in `release-index.yml`) run in that
 environment. The script checks each signature against the public keys velt is built with
-(`velt_toolchain::signature::RELEASE_PUBLIC_KEYS`, also embedded in `scripts/get-velt.sh`; a
+(`RELEASE_PUBLIC_KEYS` in `packages/vpm/src/toolchain/signature.velt`, also embedded in `scripts/get-velt.sh`; a
 test keeps them in line): the **signing key**, and a **backup key** whose private half is kept
 offline, never in GitHub. The launcher, `velt target add` and `get-velt.sh` accept a signature
 by either and refuse anything else. Keep an offline copy of both private keys: without one of
@@ -584,7 +584,7 @@ them, no release can be signed in a way installed launchers trust.
    new backup key as the second, and drop the old signing key. Update the two lines of
    `release_keys` in `scripts/get-velt.sh` (the base64 that `scripts/release-sign.sh
    --public-key` prints; a test checks they match), and the backup's proof signature
-   (`BACKUP_KEY_PROOF` in `velt_toolchain::signature`), made with the new backup key:
+   (`BACKUP_KEY_PROOF` beside them), made with the new backup key:
    `printf 'velt backup release key <new backup hex>' | openssl pkeyutl -sign -rawin -inkey
    <new backup>.pem -in /dev/stdin | xxd -p -c 128`.
 3. **Re-sign the earlier releases.** The new launcher no longer trusts the old signing key, so
