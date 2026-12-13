@@ -1,0 +1,225 @@
+// vpm (internal): a version that could be selected, and the one a path, a git repository or an archive
+// gives.
+
+import { Manifest, MANIFEST_FILE, Version } from "registry-core";
+import { realpathSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { isFile } from "../files/kind";
+import { relative } from "../files/paths";
+import { checkout, linkWarnings, resolveRef } from "../git/checkout";
+import { GitSpec } from "../git/git_spec";
+import { treeChecksum } from "../git/tree";
+import { LockedPackage } from "../lock/locked_package";
+import { manifestAt } from "../manifest/manifest_at";
+import { cutNote, NpmPackage, npmPackagesAt } from "../npm/provided";
+import { Locations } from "../registry/locations";
+import { archiveRoot, checkoutUrl, urlLinkWarnings } from "../url/url_checkout";
+import { UrlSpec } from "../url/url_spec";
+import { VpmError } from "../vpm_error";
+import { Source } from "./resolution";
+import { Named, sameArchive, Want, wantsOf } from "./want";
+
+/** One version that could be selected. */
+export type Candidate = {
+  version: Version;
+  source: Source;
+  dependencies: Named[];
+  /** Whether the root controls the manifest that names `dependencies` (`Asked.root`). */
+  root: bool;
+};
+
+/** A fetched package, with what the user should know about it. */
+export type Fetched = { candidate: Candidate; warnings: string[] };
+
+/**
+ * Whether `dir` is inside `root` once links are followed. One that isn't there counts as inside:
+ * reading the package says so.
+ */
+function inside(dir: string, root: string): bool {
+  try {
+    const real = realpathSync(dir);
+    const top = realpathSync(root);
+    return real == top || real.startsWith(`${top}/`);
+  } catch (e) {
+    return true;
+  }
+}
+
+/** `path` relative to `root`, null for `root` itself; `why` when it isn't below it. */
+function innerPath(path: string, root: string, why: string): string | null throws VpmError {
+  if ((path != root && !path.startsWith(`${root}/`)) || !inside(path, root)) {
+    throw new VpmError(why);
+  }
+  return path == root ? null : relative(path, root);
+}
+
+/** The package `name` in the directory `dir`, whose manifest `known` is when it has been read. */
+export function pathCandidate(
+  name: string,
+  dir: string,
+  known: Manifest | null,
+  rootDir: string,
+): Candidate throws VpmError {
+  let manifest: Manifest;
+  try {
+    manifest = known ?? manifestAt(dir);
+  } catch (e) {
+    throw new VpmError(
+      `path dependency \`${name}\` at \`${relative(dir, rootDir)}\`: ${e.message}`,
+    );
+  }
+  if (manifest.name != name) {
+    throw new VpmError(
+      `path dependency \`${name}\` at \`${dir}\` is the package \`${manifest.name}\``,
+    );
+  }
+  return {
+    version: versionOf(manifest),
+    source: { kind: "path", dir },
+    dependencies: wantsOf(manifest, dir, true),
+    root: true,
+  };
+}
+
+/** The version of `manifest`, which reading it has checked. */
+export function versionOf(manifest: Manifest): Version throws VpmError {
+  try {
+    return Version.parse(manifest.version);
+  } catch (e) {
+    throw new VpmError((e as Error).message);
+  }
+}
+
+/** The npm packages at `dir`, the directory of a git target without a `package.velt`. */
+function npmCandidate(name: string, spec: GitSpec, dir: string, commit: string): {
+  version: Version;
+  npm: Map<string, string>;
+} throws VpmError {
+  const sub = spec.subdir ?? ".";
+  let found: Map<string, NpmPackage>;
+  let cut: string | null = null;
+  try {
+    const provided = npmPackagesAt(dir);
+    found = provided.byName;
+    cut = provided.cut;
+  } catch (e) {
+    throw new VpmError(`\`${sub}\` of ${spec.url} at commit ${commit.slice(0, 12)} ${e.message}`);
+  }
+  const own = found.get(name);
+  if (own == null) {
+    const names = [...found.keys()].join(", ");
+    throw new VpmError(
+      `\`${sub}\` of ${spec.url} provides no npm package named \`${name}\` (it has ${names})${cutNote(cut)}`,
+    );
+  }
+  const npm = new Map<string, string>();
+  for (const [other, pkg] of found) {
+    npm.set(other, pkg.dir);
+  }
+  try {
+    return { version: own.version ?? Version.parse("0.0.0"), npm };
+  } catch (e) {
+    throw new VpmError((e as Error).message);
+  }
+}
+
+/**
+ * The package `name` of the repository `spec`: at the commit `locked` records for the same spec (asking
+ * nobody), else at the one its reference names now, checked out into the cache. A new entry with a
+ * `path` checks out that directory alone; a locked one is checked out as its source says, which is
+ * what its checksum covers.
+ */
+export function gitCandidate(
+  loc: Locations,
+  name: string,
+  spec: GitSpec,
+  locked: LockedPackage | null,
+): Fetched throws VpmError {
+  const known = locked == null ? null : GitSpec.parseLocked(locked.source);
+  const pinned = known != null && known.spec.equals(spec) ? known : null;
+  const commit = pinned?.commit ?? resolveRef(spec);
+  const sparse = pinned?.sparse ?? (spec.subdir != null);
+  const root = checkout(loc, spec.url, commit, sparse ? spec.subdir : null);
+  const sub = spec.subdir;
+  const dir = sub == null ? root : join(root, sub);
+  if (!inside(dir, root)) {
+    throw new VpmError(`\`${sub ?? "."}\` leads out of the repository (through a symbolic link)`);
+  }
+  const checksum = treeChecksum(root);
+  const expected = pinned == null ? null : (locked?.checksum ?? null);
+  if (expected != null && checksum != expected) {
+    throw new VpmError(
+      `checksum mismatch for commit ${commit} of ${spec.url}: velt.lock.json has ${expected}, the checkout hashes to ${checksum} (delete \`${root}\` to fetch it again)`,
+    );
+  }
+  if (!isFile(join(dir, MANIFEST_FILE))) {
+    const { version, npm } = npmCandidate(name, spec, dir, commit);
+    const source: Source = { kind: "git", spec, commit, checksum, sparse, dir, npm };
+    return { candidate: { version, source, dependencies: [], root: false }, warnings: [] };
+  }
+  const manifest = manifestAt(dir);
+  if (manifest.name != name) {
+    throw new VpmError(`the package at \`${sub ?? "."}\` of ${spec.url} is \`${manifest.name}\``);
+  }
+  const dependencies = wantsOf(manifest, dir, false).map((dep: Named): Named throws VpmError => {
+    const want = dep.want;
+    if (want.kind != "path") {
+      return dep;
+    }
+    // Another package of the same commit, locked and verified as part of it.
+    const why = `its dependency \`${dep.name}\` has a \`path\` that leads out of the repository`;
+    const sibling = new GitSpec(spec.url, "rev", commit, innerPath(want.dir, root, why));
+    const same: Want = { kind: "git", spec: sibling, req: want.req };
+    return { name: dep.name, want: same };
+  });
+  const npm = new Map<string, string>();
+  const source: Source = { kind: "git", spec, commit, checksum, sparse, dir, npm };
+  return {
+    candidate: { version: versionOf(manifest), source, dependencies, root: false },
+    warnings: linkWarnings(root, spec.url, sub, platform() == "win32"),
+  };
+}
+
+/** The package `name` of the archive `spec`, with the checksum `locked` has when it is for the same. */
+export async function urlCandidate(
+  loc: Locations,
+  name: string,
+  spec: UrlSpec,
+  locked: LockedPackage | null,
+): Promise<Fetched> throws VpmError {
+  const known = locked == null ? null : UrlSpec.parseLocked(locked.source);
+  const expected = known != null && sameArchive(known, spec) ? (locked?.checksum ?? null) : null;
+  const { dir, checksum } = await checkoutUrl(loc, spec, expected);
+  if (!isFile(join(dir, MANIFEST_FILE))) {
+    const sub = spec.subdir;
+    throw new VpmError(
+      `${spec.describe()} has no \`package.velt\`${sub == null ? "" : ` in \`${sub}\``}`,
+    );
+  }
+  const manifest = manifestAt(dir);
+  if (manifest.name != name) {
+    throw new VpmError(`the package in ${spec.describe()} is \`${manifest.name}\``);
+  }
+  const root = archiveRoot(dir, spec);
+  const dependencies = wantsOf(manifest, dir, false).map((dep: Named): Named throws VpmError => {
+    const want = dep.want;
+    if (want.kind != "path") {
+      return dep;
+    }
+    // Another directory of the same archive, pinned by the same hash.
+    const why = `its dependency \`${dep.name}\` has a \`path\` that leads out of the archive`;
+    const sibling = new UrlSpec(spec.url, spec.sha256, spec.strip, innerPath(want.dir, root, why));
+    const same: Want = { kind: "url", spec: sibling, req: want.req };
+    return { name: dep.name, want: same };
+  });
+  return {
+    candidate: {
+      version: versionOf(manifest),
+      source: { kind: "url", spec, checksum, dir },
+      dependencies,
+      root: false,
+    },
+    warnings: urlLinkWarnings(loc, spec, dir, platform() == "win32"),
+  };
+}
