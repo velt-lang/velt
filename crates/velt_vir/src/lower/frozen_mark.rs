@@ -10,6 +10,7 @@
 
 use super::operand::proj;
 use super::{cint, ice, FnLower, ScopeKind};
+use crate::vir::Terminator;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::{self, TyId, TyKind};
 
@@ -98,6 +99,63 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
         );
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)))
+    }
+
+    /// Whether the value of type `t` at `place` (an `any`'s object, in its write glue) is frozen:
+    /// `None` for a type whose values are never frozen (no test is made).
+    pub(super) fn frozen_test(&mut self, place: &Place, t: TyId) -> Option<Operand> {
+        if !self.cx.freezable(t) || !self.cx.counted(t) {
+            return None;
+        }
+        let p = self.count_ptr(Operand::Copy(place.clone()), t);
+        let c = self.count_place(p);
+        let bit = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
+        );
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64))))
+    }
+
+    /// Branch on `frozen` ([`Self::frozen_test`]), `on_frozen` ending its block; the code after
+    /// this continues where the value is not frozen.
+    pub(super) fn unless_frozen(
+        &mut self,
+        frozen: &Option<Operand>,
+        on_frozen: impl FnOnce(&mut Self),
+    ) {
+        let Some(f) = frozen else {
+            return;
+        };
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(f.clone(), yes, no);
+        self.switch_to(yes);
+        on_frozen(self);
+        self.switch_to(no);
+    }
+
+    /// A write through `any` of the field named by the string at address `key` of a frozen
+    /// object (any_set_site.rs, record_view.rs): Node's `TypeError: Cannot assign to read only
+    /// property 'f' of object '#<Object>'`, a runtime fault as `frozen_fault`'s: thrown to the
+    /// `catch` of this function that takes it, else Node's `Uncaught TypeError: …` report. Ends the
+    /// block.
+    pub(super) fn frozen_key_fault(&mut self, key: &Operand) {
+        const BEFORE: &str = "Cannot assign to read only property '";
+        const AFTER: &str = "' of object '#<Object>'";
+        if self.dead() || self.throw_type_error_key(BEFORE, key, AFTER) {
+            return;
+        }
+        self.record_throw_loc();
+        let key = key.clone();
+        self.report_uncaught_with(|lw, buf| {
+            lw.push_text(buf, "TypeError: ");
+            lw.push_text(buf, BEFORE);
+            lw.push_str(buf, key);
+            lw.push_text(buf, AFTER);
+        });
+        self.exit_uncaught();
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
     }
 
     /// Release one reference to the counted object `p` of a freezable type: `last` runs when it
