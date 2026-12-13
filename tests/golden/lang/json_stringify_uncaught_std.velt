@@ -1,0 +1,10 @@
+// A program none of whose functions throws: what `JSON.stringify` throws can only be one of its
+// own errors, and uncaught it ends the program with Node's report (#4372).
+class Node1 {
+  next: Node1 | null = null;
+}
+const n = new Node1();
+n.next = n;
+console.log("before");
+console.log(JSON.stringify(n, (k: string, v: any): any => v));
+console.log("never");

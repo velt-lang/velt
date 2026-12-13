@@ -11,11 +11,12 @@ import {
   appendJsonUint,
   appendJsonValue,
 } from "velt/encoding/json/append";
-import { checkJsonTop, jsonPresent } from "velt/encoding/json/any";
+import { checkJsonTop, jsonGetter, jsonPresent } from "velt/encoding/json/any";
 import { writeJsonAnyRaw } from "velt/encoding/json/any_raw";
 import { replaceJsonAny } from "velt/encoding/json/any_replace";
 import { beginVisit, dynamicOf, endVisit, identity, isProxy } from "velt/reflect";
 import { recordViewIs } from "velt/lang/intrinsics";
+import { jsonFaulted, jsonThrew, jsonWalkThrew } from "velt/lang/hooks/json_fault";
 import { jsonEnter, jsonLeave, jsonViewEnter, jsonViewLeave } from "velt/encoding/json/generated";
 import {
   jsonFloatView,
