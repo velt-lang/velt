@@ -96,7 +96,9 @@ impl FnCx<'_, '_> {
         let t = self.hint(exp)?;
         let param = matches!(self.cx.ty.kind(t), TyKind::Param(_));
         let dynamic = self.cx.dynamic(t).is_some();
-        if !self.wants_own_iface(props) || !(param || dynamic || self.may_be_typed_proxy(t)) {
+        if !self.wants_own_iface(props)
+            || !(param || dynamic || self.constructs_proxies() && self.may_be_typed_proxy(t))
+        {
             return None;
         }
         if !param && !dynamic && props.iter().all(|p| !is_getter(p)) {

@@ -1,0 +1,25 @@
+// The keys of a whole object cast from `any` to a field-only interface of other field
+// layouts (a view of it): Object.keys, for...in and JSON list the object's own keys in its order,
+// as in Node, not the interface's.
+interface Counter {
+  n: number;
+  label?: string;
+}
+
+interface Holder {
+  counter: Counter;
+  name: string;
+}
+
+const counter = { n: 1, label: "c" };
+const init = { name: "b", counter };
+const a: any = init;
+const h4 = a as Holder;
+console.log("keys", Object.keys(h4));
+console.log("inner", JSON.stringify(h4.counter));
+for (const k in h4) {
+  console.log(k);
+}
+console.log(h4);
+console.log({ ...h4 }.name);
+console.log("json", JSON.stringify(h4));

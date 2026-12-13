@@ -1,0 +1,10 @@
+// An array cast to an array of a view's type makes no views of its elements: a write into one
+// goes back into the array, which can't hold it, as without the view (#4709).
+const p = { x: 1, y: "a" };
+const one = p as unknown as { x: number };
+one.x = 6;
+const arr = [{ x: 1, y: "b" }, { x: 2, y: "c" }];
+const views = arr as unknown as { x: number }[];
+console.log(p.x, arr[1].x, views[1].x);
+views[1].x = 9;
+console.log("not reached");

@@ -363,7 +363,7 @@ impl FnCx<'_, '_> {
 
     /// Does the program's own code construct a `Proxy` anywhere (`new Proxy(...)`)? Then a
     /// value of a class or object type may be a typed proxy, whose keys its traps list.
-    pub(crate) fn program_makes_proxies(&mut self) -> bool {
+    pub(crate) fn constructs_proxies(&mut self) -> bool {
         if let Some(b) = self.cx.object_copies.makes_proxies {
             return b;
         }
@@ -387,6 +387,12 @@ impl FnCx<'_, '_> {
         }
         self.cx.object_copies.makes_proxies = Some(f.0);
         f.0
+    }
+
+    /// May a value be a typed proxy: one the program constructs, or a view of an object of
+    /// another layout (`crate::object_view_demand`)?
+    pub(crate) fn program_makes_proxies(&mut self) -> bool {
+        self.cx.object_impls.views.expected && self.uses_proxy() || self.constructs_proxies()
     }
 
     /// Can a value of type `t` be a typed proxy (a class instance or an object, not a record)

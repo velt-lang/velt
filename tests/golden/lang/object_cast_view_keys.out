@@ -1,0 +1,7 @@
+{"n":1,"label":"c"} [ 'n', 'label' ] {"counter":{"n":1,"label":"c"}}
+{ n: 1, label: 'c' } 2 9
+n
+label
+{ n: 1, label: 'c' }
+{"n":1} [ 'n' ] {"n":1}
+{"item":{"n":1,"tag":"z"}} [ 'n', 'tag' ]
