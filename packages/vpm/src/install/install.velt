@@ -1,0 +1,329 @@
+// vpm: `velt install`, which every build runs when its record is out of date: resolve, check against the
+// lockfile and write it, fetch the packages and their prebuilt libraries into the cache, and say where
+// each package of the build is.
+
+import { Manifest, Requirement, WORKSPACE_FILE } from "registry-core";
+import { join } from "velt/path";
+import { fetchPackage } from "../cache/fetch";
+import { absolute } from "../files/paths";
+import { isFile } from "../files/kind";
+import { LOCK_FILE, Lockfile } from "../lock/lockfile";
+import { manifestAt } from "../manifest/manifest_at";
+import { Locations } from "../registry/locations";
+import { publishedRequirements } from "../registry/publish";
+import { Resolution, ResolvedPackage, Source, Yanked } from "../resolve/resolution";
+import { resolve, resolveMembers } from "../resolve/resolve";
+import { credentialWarning } from "../url/credential_warning";
+import { VpmError } from "../vpm_error";
+import { findWorkspaceRoot, workspaceListing } from "../workspace/find";
+import { Member } from "../workspace/member";
+import { Workspace } from "../workspace/workspace";
+import { checkNative } from "./allow_native";
+import { FetchedTree, Installed, InstallOptions, RootPackage } from "./installed";
+import { NativeLibrary, nativeLibraries } from "./native_libraries";
+import { fetchedTrees, localManifests, packageGraph } from "./package_graph";
+import { lockfileOf, nativeChanges, overrideNotes, settleLock } from "./settle_lock";
+
+/** `a ^1.0, b ~2.1`, or `none`. */
+function shownRequirements(requirements: Map<string, string>): string {
+  const parts = [...requirements].map(([name, req]): string => `\`${name}\` ${req}`);
+  parts.sort();
+  return parts.length == 0 ? "none" : parts.join(", ");
+}
+
+/** Whether `a` and `b` mean the same requirement (`"1"` is `"^1"`). */
+function sameRequirement(a: string, b: string): bool {
+  try {
+    return a == b || Requirement.parse(a).toString() == Requirement.parse(b).toString();
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * The dependencies the index `listed` for registry package `pkg`, which the resolution followed, must be
+ * the ones its own manifest in `dir` declares: the checksum covers the package and not the index, so a
+ * registry could otherwise add a dependency to a locked version unseen.
+ */
+function checkListed(
+  loc: Locations,
+  pkg: ResolvedPackage,
+  listed: Map<string, string>,
+  dir: string,
+): void throws VpmError {
+  const manifest = manifestAt(dir);
+  let declared = "";
+  try {
+    const own = publishedRequirements(manifest);
+    let same = own.size == listed.size;
+    for (const [name, req] of listed) {
+      same = same && sameRequirement(req, own.get(name) ?? "");
+    }
+    if (same) {
+      return;
+    }
+    declared = shownRequirements(own);
+  } catch (e) {
+    declared = e.message;
+  }
+  throw new VpmError(
+    `the registry \`${loc.describe()}\` lists other dependencies for \`${pkg.name}\` ${pkg.version.toString()} than its package.velt declares: the index has ${shownRequirements(listed)}, the package has ${declared}. The checksum covers the package, not the index, so it was not installed; report this to the registry's operators`,
+  );
+}
+
+async function directoryOf(
+  loc: Locations,
+  pkg: ResolvedPackage,
+  source: Source,
+): Promise<string> throws VpmError {
+  if (source.kind != "registry") {
+    // Checked out or extracted, and verified against the lock, by the resolution.
+    return source.dir;
+  }
+  const dir = await fetchPackage(loc, pkg.name, pkg.version, source.checksum);
+  checkListed(loc, pkg, source.listed, dir);
+  return dir;
+}
+
+/** Each package's directory, by name; those of the registry are fetched. */
+async function directories(
+  loc: Locations,
+  packages: ResolvedPackage[],
+): Promise<Map<string, string>> throws VpmError {
+  const dirs = new Map<string, string>();
+  for (const pkg of packages) {
+    dirs.set(pkg.name, await directoryOf(loc, pkg, pkg.source));
+  }
+  return dirs;
+}
+
+/**
+ * What every command warns of: yanked versions, links on Windows, and once, when it is added, a URL that
+ * holds what looks like a credential.
+ */
+function warningsOf(resolution: Resolution, existing: Lockfile | null): string[] {
+  const warnings = resolution.yanked.map(
+    (
+      y: Yanked,
+    ): string => `\`${y.name}\` ${y.version.toString()} is yanked (pinned by ${LOCK_FILE})`,
+  );
+  warnings.push(...resolution.warnings);
+  const locked = new Set((existing?.packages ?? []).map((p): string => p.source));
+  for (const [name, pkg] of resolution.packages) {
+    if (pkg.source.kind == "url" && !locked.has(pkg.source.spec.lockedSource())) {
+      const warning = credentialWarning(name, pkg.source.spec.url);
+      if (warning != null) {
+        warnings.push(warning);
+      }
+    }
+  }
+  return warnings;
+}
+
+/** What an install is of. */
+type Job = {
+  loc: Locations;
+  /** Where the lockfile is. */
+  lockRoot: string;
+  resolution: Resolution;
+  /** The workspace's member directories. */
+  members: string[];
+  /** The `velt` field the lock follows. */
+  pin: string | null;
+  /** The package built, null for a whole workspace. */
+  root: RootPackage | null;
+  /** The packages the graph has besides the root. */
+  packages: ResolvedPackage[];
+  /** The names of the packages with native code, each allowed. */
+  checkNative: (dirs: Map<string, string>) => string[] throws VpmError;
+};
+
+/** What every install does once its dependencies are resolved. */
+async function finish(
+  job: Job,
+  existing: Lockfile | null,
+  options: InstallOptions,
+): Promise<Installed> throws VpmError {
+  const { loc, lockRoot, resolution, root, packages } = job;
+  // A workspace's lock has no `allowNative`: each member has its own list.
+  const allowed = job.members.length == 0 ? (root?.manifest.allowNative ?? []) : [];
+  const lockfile = lockfileOf(resolution, lockRoot, job.members, allowed);
+  const lockChanged = settleLock(existing, lockfile, job.pin, options);
+  const dirs = await directories(loc, packages);
+  if (root != null && job.members.length > 0) {
+    // A package the member uses may depend back on it.
+    dirs.set(root.manifest.name, root.dir);
+  }
+  const native = job.checkNative(dirs);
+  const notes = [...overrideNotes(resolution), ...nativeChanges(existing, lockfile, native)];
+  let libraries = new Map<string, NativeLibrary>();
+  if (options.target != null) {
+    libraries = await nativeLibraries(loc, root, packages, dirs, lockfile, options.target);
+  }
+  const graph = packageGraph(root, packages, dirs, libraries);
+  if (lockChanged) {
+    lockfile.write(lockRoot);
+  }
+  const trees: FetchedTree[] = fetchedTrees(loc, packages, dirs);
+  for (const pkg of packages) {
+    const dir = libraries.get(pkg.name)?.prebuilt ?? null;
+    const checksum = lockfile.get(pkg.name)?.native.get(options.target ?? "") ?? null;
+    if (dir != null && checksum != null) {
+      trees.push({ kind: "native", dir, checksum, fetchedAt: dir });
+    }
+  }
+  return {
+    lockRoot,
+    lockfile,
+    lockChanged,
+    warnings: warningsOf(resolution, existing),
+    notes,
+    packages: graph,
+    trees,
+    pin: job.pin,
+    members: job.members,
+    // A change in any member's manifest can change the one resolution.
+    manifests: localManifests(root, [...resolution.packages.values()]),
+  };
+}
+
+/** The packages the names `roots` need, directly or not. */
+function usedBy(resolution: Resolution, roots: string[]): Set<string> {
+  const used = new Set<string>();
+  const todo = [...roots];
+  while (todo.length > 0) {
+    const name = todo.pop() ?? "";
+    if (!used.has(name)) {
+      used.add(name);
+      todo.push(...(resolution.packages.get(name)?.dependencies ?? []));
+    }
+  }
+  return used;
+}
+
+/** No member may have a lockfile of its own. */
+function checkNoMemberLocks(workspace: Workspace): void throws VpmError {
+  for (const member of workspace.members) {
+    if (member.dir != workspace.root && isFile(join(member.dir, LOCK_FILE))) {
+      const fix =
+        isFile(join(workspace.root, LOCK_FILE))
+          ? "delete this one"
+          : "move it there to keep its versions, or delete it";
+      throw new VpmError(
+        `${workspace.shown(member.dir)}/${LOCK_FILE}: a member of a workspace has no lockfile of its own; the workspace's is the ${LOCK_FILE} beside ${WORKSPACE_FILE} (${fix})`,
+      );
+    }
+  }
+}
+
+/**
+ * Installs the workspace `workspace`: one resolution of all members, in the lockfile at its root. With
+ * `member` the graph is that member and the packages it uses; without one, every member and package.
+ */
+export async function installWorkspace(
+  workspace: Workspace,
+  member: Member | null,
+  registry: Locations,
+  options: InstallOptions,
+): Promise<Installed> throws VpmError {
+  checkNoMemberLocks(workspace);
+  const loc = registry.withRegistry(workspace.file.registry);
+  const existing = Lockfile.read(workspace.root);
+  const manifests = new Map<string, Manifest>();
+  for (const m of workspace.members) {
+    manifests.set(m.dir, workspace.effectiveManifest(m));
+  }
+  const prefer = options.update ? null : existing;
+  const resolution = await resolveMembers(workspace.root, manifests, loc, prefer, options.target);
+  const rootOf = (m: Member): RootPackage => ({
+    manifest: manifests.get(m.dir) ?? m.manifest,
+    dir: m.dir,
+    dependencies: resolution.packages.get(m.name)?.dependencies ?? [],
+  });
+  // What the member `m` uses, without itself.
+  const packagesOf = (m: Member): ResolvedPackage[] => {
+    const used = usedBy(resolution, rootOf(m).dependencies);
+    return [...resolution.packages.values()].filter(
+      (p: ResolvedPackage): bool => p.name != m.name && used.has(p.name),
+    );
+  };
+  const job: Job = {
+    loc,
+    lockRoot: workspace.root,
+    resolution,
+    members: workspace.members.map((m: Member): string => m.dir),
+    pin: workspace.file.toolchain,
+    root: member == null ? null : rootOf(member),
+    packages: member == null ? [...resolution.packages.values()] : packagesOf(member),
+    checkNative: (dirs) => {
+      if (member != null) {
+        return checkNative(rootOf(member), packagesOf(member), dirs);
+      }
+      // No package is the root, but what comes next builds what the members use: each member's list
+      // has to allow what that member uses.
+      const native = new Set<string>();
+      for (const m of workspace.members) {
+        try {
+          for (const name of checkNative(rootOf(m), packagesOf(m), dirs)) {
+            native.add(name);
+          }
+        } catch (e) {
+          throw new VpmError(`workspace member \`${m.name}\`: ${e.message}`);
+        }
+      }
+      return [...native];
+    },
+  };
+  return await finish(job, existing, options);
+}
+
+/**
+ * Installs the dependencies of the package in `dir`. A member of a workspace installs the workspace's,
+ * into its lockfile, and gets the graph of what it uses.
+ */
+export async function install(
+  dir: string,
+  registry: Locations,
+  options: InstallOptions,
+): Promise<Installed> throws VpmError {
+  const root = absolute(dir);
+  const notes: string[] = [];
+  const workspaceRoot = findWorkspaceRoot(root);
+  if (workspaceRoot != null) {
+    // By the globs alone: a package the workspace doesn't list never depends on its members being in
+    // order.
+    if (workspaceListing(root) != null) {
+      const workspace = Workspace.load(workspaceRoot);
+      const member = workspace.memberAt(root);
+      if (member != null) {
+        return await installWorkspace(workspace, member, registry, options);
+      }
+    }
+    notes.push(
+      `${join(workspaceRoot, WORKSPACE_FILE)} does not list this package, so it is installed on its own, with its own ${LOCK_FILE}`,
+    );
+  }
+  const manifest = manifestAt(root);
+  const loc = registry.withRegistry(manifest.registry);
+  const existing = Lockfile.read(root);
+  const prefer = options.update ? null : existing;
+  const resolution = await resolve(root, manifest, loc, prefer, options.target);
+  const own: RootPackage = { manifest, dir: root, dependencies: resolution.rootDependencies };
+  const packages = [...resolution.packages.values()];
+  const installed = await finish(
+    {
+      loc,
+      lockRoot: root,
+      resolution,
+      members: [],
+      pin: manifest.toolchain,
+      root: own,
+      packages,
+      checkNative: (dirs) => checkNative(own, packages, dirs),
+    },
+    existing,
+    options,
+  );
+  installed.notes.unshift(...notes);
+  return installed;
+}

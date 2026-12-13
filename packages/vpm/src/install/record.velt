@@ -1,0 +1,136 @@
+// vpm: the install record (docs/internals/contracts/install-record.md): what an install found, in
+// `target/velt/` of the package, so the compiler opens the project without resolving it again. It lists
+// everything the result depends on; the compiler compares that with what is there, and runs
+// `velt install --record` when something differs.
+
+import {
+  jsonArray,
+  jsonField,
+  jsonObject,
+  jsonString,
+  jsonStringMap,
+  WORKSPACE_FILE,
+} from "registry-core";
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { mkdirSync, readFileBytesSync } from "velt/fs";
+import { join } from "velt/path";
+import { writeAtomic } from "../files/atomic";
+import { isFile } from "../files/kind";
+import { LOCK_FILE } from "../lock/lockfile";
+import { Locations } from "../registry/locations";
+import { VpmError } from "../vpm_error";
+import { findWorkspaceRoot } from "../workspace/find";
+import { FetchedTree, GraphPackage, Installed, InstallOptions } from "./installed";
+import { fromSourceAllowed } from "./native_libraries";
+import { checkToolchain } from "./settle_lock";
+
+/** The version of the record's format: another one is no record. */
+export const RECORD_FORMAT: i64 = 1;
+
+/** The record of the package in `root` for `target` (null for none). */
+export function recordFile(root: string, target: string | null): string {
+  return join(root, `target/velt/install-${target ?? "none"}.json`);
+}
+
+/** The SHA-256 of the file at `path`, or "" without one. */
+function hashOf(path: string): string {
+  try {
+    return hexEncode(sha256(readFileBytesSync(path)));
+  } catch (e) {
+    return "";
+  }
+}
+
+function nullable(text: string | null): string {
+  return text == null ? "null" : jsonString(text);
+}
+
+function packageJson(p: GraphPackage): string {
+  return jsonObject(
+    [
+      jsonField("name", jsonString(p.name)),
+      jsonField("root", jsonString(p.root)),
+      jsonField("dependencies", jsonStringMap(p.dependencies, 3)),
+      jsonField("npm", jsonStringMap(p.npm, 3)),
+      jsonField("fetched", `${p.fetched}`),
+      jsonField("checkout", `${p.checkout}`),
+      jsonField("prebuilt", nullable(p.prebuilt)),
+      jsonField("fromSource", nullable(p.fromSource)),
+    ],
+    2,
+  );
+}
+
+function treeJson(t: FetchedTree): string {
+  return jsonObject(
+    [
+      jsonField("kind", jsonString(t.kind)),
+      jsonField("dir", jsonString(t.dir)),
+      jsonField("checksum", jsonString(t.checksum)),
+      jsonField("fetchedAt", jsonString(t.fetchedAt)),
+    ],
+    2,
+  );
+}
+
+/** Whether `--locked` accepts what is installed; the lockfile is written by now. */
+function lockedIsFine(installed: Installed, toolchain: string): bool {
+  try {
+    checkToolchain(installed.lockfile.velt, installed.pin, toolchain);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Writes the record of `installed`, the install of the package in `root` with `options` and the
+ * locations `loc`, as the environment gives them.
+ */
+export function writeRecord(
+  root: string,
+  installed: Installed,
+  loc: Locations,
+  options: InstallOptions,
+): void throws VpmError {
+  const workspace = findWorkspaceRoot(root);
+  const inputs = [...installed.manifests, join(installed.lockRoot, LOCK_FILE)];
+  if (workspace != null) {
+    inputs.push(join(workspace, WORKSPACE_FILE));
+  }
+  const hashes = new Map<string, string>();
+  for (const path of inputs) {
+    hashes.set(path, hashOf(path));
+  }
+  const text = jsonObject(
+    [
+      jsonField("format", `${RECORD_FORMAT}`),
+      jsonField("velt", jsonString(options.toolchain)),
+      jsonField("target", nullable(options.target)),
+      jsonField("registry", jsonString(loc.describe())),
+      jsonField("cache", jsonString(loc.cache)),
+      jsonField("fromSource", `${fromSourceAllowed()}`),
+      jsonField("locked", `${lockedIsFine(installed, options.toolchain)}`),
+      jsonField("workspace", nullable(workspace)),
+      jsonField("members", jsonArray(installed.members.map(jsonString), 1)),
+      jsonField("inputs", jsonStringMap(hashes, 1)),
+      jsonField("warnings", jsonArray(installed.warnings.map(jsonString), 1)),
+      jsonField("packages", jsonArray(installed.packages.map(packageJson), 1)),
+      jsonField("trees", jsonArray(installed.trees.map(treeJson), 1)),
+    ],
+    0,
+  );
+  const path = recordFile(root, options.target);
+  try {
+    mkdirSync(join(root, "target/velt"), { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot create \`${join(root, "target/velt")}\`: ${(e as Error).message}`);
+  }
+  writeAtomic(path, `${text}\n`);
+}
+
+/** Whether the package in `root` has a record for `target`. */
+export function hasRecord(root: string, target: string | null): bool {
+  return isFile(recordFile(root, target));
+}
