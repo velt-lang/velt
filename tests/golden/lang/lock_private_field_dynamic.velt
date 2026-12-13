@@ -1,0 +1,18 @@
+// A class whose lock is held in a private `#` field (an `AbortSignal`, a `Request` holding one)
+// converts to `unknown` and `any`: nothing read through those reaches a `#` field, so the
+// lock is read only by the class's own methods, as in JavaScript.
+function scoped<T>(source: unknown, fn: () => T): T {
+  console.log(typeof source, source instanceof Request, source instanceof AbortSignal);
+  return fn();
+}
+const controller = new AbortController();
+const signal = controller.signal;
+const u: unknown = signal;
+console.log(scoped(u, () => "ran"));
+console.log((u as AbortSignal).aborted);
+controller.abort();
+console.log((u as AbortSignal).aborted, signal.aborted);
+const request = new Request("http://example.com/path?q=1");
+console.log(scoped(request, () => new URL(request.url).pathname));
+const a: any = request;
+console.log(a.method, a.url);
