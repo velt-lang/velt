@@ -1,0 +1,275 @@
+// `request`: what is sent and read, what is refused before anything is sent, the limits, and which
+// way it goes (`$HTTP_PROXY`, this machine, `$VELT_CA_FILE`).
+
+import { utf8Encode } from "velt/encoding";
+import { writeFileSync } from "velt/fs";
+import { TcpStream } from "velt/net";
+import { join } from "velt/path";
+import { removeEnv, setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { HttpError } from "../../src/http/http_error";
+import { HttpLimits } from "../../src/http/limits";
+import { request, RequestOptions } from "../../src/http/request";
+import { tempDir } from "../extract/_archives";
+import { ok, says, TEST_CA, wire } from "./_server";
+
+const PROXY_VARS: string[] = ["http_proxy", "https_proxy", "all_proxy", "no_proxy"];
+
+/** No proxy and no extra CA, whatever the machine running the tests has set. */
+function plainEnv(): void {
+  for (const name of PROXY_VARS) {
+    removeEnv(name);
+    removeEnv(name.toUpperCase());
+  }
+  removeEnv("VELT_CA_FILE");
+}
+
+function limits(idle: i64, total: i64, maxBody: i64): HttpLimits {
+  return { idle, total, maxBody };
+}
+
+/** How `request` fails: "unanswered: " or "refused: " and the message. */
+async function failure(
+  method: string,
+  url: string,
+  options: RequestOptions = {},
+): Promise<string, never> {
+  try {
+    const r = await request(method, url, options);
+    return `answered ${r.status}`;
+  } catch (e) {
+    return (e.unanswered ? "unanswered: " : "refused: ") + e.message;
+  }
+}
+
+describe("a request", () => {
+  it("sends its method, headers and body, and reads any status whole", async () => {
+    plainEnv();
+    const server = await wire([
+      says("HTTP/1.1 404 Not Found\r\nX-A: b\r\nContent-Length: 4\r\n\r\nnope"),
+    ]);
+    const r = await request("PUT", `http://${server.authority}/api/x?y=1`, {
+      headers: { "X-Token": "t" },
+      body: utf8Encode("abc"),
+    });
+    server.close();
+    expect(r.status).toBe(404);
+    expect(r.text()).toBe("nope");
+    expect(r.header("x-a")).toBe("b");
+    expect(r.header("x-b")).toBe(null);
+    const sent = server.got.requests[0].toLowerCase();
+    expect(sent.startsWith("put /api/x?y=1 http/1.1\r\n")).toBe(true);
+    expect(sent).toContain("\r\nx-token: t\r\n");
+    expect(sent.endsWith("\r\n\r\nabc")).toBe(true);
+  });
+
+  it("reads a chunked body", async () => {
+    plainEnv();
+    const server = await wire([
+      says(
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n3\r\nefg\r\n0\r\n\r\n",
+      ),
+    ]);
+    const r = await request("GET", `http://${server.authority}/`);
+    server.close();
+    expect(r.text()).toBe("abcdefg");
+  });
+
+  it("gives a redirect back instead of following it", async () => {
+    plainEnv();
+    const server = await wire([
+      says("HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\n\r\n"),
+      ok("followed"),
+    ]);
+    const r = await request("GET", `http://${server.authority}/`);
+    server.close();
+    expect(r.status).toBe(302);
+    expect(r.header("Location")).toBe("/elsewhere");
+    expect(server.got.requests.length).toBe(1);
+  });
+});
+
+describe("what never leaves the machine", () => {
+  it("is a header with a line break, whose value the error doesn't repeat", async () => {
+    plainEnv();
+    const server = await wire([ok("")]);
+    const url = `http://${server.authority}/`;
+    for (const token of [
+      "abc\r\nX-Evil: 1",
+      "abc\n",
+      "abc\r",
+      "a\u{0}b",
+      "tab\there",
+      "a\u{85}b",
+    ]) {
+      const said = await failure("PUT", url, { headers: { Authorization: `Bearer ${token}` } });
+      expect(said).toBe(
+        `refused: PUT ${url}: the \`Authorization\` header contains a line break or another control character`,
+      );
+    }
+    expect(await failure("GET", url, { headers: { "X-A\r\nB": "v" } })).toContain(
+      "invalid HTTP header name",
+    );
+    expect(await failure("GET", `${url}a\r\nHost: evil`)).toContain("a line break");
+    expect(await failure("GET", `${url}a b`)).toContain("a space");
+    server.close();
+    expect(server.got.requests.length).toBe(0);
+  });
+
+  it("is a URL whose host another parser reads differently", async () => {
+    plainEnv();
+    for (const bad of [
+      "http://localhost?.attacker.example/",
+      "http://localhost#.attacker.example/",
+      "http://localhost@attacker.example/",
+      "http://127.0.0.1:1@attacker.example/",
+      "http://localhost\\.attacker.example/",
+      "https://registry.example.com?x/",
+      "http:///path",
+    ]) {
+      expect(await failure("GET", bad)).toContain("the host part may not");
+    }
+    expect(await failure("GET", "http://:80/")).toContain("has no host");
+    expect(await failure("GET", "ftp://x/")).toContain("unsupported URL");
+  });
+});
+
+describe("the limits", () => {
+  it("refuse a body that is too large, declared or not", async () => {
+    plainEnv();
+    const hundred = "x".repeat(100);
+    const server = await wire([
+      ok(`${hundred}x`),
+      says(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n${hundred}x`),
+      ok(hundred),
+    ]);
+    const url = `http://${server.authority}/`;
+    const small: RequestOptions = { limits: limits(5000, 5000, 100) };
+    expect(await failure("GET", url, small)).toContain(
+      "a body of 101 bytes exceeds the limit of 100",
+    );
+    expect(await failure("GET", url, small)).toContain("the body exceeds the limit of 100 bytes");
+    expect((await request("GET", url, small)).body.length).toBe(100);
+    server.close();
+  });
+
+  it("end a wait for a server that says nothing", async () => {
+    plainEnv();
+    const server = await wire([
+      async (conn: TcpStream): Promise<void, Error> => {
+        await conn.readString();
+      },
+    ]);
+    const said = await failure("GET", `http://${server.authority}/`, {
+      limits: limits(100, 60_000, 100),
+    });
+    server.close();
+    expect(said).toBe(`unanswered: GET http://${server.authority}/: the server doesn't answer`);
+  });
+
+  it("end a download whose server stops, or sends a byte now and then", async () => {
+    plainEnv();
+    const head = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n";
+    const server = await wire([
+      async (conn: TcpStream): Promise<void, Error> => {
+        await conn.write(`${head}x`);
+        await conn.readString();
+      },
+      async (conn: TcpStream): Promise<void, Error> => {
+        await conn.write(head);
+        for (let i = 0; i < 1000; i++) {
+          await conn.write("x");
+          await sleep(20);
+        }
+      },
+    ]);
+    const url = `http://${server.authority}/`;
+    const stopped = await failure("GET", url, { limits: limits(100, 60_000, 5000) });
+    expect(stopped).toBe(`refused: GET ${url}: the server stopped sending`);
+    const dripped = await failure("GET", url, { limits: limits(10_000, 400, 5000) });
+    expect(dripped).toBe(`refused: GET ${url}: the request took too long`);
+    server.close();
+  });
+});
+
+describe("an answer that can't be read", () => {
+  it("is told apart from no answer", async () => {
+    plainEnv();
+    const server = await wire([
+      says("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort"),
+      says("this is not HTTP\r\n\r\n"),
+    ]);
+    const url = `http://${server.authority}/`;
+    expect(await failure("GET", url)).toContain(`refused: GET ${url}: cannot read the answer`);
+    expect(await failure("GET", url)).toContain(`refused: GET ${url}: invalid HTTP response`);
+    server.close();
+    expect(await failure("GET", "http://127.0.0.1:1/")).toContain("unanswered: ");
+  });
+});
+
+describe("the way a request goes", () => {
+  it("is through a tunnel of the environment's proxy, but never for this machine", async () => {
+    plainEnv();
+    const tunnel = "HTTP/1.1 200 Connection established\r\n\r\n";
+    const proxy = await wire([
+      async (conn: TcpStream): Promise<void, Error> => {
+        await conn.write(tunnel);
+        await conn.readString();
+        await conn.write("HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\nfrom the proxy");
+      },
+    ]);
+    const server = await wire([ok("direct")]);
+    setEnv("http_proxy", `http://u:p@${proxy.authority}`);
+    const near = await request("GET", `http://${server.authority}/`);
+    const far = await request("GET", "http://origin.invalid:8080/a?b=c");
+    plainEnv();
+    proxy.close();
+    server.close();
+    expect(near.text()).toBe("direct");
+    expect(far.text()).toBe("from the proxy");
+    const sent = proxy.got.requests[0].toLowerCase();
+    expect(sent.startsWith("connect origin.invalid:8080 http/1.1\r\n")).toBe(true);
+    expect(sent).toContain("\r\nproxy-authorization: basic dtpw\r\n");
+  });
+
+  it("is a tunnel through the proxy for https, whose refusal is the error", async () => {
+    plainEnv();
+    const proxy = await wire([
+      says("HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n"),
+    ]);
+    setEnv("https_proxy", `http://${proxy.authority}`);
+    const said = await failure("GET", "https://origin.invalid/");
+    plainEnv();
+    proxy.close();
+    expect(said.startsWith("unanswered: GET https://origin.invalid/: ")).toBe(true);
+    expect(said).toContain("407");
+    expect(proxy.got.requests[0].startsWith("CONNECT origin.invalid:443 HTTP/1.1\r\n")).toBe(true);
+  });
+});
+
+describe("TLS", () => {
+  it("trusts $VELT_CA_FILE, and no unknown CA without it", async () => {
+    plainEnv();
+    const server = await wire([ok("secret"), ok("trusted")], true);
+    const url = `https://localhost:${server.port}/`;
+    expect(await failure("GET", url)).toContain(`unanswered: GET ${url}: TLS`);
+    const pem = join(tempDir(), "ca.pem");
+    writeFileSync(pem, TEST_CA);
+    setEnv("VELT_CA_FILE", pem);
+    const r = await request("GET", url);
+    plainEnv();
+    server.close();
+    expect(r.text()).toBe("trusted");
+  });
+
+  it("says what is wrong with $VELT_CA_FILE", async () => {
+    plainEnv();
+    const dir = tempDir();
+    setEnv("VELT_CA_FILE", join(dir, "missing.pem"));
+    expect(await failure("GET", "https://localhost:1/")).toContain("cannot read $VELT_CA_FILE");
+    writeFileSync(join(dir, "text.pem"), "no pem here");
+    setEnv("VELT_CA_FILE", join(dir, "text.pem"));
+    expect(await failure("GET", "https://localhost:1/")).toContain("has no certificate");
+    plainEnv();
+  });
+});
