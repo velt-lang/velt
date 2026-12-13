@@ -33,7 +33,7 @@ export {
   readArchive,
   SRC_DIR,
 } from "./archive";
-export { isValidRequirement } from "./semver/requirement";
+export { isValidRequirement, Requirement } from "./semver/requirement";
 export { AllowNative } from "./manifest/allow_native";
 export { CLibrary } from "./manifest/c_library";
 export { Dependency } from "./manifest/dependency";
@@ -66,6 +66,15 @@ export { archiveKey, indexKey } from "./stores/static_files";
 export { StoreError } from "./stores/store_error";
 export { Caller } from "./server/caller";
 export { IndexEntry } from "./server/index_entry";
+export {
+  compareUtf8,
+  jsonArray,
+  jsonField,
+  jsonObject,
+  jsonString,
+  jsonStringMap,
+  sortedKeys,
+} from "./server/json_text";
 export { PackageIndex } from "./server/package_index";
 export { Registry } from "./server/registry";
 export { RegistryLimits } from "./server/registry_limits";
