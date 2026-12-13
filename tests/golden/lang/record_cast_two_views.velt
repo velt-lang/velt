@@ -1,0 +1,51 @@
+// One object converted through `unknown` or `any` to two record types (#4809): each is a view of
+// the one object, laid out as its own type, so a write through one is read through the other.
+// Both conversions shared the first view, read and freed as the second type's layout.
+
+function numbers(g: { a: number; s: string }): void {
+  const rs = g as unknown as Record<string, number | string>;
+  const r = g as unknown as Record<string, number>;
+  console.log(rs["s"], r["a"]);
+  rs["a"] = 5;
+  console.log(g.a, r["a"], rs["a"]);
+  // The same type again is the same view.
+  const r2 = g as unknown as Record<string, number>;
+  console.log(r2 === r, Object.keys(rs).join(","));
+}
+
+function anyValues(g: { a: number; s: string }): void {
+  const ra = g as any as Record<string, any>;
+  const r = g as unknown as Record<string, number>;
+  ra["a"] = 7;
+  console.log(g.a, r["a"], typeof r["a"], ra["s"]);
+}
+
+function recordSource(): void {
+  const h: Record<string, number | string> = { a: 1, s: "x" };
+  const hn = h as unknown as Record<string, number | string>;
+  const ha = h as any as Record<string, any>;
+  ha["a"] = "x1";
+  console.log(h["a"], typeof hn["a"], ha["s"]);
+}
+
+// Whole-record reads rebuild each view's own entries, laid out as its own type.
+function wholeReads(): void {
+  const g = { a: 1, b: 2 };
+  const rs = g as unknown as Record<string, number | string>;
+  const r = g as unknown as Record<string, number>;
+  console.log(Object.values(r).join(","), JSON.stringify(rs));
+  console.log(Object.values(rs).join(","), JSON.stringify(r));
+  const ra = g as any as Record<string, any>;
+  console.log(Object.entries(ra).join(";"), Object.values(r).join(","));
+}
+
+function main(): void {
+  const g = { a: 1, s: "str" };
+  numbers(g);
+  anyValues(g);
+  console.log(g.a, g.s);
+  recordSource();
+  wholeReads();
+}
+
+main();

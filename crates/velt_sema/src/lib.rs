@@ -129,6 +129,7 @@ mod kept_consts;
 mod kept_reload;
 mod key_groups;
 mod known;
+mod known_locks;
 mod known_weak;
 mod layout_merge;
 mod linked;
@@ -151,6 +152,7 @@ mod object_views;
 mod object_widen;
 mod options;
 mod overload_adapter;
+mod overload_erasure;
 mod overloads;
 mod ownership;
 mod par;
@@ -168,6 +170,7 @@ mod rest_tuples;
 mod rounds;
 mod script_locals;
 mod script_tdz;
+mod solved_matches;
 mod source_module;
 mod source_scans;
 mod std_load;
@@ -665,7 +668,7 @@ fn check_renaming(
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
-            overloads::report_misfits(&mut cx.diags, &o.sig_spans);
+            overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
             overload_adapter::check_identity(&mut cx, &o.adapted);
         }
         std_load::report_added(&mut cx);

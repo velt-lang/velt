@@ -116,7 +116,10 @@ impl FnCx<'_, '_> {
         if self.cx.ty.opt_payload(fty).is_none() {
             return false;
         }
+        // A generic function too: an optional generic method (`wrapAction?<A>(a: A): A`) is
+        // such a field.
         matches!(self.cx.ty.kind(p), TyKind::FnPtr { .. })
+            || self.cx.generic_sig(p).is_some()
             || matches!(
                 self.cx.dynamic(p),
                 Some(crate::any::Dynamic::Function | crate::any::Dynamic::Any)

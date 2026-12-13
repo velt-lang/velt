@@ -88,6 +88,20 @@ impl FnLower<'_, '_> {
         _ = hooks::array_view_put(self, c, arr, ty::U64::arg(tyn), view).emit(self);
     }
 
+    /// The entry of type number `tyn` of the object keyed `obj` goes, if it is the record view
+    /// `view` (record_view.rs).
+    pub(in crate::lower) fn record_view_remove(
+        &mut self,
+        obj: Operand,
+        tyn: Operand,
+        view: Operand,
+    ) {
+        let (obj, view) = (self.as_usize(obj), self.as_usize(view));
+        let (obj, view) = (ty::USize::arg(obj), ty::USize::arg(view));
+        let tyn = ty::U64::arg(tyn);
+        _ = hooks::record_view_remove(self, Construct::View, obj, tyn, view).emit(self);
+    }
+
     /// The entry of type number `ty` of the array whose data is `arr` goes, if its box holds
     /// the view object `object` (untagged).
     pub(in crate::lower) fn array_view_remove(
