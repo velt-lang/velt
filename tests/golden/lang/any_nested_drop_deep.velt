@@ -1,0 +1,38 @@
+// A value nested a million deep through `any` drops without overflowing the stack (#4822): an
+// interface value's drop is bracketed like a class's self field (velt_vir drop_depth.rs), so
+// past the depth the rest goes to std's drop queue. Arrays (which overflowed), object literals
+// (bracketed as boxed object types already) and the two mixed, each held by a module constant
+// and dropped when the program ends.
+function arrays(n: number): any {
+  let v: any = [];
+  for (let i = 0; i < n; i++) {
+    v = [v];
+  }
+  return v;
+}
+
+function objects(n: number): any {
+  let v: any = { end: true };
+  for (let i = 0; i < n; i++) {
+    v = { next: v };
+  }
+  return v;
+}
+
+function mixed(n: number): any {
+  let v: any = [];
+  for (let i = 0; i < n; i++) {
+    v = i % 2 === 0 ? [v] : { next: v };
+  }
+  return v;
+}
+
+
+// Held by module constants, dropped when the program ends (as the issue's program does).
+const a = arrays(1000000);
+const o = objects(1000000);
+const m = mixed(1000000);
+console.log("arrays");
+console.log("objects");
+console.log("mixed");
+console.log("done");

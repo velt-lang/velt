@@ -15,6 +15,7 @@
 //! | ObjDrop   | `(obj: ptr)`                       | drop a class object's fields and free it |
 //! | ObjDropDisposed | `(obj: ptr)`                 | the same without its `[Symbol.dispose]()` hook, which ran already (`using`) |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
+//! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
 //! | ObjFormat | `(buf: ptr, obj: ptr, depth: u32)` | append `Name { field: value, … }`        |
 //! | ObjToString | `(buf: ptr, obj: ptr, default: bool) -> bool` | append `String(obj)` through the class's `valueOf()` (hint `"default"`) or `toString()`; false: nothing written (hooks.rs) |
@@ -38,6 +39,7 @@
 //! their vtable (slots -1/-2/-3/-6, glue/vtable.rs), so a `Dog` held as an `Animal` releases
 //! the whole `Dog`.
 
+mod any_array_drop;
 mod clone;
 mod demand;
 mod dispose_keeps;
@@ -116,6 +118,8 @@ pub(crate) enum Glue {
     /// `(obj)`: `ObjDrop` without the dispose hook, which a `using` cleanup called (drop.rs).
     ObjDropDisposed,
     QueuedDrop,
+    /// `(b)`: the `any[]` box `b`, its last reference, dropped in a loop (any_array_drop.rs).
+    AnyArrayLoop,
     ObjClone,
     ObjFormat,
     /// `(buf, obj, default) -> wrote`: `String(obj)` of a class with a `toString()` or a
@@ -236,6 +240,7 @@ impl Glue {
             Glue::ObjDrop => "objdrop",
             Glue::ObjDropDisposed => "objdropdisposed",
             Glue::QueuedDrop => "queueddrop",
+            Glue::AnyArrayLoop => "anyarrayloop",
             Glue::ObjClone => "objclone",
             Glue::ObjFormat => "objformat",
             Glue::ObjToString => "objtostring",
@@ -302,6 +307,7 @@ impl Glue {
             | Glue::ObjDrop
             | Glue::ObjDropDisposed
             | Glue::QueuedDrop
+            | Glue::AnyArrayLoop
             | Glue::DynDrop
             | Glue::Transfer
             | Glue::TransferRoot
@@ -379,6 +385,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
+            Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
             Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], a(2), ty),
@@ -446,7 +453,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::FromAny => lw.glue_from_any_body(args[0], args[1], ty),
         }
         let sym = format!("_G{}_{}", g.name(), lw.cx.type_symbol(ty));
-        lw.finish(sym, params, ret)
+        let mut f = lw.finish(sym, params, ret);
+        // Out of line, so the drop glue that calls it inlines as it did without it.
+        if matches!(g, Glue::AnyArrayLoop) {
+            f.inline = vir::Inline::Never;
+        }
+        f
     }
 
     /// `*p` for a glue pointer param `p` to a value of concrete type `ty`.
