@@ -26,7 +26,7 @@ checked byte for byte at N = 10 and, against the Rust output, at N = 21.
 Timings are in [../RESULTS.md](../RESULTS.md).
 
 - **Per-node allocation.** `main` allocates and frees 2^(d+1) nodes one by one through the
-  runtime's mimalloc (`velt_rt_alloc` / `velt_rt_free` call `mi_malloc` / `mi_free` directly).
+  runtime's mimalloc (`velt_heap_alloc` / `velt_heap_free` call `mi_malloc` / `mi_free` directly).
   `bottomUpTree` compiles to the same instructions as Rust's `bottom_up_tree` apart from the
   allocator call, and `main` uses less CPU than Rust's `Box` + mimalloc version
   (`binary-trees_box`). Against Rust #5, whose bumpalo arena turns each allocation into a pointer

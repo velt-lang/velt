@@ -83,7 +83,7 @@ fn violations(vir: &str) -> (usize, Vec<String>) {
 }
 
 /// The locals of a function `body` that only ever hold an object the function allocated
-/// (`_b = ptradd _a, 8_i64` after `_a = call … velt_rt_alloc(…)`, copies of such a local) or
+/// (`_b = ptradd _a, 8_i64` after `_a = call … velt_heap_alloc(…)`, copies of such a local) or
 /// null: its count is the function's own.
 fn own_objects<'a>(body: &[&'a str]) -> HashSet<&'a str> {
     let mut sources: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -95,7 +95,7 @@ fn own_objects<'a>(body: &[&'a str]) -> HashSet<&'a str> {
         if !dst.starts_with('_') || dst.contains(' ') {
             continue;
         }
-        if rhs.contains("velt_rt_alloc(") {
+        if rhs.contains("velt_heap_alloc(") {
             allocated.insert(dst);
         }
         sources.entry(dst).or_default().push(rhs);
@@ -147,7 +147,7 @@ fn own_objects_are_not_violations() {
 fn#1 internal f_Z1(ptr) -> unit {
   bb0:
     _2 = 0_ptr
-    _3 = call extern#0 velt_rt_alloc(32_u64, 8_u64) -> bb1
+    _3 = call extern#0 velt_heap_alloc(32_u64, 8_u64) -> bb1
   bb1:
     _4 = ptradd _3, 8_i64
     _2 = _4

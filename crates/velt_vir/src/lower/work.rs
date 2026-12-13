@@ -67,7 +67,7 @@ pub(super) enum Work {
     /// it calls their code directly (frozen.rs `KnownFn`).
     Frozen(DefId, Vec<TyId>, u64, Option<SrcLoc>, Vec<KnownFn>),
     /// `(arr: ptr, stride: u64, align: u64)`: grow an array's buffer (amortized doubling;
-    /// `velt_rt_realloc` refuses a buffer past the array length limit).
+    /// `velt_heap_realloc` refuses a buffer past the array length limit).
     ArrayGrow,
     /// `()`: the panic of an array that would grow past `MAX_ARRAY_LEN` (never returns, so its
     /// calls stay cold and small).

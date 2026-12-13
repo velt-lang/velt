@@ -1,7 +1,7 @@
 //! Scalar replacement of heap objects that never escape their function (issue #533).
 //!
-//! `new Vec2(x, y)` allocates a class object with `velt_rt_alloc`, zero-fills it and writes
-//! its fields; dropping the last owner calls `velt_rt_free`. When inlining has put an
+//! `new Vec2(x, y)` allocates a class object with `velt_heap_alloc`, zero-fills it and writes
+//! its fields; dropping the last owner calls `velt_heap_free`. When inlining has put an
 //! object's whole life into one function (`p = p.add(v.scale(k))` with small methods), the
 //! heap is not observable: nothing else ever sees the pointer. This pass then keeps the object
 //! in an aggregate local (which `sroa` splits into registers right after) and removes the
@@ -11,14 +11,14 @@
 //! **Webs.** Pointer locals connected by copies (`a = b`) and constant offsets (`a = b + 8`) form
 //! a *web*; the objects a web holds are the ones its allocations created. A web is replaced only
 //! when every mention of its locals is one of:
-//! - `w = velt_rt_alloc(size, align)`, `w = null`, `w = v` or `w = v + c` (`v` in the same web);
+//! - `w = velt_heap_alloc(size, align)`, `w = null`, `w = v` or `w = v + c` (`v` in the same web);
 //! - a place through the pointer, `(*w as Obj)…`, read or written (as the object aggregate `Obj`
 //!   or one laid out as it, `Uint8Array` read as its base `BufferView`, at one offset in the
 //!   block, with constant sizes matching it);
 //! - for a counted object (the block is a `u64` count, then the object, #1718): `(*h as u64)`
 //!   with `h` at the start of the block, read or written whole (a retain, a release, the count's
-//!   flag bits tested), and `velt_rt_free(h, 8 + size(Obj), align)`;
-//! - `memset w, 0, size(Obj)` (the zero fill of `new`), `velt_rt_free(w, size, align)`;
+//!   flag bits tested), and `velt_heap_free(h, 8 + size(Obj), align)`;
+//! - `memset w, 0, size(Obj)` (the zero fill of `new`), `velt_heap_free(w, size, align)`;
 //! - `w == null` / `w != null` (drop guards; the pointer stays as a non-null token).
 //!
 //! So the pointer is never stored in memory, passed to a call, returned, compared with another
@@ -78,9 +78,9 @@ use velt_vir::vir::{AggLayout, ExternId, Function, Local, Program, Ty};
 /// The runtime allocator's externs, as lowering declares them (rt_abi.md).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Allocator {
-    /// `velt_rt_alloc(size: u64, align: u64) -> ptr`.
+    /// `velt_heap_alloc(size: u64, align: u64) -> ptr`.
     pub alloc: ExternId,
-    /// `velt_rt_free(p: ptr, size: u64, align: u64)`.
+    /// `velt_heap_free(p: ptr, size: u64, align: u64)`.
     pub free: ExternId,
 }
 
@@ -95,8 +95,8 @@ impl Allocator {
                 .map(|i| ExternId(i as u32))
         };
         Some(Allocator {
-            alloc: find("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr)?,
-            free: find("velt_rt_free", &[Ty::Ptr, Ty::U64, Ty::U64], Ty::Unit)?,
+            alloc: find("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr)?,
+            free: find("velt_heap_free", &[Ty::Ptr, Ty::U64, Ty::U64], Ty::Unit)?,
         })
     }
 }

@@ -82,7 +82,7 @@ fn string_core(symbol: &str) -> bool {
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 2] = ["velt_rt_alloc", "velt_rt_realloc"];
+const NO_FREE: [&str; 2] = ["velt_heap_alloc", "velt_heap_realloc"];
 
 /// Whether a call of each callee may free a counted object.
 pub(crate) struct Frees {
@@ -95,7 +95,7 @@ pub(crate) struct Frees {
     externs: Vec<bool>,
     /// Per function: drop glue that releases one counted pointer (glue.rs).
     glue: Vec<bool>,
-    /// `velt_rt_free`, which frees a counted object's block through its count pointer.
+    /// `velt_heap_free`, which frees a counted object's block through its count pointer.
     free: Option<ExternId>,
     /// Whether the program catches panics (it has cleanup pads, vir.rs invariant 14): what a
     /// path that never returns left in memory is read again.
@@ -175,7 +175,7 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
         externs,
         glue: program.funcs.iter().map(glue::release_glue).collect(),
         free: (program.externs.iter())
-            .position(|e| e.symbol == "velt_rt_free")
+            .position(|e| e.symbol == "velt_heap_free")
             .map(|i| ExternId(i as u32)),
         catches: (program.externs.iter()).any(|e| velt_vir::eh::is_resume(&e.symbol)),
     };

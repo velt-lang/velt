@@ -13,11 +13,9 @@ macro_rules! with_drop_hooks {
             $($rows)*
             /// A bracketed drop past the depth limit: `(value, glue)`, dropped by `glue` when the
             /// outermost drop ends.
-            drop_queue => lang_hooks_drop_queue, "dropQueue", sig((usize, usize) -> void), lowered,
-                replaces("velt_rt_drop_queue");
+            drop_queue => lang_hooks_drop_queue, "dropQueue", sig((usize, usize) -> void), lowered;
             /// The outermost bracketed drop's end with a value queued: drops the queue.
-            drop_drain => lang_hooks_drop_queue, "dropDrain", sig(() -> void), lowered,
-                replaces("velt_rt_drop_drain");
+            drop_drain => lang_hooks_drop_queue, "dropDrain", sig(() -> void), lowered;
         }
     };
 }

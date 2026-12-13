@@ -106,7 +106,7 @@ fn the_name_is_a_c_identifier_nothing_else_claims() {
     for (name, why) in [
         ("1abc", "a C identifier"),
         ("a-b", "a C identifier"),
-        ("velt_rt_alloc", "the Velt runtime's"),
+        ("velt_heap_alloc", "the Velt runtime's"),
         ("__x", "C reserves"),
         ("_Thing", "C reserves"),
         ("main", "the program's entry"),

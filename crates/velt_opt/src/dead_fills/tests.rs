@@ -19,7 +19,7 @@ struct GarbageHeap;
 impl crate::interp::Host for GarbageHeap {
     fn call(&mut self, ext: &ExternFn, args: &[u64], mem: &mut Memory) -> Result<u64, Trap> {
         match ext.symbol.as_str() {
-            "velt_rt_alloc" => {
+            "velt_heap_alloc" => {
                 let p = mem.alloc_heap(args[0], args[1])?;
                 mem.write(p, &vec![0xA5; args[0] as usize])?;
                 Ok(p)
@@ -50,8 +50,8 @@ struct Env {
 
 fn env() -> Env {
     let mut pb = ProgramBuilder::new();
-    let alloc = pb.ext("velt_rt_alloc", &[U64, U64], Ptr, false);
-    pb.ext("velt_rt_free", &[Ptr, U64, U64], Unit, false);
+    let alloc = pb.ext("velt_heap_alloc", &[U64, U64], Ptr, false);
+    pb.ext("velt_heap_free", &[Ptr, U64, U64], Unit, false);
     let keep = pb.ext("keep", &[Ptr], Unit, false);
     let tick = pb.ext("tick", &[], Unit, false);
     let flag = pb.ext("flag", &[], Bool, false);

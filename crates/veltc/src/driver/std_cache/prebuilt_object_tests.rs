@@ -75,8 +75,8 @@ fn program(funcs: Vec<vir::Function>, externs: &[&str], statics: Vec<StaticData>
 /// takes its address; one only listed is not.
 #[test]
 fn an_extern_of_shared_state_is_refused() {
-    for symbol in ["velt_rt_module_state", "velt_tls_get_i64"] {
-        let externs = ["velt_rt_alloc", symbol];
+    for symbol in ["velt_module_state", "velt_tls_get_i64"] {
+        let externs = ["velt_heap_alloc", symbol];
         let calls = program(vec![body("_V3stdN1f", call(1))], &externs, vec![]);
         let err =
             shares_nothing(&calls, &HashSet::new(), &HashSet::new(), &HashMap::new()).unwrap_err();
@@ -142,7 +142,7 @@ fn the_blocks_of_module_state_are_one_module_s_own() {
     let own = velt_common::std_hooks::prebuilt::private("lang_hooks_module_blocks");
     assert_eq!(holds_no_module_state(&code(), own, false), Ok(()));
     for entry in ["velt_hook_module_state", "velt_hook_module_drop"] {
-        let externs = ["velt_rt_alloc", entry];
+        let externs = ["velt_heap_alloc", entry];
         let calls = || program(vec![body("_V3stdN1f", call(1))], &externs, vec![]);
         for private in [&[][..], own] {
             let err = holds_no_module_state(&calls(), private, false).unwrap_err();
@@ -494,7 +494,7 @@ fn an_object_allocates_as_its_kind_says() {
             .unwrap_or_else(|e| panic!("{heap:?}: {e}"));
         let u = undefined(&built.object);
         let calls = |names: &[&str]| u.iter().any(|s| names.contains(&s.as_str()));
-        let runtime = calls(&["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"]);
+        let runtime = calls(&["velt_heap_alloc", "velt_heap_realloc", "velt_heap_free"]);
         let mimalloc = calls(&["mi_malloc", "mi_realloc", "mi_free"]);
         assert!(!runtime, "{heap:?}: {u:?}");
         assert!(mimalloc, "{heap:?}: {u:?}");

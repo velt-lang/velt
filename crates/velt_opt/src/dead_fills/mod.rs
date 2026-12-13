@@ -1,7 +1,7 @@
 //! Dropping the zero fill of new objects whose fields are all written before anything can read
 //! them (issue #560).
 //!
-//! `new C(...)` lowers to `velt_rt_alloc`, a `memset` of the object to zero, the class header
+//! `new C(...)` lowers to `velt_heap_alloc`, a `memset` of the object to zero, the class header
 //! and the constructor's field stores. When the object stays on the heap (it escapes, so
 //! `heap_sroa` keeps it), the fill is usually dead: the constructor writes every field before
 //! anything reads one. LLVM keeps it when the stores come after calls or in other blocks.

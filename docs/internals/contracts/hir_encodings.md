@@ -1225,7 +1225,7 @@ a method, which sema rejects too.
 or in std, has no slot: it is a `GlobalDef` with `is_slot: false` and that `AdtLit` as `init`.
 Lowering gives it one writable 8-byte-or-smaller `StaticData` (`mutable: Some(id)`, `id` the
 `tls::stable_id` of its qualified name and value type) starting as the literal, made once, and its
-`Global` is the place of that word wherever it is used: no `velt_rt_module_state`, so no module
+`Global` is the place of that word wherever it is used: no `velt_module_state`, so no module
 lock. The references such words hold are released at exit by a function `velt_main` hands the
 runtime (rt_abi.md "Process statics").
 
@@ -1245,10 +1245,10 @@ doesn't hold, so a std global is the same definition in every program (#2943).
   modified in place. A use that takes the value (`Want::Move`) is wrapped in
   `Intrinsic::Share` by sema; moving a part out of it (`Field { base: Global(d) }` with mode
   `Move`) is a share too (lowering).
-- Lowering emits `velt_rt_module_state(&DESC, i) -> ptr` (on a native target std's hook for
+- Lowering emits `velt_module_state(&DESC, i) -> ptr` (on a native target std's hook for
   it) for each access to slot `i` (rt_abi.md "Module state") and projects slot `i` of the tuple
   behind it; `DESC` is `{ size, align, init, drop, names, rest }`, `init` the function evaluating
-  every slot's `init` in order into the zeroed block (calling `velt_rt_module_ready` after each),
+  every slot's `init` in order into the zeroed block (calling `velt_module_ready` after each),
   `drop` the tuple's drop glue, `names` the slots' names, `rest` below (null when `init` writes
   every slot). A slot is never read from its initializer's stored data (a module constant table's
   `table_read`). `velt_main` touches the state before calling `main` (sync or async), so every
@@ -1257,7 +1257,7 @@ doesn't hold, so a std global is the same definition in every program (#2943).
   `ModuleState::deferred..` (the root module is evaluated last, so they are the last ones).
   `init` stops before them; `main` holds `Intrinsic::InitSlots(from, to)` statements (no args,
   `void`) before the first statement after each run of them in the source, and lowering calls
-  the initializer of slots `from..to` there on the block (`velt_rt_module_block`). The
+  the initializer of slots `from..to` there on the block (`velt_module_block`). The
   initializer that stores the last slot reports it with `u64::MAX`. The descriptor's `rest`
   initializes slots `deferred..` for a block made for swapped-in code (rt_abi.md).
 

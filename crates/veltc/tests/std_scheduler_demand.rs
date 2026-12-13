@@ -158,7 +158,7 @@ fn module_state_takes_one_path_decided_after_the_initializers() {
     }
     let runtime = |vir: &str| {
         let helpers = vir.split("\nfn#").filter(|f| f.contains("_Gmodule_"));
-        helpers.filter(|f| f.contains("velt_rt_module_")).count()
+        helpers.filter(|f| f.contains("velt_module_")).count()
     };
     assert_eq!(
         runtime(&std),
@@ -186,7 +186,7 @@ fn state_read_by_code_only_an_initializer_reaches_takes_one_path() {
         "the executor's lock is not used:\n{std}"
     );
     let helpers = std.split("\nfn#").filter(|f| f.contains("_Gmodule_"));
-    let runtime: Vec<&str> = helpers.filter(|f| f.contains("velt_rt_module_")).collect();
+    let runtime: Vec<&str> = helpers.filter(|f| f.contains("velt_module_")).collect();
     assert!(
         runtime.is_empty(),
         "an access calls the runtime's entry:\n{}",

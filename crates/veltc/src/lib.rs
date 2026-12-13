@@ -6,7 +6,7 @@
 //! The binary (`src/main.rs`) is a thin wrapper so tests can drive everything directly.
 
 /// `velt`'s allocator, the compiler's and, for the JIT's programs, the one their blocks come from
-/// (the runtime's `velt_rt_alloc` and std's heap hooks call the same mimalloc). Declared by the
+/// (the runtime's `velt_heap_alloc` and std's heap hooks call the same mimalloc). Declared by the
 /// library, so the test binaries that drive it allocate the same way as `velt`.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

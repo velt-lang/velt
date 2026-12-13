@@ -14,9 +14,9 @@ struct HeapHost;
 impl Host for HeapHost {
     fn call(&mut self, ext: &ExternFn, args: &[u64], mem: &mut Memory) -> Result<u64, Trap> {
         match ext.symbol.as_str() {
-            "velt_rt_alloc" => mem.alloc_heap(args[0], args[1]),
-            "velt_rt_realloc" => Ok(args[0]),
-            "velt_rt_free" | "keep" => Ok(0),
+            "velt_heap_alloc" => mem.alloc_heap(args[0], args[1]),
+            "velt_heap_realloc" => Ok(args[0]),
+            "velt_heap_free" | "keep" => Ok(0),
             "num" => Ok(0.5f64.to_bits()),
             s => Err(Trap::Invalid(format!("unexpected call to {s}"))),
         }
@@ -74,9 +74,9 @@ enum Extra {
 /// `extra`, then `xs[0] + xs[1] + x`; the buffer freed.
 fn program(extra: Extra) -> Program {
     let mut pb = ProgramBuilder::new();
-    let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
+    let alloc = pb.ext("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
     let free = pb.ext(
-        "velt_rt_free",
+        "velt_heap_free",
         &[Ty::Ptr, Ty::U64, Ty::U64],
         Ty::Unit,
         false,
@@ -84,7 +84,7 @@ fn program(extra: Extra) -> Program {
     let keep = pb.ext("keep", &[Ty::Ptr], Ty::Unit, false);
     let num = pb.ext("num", &[], Ty::F64, false);
     let realloc = pb.ext(
-        "velt_rt_realloc",
+        "velt_heap_realloc",
         &[Ty::Ptr, Ty::U64, Ty::U64, Ty::U64],
         Ty::Ptr,
         false,

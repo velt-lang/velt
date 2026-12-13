@@ -224,7 +224,7 @@ impl Interp<'_> {
             }
             "velt_test_set_thrown_at" => self.throw_loc = a[0],
             "velt_test_thrown_at" => return Ok(self.throw_loc),
-            "velt_rt_alloc" => {
+            "velt_heap_alloc" => {
                 assert!(
                     a[1].is_power_of_two() && a[1] <= 8,
                     "interp: alignment {}",
@@ -232,7 +232,7 @@ impl Interp<'_> {
                 );
                 return Ok(self.heap_alloc(a[0]));
             }
-            "velt_rt_realloc" => return Ok(self.realloc(a[0], a[1], a[3])),
+            "velt_heap_realloc" => return Ok(self.realloc(a[0], a[1], a[3])),
             // The C library std's clocks call (std/lang/hooks/clock_darwin.velt, clock_linux.velt): its buffer is
             // C memory, kept for the thread's life, so not counted as a leak; the clocks read the
             // emulated time (`exec.now`, ms), the wall clock from 2023-11-14.
@@ -273,7 +273,7 @@ impl Interp<'_> {
                     (h ^ x as u64).wrapping_mul(0x100_0000_01b3)
                 }));
             }
-            "velt_rt_free" => {
+            "velt_heap_free" => {
                 assert_eq!(
                     self.allocs.get(&a[0]).copied(),
                     Some(a[1].max(1)),
@@ -322,7 +322,7 @@ impl Interp<'_> {
     }
 
     fn realloc(&mut self, p: u64, old: u64, new: u64) -> u64 {
-        // An old size of 0 allocates, as `velt_rt_realloc` does (array growth from empty).
+        // An old size of 0 allocates, as `velt_heap_realloc` does (array growth from empty).
         if old == 0 {
             return self.heap_alloc(new);
         }

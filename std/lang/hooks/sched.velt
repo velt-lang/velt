@@ -440,17 +440,17 @@ export function schedTlaAt(site: string): void {
   end.tlaAt(t.main(), site);
 }
 
-/** `velt_rt_module_state`: the module state block, to reach slot `slot` (sched_module.velt). */
+/** `velt_module_state`: the module state block, to reach slot `slot` (sched_module.velt). */
 export function schedModuleState(desc: usize, slot: u64): usize {
   return mod.state(desc, slot);
 }
 
-/** `velt_rt_module_block`: the module state block without the slot check (the root's `main`). */
+/** `velt_module_block`: the module state block without the slot check (the root's `main`). */
 export function schedModuleBlock(desc: usize): usize {
   return mod.block(desc);
 }
 
-/** `velt_rt_module_ready`: the block's slots below `n` are initialized. */
+/** `velt_module_ready`: the block's slots below `n` are initialized. */
 export function schedModuleReady(state: usize, n: u64): void {
   mod.ready(state, n);
 }

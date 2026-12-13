@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): the allocator of generated code, the C library's or mimalloc called
-// through `declare c` (#2196). Lowering emits the runtime's allocator calls (`velt_rt_alloc`,
-// `velt_rt_realloc`, `velt_rt_free`; rt_abi.md "Memory"), which the optimizer reads, and its last
+// through `declare c` (#2196). Lowering emits the runtime's allocator calls (`velt_heap_alloc`,
+// `velt_heap_realloc`, `velt_heap_free`; rt_abi.md "Memory"), which the optimizer reads, and its last
 // step makes each a call of the hook here (velt_opt `heap_calls`): an allocation of a known size
 // and every free call it inlined where they are; an array buffer of a run-time length and its
 // growth call a wrapper with the runtime function's signature and allocator attributes, which
@@ -39,7 +39,7 @@ const MAX_ARRAY_BYTES: u64 = 4503599627370495;
 const REMOVABLE_BYTES: u64 = 1048576;
 
 /**
- * `size` bytes aligned to `align` (a power of two), what `velt_rt_alloc(size, align)` gives: a
+ * `size` bytes aligned to `align` (a power of two), what `velt_heap_alloc(size, align)` gives: a
  * size of 0 takes no memory and gives `align` back, which `heapFree` of size 0 ignores.
  */
 @inline("always")
@@ -93,10 +93,10 @@ export function heapAllocZeroed(size: u64, align: u64): u64 {
 
 /**
  * The block `p` of `old` bytes (from `heapAlloc` or the runtime, with `align`) grown or shrunk to
- * `size` bytes, what `velt_rt_realloc` does: generated code reallocates only to grow an array (an
+ * `size` bytes, what `velt_heap_realloc` does: generated code reallocates only to grow an array (an
  * empty one too: an `old` of 0 allocates), so past the length limit it stops here with the
  * `RangeError` lowering's own checks report. Generated code calls it through a wrapper with
- * `velt_rt_realloc`'s signature and allocator attributes, which stays out of line (velt_opt's
+ * `velt_heap_realloc`'s signature and allocator attributes, which stays out of line (velt_opt's
  * heap_calls, rt_abi.md "Memory"); it is inlined into that wrapper.
  */
 @inline("always")
@@ -118,7 +118,7 @@ export function heapRealloc(p: u64, old: u64, align: u64, size: u64): u64 {
   return q;
 }
 
-/** Gives back the block `p` of `size` bytes, what `velt_rt_free` does: a size of 0 is none. */
+/** Gives back the block `p` of `size` bytes, what `velt_heap_free` does: a size of 0 is none. */
 @inline("always")
 export function heapFree(p: u64, size: u64, align: u64): void {
   if (size != 0) {
@@ -215,8 +215,8 @@ function digit(d: u64): string {
 }
 
 /**
- * Stops the program: an array's buffer past the length limit. As the runtime's `velt_rt_realloc`
- * does (`fatal`), with its message and exit code, and not as a panic: a `catchVeltPanic` running
+ * Stops the program: an array's buffer past the length limit. As the Rust runtime's allocator did
+ * (`fatal`), with its message and exit code, and not as a panic: a `catchVeltPanic` running
  * doesn't catch it, the message names no location, and nothing unwinds through the growth wrapper,
  * which codegen marks `nounwind` (rt_abi.md "Memory").
  */

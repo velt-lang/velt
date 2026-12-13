@@ -8,7 +8,7 @@
 # the cache warms for a program that depends on them when it is built.
 #
 # Every port of runtime code to std has its benchmark here (`bench(...)` in velt_common's
-# std_hooks.rs; its test `hook_replaces.rs` checks): debug builds run std at the speed of what this
+# std_hooks.rs; its test `hook_benches.rs` checks): debug builds run std at the speed of what this
 # list reaches. A port's release objects are keyed by the parameter attributes of the program they
 # were compiled in, so a port may have a second row in another program's shape (html_escape_jsx).
 ../../../bench/stdport/int_to_string.velt

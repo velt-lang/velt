@@ -285,7 +285,7 @@ fn borrowed_closure_literal_env_is_on_the_stack() {
         .expect("main");
     let allocs = main.blocks.iter().filter(|b| {
         matches!(&b.term, crate::vir::Terminator::Call { callee: crate::vir::Callee::Extern(e), .. }
-            if v.externs[e.0 as usize].symbol == "velt_rt_alloc")
+            if v.externs[e.0 as usize].symbol == "velt_heap_alloc")
     });
     assert_eq!(allocs.count(), 0, "{v}");
     let out = run(&p);

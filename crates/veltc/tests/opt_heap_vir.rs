@@ -39,7 +39,7 @@ fn allocations(vir: &str) -> Vec<(String, usize)> {
             std_fn = line.contains(" _V3std") || line.contains(" velt.heap.");
         } else if std_fn {
             continue;
-        } else if (line.contains("= call extern#") && line.contains(" velt_rt_alloc("))
+        } else if (line.contains("= call extern#") && line.contains(" velt_heap_alloc("))
             // A release build's allocation of a known size, through std's hook (#2196).
             || (line.contains("= call fn#") && line.contains("P4heapN9heapAlloc"))
             // One that can fail (a run-time size, or a constant above 1 MiB), through the

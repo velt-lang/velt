@@ -352,9 +352,9 @@ pub(super) fn declared(program: &vir::Program, set: &[usize]) -> Vec<usize> {
 /// (its `HOOKS`): the runtime allocator's externs, and std's `endProcess`, which a build with the
 /// checking allocator has call `heapExit` (its `exit_pair`).
 const HEAP_HOOKS: [(&str, &str); 4] = [
-    ("velt_rt_alloc", velt_common::std_hook!(heap_alloc)),
-    ("velt_rt_realloc", velt_common::std_hook!(heap_realloc)),
-    ("velt_rt_free", velt_common::std_hook!(heap_free)),
+    ("velt_heap_alloc", velt_common::std_hook!(heap_alloc)),
+    ("velt_heap_realloc", velt_common::std_hook!(heap_realloc)),
+    ("velt_heap_free", velt_common::std_hook!(heap_free)),
     (
         velt_common::std_hook!(process_exit),
         velt_common::std_hook!(heap_exit),

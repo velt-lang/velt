@@ -19,7 +19,7 @@ enum Between {
     UnknownExtern,
     /// The same after the last read.
     UnknownExternAfter,
-    /// A Velt function that frees (it calls `velt_rt_free`), before the read.
+    /// A Velt function that frees (it calls `velt_heap_free`), before the read.
     FreeingCall,
     /// A Velt function that only reads, handed `data`.
     QuietCallWithData,
@@ -80,13 +80,13 @@ fn kit() -> Kit {
     let arr = pb.agg("T[]", 24, 8, &[(Ty::Ptr, 0), (Ty::U64, 8), (Ty::U64, 16)]);
     let obj = pb.agg("Db object", 8, 8, &[(Ty::Ptr, 0)]);
     let free = pb.ext(
-        "velt_rt_free",
+        "velt_heap_free",
         &[Ty::Ptr, Ty::U64, Ty::U64],
         Ty::Unit,
         false,
     );
     let other = pb.ext("velt_test_other", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
-    let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
+    let alloc = pb.ext("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
     let panic = pb.ext("velt_test_panic", &[Ty::Ptr], Ty::Unit, true);
     let concat = pb.ext(
         "velt_hook_str_concat",

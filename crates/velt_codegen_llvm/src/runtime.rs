@@ -254,11 +254,11 @@ pub(crate) use velt_vir::math::{effects, Effects};
 /// - `heapAlloc` sends a constant size above its bound to a function of its own, out of line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Allocator {
-    /// `velt_rt_alloc(size: u64, align: u64) -> ptr`
+    /// `velt_heap_alloc(size: u64, align: u64) -> ptr`
     Alloc,
-    /// `velt_rt_realloc(p: ptr, old_size: u64, align: u64, new_size: u64) -> ptr`
+    /// `velt_heap_realloc(p: ptr, old_size: u64, align: u64, new_size: u64) -> ptr`
     Realloc,
-    /// `velt_rt_free(p: ptr, size: u64, align: u64)`
+    /// `velt_heap_free(p: ptr, size: u64, align: u64)`
     Free,
     /// velt_opt's `velt.heap.alloc(size: u64, align: u64) -> ptr`: not an allocator to LLVM
     /// (the type's docs).
@@ -281,7 +281,7 @@ pub(crate) enum Allocator {
 
 /// `"alloc-family"` of the runtime's three functions and velt_opt's wrappers (a block is freed
 /// by the same family).
-const ALLOC_FAMILY: &str = "\"alloc-family\"=\"velt_rt_alloc\"";
+const ALLOC_FAMILY: &str = "\"alloc-family\"=\"velt_heap_alloc\"";
 
 /// `"alloc-family"` of mimalloc's functions: another family than the wrappers', so that a block
 /// of a run-time size, which the wrapper allocates and `mi_free` frees, is never a pair LLVM can
@@ -295,12 +295,12 @@ impl Allocator {
         let (kind, want_params, want_ret): (_, &[Ty], _) = match symbol {
             // velt_opt's wrappers of std's hooks are these functions where a release build
             // allocates through mimalloc (velt_opt's heap_calls), with the same contract.
-            "velt_rt_alloc" => (Allocator::Alloc, &[U64, U64], Ptr),
+            "velt_heap_alloc" => (Allocator::Alloc, &[U64, U64], Ptr),
             velt_vir::heap::ALLOC_WRAPPER => (Allocator::AllocWrapper, &[U64, U64], Ptr),
-            "velt_rt_realloc" | velt_vir::heap::REALLOC_WRAPPER => {
+            "velt_heap_realloc" | velt_vir::heap::REALLOC_WRAPPER => {
                 (Allocator::Realloc, &[Ptr, U64, U64, U64], Ptr)
             }
-            "velt_rt_free" => (Allocator::Free, &[Ptr, U64, U64], Unit),
+            "velt_heap_free" => (Allocator::Free, &[Ptr, U64, U64], Unit),
             "mi_malloc" => (Allocator::MiMalloc, &[U64], Ptr),
             "mi_malloc_aligned" => (Allocator::MiMallocAligned, &[U64, U64], Ptr),
             "mi_zalloc" => (Allocator::MiZalloc, &[U64], Ptr),
@@ -421,15 +421,15 @@ mod tests {
             }
         }
         assert_eq!(
-            Allocator::of("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr),
+            Allocator::of("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr),
             Some(Allocator::Alloc)
         );
         assert_eq!(
-            Allocator::of("velt_rt_free", &[Ty::Ptr, Ty::U64, Ty::U64], Ty::Unit),
+            Allocator::of("velt_heap_free", &[Ty::Ptr, Ty::U64, Ty::U64], Ty::Unit),
             Some(Allocator::Free)
         );
         // A different signature is not the runtime allocator.
-        assert_eq!(Allocator::of("velt_rt_alloc", &[Ty::U64], Ty::Ptr), None);
+        assert_eq!(Allocator::of("velt_heap_alloc", &[Ty::U64], Ty::Ptr), None);
         // mimalloc's functions are allocators to LLVM, of the runtime's family (the type's docs).
         let mi = Allocator::of("mi_malloc", &[Ty::U64], Ty::Ptr);
         assert_eq!(mi, Some(Allocator::MiMalloc));

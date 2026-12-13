@@ -100,7 +100,7 @@ fn main_passes_the_table_without_making_an_array() {
     );
     // The table's 4 words would be a 16-byte block.
     assert!(
-        !body.contains("velt_rt_alloc(16_u64, 4_u64)"),
+        !body.contains("velt_heap_alloc(16_u64, 4_u64)"),
         "the table is evaluated to a new array:\n{body}"
     );
 }

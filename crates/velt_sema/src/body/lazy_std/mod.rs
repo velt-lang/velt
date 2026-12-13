@@ -555,7 +555,7 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
 }
 
 /// The hooks of module state in a program without the executor (module_blocks.velt): lowering
-/// calls them in place of the runtime's `velt_rt_module_state`, `_block` and `_ready`, and at the
+/// calls them in place of the runtime's `velt_module_state`, `_block` and `_ready`, and at the
 /// end of `velt_main` (#2196 9c).
 const MODULE_HOOKS: &[&str] = &[
     velt_common::std_hook!(module_state),

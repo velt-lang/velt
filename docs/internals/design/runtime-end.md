@@ -41,7 +41,7 @@ Besides `main` and the debug runtime's marker `VELT_RT_DEBUG_BUILD` (below), on 
 | Exit | `velt_rt_exit` | gone with M3a: std's `endProcess` (`lang/hooks/exit.velt`) | done |
 | Strings | `velt_rt_str_concat`, `_append`, `_clone`, `_own`, `_drop` | velt_vir, velt_opt, velt_codegen_cl and velt_codegen_llvm (inline fast paths of `concat` and `drop`), veltc; std: `_own` in `lang/hooks/panic.velt`, `lang/string/byte_slice.velt`, `case_out.velt` | K: S3, S4 ([string-core.md](string-core.md); #4358, #4392, #4512) |
 | The builder | `velt_rt_strbuf_new`, `_adopt`, `_commit`, `_push_str`, `_push_bytes`, `_push_words`, `_push_u8s`, `_push_bool`, `_push_byte`, `_finish`, `_drop` | velt_vir, velt_opt, velt_sema (`_push_words`), veltc; std: about 24 files that build text (JSON, `lang/bytes/*`, inspect, number text) | K: S2 with S4 |
-| Memory | `velt_rt_alloc`, `velt_rt_realloc`, `velt_rt_free` | velt_vir, velt_opt (`heap_calls` makes release builds call std's `lang/hooks/heap.velt`), velt_codegen_llvm (allocator attributes), velt_sema, veltc (`driver/heap_hooks.rs`) | L |
+| Memory | `velt_heap_alloc`, `velt_heap_realloc`, `velt_heap_free` | velt_vir, velt_opt (`heap_calls` makes release builds call std's `lang/hooks/heap.velt`), velt_codegen_llvm (allocator attributes), velt_sema, veltc (`driver/heap_hooks.rs`) | L |
 | Entry | none (`velt_rt_start` and `main` gone with M3b) | | done |
 
 Gone since this note was first written (57 then): the output, the latch and shared promises,
@@ -84,19 +84,21 @@ which the toolchain ships beside its runtime library.
 
 ### Names that keep the prefix
 
-Some names start with `velt_rt_` without being runtime symbols:
-- the externs lowering emits that a std hook replaces on every target, and the deleted-hook
-  lists of velt_common `std_hooks/deleted.rs` (M5 step 4d);
-- `velt_rt_module_state` and `velt_rt_module_block`, which lowering emits for WebAssembly until
-  the executor in Velt takes them (#3905).
+Some names start with `velt_rt_` without being runtime symbols: the externs lowering emits
+that a std hook replaces on every target (the futures' and tasks' `velt_rt_fut_*`,
+`velt_rt_spawn*`, `velt_rt_all*`, …). The hook table keeps no record of the externs its hooks
+replaced (M5 step 4e).
 
 M5's renames gave the others names of their own: the std functions written in Velt that kept
 the name of the extern they replaced are camelCase (`velt_rt_child_spawn` is `childSpawn`,
 `velt_rt_tcp_listen` `tcpListen`), the backends' intrinsics `velt_rt_math_*` are `velt_math_*`,
 and the externs only the executor in Velt serves (`velt_rt_timer_*`, `velt_rt_latch_*`,
 `velt_rt_keep_alive_*`, `velt_rt_microtask`, `velt_rt_task_id`, `velt_rt_uncaught_now`, through
-velt_common's `SCHED_EXTERNS`) are `velt_sched_*`. The rest follow, so that a `velt_rt_` name
-always means a runtime symbol until none is left.
+velt_common's `SCHED_EXTERNS`) are `velt_sched_*`, the allocator's calls `velt_rt_alloc`,
+`velt_rt_realloc` and `velt_rt_free` are `velt_heap_alloc`, `velt_heap_realloc` and
+`velt_heap_free`, and a module's state `velt_rt_module_state`, `velt_rt_module_block` and
+`velt_rt_module_ready` is `velt_module_state`, `velt_module_block` and `velt_module_ready`
+(rt_abi.md "Memory", "Module state").
 
 ## Design
 

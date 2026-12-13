@@ -65,9 +65,9 @@ impl Rt {
             (op.symbol(), params.to_vec(), ret, false)
         };
         match self {
-            Rt::Alloc => ("velt_rt_alloc", vec![U64, U64], Ptr, false),
-            Rt::Realloc => ("velt_rt_realloc", vec![Ptr, U64, U64, U64], Ptr, false),
-            Rt::Free => ("velt_rt_free", vec![Ptr, U64, U64], Unit, false),
+            Rt::Alloc => ("velt_heap_alloc", vec![U64, U64], Ptr, false),
+            Rt::Realloc => ("velt_heap_realloc", vec![Ptr, U64, U64, U64], Ptr, false),
+            Rt::Free => ("velt_heap_free", vec![Ptr, U64, U64], Unit, false),
             Rt::Sqrt => math(MathOp::Sqrt),
             Rt::Floor => math(MathOp::Floor),
             Rt::Ceil => math(MathOp::Ceil),

@@ -23,7 +23,7 @@ impl crate::interp::Host for Host {
     fn call(&mut self, ext: &ExternFn, args: &[u64], mem: &mut Memory) -> Result<u64, Trap> {
         match ext.symbol.as_str() {
             // The runtime's entry, or module_blocks.velt's in its prebuilt object.
-            "velt_rt_module_state" | "velt_hook_module_state" => {
+            "velt_module_state" | "velt_hook_module_state" => {
                 self.lookups += 1;
                 if args[1] >= self.ready {
                     return Err(Trap::NoReturn("ReferenceError".into()));
@@ -64,7 +64,7 @@ struct Env {
 
 fn env() -> Env {
     let mut pb = ProgramBuilder::new();
-    let state = pb.ext("velt_rt_module_state", &[Ptr, U64], Ptr, false);
+    let state = pb.ext("velt_module_state", &[Ptr, U64], Ptr, false);
     let block_on = pb.ext("velt_rt_block_on", &[Ptr, Ptr], Unit, false);
     let desc = pb.stat(&[0; 48], 8);
     Env {
@@ -76,7 +76,7 @@ fn env() -> Env {
 }
 
 impl Env {
-    /// `p = velt_rt_module_state(&desc, slot)`; returns the block after the call.
+    /// `p = velt_module_state(&desc, slot)`; returns the block after the call.
     fn lookup(&self, fb: &mut FuncBuilder, b: BlockId, slot: i128, p: Local) -> BlockId {
         let args = vec![
             Operand::Const(Const::Static(self.desc), Ptr),
@@ -234,7 +234,7 @@ fn a_function_that_hands_the_lock_to_the_tasks_is_left_alone() {
 /// `for (i = 0; i < n; i++) s[slot] += i; return s[slot]` on a native target: each access calls
 /// std's hook (module_blocks.velt `moduleState`, #2196 9c) with the descriptor cast to an integer,
 /// as lowering's `desc_arg` passes it, and casts the block it returns back. The hook asks the
-/// host's `velt_rt_module_state` (counted), so fewer hook calls show as fewer lookups. `main` is
+/// host's `velt_module_state` (counted), so fewer hook calls show as fewer lookups. `main` is
 /// the program's first function, as `optimized` expects.
 fn hooked_loop_program(slot: i128) -> Program {
     looked_up_loop_program(slot, None)

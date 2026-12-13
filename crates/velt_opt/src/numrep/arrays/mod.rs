@@ -4,9 +4,9 @@
 //! - **Groups**: after `sroa`, a local array is three locals (data pointer, length, capacity)
 //!   and its elements are reached through the data pointer. A group is the pointers connected
 //!   by copies and `ptradd`, and it qualifies when nothing else can reach its memory: every
-//!   pointer is set from null, from `velt_rt_alloc`, from `velt_rt_realloc` of the group, a
+//!   pointer is set from null, from `velt_heap_alloc`, from `velt_heap_realloc` of the group, a
 //!   copy or a `ptradd` of the group; and is only copied within the group, offset, compared,
-//!   handed to `velt_rt_realloc` / `velt_rt_free`, or dereferenced as one element type (`f64`,
+//!   handed to `velt_heap_realloc` / `velt_heap_free`, or dereferenced as one element type (`f64`,
 //!   or `i64` once retyped). Every element the program reads was then stored by a statement
 //!   of the function (a read past the length is bounds-checked, never a read of fresh memory).
 //! - **Facts**: an element is any value some store writes. The facts are a fixpoint: loads
@@ -39,9 +39,9 @@ use crate::srclocs::{push_stmt, rewrite_stmts};
 use crate::visit::{stmt_operands_mut, term_operands_mut};
 
 /// The allocator's entry points (rt_abi.md).
-const ALLOC: &str = "velt_rt_alloc";
-const REALLOC: &str = "velt_rt_realloc";
-const FREE: &str = "velt_rt_free";
+const ALLOC: &str = "velt_heap_alloc";
+const REALLOC: &str = "velt_heap_realloc";
+const FREE: &str = "velt_heap_free";
 
 /// Fixpoint rounds before giving up on a group's facts.
 const MAX_ROUNDS: usize = 8;
