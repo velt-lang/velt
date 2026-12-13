@@ -60,9 +60,9 @@ pub struct Summaries {
     /// What the `try`s with a `catch` in each of the unit's functions throw: the program may
     /// make it more (`throws::std_callers`), and the function is then checked again ([`glue`]).
     pub(crate) caught: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
-    /// The unit's functions whose bodies are checked as they are because a program may have
-    /// `Proxy`, as std's stage has it: checked again for a program that doesn't load it
-    /// ([`glue`]).
+    /// The unit's functions whose bodies asked whether the program has `Proxy`: std's stage
+    /// checks most as a program that doesn't load it has them (`FnCx::uses_proxy`), and a
+    /// program whose answer differs checks them again ([`glue`]).
     pub(crate) proxy_bodies: rustc_hash::FxHashSet<crate::hir::DefId>,
     /// The unit's code that reads, calls or writes a member of an `any` (`AnyDefs::members`,
     /// `lazy_std`'s walk).

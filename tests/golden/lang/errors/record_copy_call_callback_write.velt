@@ -1,0 +1,19 @@
+// A record copy passed to a parameter the callee only reads is still a copy the program can
+// tell from the original when a callback the call runs writes the original through `any`
+// (Node prints name=b: one record).
+interface Meta {
+  name?: string;
+  [key: string]: string | undefined;
+}
+const ctx: any = { metas: [] };
+function ser(obj: Record<string, string | boolean | undefined>, before: () => void): string {
+  before();
+  return Object.entries(obj)
+    .map(([k, v]) => `${k}=${String(v)}`)
+    .join(" ");
+}
+const m: Meta = { name: "a" };
+ctx.metas.push(m);
+console.log(ser(m, () => {
+  ctx.metas[0].name = "b";
+}));
