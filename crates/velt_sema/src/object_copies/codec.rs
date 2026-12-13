@@ -31,5 +31,6 @@ crate::units::codec::enums! {
         6 => FromDynamic,
         7 => Dynamic(f0),
         8 => Key,
+        9 => InAny,
     }
 }

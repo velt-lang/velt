@@ -37,6 +37,12 @@ impl FnCx<'_, '_> {
         }
         names.sort_unstable();
         names.dedup();
+        // A key known only at run time may be any name the value has: a value converted to `t`
+        // by copying its fields lacks the original's others, which Node would find
+        // (object_copies).
+        for &m in &members {
+            (self.cx.object_copies).observe(m, span, crate::object_copies::Seen::InAny);
+        }
         let (mut always, mut tested) = (vec![], vec![]);
         for n in names {
             let (mut yes, mut no) = (true, true);

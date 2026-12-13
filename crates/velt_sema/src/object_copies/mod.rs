@@ -118,6 +118,8 @@ pub(crate) enum Seen {
     Spread(Option<TyId>),
     /// `"k" in x` for a key `x`'s type lacks: `Copies::in_keys[i]`.
     In(u32),
+    /// `k in x` with a key known only at run time: it may be any name the value has.
+    InAny,
     /// A dynamic value converted to this type (`AnyTo`): it may be any object a write through
     /// `any` reaches.
     FromDynamic,
@@ -568,7 +570,7 @@ fn sees(
         // field in order shows what the original would, as one of a fresh source does.
         // Unless the source may itself be a spread result of a copy (`derived`), which lacks
         // fields Node's object has.
-        Seen::Spread(_) | Seen::Printed | Seen::Serialized | Seen::Keys
+        Seen::Spread(_) | Seen::Printed | Seen::Serialized | Seen::Keys | Seen::InAny
             if derived::exempt(cx, c, &looks.derived) =>
         {
             false

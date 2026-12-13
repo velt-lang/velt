@@ -1,0 +1,17 @@
+// `k in o` with a key known only at run time on an object type, given a value of an extending
+// one: the conversion copies the fields the parameter's type has, and the copy lacks `y`,
+// which Node finds on the original. The literal key's check (`"y" in a`) reports it too.
+interface A {
+  x: number;
+}
+
+interface B extends A {
+  y: number;
+}
+
+function has(a: A, k: string): boolean {
+  return k in a;
+}
+
+const b: B = { x: 1, y: 2 };
+console.log(has(b, "x"), has(b, "y"));
