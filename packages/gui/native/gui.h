@@ -42,7 +42,8 @@ void gui_end(void);
 // Sends `window`'s events to the queue.
 void gui_watch(GLFWwindow *window);
 // The oldest queued event, taken off the queue; kind GUI_NONE when there is none. A full queue
-// drops new events (counted), but never a close: the newest other event gives way.
+// drops new events (counted), except a close: the newest other event gives way to it, and only a
+// queue of closes alone drops one.
 gui_event gui_next_event(void);
 // Events dropped because the queue was full, since the last call.
 int64_t gui_dropped(void);

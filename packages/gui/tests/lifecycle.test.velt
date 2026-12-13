@@ -148,4 +148,30 @@ describe("App's lifecycle", () => {
     });
     expect(seen).toBe("a: true after keys, b: 0, dropped: true");
   });
+
+  it("starts each app with an empty queue", async () => {
+    // The first app ends with events queued and unread, more than the queue holds.
+    await App.run(async (app) => {
+      const w = app.openWindow({ title: "left" });
+      w.queueForTest(false, 5000);
+      w.queueForTest(true, 1);
+      return 0;
+    });
+    const seen = await App.run(async (app) => {
+      const w = app.openWindow({ title: "next" });
+      w.queueForTest(false, 1);
+      let closes = 0;
+      for (;;) {
+        const e = await timeout(w.next(), 10000);
+        if (e === null || e.kind === "key") {
+          break;
+        }
+        if (e.kind === "close") {
+          closes += 1;
+        }
+      }
+      return `closes: ${closes}, dropped: ${app.dropped}`;
+    });
+    expect(seen).toBe("closes: 0, dropped: 0");
+  });
 });

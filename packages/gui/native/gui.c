@@ -24,6 +24,11 @@ int32_t gui_begin(void) {
     return 1;
   }
   running = 1;
+  // A new app starts with an empty queue: what an earlier one left unread (an app ends without
+  // reading what was queued since its last wait) is not this one's.
+  head = 0;
+  count = 0;
+  dropped = 0;
   return 0;
 }
 
