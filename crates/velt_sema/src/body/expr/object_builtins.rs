@@ -449,6 +449,10 @@ impl FnCx<'_, '_> {
         if self.cx.ty.is_bottom(h.ty) {
             return self.bottom_operand(vec![], h, span);
         }
+        // No object of the type is read through a view (`crate::view_refusal`).
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.object_impls.views.frozen.push(h.ty);
+        }
         // An array: its frozen mark (`frozen_array.rs`, #3513).
         if self.cx.ty.array_elem(h.ty).is_some() {
             return self.freeze_array(h, span);

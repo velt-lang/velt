@@ -52,7 +52,7 @@ export async function promiseAllSettled<T, E>(
     for (let i = 0; i < each.length; i++) {
       out.push(await each[i]);
     }
-    await velt_rt_microtask();
+    await velt_sched_microtask();
     return out;
   }
   const each: Promise<PromiseSettledResult<T, E>>[] = [];
@@ -80,12 +80,12 @@ export async function promiseAny<T, E>(ps: Promise<T, E>[]): Promise<T> throws A
   try {
     const v = await firstFulfilled(ps);
     if (!raceTakesStep()) {
-      await velt_rt_microtask();
+      await velt_sched_microtask();
     }
     return v;
   } catch (e) {
     if (!raceTakesStep()) {
-      await velt_rt_microtask();
+      await velt_sched_microtask();
     }
     throw new AggregateError("All promises were rejected");
   }
@@ -164,7 +164,7 @@ export async function promiseReject<T, E>(reason: E): Promise<T> throws E {
 // waits until it settles, then for its turn in the task's microtask queue, then runs the
 // callback, so callbacks run in JS's order. A rejection without a handler passes through.
 
-declare async function velt_rt_microtask(): Promise<void>;
+declare async function velt_sched_microtask(): Promise<void>;
 
 /**
  * `queueMicrotask(f)`: runs `f` after the code that is running now and the callbacks queued
@@ -176,7 +176,7 @@ export function queueMicrotask<E>(f: () => void throws E) {
 
 // An error `f` throws is uncaught, as in Node: it ends the process at the throw.
 async function runMicrotask<E>(f: () => void throws E): Promise<void> {
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   try {
     f();
   } catch (e) {
@@ -184,12 +184,12 @@ async function runMicrotask<E>(f: () => void throws E): Promise<void> {
   }
 }
 
-declare function velt_rt_uncaught_now();
+declare function velt_sched_uncaught_now();
 
 // Reports `e` as uncaught and exits 1 at once, as Node does for an error a callback throws: the
-// rejection of a promise nothing awaits, reported when it is dropped (velt_rt_uncaught_now).
+// rejection of a promise nothing awaits, reported when it is dropped (velt_sched_uncaught_now).
 function uncaught<E>(e: E) {
-  velt_rt_uncaught_now();
+  velt_sched_uncaught_now();
   const p = rethrow(e);
 }
 
@@ -209,8 +209,8 @@ async function rethrow<E>(e: E): Promise<void, E> {
 // After `finally`'s callback: the value or reason passes on two microtasks later, as in Node
 // (its callback's result is wrapped in a promise whose `then` gives the new promise a thenable).
 async function finallySteps(): Promise<void> {
-  await velt_rt_microtask();
-  await velt_rt_microtask();
+  await velt_sched_microtask();
+  await velt_sched_microtask();
 }
 
 // What the new promise rejects with is a single type parameter in each function: the source's
@@ -224,7 +224,7 @@ export async function promiseThen<T, E, U>(
   f: (value: T) => U,
 ): Promise<U> throws E {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     throw r.reason;
   }
@@ -237,7 +237,7 @@ export async function promiseThenThrows<T, E, U>(
   f: (value: T) => U throws E,
 ): Promise<U> throws E {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     throw r.reason;
   }
@@ -250,7 +250,7 @@ export async function promiseThenAsync<T, E, U>(
   f: (value: T) => Promise<U>,
 ): Promise<U> throws E {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     throw r.reason;
   }
@@ -263,7 +263,7 @@ export async function promiseThenAsyncThrows<T, E, U>(
   f: (value: T) => Promise<U, E>,
 ): Promise<U> throws E {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     throw r.reason;
   }
@@ -277,7 +277,7 @@ export async function promiseThenElse<T, E, U, F>(
   g: (reason: E) => U throws F,
 ): Promise<U> throws F {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     return notAdopted(g(r.reason));
   }
@@ -291,7 +291,7 @@ export async function promiseThenElseAsync<T, E, U, F>(
   g: (reason: E) => Promise<U, F>,
 ): Promise<U> throws F {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   if (r.status == "rejected") {
     return await adopted<U, F>(g(r.reason));
   }
@@ -304,7 +304,7 @@ export async function promiseThenElseAsync<T, E, U, F>(
  */
 export async function promiseFinally<T, E, R>(p: Promise<T, E>, h: () => R): Promise<T> throws E {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   const ignored = h();
   await finallySteps();
   if (r.status == "rejected") {
@@ -319,7 +319,7 @@ export async function promiseFinallyThrows<T, E, R>(
   h: () => R throws E,
 ): Promise<T> throws E {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   const ignored = h();
   await finallySteps();
   if (r.status == "rejected") {
@@ -334,7 +334,7 @@ export async function promiseFinallyAsync<T, E, R>(
   h: () => Promise<R>,
 ): Promise<T> throws E {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   const ignored = await h();
   await finallySteps();
   if (r.status == "rejected") {
@@ -352,7 +352,7 @@ export async function promiseFinallyAsyncThrows<T, E, R>(
   h: () => Promise<R, E>,
 ): Promise<T> throws E {
   const r = await settledOf<T, E>(p);
-  await velt_rt_microtask();
+  await velt_sched_microtask();
   const done = await settledOf<R, E>(h());
   await finallySteps();
   if (done.status == "rejected") {

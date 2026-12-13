@@ -20,9 +20,9 @@ for v in base branch; do
   if [ ! -x "$W/tc-$v/bin/velt" ]; then
     mkdir -p "$W/$v-src" "$W/tc-$v/bin" "$W/tc-$v/lib"
     git -C "$REPO" archive "$ref" | tar -x -C "$W/$v-src"
-    (cd "$W/$v-src" && CARGO_TARGET_DIR=$W/target-$v cargo build --release -q -p veltc -p velt_rt)
+    (cd "$W/$v-src" && CARGO_TARGET_DIR=$W/target-$v cargo build --release -q -p veltc)
     cp "$W/target-$v/release/velt" "$W/tc-$v/bin/"
-    cp "$W/target-$v/release/libvelt_rt.a" "$W/tc-$v/bin/"
+    cp "$W/target-$v/release/libvelt_support.a" "$W/tc-$v/bin/"
     rm -rf "$W/target-$v"
   fi
   echo "$v $(git -C "$REPO" rev-parse --short "$ref")"

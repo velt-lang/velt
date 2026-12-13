@@ -2,7 +2,7 @@
 
 use velt_common::Span;
 
-use super::{DefId, Lit, LocalId, TyId, UseMode};
+use super::{DefId, Expr, Lit, LocalId, TyId, UseMode};
 
 #[derive(Clone, Debug)]
 pub struct Pat {
@@ -39,4 +39,11 @@ pub enum PatKind {
     /// class `C` or of one of its subclasses; it tests the dynamic class and binds nothing. Only
     /// on a class whose subclasses include `C`, or on an interface value.
     InstanceOf(DefId),
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
 }

@@ -36,7 +36,10 @@ impl FnCx<'_, '_> {
         if !self.cx.literal_ifaces.contains(&id) {
             return Err(h);
         }
-        if self.record_args(target).is_some() || !self.may_be_typed_proxy(target) {
+        if self.record_args(target).is_some()
+            || !self.constructs_proxies()
+            || !self.may_be_typed_proxy(target)
+        {
             return Err(h);
         }
         let Some(adt) = self.cx.adt(td) else {

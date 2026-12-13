@@ -20,7 +20,7 @@ OUT="$TARGET/bench-btree"
 mkdir -p "$OUT"
 
 echo "building velt (release) and the runtime..." >&2
-cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 "$TARGET/release/velt" build --release --backend llvm "$HERE/btree.velt" -o "$OUT/btree-velt"
 # The user-code copy: std's map as the program's own modules, imports made relative, and imports
 # of other modules' internal files made imports of those modules, as a program writes them

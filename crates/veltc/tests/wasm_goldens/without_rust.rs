@@ -1,5 +1,6 @@
 //! An installed toolchain builds for both WebAssembly targets without Rust: the browser's runtime
-//! comes with the toolchain (`lib/wasm32-unknown-unknown/`), WASI's with wasi-libc in its target
+//! comes with the toolchain, with wasi-libc's `libc.a` for its allocator
+//! (`lib/wasm32-unknown-unknown/`), WASI's with wasi-libc in its target
 //! pack (`lib/targets/wasm32-wasip1/`, what `velt target add wasm32-wasip1` installs). Apart from
 //! wasm_goldens.rs (its size).
 
@@ -50,7 +51,8 @@ fn an_installed_toolchain_builds_webassembly_without_rust() {
     // What the toolchain gets from Rust here, looked up while Rust is still on PATH: rustup's
     // wasi-libc (the pack's source, scripts/package.sh) and rust-lld (standing in for the bundled
     // lld, which a checkout does not build).
-    let libc = velt_link::wasm::wasi_libc_dir(Path::new("")).expect("rustup's wasi-libc");
+    let libc = velt_link::wasm::wasi_libc_dir(Path::new(""), WasmFlavor::Wasi)
+        .expect("rustup's wasi-libc");
     let lld = velt_link::bundled::find_lld().expect("rust-lld");
 
     let work = own_build_dir(&root, "golden-work-without-rust", wasi);
@@ -74,6 +76,10 @@ fn an_installed_toolchain_builds_webassembly_without_rust() {
     copy(
         &built_runtime(&velt, WasmFlavor::Browser),
         prefix.join("lib").join(browser).join(rt),
+    );
+    copy(
+        &libc.join("libc.a"),
+        prefix.join("lib").join(browser).join("libc.a"),
     );
     copy(&built_runtime(&velt, WasmFlavor::Wasi), pack.join(rt));
     for f in WASI_LIBC_FILES {

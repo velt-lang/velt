@@ -101,7 +101,7 @@ impl KitKind {
 }
 
 /// The Windows import libraries in a kit, by the DLL they import from. The runtime's needs
-/// (`crates/velt_rt/NATIVE_LIBS.md`) first, then a few more native packages commonly use.
+/// (`crates/velt_support/NATIVE_LIBS.md`) first, then a few more native packages commonly use.
 pub const WINDOWS_LIBS: &[(&str, &str)] = &[
     ("kernel32", "kernel32.dll"),
     ("ntdll", "ntdll.dll"),

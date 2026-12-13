@@ -46,6 +46,8 @@ pub(crate) fn run<'m>(
     let (mut first, mut kept_first) = (None, false);
     // A check with sharing may grow the sets too: the checks after it share as well.
     let (mut rounds, mut held) = (0, true);
+    // The round that takes views of objects found too late, once taken (`late_views_round`).
+    let mut late_views = false;
     let generated = 'check: loop {
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
@@ -56,6 +58,19 @@ pub(crate) fn run<'m>(
             // the throws sets, in one round.
             let grown_views = cx.union_views_grown().filter(|_| view_rounds < VIEW_ROUNDS);
             let grown_seeds = cx.fn_sites.grown();
+            // Views of objects turned on once the bodies were checked: assumed from the next
+            // round on, whatever starts it (`Ctx::views_changed`). Refused by a
+            // round that expected them: the check starts over, with nothing those rounds
+            // assumed.
+            let object_views = cx.views_changed(&mut assumed.borrow_mut());
+            if object_views && assumed.borrow().no_views {
+                *assumed.borrow_mut() = Assumed::without_views();
+                (seeds, views) = Default::default();
+                (view_rounds, rounds, held) = (0, 0, true);
+                (first, kept_first) = (None, false);
+                (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
+                continue;
+            }
             if grown_views.is_some() || grown_seeds.is_some() {
                 if let Some(g) = grown_views {
                     view_rounds += 1;
@@ -76,6 +91,10 @@ pub(crate) fn run<'m>(
                 // checked (`crate::freezable`): their writes are checked against the mark.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
+            } else if object_views {
+                late_views = late_views_round(late_views);
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
                 && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
             {
@@ -152,4 +171,33 @@ pub(crate) fn run<'m>(
         break generated;
     };
     Ok((cx, entry, generated))
+}
+
+/// The round that takes views of objects found too late (`Ctx::views_changed`): one per check,
+/// since every round after it assumes them (`Ctx::assume_views`). A second means a round didn't
+/// take them, and each round would find them again without end, growing as it goes: an internal
+/// error instead.
+fn late_views_round(taken: bool) -> bool {
+    assert!(
+        !taken,
+        "ICE: views of objects found too late a second time: a round didn't take them \
+         (`Ctx::assume_views`)"
+    );
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::late_views_round;
+
+    #[test]
+    fn the_first_late_views_round_is_taken() {
+        assert!(late_views_round(false));
+    }
+
+    #[test]
+    #[should_panic(expected = "ICE: views of objects found too late a second time")]
+    fn a_second_late_views_round_is_an_internal_error() {
+        late_views_round(true);
+    }
 }

@@ -184,7 +184,8 @@ pub(super) fn short_name(name: &str) -> String {
 /// a number, `bool` or a pointer.
 fn value_shape(p: &hir::Program, t: TyId) -> Shape {
     if is_c_str(p, t) {
-        return Shape::Text;
+        let nullable = matches!(p.types.kind(t), TyKind::Option(..));
+        return Shape::CStr { nullable };
     }
     match scalar_of(p, t) {
         Some(s) => Shape::Scalar(s),

@@ -562,9 +562,9 @@ def main():
     out = os.path.abspath(a.out or os.path.join(target, "bench", "compile", "yardstick"))
     velt = a.velt
     if not velt:
-        print("building velt and the runtimes (release)...", file=sys.stderr, flush=True)
-        subprocess.check_call(["cargo", "build", "--release", "-q", "-p", "veltc", "-p", "velt_rt",
-                               "-p", "velt_rt_shared", "--manifest-path",
+        print("building velt (release)...", file=sys.stderr, flush=True)
+        subprocess.check_call(["cargo", "build", "--release", "-q", "-p", "veltc",
+                               "--manifest-path",
                                os.path.join(ROOT, "Cargo.toml")])
         velt = os.path.join(target, "release", "velt")
     velt = os.path.abspath(velt)

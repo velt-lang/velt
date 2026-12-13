@@ -464,7 +464,7 @@ impl Translator<'_, '_> {
         }
     }
 
-    /// JS ToInt32 of `x` (`velt_rt_math_to_int32`): for |x| < 2^63 a conversion to `i64` and a
+    /// JS ToInt32 of `x` (`velt_math_to_int32`): for |x| < 2^63 a conversion to `i64` and a
     /// truncation, which is exact (ToInt32 is the value modulo 2^32). NaN, ±Infinity and larger
     /// values take a cold block that reads the low 32 bits off the double's bits: |x| ≥ 2^63 is
     /// the 53-bit mantissa shifted left by `exponent - 1075` ≥ 11, whose low 32 bits are 0 from a

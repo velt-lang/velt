@@ -5,7 +5,7 @@ import { hostClone, hostRelease } from "#host-rt";
 
 /**
  * A JS value the host keeps for the program: a slot of the table the JS glue keeps
- * (crates/velt_rt_wasm/js/velt_web.mjs). Only host functions make one.
+ * (crates/veltc/js/velt_web.mjs). Only host functions make one.
  */
 export class HostRef {
   private handle: u32;

@@ -11,7 +11,7 @@ build again), `body` (one `console.log` added at the top of `main`) and `let` (o
 what the caches give a rebuild.
 
 ```sh
-cargo build --release -p veltc -p velt_rt -p velt_rt_shared   # a release compiler and runtime
+cargo build --release -p veltc                              # a release compiler
 WORK=/tmp/bb CG=0 bench/build/measure.sh                     # wall clock, best of 3, in order
 for p in hello sync_fs async_fs notes_cli http_hello todo_api app10k fetch_loop; do
   WORK=/tmp/bb RUNS=0 bench/build/measure.sh $p &              # instructions, side by side

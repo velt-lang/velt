@@ -1,0 +1,26 @@
+// `Object.freeze` of a part of what would be a view: its type is the program's frozen one, so
+// there is no view (velt_sema `view_refusal.rs`).
+interface I {
+  url: string;
+}
+interface H {
+  a: number;
+  k?: number;
+  ctx?: I;
+  s?: string;
+}
+interface T {
+  h: H;
+  n?: number;
+  ctx?: I;
+  s?: string;
+}
+const o = { h: { a: 1, k: 3, ctx: { url: "/" }, s: "x" }, n: 5, z: 1, ctx: { url: "/" }, s: "y" };
+const c = o as unknown as T;
+Object.freeze(c.h);
+try {
+  c.h.a = 9;
+} catch {
+  console.log("threw");
+}
+console.log(o.h.a);
