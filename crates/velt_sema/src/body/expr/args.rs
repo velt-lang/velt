@@ -468,7 +468,6 @@ impl FnCx<'_, '_> {
                 known[k] = slots[k];
             }
             self.fix_for_context_sensitive(c, &args[i], p.ty, slots, &mut known);
-            self.any_arg_error_slot(&args[i], p.ty, &mut known, slots);
             // `(rq, a: number) => …` for `(rq, ...args: A) => R`: `A = [number]` (`rest_tuple`).
             self.rest_tuple_slot(&args[i], p.ty, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
@@ -553,6 +552,7 @@ impl FnCx<'_, '_> {
             let candidate = self.widened_candidate(c, &args[i], p.ty, h.ty);
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
             self.cx.match_ty(p.ty, candidate, slots);
+            self.any_arg_error_slot(p.ty, h.ty, slots);
             self.infer_from_generic(p.ty, h.ty, slots);
             self.never_element(p.ty, h.ty, slots);
             let explicit = |k: u32| given.get(k as usize).copied().unwrap_or(true);
