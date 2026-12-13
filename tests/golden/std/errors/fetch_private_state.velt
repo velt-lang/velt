@@ -1,6 +1,7 @@
-// A `Response` and a `Request` keep their state in fields of their own: they have no JSON form
-// and no `any` form, and `Object.keys` does not list them (../fetch_private_state.velt shows what
-// a program sees of them).
+// A `Response` and a `Request` keep their state in fields of their own: they have no JSON form,
+// and `Object.keys` does not list them (../fetch_private_state.velt shows what a program sees of
+// them). They convert to `any`: the lock they hold is in private `#` fields, which nothing read
+// through `any` reaches.
 function main() {
   const res = new Response("hello");
   const req = new Request("http://example.com/a");
