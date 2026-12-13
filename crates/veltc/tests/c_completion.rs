@@ -1,8 +1,11 @@
 //! Completions from C (#2187 step 6, docs/internals/design/c-ffi.md "Completions"): a package's C
 //! sources include the toolchain's `<velt.h>`, its header declares functions taking a
 //! `VeltCompletion *` (the header check reads velt.h and compares `Completion<R>` with it), and C
-//! completes calls from a thread it starts and inside the call, with a number, an owned string
-//! made with `velt_alloc`, and a failure. velt.h's functions reach Velt through the table the
+//! completes calls from a thread it starts and inside the call, with a number, owned bytes and a
+//! string made with `velt_alloc`, and a failure; a second completion stops the program, and a
+//! pending one keeps it alive (the goldens of tests/golden/lang/c_completion have these on
+//! Windows without zig; on Linux and macOS a C library has no `void` function that starts a
+//! thread, which a completion's C function must be). velt.h's functions reach Velt through the table the
 //! completion points at, so this runs on Windows too, where the library is a DLL. These tests need
 //! `VELT_ZIG` as tests/c_sources.rs's do.
 
@@ -15,10 +18,11 @@ mod reload_support;
 mod test_dir;
 mod zig_env;
 
-const HEADER: &str = "#include <stdint.h>\n#include <velt.h>\n\nvoid ccomp_double(int64_t n, VeltCompletion *done);\nvoid ccomp_text(VeltCompletion *done);\nvoid ccomp_fail(VeltCompletion *done);\nvoid ccomp_now(int64_t n, VeltCompletion *done);\n";
+const HEADER: &str = "#include <stdint.h>\n#include <velt.h>\n\nvoid ccomp_double(int64_t n, VeltCompletion *done);\nvoid ccomp_text(VeltCompletion *done);\nvoid ccomp_bytes(VeltCompletion *done);\nvoid ccomp_fail(VeltCompletion *done);\nvoid ccomp_late(VeltCompletion *done);\nvoid ccomp_now(int64_t n, VeltCompletion *done);\nvoid ccomp_twice(VeltCompletion *done);\n";
 
-/// A thread per call (`spawn`) completes it: twice its number, a string, or a failure;
-/// `ccomp_now` completes its call before it returns.
+/// A thread per call (`spawn`) completes it: twice its number, a string, bytes, a failure, or
+/// (`ccomp_late`) bytes after 0.3 s; `ccomp_now` completes its call before it returns, and
+/// `ccomp_twice` completes its call twice there.
 const SOURCE: &str = r#"#include "ccomp.h"
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +30,7 @@ const SOURCE: &str = r#"#include "ccomp.h"
 #include <windows.h>
 #else
 #include <pthread.h>
+#include <unistd.h>
 #endif
 
 typedef struct {
@@ -47,9 +52,23 @@ static void run(Job *j) {
     b.len = n;
     b.cap = n;
     velt_complete(j->done, &b);
-  } else {
+  } else if (j->kind == 2) {
     const char *m = "the device broke";
     velt_fail(j->done, "EIO", (const uint8_t *)m, strlen(m));
+  } else {
+    if (j->kind == 4) {
+#ifdef _WIN32
+      Sleep(300);
+#else
+      usleep(300000);
+#endif
+    }
+    VeltBytes b;
+    b.data = (uint8_t *)velt_alloc(j->done, 4, 1);
+    for (int i = 0; i < 3; i++) b.data[i] = (uint8_t)(i + 1);
+    b.len = 3;
+    b.cap = 4;
+    velt_complete(j->done, &b);
   }
   free(j);
 }
@@ -83,9 +102,17 @@ static void spawn(VeltCompletion *done, int64_t n, int kind) {
 void ccomp_double(int64_t n, VeltCompletion *done) { spawn(done, n, 0); }
 void ccomp_text(VeltCompletion *done) { spawn(done, 0, 1); }
 void ccomp_fail(VeltCompletion *done) { spawn(done, 0, 2); }
+void ccomp_bytes(VeltCompletion *done) { spawn(done, 0, 3); }
+void ccomp_late(VeltCompletion *done) { spawn(done, 0, 4); }
 
 void ccomp_now(int64_t n, VeltCompletion *done) {
   int64_t r = n + 1;
+  velt_complete(done, &r);
+}
+
+void ccomp_twice(VeltCompletion *done) {
+  int64_t r = 1;
+  velt_complete(done, &r);
   velt_complete(done, &r);
 }
 "#;
@@ -94,8 +121,11 @@ const LIB: &str = r#"import { Completion } from "velt/ffi";
 
 declare c("ccomp") async function ccomp_double(n: i64, done: Completion<i64>): void;
 declare c("ccomp") async function ccomp_text(done: Completion<string>): void;
+declare c("ccomp") async function ccomp_bytes(done: Completion<u8[]>): void;
 declare c("ccomp") async function ccomp_fail(done: Completion<i64>): void;
+declare c("ccomp") async function ccomp_late(done: Completion<u8[]>): void;
 declare c("ccomp") async function ccomp_now(n: i64, done: Completion<i64>): void;
+declare c("ccomp") async function ccomp_twice(done: Completion<i64>): void;
 
 export async function run(): Promise<void> {
   // SAFETY: each C function completes its call once.
@@ -111,14 +141,36 @@ export async function run(): Promise<void> {
     console.log(`${e.code}: ${e.message}`);
   }
   // SAFETY: as above.
+  console.log(await unsafe { ccomp_bytes() });
+  // SAFETY: as above.
   const all = await Promise.all([unsafe { ccomp_double(1) }, unsafe { ccomp_double(2) }]);
   console.log(all);
+  // A race's loser still runs; its result is dropped (its block freed) when C completes it.
+  const fast: Promise<u8[]> = Promise.resolve<u8[]>([9]);
+  // SAFETY: as above.
+  console.log(await Promise.race([fast, unsafe { ccomp_bytes() }]));
+}
+
+/** A call C completes twice: the second completion stops the program. */
+export async function twice(): Promise<void> {
+  // SAFETY: C completes it twice, inside the call; the program stops there.
+  console.log(await unsafe { ccomp_twice() });
+}
+
+/** A call C completes 0.3 s later, after `main` returned. */
+export function later(): void {
+  // SAFETY: C completes it once.
+  unsafe { ccomp_late() }.then((b) => console.log(`after main: ${b}`));
 }
 "#;
 
 const MAIN: &str = "import { run } from \"ccomp\";\n\nasync function main() {\n  await run();\n}\n";
 
-const EXPECTED: &str = "42\n42\nhéllo from a C thread\nEIO: the device broke\n[ 2, 4 ]\n";
+const TWICE: &str = "import { twice } from \"ccomp\";\n\nasync function main() {\n  console.log(\"before\");\n  await twice();\n}\n";
+const LATER: &str = "import { later } from \"ccomp\";\n\nfunction main() {\n  later();\n  console.log(\"main returns\");\n}\n";
+
+const EXPECTED: &str =
+    "42\n42\nhéllo from a C thread\nEIO: the device broke\n[ 1, 2, 3 ]\n[ 2, 4 ]\n[ 9 ]\n";
 
 /// `dir/ccomp`, its C library, and `dir/app` (`main`), which allows it.
 fn project(dir: &Path, header: &str) -> PathBuf {
@@ -141,6 +193,8 @@ fn project(dir: &Path, header: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::write(app.join("src/main.velt"), MAIN).unwrap();
+    std::fs::write(app.join("src/twice.velt"), TWICE).unwrap();
+    std::fs::write(app.join("src/later.velt"), LATER).unwrap();
     app
 }
 
@@ -157,8 +211,13 @@ fn home(dir: &Path) -> PathBuf {
 }
 
 fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
+    velt_with(dir, home, args, &[])
+}
+
+fn velt_with(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(args)
+        .envs(env.iter().copied())
         .current_dir(dir)
         .env("NO_COLOR", "1")
         .env("VELT_HOME", home)
@@ -195,6 +254,55 @@ fn c_completes_calls_through_velt_h_from_its_threads_and_inside_the_call() {
             text(&o)
         );
     }
+    // Every block freed, owned results' included (the race loser's when C completed it), and
+    // none used after it was freed.
+    let o = velt_with(&app, &home, &["run"], &[("VELT_RC_STATS", "1")]);
+    let stats = text(&o);
+    let blocks = stats
+        .lines()
+        .find_map(|l| l.split("blocks=").nth(1))
+        .unwrap_or_else(|| panic!("no rc stats: {stats}"));
+    let (made, freed) = blocks.split_once('/').unwrap();
+    assert_eq!(made.trim(), freed.trim(), "{stats}");
+    let o = velt_with(&app, &home, &["run"], &[("VELT_RT_DEBUG_ALLOC", "1")]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(!text(&o).contains("debug-alloc"), "{}", text(&o));
+}
+
+#[test]
+fn a_second_completion_stops_the_program_naming_the_function() {
+    let Some(_zig) = zig_env::zig("build C sources that include velt.h") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = project(dir.path(), HEADER);
+    let o = velt(&app, &home, &["run", "src/twice.velt"]);
+    assert_eq!(o.status.code(), Some(101), "{}", text(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "before\n", "{}", text(&o));
+    assert!(
+        text(&o).contains("velt_complete: the completion of `ccomp_twice` was completed already"),
+        "{}",
+        text(&o)
+    );
+}
+
+#[test]
+fn a_pending_completion_keeps_the_process_alive() {
+    let Some(_zig) = zig_env::zig("build C sources that include velt.h") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = project(dir.path(), HEADER);
+    let o = velt(&app, &home, &["run", "src/later.velt"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "main returns\nafter main: 1,2,3\n",
+        "{}",
+        text(&o)
+    );
 }
 
 #[test]

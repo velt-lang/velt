@@ -1,7 +1,7 @@
 // The native side of a completion, written in Velt as C would write it with velt.h (#2187 step
 // 6): its functions are reached through the table the completion points at, as velt.h's inline
 // functions reach them. The goldens of this folder start a C thread with the completion as its
-// argument (thread_unix.velt, thread_windows.velt), which completes it with these.
+// argument (thread_windows.velt and the others), which completes it with these.
 import { CFunction, CString, Ptr } from "velt/ffi";
 
 /** What a completion points at, for C (velt.h's `VeltCompletion`). */

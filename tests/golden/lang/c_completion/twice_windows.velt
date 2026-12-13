@@ -2,7 +2,9 @@
 // A completion is completed once (#2187 step 6): native code that completes it again stops the
 // program with an error naming the C function, never writing into a call that is over. Here
 // `qsort_s` completes its call twice inside the call (in its one comparison), before it returns.
-// twice_unix.velt is this program on the C library of macOS and Linux.
+// crates/veltc/tests/c_completion.rs has this from C on every system (a C library of macOS
+// or Linux has no `void` function that starts a thread, which a completion's C function
+// must be).
 import { CFunction, Completion, Ptr } from "velt/ffi";
 import * as native from "./_native";
 
