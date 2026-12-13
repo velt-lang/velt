@@ -3,8 +3,10 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub mod cpu_features;
+mod deferred;
 pub mod half;
 pub mod hook_demand;
 pub mod hook_sig;
@@ -44,9 +46,52 @@ impl Span {
     }
 }
 
+pub use deferred::DeferredRead;
+
+/// A source file: its path and its text. The text of a file added with
+/// [`SourceMap::add_deferred`] is read on its first use ([`Self::text`]); its `src` is empty.
 pub struct SourceFile {
     pub path: PathBuf,
     pub src: String,
+    deferred: Option<Arc<deferred::Deferred>>,
+}
+
+impl SourceFile {
+    pub fn new(path: impl Into<PathBuf>, src: impl Into<String>) -> SourceFile {
+        SourceFile {
+            path: path.into(),
+            src: src.into(),
+            deferred: None,
+        }
+    }
+
+    /// The file's text: `src`, or for a file added with [`SourceMap::add_deferred`] its read,
+    /// done on the first call (empty when the read failed: [`Self::deferred_error`]).
+    pub fn text(&self) -> &str {
+        match &self.deferred {
+            None => &self.src,
+            Some(d) => d.text().unwrap_or(""),
+        }
+    }
+
+    /// Why the deferred read of this file's text failed, once [`Self::text`] read it.
+    pub fn deferred_error(&self) -> Option<&str> {
+        self.deferred.as_ref()?.error()
+    }
+
+    /// Is the text of this file read on its first use, and not yet read?
+    pub fn is_unread(&self) -> bool {
+        self.deferred.as_ref().is_some_and(|d| !d.is_read())
+    }
+
+    /// A copy of this file: one added deferred stays so, sharing its read with this one.
+    pub fn copy(&self) -> SourceFile {
+        SourceFile {
+            path: self.path.clone(),
+            src: self.src.clone(),
+            deferred: self.deferred.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -60,11 +105,32 @@ impl SourceMap {
     }
 
     pub fn add(&mut self, path: impl Into<PathBuf>, src: impl Into<String>) -> FileId {
+        self.files.push(SourceFile::new(path, src));
+        FileId(self.files.len() as u32 - 1)
+    }
+
+    /// Add a file whose text `read` gives on its first use ([`SourceFile::text`]): a file that
+    /// may never be shown (std's files a check by units has stubs of). A read that fails is told
+    /// by [`Self::read_failures`].
+    pub fn add_deferred(&mut self, path: impl Into<PathBuf>, read: DeferredRead) -> FileId {
         self.files.push(SourceFile {
             path: path.into(),
-            src: src.into(),
+            src: String::new(),
+            deferred: Some(Arc::new(deferred::Deferred::new(read))),
         });
         FileId(self.files.len() as u32 - 1)
+    }
+
+    /// Add a copy of `file` (of this map or another): one added deferred stays so, its text read
+    /// once for both.
+    pub fn add_file(&mut self, file: &SourceFile) -> FileId {
+        self.files.push(file.copy());
+        FileId(self.files.len() as u32 - 1)
+    }
+
+    /// Keep only the first `n` files (the ids of a load again start after them).
+    pub fn truncate(&mut self, n: usize) {
+        self.files.truncate(n);
     }
 
     pub fn get(&self, id: FileId) -> &SourceFile {
@@ -78,9 +144,16 @@ impl SourceMap {
             .map(|(i, f)| (FileId(i as u32), f))
     }
 
+    /// The files added deferred whose text was read and the read failed, with why.
+    pub fn read_failures(&self) -> Vec<(FileId, String)> {
+        self.files()
+            .filter_map(|(id, f)| Some((id, f.deferred_error()?.to_string())))
+            .collect()
+    }
+
     /// 1-based (line, column) for a byte offset.
     pub fn line_col(&self, id: FileId, offset: u32) -> (usize, usize) {
-        let src = &self.get(id).src;
+        let src = self.get(id).text();
         let off = (offset as usize).min(src.len());
         let before = &src[..off];
         let line = before.matches('\n').count() + 1;

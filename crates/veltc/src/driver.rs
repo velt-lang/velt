@@ -612,10 +612,12 @@ fn lower_checked(
         Ok(p) => p,
         Err(diags) => {
             sess.diagnostics.extend(diags);
-            sess.stop_if_errors()?;
+            all_std::settled(sess)?;
             return Err(BuildError::Ice("lowering reported no errors".into()));
         }
     };
+    // Lowering's line tables read std files on their first use: one whose read failed stops it.
+    all_std::settled(sess)?;
     // A kept lowering holds the program it lowered.
     let kept = sess.kept_lowering.take();
     let lowered_hir = (kept.as_ref().map(|k| k.hir()))

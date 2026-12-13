@@ -87,15 +87,13 @@ impl Snapshot {
                 let path = std::fs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
                 path.starts_with(&dir)
             });
-        let mut snapshot = Snapshot::of_after(
-            own.iter().map(|(_, f)| (f.path.as_path(), f.src.as_str())),
-            prev,
-        );
+        let mut snapshot =
+            Snapshot::of_after(own.iter().map(|(_, f)| (f.path.as_path(), f.text())), prev);
         snapshot.others = (others.iter())
             .map(|(_, f)| {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
-                f.src.hash(&mut h);
+                f.text().hash(&mut h);
                 (f.path.clone(), h.finish())
             })
             .collect();

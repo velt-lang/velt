@@ -67,7 +67,7 @@ pub fn lint_program(
         let runtime = m.jsx_runtime.as_deref().and_then(|rt| index.get(rt));
         lint_modules.push(LintModule {
             path: &paths[i],
-            src: &sm.get(m.file).src,
+            src: sm.get(m.file).text(),
             ast: &m.ast,
             imports,
             default_jsx_provider: runtime.is_some_and(|&j| modules[j].is_std),

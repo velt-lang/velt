@@ -85,7 +85,7 @@ mod tests {
     fn needs_json(src: &str) -> bool {
         let mut sm = SourceMap::new();
         let file = sm.add(Path::new("m.velt"), src.to_string());
-        let (module, diags) = velt_syntax::parse_file(file, &sm.get(file).src);
+        let (module, diags) = velt_syntax::parse_file(file, sm.get(file).text());
         assert!(diags.is_empty(), "{diags:?}");
         has_console_json(&module)
     }
