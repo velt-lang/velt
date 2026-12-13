@@ -1,8 +1,9 @@
 // What the toolchain tests share: versions, toolchain prefixes and files in temporary directories.
 
 import { Version } from "registry-core";
-import { closeSync, mkdirSync, openSync, readDirSync, writeFileSync, writeSync } from "velt/fs";
+import { mkdirSync, readDirSync, writeFileSync } from "velt/fs";
 import { dirname, join } from "velt/path";
+import { FileHandle } from "../../src/files/file_handle";
 import { veltExe } from "../../src/toolchain/host";
 import { tempDir } from "../extract/_archives";
 
@@ -30,12 +31,12 @@ export function put(dir: string, path: string, text: string = ""): string {
 
 /** Writes `bytes` to the file `path`. */
 export function putBytes(path: string, bytes: u8[]): void {
-  const fd = openSync(path, "w");
-  let at = 0;
-  while (at < bytes.length) {
-    at += writeSync(fd, bytes, at);
+  const file = FileHandle.open(path, "replace");
+  try {
+    file.writeAll(bytes);
+  } finally {
+    file.close();
   }
-  closeSync(fd);
 }
 
 /** A toolchain's directories with an empty `bin/velt`. */

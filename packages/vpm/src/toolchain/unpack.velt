@@ -3,10 +3,11 @@
 // directory it is unpacked into.
 
 import { makeExecutable } from "#file-mode";
-import { closeSync, mkdirSync, openSync, writeSync } from "velt/fs";
+import { mkdirSync } from "velt/fs";
 import { platform } from "velt/os";
 import { dirname, join } from "velt/path";
 import { TarEntries } from "../extract/tar_entries";
+import { FileHandle } from "../files/file_handle";
 import { VpmError } from "../vpm_error";
 import { gunzipped, NextBytes, TarSource } from "./tar_source";
 
@@ -140,6 +141,15 @@ function skipData(source: TarSource, size: i64, what: string): void throws VpmEr
   }
 }
 
+/** The file `out`, opened to be written. */
+function create(out: string): FileHandle throws VpmError {
+  try {
+    return FileHandle.open(out, "replace");
+  } catch (e) {
+    throw new VpmError(`cannot write ${out}: ${(e as Error).message}`);
+  }
+}
+
 /** Writes the next `size` bytes of `source` as the file `out`. */
 function writeFile(
   source: TarSource,
@@ -147,23 +157,15 @@ function writeFile(
   out: string,
   failed: (why: string) => VpmError,
 ): void throws VpmError {
-  let fd: number = -1;
-  try {
-    fd = openSync(out, "w");
-  } catch (e) {
-    throw new VpmError(`cannot write ${out}: ${(e as Error).message}`);
-  }
+  const file = create(out);
   try {
     source.data(size, (part: u8[]): void => {
-      let at = 0;
-      while (at < part.length) {
-        at += writeSync(fd, part, at);
-      }
+      file.writeAll(part);
     });
-    closeSync(fd);
+    file.close();
   } catch (e) {
     try {
-      closeSync(fd);
+      file.close();
     } catch (e2) {
       // What failed first is the error.
     }
