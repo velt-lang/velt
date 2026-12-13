@@ -134,10 +134,16 @@ export function leftListed(n: usize): bool {
   return (m.load32(n + nd.N_FLAGS) & HR_LISTED) !== 0;
 }
 
-/** Does the executor's list hold a rejection (sched_node_report.velt `toTurnEnd`)? */
+/**
+ * Does a rejection wait for its decision: the executor's list holds one, or a decision under way
+ * (`BUSY`) took entries off it and has not decided them yet (sched_node_report.velt `toTurnEnd`,
+ * sched_turn_hold.velt)? A decision that reports ends the program without finishing (its thread
+ * hands the exit to worker 0 and stops, sched_exit.velt `handToMain`), so what waits for it waits
+ * until the exit: a turn granted then never runs before it (#4854).
+ */
 export function pending(): bool {
   const g = t.main();
-  return g !== 0 && m.load(g + t.E_HR_HEAD) !== 0;
+  return g !== 0 && (m.load(g + t.E_HR_HEAD) !== 0 || BUSY.load() !== 0);
 }
 
 /** Marks the program as one that hands promises over (sched_node_transfer.velt `transfer`). */
@@ -270,6 +276,9 @@ function afterMoves(g: usize, self: usize): bool {
 
 /** Tries the decision (`drained`) under the list's lock (`self`: the worker about to run, or 0). */
 function tryDecide(g: usize, self: usize = 0): void {
+  if (dbg.decidesElsewhere()) {
+    return;
+  }
   const k = lock(g);
   const head = m.ld(g + t.E_HR_HEAD);
   if (UNCLAIMED.load("relaxed") !== 0 && (head === 0 || !anyUnclaimed(head))) {
@@ -419,6 +428,8 @@ function decide(g: usize, upTo: usize): void {
   // Under the lock: the program's end sees these entries listed or this decision under way.
   BUSY.add(1);
   unlock(g, k);
+  // A test's window: the turns another worker's decision would wake must wait for this one.
+  th.decidingWindow();
   while (done !== 0) {
     const n = done;
     done = m.ld(n + nd.N_UNHANDLED_NEXT);
