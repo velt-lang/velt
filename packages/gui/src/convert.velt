@@ -7,7 +7,14 @@ import { Event } from "./event";
 export function toEvent(e: c.gui_event): Event | null {
   switch (e.kind) {
     case c.GUI_KEY:
-      return { kind: "key", key: e.a, pressed: e.b !== 0, repeat: e.b === 2, mods: e.c, scancode: e.d };
+      return {
+        kind: "key",
+        key: e.a,
+        pressed: e.b !== 0,
+        repeat: e.b === 2,
+        mods: e.c,
+        scancode: e.d,
+      };
     case c.GUI_TEXT:
       return { kind: "text", text: String.fromCodePoint(e.a as f64) };
     case c.GUI_MOUSE_MOVE:

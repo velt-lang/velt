@@ -29,9 +29,10 @@ export class Window {
     onFirst("App.openWindow");
     const width = options.width ?? 640;
     const height = options.height ?? 480;
-    const title = options.title ?? "";
+    const title = new CString(options.title ?? "");
+    const [w, h] = [width as i32, height as i32];
     // SAFETY: on the first thread, between `glfwInit` and `glfwTerminate` (the app runs).
-    const handle = unsafe { c.glfwCreateWindow(width as i32, height as i32, new CString(title), null, null) };
+    const handle = unsafe { c.glfwCreateWindow(w, h, title, null, null) };
     if (handle === null) {
       // SAFETY: GLFW's own text, valid until its next call on this thread.
       const why = unsafe { readCString(c.gui_last_error()) };
@@ -152,6 +153,8 @@ export class Window {
 /** Stops the program unless on the first thread, where GLFW must be called. */
 export function onFirst(what: string): void {
   if (!isFirstThread()) {
-    panic(`${what}: not on the first thread: call it from App.run's body or a task spawned { on: firstThread }`);
+    panic(
+      `${what}: not on the first thread: call it from App.run's body or a task spawned { on: firstThread }`,
+    );
   }
 }

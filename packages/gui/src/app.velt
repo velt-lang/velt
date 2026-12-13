@@ -7,6 +7,7 @@ import { ForeignLoop, ForeignLoopWake, firstThread } from "velt/task";
 import * as c from "./glfw";
 import { eventLoop } from "./event_loop";
 import { Hosted, Route } from "./route";
+import { AppHandle } from "./app_handle";
 import { onFirst, Window, WindowOptions } from "./window";
 
 /** How `App.run` starts: `headless` uses GLFW's null platform (no display needed, no input). */
@@ -61,23 +62,6 @@ export class App {
 
   static create(state: shared<Hosted>): App {
     return new App(state);
-  }
-}
-
-/** What a task holds to end an app from any thread (`app.handle()`). */
-export class AppHandle {
-  #state: shared<Hosted>;
-
-  constructor(state: shared<Hosted>) {
-    this.#state = state;
-  }
-
-  /** Ends the app, as `App.quit()`, from any thread. */
-  quit(): void {
-    this.#state.quit.store(true);
-    // An empty task on the first thread: the executor wakes the loop for it (ForeignLoopWake),
-    // and the loop sees `quit` at that turn.
-    spawn(async () => {}, { on: firstThread });
   }
 }
 

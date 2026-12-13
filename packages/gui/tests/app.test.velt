@@ -55,6 +55,9 @@ describe("App", () => {
       const ch = channel<i64>(1);
       spawn(
         async () => {
+          // timing: by then the loop most likely waits in GLFW with nothing from the X server
+          // to read, so the send below is what has to wake it; it passes however late it runs.
+          await sleep(50);
           let s: i64 = 0;
           for (let i: i64 = 1; i <= 1000; i++) {
             s += i;
