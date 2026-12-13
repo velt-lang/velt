@@ -515,6 +515,12 @@ impl<'a> Parser<'a> {
     /// (`m<T>(x: T): T`, `m?<T>(x: T): T`) is a field of generic function type `<T>(x: T) => T`.
     pub(super) fn parse_method_sig_type(&mut self, lo: u32, name: &Ident) -> PResult<TypeExpr> {
         let sig = self.parse_sig_rest(lo, name.clone(), false, false)?;
+        Ok(self.method_sig_type(lo, sig))
+    }
+
+    /// The function type of method signature `sig` (from `lo`): `(x: T) => R`, or a generic
+    /// function type `<T>(x: T) => T` where it has type parameters.
+    pub(super) fn method_sig_type(&mut self, lo: u32, sig: FnSig) -> TypeExpr {
         let span = self.span_from(lo);
         let ret = sig.ret.unwrap_or(TypeExpr {
             kind: TypeExprKind::Void,
@@ -530,15 +536,15 @@ impl<'a> Parser<'a> {
             span,
         };
         if sig.generics.is_empty() {
-            return Ok(ty);
+            return ty;
         }
-        Ok(TypeExpr {
+        TypeExpr {
             kind: TypeExprKind::GenericFunction {
                 type_params: sig.generics,
                 ty: Box::new(ty),
             },
             span,
-        })
+        }
     }
 
     /// `(a: A) => R` when `=>` follows the matching `)`, else a parenthesized type `(A | B)`.

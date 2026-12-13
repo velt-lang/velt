@@ -9,6 +9,7 @@ use crate::ast::*;
 use crate::lexer::{Kw, Tok};
 
 mod abstracts;
+mod optional;
 
 /// Modifiers seen before a member name.
 #[derive(Default)]
@@ -174,6 +175,9 @@ impl<'a> Parser<'a> {
         let mods = self.private_name_mods(mods, &name);
         if literal && self.at_method_start() {
             self.reject_literal_method_name(&name);
+        }
+        if self.at_optional_method() && !mods.is_abstract {
+            return self.optional_method(lo, name, &mods, star);
         }
         if !self.at_method_start() {
             if let Some(s) = star {
