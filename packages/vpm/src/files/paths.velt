@@ -1,0 +1,118 @@
+// vpm (internal): path arithmetic that asks the file system nothing. Every path in the package
+// manager is written with `/`, on Windows too (its functions take `/`): what comes from outside (an
+// argument, the environment, the working directory) goes through `fromHost` once.
+
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { cwd } from "velt/process";
+
+/** The anchor of a path, which `..` can't leave, and the names after it. */
+type Parts = { root: string; names: string[] };
+
+/**
+ * `path` as the package manager writes it: on Windows `\` becomes `/`, and the verbatim prefix goes
+ * (`\\?\C:\x` is `C:/x`, `\\?\UNC\host\share` is `//host/share`), which other tools don't
+ * understand. `windows` is this machine's, or a test's.
+ */
+export function fromHost(path: string, windows: bool = platform() == "win32"): string {
+  if (!windows) {
+    return path;
+  }
+  let p = path;
+  if (p.startsWith("\\\\?\\UNC\\")) {
+    p = `\\\\${p.slice(8)}`;
+  } else if (p.startsWith("\\\\?\\") && p.slice(5, 6) == ":") {
+    p = p.slice(4);
+  }
+  return p.startsWith("\\\\?\\") ? p : p.replaceAll("\\", "/");
+}
+
+/** Whether `p` starts with a drive (`C:`). */
+function hasDrive(p: string): bool {
+  const letter = p.slice(0, 1).toLowerCase();
+  return letter >= "a" && letter <= "z" && p.slice(1, 2) == ":";
+}
+
+function split(path: string, windows: bool): Parts {
+  let root = "";
+  let rest = path;
+  if (windows && hasDrive(path)) {
+    root = path.slice(0, 2);
+    rest = path.slice(2);
+    if (rest.startsWith("/")) {
+      root += "/";
+    }
+  } else if (windows && path.startsWith("//")) {
+    // A share, `//host/share/`: `..` stays inside it.
+    const [host, share, ...names] = path.slice(2).split("/");
+    root = `//${host}/${share ?? ""}/`;
+    rest = names.join("/");
+  } else if (path.startsWith("/")) {
+    root = "/";
+  }
+  return { root, names: rest.split("/").filter((s: string): bool => s != "" && s != ".") };
+}
+
+/** Whether `path` starts at a root (`/`, and on Windows `C:/` or `//host/share`). */
+export function isAbsolute(path: string, windows: bool = platform() == "win32"): bool {
+  return split(path, windows).root.endsWith("/");
+}
+
+/**
+ * `path` without `.` and `..`, resolved as text. `..` at the start of a relative path stays; at a
+ * root it goes. "" for nothing left.
+ */
+export function normalize(path: string, windows: bool = platform() == "win32"): string {
+  const { root, names } = split(path, windows);
+  const out: string[] = [];
+  for (const name of names) {
+    if (name != "..") {
+      out.push(name);
+    } else if (out.length > 0 && out[out.length - 1] != "..") {
+      out.pop();
+    } else if (!root.endsWith("/")) {
+      out.push("..");
+    }
+  }
+  return root + out.join("/");
+}
+
+/** `path` made absolute against the working directory, and normalized. */
+export function absolute(path: string): string {
+  return isAbsolute(path) ? normalize(path) : normalize(join(fromHost(cwd()), path));
+}
+
+/** The directory `path` is in, or null for a root (and for a relative path of one name). */
+export function parentOf(path: string): string | null {
+  const p = normalize(path);
+  const { root, names } = split(p, platform() == "win32");
+  if (names.length == 0 || (root == "" && names.length == 1)) {
+    return null;
+  }
+  return root + names.slice(0, (names.length as i64) - 1).join("/");
+}
+
+/**
+ * `path` relative to `base`, both normalized and with the same root: `relative("/a/b/c", "/a/x")`
+ * is `../b/c`. "." for equal paths.
+ */
+export function relative(
+  path: string,
+  base: string,
+  windows: bool = platform() == "win32",
+): string {
+  const to = split(normalize(path, windows), windows);
+  const from = split(normalize(base, windows), windows);
+  if (to.root.toLowerCase() != from.root.toLowerCase()) {
+    return normalize(path, windows);
+  }
+  let common: usize = 0;
+  while (
+    common < to.names.length && common < from.names.length && to.names[common] == from.names[common]
+  ) {
+    common++;
+  }
+  const up = from.names.slice(common as i64).map((s: string): string => "..");
+  const parts = [...up, ...to.names.slice(common as i64)];
+  return parts.length == 0 ? "." : parts.join("/");
+}

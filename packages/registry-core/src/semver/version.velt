@@ -66,11 +66,8 @@ export class Version {
     try {
       Version.parse(text);
       return true;
-    } catch (e) {
-      if (e instanceof SemverError) {
-        return false;
-      }
-      throw e;
+    } catch {
+      return false;
     }
   }
 
