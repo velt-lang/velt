@@ -1,0 +1,99 @@
+// velt-cli (internal): `velt for-compiler <what> …`, the questions the compiler asks `velt`
+// (`crates/velt_toolchain/src/cli.rs`): it reads packages itself, and leaves the network to the package
+// manager. stdout is the answer, or with a failed exit the error's message; stderr is for the user.
+
+import { ArgReader } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+import { currentPackage } from "../package/current";
+import { locatedMistake } from "../package/refused_manifest";
+import { toolchainInfo } from "../toolchain/compiler";
+import { searchJson } from "registry-core";
+import {
+  HttpLimits,
+  install,
+  InstallOptions,
+  Locations,
+  ManifestRefused,
+  readIndex,
+  search,
+  veltHome,
+  VpmError,
+  writeRecord,
+  zig,
+  ZIG_VERSION,
+} from "vpm";
+
+/** How long a registry may take: an editor wants an answer in seconds, not in `velt install`'s minutes. */
+const EDITOR_LIMITS: HttpLimits = { idle: 10_000, total: 15_000, maxBody: 256 * 1024 * 1024 };
+
+/** Runs `velt for-compiler <args>` and gives the exit code. */
+export async function forCompiler(args: string[]): Promise<i32> {
+  try {
+    await answer(args.length == 0 ? "" : args[0], args.slice(1));
+    return 0;
+  } catch (e) {
+    const located: string | null = e instanceof ManifestRefused ? locatedMistake(e) : null;
+    console.log(located ?? (e as Error).message);
+    return 1;
+  }
+}
+
+async function answer(what: string, args: string[]): Promise<void> throws UsageError | VpmError {
+  switch (what) {
+    case "install":
+      await recordInstall(args);
+      break;
+    case "index":
+      // The registry is the compiler's choice, which it gives in `$VELT_REGISTRY`.
+      const index = await readIndex(Locations.fromEnv(), only(what, args), EDITOR_LIMITS);
+      console.log(index == null ? "null" : index.toJson());
+      break;
+    case "search":
+      console.log(searchJson(await search(Locations.fromEnv(), only(what, args), EDITOR_LIMITS)));
+      break;
+    case "zig":
+      const version = only(what, args);
+      if (version != ZIG_VERSION) {
+        throw new UsageError(
+          `this \`velt\` has zig ${ZIG_VERSION}, not ${version}: are \`velt\` and \`veltc\` from one toolchain?`,
+        );
+      }
+      console.log(await zig(veltHome()));
+      break;
+    default:
+      throw new UsageError(
+        `this \`velt\` does not know what \`${what}\` is: are \`velt\` and \`veltc\` from one toolchain?`,
+      );
+  }
+}
+
+/** The one argument `what` takes. */
+function only(what: string, args: string[]): string throws UsageError {
+  if (args.length != 1) {
+    throw new UsageError(`\`velt for-compiler ${what}\` takes one argument`);
+  }
+  return args[0];
+}
+
+/** `install [--target <triple>] [--locked]`: installs the package here and writes its record. */
+async function recordInstall(args: string[]): Promise<void> throws UsageError | VpmError {
+  const read = new ArgReader("for-compiler", args);
+  let target: string | null = null;
+  let locked = false;
+  while (read.next()) {
+    if (read.flag == "--target") {
+      target = read.value();
+    } else if (read.flag == "--locked") {
+      read.plain();
+      locked = true;
+    } else {
+      throw read.unexpected();
+    }
+  }
+  const root = currentPackage();
+  const loc = Locations.fromEnv();
+  const toolchain = toolchainInfo().version;
+  const how: InstallOptions = { locked, update: false, target, toolchain };
+  // Its warnings are in the record: the compiler gives them on every build.
+  writeRecord(root, await install(root, loc, how), loc, how);
+}

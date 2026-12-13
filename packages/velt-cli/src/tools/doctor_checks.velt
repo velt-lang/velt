@@ -1,0 +1,69 @@
+// velt-cli (internal): the checks of `velt doctor` that don't need the compiler: the directories the
+// package manager writes to, and which toolchain runs.
+
+import { mkdirSync, rmSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { pid } from "velt/process";
+import { fromHost, Locations, Root, VpmError } from "vpm";
+import { Check, passed } from "./check";
+
+/** Whether packages can be stored. */
+export function veltHomeCheck(): Check {
+  const name = "velt home";
+  let loc: Locations;
+  try {
+    loc = Locations.fromEnv();
+    // A registry server has no directory here to write.
+    if (loc.remote == null) {
+      checkWritable(loc.registry);
+    }
+    checkWritable(loc.cache);
+  } catch (e) {
+    const hint = "set $VELT_HOME (and/or $VELT_REGISTRY) to a writable directory";
+    return { name, status: "fail", detail: e.message, hint };
+  }
+  const found = `registry ${loc.describe()}, cache ${loc.cache}`;
+  const unused = loc.unusedLocalRegistry();
+  return unused == null
+    ? passed(name, found)
+    : { name, status: "warn", detail: found, hint: unused };
+}
+
+/** Makes `dir` when it isn't there, then writes a file in it and deletes it. */
+export function checkWritable(dir: string): void throws VpmError {
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot create \`${dir}\`: ${(e as Error).message}`);
+  }
+  const probe = join(dir, `.velt-doctor-${pid()}`);
+  try {
+    writeFileSync(probe, "ok");
+    rmSync(probe);
+  } catch (e) {
+    throw new VpmError(`\`${dir}\` is not writable: ${(e as Error).message}`);
+  }
+}
+
+/** Which toolchain runs and why, as the launcher at `launcher` said; "" when there is none. */
+export function toolchainCheck(launcher: string, selected: string): Check {
+  const name = "toolchain";
+  if (launcher == "") {
+    return passed(name, "started directly, not by the velt launcher");
+  }
+  const path = fromHost(launcher);
+  const why = selected == "" ? "?" : selected;
+  return passed(name, `${why}; launcher ${path}, ${defaultOf(Root.ofLauncher(path))}`);
+}
+
+function defaultOf(root: Root | null): string {
+  if (root == null) {
+    return "no toolchain root";
+  }
+  try {
+    const toolchain = root.default();
+    return toolchain == null ? "no default" : `default ${toolchain}`;
+  } catch (e) {
+    return e.message;
+  }
+}

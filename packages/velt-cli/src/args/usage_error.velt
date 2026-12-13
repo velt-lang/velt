@@ -1,0 +1,4 @@
+// velt-cli (internal): a command line that asks for something there is not.
+
+/** A command line the command can't read. `velt` shows the message and exits with 2. */
+export class UsageError extends Error {}
