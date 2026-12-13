@@ -32,6 +32,7 @@ import {
 import { processEnv } from "velt/lang/hooks/process";
 import * as io from "velt/lang/hooks/sched_io";
 import * as fio from "velt/net/fd_io";
+import * as fw from "velt/net/fd_write";
 import * as pool from "velt/net/fd_pool";
 import * as fa from "velt/net/fd_accept";
 import * as fs from "velt/net/fd_socket";
@@ -142,14 +143,14 @@ export async function tcpWrite(s: u64, data: string): Promise<IoStatus> {
     const b = utf8Encode(data);
     return await tlsOps.writeRange(s, b, 0, b.length as u64);
   }
-  return await fio.writeText(s, data);
+  return await fw.writeText(s, data);
 }
 
 export async function tcpWriteBytes(s: u64, data: u8[]): Promise<IoStatus> {
   // One expression: a branch the compiler leaves out moves `data` in no drop flag.
   return stdUsed("reactorTls") && isTls(s)
     ? await tlsOps.writeRange(s, data, 0, data.length as u64)
-    : await fio.writeRange(s, data, 0, data.length as u64);
+    : await fw.writeRange(s, data, 0, data.length as u64);
 }
 
 export function tcpTryWrite(s: u64, data: u8[]): u64 {
@@ -187,7 +188,7 @@ export function tcpWriteLaterRange(s: u64, data: u8[], start: u64, end: u64): Io
 export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
   return stdUsed("reactorTls") && isTls(s)
     ? await tlsOps.drained(s, max)
-    : await fio.drained(s, max);
+    : await fw.drained(s, max);
 }
 
 // `tcpReadableWithin` of TLS stream `s`: readable when a `tryRead` would find something.
@@ -238,7 +239,7 @@ export async function tcpReadableWithin(s: u64, ms: i64, signal: u64): Promise<I
 export async function tcpWriteRange(s: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {
   return stdUsed("reactorTls") && isTls(s)
     ? await tlsOps.writeRange(s, data, start, end)
-    : await fio.writeRange(s, data, start, end);
+    : await fw.writeRange(s, data, start, end);
 }
 
 export function tcpTryWriteRange(s: u64, data: u8[], start: u64, end: u64): u64 {
