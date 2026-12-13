@@ -211,14 +211,15 @@ impl FnLower<'_, '_> {
             self.std_base_fields(d)
         };
         // A class declares its fields on every object, optional ones too (`undefined` until
-        // set), as JavaScript's class fields do.
+        // set), as JavaScript's class fields do; not one it only declares
+        // (`FieldDef::declared_only`), absent while `undefined`.
         let class = self.cx.adt_def(d).kind == hir::AdtKind::Class;
         let fields: Vec<(String, bool, bool)> = (self.cx.adt_def(d).fields.iter())
             .enumerate()
             .map(|(i, f)| {
                 (
                     f.name.clone(),
-                    (f.optional || f.cell) && !class,
+                    ((f.optional || f.cell) && !class) || f.declared_only,
                     f.private && i < std_prefix,
                 )
             })

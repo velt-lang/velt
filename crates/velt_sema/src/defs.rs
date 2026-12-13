@@ -427,6 +427,8 @@ pub(crate) struct FieldInfo {
     pub private_to: Option<DefId>,
     /// Declared `weak T | null` (`hir::FieldDef::weak`).
     pub weak: bool,
+    /// An optional class field declared without being defined (`hir::FieldDef::declared_only`).
+    pub declared_only: bool,
 }
 
 /// An initializer a class gives a field it inherits (`AdtInfo::redefined`).

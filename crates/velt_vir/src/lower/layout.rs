@@ -43,6 +43,9 @@ pub(super) struct Layouts {
     objs: FxHashMap<TyId, AggId>,
     /// Roots of the class hierarchies whose objects start with a vtable pointer (built once).
     headers: Option<FxHashSet<DefId>>,
+    /// Roots of the class hierarchies whose objects carry their own key order after the header
+    /// (class_order.rs, built once).
+    pub(super) ordered: Option<FxHashSet<DefId>>,
     /// The classes some class of the program extends (`Cx::has_subclasses`).
     extended: Option<FxHashSet<DefId>>,
     /// The classes some subclass of which declares a `toString()`, and a `valueOf()` (hooks.rs,
@@ -345,6 +348,9 @@ impl Cx<'_> {
         if self.has_header(d) {
             tys.push(Ty::Ptr);
         }
+        if self.class_order(d) {
+            tys.push(Ty::U64);
+        }
         let fields = self.adt_field_tys(t);
         tys.extend(self.stored_tys(fields));
         let name = format!("{}{}", self.type_name(t), crate::OBJECT_AGG_SUFFIX);
@@ -353,10 +359,11 @@ impl Cx<'_> {
         a
     }
 
-    /// VIR field index of HIR field 0 in a class object (1 when there is a vtable pointer).
+    /// VIR field index of HIR field 0 in a class object: after the vtable pointer and the key
+    /// order word, when it has them.
     pub(super) fn obj_field_base(&mut self, t: TyId) -> u32 {
         match self.kind(t) {
-            TyKind::Adt(d, _) => self.has_header(d) as u32,
+            TyKind::Adt(d, _) => self.has_header(d) as u32 + self.class_order(d) as u32,
             _ => ice("object field of a non-class type"),
         }
     }

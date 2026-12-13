@@ -635,6 +635,7 @@ fn field(key: &ast::Ident, ty: TyId) -> FieldInfo {
         default_throws: vec![],
         private_to: None,
         weak: false,
+        declared_only: false,
     }
 }
 

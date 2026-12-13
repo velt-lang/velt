@@ -503,10 +503,14 @@ impl Ctx<'_> {
                     .iter()
                     .find(|f| f.name == name && !is_private(name))
                 {
-                    return Some(match f.optional && a.kind != AdtKind::Class {
-                        true => Presence::Optional(crate::anon::has_presence(&self.ty, a.kind, f)),
-                        false => Presence::Yes,
-                    });
+                    return Some(
+                        match f.optional && (a.kind != AdtKind::Class || f.declared_only) {
+                            true => {
+                                Presence::Optional(crate::anon::has_presence(&self.ty, a.kind, f))
+                            }
+                            false => Presence::Yes,
+                        },
+                    );
                 }
                 if has_instance_method(&a.methods, name) {
                     return Some(Presence::Yes);

@@ -390,6 +390,9 @@ pub(crate) struct Ctx<'m> {
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,
+    /// The classes whose objects carry their own key order (`key_order::ordered_classes_in`),
+    /// found once the classes are collected.
+    pub ordered_classes: Option<rustc_hash::FxHashSet<DefId>>,
     /// The literals checked so far that write their keys out of declaration order
     /// (`hir::Program::literal_orders`, #1593).
     pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,

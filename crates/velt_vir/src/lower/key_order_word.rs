@@ -38,6 +38,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.proxiable(ty) {
             self.proxy_guard(vp);
         }
+        if self.cx.is_class(ty) {
+            let obj = self.cx.obj_agg(ty);
+            let base = self.retained_hop(vp, ty);
+            let p = proj(&base, Proj::Deref(Ty::Agg(obj)));
+            return Some(proj(&p, Proj::Field(slot)));
+        }
         let value = self.content(vp, ty);
         Some(proj(&value, Proj::Field(slot)))
     }
@@ -94,8 +100,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.in_generated_code() {
             return None;
         }
+        let class = self.cx.is_class(ty);
         let f = self.cx.adt_def(d).fields.get(index as usize)?;
-        if !f.optional || f.cell {
+        // A class's field is a key from the start unless the class only declares it.
+        if !f.optional || f.cell || (class && !f.declared_only) {
             return None;
         }
         let mut wp = fp.clone();
@@ -132,17 +140,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, last, i));
         self.branch(same, done, moved);
         self.switch_to(moved);
-        let f = self.cx.func(super::work::Work::KeyOrderMove);
-        let w = Operand::Copy(wp.clone());
-        let out = self.temp(Ty::U64);
-        let i = cint(i128::from(index), Ty::U64);
-        self.call(
-            vir::Callee::Func(f),
-            vec![w, i],
-            Some(Place::local(out)),
-            false,
-        );
-        self.assign(wp, Rvalue::Use(Operand::Copy(Place::local(out))));
+        self.order_move_last(&wp, index);
         self.goto(done);
         self.switch_to(done);
     }

@@ -652,6 +652,7 @@ impl Ctx<'_> {
                     default_throws: vec![],
                     private_to: None,
                     weak: false,
+                    declared_only: false,
                 }
             })
             .collect();
@@ -746,8 +747,9 @@ pub(crate) fn has_presence(ty: &crate::types::Types, kind: AdtKind, f: &FieldInf
 /// Whether field `f` of a type of kind `kind` is optional without a presence flag (`a?: T`): an
 /// `undefined` in it stands for "absent", so it cannot hold a present `undefined`
 /// (`crate::absent_fields`).
+/// A class's field declared without being defined (`FieldInfo::declared_only`) is one too.
 pub(crate) fn absent_is_null(ty: &crate::types::Types, kind: AdtKind, f: &FieldInfo) -> bool {
-    f.optional && kind != AdtKind::Class && !has_presence(ty, kind, f)
+    f.optional && (kind != AdtKind::Class || f.declared_only) && !has_presence(ty, kind, f)
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.

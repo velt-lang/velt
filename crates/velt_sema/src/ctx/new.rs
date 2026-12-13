@@ -177,6 +177,7 @@ impl<'m> Ctx<'m> {
             any_thread_callbacks: vec![],
             native_callbacks: vec![],
             key_orders: vec![],
+            ordered_classes: None,
             literal_orders: vec![],
             enclosing_class: FxHashMap::default(),
             static_this: FxHashMap::default(),

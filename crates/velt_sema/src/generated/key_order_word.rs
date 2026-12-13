@@ -40,13 +40,20 @@ impl FnCx<'_, '_> {
             return Some(self.error_expr(span));
         };
         let x = self.expr(arg, None, crate::body::Want::Borrow);
-        let object = match self.cx.ty.kind(x.ty) {
-            TyKind::Adt(d, _) => self.cx.adt(*d).is_some_and(|a| a.kind != AdtKind::Class),
+        // Or a class value whose objects carry their own order (velt_sema `key_order`).
+        let object = match self.cx.ty.kind(x.ty).clone() {
+            TyKind::Adt(d, _) => {
+                self.cx.adt(d).is_some_and(|a| a.kind != AdtKind::Class)
+                    || crate::key_order::ordered_classes_in(self.cx).contains(&d)
+            }
             _ => false,
         };
         if !object {
             let tn = self.cx.display(x.ty);
-            let msg = format!("`{KEY_ORDER}` takes a struct or object value, not `{tn}`");
+            let msg = format!(
+                "`{KEY_ORDER}` takes a struct or object value, or a class value with its own key \
+                 order, not `{tn}`"
+            );
             self.cx.err(msg, arg.span);
             return Some(self.error_expr(span));
         }

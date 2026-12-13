@@ -167,12 +167,15 @@ impl FnCx<'_, '_> {
     pub(crate) fn key_in(&mut self, lhs: &ast::Expr, rhs: &ast::Expr, span: Span) -> hir::Expr {
         self.instance_arg(rhs);
         // `"a" in #tmp`, built by a destructuring default for an optional field with a presence
-        // flag (`pattern_defaults.rs`); source code cannot write it (no node id).
+        // flag (`pattern_defaults.rs`) or by `Object.assign` for an optional field of its source
+        // (`object_assign.rs`); source code cannot write it (no node id). A class's field it
+        // only declares has no flag: present while not `undefined`.
         if let (ast::NodeId(u32::MAX), ast::ExprKind::Lit(ast::Lit::Str(name))) =
             (lhs.id, &lhs.kind)
         {
             let obj = self.expr(rhs, None, Want::Borrow);
-            return self.present_test(obj, name, true, span);
+            let flag = self.cx.declared_presence(obj.ty, name) != Some(Presence::Optional(false));
+            return self.present_test(obj, name, flag, span);
         }
         if let Some(h) = self.dynamic_in(lhs, rhs, span) {
             return h;

@@ -63,6 +63,114 @@ pub fn may_carry_order(a: &crate::hir::AdtDef) -> bool {
     a.kind != crate::hir::AdtKind::Class && !a.declared_struct && !a.c_struct
 }
 
+/// What [`ordered_class_roots`] needs to know of a class.
+pub struct ClassFacts {
+    /// The class its chain of base classes starts at (itself without a base class).
+    pub root: DefId,
+    /// Its fields, inherited ones included.
+    pub fields: usize,
+    /// It declares a field without defining it (`declare x?: T`, a bodyless `m?(): R`;
+    /// `FieldDef::declared_only`).
+    pub declares: bool,
+    /// A standard library class, whose layout stays the one std's code was built for.
+    pub std: bool,
+}
+
+/// The roots of the class hierarchies whose objects carry their own key order: one where some
+/// class only declares a field, which Node's object gets when the program assigns it, as its
+/// last key, after the fields the constructors defined. Each object of the hierarchy then holds
+/// a word right after its class header (velt_vir `class_order.rs`), every other class keeps its
+/// layout. Not a hierarchy with a standard library class or a class of more than
+/// [`MAX_PER_OBJECT_KEYS`] fields, which keeps its declaration order.
+pub fn ordered_class_roots(classes: impl IntoIterator<Item = ClassFacts>) -> FxHashSet<DefId> {
+    let (mut wanted, mut barred) = (FxHashSet::default(), FxHashSet::default());
+    for c in classes {
+        if c.declares {
+            wanted.insert(c.root);
+        }
+        if c.std || c.fields > MAX_PER_OBJECT_KEYS {
+            barred.insert(c.root);
+        }
+    }
+    wanted.retain(|r| !barred.contains(r));
+    wanted
+}
+
+/// The classes of `hir` whose objects carry their own key order: every class of a hierarchy
+/// [`ordered_class_roots`] gives.
+pub fn ordered_classes(hir: &crate::hir::Program) -> FxHashSet<DefId> {
+    use crate::hir::{AdtKind, Def, TyKind};
+    let prefix = velt_common::std_modules::CANONICAL_PREFIX;
+    let class = |d: DefId| match hir.def(d) {
+        Def::Adt(a) if a.kind == AdtKind::Class && !a.c_type => {
+            let base = match a.base.map(|b| hir.types.kind(b)) {
+                Some(TyKind::Adt(b, _)) => Some(*b),
+                _ => None,
+            };
+            let declares = a.fields.iter().any(|f| f.declared_only);
+            Some((base, a.fields.len(), declares, a.name.starts_with(prefix)))
+        }
+        _ => None,
+    };
+    classes_of_ordered_roots(hir.defs.len(), class)
+}
+
+/// [`ordered_classes`] while bodies are checked (`Ctx::ordered_classes`, found once): the same
+/// classes, from what collection found.
+pub(crate) fn ordered_classes_in<'a>(cx: &'a mut crate::ctx::Ctx<'_>) -> &'a FxHashSet<DefId> {
+    if cx.ordered_classes.is_none() {
+        cx.ordered_classes = Some(find_ordered_classes(cx));
+    }
+    cx.ordered_classes.get_or_insert_with(FxHashSet::default)
+}
+
+/// [`ordered_classes_in`], not kept.
+pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
+    let class = |d: DefId| {
+        let a = cx.adt(d).filter(|a| a.kind == crate::hir::AdtKind::Class)?;
+        if a.decl.is_some_and(|t| t.c_type) {
+            return None;
+        }
+        let base = match a.base.map(|b| cx.ty.kind(b)) {
+            Some(crate::hir::TyKind::Adt(b, _)) => Some(*b),
+            _ => None,
+        };
+        let declares = a.fields.iter().any(|f| f.declared_only);
+        Some((base, a.fields.len(), declares, cx.scopes[a.module].is_std))
+    };
+    classes_of_ordered_roots(cx.info.len(), class)
+}
+
+/// The classes of [`ordered_class_roots`]' hierarchies among the `n` definitions, `class`
+/// giving a class's base class, number of fields, whether it only declares a field and whether
+/// it is a standard library class.
+fn classes_of_ordered_roots(
+    n: usize,
+    class: impl Fn(DefId) -> Option<(Option<DefId>, usize, bool, bool)>,
+) -> FxHashSet<DefId> {
+    let root = |mut d: DefId| {
+        while let Some(b) = class(d).and_then(|c| c.0) {
+            d = b;
+        }
+        d
+    };
+    let ids = || (0..n as u32).map(DefId);
+    let roots = ordered_class_roots(ids().filter_map(|d| {
+        class(d).map(|(_, fields, declares, std)| ClassFacts {
+            root: root(d),
+            fields,
+            declares,
+            std,
+        })
+    }));
+    if roots.is_empty() {
+        return roots;
+    }
+    ids()
+        .filter(|&d| class(d).is_some() && roots.contains(&root(d)))
+        .collect()
+}
+
 /// [`may_carry_order`] while bodies are checked, before `AdtDef`'s flags are made
 /// (`finalize`, which they mirror).
 pub(crate) fn may_carry_order_in(cx: &crate::ctx::Ctx, d: DefId) -> bool {
@@ -138,6 +246,18 @@ pub fn key_orders(
     fields: impl Fn(DefId) -> usize,
     eligible: impl Fn(DefId) -> bool,
 ) -> KeyOrders {
+    key_orders_with(entries, fields, eligible, &FxHashSet::default())
+}
+
+/// [`key_orders`], with the classes whose objects carry their own order (`carriers`, the
+/// classes of [`ordered_class_roots`]' hierarchies): per-object, and so is a spread's result
+/// with one of them as a source.
+pub fn key_orders_with(
+    entries: &[(DefId, Vec<u32>)],
+    fields: impl Fn(DefId) -> usize,
+    eligible: impl Fn(DefId) -> bool,
+    carriers: &FxHashSet<DefId>,
+) -> KeyOrders {
     let mut sites: FxHashMap<DefId, Vec<&[u32]>> = FxHashMap::default();
     let mut plans: FxHashMap<DefId, Vec<&[u32]>> = FxHashMap::default();
     for (d, order) in entries {
@@ -146,10 +266,13 @@ pub fn key_orders(
             _ => sites.entry(*d).or_default().push(order),
         }
     }
+    let mut out = KeyOrders {
+        per_object: carriers.clone(),
+        ..KeyOrders::default()
+    };
     if sites.is_empty() && plans.is_empty() {
-        return KeyOrders::default();
+        return out;
     }
-    let mut out = KeyOrders::default();
     // What `merge` gives type `d`.
     let settle = |out: &mut KeyOrders, d: DefId, merge: Merge| {
         out.orders.remove(&d);

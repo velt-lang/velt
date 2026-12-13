@@ -271,6 +271,7 @@ fn field_info(
         default_throws: vec![],
         private_to: f.is_private.then_some(owner),
         weak,
+        declared_only: f.declared_only && f.optional,
     }
 }
 
