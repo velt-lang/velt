@@ -1,0 +1,27 @@
+// A function-typed field with a rest parameter called on a typed proxy or a view (#823): the
+// arguments are passed one by one, as Node passes them, also after a fixed parameter and
+// through a `get` trap. The rest array was passed as one argument before.
+interface Fns {
+  join: (...xs: number[]) => string;
+  tag: (p: string, ...xs: number[]) => string;
+}
+const fns: any = Object.create(null);
+fns.join = (...xs: any[]): any => xs.join("+");
+fns.tag = (p: any, ...xs: any[]): any => p + ":" + xs.join("+");
+const f = fns as Fns;
+console.log(f.join(1, 2, 3), f.join(), f.tag("t", 4, 5));
+const p = new Proxy(f, {
+  get(t: Fns, k: string | symbol, r: any): any {
+    if (k === "join") {
+      return (...xs: any[]): any => "trap " + xs.join("-");
+    }
+    return Reflect.get(t, k);
+  },
+});
+console.log(p.join(7, 8), p.tag("u", 9));
+const view = {
+  join: (...xs: number[]): string => xs.join("*"),
+  tag: (q: string, ...xs: number[]): string => q + xs.length,
+  extra: 1,
+} as unknown as Fns;
+console.log(view.join(1, 2), view.tag("v", 1, 2, 3));
