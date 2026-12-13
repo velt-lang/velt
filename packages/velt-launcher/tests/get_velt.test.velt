@@ -1,6 +1,6 @@
 // scripts/get-velt.sh against fake releases: versions install side by side under `<root>/toolchains/`, the
 // launcher goes into `<root>/bin`, the first version becomes the default, and a download is checked
-// against the signed SHA256SUMS. scripts/get-velt.ps1 installs on Windows only and isn't run here.
+// against the signed SHA256SUMS. get_velt_windows.test.velt has scripts/get-velt.ps1.
 
 import { hexEncode, utf8Encode } from "velt/encoding";
 import { existsSync, mkdirSync } from "velt/fs";
