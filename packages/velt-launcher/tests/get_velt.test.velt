@@ -3,7 +3,7 @@
 // against the signed SHA256SUMS. get_velt_windows.test.velt has scripts/get-velt.ps1.
 
 import { hexEncode, utf8Encode } from "velt/encoding";
-import { existsSync, mkdirSync } from "velt/fs";
+import { existsSync, mkdirSync, renameSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { execShellSync } from "velt/process/child";
@@ -217,7 +217,10 @@ describe("get-velt.sh", () => {
       const text =
         `#!/bin/sh\nif [ "$1 $2" = "toolchain --version" ]; then echo '${says}'; exit 0; fi\n` +
         `exec "$(dirname "$0")/real" "$@"\n`;
-      makeExecutable(put(bin, "velt", text));
+      // Renamed into place: Linux doesn't write to a program that runs.
+      const script = put(bin, "velt.new", text);
+      makeExecutable(script);
+      renameSync(script, join(bin, "velt"));
     };
     const keeps = async (version: string): Promise<bool, Error> => {
       const file = await saved(dir, `${version}.tar.gz`, version);
