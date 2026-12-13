@@ -188,6 +188,7 @@ impl<'m> Ctx<'m> {
             unwraps: vec![],
             generic_arrow_fns: FxHashSet::default(),
             unsafe_arrow_fns: FxHashSet::default(),
+            c_async_fns: FxHashSet::default(),
             kept_nested: FxHashSet::default(),
             late_consts: FxHashSet::default(),
             generator_values: FxHashMap::default(),

@@ -1,0 +1,44 @@
+// velt/ffi (internal): `nativeCall`, what a call of an async C function goes through (`declare
+// c("lib") async function`, #2187 step 6, docs/internals/design/c-ffi.md "Async"). Sema writes
+// the function as `nativeCall("lib", () => <the C call>)` (velt_sema `collect/c_async.rs`): the
+// closure owns the call's arguments and runs on the library's pool (native_pool.velt); its
+// result comes back through a `HandOff` (std/sync/hand_off.velt), whose `give` wakes the waiting
+// task from the pool's thread.
+//
+// What the closure holds is released when C is done, whatever happens to the waiting task: a
+// task that goes away while the call waits in the queue takes it out (`Pending`, dropped with
+// the task's frame), and its closure is dropped unrun; one that goes away while the call runs
+// leaves it running, and the result is dropped on the pool's thread when it comes.
+
+import { HandOff, parkAfterWake } from "velt/sync/hand_off";
+import * as pool from "./native_pool";
+
+/** A queued or running call's node, given back when its caller is done with it. */
+class Pending {
+  #pool: usize;
+  #node: usize;
+
+  constructor(pool: usize, node: usize) {
+    this.#pool = pool;
+    this.#node = node;
+  }
+
+  [Symbol.dispose](): void {
+    pool.leave(this.#pool, this.#node);
+  }
+}
+
+/**
+ * Runs `work` (an async C function's call, with the arguments it owns) on C library `library`'s
+ * pool and resolves with what it returns.
+ */
+export async function nativeCall<T>(library: string, work: () => T): Promise<T> {
+  const p = pool.poolOf(library);
+  const h = shared(new HandOff<T>());
+  const n = pool.submit(p, () => {
+    const left = h.give(work());
+  });
+  using pending = new Pending(p, n);
+  await parkAfterWake<T>(h);
+  return h.claim()!;
+}
