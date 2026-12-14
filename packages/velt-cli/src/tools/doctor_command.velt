@@ -3,9 +3,9 @@
 
 import { compilerPath } from "../toolchain/compiler";
 import { execSync } from "velt/process/child";
-import { VpmError } from "vpm";
+import { installedZig, retryZigDownload, veltHome, VpmError } from "vpm";
 import { Check, passed, renderChecks } from "./check";
-import { toolchainCheck, veltHomeCheck } from "./doctor_checks";
+import { toolchainCheck, veltHomeCheck, zigCheck } from "./doctor_checks";
 import { helloChecks } from "./hello";
 
 /** What `veltc doctor` prints: its checks, and whether a release build finds a clang now. */
@@ -14,9 +14,10 @@ type CompilerChecks = { version: string; clang: bool; checks: Check[] };
 /** Prints every check. The exit code is 1 when a required one failed. */
 export async function doctorCommand(): Promise<i32> throws VpmError {
   const compiler = askCompiler();
+  const zigFailure = failedZigDownload();
   const checks: Check[] = [
     passed("velt", compiler.version),
-    ...compiler.checks,
+    ...compiler.checks.map((c) => zigCheck(c, zigFailure)),
     veltHomeCheck(),
     toolchainCheck(process.env.VELT_LAUNCHER ?? "", process.env.VELT_TOOLCHAIN_SELECTED ?? ""),
     ...(await helloChecks(compiler.clang)),
@@ -28,6 +29,18 @@ export async function doctorCommand(): Promise<i32> throws VpmError {
       : "all required checks passed";
   console.log(`${renderChecks(checks)}\n${end}`);
   return failed ? 1 : 0;
+}
+
+/** Takes back a failed download of zig, so the next build tries again; why it failed, if one did. */
+function failedZigDownload(): string | null {
+  try {
+    const home = veltHome();
+    const failure = retryZigDownload(home);
+    return installedZig(home) == null ? failure : null;
+  } catch (e) {
+    // No home directory: `velt home` says so.
+    return null;
+  }
 }
 
 function askCompiler(): CompilerChecks throws VpmError {

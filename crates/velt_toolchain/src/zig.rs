@@ -46,8 +46,8 @@ fn exe_name() -> &'static str {
 /// The zig executable to run: `$VELT_ZIG`, or the pinned release in `home`'s cache, which `velt`
 /// downloads first if it isn't there. `Err` says why there is none.
 pub fn zig(home: &Path) -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("VELT_ZIG") {
-        return check_version(PathBuf::from(path));
+    if let Some(path) = named() {
+        return check_version(path);
     }
     if let Some(exe) = cached(home) {
         return Ok(exe);
@@ -68,10 +68,16 @@ pub fn zig(home: &Path) -> Result<PathBuf, String> {
 /// The zig to run if there is one without downloading: `$VELT_ZIG` (of the pinned version), or
 /// the pinned release already in `home`'s cache.
 pub fn installed(home: &Path) -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("VELT_ZIG") {
-        return check_version(PathBuf::from(path)).ok();
+    if let Some(path) = named() {
+        return check_version(path).ok();
     }
     cached(home)
+}
+
+/// `$VELT_ZIG`; empty is as unset, as `velt` reads it.
+fn named() -> Option<PathBuf> {
+    let path = std::env::var_os("VELT_ZIG").filter(|z| !z.is_empty())?;
+    Some(PathBuf::from(path))
 }
 
 /// The pinned release in `home`'s cache, if it is there.

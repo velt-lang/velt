@@ -4,7 +4,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { pid } from "velt/process";
-import { fromHost, Locations, Root, VpmError } from "vpm";
+import { fromHost, Locations, Root, VpmError, ZIG_VERSION } from "vpm";
 import { Check, passed } from "./check";
 
 /** Whether packages can be stored. */
@@ -43,6 +43,22 @@ export function checkWritable(dir: string): void throws VpmError {
   } catch (e) {
     throw new VpmError(`\`${dir}\` is not writable: ${(e as Error).message}`);
   }
+}
+
+/**
+ * The compiler's check of zig, `found`, unless `failure` is why its download failed lately: what `doctor`
+ * took back, so the next build tries again.
+ */
+export function zigCheck(found: Check, failure: string | null): Check {
+  if (found.name != "zig" || failure == null) {
+    return found;
+  }
+  return {
+    name: found.name,
+    status: "warn",
+    detail: `the download of zig ${ZIG_VERSION} failed (${failure}); the next release build tries again`,
+    hint: `check the network or proxy, or set $VELT_ZIG to a zig ${ZIG_VERSION}`,
+  };
 }
 
 /** Which toolchain runs and why, as the launcher at `launcher` said; "" when there is none. */
