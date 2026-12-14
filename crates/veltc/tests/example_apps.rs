@@ -17,7 +17,7 @@ mod test_dir;
 mod xvfb;
 
 /// The apps that open windows (packages/gui, whose only backend yet is X11).
-const WINDOWED: &[&str] = &["counter-window"];
+const WINDOWED: &[&str] = &["counter-window", "gui-tsx-poc"];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
