@@ -8,6 +8,10 @@ use velt_sema::hir::{DefId, DynMember, Nothing, PassMode, TyId, TyKind};
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 
+/// How deeply the result of a member called from glue may nest types when that is deeper than
+/// its receiver's type ([`FnLower::grows_past_bound`]).
+const MAX_GLUE_DEPTH: u32 = 16;
+
 /// A method or getter ready to call (only a `Proxy` method throws: proxy_throws.rs).
 pub(super) struct Ready {
     pub(super) def: DefId,
@@ -50,7 +54,7 @@ impl FnLower<'_, '_> {
             .then_some(())?;
         let (ret, _) = self.cx.call_sig(f);
         let ret = self.cx.subst(ret, &targs);
-        if !self.cx.any_boxable(ret) {
+        if !self.cx.any_boxable(ret) || self.grows_past_bound(ty, ret) {
             return None;
         }
         Some(Ready {
@@ -59,6 +63,38 @@ impl FnLower<'_, '_> {
             ret,
             throws,
         })
+    }
+
+    /// Does a member of a value of type `recv` that returns `ret` make a deeper type than its
+    /// receiver, past [`MAX_GLUE_DEPTH`]? Its result goes back as an `any`, whose glue is made for
+    /// its type, whose members' glue is made for theirs: a method of `Box<T>` returning a
+    /// `Box<{ value: T }>` would ask for ever deeper types, and lowering never finished (#4906).
+    /// Such a member is not called from glue past the bound (`ST_UNSUPPORTED`).
+    fn grows_past_bound(&self, recv: TyId, ret: TyId) -> bool {
+        let deep = self.type_depth(ret, 0);
+        deep > MAX_GLUE_DEPTH && deep > self.type_depth(recv, 0)
+    }
+
+    /// How deeply `t` nests types (through type arguments, elements and payloads), counted up
+    /// to one past [`MAX_GLUE_DEPTH`].
+    fn type_depth(&self, t: TyId, d: u32) -> u32 {
+        if d > MAX_GLUE_DEPTH {
+            return d;
+        }
+        let parts = match self.cx.kind(t) {
+            TyKind::Adt(_, a) | TyKind::Tuple(a) => a,
+            TyKind::Array(e) | TyKind::Option(e, _) => vec![e],
+            TyKind::Map(k, v) | TyKind::Promise(k, v) => vec![k, v],
+            _ => vec![],
+        };
+        let mut most = d;
+        for p in parts {
+            most = most.max(self.type_depth(p, d + 1));
+            if most > MAX_GLUE_DEPTH {
+                break;
+            }
+        }
+        most
     }
 
     /// `this` for a method called on the value of type `ty` an `any`'s `data` holds.

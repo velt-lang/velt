@@ -1,0 +1,35 @@
+// A generic class whose method returns the class at a deeper argument (`Box<T>`'s `wrap` returns
+// a `Box<{ value: T }>`), called through `any` (issue #4906): the result goes back as an `any`,
+// whose members' glue is made for its type, whose `wrap` returns a deeper type still. Lowering
+// made glue for ever deeper types and never finished; now a member whose result is deeper than
+// its receiver past a bound (16 levels of types) is not called from glue (a `TypeError`, as for
+// other members glue can't call yet), so the program builds and runs as Node does up to there.
+// Node twin: any_call_growing_generic.mjs.
+class Box<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+  get(): T {
+    return this.value;
+  }
+  wrap(): Box<{ value: T }> {
+    return new Box({ value: this.value });
+  }
+}
+
+const held: any = new Box(1);
+console.log(held.wrap().value.value);
+console.log(held.wrap().wrap().get().value.value);
+
+let deep: any = new Box("s");
+for (let i = 1; i <= 10; i++) {
+  deep = deep.wrap();
+}
+let inner: any = deep.get();
+let levels = 0;
+while (typeof inner == "object") {
+  inner = inner.value;
+  levels++;
+}
+console.log(levels, inner, JSON.stringify(deep).length);
