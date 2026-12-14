@@ -108,6 +108,22 @@ pub(crate) fn check(
         let u = match what {
             // An adapter's capture: the function it holds.
             GenCopy::TaskFn(name) if internal(name) => fn_lock_use(cx, *t, &used, &contained),
+            // A captured function value (a closure calling a closure that uses the lock): the
+            // lock it uses, not the function, is named (#4915).
+            GenCopy::TaskFn(name) if fn_value => {
+                if let Some((lock, lock_at)) = fn_lock_use(cx, *t, &used, &contained) {
+                    let known = matches!(cx.ty.kind(*t), TyKind::Closure(_));
+                    let d = crate::body::captured_fn_lock_copy_error(
+                        (name, known),
+                        &lock,
+                        lock_at,
+                        *at,
+                    );
+                    cx.error(d);
+                    continue;
+                }
+                None
+            }
             GenCopy::TaskFn(_) => None,
             _ => fn_lock_use(cx, *t, &used, &contained),
         };
