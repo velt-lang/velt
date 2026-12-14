@@ -365,8 +365,8 @@ fn names_whose_native_prefix_is_velts_own_are_reserved() {
             "{err}"
         );
     }
-    // A reserved first component reserves the name: `rt-str` would export `velt_rt_str__…`.
-    for name in ["rt-str", "rt_str", "native-init", "sig-x", "sig_velt"] {
+    // A reserved first component reserves the name: `sig-x` would export `velt_sig_x__…`.
+    for name in ["native-init", "native_x", "sig-x", "sig_velt"] {
         assert!(is_native_prefix_name(name), "{name}");
         assert!(!is_valid_package_name(name), "{name}");
         let text =
@@ -382,6 +382,14 @@ fn names_whose_native_prefix_is_velts_own_are_reserved() {
         "pthread", "sem", "shm", "posix", "runtime", "signal", "natives", "rtx",
     ] {
         assert!(is_valid_package_name(name), "{name}");
+    }
+    // So is `rt`: no runtime library exports `velt_rt_…` names any more.
+    for name in ["rt", "rt-str", "rt_str"] {
+        assert!(!is_native_prefix_name(name), "{name}");
+        assert!(is_valid_package_name(name), "{name}");
+        let text =
+            format!("export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\" }};");
+        assert!(Manifest::parse(&text).is_ok(), "{name}");
     }
 }
 

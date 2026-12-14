@@ -1196,7 +1196,7 @@ calls `velt_heap_realloc` for an empty buffer too (an old size of 0 allocates).
 
 A debug `velt`'s builds take std's checking variant of the hooks instead
 (std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
-as above, and when the program runs with `VELT_RT_DEBUG_ALLOC=1` every block is checked (the layout
+as above, and when the program runs with `VELT_DEBUG_ALLOC=1` every block is checked (the layout
 of the runtime's own `DebugAlloc`: a header and canaries, the poison and the quarantine, the guard's
 fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the variables, and
 `velt_main` calls `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
@@ -1239,7 +1239,7 @@ keeps its check inside, where LLVM doesn't see it. Every native AOT build, debug
 calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A debug `velt` compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
-every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
+every block when the program runs with `VELT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
 too. Every WebAssembly build, WASI's or a JS host's, calls them over wasi-libc's `malloc`, its
 prebuilt objects included. A toolchain ships the objects its builds take, in
 `lib/hooks/<target>` (veltc's std_cache/shipped.rs).
@@ -1250,7 +1250,7 @@ then whole 64-byte lines, and an aligned pair of them one 128-byte block (one ca
 Apple's CPUs, an adjacent pair that others fetch together), as a B-tree node's two lines are.
 Every allocation, growth and free of one buffer passes the same alignment.
 
-`VELT_RT_DEBUG_ALLOC=1` with a **debug** `velt`'s program (a `velt` cargo built without `--release`,
+`VELT_DEBUG_ALLOC=1` with a **debug** `velt`'s program (a `velt` cargo built without `--release`,
 e.g. every golden run) checks every allocation of the process (generated code and runtime alike):
 blocks carry a header and canaries and start filled with `0xCD`; a free checks for double
 frees, foreign pointers, a size different from the allocation's and overwritten canaries

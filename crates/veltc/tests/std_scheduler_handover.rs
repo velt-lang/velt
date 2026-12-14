@@ -68,7 +68,7 @@ fn counted_runs(dir: &Path, name: &str, want: &str, runs: usize) {
         for run in 0..runs {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
                 .output()
                 .unwrap();

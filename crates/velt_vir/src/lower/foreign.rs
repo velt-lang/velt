@@ -1,5 +1,5 @@
 //! Runtime externs and boxed types (docs/internals/design/semantics.md "Extern ABI").
-//! `velt_rt` and native libraries read and write values in their unboxed ("foreign") layout: an
+//! The C library and native libraries read and write values in their unboxed ("foreign") layout: an
 //! array is its `{ data, len, cap }` header with elements in their foreign layout, an object its
 //! fields. When a type in an extern signature contains a boxed array or object, arguments are
 //! passed as an unboxed *view* (a bitwise copy that owns nothing; an array whose elements differ

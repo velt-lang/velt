@@ -1,7 +1,6 @@
-// velt/lang/hooks (internal): the bytes of std's checking allocator's blocks (heap_check.velt), as
-// velt_rt's `debug_alloc.rs` lays them out, so that a block either side made can be freed by the
-// other: `max(align, 16)` bytes in front, whose last 16 are the header (the magic `LIVE` or
-// `FREED` and the size) and the rest the canary byte; the user's bytes; 16 canary bytes after.
+// velt/lang/hooks (internal): the bytes of std's checking allocator's blocks (heap_check.velt):
+// `max(align, 16)` bytes in front, whose last 16 are the header (the magic `LIVE` or `FREED` and
+// the size) and the rest the canary byte; the user's bytes; 16 canary bytes after.
 // The whole is one mimalloc block aligned to `max(align, 16)`.
 
 import { Ptr } from "velt/ffi";
@@ -52,7 +51,7 @@ export function outerAlloc(size: usize, align: usize): usize {
 
 /** Gives back the mimalloc block of the user block at `p` (aligned to `align`). */
 export function outerFree(p: usize, align: usize): void {
-  // SAFETY: the block `outerAlloc` (here or in velt_rt's `DebugAlloc`) made, freed once.
+  // SAFETY: the block `outerAlloc` made, freed once.
   unsafe {
     mi_free$check(ptr(p - front(align)));
   }

@@ -348,8 +348,9 @@ package directory inside it, which the record would still vouch for.
 - `name` (`vpm::manifest::is_valid_package_name`): a lowercase letter, then lowercase letters,
   digits, `-` and `_`, with words joined by single `-` or `_` (never two in a row, nor at the
   end). `std` and `velt`, Windows device names (`con`, `nul`, `com1`, …) and names whose first
-  word is `rt`, `sig` or `native` are reserved (`velt_rt_`, `velt_sig_` and `velt_native_`
-  were Velt's own symbols next to a package's `velt_<package>__` ones).
+  word is `sig` or `native` are reserved (`velt_sig_` and `velt_native_` were Velt's own
+  symbols next to a package's `velt_<package>__` ones). `rt` is an ordinary name: the runtime
+  library whose symbols were `velt_rt_…` is gone.
 - `import ... from "json"` / `"json/sub"` resolve through `dependencies`; `"velt/x"` and `"./x"`
   never do.
 - `paths`: a bare specifier matching a pattern resolves to the target, relative to the package

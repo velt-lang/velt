@@ -1,5 +1,5 @@
 // check: no leaks
-// check: only with VELT_RT_DEBUG_ALLOC=0
+// check: only with VELT_DEBUG_ALLOC=0
 // A connection waiting in `read(max)` holds no `max`-byte buffer: the read takes its buffer once
 // the socket may have bytes (#4561). 100 connections, each past a first exchange and waiting in a
 // read of 256 KiB, grow the heap by far less than the 25 MB their buffers would take (each held

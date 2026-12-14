@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): the guard of std's checking allocator (heap_check.velt, #872) on
-// Windows, the `#heap-guard` variant, as velt_rt's `guard.rs` did: a reserved range nobody
+// Windows, the `#heap-guard` variant: a reserved range nobody
 // can access (`VirtualAlloc` with `MEM_RESERVE` and `PAGE_NOACCESS`), whose middle freed blocks
 // hold, and a first vectored exception handler that reports an access violation inside it as a
 // pointer read from a freed block (heap_check_guard_posix.velt has the rest of the story).

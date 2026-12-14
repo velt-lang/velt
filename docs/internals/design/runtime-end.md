@@ -198,7 +198,7 @@ runtime:
    words are data, which a DLL reads through its import address table, so the objects declare
    them `dllimport` on Windows; a static link makes that slot itself.
 
-`velt dev`'s programs in a debug `velt` use std's checking allocator (`VELT_RT_DEBUG_ALLOC`,
+`velt dev`'s programs in a debug `velt` use std's checking allocator (`VELT_DEBUG_ALLOC`,
 `VELT_RC_STATS`), as linked programs do.
 
 ### Debug builds
@@ -222,7 +222,7 @@ that reference is made weak, and on macOS, whose libSystem has the functions, th
 left out). veltc
 depends on the crate, so a build of `velt` alone gives a checkout a working `velt run`, and
 mimalloc is compiled once per Cargo build, never per Velt build. The archive goes where velt_link
-finds the runtime library (`find_runtime_lib`, `$VELT_RT_LIB`): `libvelt_support.a`
+finds the runtime library (`find_runtime_lib`, `$VELT_SUPPORT_LIB`): `libvelt_support.a`
 (`velt_support.lib` on Windows) beside `velt`, or a toolchain's `lib/`; the packaging scripts
 build it for the toolchain's cross targets.
 

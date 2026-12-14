@@ -10,7 +10,7 @@
 //! Linux, macOS and Windows).
 //!
 //! **Another target's convention**: with `VELT_ABI_TARGET` set to a triple, the programs are
-//! built for it (`velt build --target`, whose runtime and linker `VELT_RT_LIB` and
+//! built for it (`velt build --target`, whose runtime and linker `VELT_SUPPORT_LIB` and
 //! `VELT_LINKER` can name) and run with `VELT_ABI_RUNNER` (an emulator, its words split at
 //! whitespace: `qemu-aarch64-static`, `wine`), so one Linux machine checks every convention
 //! (docs/internals/design/c-ffi.md "C structs"). wasm32's runs on any Unix machine with wasmtime

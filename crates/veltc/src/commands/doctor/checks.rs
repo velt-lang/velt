@@ -85,7 +85,7 @@ fn runtime_lib(host: &str) -> Check {
             msg,
             format!(
                 "an installed toolchain keeps it in <prefix>/lib/{} next to <prefix>/bin/velt; \
-                 reinstall, or set $VELT_RT_LIB",
+                 reinstall, or set $VELT_SUPPORT_LIB",
                 velt_link::runtime_lib_name(host)
             ),
         ),

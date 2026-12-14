@@ -5,7 +5,7 @@
 #
 #   bench/json/generated/compare.sh [runs]
 #
-# macOS: /usr/bin/time -l; Linux: valgrind --tool=cachegrind. Set VELT_RT_LIB to a release
+# macOS: /usr/bin/time -l; Linux: valgrind --tool=cachegrind. Set VELT_SUPPORT_LIB to a release
 # runtime (target/release/libvelt_support.a): the debug runtime's builder calls dominate otherwise.
 set -euo pipefail
 RUNS=${1:-3}

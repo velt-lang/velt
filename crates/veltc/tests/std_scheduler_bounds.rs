@@ -114,7 +114,7 @@ async function main() {
 /// A latch opened with many waiters of other tasks while several workers run (sched_latch.velt
 /// `openAs`): their wakers go to a buffer grown 4, 8, 16, 32, 64 and freed after each growth and
 /// at the end, each free with the size the block was made with, which the debug runtime's
-/// allocator checks (`VELT_RT_DEBUG_ALLOC=1` aborts on a wrong size). No std caller has two
+/// allocator checks (`VELT_DEBUG_ALLOC=1` aborts on a wrong size). No std caller has two
 /// waiters on one latch (a promise's settlement waits once), so the program reaches the latch
 /// through a module added to a copy of std.
 #[test]

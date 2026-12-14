@@ -11,7 +11,7 @@
 //! ([`WASM_RUNTIMES`]). A test binary has that checkout's absolute paths compiled in
 //! (`CARGO_MANIFEST_DIR`, `CARGO_BIN_EXE_velt`), so it unpacks only into a checkout at the same
 //! path (each CI runner of an OS has its workspace at the same path). The WebAssembly goldens build their runtime with cargo unless
-//! `VELT_RT_WASM_PREBUILT=1`, which the run from an archive sets.
+//! `VELT_WASM_PREBUILT=1`, which the run from an archive sets.
 
 use std::path::Path;
 

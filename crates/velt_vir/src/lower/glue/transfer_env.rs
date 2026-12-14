@@ -436,7 +436,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // An environment that may be weakly held (`Boxing::weak_envs`) is not unique when its
         // count word isn't 1 but may still hold its last reference, which only its release can
         // give up: its own drop entry, which takes the three-way sequence (and is the one a
-        // function property put in front of it, velt_rt `fn_props.rs`).
+        // function property put in front of it, std/lang/hooks/fn_props.velt).
         if self.cx.boxing.weak_envs {
             let hdr = self.cx.closure_agg();
             let ep = self.operand_place(env.clone(), Ty::Ptr);

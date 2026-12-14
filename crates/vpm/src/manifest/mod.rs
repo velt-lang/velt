@@ -614,12 +614,12 @@ pub fn is_valid_user_name(name: &str) -> bool {
         && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
 }
 
-/// First name components whose native export prefix would be Velt's own: `velt_rt_`
-/// (runtime functions), `velt_sig_` (signature records) and `velt_native_` (init functions).
-pub const NATIVE_PREFIX_NAMES: &[&str] = &["rt", "sig", "native"];
+/// First name components whose native export prefix was Velt's own: `velt_sig_` (signature
+/// records) and `velt_native_` (init functions).
+pub const NATIVE_PREFIX_NAMES: &[&str] = &["sig", "native"];
 
 /// Whether `name` is reserved by [`NATIVE_PREFIX_NAMES`]: one of them, or one followed by `-` or
-/// `_` (`rt-str` would export `velt_rt_str__…`, next to the runtime's `velt_rt_str_…`).
+/// `_` (`sig-x` would export `velt_sig_x__…`, next to the signature records' `velt_sig_…`).
 pub fn is_native_prefix_name(name: &str) -> bool {
     NATIVE_PREFIX_NAMES.iter().any(|r| {
         name.strip_prefix(r)

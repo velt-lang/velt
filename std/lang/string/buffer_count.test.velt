@@ -98,11 +98,11 @@ describe("a string buffer's count", () => {
 });
 
 /**
- * Does the checking allocator run (`VELT_RT_DEBUG_ALLOC=1`, as `velt test std/`'s debug run)? It
+ * Does the checking allocator run (`VELT_DEBUG_ALLOC=1`, as `velt test std/`'s debug run)? It
  * keeps a freed block, filled with its poison word, where a read may look.
  */
 function checking(): bool {
-  return process.env.VELT_RT_DEBUG_ALLOC == "1";
+  return process.env.VELT_DEBUG_ALLOC == "1";
 }
 
 /**

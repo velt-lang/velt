@@ -137,7 +137,7 @@ fn dev(
         .current_dir(dir)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_STD_OBJECT_STATS", "1")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env_remove("VELT_PREBUILT_HOOKS")
         .stdout(std::process::Stdio::piped())

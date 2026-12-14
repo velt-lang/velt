@@ -28,7 +28,7 @@ for c in "$@"; do
   build() { # <source> <out> [flags]
     local home
     home=$(mktemp -d "$work/home.XXXXXX")
-    VELT_STD=$tree/std VELT_HOME=$home VELT_BUILD_CACHE=off VELT_RT_LIB=$rt \
+    VELT_STD=$tree/std VELT_HOME=$home VELT_BUILD_CACHE=off VELT_SUPPORT_LIB=$rt \
       "$velt" build --release "${@:3}" "$1" -o "$2" >/dev/null
   }
   build "$tree/bench/ops/matmul_index.velt" "$work/mm-$c"
