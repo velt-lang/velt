@@ -9,6 +9,7 @@
 import * as loop from "./sched_loop";
 import * as fl from "./sched_foreign_loop";
 import * as m from "./sched_mem";
+import * as mod from "./sched_module";
 import * as pk from "./sched_park";
 import * as t from "./sched_task";
 
@@ -40,6 +41,11 @@ export function runReady(): i64 {
     return UNDER_A_TASK;
   }
   const e = t.main();
+  // The loop's code hands over to the tasks, as `main`'s does when the executor starts: the
+  // module lock its access of module state took goes, so worker 0's tasks take it for their
+  // polls as every other worker's do, and those wait for it only while the loop's code runs (its
+  // next access takes it again). Kept, the others would wait for it for good.
+  mod.handOver();
   fl.turnBegin();
   pk.resumed(e);
   while (!fl.wentBack()) {

@@ -32,6 +32,7 @@ import { addressCall, addressCallWord, atomicSpinHint, stdUsed } from "velt/lang
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as m from "./sched_mem";
+import * as mod from "./sched_module";
 import * as q from "./sched_queue";
 import * as rt from "./sched_root";
 import * as t from "./sched_task";
@@ -211,6 +212,8 @@ export function enter(ms: i64): void {
   unsafe {
     addressCall(m.ld(q + Q_JOB), m.ld(q + Q_JOB_ARG));
   }
+  // The loop's code after its last `runReady()` ran outside a task: the module lock it took goes.
+  mod.handOver();
   // Back in the step that entered the run (the outer run's `runReady()`, or the park).
   AWAY.store(0, "relaxed");
   disarm();
