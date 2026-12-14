@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 mod no_window;
 mod process_tree;
 mod test_dir;
+mod test_jobs;
 mod timed_output;
 mod xvfb;
 
@@ -150,6 +151,7 @@ fn run_tests(
         let mut command = no_window::command(env!("CARGO_BIN_EXE_velt"));
         command.arg("test");
         command.args(file);
+        test_jobs::cap(&mut command);
         if release {
             // No block counters in a release runtime: an exported `VELT_RC_STATS=1` would fail
             // every file.
