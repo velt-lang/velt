@@ -46,9 +46,9 @@ pub(super) fn local_out(dir: &Path, manifest: &Manifest, target: &str) -> Option
         .then(|| dir.join("target").join("velt-native").join(target))
 }
 
-/// A git or url package's (`from`: how its source reads): only when the user asks for it, as for
-/// a crate. Compiling C runs none of its code, but it does download zig and take a build this
-/// machine alone made.
+/// A git or url package's (`from`: how its source reads): only when the user asks for it.
+/// Compiling C runs none of its code, but it does download zig and take a build this machine
+/// alone made; building a Rust crate runs its build scripts.
 pub(super) fn remote_out(
     name: &str,
     from: &str,
@@ -60,8 +60,17 @@ pub(super) fn remote_out(
         return Ok(None);
     }
     if !from_source_allowed() {
+        let crates = manifest
+            .c_source_libraries()
+            .any(|(_, l)| l.crate_dir.is_some());
+        let what = match crates {
+            true => {
+                "a Rust crate, which it builds here with cargo (running the crate's build scripts)"
+            }
+            false => "C sources, which it builds here with the pinned zig",
+        };
         return Err(format!(
-            "`{name}` from {from} has C sources, which it builds here with the pinned zig: set {FROM_SOURCE_VAR}=1 to allow it"
+            "`{name}` from {from} has {what}: set {FROM_SOURCE_VAR}=1 to allow it"
         ));
     }
     Ok(Some(work.join(target)))

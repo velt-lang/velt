@@ -115,6 +115,9 @@ pub(super) fn to_velt(m: &Manifest) -> String {
                     let sources: Vec<String> = lib.sources.iter().map(|s| string_lit(s)).collect();
                     fields.push(format!("sources: [{}]", sources.join(", ")));
                 }
+                if let Some(dir) = &lib.crate_dir {
+                    fields.push(format!("crate: {}", string_lit(dir)));
+                }
                 if !lib.defines.is_empty() {
                     let defines = lib
                         .defines
@@ -268,6 +271,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
                     }
                     if !lib.sources.is_empty() {
                         entry["sources"] = json!(lib.sources);
+                    }
+                    if let Some(dir) = &lib.crate_dir {
+                        entry["crate"] = json!(dir);
                     }
                     if !lib.defines.is_empty() {
                         let defines: Map<String, Value> = lib

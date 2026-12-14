@@ -181,8 +181,8 @@ export type Build = {
 
 /// A package's native code: the C libraries its `declare c` functions name.
 export type Native = {
-  /// The targets `velt publish` publishes the libraries of the package's C `sources` for, such
-  /// as `"x86_64-unknown-linux-gnu"` or `"aarch64-apple-darwin"`.
+  /// The targets `velt publish` publishes the libraries of the package's C `sources` and Rust
+  /// crates for, such as `"x86_64-unknown-linux-gnu"` or `"aarch64-apple-darwin"`.
   targets?: string[];
   /// The C libraries the package's `declare c("<library>")` functions name, by that name: where
   /// each comes from on each target, and its headers. `"c"`, the platform's C library, needs no
@@ -212,8 +212,13 @@ export type CLibrary = {
   unchecked?: boolean;
   /// The library's C files, in the package under `native/` (`"native/sqlite3.c"`): `velt native
   /// build` compiles them for each target with the pinned zig, and those who install the package
-  /// get the result prebuilt. A library has `sources` or `system`, not both.
+  /// get the result prebuilt. A library has one of `sources`, `crate` and `system`.
   sources?: string[];
+  /// The directory of a Rust crate under `native/` (`"native/md"`), with its `Cargo.toml` and
+  /// `Cargo.lock`: the library is the crate's `extern "C"` functions. `velt native build` builds
+  /// it with cargo for each target, and those who install the package get the result prebuilt. A
+  /// library has one of `sources`, `crate` and `system`.
+  crate?: string;
   /// What its `sources` and headers are compiled with: `{ SQLITE_THREADSAFE: "2" }` is
   /// `-DSQLITE_THREADSAFE=2`.
   defines?: Record<string, string>;

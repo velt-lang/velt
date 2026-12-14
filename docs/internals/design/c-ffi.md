@@ -819,6 +819,21 @@ Every library is a logical name in `native.c`, with one source per target:
   (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
   `targets` entry, and installs fetch and verify the bundles
   ([native_abi.md](../contracts/native_abi.md)), so users never run zig. Building from source instead needs `VELT_NATIVE_FROM_SOURCE=1`.
+- **`crate`**: a Rust crate under `native/` (`crate: "native/md"`, its `Cargo.toml` and
+  `Cargo.lock`), whose `#[no_mangle] pub extern "C"` items are the library, declared with
+  `declare c` like any other: Rust is a source language, not an ABI. `velt native build` runs
+  `cargo rustc --lib --release --locked --crate-type cdylib,staticlib --target <triple>` into a
+  target directory beside the bundle and copies the results under the library's names
+  (`crates/vpm/src/native/crate_build.rs`): the shared library records that name (soname,
+  install name), and on Windows the import library is written again from the DLL's exports
+  (`DATA` for a variable) with `zig dlltool`, since the one cargo wrote names cargo's DLL. The
+  key adds cargo's and rustc's versions to every file under `native/`; a crate built from a path
+  outside `native/` is refused, as a C include is. A release build links the crate's static
+  library, which carries Rust's standard library, beside `velt_support` (whose
+  `compiler_builtins` the crate's archive has too; the linker takes each symbol once). Building a git or url package's crate runs its build scripts, so it needs
+  `VELT_NATIVE_FROM_SOURCE=1` as C sources do. Not yet: other targets than the host's need the
+  user's cargo set up for them (zig as cargo's linker is to come), and the declarations are
+  checked against the crate's own header (`headers`), not yet one generated from it.
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
@@ -983,8 +998,10 @@ must not depend on code elsewhere.
   manifest, overridable by the root and at run time). A non-blocking call takes a
   `Completion<R>` that native code completes once from any thread through a small public C
   header, `velt.h` (`velt_complete`, `velt_fail`, `velt_cancelled`, `velt_alloc`).
-- **Rust crates through `declare c`**: a `crate` library kind, built with cargo, exporting
-  `extern "C"` functions checked against a header generated from the crate, called like any C
+- **Rust crates through `declare c`** (#2187 step 7; `crate` libraries are above): a header
+  generated from the crate's `extern "C"` items for the check, the slimmed `velt_native`
+  (`#[repr(C)]` types and safe wrappers of velt.h's `Completion` functions), cross targets with
+  zig as cargo's linker, and an off-the-shelf crate as the worked example. Called like any C
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
   no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
   Rust-specific native ABI this replaces is gone, #2563).

@@ -67,6 +67,8 @@ fn the_header_check_runs_only_when_a_change_touches_what_it_checks() {
         "crates/veltc/tests/c_headers.rs",
         "crates/veltc/tests/c_constants.rs",
         "crates/veltc/tests/c_sources.rs",
+        "crates/veltc/tests/c_crates.rs",
+        "crates/vpm/src/native/crate_build.rs",
         "crates/veltc/tests/zig_env/mod.rs",
         "crates/velt_toolchain/src/zig.rs",
         "crates/vpm/src/native/c_build.rs",
