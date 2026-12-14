@@ -146,7 +146,7 @@ fn build_standin_rt(dir: &Path, triple: &str) -> PathBuf {
             "--crate-type",
             "staticlib",
             "--crate-name",
-            "velt_rt",
+            "support_stub",
             "-O",
             "-o",
         ])

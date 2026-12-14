@@ -294,7 +294,7 @@ The runtime sees unboxed layouts (`crates/velt_vir/src/lower/foreign.rs`). A top
 argument is passed as its pointer (`&T`); an argument or result whose layout contains boxed parts
 crosses as an unboxed view (arguments) or is boxed after the call (results, `adopt_foreign`).
 A synchronous extern given a boxed array whose elements need no conversion gets the box's own
-header, so an extern that writes it (`velt_rt_bytes_copy`'s destination) changes the array
+header, so an extern that writes it (a C function's destination) changes the array
 itself. Arrays of boxed elements in extern
 signatures are not supported.
 
@@ -335,7 +335,7 @@ sender's reference released; values whose type cannot reach a counted object mov
 objects in a hierarchy and interface values transfer through a vtable slot (`SLOT_TRANSFER`),
 closures through their environment's transfer entry: a shared environment is cloned first, and a
 captured variable's cell that the creator still shares is copied, so the task's assignments stay
-in the task. A promise is marked (`velt_rt_fut_transfer`) and its result is transferred by the
+in the task. A promise is marked (`schedTransfer`) and its result is transferred by the
 task that produces it. A value settled on a promise from another task is transferred by a promise
 that task drives, after the settling statement released its own reference
 (`std/prelude/promise.velt`). Timers run their callback as a promise of the task that created

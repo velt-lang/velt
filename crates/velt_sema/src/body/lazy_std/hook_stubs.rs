@@ -168,7 +168,7 @@ pub(crate) fn stub(cx: &mut Ctx, index: usize, module: usize, span: Span) -> Opt
 /// The function a `hookCall` of `HOOKS[index]` in `module` calls when the hook is prebuilt
 /// (velt_common `std_hooks/prebuilt.rs`) and the build links its module's object (the driver's
 /// [`crate::Loads::prebuilt`]): a `declare function` named by `prebuilt::symbol`, typed from the
-/// table, as the `velt_rt_*` extern the hook replaced was. The hook's module is not loaded for
+/// table, as any extern is. The hook's module is not loaded for
 /// it. Made once per check; `None` otherwise, and the call goes on as for any hook.
 pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefId> {
     if !HOOKS[index].prebuilt {

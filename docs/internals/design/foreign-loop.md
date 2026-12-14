@@ -117,7 +117,7 @@ Rules:
 
 - **Sema** (crates/velt_sema/src/body/expr/spawn_options.rs `spawn_worker`): `on` must have
   the type velt/task's `FirstThread` and name it; it lowers to the worker index 0 that
-  `{ worker }` passes to `velt_rt_spawn_target` (std/lang/hooks/sched.velt `schedPinned`). On a
+  `{ worker }` passes to std/lang/hooks/sched.velt's `schedPinned`. On a
   C library's thread the pin stays with that thread, and its spawn, made for worker 0's block,
   takes it (std/lang/hooks/sched_foreign.velt `homeOf`, #4677).
 - **Hosting** (std/lang/hooks/sched_foreign_loop.velt): `ForeignLoop.run` puts its job (a closure
