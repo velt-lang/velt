@@ -1,0 +1,92 @@
+// vpm (internal): what the cache knows about an archive, beside its raw tree `<cache>/url/<sha256>/`,
+// in `<sha256>.verified`: the raw tree's checksum when it was extracted, its symbolic links, and each
+// URL whose bytes were downloaded and hashed to `<sha256>`.
+//
+// The raw tree is keyed by hash alone, so a hit must not stand for a URL that never served those
+// bytes: `allowNative` matches a url package by its URL, and an archive cached from one URL would
+// otherwise take the trust meant for another. A URL not recorded is downloaded and hashed once before
+// the hit counts. And a raw tree changed after extraction must not reach a new lock.
+
+import { readFileSync } from "velt/fs";
+import { treeChecksum } from "../git/tree";
+import { writeAtomic } from "../files/atomic";
+import { VpmError } from "../vpm_error";
+import { UrlSpec } from "./url_spec";
+
+/** The record of one archive. */
+export class ArchiveRecord {
+  #path: string;
+  /** The raw tree's checksum when it was extracted. */
+  #tree: string;
+  #urls: string[];
+  /** The raw tree's symbolic links (relative): on Windows they are files, so the tree can't tell. */
+  readonly links: string[];
+
+  private constructor(path: string, tree: string, urls: string[], links: string[]) {
+    this.#path = path;
+    this.#tree = tree;
+    this.#urls = urls;
+    this.links = links;
+  }
+
+  /** A new record for the raw tree `raw`, extracted at `staged` and about to be renamed. */
+  static of(raw: string, staged: string, links: string[]): ArchiveRecord throws VpmError {
+    return new ArchiveRecord(`${raw}.verified`, treeChecksum(staged), [], links);
+  }
+
+  /** The record of `raw`, or null without one that reads. */
+  static read(raw: string): ArchiveRecord | null {
+    const path = `${raw}.verified`;
+    let text = "";
+    try {
+      text = readFileSync(path);
+    } catch (e) {
+      return null;
+    }
+    let tree = "";
+    const urls: string[] = [];
+    const links: string[] = [];
+    for (const line of text.split("\n")) {
+      if (line.startsWith("tree ")) {
+        tree = line.slice(5);
+      } else if (line.startsWith("url ")) {
+        urls.push(line.slice(4));
+      } else if (line.startsWith("link ")) {
+        links.push(line.slice(5));
+      } else if (line != "") {
+        return null;
+      }
+    }
+    return tree == "" ? null : new ArchiveRecord(path, tree, urls, links);
+  }
+
+  /** Whether `url` served these bytes. */
+  knows(url: string): bool {
+    return this.#urls.includes(url);
+  }
+
+  /** Records that `url` served these bytes, and writes the record. */
+  add(url: string): void throws VpmError {
+    if (!this.knows(url)) {
+      this.#urls.push(url);
+    }
+    let text = `tree ${this.#tree}\n`;
+    for (const known of this.#urls) {
+      text += `url ${known}\n`;
+    }
+    for (const link of this.links) {
+      text += `link ${link}\n`;
+    }
+    writeAtomic(this.#path, text);
+  }
+
+  /** Throws unless the raw tree at `raw` is still what was extracted. */
+  checkTree(raw: string, spec: UrlSpec): void throws VpmError {
+    const now = treeChecksum(raw);
+    if (now != this.#tree) {
+      throw new VpmError(
+        `the cached archive ${spec.describe()} was changed after it was extracted (it hashes to ${now}, not ${this.#tree}): delete \`${raw}\` to download it again`,
+      );
+    }
+  }
+}

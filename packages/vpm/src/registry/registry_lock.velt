@@ -1,0 +1,20 @@
+// vpm: a registry directory's lock. Every change to the directory is made
+// while holding it: a server's writes, another server's on the same directory, and the
+// administrator's commands, and a `velt publish` straight into it, so none is lost. Reads take no lock: each file is replaced
+// whole.
+
+import { join } from "velt/path";
+import { FileLock } from "../files/file_lock";
+import { VpmError } from "../vpm_error";
+
+/** The lock's file in the registry directory. */
+export const REGISTRY_LOCK: string = ".lock";
+
+/** Takes the lock of the registry directory `root`, which is made when missing; `release` it. */
+export async function lockRegistry(root: string): Promise<FileLock> throws VpmError {
+  try {
+    return await FileLock.take(join(root, REGISTRY_LOCK));
+  } catch (e) {
+    throw new VpmError(e.message.replace("cannot open", "cannot lock"));
+  }
+}

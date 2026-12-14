@@ -1,0 +1,99 @@
+// vpm (internal): why a resolution failed. Every conflicting requirement is shown with the packages
+// that brought it in, so the user sees which dependency to change.
+
+import { Version } from "registry-core";
+import { LOCK_FILE } from "../lock/lockfile";
+import { VpmError } from "../vpm_error";
+import { ResolvedPackage } from "./resolution";
+import { Asked, Want } from "./want";
+
+/** A selected package, and the requirements it is selected for. */
+export type Selected = { pkg: ResolvedPackage; by: Asked[] };
+
+/** `want` of the package `name` as messages show it: `` `json ^1.2` at path `/x` ``. */
+export function describeWant(name: string, want: Want): string {
+  const req = want.req;
+  const what = req == null ? `\`${name}\`` : `\`${name} ${req.toString()}\``;
+  switch (want.kind) {
+    case "registry":
+      return what;
+    case "path":
+      return `${what} at path \`${want.dir}\``;
+    case "git":
+      return `${what} from ${want.spec.describe()}`;
+    case "url":
+      return `${what} from ${want.spec.describe()}`;
+  }
+}
+
+function describeSelected(pkg: ResolvedPackage): string {
+  const version = pkg.version.toString();
+  const source = pkg.source;
+  switch (source.kind) {
+    case "registry":
+      return version;
+    case "path":
+      return `${version} at path \`${source.dir}\``;
+    case "git":
+      return `${version} from ${source.spec.describe()} at commit ${source.commit.slice(0, 12)}`;
+    case "url":
+      return `${version} from ${source.spec.describe()}`;
+  }
+}
+
+/** `what`, then one line per requirement: those `sel` is selected for, and `asked`. */
+function failure(what: string, asked: Asked, sel: Selected): VpmError {
+  const lines = [...sel.by, asked].map(
+    (r: Asked): string => `\n  ${r.chain.join(" → ")} requires ${describeWant(r.name, r.want)}`,
+  );
+  return new VpmError(`cannot resolve dependencies: ${what}${lines.join("")}`);
+}
+
+/** The package selected as `sel` isn't one `asked` accepts. */
+export function conflict(asked: Asked, sel: Selected): VpmError {
+  const what = `conflicting requirements for \`${asked.name}\` (selected ${describeSelected(sel.pkg)})`;
+  return failure(what, asked, sel);
+}
+
+/** `asked` names another source than `sel`'s, and no entry of the root settles which. */
+export function twoSources(asked: Asked, sel: Selected): VpmError {
+  const fix =
+    asked.root
+      ? "make them name the same source"
+      : `name \`${asked.name}\` in this package's dependencies to choose one: the root's own entry wins`;
+  return failure(`\`${asked.name}\` is asked for from two sources (${fix})`, asked, sel);
+}
+
+/**
+ * The root's entry, selected as `sel`, has a version `asked` doesn't accept: the root chooses a source,
+ * but never breaks a version requirement.
+ */
+export function overriddenVersion(asked: Asked, sel: Selected): VpmError {
+  const by = asked.chain[asked.chain.length - 1];
+  const what = `this package's entry for \`${asked.name}\` gives ${describeSelected(sel.pkg)}, which ${by} does not accept`;
+  return failure(what, asked, sel);
+}
+
+/** The locked `version` of `name` isn't in the registry `registry` (a URL or a directory). */
+export function lockedElsewhere(name: string, version: Version, registry: string): VpmError {
+  return new VpmError(
+    `\`${name}\` ${version.toString()} in ${LOCK_FILE} is not in the registry \`${registry}\`; was it locked from another registry? Set $VELT_REGISTRY or \`registry\` in package.velt to that registry, or run \`velt update\` to pick versions from this one`,
+  );
+}
+
+/**
+ * Nothing is what `asked` asks for. `available` lists the published versions, null for a package that
+ * isn't in the registry `registry`.
+ */
+export function noMatch(asked: Asked, available: string | null, registry: string): VpmError {
+  const by = asked.chain.join(" → ");
+  const what = describeWant(asked.name, asked.want);
+  if (asked.want.kind != "registry") {
+    return new VpmError(`the package there does not match ${what} (required by ${by})`);
+  }
+  return new VpmError(
+    available == null
+      ? `package \`${asked.name}\` is not in the registry \`${registry}\` (required by ${by})`
+      : `no version of \`${asked.name}\` matches ${what} (required by ${by}); available: ${available}`,
+  );
+}

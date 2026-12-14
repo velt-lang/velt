@@ -1,0 +1,47 @@
+// vpm (internal): the fields of a tar header: NUL-padded texts and octal numbers.
+
+import { utf8Decode } from "velt/encoding";
+import { ExtractError } from "./extract_error";
+
+/** A NUL-padded field, without its padding. */
+export function field(b: u8[]): u8[] {
+  const end: i64 = b.indexOf(0);
+  return end < 0 ? b : b.slice(0, end);
+}
+
+/** The octal number in `b[from..to]`, padded with spaces or NULs; -1 when it isn't one. */
+export function octal(b: u8[], from: usize, to: usize): i64 {
+  let start = from;
+  let end = to;
+  while (start < end && (b[start] == 0x20 || b[start] == 0)) {
+    start++;
+  }
+  while (end > start && (b[end - 1] == 0x20 || b[end - 1] == 0)) {
+    end--;
+  }
+  let n: i64 = 0;
+  for (let i = start; i < end; i++) {
+    if (b[i] < 0x30 || b[i] > 0x37) {
+      return -1;
+    }
+    n = n * 8 + ((b[i] - 0x30) as i64);
+  }
+  return n;
+}
+
+export function utf8OrNull(b: u8[]): string | null {
+  try {
+    return utf8Decode(b);
+  } catch (e) {
+    return null;
+  }
+}
+
+/** A name in a header, which must be UTF-8. */
+export function nameText(b: u8[]): string throws ExtractError {
+  const s = utf8OrNull(b);
+  if (s == null) {
+    throw new ExtractError("a name that is not UTF-8");
+  }
+  return s;
+}

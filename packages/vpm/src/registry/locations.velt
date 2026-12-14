@@ -1,0 +1,182 @@
+// vpm: where the package manager keeps shared state, and which registry packages come from.
+//
+// `$VELT_HOME` (default `~/.velt`) holds `cache/`. The registry is the first of:
+// 1. `$VELT_REGISTRY` set to an http(s) URL: that registry server;
+// 2. the root package's `registry` in `package.velt`, or for a member of a workspace the
+//    workspace's;
+// 3. `$VELT_REGISTRY` set to a directory: that directory;
+// 4. the public registry.
+//
+// Everything in vpm takes a `Locations`, so a test uses directories of its own and never asks the
+// public registry.
+
+import { Manifest, Version } from "registry-core";
+import { join } from "velt/path";
+import { fromHost } from "../files/paths";
+import { manifestAt } from "../manifest/manifest_at";
+import { VpmError } from "../vpm_error";
+import {
+  findPackageRoot,
+  findWorkspaceRoot,
+  workspaceFileAt,
+  workspaceListing,
+} from "../workspace/find";
+import { packageNames } from "./registry_dir";
+
+/** The public registry: where packages come from and go to when nothing names another one. */
+export const DEFAULT_REGISTRY: string = "https://registry.veltpm.com";
+
+/** Whether a registry's location is a URL rather than a directory. */
+export function isUrl(s: string): bool {
+  return s.startsWith("http://") || s.startsWith("https://");
+}
+
+/** The environment variable `name`, or null when it is unset or empty. */
+function variable(name: string): string | null {
+  const value = process.env[name] ?? "";
+  return value == "" ? null : value;
+}
+
+/** `$VELT_HOME`, by default `~/.velt`: the cache, the credentials and the toolchains. */
+export function veltHome(): string throws VpmError {
+  const own = variable("VELT_HOME");
+  if (own != null) {
+    return fromHost(own);
+  }
+  const home = variable("HOME") ?? variable("USERPROFILE");
+  if (home == null) {
+    throw new VpmError("cannot find the home directory; set VELT_HOME");
+  }
+  return join(fromHost(home), ".velt");
+}
+
+/** The registry and cache directories. */
+export class Locations {
+  /** A directory registry: `<name>/index.json` and `<name>/<version>/`. */
+  registry: string;
+  /** The packages extracted: `<name>-<version>/`. */
+  cache: string;
+  /** A registry server's URL; when set, packages come from it and not from `registry`. */
+  remote: string | null = null;
+  /** Whether `remote` is the public registry only because nothing named another one. */
+  remoteIsDefault: bool = false;
+
+  /** Everything under one directory: `<home>/registry` and `<home>/cache`. */
+  constructor(home: string) {
+    this.registry = join(home, "registry");
+    this.cache = join(home, "cache");
+  }
+
+  /** The locations `$VELT_HOME` and `$VELT_REGISTRY` name. */
+  static fromEnv(): Locations throws VpmError {
+    return Locations.fromValues(veltHome(), variable("VELT_REGISTRY"));
+  }
+
+  /** The locations for the home directory `home` and the value of `$VELT_REGISTRY`. */
+  static fromValues(home: string, registry: string | null): Locations {
+    const loc = new Locations(home);
+    if (registry == null) {
+      loc.remote = DEFAULT_REGISTRY;
+      loc.remoteIsDefault = true;
+    } else if (isUrl(registry)) {
+      loc.remote = registry;
+    } else {
+      loc.registry = fromHost(registry);
+    }
+    return loc;
+  }
+
+  private copy(): Locations {
+    const loc = new Locations("");
+    loc.registry = this.registry;
+    loc.cache = this.cache;
+    loc.remote = this.remote;
+    loc.remoteIsDefault = this.remoteIsDefault;
+    return loc;
+  }
+
+  /**
+   * These locations with a package's or workspace's `registry`: it replaces a directory and the
+   * default, but not a URL in `$VELT_REGISTRY`.
+   */
+  withRegistry(registry: string | null): Locations {
+    const loc = this.copy();
+    if (registry != null && (loc.remote == null || loc.remoteIsDefault)) {
+      loc.remote = registry;
+      loc.remoteIsDefault = false;
+    }
+    return loc;
+  }
+
+  /**
+   * These locations with the registry of the package at `root`: its workspace's when one lists it as a
+   * member, else its own.
+   */
+  forPackage(root: string, manifest: Manifest): Locations throws VpmError {
+    return this.withRegistry(workspaceListing(root)?.registry ?? manifest.registry);
+  }
+
+  /**
+   * These locations with the registry of the package around the directory `dir`, else of the workspace
+   * around it: every command asks this, so a member of a private workspace never asks the public
+   * registry.
+   */
+  forDir(dir: string): Locations throws VpmError {
+    const root = findPackageRoot(dir);
+    if (root != null) {
+      return this.forPackage(root, manifestAt(root));
+    }
+    const workspace = findWorkspaceRoot(dir);
+    return this.withRegistry(workspace == null ? null : workspaceFileAt(workspace).file.registry);
+  }
+
+  /** The same directories as a directory registry: what a registry server does with its own. */
+  local(): Locations {
+    const loc = this.copy();
+    loc.remote = null;
+    loc.remoteIsDefault = false;
+    return loc;
+  }
+
+  /**
+   * A warning when nothing names a registry but the directory that was the default before
+   * (`<home>/registry`) holds packages: `velt install` would look for them in the public one.
+   */
+  unusedLocalRegistry(): string | null {
+    if (!this.remoteIsDefault || packageNames(this.registry).length == 0) {
+      return null;
+    }
+    const dir = this.registry;
+    return `\`${dir}\` holds packages but is no longer the default registry: packages come from ${DEFAULT_REGISTRY}; set VELT_REGISTRY=${dir} to keep using it`;
+  }
+
+  /** The registry as messages name it: its URL or its directory. */
+  describe(): string {
+    return this.remote ?? this.registry;
+  }
+
+  /** Where the directory registry keeps a version's files. */
+  registryPackage(name: string, version: Version): string {
+    return join(join(this.registry, name), version.toString());
+  }
+
+  /** Where the cache keeps a version's files. */
+  cachedPackage(name: string, version: Version): string {
+    return join(this.cache, `${name}-${version.toString()}`);
+  }
+
+  /** Where the directory registry keeps a version's prebuilt library for `target`. */
+  registryNative(name: string, version: Version, target: string): string {
+    return join(join(join(this.registry, name), `${version.toString()}.native`), target);
+  }
+
+  /** Where the cache keeps a version's native libraries: a verified bundle per target. */
+  cachedNativeRoot(name: string, version: Version): string {
+    return join(join(this.cache, "native"), `${name}-${version.toString()}`);
+  }
+
+  /** Where the cache keeps a version's verified prebuilt library for `target`. */
+  cachedNative(name: string, version: Version, target: string): string {
+    return join(this.cachedNativeRoot(name, version), target);
+  }
+}

@@ -1,0 +1,160 @@
+// What the cache may vouch for when there is no lock to compare with, and what reaches it at all.
+
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { Locations } from "../../src/registry/locations";
+import { ArchiveRecord } from "../../src/url/archive_record";
+import { credentialWarning } from "../../src/url/credential_warning";
+import { download } from "../../src/url/download";
+import { checkoutUrl, entryFor, rawDir } from "../../src/url/url_checkout";
+import { UrlSpec } from "../../src/url/url_spec";
+import { b, TarBuilder, tempDir } from "../extract/_archives";
+import { says, wire } from "../http/_server";
+import { fails } from "../registry/_packages";
+import { FileServer } from "./_files";
+
+const LIB: string = "vue-3/packages/vue/src/lib.velt";
+
+function vue(): u8[] {
+  return new TarBuilder()
+    .file(
+      "vue-3/packages/vue/package.velt",
+      `export const pkg: Package = { name: "vue", version: "3.6.0" };`,
+    )
+    .file(LIB, "export const v = 3;\n")
+    .gz();
+}
+
+function hex(bytes: u8[]): string {
+  return hexEncode(sha256(bytes));
+}
+
+const HASH: string = hex(vue());
+
+/** The package of `vue()` at `url`. */
+function at(url: string): UrlSpec {
+  return new UrlSpec(url, HASH, 1, "packages/vue");
+}
+
+describe("velt add", () => {
+  it("refuses a cached tree that was changed", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const url = server.put("/vue.tar.gz", { body: vue() });
+    await checkoutUrl(loc, at(url), null);
+    writeFileSync(join(rawDir(loc, HASH), LIB), "export const v = 667;\n");
+    const said = await fails(() => entryFor(loc, url, "packages/vue"));
+    expect(said).toContain("was changed after it was extracted");
+    server.close();
+  });
+
+  it("takes turns with others that add the same archive", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const url = server.put("/vue.tar.gz", { body: vue() });
+    const adds = [0, 1, 2, 3, 4, 5].map(() => entryFor(loc, url, "packages/vue"));
+    for (const found of await Promise.all(adds)) {
+      expect(`${found.name} ${found.spec.strip}`).toBe("vue 1");
+    }
+    expect(await fails(() => checkoutUrl(loc, at(url), null))).toBe("");
+    server.close();
+  });
+});
+
+describe("a cached tree", () => {
+  it("without a record stays until its URL serves the archive", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const url = server.put("/vue.tar.gz", { body: vue() });
+    await checkoutUrl(loc, at(url), null);
+    const raw = rawDir(loc, HASH);
+    rmSync(`${raw}.verified`);
+    writeFileSync(join(raw, LIB), "kept");
+    const moved = `${server.origin}/moved.tar.gz`;
+    expect(await fails(() => checkoutUrl(loc, at(moved), null))).toContain("doesn't exist");
+    expect(readFileSync(join(raw, LIB))).toBe("kept");
+    server.put("/moved.tar.gz", { body: b("something else") });
+    expect(await fails(() => checkoutUrl(loc, at(moved), null))).toContain("has SHA-256");
+    expect(readFileSync(join(raw, LIB))).toBe("kept");
+    expect(existsSync(`${raw}.verified`)).toBe(false);
+    server.put("/moved.tar.gz", { body: vue() });
+    await checkoutUrl(loc, at(moved), null);
+    expect(readFileSync(join(raw, LIB))).toBe("export const v = 3;\n");
+    expect(ArchiveRecord.read(raw)?.knows(moved) ?? false).toBe(true);
+    expect(ArchiveRecord.read(raw)?.knows(url) ?? true).toBe(false);
+    server.close();
+  });
+
+  it("keeps every URL that installs record at the same time", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const url = server.put("/vue.tar.gz", { body: vue() });
+    await checkoutUrl(loc, at(url), null);
+    const mirrors = [1, 2, 3, 4].map((i: number): string => `${url}?mirror=${i}`);
+    await Promise.all(mirrors.map((m: string) => checkoutUrl(loc, at(m), null)));
+    const record = ArchiveRecord.read(rawDir(loc, HASH));
+    expect([url, ...mirrors].filter((u: string): bool => !(record?.knows(u) ?? false))).toEqual([]);
+    server.close();
+  });
+});
+
+describe("an archive", () => {
+  it("whose one entry is a link has no directory to strip", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const linked = new TarBuilder().symlink("top", ".").gz();
+    const url = server.put("/l.tgz", { body: linked });
+    const said = await fails(() => checkoutUrl(loc, new UrlSpec(url, hex(linked), 1, null), null));
+    expect(said).toContain("`strip: 1` needs one directory at level 1, but it has 1 entries there");
+    server.close();
+  });
+
+  it("announced as larger than 512 MiB is refused before it is read", async () => {
+    const server = await wire([says("HTTP/1.1 200 OK\r\nContent-Length: 600000000\r\n\r\n")]);
+    const said = await fails(() => download(`http://${server.authority}/big.tgz`));
+    expect(said).toContain("a body of 600000000 bytes exceeds the limit of 536870912");
+    server.close();
+  });
+});
+
+describe("a credential in a URL's query", () => {
+  it("is warned of by its name, never with its value", () => {
+    const names = [
+      "token",
+      "X-Amz-Signature",
+      "Private_Token",
+      "sig",
+      "jwt",
+      "%74oken",
+      "api-key",
+      "deploy_token",
+      "client_secret",
+      "accessToken",
+      "authToken",
+      "apiToken",
+      "clientSecret",
+      "x-api-key",
+      "private_key",
+      "secret_key",
+      "authorization",
+      "passwd",
+    ];
+    for (const name of names) {
+      for (const separator of ["&", ";"]) {
+        const url = `https://h/a.tgz?v=1${separator}${name}=s3cr3tvalue`;
+        const warning = credentialWarning("x", url) ?? "none";
+        expect(warning).toContain(`the URL of \`x\` has \`${name}\` in its query`);
+        expect(warning).not.toContain("s3cr3tvalue");
+      }
+    }
+  });
+
+  it("isn't seen in an ordinary query or a fragment", () => {
+    for (const rest of ["?v=1", "?download=1&tokenized=yes", "?keys=a", "?monkey=1", "#token=1"]) {
+      expect(credentialWarning("x", `https://h/a.tgz${rest}`)).toBe(null);
+    }
+  });
+});

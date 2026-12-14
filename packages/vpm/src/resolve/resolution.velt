@@ -1,0 +1,87 @@
+// vpm: the result of resolving a package's dependencies: one exact version per name, and where each
+// comes from.
+
+import { Version } from "registry-core";
+import { GitSpec } from "../git/git_spec";
+import { UrlSpec } from "../url/url_spec";
+
+/** A package of the registry. */
+export type RegistrySource = {
+  kind: "registry";
+  /** `sha256:<hex>` of its published contents. */
+  checksum: string;
+  /** Target triple → checksum of its prebuilt library. */
+  native: Map<string, string>;
+  /** The ABI those libraries need; null when no index was asked. */
+  nativeAbi: i64 | null;
+  /**
+   * The dependencies the index lists, which the resolution followed: checked against the package's own
+   * manifest once it is fetched, since the checksum covers the package and not the index.
+   */
+  listed: Map<string, string>;
+};
+
+/** A local directory, absolute and normalized. */
+export type PathSource = { kind: "path"; dir: string };
+
+/** A commit of a git repository. */
+export type GitSource = {
+  kind: "git";
+  spec: GitSpec;
+  commit: string;
+  /** The checksum of the checkout. */
+  checksum: string;
+  /** Whether the checkout is `spec.subdir` alone. */
+  sparse: bool;
+  /** The package's directory: the checkout's `spec.subdir`. */
+  dir: string;
+  /**
+   * For a target without a `package.velt`: the directories of the npm packages it provides, by name,
+   * which its dependents import as npm packages. Empty for a Velt package.
+   */
+  npm: Map<string, string>;
+};
+
+/** A directory of an archive pinned by its hash. */
+export type UrlSource = {
+  kind: "url";
+  spec: UrlSpec;
+  /** The checksum of the package's directory. */
+  checksum: string;
+  /** The package's directory in the extracted archive. */
+  dir: string;
+};
+
+/** Where a resolved package comes from. */
+export type Source = RegistrySource | PathSource | GitSource | UrlSource;
+
+/** One resolved package. */
+export type ResolvedPackage = {
+  name: string;
+  version: Version;
+  source: Source;
+  /** The names of its direct dependencies, each also resolved. */
+  dependencies: string[];
+};
+
+/** A requirement of another package that the root's own entry replaced with its source. */
+export type Override = {
+  /** The package that asked. */
+  by: string;
+  /** What it asked for, as messages show it. */
+  wanted: string;
+};
+
+/** A selected version that is yanked: kept only because the lockfile pins it. */
+export type Yanked = { name: string; version: Version };
+
+/** The resolved dependencies of a package or a workspace. */
+export type Resolution = {
+  /** The names of the root package's direct dependencies, or of the workspace's members. */
+  rootDependencies: string[];
+  /** Every package by name, sorted; the root package isn't one. */
+  packages: Map<string, ResolvedPackage>;
+  yanked: Yanked[];
+  warnings: string[];
+  overrides: Map<string, Override[]>;
+};

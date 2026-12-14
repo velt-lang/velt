@@ -1,0 +1,49 @@
+// An installed toolchain: `bin/velt` and `bin/veltc` in a directory, found by where they are and by no
+// `VELT_*` variable.
+
+import { copyFileSync, mkdirSync, readDirSync, statSync } from "velt/fs";
+import { platform } from "velt/os";
+import { dirname, join } from "velt/path";
+import { EXE_SUFFIX } from "vpm";
+import { REPO, testCompiler } from "../../../vpm/tests/support/build_program";
+import { Sandbox } from "./sandbox";
+
+const RUNTIME = platform() == "win32" ? "velt_support.lib" : "libvelt_support.a";
+
+function copyTree(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const name of readDirSync(from)) {
+    const path = join(from, name);
+    if (statSync(path).isDirectory()) {
+      copyTree(path, join(to, name));
+    } else {
+      copyFileSync(path, join(to, name));
+    }
+  }
+}
+
+/** A sandbox whose `velt` is the one of a toolchain in its `prefix/`. */
+export async function installed(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  const compiler = testCompiler();
+  mkdirSync(s.path("prefix/bin"), { recursive: true });
+  mkdirSync(s.path("prefix/lib"), { recursive: true });
+  copyFileSync(s.velt, s.path(`prefix/bin/velt${EXE_SUFFIX}`));
+  copyFileSync(compiler, s.path(`prefix/bin/veltc${EXE_SUFFIX}`));
+  copyFileSync(join(dirname(compiler), RUNTIME), s.path(`prefix/lib/${RUNTIME}`));
+  return s.with(s.path(`prefix/bin/velt${EXE_SUFFIX}`), {
+    VELT_COMPILER: "",
+    VELT_STD: "",
+    VELT_SHARE: "",
+    VELT_RT_LIB: "",
+  });
+}
+
+/** `installed` with std and what it has in `share/`: it can build programs. */
+export async function complete(): Promise<Sandbox> {
+  const s = await installed();
+  copyTree(join(REPO, "std"), s.path("prefix/std"));
+  copyTree(join(REPO, "share/velt"), s.path("prefix/share/velt"));
+  copyTree(join(REPO, "editors/lldb"), s.path("prefix/share/velt/lldb"));
+  return s;
+}

@@ -1,0 +1,44 @@
+// vpm (internal): the one extractor for archives fetched from a URL (`.tar.gz` and `.zip`, chosen
+// by their first bytes, never by name). Archives come from anywhere, so this is the riskiest code
+// in the package manager, and it refuses rather than guesses:
+//
+// - paths that are absolute, hold `..`, a backslash or a control character, or a character or
+//   name Windows can't hold: one archive gives the same tree on every OS (names.velt);
+// - two entries whose paths differ only by case or Unicode normalisation, an entry written twice,
+//   a path that is both a file and a directory, and a path under a link (tree.velt);
+// - links resolving outside the tree, through the archive's other links (link_walk.velt);
+// - devices, FIFOs, sparse files, encrypted or zip64 entries, and a zip whose local header
+//   disagrees with its central directory or whose entries overlap (tar.velt, zip.velt);
+// - more than `Limits` allow: unpacked size, entry count and compression ratio, enforced while
+//   decompressing.
+//
+// The tree is read whole before anything is written (write.velt), so a refused archive leaves
+// nothing behind. Modes and timestamps are ignored.
+
+import { ExtractError } from "./extract_error";
+import { Limits } from "./limits";
+import { readTarGz } from "./tar";
+import { Tree } from "./tree";
+import { WriteOptions, writeTree } from "./write";
+import { readZip } from "./zip";
+
+/** The tree in `archive`, checked, within `limits`. */
+export function readTree(archive: u8[], limits: Limits = new Limits()): Tree throws ExtractError {
+  const tree = new Tree(limits);
+  const starts = (bytes: u8[]): bool =>
+    archive.length >= bytes.length && bytes.every((b, i) => archive[i] == b);
+  if (starts([0x1f, 0x8b])) {
+    readTarGz(archive, limits, tree);
+  } else if (starts([0x50, 0x4b, 3, 4]) || starts([0x50, 0x4b, 5, 6])) {
+    readZip(archive, limits, tree);
+  } else {
+    throw new ExtractError("it is neither a .tar.gz nor a .zip archive (by its first bytes)");
+  }
+  tree.finish();
+  return tree;
+}
+
+/** Extracts `archive` into `dest`, which must not exist yet. */
+export function extract(archive: u8[], dest: string, options: WriteOptions = {}): void {
+  writeTree(readTree(archive), dest, options);
+}

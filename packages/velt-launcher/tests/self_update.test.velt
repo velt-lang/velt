@@ -1,0 +1,199 @@
+// `velt toolchain self-update`, and `install --from` a downloaded archive.
+
+import { utf8Encode } from "velt/encoding";
+import { existsSync, rmSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { EXE_SUFFIX, sha256Of } from "vpm";
+import { names, put, putBytes } from "../../vpm/tests/toolchain/_world";
+import { pkg } from "../package";
+import { Env, Machine, placeProgram, textOf } from "./support/machine";
+import { bytesOf, fakeVelt, launcher } from "./support/programs";
+import { archive, archiveName, Releases } from "./support/releases";
+
+const UPDATE = ["toolchain", "self-update"];
+const AS_99: Env = { FAKE_VELT_LAUNCHER_VERSION: "99.0.0" };
+
+/** The names in `<root>/bin` that start with `.`: what a self-update stages or moves aside. */
+function hidden(m: Machine): string[] {
+  return names(join(m.root, "bin")).filter((n: string): bool => n.startsWith("."));
+}
+
+/** A release 99.0.0 whose index names it as the newest launcher. */
+async function release99(): Promise<Releases> {
+  const releases = await Releases.of(["99.0.0"]);
+  releases.index(["99.0.0"], { launcher: "99.0.0" });
+  return releases;
+}
+
+describe("self-update", () => {
+  it("replaces the launcher with the newest one", async () => {
+    const releases = await Releases.of(["99.0.0"]);
+    releases.index(["99.0.0"], { launcher: pkg.version });
+    const m = await Machine.with(releases);
+    expect(await m.ok(m.work, UPDATE)).toBe(`the velt launcher is up to date (${pkg.version})\n`);
+    releases.index(["99.0.0"], { launcher: "99.0.0" });
+    const before = sha256Of(bytesOf(m.launcher));
+    // One that doesn't answer as a launcher, or names another version, is never put in place.
+    for (const says of ["", "98.0.0"]) {
+      const said = await m.fails(m.work, UPDATE, { FAKE_VELT_LAUNCHER_VERSION: says });
+      expect(said).toContain("the launcher of velt 99.0.0");
+      expect(said).toContain("does not work here");
+      expect(said).toContain("not `velt-launcher 99.0.0`");
+      expect(sha256Of(bytesOf(m.launcher))).toBe(before);
+      expect(hidden(m)).toEqual([]);
+    }
+    // A launcher that an earlier self-update on Windows moved aside is swept away.
+    const aside = put(m.root, `bin/.velt${EXE_SUFFIX}.old-1`, "old");
+    expect(await m.ok(m.work, UPDATE, AS_99)).toContain(
+      `updated the velt launcher: ${pkg.version} → 99.0.0`,
+    );
+    expect(existsSync(aside)).toBe(false);
+    expect(sha256Of(bytesOf(m.launcher))).toBe(sha256Of(bytesOf(await fakeVelt())));
+    // Windows can't delete a running program: this update moved itself aside, for the next run.
+    expect(hidden(m).length).toBe(platform() == "win32" ? 1 : 0);
+    releases.close();
+  });
+
+  it("installs the newest release first", async () => {
+    const releases = await release99();
+    const m = await Machine.with(releases);
+    const ran = await m.run(m.work, UPDATE, AS_99);
+    expect(ran.code).toBe(0);
+    expect(ran.err).toContain("installing velt 99.0.0, which brings the launcher");
+    expect(existsSync(m.toolchain("99.0.0"))).toBe(true);
+    releases.close();
+  });
+
+  it("keeps the launcher when the new one can't run here", async () => {
+    const releases = await release99();
+    const m = await Machine.with(releases);
+    await m.ok(m.work, ["toolchain", "install", "99.0.0"]);
+    const before = sha256Of(bytesOf(m.launcher));
+    // Another machine's program.
+    const program = join(m.toolchain("99.0.0"), `bin/velt-launcher${EXE_SUFFIX}`);
+    rmSync(program);
+    putBytes(program, [0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
+    // Linux gives a program the system can't start to the shell, which then fails.
+    expect(await m.fails(m.work, UPDATE, AS_99)).toMatch(/does not (run|work) here/);
+    rmSync(program);
+    expect(await m.fails(m.work, UPDATE, AS_99)).toContain("velt 99.0.0 has no launcher (");
+    expect(sha256Of(bytesOf(m.launcher))).toBe(before);
+    expect(hidden(m)).toEqual([]);
+    releases.close();
+  });
+
+  it("runs only as bin/velt", async () => {
+    const releases = await release99();
+    const m = await Machine.with(releases);
+    const other = join(m.root, `bin/velt-other${EXE_SUFFIX}`);
+    placeProgram(await launcher(), other);
+    writeFileSync(m.launcher, "the user's own");
+    const ran = await m.start(other, m.work, UPDATE, AS_99);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain("is not");
+    expect(ran.err).toContain("so it can't update it");
+    expect(textOf(m.launcher)).toBe("the user's own");
+    releases.close();
+  });
+
+  it("refuses an index signed by a revoked key", async () => {
+    const releases = await release99();
+    const m = await Machine.with(releases);
+    const key = releases.signer.key;
+    put(m.root, "revoked-keys", `${key}\n`);
+    const before = sha256Of(bytesOf(m.launcher));
+    const said = await m.fails(m.work, UPDATE, {
+      VELT_INSTALL_PUBLIC_KEY: `${key},${"22".repeat(32)}`,
+      FAKE_VELT_LAUNCHER_VERSION: "99.0.0",
+    });
+    expect(said).toContain("releases.json");
+    expect(said).toContain("does not match the release key");
+    expect(sha256Of(bytesOf(m.launcher))).toBe(before);
+    expect(existsSync(m.toolchain("99.0.0"))).toBe(false);
+    expect(releases.downloads()).toBe(0);
+    releases.close();
+  });
+
+  it("sweeps staged launchers once they are old", async () => {
+    const releases = await Releases.of([]);
+    const m = await Machine.with(releases);
+    const old = put(m.root, "bin/.velt-new-1", "half");
+    const fresh = put(m.root, "bin/.velt-new-2", "new");
+    const aged =
+      platform() == "win32"
+        ? execSync("powershell", [
+          "-NoProfile",
+          "-Command",
+          `(Get-Item -Force -LiteralPath '${old}').LastWriteTime = [datetime]'2026-01-01'`,
+        ])
+        : execSync("touch", ["-t", "202601010000", old]);
+    expect(aged.ok).toBe(true);
+    await m.ok(m.work, ["toolchain", "--version"]);
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
+    releases.close();
+  });
+});
+
+describe("install --from", () => {
+  const OFFLINE: Env = { VELT_INSTALL_BASE_URL: "http://127.0.0.1:9" };
+
+  it("installs a downloaded archive, checked against the signed sums beside it", async () => {
+    const releases = await Releases.of([]);
+    const m = await Machine.with(releases);
+    const dir = join(m.work, "down loads");
+    const name = archiveName("0.3.0");
+    const file = put(dir, name);
+    const bytes = await archive("0.3.0");
+    const other = await archive("0.3.9");
+    const sums = `${sha256Of(bytes)}  ${name}\n`;
+    const signed = (text: u8[]): void => {
+      putBytes(join(dir, "SHA256SUMS"), text);
+      putBytes(join(dir, "SHA256SUMS.sig"), releases.signer.sign(text));
+    };
+    const from = ["toolchain", "install", "--from", file];
+    putBytes(file, bytes);
+    signed(utf8Encode(sums));
+    const out = await m.ok(m.work, from, OFFLINE);
+    expect(out).toContain(`installed velt 0.3.0 from ${file} into `);
+    expect(out).toContain("velt 0.3.0 is the default");
+    expect(textOf(join(m.toolchain("0.3.0"), "std/VERSION"))).toBe("0.3.0");
+
+    // Tampered with.
+    putBytes(file, other);
+    await m.ok(m.work, ["toolchain", "remove", "0.3.0", "--force"]);
+    expect(await m.fails(m.work, from, OFFLINE)).toContain("SHA-256");
+    // Signed, but not text: refused, not read lossily.
+    putBytes(file, bytes);
+    signed([...utf8Encode(sums), 0xff, 0xfe, 0x0a]);
+    expect(await m.fails(m.work, from, OFFLINE)).toContain("is not text");
+    rmSync(join(dir, "SHA256SUMS"));
+    expect(await m.fails(m.work, from, OFFLINE)).toContain("pass --unverified");
+    expect(existsSync(m.toolchain("0.3.0"))).toBe(false);
+
+    // Unchecked, an archive still has to be what its name says (its top directory).
+    putBytes(file, other);
+    const unchecked = [...from, "--unverified"];
+    expect(await m.fails(m.work, unchecked, OFFLINE)).toContain(
+      "everything must be under velt-0.3.0",
+    );
+    putBytes(file, bytes);
+    const ran = await m.run(m.work, unchecked, OFFLINE);
+    expect(ran.code).toBe(0);
+    expect(ran.err).toContain("without checking it (--unverified)");
+    // Installed already: kept, and said so.
+    const kept = await m.ok(m.work, unchecked, OFFLINE);
+    expect(kept).toContain("velt 0.3.0 is already installed; kept it");
+    expect(kept).not.toContain("installed velt");
+
+    const foreign = join(dir, "velt-0.3.0-some-other-triple.tar.gz");
+    putBytes(foreign, bytes);
+    expect(
+      await m.fails(m.work, ["toolchain", "install", "--from", foreign, "--unverified"], OFFLINE),
+    ).toContain("is not a toolchain archive for this machine");
+    releases.close();
+  });
+});

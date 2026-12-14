@@ -1,5 +1,5 @@
-//! "Did you mean …?" for mistyped commands, options and template names: the closest candidate by
-//! edit distance, if it is close enough to be a plausible typo.
+//! "Did you mean …?" for a mistyped file name: the closest candidate by edit distance, if it is
+//! close enough to be a plausible typo.
 
 /// The candidate closest to `input`, if within a typo's distance (a third of the length, at
 /// least 1; exact prefix matches such as `--rel` for `--release` also count).
@@ -21,13 +21,6 @@ pub fn closest<'a>(input: &str, candidates: &[&'a str]) -> Option<&'a str> {
             _ => None,
         }
     })
-}
-
-/// ` (did you mean `x`?)`-style suffix for an error message, or "".
-pub fn hint(input: &str, candidates: &[&str]) -> String {
-    closest(input, candidates)
-        .map(|c| format!("; did you mean `{c}`?"))
-        .unwrap_or_default()
 }
 
 /// Optimal string alignment distance (Levenshtein plus adjacent transpositions, so `biuld` is
@@ -77,7 +70,6 @@ mod tests {
     fn unrelated_words_find_nothing() {
         assert_eq!(closest("frobnicate", COMMANDS), None);
         assert_eq!(closest("xyz", COMMANDS), None);
-        assert_eq!(hint("xyz", COMMANDS), "");
     }
 
     #[test]
@@ -86,7 +78,6 @@ mod tests {
         assert_eq!(closest("--relase", &flags), Some("--release"));
         assert_eq!(closest("--lock", &flags), Some("--locked"));
         assert_eq!(closest("--rel", &flags), Some("--release"));
-        assert_eq!(hint("--taget", &flags), "; did you mean `--target`?");
     }
 
     #[test]

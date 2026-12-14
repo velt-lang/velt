@@ -1,0 +1,85 @@
+// scripts/get-velt.ps1, on Windows only: PowerShell on another system can run it, but it installs `velt.exe`.
+
+import { utf8Encode } from "velt/encoding";
+import { existsSync, mkdirSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execShellSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { hostTriple } from "vpm";
+import { zip, ZipEntry } from "../../vpm/tests/extract/_archives";
+import { put, putBytes, temp } from "../../vpm/tests/toolchain/_world";
+import { runIn, Said, succeeded } from "./support/installer";
+import { placeProgram, textOf } from "./support/machine";
+import { bytesOf, fakeVelt, launcher, REPO } from "./support/programs";
+
+/** The release's `.zip` of `version`, written into `dir`; its path. */
+async function savedZip(dir: string, version: string): Promise<string> {
+  const top = `velt-${version}-${hostTriple()}`;
+  const path = join(dir, `velt-${version}.zip`);
+  putBytes(
+    path,
+    zip([
+      new ZipEntry(`${top}/bin/velt.exe`, bytesOf(await fakeVelt())),
+      new ZipEntry(`${top}/bin/velt-launcher.exe`, bytesOf(await launcher())),
+      new ZipEntry(`${top}/std/VERSION`, utf8Encode(version)),
+    ]),
+  );
+  return path;
+}
+
+describe("get-velt.ps1", () => {
+  it("installs versions side by side, beside an install from before the launcher", async () => {
+    if (platform() != "win32" || !execShellSync("pwsh -NoProfile -Command 1").ok) {
+      return;
+    }
+    const dir = temp();
+    const root = join(dir, "root");
+    const install = async (file: string, extra: string[]): Promise<Said> => await runIn(
+      dir,
+      "pwsh",
+      [
+        "-NoProfile",
+        "-File",
+        join(REPO, "scripts/get-velt.ps1"),
+        "-NoModifyPath",
+        "-Prefix",
+        root,
+        "-Archive",
+        file,
+        ...extra,
+      ],
+    );
+    const velt = async (args: string[]): Promise<string> => succeeded(
+      await runIn(dir, join(root, "bin/velt.exe"), args),
+    );
+
+    // Such an install has the compiler in bin\, beside lib\ and std\: it moves into
+    // toolchains\<its version>, and the launcher takes its place.
+    mkdirSync(join(root, "lib"), { recursive: true });
+    placeProgram(await fakeVelt(), join(root, "bin/velt.exe"));
+    put(root, "std/VERSION", "0.1.0");
+    put(root, "README.md", "old");
+    const a = await savedZip(dir, "0.1.1");
+    const b = await savedZip(dir, "0.2.0");
+
+    const said = succeeded(await install(a, []));
+    expect(said).toContain("moving the earlier install of velt 0.1.0");
+    expect(said).toContain("velt 0.1.1 is the default");
+    for (const file of ["bin/velt.exe", "std/VERSION", "README.md"]) {
+      expect(existsSync(join(root, `toolchains/0.1.0/${file}`))).toBe(true);
+    }
+    expect(existsSync(join(root, "std"))).toBe(false);
+    expect(existsSync(join(root, "lib"))).toBe(false);
+    expect(await velt(["+0.1.0", "--version"])).toMatch(/^velt 0\.1\.0 /);
+
+    succeeded(await install(b, []));
+    expect(existsSync(join(root, "toolchains/0.1.1/bin/velt.exe"))).toBe(true);
+    expect(existsSync(join(root, "toolchains/0.2.0/bin/velt.exe"))).toBe(true);
+    expect(textOf(join(root, "default")).trim()).toBe("0.1.1");
+    expect(await velt(["--version"])).toMatch(/^velt 0\.1\.1 /);
+
+    succeeded(await install(b, ["-Default"]));
+    expect(textOf(join(root, "default")).trim()).toBe("0.2.0");
+  });
+});

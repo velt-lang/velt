@@ -1,0 +1,8 @@
+// vpm (internal): what a zip's end record says.
+
+/** The entry count and the central directory's range. */
+export struct EndRecord {
+  count: i64;
+  start: i64;
+  end: i64;
+}

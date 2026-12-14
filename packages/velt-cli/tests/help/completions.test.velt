@@ -1,0 +1,93 @@
+// `velt completions`: every script knows every command and its options, and has its shell's own form.
+
+import { describe, expect, it } from "velt/test";
+import { failure } from "../../../vpm/tests/toolchain/_world";
+import { completionScript, SHELLS } from "../../src/help/completions";
+import { COMMAND_NAMES } from "../../src/help/commands";
+
+const TEMPLATES = "app cli api websocket lib";
+
+describe("a shell's name", () => {
+  it("may be pwsh for PowerShell", () => {
+    expect(completionScript("pwsh")).toBe(completionScript("powershell"));
+  });
+
+  it("mistyped is answered with the one meant", () => {
+    for (const [typo, meant] of [
+      ["bsh", "bash"],
+      ["fsh", "fish"],
+    ]) {
+      expect(failure(() => completionScript(typo))).toBe(
+        `unknown shell \`${typo}\` (expected bash, zsh, fish or powershell); did you mean \`${meant}\`?`,
+      );
+    }
+  });
+});
+
+describe("a completion script", () => {
+  it("has every command", () => {
+    const [bash, zsh, fish, powershell] = SHELLS.map((shell) => completionScript(shell));
+    expect(bash).toContain(`compgen -W "${COMMAND_NAMES.join(" ")} --help --version"`);
+    for (const name of COMMAND_NAMES) {
+      expect(bash).toContain(`\n    ${name}) `);
+      expect(zsh).toContain(`\n    '${name}:`);
+      expect(fish).toContain(`\ncomplete -c velt -n __fish_use_subcommand -a ${name} -d '`);
+      expect(powershell).toContain(`\n        '${name}' = @('`);
+    }
+  });
+
+  it("has the options and their values", () => {
+    for (const shell of SHELLS) {
+      const text = completionScript(shell);
+      for (const word of [
+        "websocket",
+        "cranelift",
+        "--release",
+        "--template",
+        "powershell",
+        "vscode",
+      ]) {
+        expect(text).toContain(word);
+      }
+    }
+  });
+
+  it("is bash's", () => {
+    const text = completionScript("bash");
+    expect(text).toMatch(/\ncomplete -o filenames -F _velt velt\n$/);
+    expect(text).toContain(`    --template) COMPREPLY=($(compgen -W "${TEMPLATES}" -- "$cur"))`);
+    expect(text).toContain(
+      `    --backend) COMPREPLY=($(compgen -W "cranelift llvm" -- "$cur")); return ;;\n`,
+    );
+    expect(text).toContain(
+      `    completions) COMPREPLY=($(compgen -W "bash zsh fish powershell" -- "$cur"))`,
+    );
+    expect(text).toContain(`    owner) COMPREPLY=($(compgen -W "list add remove" -- "$cur"))`);
+  });
+
+  it("is zsh's", () => {
+    const text = completionScript("zsh");
+    expect(text.startsWith("#compdef velt\n")).toBe(true);
+    expect(text).toContain(`    --template) compadd -- ${TEMPLATES}; return ;;\n`);
+    expect(text).toContain("    registry) compadd -- serve user owner ;;\n");
+  });
+
+  it("is fish's", () => {
+    const text = completionScript("fish");
+    expect(text).toContain(
+      `complete -c velt -n '__fish_seen_subcommand_from new' -l template -x -a '${TEMPLATES}'`,
+    );
+    const build = "complete -c velt -n '__fish_seen_subcommand_from build'";
+    expect(text).toContain(`${build} -s o -l output -r -d 'output file'\n`);
+    expect(text).toContain(`${build} -l release -d `);
+  });
+
+  it("is PowerShell's", () => {
+    const text = completionScript("powershell");
+    expect(text).toContain(
+      "\nRegister-ArgumentCompleter -Native -CommandName velt, velt.exe -ScriptBlock {\n",
+    );
+    expect(text).toContain("        '--emit' = @('vir', 'llvm', 'obj', 'exe')\n");
+    expect(text).toContain("        'completions' = @('bash', 'zsh', 'fish', 'powershell')\n");
+  });
+});

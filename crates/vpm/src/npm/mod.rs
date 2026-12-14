@@ -34,7 +34,6 @@
 
 pub mod exports;
 pub mod json;
-pub mod provided;
 pub mod workspace;
 
 use std::collections::HashMap;

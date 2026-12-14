@@ -1,0 +1,140 @@
+// `velt.lock.json`: its text to the byte, and what is refused.
+
+import { writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { LockedPackage, REGISTRY_SOURCE } from "../../src/lock/locked_package";
+import { LEGACY_LOCK_FILE, Lockfile } from "../../src/lock/lockfile";
+import { tempDir } from "../extract/_archives";
+
+/** The message `f` throws, or "". */
+function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function sample(): Lockfile {
+  const json = new LockedPackage("json", "1.2.0", REGISTRY_SOURCE);
+  json.checksum = "sha256:00";
+  json.dependencies = ["util"];
+  json.native.set("x86_64-unknown-linux-gnu", "sha256:02");
+  json.native.set("aarch64-apple-darwin", "sha256:01");
+  json.overrides = ["app"];
+  return new Lockfile([new LockedPackage("util", "0.1.0", "path+../util"), json]);
+}
+
+const TEXT: string = `{
+  "version": 1,
+  "packages": [
+    {
+      "name": "json",
+      "version": "1.2.0",
+      "source": "registry",
+      "checksum": "sha256:00",
+      "dependencies": [
+        "util"
+      ],
+      "native": {
+        "aarch64-apple-darwin": "sha256:01",
+        "x86_64-unknown-linux-gnu": "sha256:02"
+      },
+      "overrides": [
+        "app"
+      ]
+    },
+    {
+      "name": "util",
+      "version": "0.1.0",
+      "source": "path+../util"
+    }
+  ]
+}
+`;
+
+describe("a lockfile", () => {
+  it("is written sorted, and reads back the same", () => {
+    const lock = sample();
+    expect(lock.toJson()).toBe(TEXT);
+    const back = Lockfile.parse(TEXT);
+    expect(back.toJson()).toBe(TEXT);
+    expect(back.get("util")?.version).toBe("0.1.0");
+    expect(back.get("other")).toBe(null);
+    expect(new Lockfile([]).toJson()).toBe(`{\n  "version": 1,\n  "packages": []\n}\n`);
+  });
+
+  it("names the toolchain and what native code is allowed, when there is any", () => {
+    const lock = new Lockfile([]);
+    lock.velt = "0.2.0-rc.1";
+    lock.allowNative = [
+      { name: "sqlite", git: null, url: null },
+      { name: "llama", git: "https://github.com/o/llama", url: null },
+      { name: "duck", git: null, url: "https://github.com/o/duck/releases/" },
+    ];
+    const text = `{
+  "version": 1,
+  "velt": "0.2.0-rc.1",
+  "allowNative": [
+    "sqlite",
+    {
+      "name": "llama",
+      "git": "https://github.com/o/llama"
+    },
+    {
+      "name": "duck",
+      "url": "https://github.com/o/duck/releases/"
+    }
+  ],
+  "packages": []
+}
+`;
+    expect(lock.toJson()).toBe(text);
+    expect(Lockfile.parse(text).toJson()).toBe(text);
+  });
+
+  it("ignores fields it doesn't know, and needs no packages", () => {
+    const lock = Lockfile.parse(`{"version": 1, "later": {"x": [1]}}`);
+    expect(lock.packages.length).toBe(0);
+  });
+
+  it("is refused in another format, or when it isn't JSON", () => {
+    expect(thrown(() => Lockfile.parse(`{"version": 9}`))).toBe(
+      "unsupported velt.lock.json format version 9 (expected 1)",
+    );
+    expect(thrown(() => Lockfile.parse("version = 1\n"))).toContain("invalid velt.lock.json: ");
+    expect(thrown(() => Lockfile.parse(`{"version": 1, "packages": [{"name": "x"}]}`))).toContain(
+      "invalid velt.lock.json: ",
+    );
+    for (const entry of [`{"name": "x", "git": "a", "url": "b"}`, `{"name": "x"}`, "1"]) {
+      expect(thrown(() => Lockfile.parse(`{"version": 1, "allowNative": [${entry}]}`))).toContain(
+        "invalid velt.lock.json: ",
+      );
+    }
+  });
+
+  it("is refused when its toolchain isn't a version, which is shown escaped", () => {
+    for (const bad of ["../../x", "\u{1b}[31mHACK\u{1b}[0m", "latest", ""]) {
+      const message = thrown(
+        () => Lockfile.parse(`{"version": 1, "velt": ${JSON.stringify(bad)}, "packages": []}`),
+      );
+      expect(message).toContain("not a velt version");
+      expect(message.includes("\u{1b}")).toBe(false);
+    }
+  });
+
+  it("is read from a directory, where only the former velt.lock is an error", () => {
+    const dir = tempDir();
+    expect(Lockfile.read(dir)).toBe(null);
+    writeFileSync(join(dir, LEGACY_LOCK_FILE), "version = 1\n");
+    const message = thrown(() => Lockfile.read(dir));
+    expect(message).toContain("is no longer read (the file is now `velt.lock.json`)");
+    expect(message).toContain("run `velt install`");
+    sample().write(dir);
+    expect(Lockfile.read(dir)?.toJson()).toBe(TEXT);
+    writeFileSync(join(dir, "velt.lock.json"), "{");
+    expect(thrown(() => Lockfile.read(dir))).toContain(`${dir}/velt.lock.json: invalid`);
+  });
+});

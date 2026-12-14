@@ -1,0 +1,151 @@
+// Files written and read in blocks: std's file descriptors, or Win32's handles on Windows.
+
+import {
+  mkdirSync,
+  readDirSync,
+  readFileBytesSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "velt/fs";
+import { IoError } from "velt/io";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { FileHandle, writeNewFile } from "../../src/files/file_handle";
+import { tempDir } from "../extract/_archives";
+
+/** `n` bytes that differ from one block to the next. */
+function bytes(n: usize): u8[] {
+  const out: u8[] = new Array<u8>(n).fill(0);
+  for (let i: usize = 0; i < n; i++) {
+    out[i] = ((i * 7 + (i >> 20)) & 0xff) as u8;
+  }
+  return out;
+}
+
+/** The error `f` throws, as `code: message`, or "no error". */
+function thrown(f: () => void): string {
+  try {
+    f();
+  } catch (e) {
+    return e instanceof IoError ? `${e.code}: ${e.message}` : (e as Error).message;
+  }
+  return "no error";
+}
+
+/** All of the file `path`, read through a handle in blocks of `block` bytes. */
+function readThrough(path: string, block: usize): u8[] {
+  const file = FileHandle.open(path, "read");
+  try {
+    const size = file.size();
+    const out: u8[] = new Array<u8>(size as usize).fill(0);
+    let at: usize = 0;
+    while (true) {
+      const end = at + block < out.length ? at + block : out.length;
+      const part: u8[] = new Array<u8>(end - at).fill(0);
+      const n = part.length == 0 ? 0 : file.readInto(part, 0);
+      if (n == 0) {
+        break;
+      }
+      for (let i: usize = 0; i < n; i++) {
+        out[at + i] = part[i];
+      }
+      at += n;
+    }
+    expect(at as i64).toBe(size);
+    return out;
+  } finally {
+    file.close();
+  }
+}
+
+describe("FileHandle", () => {
+  it("writes and reads files larger than one call's block", () => {
+    const dir = tempDir();
+    const path = join(dir, "big.bin");
+    const data = bytes((5 << 19) + 3);
+    const file = FileHandle.open(path, "new");
+    file.writeAll(data.slice(0, 1000));
+    file.writeAll(data.slice(1000));
+    file.sync();
+    file.close();
+    file.close();
+    expect(readFileBytesSync(path)).toEqual(data);
+    expect(readThrough(path, 3 << 20)).toEqual(data);
+
+    // Into the middle of an array, as `readAtMost` reads.
+    const into: u8[] = new Array<u8>(data.length + 10).fill(9);
+    const reader = FileHandle.open(path, "read");
+    let at: usize = 10;
+    while (true) {
+      const n = reader.readInto(into, at);
+      if (n == 0) {
+        break;
+      }
+      at += n;
+    }
+    reader.close();
+    expect(into.slice(0, 10)).toEqual(new Array<u8>(10).fill(9));
+    expect(into.slice(10)).toEqual(data);
+  });
+
+  it("creates a new file only where there is none, and replaces one whole", () => {
+    const dir = tempDir();
+    const path = join(dir, "x");
+    writeFileSync(path, "a longer text that was there");
+    expect(thrown(() => FileHandle.open(path, "new").close())).toMatch(/^EEXIST: /);
+    expect(readFileSync(path)).toBe("a longer text that was there");
+
+    const file = FileHandle.open(path, "replace");
+    file.writeAll([0x6e, 0x65, 0x77]);
+    file.close();
+    expect(readFileSync(path)).toBe("new");
+  });
+
+  it("creates no file through a link that has the name", () => {
+    const dir = tempDir();
+    const target = join(dir, "target");
+    const link = join(dir, "link");
+    try {
+      symlinkSync(target, link);
+    } catch (e) {
+      // Windows without the right to make links: nothing to check.
+      return;
+    }
+    expect(thrown(() => writeNewFile(link, [1, 2, 3], false, false))).toMatch(/^EEXIST: /);
+    expect(readDirSync(dir)).toEqual(["link"]);
+  });
+
+  it("takes names that aren't ASCII", () => {
+    const dir = join(tempDir(), "my röot");
+    mkdirSync(dir, { recursive: true });
+    const name = "fïle 日本 \u{1F600}.bin";
+    writeNewFile(join(dir, name), [1, 2, 3], false, true);
+    expect(readDirSync(dir)).toEqual([name]);
+    expect(readThrough(join(dir, name), 2)).toEqual([1, 2, 3]);
+  });
+
+  it("takes paths longer than 260 characters, with `.` and `..` in them", () => {
+    const root = tempDir();
+    const parts: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      parts.push(`directory-${i}-${"x".repeat(20)}`);
+    }
+    const dir = join(root, parts.join("/"));
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "file.bin");
+    expect(path.length > 300).toBe(true);
+    writeNewFile(path, [4, 5, 6], false, true);
+    expect(readFileBytesSync(path)).toEqual([4, 5, 6]);
+    expect(readThrough(`${dir}/../${parts[11]}/./file.bin`, 4)).toEqual([4, 5, 6]);
+  });
+
+  it("names the file in its errors", () => {
+    const dir = tempDir();
+    const missing = join(dir, "missing/x");
+    const error = thrown(() => FileHandle.open(missing, "read").close());
+    expect(error).toMatch(/^ENOENT: /);
+    expect(error).toContain("missing");
+    expect(thrown(() => writeNewFile(missing, [1], false, false))).toMatch(/^ENOENT: /);
+  });
+});

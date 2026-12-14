@@ -1,0 +1,281 @@
+// vpm: the toolchain root (`~/.velt`, `%LOCALAPPDATA%\velt` on Windows):
+//
+//   <root>/bin/velt              the launcher, the only thing on PATH
+//   <root>/toolchains/<version>/ a release's prefix (bin/, lib/, std/)
+//   <root>/links/<name>          a file holding the path of a prefix built elsewhere
+//   <root>/default               the toolchain used outside a package or without a pin
+//
+// The root is found from the launcher's own path (`<root>/bin/velt`), so a root anywhere works without
+// configuration. Each prefix finds its own `lib/` and `std/` from its `bin/velt`, so the launcher runs
+// that file, never a link to it.
+
+import { Version } from "registry-core";
+import { existsSync, readDirSync, readFileSync, realpathSync, renameSync, rmSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { basename, join } from "velt/path";
+import { isDirectory, isFile } from "../files/kind";
+import { absolute, fromHost, parentOf } from "../files/paths";
+import { VpmError } from "../vpm_error";
+import { EXE_SUFFIX, veltExe } from "./host";
+import { removeToolchainTree } from "./read_only";
+import { checkLinkName, Toolchain } from "./toolchain";
+import { unique, writeRootFile } from "./root_file";
+
+const TOOLCHAINS = "toolchains";
+const LINKS = "links";
+const DEFAULT = "default";
+
+/** A linked toolchain: its name, and the prefix it names. */
+export type Link = { name: string; prefix: string };
+
+/** The names in the directory `dir`; none when it can't be read. */
+function namesIn(dir: string): string[] {
+  try {
+    return readDirSync(dir);
+  } catch (e) {
+    return [];
+  }
+}
+
+/** The version that the directory `name` is named after, or null. */
+function versionOf(name: string): Version | null {
+  try {
+    return Version.parse(name);
+  } catch (e) {
+    return null;
+  }
+}
+
+/** The real path of `path`, or null when it has none. */
+function real(path: string): string | null {
+  try {
+    return fromHost(realpathSync(path));
+  } catch (e) {
+    return null;
+  }
+}
+
+/** The directory holding the launcher and the toolchains. */
+export class Root {
+  readonly dir: string;
+
+  constructor(dir: string) {
+    this.dir = dir;
+  }
+
+  /** The root of the launcher at `exe` (`<root>/bin/velt`), or null when it isn't in a `bin`. */
+  static ofLauncher(exe: string): Root | null {
+    const bin = parentOf(exe);
+    const root = bin == null || basename(bin) != "bin" ? null : parentOf(bin);
+    return root == null ? null : new Root(root);
+  }
+
+  /**
+   * The root of the installed toolchain with the program `exe`
+   * (`<root>/toolchains/<version>/bin/velt`), or null for one elsewhere (a checkout, a link).
+   */
+  static ofToolchainExe(exe: string): Root | null {
+    const bin = parentOf(exe);
+    const prefix = bin == null ? null : parentOf(bin);
+    const toolchains = prefix == null ? null : parentOf(prefix);
+    if (prefix == null || toolchains == null) {
+      return null;
+    }
+    if (basename(toolchains) != TOOLCHAINS || !Version.isValid(basename(prefix))) {
+      return null;
+    }
+    const root = parentOf(toolchains);
+    return root == null ? null : new Root(root);
+  }
+
+  /** The directory of the installed versions. */
+  get toolchainsDir(): string {
+    return join(this.dir, TOOLCHAINS);
+  }
+
+  /** Where `version` is installed, or would be. */
+  versionDir(version: Version): string {
+    return join(this.toolchainsDir, version.toString());
+  }
+
+  /**
+   * The installed releases, oldest first. Directories that are not a version (`.<v>.<pid>` staging) or
+   * have no `bin/velt` are left out.
+   */
+  versions(): Version[] {
+    const out: Version[] = [];
+    for (const name of namesIn(this.toolchainsDir)) {
+      const version = versionOf(name);
+      if (version != null && isFile(veltExe(join(this.toolchainsDir, name)))) {
+        out.push(version);
+      }
+    }
+    out.sort((a: Version, b: Version): i32 => a.compare(b));
+    return out;
+  }
+
+  /** The linked toolchains, by name. */
+  links(): Link[] {
+    const out: Link[] = [];
+    for (const name of namesIn(join(this.dir, LINKS)).sort()) {
+      try {
+        checkLinkName(name);
+        const text = readFileSync(join(this.dir, `${LINKS}/${name}`));
+        out.push({ name, prefix: fromHost(withoutLineEnd(text)) });
+      } catch (e) {
+        // Not a link.
+      }
+    }
+    return out;
+  }
+
+  /** The prefix of `toolchain`, whether or not it is installed. */
+  prefix(toolchain: Toolchain): string throws VpmError {
+    const version = toolchain.version;
+    if (version != null) {
+      return this.versionDir(version);
+    }
+    const name = toolchain.toString();
+    for (const link of this.links()) {
+      if (link.name == name) {
+        return link.prefix;
+      }
+    }
+    throw new VpmError(
+      `no toolchain is linked as \`${name}\` (\`velt toolchain link ${name} <prefix>\`)`,
+    );
+  }
+
+  /** Whether `toolchain`'s `bin/velt` is there. */
+  isInstalled(toolchain: Toolchain): bool {
+    try {
+      return isFile(veltExe(this.prefix(toolchain)));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** The toolchain `<root>/default` names, or null when nothing does. */
+  default(): Toolchain | null throws VpmError {
+    const path = join(this.dir, DEFAULT);
+    let text = "";
+    try {
+      text = readFileSync(path);
+    } catch (e) {
+      if (e instanceof IoError && e.code == "ENOENT") {
+        return null;
+      }
+      throw new VpmError(`cannot read ${path}: ${(e as Error).message}`);
+    }
+    if (text.trim() == "") {
+      return null;
+    }
+    try {
+      return Toolchain.parse(text);
+    } catch (e) {
+      throw new VpmError(`${path}: ${e.message}`);
+    }
+  }
+
+  setDefault(toolchain: Toolchain): void throws VpmError {
+    writeRootFile(join(this.dir, DEFAULT), `${toolchain}\n`);
+  }
+
+  /**
+   * Links `name` to the toolchain prefix `prefix`: it must hold `bin/velt` and `std/`, and not be a
+   * launcher's root (`toolchains/`), whose `bin/velt` would run the launcher again.
+   */
+  link(name: string, prefix: string): void throws VpmError {
+    checkLinkName(name);
+    const at = real(prefix);
+    if ((at != null && at == real(this.dir)) || isDirectory(join(prefix, TOOLCHAINS))) {
+      throw new VpmError(
+        `${prefix} is the root of a velt launcher, not a toolchain prefix (link one of its ` +
+          `${TOOLCHAINS}/<version> directories, or the prefix of a build)`,
+      );
+    }
+    const missing =
+      !isFile(veltExe(prefix))
+        ? `bin/velt${EXE_SUFFIX}`
+        : !isDirectory(join(prefix, "std")) ? "std" : null;
+    if (missing != null) {
+      throw new VpmError(`${prefix} is not a toolchain prefix: it has no ${missing}`);
+    }
+    writeRootFile(join(this.dir, `${LINKS}/${name}`), `${absolute(prefix)}\n`);
+  }
+
+  /**
+   * The installed versions a link points into: its prefix is the version's directory or inside it
+   * (`velt toolchain link dev <root>/toolchains/0.1.1`). Removing one would break the link.
+   */
+  linkedVersions(): Version[] {
+    const targets = this.links().map((link: Link): string | null => real(link.prefix));
+    return this.versions().filter((version: Version): bool => {
+      const dir = real(this.versionDir(version));
+      return (
+        dir != null &&
+        targets.some((to: string | null): bool => {
+          return to != null && (to == dir || to.startsWith(`${dir}/`));
+        })
+      );
+    });
+  }
+
+  /**
+   * Removes an installed version or a link (a link's prefix stays). A version is renamed aside first
+   * and then deleted, so it is gone whole or not at all: a rename that fails (Windows: a file of it is
+   * open) reports it in use and leaves it complete.
+   */
+  remove(toolchain: Toolchain): void throws VpmError {
+    const version = toolchain.version;
+    if (version != null) {
+      this.removeVersion(version);
+      return;
+    }
+    const path = join(this.dir, `${LINKS}/${toolchain}`);
+    try {
+      rmSync(path);
+    } catch (e) {
+      if (e instanceof IoError && e.code == "ENOENT") {
+        throw notInstalled(toolchain.toString());
+      }
+      throw new VpmError(`cannot remove ${path}: ${(e as Error).message}`);
+    }
+  }
+
+  private removeVersion(version: Version): void throws VpmError {
+    const path = this.versionDir(version);
+    if (!existsSync(path)) {
+      throw notInstalled(version.toString());
+    }
+    const aside = join(this.toolchainsDir, `.${version}.removing.${unique()}`);
+    try {
+      renameSync(path, aside);
+    } catch (e) {
+      throw new VpmError(
+        `velt ${version} is in use (a running velt, or a program it built, has a file of it open), ` +
+          `so it was left as it is; stop it and try again (${(e as Error).message})`,
+      );
+    }
+    try {
+      removeToolchainTree(aside);
+    } catch (e) {
+      throw new VpmError(
+        `velt ${version} is removed, but ${aside} is left behind: ${(e as Error).message}`,
+      );
+    }
+  }
+}
+
+function notInstalled(toolchain: string): VpmError {
+  return new VpmError(`toolchain ${toolchain} is not installed`);
+}
+
+/** `text` without the line breaks at its end. */
+function withoutLineEnd(text: string): string {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] == "\n" || text[end - 1] == "\r")) {
+    end--;
+  }
+  return text.slice(0, end);
+}

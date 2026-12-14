@@ -1,0 +1,8 @@
+// velt-cli (internal): whether a command line asks for a command's help.
+
+import { ownArguments } from "../compile/own_arguments";
+
+/** Whether `-h` or `--help` is among the command's own arguments, not the program's. */
+export function wantsHelp(command: string, args: string[]): bool {
+  return ownArguments(command, args).some((a) => a == "-h" || a == "--help");
+}

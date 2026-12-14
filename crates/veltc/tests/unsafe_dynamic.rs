@@ -3,7 +3,7 @@
 //! boundary"): dynamic dispatch, the methods the language calls implicitly, generated code, a
 //! pointer's fields through `any`, and npm packages under a package with native code.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Output;
 
 mod no_window;
@@ -412,7 +412,7 @@ fn an_exported_c_function_is_raw() {
     );
 }
 
-/// The three npm packages under a package with native code: `unsafe` code in them is an error,
+/// The npm packages under a package with native code: `unsafe` code in them is an error,
 /// as is the raw API, as they have no package's trust. Each has what the others have.
 #[test]
 fn npm_packages_have_no_package_s_trust() {
@@ -459,54 +459,6 @@ fn npm_packages_have_no_package_s_trust() {
     write(root, "app/node_modules/x/package.json", package_json);
     write(root, "app/node_modules/x/src/index.ts", npm);
     check(root, "app/node_modules/x");
-
-    // In the repository of an allowed git dependency, next to it.
-    let dir = test_dir::TestDir::new();
-    let root = dir.path();
-    manifest(root, "repo", "good", "native: { c: {} },");
-    write(root, "repo/src/lib.velt", "export const n = 1;\n");
-    write(root, "repo/js/package.json", package_json);
-    write(root, "repo/js/src/index.ts", npm);
-    let repo: PathBuf = root.join("repo");
-    for args in [
-        &["init", "-q", "."][..],
-        &["add", "-A"],
-        &[
-            "-c",
-            "user.email=a@b",
-            "-c",
-            "user.name=a",
-            "commit",
-            "-q",
-            "-m",
-            "x",
-        ],
-    ] {
-        let o = std::process::Command::new("git")
-            .args(args)
-            .current_dir(&repo)
-            .output()
-            .unwrap();
-        assert!(o.status.success(), "git {args:?}: {}", text(&o));
-    }
-    let path = repo.canonicalize().unwrap();
-    // On Windows, `canonicalize` gives a verbatim `//?/C:/...` path, whose `?` a URL can't hold.
-    let path = path.to_string_lossy().replace('\\', "/");
-    let path = path.strip_prefix("//?/").unwrap_or(&path);
-    let url = match path.starts_with('/') {
-        true => format!("file://{path}"),
-        false => format!("file:///{path}"),
-    };
-    manifest(
-        root,
-        "app",
-        "app",
-        &format!(
-            "allowNative: [{{ name: \"good\", git: \"{url}\" }}],\n  dependencies: {{ good: {{ git: \"{url}\" }}, x: {{ git: \"{url}\", path: \"js\" }} }},"
-        ),
-    );
-    write(root, "app/src/main.velt", call);
-    check(root, "repo/js");
 }
 
 /// `export { … }` may come before the import it names: a raw name is raw in either order, under

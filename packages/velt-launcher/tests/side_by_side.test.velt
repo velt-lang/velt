@@ -1,0 +1,280 @@
+// Packages pinned to different versions run different toolchains, and missing ones are downloaded.
+
+import { existsSync, mkdirSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { EXE_SUFFIX, removeToolchainTree } from "vpm";
+import { put, temp } from "../../vpm/tests/toolchain/_world";
+import { Env, Machine, placeProgram, prefixOf } from "./support/machine";
+import { launcher } from "./support/programs";
+import { archive, archiveName, Releases } from "./support/releases";
+
+const OFF: Env = { VELT_TOOLCHAIN_AUTO_INSTALL: "0" };
+
+describe("a pinned package", () => {
+  it("runs its own toolchain, downloaded on first use", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.2", "0.2.0"]);
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    const b = m.package("b", "0.2");
+    // The newest 0.1.x; said on stderr, and the arguments are passed on.
+    const first = await m.run(join(a, "src"), ["build", "--release", "x y", "", "é\u{1f600}"]);
+    expect(first.code).toBe(0);
+    expect(first.err).toContain("velt: installing velt 0.1.2 (velt: \"0.1\" in ");
+    expect(m.ranBy(first.out)).toBe("0.1.2");
+    expect(first.out).toContain("args=build --release x y  é\u{1f600}\n");
+    expect(first.out).toContain(`selected=0.1.2 (velt: "0.1" in `);
+    expect(first.out).toContain("a/package.velt:3)");
+    expect(first.out).toContain("/bin/velt");
+    expect(existsSync(join(m.toolchain("0.1.2"), "std/VERSION"))).toBe(true);
+
+    expect(await m.versionFor(b, ["check"])).toBe("0.2.0");
+    expect(releases.downloads()).toBe(2);
+    // Installed versions are used as they are.
+    expect(await m.versionFor(a, ["run"])).toBe("0.1.2");
+    expect(releases.downloads()).toBe(2);
+    // The toolchain's exit code is the command's.
+    expect((await m.run(a, ["test", "--exit=3"])).code).toBe(3);
+    // $VELT_TOOLCHAIN overrides the pin for one command.
+    const other = await m.ok(a, ["run"], { VELT_TOOLCHAIN: "0.2.0" });
+    expect(m.ranBy(other)).toBe("0.2.0");
+    expect(other).toContain("selected=0.2.0 ($VELT_TOOLCHAIN)");
+    // An exact pin installs exactly that version.
+    const exact = m.package("exact", "=0.1.0");
+    expect(await m.versionFor(exact, ["run"])).toBe("0.1.0");
+    releases.close();
+  });
+
+  it("names the install command when installing is off", async () => {
+    const releases = await Releases.of(["0.1.0"]);
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    const missing = await m.fails(a, ["build"], OFF);
+    expect(missing).toContain("no installed velt matches `0.1`");
+    expect(missing).toContain("velt toolchain install 0.1");
+    expect(
+      await m.fails(a, ["build"], { VELT_TOOLCHAIN: "0.1.0", VELT_TOOLCHAIN_AUTO_INSTALL: "no" }),
+    ).toContain("velt toolchain install 0.1.0");
+    expect(releases.downloads()).toBe(0);
+    await m.ok(a, ["toolchain", "install", "0.1"]);
+    await m.ok(a, ["build"], OFF);
+    releases.close();
+  });
+
+  it("that no release satisfies lists the published versions", async () => {
+    const releases = await Releases.of(["0.1.0", "0.2.0"]);
+    const m = await Machine.with(releases);
+    const future = m.package("future", "0.9");
+    const said = await m.fails(future, ["build"]);
+    expect(said).toContain("no published velt matches `0.9`");
+    expect(said).toContain("the published versions are 0.1.0, 0.2.0");
+    const bad = m.package("bad", "latest");
+    expect(await m.fails(bad, ["build"])).toContain("package.velt:3: `velt`: `latest` is not");
+    releases.close();
+  });
+
+  it("runs the toolchain its lock records", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.2"]);
+    const m = await Machine.with(releases);
+    const pkg = m.package("app", "0.1");
+    const lock = (velt: string): void => {
+      const text = `{\n  "version": 1,\n  "velt": "${velt}",\n  "packages": []\n}\n`;
+      writeFileSync(join(pkg, "velt.lock.json"), text);
+    };
+    await m.ok(m.work, ["toolchain", "install", "0.1.2"]);
+    // 0.1.0 is not installed: installed and run, although 0.1.2 is.
+    lock("0.1.0");
+    const built = await m.ok(pkg, ["build"]);
+    expect(m.ranBy(built)).toBe("0.1.0");
+    expect(built).toContain(`selected=0.1.0 (velt.lock.json, with velt: "0.1" in `);
+    expect(await m.ok(pkg, ["toolchain", "which"])).toMatch(/^0\.1\.0 \(velt\.lock\.json/);
+    // `velt update` runs the newest the pin accepts, which then records itself.
+    const updated = await m.ok(pkg, ["update"]);
+    expect(m.ranBy(updated)).toBe("0.1.2");
+    expect(updated).toContain(`selected=0.1.2 (velt: "0.1" in `);
+    // A locked version the pin doesn't accept is not used.
+    lock("0.0.9");
+    expect(await m.versionFor(pkg, ["build"])).toBe("0.1.2");
+    // `+` still wins over the lock.
+    lock("0.1.0");
+    expect(await m.versionFor(pkg, ["+0.1.2", "build"])).toBe("0.1.2");
+    releases.close();
+  });
+});
+
+describe("a `+` argument", () => {
+  it("picks the toolchain for one command", async () => {
+    const releases = await Releases.of(["0.1.0", "0.2.0"]);
+    const m = await Machine.with(releases);
+    const pkg = m.package("app", "0.1");
+    const out = await m.ok(pkg, ["+0.2.0", "build", "--release"]);
+    expect(m.ranBy(out)).toBe("0.2.0");
+    expect(out).toContain("selected=0.2.0 (+0.2.0)");
+    // It is the launcher's: the toolchain gets the rest.
+    expect(out).toContain("args=build --release\n");
+    // It wins over $VELT_TOOLCHAIN, and works for `velt toolchain` too.
+    const both = await m.ok(pkg, ["+0.2.0", "run"], { VELT_TOOLCHAIN: "0.1.0" });
+    expect(m.ranBy(both)).toBe("0.2.0");
+    expect(await m.ok(pkg, ["+0.2.0", "toolchain", "which"])).toMatch(/^0\.2\.0 \(\+0\.2\.0\)/);
+    // A requirement, read like a pin.
+    const range = await m.ok(pkg, ["+0.1", "build"]);
+    expect(m.ranBy(range)).toBe("0.1.0");
+    expect(range).toContain("selected=0.1.0 (+0.1)");
+    expect(await m.versionFor(pkg, ["build"], { VELT_TOOLCHAIN: "0.2" })).toBe("0.2.0");
+    expect(await m.fails(pkg, ["+0.1.2.3", "build"])).toContain(
+      "`+0.1.2.3`: `0.1.2.3` is not a version",
+    );
+    expect(await m.fails(pkg, ["+nightly", "build"])).toContain(
+      "no toolchain is linked as `nightly`",
+    );
+    releases.close();
+  });
+
+  it("installs the newest release of a requirement", async () => {
+    const releases = await Releases.of(["0.1.0", "0.2.0", "0.2.1"]);
+    const m = await Machine.with(releases);
+    expect(await m.versionFor(m.work, ["+0.2", "run", "x.velt"])).toBe("0.2.1");
+    releases.close();
+  });
+});
+
+describe("a release", () => {
+  it("that was tampered with is refused, and nothing is installed", async () => {
+    const releases = await Releases.of(["0.1.0"]);
+    const m = await Machine.with(releases);
+    const path = `/releases/download/v0.1.0/${archiveName("0.1.0")}`;
+    releases.server.files.set(path, await archive("0.0.666"));
+    expect(await m.fails(m.work, ["toolchain", "install", "0.1.0"])).toContain("SHA-256");
+    expect(existsSync(m.toolchain("0.1.0"))).toBe(false);
+    expect(await m.fails(m.work, ["toolchain", "install", "0.3.0"])).toContain(
+      "velt 0.3.0 has no SHA256SUMS",
+    );
+    // Signed with another key (a mirror's): refused before any archive is downloaded.
+    const other = await Releases.of(["0.1.0"]);
+    const mirror: Env = { VELT_INSTALL_BASE_URL: other.url };
+    expect(await m.fails(m.work, ["toolchain", "install", "0.1.0"], mirror)).toContain(
+      "does not match the release key",
+    );
+    expect(other.downloads()).toBe(0);
+    expect(existsSync(m.toolchain("0.1.0"))).toBe(false);
+    other.close();
+    releases.close();
+  });
+
+  it("that is yanked is skipped unless named", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.1"]);
+    releases.entries([
+      `{"version": "0.1.0"}`,
+      `{"version": "0.1.1", "yanked": "miscompiles closures"}`,
+    ]);
+    const m = await Machine.with(releases);
+    const app = m.package("app", "0.1");
+    expect(await m.versionFor(app, ["build"])).toBe("0.1.0");
+    expect(await m.ok(m.work, ["toolchain", "list", "--available"])).toBe(
+      "0.1.1  (yanked: miscompiles closures)\n0.1.0  (installed)\n",
+    );
+    // Named exactly, it is still installed: the user chose it.
+    expect(await m.ok(m.work, ["toolchain", "install", "=0.1.1"])).toContain(
+      "installed velt 0.1.1",
+    );
+    // A forged index is refused. An exact pin doesn't need the index, a range does.
+    releases.server.files.set("/releases/download/index/releases.json", [0x7b, 0x7d]);
+    removeToolchainTree(m.toolchain("0.1.0"));
+    const fresh = m.package("fresh", "=0.1.0");
+    await m.ok(fresh, ["build"]);
+    expect(await m.fails(m.work, ["toolchain", "install", "0.1"])).toContain(
+      "does not match the release key",
+    );
+    releases.close();
+  });
+
+  it("is downloaded only over https, or from this machine", async () => {
+    const releases = await Releases.of(["0.1.0"]);
+    const m = await Machine.with(releases);
+    const pkg = m.package("app", "0.1");
+    for (const [base, what] of [
+      ["http://releases.example", "plain http:// to another machine"],
+      ["file:///tmp/releases", "a file:// URL"],
+    ]) {
+      const said = await m.fails(pkg, ["build"], { VELT_INSTALL_BASE_URL: base });
+      expect(said).toContain(`refusing to download ${base}`);
+      expect(said).toContain(what);
+    }
+    expect(releases.downloads()).toBe(0);
+    releases.close();
+  });
+
+  it("asked for by several launchers at once is downloaded once", async () => {
+    const releases = await Releases.of(["0.1.0"]);
+    const m = await Machine.with(releases);
+    const pkg = m.package("app", "=0.1.0");
+    const all = await Promise.all(
+      [1, 2, 3, 4, 5, 6].map(async (n): Promise<string, Error> => await m.ok(pkg, ["run", `${n}`])),
+    );
+    expect(all.map((out: string): string => m.ranBy(out))).toEqual(
+      new Array<string>(6).fill("0.1.0"),
+    );
+    expect(releases.downloads()).toBe(1);
+    releases.close();
+  });
+});
+
+describe("the launcher", () => {
+  it("must be in a bin directory", async () => {
+    const releases = await Releases.of([]);
+    const m = await Machine.with(releases);
+    const elsewhere = join(temp(), `velt${EXE_SUFFIX}`);
+    placeProgram(await launcher(), elsewhere);
+    const ran = await m.start(elsewhere, m.work, ["build"]);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain("must be installed as <root>/bin/velt");
+    releases.close();
+  });
+
+  it("never runs itself, or others without end", async () => {
+    const releases = await Releases.of(["0.1.0"]);
+    const m = await Machine.with(releases);
+    // A link to the launcher's own root (written by hand: `link` refuses it).
+    put(m.root, "links/loop", `${m.root}\n`);
+    expect(await m.fails(m.work, ["--version"], { VELT_TOOLCHAIN: "loop" })).toContain(
+      "is this launcher",
+    );
+    expect(await m.fails(m.work, ["toolchain", "link", "again", m.root])).toContain(
+      "is the root of a velt launcher",
+    );
+    // Two roots whose links point at each other: each `bin/velt` is a launcher.
+    const other = join(m.work, "other");
+    mkdirSync(join(other, "std"), { recursive: true });
+    placeProgram(await launcher(), join(other, `bin/velt${EXE_SUFFIX}`));
+    put(other, "links/ping", `${m.root}\n`);
+    put(m.root, "links/ping", `${other}\n`);
+    expect(await m.fails(m.work, ["--version"], { VELT_TOOLCHAIN: "ping" })).toContain(
+      "velt launchers started one another 3 times",
+    );
+    releases.close();
+  });
+
+  it("passes arguments on byte for byte, and its signals are the toolchain's", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const releases = await Releases.of([]);
+    const m = await Machine.with(releases);
+    const prefix = join(m.work, "shell");
+    const velt =
+      "#!/bin/sh\necho prefix=x\nprintf '%s' \"$1\" | od -An -tx1\n[ \"$2\" = kill ] && kill -TERM $$\n:\n";
+    const script = put(prefix, "bin/velt", velt);
+    put(prefix, "std/x", "");
+    placeProgram(script, script);
+    await m.ok(m.work, ["toolchain", "link", "sh", prefix]);
+    // An argument that isn't UTF-8 only comes from a shell.
+    const start = put(m.work, "start", "#!/bin/sh\nexec \"$1\" +sh \"$(printf 'a\\377b')\" $2\n");
+    placeProgram(start, start);
+    const ran = await m.start(start, m.work, [m.launcher]);
+    expect(ran.out.replace(/ +/g, " ")).toContain("61 ff 62");
+    expect(prefixOf(ran.out)).toBe("x");
+    expect((await m.start(start, m.work, [m.launcher, "kill"])).code).not.toBe(0);
+    releases.close();
+  });
+});

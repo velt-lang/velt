@@ -1,0 +1,26 @@
+// velt-cli (internal): the members whose tests passed before and can't have changed since.
+
+import { compilerPath } from "../toolchain/compiler";
+import { execSync } from "velt/process/child";
+import { Member, VpmError } from "vpm";
+
+/**
+ * For each member, how many tests passed in its last `velt test <args>` when nothing it depends on
+ * changed since; null when it has to run. The compiler knows: one process answers for all of them.
+ */
+export function unchangedTests(members: Member[], args: string[]): (i64 | null)[] throws VpmError {
+  const dirs = members.map((m) => m.dir);
+  const path = compilerPath();
+  let text = "";
+  try {
+    const ask = ["unchanged-tests", `${dirs.length}`, ...dirs, "test", ...args];
+    text = execSync(path, ask).stdout;
+  } catch (e) {
+    throw new VpmError(`cannot run \`${path}\`: ${(e as Error).message}`);
+  }
+  const lines = text.split("\n");
+  return members.map((_, i) => {
+    const line = i < lines.length ? lines[i] : "";
+    return line == "" || line == "-" ? null : (Number(line) as i64);
+  });
+}

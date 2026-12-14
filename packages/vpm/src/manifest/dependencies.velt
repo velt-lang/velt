@@ -1,0 +1,35 @@
+// vpm (internal): what a `dependencies` entry says.
+
+import { Dependency } from "registry-core";
+
+/** The requirement that stands for the workspace's own. */
+export const WORKSPACE_REQUIREMENT: string = "workspace";
+
+/** An entry without any field. */
+export const NO_FIELDS: Dependency = {
+  simple: null,
+  version: null,
+  path: null,
+  git: null,
+  branch: null,
+  tag: null,
+  rev: null,
+  url: null,
+  sha256: null,
+  strip: null,
+};
+
+/** Whether `dep` is `"workspace"`: a member, or what the workspace requires. */
+export function isWorkspace(dep: Dependency): bool {
+  return dep.simple == WORKSPACE_REQUIREMENT;
+}
+
+/** The version requirement of `dep`, or null (`"workspace"` is none). */
+export function requirementOf(dep: Dependency): string | null {
+  return isWorkspace(dep) ? null : (dep.simple ?? dep.version);
+}
+
+/** The local directory `dep` names, or null (a `path` beside `git` or `url` is inside those). */
+export function localPath(dep: Dependency): string | null {
+  return dep.git == null && dep.url == null ? dep.path : null;
+}

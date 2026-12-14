@@ -1,0 +1,8 @@
+// velt-cli (internal): where this `velt` is.
+
+import { fromHost } from "vpm";
+
+/** This program's path, its symbolic links followed. */
+export function ownPath(): string {
+  return fromHost(process.argv[0]);
+}
