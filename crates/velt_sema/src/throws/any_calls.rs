@@ -47,6 +47,12 @@ pub(super) const MAX_TYPES: usize = 1 << 14;
 /// [`MAX_TYPES`] does.
 pub(super) const MAX_NESTING: u32 = 64;
 
+/// How large, written out, a type the search reaches may be ([`crate::types::Types::larger_than`]):
+/// a method of `T<X>` that returns a `T<[X, X]>` doubles its type at each step, and the walks
+/// over a type's parts take time in its written-out size (#4906). A program past it counts as
+/// [`MAX_TYPES`] does.
+pub(super) const MAX_TYPE_SIZE: usize = 1 << 12;
+
 impl FnCx<'_, '_> {
     /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
     /// converts a throwing function to `any` (module docs), it throws `any`; so does one in a
@@ -404,7 +410,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
         if !seen.insert(t) {
             continue;
         }
-        if seen.len() > MAX_TYPES || n > MAX_NESTING {
+        if seen.len() > MAX_TYPES || n > MAX_NESTING || cx.ty.larger_than(t, MAX_TYPE_SIZE) {
             return true;
         }
         let k = cx.ty.kind(t).clone();

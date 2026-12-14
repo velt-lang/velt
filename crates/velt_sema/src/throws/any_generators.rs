@@ -9,7 +9,7 @@
 
 use rustc_hash::FxHashSet;
 
-use super::any_calls::{std_class, subst, MAX_NESTING, MAX_TYPES};
+use super::any_calls::{std_class, subst, MAX_NESTING, MAX_TYPES, MAX_TYPE_SIZE};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
@@ -65,7 +65,7 @@ impl Ctx<'_> {
             if !seen.insert(t) {
                 continue;
             }
-            if seen.len() > MAX_TYPES || n > MAX_NESTING {
+            if seen.len() > MAX_TYPES || n > MAX_NESTING || self.ty.larger_than(t, MAX_TYPE_SIZE) {
                 return true;
             }
             let k = self.ty.kind(t).clone();
