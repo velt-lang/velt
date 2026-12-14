@@ -95,7 +95,8 @@ describe("velt/ffi PinnedBuffer", () => {
       let stopped = "";
       try {
         // The closure takes the buffer, not `v`: a closure sharing `v` would keep it, and the
-        // `dispose()` below with it, until the closure is freed, which may be after this resumes.
+        // `dispose()` below with it, until the closure is freed, which may be after this resumes
+        // (#4920).
         await catchPanic(async () => buf.view[0]);
       } catch (e) {
         stopped = e.message;
