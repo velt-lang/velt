@@ -519,6 +519,8 @@ impl FnLower<'_, '_> {
     /// `Cx::any_boxable`) the `any` at `p` (owned, consumed here) holds: the member whose type
     /// the value has, else a `TypeError` naming the union.
     pub(super) fn any_unbox_union(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
+        // A record member views an object of another type (union_record_view.rs).
+        self.cx.note_inner_records(ty);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
