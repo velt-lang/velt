@@ -1,0 +1,376 @@
+// velt/ffi (internal): the threads a C library's async calls run on (`declare c("lib") async
+// function`, #2187 step 6, docs/internals/design/c-ffi.md "Async"): one pool per library, apart
+// from the executor's blocking pool (std/lang/hooks/sched_blocking.velt), so a library's long
+// calls never hold up file I/O and file I/O never holds up them.
+//
+// - A pool has at most `VELT_NATIVE_THREADS_<LIB>` threads (the library's name in capitals,
+//   other characters `_`), else as many as the cores this process may use (`#sched-thread`
+//   `cores`). Threads start on demand: a call queued while no thread is idle starts one, up to
+//   that number; past it, calls wait in the order they came. A thread idle for 10 seconds ends.
+// - A call waiting in the queue whose task goes away (its promise dropped: a `Promise.race`
+//   loser, a cancelled task) leaves the queue at once and drops its closure, with what it holds
+//   (a `CString`), unrun. A call that started runs to its end; its result is dropped then.
+// - A queued or running call keeps the process alive, as the blocking pool's jobs do (Node's
+//   thread-pool requests are referenced), and the program's end waits for those counted.
+// - Where no thread can start (`supported()` false, or the OS refusing one with none running),
+//   the calling thread runs what is queued, as the blocking pool does.
+//
+// The pools' list (`POOLS`, its lock `LOCK`): blocks made on first use, never freed. A pool's
+// block: its spin lock, the word idle threads sleep on, the queue (a FIFO of nodes, doubly
+// linked so a waiting call leaves it in constant time), the threads alive, idle, the wakes owed,
+// the most threads, the next pool, and its name's bytes. A node: the next and previous nodes,
+// whether it is queued, then the closure. The node is the waiting call's (`Pending`), which frees
+// it: a pool thread only takes the closure out of it, under the pool's lock.
+
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
+import {
+  addressLoad,
+  addressStore,
+  exportedAddress,
+  inline,
+  slotPut,
+  slotSize,
+  slotTake,
+  strByteAt,
+} from "velt/lang/intrinsics";
+import * as r from "#reactor";
+import * as th from "#sched-thread";
+import { processEnv } from "velt/lang/hooks/process";
+import * as end from "velt/lang/hooks/sched_end";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as t from "velt/lang/hooks/sched_task";
+import * as wt from "velt/lang/hooks/sched_io_wait";
+import * as wk from "velt/lang/hooks/sched_wake";
+import { releaseThread } from "velt/lang/hooks/rw_self";
+import { initOutput, publishOutput, threadEnd } from "velt/lang/hooks/stdout";
+
+/** The first pool (0: none yet). */
+const POOLS = new Atomic<usize>(0);
+/** The lock of the pools' list (taken only to add one). */
+const LOCK = new Atomic<u32>(0);
+
+/** The most threads `VELT_NATIVE_THREADS_<LIB>` may ask for (more is a typo: the cores). */
+const MAX_THREADS: usize = 4096;
+/** How long an idle thread waits for a call before it ends: 10 s, as the blocking pool's. */
+const KEEP_ALIVE_NS: u64 = 10000000000;
+
+const P_LOCK: usize = 0;
+const P_WORD: usize = 4;
+const P_HEAD: usize = 8;
+const P_TAIL: usize = 16;
+const P_THREADS: usize = 24;
+const P_IDLE: usize = 32;
+const P_NOTIFY: usize = 40;
+const P_MAX: usize = 48;
+const P_NEXT: usize = 56;
+const P_NAME_LEN: usize = 64;
+const P_NAME: usize = 72;
+
+const N_NEXT: usize = 0;
+const N_PREV: usize = 8;
+const N_QUEUED: usize = 16;
+const N_JOB: usize = 24;
+
+/** A node's size: its links, its flag and the closure. */
+function nodeSize(): usize {
+  return N_JOB + slotSize<() => void>();
+}
+
+/**
+ * The pool of C library `library`, made on first use with its thread limit. Lock-free once made:
+ * a pool is never removed, and a new one is published at the list's head.
+ */
+export function poolOf(library: string): usize {
+  let p = POOLS.load("acquire");
+  while (p !== 0) {
+    if (named(p, library)) {
+      return p;
+    }
+    p = m.ld(p + P_NEXT);
+  }
+  while (LOCK.compareExchange(0, 1, "acquire", "relaxed") !== 0) {
+    m.yieldCore();
+  }
+  // Another call may have made it meanwhile.
+  p = POOLS.load("acquire");
+  while (p !== 0 && !named(p, library)) {
+    p = m.ld(p + P_NEXT);
+  }
+  if (p === 0) {
+    const n = library.length;
+    p = m.lastingZeroed(P_NAME + n);
+    for (let i: usize = 0; i < n; i++) {
+      // SAFETY: inside the block just made, past its words.
+      unsafe {
+        addressStore<u8>(p + P_NAME + i, strByteAt(library, i as u64));
+      }
+    }
+    m.st(p + P_NAME_LEN, n);
+    m.st(p + P_MAX, limit(library));
+    m.st(p + P_NEXT, POOLS.load("relaxed"));
+    POOLS.store(p, "release");
+  }
+  LOCK.store(0, "release");
+  return p;
+}
+
+/** The threads pool `p` has started and not yet ended (tests read it). */
+export function threads(p: usize): usize {
+  lock(p);
+  const n = m.ld(p + P_THREADS);
+  unlock(p);
+  return n;
+}
+
+/** Is pool `p` the one of `library`? */
+function named(p: usize, library: string): bool {
+  const n = m.ld(p + P_NAME_LEN);
+  if (n !== library.length) {
+    return false;
+  }
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: the pool's name bytes, `n` of them.
+    if (unsafe { addressLoad<u8>(p + P_NAME + i) } !== strByteAt(library, i as u64)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The most threads `library`'s pool runs: `VELT_NATIVE_THREADS_<LIB>`, else the cores. */
+export function limit(library: string): usize {
+  if (!th.SUPPORTED) {
+    return 1;
+  }
+  const v = processEnv(threadsVar(library));
+  if (v !== undefined) {
+    let n: usize = 0;
+    let digits = 0;
+    for (const c of v.trim()) {
+      if (c < "0" || c > "9") {
+        digits = 0;
+        break;
+      }
+      n = n * 10 + ((strByteAt(c, 0) - 48) as usize);
+      digits++;
+      if (n > MAX_THREADS) {
+        digits = 0;
+        break;
+      }
+    }
+    if (digits > 0 && n > 0) {
+      return n;
+    }
+  }
+  return th.cores();
+}
+
+/** `VELT_NATIVE_THREADS_` and `library` in capitals, any other character than a letter or digit `_`. */
+export function threadsVar(library: string): string {
+  let name = "VELT_NATIVE_THREADS_";
+  for (const c of library) {
+    if ((c >= "A" && c <= "Z") || (c >= "0" && c <= "9")) {
+      name += c;
+    } else if (c >= "a" && c <= "z") {
+      name += c.toUpperCase();
+    } else {
+      name += "_";
+    }
+  }
+  return name;
+}
+
+@inline("always")
+function lock(p: usize): void {
+  if (m.cas32(p + P_LOCK, 0, 1) !== 0) {
+    m.spinLock(p + P_LOCK);
+  }
+}
+
+@inline("always")
+function unlock(p: usize): void {
+  m.store32(p + P_LOCK, 0);
+}
+
+/**
+ * Queues `job` on pool `p`, waking an idle thread or starting one when the pool has fewer than
+ * its limit: its node, which the caller frees (`leave`) once the job ran or left.
+ */
+export function submit(p: usize, job: () => void): usize {
+  const n = m.zeroed(nodeSize());
+  // SAFETY: `n + N_JOB` has room for the closure and holds none; taken once, under the lock.
+  unsafe {
+    slotPut<() => void>(n + N_JOB, job);
+  }
+  // Held until the job is done or left the queue: the process doesn't end while it can still
+  // run, nor after `main` while it still drops what it held (sched.velt `schedFinish`).
+  const g = t.main();
+  m.inc(g + t.E_BLOCKING);
+  end.keepAcquire(g);
+  lock(p);
+  const tail = m.ld(p + P_TAIL);
+  m.st(n + N_PREV, tail);
+  if (tail === 0) {
+    m.st(p + P_HEAD, n);
+  } else {
+    m.st(tail + N_NEXT, n);
+  }
+  m.st(p + P_TAIL, n);
+  m.st(n + N_QUEUED, 1);
+  if (m.ld(p + P_IDLE) > 0) {
+    m.st(p + P_IDLE, m.ld(p + P_IDLE) - 1);
+    m.st(p + P_NOTIFY, m.ld(p + P_NOTIFY) + 1);
+    m.store32(p + P_WORD, m.load32(p + P_WORD) + 1);
+    unlock(p);
+    r.wordWake(p + P_WORD);
+    return n;
+  }
+  const spawn = m.ld(p + P_THREADS) < m.ld(p + P_MAX);
+  if (spawn) {
+    m.st(p + P_THREADS, m.ld(p + P_THREADS) + 1);
+  }
+  unlock(p);
+  // SAFETY: `nativeMain` has the C signature of a thread's start routine.
+  if (spawn && !th.startDetached(unsafe { exportedAddress(nativeMain) }, p)) {
+    // No thread: with none running, nothing would ever take the queue, so this thread runs it.
+    lock(p);
+    m.st(p + P_THREADS, m.ld(p + P_THREADS) - 1);
+    while (m.ld(p + P_THREADS) === 0) {
+      const job = pop(p);
+      if (job === null) {
+        break;
+      }
+      unlock(p);
+      runJob(job);
+      jobDone();
+      lock(p);
+    }
+    unlock(p);
+  }
+  return n;
+}
+
+/**
+ * The waiting call of node `n` of pool `p` is done with it (its result came, or its task went
+ * away): a node still queued leaves the queue and its job is dropped unrun. Frees the node.
+ */
+export function leave(p: usize, n: usize): void {
+  lock(p);
+  const queued = m.ld(n + N_QUEUED) !== 0;
+  if (queued) {
+    const prev = m.ld(n + N_PREV);
+    const next = m.ld(n + N_NEXT);
+    if (prev === 0) {
+      m.st(p + P_HEAD, next);
+    } else {
+      m.st(prev + N_NEXT, next);
+    }
+    if (next === 0) {
+      m.st(p + P_TAIL, prev);
+    } else {
+      m.st(next + N_PREV, prev);
+    }
+    m.st(n + N_QUEUED, 0);
+  }
+  unlock(p);
+  if (queued) {
+    // SAFETY: the job put there at `submit`, never taken: the node was still queued, and it left
+    // the queue above, so nothing else takes it.
+    dropJob(unsafe { slotTake<() => void>(n + N_JOB) });
+    jobDone();
+  }
+  m.release(n, nodeSize());
+}
+
+/** Runs `job`, then drops it with what it captured. */
+function runJob(job: () => void): void {
+  job();
+}
+
+/** Drops `job` unrun, with what it captured. */
+function dropJob(job: () => void): void {}
+
+/** The queue's first job, taken out of its node, which leaves the queue (lock held); or null. */
+function pop(p: usize): (() => void) | null {
+  const n = m.ld(p + P_HEAD);
+  if (n === 0) {
+    return null;
+  }
+  const after = m.ld(n + N_NEXT);
+  m.st(p + P_HEAD, after);
+  if (after === 0) {
+    m.st(p + P_TAIL, 0);
+  } else {
+    m.st(after + N_PREV, 0);
+  }
+  m.st(n + N_QUEUED, 0);
+  // SAFETY: the job put there at `submit`; the node leaves the queue here, so it is taken once.
+  return unsafe { slotTake<() => void>(n + N_JOB) };
+}
+
+/**
+ * The next job for a pool thread (lock held on entry and exit), waiting while there is none;
+ * null when the thread has waited `KEEP_ALIVE_NS` with nothing to do (no longer counted).
+ */
+function next(p: usize): (() => void) | null {
+  let since: u64 = 0;
+  while (true) {
+    const job = pop(p);
+    if (job !== null) {
+      return job;
+    }
+    const now = wt.now();
+    if (since === 0) {
+      since = now;
+    }
+    const idle = now - since;
+    if (idle >= KEEP_ALIVE_NS) {
+      m.st(p + P_THREADS, m.ld(p + P_THREADS) - 1);
+      return null;
+    }
+    m.st(p + P_IDLE, m.ld(p + P_IDLE) + 1);
+    const word = m.load32(p + P_WORD);
+    unlock(p);
+    r.wordWaitFor(p + P_WORD, word, ((KEEP_ALIVE_NS - idle + 999) / 1000) as u32);
+    lock(p);
+    if (m.ld(p + P_NOTIFY) > 0) {
+      m.st(p + P_NOTIFY, m.ld(p + P_NOTIFY) - 1);
+    } else {
+      m.st(p + P_IDLE, m.ld(p + P_IDLE) - 1);
+    }
+  }
+}
+
+/** A pool thread: runs jobs until it has been idle for `KEEP_ALIVE_NS`. */
+@cExport("std_ffi_native_pool")
+function nativeMain(arg: Ptr<u8> | null): Ptr<u8> | null {
+  const p = m.addr(arg);
+  initOutput();
+  lock(p);
+  while (true) {
+    const job = next(p);
+    unlock(p);
+    if (job === null) {
+      threadEnd();
+      releaseThread();
+      return null;
+    }
+    runJob(job);
+    // What the call printed is visible before its end is counted (stdout is buffered per thread).
+    publishOutput();
+    jobDone();
+    lock(p);
+  }
+}
+
+/**
+ * After a job (run or left; its closure dropped): its keep-alive reference and its count in
+ * worker 0's block given back, and worker 0 woken to look again whether the process can end.
+ */
+function jobDone(): void {
+  const g = t.main();
+  m.dec(g + t.E_BLOCKING);
+  end.keepRelease(g);
+  wk.unpark(g);
+}

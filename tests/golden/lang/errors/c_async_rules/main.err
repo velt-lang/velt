@@ -1,0 +1,16 @@
+main.velt:12:47: error: parameter `s` of async C function `strlen$bytes`: `StrBytes` is borrowed for a synchronous call
+  = note: an async call takes a `CString`; its arguments are moved into the call, which runs on the library's threads
+main.velt:13:45: error: parameter `xs` of async C function `sum$array`: an array is borrowed for a synchronous call
+  = note: an async call takes a pointer to memory C may keep (`Ptr<T>`); its arguments are moved into the call, which runs on the library's threads
+main.velt:14:52: error: parameter `e` of async C function `frexp$out`: an `Out` is written during a synchronous call
+  = note: an async call returns its result; its arguments are moved into the call, which runs on the library's threads
+main.velt:15:43: error: parameter `p` of async C function `pair$ref`: a `Ref` is borrowed for a synchronous call
+  = note: an async call takes the struct by value or a `Ptr<S>`; its arguments are moved into the call, which runs on the library's threads
+main.velt:16:56: error: async C function `printf$async` can't take C's `...`
+  = note: an async call's arguments are moved into it: declare the variadic function synchronous, or declare a fixed form of it
+main.velt:17:11: error: async C function `close$errno` can't ask for `errno`
+  = note: `errno` is the pool thread's, gone when the call's promise settles: return the error from C (a status or a negative result)
+main.velt:18:52: error: C function `abs$promise` returns `Promise<i32>`, which cannot cross from C
+  = note: an async C function declares what C returns: its calls give a promise of it (`declare c("c") async function abs$promise(…): R;` is called as `Promise<R>`)
+main.velt:28:21: error: calling unsafe function `abs` needs an `unsafe` block or function
+  = note: wrap the call in `unsafe { … }`, with a `// SAFETY:` comment before it saying why the call is sound
