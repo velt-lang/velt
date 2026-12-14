@@ -149,7 +149,7 @@ impl FnCx<'_, '_> {
         elem
     }
 
-    /// Fresh array or object literal `h` as a `to` that differs only in what its functions
+    /// Fresh array, tuple or object literal `h` as a `to` that differs only in what its functions
     /// throw ([`Self::join_promises`]): rebuilt with each element or field converted on its
     /// own; any other value converted as a whole.
     fn convert_literal(&mut self, h: hir::Expr, to: TyId, depth: u32) -> hir::Expr {
@@ -163,6 +163,12 @@ impl FnCx<'_, '_> {
                     .map(|x| self.convert_literal(x, inner, depth + 1))
                     .collect();
                 self.mk(H::ArrayLit(xs), to, span)
+            }
+            (H::Tuple(xs), TyKind::Tuple(ts)) if xs.len() == ts.len() => {
+                let xs = (xs.into_iter().zip(ts))
+                    .map(|(x, t)| self.convert_literal(x, t, depth + 1))
+                    .collect();
+                self.mk(H::Tuple(xs), to, span)
             }
             (
                 H::AdtLit {

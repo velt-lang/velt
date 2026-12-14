@@ -1,9 +1,9 @@
 // Array literals whose elements hold functions one level down, some throwing: arrays of
-// arrows and object literals with a function field, where one element's function throws and
-// another's doesn't (the literal's function type throws what they throw), a later element's
-// parameter typed from the first, a `null` row, async functions rejecting, and such a literal
-// passed for an `(() => number)[][]` parameter written without `throws` (#4907). The Node twin
-// is fn_array_nested_throws.mjs.
+// arrows, object literals with a function field and `[key, function]` pairs building a `Map`,
+// where one element's function throws and another's doesn't (the literal's function type
+// throws what they throw), a later element's parameter typed from the first, a `null` row,
+// async functions rejecting, and such a literal passed for an `(() => number)[][]` parameter
+// written without `throws` (#4907). The Node twin is fn_array_nested_throws.mjs.
 class E1 extends Error {}
 class E2 extends Error {}
 
@@ -85,6 +85,35 @@ function objects() {
   }
 }
 
+function maps() {
+  const m = new Map([["a", (): number => 1], ["b", (): number => {
+    throw new E1("map b");
+  }]]);
+  for (const k of ["a", "b"]) {
+    const f = m.get(k);
+    if (f === undefined) {
+      continue;
+    }
+    try {
+      console.log(k, f());
+    } catch (e) {
+      console.log(k, "caught", kind(e), (e as Error).message);
+    }
+  }
+  const byNumber = new Map([[1, (x: number): number => x], [2, (x: number): number => {
+    throw new E1("one");
+  }], [3, (x: number): number => {
+    throw new E2("two");
+  }]]);
+  for (const [k, f] of byNumber) {
+    try {
+      console.log(k, f(k));
+    } catch (e) {
+      console.log(k, "caught", kind(e), (e as Error).message);
+    }
+  }
+}
+
 function passed() {
   try {
     console.log(total([[() => 1, () => 2], [(): number => {
@@ -124,6 +153,7 @@ async function asyncs() {
 async function main() {
   nested();
   objects();
+  maps();
   passed();
   await asyncs();
 }

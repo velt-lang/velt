@@ -79,6 +79,35 @@ function objects() {
   }
 }
 
+function maps() {
+  const m = new Map([["a", () => 1], ["b", () => {
+    throw new E1("map b");
+  }]]);
+  for (const k of ["a", "b"]) {
+    const f = m.get(k);
+    if (f === undefined) {
+      continue;
+    }
+    try {
+      console.log(k, f());
+    } catch (e) {
+      console.log(k, "caught", kind(e), e.message);
+    }
+  }
+  const byNumber = new Map([[1, (x) => x], [2, (x) => {
+    throw new E1("one");
+  }], [3, (x) => {
+    throw new E2("two");
+  }]]);
+  for (const [k, f] of byNumber) {
+    try {
+      console.log(k, f(k));
+    } catch (e) {
+      console.log(k, "caught", kind(e), e.message);
+    }
+  }
+}
+
 function passed() {
   try {
     console.log(total([[() => 1, () => 2], [() => {
@@ -118,6 +147,7 @@ async function asyncs() {
 async function main() {
   nested();
   objects();
+  maps();
   passed();
   await asyncs();
 }

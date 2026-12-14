@@ -10,6 +10,11 @@ gaps caught e2 g2
 caught e1 o
 ok 20
 bad caught e2 named
+a 1
+b caught e1 map b
+1 1
+2 caught e1 one
+3 caught e2 two
 caught e2 passed
 6
 6
