@@ -5,8 +5,8 @@ description: >-
   tests check C headers through it (with VELT_ZIG_TESTS=1, crates/xtask/src/c_headers.rs), and
   the jobs whose tests build a package's C `sources`, selected by the plan
   (crates/xtask/src/zig.rs: `zig_tests`, `zig_goldens`, and every `--full` run).
-  VELT_ZIG alone runs none of the header tests. A job without it that builds C sources still
-  works: velt downloads the pinned zig from ziglang.org on first use. It also restores the C
+  VELT_ZIG alone runs none of the header tests. A job without it can't build C sources with
+  cargo's compiler, which doesn't download zig. It also restores the C
   bundles of the repository's packages with C sources (packages/sqlite/target/velt-native,
   zig.rs's PACKAGES), so a job builds SQLite only when what the bundle is built from changed.
 inputs:

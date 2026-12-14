@@ -147,6 +147,9 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
     let goldens = part.has(Part::Golden) && plan.goldens != Goldens::None;
     let wasm = part.has(Part::Wasm) && plan.wasm_goldens();
     let identity = (part.has(Part::Golden) || part.has(Part::Identity)) && plan.vir_identity;
+    if !opts.dry_run {
+        crate::zig::provide(root, plan, part.has(Part::Test), goldens);
+    }
     let build = opts.archive.is_none()
         && ((part.has(Part::Test) && plan.needs_build()) || goldens || wasm || identity);
     if build {

@@ -7,7 +7,7 @@ import { writeFileSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { execSync } from "velt/process/child";
-import { VpmError } from "vpm";
+import { installedZig, veltHome, VpmError } from "vpm";
 import { Check, passed } from "./check";
 import { makeTempDir, removeTempDir } from "./temp_dir";
 
@@ -75,6 +75,18 @@ export function firstLaunch(ms: f64): Check {
   };
 }
 
+/**
+ * The variables of a release build that downloads nothing: with no zig installed yet, `VELT_ZIG` names
+ * one that isn't there, and the build uses the clang the report says it has until then.
+ */
+function withoutDownload(dir: string): Map<string, string> throws VpmError {
+  const env = new Map<string, string>();
+  if (installedZig(veltHome()) == null) {
+    env.set("VELT_ZIG", join(dir, "no-zig"));
+  }
+  return env;
+}
+
 /** Builds the program and runs it once; gives how long the run took, in milliseconds. */
 function buildAndRun(dir: string, release: bool): f64 throws VpmError {
   const source = join(dir, "hello.velt");
@@ -83,7 +95,8 @@ function buildAndRun(dir: string, release: bool): f64 throws VpmError {
   const backend = release ? ["--release", "--backend", "llvm"] : ["--backend", "cranelift"];
   try {
     writeFileSync(source, PROGRAM);
-    const built = execSync(compilerPath(), ["build", source, "-o", program, ...backend]);
+    const env = release ? withoutDownload(dir) : new Map<string, string>();
+    const built = execSync(compilerPath(), ["build", source, "-o", program, ...backend], { env });
     if (!built.ok) {
       throw new VpmError(built.stderr.trim());
     }
