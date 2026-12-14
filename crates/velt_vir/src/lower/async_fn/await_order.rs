@@ -1,50 +1,64 @@
 //! Whole-program check for the `await` steps (suspend.rs `await_step`): every `await` reads the
-//! task's await word and takes a microtask step when it is not 0 (velt_rt local/micro.rs). The
-//! word only becomes non-0 through the runtime functions below: a started promise's first run,
+//! task's await word and takes a microtask step when it is not 0 (std/lang/hooks/sched_micro.velt).
+//! The word only becomes non-0 through the executor's jobs below: a started promise's first run,
 //! a `then` callback or `queueMicrotask` (`velt_sched_microtask`), a `resolve` called later
 //! (`velt_sched_latch_open`), and the combinators that run or detach their losers. A program that
-//! calls none of them can never observe a step, so `lower_program` lowers it once more without
+//! does none of them can never observe a step, so `lower_program` lowers it once more without
 //! any step code: `await`-only code compiles exactly as it did before the steps.
 
 use crate::vir;
 
-/// The runtime functions through which a program can make a task's await word non-0.
+/// The executor's jobs through which a program can make a task's await word non-0, as lowering
+/// notes them (`Cx::sched_observers`): std's two externs by their names (lowering calls the
+/// executor's hooks for them, sched.rs `sched_extern`), the others by what they do.
 pub(crate) const OBSERVERS: &[&str] = &[
-    "velt_rt_fut_start",
-    "velt_rt_fut_start_rejecting",
+    START,
+    START_REJECTING,
     "velt_sched_microtask",
     "velt_sched_latch_open",
-    "velt_rt_fut_detach",
-    "velt_rt_race",
-    "velt_rt_race_ok",
-    "velt_rt_all_or_reject",
+    DETACH,
+    RACE,
+    RACE_OK,
+    ALL_OR_REJECT,
     INLINE_ALL,
     INLINE_ALL_AWAITS,
 ];
 
-/// No runtime function: an inline `await Promise.all([…])` (all.rs) raises the word itself around
+/// A boxed promise started at once (eager promises).
+pub(crate) const START: &str = "a promise started";
+/// A started promise whose rejection nothing may handle yet.
+pub(crate) const START_REJECTING: &str = "a promise started, rejecting";
+/// A started promise nobody awaits any more, running on alone.
+pub(crate) const DETACH: &str = "a promise detached";
+/// `Promise.race`, whose losers run on.
+pub(crate) const RACE: &str = "Promise.race";
+/// `Promise.any`'s race, the first fulfilled one winning.
+pub(crate) const RACE_OK: &str = "Promise.any";
+/// `Promise.all` that rejects at the first rejection, its other promises running on.
+pub(crate) const ALL_OR_REJECT: &str = "Promise.all rejecting early";
+
+/// Not a job of the executor: an inline `await Promise.all([…])` (all.rs) raises the word itself around
 /// each child's first run, which lowering notes under this name (`Cx::sched_observers`).
 pub(crate) const INLINE_ALL: &str = "inline Promise.all";
 
-/// No runtime function: an inline `await Promise.all([…])` an element of which awaits after a
+/// Not a job of the executor: an inline `await Promise.all([…])` an element of which awaits after a
 /// child has started. That `await` is of the function holding the join, and it takes a step
 /// behind the child's, so the entry keeps its steps beside one (`entry_takes_no_steps`).
 pub(crate) const INLINE_ALL_AWAITS: &str = "inline Promise.all with an await";
 
-/// Does `p` take `await` steps that nothing in it can observe? A runtime function is declared
-/// only once something calls it or takes its address. Under the executor in Velt the step and the
-/// observers are its hooks, which declare no runtime function: `sched` says whether the program
-/// takes the steps as the hook, and which of [`OBSERVERS`]' jobs it calls hooks for (#3081).
+/// Does `p` take `await` steps that nothing in it can observe? The step and the observers are
+/// the executor's hooks: `sched` says whether the program takes the steps, and whether it calls
+/// hooks for one of [`OBSERVERS`]' jobs (#3081). A `declare c` of one of std's two externs is a
+/// call of it, which observes too.
 pub(crate) fn unobservable(p: &vir::Program, sched: (bool, bool)) -> bool {
     let (sched_steps, sched_observed) = sched;
-    let declared = |name: &str| p.externs.iter().any(|e| e.symbol == name);
-    (declared("velt_rt_await_tick") || sched_steps) && !sched_observed && !calls_observer(p)
+    sched_steps && !sched_observed && !calls_observer(p)
 }
 
 /// Can the entry's poll function `entry` do without `await` steps, in a program whose only way
 /// to make a task's await word non-0 is an inline `Promise.all`'s raise (all.rs; the caller
-/// checks the hooks', `sched_steps` says whether the program takes steps as the hook)? Yes when
-/// no code of `p` calls a runtime observer and `entry` is only ever its task's root: `velt_main`
+/// checks the hooks', `sched_steps` says whether the program takes steps)? Yes when no code of
+/// `p` calls an observer extern and `entry` is only ever its task's root: `velt_main`
 /// alone calls it or takes its address (not itself, another function or read-only data). A
 /// join raises the word only while its elements are evaluated, inside one poll of its task
 /// (from a child's first poll on, lowered before an element that awaits: all.rs), and lowers it
@@ -58,8 +72,7 @@ pub(crate) fn entry_takes_no_steps(
     entry: Option<vir::FuncId>,
 ) -> bool {
     let Some(entry) = entry else { return false };
-    let declared = |name: &str| p.externs.iter().any(|e| e.symbol == name);
-    if !(declared("velt_rt_await_tick") || sched_steps) || calls_observer(p) {
+    if !sched_steps || calls_observer(p) {
         return false;
     }
     let target = entry.0 as usize;

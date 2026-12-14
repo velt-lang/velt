@@ -1,5 +1,5 @@
-//! Deferred writes under the executor in Velt (#2817): a program compiled with
-//! `VELT_SCHEDULER=std` sends what `writeLater` queues once the poll ends, on a `streamPair` (two
+//! Deferred writes under the executor in Velt (#2817): a program
+//! sends what `writeLater` queues once the poll ends, on a `streamPair` (two
 //! of the reactor's sockets, std/net/pair.velt) and on TLS streams; the same programs check the
 //! reactor's deferred writes, closes and errors. And the end of such a program gives back the send
 //! buffers of the reactor's sockets dropped without `close()` (sched_io_table.velt
@@ -17,7 +17,7 @@ mod no_window;
 mod rc_stats;
 mod test_dir;
 
-/// `src` built with `VELT_SCHEDULER=std`: the binary.
+/// `src` built: the binary.
 fn build(dir: &Path, name: &str, src: &str) -> std::path::PathBuf {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -31,7 +31,6 @@ fn build(dir: &Path, name: &str, src: &str) -> std::path::PathBuf {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -47,7 +46,6 @@ fn run(exe: &Path, name: &str, threads: &str) -> Output {
     let mut child = command(exe)
         .env("VELT_THREADS", threads)
         .env("VELT_RC_STATS", "1")
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

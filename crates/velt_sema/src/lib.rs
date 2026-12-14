@@ -507,7 +507,6 @@ fn check_renaming(
         }
         cx.units = opts.units;
         cx.wasm32 = opts.wasm32;
-        cx.lazy.native_executor = opts.native_executor;
         cx.lazy.jit = opts.jit;
         cx.lazy.check_only = opts.check_only;
         cx.loads = loads;

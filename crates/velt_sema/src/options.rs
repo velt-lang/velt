@@ -10,10 +10,6 @@ pub struct CheckOptions {
     /// Check every definition of std, also those the program never reaches (`velt check
     /// --std`); otherwise std's bodies are checked as the program reaches them (lazy std).
     pub eager_std: bool,
-    /// The program runs on the executor in Velt (std/lang/hooks/sched.velt): a native target,
-    /// WASI or a JS host (veltc `driver::native_executor`, #3905). Live code that runs something
-    /// on it demands the executor's hooks.
-    pub native_executor: bool,
     /// Check by units (#2943 M1, `crate::units`): std collected and checked whole as its own
     /// unit, frozen, then the program checked against it; writes across the boundary are counted
     /// and printed. Needs every std module loaded and `eager_std`. Additive.
@@ -48,7 +44,6 @@ impl Default for CheckOptions {
         Self {
             require_main: true,
             eager_std: false,
-            native_executor: true,
             units: false,
             std_key: None,
             wasm32: false,

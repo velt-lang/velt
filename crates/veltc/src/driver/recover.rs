@@ -99,7 +99,6 @@ fn check_recovering_once(
         eager_std: scope.eager_std,
         units: scope.units,
         std_key: None,
-        native_executor: super::native_executor(opts),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
         std_stubs: false,

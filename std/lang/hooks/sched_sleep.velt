@@ -119,7 +119,7 @@ function open(e: usize): usize {
   return b;
 }
 
-/** `velt_rt_sleep`: a sleep of `ms` milliseconds (negative: 0) from now, a heap future. */
+/** `schedSleep`: a sleep of `ms` milliseconds (negative: 0) from now, a heap future. */
 export function sleep(e: usize, ms: i64): usize {
   const b = block(e);
   const f = m.alloc(S_SIZE);
