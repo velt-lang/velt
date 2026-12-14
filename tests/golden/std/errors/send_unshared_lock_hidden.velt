@@ -1,0 +1,60 @@
+// A lock not behind a `shared` hidden from the written type of a value copied for another task
+// (#4855): a generic helper's send, instantiated with a lock-holding class, and an interface
+// value that a lock-holding class converts to, directly or through an interface value it holds.
+// Each is refused at the crossing.
+import { channel, Channel } from "velt/sync";
+
+interface Ctr {
+  add(): number;
+}
+
+class Counter implements Ctr {
+  #m: Mutex<number> = new Mutex(0);
+  add(): number {
+    return this.#m.with((n) => {
+      n += 1;
+      return n;
+    });
+  }
+}
+
+async function put<T>(ch: Channel<T>, v: T): Promise<void> {
+  await ch.send(v);
+}
+
+// Behind two interfaces: a `Wrap` of a class holding a `Ctr`. The conversion to `Wrap` comes
+// before any conversion to `Ctr` here, so the lock in `Wrap` is found only once `Ctr` is known
+// to hide one.
+async function sendWrapped(): Promise<void> {
+  const cw = channel<Wrap>(1);
+  const w: Wrap = new Holder(makeCtr());
+  await cw.send(w);
+}
+
+function makeCtr(): Ctr {
+  return new Counter();
+}
+
+async function main(): Promise<void> {
+  const ch = channel<Counter>(1);
+  await put(ch, new Counter());
+  const ci = channel<Ctr>(1);
+  const c: Ctr = new Counter();
+  await ci.send(c);
+  await sendWrapped();
+}
+main();
+
+interface Wrap {
+  inner(): number;
+}
+
+class Holder implements Wrap {
+  c: Ctr;
+  constructor(c: Ctr) {
+    this.c = c;
+  }
+  inner(): number {
+    return this.c.add();
+  }
+}

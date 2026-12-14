@@ -56,6 +56,7 @@ mod callables;
 mod check_work;
 pub mod closure_sites;
 mod collect;
+mod contained_closures;
 mod copy_flow;
 mod copy_types;
 mod creation_notes;
@@ -97,6 +98,7 @@ mod hooks;
 pub mod key_order;
 mod shown_accessors;
 pub mod transfer_starts;
+mod unshared_locks;
 pub mod value_params;
 #[doc(hidden)]
 pub use hook_calls::hook_args;
