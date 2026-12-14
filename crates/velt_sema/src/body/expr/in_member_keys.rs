@@ -35,6 +35,9 @@ impl FnCx<'_, '_> {
         for &m in &members {
             names.extend(self.key_in_names(m)?);
         }
+        // A string key never names a symbol-keyed member (`[TAG]?: T` in an interface extending
+        // the type's).
+        names.retain(|n| !n.starts_with(crate::property_order::SYMBOL_KEY_PREFIX));
         names.sort_unstable();
         names.dedup();
         // A key known only at run time may be any name the value has: a value converted to `t`
@@ -87,7 +90,7 @@ impl FnCx<'_, '_> {
     /// The names a value of type `t` may have as members: `Object.prototype`'s, its type's,
     /// and those of the types its value may hold (a class's subclasses; the classes, object
     /// types and interfaces an interface value may hold). `None` for another type, or one of
-    /// std's.
+    /// std's (but an interface whose values only the program makes, `in_std_types`).
     fn key_in_names(&mut self, t: TyId) -> Option<Vec<String>> {
         let mut names: Vec<String> = OBJECT_PROTOTYPE.iter().map(|s| s.to_string()).collect();
         let mut adts = vec![];
@@ -102,7 +105,7 @@ impl FnCx<'_, '_> {
             }
             TyKind::Dyn(i, _) => {
                 let x = self.cx.iface(i)?;
-                if self.cx.scopes[x.module].is_std {
+                if self.cx.scopes[x.module].is_std && !self.program_valued_iface(i) {
                     return None;
                 }
                 iface_names(self.cx, i, &mut names);
