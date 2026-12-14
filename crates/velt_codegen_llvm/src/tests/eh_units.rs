@@ -128,3 +128,40 @@ fn a_served_object_declares_the_personality() {
     let other = crate::module::emit_module_as(&p, &target, true, false).unwrap();
     assert!(other.contains(COPIED), "{other}");
 }
+
+/// A program without pads that links std cache objects (functions it imports) defines the
+/// personality in the unit of `velt_main`: a served object may declare it, compiled for a
+/// program with pads under the same key (#4951). Without imports, nothing names it.
+#[test]
+fn a_program_importing_functions_defines_the_personality_without_pads() {
+    // `velt_main`, calling the imported `_V3stdN1f` where `imports`, else returning at once.
+    let program = |imports: bool| {
+        let mut pb = ProgramBuilder::new();
+        let mut fb = FuncBuilder::export("velt_main", &[], I32);
+        let (b, done) = (fb.block(), fb.block());
+        if imports {
+            let f = FuncBuilder::new("_V3stdN1f", &[], Unit, Linkage::Import).finish();
+            let served = pb.add(f);
+            let call = Terminator::Call {
+                callee: Callee::Func(served),
+                args: vec![],
+                dest: None,
+                next: done,
+                unwind: None,
+            };
+            fb.term(b, call);
+        } else {
+            fb.goto(b, done);
+        }
+        fb.ret(done, int(0, I32));
+        pb.add(fb.finish());
+        pb.finish()
+    };
+    for triple in ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] {
+        let target = normalize(triple).unwrap();
+        let m = crate::module::emit_module(&program(true), &target, true).unwrap();
+        assert!(m.contains(DEFINED), "{triple}:\n{m}");
+        let m = crate::module::emit_module(&program(false), &target, true).unwrap();
+        assert!(!m.contains("velt_eh_personality"), "{triple}:\n{m}");
+    }
+}

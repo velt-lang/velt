@@ -237,7 +237,7 @@ pub(super) fn split(
     if candidates.is_empty() {
         return plan;
     }
-    let inputs = key::Inputs::of(opts, cg);
+    let inputs = key::Inputs::of(opts, cg, program);
     let mut memo = HashMap::new();
     let looked_up: Vec<(usize, Key, Option<PathBuf>)> = (candidates.iter())
         .map(|&i| {
@@ -561,6 +561,7 @@ mod tests {
             target: "aarch64-apple-darwin".into(),
             cpu: None,
             release: true,
+            catches: false,
         };
         let at = |depth| release_key(&p, &canon, &inputs, 0, depth, PROGRAM, &mut HashMap::new());
         assert_eq!(select::inlinable(&p, 0, select::Depth::Small), [0]);

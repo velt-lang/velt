@@ -73,7 +73,7 @@ pub(in crate::driver) fn serve(
             select::reasons(program, &names, rule)
         );
     }
-    let inputs = key::Inputs::debug(&cg.target);
+    let inputs = key::Inputs::debug(&cg.target, program);
     let mut digests = Digests::default();
     let looked_up: Vec<(usize, Key)> = (select::candidates(program, &names, rule).into_iter())
         .map(|i| (i, digests.key(program, &canon, &inputs, i)))

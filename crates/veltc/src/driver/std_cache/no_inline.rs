@@ -92,7 +92,7 @@ pub(in crate::driver) fn serve(
             select::reasons(program, &names, rule)
         );
     }
-    let inputs = key::Inputs::of(opts, cg);
+    let inputs = key::Inputs::of(opts, cg, program);
     let mut found: Vec<(usize, PathBuf)> = vec![];
     let mut missing: Vec<(usize, Keys)> = vec![];
     let mut conservative = 0;
@@ -557,6 +557,7 @@ mod tests {
             target: "aarch64-apple-darwin".into(),
             cpu: None,
             release: true,
+            catches: false,
         };
         let keys_of = |p: &vir::Program| {
             let canon = Canon::new(p, Mode::Link);
