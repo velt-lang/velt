@@ -6,7 +6,7 @@ use velt_vir::vir::*;
 
 use crate::module::emit_unit;
 use crate::target::normalize;
-use crate::units::{count_for, plan, plan_placed, unit_count, Unit};
+use crate::units::{count_for, jump, plan, plan_placed, symbol_hash, unit_count, Unit};
 
 /// `a` (tiny), `b` (calls `a`), `c` (calls `b`; returns a vtable static holding `a`'s address)
 /// and `velt_main` (calls `c` and `a`, reads the vtable): 2 + 62 + 63 + 65 weight.
@@ -431,4 +431,23 @@ fn plain_bytes_are_defined_by_every_unit_that_uses_them() {
         .map(|u| (u.statics.len(), u.static_imports.len()))
         .collect();
     assert_eq!(copies, [(1, 0), (0, 1)]);
+}
+
+/// A group's unit by its first symbol's hash: when a pool grows by a unit (an edit that adds
+/// std code), few groups move, so their units come from the build cache (#2943). With
+/// `hash % units`, 38 to 40 units moved 95% of them.
+#[test]
+fn one_more_unit_moves_few_groups() {
+    let keys: Vec<u64> = (0..10_000).map(|i| symbol_hash(&format!("_V3stdN{i}f"))).collect();
+    for (from, to) in [(38, 40), (1, 2), (7, 8)] {
+        let moved = (keys.iter())
+            .filter(|&&k| jump(k, from) != jump(k, to))
+            .count();
+        // The share of keys the new units take, and some slack.
+        let expected = keys.len() * (to - from) / to;
+        assert!(moved <= expected + keys.len() / 50, "{from} -> {to}: {moved} moved");
+        assert!((keys.iter()).all(|&k| jump(k, to) < to));
+    }
+    let used: std::collections::HashSet<usize> = keys.iter().map(|&k| jump(k, 40)).collect();
+    assert_eq!(used.len(), 40, "every unit gets groups");
 }

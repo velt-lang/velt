@@ -11,7 +11,9 @@
 //! Clones are memoized by (function, param, known fields) for the whole optimization run,
 //! so later rounds reuse them instead of cloning clones.
 
-use velt_vir::vir::{Callee, FuncId, Linkage, Local, Operand, Program, Terminator};
+use velt_vir::vir::{
+    Callee, Const, FuncId, Linkage, Local, Operand, Program, StaticData, Terminator,
+};
 
 use super::fields::{rewrite, Facts, Known};
 use super::readonly::{is_bare, ReadOnly};
@@ -124,8 +126,9 @@ impl Specializations {
         if self.made.len() >= MAX_CLONES || cost(original) > MAX_CLONE_COST {
             return None;
         }
+        let symbol = clone_symbol(program, &original.symbol, param, &known);
         let mut body = original.clone();
-        body.symbol = format!("{}$spec{}", original.symbol, self.made.len());
+        body.symbol = symbol;
         body.linkage = Linkage::Internal;
         let facts = Facts {
             pointers: [(Local(param as u32), known.clone())].into_iter().collect(),
@@ -148,6 +151,68 @@ impl Specializations {
         pending.push(clone);
         Some(clone)
     }
+}
+
+/// The symbol of `original`'s clone for param `param` pointing to `known`: named by what it
+/// specializes (a hash of the known fields, with functions, externs and named statics by
+/// symbol and aggregates by name), not by how many clones the program made before it. An edit
+/// that adds a clone elsewhere then renames none, and the units that call them keep their code
+/// (#2943). A name some function has already (a hash collision) gets a number after it.
+fn clone_symbol(program: &Program, original: &str, param: usize, known: &Known) -> String {
+    let mut text = String::new();
+    describe_known(program, known, &mut text);
+    let hash = (text.bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    let base = format!("{original}$spec{param}_{hash:016x}");
+    let taken = |s: &str| program.funcs.iter().any(|f| f.symbol == s);
+    if !taken(&base) {
+        return base;
+    }
+    (1..)
+        .map(|n| format!("{base}_{n}"))
+        .find(|s| !taken(s))
+        .unwrap_or(base)
+}
+
+/// `known` as text for [`clone_symbol`], with no index of `program`'s in it.
+fn describe_known(program: &Program, known: &Known, out: &mut String) {
+    use std::fmt::Write;
+    let agg = program.aggs.get(known.agg.0 as usize);
+    let _ = write!(out, "{}{{", agg.map_or("?", |a| a.name.as_str()));
+    for (field, value, ty) in &known.fields {
+        let _ = write!(out, "{field}:{ty:?}=");
+        describe_const(program, value, out);
+        out.push(';');
+    }
+    for (field, nested) in &known.nested {
+        let _ = write!(out, "{field}:");
+        describe_known(program, nested, out);
+    }
+    out.push('}');
+}
+
+/// A constant for [`describe_known`]: by symbol where it names a function, extern or static.
+fn describe_const(program: &Program, value: &Const, out: &mut String) {
+    use std::fmt::Write;
+    let _ = match value {
+        Const::Func(f) => match program.funcs.get(f.0 as usize) {
+            Some(f) => write!(out, "fn {}", f.symbol),
+            None => write!(out, "fn ?"),
+        },
+        Const::Extern(e) => match program.externs.get(e.0 as usize) {
+            Some(e) => write!(out, "extern {}", e.symbol),
+            None => write!(out, "extern ?"),
+        },
+        Const::Static(s) => match program.statics.get(s.0 as usize) {
+            Some(StaticData {
+                symbol: Some(name), ..
+            }) => write!(out, "static {name}"),
+            Some(data) => write!(out, "data {:?} {}", data.bytes, data.align),
+            None => write!(out, "static ?"),
+        },
+        other => write!(out, "{other:?}"),
+    };
 }
 
 /// A direct call's callee and its arguments that pass a known-code pointer to a read-only

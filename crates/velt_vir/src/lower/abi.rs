@@ -301,10 +301,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         match caller {
             // `_L` never follows a mangled name or `_T` list, so instances stay distinct.
             Some(super::srcloc::ARG_LOC) => symbol.push_str("_LA"),
-            // The file by the order lowering meets it, not its `FileId`: what else is loaded, and
-            // when (lazy-std.md "Loading on demand"), does not change the symbol.
+            // The file by a hash of its path as the program prints it (`std/<path>` for std's),
+            // not by its `FileId` or the order lowering meets it: what else the program loads
+            // does not rename the function, so an edit that brings in a std module keeps the
+            // other units' code as it was (#2943).
             Some(at) => {
-                let file = lw.cx.number_of(super::program::Numbered::File, at.file);
+                let file = match lw.cx.locs.as_ref().and_then(|m| m.shown_path(at.file)) {
+                    Some(path) => format!("{:016x}", super::srcloc::path_hash(path)),
+                    None => lw
+                        .cx
+                        .number_of(super::program::Numbered::File, at.file)
+                        .to_string(),
+                };
                 symbol.push_str(&format!("_L{}_{}_{}", file, at.line, at.col))
             }
             None => {}

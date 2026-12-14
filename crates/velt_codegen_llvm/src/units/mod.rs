@@ -235,10 +235,8 @@ pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
                 let h = symbol_hash(&f.symbol);
                 match group_side(g) {
                     MODULE_STATE if state_units > 0 => std_units + own_units,
-                    OWN | MODULE_STATE if own_units > 0 => {
-                        std_units + (h % own_units as u64) as usize
-                    }
-                    _ => (h % std_units as u64) as usize,
+                    OWN | MODULE_STATE if own_units > 0 => std_units + jump(h, own_units),
+                    _ => jump(h, std_units),
                 }
             }
         })
@@ -324,7 +322,21 @@ const OWN_UNIT_WEIGHT: usize = 4_000;
 const GROUP_WEIGHT: usize = 2_000;
 
 /// FNV-1a of a symbol: the same in every build.
-fn symbol_hash(symbol: &str) -> u64 {
+/// The bucket of `key` among `buckets` by jump consistent hashing (Lamping and Veach, 2014):
+/// one more bucket takes about `1/buckets` of the keys and moves no other. A pool's unit count
+/// follows its code's size, so an edit that adds enough std code for one more unit then keeps
+/// most groups in their units, where `key % buckets` moved nearly all of them (#2943).
+pub(crate) fn jump(mut key: u64, buckets: usize) -> usize {
+    let (mut b, mut j) = (-1_i64, 0_i64);
+    while j < buckets as i64 {
+        b = j;
+        key = key.wrapping_mul(2_862_933_555_777_941_757).wrapping_add(1);
+        j = ((b + 1) as f64 * ((1_u64 << 31) as f64 / ((key >> 33) + 1) as f64)) as i64;
+    }
+    b.max(0) as usize
+}
+
+pub(crate) fn symbol_hash(symbol: &str) -> u64 {
     symbol.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     })

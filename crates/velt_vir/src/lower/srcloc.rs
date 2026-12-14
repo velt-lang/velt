@@ -51,6 +51,14 @@ pub(super) struct LocMap {
     std_files: Vec<bool>,
 }
 
+/// A hash of a file's path for symbols (64-bit FNV-1a): the same on every host and in every
+/// build, where `std`'s hashers are free to change.
+pub(super) fn path_hash(path: &str) -> u64 {
+    (path.bytes()).fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
 /// The byte offset of the start of each line of `text`.
 fn line_starts_of(text: &str) -> Vec<u32> {
     // `match_indices` of a `char` searches with memchr: a large generated file (a table, #3457)
@@ -175,6 +183,11 @@ impl LocMap {
             Some(dir) => std::borrow::Cow::Owned(dir.to_string()),
             None => std::borrow::Cow::Borrowed(module),
         }
+    }
+
+    /// File `file`'s path as the program prints it: `std/<path>` for std's, with forward slashes.
+    pub(super) fn shown_path(&self, file: u32) -> Option<&str> {
+        self.shown.get(file as usize).map(String::as_str)
     }
 
     /// `path:line:col`, a std file's path relative to the std root.
