@@ -160,7 +160,8 @@ export async function twice(): Promise<void> {
 /** A call C completes 0.3 s later, after `main` returned. */
 export function later(): void {
   // SAFETY: C completes it once.
-  unsafe { ccomp_late() }.then((b) => console.log(`after main: ${b}`));
+  const p = unsafe { ccomp_late() };
+  p.then((b) => console.log(`after main: ${b}`));
 }
 "#;
 
