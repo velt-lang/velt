@@ -17,7 +17,7 @@
 //
 // Functions are ws2_32's, ntdll's, kernel32's and the synchronization library's, all declared
 // from `c` (std names no other library), which the link resolves with those import libraries.
-// A `SOCKET` is a `usize` (`UINT_PTR`), a `HANDLE` a `Ptr<void>` (`handle`), as in std's other
+// A `SOCKET` is a `usize` (`UINT_PTR`), a `HANDLE` a `Ptr<void>`, as in std's other
 // declarations of these symbols, other pointers `Ptr`s: one C symbol has one signature in a
 // program.
 //
@@ -103,8 +103,6 @@ const AFD_NAME: readonly u16[] = [
   0x74,
 ];
 
-// C's structs these calls take, laid out by hand in the reactor's blocks: passed as `Ptr<void>`
-// (`void *` stands for any pointer), or by the number they point at.
 declare c("c") function WSAStartup(version: u16, data: Ptr<void> | null): i32;
 declare c("c") function WSAGetLastError(): i32;
 declare c("c") function WSASetLastError(e: i32): void;
@@ -158,11 +156,6 @@ declare c("c") function NtCreateFile(
   eaLen: u32,
 ): i32;
 
-/** Handle `h` (a `HANDLE`, or a `SOCKET` passed as one) as C takes it; 0 passes `NULL`. */
-function handle(h: usize): Ptr<void> | null {
-  return m.ptrTo<void>(h);
-}
-
 /** The calling thread's last Winsock error. */
 export function errno(): i32 {
   // SAFETY: no precondition.
@@ -182,7 +175,7 @@ export function open(): usize {
     return 0;
   }
   // SAFETY: a new port (no file); its result is checked.
-  const port = Ptr.addressOf(unsafe { CreateIoCompletionPort(handle(INVALID), null, 0, 0) });
+  const port = Ptr.addressOf(unsafe { CreateIoCompletionPort(m.ptrTo<void>(INVALID), null, 0, 0) });
   if (port === 0) {
     return 0;
   }
@@ -194,8 +187,8 @@ export function open(): usize {
   let modes: i32 = 0;
   // SAFETY: two handles this function opened; results checked.
   unsafe {
-    joined = Ptr.addressOf(CreateIoCompletionPort(handle(afd), handle(port), 0, 0));
-    modes = SetFileCompletionNotificationModes(handle(afd), FILE_SKIP_SET_EVENT_ON_HANDLE);
+    joined = Ptr.addressOf(CreateIoCompletionPort(m.ptrTo<void>(afd), m.ptrTo<void>(port), 0, 0));
+    modes = SetFileCompletionNotificationModes(m.ptrTo<void>(afd), FILE_SKIP_SET_EVENT_ON_HANDLE);
   }
   if (joined === 0 || modes === 0) {
     return 0;
@@ -329,7 +322,7 @@ export function wait(r: usize, timeoutMs: i64): usize {
   // SAFETY: room for MAX_EVENTS entries; the count of those taken at `R_WORD`.
   unsafe {
     ok = GetQueuedCompletionStatusEx(
-      handle(m.ld(r + p.R_PORT)),
+      m.ptrTo<void>(m.ld(r + p.R_PORT)),
       m.ptrTo<void>(r + p.R_ENTRIES),
       p.MAX_EVENTS as u32,
       m.ptrTo<u32>(r + p.R_WORD),
@@ -377,7 +370,7 @@ export function wake(r: usize): void {
   }
   // SAFETY: a completion with no overlapped structure, which `wait` reads as the wake.
   unsafe {
-    PostQueuedCompletionStatus(handle(m.ld(r + p.R_PORT)), 0, 0, null);
+    PostQueuedCompletionStatus(m.ptrTo<void>(m.ld(r + p.R_PORT)), 0, 0, null);
   }
 }
 
@@ -419,7 +412,7 @@ export function prepare(fd: i32): i32 {
   }
   // SAFETY: a socket is a handle; failing leaves it inheritable, which is not an error.
   unsafe {
-    SetHandleInformation(handle(fd as usize), HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(m.ptrTo<void>(fd as usize), HANDLE_FLAG_INHERIT, 0);
   }
   return 0;
 }
