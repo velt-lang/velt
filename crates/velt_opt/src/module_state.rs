@@ -20,7 +20,11 @@
 //! slot still stops with its `ReferenceError` at the same point); later ones, in loops too, are a
 //! compare and a predictable branch. `velt_rt_block_on` (on a JS host `velt_rt_host_main`, which
 //! runs the first turn) hands the lock to the tasks, so a function that calls it is left as it
-//! is. Runs once the rounds are done, so calls inlined into one function share one lookup.
+//! is. So is a function that may hand the lock over itself, at a call of sched_module.velt's
+//! `handOver` (never inlined) directly or through calls of other functions: a foreign loop's
+//! `runReady()` and the C calls of its code (sched_foreign_loop.velt `beforeC`), and
+//! `schedBlockOn`. In a program with a foreign loop, an indirect call may reach `runReady()` too.
+//! Runs once the rounds are done, so calls inlined into one function share one lookup.
 
 use velt_vir::vir::{
     BasicBlock, BinOp, BlockId, Callee, Const, ExternId, FuncId, Function, Local, LocalDecl,
@@ -36,7 +40,7 @@ use crate::srclocs::{prepend_stmts, push_stmt};
 pub(crate) const MODULE_STATE: &str = "_Gmodule_state";
 
 /// The runtime functions this pass knows, by id in one program.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Lookups {
     state: Option<ExternId>,
     /// module_blocks.velt's hook as an entry point of its module's prebuilt object
@@ -49,10 +53,13 @@ pub(crate) struct Lookups {
     /// descriptor cast to an integer (`desc_static`), their result the block as one.
     state_hooks: [Option<FuncId>; 2],
     block_on: Option<ExternId>,
-    /// The executor in Velt's `schedBlockOn`, which hands the lock to the tasks as
-    /// `velt_rt_block_on` does.
-    block_on_hook: Option<FuncId>,
     host_main: Option<ExternId>,
+    /// Per function: may it hand the module lock over (call sched_module.velt's `handOver`,
+    /// directly or through calls of other functions; `schedBlockOn` does)? A function that calls
+    /// one is left as it is.
+    releases: Vec<bool>,
+    /// The program has a foreign loop (its `runReady()`), which an indirect call may reach.
+    indirect_releases: bool,
     /// Lowering's lookup function ([`MODULE_STATE`]), whose only argument is the slot.
     state_func: Option<FuncId>,
 }
@@ -82,13 +89,78 @@ impl Lookups {
                 hook(velt_common::std_hook!(module_state)),
             ],
             block_on: ext("velt_rt_block_on"),
-            block_on_hook: hook(velt_common::std_hook!(sched_block_on)),
             host_main: ext("velt_rt_host_main"),
+            releases: releases(program, &[hook(velt_common::std_hook!(sched_block_on))]),
+            indirect_releases: named(
+                program,
+                velt_common::std_item!(lang_hooks_sched_foreign_loop_turn, "runReady"),
+            )
+            .is_some(),
             state_func: (program.funcs.iter())
                 .position(|f| f.symbol == MODULE_STATE && f.params.len() == 1)
                 .map(|i| FuncId(i as u32)),
         }
     }
+}
+
+/// The function named `name` (a caller-location variant too, `_L…`).
+fn named(program: &Program, name: &str) -> Option<FuncId> {
+    let symbol = velt_vir::mangle::mangle(name);
+    let located = format!("{symbol}_L");
+    (program.funcs.iter())
+        .position(|f| f.symbol == symbol || f.symbol.starts_with(&located))
+        .map(|i| FuncId(i as u32))
+}
+
+/// Per function, whether it may hand the module lock over: sched_module.velt's `handOver`, the
+/// functions in `more`, and every function that calls one of them (directly; through calls of
+/// other functions, transitively). With a foreign loop's `runReady()` in the program, every
+/// function that makes an indirect call too.
+fn releases(program: &Program, more: &[Option<FuncId>]) -> Vec<bool> {
+    let n = program.funcs.len();
+    let mut out = vec![false; n];
+    let hand_over = named(
+        program,
+        velt_common::std_item!(lang_hooks_sched_module, "handOver"),
+    );
+    let run_ready = named(
+        program,
+        velt_common::std_item!(lang_hooks_sched_foreign_loop_turn, "runReady"),
+    );
+    let mut work: Vec<usize> = vec![];
+    for f in std::iter::once(hand_over)
+        .chain(more.iter().copied())
+        .flatten()
+    {
+        out[f.0 as usize] = true;
+        work.push(f.0 as usize);
+    }
+    // Who calls whom, reversed.
+    let mut callers: Vec<Vec<usize>> = vec![vec![]; n];
+    for (i, f) in program.funcs.iter().enumerate() {
+        for b in &f.blocks {
+            let Terminator::Call { callee, .. } = &b.term else {
+                continue;
+            };
+            match callee {
+                Callee::Func(g) => callers[g.0 as usize].push(i),
+                Callee::Ptr { .. } if run_ready.is_some() && !out[i] => {
+                    out[i] = true;
+                    work.push(i);
+                }
+                _ => {}
+            }
+        }
+    }
+    while let Some(g) = work.pop() {
+        for &c in &callers[g] {
+            if !out[c] {
+                out[c] = true;
+                work.push(c);
+            }
+        }
+    }
+    out
 }
 
 /// One `velt_module_state(desc, slot)` call (or std's hook for it): its block, descriptor,
@@ -127,7 +199,7 @@ fn desc_static(b: &BasicBlock, a: &Operand) -> Option<Const> {
 }
 
 /// Cache the module state lookups of `func`; returns whether any call changed.
-pub(crate) fn run(lookups: Lookups, func: &mut Function) -> bool {
+pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
     let none = lookups.state.is_none() && lookups.state_entry.is_none();
     if none && lookups.state_hooks.iter().all(Option::is_none) && lookups.state_func.is_none() {
         return false;
@@ -159,7 +231,7 @@ pub(crate) fn run(lookups: Lookups, func: &mut Function) -> bool {
                 }
             }
             Callee::Func(f) => {
-                if Some(*f) == lookups.block_on_hook {
+                if lookups.releases.get(f.0 as usize) == Some(&true) {
                     return false;
                 }
                 if Some(*f) == lookups.state_func {
@@ -188,6 +260,7 @@ pub(crate) fn run(lookups: Lookups, func: &mut Function) -> bool {
                 }
                 args.first().and_then(|a| desc_static(b, a))
             }
+            Callee::Ptr { .. } if lookups.indirect_releases => return false,
             _ => continue,
         };
         let dest_ty = dest

@@ -1,0 +1,38 @@
+// requires: unix
+// A foreign loop whose code ends while a task on another worker still wants the module lock
+// (#2187 step 9, #4942): the loop's last look at module state took the lock outside a task, and
+// the end of the run's job hands it over, so that task finishes its timers after the loop and the
+// program ends. Kept, the task waited for it for good.
+// (Windows: lang/foreign_loop_windows/module_lock_end.velt.)
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+let ticks = 0;
+let turns = 0;
+
+/** Twenty timers in turn, each a write of module state. */
+async function ticker(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    // timing: a timer only gives the task polls of its own; the loop waits for all 20.
+    await new Promise<void>((r) => setTimeout(r, 10));
+    ticks++;
+  }
+}
+
+/** Turns, each 20 ms of the loop's own work, until the ticker's fifth tick (at most 10 s). */
+function runLoop(): string {
+  const t0 = performance.now();
+  while (ticks < 5 && performance.now() - t0 < 10000) {
+    ForeignLoop.runReady();
+    turns++;
+    const p = performance.now();
+    while (performance.now() - p < 20) {}
+  }
+  return `ticks at the loop's end: at least 5: ${ticks >= 5}, more than one turn: ${turns > 1}`;
+}
+
+async function main() {
+  const h = spawn(ticker(), { worker: 1 });
+  console.log(await ForeignLoop.run(() => runLoop(), ForeignLoopWake.none()));
+  await h;
+  console.log(`ticks at the end: ${ticks}`);
+}

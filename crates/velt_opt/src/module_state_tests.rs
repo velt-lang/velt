@@ -9,7 +9,7 @@ use crate::testkit::validate::assert_valid;
 use velt_vir::vir::Ty::*;
 use velt_vir::vir::{
     BinOp, BlockId, Callee, Const, ExternFn, ExternId, Local, Operand, Place, Program, Rvalue,
-    StaticId, Stmt,
+    StaticId, Stmt, Terminator,
 };
 
 /// The module state block: 32 bytes made on the first lookup; slots below `ready` may be read.
@@ -137,7 +137,7 @@ fn loop_program(slot: i128) -> Program {
 fn optimized(original: &Program, expect_changed: bool) -> Program {
     let mut p = original.clone();
     let lookups = Lookups::find(&p);
-    assert_eq!(run(lookups, &mut p.funcs[0]), expect_changed, "{p}");
+    assert_eq!(run(&lookups, &mut p.funcs[0]), expect_changed, "{p}");
     assert_valid(&p);
     p
 }
@@ -229,6 +229,46 @@ fn a_function_that_hands_the_lock_to_the_tasks_is_left_alone() {
     );
     fb.ret(b, copy_local(r));
     optimized(&env.program(fb), false);
+}
+
+/// `main` looks a slot up, calls `helper`, and looks it up again; `helper` calls sched_module.velt's
+/// `handOver` (a foreign loop's `runReady()` does, and the C calls of its code): the lock may be
+/// gone after the call, so the second lookup stays, as after `velt_rt_block_on` (#4942).
+#[test]
+fn a_function_that_may_hand_the_lock_over_through_a_call_is_left_alone() {
+    let mut env = env();
+    let main = env.pb.reserve();
+    let unit = || Operand::Const(Const::Unit, Unit);
+    let name =
+        velt_vir::mangle::mangle(velt_common::std_item!(lang_hooks_sched_module, "handOver"));
+    let mut hb = FuncBuilder::internal(&name, &[], Unit);
+    let b = hb.block();
+    hb.ret(b, unit());
+    let hand_over = env.pb.add(hb.finish());
+    let mut cb = FuncBuilder::internal("helper", &[], Unit);
+    let b = cb.block();
+    let b = cb.call(b, Callee::Func(hand_over), vec![], None);
+    cb.ret(b, unit());
+    let helper = env.pb.add(cb.finish());
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let (p, q, r) = (fb.local(Ptr), fb.local(Ptr), fb.local(I64));
+    let b = fb.block();
+    let b = env.lookup(&mut fb, b, 0, p);
+    let b = fb.call(b, Callee::Func(helper), vec![], None);
+    let b = env.lookup(&mut fb, b, 0, q);
+    fb.push(
+        b,
+        Stmt::Assign(Place::local(r), Rvalue::Use(copy_place(deref(q, I64)))),
+    );
+    fb.ret(b, copy_local(r));
+    env.pb.set(main, fb.finish());
+    let program = env.pb.finish();
+    optimized(&program, false);
+    // Without the call of `handOver` in `helper`, the second lookup is the first one's.
+    let mut program = program;
+    let helper_body = &mut program.funcs[helper.0 as usize];
+    helper_body.blocks[0].term = Terminator::Return(unit());
+    optimized(&program, true);
 }
 
 /// `for (i = 0; i < n; i++) s[slot] += i; return s[slot]` on a native target: each access calls

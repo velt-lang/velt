@@ -271,7 +271,12 @@ export function leave(): void {
   }
 }
 
-/** Code outside a task hands over to the tasks: the lock it holds goes. */
+/**
+ * Code outside a task hands over to the tasks: the lock it holds goes. Never inlined: velt_opt's
+ * module_state.rs finds the functions that may call it by its calls, and caches no lookup of
+ * module state across one (the lock may be gone after it).
+ */
+@noInline
 export function handOver(): void {
   if (HELD.get() === OUTSIDE) {
     HELD.set(NOT_HELD);
