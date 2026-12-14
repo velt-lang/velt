@@ -40,7 +40,7 @@ use record::{compare_record, library_record};
 use shape::shape;
 
 pub use constants::{read as read_constants, Constants};
-pub use std_check::check_std;
+pub use std_check::{check_std, never_met};
 
 /// One `declare c` function to check: its name in C, what it passes, where it is.
 struct Decl {

@@ -1,8 +1,9 @@
 //! std's own C declarations against the C library's headers (`velt native headers --std`): std
 //! has no package.velt, so the headers are listed here.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
+use std::sync::Mutex;
 
 use velt_common::{Diagnostics, FileId, SourceMap};
 use velt_sema::hir;
@@ -26,12 +27,22 @@ use super::{check_library, decl_of, zig_target, LibraryHeaders};
 /// Linux, `getentropy` on macOS: std/lang/random/os_linux.velt, os_darwin.velt), `<bcrypt.h>`
 /// Windows' `BCryptGenRandom` (os_win32.velt). `<sys/utsname.h>` and `<sys/resource.h>` have
 /// velt/os' `uname` and velt/process' `getrusage` (std/os/posix.velt).
+/// On Windows `<winsock2.h>` and `<ws2tcpip.h>` (before `<windows.h>`, which would include the old
+/// `<winsock.h>` otherwise) have velt/net's Winsock calls (std/net/calls_win32.velt, the AFD
+/// reactor's, std/lang/hooks/reactor_afd.velt), `<io.h>` the C library's `_write`
+/// (os_win32.velt) and `<time.h>` its `clock` (word_wait_win32.velt). On Linux `<sys/auxv.h>` has
+/// `getauxval` (std/lang/cpu/arm_linux.velt); on macOS `<mach-o/dyld.h>` has
+/// `_NSGetExecutablePath` (std/process/args_darwin.velt).
 fn std_headers(target: &str) -> Vec<&'static str> {
     if target.contains("-windows") {
         return vec![
             "<errno.h>",
             "<stdlib.h>",
             "<string.h>",
+            "<io.h>",
+            "<time.h>",
+            "<winsock2.h>",
+            "<ws2tcpip.h>",
             "<windows.h>",
             "<winternl.h>",
             "<psapi.h>",
@@ -71,12 +82,13 @@ fn std_headers(target: &str) -> Vec<&'static str> {
     if target.contains("-apple-") {
         headers.extend([
             "<crt_externs.h>",
+            "<mach-o/dyld.h>",
             "<mach/mach.h>",
             "<sys/event.h>",
             "<sys/sysctl.h>",
         ]);
     } else if target.contains("-linux") {
-        headers.extend(["<sys/epoll.h>", "<sys/eventfd.h>"]);
+        headers.extend(["<sys/auxv.h>", "<sys/epoll.h>", "<sys/eventfd.h>"]);
     }
     headers
 }
@@ -218,6 +230,42 @@ const NO_PUBLIC_HEADER: &[(&str, &str)] = &[
         "__ulock_wake",
         "macOS's futex wake, declared in xnu's bsd/sys/ulock.h only",
     ),
+    // ntdll's, documented in the driver kit (ntifs.h), not in the SDK: cancels one AFD poll
+    // request (std/lang/hooks/reactor_afd_poll.velt), as mio and libuv do.
+    (
+        "NtCancelIoFileEx",
+        "ntdll's cancel of one I/O request, declared in the driver kit's ntifs.h only",
+    ),
+    // ntdll's timer resolution, which winmm's `timeBeginPeriod` calls (std/lang/hooks/
+    // wait_win32.velt `fineTimers`), so std needs no winmm library: undocumented.
+    (
+        "NtSetTimerResolution",
+        "ntdll's timer resolution, behind winmm's timeBeginPeriod; undocumented",
+    ),
+    // ntdll's: whether the process is exiting, for the leak check's report at exit
+    // (std/lang/hooks/heap_check_os_win32.velt, out_exit_win32.velt): undocumented.
+    (
+        "RtlDllShutdownInProgress",
+        "ntdll's: whether the process is exiting; undocumented",
+    ),
+];
+
+/// C functions whose C types differ between the C libraries of one OS, so that no one
+/// declaration matches both: each is skipped on the targets whose names contain the second part,
+/// with why std's declaration is right there too. Keep it short.
+const DIFFERS_PER_LIBC: &[(&str, &str, &str)] = &[
+    // std/lang/hooks/stack_linux.velt passes the thread only from `pthread_self` to
+    // `pthread_getattr_np`.
+    (
+        "pthread_self",
+        "-musl",
+        "musl's `pthread_t` is a pointer, glibc's an `unsigned long`: one 64-bit word either way",
+    ),
+    (
+        "pthread_getattr_np",
+        "-musl",
+        "takes the `pthread_t` `pthread_self` gave, as there",
+    ),
 ];
 
 /// `file` (std at `root`) is one [`CHECKED`] lists, or, on a target other than Windows (`windows`
@@ -236,7 +284,30 @@ fn is_checked(sm: &SourceMap, root: &Path, file: FileId, windows: bool) -> bool 
         },
     };
     let rel = rel.to_string_lossy().replace('\\', "/");
-    CHECKED.contains(&rel.as_str()) || (!windows && CHECKED_POSIX.contains(&rel.as_str()))
+    let listed =
+        CHECKED.contains(&rel.as_str()) || (!windows && CHECKED_POSIX.contains(&rel.as_str()));
+    if listed {
+        MET.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(rel.clone());
+    }
+    listed
+}
+
+/// The listed files ([`CHECKED`], [`CHECKED_POSIX`]) whose C declarations a check in this
+/// process met, on any target: `velt native headers --std` checks every target in one process,
+/// then [`never_met`] names the listed files none of them loaded.
+static MET: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// The files [`CHECKED`] or [`CHECKED_POSIX`] lists that no check in this process met: no
+/// target's build loads them (an `index.velt` that stopped importing one, a `#name` variant
+/// renamed), so the list would check nothing there without a word.
+pub fn never_met() -> Vec<&'static str> {
+    let met = MET.lock().unwrap_or_else(|e| e.into_inner());
+    (CHECKED.iter().chain(CHECKED_POSIX))
+        .filter(|f| !met.contains(**f))
+        .copied()
+        .collect()
 }
 
 /// Check std's own C declarations (those in `std_files` that [`CHECKED`] lists, and on a target
@@ -257,6 +328,9 @@ pub fn check_std(
             Some(("c", d))
                 if std_files.contains(&d.span.file)
                     && !NO_PUBLIC_HEADER.iter().any(|(name, _)| *name == d.name)
+                    && !DIFFERS_PER_LIBC
+                        .iter()
+                        .any(|(name, on, _)| *name == d.name && target.contains(on))
                     && is_checked(sm, root, d.span.file, target.contains("-windows")) =>
             {
                 decls.push(d)

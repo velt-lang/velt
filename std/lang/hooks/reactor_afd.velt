@@ -17,8 +17,9 @@
 //
 // Functions are ws2_32's, ntdll's, kernel32's and the synchronization library's, all declared
 // from `c` (std names no other library), which the link resolves with those import libraries.
-// Handles (`HANDLE`, `SOCKET`) are `usize`s, as in std's other declarations of these symbols,
-// other pointers `Ptr`s: one C symbol has one signature in a program.
+// A `SOCKET` is a `usize` (`UINT_PTR`), a `HANDLE` a `Ptr<void>` (`handle`), as in std's other
+// declarations of these symbols, other pointers `Ptr`s: one C symbol has one signature in a
+// program.
 //
 // A timed wait shorter than the system timer's tick (about 15.6 ms) raises the process's timer
 // resolution first (`os.fineTimers`, wait_win32.velt, #2896): Windows ends a timeout at a tick.
@@ -102,7 +103,9 @@ const AFD_NAME: readonly u16[] = [
   0x74,
 ];
 
-declare c("c") function WSAStartup(version: u16, data: Ptr<u8> | null): i32;
+// C's structs these calls take, laid out by hand in the reactor's blocks: passed as `Ptr<void>`
+// (`void *` stands for any pointer), or by the number they point at.
+declare c("c") function WSAStartup(version: u16, data: Ptr<void> | null): i32;
 declare c("c") function WSAGetLastError(): i32;
 declare c("c") function WSASetLastError(e: i32): void;
 declare c("c") function WSAIoctl(
@@ -112,41 +115,41 @@ declare c("c") function WSAIoctl(
   inputLen: u32,
   output: Ptr<u8> | null,
   outputLen: u32,
-  returned: Ptr<u8> | null,
-  overlapped: Ptr<u8> | null,
-  routine: Ptr<u8> | null,
+  returned: Ptr<u32> | null,
+  overlapped: Ptr<void> | null,
+  routine: Ptr<void> | null,
 ): i32;
-declare c("c") function ioctlsocket(s: usize, cmd: u32, arg: Ptr<u8> | null): i32;
-declare c("c") function accept$afd(s: usize, addr: Ptr<u8> | null, len: Ptr<u8> | null): usize;
+declare c("c") function ioctlsocket(s: usize, cmd: i32, arg: Ptr<u32> | null): i32;
+declare c("c") function accept$afd(s: usize, addr: Ptr<void> | null, len: Ptr<i32> | null): usize;
 declare c("c") function closesocket$afd(s: usize): i32;
-declare c("c") function SetHandleInformation(file: usize, mask: u32, flags: u32): i32;
+declare c("c") function SetHandleInformation(file: Ptr<void> | null, mask: u32, flags: u32): i32;
 declare c("c") function CreateIoCompletionPort(
-  file: usize,
-  port: usize,
+  file: Ptr<void> | null,
+  port: Ptr<void> | null,
   key: usize,
   threads: u32,
-): usize;
+): Ptr<void> | null;
 declare c("c") function GetQueuedCompletionStatusEx(
-  port: usize,
-  entries: Ptr<u8> | null,
+  port: Ptr<void> | null,
+  entries: Ptr<void> | null,
   count: u32,
-  removed: Ptr<u8> | null,
+  removed: Ptr<u32> | null,
   ms: u32,
   alertable: i32,
 ): i32;
 declare c("c") function PostQueuedCompletionStatus(
-  port: usize,
+  port: Ptr<void> | null,
   bytes: u32,
   key: usize,
-  overlapped: Ptr<u8> | null,
+  overlapped: Ptr<void> | null,
 ): i32;
-declare c("c") function SetFileCompletionNotificationModes(file: usize, flags: u8): i32;
+declare c("c") function SetFileCompletionNotificationModes(file: Ptr<void> | null, flags: u8): i32;
 declare c("c") function NtCreateFile(
-  file: Ptr<u8> | null,
+  file: Ptr<void> | null,
   access: u32,
-  attributes: Ptr<u8> | null,
-  iosb: Ptr<u8> | null,
-  size: Ptr<u8> | null,
+  attributes: Ptr<void> | null,
+  iosb: Ptr<void> | null,
+  size: Ptr<void> | null,
   fileAttributes: u32,
   share: u32,
   disposition: u32,
@@ -154,6 +157,11 @@ declare c("c") function NtCreateFile(
   ea: Ptr<u8> | null,
   eaLen: u32,
 ): i32;
+
+/** Handle `h` (a `HANDLE`, or a `SOCKET` passed as one) as C takes it; 0 passes `NULL`. */
+function handle(h: usize): Ptr<void> | null {
+  return m.ptrTo<void>(h);
+}
 
 /** The calling thread's last Winsock error. */
 export function errno(): i32 {
@@ -168,13 +176,13 @@ export function errno(): i32 {
 export function open(): usize {
   const wsa = m.zeroed(512);
   // SAFETY: room for a `WSADATA` (408 bytes on 64-bit Windows).
-  const started = unsafe { WSAStartup(0x0202, m.ptr(wsa)) };
+  const started = unsafe { WSAStartup(0x0202, m.ptrTo<void>(wsa)) };
   m.release(wsa, 512);
   if (started !== 0) {
     return 0;
   }
   // SAFETY: a new port (no file); its result is checked.
-  const port = unsafe { CreateIoCompletionPort(INVALID, 0, 0, 0) };
+  const port = Ptr.addressOf(unsafe { CreateIoCompletionPort(handle(INVALID), null, 0, 0) });
   if (port === 0) {
     return 0;
   }
@@ -186,8 +194,8 @@ export function open(): usize {
   let modes: i32 = 0;
   // SAFETY: two handles this function opened; results checked.
   unsafe {
-    joined = CreateIoCompletionPort(afd, port, 0, 0);
-    modes = SetFileCompletionNotificationModes(afd, FILE_SKIP_SET_EVENT_ON_HANDLE);
+    joined = Ptr.addressOf(CreateIoCompletionPort(handle(afd), handle(port), 0, 0));
+    modes = SetFileCompletionNotificationModes(handle(afd), FILE_SKIP_SET_EVENT_ON_HANDLE);
   }
   if (joined === 0 || modes === 0) {
     return 0;
@@ -216,10 +224,10 @@ function openAfd(): usize {
   // block are written at `b + 120` and `b + 104`.
   unsafe {
     s = NtCreateFile(
-      m.ptr(b + 120),
+      m.ptrTo<void>(b + 120),
       SYNCHRONIZE,
-      m.ptr(b),
-      m.ptr(b + 104),
+      m.ptrTo<void>(b),
+      m.ptrTo<void>(b + 104),
       null,
       0,
       SHARE_READ_WRITE,
@@ -247,7 +255,7 @@ function baseOf(fd: usize): usize {
     let rc: i32 = 0;
     // SAFETY: a socket handle out at `w`, the count of bytes at `w + 8`.
     unsafe {
-      rc = WSAIoctl(fd, code, null, 0, m.ptr(w), 8, m.ptr(w + 8), null, null);
+      rc = WSAIoctl(fd, code, null, 0, m.ptr(w), 8, m.ptrTo<u32>(w + 8), null, null);
     }
     if (rc === 0 && m.ld(w) !== 0 && m.ld(w) !== INVALID) {
       // A provider that only answers the others: a base socket that is another one.
@@ -321,10 +329,10 @@ export function wait(r: usize, timeoutMs: i64): usize {
   // SAFETY: room for MAX_EVENTS entries; the count of those taken at `R_WORD`.
   unsafe {
     ok = GetQueuedCompletionStatusEx(
-      m.ld(r + p.R_PORT),
-      m.ptr(r + p.R_ENTRIES),
+      handle(m.ld(r + p.R_PORT)),
+      m.ptrTo<void>(r + p.R_ENTRIES),
       p.MAX_EVENTS as u32,
-      m.ptr(r + p.R_WORD),
+      m.ptrTo<u32>(r + p.R_WORD),
       ms,
       0,
     );
@@ -369,14 +377,14 @@ export function wake(r: usize): void {
   }
   // SAFETY: a completion with no overlapped structure, which `wait` reads as the wake.
   unsafe {
-    PostQueuedCompletionStatus(m.ld(r + p.R_PORT), 0, 0, null);
+    PostQueuedCompletionStatus(handle(m.ld(r + p.R_PORT)), 0, 0, null);
   }
 }
 
 /** Accepts a connection of listener `fd`, non-blocking and not inherited: its socket, or -1. */
 export function accept(fd: i32, addr: usize, len: usize): i32 {
-  const a = m.ptrTo<u8>(addr);
-  const l = m.ptrTo<u8>(len);
+  const a = m.ptrTo<void>(addr);
+  const l = m.ptrTo<i32>(len);
   // SAFETY: `addr` holds the `int` length at `len` (both may be NULL).
   const s = unsafe { accept$afd(fd as usize, a, l) };
   if (s > 0x7fffffff) {
@@ -404,14 +412,14 @@ export function prepare(fd: i32): i32 {
   const one = m.zeroed(16);
   m.st32(one, 1);
   // SAFETY: a `u_long` 1 at `one`.
-  const rc = unsafe { ioctlsocket(fd as usize, FIONBIO, m.ptr(one)) };
+  const rc = unsafe { ioctlsocket(fd as usize, FIONBIO as i32, m.ptrTo<u32>(one)) };
   m.release(one, 16);
   if (rc !== 0) {
     return errno();
   }
   // SAFETY: a socket is a handle; failing leaves it inheritable, which is not an error.
   unsafe {
-    SetHandleInformation(fd as usize, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(handle(fd as usize), HANDLE_FLAG_INHERIT, 0);
   }
   return 0;
 }
