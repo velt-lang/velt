@@ -1,0 +1,56 @@
+// A spawned call's arguments, what a closure passed to the task uses, and the task's result
+// and error are copied for the other task (#4855): a value holding a `Mutex` or `RwLock` not
+// behind a `shared` would be a second lock there. Each is refused; a `shared` one is not.
+import { workerCount } from "velt/task";
+
+class Counter {
+  #m: Mutex<number> = new Mutex(0);
+  add(): number {
+    return this.#m.with((n) => {
+      n += 1;
+      return n;
+    });
+  }
+}
+
+class Failed extends Error {
+  lock: Mutex<number> = new Mutex(0);
+}
+
+async function bump(c: Counter): Promise<number> {
+  return c.add();
+}
+
+async function lock(m: Mutex<number>): Promise<number> {
+  return m.with((n) => n);
+}
+
+async function run(f: () => number): Promise<number> {
+  return f();
+}
+
+async function make(): Promise<Counter> {
+  return new Counter();
+}
+
+async function fail(): Promise<void> throws Failed {
+  throw new Failed("no");
+}
+
+async function main(): Promise<void> {
+  const counter = new Counter();
+  console.log(await spawn(bump(counter), { worker: 1 % workerCount() }));
+  const m = new Mutex(0);
+  console.log(await spawn(lock(m), { worker: 1 % workerCount() }));
+  console.log(await spawn(run(() => m.with((n) => n)), { worker: 1 % workerCount() }));
+  console.log((await spawn(make(), { worker: 1 % workerCount() })).add());
+  try {
+    await spawn(fail(), { worker: 1 % workerCount() });
+  } catch (e) {
+    console.log("failed");
+  }
+  // Shared: every copy shares the lock.
+  const s = shared(new Mutex(0));
+  console.log(await spawn(run(() => s.with((n) => n)), { worker: 1 % workerCount() }));
+}
+main();
