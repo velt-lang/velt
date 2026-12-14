@@ -288,12 +288,16 @@ pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
         r.step(
             &format!("cargo fmt --check ({name})"),
             &mut fmt,
-            &format!("run `cargo fmt --manifest-path {name}/Cargo.toml`"),
+            format!("run `cargo fmt --manifest-path {name}/Cargo.toml`"),
         );
         let mut lint = cargo(&["clippy", "--manifest-path"]);
         lint.arg(&manifest)
             .args(["--all-targets", "--", "-D", "warnings"]);
-        r.step(&format!("clippy ({name})"), &mut lint, "fix the warnings above");
+        r.step(
+            &format!("clippy ({name})"),
+            &mut lint,
+            "fix the warnings above",
+        );
     }
     summary(&r, start.elapsed().as_secs_f64())
 }

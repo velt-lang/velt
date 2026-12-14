@@ -474,9 +474,13 @@ fn the_differential_tester_checks_only_itself() {
     assert_eq!(p.goldens, Goldens::None);
     assert_eq!(p.other_os, None);
     // Its manifest too: the crate is outside the workspace, so it can't change other crates.
-    assert!(plan(&["tests/difftest/Cargo.toml"]).own_crates.contains(DIFFTEST));
+    assert!(plan(&["tests/difftest/Cargo.toml"])
+        .own_crates
+        .contains(DIFFTEST));
     // Workspace changes leave it alone; everything includes it.
-    assert!(plan(&["crates/velt_syntax/src/lexer.rs"]).own_crates.is_empty());
+    assert!(plan(&["crates/velt_syntax/src/lexer.rs"])
+        .own_crates
+        .is_empty());
     assert!(plan(&["Cargo.lock"]).own_crates.contains(DIFFTEST));
 }
 

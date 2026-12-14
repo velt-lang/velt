@@ -192,7 +192,10 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         for dir in &plan.own_crates {
             let mut tests = cargo(&["test"]);
             tests.arg("--manifest-path").arg(own_manifest(root, dir));
-            gate.step(&format!("{} unit tests", dir.trim_end_matches('/')), &mut tests)?;
+            gate.step(
+                &format!("{} unit tests", dir.trim_end_matches('/')),
+                &mut tests,
+            )?;
         }
     }
     if let Some(file) = &opts.pack {
