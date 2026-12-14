@@ -5,7 +5,7 @@
 
 import { HttpServer, serve } from "http-server";
 import { Registry, RegistryLimits } from "registry-core";
-import { VpmError } from "vpm";
+import { absolute, VpmError } from "vpm";
 import { FolderAuth } from "./folder_auth";
 import { FolderStore } from "./folder_store";
 import { registryRoot } from "./layout";
@@ -43,12 +43,15 @@ function nativeId(url: string): NativeId | null {
   return { name: parts[2], version: parts[3], target: parts[5] };
 }
 
-/** What answers the requests to the registry directory `given`, taking uploads within `limits`. */
+/**
+ * What answers the requests to the registry directory `given`, taking uploads within `limits`. Its
+ * absolute path is what the errors are cleared of (`shownError`): `.` is in any text.
+ */
 export function registryHandler(
   given: string,
   limits: RegistryLimits = new RegistryLimits(),
-): (req: Request) => Promise<Response> {
-  const root = registryRoot(given);
+): (req: Request) => Promise<Response> throws VpmError {
+  const root = absolute(registryRoot(given));
   return async (req: Request): Promise<Response> => {
     const id = req.method == "GET" || req.method == "PUT" ? nativeId(req.url) : null;
     if (id != null) {

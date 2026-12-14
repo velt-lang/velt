@@ -10,6 +10,7 @@ import {
 import { utf8Encode } from "velt/encoding";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "velt/fs";
 import { join } from "velt/path";
+import { chdir, cwd } from "velt/process";
 import { describe, expect, it } from "velt/test";
 import { checksumOf, listFiles, readFiles } from "vpm";
 import { file, filesIn, manifest, packageFiles, put, tempDir, TestRegistry } from "./_registry";
@@ -210,6 +211,28 @@ describe("an upload", () => {
       expect(answer.text).toContain("`.auth/users.json`");
       expect(answer.text.includes(tmp)).toBe(false);
       registry.close();
+    }
+  });
+
+  it("says what is wrong when the registry's directory was given as a relative path", async () => {
+    const before = cwd();
+    const tmp = tempDir();
+    try {
+      chdir(tmp);
+      for (const given of [".", "./", "reg", "./reg/", "lib"]) {
+        const registry = await TestRegistry.start(given);
+        // Names that the directory's is in.
+        for (const name of ["regex", "lib", "a-lib"]) {
+          put(given, `${name}/index.json`, "{");
+          const answer = await registry.publish(name, "1.0.0");
+          expect(`${given} ${answer.status}`).toBe(`${given} 500`);
+          expect(answer.text).toContain(`invalid registry index \`${name}/index.json\``);
+          expect(answer.text.includes(tmp)).toBe(false);
+        }
+        registry.close();
+      }
+    } finally {
+      chdir(before);
     }
   });
 
