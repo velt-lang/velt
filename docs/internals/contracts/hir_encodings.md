@@ -1395,7 +1395,7 @@ instantiation the program reaches. A missing entry is an `ICE:`.
 `TyOp::TupleRest(k)` is a tuple type with a spread of a type parameter (`[X, ...A, Y]`, #943): its
 arguments are the elements in written order, argument `k` the spread part. Sema reduces it per
 instantiation to the tuple with the part's elements in its place (`A = [P, Q]` gives
-`[X, P, Q, Y]`; a union part gives the union of those tuples), and lowering replaces it through
+`[X, P, Q, Y]`; a union part is an error, so the result is always one tuple), and lowering replaces it through
 `Program::type_ops` like every `Op`. In a generic body a value of the type is read with `Field` at
 an index before the spread, which is the same in every instantiation, and its `length` through an
 `any` (`Intrinsic::AnyTo`); nothing else reads it there.

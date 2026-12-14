@@ -1,8 +1,11 @@
-variadic_tuple_type_param_errors.velt:6:66: error: a tuple type with two spreads of type parameters is not supported
-variadic_tuple_type_param_errors.velt:23:12: error: only the elements before the spread of `[string, ...A]` can be read by index, with an integer literal
-variadic_tuple_type_param_errors.velt:28:18: error: expected a tuple of at least 2 elements (those before and after the spread), found 1
-variadic_tuple_type_param_errors.velt:28:13: error: cannot infer type parameter `A` of function `ends`
-variadic_tuple_type_param_errors.velt:29:13: error: the type `[string]` does not satisfy the constraint `f64[]`
-variadic_tuple_type_param_errors.velt:30:22: error: a spread in a tuple type must be a tuple type, found `string[]`
+variadic_tuple_type_param_errors.velt:7:66: error: a tuple type with two spreads of type parameters is not supported
+variadic_tuple_type_param_errors.velt:11:35: error: variadic tuple types (`[A, ...T]`) are not supported yet (#943)
+variadic_tuple_type_param_errors.velt:28:12: error: only the elements before the spread of `[string, ...A]` can be read by index, with an integer literal
+variadic_tuple_type_param_errors.velt:33:19: error: a spread in a tuple type must be one tuple type, found the union `[f64, f64] | [f64]`
+variadic_tuple_type_param_errors.velt:36:18: error: expected a tuple of at least 2 elements (those before and after the spread), found 1
+variadic_tuple_type_param_errors.velt:36:13: error: cannot infer type parameter `A` of function `ends`
+variadic_tuple_type_param_errors.velt:37:13: error: the type `[string]` does not satisfy the constraint `f64[]`
+variadic_tuple_type_param_errors.velt:38:22: error: a spread in a tuple type must be a tuple type, found `string[]`
   = note: a value's elements can't be split between them; spread one type parameter, and write the other's elements out
-  = note: a tuple with an array rest (`[X, ...T[]]`) is not supported yet (#943): its length would not be known
+  = note: a tuple with an array rest (`[X, ...T[]]`) is not supported yet: its length would not be known; write the elements out, or use an array (`(X | T)[]`)
+  = note: a tuple type whose spread is a union of tuples is not supported yet (#943); pass one tuple type, or write the union of the tuple types out

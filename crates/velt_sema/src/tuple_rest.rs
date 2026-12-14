@@ -2,12 +2,14 @@
 //! type `TyOp::TupleRest(k)` over the elements in written order, element #k the spread part.
 //!
 //! - **Reduction** ([`Ctx::reduce_tuple_rest`]): with the type arguments known, the part's
-//!   elements take its place (`A = [P, Q]` gives `[X, P, Q, Y]`, `A = []` gives `[X, Y]`); a
-//!   union of tuples distributes (`[X, ...U1] | [X, ...U2]`), as TypeScript does.
+//!   elements take its place (`A = [P, Q]` gives `[X, P, Q, Y]`, `A = []` gives `[X, Y]`). A
+//!   union part is refused for now: TypeScript distributes it (`[X, ...U1] | [X, ...U2]`), but
+//!   the reads of a generic body (a field at a fixed position, `length` through an `any`) are
+//!   not lowered per member of such a union yet.
 //! - **Inference** ([`Ctx::match_tuple_rest`]): against a tuple, the fixed elements match its
 //!   ends and the part binds to the tuple of the elements between them (`[X]` against `[X,
 //!   ...A]` binds `A = []`); against a union of tuples, every member matches and the part binds
-//!   to the union of what they give.
+//!   to the union of what they give, which the reduction then refuses with its own error.
 //! - A tuple with two spreads of type parameters can't be split between them; it is refused
 //!   where it is written (`variadic_tuples`).
 
@@ -82,19 +84,19 @@ impl Ctx<'_> {
             return self.ty.error;
         };
         let (before, after) = (&args[..k], &args[k + 1..]);
-        if let Some(members) = self.union_members(part) {
-            let mut out = vec![];
-            for m in members {
-                let mut a = before.to_vec();
-                a.push(m);
-                a.extend_from_slice(after);
-                let r = self.reduce_tuple_rest(k as u32, a, span);
-                if r == self.ty.error {
-                    return r;
-                }
-                out.push(r);
-            }
-            return self.union_of(&out, false, span);
+        // A union part would make the type a union of tuples of different lengths, whose element
+        // reads in a generic body (a field at a fixed position, `length` through an `any`) are
+        // not lowered per member yet.
+        if self.union_members(part).is_some() {
+            let shown = self.display(part);
+            self.error(
+                Diagnostic::error(
+                    format!("a spread in a tuple type must be one tuple type, found the union `{shown}`"),
+                    span,
+                )
+                .with_note("a tuple type whose spread is a union of tuples is not supported yet (#943); pass one tuple type, or write the union of the tuple types out"),
+            );
+            return self.ty.error;
         }
         match self.ty.kind(part).clone() {
             TyKind::Tuple(xs) => {

@@ -4,5 +4,3 @@ user:2 user:3
 post:2
 4 C 3
 only 1
-[ 's', 1 ]
-[ 'l', 1, 2 ]

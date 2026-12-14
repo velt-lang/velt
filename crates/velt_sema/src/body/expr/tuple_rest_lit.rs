@@ -21,7 +21,11 @@ impl FnCx<'_, '_> {
         elems: &[ast::Expr],
         span: Span,
     ) -> Option<Vec<TyId>> {
+        let whole = exp;
         let exp = self.cx.tuple_rest_in(exp)?;
+        // Only the tuple itself (or it `| null`) is expected: a union with other members
+        // (`[X, ...A] | number[]`) may take a literal this tuple doesn't.
+        let alone = self.cx.ty.opt_payload(whole).unwrap_or(whole) == exp;
         let (before, _, after) = self.cx.tuple_rest_parts(exp)?;
         if elems
             .iter()
@@ -32,6 +36,9 @@ impl FnCx<'_, '_> {
         let unknown = self.cx.ty.error;
         let fixed = before.len() + after.len();
         if elems.len() < fixed {
+            if !alone {
+                return None;
+            }
             self.cx.err(
                 format!(
                     "expected a tuple of at least {fixed} elements (those before and after the spread), found {}",

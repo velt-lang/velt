@@ -27,12 +27,3 @@ const p = pass(["a", 2, "c"]);
 console.log(p[1] * 2, p[2].toUpperCase(), p.length);
 const e = pass(["only"]);
 console.log(e[0], e.length);
-
-const short = ["s", 1];
-const long = ["l", 1, 2];
-for (const pickLong of [false, true]) {
-  const u = pickLong ? long : short;
-  const r = pass(u);
-  const shown = r;
-  console.log(shown);
-}

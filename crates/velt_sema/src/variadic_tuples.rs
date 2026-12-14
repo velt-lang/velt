@@ -30,6 +30,17 @@ impl Ctx<'_> {
                 TyKind::Tuple(xs) => out.extend(xs),
                 TyKind::Error => return self.ty.error,
                 _ if self.has_type_params(r) && self.defer_param_form() => return self.ty.error,
+                // `[X, ...T[]]`: an array rest, whose length a tuple can't say (below).
+                TyKind::Array(_) => {
+                    self.error(
+                        Diagnostic::error(
+                            "variadic tuple types (`[A, ...T]`) are not supported yet (#943)",
+                            t.span,
+                        )
+                        .with_note("a tuple with an array rest (`[X, ...T[]]`) is not supported yet: its length would not be known; write the elements out, or use an array (`(X | T)[]`)"),
+                    );
+                    return self.ty.error;
+                }
                 _ if self.has_type_params(r) && generic.is_none() => {
                     generic = Some((out.len(), t.span));
                     out.push(r);

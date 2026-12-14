@@ -1,9 +1,14 @@
 // Tuple types with a spread of a type parameter (`[X, ...A]`, #943, #4885) that Velt refuses:
-// two spreads of type parameters (a value's elements can't be split between them), too few
-// elements for the fixed ones, an `A` that doesn't meet its bound, an `A` inferred as an array
-// (a tuple with an array rest, whose length isn't known), and an index past the fixed elements
-// in the generic body (its place moves with `A`'s length).
+// two spreads of type parameters (a value's elements can't be split between them), a spread of
+// an array type (a tuple with an array rest, whose length isn't known), too few elements for
+// the fixed ones, an `A` that doesn't meet its bound, an `A` inferred as an array, an `A` that is
+// a union of tuples of different lengths (whose reads aren't lowered per member yet), and an
+// index past the fixed elements in the generic body (its place moves with `A`'s length).
 function two<A extends unknown[], B extends unknown[]>(t: [...A, ...B]): number {
+  return 0;
+}
+
+function arrayRest<T>(t: [string, ...T[]]): number {
   return 0;
 }
 
@@ -24,7 +29,10 @@ function second<A extends unknown[]>(t: [string, ...A]): unknown {
 }
 
 const words: string[] = ["a", "b"];
-console.log(two([1, 2]));
+function both(u: [string, number] | [string, number, number]): string {
+  return describe(u);
+}
+console.log(two([1, 2]), arrayRest(["a"]));
 console.log(ends(["only"]));
 console.log(nums(["a", "b"]));
 console.log(describe(words));
