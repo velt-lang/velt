@@ -1,7 +1,7 @@
 // Prebuilt C libraries: who adds one, what it is checked for, and that it is never replaced.
 
 import { ArchiveEntry, contentChecksum, readArchive, RegistryLimits } from "registry-core";
-import { utf8Decode } from "velt/encoding";
+import { utf8Decode, utf8Encode } from "velt/encoding";
 import { connect } from "velt/net";
 import { describe, expect, it } from "velt/test";
 import { libraryFiles, NativeMeta } from "vpm";
@@ -123,6 +123,12 @@ describe("a native library", () => {
       await registry.upload(path, body, "sha256:0", alice),
       `checksum mismatch for the ${LINUX} native library of \`lib\` 1.0.0 from the upload: expected sha256:0`,
     );
+    for (const none of ["", "not an archive"]) {
+      await refused(
+        await registry.upload(path, utf8Encode(none), "sha256:0", alice),
+        `the ${LINUX} native library of \`lib\` 1.0.0: not a Velt package archive`,
+      );
+    }
     await refused(
       await add(registry, bundle("v1", MAC), alice),
       `not of \`lib 1.0.0\` for ${LINUX}`,

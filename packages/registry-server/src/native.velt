@@ -82,7 +82,11 @@ function checkedBundle(
     }
     return { entries, checksum, abi: metaOf(entries, "the upload").abi };
   } catch (e) {
-    if (e instanceof VpmError || e instanceof ArchiveError) {
+    if (e instanceof ArchiveError) {
+      const what = `the ${id.target} native library of \`${id.name}\` ${id.version}`;
+      throw new Refusal(400, `${what}: ${e.message}`);
+    }
+    if (e instanceof VpmError) {
       throw new Refusal(400, e.message);
     }
     throw e;

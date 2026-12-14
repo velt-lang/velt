@@ -8,6 +8,7 @@ import { Registry, RegistryLimits } from "registry-core";
 import { VpmError } from "vpm";
 import { FolderAuth } from "./folder_auth";
 import { FolderStore } from "./folder_store";
+import { registryRoot } from "./layout";
 import { answerNative, NativeId } from "./native";
 import { NoCachePurge } from "./no_cache_purge";
 import { RegistryServer } from "./registry_server";
@@ -42,11 +43,12 @@ function nativeId(url: string): NativeId | null {
   return { name: parts[2], version: parts[3], target: parts[5] };
 }
 
-/** What answers the requests to the registry directory `root`, taking uploads within `limits`. */
+/** What answers the requests to the registry directory `given`, taking uploads within `limits`. */
 export function registryHandler(
-  root: string,
+  given: string,
   limits: RegistryLimits = new RegistryLimits(),
 ): (req: Request) => Promise<Response> {
+  const root = registryRoot(given);
   return async (req: Request): Promise<Response> => {
     const id = req.method == "GET" || req.method == "PUT" ? nativeId(req.url) : null;
     if (id != null) {

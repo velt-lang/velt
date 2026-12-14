@@ -5,6 +5,7 @@
 export { checkDir } from "./check_dir";
 export { setOwnerByAdmin } from "./admin";
 export { addUser, isOpen, removeUser, rotateToken, userNames } from "./users";
+export { registryRoot } from "./layout";
 export { Removed } from "./owners";
 export { RegistryServer } from "./registry_server";
 export { registryHandler, serveRegistry } from "./serve";
