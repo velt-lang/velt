@@ -421,8 +421,7 @@ pub(crate) struct FnCx<'a, 'm> {
     pub system_args: bool,
     /// ...and it is a C function's (`declare c`), for the messages.
     pub c_args: bool,
-    /// The argument being checked for a C function's `Ptr<T>` parameter (by its span) and whether
-    /// the call is through a `CFunction` (`expr::native_handle_args`: a handle converts if not).
+    /// A C function's `Ptr<T>` argument being checked, and whether via a `CFunction` (handles).
     pub c_handle_arg: Option<(Span, bool)>,
     /// Checking the `Object.keys(x)` of a plain value inside the typed proxy hooks (`proxy.rs`).
     pub proxy_keys_inner: bool,
@@ -430,9 +429,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
-    /// How many `unsafe { … }` blocks and expressions enclose the code being
-    /// checked, lexically: closures inside one are unsafe code too, a nested function
-    /// declaration is not (`unsafe_code.rs`).
+    /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
+    /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
     /// The explicit type arguments of the call about to be checked (at the first span): the
     /// slot each fills and its span, where a type bound it breaks is reported (`tsc` TS2344).
