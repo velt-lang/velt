@@ -132,3 +132,24 @@ fn targets_map_to_zig_s() {
     assert_eq!(zig_target("aarch64-apple-darwin"), Some("aarch64-macos"));
     assert_eq!(zig_target("wasm32-wasip1"), None);
 }
+
+/// A remembered check is keyed on the library's `includes` too: other directories can make the
+/// same `#include <...>` find another file, which no digest of the files read would show.
+#[test]
+fn includes_are_part_of_a_remembered_check_s_key() {
+    let root = std::path::Path::new("/p");
+    let headers = ["native/a.h".to_string()];
+    let key = |includes: &[String]| {
+        let read = LibraryHeaders {
+            headers: &headers,
+            defines: &[],
+            includes,
+        };
+        cache_key(root, read, &[], "x86_64-linux-gnu")
+    };
+    let none = key(&[]);
+    let one = key(&["native/inc".to_string()]);
+    assert_ne!(none, one);
+    assert_ne!(one, key(&["native/other".to_string()]));
+    assert_eq!(one, key(&["native/inc".to_string()]));
+}
