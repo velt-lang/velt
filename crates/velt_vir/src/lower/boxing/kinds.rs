@@ -1,6 +1,7 @@
 //! How a value of each type is shared (`Intrinsic::Share` and lowering's implicit copies of
 //! borrowed values): docs/internals/design/semantics.md "Which types are counted".
 
+use rustc_hash::FxHashMap;
 use velt_sema::hir::{self, AdtKind, TyId, TyKind};
 
 use crate::lower::Cx;
@@ -32,6 +33,21 @@ pub(in crate::lower) enum ShareKind {
 impl Cx<'_> {
     /// How values of the concrete type `t` are shared.
     pub(in crate::lower) fn share_kind(&mut self, t: TyId) -> ShareKind {
+        self.share_kind_in(t, &mut FxHashMap::default())
+    }
+
+    /// [`Self::share_kind`], each type answered once per question (`memo`): a value type made of
+    /// the same part many times (`[X, X, X]` of `[X, X, X]`…) would ask again per path (#4906).
+    fn share_kind_in(&mut self, t: TyId, memo: &mut FxHashMap<TyId, ShareKind>) -> ShareKind {
+        if let Some(&k) = memo.get(&t) {
+            return k;
+        }
+        let k = self.share_kind_once(t, memo);
+        memo.insert(t, k);
+        k
+    }
+
+    fn share_kind_once(&mut self, t: TyId, memo: &mut FxHashMap<TyId, ShareKind>) -> ShareKind {
         let t = self.ph_rep(t);
         if self.boxed(t) {
             return ShareKind::Object;
@@ -52,9 +68,9 @@ impl Cx<'_> {
                     ShareKind::Object
                 }
                 hir::Def::Adt(_) if self.holds_mutex(t, 0, true) => ShareKind::Object,
-                _ => self.value_kind(t),
+                _ => self.value_kind(t, memo),
             },
-            TyKind::Option(..) | TyKind::Tuple(_) | TyKind::Result(..) => self.value_kind(t),
+            TyKind::Option(..) | TyKind::Tuple(_) | TyKind::Result(..) => self.value_kind(t, memo),
             _ => ShareKind::Plain,
         }
     }
@@ -124,15 +140,17 @@ impl Cx<'_> {
     /// A value type: `Value` when some part owns resources or is a reference type not counted
     /// yet (a tuple holding an object type whose fields are assigned: sharing the tuple shares
     /// that object, so the next pass counts it), else `Plain`.
-    fn value_kind(&mut self, t: TyId) -> ShareKind {
+    fn value_kind(&mut self, t: TyId, memo: &mut FxHashMap<TyId, ShareKind>) -> ShareKind {
         if self.needs_drop(t) {
             return ShareKind::Value;
         }
         let parts = self.part_types(t);
-        match parts
-            .into_iter()
-            .any(|p| matches!(self.share_kind(p), ShareKind::Object | ShareKind::Value))
-        {
+        match parts.into_iter().any(|p| {
+            matches!(
+                self.share_kind_in(p, memo),
+                ShareKind::Object | ShareKind::Value
+            )
+        }) {
             true => ShareKind::Value,
             false => ShareKind::Plain,
         }

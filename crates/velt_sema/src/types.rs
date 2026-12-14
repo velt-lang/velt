@@ -317,23 +317,6 @@ impl Types {
         args.iter().any(|a| deeper(self, *a, MAX_ARG_DEPTH))
     }
 
-    /// Is `t`, written out, made of more than `most` types (its parts counted each time they
-    /// appear)? A type that doubles at each level (`[X, X]` of `[X, X]`…) is small interned but
-    /// huge written out, and a walk over its parts (`has_error`, printing, layouts) walks it
-    /// written out. Cheap: it counts no further than `most`.
-    pub(crate) fn larger_than(&self, t: TyId, most: usize) -> bool {
-        let mut left = most;
-        let mut stack = vec![t];
-        while let Some(t) = stack.pop() {
-            if left == 0 {
-                return true;
-            }
-            left -= 1;
-            stack.extend(children(self.kind(t)));
-        }
-        false
-    }
-
     pub(crate) fn visit(&self, t: TyId, f: &mut dyn FnMut(&TyKind)) {
         let k = self.kind(t);
         f(k);
