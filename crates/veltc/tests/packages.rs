@@ -21,6 +21,10 @@
 //! `VELT_TEST_REDISS_CA` (packages/redis). `scripts/linux-check.sh --services` starts the servers
 //! and sets them, as CI does; without them this test says which were not set.
 //!
+//! packages/gui opens windows: its tests run on Linux only, against an X server of their own
+//! (`Xvfb`: GitHub's Ubuntu runners have it; without it they are skipped, except in CI), started
+//! per run and named to the tests by `DISPLAY`.
+//!
 //! Filter with `VELT_PACKAGES=<name>` (several separated by `,`).
 
 use std::io::{Read, Write};
@@ -31,6 +35,7 @@ mod no_window;
 mod process_tree;
 mod test_dir;
 mod timed_output;
+mod xvfb;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -126,6 +131,7 @@ fn run_tests(
     release: bool,
     shard: Option<(usize, usize)>,
     lock: std::fs::File,
+    display: Option<&str>,
 ) -> Option<String> {
     let all = package_files(package);
     let files = shard.map_or_else(|| all.clone(), |s| shard_of(&all, s));
@@ -153,6 +159,9 @@ fn run_tests(
             if std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
                 command.env("VELT_RT_DEBUG_ALLOC", "1");
             }
+        }
+        if let Some(display) = display {
+            command.env("DISPLAY", display);
         }
         command
             .current_dir(package)
@@ -310,7 +319,16 @@ fn package_passes(name: &str, release: bool, shard: Option<(usize, usize)>) {
     let lock = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("packages-{name}.lock"));
     let lock = std::fs::File::create(lock).expect("the package's lock");
     lock.lock().expect("lock the package");
-    if let Some(report) = run_tests(&package, release, shard, lock) {
+    let x = if name == "gui" {
+        match xvfb::Xvfb::start() {
+            Some(x) => Some(x),
+            None => return,
+        }
+    } else {
+        None
+    };
+    let display = x.as_ref().map(|x| x.display.as_str());
+    if let Some(report) = run_tests(&package, release, shard, lock, display) {
         panic!("{report}");
     }
 }
@@ -344,6 +362,9 @@ macro_rules! package_tests {
 
 package_tests! {
     cloudflare = "cloudflare",
+    // X11 through GLFW for now; the macOS and Windows backends come later.
+    #[cfg_attr(not(target_os = "linux"), ignore = "packages/gui has only its X11 backend yet")]
+    gui = "gui",
     host_cloudflare = "host-cloudflare",
     http_server = "http-server",
     postgres = "postgres",
