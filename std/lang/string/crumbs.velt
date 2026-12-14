@@ -94,7 +94,6 @@ function setEntry(t: usize, k: usize, e: u32): void {
   unsafe {
     addressAtomicStore<u32>(t + 3 * WORD + 4 * k, e, "relaxed");
   }
-  ;
 }
 
 /** Where a scan may start for entry `k` with value `e`: the code point's byte offset in the high
@@ -158,7 +157,6 @@ function fill(t: usize, s: string, want: usize): void {
   unsafe {
     addressAtomicRmw<usize>(t, "max", len, "release");
   }
-  ;
 }
 
 /** A new table with room for `cap` entries holding the first `n` entries of `old` (0: none). */
@@ -211,7 +209,6 @@ function build(s: string, data: usize, units: usize): usize {
     unsafe {
       addressStore<usize>(t + 2 * WORD, current);
     }
-    ;
     // SAFETY: as in `crumbs`.
     const won = unsafe { addressAtomicCas<usize>(at, seen, t, "acqrel", "acquire") };
     if (won == seen) {
@@ -222,7 +219,6 @@ function build(s: string, data: usize, units: usize): usize {
     unsafe {
       rawFree(t, 3 * WORD + 4 * tableCap(t));
     }
-    ;
     seen = won;
   }
   return 0;
