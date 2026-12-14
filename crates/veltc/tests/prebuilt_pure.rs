@@ -144,39 +144,53 @@ fn constants_of_pure_std_calls_run_under_velt_dev() {
 }
 
 /// `toFixed(200)`, whose `RangeError` Node throws as the module starts, stays module state in
-/// every mode: read under a lock it is refused, and read in `main` the program stops with the
+/// every mode, called by the constant's initializer or inside a function it calls, on an `f64`
+/// and an `f32`: read under a lock it is refused, and read in `main` the program stops with the
 /// error before `main` runs.
 #[test]
 fn a_constant_of_a_std_call_its_check_refuses_stays_module_state() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
-    let locked = STD_UNDER_LOCK.replace("(12.5).toFixed(2)", "(12.5).toFixed(200)");
-    let plain = "const bad = (1.5).toFixed(200);\n\nfunction main() {\n  console.log(\"start\");\n  console.log(bad);\n}\n";
-    for (out, hooks) in [
-        ("off", Some("0")),
-        ("filled", Some("fill")),
-        ("linked", None),
-    ] {
-        let o = build(dir, &locked, out, hooks);
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert!(!o.status.success(), "{out}: built");
-        assert!(
-            err.contains("may use module state: it uses `fixed`"),
-            "{out}: {err}"
+    let wide = "function wide(): string {\n  return (12.5).toFixed(200);\n}\n\n";
+    let wide_f32 = "function wide(): string {\n  return (0.5 as f32).toFixed(200);\n}\n\n";
+    let shapes = [
+        ("", "(12.5).toFixed(200)"),
+        (wide, "wide()"),
+        (wide_f32, "wide()"),
+    ];
+    for (function, init) in shapes {
+        let locked = format!(
+            "{function}{}",
+            STD_UNDER_LOCK.replace("(12.5).toFixed(2)", init)
         );
-        let o = build(dir, plain, out, hooks);
-        assert!(
-            o.status.success(),
-            "{out}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-        let exe = dir.join(format!("{out}{}", std::env::consts::EXE_SUFFIX));
-        let r = no_window::command(&exe).output().unwrap();
-        let (stdout, stderr) = (
-            String::from_utf8_lossy(&r.stdout),
-            String::from_utf8_lossy(&r.stderr),
-        );
-        assert!(!r.status.success() && stdout.is_empty(), "{out}: {stdout}");
-        assert!(stderr.contains("RangeError"), "{out}: {stderr}");
+        let plain = format!("{function}const bad = {init};\n\nfunction main() {{\n  console.log(\"start\");\n  console.log(bad);\n}}\n");
+        for (out, hooks) in [
+            ("off", Some("0")),
+            ("filled", Some("fill")),
+            ("linked", None),
+        ] {
+            let what = format!("{function}{init}, {out}");
+            let o = build(dir, &locked, out, hooks);
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert!(!o.status.success(), "{what}: built");
+            assert!(
+                err.contains("may use module state: it uses `fixed`"),
+                "{what}: {err}"
+            );
+            let o = build(dir, &plain, out, hooks);
+            assert!(
+                o.status.success(),
+                "{what}: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            let exe = dir.join(format!("{out}{}", std::env::consts::EXE_SUFFIX));
+            let r = no_window::command(&exe).output().unwrap();
+            let (stdout, stderr) = (
+                String::from_utf8_lossy(&r.stdout),
+                String::from_utf8_lossy(&r.stderr),
+            );
+            assert!(!r.status.success() && stdout.is_empty(), "{what}: {stdout}");
+            assert!(stderr.contains("RangeError"), "{what}: {stderr}");
+        }
     }
 }

@@ -67,20 +67,43 @@ const tooMany = (1.5).toFixed(200);
 const digits: i64 = 2;
 const fromConstant = (1.5).toFixed(digits);
 
+function wide(): string {
+  return (1.5).toFixed(200);
+}
+
+function wideF32(): string {
+  return (0.5 as f32).toFixed(200);
+}
+
+function narrow(): string {
+  return (1.5).toFixed(2) + (0.5 as f32).toFixed(1);
+}
+
+const tooManyInCall = wide();
+const tooManyInCallF32 = wideF32();
+const inCall = narrow();
+
 function main() {
   console.log(fixed, fixedDefault, fixedF32, order, tooMany, fromConstant);
+  console.log(tooManyInCall, tooManyInCallF32, inCall);
 }
 "#;
 
 /// `toFixed` with digits it accepts and `localeCompare` are values evaluated at each use; a
 /// `toFixed` whose digits it may refuse (out of range, or not a literal) stays module state,
-/// evaluated once at the module's start, where Node throws its `RangeError`.
+/// evaluated once at the module's start, where Node throws its `RangeError`. The same holds for
+/// the calls inside a function the constant's initializer calls.
 #[test]
 fn a_constant_of_a_pure_std_call_is_a_value_when_its_arguments_pass() {
-    for name in ["fixed", "fixedDefault", "fixedF32", "order"] {
+    for name in ["fixed", "fixedDefault", "fixedF32", "order", "inCall"] {
         assert!(!is_slot(CONSTANTS, name), "`{name}` is module state");
     }
-    for name in ["tooMany", "fromConstant"] {
+    for name in [
+        "tooMany",
+        "fromConstant",
+        "tooManyInCall",
+        "tooManyInCallF32",
+    ] {
         assert!(is_slot(CONSTANTS, name), "`{name}` is a value");
     }
 }
