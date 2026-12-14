@@ -20,6 +20,8 @@
 //! glue's message has no such words), when the value is not an `any` (the glue takes one), and
 //! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`).
 
+mod union_record_view;
+
 use velt_sema::hir::{TyId, TyKind};
 
 use super::glue::Glue;
@@ -125,6 +127,8 @@ impl FnLower<'_, '_> {
                 _ => 0,
             };
             self.union_array_view(p, desc.clone(), ty, n, out, done);
+            // An object as a record member (union_record_view.rs).
+            self.union_record_view(p, desc.clone(), ty, n, out, done);
             // An object implementing an interface member (`s as Named | Sided`, #3073).
             self.union_iface(p, ty, n, out, done);
             if self.cx.boxing.proxies_anywhere {
