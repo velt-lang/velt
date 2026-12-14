@@ -51,7 +51,7 @@ impl Ctx<'_> {
             .map(|s| (s.lo, u32::MAX - s.hi, vec![s]))
             .collect();
         if depth < 8 {
-            for (&used, &body) in &self.fn_sites.alias_written {
+            for (&used, &body) in self.fn_sites.alias_written.iter() {
                 if used != body && within(&used) {
                     at.push((
                         used.lo,
