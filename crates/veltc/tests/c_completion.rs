@@ -239,7 +239,8 @@ export function later(): void {
 const MAIN: &str = "import { run } from \"ccomp\";\n\nasync function main() {\n  await run();\n}\n";
 
 const TWICE: &str = "import { twice } from \"ccomp\";\n\nasync function main() {\n  console.log(\"before\");\n  await twice();\n}\n";
-const STALE: &str = "import { stale } from \"ccomp\";\n\nasync function main() {\n  await stale();\n}\n";
+const STALE: &str =
+    "import { stale } from \"ccomp\";\n\nasync function main() {\n  await stale();\n}\n";
 const LATER: &str = "import { later } from \"ccomp\";\n\nfunction main() {\n  later();\n  console.log(\"main returns\");\n}\n";
 
 const EXPECTED: &str =
@@ -378,12 +379,22 @@ fn a_stale_completion_names_no_later_call() {
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = project(dir.path(), HEADER);
-    for args in [&["run", "src/stale.velt"][..], &["run", "--release", "src/stale.velt"][..]] {
+    for args in [
+        &["run", "src/stale.velt"][..],
+        &["run", "--release", "src/stale.velt"][..],
+    ] {
         let o = velt(&app, &home, args);
         assert_eq!(o.status.code(), Some(101), "{args:?}: {}", text(&o));
-        assert_eq!(String::from_utf8_lossy(&o.stdout), "600 calls\n", "{args:?}: {}", text(&o));
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout),
+            "600 calls\n",
+            "{args:?}: {}",
+            text(&o)
+        );
         assert!(
-            text(&o).contains("velt_complete: a completion was completed again after its call was over"),
+            text(&o).contains(
+                "velt_complete: a completion was completed again after its call was over"
+            ),
             "{args:?}: {}",
             text(&o)
         );

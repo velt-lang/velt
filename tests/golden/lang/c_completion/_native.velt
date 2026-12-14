@@ -37,9 +37,10 @@ const ADDRESS_MASK: usize = 0xffffffffffff;
 
 function fns(done: Ptr<Done>): Fns {
   // SAFETY: the word at a completion's address points at velt.h's table, as velt.h reads it.
-  return unsafe {
-    Ptr.read<Fns>(Ptr.read<Ptr<Fns>>(Ptr.at<Ptr<Fns>>(Ptr.addressOf(done) & ADDRESS_MASK), 0), 0)
-  };
+  return unsafe { Ptr.read<Fns>(
+    Ptr.read<Ptr<Fns>>(Ptr.at<Ptr<Fns>>(Ptr.addressOf(done) & ADDRESS_MASK), 0),
+    0,
+  ) };
 }
 
 /** The table's version (velt.h's `VELT_H_VERSION` of the program). */

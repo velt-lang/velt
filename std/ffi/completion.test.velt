@@ -151,39 +151,42 @@ describe("a completion", () => {
     m.release(mem, 16);
   });
 
-  it("names its generation above eight in the pointer's high bits, so a stale one is refused", () => {
-    const mem = m.zeroed(16);
-    const b = started("stale_fn", mem);
-    const first = c.handle(b);
-    const gen = c.generationOfHandle(Ptr.addressOf(first));
-    veltCompleteNothing(b);
-    // Ten more calls on `b`: past the eight words of the block.
-    let seen = 0;
-    let last: usize = 0;
-    for (let i = 0; i < 2000 && seen < 10; i++) {
-      const n = started("stale_fn", mem);
-      if (n == b) {
-        seen++;
-        last = Ptr.addressOf(c.handle(n));
-        expect(last == Ptr.addressOf(first)).toBe(false);
-        expect(c.blockOfHandle(last)).toBe(b);
-        expect(c.generationOfHandle(last)).toBe(gen + (seen as u32));
+  it(
+    "names its generation above eight in the pointer's high bits, so a stale one is refused",
+    () => {
+      const mem = m.zeroed(16);
+      const b = started("stale_fn", mem);
+      const first = c.handle(b);
+      const gen = c.generationOfHandle(Ptr.addressOf(first));
+      veltCompleteNothing(b);
+      // Ten more calls on `b`: past the eight words of the block.
+      let seen = 0;
+      let last: usize = 0;
+      for (let i = 0; i < 2000 && seen < 10; i++) {
+        const n = started("stale_fn", mem);
+        if (n == b) {
+          seen++;
+          last = Ptr.addressOf(c.handle(n));
+          expect(last == Ptr.addressOf(first)).toBe(false);
+          expect(c.blockOfHandle(last)).toBe(b);
+          expect(c.generationOfHandle(last)).toBe(gen + (seen as u32));
+        }
+        veltCompleteNothing(n);
       }
-      veltCompleteNothing(n);
-    }
-    expect(seen).toBe(10);
-    expect(last >> 48).toBe(1);
-    if (canCatchPanics()) {
-      const s = started("stale_fn", mem);
-      const r = result(1);
-      expect(panicOf(() => veltComplete(first, r))).toBe(
-        "velt_complete: a completion was completed again after its call was over (a completion is completed or failed once)",
-      );
-      m.release(Ptr.addressOf(r), 8);
-      veltCompleteNothing(s);
-    }
-    m.release(mem, 16);
-  });
+      expect(seen).toBe(10);
+      expect(last >> 48).toBe(1);
+      if (canCatchPanics()) {
+        const s = started("stale_fn", mem);
+        const r = result(1);
+        expect(panicOf(() => veltComplete(first, r))).toBe(
+          "velt_complete: a completion was completed again after its call was over (a completion is completed or failed once)",
+        );
+        m.release(Ptr.addressOf(r), 8);
+        veltCompleteNothing(s);
+      }
+      m.release(mem, 16);
+    },
+  );
 });
 
 /** Completes block `b`'s call (its result unread) and leaves it. */
