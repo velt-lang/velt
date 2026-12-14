@@ -1,0 +1,7 @@
+plain
+["user",7,true,null]
+["a",{"a":"y","id":"x"}]
+["q",{"a":[2,"z"],"b":1}]
+["n",{"outer":{"x":"1","y":"2"}}]
+idle
+["after",{"a":"y","id":"changed"}] changed
