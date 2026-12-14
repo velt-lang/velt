@@ -41,7 +41,6 @@ console.log(a.n, a.tag);
 const b = view(new D() as C);
 console.log(b.n, b.tag);
 const p = new P();
-p.tag = "set";
 const c = view(p);
 console.log(c.n, c.tag);
 const e = view(new E());

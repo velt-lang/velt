@@ -10,10 +10,11 @@
 //!   members is built from its members through its own type's glue, and a getter of its class
 //!   by calling it (through the object's vtable where a class overrides it): the members it
 //!   lacks are absent, as in Node, in every program, whether or not it reads members of an
-//!   `any` (`Program::dyn_members`) elsewhere. The new object is a copy, so a write to it
-//!   wouldn't reach the value, where Node's one object would see it: a program that writes a
-//!   field of the target type anywhere (an assignment, or a write through `any`) gets an error
-//!   for such a cast instead ([`super::Cx::instance_diagnostics`]);
+//!   `any` (`Program::dyn_members`) elsewhere. The new object is a copy, where Node has one
+//!   object, so the copy is made only where the program can't tell: it writes no field of
+//!   either type anywhere (an assignment, or a write through `any`), and compares objects of
+//!   neither type by identity (`===`, a `Map` or `Set` key, a weak key, or `any` values).
+//!   Otherwise such a cast is an error ([`super::Cx::instance_diagnostics`]);
 //! - a required member lacking: the conversion could only stop the program with a `TypeError`
 //!   that no `catch` sees, so it is an error where the cast is written, labelled with the call
 //!   that made the instantiation (and, for an instance made in another generic function's
@@ -52,11 +53,21 @@ pub(super) struct InstanceFacts {
     pub(super) outer_sites: FxHashMap<FuncId, Span>,
     /// The `outer_sites` entry of the function being built, or `DUMMY`.
     outer: Span,
-    /// The object types casts build by copy ([`CastLack::Fill`]), each with the error it is if
-    /// the program writes to an object of that type.
-    filled: Vec<(TyId, Diagnostic)>,
+    /// The casts built by copy ([`CastLack::Fill`]).
+    filled: Vec<Filled>,
     /// The object types whose fields the program assigns.
     written: FxHashSet<TyId>,
+    /// The object types whose values the program compares by identity (`===`, a `Map` or `Set`
+    /// key, a weak key: boxing `note_identity`, glue/eq.rs `identity_hash`).
+    pub(in crate::lower) compared: FxHashSet<TyId>,
+}
+
+/// A cast built by copy: its value's and its target's types and names, and its error (the
+/// message set by what makes the copy observable), labelled with the instantiation.
+struct Filled {
+    from: (TyId, String),
+    to: (TyId, String),
+    error: Diagnostic,
 }
 
 impl InstanceFacts {
@@ -74,22 +85,48 @@ impl InstanceFacts {
 }
 
 impl Cx<'_> {
-    /// The errors only instantiations show: `instance_errors`, and the casts built by copy whose
-    /// target type the program writes to (module docs): by a field assignment, or through
-    /// `any` (its write glue).
+    /// The errors only instantiations show: `instance_errors`, and the casts built by copy where
+    /// the program could tell the copy from the value (module docs).
     pub(super) fn instance_diagnostics(&self) -> Vec<Diagnostic> {
         let mut out = self.instance_errors.clone();
-        for (t, d) in &self.inst.filled {
-            let glue = [Glue::AnySet, Glue::AnyTrySet, Glue::AnyDelete];
-            let written = self.inst.written.contains(t)
-                || glue
-                    .iter()
-                    .any(|g| self.work_map.contains_key(&Work::Glue(*g, *t)));
-            if written && !same_error(&out, d) {
-                out.push(d.clone());
+        for f in &self.inst.filled {
+            let Some(why) = self.copy_observed(f) else {
+                continue;
+            };
+            let mut d = f.error.clone();
+            d.message = format!(
+                "cannot cast a value of type `{}` to `{}` here: the cast makes a copy, and {why}",
+                f.from.1, f.to.1
+            );
+            if !same_error(&out, &d) {
+                out.push(d);
             }
         }
         out
+    }
+
+    /// How the program could tell the copy `f` makes from its value, if it can: a write to an
+    /// object of either type, by a field assignment or through `any` (that type's write glue),
+    /// or a comparison of either type's objects by identity, also through `any`.
+    fn copy_observed(&self, f: &Filled) -> Option<String> {
+        let glue = [Glue::AnySet, Glue::AnyTrySet, Glue::AnyDelete];
+        for (t, name) in [&f.to, &f.from] {
+            let written = self.inst.written.contains(t)
+                || (glue.iter()).any(|g| self.work_map.contains_key(&Work::Glue(*g, *t)));
+            if written {
+                return Some(format!(
+                    "this program writes to objects of type `{name}`, which the other wouldn't see"
+                ));
+            }
+        }
+        for (t, name) in [&f.to, &f.from] {
+            if self.inst.compared.contains(t) {
+                return Some(format!("this program compares objects of type `{name}` by identity, where the copy is another object"));
+            }
+        }
+        self.facts.any_identity.then(|| {
+            "this program compares values held as `any` by identity, where the copy is another object".to_string()
+        })
     }
 }
 
@@ -328,17 +365,15 @@ impl FnLower<'_, '_> {
     }
 
     /// A cast at `span` of a value of type `from` built by copy into an object of type `ty`
-    /// ([`CastLack::Fill`]): the error it is if the program writes to such objects
-    /// ([`Cx::instance_diagnostics`]).
+    /// ([`CastLack::Fill`]): an error if the program can tell the copy from the value
+    /// ([`Cx::instance_diagnostics`] sets its message).
     fn note_fill(&mut self, from: TyId, ty: TyId, span: Span) {
         let (fname, tname) = (self.any_target_name(from), self.any_target_name(ty));
-        let d = Diagnostic::error(
-            format!("cannot cast a value of type `{fname}` to `{tname}`, whose objects this program writes to"),
-            span,
-        );
-        let d = self.at_instance(d, &fname, span)
-            .with_note("at this instantiation the cast makes a new object from the value's members, so a write to it wouldn't reach the value, where in TypeScript the two are one object; cast to a type the value has, or copy it explicitly (`{ ...v }`)");
-        self.cx.inst.filled.push((ty, d));
+        let error = Diagnostic::error(String::new(), span);
+        let error = self.at_instance(error, &fname, span)
+            .with_note("at this instantiation the cast makes a new object from the value's members (an object type has a fixed layout), where in TypeScript the two are one object; cast to a type the value has, or copy it explicitly (`{ ...v }`) and use the copy");
+        let (from, to) = ((from, fname), (ty, tname));
+        self.cx.inst.filled.push(Filled { from, to, error });
     }
 
     /// `d`, at `span` in a generic function, labelled with the call that made the instantiation
