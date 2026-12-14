@@ -11,7 +11,11 @@
 # - not printing during the run (the executor's polls and I/O looks only): bench/async's
 #   root_yields, yield_timer, spawn_many and fanout_all.
 # Each with VELT_THREADS=1 and =4; the 4-thread rows are the least of 3 runs (the threads'
-# interleaving moves them). Needs valgrind and python3.
+# interleaving moves them). The bound is wall time (10 ms), and cachegrind runs a program some 50
+# times slower, so the early writes come far more often under it than in a real run (and vary
+# from run to run): the `-10s` rows give the printing programs' cost with the head std's bound
+# raised to 10 s, where no early write comes: the cost of the checks alone. Needs valgrind and
+# python3.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 V=${1:?velt}
@@ -63,19 +67,28 @@ least() {
 }
 
 # row <name> <program> <threads> <sink>
+# row <name> <program> <threads> <sink> [head side]
 row() {
-  local name=$1 prog=$2 threads=$3 sink=$4 b h
+  local name=$1 prog=$2 threads=$3 sink=$4 hside=${5:-head} b h
   b=$(least "$name" base "$threads" "$sink" "$W/$prog-base")
-  h=$(least "$name" head "$threads" "$sink" "$W/$prog-head")
+  h=$(least "$name" "$hside" "$threads" "$sink" "$W/$prog-$hside")
   python3 -I -c 'import sys; n,t,b,h=sys.argv[1],sys.argv[2],int(sys.argv[3]),int(sys.argv[4]); print(f"{n} {t} {b} {h} {100*(h-b)/b:+.2f}%")' \
     "$name" "$threads" "$b" "$h"
 }
 
+# The head std with the bound at 10 s (`-10s` rows).
+rm -rf "$W/std-head-10s"
+cp -r "$HS" "$W/std-head-10s"
+sed -i 's/^const STALE_NS: u64 = 10000000;$/const STALE_NS: u64 = 10000000000;/' \
+  "$W/std-head-10s/lang/hooks/sched_output.velt"
+grep -q '^const STALE_NS: u64 = 10000000000;$' "$W/std-head-10s/lang/hooks/sched_output.velt"
+
 for p in $PRINTING $QUIET; do
   name=$(basename "$p")
-  for side in base head; do
+  for side in base head h10s; do
     std=$BS
     [[ $side == head ]] && std=$HS
+    [[ $side == h10s ]] && std=$W/std-head-10s
     VELT_STD=$std VELT_BUILD_STAMP=off VELT_BUILD_CACHE="$W/cache-$side" \
       "$V" build --release "$HERE/$p.velt" -o "$W/$name-$side"
   done
@@ -86,6 +99,7 @@ for threads in 1 4; do
     for sink in file pipe; do
       row "$(basename "$p")-$sink" "$(basename "$p")" "$threads" "$sink"
     done
+    row "$(basename "$p")-file-10s" "$(basename "$p")" "$threads" file h10s
   done
   for p in $QUIET; do
     row "$(basename "$p")" "$(basename "$p")" "$threads" file

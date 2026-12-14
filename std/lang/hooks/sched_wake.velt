@@ -463,8 +463,6 @@ export function publishPrinted(w: usize): void {
 function publishMarked(w: usize): void {
   clearStdoutWritten();
   publish(w);
-  // Held back from the OS from now until a write takes it (sched_output.velt).
-  out.published();
 }
 
 /** Writes out what this thread and the shared buffer hold: the worker is about to wait. */
