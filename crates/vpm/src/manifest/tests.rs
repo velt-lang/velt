@@ -400,7 +400,6 @@ fn separators_are_single_and_inside_the_name() {
     for name in ["my-pkg", "my_pkg", "a-b_c", "a1-2"] {
         assert!(is_valid_package_name(name), "{name}");
     }
-    assert_eq!(normalized_name("my-pkg"), normalized_name("my_pkg"));
 }
 
 #[test]

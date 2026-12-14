@@ -7,7 +7,8 @@
 //! segments and any segment starting with `..` (judged before a `;`), empty segments, a
 //! backslash, escapes of bytes that can change where a path goes (`.`, `/`, `\`, `;`, `?`, `#`,
 //! `%`, controls, anything past ASCII), a host with a `%` or a stray `:`, and credentials. Git URLs compare in one normal form
-//! ([`git_identity`]); a URL prefix matches on a `/` boundary ([`prefix_matches`]).
+//! ([`git_identity`]); `velt` matches a URL
+//! prefix on a `/` boundary (`prefixMatches` in packages/registry-core).
 
 /// Characters and escapes refused anywhere in a compared URL: anything but ASCII (an invisible
 /// or look-alike character would make a printed entry look like another repository), a
@@ -249,27 +250,9 @@ fn https_parts(url: &str) -> Result<(String, String), String> {
 }
 
 /// `Err` unless `url`, an `https` URL to download from, is safe to compare against an
-/// `allowNative` prefix: what [`prefix_matches`] would refuse in it is refused when it is written.
+/// `allowNative` prefix: what `velt` would refuse to match is refused when it is written.
 pub fn check_downloadable(url: &str) -> Result<(), String> {
     https_parts(url).map(drop)
-}
-
-/// Whether `url` (a source as the manifest writes it) is under `prefix` (an `allowNative` entry,
-/// which must pass [`check_prefix`], or this is an error): same scheme, host and port, and the prefix's path is the URL's
-/// path or ends where one of its segments ends (`…/o/duck` never matches `…/o/duck-evil`). The
-/// URL's query and fragment are not compared. An error when `url` can't be compared safely.
-pub fn prefix_matches(prefix: &str, url: &str) -> Result<bool, String> {
-    check_prefix(prefix)?;
-    let (prefix_origin, prefix_path) = https_parts(prefix)?;
-    let (origin, path) = https_parts(url)?;
-    if prefix_origin != origin {
-        return Ok(false);
-    }
-    let prefix_path = prefix_path.strip_suffix('/').unwrap_or(&prefix_path);
-    Ok(match path.strip_prefix(prefix_path) {
-        Some(rest) => rest.is_empty() || rest.starts_with('/'),
-        None => false,
-    })
 }
 
 #[cfg(test)]

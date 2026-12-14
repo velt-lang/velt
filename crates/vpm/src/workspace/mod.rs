@@ -231,12 +231,4 @@ impl Workspace {
         }
         manifest
     }
-
-    /// Every member's [`Workspace::effective_manifest`], by member directory.
-    pub fn effective_manifests(&self) -> BTreeMap<PathBuf, Manifest> {
-        self.members
-            .iter()
-            .map(|m| (m.dir.clone(), self.effective_manifest(m)))
-            .collect()
-    }
 }
