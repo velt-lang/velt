@@ -7,8 +7,9 @@
 //! read once through the `any` (a getter runs once), compared with the string, boolean or number
 //! literals of the members, and released. Only where every object member has such fields and
 //! the tests are exclusive: every other object member has one of those fields with another
-//! literal, so a value passes at most one of them. Anything else goes on as before (an
-//! interface member, a view, the `TypeError`).
+//! literal, so a value passes at most one of them; or one such member next to a record member,
+//! which takes the objects the test doesn't. Anything else goes on as before (an interface
+//! member, a view, the `TypeError`).
 
 use velt_sema::hir::{Def, LitValue, TyId, TyKind};
 
@@ -52,7 +53,12 @@ impl FnLower<'_, '_> {
                 members.push((v, pt, fs));
             }
         }
-        if members.len() < 2 {
+        // One such member next to a record member (`X | Record<string, string>`): an object
+        // with `X`'s literals is the `X`, as velt_sema converts it, and the record view takes
+        // the rest (union_record_view.rs).
+        let record = (0..n)
+            .any(|v| matches!(self.cx.variant_tys(ty, v)[..], [pt] if self.cx.record_view(pt)));
+        if members.len() < 2 && !(members.len() == 1 && record) {
             return;
         }
         for (i, (_, _, fs)) in members.iter().enumerate() {

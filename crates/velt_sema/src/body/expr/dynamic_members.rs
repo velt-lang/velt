@@ -43,6 +43,7 @@ impl FnCx<'_, '_> {
             None => self.remaining_member(&members),
             Some(_) => None,
         };
+        let rest = rest.map(|r| self.record_over_literal_member(r, &members));
         if let Some(r) = rest {
             let x = self.mk(H::Local(tmp, UseMode::Borrow), dty, span);
             let share = self.intrinsic(Intrinsic::Share, vec![x], dty, span);
@@ -144,14 +145,31 @@ impl FnCx<'_, '_> {
     /// keys: an object no other member's test takes is read as one, as `x as Record<string, V>`
     /// reads it.
     pub(super) fn remaining_member(&self, members: &[TyId]) -> Option<TyId> {
-        self.untested_member(members).or_else(|| {
-            let mut records = members.iter().copied().filter(|&m| {
-                let key = self.record_args(m).map(|(k, _)| k);
-                key.is_some_and(|k| k == self.cx.ty.str_)
-            });
-            let one = records.next();
-            one.filter(|_| records.next().is_none())
-        })
+        (self.untested_member(members)).or_else(|| self.string_record_member(members))
+    }
+
+    /// The one `Record` with string keys among `members`.
+    fn string_record_member(&self, members: &[TyId]) -> Option<TyId> {
+        let mut records = members.iter().copied().filter(|&m| {
+            let key = self.record_args(m).map(|(k, _)| k);
+            key.is_some_and(|k| k == self.cx.ty.str_)
+        });
+        let one = records.next();
+        one.filter(|_| records.next().is_none())
+    }
+
+    /// The member that takes what no other member's test takes, `r`, or in `X | Record<string,
+    /// V>` where `X` has literal fields (`t: "x"`), the record: an object whose fields are not
+    /// `X`'s literals is no `X` but is a record, as TypeScript reads it, so `X` is told by its
+    /// literal fields (dynamic_discriminants.rs) and the record takes the rest.
+    fn record_over_literal_member(&mut self, r: TyId, members: &[TyId]) -> TyId {
+        let Some(record) = self.string_record_member(members) else {
+            return r;
+        };
+        match self.literal_fields(r) {
+            Some(fields) if record != r && !fields.is_empty() => record,
+            _ => r,
+        }
     }
 
     /// The one member of `members` that [`Self::member_test`] has no test for, when every other
