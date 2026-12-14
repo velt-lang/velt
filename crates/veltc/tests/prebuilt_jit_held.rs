@@ -30,11 +30,17 @@ fn fill(dir: &Path, std: &Path) {
     );
 }
 
-/// Four workers that lock a contended `Mutex` and read and write an `RwLock` (a thread's first
-/// read hands `pthread_key_create` the address of rw_end.velt's `std_rw_thread_end`), and a timer
-/// that reads both and prints `TAG1 <tick>`, the tick a module-level `let` (a block of module
-/// state), also using `trim` and the writer (modules of the library or kept out of it).
-const LOCKS_WATCHED: &str = r#"let ticks: i64 = 0;
+/// Up to four workers that lock a contended `Mutex` and read and write an `RwLock` (a thread's
+/// first read hands `pthread_key_create` the address of rw_end.velt's `std_rw_thread_end`), and a
+/// timer that reads both and prints `TAG1 <tick>`, the tick a module-level `let` (a block of module
+/// state), also using `trim` and the writer (modules of the library or kept out of it). Each
+/// worker is pinned to an executor thread of its own other than `main`'s, which runs the timer:
+/// stdout reaches the pipe the test reads when a thread goes idle (std `stdout_buffer.velt`), and
+/// with a never-ending task on every thread (four tasks, four threads on a 4-core runner) none
+/// does, and the program's lines stayed in the buffer (#4988).
+const LOCKS_WATCHED: &str = r#"import { workerCount } from "velt/task";
+
+let ticks: i64 = 0;
 
 class T {
   n: i64 = 0;
@@ -71,8 +77,8 @@ function main() {
   const m = shared(new Mutex<T>(new T()));
   const rw = shared(new RwLock<T>(new T()));
   const ps: Promise<i64>[] = [];
-  for (let k: i64 = 0; k < 4; k++) {
-    ps.push(spawn(worker(m, rw)));
+  for (let k: i64 = 1; k < workerCount() && k <= 4; k++) {
+    ps.push(spawn(worker(m, rw), { worker: k }));
   }
   const s = "  x" + (process.argv.length > 99 ? "!" : "") + "  ";
   const st = new St();
