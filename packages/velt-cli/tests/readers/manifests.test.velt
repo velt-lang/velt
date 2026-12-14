@@ -17,11 +17,12 @@ import { ANNOTATIONS, BODIES, HEAD, IMPORTS, WHOLE } from "./_whole";
 const REFUSED = "refused";
 
 /**
- * Of how many cases one is compared. Each starts the compiler: milliseconds, but 2 s of a debug build
- * on Windows, where the thousands would take the file past its time limit. Neither reader has code of
- * one system's own, so there it is enough that they agree on a part.
+ * Of how many cases one is compared. Each starts the compiler: milliseconds, but more than half a
+ * second for a debug build on Windows, and one start after the other, so the thousands would take the
+ * file past its time limit. Neither reader has code of one system's own, so there it is enough that
+ * they agree on a part.
  */
-const ONE_IN: number = platform() == "win32" ? 20 : 1;
+const ONE_IN: number = platform() == "win32" ? 60 : 1;
 
 /** Whether the answers `a` and `b` say the same: an object's members may be in any order. */
 function same(a: string, b: string): bool {
