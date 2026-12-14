@@ -8,24 +8,23 @@
 // returns a string). An object, an array, a tuple or a `shared` cell seen again while it is
 // being written is Node's `TypeError: Converting circular structure to JSON`, one nested deeper
 // than the stack has room for its `RangeError: Maximum call stack size exceeded`, and a bigint
-// its `TypeError: Do not know how to serialize a BigInt`, which stops the program.
+// its `TypeError: Do not know how to serialize a BigInt`, which `JSON.stringify` throws at its
+// end (std/lang/hooks/json_fault.velt).
 
 import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonNumber, appendJsonString, appendJsonUint } from "velt/encoding/json/append";
-import { jsonWriteDepth, jsonWritersEnd } from "velt/encoding/json/deep";
-import { JsonValue } from "velt/prelude/json/json_value";
-import { anyIsPromise, stdUsed } from "velt/lang/intrinsics";
-import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
+import { stackNearlyOut } from "velt/lang/hooks/stack";
 import {
-  beginVisit,
-  callToJSON,
-  endVisit,
-  entryCount,
-  entryName,
-  entryValue,
-  identity,
-  typeOf,
-} from "velt/reflect";
+  JSON_BIGINT,
+  JSON_CIRCULAR,
+  JSON_TOO_DEEP,
+  jsonFault,
+  jsonFaulted,
+} from "velt/lang/hooks/json_fault";
+import { JsonValue } from "velt/prelude/json/json_value";
+import { anyIsPromise, anyReflectHook, anyReflectValue, stdUsed } from "velt/lang/intrinsics";
+import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
+import { beginVisit, endVisit, entryCount, entryName, identity, typeOf } from "velt/reflect";
 
 /** Whether the dynamic value `v` has a JSON form: not `undefined`, a function or a symbol. */
 export function jsonPresent(v: any): bool {
@@ -46,17 +45,6 @@ export function unsupported(): never {
   panic("TypeError: `JSON.stringify` through `any` is not supported for this value yet (#924)");
 }
 
-function circular(): never {
-  jsonWritersEnd();
-  panic("TypeError: Converting circular structure to JSON");
-}
-
-/** A bigint has no JSON form (#1088): Node's `TypeError`, a stop as `circular()`'s is. */
-function bigintValue(): never {
-  jsonWritersEnd();
-  panic("TypeError: Do not know how to serialize a BigInt");
-}
-
 /**
  * Appends the dynamic value `v`, whose key in its parent is `key` (what a `toJSON(key)` gets),
  * to `w`: `null` for a value without a JSON form.
@@ -67,7 +55,10 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
     return;
   }
   if (stdUsed("anyBigint") && typeof v === "bigint") {
-    bigintValue();
+    // It has no JSON form (#1088): Node's `TypeError`.
+    jsonFault(JSON_BIGINT);
+    w.append("null");
+    return;
   }
   const t = typeOf(v);
   const kind = t.kind;
@@ -80,33 +71,37 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
   } else if (kind == "string") {
     appendJsonString(w, v as string);
   } else if (kind == "proxy") {
-    writeJsonAny(w, hookResult(v, key), key);
+    writeJsonAny(w, jsonHookResult(v, key), key);
   } else if (holdsJsonValue(v)) {
     // Its text, through its `toJSON()` hook: a `JsonValue` here (narrowed by `instanceof`)
     // would check all of its methods in every program that writes an `any`, where one holds
     // a `JsonValue` only in a program that has some.
-    w.append(callToJSON(v, key) as string);
+    w.append(anyReflectHook(v, key) as string);
   } else if (kind == "array" || kind == "tuple") {
-    enter(v);
-    writeElements(w, v);
-    endVisit();
+    if (enter(w, v)) {
+      writeElements(w, v);
+      endVisit();
+    }
   } else if (kind == "shared") {
-    enter(v);
-    writeJsonAny(w, entryValue(v, 0), key);
-    endVisit();
+    if (enter(w, v)) {
+      writeJsonAny(w, anyReflectValue(v, 0), key);
+      endVisit();
+    }
   } else if (kind == "class" && t.hasHook("toJSON")) {
     writeHooked(w, v, key);
   } else if (kind == "map" || kind == "set") {
     // No enumerable own properties, as in Node.
     w.append("{}");
   } else if (kind == "object" || kind == "class" || kind == "struct") {
-    enter(v);
-    writeMembers(w, v, null);
-    endVisit();
+    if (enter(w, v)) {
+      writeMembers(w, v, null);
+      endVisit();
+    }
   } else if (kind == "record") {
-    enter(v);
-    writeMembers(w, v, recordOrder(v));
-    endVisit();
+    if (enter(w, v)) {
+      writeMembers(w, v, recordOrder(v));
+      endVisit();
+    }
   } else if (anyIsPromise(v)) {
     // An object with no own enumerable members, as Node writes it (#924).
     w.append("{}");
@@ -120,12 +115,35 @@ export function holdsJsonValue(v: any): bool {
   return v instanceof JsonValue;
 }
 
-/** Starts writing `v`, which is a cycle when it is being written already (or too deep to write). */
-export function enter(v: any): void {
-  jsonWriteDepth();
-  if (!beginVisit(identity(v))) {
-    circular();
+/**
+ * Starts writing `v`: false, with `null` written for it, when it is being written already (a
+ * cycle) or too deep to write, which is kept as the error, or an error is kept already.
+ */
+function enter(w: StringBuilder, v: any): bool {
+  if (jsonFaulted()) {
+    w.append("null");
+    return false;
   }
+  if (stackNearlyOut()) {
+    jsonFault(JSON_TOO_DEEP);
+  } else if (beginVisit(identity(v))) {
+    return true;
+  } else {
+    jsonFault(JSON_CIRCULAR);
+  }
+  w.append("null");
+  return false;
+}
+
+/** What the getter `name` of the object `v` returns, read as `jsonMemberValue` reads it. */
+export function jsonGetter(v: any, name: string): any {
+  const n = entryCount(v);
+  for (let i: i64 = 0; i < n; i++) {
+    if (entryName(v, i) == name) {
+      return jsonMemberValue(v, i);
+    }
+  }
+  return undefined;
 }
 
 /** A number as its type writes it: an integer exactly, a float as JavaScript does. */
@@ -141,32 +159,40 @@ function writeNumber(w: StringBuilder, v: any, repr: string): void {
 
 /** What a class instance's `toJSON(key)` returns, written ([`writeJsonResult`]). */
 function writeHooked(w: StringBuilder, v: any, key: string): void {
-  writeJsonResult(w, hookResult(v, key), key);
+  writeJsonResult(w, jsonHookResult(v, key), key);
 }
 
 /**
  * What `callToJSON(v, key)` returns: a `toJSON` or a proxy's traps, the program's code, which
- * runs without a `JSON.stringify` key list (velt/encoding/json/key_list).
+ * runs without a `JSON.stringify` key list (velt/encoding/json/key_list), and not at all once an
+ * error is kept. What it throws is kept (velt_vir `lower/any_reflect.rs`): the result is then
+ * `undefined`.
  */
-function hookResult(v: any, key: string): any {
+export function jsonHookResult(v: any, key: string): any {
+  if (jsonFaulted()) {
+    return undefined;
+  }
   if (stdUsed("jsonKeyList")) {
     const list = jsonKeyListPause();
-    const r = callToJSON(v, key);
+    const r = anyReflectHook(v, key);
     jsonKeyListResume(list);
     return r;
   }
-  return callToJSON(v, key);
+  return anyReflectHook(v, key);
 }
 
-/** `entryValue(v, i)`, which runs a getter: as `hookResult` runs a `toJSON`. */
-function memberValue(v: any, i: i64): any {
+/** `entryValue(v, i)` (velt/reflect), which runs a getter: as `jsonHookResult` runs a `toJSON`. */
+export function jsonMemberValue(v: any, i: i64): any {
+  if (jsonFaulted()) {
+    return undefined;
+  }
   if (stdUsed("jsonKeyList")) {
     const list = jsonKeyListPause();
-    const x = entryValue(v, i);
+    const x = anyReflectValue(v, i);
     jsonKeyListResume(list);
     return x;
   }
-  return entryValue(v, i);
+  return anyReflectValue(v, i);
 }
 
 /**
@@ -183,9 +209,10 @@ export function writeJsonResult(w: StringBuilder, r: any, key: string): void {
         w.append("{}");
         return;
       }
-      enter(r);
-      writeMembers(w, r, null);
-      endVisit();
+      if (enter(w, r)) {
+        writeMembers(w, r, null);
+        endVisit();
+      }
       return;
     }
   }
@@ -202,7 +229,7 @@ function writeElements(w: StringBuilder, v: any): void {
     if (i > 0) {
       w.append(",");
     }
-    writeJsonAny(w, entryValue(v, i), `${i}`);
+    writeJsonAny(w, anyReflectValue(v, i), `${i}`);
   }
   w.append("]");
 }
@@ -222,7 +249,7 @@ function writeMembers(w: StringBuilder, v: any, order: i64[] | null): void {
     if (stdUsed("jsonKeyList") && jsonKeyLeftOut(entryName(v, i))) {
       continue;
     }
-    const x = memberValue(v, i);
+    const x = jsonMemberValue(v, i);
     if (!jsonPresent(x)) {
       continue;
     }

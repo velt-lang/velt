@@ -1,0 +1,14 @@
+// The six text forms of a typed proxy (#4826): its target's text through ToPrimitive, as Node
+// writes it; a class target's own toString, and a forwarding get trap.
+const p = new Proxy({ x: 9 }, {});
+console.log(String(p));
+console.log(`${p}`, p + "", [p].join(), `${[p]}`, String([p]));
+class C {
+  toString(): string {
+    return "C!";
+  }
+}
+const q = new Proxy(new C(), {});
+console.log(String(q), `${q}`, q + "", [q].join(), `${[q]}`, String([q]));
+const r = new Proxy({ x: 9 }, { get: (t, k, rc) => Reflect.get(t, k, rc) });
+console.log(String(r), `${r}`, r + "", [r].join());
