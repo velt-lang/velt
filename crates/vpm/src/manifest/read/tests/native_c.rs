@@ -432,6 +432,14 @@ fn c_crates_that_are_not_are_errors() {
         message.contains("has `defines` but no `sources`"),
         "{message}"
     );
+    // `platforms` add to C sources; a crate's library has none.
+    let (message, _) = error(&with(
+        "native: { c: { x: { crate: \"native/md\", platforms: { linux: { links: [\"X11\"] } } } } }",
+    ));
+    assert!(
+        message.contains("has `platforms` but no `sources`"),
+        "{message}"
+    );
     let (message, _) = error(&with(
         "native: { targets: [\"x86_64-unknown-linux-gnu\"], c: { x: { unchecked: true } } }",
     ));

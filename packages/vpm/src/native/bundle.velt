@@ -8,7 +8,14 @@
 // every file, and it is checked before any of them is written: a library that isn't verified is never
 // where the compiler would load or link it.
 
-import { ArchiveEntry, compareUtf8, hasSources, Manifest, readArchive } from "registry-core";
+import {
+  ArchiveEntry,
+  compareUtf8,
+  hasSources,
+  isBuilt,
+  Manifest,
+  readArchive,
+} from "registry-core";
 import { utf8DecodeLossy } from "velt/encoding";
 import { readDirSync } from "velt/fs";
 import { join } from "velt/path";
@@ -172,7 +179,8 @@ export function checkBundle(
 }
 
 /**
- * Throws unless the bundle of `meta` has every library `manifest` builds from `sources`: they come
+ * Throws unless the bundle of `meta` has every library `manifest` builds (from `sources` or a
+ * `crate`): they come
  * from one publish, but neither is taken on trust.
  */
 export function checkHasLibraries(
@@ -185,9 +193,9 @@ export function checkHasLibraries(
     return;
   }
   for (const [lib, library] of native.libraries) {
-    if (library.sources.length > 0 && !meta.libraries.has(lib)) {
+    if (isBuilt(library) && !meta.libraries.has(lib)) {
       throw new VpmError(
-        `${what}: the bundle has no C library \`${lib}\`, which package.velt builds from \`sources\``,
+        `${what}: the bundle has no C library \`${lib}\`, which package.velt builds from \`${library.crate != null ? "crate" : "sources"}\``,
       );
     }
   }
