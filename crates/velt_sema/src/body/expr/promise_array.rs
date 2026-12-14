@@ -112,6 +112,42 @@ impl FnCx<'_, '_> {
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if self.cx.same_anon_shape(d, e) => {
                 self.join_anon((d, &xs), (e, &ys))
             }
+            // Functions of the same parameters (`fn_array`): their results joined, throwing what
+            // either throws.
+            (
+                TyKind::FnPtr {
+                    params: pa,
+                    ret: ra,
+                    throws: ta,
+                    rest: sa,
+                },
+                TyKind::FnPtr {
+                    params: pb,
+                    ret: rb,
+                    throws: tb,
+                    rest: sb,
+                },
+            ) if pa == pb && sa == sb => {
+                // Results join only as promises do (a function giving `T | null` is no function
+                // giving `T`).
+                let promises = matches!(
+                    (self.cx.ty.kind(ra), self.cx.ty.kind(rb)),
+                    (TyKind::Promise(..), TyKind::Promise(..))
+                );
+                let ret = match ra == rb {
+                    true => ra,
+                    false if promises => self.join_promises(ra, rb)?,
+                    false => return None,
+                };
+                let errors: Vec<TyId> = [ta, tb].into_iter().filter(|e| *e != never).collect();
+                let throws = self.cx.error_union(&errors).unwrap_or(never);
+                Some(self.cx.ty.intern(TyKind::FnPtr {
+                    params: pa,
+                    ret,
+                    throws,
+                    rest: sa,
+                }))
+            }
             _ => None,
         }
     }
