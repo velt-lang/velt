@@ -7,14 +7,17 @@
 //! (any_object_fill.rs), which needs member slots in the program's `any` tables. At the
 //! instantiation the value's type is known, so:
 //! - a plain object (a struct or object literal type) or a class's object lacking only optional
-//!   members is built from its members through its own type's glue, and a getter of its class
-//!   by calling it (through the object's vtable where a class overrides it): the members it
-//!   lacks are absent, as in Node, in every program, whether or not it reads members of an
-//!   `any` (`Program::dyn_members`) elsewhere. The new object is a copy, where Node has one
-//!   object, so the copy is made only where the program can't tell: it writes no field of
-//!   either type anywhere (an assignment, or a write through `any`), and compares objects of
-//!   neither type by identity (`===`, a `Map` or `Set` key, a weak key, or `any` values).
-//!   Otherwise such a cast is an error ([`super::Cx::instance_diagnostics`]);
+//!   members, in a program with member slots (one that reads a member of an `any`:
+//!   `Program::dyn_members`), is converted at run time as before: the slots list every type's
+//!   fields, getters and methods, and the conversion builds the target from them;
+//! - without member slots, where that conversion could only stop the program, it is built from
+//!   its members through its own type's glue, and a getter of its class by calling it (through
+//!   the object's vtable where a class overrides it): the members it lacks are absent, as in
+//!   Node. The new object is a copy, where Node has one object, so the copy is made only where
+//!   the program can't tell: it writes no field of either type anywhere (an assignment, or a
+//!   write through `any`), and compares objects of neither type by identity (`===`, a `Map` or
+//!   `Set` key, a weak key, or `any` values). Otherwise such a cast is an error
+//!   ([`super::Cx::instance_diagnostics`]);
 //! - a required member lacking: the conversion could only stop the program with a `TypeError`
 //!   that no `catch` sees, so it is an error where the cast is written, labelled with the call
 //!   that made the instantiation (and, for an instance made in another generic function's
@@ -226,6 +229,10 @@ impl FnLower<'_, '_> {
                     return CastLack::Refuse(name.clone());
                 }
             }
+            if self.cx.hir.dyn_members.is_some() {
+                // The run-time conversion has the member slots, getters' too (module docs).
+                return CastLack::Runtime;
+            }
             // Only optional members lacking, and none of the target's a getter or method: built
             // from the fields (the glue reads a subclass's own through its class id) and the
             // getters, called. A method, or a getter some class overrides, setter-only, generic or
@@ -249,12 +256,13 @@ impl FnLower<'_, '_> {
         if let Some((name, _)) = missing.iter().find(|(_, optional)| !optional) {
             return CastLack::Refuse(name.clone());
         }
+        if self.cx.hir.dyn_members.is_some() && !self.cx.is_function_object(from) {
+            // The run-time conversion has the member slots it builds the target from.
+            return CastLack::Runtime;
+        }
         let function = self.cx.is_function_object(from) || self.cx.is_function_object(ty);
         if !function && self.object_fills(ty, true) {
             return CastLack::Fill(from, vec![]);
-        }
-        if self.cx.hir.dyn_members.is_some() && !self.cx.is_function_object(from) {
-            return CastLack::Runtime;
         }
         CastLack::Refuse(missing[0].0.clone())
     }

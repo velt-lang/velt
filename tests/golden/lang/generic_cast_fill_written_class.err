@@ -1,2 +1,2 @@
-cannot cast a value of type `Base` to `{ n: number; tag?: string }` here: the cast makes a copy, and this program writes to objects of type `{ n: number; tag?: string }`, which the other wouldn't see
-velt:13:11: the value is a `Base` at this call
+cannot cast a value of type `Base` to `{ n: number; tag?: string }` here: the cast makes a copy, and this program writes to objects of type `Base`, which the other wouldn't see
+velt:14:11: the value is a `Base` at this call
