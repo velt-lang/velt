@@ -47,6 +47,10 @@ impl FnCx<'_, '_> {
         if let Some(TyKind::Tuple(ts)) = exp.map(|t| self.cx.ty.kind(t).clone()) {
             return self.tuple_lit(elems, &ts, exp.expect("ICE: tuple"), span);
         }
+        if let Some(ts) = exp.and_then(|t| self.tuple_rest_elems(t, elems, span)) {
+            let ty = self.cx.ty.intern(TyKind::Tuple(ts.clone()));
+            return self.tuple_lit(elems, &ts, ty, span);
+        }
         let raw_elem = exp.and_then(|t| self.literal_elem(t, elems));
         let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and

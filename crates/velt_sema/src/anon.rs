@@ -167,8 +167,16 @@ impl Ctx<'_> {
         self.canon_depth(t, 0)
     }
 
+    /// Remembers `out` as `t`'s canonical form, except while open tuple shapes are kept
+    /// (`type_level.open_rest`), whose forms differ from the usual ones.
+    fn memo_canon(&mut self, t: TyId, out: TyId) {
+        if !self.type_level.open_rest {
+            self.canon_memo.insert(t, out);
+        }
+    }
+
     fn canon_depth(&mut self, t: TyId, depth: u32) -> TyId {
-        if let Some(&c) = self.canon_memo.get(&t) {
+        if let Some(&c) = (self.canon_memo.get(&t)).filter(|_| !self.type_level.open_rest) {
             return c;
         }
         // Instances of object types that reach themselves are left as they are
@@ -182,7 +190,7 @@ impl Ctx<'_> {
         if let (true, &TyKind::Array(e)) = (self.ty.is_readonly_array(t), self.ty.kind(t)) {
             let e = c(self, e);
             let out = self.ty.readonly_array(e);
-            self.canon_memo.insert(t, out);
+            self.memo_canon(t, out);
             return out;
         }
         let k = match self.ty.kind(t).clone() {
@@ -206,12 +214,18 @@ impl Ctx<'_> {
                         self.type_level.op_modules.entry(op).or_insert(m);
                     }
                 }
-                let out = if ps.is_empty() || self.reducible_now(op) {
+                // A tuple whose spread part is still unknown (`[X, ...?]` while a call infers
+                // it) keeps its shape where an array literal or an arrow is checked against it
+                // (`type_level.open_rest`), so the literal is typed as a tuple.
+                let open_rest = self.type_level.open_rest
+                    && matches!(o, crate::hir::TyOp::TupleRest(_))
+                    && self.ty.has_error(op);
+                let out = if !open_rest && (ps.is_empty() || self.reducible_now(op)) {
                     self.reduce_op(op)
                 } else {
                     op
                 };
-                self.canon_memo.insert(t, out);
+                self.memo_canon(t, out);
                 return out;
             }
             TyKind::Array(e) => TyKind::Array(c(self, e)),
@@ -234,7 +248,7 @@ impl Ctx<'_> {
                 rest,
             },
             _ => {
-                self.canon_memo.insert(t, t);
+                self.memo_canon(t, t);
                 return t;
             }
         };
@@ -247,7 +261,7 @@ impl Ctx<'_> {
                 out = r;
             }
         }
-        self.canon_memo.insert(t, out);
+        self.memo_canon(t, out);
         out
     }
 

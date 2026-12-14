@@ -10,6 +10,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::ops::untyped;
+use super::tuple_rest_lit::tuple_shaped;
 use super::widen_fresh::is_fresh;
 use crate::body::{FnCx, Want};
 use crate::defs::{Bound, ParamSig};
@@ -471,7 +472,10 @@ impl FnCx<'_, '_> {
             // `(rq, a: number) => …` for `(rq, ...args: A) => R`: `A = [number]` (`rest_tuple`).
             self.rest_tuple_slot(&args[i], p.ty, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
+            let open = self.cx.has_tuple_rest(p.ty) && tuple_shaped(&args[i]);
+            let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
             let expected = self.cx.subst_known(p.ty, &known);
+            self.cx.type_level.open_rest = shut;
             let expected = self.rest_form_target(c, i, expected, &args[i]);
             self.cx.type_level.use_site = outer;
             let expected = match keys {

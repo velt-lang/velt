@@ -258,6 +258,7 @@ mod special {
                 ptr_refusals,
                 ptr_refused_types,
                 use_site: _,
+                open_rest: _,
                 key_kinds: _,
                 deferring: _,
                 stuck: _,
