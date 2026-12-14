@@ -26,6 +26,7 @@ import { export as cExport } from "velt/ffi";
 import { Ptr } from "velt/ffi/ptr";
 import { addressCallWord, exportedAddress, noteStdUse } from "velt/lang/intrinsics";
 import * as p from "./reactor_afd_poll";
+import * as dbg from "./sched_debug";
 import * as fl from "./sched_foreign_loop";
 import * as m from "./sched_mem";
 import * as sl from "./sched_sleep";
@@ -196,6 +197,10 @@ function takeOne(r: usize, port: usize): bool {
     ms = up >= 0xfffffffe ? 0xfffffffe : (up as u32);
   }
   os.fineTimers(ms);
+  if (dbg.handleHeld(dbg.RELAY)) {
+    // A test's hold (sched_debug.velt `relay`): on a word nothing changes or wakes.
+    os.wordWaitFor(r + R_STARTED, m.load32(r + R_STARTED), 300000);
+  }
   const e = r + R_ENTRY;
   let ok: i32 = 0;
   // SAFETY: room for one `OVERLAPPED_ENTRY` and the count in the block.

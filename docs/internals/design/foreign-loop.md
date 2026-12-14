@@ -156,6 +156,11 @@ Rules:
   taking that one instead, reads it as a wake. A `descriptor` wake is an event's `HANDLE`, which
   the relay sets; a binding's callback typically posts a message to a window, which modal loops
   still dispatch, unlike a thread message.
+- **The stall monitor** leaves worker 0 alone while it is out in the foreign loop, between
+  `runReady()`s (sched_foreign_loop.velt `away`, read by sched_monitor.velt `stalled`): a wake
+  takes its park word down before the loop gets to `runReady()`, which may take the loop's own
+  work first. A rescue then took the events of worker 0's reactor, which the relay or the loop
+  waits for, and moved the tasks they woke, and the loop was never woken for them (#4922).
 - **Ending a run**: worker 0 restores the outer run's wake, waits until no wake in flight reads
   the run's request, and frees it.
 - **A handler's work** (sched_foreign_loop.velt `calledBack`, which lowering calls after an
