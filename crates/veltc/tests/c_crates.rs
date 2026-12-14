@@ -159,6 +159,27 @@ fn run(app: &Path, home: &Path, release: bool) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
+/// Every file under `dir` (but cargo's `target/`) with its bytes, sorted.
+fn files_under(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n != "target") {
+                    dirs.push(path);
+                }
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                files.push((path, bytes));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
 /// The bundle's shared library under `bundles` and the name it records for itself: its soname
 /// (Linux), its install name (macOS). `None` on Windows, where a DLL is found by its file name
 /// and its import library names it (written again for the bundle's name, which running checks).
@@ -341,6 +362,7 @@ fn a_crate_without_headers_is_checked_against_its_generated_header() {
     let md = dir.path().join("md");
     std::fs::remove_file(md.join("native/md/md.h")).unwrap();
 
+    let native = files_under(&md.join("native"));
     let o = velt(&app, &home, &["check"]);
     assert!(o.status.success(), "{}", text(&o));
     assert!(
@@ -348,6 +370,8 @@ fn a_crate_without_headers_is_checked_against_its_generated_header() {
         "{}",
         text(&o)
     );
+    // A check changes none of the package's sources: not the crate's lockfile either.
+    assert_eq!(files_under(&md.join("native")), native);
     let header = md.join("target/velt-native/headers/md.h");
     let written = std::fs::read_to_string(&header).unwrap();
     assert!(written.contains("int32_t md_answer(void);"), "{written}");
@@ -373,6 +397,17 @@ fn a_crate_without_headers_is_checked_against_its_generated_header() {
     assert!(!std::fs::read_to_string(&header)
         .unwrap()
         .contains("/* kept */"));
+
+    // A stale lockfile (the crate's version changed) is an error, and the check leaves it be.
+    let manifest = md.join("native/md/Cargo.toml");
+    std::fs::write(&lib_file, lib_rs(42)).unwrap();
+    std::fs::write(&manifest, CARGO_TOML.replace("0.1.0", "0.2.0")).unwrap();
+    let native = files_under(&md.join("native"));
+    let o = velt(&app, &home, &["check"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("Cargo.lock"), "{}", text(&o));
+    assert_eq!(files_under(&md.join("native")), native);
+    std::fs::write(&manifest, CARGO_TOML).unwrap();
 
     // A crate cbindgen can't read is an error naming the library.
     std::fs::write(&lib_file, "pub extern \"C\" fn broken( {").unwrap();

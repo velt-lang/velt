@@ -67,6 +67,15 @@ fn generate(root: &Path, lib: &str, dir: &str) -> Result<(), String> {
         return Ok(());
     }
     let crate_root = root.join(dir);
+    // cbindgen runs `cargo metadata`, which may write the crate's `Cargo.lock` (a stale one
+    // brought up to date, a current one given cargo's header): a check leaves the package's
+    // sources as they are. A stale lockfile is refused as the build refuses it (`--locked`),
+    // and the lockfile's bytes are put back after cbindgen.
+    let lock_file = crate_root.join("Cargo.lock");
+    let lock = std::fs::read(&lock_file).map_err(|_| {
+        format!("crate `{dir}` has no `Cargo.lock`: a crate library is built with `cargo --locked` from both")
+    })?;
+    super::crate_build::check_lockfile(&crate_root, dir)?;
     let config = cbindgen::Config {
         language: cbindgen::Language::C,
         include_guard: Some(format!(
@@ -82,9 +91,14 @@ fn generate(root: &Path, lib: &str, dir: &str) -> Result<(), String> {
     let bindings = cbindgen::Builder::new()
         .with_config(config)
         .with_crate(&crate_root)
-        .with_lockfile(crate_root.join("Cargo.lock"))
-        .generate()
-        .map_err(|e| format!("cannot write the header of crate `{dir}`: {e}"))?;
+        .with_lockfile(&lock_file)
+        .generate();
+    if std::fs::read(&lock_file).ok().as_ref() != Some(&lock) {
+        std::fs::write(&lock_file, &lock)
+            .map_err(|e| format!("cannot write `{}` back: {e}", lock_file.display()))?;
+    }
+    let bindings =
+        bindings.map_err(|e| format!("cannot write the header of crate `{dir}`: {e}"))?;
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create `{}`: {e}", parent.display()))?;
@@ -93,9 +107,8 @@ fn generate(root: &Path, lib: &str, dir: &str) -> Result<(), String> {
     if !out.is_file() {
         return Err(format!("cannot write `{}`", out.display()));
     }
-    // The crate as cargo left it (`cargo metadata` may have written its lockfile again). Best
-    // effort: without it the next check writes the header again.
-    let _ = std::fs::write(&key_file, self::key(root, dir)?);
+    // Best effort: without it the next check writes the header again.
+    let _ = std::fs::write(&key_file, key);
     Ok(())
 }
 
@@ -211,5 +224,42 @@ mod tests {
         all().unwrap();
         let text = std::fs::read_to_string(&header).unwrap();
         assert!(text.contains("bool md_more(void);"), "{text}");
+        // The lockfile (current, without cargo's header) is as the author wrote it.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Cargo.lock")).unwrap(),
+            "version = 4
+
+[[package]]
+name = \"md\"
+version = \"0.1.0\"
+"
+        );
+
+        // A stale lockfile is refused, not brought up to date, and no header is written.
+        std::fs::remove_file(&header).unwrap();
+        let manifest = dir.join("Cargo.toml");
+        let newer = std::fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("0.1.0", "0.2.0");
+        std::fs::write(&manifest, newer).unwrap();
+        let e = all().unwrap_err();
+        assert!(e.contains("C library `md`"), "{e}");
+        assert!(e.contains("`cargo metadata --locked` failed"), "{e}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Cargo.lock")).unwrap(),
+            "version = 4
+
+[[package]]
+name = \"md\"
+version = \"0.1.0\"
+"
+        );
+        assert!(!header.exists());
+
+        // A crate without its lockfile is refused before cargo runs (and none is written).
+        std::fs::remove_file(dir.join("Cargo.lock")).unwrap();
+        let e = all().unwrap_err();
+        assert!(e.contains("has no `Cargo.lock`"), "{e}");
+        assert!(!dir.join("Cargo.lock").exists());
     }
 }
