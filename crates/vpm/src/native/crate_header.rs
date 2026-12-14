@@ -88,6 +88,9 @@ fn generate(root: &Path, lib: &str, dir: &str) -> Result<(), String> {
             ..Default::default()
         },
         export: cbindgen::ExportConfig {
+            // cbindgen writes only the types reachable from a function or static, and
+            // `Completion<R>` hides its `R` (a call's result) from it.
+            include: c_types(root, dir),
             exclude: vec!["VeltCompletion".to_string()],
             ..Default::default()
         },
@@ -111,6 +114,48 @@ fn generate(root: &Path, lib: &str, dir: &str) -> Result<(), String> {
     // effort: without it the next check writes the header again.
     let _ = std::fs::write(&key_file, self::key(root, dir)?);
     Ok(())
+}
+
+/// The names of the public types with a `#[repr(..)]` in the crate at `dir`'s `.rs` files (inline
+/// modules too), sorted. A file that doesn't parse adds none: cbindgen reports it.
+fn c_types(root: &Path, dir: &str) -> Vec<String> {
+    fn walk(items: &[syn::Item], out: &mut Vec<String>) {
+        for item in items {
+            let (vis, attrs, name) = match item {
+                syn::Item::Struct(s) => (&s.vis, &s.attrs, &s.ident),
+                syn::Item::Enum(e) => (&e.vis, &e.attrs, &e.ident),
+                syn::Item::Union(u) => (&u.vis, &u.attrs, &u.ident),
+                syn::Item::Mod(m) => {
+                    if let Some((_, inner)) = &m.content {
+                        walk(inner, out);
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            if matches!(vis, syn::Visibility::Public(_))
+                && attrs.iter().any(|a| a.path().is_ident("repr"))
+            {
+                out.push(name.to_string());
+            }
+        }
+    }
+    let prefix = format!("{dir}/");
+    let mut out = Vec::new();
+    for file in native_files(root).unwrap_or_default() {
+        if !file.starts_with(&prefix) || !file.ends_with(".rs") {
+            continue;
+        }
+        let parsed = std::fs::read_to_string(root.join(&file))
+            .ok()
+            .and_then(|text| syn::parse_file(&text).ok());
+        if let Some(parsed) = parsed {
+            walk(&parsed.items, &mut out);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// A hash of what the header is written from: cbindgen's version and every file of the crate.
@@ -173,7 +218,7 @@ export const pkg: Package = { name: \"p\", version: \"1.0.0\", native: { c: { md
         .unwrap();
         std::fs::write(
             dir.join("src/lib.rs"),
-            "use velt_native::{Completion, Text};\n\n#[no_mangle]\npub extern \"C\" fn md_sum(a: i64, done: Completion<i64>) { done.complete(a) }\n\n#[no_mangle]\npub extern \"C\" fn md_text(done: Completion<Text>) { done.complete(\"\") }\n\n#[no_mangle]\npub extern \"C\" fn md_raw(done: *mut velt_native::VeltCompletion) { let _ = done; }\n",
+            "use velt_native::{Completion, Text};\n\n#[no_mangle]\npub extern \"C\" fn md_sum(a: i64, done: Completion<i64>) { done.complete(a) }\n\n#[no_mangle]\npub extern \"C\" fn md_text(done: Completion<Text>) { done.complete(\"\") }\n\n#[no_mangle]\npub extern \"C\" fn md_raw(done: *mut velt_native::VeltCompletion) { let _ = done; }\n\n/// Only a completion's result: no signature names it.\n#[repr(C)]\npub struct MdPoint { pub x: f64, pub y: i32 }\n\n#[no_mangle]\npub extern \"C\" fn md_point(done: Completion<MdPoint>) { let _ = done; }\n\npub mod inner {\n    #[repr(C)]\n    pub struct MdInner { pub a: i32 }\n}\n",
         )
         .unwrap();
         generate(root, "md", "native/md").unwrap();
@@ -185,9 +230,14 @@ export const pkg: Package = { name: \"p\", version: \"1.0.0\", native: { c: { md
             "void md_sum(int64_t a, Completion_i64 done);",
             "void md_text(Completion_Text done);",
             "void md_raw(VeltCompletion *done);",
+            "} MdPoint;",
+            "} MdInner;",
         ] {
-            assert!(text.contains(want), "{want}
-{text}");
+            assert!(
+                text.contains(want),
+                "{want}
+{text}"
+            );
         }
         // velt.h's, not defined again; and nothing else of velt_native's is written.
         assert!(!text.contains("struct VeltCompletion"), "{text}");

@@ -927,7 +927,8 @@ Every library is a logical name in `native.c`, with one source per target:
 - **A crate's header**: a crate that lists no `headers` is checked against one written from it.
   cbindgen, used as a library in vpm (`crates/vpm/src/native/crate_header.rs`), writes the
   crate's `extern "C"` functions, `#[no_mangle]` statics and `#[repr(C)]` types as C (`usize` as
-  `size_t`) into `target/velt-native/headers/<library>.h`, when the check needs it and a file of
+  `size_t`; every public type with a `#[repr(..)]` in the crate's own files, even one no signature
+  names, as a completion's result `Completion<MdPoint>` hides its type from cbindgen) into `target/velt-native/headers/<library>.h`, when the check needs it and a file of
   the crate changed since (a key beside it), so the check is the same as for a listed header,
   constants and structs included, and a mismatch names that file. The header is the author's,
   never shipped: those who install the package compare the record (`c-headers.json`), as for any
