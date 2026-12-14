@@ -329,4 +329,12 @@ fn objective_c_and_frameworks_compile_against_the_macos_sdk() {
     let settings = "{\"DisplayName\":\"macOS 27.0\",\"Version\":\"27.0\",\"x\":1}";
     std::fs::write(tmp.path().join("SDKSettings.json"), settings).unwrap();
     assert_eq!(apple_sdk::version(tmp.path()), "27.0");
+    // Written as Xcode writes it, with spaces and lines: the same version.
+    let pretty = "{\n  \"DisplayName\" : \"macOS 26.1\",\n  \"Version\" : \"26.1\"\n}\n";
+    std::fs::write(tmp.path().join("SDKSettings.json"), pretty).unwrap();
+    assert_eq!(apple_sdk::version(tmp.path()), "26.1");
+    // A version only inside another field's text is not the SDK's.
+    let nested = "{\"Note\":\"\\\"Version\\\":\\\"9\\\"\"}";
+    std::fs::write(tmp.path().join("SDKSettings.json"), nested).unwrap();
+    assert_eq!(apple_sdk::version(tmp.path()), "");
 }

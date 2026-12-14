@@ -105,15 +105,21 @@ impl CLibraryConfig {
     }
 
     /// The library as a build for `triple` compiles it: its `sources`, `defines` and `includes`,
-    /// each followed by those of every `platforms` entry the build has, in the order written. The
-    /// result has no `platforms`; a library without them is returned as it is.
+    /// each followed by those of every `platforms` entry the build has, in the order written. A
+    /// source listed again (in `sources` and an entry, or in two entries the build has) is
+    /// compiled once, where it first appears: twice would define its symbols twice. The result
+    /// has no `platforms`; a library without them is returned as it is.
     pub fn for_target(&self, triple: &str) -> CLibraryConfig {
         let mut out = CLibraryConfig {
             platforms: Vec::new(),
             ..self.clone()
         };
         for platform in self.platforms_for(triple) {
-            out.sources.extend(platform.sources.iter().cloned());
+            for source in &platform.sources {
+                if !out.sources.contains(source) {
+                    out.sources.push(source.clone());
+                }
+            }
             out.defines.extend(platform.defines.iter().cloned());
             out.includes.extend(platform.includes.iter().cloned());
         }

@@ -43,13 +43,10 @@ const NEEDS: &str =
 /// SDK's headers may build other code.
 pub(super) fn version(sdk: &Path) -> String {
     let settings = std::fs::read_to_string(sdk.join("SDKSettings.json")).unwrap_or_default();
-    let field = "\"Version\":\"";
-    settings
-        .find(field)
-        .map(|at| &settings[at + field.len()..])
-        .and_then(|rest| rest.split('"').next())
-        .unwrap_or("")
-        .to_string()
+    serde_json::from_str::<serde_json::Value>(&settings)
+        .ok()
+        .and_then(|v| v.get("Version")?.as_str().map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// zig's arguments for a compile against `sdk`: its headers ahead of zig's own C library headers,

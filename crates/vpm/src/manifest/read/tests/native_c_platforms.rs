@@ -216,3 +216,18 @@ fn c_platforms_of_the_wrong_type_are_errors() {
     let (message, _) = error(&platforms("linux: { source: [\"native/b.c\"] }"));
     assert!(message.contains("unknown key `source`"), "{message}");
 }
+
+/// A source listed again, in `sources` and an entry or in two entries a target has, is compiled
+/// once, where it first appears: twice would link its symbols twice.
+#[test]
+fn a_source_listed_again_is_compiled_once() {
+    let m = read(&with(
+        "native: { c: { x: { sources: [\"native/a.c\"], platforms: { native: { sources: [\"native/b.c\", \"native/a.c\"] }, linux: { sources: [\"native/b.c\", \"native/c.c\"] } } } } }",
+    ));
+    let lib = &m.c_libraries.as_ref().unwrap()["x"];
+    let linux = lib.for_target("x86_64-unknown-linux-gnu");
+    assert_eq!(
+        linux.sources,
+        strings(&["native/a.c", "native/b.c", "native/c.c"])
+    );
+}
