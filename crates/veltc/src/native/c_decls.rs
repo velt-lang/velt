@@ -136,7 +136,7 @@ fn check_in_library(
         );
         return;
     };
-    if lib.sources.is_empty() && lib.system_for(target).is_none() {
+    if !lib.is_built() && lib.system_for(target).is_none() {
         diags.push(
             Diagnostic::error(
                 format!(
@@ -288,7 +288,7 @@ pub fn links(
         let Some(lib) = package.c_libraries.get(library) else {
             continue;
         };
-        let link = if lib.sources.is_empty() {
+        let link = if !lib.is_built() {
             let Some(system) = lib.system_for(target) else {
                 continue;
             };

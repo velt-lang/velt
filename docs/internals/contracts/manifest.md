@@ -625,12 +625,14 @@ lint: { perf: "warn", rules: { "perf/number-double": "off", "ts-compat/default-s
 ## Native libraries
 Contract: [native_abi.md](native_abi.md).
 - `native`: `c` (required) and `targets` (triples from `vpm::manifest::NATIVE_TARGETS`:
-  x86_64/aarch64 Linux GNU, macOS and Windows MSVC; only with `sources`, which is what `velt
-  publish` builds with the pinned zig). `path` and `wasm`, and a `native` without `c`, were a
+  x86_64/aarch64 Linux GNU, macOS and Windows MSVC; only with `sources` or `crate`, which is
+  what `velt publish` builds, with the pinned zig or cargo). `path` and `wasm`, and a `native` without `c`, were a
   Rust crate's library (the old native ABI, removed in #2563): an error saying to use `declare c`.
 - `native.c.<library>` (c-ffi.md "Where libraries come from"): `system`, `headers`, `unchecked`,
-  and `sources` (`.c` files under `native/`; not with `system`) with `defines` (macro → value).
-  A library's own headers are then under `native/`, all of which the package ships.
+  and `sources` (`.c` files under `native/`) with `defines` (macro → value), or `crate` (the
+  directory under `native/` of a Rust crate with its `Cargo.toml` and `Cargo.lock`); a library
+  has one of `sources`, `crate` and `system`. A library's own headers are then under `native/`,
+  all of which the package ships.
 - Index entries gain `"native_abi": 0` and `"native": { "<triple>": "sha256:…" }` (an ABI above
   0 was a Rust crate's library, refused before download). A published
   target is never replaced; a target may be **added** to a published version

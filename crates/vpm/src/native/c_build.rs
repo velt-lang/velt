@@ -6,7 +6,8 @@
 //! or a CI can rebuild a bundle and compare its checksum.
 //!
 //! A bundle is reused while its key is the same ([`key`]): the file `<out>.key` beside it says what
-//! it was built from, and zig runs again only when that changes.
+//! it was built from, and zig runs again only when that changes. A Rust `crate` library goes into
+//! the same bundle, built by cargo ([`super::crate_build`]).
 
 use std::path::Path;
 use std::process::Command;
@@ -86,8 +87,11 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
                 cache: &cache,
                 target: zig_target,
             };
-            let files = build_library(&req, lib, config, &tool, &tmp)
-                .map_err(|e| format!("package `{name}`, C library `{lib}`: {e}"))?;
+            let files = match &config.crate_dir {
+                Some(dir) => super::crate_build::build_library(&req, lib, dir, &tool, &tmp),
+                None => build_library(&req, lib, config, &tool, &tmp),
+            }
+            .map_err(|e| format!("package `{name}`, C library `{lib}`: {e}"))?;
             c.insert(lib.clone(), files);
         }
         let meta = NativeMeta {
@@ -122,8 +126,9 @@ fn clean(dir: &Path) -> Result<(), String> {
 }
 
 /// A hash of everything a bundle is built from: this build's flags and zig's version, the target,
-/// the package's name and version, each library's name, sources and definitions, and every file
-/// under `native/`, whichever of them the sources include.
+/// the package's name and version, each library's name, sources, definitions and crate, and every
+/// file under `native/`, whichever of them the sources include; for each crate, the versions of
+/// cargo and rustc that build it.
 fn key(req: &CBuildRequest) -> Result<String, String> {
     let mut h = Sha256::new();
     let mut add = |bytes: &[u8]| {
@@ -143,6 +148,10 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
         for (name, value) in &config.defines {
             add(name.as_bytes());
             add(value.as_bytes());
+        }
+        add(config.crate_dir.as_deref().unwrap_or("").as_bytes());
+        if let Some(dir) = &config.crate_dir {
+            add(super::crate_build::tool_versions(&req.root.join(dir))?.as_bytes());
         }
     }
     for file in native_files(req.root)? {
@@ -165,7 +174,7 @@ pub fn native_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-struct Tool<'a> {
+pub(super) struct Tool<'a> {
     zig: &'a Path,
     cache: &'a Path,
     target: &'a str,
@@ -174,7 +183,7 @@ struct Tool<'a> {
 impl Tool<'_> {
     /// `zig <args>` in `dir`, with zig's caches in one place and the clock fixed (C's `__DATE__`
     /// and `__TIME__`, a DLL's timestamp). `Err` holds what it printed.
-    fn run(&self, dir: &Path, args: &[String]) -> Result<(), String> {
+    pub(super) fn run(&self, dir: &Path, args: &[String]) -> Result<(), String> {
         // `CPATH` and `C_INCLUDE_PATH` would add this machine's directories to every include.
         // No verbatim directory (`\\?\E:\pkg`, a canonical path on Windows): a relative path
         // under it, `-I.`'s `./native/x.h` too, would keep its `/`, which a verbatim path doesn't

@@ -21,6 +21,10 @@ pub struct CLibraryConfig {
     pub sources: Vec<String>,
     /// `defines`: the preprocessor definitions its sources and headers are compiled with.
     pub defines: Vec<(String, String)>,
+    /// `crate`: the directory under `native/` of a Rust crate (its `Cargo.toml` and
+    /// `Cargo.lock`) whose `extern "C"` functions the library is. `velt native build` builds it
+    /// with cargo.
+    pub crate_dir: Option<String>,
 }
 
 /// The directory of a package holding what its `sources` libraries are built from: all of it
@@ -28,23 +32,23 @@ pub struct CLibraryConfig {
 pub const C_SOURCES_DIR: &str = "native";
 
 impl Manifest {
-    /// Whether the package ships C libraries as `sources`.
+    /// Whether the package ships libraries it builds: C `sources` or a Rust `crate`.
     pub fn has_c_sources(&self) -> bool {
         self.c_libraries
             .iter()
             .flatten()
-            .any(|(_, lib)| !lib.sources.is_empty())
+            .any(|(_, lib)| lib.is_built())
     }
 
-    /// The package's libraries built from `sources`, by name.
+    /// The package's libraries it builds (from `sources` or a `crate`), by name.
     pub fn c_source_libraries(&self) -> impl Iterator<Item = (&String, &CLibraryConfig)> {
         self.c_libraries
             .iter()
             .flatten()
-            .filter(|(_, lib)| !lib.sources.is_empty())
+            .filter(|(_, lib)| lib.is_built())
     }
 
-    /// Whether the package publishes prebuilt libraries: it has C `sources`.
+    /// Whether the package publishes prebuilt libraries: it builds some.
     pub fn has_bundles(&self) -> bool {
         self.has_c_sources()
     }
@@ -57,6 +61,12 @@ impl Manifest {
 }
 
 impl CLibraryConfig {
+    /// Whether the package builds the library: from C `sources` or a Rust `crate`, not a
+    /// `system` library.
+    pub fn is_built(&self) -> bool {
+        !self.sources.is_empty() || self.crate_dir.is_some()
+    }
+
     /// The system library a build for `triple` links: the first `system` entry whose condition
     /// the build has (`None`: the library has none for that target).
     pub fn system_for(&self, triple: &str) -> Option<&str> {
