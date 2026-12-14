@@ -1,0 +1,16 @@
+// check: no leaks
+// An async C call keeps the process alive (#2187 step 6), as a request of Node's thread pool
+// does: `main` returns while the calls are queued or running, and their continuations still run.
+import { CString } from "velt/ffi";
+
+declare c("c") async function abs(n: i32): i32;
+declare c("c") async function strlen(s: CString): usize;
+
+function main() {
+  // SAFETY: `abs` takes a number.
+  const a = unsafe { abs(-7) };
+  // SAFETY: the call owns its NUL-terminated copy until C returns.
+  const b = unsafe { strlen(new CString("four")) };
+  Promise.all([a, b]).then(([x, y]) => console.log(`after main: ${x} ${y}`));
+  console.log("main returns");
+}
