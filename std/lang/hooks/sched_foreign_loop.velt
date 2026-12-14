@@ -28,7 +28,7 @@
 // module's thread-local state; the relay reads `WAKE` and the request a wake names, counted in
 // `CALLS`, so that a run's end frees its request only after them.
 
-import { addressCall, addressCallWord, atomicSpinHint } from "velt/lang/intrinsics";
+import { addressCall, addressCallWord, atomicSpinHint, stdUsed } from "velt/lang/intrinsics";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as m from "./sched_mem";
@@ -103,10 +103,11 @@ export function lent(): bool {
  * there, as in a park: a wake that took its park word down reaches it through the run's wake, and
  * it may take a while (the loop's own work) to call `runReady()`. The stall monitor leaves it
  * alone then (sched_monitor.velt `stalled`): a rescue would take its reactor's events, which the
- * relay or the loop waits for, and move the tasks its wake was for (#4922).
+ * relay or the loop waits for, and move the tasks its wake was for (#4922). False in a program
+ * without a foreign loop, whose scheduler then never reaches `AWAY`.
  */
 export function away(w: usize): bool {
-  return AWAY.load("relaxed") !== 0 && w === t.main();
+  return stdUsed("foreignLoop") && AWAY.load("relaxed") !== 0 && w === t.main();
 }
 
 /** Is this the first thread, worker 0? */
