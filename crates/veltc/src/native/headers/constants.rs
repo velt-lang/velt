@@ -154,10 +154,11 @@ fn to_hir(v: &CConstantValue) -> Option<CValue> {
 /// A package's own headers some values were read from: `/`-separated path in it → digest.
 type HeaderDigests = BTreeMap<String, String>;
 
-/// The headers `package`'s C libraries list.
+/// The headers `package`'s C libraries are checked against: those they list, and a crate's
+/// generated one.
 fn listed(package: &GraphPackage) -> Vec<String> {
-    let libraries = package.c_libraries.values();
-    libraries.flat_map(|l| l.headers.clone()).collect()
+    let libraries = package.c_libraries.iter();
+    libraries.flat_map(|(name, l)| l.checked_headers(name)).collect()
 }
 
 /// The values of `decls` in the record of fetched `package`, by index in `decls`, and the
@@ -259,15 +260,20 @@ fn from_headers(
     target: &str,
     diags: &mut Diagnostics,
 ) -> (Vec<(usize, CConstant)>, HeaderDigests) {
-    let libraries: Vec<(&String, LibraryHeaders)> = package
+    if let Err(e) = super::generate_headers(package) {
+        diags.push(Diagnostic::error(e, decls[0].span));
+        return Default::default();
+    }
+    type Checked<'a> = (&'a String, Vec<String>, &'a [(String, String)]);
+    let checked: Vec<Checked> = package
         .c_libraries
         .iter()
-        .filter(|(_, lib)| !lib.headers.is_empty())
-        .map(|(name, lib)| {
-            let headers = lib.headers.as_slice();
-            let defines = lib.defines.as_slice();
-            (name, LibraryHeaders { headers, defines })
-        })
+        .map(|(name, lib)| (name, lib.checked_headers(name), lib.defines.as_slice()))
+        .filter(|(_, headers, _)| !headers.is_empty())
+        .collect();
+    let libraries: Vec<(&String, LibraryHeaders)> = checked
+        .iter()
+        .map(|(name, headers, defines)| (*name, LibraryHeaders { headers, defines }))
         .collect();
     if libraries.is_empty() {
         diags.push(

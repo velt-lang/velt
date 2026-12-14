@@ -830,10 +830,19 @@ Every library is a logical name in `native.c`, with one source per target:
   key adds cargo's and rustc's versions to every file under `native/`; a crate built from a path
   outside `native/` is refused, as a C include is. A release build links the crate's static
   library, which carries Rust's standard library, beside `velt_support` (whose
-  `compiler_builtins` the crate's archive has too; the linker takes each symbol once). Building a git or url package's crate runs its build scripts, so it needs
-  `VELT_NATIVE_FROM_SOURCE=1` as C sources do. Not yet: other targets than the host's need the
-  user's cargo set up for them (zig as cargo's linker is to come), and the declarations are
-  checked against the crate's own header (`headers`), not yet one generated from it.
+  `compiler_builtins` the crate's archive has too; the linker takes each symbol once). Building
+  a git or url package's crate runs its build scripts, so it needs `VELT_NATIVE_FROM_SOURCE=1`
+  as C sources do.
+- **A crate's header**: a crate that lists no `headers` is checked against one written from it.
+  cbindgen, used as a library in vpm (`crates/vpm/src/native/crate_header.rs`), writes the
+  crate's `extern "C"` functions, `#[no_mangle]` statics and `#[repr(C)]` types as C (`usize` as
+  `size_t`) into `target/velt-native/headers/<library>.h`, when the check needs it and a file of
+  the crate changed since (a key beside it), so the check is the same as for a listed header,
+  constants and structs included, and a mismatch names that file. The header is the author's,
+  never shipped: those who install the package compare the record (`c-headers.json`), as for any
+  header a registry archive doesn't carry. A crate may still list its own `headers` (a
+  hand-written one, or cbindgen with its own configuration). Not yet: other targets than the
+  host's need the user's cargo set up for them (zig as cargo's linker is to come).
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
@@ -998,8 +1007,8 @@ must not depend on code elsewhere.
   manifest, overridable by the root and at run time). A non-blocking call takes a
   `Completion<R>` that native code completes once from any thread through a small public C
   header, `velt.h` (`velt_complete`, `velt_fail`, `velt_cancelled`, `velt_alloc`).
-- **Rust crates through `declare c`** (#2187 step 7; `crate` libraries are above): a header
-  generated from the crate's `extern "C"` items for the check, the slimmed `velt_native`
+- **Rust crates through `declare c`** (#2187 step 7; `crate` libraries and their generated
+  headers are above): the slimmed `velt_native`
   (`#[repr(C)]` types and safe wrappers of velt.h's `Completion` functions), cross targets with
   zig as cargo's linker, and an off-the-shelf crate as the worked example. Called like any C
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and

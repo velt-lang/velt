@@ -113,12 +113,14 @@ pub(super) fn compare_headers(
     diags: &mut Diagnostics,
 ) {
     let ships_sources = package.c_libraries.values().any(|l| l.is_built());
+    // A crate's generated header is the author's, never shipped: the record stands for it.
     let shipped = |header: &str| {
-        package.checkout
-            || (ships_sources
-                && header
-                    .strip_prefix(vpm::manifest::C_SOURCES_DIR)
-                    .is_some_and(|rest| rest.starts_with('/')))
+        !vpm::native::crate_header::is_generated(header)
+            && (package.checkout
+                || (ships_sources
+                    && header
+                        .strip_prefix(vpm::manifest::C_SOURCES_DIR)
+                        .is_some_and(|rest| rest.starts_with('/'))))
     };
     let mut refuse = |header: &str, what: &str| {
         diags.push(
@@ -478,6 +480,45 @@ mod tests {
         assert!(
             e[0].contains("`../x.h`") && e[0].contains("is gone"),
             "{e:?}"
+        );
+    }
+
+    /// A crate's generated header is its author's, never shipped (it is under `target/`): a
+    /// fetched package without it, even a checkout, is compared by its record alone.
+    #[test]
+    fn a_crate_s_generated_header_is_not_looked_for_in_a_fetched_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let generated = vpm::native::crate_header::generated_path("own");
+        let header = root.join(&generated);
+        std::fs::create_dir_all(header.parent().unwrap()).unwrap();
+        std::fs::write(&header, "int g(void);\n").unwrap();
+        let g = decl("g", vec![]);
+        let mut record = CHeaders::default();
+        record.checked.entry(TARGET.into()).or_default().insert(
+            "own".into(),
+            library_record(
+                root,
+                std::slice::from_ref(&g),
+                &[],
+                &[(header.clone(), file_digest(&header).unwrap())],
+            ),
+        );
+        record.write(root).unwrap();
+        std::fs::remove_file(&header).unwrap();
+        let mut checkout = PackageGraph::default();
+        let added = checkout.add("md", root, BTreeMap::new());
+        added.fetched = true;
+        added.checkout = true;
+        let md = vpm::manifest::CLibraryConfig {
+            crate_dir: Some("native/md".into()),
+            ..Default::default()
+        };
+        added.c_libraries.insert("own".into(), md);
+        let listed = [generated.as_str()];
+        assert_eq!(
+            compared(&checkout.packages()[0], std::slice::from_ref(&g), &listed),
+            (vec![], true)
         );
     }
 

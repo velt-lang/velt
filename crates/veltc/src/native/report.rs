@@ -40,7 +40,9 @@ pub enum Checked {
 
 impl Checked {
     fn of(lib: &vpm::manifest::CLibraryConfig) -> Checked {
-        match (lib.unchecked, lib.headers.is_empty()) {
+        // A crate without `headers` has its generated one.
+        let none = lib.headers.is_empty() && lib.crate_dir.is_none();
+        match (lib.unchecked, none) {
             (true, _) => Checked::Unchecked,
             (false, false) => Checked::Listed,
             (false, true) => Checked::NoHeaders,
