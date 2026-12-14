@@ -465,7 +465,7 @@ mod tests {
         assert_eq!(s.sized, ["crates/velt_syntax/src/lexer.rs"]);
         // velt_fmt depends on velt_syntax: the gate's `velt fmt --check` runs with the new parser.
         assert!(s.velt_fmt);
-        assert!(!s.difftest);
+        assert!(s.own_crates.is_empty());
         assert!(!sel(&["crates/xtask/src/main.rs"]).velt_fmt);
     }
 
