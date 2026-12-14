@@ -65,14 +65,47 @@ impl FnLower<'_, '_> {
         })
     }
 
-    /// Does a member of a value of type `recv` that returns `ret` make a deeper type than its
-    /// receiver, past [`MAX_GLUE_DEPTH`]? Its result goes back as an `any`, whose glue is made for
+    /// Does a member of a value of type `recv` that returns `ret` grow its receiver's type past
+    /// [`MAX_GLUE_DEPTH`]: is `ret` deeper than `recv`, past the bound, and made again of a class
+    /// or object type `recv` is made of? Its result goes back as an `any`, whose glue is made for
     /// its type, whose members' glue is made for theirs: a method of `Box<T>` returning a
-    /// `Box<{ value: T }>` would ask for ever deeper types, and lowering never finished (#4906).
-    /// Such a member is not called from glue past the bound (`ST_UNSUPPORTED`).
+    /// `Box<{ value: T }>` (or two classes returning each other at a deeper argument) would ask
+    /// for ever deeper types, and lowering never finished (#4906). Such a member is not called
+    /// from glue past the bound (`ST_UNSUPPORTED`). A result deep once (a plain class's method
+    /// returning `number[][]…`) makes its glue and stops: it is called.
     fn grows_past_bound(&self, recv: TyId, ret: TyId) -> bool {
         let deep = self.type_depth(ret, 0);
-        deep > MAX_GLUE_DEPTH && deep > self.type_depth(recv, 0)
+        if deep <= MAX_GLUE_DEPTH || deep <= self.type_depth(recv, 0) {
+            return false;
+        }
+        let mut own = vec![];
+        self.adt_defs(recv, 0, &mut |d| own.push(d));
+        let mut again = false;
+        self.adt_defs(ret, 0, &mut |d| again |= own.contains(&d));
+        again
+    }
+
+    /// Each class, struct, object type and union `t` is made of, to [`MAX_GLUE_DEPTH`] levels.
+    fn adt_defs(&self, t: TyId, d: u32, f: &mut dyn FnMut(DefId)) {
+        if d > MAX_GLUE_DEPTH {
+            return;
+        }
+        if let TyKind::Adt(def, _) = self.cx.kind(t) {
+            f(def);
+        }
+        for p in self.type_parts(t) {
+            self.adt_defs(p, d + 1, f);
+        }
+    }
+
+    /// The types `t` is made of directly: type arguments, elements and payloads.
+    fn type_parts(&self, t: TyId) -> Vec<TyId> {
+        match self.cx.kind(t) {
+            TyKind::Adt(_, a) | TyKind::Tuple(a) => a,
+            TyKind::Array(e) | TyKind::Option(e, _) => vec![e],
+            TyKind::Map(k, v) | TyKind::Promise(k, v) => vec![k, v],
+            _ => vec![],
+        }
     }
 
     /// How deeply `t` nests types (through type arguments, elements and payloads), counted up
@@ -81,14 +114,8 @@ impl FnLower<'_, '_> {
         if d > MAX_GLUE_DEPTH {
             return d;
         }
-        let parts = match self.cx.kind(t) {
-            TyKind::Adt(_, a) | TyKind::Tuple(a) => a,
-            TyKind::Array(e) | TyKind::Option(e, _) => vec![e],
-            TyKind::Map(k, v) | TyKind::Promise(k, v) => vec![k, v],
-            _ => vec![],
-        };
         let mut most = d;
-        for p in parts {
+        for p in self.type_parts(t) {
             most = most.max(self.type_depth(p, d + 1));
             if most > MAX_GLUE_DEPTH {
                 break;

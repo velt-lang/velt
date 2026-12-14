@@ -26,3 +26,24 @@ while (typeof inner == "object") {
   levels++;
 }
 console.log(levels, inner, JSON.stringify(deep).length);
+
+class Ping {
+  constructor(value) {
+    this.value = value;
+  }
+  pong() {
+    return new Pong({ value: this.value });
+  }
+}
+
+class Pong {
+  constructor(value) {
+    this.value = value;
+  }
+  ping() {
+    return new Ping({ value: this.value });
+  }
+}
+
+const ball = new Ping(2);
+console.log(ball.pong().ping().pong().value.value.value.value);
