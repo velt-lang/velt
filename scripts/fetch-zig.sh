@@ -41,7 +41,8 @@ if [ ! -f "$dir/$top/$exe" ]; then
         exit 1
     fi
     if [ "$ext" = zip ]; then
-        unzip -q "$tmp/zig.zip" -d "$tmp"
+        # Windows' own tar reads zip; Git Bash has GNU's, and not always unzip.
+        "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -m "$tmp/zig.zip")" -C "$(cygpath -m "$tmp")"
     else
         tar -xJf "$tmp/zig.tar.xz" -C "$tmp"
     fi
