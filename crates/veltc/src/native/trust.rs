@@ -107,7 +107,7 @@ pub(super) fn check(
         let trust = trust_of(m, sm, graph);
         let found = unsafe_sites::find(&m.ast);
         if let Trust::Trusted = trust {
-            lint(&found.sites, &sm.get(m.file).src, diags);
+            lint(&found.sites, sm.get(m.file).text(), diags);
             trusted.push((m.file, found.sites));
             continue;
         }
