@@ -1,0 +1,115 @@
+// The event loop: a window's events, on the window's thread (the body `App.run` runs there). A
+// click or Space on the focused button calls its handler; an async handler is awaited right there,
+// so what it does after an await runs on the same thread, and the events that came meanwhile wait
+// in order. After each event the effects run, and a frame is laid out when the tree changed.
+
+import { Event, Key, Window } from "gui";
+import { clickable, hit, layout } from "./layout";
+import { effect, flush } from "./signal";
+import { Widget, takeDirty } from "./widget";
+
+/** What the loop did. */
+export type Stats = {
+  events: i64;
+  clicks: i64;
+  frames: i64;
+  effects: i64;
+  /** Microseconds of the last frame: the handler's effects and the layout. */
+  lastFrameUs: f64;
+  /** The longest frame, in microseconds. */
+  maxFrameUs: f64;
+};
+
+/** A tree in a window. */
+export class Ui {
+  root: Widget;
+  #win: Window;
+  #focus: i64 = -1;
+  stats: Stats = { events: 0, clicks: 0, frames: 0, effects: 0, lastFrameUs: 0, maxFrameUs: 0 };
+
+  constructor(win: Window, view: () => Widget, title: (() => string) | null) {
+    this.#win = win;
+    this.root = view();
+    if (title !== null) {
+      const t = title;
+      effect(() => {
+        win.setTitle(t());
+      });
+    }
+    this.frame(performance.now());
+  }
+
+  #frame(started: f64): void {
+    this.stats.effects += flush();
+    if (takeDirty()) {
+      layout(this.root, 0, 0);
+      this.stats.frames += 1;
+    }
+    const us = (performance.now() - started) * 1000;
+    this.stats.lastFrameUs = us;
+    this.stats.maxFrameUs = Math.max(this.stats.maxFrameUs, us);
+  }
+
+  frame(started: f64): void {
+    this.#frame(started);
+  }
+
+  /** Calls `w`'s handler, awaiting it when it is async, then lays out a frame. */
+  async click(w: Widget): Promise<void> {
+    const started = performance.now();
+    this.stats.clicks += 1;
+    const h = w.onClick;
+    if (h !== null) {
+      const r = h();
+      if (r instanceof Promise) {
+        await r;
+      }
+    }
+    this.#frame(started);
+  }
+
+  /** Handles one event; false when the loop should end (Escape, the close button). */
+  async dispatch(e: Event): Promise<bool> {
+    this.stats.events += 1;
+    if (e.kind === "close") {
+      return false;
+    }
+    if (e.kind === "key" && e.pressed) {
+      if (e.key === Key.Escape) {
+        return false;
+      }
+      const all: Widget[] = [];
+      clickable(this.root, all);
+      if (e.key === Key.Tab && all.length > 0) {
+        this.#focus = (this.#focus + 1) % all.length;
+      } else if ((e.key === Key.Space || e.key === Key.Enter) && this.#focus >= 0) {
+        if (this.#focus < all.length) {
+          await this.click(all[this.#focus]);
+        }
+      }
+    } else if (e.kind === "mouseButton" && e.pressed && e.button === 0) {
+      const w = hit(this.root, e.x, e.y);
+      if (w !== null) {
+        await this.click(w);
+      }
+    }
+    return true;
+  }
+
+  /** Runs until Escape or the close button; then closes the window. */
+  async run(): Promise<Stats> {
+    for (;;) {
+      const e = await this.#win.next();
+      if (e === null || !(await this.dispatch(e))) {
+        break;
+      }
+    }
+    this.#win.close();
+    return this.stats;
+  }
+}
+
+/** `view()` in `win`, its title kept as `title()` says. */
+export function mount(win: Window, view: () => Widget, title: (() => string) | null = null): Ui {
+  return new Ui(win, view, title);
+}

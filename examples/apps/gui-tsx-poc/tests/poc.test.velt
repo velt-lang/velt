@@ -1,0 +1,111 @@
+// The proof of concept under Xvfb (the test harness starts one): key presses from the X server,
+// clicks given to the loop as events (the hit test), the async handler's thread, and which
+// widgets an update touches.
+import { App } from "gui";
+import { Ui, Widget, effectRuns, mount, signal, widgetsMade } from "ui";
+import { isFirstThread } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { Counter } from "../src/counter";
+import { TodoList } from "../src/todo";
+
+// X keysyms.
+const XK_TAB: i32 = 0xff09;
+const XK_SPACE: i32 = 0x20;
+const XK_ESCAPE: i32 = 0xff1b;
+
+/** The first widget in tree order whose text is `text`. */
+function find(w: Widget, text: string): Widget | null {
+  if (w.text === text) {
+    return w;
+  }
+  for (const c of w.children) {
+    const f = find(c, text);
+    if (f !== null) {
+      return f;
+    }
+  }
+  return null;
+}
+
+/** A left click in the middle of `w`, as the window would report it. */
+async function clickOn(ui: Ui, w: Widget | null): Promise<void> {
+  expect(w !== null).toBe(true);
+  const x = w!.x + w!.w / 2;
+  const y = w!.y + w!.h / 2;
+  await ui.dispatch({ kind: "mouseButton", button: 0, pressed: true, mods: 0, x: x, y: y });
+}
+
+describe("gui-tsx-poc", () => {
+  it(
+    "counts with keys from the X server, and the async handler goes on on the first thread",
+    async () => {
+      const seen = await App.run(async (app) => {
+        const win = app.openWindow({ title: "Counter", width: 320, height: 120 });
+        const count = signal<i64>(0);
+        // Bound first: two closures capturing `count` as arguments of one call are refused (POC.md,
+        // Q1 #7).
+        const view = () => <Counter count={count} />;
+        const title = () => `Count: ${count.get()}`;
+        const ui = mount(win, view, title);
+        // Tab to "+", two presses; Tab to "-", one; Tab to "+10 later", one; Escape.
+        for (const k of [
+          XK_TAB,
+          XK_SPACE,
+          XK_SPACE,
+          XK_TAB,
+          XK_SPACE,
+          XK_TAB,
+          XK_SPACE,
+          XK_ESCAPE,
+        ]) {
+          expect(win.sendKeyForTest(k, true)).toBe(true);
+        }
+        const before = win.title;
+        const stats = await ui.run();
+        return `${ui.root.dump()} | title before the run: ${before} | clicks ${stats.clicks} | body on first thread: ${isFirstThread()}`;
+      });
+      expect(seen).toBe(
+        "column[text(Count: 11) row[button(+) button(-) button(+10 later)] text(after awaits, first thread: true, read true)] | title before the run: Count: 0 | clicks 4 | body on first thread: true",
+      );
+    },
+  );
+
+  it("keeps the window title on the count", async () => {
+    const seen = await App.run(async (app) => {
+      const win = app.openWindow({ title: "Counter" });
+      const count = signal<i64>(5);
+      // Bound first: two closures capturing `count` as arguments of one call are refused (POC.md,
+      // Q1 #7).
+      const view = () => <Counter count={count} />;
+      const title = () => `Count: ${count.get()}`;
+      const ui = mount(win, view, title);
+      await clickOn(ui, find(ui.root, "+"));
+      await clickOn(ui, find(ui.root, "+"));
+      const shown = win.title;
+      win.close();
+      return shown;
+    });
+    expect(seen).toBe("Count: 7");
+  });
+
+  it("adds and removes keyed rows, keeping the rows that stay", async () => {
+    const seen = await App.run(async (app) => {
+      const win = app.openWindow({ title: "List", width: 320, height: 480 });
+      const ui = mount(win, () => <TodoList items={3} />);
+      const made = widgetsMade();
+      const second = find(ui.root, "item 2");
+      const third = find(ui.root, "item 3");
+      await clickOn(ui, find(ui.root, "add"));
+      const runs = effectRuns();
+      // The second row's remove button: rows are laid out in order, so it is the second one.
+      const rows = ui.root.children[1].children;
+      await clickOn(ui, rows[1].children[1]);
+      const after = ui.root.children[1].children;
+      win.close();
+      return `${ui.root.children[0].dump()} | rows ${after.map((r) => r.children[0].text).join(",")} | new widgets ${widgetsMade() - made} | effects for the removal ${effectRuns() - runs} | item 3 kept: ${find(ui.root, "item 3") === third} | item 2 gone: ${find(ui.root, "item 2") === null && second !== null}`;
+    });
+    expect(seen).toBe(
+      "row[button(add) text(3 items)] | rows item 1,item 3,item 4 | new widgets 1 | effects for the removal 2 | item 3 kept: true | item 2 gone: true",
+    );
+  });
+});
