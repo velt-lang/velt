@@ -112,7 +112,10 @@ pub(super) fn share_borrowed_captures(uses: &mut ArgUses) -> Vec<(usize, usize, 
 /// signal's `get()` records the read). The callee may run the closures in any order and keep
 /// them, as JS's would, and each sees the one object: their uses are shared, so the object is
 /// counted (no `noalias`). A closure that reassigns or takes over the variable keeps the conflict
-/// (`modifies_capture`, after the call is checked). The captures: (closure, variable).
+/// (`modifies_capture`, after the call is checked). Only closures passed as the arguments
+/// themselves: a variable also used while an argument is evaluated (a closure given to the
+/// receiver's own call, `p.then(() => log.push(1)).then(() => log.push(2))`) is left to the
+/// other rules. The captures: (closure, variable).
 pub(super) fn share_object_captures(
     uses: &mut ArgUses,
     by_reference: impl Fn(LocalId) -> bool,
@@ -123,8 +126,8 @@ pub(super) fn share_object_captures(
             && u.place.proj.is_empty()
     };
     let mut roots: Vec<LocalId> = vec![];
-    for (direct, nested) in uses.iter() {
-        for u in direct.iter().chain(nested) {
+    for (direct, _) in uses.iter() {
+        for u in direct {
             if let Some((_, outer)) = u.capture {
                 if whole(u, outer) && by_reference(outer) && !roots.contains(&outer) {
                     roots.push(outer);
@@ -138,12 +141,9 @@ pub(super) fn share_object_captures(
         let mut args = 0;
         let mut only_captures = true;
         for (direct, nested) in uses.iter() {
+            only_captures &= !nested.iter().any(|u| u.place.overlaps(&place));
             let mut here = false;
-            for u in direct
-                .iter()
-                .chain(nested)
-                .filter(|u| u.place.overlaps(&place))
-            {
+            for u in direct.iter().filter(|u| u.place.overlaps(&place)) {
                 here = true;
                 only_captures &= whole(u, root);
             }
@@ -152,14 +152,12 @@ pub(super) fn share_object_captures(
         if !only_captures || args < 2 {
             continue;
         }
-        for (direct, nested) in uses.iter_mut() {
-            for u in direct.iter_mut().chain(nested.iter_mut()) {
-                if u.place.overlaps(&place) {
-                    u.access = Access::Shared;
-                    if let Some(cap) = u.capture {
-                        if !out.contains(&cap) {
-                            out.push(cap);
-                        }
+        for (direct, _) in uses.iter_mut() {
+            for u in direct.iter_mut().filter(|u| u.place.overlaps(&place)) {
+                u.access = Access::Shared;
+                if let Some(cap) = u.capture {
+                    if !out.contains(&cap) {
+                        out.push(cap);
                     }
                 }
             }
