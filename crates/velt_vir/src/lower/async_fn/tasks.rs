@@ -234,12 +234,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.call_rt(Rt::RaceOk, args, Some(Place::local(d)));
         } else {
             let mut args = vec![futs, n, size];
-            // The executor in Velt's race drops the winner it holds when it is dropped in its
-            // reaction step (sched_race.velt `raceDrop`, #4229); the runtime's takes no drop.
-            if self.std_sched() {
-                if let Some(drop) = self.result_drop_fn(elem) {
-                    args.push(drop);
-                }
+            // The race drops the winner it holds when it is dropped in its reaction step
+            // (sched_race.velt `raceDrop`, #4229).
+            if let Some(drop) = self.result_drop_fn(elem) {
+                args.push(drop);
             }
             self.call_rt(Rt::Race, args, Some(Place::local(d)));
         }

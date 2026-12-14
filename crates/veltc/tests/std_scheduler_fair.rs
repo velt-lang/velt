@@ -6,7 +6,7 @@
 //! writes a backlog that sits in the socket buffers, a ping connects only after it, the server
 //! waits until the ping's bytes are readable, and records whether the ping was answered before its
 //! drain reached the end of the backlog (without a budget the drain reads it all in one go). The accept loop's test queues connections before
-//! the server accepts any. Built with `VELT_SCHEDULER=std`, run with `VELT_THREADS=4`.
+//! the server accepts any. Run with `VELT_THREADS=4`.
 
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` and run with 4 workers: its stdout and stderr.
+/// `src` built and run with 4 workers: its stdout and stderr.
 fn run_std(name: &str, src: &str) -> String {
     let dir = test_dir::TestDir::new();
     let file = dir.path().join(format!("{name}.velt"));
@@ -33,7 +33,6 @@ fn run_std(name: &str, src: &str) -> String {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -43,7 +42,6 @@ fn run_std(name: &str, src: &str) -> String {
     );
     let mut child = command(&exe)
         .env("VELT_THREADS", "4")
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

@@ -1,6 +1,6 @@
 //! The executor in Velt's task ids and its refusal inside a `read` callback (#2649 P2c part 1,
 //! P2d): the golden `lang/rwlock_read_tasks_stop` and a cross-task `new Promise`, which no golden
-//! run checks under `VELT_SCHEDULER=std` yet. Each program is built with `VELT_SCHEDULER=std` and
+//! run checks yet. Each program is built and
 //! run with one worker and with the default count.
 
 use no_window::command;
@@ -8,7 +8,7 @@ use no_window::command;
 mod no_window;
 mod test_dir;
 
-/// Whether a `VELT_SCHEDULER=std` program builds here (std_scheduler.rs `std_builds_here`).
+/// Whether a program builds here (std_scheduler.rs `std_builds_here`).
 fn std_builds_here() -> bool {
     cfg!(unix)
 }
@@ -20,7 +20,7 @@ struct Run {
     err: String,
 }
 
-/// `src` built with `VELT_SCHEDULER=std`, run with one worker and with the default count: each
+/// `src` built, run with one worker and with the default count: each
 /// run, labelled.
 fn runs(name: &str, src: &str) -> Vec<(String, Run)> {
     let dir = test_dir::TestDir::new();
@@ -35,7 +35,6 @@ fn runs(name: &str, src: &str) -> Vec<(String, Run)> {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -46,7 +45,6 @@ fn runs(name: &str, src: &str) -> Vec<(String, Run)> {
     let mut out = vec![];
     for threads in [Some("1"), None] {
         let mut run = command(&exe);
-        run.env_remove("VELT_SCHEDULER");
         match threads {
             Some(t) => run.env("VELT_THREADS", t),
             None => run.env_remove("VELT_THREADS"),

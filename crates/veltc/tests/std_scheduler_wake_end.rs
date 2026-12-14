@@ -38,7 +38,6 @@ fn start(exe: &Path) -> Child {
     command(exe)
         .env("VELT_THREADS", "8")
         .env("VELT_RC_STATS", "1")
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

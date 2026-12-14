@@ -8,7 +8,6 @@ use velt_sema::hir::{PassMode, TyId, TyKind};
 
 use super::{Glue, SLOT_CLONE};
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -364,34 +363,18 @@ impl FnLower<'_, '_> {
         // The executor in Velt shares its nodes with a hub in Velt (sched_share.velt, #2854), and
         // a program that runs nothing on the executor shares with the off-task hub
         // (share_off.velt, #2196 J); both call the share glue with `statePoll`'s signature.
-        let std = self.std_sched();
-        let share = match (self.cx.needs_drop(slot), std) {
-            (true, false) => cfunc(self.cx.func(Work::Glue(Glue::ShareSlot, slot))),
-            (true, true) => cfunc(self.cx.func(Work::Glue(Glue::SharePoll, slot))),
-            (false, _) => cint(0, Ty::Ptr),
+        let share = match self.cx.needs_drop(slot) {
+            true => cfunc(self.cx.func(Work::Glue(Glue::SharePoll, slot))),
+            false => cint(0, Ty::Ptr),
         };
         let drop = self
             .result_drop_fn(slot)
             .unwrap_or_else(|| cint(0, Ty::Ptr));
         let out = self.temp(Ty::Ptr);
-        if std {
-            return self.sched_share(f, size as u64, share, drop, out);
-        }
-        let args = vec![f, cint(size as i128, Ty::U64), share, drop];
-        self.call_rt(Rt::FutShare, args, Some(Place::local(out)));
-        Operand::Copy(Place::local(out))
+        self.sched_share(f, size as u64, share, drop, out)
     }
 
-    /// `Glue::ShareSlot`: another reference to the value at `src`, written to `dst`.
-    pub(super) fn share_slot_body(&mut self, src: vir::Local, dst: vir::Local, ty: TyId) {
-        self.cx.note_share(ty);
-        let s = self.deref_param(src, ty);
-        let d = self.deref_param(dst, ty);
-        self.share_into(s, d, ty);
-        self.terminate(Terminator::Return(unit()));
-    }
-
-    /// `Glue::SharePoll`: `share_slot_body`, returning 1.
+    /// `Glue::SharePoll`: another reference to the value at `src`, written to `dst`; 1.
     pub(super) fn share_poll_body(&mut self, src: vir::Local, dst: vir::Local, ty: TyId) {
         self.cx.note_share(ty);
         let s = self.deref_param(src, ty);

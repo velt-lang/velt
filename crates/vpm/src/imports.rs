@@ -35,15 +35,14 @@ pub const CONDITIONS: &[&str] = &[
     "native", "darwin", "linux", "win32", "x64", "arm64", "wasm", "wasi", "js", DEFAULT,
 ];
 
-/// The condition of a native build compiled with the executor in Velt (`VELT_SCHEDULER=std`,
-/// #2649): only the standard library's map names it (its sockets on the Velt reactor in place of
-/// the runtime's), and the loader adds it ([`with_std_scheduler`]). Not a platform: what the
-/// compiler was asked to schedule with.
+/// The condition of a native build, whose tasks the executor in Velt runs (#2649): only the
+/// standard library's map names it (its sockets on the Velt reactor), and the loader adds it
+/// ([`with_std_scheduler`]). Not a platform.
 pub const STD_SCHEDULER: &str = "std-scheduler";
 
-/// `conditions` of a native build, with [`STD_SCHEDULER`] before [`DEFAULT`] when `on`.
-pub fn with_std_scheduler(mut conditions: Vec<String>, on: bool) -> Vec<String> {
-    if on && conditions.iter().any(|c| c == "native") {
+/// `conditions` with [`STD_SCHEDULER`] before [`DEFAULT`] when they are a native build's.
+pub fn with_std_scheduler(mut conditions: Vec<String>) -> Vec<String> {
+    if conditions.iter().any(|c| c == "native") {
         let at = conditions.len().saturating_sub(1);
         conditions.insert(at, STD_SCHEDULER.to_string());
     }
@@ -280,15 +279,13 @@ mod tests {
     fn the_std_scheduler_condition_is_std_only_and_native_only() {
         let native = conditions("aarch64-apple-darwin", None);
         assert_eq!(
-            with_std_scheduler(native.clone(), true),
+            with_std_scheduler(native),
             ["native", "darwin", "arm64", STD_SCHEDULER, "default"]
         );
-        assert_eq!(
-            with_std_scheduler(native, false),
-            ["native", "darwin", "arm64", "default"]
-        );
         let js = conditions("wasm32-unknown-unknown", None);
-        assert_eq!(with_std_scheduler(js.clone(), true), js);
+        assert_eq!(with_std_scheduler(js.clone()), js);
+        let wasi = conditions("wasm32-wasip1", None);
+        assert_eq!(with_std_scheduler(wasi.clone()), wasi);
         assert!(check_condition(STD_SCHEDULER, false).is_ok());
         assert!(check_condition(STD_SCHEDULER, true).is_err());
         assert!(check_host_condition(STD_SCHEDULER).is_err());

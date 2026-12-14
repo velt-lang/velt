@@ -1,9 +1,9 @@
-//! What std_scheduler_workers and std_scheduler_workers_net share: a program built with
-//! `VELT_SCHEDULER=std` and run with some workers.
+//! What std_scheduler_workers and std_scheduler_workers_net share: a program built
+//! and run with some workers.
 
 use std::path::Path;
 
-/// `src` built with `VELT_SCHEDULER=std`, run with `threads` workers: its exit code and stdout.
+/// `src` built, run with `threads` workers: its exit code and stdout.
 #[allow(dead_code)] // std_scheduler_workers_net uses only `build_and_run_with`
 pub fn build_and_run(dir: &Path, name: &str, src: &str, threads: &str) -> (i32, String) {
     build_and_run_with(dir, name, src, threads, &[])
@@ -29,7 +29,6 @@ pub fn build_and_run_with(
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -39,7 +38,6 @@ pub fn build_and_run_with(
     );
     let o = super::no_window::command(&exe)
         .env("VELT_THREADS", threads)
-        .env_remove("VELT_SCHEDULER")
         .envs(env.iter().copied())
         .output()
         .unwrap();
@@ -137,8 +135,7 @@ pub fn contended_runs_spun(
     let mut lost = Vec::new();
     for run in 0..if linux { 40 } else { 10 } {
         let mut cmd = super::no_window::command(&exe);
-        cmd.env("VELT_THREADS", threads)
-            .env_remove("VELT_SCHEDULER");
+        cmd.env("VELT_THREADS", threads);
         pin_child(&mut cmd);
         let o = cmd.output().unwrap();
         let out = String::from_utf8_lossy(&o.stdout);

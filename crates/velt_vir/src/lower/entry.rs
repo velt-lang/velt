@@ -196,19 +196,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.finish("_Gsync_main_root".into(), vec![Ty::Ptr, Ty::Ptr], Ty::U32)
     }
 
-    /// The root task `poll` with its state in `s` (unpolled): natively `velt_rt_block_on`, and
+    /// The root task `poll` with its state in `s` (unpolled): natively `schedBlockOn`, and
     /// the state's address (the code after it follows); on a JS host `velt_rt_host_main`, and
     /// `None` (the turns run the code after it, `MainFinish`; module docs).
     fn run_root(&mut self, poll: Operand, s: vir::Local) -> Option<Operand> {
         let a = self.addr(Place::local(s));
         let js_host = super::host::js_host(&self.cx.target);
-        if self.std_sched() && !js_host {
+        if !js_host {
             self.foreign_root(&a);
             self.sched_block_on(poll, a.clone());
-            return Some(a);
-        }
-        if !js_host {
-            self.call_rt(Rt::BlockOn, vec![poll, a.clone()], None);
             return Some(a);
         }
         let (size, align) = self.cx.size_align(self.locals[s.0 as usize].ty);

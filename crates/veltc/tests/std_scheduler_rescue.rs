@@ -27,7 +27,7 @@ fn has_threads() -> bool {
 /// The runs of each program and worker count: the hand-over races worker 0's operations.
 const RUNS: usize = 20;
 
-/// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.
+/// `src` built in `dir`: the executable.
 fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
     build_std_with(dir, name, src, None)
 }
@@ -58,7 +58,6 @@ fn build_std_with(dir: &Path, name: &str, src: &str, std: Option<&Path>) -> Path
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -104,7 +103,6 @@ fn run_with(exe: &Path, threads: &str, env: &[(&str, &str)]) -> Run {
         c.env("VELT_RESCUE", r);
     }
     let mut child = c
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
