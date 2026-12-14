@@ -296,14 +296,15 @@ fn a_growing_result_called_through_any_is_a_warning() {
     assert_eq!(any_growth_warnings(&other), Vec::<String>::new());
 }
 
-/// A call by a computed key may call any member; an inherited method grows its subclass's
+/// A call by a computed key reads the member through `any` and calls the value: glue calls no
+/// method by it, so it is no warning (#4954 review). An inherited method grows its subclass's
 /// receiver as well.
 #[test]
-fn a_growing_result_by_a_computed_key_or_inherited_is_a_warning() {
+fn a_growing_result_by_a_computed_key_is_none_and_inherited_is_a_warning() {
     let computed = format!(
         "{BOX}const held: any = new Box(1);\nconst k = \"wr\" + \"ap\";\nconsole.log(held[k]());"
     );
-    assert_eq!(any_growth_warnings(&computed).len(), 1);
+    assert_eq!(any_growth_warnings(&computed), Vec::<String>::new());
     let inherited = format!(
         "{BOX}class Sub<T> extends Box<T> {{
            constructor(v: T) {{ super(v); }}
@@ -412,4 +413,42 @@ fn a_growing_call_closed_through_any_is_reported() {
          }
          console.log(f<number>(1, 3));",
     );
+}
+
+/// Glue calls the methods the program calls through `any` by name: a call by a computed key
+/// (`o[key]()`, known or not) reads the member and calls the value, which calls no method from
+/// glue, so `m` is no edge and the program builds as Node runs it (#4954 review). A call of `m`
+/// by name anywhere is.
+#[test]
+fn only_calls_by_name_reach_a_member_from_glue() {
+    let shape = |call: &str| {
+        format!(
+            "class Box<T> {{
+               v: T;
+               constructor(v: T) {{ this.v = v; }}
+               m(n: number): number {{ return n == 0 ? 0 : f<T[]>([this.v], n - 1) + 1; }}
+             }}
+             function f<U>(x: U, n: number): number {{
+               const a: any = new Box(x);
+               return a.v === undefined ? 0 : n;
+             }}
+             {call}
+             console.log(f<number>(1, 3));"
+        )
+    };
+    ok_src(&shape(
+        "const o: any = { k(): number { return 5; } };
+         const key = \"k\";
+         console.log(o[key]());",
+    ));
+    ok_src(&shape(
+        "function callBy(o: any, key: string): any { return o[key](); }
+         const o: any = { k(): number { return 5; } };
+         console.log(callBy(o, \"k\"));",
+    ));
+    let e = err_src(&shape(
+        "const o: any = { m(n: number): number { return n; } };
+         console.log(o.m(2));",
+    ));
+    assert!(e.contains("(`Box.m` is called through `any`"), "{e}");
 }

@@ -1,7 +1,7 @@
 //! The members glue calls (#4948), as edges of [`super`]'s expansion graph. A value made `any`
-//! has glue made for its type: its getters, and the methods the program calls through `any` (any
-//! of them with a computed key, `o[k]()`), get code of their own, instantiated at the type's
-//! arguments. A call through `any` gives its result back as an `any`, so the glue of the result's
+//! has glue made for its type: its getters, and the methods the program calls through `any` by
+//! name, get code of their own, instantiated at the type's arguments. A call by a computed key
+//! (`o[k]()`) reads the member and calls the value: it calls no method from glue. A call through `any` gives its result back as an `any`, so the glue of the result's
 //! type (and of the classes inside it, which reads through `any` reach) is made too.
 //!
 //! Two kinds of edges come of it ([`super::Kind`]). A generic function that makes an `any` of a
@@ -28,7 +28,8 @@ use crate::types::children;
 const MAX_DEPTH: u32 = 16;
 
 /// The members glue calls: every getter, and the methods with the names the program calls
-/// through `any` (all of them with a computed key).
+/// through `any` (all of them for a call whose key is not a literal, which lowering takes as
+/// every name).
 pub(super) struct Reach {
     names: FxHashSet<String>,
     all: bool,
@@ -38,8 +39,12 @@ impl Reach {
     /// What glue calls, when the program uses members of an `any` (else glue calls none).
     pub(super) fn of(cx: &Ctx) -> Option<Reach> {
         cx.any.filter(|a| a.members)?;
-        let names = cx.method_facts.call_names.iter().cloned().collect();
-        let all = cx.method_facts.computed_calls();
+        // The keys lowering notes for the calls through `any` (`any_call_op`), not every read by
+        // a computed key: such a read calls no method from glue (#4954 review).
+        let facts = &cx.method_facts;
+        let names = facts.call_names.iter().chain(&facts.glue_keys);
+        let names = names.cloned().collect();
+        let all = facts.computed_glue;
         Some(Reach { names, all })
     }
 
