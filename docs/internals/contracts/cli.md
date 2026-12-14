@@ -1,5 +1,9 @@
 # `velt` CLI — CONTRACT
 
+`velt` is written in Velt (`packages/velt-cli`, with the package manager in `packages/vpm`). Compiler
+commands are the Rust program `veltc` beside it, which `velt` becomes; how the two work together is in
+[install-record.md](install-record.md).
+
 ```
 velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
 velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
@@ -442,7 +446,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `$VELT_INSTALL_BASE_URL/releases/download/v<version>/` (https, redirects followed) and checks
   it against `<prefix>/lib/targets/PACKS.sha256` (written by the release workflow), or, when the
   toolchain lists no hash for it, against the release's `SHA256SUMS` (fetched first), checked
-  against `SHA256SUMS.sig` with the release keys (`velt_toolchain::signature`: a signature by
+  against `SHA256SUMS.sig` with the release keys (`packages/vpm/src/toolchain/signature.velt`: a signature by
   the signing key or the backup key passes; `$VELT_INSTALL_PUBLIC_KEY`, one or more hex keys
   separated by commas, replaces them); an unsigned release or a signature
   that does not match fails. It unpacks only regular files under `<triple>/` and installs the
@@ -662,27 +666,27 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   no library yet, a link that fails or a library that doesn't open: every module is a miss, and
   `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``. On Windows the
   library is a DLL that imports from `velt.exe` by name, which exports what it takes (#4281).
-- The launcher (crates/velt_launcher, binary `velt-launcher`, installed as
+- The launcher (`packages/velt-launcher`, binary `velt-launcher`, installed as
   `<root>/bin/velt[.exe]`; `<root>` is the launcher's grandparent directory, else it exits 1).
   A first argument `+<toolchain>` is removed and selects that toolchain (reason `+<toolchain>`);
   a toolchain's own `velt` given one exits 1 saying it is the launcher's. For every command but
   `toolchain` it selects `+<toolchain>`, else `$VELT_TOOLCHAIN` (both: a full version is that
   version, a `[a-z]…` name a link, anything else a requirement read like a pin),
   else the `velt` requirement of the nearest `package.velt` above the cwd
-  (`velt_toolchain::pin::find_pin`; a manifest that does not parse counts as no pin): the
+  (`findPin` of `vpm`; a manifest that does not parse counts as no pin): the
   version the `velt` field of the `velt.lock.json` beside it records, as an exact toolchain
   (reason `velt.lock.json, with velt: "<req>" in <manifest>:<line>`), when the requirement
-  accepts it and the command is not `update` (`velt_toolchain::pin::locked_version`; a missing
+  accepts it and the command is not `update` (`lockedVersion`; a missing
   or unreadable lock or field counts as none); else the requirement, else
   `<root>/default`; none → exit 1 naming `velt toolchain install`. A requirement selects the
   newest installed version it accepts (`<root>/toolchains/<v>/` with a `bin/velt`). When none
   is installed: with `$VELT_TOOLCHAIN_AUTO_INSTALL` `0`/`false`/`no`/`off`, exit 1 naming
   `velt toolchain install <requirement or version>`; else an exact version, or the newest
   release of the signed index `$VELT_INSTALL_BASE_URL/releases/download/index/releases.json`
-  (`velt_toolchain::release`: format 1, checked against `releases.json.sig` with the release
+  (`release_index.velt`: format 1, checked against `releases.json.sig` with the release
   key) that the requirement accepts and that is not yanked (an exact requirement may name a
   yanked one; none → exit 1 listing the published versions that are not yanked), is installed
-  (`velt_toolchain::release::install_toolchain`: `SHA256SUMS` then
+  (`installToolchain`: `SHA256SUMS` then
   `velt-<v>-<host>.tar.gz` of `releases/download/v<v>/`, checked, unpacked under
   `velt-<v>-<host>/`, swapped into place) after `velt: installing velt <v> (<reason>) from <base>`
   on stderr. It then runs `<prefix>/bin/velt` with the same arguments (Unix: `exec`; Windows:
@@ -696,24 +700,24 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   saying it is the launcher's. After installing a version (on first use or `velt toolchain
   install`), the launcher runs that toolchain's `velt target add <triple>`, once per pack and with
   its stdout sent to stderr, for the target packs of the newest installed older version of the
-  same `major.minor` (`velt_toolchain::layout::predecessor`, `installed_target_packs`:
+  same `major.minor` (`predecessor`, `installedTargetPacks`:
   `lib/targets/<triple>/kit.stamp` whose name is `[a-z0-9_.-]+` not starting with `-` or `.`,
   the host's excluded), after `velt: adding the target packs velt <old> had to velt <new>: …` on
   stderr; the packs that fail are named in a warning with `velt +<new> target add …`, and the
   install succeeds. Before running a release version, the launcher prints `velt: <notice>` on
   stderr when the index it last fetched (`<root>/index-cache.json`, written by every verified
-  fetch; `velt_toolchain::release::notice_for`) marks that version yanked or gives it an
+  fetch; `noticeFor`) marks that version yanked or gives it an
   `advisory` (`security: true`: "has a security problem", also when it is yanked, the advisory
   after the yank reason), naming the newest release of the same minor with neither and ``
   (`velt update` in a package pinned to it, or `velt toolchain install <v>`) ``; at most once a
   day per version (`<root>/notices/<version>`). Yank reasons and advisories are printed through
-  `velt_toolchain::release::display_text` (here and in `list --available`): control characters
+  `displayText` (here and in `list --available`): control characters
   and bidi overrides (U+202A–202E, U+2066–2069) become `?`, line breaks and tabs a space, cut at
   200 characters with `…`. For `update` in a pinned package (the package's `velt` field, not
   `+<req>` or `$VELT_TOOLCHAIN`) it first takes the newest published version the requirement
   accepts from the index, installing it, unless an installed version it accepts is as new or
   newer (an unreachable index: a note, then as usual). `velt toolchain`
-  (`crates/velt_launcher/src/commands.rs`): `list` prints a
+  (`packages/velt-launcher/src/commands/`): `list` prints a
   line per installed version (newest first) then per link (`<name> -> <prefix>`), each after two
   marker columns (`*` default, `>` selected here); `--available` prints the index's versions,
   newest first, `  (installed)` after installed ones and `  (yanked: <why>)` after yanked ones.
@@ -722,7 +726,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   ``velt: a newer velt launcher (<v>) is available (this one is <own>): run `velt toolchain
   self-update` `` on stderr when its `launcher` is newer than the running launcher. `install
   --from <file> [--unverified] [--default]`
-  (`velt_toolchain::release::install_toolchain_from_file`): `<file>` must be named
+  (`installFromFile`): `<file>` must be named
   `velt-<semver>-<host>.tar.gz`; unless `--unverified` (a warning on stderr), `SHA256SUMS` and
   `SHA256SUMS.sig` beside it are checked with the root's trusted keys and the archive against
   `SHA256SUMS` (refused unless UTF-8); the archive's top directory must be `velt-<v>-<host>`; then
@@ -742,7 +746,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   installed version but the default, the version the cwd selects (`select` then `installed`),
   those whose directory is a link's prefix or contains it (`Root::linked_versions`), and per
   `major.minor` its newest release (its newest pre-release when it has none;
-  `velt_toolchain::layout::prunable`), printing `removed velt <v> (<n> MB)` per version and
+  `prunable`), printing `removed velt <v> (<n> MB)` per version and
   `freed <n> MB` (`--dry-run`: `would remove` / `would free`, nothing removed; none to remove:
   `nothing to prune: …`); a version that cannot be removed (in use) is reported and the others
   still go, and the exit status is then 1. `default <t>` requires it installed. `which` prints
@@ -832,15 +836,15 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `.gitignore` and `.gitattributes` (`*.velt linguist-language=TypeScript`).
 - **Templates**: `new --template <t>` (default `app`; `--lib` = `--template
   lib`) also writes `README.md` and `tests/*.test.velt`; every template builds, passes `velt test`
-  and is `velt fmt`-clean (`crates/veltc/tests/templates.rs`). `app`: hello world with a module
+  and is `velt fmt`-clean (`packages/velt-cli/tests/create.test.velt`). `app`: hello world with a module
   and a test. `cli`: std/cli argument parsing, subcommands, `--help`, usage errors → exit 2. `api`:
   JSON HTTP API (routes, validation, `ApiError` subclasses → status codes, `shared<Mutex<…>>`
   state), tests with `fetch` against a server on port 0. `websocket`: chat server + terminal
   client (`serve`/`connect`). `api` and `websocket` depend on the `http-server` package as a git
   dependency on the Velt repository, at the toolchain's release tag (on `main` for a toolchain
   built from another commit). `lib`: `src/lib.velt` exports with `/** */` doc comments for `velt
-  doc`, and a manifest with a `description` to edit. Templates are embedded in the binary
-  (`crates/veltc/templates/`); `{{name}}` in them becomes the package name.
+  doc`, and a manifest with a `description` to edit. Templates are in the toolchain's
+  `share/velt/templates/`; `{{name}}` in them becomes the package name.
 - `init`: the same files in the current directory; the package is named after the
   directory (lower-cased, each run of other characters → one `-`, a lone `_` kept) unless
   `--name`. Files the template would
@@ -917,7 +921,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the
-  help table (`crates/veltc/src/cli/help.rs`), as are the option lists behind "did you mean".
+  help table (`packages/velt-cli/src/help/`), as are the option lists behind "did you mean".
 - Help: `velt --help` (or no arguments) lists commands, global options, templates and
   environment variables; `velt <command> --help` / `-h` (anywhere before `--`) and `velt help
   <command>` print usage, options and examples, exit 0. Usage errors exit 2 and end with
@@ -975,9 +979,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   only when a non-std module mentions one of their names as a whole word, unless that module
   binds the name itself at the top level.
 - Environment (`velt --help` lists the user-facing ones,
-  `crates/veltc/src/cli/help/environment.rs`):
+  `packages/velt-cli/src/help/environment.velt`):
   - `VELT_STD` (std root), `VELT_HOME` (default `~/.velt`), `VELT_SHARE` (the `share/velt`
-    directory `velt cache warm` reads).
+    directory: the warm-up programs, `velt new`'s templates, the playground's page).
   - `VELT_REGISTRY` (an `http(s)://` URL or a directory; default the package's `registry`, else
     https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (a token for every registry server,
     overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
@@ -1008,12 +1012,17 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     `VELT_INSTALL_PUBLIC_KEY` (above).
   - `velt dev`: `VELT_DEV_POLL`, `VELT_DEV_DEBUG_INFO` (above).
 
+  - Working on the toolchain: `VELT_COMPILER` (the compiler `velt` runs instead of the `veltc`
+    beside it).
+
+  Set by `velt` for its compiler: `VELT_CLI` (its own path).
   Set by `velt dev` for the program (not for users): `VELT_DEV_SOCKET` (a Unix socket path, or a
   named pipe `\\.\pipe\velt-dev-<pid>-<n>` on Windows). Set by the launcher for the toolchain:
   `VELT_LAUNCHER`, `VELT_TOOLCHAIN_SELECTED`, `VELT_LAUNCHER_HOPS`. Set by the test runner for a
   harness: `VELT_TEST_PLAN`, `VELT_TEST_MARK`, `VELT_SCRIPT` (and the runner's own
   `VELT_TEST_FILE`, `VELT_TEST_FROM`, `VELT_TEST_FILTER`, `VELT_TEST_EXACT`).
-- Lockfile (`velt.lock.json`, `crates/vpm/src/lockfile.rs`; generated JSON):
+- Lockfile (`velt.lock.json`, written by `packages/vpm/src/lock/lockfile.velt`,
+  read by `crates/vpm/src/lockfile.rs`; generated JSON):
   `{"version": 1, "velt"?, "allowNative"?, "packages": [...]}`, each package `{"name",
   "version", "source", "checksum"?, "dependencies"?, "native"?, "overrides"?}` sorted by name.
   `source` is `"registry"`, `"path+<dir relative to the root package>"`, a workspace member's

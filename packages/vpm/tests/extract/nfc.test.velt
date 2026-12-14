@@ -1,0 +1,32 @@
+// Normalisation form C, on cases from the Unicode Standard (UAX #15) and its conformance test.
+
+import { describe, expect, it } from "velt/test";
+import { Nfc } from "../../src/extract/nfc";
+
+const cases: [string, string, string][] = [
+  ["leaves ASCII", "plain/Path-1", "plain/Path-1"],
+  ["composes", "cafe\u{301}", "caf\u{e9}"],
+  ["keeps what is composed", "caf\u{e9}", "caf\u{e9}"],
+  ["composes twice", "a\u{302}\u{301}", "\u{1ea5}"],
+  ["decomposes a singleton", "\u{212b}", "\u{c5}"],
+  ["orders marks by class", "q\u{307}\u{323}", "q\u{323}\u{307}"],
+  ["composes past a mark of a lower class", "a\u{323}\u{302}", "\u{1ead}"],
+  ["composes the mark that comes first by class", "D\u{307}\u{323}", "\u{1e0c}\u{307}"],
+  ["keeps marks of one class in order", "a\u{301}\u{300}", "\u{e1}\u{300}"],
+  ["keeps a composition exclusion apart", "\u{958}", "\u{915}\u{93c}"],
+  ["composes Hangul", "\u{1112}\u{1161}\u{11ab}", "\u{d55c}"],
+  ["composes a Hangul syllable with its last part", "\u{d558}\u{11ab}", "\u{d55c}"],
+  ["keeps Hangul", "\u{d55c}\u{ae00}", "\u{d55c}\u{ae00}"],
+  ["reads beyond the first plane", "\u{11099}\u{110ba}", "\u{1109a}"],
+  ["does not compose across a starter", "a\u{5d0}\u{301}", "a\u{5d0}\u{301}"],
+];
+
+describe("normalisation form C", () => {
+  const nfc = new Nfc();
+  for (const [what, from, to] of cases) {
+    it(what, () => {
+      expect(nfc.normalize(from)).toBe(to);
+      expect(nfc.normalize(to)).toBe(to);
+    });
+  }
+});

@@ -1,0 +1,138 @@
+// The toolchain: what a `velt` field accepts, and the version a lockfile keeps.
+
+import { Version } from "registry-core";
+import { describe, expect, it } from "velt/test";
+import { InstallOptions } from "../../src/install/installed";
+import { checkToolchain, lockedToolchain } from "../../src/install/settle_lock";
+import {
+  pinAccepts,
+  pinFor,
+  ToolchainRequirement,
+} from "../../src/toolchain/toolchain_requirement";
+import { thrown } from "../registry/_packages";
+import { LOCKED, PLAIN, UPDATE, World } from "./_world";
+
+describe("a toolchain requirement", () => {
+  it("is the newest patch of its minor when it is a bare version", () => {
+    for (const [pin, yes, no] of [
+      ["0.1", "0.1.0 0.1.9", "0.2.0 0.0.9"],
+      ["0.1.3", "0.1.3 0.1.4", "0.1.2 0.2.0"],
+      ["1.2", "1.2.7", "1.3.0"],
+      ["1", "1.0.0 1.9.0", "2.0.0"],
+      ["0", "0.9.0", "1.0.0"],
+      [" 0.1 ", "0.1.2", "0.2.0"],
+      ["=0.1.3", "0.1.3", "0.1.4"],
+      [">=0.1, <0.3", "0.1.0 0.2.5", "0.3.0"],
+      ["^1.2", "1.3.0", "2.0.0"],
+      ["*", "0.4.0", "0.4.0-rc.1"],
+      ["0.2", "0.2.0", "0.2.0-rc.1"],
+      ["0.2.0-rc.1", "0.2.0-rc.1 0.2.0", "0.3.0"],
+    ]) {
+      for (const version of yes.split(" ")) {
+        expect(`${pin} ${version} ${pinAccepts(pin, version)}`).toBe(`${pin} ${version} true`);
+      }
+      for (const version of no.split(" ")) {
+        expect(`${pin} ${version} ${pinAccepts(pin, version)}`).toBe(`${pin} ${version} false`);
+      }
+    }
+  });
+
+  it("is named when it can't be read", () => {
+    for (const bad of ["latest", "0.x.y", "v0.1", "0.1.2.3", "=="]) {
+      const error = thrown(() => {
+        ToolchainRequirement.parse(bad);
+      });
+      expect(error).toBe(
+        `\`${bad}\` is not a version requirement (write one such as \`0.6\`, \`0.6.1\` or \`>=0.6, <0.8\`)`,
+      );
+      expect(pinAccepts(bad, "0.1.0")).toBe(false);
+    }
+    for (const empty of ["", "  "]) {
+      const error = thrown(() => {
+        ToolchainRequirement.parse(empty);
+      });
+      expect(error).toContain("the version requirement is empty");
+    }
+  });
+
+  it("picks the newest version, and knows when only one fits", () => {
+    const versions = ["0.1.0", "0.1.4", "0.2.0", "0.1.2"].map(
+      (v: string): Version => Version.parse(v),
+    );
+    const best = (pin: string): string =>
+      ToolchainRequirement.parse(pin).best(versions)?.toString() ?? "";
+    expect(best("0.1")).toBe("0.1.4");
+    expect(best("0.3")).toBe("");
+    const exact = (pin: string): string =>
+      ToolchainRequirement.parse(pin).exactVersion()?.toString() ?? "";
+    expect(exact("=0.1.3")).toBe("0.1.3");
+    expect(exact("=0.1")).toBe("");
+    expect(exact("0.1")).toBe("");
+    expect(exact("=0.1.3, =0.1.3")).toBe("");
+  });
+
+  it("that a new package gets accepts the toolchain that wrote it", () => {
+    for (const [version, pin] of [
+      ["0.1.7", "0.1"],
+      ["1.2.3", "1.2"],
+      ["0.2.0-rc.1", "0.2.0-rc.1"],
+      ["1.0.0-alpha.2+build.5", "1.0.0-alpha.2"],
+    ]) {
+      expect(pinFor(Version.parse(version))).toBe(pin);
+      expect(pinAccepts(pin, version)).toBe(true);
+    }
+  });
+});
+
+describe("the locked toolchain", () => {
+  const of = (
+    locked: string | null,
+    pin: string | null,
+    running: string,
+    options: InstallOptions = PLAIN,
+  ): string =>
+    lockedToolchain(locked, pin, { ...options, toolchain: running }) ?? "";
+
+  it("stays until an update, or until the pin moves", () => {
+    expect(of(null, "0.2", "0.2.1")).toBe("0.2.1");
+    // Without a pin nothing is recorded, and what was is dropped.
+    expect(of(null, null, "0.2.1")).toBe("");
+    expect(of("0.1.0", null, "0.2.1")).toBe("");
+    // Another toolchain at work in the package leaves it alone.
+    expect(of("0.2.0", "0.2", "0.2.1")).toBe("0.2.0");
+    expect(of("0.2.0", "0.2", "0.2.1", UPDATE)).toBe("0.2.1");
+    expect(of("0.2.0", "0.3", "0.3.0")).toBe("0.3.0");
+    // --locked neither adds nor moves it.
+    expect(of(null, "0.2", "0.2.1", LOCKED)).toBe("");
+    expect(of("0.2.0", "0.3", "0.3.0", LOCKED)).toBe("0.2.0");
+  });
+
+  it("must be the running one with --locked, in a package with a pin", () => {
+    const check = (locked: string | null, pin: string | null, running: string): string => thrown(
+      () => {
+        checkToolchain(locked, pin, running);
+      },
+    );
+    expect(check("0.2.0", "0.2", "0.2.0")).toBe("");
+    expect(check(null, "0.2", "0.2.0")).toBe("");
+    expect(check("0.1.0", null, "0.2.0")).toBe("");
+    expect(check("0.2.0", "0.2", "0.2.1")).toBe(
+      "velt.lock.json pins velt 0.2.0, but this is velt 0.2.1, and --locked was passed: run the velt launcher, which runs 0.2.0 here (`velt +0.2.0 …`), or `velt update` to build with this one",
+    );
+    expect(check("0.1.9", "0.2", "0.2.0")).toBe(
+      `velt.lock.json pins velt 0.1.9, which the package's velt pin "0.2" no longer accepts, and --locked was passed: run \`velt install\` (or \`velt update\`) without --locked to record velt 0.2.0`,
+    );
+  });
+
+  it("is written by an install and checked by --locked", async () => {
+    const w = new World();
+    w.depends("", `velt: "0.6"`);
+    await w.install();
+    expect(w.lock.velt).toBe("0.6.0");
+    await w.install({ ...PLAIN, toolchain: "0.6.1" });
+    expect(w.lock.velt).toBe("0.6.0");
+    expect(await w.error({ ...LOCKED, toolchain: "0.6.1" })).toContain("but this is velt 0.6.1");
+    await w.install({ ...UPDATE, toolchain: "0.6.1" });
+    expect(w.lock.velt).toBe("0.6.1");
+  });
+});

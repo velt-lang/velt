@@ -1,0 +1,178 @@
+// Git dependencies (#1860), in the shape of sigx: a repository that is a pnpm workspace of TypeScript
+// packages, with a Velt package among them that imports its siblings. An app depends on the Velt package
+// by `git` and `path`, and builds without anything installed into `node_modules`. The checkout is sparse
+// (#3786): the package's directory and the workspace around it, not the repository's other files.
+
+import { existsSync, readDirSync, rmSync, statSync } from "velt/fs";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { Upstream } from "../../vpm/tests/git/_upstream";
+import { Sandbox } from "./support/sandbox";
+
+const CALLS_HELLO = `import { hello } from "demo";\n\nconsole.log(hello("velt"));\n`;
+const CALLS_GREETING = `import { greeting } from "@demo/signals";\n\nconsole.log(greeting("npm"));\n`;
+
+/** An app whose `package.velt` has the dependencies `deps`. */
+function app(s: Sandbox, dir: string, deps: string, main: string): void {
+  s.write(
+    `${dir}/package.velt`,
+    `export const pkg: Package = { name: "app", version: "0.1.0", dependencies: { ${deps} } };\n`,
+  );
+  s.write(`${dir}/src/main.velt`, main);
+}
+
+/** The dependency `demo`: `packages/velt` of `repo`'s main branch. */
+function demo(repo: Upstream): string {
+  return `demo: { git: "${repo.url}", branch: "main", path: "packages/velt" }`;
+}
+
+/** Commits what `greeting` says; the commit. */
+function greet(repo: Upstream, greeting: string): string {
+  repo.write(
+    "packages/signals/src/index.ts",
+    `export function greeting(who: string): string {\n  return \`${greeting} \${who}\`;\n}\n`,
+  );
+  repo.write("docs/notes.txt", greeting);
+  return repo.commit(greeting);
+}
+
+/**
+ * The upstream repository: `packages/signals` (TypeScript, `@demo/signals`) and `packages/velt` (the Velt
+ * package `demo`, which imports `@demo/signals`), and `docs/`, which no package reaches.
+ */
+function upstream(): Upstream {
+  const repo = new Upstream();
+  repo.write("pnpm-workspace.yaml", `packages:\n  - "packages/*"\n`);
+  repo.write("package.json", `{ "name": "demo-monorepo", "private": true }\n`);
+  repo.write(
+    "packages/signals/package.json",
+    `{ "name": "@demo/signals", "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } } }\n`,
+  );
+  repo.write(
+    "packages/velt/package.velt",
+    `export const pkg: Package = { name: "demo", version: "0.1.0" };\n`,
+  );
+  repo.write(
+    "packages/velt/src/lib.velt",
+    `import { greeting } from "@demo/signals";\n\nexport function hello(who: string): string {\n  return greeting(who);\n}\n`,
+  );
+  greet(repo, "hello");
+  return repo;
+}
+
+/** The names of the files below `dir`. */
+function names(dir: string): string[] {
+  const found: string[] = [];
+  if (!existsSync(dir)) {
+    return found;
+  }
+  for (const name of readDirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) {
+      found.push(...names(path));
+    } else {
+      found.push(name);
+    }
+  }
+  return found;
+}
+
+describe("a package of a git monorepo", () => {
+  it("builds, and stays on the locked commit until `velt update`", async () => {
+    const s = await Sandbox.make();
+    const repo = upstream();
+    app(s, "app", demo(repo), CALLS_HELLO);
+    expect(await s.out("app", ["run"])).toBe("hello velt\n");
+    const head = repo.git(["rev-parse", "HEAD"]);
+    expect(s.read("app/velt.lock.json")).toContain(
+      `?branch=main&path=packages/velt&sparse=1#${head}`,
+    );
+    // The package and its workspace sibling were checked out, the rest of the commit was not.
+    const checkedOut = names(s.path("home/cache/git"));
+    expect(checkedOut).toContain("index.ts");
+    expect(checkedOut).not.toContain("notes.txt");
+
+    greet(repo, "hi");
+    expect(await s.out("app", ["run"])).toBe("hello velt\n");
+    await s.ok("app", ["update"]);
+    expect(await s.out("app", ["run"])).toBe("hi velt\n");
+  });
+
+  it("is told of a file it imports outside its path", async () => {
+    const s = await Sandbox.make();
+    const repo = new Upstream();
+    repo.write(
+      "packages/velt/package.velt",
+      `export const pkg: Package = { name: "demo", version: "0.1.0" };\n`,
+    );
+    repo.write(
+      "packages/velt/src/lib.velt",
+      `import { word } from "../../../shared/words.velt";\n\nexport function hello(who: string): string {\n  return \`\${word} \${who}\`;\n}\n`,
+    );
+    repo.write("shared/words.velt", `export const word = "hello";\n`);
+    repo.commit("one");
+    app(s, "app", demo(repo), CALLS_HELLO);
+    const said = await s.fails("app", ["check"]);
+    expect(said).toContain("cannot find module `../../../shared/words.velt`");
+    expect(said).toContain("`shared/words.velt` is outside what this git dependency checks out of");
+    expect(said).toContain("that directory alone (`packages/velt`)");
+  });
+});
+
+describe("velt's git commands", () => {
+  // The checkout, and so the lock's checksum, is the same whatever the machine's git configuration does to
+  // line endings (Git for Windows sets `core.autocrlf`), and the variables a git hook sets never send
+  // velt's git commands into the user's repository.
+  it("follow neither the machine's configuration nor a hook's variables", async () => {
+    const s = await Sandbox.make();
+    const repo = upstream();
+    app(s, "app", demo(repo), CALLS_HELLO);
+    await s.ok("app", ["install"]);
+
+    rmSync(s.path("home/cache/git"), { recursive: true });
+    s.write("crlf.gitconfig", "[core]\n\tautocrlf = true\n");
+    await s.ok("app", ["install", "--locked"], { GIT_CONFIG_GLOBAL: s.path("crlf.gitconfig") });
+
+    // As inside a `pre-commit` hook of another repository.
+    s.write("victim/mine.txt", "mine\n");
+    const git = (args: string[]): string => {
+      const ran = execSync("git", ["-C", s.path("victim"), ...args]);
+      expect(ran.ok).toBe(true);
+      return ran.stdout.trim();
+    };
+    git(["init", "-q"]);
+    git(["add", "mine.txt"]);
+    const before = names(s.path("victim/.git/objects"));
+    rmSync(s.path("home/cache/git"), { recursive: true });
+    await s.ok("app", ["install", "--locked"], {
+      GIT_DIR: s.path("victim/.git"),
+      GIT_INDEX_FILE: s.path("victim/.git/index"),
+      GIT_WORK_TREE: s.path("victim"),
+    });
+    expect(names(s.path("victim/.git/objects"))).toEqual(before);
+    expect(git(["status", "--porcelain"])).toBe("A  mine.txt");
+  });
+});
+
+describe("an npm package of a git monorepo", () => {
+  it("is imported directly, with no Velt package in between and no node_modules", async () => {
+    const s = await Sandbox.make();
+    const repo = upstream();
+    app(s, "app", `"@demo/signals": { git: "${repo.url}" }`, CALLS_GREETING);
+    expect(await s.out("app", ["run"])).toBe("hello npm\n");
+    expect(s.has("app/node_modules")).toBe(false);
+  });
+
+  it("is written once in a workspace for its members", async () => {
+    const s = await Sandbox.make();
+    const repo = upstream();
+    s.write(
+      "velt.workspace.velt",
+      `export const workspace: Workspace = { members: ["app"], dependencies: { "@demo/signals": { git: "${repo.url}", branch: "main" } } };\n`,
+    );
+    app(s, "app", `"@demo/signals": "workspace"`, CALLS_GREETING);
+    expect(await s.out("app", ["run"])).toBe("hello npm\n");
+    expect(s.read("velt.lock.json")).toContain("?branch=main#");
+  });
+});

@@ -32,8 +32,6 @@ pub(crate) const PORTABLE_CRATES: &[&str] = &[
     "velt_doc",
     "velt_tscompat",
     "velt_lint",
-    "velt_registry",
-    "velt_http",
 ];
 
 /// Paths outside `crates/` whose behavior differs by OS: the parts of the standard library that
@@ -51,6 +49,10 @@ const OS_SPECIFIC_PATHS: &[&str] = &[
     "std/test/",
     "std/time/",
     "tests/std/",
+    // `velt`, its package manager and the launcher: processes, file locks, the terminal, paths.
+    "packages/velt-cli/",
+    "packages/velt-launcher/",
+    "packages/vpm/",
 ];
 
 /// Why Windows must be checked too, or `None` when Linux is enough. `full` is whether the paths
@@ -97,7 +99,7 @@ pub(crate) const MACOS_PATHS: &[&str] = &[
     // The files of the portable crates and of `veltc` that have a macOS branch.
     "crates/velt_fmt/src/print/thread_cpu.rs",
     "crates/velt_sema/tests/common/process_work.rs",
-    "crates/veltc/src/commands/doctor/",
+    "crates/veltc/src/commands/doctor.rs",
     "crates/veltc/src/dev/fault_unix.rs",
     "crates/veltc/src/dev/handover/unix.rs",
     "crates/veltc/src/dev/supervisor.rs",
@@ -120,6 +122,10 @@ pub(crate) const MACOS_PATHS: &[&str] = &[
     "packages/http-server/src/files/",
     "packages/http-server/tests/files.test.velt",
     "packages/http-server/tests/connections.test.velt",
+    // `velt`, its package manager and the launcher: processes, file modes, links, the terminal.
+    "packages/velt-cli/",
+    "packages/velt-launcher/",
+    "packages/vpm/",
 ];
 
 /// Why macOS must be checked too, or `None` when it can wait for the scheduled run. Unlike

@@ -1,0 +1,329 @@
+// What a publish is checked for, and that a refused one leaves nothing.
+
+import {
+  ArchiveEntry,
+  contentChecksum,
+  packArchive,
+  readPackageArchive,
+  RegistryLimits,
+} from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { chdir, cwd } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { checksumOf, listFiles, readFiles } from "vpm";
+import { file, filesIn, manifest, packageFiles, put, tempDir, TestRegistry } from "./_registry";
+
+describe("an upload", () => {
+  it("is checked before it is stored", async () => {
+    const registry = await TestRegistry.start();
+    const alice = await registry.user("alice");
+    const files = packageFiles("p", "1.0.0");
+    const body = packArchive(files);
+    const sum = contentChecksum(files);
+    expect((await registry.upload("p/1.0.0", body, sum)).status).toBe(401);
+    const wrong = await registry.upload("p/1.0.0", body, "sha256:0", alice);
+    expect(wrong.status).toBe(400);
+    expect(wrong.text).toBe(`checksum mismatch: the archive hashes to ${sum}`);
+    expect((await registry.call("PUT", "p/1.0.0", alice, body)).status).toBe(400);
+    const other = await registry.upload("q/1.0.0", body, sum, alice);
+    expect(other.status).toBe(400);
+    expect(other.text).toBe("the archive is `p` 1.0.0, not `q` 1.0.0");
+    expect((await registry.upload("p/2.0.0", body, sum, alice)).status).toBe(400);
+    expect(filesIn(registry.root)).toEqual([".auth/users.json", ".lock"]);
+
+    const published = await registry.upload("p/1.0.0", body, sum, alice);
+    expect(published.status).toBe(201);
+    expect(published.text).toBe("published `p` 1.0.0\n");
+    const again = await registry.upload("p/1.0.0", body, sum, alice);
+    expect(again.status).toBe(409);
+    expect(again.text).toBe("`p` 1.0.0 is already published (bump `version` in package.velt)");
+    const got = await registry.call("GET", "p/1.0.0");
+    expect(got.type).toBe("application/octet-stream");
+    expect(contentChecksum(readPackageArchive(got.bytes))).toBe(sum);
+    registry.close();
+  });
+
+  it("is laid out as `velt publish` lays out a directory", async () => {
+    const registry = await TestRegistry.start();
+    const fields = `description: "A lib", keywords: ["k"], dependencies: { u: "^0.2" }`;
+    expect((await registry.publish("lib", "1.0.0", "", fields)).status).toBe(201);
+    expect(filesIn(registry.root)).toEqual([
+      ".lock",
+      "lib/1.0.0/package.velt",
+      "lib/1.0.0/src/lib.velt",
+      "lib/index.json",
+    ]);
+    const dir = join(registry.root, "lib/1.0.0");
+    const sum = checksumOf(readFiles(dir, listFiles(dir)));
+    expect(registry.read("lib/index.json")).toBe(
+      `{\n  "versions": [\n    {\n      "version": "1.0.0",\n      "checksum": "${sum}",\n      "description": "A lib",\n      "keywords": [\n        "k"\n      ],\n      "dependencies": {\n        "u": "^0.2"\n      }\n    }\n  ]\n}\n`,
+    );
+    expect((await registry.call("GET", "lib/index")).text).toBe(registry.read("lib/index.json"));
+    registry.close();
+  });
+
+  it("with a wrong manifest is refused by the manifest's name", async () => {
+    const registry = await TestRegistry.start();
+    const refused = async (files: ArchiveEntry[], message: string) => {
+      const answer = await registry.uploadFiles("p", "1.0.0", files);
+      expect(answer.status).toBe(400);
+      expect(answer.text).toContain(message);
+      expect(answer.text.includes(registry.root)).toBe(false);
+    };
+    await refused([file("src/lib.velt", ""), file("velt.toml", "[package]\n")], "a `velt.toml`");
+    await refused([file("src/lib.velt", "")], "the archive has no package.velt");
+    await refused(
+      [file("package.velt", `import { readFile } from "velt/fs";\n${manifest("p", "1.0.0")}`)],
+      "package.velt: `package.velt` may only import types from `velt/package`",
+    );
+    await refused(
+      [file("package.velt", `// ${"x".repeat(64 * 1024)}\n`)],
+      "package.velt: the manifest is larger than 64 KiB",
+    );
+    await refused(
+      [{ path: "package.velt", bytes: [0x2f, 0x2f, 0x20, 0xff, 0x0a] }],
+      "package.velt: the manifest is not valid UTF-8",
+    );
+    expect(filesIn(registry.root)).toEqual([]);
+    const only = [file("package.velt", manifest("p", "1.0.0"))];
+    expect((await registry.uploadFiles("p", "1.0.0", only)).status).toBe(201);
+    registry.close();
+  });
+
+  it("can't write outside its package, nor what a package doesn't hold", async () => {
+    const registry = await TestRegistry.start();
+    const ok = file("package.velt", manifest("p", "1.0.0"));
+    const bad = [
+      "../evil",
+      "src/../../evil",
+      "/evil",
+      "src\\evil",
+      "C:evil",
+      "src//evil",
+      "evil.txt",
+      "native/evil.c",
+      "src/con",
+      "src/.git/config",
+      "src/target/x",
+      "src/a\x01b",
+    ];
+    for (const path of bad) {
+      const answer = await registry.uploadFiles("p", "1.0.0", [ok, file(path, "evil")]);
+      expect(`${path}: ${answer.status}`).toBe(`${path}: 400`);
+    }
+    for (const twice of [
+      ["src/a", "src/a"],
+      ["src/A", "src/a"],
+      ["src/a", "src/a/b"],
+    ]) {
+      const files = [ok, ...twice.map((p: string) => file(p, "x"))];
+      expect((await registry.uploadFiles("p", "1.0.0", files)).status).toBe(400);
+    }
+    expect(filesIn(registry.root)).toEqual([]);
+    expect(filesIn(join(registry.root, ".."))).toEqual(["server/"]);
+    registry.close();
+  });
+
+  it("with too many files is refused", async () => {
+    const limits = new RegistryLimits();
+    limits.maxEntries = 3;
+    const registry = await TestRegistry.start(undefined, limits);
+    const files = [...packageFiles("p", "1.0.0"), file("src/x", ""), file("src/y", "")];
+    const answer = await registry.uploadFiles("p", "1.0.0", files);
+    expect(answer.status).toBe(400);
+    expect(answer.text).toContain("more than 3 files");
+    expect((await registry.uploadFiles("p", "1.0.0", files.slice(0, 3))).status).toBe(201);
+    registry.close();
+  });
+
+  it("replaces what a publish that didn't finish left", async () => {
+    const registry = await TestRegistry.start();
+    put(registry.root, "lib/1.0.0/src/stale.velt", "x");
+    put(registry.root, "lib/owners.json", `{"owners": ["mallory"]}`);
+    expect((await registry.publish("lib", "1.0.0")).status).toBe(201);
+    expect(filesIn(registry.root)).toEqual([
+      ".lock",
+      "lib/1.0.0/package.velt",
+      "lib/1.0.0/src/lib.velt",
+      "lib/index.json",
+    ]);
+    registry.close();
+  });
+
+  it("that can't be written leaves nothing, and says nothing of the disk", async () => {
+    const registry = await TestRegistry.start();
+    const alice = await registry.user("alice");
+    // The index can't be renamed over a directory.
+    mkdirSync(join(registry.root, "lib/index.json/x"), { recursive: true });
+    const answer = await registry.publish("lib", "1.0.0", alice);
+    expect(answer.status).toBe(500);
+    expect(answer.text).toContain("cannot ");
+    expect(answer.text.includes(registry.root)).toBe(false);
+    expect(registry.has("lib/owners.json")).toBe(false);
+    expect(registry.has("lib/1.0.0")).toBe(false);
+    rmSync(join(registry.root, "lib/index.json"), { recursive: true });
+    expect((await registry.publish("lib", "1.0.0", alice)).status).toBe(201);
+    registry.close();
+  });
+
+  it("that fails after its files were written removes them", async () => {
+    const registry = await TestRegistry.start();
+    const alice = await registry.user("alice");
+    // The owners, written after the files, can't replace a directory.
+    mkdirSync(join(registry.root, "lib/owners.json/x"), { recursive: true });
+    expect((await registry.publish("lib", "1.0.0", alice)).status).toBe(500);
+    expect(registry.has("lib/1.0.0")).toBe(false);
+    expect(registry.has("lib/index.json")).toBe(false);
+    registry.close();
+  });
+
+  it("doesn't take the directory of another version's files", async () => {
+    const registry = await TestRegistry.start();
+    expect((await registry.publish("lib", "1.0.0-a")).status).toBe(201);
+    // The libraries of 1.0.0-a are where the files of 1.0.0-a.native would be.
+    put(registry.root, "lib/1.0.0-a.native/x86_64-unknown-linux-gnu/native.json", "{}");
+    const index = registry.read("lib/index.json");
+    const native = `"native": { "x86_64-unknown-linux-gnu": "sha256:0" }`;
+    put(registry.root, "lib/index.json", index.replace(`"checksum"`, `${native}, "checksum"`));
+    // One directory with 1.0.0-a's on Windows and macOS.
+    mkdirSync(join(registry.root, "lib/1.0.0-A"), { recursive: true });
+    const cased = await registry.publish("lib", "1.0.0-A");
+    expect(cased.status).toBe(400);
+    expect(cased.text).toContain("another version's files");
+    const answer = await registry.publish("lib", "1.0.0-a.native");
+    expect(answer.status).toBe(400);
+    expect(answer.text).toContain("another version's files");
+    expect(registry.has("lib/1.0.0-a.native/x86_64-unknown-linux-gnu/native.json")).toBe(true);
+    registry.close();
+  });
+
+  it("says nothing of the disk however the registry's directory was given", async () => {
+    for (const given of ["/server", "//server", "/./server", "/a/../server", "/server/"]) {
+      const tmp = tempDir();
+      const root = `${tmp}${given}`;
+      mkdirSync(`${tmp}/a`);
+      const registry = await TestRegistry.start(root);
+      put(root, ".auth/users.json", "{");
+      const answer = await registry.publish("lib", "1.0.0");
+      expect(`${given} ${answer.status}`).toBe(`${given} 500`);
+      expect(answer.text).toContain("`.auth/users.json`");
+      expect(answer.text.includes(tmp)).toBe(false);
+      registry.close();
+    }
+  });
+
+  it("says what is wrong when the registry's directory was given as a relative path", async () => {
+    const before = cwd();
+    const tmp = tempDir();
+    try {
+      chdir(tmp);
+      for (const given of [".", "./", "reg", "./reg/", "lib"]) {
+        const registry = await TestRegistry.start(given);
+        // Names that the directory's is in.
+        for (const name of ["regex", "lib", "a-lib"]) {
+          put(given, `${name}/index.json`, "{");
+          const answer = await registry.publish(name, "1.0.0");
+          expect(`${given} ${answer.status}`).toBe(`${given} 500`);
+          expect(answer.text).toContain(`invalid registry index \`${name}/index.json\``);
+          expect(answer.text.includes(tmp)).toBe(false);
+        }
+        registry.close();
+      }
+    } finally {
+      chdir(before);
+    }
+  });
+
+  it("of a damaged package says so without the registry's path", async () => {
+    const registry = await TestRegistry.start();
+    put(registry.root, "lib/index.json", "{");
+    const answer = await registry.publish("lib", "1.0.0");
+    expect(answer.status).toBe(500);
+    expect(answer.text).toContain("invalid registry index `lib/index.json`");
+    expect(answer.text.includes(registry.root)).toBe(false);
+    expect(registry.read("lib/index.json")).toBe("{");
+    registry.close();
+  });
+});
+
+describe("the size of an upload", () => {
+  it("is limited, whether it is announced or not", async () => {
+    const limits = new RegistryLimits();
+    limits.maxArchiveBytes = 2000;
+    const registry = await TestRegistry.start(undefined, limits);
+    const files = [...packageFiles("p", "1.0.0"), file("src/z", "x".repeat(3000))];
+    expect((await registry.uploadFiles("p", "1.0.0", files)).status).toBe(413);
+    const chunk = `${(3000).toString(16)}\r\n${"x".repeat(3000)}\r\n0\r\n\r\n`;
+    for (const path of ["p/1.0.0", "p/1.0.0/native/x86_64-unknown-linux-gnu"]) {
+      const head = [
+        `PUT /api/v1/${path} HTTP/1.1`,
+        "X-Velt-Checksum: sha256:0",
+        "Transfer-Encoding: chunked",
+      ];
+      expect((await registry.raw(head, chunk)).split("\r\n")[0]).toContain(" 413 ");
+    }
+    expect((await registry.publish("p", "1.0.0")).status).toBe(201);
+    registry.close();
+  });
+
+  it("may be far over what the HTTP server takes by default", async () => {
+    const registry = await TestRegistry.start();
+    const files = [...packageFiles("p", "1.0.0"), file("src/z", "x".repeat(9 * 1024 * 1024))];
+    const sum = contentChecksum(files);
+    expect((await registry.upload("p/1.0.0", packArchive(files), sum)).status).toBe(201);
+    registry.close();
+  });
+
+  it("is at most 64 MiB, refused before any of it is sent", async () => {
+    const registry = await TestRegistry.start();
+    const announce = async (length: i64): Promise<string, Error> => await registry.raw([
+      "PUT /api/v1/p/1.0.0 HTTP/1.1",
+      "Expect: 100-continue",
+      `Content-Length: ${length}`,
+    ]);
+    expect((await announce(64 * 1024 * 1024 + 1)).split("\r\n")[0]).toContain(" 413 ");
+    registry.close();
+  });
+});
+
+describe("a README", () => {
+  it("is stored beside the version, and answered", async () => {
+    const registry = await TestRegistry.start();
+    const alice = await registry.user("alice");
+    const bob = await registry.user("bob");
+    await registry.publish("lib", "1.0.0", alice);
+    expect((await registry.call("GET", "lib/1.0.0/readme")).status).toBe(404);
+    const send = async (text: u8[], token: string) => await registry.call(
+      "PUT",
+      "lib/1.0.0/readme",
+      token,
+      text,
+    );
+    expect((await send(utf8Encode("# Lib"), bob)).status).toBe(403);
+    expect((await send([0xff], alice)).status).toBe(400);
+    expect((await send([0xef, 0xbb, 0xbf, ...utf8Encode("# Lib på svenska\n")], alice)).text).toBe(
+      "stored the README of `lib` 1.0.0\n",
+    );
+    const got = await registry.call("GET", "lib/1.0.0/readme");
+    expect(got.type).toBe("text/markdown; charset=utf-8");
+    expect(got.bytes).toEqual([0xef, 0xbb, 0xbf, ...utf8Encode("# Lib på svenska\n")]);
+    await send(utf8Encode("# Again"), alice);
+    expect((await registry.call("GET", "lib/1.0.0/readme")).text).toBe("# Again");
+    // It isn't one of the package's files.
+    expect(readPackageArchive((await registry.call("GET", "lib/1.0.0")).bytes).length).toBe(2);
+    registry.close();
+  });
+
+  it("is limited in size", async () => {
+    const limits = new RegistryLimits();
+    limits.maxReadmeBytes = 10;
+    const registry = await TestRegistry.start(undefined, limits);
+    await registry.publish("lib", "1.0.0");
+    const path = "lib/1.0.0/readme";
+    expect((await registry.call("PUT", path, "", utf8Encode("x".repeat(11)))).status).toBe(413);
+    expect((await registry.call("PUT", path, "", utf8Encode("x".repeat(10)))).status).toBe(200);
+    registry.close();
+  });
+});

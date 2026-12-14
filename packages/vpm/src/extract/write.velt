@@ -1,0 +1,132 @@
+// vpm (internal): writing a checked tree into a staging directory, then renaming it into place,
+// so a failed write leaves nothing behind and a reader sees a whole tree or none.
+
+import { existsSync, lstatSync, mkdirSync, renameSync, symlinkSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { writeNewFile } from "../files/file_handle";
+import { ExtractError } from "./extract_error";
+import { makeStaging, removeTree } from "./staging";
+import { Tree } from "./tree";
+
+/**
+ * How symbolic links are written: as links, or as files holding the target's text, as git checks
+ * out with `core.symlinks=false`.
+ */
+export type Links = "symbolic" | "files";
+
+/** What git does here: links on Unix, files on Windows. */
+export const NATIVE_LINKS: Links = platform() == "win32" ? "files" : "symbolic";
+
+/**
+ * Whether a destination already there may be replaced. With `"replace"` it is moved aside in one
+ * rename, the new tree renamed in, and the old one removed.
+ */
+export type Place = "new" | "replace";
+
+/** The options of `writeTree`. */
+export type WriteOptions = {
+  links?: Links;
+  place?: Place;
+  /**
+   * Runs on the staging directory once the tree is written, before it is renamed: what is
+   * recorded about the tree is there before anyone can see it.
+   */
+  ready?: (staging: string) => void throws Error;
+};
+
+/** Writes `tree` to `dest` through a staging directory beside it. */
+export function writeTree(tree: Tree, dest: string, options: WriteOptions = {}): void {
+  const place = options.place ?? "new";
+  if (place == "new" && isThere(dest)) {
+    throw new ExtractError(`\`${dest}\` already exists`);
+  }
+  const staging = makeStaging(dest);
+  try {
+    writeInto(tree, staging, options.links ?? NATIVE_LINKS);
+    options.ready?.(staging);
+    if (place == "new") {
+      // Fails when another tree appeared there meanwhile.
+      move(staging, dest);
+    } else {
+      moveInto(staging, dest);
+    }
+  } catch (e) {
+    removeTree(staging);
+    throw e;
+  }
+}
+
+/** Whether anything is at `path`, a broken link too. */
+function isThere(path: string): bool {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (e) {
+    return existsSync(path);
+  }
+}
+
+/** Renames the directory `staging` to `dest`, what is there moved aside first and then removed. */
+export function moveInto(staging: string, dest: string): void throws ExtractError {
+  if (isThere(dest)) {
+    replace(staging, dest);
+  } else {
+    move(staging, dest);
+  }
+}
+
+function replace(staging: string, dest: string): void throws ExtractError {
+  const aside = `${staging}.old`;
+  move(dest, aside);
+  try {
+    move(staging, dest);
+  } catch (e) {
+    // Put back what was there.
+    move(aside, dest);
+    throw e;
+  }
+  removeTree(aside);
+}
+
+function move(from: string, to: string): void throws ExtractError {
+  try {
+    renameSync(from, to);
+  } catch (e) {
+    throw new ExtractError(`cannot move \`${from}\` to \`${to}\`: ${(e as Error).message}`);
+  }
+}
+
+/**
+ * Writes `tree` into the directory `root`. Every directory above a path is a node of its own and
+ * paths are sorted, so a directory is made before what is in it, and each is made new: a name the
+ * file system takes for one already there (a fold the clash key doesn't know, an 8.3 name) is an
+ * error, never a write through what is there.
+ */
+export function writeInto(tree: Tree, root: string, links: Links): void throws ExtractError {
+  for (const path of tree.paths()) {
+    const node = tree.node(path);
+    if (node == null) {
+      continue;
+    }
+    const out = join(root, path);
+    try {
+      if (node.kind == "dir") {
+        mkdirSync(out);
+      } else if (node.kind == "file") {
+        writeNew(out, node.bytes);
+      } else if (links == "symbolic") {
+        symlinkSync(node.target, out);
+      } else {
+        writeNew(out, Buffer.from(node.target));
+      }
+    } catch (e) {
+      throw new ExtractError(`cannot write \`${out}\`: ${(e as Error).message}`);
+    }
+  }
+}
+
+/** Writes a file that must not exist yet (never through a link that is already there). */
+export function writeNew(path: string, bytes: u8[]): void {
+  writeNewFile(path, bytes, false, false);
+}

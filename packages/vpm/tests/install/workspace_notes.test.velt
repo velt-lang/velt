@@ -1,0 +1,50 @@
+// What an install in a workspace tells: which member a package comes from, that native code changed, and
+// whose requirements conflict.
+
+import { WORKSPACE_FILE } from "registry-core";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { install } from "../../src/install/install";
+import { fails, makePackage, put } from "../registry/_packages";
+import { PLAIN, World } from "./_world";
+
+/** Writes the workspace file of `repo`. */
+function workspace(repo: string, members: string): void {
+  put(repo, WORKSPACE_FILE, `export const workspace: Workspace = { members: [${members}] };\n`);
+}
+
+describe("an install in a workspace", () => {
+  it("notes what a member overrides, and that its native code changed", async () => {
+    const w = new World();
+    const repo = join(w.root, "repo");
+    workspace(repo, `"app", "util"`);
+    await w.publish("util", "0.1.0");
+    await w.publish("mid", "0.1.0", `dependencies: { util: "0.1" }`);
+    const app = join(repo, "app");
+    makePackage("app", "0.1.0", `allowNative: ["util"], dependencies: { mid: "0.1" }`, app);
+    makePackage("util", "0.1.0", "native: { c: {} }", join(repo, "util"));
+    const first = await install(app, w.loc, PLAIN);
+    const note = first.notes.find((n: string): bool => n.startsWith("`util` comes from"));
+    expect(note ?? "").toContain("`mid` asks for");
+    makePackage("util", "0.1.1", "native: { c: {} }", join(repo, "util"));
+    const second = await install(app, w.loc, PLAIN);
+    expect(
+      second.notes.filter(
+        (n: string): bool => n.startsWith("native code of `util` changes: 0.1.0"),
+      ).length,
+    ).toBe(1);
+  });
+
+  it("names both members whose requirements conflict", async () => {
+    const w = new World();
+    const repo = join(w.root, "repo");
+    workspace(repo, `"*"`);
+    await w.publish("json", "1.2.0");
+    await w.publish("json", "2.0.0");
+    const a = makePackage("a", "0.1.0", `dependencies: { json: "1.2" }`, join(repo, "a"));
+    makePackage("b", "0.1.0", `dependencies: { json: "2.0" }`, join(repo, "b"));
+    const said = await fails(() => install(a, w.loc, PLAIN));
+    expect(said).toContain("a 0.1.0 requires `json ^1.2`");
+    expect(said).toContain("b 0.1.0 requires `json ^2.0`");
+  });
+});

@@ -1,0 +1,8 @@
+// registry-server (internal): the `CachePurge` of a registry with no cache in front of it.
+
+import { CachePurge } from "registry-core";
+
+/** Forgets nothing: every answer is read from the directory. */
+export class NoCachePurge implements CachePurge {
+  async purge(paths: string[]): Promise<void> {}
+}

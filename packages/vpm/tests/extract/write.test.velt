@@ -1,0 +1,211 @@
+// Writing: staging and rename, nothing left behind on refusal, nothing written through what is
+// already there.
+
+import {
+  existsSync,
+  mkdirSync,
+  readDirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { extract, readTree } from "../../src/extract/extract";
+import { makeStaging, removeStaleStaging } from "../../src/extract/staging";
+import { writeInto, writeTree } from "../../src/extract/write";
+import { TarBuilder, tempDir } from "./_archives";
+
+const DAY: f64 = 24 * 3600 * 1000;
+
+function sample(): u8[] {
+  return new TarBuilder()
+    .file("pkg/package.velt", "export const pkg = {}")
+    .file("pkg/src/main.velt", "console.log(1)")
+    .symlink("pkg/src/alias.velt", "main.velt")
+    .hardlink("pkg/copy.velt", "pkg/src/main.velt")
+    .dir("pkg/empty/")
+    .gz();
+}
+
+/** The message `f` throws, or "nothing thrown". */
+function thrown(f: () => void): string {
+  try {
+    f();
+    return "nothing thrown";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+describe("writing a tree", () => {
+  it("writes it and renames it into place", () => {
+    const dir = tempDir();
+    const dest = join(dir, "cache/abc");
+    extract(sample(), dest);
+    expect(readFileSync(join(dest, "pkg/src/main.velt"))).toBe("console.log(1)");
+    expect(readFileSync(join(dest, "pkg/copy.velt"))).toBe("console.log(1)");
+    expect(statSync(join(dest, "pkg/empty")).isDirectory()).toBe(true);
+    const link = join(dest, "pkg/src/alias.velt");
+    expect(platform() == "win32" ? readFileSync(link) : readlinkSync(link)).toBe("main.velt");
+    // Only the destination is left in its parent.
+    expect(readDirSync(join(dir, "cache"))).toEqual(["abc"]);
+    rmSync(dir, { recursive: true });
+  });
+
+  it("writes links as files when asked, as git does on Windows", () => {
+    const dir = tempDir();
+    extract(sample(), join(dir, "out"), { links: "files" });
+    expect(readFileSync(join(dir, "out/pkg/src/alias.velt"))).toBe("main.velt");
+    rmSync(dir, { recursive: true });
+  });
+
+  it("leaves nothing behind when the archive is refused", () => {
+    const dir = tempDir();
+    const dest = join(dir, "out");
+    const bad = new TarBuilder().file("ok").file("../evil").gz();
+    expect(thrown(() => extract(bad, dest))).toContain("a `..` segment");
+    expect(readDirSync(dir)).toEqual([]);
+    // A destination already there is never replaced.
+    mkdirSync(dest);
+    expect(thrown(() => extract(sample(), dest))).toContain("already exists");
+    expect(readDirSync(dir)).toEqual(["out"]);
+    expect(readDirSync(dest)).toEqual([]);
+    rmSync(dir, { recursive: true });
+  });
+
+  it("writes nothing over what is already there", () => {
+    const dir = tempDir();
+    const cases: [string, string][] = [
+      ["f", "f"],
+      ["d", "d/x"],
+    ];
+    // Case folding is the file system's, not the OS's: APFS and NTFS can be either.
+    writeFileSync(join(dir, "probe"), "");
+    if (existsSync(join(dir, "PROBE"))) {
+      cases.push(["F", "f"]);
+      cases.push(["D", "d/x"]);
+    }
+    let n = 0;
+    for (const [there, written] of cases) {
+      const root = join(dir, `root${n}`);
+      n++;
+      mkdirSync(root);
+      const directory = written.includes("/");
+      if (directory) {
+        mkdirSync(join(root, there));
+      } else {
+        writeFileSync(join(root, there), "before");
+      }
+      const tree = readTree(new TarBuilder().file(written, "x").gz());
+      expect(thrown(() => writeInto(tree, root, "files"))).toContain("cannot write");
+      if (directory) {
+        expect(readDirSync(join(root, there))).toEqual([]);
+      } else {
+        expect(readFileSync(join(root, there))).toBe("before");
+      }
+    }
+    rmSync(dir, { recursive: true });
+  });
+
+  it("writes nothing through a link already there", () => {
+    if (platform() == "win32") {
+      // Making a link needs a privilege there.
+      return;
+    }
+    const dir = tempDir();
+    const outside = join(dir, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "kept"), "before");
+    const cases: [string, string, string][] = [
+      ["d", outside, "d/evil"],
+      ["f", join(outside, "kept"), "f"],
+    ];
+    for (const [name, target, written] of cases) {
+      const root = join(dir, `root-${name}`);
+      mkdirSync(root);
+      symlinkSync(target, join(root, name));
+      const tree = readTree(new TarBuilder().file(written, "x").gz());
+      expect(thrown(() => writeInto(tree, root, "symbolic"))).toContain("cannot write");
+    }
+    expect(readDirSync(outside)).toEqual(["kept"]);
+    expect(readFileSync(join(outside, "kept"))).toBe("before");
+    rmSync(dir, { recursive: true });
+  });
+
+  it("records what is ready before the tree is seen, and replaces only then", () => {
+    const dir = tempDir();
+    const dest = join(dir, "abc");
+    const main = join(dest, "pkg/src/main.velt");
+    const old = join(dest, "old");
+    const tree = readTree(sample());
+    let calls = 0;
+    writeTree(tree, dest, {
+      ready: (staging: string) => {
+        expect(existsSync(join(staging, "pkg/src/main.velt"))).toBe(true);
+        expect(existsSync(main)).toBe(false);
+        calls++;
+      },
+    });
+    writeFileSync(old, "x");
+    const failed = thrown(
+      () => writeTree(tree, dest, {
+        place: "replace",
+        ready: (_: string) => {
+          throw new Error("no");
+        },
+      }),
+    );
+    expect(failed).toBe("no");
+    expect(existsSync(old)).toBe(true);
+    writeTree(tree, dest, {
+      place: "replace",
+      ready: (_: string) => {
+        expect(existsSync(old)).toBe(true);
+        calls++;
+      },
+    });
+    expect(calls).toBe(2);
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(main)).toBe(true);
+    // Nothing is left beside it, after the failure either.
+    expect(readDirSync(dir)).toEqual(["abc"]);
+    rmSync(dir, { recursive: true });
+  });
+});
+
+describe("staging directories", () => {
+  it("gives a name once", () => {
+    const dir = tempDir();
+    const first = makeStaging(join(dir, "out"));
+    const second = makeStaging(join(dir, "out"));
+    expect(first == second).toBe(false);
+    expect(statSync(first).isDirectory() && statSync(second).isDirectory()).toBe(true);
+    rmSync(dir, { recursive: true });
+  });
+
+  it("removes what a killed extraction left, once it is a week old", () => {
+    const dir = tempDir();
+    const left = [".abc.partial-1-0", ".abc.partial-1-0.old", ".def.partial-9-3"];
+    for (const name of left) {
+      mkdirSync(join(dir, name));
+      writeFileSync(join(join(dir, name), "f"), "x");
+    }
+    // Other names stay, whatever their age; `abc.partial-1` too: staging names start with a dot.
+    const kept = [".hidden", "abc", "abc.lock", "abc.partial-1", "abc.verified"];
+    for (const name of kept) {
+      mkdirSync(join(dir, name));
+    }
+    const all = readDirSync(dir);
+    removeStaleStaging(dir, Date.now());
+    removeStaleStaging(dir, Date.now() + DAY);
+    expect(readDirSync(dir)).toEqual(all);
+    removeStaleStaging(dir, Date.now() + 8 * DAY);
+    expect(readDirSync(dir)).toEqual(kept);
+    rmSync(dir, { recursive: true });
+  });
+});

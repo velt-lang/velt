@@ -1,0 +1,36 @@
+// Bundles of prebuilt C libraries, whose files hold any text.
+
+import { ArchiveEntry } from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { placeFiles } from "../../src/files/place";
+import { libraryFiles, NativeMeta, pathsOf } from "../../src/native/native_meta";
+import { tempDir } from "../extract/_archives";
+
+export const LINUX: string = "x86_64-unknown-linux-gnu";
+export const MAC: string = "aarch64-apple-darwin";
+export const WINDOWS: string = "x86_64-pc-windows-msvc";
+
+/** The metadata of `name` 1.0.0's library `db` for `target`. */
+export function metaFor(target: string, name: string = "db"): NativeMeta {
+  const meta = new NativeMeta(name, "1.0.0", target);
+  meta.libraries.set("db", libraryFiles(name, "db", target));
+  return meta;
+}
+
+/** The files of a bundle of `name` 1.0.0's library `db` for `target`, each holding `content`. */
+export function bundle(target: string, content: string, name: string = "db"): ArchiveEntry[] {
+  const entries: ArchiveEntry[] = [
+    { path: "native.json", bytes: utf8Encode(metaFor(target, name).toJson()) },
+  ];
+  for (const path of pathsOf(libraryFiles(name, "db", target))) {
+    entries.push({ path, bytes: utf8Encode(content) });
+  }
+  return entries;
+}
+
+/** `entries` as a directory. */
+export function placed(entries: ArchiveEntry[]): string {
+  const dir = tempDir();
+  placeFiles(entries, dir);
+  return dir;
+}

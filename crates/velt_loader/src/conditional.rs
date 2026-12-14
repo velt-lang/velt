@@ -41,7 +41,7 @@ pub(super) fn build_conditions(
 ) -> Vec<String> {
     let base = match target {
         Some(triple) => imports::conditions(triple, host),
-        None => imports::conditions(&velt_toolchain::release::host_triple(), host),
+        None => imports::conditions(&velt_toolchain::host_triple(), host),
     };
     let base = imports::with_std_scheduler(base);
     imports::with_debug_runtime(base, debug_runtime)

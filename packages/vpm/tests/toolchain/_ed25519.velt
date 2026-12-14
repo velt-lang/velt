@@ -1,0 +1,278 @@
+// Ed25519 signing for the tests' release keys (RFC 8032), which `velt/crypto` only verifies. After
+// TweetNaCl (public domain): a field element is 16 limbs of 16 bits. Nothing here is constant-time.
+
+import { randomBytes, sha512 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+
+/** A number modulo 2^255 - 19. */
+type Field = i64[];
+/** A point in extended coordinates: x, y, z, t. */
+type Point = Field[];
+
+/** Twice the curve's d, and the base point. */
+const D2: Field = [
+  0xf159,
+  0x26b2,
+  0x9b94,
+  0xebd6,
+  0xb156,
+  0x8283,
+  0x149a,
+  0x00e0,
+  0xd130,
+  0xeef3,
+  0x80f2,
+  0x198e,
+  0xfce7,
+  0x56df,
+  0xd9dc,
+  0x2406,
+];
+const BASE_X: Field = [
+  0xd51a,
+  0x8f25,
+  0x2d60,
+  0xc956,
+  0xa7b2,
+  0x9525,
+  0xc760,
+  0x692c,
+  0xdc5c,
+  0xfdd6,
+  0xe231,
+  0xc0a4,
+  0x53fe,
+  0xcd6e,
+  0x36d3,
+  0x2169,
+];
+const BASE_Y: Field = [
+  0x6658,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+];
+/** The order of the base point, the lowest byte first. */
+const ORDER: i64[] = [
+  0xed,
+  0xd3,
+  0xf5,
+  0x5c,
+  0x1a,
+  0x63,
+  0x12,
+  0x58,
+  0xd6,
+  0x9c,
+  0xf7,
+  0xa2,
+  0xde,
+  0xf9,
+  0xde,
+  0x14,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0x10,
+];
+
+function small(n: i64): Field {
+  const out: Field = new Array<i64>(16).fill(0);
+  out[0] = n;
+  return out;
+}
+
+function sum(a: Field, b: Field): Field {
+  return a.map((x: i64, i): i64 => x + b[i]);
+}
+
+function difference(a: Field, b: Field): Field {
+  return a.map((x: i64, i): i64 => x - b[i]);
+}
+
+/** Moves what doesn't fit a limb to the next, the last one's back to the first. */
+function carry(o: Field): void {
+  for (let i: usize = 0; i < 16; i++) {
+    const c = o[i] >> 16;
+    o[i] -= c << 16;
+    if (i < 15) {
+      o[i + 1] += c;
+    } else {
+      o[0] += 38 * c;
+    }
+  }
+}
+
+function product(a: Field, b: Field): Field {
+  const t: i64[] = new Array<i64>(31).fill(0);
+  for (let i: usize = 0; i < 16; i++) {
+    for (let j: usize = 0; j < 16; j++) {
+      t[i + j] += a[i] * b[j];
+    }
+  }
+  for (let i: usize = 0; i < 15; i++) {
+    t[i] += 38 * t[i + 16];
+  }
+  const out = t.slice(0, 16);
+  carry(out);
+  carry(out);
+  return out;
+}
+
+/** `x` to the power 2^255 - 21, which is 1 / x. */
+function inverse(x: Field): Field {
+  let c = [...x];
+  for (let i = 253; i >= 0; i--) {
+    c = product(c, c);
+    if (i != 2 && i != 4) {
+      c = product(c, x);
+    }
+  }
+  return c;
+}
+
+/** The 32 bytes of `n`, reduced. */
+function packed(n: Field): u8[] {
+  let t = [...n];
+  carry(t);
+  carry(t);
+  carry(t);
+  for (let k = 0; k < 2; k++) {
+    const m = [...t];
+    m[0] = t[0] - 0xffed;
+    for (let i: usize = 1; i < 16; i++) {
+      m[i] = t[i] - (i < 15 ? 0xffff : 0x7fff) - ((m[i - 1] >> 16) & 1);
+      m[i - 1] &= 0xffff;
+    }
+    const negative = ((m[15] >> 16) & 1) == 1;
+    m[15] &= 0xffff;
+    if (!negative) {
+      t = m;
+    }
+  }
+  const out: u8[] = [];
+  for (const limb of t) {
+    out.push((limb & 0xff) as u8, ((limb >> 8) & 0xff) as u8);
+  }
+  return out;
+}
+
+function added(p: Point, q: Point): Point {
+  const a = product(difference(p[1], p[0]), difference(q[1], q[0]));
+  const b = product(sum(p[0], p[1]), sum(q[0], q[1]));
+  const c = product(product(p[3], q[3]), D2);
+  const d = product(p[2], sum(q[2], q[2]));
+  const [e, f, g, h] = [difference(b, a), difference(d, c), sum(d, c), sum(b, a)];
+  return [product(e, f), product(h, g), product(g, f), product(e, h)];
+}
+
+/** The base point times `n` (32 bytes), encoded. */
+function times(n: u8[]): u8[] {
+  let point: Point = [BASE_X, BASE_Y, small(1), product(BASE_X, BASE_Y)];
+  let total: Point = [small(0), small(1), small(1), small(0)];
+  for (let i: usize = 0; i < 256; i++) {
+    if (((n[i / 8] >> ((i % 8) as u8)) & 1) == 1) {
+      total = added(total, point);
+    }
+    point = added(point, point);
+  }
+  const z = inverse(total[2]);
+  const out = packed(product(total[1], z));
+  out[31] |= (packed(product(total[0], z))[0] & 1) << 7;
+  return out;
+}
+
+/** The number in `digits` (64, base 256, the lowest first) modulo the order. */
+function reduced(digits: i64[]): u8[] {
+  const x = [...digits];
+  for (let i: i64 = 63; i >= 32; i--) {
+    let c: i64 = 0;
+    let j = i - 32;
+    for (; j < i - 12; j++) {
+      x[j as usize] += c - 16 * x[i as usize] * ORDER[(j - (i - 32)) as usize];
+      c = (x[j as usize] + 128) >> 8;
+      x[j as usize] -= c << 8;
+    }
+    x[j as usize] += c;
+    x[i as usize] = 0;
+  }
+  let c: i64 = 0;
+  const top = x[31] >> 4;
+  for (let j: usize = 0; j < 32; j++) {
+    x[j] += c - top * ORDER[j];
+    c = x[j] >> 8;
+    x[j] &= 255;
+  }
+  for (let j: usize = 0; j < 32; j++) {
+    x[j] -= c * ORDER[j];
+  }
+  const out: u8[] = [];
+  for (let i: usize = 0; i < 32; i++) {
+    x[i + 1] += x[i] >> 8;
+    out.push((x[i] & 255) as u8);
+  }
+  return out;
+}
+
+function wide(bytes: u8[]): i64[] {
+  return bytes.map((b: u8): i64 => b as i64);
+}
+
+/** A key pair, random unless `seed` (32 bytes) is given. */
+export class Signer {
+  /** The public key, in hex. */
+  readonly key: string;
+  #public: u8[];
+  #scalar: u8[];
+  #prefix: u8[];
+
+  constructor(seed: u8[] = randomBytes(32)) {
+    const h = sha512(seed);
+    const scalar = h.slice(0, 32);
+    scalar[0] &= 248;
+    scalar[31] = (scalar[31] & 127) | 64;
+    this.#scalar = scalar;
+    this.#prefix = h.slice(32);
+    this.#public = times(scalar);
+    this.key = hexEncode(this.#public);
+  }
+
+  /** The signature of `message`. */
+  sign(message: u8[]): u8[] {
+    const r = reduced(wide(sha512([...this.#prefix, ...message])));
+    const start = times(r);
+    const k = reduced(wide(sha512([...start, ...this.#public, ...message])));
+    const s: i64[] = new Array<i64>(64).fill(0);
+    for (let i: usize = 0; i < 32; i++) {
+      s[i] += r[i] as i64;
+      for (let j: usize = 0; j < 32; j++) {
+        s[i + j] += (k[i] as i64) * (this.#scalar[j] as i64);
+      }
+    }
+    return [...start, ...reduced(s)];
+  }
+}

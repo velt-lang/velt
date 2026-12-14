@@ -1,0 +1,53 @@
+// velt-launcher: `velt toolchain default`, `which`, `link` and `unlink`.
+
+import { Toolchain, VpmError } from "vpm";
+import { Context } from "../context";
+import { installed, select, wantedText } from "../select";
+
+export function showDefault(ctx: Context): void throws VpmError {
+  const toolchain = ctx.root.default();
+  console.log(
+    toolchain == null ? "no default (`velt toolchain default <toolchain>`)" : toolchain.toString(),
+  );
+}
+
+export function setDefault(ctx: Context, text: string): void throws VpmError {
+  const toolchain = Toolchain.parse(text);
+  if (!ctx.root.isInstalled(toolchain)) {
+    throw new VpmError(`${toolchain} is not installed (\`velt toolchain install ${toolchain}\`)`);
+  }
+  ctx.root.setDefault(toolchain);
+  console.log(`velt ${toolchain} is the default`);
+}
+
+/** The toolchain the current directory selects, and why. */
+export function which(ctx: Context): void throws VpmError {
+  const { wanted, reason } = select(ctx);
+  const toolchain = installed(ctx.root, wanted);
+  if (toolchain != null) {
+    console.log(`${toolchain} (${reason})`);
+    console.log(ctx.root.prefix(toolchain));
+    return;
+  }
+  const text = wantedText(wanted);
+  const next =
+    wanted.kind == "toolchain" && wanted.toolchain.version == null
+      ? "its link is broken"
+      : ctx.autoInstall
+        ? "the next velt command installs it"
+        : `\`velt toolchain install ${text}\` installs it`;
+  console.log(`${text} (${reason}): not installed; ${next}`);
+}
+
+export function link(ctx: Context, name: string, prefix: string): void throws VpmError {
+  ctx.root.link(name, prefix);
+  console.log(
+    `linked ${name} to ${prefix}; select it with VELT_TOOLCHAIN=${name} or \`velt toolchain default ` +
+      `${name}\``,
+  );
+}
+
+export function unlink(ctx: Context, name: string): void throws VpmError {
+  ctx.root.remove(Toolchain.linked(name));
+  console.log(`unlinked ${name}`);
+}

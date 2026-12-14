@@ -32,10 +32,9 @@ pub(crate) const OS_LAYERS: &[&str] = &[
     // The archive programs link (mimalloc built per OS natively, compiler_builtins for
     // WebAssembly).
     "crates/velt_support/",
-    // Linking, the toolchain (zig, clang, the SDKs) and the launcher.
+    // Linking and the toolchain (zig, clang, the SDKs).
     "crates/velt_link/",
     "crates/velt_toolchain/",
-    "crates/velt_launcher/",
     // The build's configuration, the dependencies, CI and the scripts (xtask plans CI).
     "rust-toolchain.toml",
     ".cargo/",
@@ -146,7 +145,6 @@ pub(crate) const OS_CRATES: &[&str] = &[
     "velt_build_cache",
     "velt_codegen_cl",
     "velt_codegen_llvm",
-    "velt_launcher",
     "velt_link",
     "velt_toolchain",
     "vpm",
@@ -165,7 +163,6 @@ pub(crate) const VELTC_TESTS: &[&str] = &[
     "c_",
     "child_",
     "clang_choice",
-    "cli_package",
     "clock_origin",
     "connect_refused_fast",
     "cpu_levels",
@@ -176,7 +173,6 @@ pub(crate) const VELTC_TESTS: &[&str] = &[
     "example_apps",
     "fetch_idle_exit",
     "fs_",
-    "git_dependencies",
     "heap_hooks",
     "install_layout",
     "llvm_goldens",
@@ -184,6 +180,7 @@ pub(crate) const VELTC_TESTS: &[&str] = &[
     "mapped_",
     "module_state_races",
     "native_boundary",
+    "package_builds",
     "packages",
     "panic_locations",
     "prebuilt_",

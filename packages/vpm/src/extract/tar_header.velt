@@ -1,0 +1,46 @@
+// vpm (internal): a tar archive's header block.
+
+import { ExtractError } from "./extract_error";
+import { field, nameText, octal } from "./tar_fields";
+
+/** The parts of a header block an extractor uses. */
+export class TarHeader {
+  path: string;
+  link: string;
+  size: i64;
+  /** The Unix mode's permission bits, or -1 when the field isn't a number. */
+  mode: i64;
+  kind: u8;
+
+  constructor(b: u8[]) throws ExtractError {
+    const stored = octal(b, 148, 156);
+    if (stored < 0) {
+      throw new ExtractError("a tar header with a malformed checksum");
+    }
+    // The checksum counts its own field as spaces.
+    let sum: i64 = 8 * 32;
+    for (let i: usize = 0; i < b.length; i++) {
+      if (i < 148 || i >= 156) {
+        sum += b[i] as i64;
+      }
+    }
+    if (sum != stored) {
+      throw new ExtractError("a tar header whose checksum is wrong (a damaged archive?)");
+    }
+    if ((b[124] & 0x80) != 0) {
+      throw new ExtractError("a size in base-256 (a file over 8 GiB)");
+    }
+    const size = octal(b, 124, 136);
+    if (size < 0) {
+      throw new ExtractError("a tar header with a malformed size");
+    }
+    const name = nameText(field(b.slice(0, 100)));
+    // ustar's prefix; GNU tar (`ustar  \0`) keeps other fields there.
+    const ustar = nameText(field(b.slice(257, 263))) == "ustar" && b[262] == 0;
+    this.path = ustar && b[345] != 0 ? `${nameText(field(b.slice(345, 500)))}/${name}` : name;
+    this.link = nameText(field(b.slice(157, 257)));
+    this.size = size;
+    this.mode = octal(b, 100, 108);
+    this.kind = b[156];
+  }
+}

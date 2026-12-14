@@ -43,7 +43,6 @@ fn os_layers_run_everything_on_windows_and_macos() {
         "crates/veltc/tests/wasm_goldens.rs",
         // One path per OS_LAYERS entry, so that dropping one fails here.
         "crates/velt_support/src/lib.rs",
-        "crates/velt_launcher/src/main.rs",
         ".cargo/config.toml",
         "std/ffi/errno.velt",
         "std/host/env.velt",

@@ -1,0 +1,108 @@
+// velt-cli: `velt search`, one line for each package found, or the registry's answer as JSON.
+
+import { ArgReader } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+import { currentRegistry } from "../package/current";
+import { status } from "../terminal/style";
+import { terminalColumns } from "#console";
+import { searchJson } from "registry-core";
+import { isatty } from "velt/process";
+import { search, VpmError } from "vpm";
+
+export type SearchArgs = { query: string; json: bool };
+
+export function parseSearch(args: string[]): SearchArgs throws UsageError {
+  const read = new ArgReader("search", args);
+  const words: string[] = [];
+  let json = false;
+  while (read.next()) {
+    if (read.flag == "--json") {
+      read.plain();
+      json = true;
+    } else if (read.flag == "") {
+      words.push(read.text);
+    } else {
+      throw read.unexpected();
+    }
+  }
+  if (words.length == 0) {
+    throw new UsageError("missing search text (e.g. `velt search json`)");
+  }
+  return { query: words.join(" "), json };
+}
+
+export async function searchCommand(args: SearchArgs): Promise<void> throws VpmError {
+  const loc = currentRegistry();
+  const found = await search(loc, args.query);
+  if (args.json) {
+    console.log(searchJson(found));
+    return;
+  }
+  if (found.length == 0) {
+    status("Searched", `${loc.describe()}: no package matches \`${args.query}\``);
+  }
+  let nameWidth: f64 = 0;
+  let versionWidth: f64 = 0;
+  for (const { name, entry } of found) {
+    nameWidth = Math.max(nameWidth, name.length);
+    versionWidth = Math.max(versionWidth, entry.version.length);
+  }
+  const width = outputColumns();
+  for (const { name, entry } of found) {
+    const line = `${name.padEnd(nameWidth)}  ${entry.version.padEnd(versionWidth)}`;
+    const left = width == null ? null : width - (line.length as i64) - 2;
+    const text = fit(entry.description ?? "", left);
+    console.log(text == "" ? line.trimEnd() : `${line}  ${text}`);
+  }
+}
+
+/** The columns a line may have, or null when stdout is no terminal: nothing is cut then. */
+function outputColumns(): i64 | null {
+  if (!isatty(1)) {
+    return null;
+  }
+  const named = Number(process.env.COLUMNS ?? "");
+  return named >= 1 ? (named as i64) : (terminalColumns() ?? 100);
+}
+
+/** The fewest columns worth showing a description in. */
+const FEWEST: i64 = 10;
+
+/** `text` cut to `width` columns, with `…` for the rest; "" when there is too little room. */
+export function fit(text: string, width: i64 | null): string {
+  if (width == null) {
+    return text;
+  }
+  if (width < FEWEST) {
+    return "";
+  }
+  let cut = "";
+  let used: i64 = 0;
+  for (const c of text) {
+    const next = used + columnsOf(c);
+    if (next <= width - 1) {
+      cut += c;
+    }
+    used = next;
+  }
+  return used <= width ? text : `${cut}…`;
+}
+
+/** The columns a terminal gives a character: 2 for East Asian wide ones and most emoji. */
+function columnsOf(c: string): i64 {
+  const p = (c.codePointAt(0) ?? 0) as i64;
+  const wide =
+    (p >= 0x1100 && p <= 0x115f) ||
+    (p >= 0x2e80 && p <= 0x303e) ||
+    (p >= 0x3041 && p <= 0x4dbf) ||
+    (p >= 0x4e00 && p <= 0xa4cf) ||
+    (p >= 0xac00 && p <= 0xd7a3) ||
+    (p >= 0xf900 && p <= 0xfaff) ||
+    (p >= 0xfe30 && p <= 0xfe4f) ||
+    (p >= 0xff00 && p <= 0xff60) ||
+    (p >= 0xffe0 && p <= 0xffe6) ||
+    (p >= 0x1f300 && p <= 0x1f64f) ||
+    (p >= 0x1f900 && p <= 0x1f9ff) ||
+    (p >= 0x20000 && p <= 0x3fffd);
+  return wide ? 2 : 1;
+}
