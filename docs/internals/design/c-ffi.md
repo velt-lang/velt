@@ -641,7 +641,8 @@ release, and counts the calls in flight:
   close a handle that is still shared: its drop hook, `[Symbol.dispose]()`, runs when the last
   reference goes, and a call of it on one of several references (or on `this`) closes nothing.
 - An object of a class extending `NativeHandle<T>` passes for `Ptr<T>` as the handle it is; a
-  call through a `CFunction` doesn't take a handle (a type error saying so).
+  call through a `CFunction` doesn't take a handle (a type error saying so), nor does an async C
+  function yet (#4977: its call runs on the library's threads after the statement).
 - Entering a closed handle throws **`HandleClosed`**, a catchable error that the call may throw
   (a call given several handles leaves those it entered first), never a use of the freed object.
 - **How it compiles**: sema lets the argument stay a `NativeHandle<T>` where it would otherwise

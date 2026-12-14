@@ -19,7 +19,37 @@ const NATIVE_HANDLE: &str = velt_common::std_item!(ffi_native_handle, "NativeHan
 /// std's `HandleClosed` (std/ffi/handle_closed.velt).
 const HANDLE_CLOSED: &str = velt_common::std_item!(ffi_handle_closed, "HandleClosed");
 
+/// The C function a call about to be checked calls, if any ([`FnCx::c_args`]), and the one an
+/// argument is checked for ([`FnCx::c_handle_arg`]): only a `declare c` function's own call
+/// takes a handle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CCall {
+    /// Not a C function.
+    #[default]
+    No,
+    /// A `declare c` function.
+    Declared,
+    /// A `declare c async` function: the call runs on the library's pool after its statement
+    /// (#4977).
+    Async,
+    /// A C function pointer called through a `CFunction`.
+    Pointer,
+}
+
 impl FnCx<'_, '_> {
+    /// The C function, if any, that a call of function `d` calls: a `declare c` import, or the
+    /// function a `declare c async` declares (`collect::c_async`, by the declaration's name).
+    pub(super) fn c_call_of(&self, d: hir::DefId) -> CCall {
+        let info = self.cx.fn_info(d);
+        if info.c.is_some() {
+            CCall::Declared
+        } else if self.cx.c_async_fns.contains(&info.name_span) {
+            CCall::Async
+        } else {
+            CCall::No
+        }
+    }
+
     /// Is `t` a C function's pointer parameter's type: `Ptr<T>` or `Ptr<T> | null`?
     pub(super) fn is_c_ptr(&self, t: TyId) -> bool {
         self.c_pointee(t).is_some()
@@ -52,14 +82,17 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let here = self.c_handle_arg.filter(|(at, _)| *at == h.span);
-        if here != Some((h.span, false)) || held != pointee {
+        if here != Some((h.span, CCall::Declared)) || held != pointee {
             let (have, want) = (self.cx.display(h.ty), self.cx.display(exp));
             let why = match here {
-                Some((_, false)) => {
+                Some((_, CCall::Declared)) => {
                     format!("the handle's pointer is a `Ptr<{}>`", self.cx.display(held))
                 }
-                Some((_, true)) => "a call through a `CFunction` doesn't take a handle".to_string(),
-                None => "here it is a value of its own, not a pointer".to_string(),
+                Some((_, CCall::Pointer)) => {
+                    "a call through a `CFunction` doesn't take a handle".to_string()
+                }
+                Some((_, CCall::Async)) => "an async C function doesn't take a handle yet: its call runs on the library's threads after this statement (#4977)".to_string(),
+                Some((_, CCall::No)) | None => "here it is a value of its own, not a pointer".to_string(),
             };
             self.cx.error(
                 Diagnostic::error(format!("`{have}` can't be passed for a `{want}`: {why}"), h.span)

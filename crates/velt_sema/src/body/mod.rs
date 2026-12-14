@@ -419,10 +419,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is of a host or C function: its buffer parameters take
     /// views too (`system_args.rs`).
     pub system_args: bool,
-    /// ...and it is a C function's (`declare c`), for the messages.
-    pub c_args: bool,
-    /// A C function's `Ptr<T>` argument being checked, and whether via a `CFunction` (handles).
-    pub c_handle_arg: Option<(Span, bool)>,
+    /// ...and which C function it calls, if one (`expr::native_handle_args`: handles).
+    pub c_args: expr::CCall,
+    /// A C function's `Ptr<T>` argument being checked, and the C function it is for (handles).
+    pub c_handle_arg: Option<(Span, expr::CCall)>,
     /// Checking the `Object.keys(x)` of a plain value inside the typed proxy hooks (`proxy.rs`).
     pub proxy_keys_inner: bool,
     /// Checking the branch of the typed proxy hooks taken when `x` is one (`proxy.rs`
@@ -656,7 +656,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             species_ctor: false,
             asserted_target: false,
             system_args: false,
-            c_args: false,
+            c_args: expr::CCall::No,
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,

@@ -34,3 +34,26 @@ function viaPointer(f: CFunction<(p: Ptr<u8>) => usize>, h: NativeHandle<u8>, b:
     abs$ptr(b);
   }
 }
+
+// An async C function doesn't take a handle yet (#4977): its call runs after the statement.
+declare c("c") async function strlen$async(p: Ptr<u8>): usize;
+
+async function onThePool(h: NativeHandle<u8>) {
+  // SAFETY: never run: the program doesn't compile.
+  await unsafe { strlen$async(h) };
+}
+
+class Taker {
+  take(p: Ptr<u8>): Ptr<u8> {
+    return p;
+  }
+}
+
+// A method's `Ptr<T>` parameter doesn't take one either, also right after a C function's call.
+function afterACall(h: NativeHandle<u8>, t: Taker) {
+  // SAFETY: never run: the program doesn't compile.
+  unsafe {
+    strlen(h);
+  }
+  t.take(h);
+}
