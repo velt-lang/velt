@@ -1,13 +1,15 @@
 // registry-core (internal): what the registry refuses at publish beyond what an archive may be
 // (#2225). `readArchive` accepts these, as vpm's reader does, but a client unpacking them on
 // Windows or macOS would write one file over another (so the unpacked package no longer matches
-// its checksum) or write to a device, a `target` directory is left out of the checksum a client
-// computes, and a `.git` file or directory would hand git's hooks and config to whoever runs git
+// its checksum) or write to a device, a `target` directory of build output is left out of the
+// checksum a client computes (one under `src/`, directly under `native/`, or beside a
+// `Cargo.toml` under `native/`; a crate's `src/target/` is a module and ships), and a `.git` file or directory would hand git's hooks and config to whoever runs git
 // in the unpacked package (git's own `protectNTFS` and `protectHFS` checks). The registry refuses them once, here. (Two spellings of a name
 // that differ only in Unicode normalization, one file on macOS, are not refused yet: std has no
 // normalization.)
 
 import { ArchiveEntry } from "../archive";
+import { C_SOURCES_DIR } from "../manifest/c_library";
 import { isWindowsDeviceName } from "../names";
 import { compareUtf8 } from "./json_text";
 
@@ -97,6 +99,17 @@ function prefix(segments: string[], n: i64, last: string): string {
   return parts.join("/");
 }
 
+// Whether a `target` directory, segment `s` of a path whose first segment is `top`, in the
+// directory with id `parent`, is build output.
+function isBuildOutput(top: string, s: i64, parent: i64, nodes: Map<string, Node>): bool {
+  if (top != C_SOURCES_DIR || s == 1) {
+    return true;
+  }
+  const manifest = nodes.get(`${parent}/cargo.toml`);
+  // In any case: on Windows and macOS `cargo.toml` is the `Cargo.toml` vpm looks for.
+  return manifest != null && !manifest.isDir;
+}
+
 // Why the path `path` (after `previous`, null for the first) is refused, or null. `nodes` holds
 // every file and directory seen, keyed by `<parent id>/<lowercased name>`, so each path costs
 // time in proportion to its length however deep it is.
@@ -129,8 +142,11 @@ function pathProblem(
     if (isGitName(segment)) {
       return `the archive has \`${shownPath(path)}\`, whose name \`${shownPath(segment)}\` is git's directory, which \`velt publish\` never sends`;
     }
-    // vpm's `SKIPPED_DIRS` holds `target` too: a client leaves it out of the checksum.
-    if (isDir && segment == "target") {
+    // A client leaves a `target` of build output out of the checksum, as vpm's contents
+    // (`packages/vpm/src/cache/contents.velt`, `crates/vpm/src/contents.rs`) decide: any outside
+    // `native/`; under it the top one and one beside a `Cargo.toml`. The paths are sorted, so a
+    // `Cargo.toml` beside it is already in `nodes`.
+    if (isDir && segment == "target" && isBuildOutput(segments[0], s, parent, nodes)) {
       return `the archive has \`${shownPath(path)}\`, inside a \`target\` directory, which \`velt publish\` never sends`;
     }
     const key = `${parent}/${segment.toLowerCase()}`;
@@ -157,7 +173,7 @@ function pathProblem(
  * Why the registry refuses an archive with `entries` (read by `readPackageArchive`, which caps
  * their number), or null: paths out of order or twice, control characters, two paths that differ
  * only in case (one file on Windows and macOS), a file that is also a directory, names Windows
- * can't hold, `target` directories and `.git` under any spelling.
+ * can't hold, `target` directories of build output and `.git` under any spelling.
  */
 export function publishPathProblem(entries: ArchiveEntry[]): string | null {
   const nodes: Map<string, Node> = new Map();

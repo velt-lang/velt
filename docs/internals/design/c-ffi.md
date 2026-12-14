@@ -818,7 +818,8 @@ Every library is a logical name in `native.c`, with one source per target:
   unchanged. Libraries are built when a program links or loads them
   (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
   `targets` entry, and installs fetch and verify the bundles
-  ([native_abi.md](../contracts/native_abi.md)), so users never run zig. Building from source instead needs `VELT_NATIVE_FROM_SOURCE=1`.
+  ([native_abi.md](../contracts/native_abi.md)), so users never run zig. Building a git or url package from source instead
+  needs `VELT_NATIVE_FROM_SOURCE=1`, which runs zig on its C sources here.
 - **`crate`**: a Rust crate under `native/` (`crate: "native/md"`, its `Cargo.toml` and
   `Cargo.lock`), whose `#[no_mangle] pub extern "C"` items are the library, declared with
   `declare c` like any other: Rust is a source language, not an ABI. `velt native build` runs

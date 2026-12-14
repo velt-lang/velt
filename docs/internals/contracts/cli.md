@@ -945,8 +945,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   change. `update` re-resolves ignoring the lock. `publish` uploads the package to its registry
   (or copies it into a local directory registry).
 - Native libraries (native_abi.md): `build`, `run`, `check`, `dev`, `test` and the LSP
-  install the C libraries packages build from `sources` for the target (prebuilt and verified, or
-  built with zig for path packages, and for missing targets when `VELT_NATIVE_FROM_SOURCE=1`);
+  install the C libraries packages build from `sources` or a `crate` for the target (prebuilt and
+  verified, or built for path packages, and for missing targets when `VELT_NATIVE_FROM_SOURCE=1`:
+  C sources with zig, a crate with cargo, which runs the crate's build scripts);
   `add`/`install`/`update` print one
   `Native: `<pkg>` <ver> runs native code (prebuilt, checksum verified, <triple>)` line per package
   with a prebuilt bundle. `native build` writes the current package's bundle
