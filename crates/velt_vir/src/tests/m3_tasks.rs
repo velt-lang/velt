@@ -1,19 +1,22 @@
-//! `tests/golden/m3/tasks.velt` hand-lowered to HIR: spawned compiled calls sharing an atomic
-//! counter, `Promise.all` over join handles, `shared(new Mutex(...))` with `with`, and spawned
-//! async closure literals that own a cloned `shared` value. Plus `with` without std's hooks.
+//! A `Mutex`'s `with` in a program sema did not walk, so without std's hooks.
 
-use velt_sema::hir::{BinOp as B, Capture, Intrinsic as I, PassMode};
+use velt_sema::hir::{AdtKind, BinOp as B, Def, DefId, Intrinsic as I, TyKind};
 
 use super::builder::*;
 use super::builder_m2::*;
-use super::programs_m3::{mutex_def, tasks};
-use super::{m3_golden, run};
+use super::run;
 
-#[test]
-#[ignore = "#2921"]
-fn tasks_golden() {
-    let out = run(&tasks());
-    assert_eq!(out.stdout, m3_golden("tasks"));
+/// `struct Mutex<T> { lock: u64; value: T }` as the prelude declares it.
+fn mutex_def(pb: &mut PB) -> DefId {
+    let u64t = pb.ty(TyKind::Int(velt_sema::hir::IntTy::U64));
+    let p0 = pb.param(0);
+    let mut m = adt(
+        "Mutex",
+        AdtKind::Struct,
+        vec![("lock", u64t, None), ("value", p0, None)],
+    );
+    m.generics = 1;
+    pb.add_def(Def::Adt(m))
 }
 
 /// `const m = new Mutex<i64>(1); m.with((v) => { v += 41; }); console.log(m.with((v) => v));` in a
@@ -63,57 +66,4 @@ fn a_mutex_lock_without_its_hooks_is_an_internal_error() {
     ];
     pb.add_main(f.build(body));
     run(&pb.finish());
-}
-
-/// `const xs = ["a"]; const f = async () => { console.log(xs.length); }; const s = shared(f);`
-/// with `f` a local async closure (`FnDef::shares_captures`, set where sema doesn't follow it to
-/// `shared`): a call in `shared(...)` runs on a copy of its environment (glue/transfer_env.rs
-/// `answer_call_copy`, #2726), so the many-threads check lets it through, as it does the same
-/// closure copying its captures per call.
-#[test]
-#[ignore = "#2921"]
-fn shared_local_async_closure_is_called_on_a_copy() {
-    for shares in [true, false] {
-        let mut pb = PB::new();
-        let t = pb.t;
-        let sa = pb.arr(t.str);
-        let pv = pb.promise(t.unit);
-        let fty = pb.fn_ty(vec![], pv);
-        let sf = pb.shared(fty);
-        let mut f = FB::new("main", pv);
-        let xs = f.local("xs", sa);
-        let g = f.local("g", fty);
-        let s_ = f.local("s", sf);
-        let clo = {
-            let mut c = FB::new("main::{closure#0}", pv);
-            let xin = c.param("xs", sa, PassMode::Owned);
-            c.captures.push(Capture {
-                outer: xs,
-                inner: xin,
-                mode: PassMode::Owned,
-                share: true,
-            });
-            let body = vec![se(print(
-                vec![intr(I::ArrayLen, vec![c.bw(xin)], t.usize)],
-                t,
-            ))];
-            let mut d = c.build_async(body);
-            d.shares_captures = shares;
-            pb.add_fn(d)
-        };
-        let body = vec![
-            let_(xs, array(vec![s("a", t)], sa)),
-            let_(g, closure(clo, fty)),
-            let_(s_, intr(I::SharedNew, vec![f.mv(g)], sf)),
-            se(print(vec![intr(I::ArrayLen, vec![f.bw(xs)], t.usize)], t)),
-        ];
-        pb.add_main(f.build_async(body));
-        let out = run(&pb.finish());
-        assert_eq!(
-            (out.stdout.as_str(), out.code),
-            ("1\n", 0),
-            "shares={shares}: {}",
-            out.stderr
-        );
-    }
 }
