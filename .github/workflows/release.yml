@@ -117,6 +117,26 @@ jobs:
           rustc -vV
           host=$(rustc -vV | sed -n 's/^host: *//p')
           [ "$host" = "${{ matrix.target }}" ] || { echo "::error::host $host, expected ${{ matrix.target }}"; exit 1; }
+      # LLVM's clang (the Debian step's for Linux): velt_support's build compiles compiler-rt's
+      # helpers for WebAssembly with it, which needs the WebAssembly backend that Apple's clang
+      # lacks, and the prebuilt hook modules need clang 16 or newer. Named here, not left to the
+      # build's search of the runner image.
+      - name: clang (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm@18 >/dev/null
+          clang="$(brew --prefix llvm@18)/bin/clang"
+          "$clang" -print-targets | grep -q wasm32 || { echo "::error::$clang has no WebAssembly backend"; exit 1; }
+          echo "VELT_CLANG=$clang" >> "$GITHUB_ENV"
+      - name: clang (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          clang="C:/Program Files/LLVM/bin/clang.exe"
+          [ -x "$clang" ] || { echo "::error::no LLVM clang at $clang on this runner image"; exit 1; }
+          "$clang" --version
+          "$clang" -print-targets | grep -q wasm32 || { echo "::error::$clang has no WebAssembly backend"; exit 1; }
+          echo "VELT_CLANG=$clang" >> "$GITHUB_ENV"
 
       - name: package (Linux, macOS)
         if: runner.os != 'Windows'

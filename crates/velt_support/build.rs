@@ -166,27 +166,27 @@ fn make_wasm() -> Result<()> {
     )
 }
 
-/// The C compiler for WebAssembly: the one named for the target (`CC_<target>`, `CC`), else the
-/// first clang that has the WebAssembly backend: `$VELT_CLANG`, `clang` on the PATH, an LLVM
-/// install's (Windows, Homebrew). Apple's clang has no WebAssembly backend, and on Windows LLVM's
-/// clang is often not on the PATH.
+/// The C compiler for WebAssembly: the one named for the target (`CC_<target>`), else the first
+/// clang that has the WebAssembly backend: `$VELT_CLANG`, `$CC`, `clang` on the PATH, an LLVM
+/// install's (Windows, Homebrew's newest first). Apple's clang has no WebAssembly backend, a
+/// global `CC` is often the host's gcc, and on Windows LLVM's clang is often not on the PATH.
 fn wasm_compiler(build: &mut cc::Build) -> Result<()> {
     let target = var("TARGET");
     let named = [
-        "CC".to_string(),
         format!("CC_{target}"),
         format!("CC_{}", target.replace('-', "_")),
     ];
-    for name in named.iter().map(String::as_str).chain(["VELT_CLANG"]) {
+    for name in named.iter().map(String::as_str).chain(["CC", "VELT_CLANG"]) {
         println!("cargo::rerun-if-env-changed={name}");
     }
     if named.iter().any(|v| std::env::var_os(v).is_some()) {
         return Ok(());
     }
-    let mut candidates: Vec<PathBuf> = std::env::var_os("VELT_CLANG")
+    let mut candidates: Vec<PathBuf> = ["VELT_CLANG", "CC"]
+        .into_iter()
+        .filter_map(std::env::var_os)
         .filter(|c| !c.is_empty())
         .map(PathBuf::from)
-        .into_iter()
         .collect();
     candidates.push("clang".into());
     candidates.push("C:/Program Files/LLVM/bin/clang.exe".into());
@@ -194,11 +194,19 @@ fn wasm_compiler(build: &mut cc::Build) -> Result<()> {
         let Ok(entries) = std::fs::read_dir(prefix) else {
             continue;
         };
-        for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with("llvm") {
-                candidates.push(entry.path().join("bin/clang"));
-            }
-        }
+        let mut kegs: Vec<(u32, PathBuf)> = (entries.flatten())
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let version = match name.strip_prefix("llvm")? {
+                    // `llvm` is Homebrew's newest.
+                    "" => u32::MAX,
+                    v => v.strip_prefix('@')?.parse().ok()?,
+                };
+                Some((version, e.path().join("bin/clang")))
+            })
+            .collect();
+        kegs.sort_by_key(|k| std::cmp::Reverse(k.0));
+        candidates.extend(kegs.into_iter().map(|(_, clang)| clang));
     }
     let has_wasm = |clang: &Path| {
         Command::new(clang)

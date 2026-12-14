@@ -19,5 +19,10 @@ call are here, and the headers they include:
   read;
 - `int_util.c`, the `__compilerrt_abort_impl` the headers' checks call.
 
+Not here: the complex multiplication and division helpers (`__mulsc3`, `__muldc3`, `__multc3`,
+`__divsc3`, ...). wasi-libc's complex functions (`cexp`, `cpow`, `csqrt`, ...) call them, and std
+binds none of those; a binding that adds one adds the helpers its function calls (`muldc3.c`,
+`multc3.c`, ...) to `F128` in build.rs too, or the WebAssembly link fails on them.
+
 To update: take the same files from a newer tag, replace them as a whole, and check that each file
 still matches the tag (`sha256sum`, the list in the pull request that updates them).
