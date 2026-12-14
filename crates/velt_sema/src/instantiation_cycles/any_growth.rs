@@ -20,7 +20,7 @@ use velt_common::Diagnostic;
 
 use super::{call_edges, Edge, Kind};
 use crate::ctx::Ctx;
-use crate::hir::{DefId, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, TyId, TyKind};
 use crate::types::children;
 
 /// How deeply a type is searched for the classes inside it (and lowering's bound, as messages
@@ -102,19 +102,30 @@ pub(super) fn result_edges(cx: &mut Ctx, reach: &Reach, out: &mut Vec<Edge>) {
 }
 
 /// Each class, struct or object type `t` is made of (`Adt`), with its arguments, to
-/// [`MAX_DEPTH`] levels.
-fn adts_in(cx: &Ctx, t: TyId, depth: u32, out: &mut Vec<(DefId, Vec<TyId>)>) {
-    if depth > MAX_DEPTH {
-        return;
-    }
-    let kind = cx.ty.kind(t).clone();
-    if let TyKind::Adt(d, args) = &kind {
-        if !out.iter().any(|(c, a)| c == d && a == args) {
-            out.push((*d, args.clone()));
+/// [`MAX_DEPTH`] levels: through type arguments, elements and payloads, and an object type's
+/// fields (`{ inner: Box<T[]> }`). Each type is visited once, at its shallowest level: a type
+/// made of the same part many times (`[X, X, X]` of `[X, X, X]`…) would be walked per path.
+fn adts_in(cx: &mut Ctx, t: TyId, depth: u32, out: &mut Vec<(DefId, Vec<TyId>)>) {
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut work = std::collections::VecDeque::from([(t, depth)]);
+    while let Some((t, depth)) = work.pop_front() {
+        if depth > MAX_DEPTH || !seen.insert(t) {
+            continue;
         }
-    }
-    for c in children(&kind) {
-        adts_in(cx, c, depth + 1, out);
+        let kind = cx.ty.kind(t).clone();
+        let mut parts = children(&kind);
+        if let TyKind::Adt(d, args) = &kind {
+            if !out.iter().any(|(c, a)| c == d && a == args) {
+                out.push((*d, args.clone()));
+            }
+            let fields: Vec<TyId> = (cx.adt(*d).filter(|a| a.kind == AdtKind::Anon))
+                .map(|a| a.fields.iter().map(|f| f.ty).collect())
+                .unwrap_or_default();
+            for f in fields {
+                parts.push(cx.subst(f, args));
+            }
+        }
+        work.extend(parts.into_iter().map(|p| (p, depth + 1)));
     }
 }
 

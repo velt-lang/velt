@@ -452,3 +452,31 @@ fn only_calls_by_name_reach_a_member_from_glue() {
     ));
     assert!(e.contains("(`Box.m` is called through `any`"), "{e}");
 }
+
+/// A class inside an object type a member returns (`{ b: Box<T[]> }`) has its glue made too,
+/// reached through the object's field: its growth is a warning. A result multiplying its type
+/// (`T<[X, X, X]>`) is walked once per type, not per path.
+#[test]
+fn growth_through_an_object_result_and_by_width_are_warnings() {
+    let w = any_growth_warnings(
+        "class Box<T> {
+           v: T;
+           constructor(v: T) { this.v = v; }
+           inner(): { b: Box<T[]> } { return { b: new Box([this.v]) }; }
+         }
+         const held: any = new Box(1);
+         console.log(held.inner().b.inner().b.v);",
+    );
+    assert_eq!(w.len(), 1, "{w:?}");
+    let w = any_growth_warnings(
+        "class T<X> {
+           v: X;
+           constructor(v: X) { this.v = v; }
+           grow(): T<[X, X, X]> { return new T<[X, X, X]>([this.v, this.v, this.v]); }
+         }
+         let t: any = new T(1);
+         t = t.grow();
+         console.log(JSON.stringify(t.v));",
+    );
+    assert_eq!(w.len(), 1, "{w:?}");
+}
