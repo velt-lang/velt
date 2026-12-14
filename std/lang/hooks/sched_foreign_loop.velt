@@ -119,7 +119,9 @@ export function away(w: usize): bool {
  * `runReady()`, and its next access of module state takes it again. Kept, a task on another
  * worker that waits for the lock waits for the loop's next turn, which may wait for that task
  * (#4942). A task's own poll keeps the lock it holds (`handOver` lets go only of code outside a
- * task's).
+ * task's). It goes whenever it is held, not only when another thread waits for it: a waiter that
+ * marks it contended just after such a look would find the loop waiting in C with it, the hang
+ * again. Held and uncontended, it costs one store, and the next access takes it with one CAS.
  */
 export function beforeC(): void {
   if (AWAY.load("relaxed") !== 0) {
