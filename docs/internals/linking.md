@@ -134,8 +134,8 @@ glibc 2.31 or newer (the release toolchains' baseline, Debian 11).
   --hash-style=gnu --build-id`, the stubs `--as-needed`. `--allow-shlib-undefined`, because a
   package's shared library may bind newer versions.
 - **Outline-atomics helpers (arm64).** LLVM's code for arm64 Linux calls `__aarch64_cas4_acq`
-  and its like (`-moutline-atomics`). velt_support's archive has them (Rust's
-  compiler builtins); the kit has `libgcc_s.so`'s stubs, not `libgcc.a`. A link names the archive
+  and its like (`-moutline-atomics`). velt_support's archive has them (compiler-rt's
+  `aarch64/lse.S`, one object per helper); the kit has `libgcc_s.so`'s stubs, not `libgcc.a`. A link names the archive
   last, after the C libraries (`cc` links too): the linker takes only the members defining a
   symbol still undefined. Before libm, a program's `fmod` would come from the archive.
 

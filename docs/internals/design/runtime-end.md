@@ -218,11 +218,11 @@ interleaved, best of N, on Linux, macOS and Windows.
 The crate `velt_support` has no code: its build script compiles mimalloc's C sources (those of
 `libmimalloc-sys`, so `velt` and programs use one pinned version) and the compiler helpers LLVM's
 code calls: the 128-bit integer helpers of LLVM's compiler-rt builtins, vendored in
-`crates/velt_support/compiler-rt/` (none on MSVC, where no program links one), and for
-WebAssembly also the 128-bit float helpers wasi-libc's `printf` and `strtod` call. Linux arm64
-still takes the Rust toolchain's `compiler_builtins`, for its outline-atomics helpers, until those
-are vendored too (some of its objects name Rust's unwinding personality, which only Rust's std
-defines: that reference is made weak). veltc
+`crates/velt_support/compiler-rt/` (none on MSVC, where no program links one), for
+WebAssembly and Linux arm64 also the 128-bit float helpers wasi-libc's and musl's `printf` and
+`strtod` call, and for Linux arm64 the outline-atomics helpers (`__aarch64_*`, with the
+constructor that reads the CPU's `AT_HWCAP` for LSE). No object of the Rust toolchain's
+`compiler_builtins` is in it. veltc
 depends on the crate, so a build of `velt` alone gives a checkout a working `velt run`, and
 mimalloc is compiled once per Cargo build, never per Velt build. The archive goes where velt_link
 finds the runtime library (`find_runtime_lib`, `$VELT_RT_LIB`): `libvelt_support.a`

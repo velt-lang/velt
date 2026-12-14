@@ -646,7 +646,7 @@ integer lanes) reverses the bytes within each lane.
 
 `velt_simd_f32x4_mul_add` and `velt_simd_f64x2_mul_add` compute `a * b + c` with one
 rounding on every target: the FMA instruction where the CPU has it, and otherwise libm's `fmaf` /
-`fma` per lane (which the link provides: `-lm`, the C runtime, compiler-builtins on wasm).
+`fma` per lane (which the link provides: `-lm`, the C runtime, wasi-libc on wasm).
 `_mul_add_fast` may fuse or not, whichever is faster (LLVM's `llvm.fmuladd`; a multiply and an add
 in Cranelift).
 
@@ -801,7 +801,7 @@ arm64 (LSE and RCpc in every CPU) and x86-64, release builds get the instruction
 `core::sync::atomic` gets (`ldapr`, `stlr`, `ldadd`, `casal`; `mov`, `lock xadd`). On arm64
 Linux (generic armv8-a) clang compiles with `-moutline-atomics`, as Rust does: a
 read-modify-write calls an `__aarch64_*` helper (libgcc's or compiler-rt's, the one in
-`velt_rt` included) that uses LSE when the CPU has it; `max` and `min` have no helper and stay
+velt_support's archive included) that uses LSE when the CPU has it; `max` and `min` have no helper and stay
 LL/SC loops, as in Rust. Cranelift's atomics are all sequentially consistent, which is correct
 for every ordering. On wasm without threads they are plain loads and stores.
 `velt/sync`'s `Backoff` (std/sync/backoff.velt) yields the thread with std's `#thread-yield`:

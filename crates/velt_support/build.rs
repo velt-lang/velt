@@ -2,16 +2,12 @@
 //! helpers programs need (`builtins`), then puts the archive in the target directory
 //! (`target/<profile>/`, or `target/<triple>/<profile>/` with `--target`), where velt_link looks
 //! for it. The helpers are LLVM's compiler-rt builtins, vendored in `compiler-rt/` (its
-//! README.md), except on Linux arm64, whose outline-atomics helpers aren't vendored yet: there
-//! they are the objects of the Rust toolchain's compiler_builtins. For a WebAssembly target, the
-//! helpers alone, compiled by clang and indexed by the toolchain's `llvm-ar`
-//! (rust-toolchain.toml's `llvm-tools`): its programs allocate with wasi-libc's `malloc`.
+//! README.md). For a WebAssembly target, the helpers alone, compiled by clang and indexed by the
+//! toolchain's `llvm-ar` (rust-toolchain.toml's `llvm-tools`): its programs allocate with
+//! wasi-libc's `malloc`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-use object::read::archive::ArchiveFile;
-use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -52,8 +48,7 @@ fn make() -> Result<()> {
 /// The compiler-rt builtins a native program may call, all 128-bit integer helpers: LLVM calls
 /// them for `i128` multiplication with overflow, division, shifts and conversions to and from
 /// floats. MSVC targets get none: no program links one there (every golden's link map, debug and
-/// release), and `__chkstk` is the CRT's. Linux on arm64 gets compiler_builtins' objects instead,
-/// for the outline-atomics helpers (`__aarch64_*`) LLVM's code calls there, not vendored yet.
+/// release), and `__chkstk` is the CRT's. Linux on arm64 gets more ([`aarch64_linux`]).
 const BUILTINS: &[&str] = &[
     "ashlti3.c",
     "ashrti3.c",
@@ -85,19 +80,61 @@ fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
     if var("CARGO_CFG_TARGET_ENV") == "msvc" {
         return Ok((vec![], license));
     }
-    if var("CARGO_CFG_TARGET_ARCH") == "aarch64" && var("CARGO_CFG_TARGET_OS") == "linux" {
-        let rlib = compiler_builtins(&var("TARGET"))?;
-        println!("cargo::rerun-if-changed={}", rlib.display());
-        let objects = extract(&rlib, &out.join("builtins"))?;
-        return Ok((objects, rlib));
-    }
     let mut build = helpers_build(&dir);
     build.files(BUILTINS.iter().map(|f| dir.join(f)));
+    if var("CARGO_CFG_TARGET_ARCH") == "aarch64" && var("CARGO_CFG_TARGET_OS") == "linux" {
+        aarch64_linux(&mut build, &dir, out)?;
+    }
     Ok((build.try_compile_intermediates()?, license))
 }
 
-/// The 128-bit float helpers (`long double` on WebAssembly), which wasi-libc's `printf` and
-/// `strtod` call, and the rounding mode they read (`fp_mode.c`).
+/// Linux on arm64 adds to [`BUILTINS`]: the outline-atomics helpers (`__aarch64_cas4_acq` and its
+/// like), which LLVM's code calls there (`-moutline-atomics`, velt_codegen_llvm target.rs), with
+/// `__aarch64_have_lse_atomics`, which they read and a constructor sets from the CPU's `AT_HWCAP`
+/// (`cpu_model/aarch64.c` without function multiversioning, which nothing calls); and [`F128`],
+/// as `long double` is 128 bits there and musl's `printf` and `strtod` call those helpers, with
+/// arm64's own `fp_mode.c`, which reads the rounding mode from `FPCR`.
+fn aarch64_linux(build: &mut cc::Build, dir: &Path, out: &Path) -> Result<()> {
+    let f128 = F128.iter().map(|&f| match f {
+        "fp_mode.c" => dir.join("aarch64/fp_mode.c"),
+        f => dir.join(f),
+    });
+    build.files(f128);
+    build.file(dir.join("cpu_model/aarch64.c"));
+    build.define("DISABLE_AARCH64_FMV", None);
+    // Every assembler that targets arm64 Linux today knows the LSE instructions.
+    build.define("HAS_ASM_LSE", None);
+    // `aarch64/lse.S` makes one helper per build, chosen by macros, as compiler-rt's CMake
+    // compiles it: compare-and-swap of 1 to 16 bytes, the others of 1 to 8, each in the five
+    // orderings (`_relax`, `_acq`, `_rel`, `_acq_rel`, `_sync`). A file per helper defines them.
+    let lse = out.join("lse");
+    std::fs::create_dir_all(&lse)?;
+    for (op, sizes) in [
+        ("cas", &[1, 2, 4, 8, 16][..]),
+        ("swp", &[1, 2, 4, 8]),
+        ("ldadd", &[1, 2, 4, 8]),
+        ("ldclr", &[1, 2, 4, 8]),
+        ("ldeor", &[1, 2, 4, 8]),
+        ("ldset", &[1, 2, 4, 8]),
+    ] {
+        for size in sizes {
+            for model in 1..=5 {
+                let file = lse.join(format!("{op}{size}_{model}.S"));
+                let text = format!(
+                    "#define L_{op}\n#define SIZE {size}\n#define MODEL {model}\n#include \"aarch64/lse.S\"\n"
+                );
+                if std::fs::read_to_string(&file).ok().as_deref() != Some(&text) {
+                    std::fs::write(&file, text)?;
+                }
+                build.file(file);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The 128-bit float helpers (`long double` on WebAssembly and on Linux arm64), which wasi-libc's
+/// and musl's `printf` and `strtod` call, and the rounding mode they read (`fp_mode.c`).
 const F128: &[&str] = &[
     "addtf3.c",
     "comparetf2.c",
@@ -281,74 +318,6 @@ fn mimalloc(out: &Path) -> Result<cc::Build> {
         build.flag("-fno-register-global-dtors-with-atexit");
     }
     Ok(build)
-}
-
-/// The Rust toolchain's compiler_builtins for `target`.
-fn compiler_builtins(target: &str) -> Result<PathBuf> {
-    let print = Command::new(var("RUSTC"))
-        .args(["--print", "sysroot"])
-        .output()?;
-    let sysroot = String::from_utf8(print.stdout)?;
-    let dir = Path::new(sysroot.trim()).join(format!("lib/rustlib/{target}/lib"));
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for entry in entries {
-        let path = entry?.path();
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.starts_with("libcompiler_builtins-") && name.ends_with(".rlib") {
-            return Ok(path);
-        }
-    }
-    Err(format!("no compiler_builtins in {}", dir.display()).into())
-}
-
-/// Writes the objects of `rlib` into `dir`, emptied first: their paths. Some name Rust's unwinding
-/// personality (signed 128-bit division, f16 and f128 arithmetic), which only Rust's std defines.
-/// No unwind passes their frames, so on Linux the reference becomes weak, and a link leaves it
-/// null: a musl program has these functions from nowhere else (musl's own `printf` and `strtod`
-/// call the f128 ones on arm64).
-fn extract(rlib: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
-    let _ = std::fs::remove_dir_all(dir);
-    std::fs::create_dir_all(dir)?;
-    let data = std::fs::read(rlib)?;
-    let mut out = vec![];
-    for member in ArchiveFile::parse(&*data)?.members() {
-        let member = member?;
-        let mut bytes = member.data(&*data)?.to_vec();
-        // The crate's metadata is no object.
-        if String::from_utf8_lossy(member.name()).contains("rmeta") {
-            continue;
-        }
-        let Ok(object) = object::File::parse(&*bytes) else {
-            continue;
-        };
-        let personality = (object.symbols())
-            .find(|s| s.is_undefined() && s.name().is_ok_and(|n| n.ends_with(PERSONALITY)));
-        if let Some(symbol) = personality {
-            if object.format() != BinaryFormat::Elf {
-                continue;
-            }
-            let at = binding_at(&object, symbol.index())?;
-            bytes[at] = (bytes[at] & 0xf) | (object::elf::STB_WEAK << 4);
-        }
-        let path = dir.join(format!("builtins-{}.o", out.len()));
-        std::fs::write(&path, &bytes)?;
-        out.push(path);
-    }
-    if out.is_empty() {
-        return Err(format!("no objects in {}", rlib.display()).into());
-    }
-    Ok(out)
-}
-
-const PERSONALITY: &str = "rust_eh_personality";
-
-/// Where in the 64-bit ELF file of `object` the binding and type (`st_info`) of symbol `index` are.
-fn binding_at(object: &object::File, index: object::SymbolIndex) -> Result<usize> {
-    let table = object.section_by_name(".symtab").ok_or("no .symtab")?;
-    let (start, _) = table.file_range().ok_or("an empty .symtab")?;
-    let entry = std::mem::size_of::<object::elf::Sym64<object::LittleEndian>>();
-    let info = 4; // after `st_name`
-    Ok(usize::try_from(start)? + index.0 * entry + info)
 }
 
 /// Puts the archive `made` at `to`, unless it is there, through a rename, as a link may be reading

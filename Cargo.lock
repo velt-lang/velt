@@ -1536,7 +1536,6 @@ version = "0.6.0"
 dependencies = [
  "cc",
  "libmimalloc-sys",
- "object",
 ]
 
 [[package]]
