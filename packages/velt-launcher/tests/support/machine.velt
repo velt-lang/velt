@@ -137,9 +137,17 @@ export function placeProgram(from: string, to: string): void {
 
 /** The `prefix=` line the stand-in toolchain prints. */
 export function prefixOf(out: string): string {
+  return printed(out, "prefix");
+}
+
+/**
+ * The `<key>=` line the stand-in toolchain prints. A path in it is as the launcher was started
+ * (on Windows maybe with 8.3 short names, as `TEMP` often has): compare its `realpathSync`.
+ */
+export function printed(out: string, key: string): string {
   for (const line of out.split("\n")) {
-    if (line.startsWith("prefix=")) {
-      return line.slice(7).trim();
+    if (line.startsWith(`${key}=`)) {
+      return line.slice(key.length + 1).trim();
     }
   }
   throw new Error(`not run by a toolchain:\n${out}`);

@@ -34,7 +34,15 @@ export class Upstream {
     setEnv("GIT_CONFIG_NOSYSTEM", "1");
     setEnv("GIT_CONFIG_GLOBAL", platform() == "win32" ? "NUL" : "/dev/null");
     this.git(["init", "-q", "-b", "main"]);
-    for (const setting of ["user.name=t", "user.email=t@example.com", "core.autocrlf=false"]) {
+    // `core.longpaths` as vpm's own git calls set it (src/git/run_git.velt): without it Git for
+    // Windows leaves a path over 260 characters out of `git add` with only a warning.
+    const settings = [
+      "user.name=t",
+      "user.email=t@example.com",
+      "core.autocrlf=false",
+      "core.longpaths=true",
+    ];
+    for (const setting of settings) {
       const eq = setting.indexOf("=");
       this.git(["config", setting.slice(0, eq), setting.slice(eq + 1)]);
     }

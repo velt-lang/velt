@@ -46,6 +46,7 @@ export class Releases {
   /** Releases `versions`, and the index that lists them. */
   static async of(versions: string[]): Promise<Releases> {
     const releases = new Releases(await FileServer.start());
+    open.push(releases);
     for (const version of versions) {
       const bytes = await archive(version);
       releases.server.release(version, archiveName(version), bytes, releases.signer);
@@ -80,6 +81,21 @@ export class Releases {
   }
 
   close(): void {
-    this.server.close();
+    const at = open.indexOf(this);
+    if (at >= 0) {
+      open.splice(at, 1);
+      this.server.close();
+    }
+  }
+}
+
+// The releases not closed yet. A test that fails before its own `close` would leave its server
+// listening, and the file running until the runner's time limit.
+const open: Releases[] = [];
+
+/** Closes the releases a test left open: a test file's `afterEach`. */
+export function closeOpenReleases(): void {
+  while (open.length > 0) {
+    open[open.length - 1].close();
   }
 }

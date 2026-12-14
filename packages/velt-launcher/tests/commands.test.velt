@@ -2,13 +2,16 @@
 
 import { existsSync, mkdirSync, realpathSync } from "velt/fs";
 import { join } from "velt/path";
-import { describe, expect, it } from "velt/test";
-import { EXE_SUFFIX, fromHost } from "vpm";
+import { afterEach, describe, expect, it } from "velt/test";
+import { EXE_SUFFIX } from "vpm";
 import { put } from "../../vpm/tests/toolchain/_world";
 import { pkg as launcherPackage } from "../package";
-import { Env, Machine, placeProgram, prefixOf, textOf } from "./support/machine";
+import { Env, Machine, placeProgram, prefixOf, printed, textOf } from "./support/machine";
 import { fakeVelt, REPO } from "./support/programs";
-import { Releases } from "./support/releases";
+import { closeOpenReleases, Releases } from "./support/releases";
+
+// A test that fails before its own `close` leaves no server listening.
+afterEach(closeOpenReleases);
 
 const OFFLINE: Env = { VELT_INSTALL_BASE_URL: "http://127.0.0.1:9" };
 
@@ -187,7 +190,8 @@ describe("what a new version gets", () => {
       expect(ran.err).toContain(`args=target add ${pack}\n`);
     }
     expect(m.ranBy(ran.err)).toBe("0.1.2");
-    expect(ran.err).toContain(`launcher=${fromHost(realpathSync(m.launcher))}\n`);
+    // The launcher's path as it was started, as `std::env::current_exe` gave it.
+    expect(realpathSync(printed(ran.err, "launcher"))).toBe(realpathSync(m.launcher));
     expect(ran.err).toContain(
       "velt: warning: could not add zz-fail; run `velt +0.1.2 target add zz-fail`",
     );
