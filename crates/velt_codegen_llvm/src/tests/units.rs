@@ -438,14 +438,19 @@ fn plain_bytes_are_defined_by_every_unit_that_uses_them() {
 /// `hash % units`, 38 to 40 units moved 95% of them.
 #[test]
 fn one_more_unit_moves_few_groups() {
-    let keys: Vec<u64> = (0..10_000).map(|i| symbol_hash(&format!("_V3stdN{i}f"))).collect();
+    let keys: Vec<u64> = (0..10_000)
+        .map(|i| symbol_hash(&format!("_V3stdN{i}f")))
+        .collect();
     for (from, to) in [(38, 40), (1, 2), (7, 8)] {
         let moved = (keys.iter())
             .filter(|&&k| jump(k, from) != jump(k, to))
             .count();
         // The share of keys the new units take, and some slack.
         let expected = keys.len() * (to - from) / to;
-        assert!(moved <= expected + keys.len() / 50, "{from} -> {to}: {moved} moved");
+        assert!(
+            moved <= expected + keys.len() / 50,
+            "{from} -> {to}: {moved} moved"
+        );
         assert!((keys.iter()).all(|&k| jump(k, to) < to));
     }
     let used: std::collections::HashSet<usize> = keys.iter().map(|&k| jump(k, 40)).collect();
