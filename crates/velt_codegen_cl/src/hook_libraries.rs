@@ -137,9 +137,10 @@ pub fn hook_library_open(file: &std::path::Path) -> bool {
     loaded.file.as_deref() == Some(file) || opened(file).is_some()
 }
 
-/// The address of hook entry point `name` in an opened hook library.
+/// The address of hook entry point `name` in an opened hook library, or of an accessor of a
+/// thread-local value the library defines (`velt_tls_*`, veltc `prebuilt_jit.rs`).
 pub(crate) fn lookup(name: &str) -> Option<*const u8> {
-    if !name.starts_with("velt_hook_") {
+    if !name.starts_with("velt_hook_") && !name.starts_with("velt_tls_") {
         return None;
     }
     let loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
