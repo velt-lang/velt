@@ -10,23 +10,27 @@ const IN_A_PATH: RegExp = /[\p{L}\p{N}_.@/-]$/u;
  * counts where a path starts: with a registry in `/data`, `/data/a/data.json` is `a/data.json`.
  */
 function withoutRoot(message: string, root: string): string {
-  const parts = message.split(root);
-  let out = parts[0];
-  for (let i: usize = 1; i < parts.length; i++) {
-    const before = parts[i - 1];
-    const part = parts[i];
-    // Nothing between two: `/data/data`.
-    if ((i > 1 && before == "") || IN_A_PATH.test(before)) {
-      out += root + part;
-    } else if (root.endsWith("/")) {
-      out += part;
-    } else if (part.startsWith("/")) {
-      out += part.slice(1);
-    } else {
-      out += `the registry${part}`;
+  let out = "";
+  let rest = message;
+  let inPath = false;
+  while (true) {
+    const at = rest.indexOf(root);
+    if (at < 0) {
+      return out + rest;
     }
+    const before = rest.slice(0, at);
+    rest = rest.slice(at + (root.length as number));
+    out += before;
+    if ((inPath && before == "") || IN_A_PATH.test(before)) {
+      out += root;
+    } else if (rest.startsWith("/")) {
+      rest = rest.slice(1);
+    } else if (!root.endsWith("/")) {
+      out += "the registry";
+    }
+    // What follows is the rest of this path.
+    inPath = true;
   }
-  return out;
 }
 
 /**
