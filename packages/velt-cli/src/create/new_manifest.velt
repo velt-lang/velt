@@ -35,7 +35,9 @@ export function newManifest(pkg: NewPackage): string {
   }
   let text = `${start}export const pkg: Package = {\n`;
   for (const field of fields) {
-    text += `  ${field},\n`;
+    const line = `  ${field},`;
+    // A value too long for its line gets one of its own.
+    text += line.length <= WIDTH ? `${line}\n` : `${line.replace(": ", ":\n    ")}\n`;
   }
   if (pkg.server != null) {
     const tag = pkg.server.releaseTag;
