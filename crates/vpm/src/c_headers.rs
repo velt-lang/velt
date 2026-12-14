@@ -51,6 +51,23 @@ pub struct LibraryRecord {
     pub defines: String,
 }
 
+/// The digest of what a library's headers are read with, its `defines` and `includes`: the
+/// defines' alone ([`defines_digest`]) when it has no includes, so the records of libraries
+/// without them stay as they were.
+pub fn compile_digest(defines: &[(String, String)], includes: &[String]) -> String {
+    use sha2::{Digest, Sha256};
+    if includes.is_empty() {
+        return defines_digest(defines);
+    }
+    let mut h = Sha256::new();
+    h.update(defines_digest(defines));
+    for dir in includes {
+        h.update((dir.len() as u64).to_le_bytes());
+        h.update(dir);
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The digest of a library's `defines` as a record holds it: empty when it has none, so the record
 /// of a library without them is the same as before they were recorded.
 pub fn defines_digest(defines: &[(String, String)]) -> String {
@@ -162,6 +179,26 @@ mod tests {
         assert_eq!(back.constant("x86_64-linux-gnu", "T"), Some(&constant));
         assert_eq!(back.constant("x86_64-linux-gnu", "U"), None);
         assert_eq!(back.constant("aarch64-macos", "T"), None);
+    }
+
+    #[test]
+    fn a_library_s_includes_change_its_record_s_digest() {
+        let defines = [("X".to_string(), "1".to_string())];
+        // Without includes, the digest a record already holds: older records stay valid.
+        assert_eq!(compile_digest(&defines, &[]), defines_digest(&defines));
+        assert_eq!(compile_digest(&[], &[]), "");
+        let inc = ["native/inc".to_string()];
+        let one = compile_digest(&defines, &inc);
+        assert_ne!(one, defines_digest(&defines));
+        assert_ne!(compile_digest(&[], &inc), "");
+        assert_ne!(one, compile_digest(&defines, &["native/other".to_string()]));
+        let two = ["native/inc".to_string(), "native/x".to_string()];
+        let swapped = ["native/x".to_string(), "native/inc".to_string()];
+        assert_ne!(
+            compile_digest(&defines, &two),
+            compile_digest(&defines, &swapped)
+        );
+        assert_eq!(one, compile_digest(&defines, &inc));
     }
 
     #[test]
