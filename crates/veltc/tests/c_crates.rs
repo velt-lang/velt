@@ -419,8 +419,7 @@ export async function run(): Promise<string> {
 const ASYNC_MAIN: &str =
     "import { run } from \"md\";\n\nasync function main() {\n  console.log(await run());\n}\n";
 
-const ASYNC_OUT: &str =
-    "42\n3 7\nnothing\nHÉLLO\n4 3\nENOENT no such page\nfalse\nECANCELED\n";
+const ASYNC_OUT: &str = "42\n3 7\nnothing\nHÉLLO\n4 3\nENOENT no such page\nfalse\nECANCELED\n";
 
 /// A crate completes calls with `velt_native`, the toolchain's SDK, copied under the package's
 /// `native/` (a crate's path dependencies are all there): its `Completion<R>` parameters are
@@ -471,7 +470,10 @@ fn a_crate_completes_calls_with_velt_native() {
     // A declaration whose result the crate's completion contradicts is an error at it.
     std::fs::write(
         md.join("src/lib.velt"),
-        ASYNC_LIB.replace("md_sum(a: i64, b: i64, done: Completion<i64>)", "md_sum(a: i64, done: Completion<i64>)"),
+        ASYNC_LIB.replace(
+            "md_sum(a: i64, b: i64, done: Completion<i64>)",
+            "md_sum(a: i64, done: Completion<i64>)",
+        ),
     )
     .unwrap();
     let o = velt(&app, &home, &["check"]);
