@@ -163,6 +163,11 @@ impl FnLower<'_, '_> {
         let site = self.cx.inst_site;
         if site != Span::DUMMY && site != span {
             d = d.with_label(site, format!("the value is a `{fname}` at this call"));
+            // Made in another generic function's instance: the call that made that one.
+            let outer = self.cx.outer_site;
+            if outer != Span::DUMMY && outer != site {
+                d = d.with_label(outer, "in the instance this call made");
+            }
         }
         let d = d.with_note("in this generic function the cast is checked when the program runs; at this instantiation the value's type lacks the member, so the check could only fail (TypeScript doesn't check a cast, and leaves the member `undefined`)");
         let seen = (self.cx.instance_errors.iter()).any(|o| {
