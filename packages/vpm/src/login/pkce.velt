@@ -9,15 +9,20 @@ export function challengeOf(verifier: string): string {
 }
 
 export class Pkce {
-  /** 32 random bytes in hex: only ever sent to the registry, with the code. */
-  readonly verifier: string = hexEncode(randomBytes(32));
+  // Private, so printing the object shows no secret.
+  readonly #verifier: string = hexEncode(randomBytes(32));
   /** 16 random bytes in hex, which the callback must bring back. */
   readonly state: string = hexEncode(randomBytes(16));
   /** What goes into the browser's URL. */
   readonly challenge: string;
 
   constructor() {
-    this.challenge = challengeOf(this.verifier);
+    this.challenge = challengeOf(this.#verifier);
+  }
+
+  /** 32 random bytes in hex: only ever sent to the registry, with the code. */
+  get verifier(): string {
+    return this.#verifier;
   }
 
   /** The URL to open: `page` with the port to come back to, the challenge and the state. */
