@@ -37,15 +37,20 @@ export type WriteOptions = {
 
 /** Writes `tree` to `dest` through a staging directory beside it. */
 export function writeTree(tree: Tree, dest: string, options: WriteOptions = {}): void {
-  const there = isThere(dest);
-  if (there && (options.place ?? "new") == "new") {
+  const place = options.place ?? "new";
+  if (place == "new" && isThere(dest)) {
     throw new ExtractError(`\`${dest}\` already exists`);
   }
   const staging = makeStaging(dest);
   try {
     writeInto(tree, staging, options.links ?? NATIVE_LINKS);
     options.ready?.(staging);
-    moveInto(staging, dest);
+    if (place == "new") {
+      // Fails when another tree appeared there meanwhile.
+      move(staging, dest);
+    } else {
+      moveInto(staging, dest);
+    }
   } catch (e) {
     removeTree(staging);
     throw e;
