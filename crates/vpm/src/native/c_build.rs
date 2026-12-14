@@ -484,8 +484,9 @@ fn link_shared(
             absolute(&bundle.join(import))?
         ));
         // A DLL resolves every symbol when it links, so the system libraries it calls are its
-        // own (`gdi32`); elsewhere the program's link brings them (`c_decls::links`). Untested
-        // on Windows.
+        // own (`gdi32`); elsewhere the program's link brings them (`c_decls::links`). Windows
+        // builds no static library, so release programs load the DLL too (veltc's
+        // `c_sources.rs` `win32_sources_and_links_build_and_link`).
         args.extend(links.iter().map(|l| format!("-l{l}")));
     } else {
         args.extend([format!("-Wl,-soname,{file}"), "-lm".to_string()]);

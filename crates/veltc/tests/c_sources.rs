@@ -883,6 +883,46 @@ fn platforms_add_sources_and_defines_on_their_targets() {
     assert!(text(&o).contains("tiny_platform"), "{}", text(&o));
 }
 
+/// Windows: a `platforms.win32` source that calls shlwapi compiles with the entry's define, and
+/// its `links: ["shlwapi"]` reach the DLL, which debug and release builds both load (Windows has
+/// no static C library). shlwapi, not user32: the DLL's link brings user32 unasked.
+#[cfg(windows)]
+#[test]
+fn win32_sources_and_links_build_and_link() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = home_with_zig_cache(dir.path());
+    let app = project(dir.path());
+    let tiny = dir.path().join("tiny");
+    std::fs::write(
+        tiny.join("native/tiny.h"),
+        format!("{HEADER}#ifdef TINY_WIN\nint tiny_win(void);\n#endif\n"),
+    )
+    .unwrap();
+    // `PathFindExtensionA` is shlwapi's alone: the extension of "main.velt" is ".velt".
+    std::fs::write(
+        tiny.join("native/win.c"),
+        "#include <windows.h>\n#include <shlwapi.h>\n#include <string.h>\n#include \"tiny.h\"\n\nint tiny_win(void) {\n  const char *ext = PathFindExtensionA(\"main.velt\");\n  if (strcmp(ext, \".velt\") != 0) return -1;\n  return TINY_WIN + (int)strlen(ext);\n}\n",
+    )
+    .unwrap();
+    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_win(): i32;\n\nexport function win(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_win() }};\n}}\n");
+    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
+    std::fs::write(
+        app.join("src/main.velt"),
+        "import { win } from \"tiny\";\n\nfunction main() {\n  console.log(win());\n}\n",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
+    let win32 = manifest.replace(
+        "defines: {",
+        "platforms: { win32: { sources: [\"native/win.c\"], defines: { TINY_WIN: \"1000\" }, links: [\"shlwapi\"] } }, defines: {",
+    );
+    assert_ne!(manifest, win32);
+    std::fs::write(tiny.join("package.velt"), &win32).unwrap();
+    assert_eq!(run_host(&app, &home, &[], false), "1005\n");
+    assert_eq!(run_host(&app, &home, &[], true), "1005\n");
+}
+
 /// macOS: a `platforms.darwin` Objective-C source compiles against the macOS SDK, and its
 /// `framework:` link reaches the program, in debug (the shared library) and release (the static
 /// one).
