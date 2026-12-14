@@ -542,7 +542,7 @@ impl FnCx<'_, '_> {
         let saved = self.method_this.replace((e.span, dyn_ty));
         let h = self.expr(e, Some(exp), Want::Move);
         self.method_this = saved;
-        let failed = self.cx.diags.len() > diags;
+        let failed = mark.own_failed(self.cx);
         mark.rollback(self.cx);
         self.cx.diags.truncate(diags);
         self.call_temps.truncate(temps);
