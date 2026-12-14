@@ -187,28 +187,39 @@ fn reads_receiver(i: Intrinsic) -> bool {
 }
 
 /// The std functions that test (`false`) or read (`true`) key argument 1 of their dynamic
-/// argument 0, as `k in x` and `x[k]` do: `Reflect.has`, `Reflect.get` and the hooks of
+/// argument 0, as `k in x` and `x[k]` do: `Reflect.has`, `Reflect.get`,
+/// `Reflect.getOwnPropertyDescriptor` (whose descriptor holds the value) and the hooks of
 /// `Object.hasOwn` of an `any`. Like [`reads_receiver`]'s intrinsics, they keep neither.
 pub(crate) fn key_readers(cx: &Ctx) -> Vec<(DefId, bool)> {
     use velt_common::std_hook;
-    let reflect = (cx.prelude_adt("Reflect").and_then(|d| cx.adt(d))).map(|a| {
-        let method = |name: &str| {
-            (a.methods.get(&crate::defs::static_key(name)))
-                .or_else(|| a.methods.get(name))
-                .copied()
-                .filter(|m| m.is_static)
-                .map(|m| m.def)
-        };
-        [(method("has"), false), (method("get"), true)]
-    });
+    let reflect = [
+        (reflect_static(cx, "has"), false),
+        (reflect_static(cx, "get"), true),
+        (reflect_static(cx, "getOwnPropertyDescriptor"), true),
+    ];
     let hooks = [std_hook!(any_has_own), std_hook!(any_has_own_proxy)];
     let hooks = (hooks.into_iter()).map(|h| match cx.std_def(h) {
         Some(crate::ctx::Item::Def(d)) => (Some(d), false),
         _ => (None, false),
     });
-    (reflect.into_iter().flatten().chain(hooks))
+    (reflect.into_iter().chain(hooks))
         .filter_map(|(d, read)| Some((d?, read)))
         .collect()
+}
+
+/// The std functions that list the keys of their dynamic argument 0, as `Object.keys` does:
+/// `Reflect.ownKeys` (a look of `json::identity`'s listers).
+pub(crate) fn reflect_listers(cx: &Ctx) -> Vec<DefId> {
+    reflect_static(cx, "ownKeys").into_iter().collect()
+}
+
+/// The static method `name` of the prelude's `Reflect`.
+fn reflect_static(cx: &Ctx, name: &str) -> Option<DefId> {
+    let a = cx.adt(cx.prelude_adt("Reflect")?)?;
+    (a.methods.get(&crate::defs::static_key(name)))
+        .or_else(|| a.methods.get(name))
+        .filter(|m| m.is_static)
+        .map(|m| m.def)
 }
 
 /// The flow edges of a program: each store's possible destinations.

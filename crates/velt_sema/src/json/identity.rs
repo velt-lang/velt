@@ -265,8 +265,12 @@ impl Looks<'_> {
 }
 
 /// `Looks::listers`: std's hooks behind `Object.values`, `Object.entries` and a spread of an
-/// `any` (`velt_common::std_hooks`), with the argument each lists the keys of.
+/// `any` (`velt_common::std_hooks`), and `Reflect.ownKeys`, with the argument each lists the
+/// keys of.
 pub(super) fn listers(cx: &crate::ctx::Ctx) -> Vec<(DefId, usize)> {
+    let reflect = crate::copy_flow::reflect_listers(cx)
+        .into_iter()
+        .map(|d| (d, 0));
     use velt_common::std_hook;
     let hooks = [
         (std_hook!(any_values), 0),
@@ -281,6 +285,7 @@ pub(super) fn listers(cx: &crate::ctx::Ctx) -> Vec<(DefId, usize)> {
             Some(crate::ctx::Item::Def(d)) => Some((d, at)),
             _ => None,
         })
+        .chain(reflect)
         .collect()
 }
 
