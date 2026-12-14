@@ -520,9 +520,11 @@ pub(crate) fn check_frozen(
         };
         let shown = cx.display(f.to);
         let as_iface = matches!(cx.ty.kind(f.to), TyKind::Dyn(..));
-        let why = match as_iface && cx.may_be_freezable(f.from) {
-            true => format!("Velt tests a frozen mark on an object seen as its object type, not yet on one seen as an interface (`{shown}`)"),
-            false => unchecked(cx, w, freezable),
+        let why = match (as_iface, as_iface && cx.may_be_freezable(f.from)) {
+            (true, true) => format!("Velt tests a frozen mark on an object seen as its object type, not yet on one seen as an interface (`{shown}`)"),
+            // An interface value frozen as it is (`implementations`): its objects carry no mark.
+            (true, false) => format!("Velt keeps no frozen mark on an interface value (`{shown}`)"),
+            (false, _) => unchecked(cx, w, freezable),
         };
         let d = match f.existing {
             true => Diagnostic::error(
