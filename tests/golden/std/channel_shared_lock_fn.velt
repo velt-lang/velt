@@ -1,0 +1,43 @@
+// check: also with VELT_THREADS=1
+// Function values passed to another task (#4855): a closure using a `shared` lock, held in a
+// local, sent over a channel, is one lock for both tasks (`there 1 here 2`, as Node's counter).
+// A function value of a type no lock-using closure has passes too, though a closure using an
+// unshared lock with another signature is in the program. A closure using an unshared lock is
+// refused (std/errors/send_unshared_lock_closure).
+import { channel, Channel } from "velt/sync";
+import { workerCount } from "velt/task";
+
+async function take(ch: Channel<() => number>): Promise<number> {
+  let last = 0;
+  for await (const g of ch) last = g();
+  return last;
+}
+
+async function label(f: (s: string) => string): Promise<string> {
+  return f("x");
+}
+
+async function main(): Promise<void> {
+  const s = shared(new Mutex(0));
+  const f = () =>
+    s.with((n) => {
+      n += 1;
+      return n;
+    });
+  const ch = channel<() => number>(1);
+  const task = spawn(take(ch), { worker: 1 % workerCount() });
+  await ch.send(f);
+  ch.close();
+  console.log("there", await task, "here", f());
+  // A local lock used here only, by a closure of another type.
+  const local = new Mutex(10);
+  const bump = (k: number): number =>
+    local.with((n) => {
+      n += k;
+      return n;
+    });
+  console.log("local", bump(5));
+  const tag = (t: string): string => `<${t}>`;
+  console.log("label", await spawn(label(tag), { worker: 1 % workerCount() }));
+}
+main();

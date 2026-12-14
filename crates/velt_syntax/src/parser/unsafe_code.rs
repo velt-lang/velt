@@ -25,9 +25,13 @@ impl<'a> Parser<'a> {
     }
 
     /// `unsafe { … }` as a statement (the caller checked [`Self::at_unsafe_block`]).
+    /// A `;` right after the block (`unsafe { abs(1) };`, written as the expression statement it
+    /// also reads as) ends the statement: no empty statement follows it (#4910).
     pub(super) fn parse_unsafe_block(&mut self) -> PResult<StmtKind> {
         self.bump(); // unsafe
-        Ok(StmtKind::Unsafe(self.parse_block()?))
+        let block = self.parse_block()?;
+        self.eat(Tok::Semi);
+        Ok(StmtKind::Unsafe(block))
     }
 
     /// `unsafe { expr }` in expression position: one expression, whose value it is.

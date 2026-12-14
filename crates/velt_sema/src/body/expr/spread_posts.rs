@@ -65,7 +65,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Stmt {
         let (value, guard) = match part {
-            Value::Prop(k, value) => (self.prop_value(&k, value, Some(fty)), None),
+            Value::Prop(k, value) => (self.prop_value(&k, value, Some(fty), true), None),
             Value::Held(.., h) => (self.coerce(h, fty), None),
             Value::Read(h, src) | Value::Over(h, src, _) => {
                 let guard = self.source_guard(&src, span);

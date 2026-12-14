@@ -1,0 +1,94 @@
+// A part of a local moved out (`const pkg = sel.pkg` of a narrowed `Map.get` result) leaves every
+// byte of the part zero, a union's payload too (#4897): the union's layout lists its tag alone,
+// and its payload, left as it was, dropped with the local as the union's first member, freeing
+// the string the moved value owns a second time.
+type Git = { kind: "git"; url: string };
+type Dir = { kind: "dir"; dir: string };
+type Pkg = { source: Git | Dir };
+type Sel = { pkg: Pkg };
+type Top = { sel: Sel };
+type Holder = { src: Git | Dir; n: number };
+
+function mk(n: number): Sel {
+  return { pkg: { source: { kind: "git", url: `url ${n}` } } };
+}
+
+// The issue's program: a nested object of a `Map.get` result, held in a local.
+function fromMap(m: Map<string, Sel>): void {
+  const sel = m.get("a");
+  if (sel == null) {
+    return;
+  }
+  const pkg = sel.pkg;
+  console.log(pkg.source.kind);
+}
+
+// A deeper part: the union itself.
+function deep(m: Map<string, Top>): void {
+  const t = m.get("b");
+  if (t == null) {
+    return;
+  }
+  const src = t.sel.pkg.source;
+  console.log(src.kind, src.kind == "git" ? src.url : src.dir);
+}
+
+// A local narrowed from an optional parameter.
+function narrowed(s: Sel | undefined): void {
+  const sel = s;
+  if (sel == null) {
+    console.log("none");
+    return;
+  }
+  const pkg = sel.pkg;
+  console.log(pkg.source.kind);
+}
+
+// Destructured, and through an optional chain.
+function destructured(m: Map<string, Sel>): void {
+  const sel = m.get("a");
+  if (sel == null) {
+    return;
+  }
+  const { pkg } = sel;
+  const viaChain = m.get("a")?.pkg;
+  console.log(pkg.source.kind, viaChain == null ? "none" : viaChain.source.kind);
+}
+
+// A narrowed union member moved out of a field of a local.
+function member(m: Map<string, Holder>): void {
+  const h = m.get("c");
+  if (h == null || h.src.kind != "git") {
+    return;
+  }
+  const g = h.src;
+  console.log(g.url, h.n);
+}
+
+// Held across an await.
+async function later(m: Map<string, Sel>): Promise<void> {
+  const sel = m.get("a");
+  if (sel == null) {
+    return;
+  }
+  const pkg = sel.pkg;
+  await Promise.resolve(0);
+  console.log(pkg.source.kind, "after await");
+}
+
+async function main() {
+  const m = new Map<string, Sel>();
+  m.set("a", mk(m.size));
+  fromMap(m);
+  const tops = new Map<string, Top>();
+  tops.set("b", { sel: mk(7) });
+  deep(tops);
+  narrowed(mk(2));
+  narrowed(undefined);
+  destructured(m);
+  const hs = new Map<string, Holder>();
+  hs.set("c", { src: { kind: "git", url: `c ${hs.size}` }, n: 4 });
+  member(hs);
+  await later(m);
+  console.log(m.size, tops.size, hs.size);
+}

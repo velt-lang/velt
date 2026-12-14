@@ -450,14 +450,18 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
 /// The definitions of classes and records made after [`build_defs`] (definitions from `from` on):
 /// a check by units walks std's code for the hooks it demands (`body::lazy_std::hooks_demanded`)
 /// once the definitions are built, and the types it solves there intern records (a C function's
-/// `Out<T>` parameter is a `{ value: T }`), which then had no definition (#4699).
+/// `Out<T>` parameter is a `{ value: T }`), which then had no definition (#4699). The walks after
+/// it intern records too (the types a program holds as `any`, with their arguments: #4883), and
+/// building a definition may intern more: it runs until none is left without one.
 pub(crate) fn build_late_adts(cx: &mut Ctx, from: usize) {
     let mut memo: FxHashMap<DefId, Vec<Option<hir::Expr>>> = FxHashMap::default();
-    for i in from..cx.info.len() {
+    let mut i = from;
+    while i < cx.info.len() {
         if cx.defs[i].is_none() && matches!(cx.info[i], DefInfo::Adt(_)) {
             let d = DefId(i as u32);
             cx.defs[i] = Some(Def::Adt(adt_def(cx, d, &mut memo)));
         }
+        i += 1;
     }
 }
 
