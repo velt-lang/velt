@@ -9,6 +9,11 @@
 //!   moves or captures, except a whole variable a closure argument captures when the call runs
 //!   no code it is given (`hs.push(() => hs.length)`): the closure is only kept, and holds a
 //!   share ([`stored`]);
+//! - closure arguments that are the call's only users of a class instance or an array they
+//!   capture whole share it, even when one changes its inside (`mount(() => view(count), () =>
+//!   title(count))` with a signal whose `get()` records the read, #4967;
+//!   [`share_object_captures`]): each sees the one object, as in JS, and the object is counted;
+//!   one that assigns the variable keeps the conflict ([`modifies_capture`]);
 //! - a place passed `Borrow` must not overlap a place another argument moves;
 //! - no argument may mutate or move (while being evaluated) a place another argument passes by
 //!   reference, except change the inside of a class instance or an array passed so (the callee
