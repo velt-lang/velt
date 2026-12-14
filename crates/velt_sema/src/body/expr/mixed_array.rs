@@ -179,6 +179,64 @@ impl FnCx<'_, '_> {
         self.cx.union_of(&tys, false, span)
     }
 
+    /// An array literal with no type from context whose element type `elem` (from the first
+    /// element, in `out`) is a function type: each element is checked against it, so an arrow's
+    /// parameters take its types (`[(x: number) => x, (y) => y * 2]`). An element that doesn't
+    /// convert to it but is a function of its own type (`[(): number => 1, (): string => "x"]`)
+    /// makes it an array of the union of the function types, as TypeScript infers it (#4976);
+    /// a call of an element calls the member it holds (fn_union_call.rs).
+    pub(super) fn fn_array(
+        &mut self,
+        elems: &[ast::Expr],
+        mut out: Vec<Option<hir::Expr>>,
+        elem: TyId,
+        span: Span,
+    ) -> hir::Expr {
+        let mut hs = vec![];
+        let mut tys = vec![elem];
+        for (i, e) in elems.iter().enumerate() {
+            let h = match out[i].take() {
+                Some(h) => h,
+                None => self.fn_array_elem(e, elem, &mut tys),
+            };
+            hs.push(h);
+        }
+        let elem = match tys.len() {
+            1 => elem,
+            _ => self.cx.union_of(&tys, false, span),
+        };
+        let hs = hs.into_iter().map(|h| self.coerce(h, elem)).collect();
+        let ty = self.cx.ty.array(elem);
+        self.mk(H::ArrayLit(hs), ty, span)
+    }
+
+    /// An element `e` of [`Self::fn_array`], checked against `elem`; where that reports an error,
+    /// checked alone, and when it is then a function of another type with no error, that type
+    /// joins `tys`. Else the element is checked against `elem` again, for its errors.
+    fn fn_array_elem(&mut self, e: &ast::Expr, elem: TyId, tys: &mut Vec<TyId>) -> hir::Expr {
+        let mark = Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let diags = self.cx.diags.len();
+        let h = self.element_lit_coerce(e, elem);
+        if self.cx.diags.len() == diags {
+            return h;
+        }
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        let frames = self.trial_frames();
+        let h = self.expr(e, None, Want::Move);
+        let t = self.cx.widened(h.ty);
+        if self.cx.diags.len() == diags && self.is_fn_elem(t) && !self.cx.ty.has_error(t) {
+            if !tys.contains(&t) {
+                tys.push(t);
+            }
+            return h;
+        }
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        self.element_lit_coerce(e, elem)
+    }
+
     /// Is `elem` a function type (or one that may be `null`)? Elements of such an array are
     /// adapted to it as they are checked, so they keep the plain path.
     pub(super) fn is_fn_elem(&self, elem: TyId) -> bool {

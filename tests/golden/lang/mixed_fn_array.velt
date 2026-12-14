@@ -1,0 +1,30 @@
+// An array literal of functions of different types, with no type from context (#4976): an
+// array of the union of the function types, as TypeScript infers it, where it was refused
+// ("mismatched types"). A call of an element calls the function it holds; the result is the
+// union of the results.
+function main(): void {
+  const rows = [
+    [(): number => 1, (): string => "x"],
+    [(): number => 2, (): string => "y"],
+  ];
+  for (const [f, g] of rows) {
+    console.log(`${f()}${g()}`);
+  }
+
+  const fs = [(): number => 3, (): string => "z", (): boolean => true];
+  for (const f of fs) {
+    console.log(f());
+  }
+  console.log(fs.map((f) => typeof f()).join(","));
+
+  const withArgs = [(a: number): number => a * 2, (a: number): string => "n" + a];
+  for (const f of withArgs) {
+    console.log(f(21));
+  }
+
+  // Elements of one function type still give their parameters' types to an arrow without them.
+  const same = [(a: number): number => a + 1, (a) => a * 10];
+  console.log(same[0](1), same[1](2));
+}
+
+main();

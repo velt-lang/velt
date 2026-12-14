@@ -120,6 +120,9 @@ impl FnCx<'_, '_> {
         if exp_elem.is_none() && !self.is_fn_elem(elem) {
             return self.mixed_array(elems, out, elem, span);
         }
+        if exp_elem.is_none() {
+            return self.fn_array(elems, out, elem, span);
+        }
         // A table of number literals (std's powers of ten, a lookup table): each element is a
         // literal of the element type, checked as one without the bookkeeping every other
         // expression gets (temporaries, module constants taken over, std integers in user
