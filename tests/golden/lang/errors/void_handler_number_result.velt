@@ -1,0 +1,9 @@
+// A handler that gives a number is still no `() => void | Promise<void>` (TypeScript refuses it
+// too): only one giving nothing becomes `undefined` (#4964, #4965).
+type U = () => void | Promise<void>;
+function takeU(h: U): void {
+  h();
+}
+const five = () => 5;
+takeU(() => 5);
+takeU(five);
