@@ -1,0 +1,4 @@
+// vpm (internal): the `#sync-dir` variant of Windows (package.velt `imports`).
+
+/** Windows has no directory to sync: a rename is durable with the volume's own log. */
+export function syncDir(dir: string): void {}

@@ -1,5 +1,5 @@
 // registry-core (internal): the public reads: the listing at `/`, a package's index, and a
-// version's archive (crates/velt_registry/src/lib.rs and packages.rs).
+// version's archive.
 
 import { utf8Decode } from "velt/encoding";
 import { NATIVE_TARGETS } from "../manifest/checks";

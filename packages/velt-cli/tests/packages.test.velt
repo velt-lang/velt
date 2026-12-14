@@ -1,0 +1,209 @@
+// Publishing, adding and installing packages with `velt`, from a registry in a directory.
+
+import { rmSync } from "velt/fs";
+import { describe, expect, it } from "velt/test";
+import { Env, Sandbox } from "./support/sandbox";
+
+/** Nothing listens there: as with the network down. */
+const DOWN: Env = { VELT_REGISTRY: "http://127.0.0.1:1" };
+
+/** A library `name` of `version` in its own directory. */
+async function library(s: Sandbox, name: string, version: string): Promise<void> {
+  if (!s.has(name)) {
+    await s.ok("", ["new", name, "--lib"]);
+  }
+  const manifest = s.read(`${name}/package.velt`);
+  s.write(`${name}/package.velt`, manifest.replace(/version: "[^"]*"/, `version: "${version}"`));
+}
+
+describe("publishing and adding", () => {
+  it("goes from one package to another", async () => {
+    const s = await Sandbox.make();
+    await library(s, "mylib", "1.0.0");
+    expect(await s.ok("mylib", ["publish"])).toContain("Published `mylib` 1.0.0");
+    await library(s, "mylib", "1.2.0");
+    // The package is found by searching upward.
+    await s.ok("mylib/src", ["publish"]);
+    expect(await s.fails("mylib", ["publish"])).toContain("already published");
+    expect(s.has("home/registry/mylib/index.json")).toBe(true);
+
+    await s.ok("", ["new", "app"]);
+    await s.ok("app", ["add", "mylib@^1.0"]);
+    const manifest = s.read("app/package.velt");
+    expect(manifest).toContain(`mylib: "^1.0"`);
+    const lock = s.read("app/velt.lock.json");
+    expect(lock).toContain(`"name": "mylib"`);
+    expect(lock).toContain(`"version": "1.2.0"`);
+    expect(s.has("home/cache/mylib-1.2.0/src/lib.velt")).toBe(true);
+    await s.ok("app", ["install", "--locked"]);
+
+    // What can't be added leaves the manifest as it was.
+    expect(await s.fails("app", ["add", "nope"])).toContain("not in the registry");
+    expect(await s.fails("app", ["add", "mylib@^2"])).toContain("no version of `mylib` matches");
+    expect(s.read("app/package.velt")).toBe(manifest);
+  });
+
+  it("takes the latest version, and a directory", async () => {
+    const s = await Sandbox.make();
+    await library(s, "util", "0.1.0");
+    await s.ok("util", ["publish"]);
+    await s.ok("", ["new", "app"]);
+    await s.ok("app", ["add", "util"]);
+    expect(s.read("app/package.velt")).toContain(`util: "0.1.0"`);
+    // With only pre-releases, the newest, which is the one `search` shows.
+    await library(s, "beta", "0.2.0-beta.1");
+    await s.ok("beta", ["publish"]);
+    expect(await s.out("app", ["search", "beta"])).toContain("beta  0.2.0-beta.1");
+    await s.ok("app", ["add", "beta"]);
+    expect(s.read("app/package.velt")).toContain(`beta: "0.2.0-beta.1"`);
+
+    await s.ok("", ["new", "local", "--lib"]);
+    await s.ok("app", ["add", "local", "--path", "../local"]);
+    expect(s.read("app/package.velt")).toContain(`local: { path: "../local" }`);
+    expect(s.read("app/velt.lock.json")).toContain(`"source": "path+../local"`);
+  });
+
+  it("reports a mistake in the manifest as every command does", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "app"]);
+    const checked = await s.ok("app/src", ["manifest"]);
+    expect(checked).toContain("Checked");
+    expect(checked).toContain("(app 0.1.0)");
+    s.write(
+      "app/package.velt",
+      `export const pkg: Package = { name: "app", version: "0.1.0", deps: {} };\n`,
+    );
+    for (const args of [
+      ["manifest"],
+      ["manifest", "--json"],
+      ["build"],
+      ["install"],
+      ["add", "x"],
+    ]) {
+      expect(await s.fails("app", args)).toContain(
+        "package.velt:1:62: error: unknown key `deps` in the manifest",
+      );
+    }
+  });
+});
+
+describe("searching", () => {
+  it("looks in names, descriptions and keywords", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "textkit", "--template", "lib"]);
+    s.edit("textkit/package.velt", "What textkit does, in one sentence.", "Wrap and pad text");
+    s.edit(
+      "textkit/package.velt",
+      `version: "0.1.0",`,
+      `version: "0.1.0",\n  keywords: ["strings"],`,
+    );
+    await s.ok("textkit", ["publish"]);
+    expect(await s.out("", ["search", "pad"])).toBe("textkit  0.1.0  Wrap and pad text\n");
+    const json = JSON.parse<{
+      packages: { name: string; description: string; keywords: string[] }[];
+    }>(await s.out("", ["search", "strings", "--json"]));
+    expect(json.packages[0].name).toBe("textkit");
+    expect(json.packages[0].description).toBe("Wrap and pad text");
+    expect(json.packages[0].keywords).toEqual(["strings"]);
+  });
+});
+
+describe("a locked package", () => {
+  it("builds with the registry down once everything is in the cache (#2840)", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "greet", "--lib"]);
+    s.write(
+      "greet/src/lib.velt",
+      `export function greeting(): string {\n  return "hi from greet";\n}\n`,
+    );
+    await s.ok("greet", ["publish"]);
+    await s.ok("", ["new", "app"]);
+    await s.ok("app", ["add", "greet"]);
+    s.write(
+      "app/src/main.velt",
+      `import { greeting } from "greet";\n\nfunction main() {\n  console.log(greeting());\n}\n`,
+    );
+    const lock = s.read("app/velt.lock.json");
+    await s.ok("app", ["install", "--locked"], DOWN);
+    await s.ok("app", ["build"], DOWN);
+    expect(await s.out("app", ["run"], DOWN)).toBe("hi from greet\n");
+    expect(s.read("app/velt.lock.json")).toBe(lock);
+
+    rmSync(s.path("home/cache/greet-0.1.0"), { recursive: true });
+    const err = await s.fails("app", ["build"], DOWN);
+    expect(err).toContain(
+      "cannot reach the registry http://127.0.0.1:1 to read the index of `greet`",
+    );
+    expect(err).toContain("run `velt install` once the registry can be reached");
+  });
+
+  it("names the velt that made the lock, and --locked holds to it (#960)", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "app"]);
+    await s.ok("app", ["install"]);
+    const version = (await s.out("", ["--version"])).split(" ")[1];
+    const minor = version.split(".").slice(0, 2).join(".");
+    const lock = s.read("app/velt.lock.json");
+    expect(lock).toContain(`"velt": "${version}"`);
+
+    // Another toolchain's lock: an install leaves it, --locked refuses it, `velt update` moves it.
+    const other = `${minor}.999`;
+    s.write("app/velt.lock.json", lock.replace(version, other));
+    await s.ok("app", ["install"]);
+    expect(s.read("app/velt.lock.json")).toContain(other);
+    for (const command of [
+      ["install", "--locked"],
+      ["build", "--locked"],
+    ]) {
+      expect(await s.fails("app", command)).toContain(
+        `velt.lock.json pins velt ${other}, but this is velt ${version}`,
+      );
+    }
+    await s.ok("app", ["update"]);
+    expect(s.read("app/velt.lock.json")).toContain(`"velt": "${version}"`);
+
+    // A version the pin no longer accepts.
+    const pinned = s.read("app/velt.lock.json");
+    s.write("app/velt.lock.json", pinned.replace(version, "0.0.9"));
+    const refused = await s.fails("app", ["install", "--locked"]);
+    expect(refused).toContain("pins velt 0.0.9, which the package's velt pin");
+    expect(refused).toContain(`to record velt ${version}`);
+    s.write("app/velt.lock.json", pinned.replace(version, "../../x"));
+    expect(await s.fails("app", ["install"])).toContain("not a velt version");
+
+    // Without a pin none is recorded, and a lock from before the field stays as it is.
+    await s.ok("", ["new", "unpinned"]);
+    const manifest = s.read("unpinned/package.velt");
+    s.write("unpinned/package.velt", manifest.replace(/, velt: "[^"]*"/, ""));
+    expect(s.read("unpinned/package.velt")).not.toContain("velt: ");
+    await s.ok("unpinned", ["install"]);
+    expect(s.read("unpinned/velt.lock.json")).not.toContain(`"velt"`);
+    const old = `{\n  "version": 1,\n  "packages": []\n}\n`;
+    s.write("app/velt.lock.json", old);
+    await s.ok("app", ["install", "--locked"]);
+    expect(s.read("app/velt.lock.json")).toBe(old);
+  });
+});
+
+describe("the compiler", () => {
+  it("installs what changed before it builds", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "app"]);
+    s.write("app/src/main.velt", `console.log("one");\n`);
+    expect(await s.out("app", ["run"])).toBe("one\n");
+    await s.ok("", ["new", "greet", "--lib"]);
+    s.write("greet/src/lib.velt", `export const GREETING = "two";\n`);
+    // Written by hand: nothing has installed it when the build starts.
+    s.edit(
+      "app/package.velt",
+      `name: "app",`,
+      `name: "app",\n  dependencies: { greet: { path: "../greet" } },`,
+    );
+    s.write("app/src/main.velt", `import { GREETING } from "greet";\n\nconsole.log(GREETING);\n`);
+    expect(await s.out("app", ["run"])).toBe("two\n");
+    expect(s.read("app/velt.lock.json")).toContain(`"name": "greet"`);
+    // And a manifest that can't be installed fails the build.
+    s.edit("app/package.velt", `"../greet"`, `"../gone"`);
+    expect(await s.fails("app", ["build"])).toContain("gone");
+  });
+});

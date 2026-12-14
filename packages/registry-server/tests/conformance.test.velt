@@ -1,0 +1,26 @@
+// packages/registry-conformance, what every Velt registry must answer, over HTTP.
+
+import { Failure, runOpen, runWithUsers, Target, Users } from "registry-conformance";
+import { describe, expect, it } from "velt/test";
+import { TestRegistry } from "./_registry";
+
+function shown(failures: Failure[]): string[] {
+  return failures.map((f: Failure): string => `${f.title}: ${f.problems.join("; ")}`);
+}
+
+const send = (req: Request): Promise<Response> => fetch(req);
+
+describe("the conformance suite", () => {
+  it("passes on a registry with users", async () => {
+    const registry = await TestRegistry.start();
+    const users = new Users(await registry.user("alice"), await registry.user("bob"));
+    expect(shown(await runWithUsers(new Target(registry.url, send), users, "t"))).toEqual([]);
+    registry.close();
+  });
+
+  it("passes on an open registry", async () => {
+    const registry = await TestRegistry.start();
+    expect(shown(await runOpen(new Target(registry.url, send), "t"))).toEqual([]);
+    registry.close();
+  });
+});

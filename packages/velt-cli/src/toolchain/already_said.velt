@@ -1,0 +1,6 @@
+// velt-cli (internal): a failure the user has read about already.
+
+import { VpmError } from "vpm";
+
+/** A program `velt` ran for the user failed and said why: `velt` ends with 1 and says no more. */
+export class AlreadySaid extends VpmError {}

@@ -24,6 +24,9 @@ export class Token {
   readonly text: string;
   readonly lineBefore: bool;
   readonly suffix: string;
+  /** Where it is in the file: its bytes `lo..hi`. */
+  lo: i64 = 0;
+  hi: i64 = 0;
 
   constructor(kind: TokenKind, text: string, lineBefore: bool, suffix: string = "") {
     this.kind = kind;

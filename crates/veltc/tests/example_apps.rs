@@ -75,7 +75,14 @@ fn run_tests(app: &Path) -> Option<String> {
     let dir = tmp.path().join("examples/apps").join(&name);
     copy_app(app, &dir);
     link_packages(&root(), tmp.path());
-    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    // todo-api builds SQLite with the pinned zig, which this compiler doesn't download: the
+    // machine's, as the app's own home has none.
+    let home = vpm::locations::velt_home().expect("a home directory");
+    if let Some(zig) = velt_toolchain::zig::installed(&home) {
+        cmd.env("VELT_ZIG", zig);
+    }
+    let out = cmd
         .args(["test", "--locked"])
         .current_dir(&dir)
         .env("VELT_HOME", tmp.path().join("home"))

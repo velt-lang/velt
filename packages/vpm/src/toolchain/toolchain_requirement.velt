@@ -1,0 +1,85 @@
+// vpm: the `velt` field of a manifest: which toolchain versions build the package.
+//
+// A bare version is the newest patch of its minor: `"0.1"` is any `0.1.x`, `"0.1.3"` is `0.1.3` or a
+// later `0.1.x`, and `"1"` any `1.x`. One with an operator (`"=0.1.3"`, `">=0.1, <0.3"`, `"^1.2"`)
+// means what it means for a dependency. Unlike a dependency's, `"1.2"` doesn't accept `1.3`: a new
+// minor may change the language.
+
+import { Requirement, Version } from "registry-core";
+import { VpmError } from "../vpm_error";
+
+/** A toolchain requirement. */
+export class ToolchainRequirement {
+  /** As it is written. */
+  readonly text: string;
+  #req: Requirement;
+
+  private constructor(text: string, req: Requirement) {
+    this.text = text;
+    this.#req = req;
+  }
+
+  /** Reads `text`. The message names it, so callers put the field's name in front. */
+  static parse(text: string): ToolchainRequirement throws VpmError {
+    const trimmed = text.trim();
+    if (trimmed == "") {
+      throw new VpmError(
+        "the version requirement is empty (write one such as `\"0.1\"`, or leave the field out)",
+      );
+    }
+    const first = trimmed.slice(0, 1);
+    try {
+      const bare = first >= "0" && first <= "9";
+      return new ToolchainRequirement(text, Requirement.parse(bare ? `~${trimmed}` : trimmed));
+    } catch (e) {
+      throw new VpmError(
+        `\`${text}\` is not a version requirement (write one such as \`0.6\`, \`0.6.1\` or \`>=0.6, <0.8\`)`,
+      );
+    }
+  }
+
+  /** Whether `version` builds the package. */
+  matches(version: Version): bool {
+    return this.#req.matches(version);
+  }
+
+  /** The newest of `versions` that builds the package, or null. */
+  best(versions: Version[]): Version | null {
+    let best: Version | null = null;
+    for (const version of versions) {
+      if (this.matches(version) && (best == null || version.compare(best) > 0)) {
+        best = version;
+      }
+    }
+    return best;
+  }
+
+  /** The one version it can accept (`=0.1.3`), or null. */
+  exactVersion(): Version | null {
+    const text = this.#req.toString();
+    const version = text.startsWith("=") ? text.slice(1) : "";
+    try {
+      return Version.parse(version);
+    } catch (e) {
+      return null;
+    }
+  }
+}
+
+/** Whether the requirement `pin` accepts `version`; false when either can't be read. */
+export function pinAccepts(pin: string, version: string): bool {
+  try {
+    return ToolchainRequirement.parse(pin).matches(Version.parse(version));
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * The `velt` field a new package gets from toolchain `version`: its `major.minor`, or a pre-release's
+ * whole version, which accepts the release after it too (`"0.2"` wouldn't accept `0.2.0-rc.1`).
+ */
+export function pinFor(version: Version): string {
+  const base = `${version.major}.${version.minor}`;
+  return version.isPrerelease() ? `${base}.${version.patch}-${version.pre}` : base;
+}

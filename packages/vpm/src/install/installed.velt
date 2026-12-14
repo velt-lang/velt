@@ -1,0 +1,69 @@
+// vpm: what an install is asked for, and what it gives: the packages of a build and their directories.
+
+import { Manifest } from "registry-core";
+import { Lockfile } from "../lock/lockfile";
+
+/** How an install treats the lockfile, and what it is for. */
+export type InstallOptions = {
+  /** Fail instead of changing the lockfile. */
+  locked: bool;
+  /** Ignore the locked versions and pick the newest that fit (`velt update`). */
+  update: bool;
+  /** The triple to get native libraries for; null for none. */
+  target: string | null;
+  /** The version of this toolchain, which a new lockfile records. */
+  toolchain: string;
+};
+
+/** The package others are dependencies of. */
+export type RootPackage = { manifest: Manifest; dir: string; dependencies: string[] };
+
+/** One package of a build. Its settings are in its manifest. */
+export type GraphPackage = {
+  name: string;
+  /** Its directory. */
+  root: string;
+  /** Dependency → its directory. */
+  dependencies: Map<string, string>;
+  /** npm package → its directory, for those its git dependencies provide. */
+  npm: Map<string, string>;
+  /** Whether it comes from a registry or a repository, not from this machine. */
+  fetched: bool;
+  /** Whether it is a commit's checkout: the whole tree is there, its C headers too. */
+  checkout: bool;
+  /** The verified bundle of its published C libraries, when it has one for the target. */
+  prebuilt: string | null;
+  /** The directory its C sources build into when a program links them. */
+  fromSource: string | null;
+};
+
+/** How the contents of a fetched directory are hashed. */
+export type TreeKind = "tree" | "package" | "native";
+
+/**
+ * A fetched directory, which must still hash to `checksum` when a build reads it. `fetchedAt` is what
+ * to delete to fetch it again.
+ */
+export type FetchedTree = { kind: TreeKind; dir: string; checksum: string; fetchedAt: string };
+
+/** The result of an install. */
+export type Installed = {
+  /** The package or workspace the lockfile is at. */
+  lockRoot: string;
+  lockfile: Lockfile;
+  /** Whether the lockfile was written. */
+  lockChanged: bool;
+  /** What every command tells the user: yanked versions, links on Windows. */
+  warnings: string[];
+  /** What `velt install` tells the user. */
+  notes: string[];
+  /** The root package first; a workspace's install has no root. */
+  packages: GraphPackage[];
+  trees: FetchedTree[];
+  /** The `velt` field the lockfile follows: the package's, or its workspace's. */
+  pin: string | null;
+  /** The directories of the workspace's members; none outside a workspace. */
+  members: string[];
+  /** The manifests on this machine that the result depends on, as absolute paths. */
+  manifests: string[];
+};

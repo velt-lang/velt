@@ -219,8 +219,8 @@ fn complete(source: &str) -> String {
 
 /// What a snippet may import besides std: the repository's packages without native code
 /// (`import { serve } from "http-server"`), each a path dependency of a package made for them,
-/// which snippets are compiled in (its directory, and its installed graph). Packages with native
-/// code are left out: installing them builds their libraries with cargo.
+/// which snippets are compiled in (its directory, and its graph). Packages with native code, or
+/// dependencies that have it, are left out: their libraries would have to be built.
 fn packages(root: &Path) -> (PathBuf, vpm::PackageGraph) {
     static GRAPH: std::sync::OnceLock<(PathBuf, vpm::PackageGraph)> = std::sync::OnceLock::new();
     GRAPH
@@ -233,7 +233,7 @@ fn packages(root: &Path) -> (PathBuf, vpm::PackageGraph) {
                 let Ok(manifest) = vpm::Manifest::from_dir(&path) else {
                     continue;
                 };
-                if !manifest.has_native_code() {
+                if !manifest.has_native_code() && manifest.allow_native.is_empty() {
                     let at = path.to_string_lossy().replace('\\', "/");
                     deps.push(format!("\"{}\": {{ path: \"{at}\" }}", manifest.package.name));
                 }
@@ -244,10 +244,9 @@ fn packages(root: &Path) -> (PathBuf, vpm::PackageGraph) {
                 deps.join(", ")
             );
             std::fs::write(dir.join(vpm::manifest::MANIFEST_FILE), manifest).unwrap();
-            let loc = vpm::Locations::under(&dir.join("home"));
-            let installed = vpm::install(&dir, &loc, vpm::InstallOptions::default())
-                .unwrap_or_else(|e| panic!("installing the repository's packages: {e}"));
-            (dir, installed.graph)
+            let graph = vpm::local::graph(&vpm::relpath::absolute(&dir), None)
+                .unwrap_or_else(|e| panic!("opening the repository's packages: {e}"));
+            (dir, graph)
         })
         .clone()
 }

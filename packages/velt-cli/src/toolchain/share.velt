@@ -1,0 +1,45 @@
+// velt-cli (internal): the files a toolchain carries for its commands, in `<prefix>/share/velt/`.
+
+import { basename, dirname, join } from "velt/path";
+import { fromHost, isDirectory, isFile, parentOf, VpmError } from "vpm";
+import { ownPath } from "./own_path";
+
+/**
+ * The directory `name` of the toolchain's `share/velt/`: in `$VELT_SHARE` when it is set, else in the
+ * prefix `velt` is installed in, else in the checkout it was built in.
+ */
+export function shareDir(name: string): string throws VpmError {
+  const named = process.env.VELT_SHARE ?? "";
+  const bin = dirname(ownPath());
+  const places: string[] = [];
+  if (named != "") {
+    places.push(join(fromHost(named), name));
+  } else {
+    if (basename(bin) == "bin") {
+      places.push(join(join(dirname(bin), "share/velt"), name));
+    }
+    const checkout = checkoutOf(bin);
+    if (checkout != null) {
+      places.push(join(join(checkout, "share/velt"), name));
+    }
+  }
+  const found = places.find((dir) => isDirectory(dir));
+  if (found == null) {
+    throw new VpmError(
+      `this toolchain has no share/velt/${name} (looked in ${places.length == 0 ? bin : places.join(", ")}): reinstall it, or set $VELT_SHARE`,
+    );
+  }
+  return found;
+}
+
+/** The checkout of Velt that `dir` is in, or null. */
+function checkoutOf(dir: string): string | null {
+  let at: string | null = dir;
+  while (at != null) {
+    if (isFile(join(at, "Cargo.toml"))) {
+      return at;
+    }
+    at = parentOf(at);
+  }
+  return null;
+}

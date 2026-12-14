@@ -1,0 +1,128 @@
+// vpm: release signatures. Each release's `SHA256SUMS`, and the index of releases, are signed with the
+// release key (Ed25519); `<file>.sig` holds the signature. A hash from the same place as the archive only
+// shows the download is intact. Checked against the signature, it also shows the archive is the one the
+// velt project published, whatever mirror (`$VELT_INSTALL_BASE_URL`) served it.
+//
+// The public keys are built in: the one releases are signed with, and a backup whose private half is kept
+// offline. A signature by either is accepted, so if the signing key is lost or leaks, releases are signed
+// with the backup and the launchers that carry it keep checking them; the next release then names a new
+// backup (CONTRIBUTING.md "Replacing the signing key"). `$VELT_INSTALL_PUBLIC_KEY` (hex, several
+// separated by commas) replaces them, for releases of another build (a fork's, a test's): whoever can set
+// your environment can already run programs as you, so it opens nothing new.
+
+import { ed25519Verify } from "velt/crypto";
+import { utf8Decode, utf8Encode } from "velt/encoding";
+import { VpmError } from "../vpm_error";
+
+/**
+ * The velt release keys, in hex, one per line (scripts/release-sign.sh reads them from here). The first
+ * signs releases in `.github/workflows/release.yml` (secret `VELT_RELEASE_SIGNING_KEY` of the `release`
+ * environment); the second is the backup.
+ */
+export const RELEASE_PUBLIC_KEYS: string[] = [
+  "95704338078ff393e38d91fa0b35407bef91f2c6a23e01786cd60151006105cb",
+  "84bb2873cee95e478045ff2195d7f8edb84fde21eebd7b96e00482b5207264be",
+];
+
+/**
+ * A signature by the backup key over `BACKUP_KEY_PROOF_MESSAGE` and the key in hex, made with its offline
+ * private half when the key was added. A test checks it, so a typo in the public key or a lost private
+ * half shows now, not when the backup is needed. A new backup key comes with a new proof.
+ */
+export const BACKUP_KEY_PROOF: string =
+  "a6ac0647dfa8622be9b6d2a5bd84dda612d7345401492217aabc60b860078dd8" +
+  "18dd0929af7bb9428adeb3c6d0d61848d935cb1a8c5a07b51e649be7916aa109";
+
+/** What `BACKUP_KEY_PROOF` signs, before the key. */
+export const BACKUP_KEY_PROOF_MESSAGE: string = "velt backup release key ";
+
+/** The variable that replaces `RELEASE_PUBLIC_KEYS`. */
+export const PUBLIC_KEY_VAR: string = "VELT_INSTALL_PUBLIC_KEY";
+
+const NOT_THE_KEY = "the signature does not match the release key";
+
+function digit(b: u8): i32 {
+  if (b >= 0x30 && b <= 0x39) {
+    return (b - 0x30) as i32;
+  }
+  const lower = b | 0x20;
+  return lower >= 0x61 && lower <= 0x66 ? (lower - 0x61 + 10) as i32 : -1;
+}
+
+/** The bytes `text` writes as two hex digits each, or null when it is anything but hex digits. */
+export function decodeHex(text: string): u8[] | null {
+  const digits = utf8Encode(text);
+  if (digits.length % 2 != 0) {
+    return null;
+  }
+  const out: u8[] = [];
+  for (let i: usize = 0; i < digits.length; i += 2) {
+    const high = digit(digits[i]);
+    const low = digit(digits[i + 1]);
+    if (high < 0 || low < 0) {
+      return null;
+    }
+    out.push((high * 16 + low) as u8);
+  }
+  return out;
+}
+
+/** `text` as a key is written here (64 lowercase hex digits), or null when it isn't one. */
+export function keyOf(text: string): string | null {
+  return decodeHex(text)?.length == 32 ? text.toLowerCase() : null;
+}
+
+/** The keys in `list`, hex separated by commas or white space; `from` is where it came from. */
+export function parseKeys(list: string, from: string): string[] throws VpmError {
+  const keys: string[] = [];
+  for (const word of list
+    .replaceAll(",", " ")
+    .replaceAll("\t", " ")
+    .replaceAll("\n", " ")
+    .split(" ")) {
+    const name = word.trim();
+    if (name == "") {
+      continue;
+    }
+    const key = keyOf(name);
+    if (key == null) {
+      throw new VpmError(`${from}: \`${name}\` is not an Ed25519 public key (64 hex digits)`);
+    }
+    keys.push(key);
+  }
+  if (keys.length == 0) {
+    throw new VpmError(
+      `${from} names no key, so downloads cannot be checked; set $${PUBLIC_KEY_VAR} to the key of ` +
+        "the releases you trust",
+    );
+  }
+  return keys;
+}
+
+/**
+ * Which of `keys` signed `data` (its index): `signature` is the 64 bytes, or their hex. Throws when none
+ * did.
+ */
+export function signerOf(data: u8[], signature: u8[], keys: string[]): usize throws VpmError {
+  let bytes = signature;
+  try {
+    bytes = decodeHex(utf8Decode(signature).trim()) ?? signature;
+  } catch (e) {
+    // Not text: the 64 bytes themselves.
+  }
+  for (let i: usize = 0; i < keys.length; i++) {
+    const key = decodeHex(keys[i]);
+    if (key != null && key.length == 32 && bytes.length == 64 && verifies(key, data, bytes)) {
+      return i;
+    }
+  }
+  throw new VpmError(NOT_THE_KEY);
+}
+
+function verifies(key: u8[], data: u8[], signature: u8[]): bool {
+  try {
+    return ed25519Verify(key, data, signature);
+  } catch (e) {
+    return false;
+  }
+}

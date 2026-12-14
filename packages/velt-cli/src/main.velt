@@ -1,0 +1,8 @@
+// velt-cli: the `velt` command.
+
+import { args, exit } from "velt/process";
+import { runCommandLine } from "./command_line";
+
+async function main() {
+  exit(await runCommandLine(args()));
+}

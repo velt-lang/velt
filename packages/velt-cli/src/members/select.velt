@@ -1,0 +1,69 @@
+// velt-cli (internal): the members a selection names, in the order they can be built.
+
+import { splitScoped } from "registry-core";
+import { isWorkspace, Member, segmentMatches, VpmError, Workspace } from "vpm";
+import { affectedMembers } from "./affected";
+import { Selection } from "./selection";
+
+/** The members that `member` depends on. */
+export function memberDependencies(workspace: Workspace, member: Member): Member[] {
+  const found: Member[] = [];
+  for (const [name, dep] of member.manifest.dependencies) {
+    const other = isWorkspace(dep) ? workspace.member(name) : null;
+    if (other != null) {
+      found.push(other);
+    }
+  }
+  return found;
+}
+
+/** Every member after the ones it depends on; a workspace's members never depend in a circle. */
+function dependencyOrder(workspace: Workspace): Member[] {
+  const done = new Set<string>();
+  const order: Member[] = [];
+  const visit = (member: Member): void => {
+    if (done.has(member.name)) {
+      return;
+    }
+    done.add(member.name);
+    for (const dep of memberDependencies(workspace, member)) {
+      visit(dep);
+    }
+    order.push(member);
+  };
+  for (const member of workspace.members) {
+    visit(member);
+  }
+  return order;
+}
+
+/** Whether `-p <glob>` names the member: its name, or for `@org/server` the part after the scope. */
+export function nameMatches(glob: string, name: string): bool {
+  const scoped = splitScoped(name);
+  return segmentMatches(glob, name) || (scoped != null && segmentMatches(glob, scoped[1]));
+}
+
+/** The members `selection` names, each after the ones it depends on. Every glob has to match one. */
+export function selectMembers(
+  workspace: Workspace,
+  selection: Selection,
+): Member[] throws VpmError {
+  const names = workspace.members.map((m) => m.name);
+  const chosen = new Set<string>(selection.packages.length == 0 ? names : []);
+  for (const glob of selection.packages) {
+    const matched = names.filter((name) => nameMatches(glob, name));
+    if (matched.length == 0) {
+      throw new VpmError(
+        `\`-p ${glob}\` matches no member of the workspace (members: ${names.join(", ")})`,
+      );
+    }
+    for (const name of matched) {
+      chosen.add(name);
+    }
+  }
+  const affected =
+    selection.affected == null ? null : affectedMembers(workspace, selection.affected.base);
+  return dependencyOrder(workspace).filter(
+    (m) => chosen.has(m.name) && (affected == null || affected.has(m.name)),
+  );
+}

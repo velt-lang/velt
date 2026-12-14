@@ -104,8 +104,8 @@ The runtime does not use the static CRT (`/MT`, `crt-static`): it would need Vis
 static CRT libraries at every link. The `*-windows-gnullvm` target (mingw ABI) is not used
 either: it would change the runtime's triple, debug info format and native package ABI.
 
-**velt.exe and velt-launcher.exe** are built with Visual Studio (`/MD`) like any Rust
-program, which makes them import `vcruntime140.dll`. `scripts/package.ps1` links both again with
+**veltc.exe** is built with Visual Studio (`/MD`) like any Rust
+program, which makes it import `vcruntime140.dll`. `scripts/package.ps1` links it again with
 the bundled lld-link and the kit (`cargo rustc -- -C linker=lld-link -C link-arg=/NODEFAULTLIB
 …`), so the toolchain runs on a machine without the Visual C++ redistributable.
 
@@ -192,7 +192,7 @@ lld links every format on every host, and the kits are plain files built from th
 lists, so nothing in them depends on the build machine. A **target pack** is a kit plus the
 target's runtime library (`velt-<version>-target-<triple>.tar.gz`, a release asset made by
 `scripts/package.*` on each host, and for musl on Linux); `velt target add` installs it into
-`lib/targets/<triple>/` (`crates/veltc/src/commands/target.rs`). For a target other than the
+`lib/targets/<triple>/` (`packages/velt-cli/src/target_packs/`). For a target other than the
 host's, `velt_link` takes the archive from there only (`host.rs`: same architecture, OS and C
 library as the host, the vendor field ignored). Code generation needs nothing more: both backends take the target triple, and
 the standard library picks its per-platform and per-processor code at compile time from the

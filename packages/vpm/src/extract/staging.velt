@@ -1,0 +1,78 @@
+// vpm (internal): staging directories beside a destination, for trees that are renamed into place
+// once they are whole.
+
+import { mkdirSync, readDirSync, rmSync, statSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { dirname, basename, join } from "velt/path";
+import { pid } from "velt/process";
+import { ExtractError } from "./extract_error";
+
+/**
+ * How old a staging directory beside a destination must be to count as left behind. It may be
+ * another archive's, which that archive's lock doesn't guard, so this is well past any
+ * extraction, a process suspended with its laptop overnight or a clock a few hours off.
+ */
+const STALE_MS: f64 = 7 * 24 * 3600 * 1000;
+
+const TRIES: i32 = 1 << 20;
+
+/** A new, empty directory beside `dest`, whose parent is made when it is missing. */
+export function makeStaging(dest: string): string throws ExtractError {
+  const parent = dirname(dest);
+  try {
+    mkdirSync(parent, { recursive: true });
+  } catch (e) {
+    throw new ExtractError(`cannot create \`${parent}\`: ${(e as Error).message}`);
+  }
+  removeStaleStaging(parent, Date.now());
+  // Unique between processes by the pid, and within one by what is already there: `mkdir` makes
+  // the name this extraction's or fails.
+  for (let n: i32 = 0; n < TRIES; n++) {
+    const staging = join(parent, `.${basename(dest)}.partial-${pid()}-${n}`);
+    try {
+      mkdirSync(staging);
+      return staging;
+    } catch (e) {
+      if (!(e instanceof IoError && e.code == "EEXIST")) {
+        throw new ExtractError(`cannot create \`${staging}\`: ${(e as Error).message}`);
+      }
+    }
+  }
+  throw new ExtractError(`cannot find a free staging name beside \`${dest}\``);
+}
+
+/**
+ * Removes what extractions into `parent` left behind when they were killed: staging directories
+ * (`.<name>.partial-<pid>-<n>`, and `….old` from a replacement) not changed for a week before
+ * `now`. Best effort: one that can't be removed stays for the next time.
+ */
+export function removeStaleStaging(parent: string, now: f64): void {
+  let names: string[] = [];
+  try {
+    names = readDirSync(parent);
+  } catch (e) {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(".") || !name.includes(".partial-")) {
+      continue;
+    }
+    const path = join(parent, name);
+    try {
+      if (now - statSync(path).mtimeMs > STALE_MS) {
+        removeTree(path);
+      }
+    } catch (e) {
+      // Gone, or not ours to remove.
+    }
+  }
+}
+
+/** Removes the directory `path` and all in it; best effort. */
+export function removeTree(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch (e) {
+    // It stays; `removeStaleStaging` tries again when it is old.
+  }
+}

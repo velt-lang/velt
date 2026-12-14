@@ -1,0 +1,56 @@
+// velt-cli (internal): the target packs the compiler knows: what `velt build --target <triple>` needs to
+// build for a platform other than this one (#856).
+
+import { UsageError } from "../args/usage_error";
+import { compilerAnswer } from "../toolchain/compiler";
+import { VpmError } from "vpm";
+
+/** One target. */
+export type Pack = {
+  target: string;
+  /** Whether releases have a pack for it. */
+  release: bool;
+  /** It is this machine: the toolchain builds for it already. */
+  host: bool;
+  installed: bool;
+  /** What is wrong with the installed pack, or null. */
+  problem: string | null;
+};
+
+/** What `veltc target-packs` prints. */
+export type Packs = {
+  /** This machine's triple. */
+  host: string;
+  /** `<prefix>/lib/targets`: a pack is the directory of its triple's name in it. */
+  dir: string;
+  packs: Pack[];
+};
+
+/** The targets there are, and which are installed. */
+export function targetPacks(): Packs throws VpmError {
+  const text = compilerAnswer(["target-packs"]);
+  try {
+    return JSON.parse<Packs>(text);
+  } catch (e) {
+    throw new VpmError(`the compiler's target packs can't be read: ${(e as Error).message}`);
+  }
+}
+
+/**
+ * The release target called `target`. The name is joined onto a directory that is replaced or removed, so
+ * anything else (`..`, an absolute path) is refused.
+ */
+export function releasePack(packs: Packs, target: string): Pack throws UsageError {
+  const names: string[] = [];
+  for (const pack of packs.packs) {
+    if (pack.release && pack.target == target) {
+      return pack;
+    }
+    if (pack.release) {
+      names.push(pack.target);
+    }
+  }
+  throw new UsageError(
+    `no target pack exists for \`${target}\`; the targets are: ${names.join(", ")}`,
+  );
+}
