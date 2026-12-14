@@ -27,14 +27,8 @@ import { unxzed } from "./tar_source";
 import { unpackTar } from "./unpack";
 import { failed, forget, remember, RETRY_AFTER } from "./zig_failure";
 
-/** The zig release velt uses. A new one changes `ARCHIVES` and `LLVM_VERSION` too. */
+/** The zig release velt uses. A new one changes `ARCHIVES` and crates/velt_toolchain/src/zig.rs too. */
 export const ZIG_VERSION: string = "0.17.1";
-
-/**
- * The LLVM version that zig's clang reports (`zig clang --version`). Release builds compile with a system
- * clang that reports exactly this version, else with zig's clang.
- */
-export const LLVM_VERSION: string = "22.1.8";
 
 /** zig's archive per host, as zig names them, and its SHA-256 (https://ziglang.org/download/index.json). */
 const ARCHIVES: string[][] = [
