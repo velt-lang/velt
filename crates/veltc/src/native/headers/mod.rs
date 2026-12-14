@@ -131,7 +131,9 @@ pub fn check(
         }
     }
     for ((root, library), (package, decls)) in groups {
-        let (headers, unchecked, defines, includes) = match package.c_libraries.get(&library) {
+        // As the target's build compiles it: with its `platforms` entries' defines and includes.
+        let lib = (package.c_libraries.get(&library)).map(|lib| lib.for_target(target));
+        let (headers, unchecked, defines, includes) = match &lib {
             Some(lib) => (
                 lib.headers.as_slice(),
                 lib.unchecked,

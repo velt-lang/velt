@@ -139,8 +139,8 @@ fn clean(dir: &Path) -> Result<(), String> {
 }
 
 /// A hash of everything a bundle is built from: this build's flags and zig's version, the target,
-/// the package's name and version, each library's name, sources and definitions, and every file
-/// under `native/`, whichever of them the sources include.
+/// the package's name and version, each library's name, sources, definitions, include directories
+/// and links for the target, and every file under `native/`, whichever of them the sources include.
 fn key(req: &CBuildRequest) -> Result<String, String> {
     let mut h = Sha256::new();
     let mut add = |bytes: &[u8]| {
@@ -152,7 +152,8 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
     add(req.target.as_bytes());
     add(req.manifest.package.name.as_bytes());
     add(req.manifest.package.version.as_bytes());
-    for (lib, config) in req.manifest.c_source_libraries() {
+    for (lib, library) in req.manifest.c_source_libraries() {
+        let config = library.for_target(req.target);
         add(lib.as_bytes());
         for source in &config.sources {
             add(source.as_bytes());
@@ -166,6 +167,13 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
             add(b"includes");
             for dir in &config.includes {
                 add(dir.as_bytes());
+            }
+        }
+        let links = library.links_for(req.target);
+        if !links.is_empty() {
+            add(b"links");
+            for link in &links {
+                add(link.as_bytes());
             }
         }
     }
@@ -225,14 +233,16 @@ impl Tool<'_> {
     }
 }
 
-/// Compile `config`'s sources, and put the libraries of `lib` in the bundle directory `bundle`.
+/// Compile `library`'s sources for the target, and put the libraries of `lib` in the bundle
+/// directory `bundle`.
 fn build_library(
     req: &CBuildRequest,
     lib: &str,
-    config: &CLibraryConfig,
+    library: &CLibraryConfig,
     tool: &Tool,
     bundle: &Path,
 ) -> Result<CLibraryFiles, String> {
+    let config = &library.for_target(req.target);
     let objects = bundle.join("objects").join(lib);
     let mkdir = |d: &Path| {
         std::fs::create_dir_all(d).map_err(|e| format!("cannot create `{}`: {e}", d.display()))
@@ -258,7 +268,9 @@ fn build_library(
         args.extend(names.iter().cloned());
         tool.run(&objects, &args)?;
     }
-    link_shared(req, lib, &files, &names, tool, bundle, &objects)?;
+    let links = library.links_for(req.target);
+    let lib_links = (lib, links.as_slice());
+    link_shared(req, lib_links, &files, &names, tool, bundle, &objects)?;
     std::fs::remove_dir_all(bundle.join("objects"))
         .map_err(|e| format!("cannot clean `{}`: {e}", objects.display()))?;
     Ok(files)
@@ -336,6 +348,8 @@ fn compile_args(
     args.extend(CFLAGS.iter().map(|s| s.to_string()));
     args.extend(defines_args(&config.defines));
     args.extend(includes_args(&config.includes));
+    // A `.m` (only under `platforms.darwin`) is Objective-C by its extension: untested, since
+    // Cocoa's headers need the macOS SDK, which zig doesn't ship.
     args.extend(["-c".to_string(), source.to_string()]);
     args.extend(["-o".to_string(), object.to_string()]);
     args.extend(["-MD", "-MT", "deps", "-MF", deps].map(str::to_string));
@@ -403,11 +417,12 @@ pub fn defines_args(defines: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// Link the objects `names` of `lib` into its shared library. A library's name is its own on every
-/// target: the executable records it, not this machine's path.
+/// Link the objects `names` of `lib` into its shared library, with the system libraries it `links`
+/// on Windows. A library's name is its own on every target: the executable records it, not this
+/// machine's path.
 fn link_shared(
     req: &CBuildRequest,
-    lib: &str,
+    (lib, links): (&str, &[String]),
     files: &CLibraryFiles,
     names: &[String],
     tool: &Tool,
@@ -442,6 +457,10 @@ fn link_shared(
             "-Wl,--out-implib,{}",
             absolute(&bundle.join(import))?
         ));
+        // A DLL resolves every symbol when it links, so the system libraries it calls are its
+        // own (`gdi32`); elsewhere the program's link brings them (`c_decls::links`). Untested
+        // on Windows.
+        args.extend(links.iter().map(|l| format!("-l{l}")));
     } else {
         args.extend([format!("-Wl,-soname,{file}"), "-lm".to_string()]);
     }
@@ -477,178 +496,4 @@ fn lock_bundle(out: &Path) -> Result<std::fs::File, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const MANIFEST: &str = "import type { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"p\", version: \"1.0.0\", native: { c: { tiny: { sources: [\"native/a.c\"], defines: { X: \"1\" } } } } };\n";
-
-    /// What makes a bundle stale, and what doesn't; no zig runs for it.
-    #[test]
-    fn the_key_covers_what_a_library_is_built_from() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join("native/target")).unwrap();
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("package.velt"), MANIFEST).unwrap();
-        std::fs::write(root.join("native/a.c"), "int a;\n").unwrap();
-        std::fs::write(root.join("native/a.inc"), "int b;\n").unwrap();
-        let key_of = |text: &str, target: &str| {
-            let manifest = Manifest::parse(text).unwrap();
-            key(&CBuildRequest {
-                root,
-                manifest: &manifest,
-                target,
-                out: Path::new("unused"),
-                origin: NativeOrigin::BuiltFromSource,
-            })
-            .unwrap()
-        };
-        let linux = "x86_64-unknown-linux-gnu";
-        let base = key_of(MANIFEST, linux);
-        assert_eq!(base, key_of(MANIFEST, linux));
-        assert_ne!(base, key_of(MANIFEST, "aarch64-apple-darwin"));
-        let changed = |text: &str| key_of(&MANIFEST.replace("X: \"1\"", text), linux);
-        assert_ne!(base, changed("X: \"2\""));
-        assert_ne!(base, changed("Y: \"1\""));
-        assert_ne!(base, key_of(&MANIFEST.replace("1.0.0", "1.0.1"), linux));
-        let with_includes = |dirs: &str| {
-            let text = MANIFEST.replace("defines:", &format!("includes: [{dirs}], defines:"));
-            key_of(&text, linux)
-        };
-        let one = with_includes("\"native/inc\"");
-        assert_ne!(base, one);
-        assert_ne!(one, with_includes("\"native/inc2\""));
-        assert_ne!(one, with_includes("\"native/inc\", \"native/x\""));
-
-        // Not built from these.
-        std::fs::write(root.join("native/target/a.o"), "built").unwrap();
-        std::fs::write(root.join("src/lib.velt"), "changed").unwrap();
-        assert_eq!(base, key_of(MANIFEST, linux));
-
-        // Any file under `native/`, which a source can include, by its bytes.
-        std::fs::write(root.join("native/a.inc"), "int c;\n").unwrap();
-        let included = key_of(MANIFEST, linux);
-        assert_ne!(base, included);
-        std::fs::write(root.join("native/a.c"), "int z;\n").unwrap();
-        let source = key_of(MANIFEST, linux);
-        assert_ne!(included, source);
-        std::fs::write(root.join("native/new.h"), "").unwrap();
-        assert_ne!(source, key_of(MANIFEST, linux));
-    }
-
-    #[test]
-    fn a_bundle_has_every_library_the_manifest_builds() {
-        let manifest = Manifest::parse(MANIFEST).unwrap();
-        let mut meta = NativeMeta {
-            package: "p".into(),
-            version: "1.0.0".into(),
-            target: "x86_64-unknown-linux-gnu".into(),
-            abi: 0,
-            exports: Default::default(),
-            c: Default::default(),
-        };
-        let e = check_has_libraries(&manifest, &meta, "`b`").unwrap_err();
-        assert!(e.contains("no C library `tiny`"), "{e}");
-        let files = c_library_files("p", "tiny", &meta.target);
-        meta.c.insert("tiny".into(), files);
-        check_has_libraries(&manifest, &meta, "`b`").unwrap();
-    }
-
-    #[test]
-    fn a_compile_has_fixed_flags_and_a_relative_source() {
-        let config = CLibraryConfig {
-            defines: vec![("X".into(), "a b".into())],
-            ..CLibraryConfig::default()
-        };
-        let args = compile_args(
-            "x86_64-linux-gnu",
-            &config,
-            "native/a.c",
-            "/o/0.o",
-            "/o/0.d",
-        );
-        let all = args.join(" ");
-        assert!(
-            all.starts_with("cc -target x86_64-linux-gnu -O2 -g0"),
-            "{all}"
-        );
-        assert!(
-            all.ends_with("-c native/a.c -o /o/0.o -MD -MT deps -MF /o/0.d"),
-            "{all}"
-        );
-        // One argument, whatever the value holds.
-        assert!(args.contains(&"-DX=a b".to_string()), "{args:?}");
-        // `includes` after the package root's `-I.`, in order.
-        let config = CLibraryConfig {
-            includes: vec!["native/g/include".into(), "native/x11".into()],
-            ..CLibraryConfig::default()
-        };
-        let args = compile_args(
-            "x86_64-linux-gnu",
-            &config,
-            "native/a.c",
-            "/o/0.o",
-            "/o/0.d",
-        );
-        let all = args.join(" ");
-        assert!(
-            all.contains("-I. -Inative/g/include -Inative/x11 -c native/a.c"),
-            "{all}"
-        );
-    }
-
-    #[test]
-    fn clang_s_dependency_list_gives_the_files_read() {
-        assert_eq!(
-            dependency_paths("deps: headers.c /p/a\\ b.h \\\n  /p/c\\#d.h \\\r\n C:\\z\\e$$.h\n"),
-            ["headers.c", "/p/a b.h", "/p/c#d.h", "C:\\z\\e$.h"]
-        );
-    }
-
-    /// A compile may read the package's `native/` and zig's headers, nothing else of the package
-    /// or the machine.
-    #[test]
-    fn a_compile_reads_only_native_and_zig_s_headers() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("p");
-        let zig_dir = tmp.path().join("zig");
-        for dir in ["native/inc", "inc", "src"] {
-            std::fs::create_dir_all(root.join(dir)).unwrap();
-        }
-        std::fs::create_dir_all(zig_dir.join("lib")).unwrap();
-        for file in ["native/a.c", "native/inc/a.h", "inc/more.h", "src/x.h"] {
-            std::fs::write(root.join(file), "").unwrap();
-        }
-        std::fs::write(tmp.path().join("outside.h"), "").unwrap();
-        std::fs::write(zig_dir.join("lib/string.h"), "").unwrap();
-        let zig = zig_dir.join("zig");
-        std::fs::write(&zig, "").unwrap();
-        let string_h = zig_dir.join("lib/string.h");
-        let ok = format!(
-            "deps: native/a.c native/inc/a.h ./native/inc/a.h {}\n",
-            string_h.display()
-        );
-        check_reads(&root, &zig, "native/a.c", &ok).unwrap();
-        for read in [
-            "inc/more.h",
-            "native/../inc/more.h",
-            "src/x.h",
-            "../outside.h",
-        ] {
-            let e = check_reads(
-                &root,
-                &zig,
-                "native/a.c",
-                &format!("deps: native/a.c {read}\n"),
-            )
-            .unwrap_err();
-            assert!(
-                e.contains(&format!("includes `{read}`, which is outside `native/`")),
-                "{e}"
-            );
-        }
-        let absolute = tmp.path().join("outside.h");
-        let list = format!("deps: native/a.c {}\n", absolute.display());
-        assert!(check_reads(&root, &zig, "native/a.c", &list).is_err());
-    }
-}
+mod tests;

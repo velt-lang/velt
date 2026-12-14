@@ -43,7 +43,7 @@ mod lint;
 pub mod read;
 pub mod schema;
 pub use allow_native::{AllowNative, AllowedFrom};
-pub use c_library::{CLibraryConfig, C_SOURCES_DIR};
+pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR};
 
 pub use lint::{LintConfig, LintLevel};
 pub(crate) mod write;

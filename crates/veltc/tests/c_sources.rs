@@ -836,3 +836,49 @@ fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
     }
     None
 }
+
+/// `platforms.linux` adds a source and a define on Linux, the build and the header check alike:
+/// `tiny_platform` is only in that source and declared only under the define, and `TINY_PLATFORM`
+/// is the define's value in the header. Under `win32` instead, this Linux build has neither.
+#[cfg(target_os = "linux")]
+#[test]
+fn platforms_add_sources_and_defines_on_their_targets() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = home_with_zig_cache(dir.path());
+    let app = project(dir.path());
+    let tiny = dir.path().join("tiny");
+    std::fs::write(
+        tiny.join("native/tiny.h"),
+        format!("{HEADER}#ifdef TINY_OS\nint tiny_platform(void);\n#define TINY_PLATFORM TINY_OS\n#else\n#define TINY_PLATFORM 0\n#endif\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        tiny.join("native/linux.c"),
+        "#include \"tiny.h\"\n\nint tiny_platform(void) { return TINY_OS + 1; }\n",
+    )
+    .unwrap();
+    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_platform(): i32;\ndeclare c const TINY_PLATFORM: i32;\n\nexport function platform(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_platform() }};\n}}\n\nexport function platformConstant(): i32 {{\n  return TINY_PLATFORM;\n}}\n");
+    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
+    std::fs::write(
+        app.join("src/main.velt"),
+        "import { platform, platformConstant } from \"tiny\";\n\nfunction main() {\n  console.log(platform());\n  console.log(platformConstant());\n}\n",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
+    let linux = manifest.replace(
+        "defines: {",
+        "platforms: { linux: { sources: [\"native/linux.c\"], defines: { TINY_OS: \"1000\" } } }, defines: {",
+    );
+    assert_ne!(manifest, linux);
+    std::fs::write(tiny.join("package.velt"), &linux).unwrap();
+    assert_eq!(run_host(&app, &home, &[], false), "1001\n1000\n");
+    std::fs::write(
+        tiny.join("package.velt"),
+        linux.replace("linux: {", "win32: {"),
+    )
+    .unwrap();
+    let o = velt(&app, &home, &[], &["run"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("tiny_platform"), "{}", text(&o));
+}

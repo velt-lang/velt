@@ -812,13 +812,20 @@ Every library is a logical name in `native.c`, with one source per target:
   linker.
 - **`sources`**: `.c` files under `native/` with optional `defines` and `includes` (directories
   under `native/` searched for `#include <...>` after the package root, for vendored sources
-  written for an include path: `-Inative/glfw/include`), built by `velt native build`
+  written for an include path: `-Inative/glfw/include`), and `platforms`: by build condition
+  (`darwin`, `linux`, `win32`, `native`, `default`), more `sources` (Objective-C `.m` only
+  under `darwin`), `defines` and `includes` the targets with it add after the library's, every
+  matching entry in the order written, and the system libraries (`links`: `gdi32`,
+  `framework:Cocoa`) the library needs there, which a program's link adds after it and a
+  Windows DLL links itself (`CLibraryConfig::for_target`, `links_for`; GLFW's per-OS window
+  code). The header check reads the headers with the target's lists. Built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
   package root with relative paths and `SOURCE_DATE_EPOCH=0`, so two builds in other directories
   give the same bytes. A source may read only `native/` and zig's own headers; anything else is
   refused, since the package would not ship it. A bundle is reused while a hash of its inputs
-  (zig's version, flags, target, package, sources, defines, includes and every file under
+  (zig's version, flags, target, package, the target's sources, defines, includes and links,
+  and every file under
   `native/`) is
   unchanged. Libraries are built when a program links or loads them
   (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
@@ -960,8 +967,9 @@ must not depend on code elsewhere.
   `CFunction` of code that captures nothing.
 - `declare c const` cannot be a string; a macro of a string literal is an error.
 - `va_list` parameters (`vprintf`) cannot be declared.
-- `sources` are C only. Frameworks cannot be built from `sources`, and header lists are not
-  per build condition, since zig has no macOS SDK.
+- `sources` are C, and Objective-C under `platforms.darwin`, which compiles only with a macOS
+  SDK zig does not ship (untested). Frameworks cannot be built from `sources`, and header lists
+  are not per build condition.
 - On Windows, an export cannot be called by name from a package's C sources (the DLL cannot call
   into the executable), and `velt dev` cannot find the out-of-line stdio functions. Under
   `velt dev`, an export cannot be called by name (its address works).
@@ -993,7 +1001,7 @@ must not depend on code elsewhere.
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
   no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
   Rust-specific native ABI this replaces is gone, #2563).
-- **C++ and Zig sources**, a system library a source needs, and macOS frameworks built from
+- **C++ and Zig sources**, and macOS frameworks built from
   sources with a publisher-supplied SDK (`--macos-sdk`).
 - **Fetched sources**: `sources` read from a git repository or a URL pinned by hash.
 - **Rebuild verification**: the registry or CI rebuilding a bundle from `sources` and comparing
