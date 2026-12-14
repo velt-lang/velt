@@ -78,9 +78,13 @@ export function normalize(path: string, windows: bool = platform() == "win32"): 
   return root + out.join("/");
 }
 
-/** `path`, which is relative to the directory `dir` unless it is absolute, normalized. */
-export function below(dir: string, path: string): string {
-  return normalize(isAbsolute(path) ? path : join(dir, path));
+/**
+ * `path`, which is relative to the directory `dir` unless it is absolute, normalized. It is as a
+ * manifest or a command line has it: with `\` too on Windows.
+ */
+export function below(dir: string, path: string, windows: bool = platform() == "win32"): string {
+  const p = fromHost(path, windows);
+  return normalize(isAbsolute(p, windows) ? p : join(dir, p), windows);
 }
 
 /** `path` made absolute against the working directory, and normalized. */

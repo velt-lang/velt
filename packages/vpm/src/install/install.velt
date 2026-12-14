@@ -2,7 +2,7 @@
 // lockfile and write it, fetch the packages and their prebuilt libraries into the cache, and say where
 // each package of the build is.
 
-import { Manifest, Requirement, WORKSPACE_FILE } from "registry-core";
+import { compareUtf8, Manifest, Requirement, WORKSPACE_FILE } from "registry-core";
 import { join } from "velt/path";
 import { fetchPackage } from "../cache/fetch";
 import { absolute } from "../files/paths";
@@ -271,7 +271,7 @@ export async function installWorkspace(
           throw new VpmError(`workspace member \`${m.name}\`: ${e.message}`);
         }
       }
-      return [...native];
+      return [...native].sort(compareUtf8);
     },
   };
   return await finish(job, existing, options);

@@ -63,7 +63,13 @@ export async function addDependency(
     format(path);
     return await install(root, registry, options);
   } catch (e) {
-    writeAtomic(path, original);
+    try {
+      writeAtomic(path, original);
+    } catch (again) {
+      throw new VpmError(
+        `${(e as Error).message}\n\`${path}\` still has the new dependency: ${(again as Error).message}`,
+      );
+    }
     throw e;
   }
 }

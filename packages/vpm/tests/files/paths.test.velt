@@ -4,6 +4,7 @@ import { cwd } from "velt/process";
 import { describe, expect, it } from "velt/test";
 import {
   absolute,
+  below,
   fromHost,
   isAbsolute,
   normalize,
@@ -50,6 +51,19 @@ describe("normalize", () => {
     expect(isAbsolute("C:/a", false)).toBe(false);
     expect(absolute("/x/../y")).toBe("/y");
     expect(absolute("sub/../x")).toBe(`${normalize(fromHost(cwd()))}/x`);
+  });
+});
+
+describe("a path below a directory", () => {
+  it("is the same however the manifest writes it on Windows", () => {
+    for (const path of ["../util", "..\\util", ".\\..\\util", "C:\\p\\util", "c:/p/util"]) {
+      const dir = below("C:/p/app", path, true);
+      expect(dir.toLowerCase()).toBe("c:/p/util");
+      expect(relative(dir, "C:/p/app", true)).toBe("../util");
+    }
+    expect(below("C:/p/app", "\\\\host\\share\\util", true)).toBe("//host/share/util");
+    // Elsewhere `\` is a letter of a name.
+    expect(below("/p/app", "..\\util", false)).toBe("/p/app/..\\util");
   });
 });
 

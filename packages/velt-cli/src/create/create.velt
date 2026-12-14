@@ -10,7 +10,7 @@ import { toolchainInfo } from "../toolchain/compiler";
 import { checkName as nameProblem, Version } from "registry-core";
 import { existsSync } from "velt/fs";
 import { basename, join } from "velt/path";
-import { absolute, below, findPackageRoot, fromHost, isDirectory, pinFor, VpmError } from "vpm";
+import { absolute, below, findPackageRoot, isDirectory, pinFor, VpmError } from "vpm";
 import { ScaffoldFile, writeFiles, Written } from "./scaffold";
 
 /** `velt new <name>`. */
@@ -132,7 +132,7 @@ export function initPackage(args: InitArgs, cwd: string): void throws VpmError {
 function addEditor(dir: string | null, cwd: string): void throws VpmError {
   let root = findPackageRoot(cwd) ?? cwd;
   if (dir != null) {
-    root = absolute(below(cwd, fromHost(dir)));
+    root = absolute(below(cwd, dir));
     if (!isDirectory(root)) {
       throw new VpmError(`\`${dir}\` is not a directory`);
     }
