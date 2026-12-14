@@ -15,9 +15,34 @@ b caught e1 map b
 1 1
 2 caught e1 one
 3 caught e2 two
+a 3
+b caught e1 object b
+inner 1
+inner caught e1 inner
+a caught e1 fs a
+b 2
+c caught e2 fs c
+three 3
+three caught e1 three 1
+three caught e2 three 2
+cube 4
+cube caught e2 cube
+one 1
+two caught e2 two
+a 5
+b caught e1 pair b
+typed 4
+typed caught e1 typed
+1:1 2:caught e1
+x:x y:caught e1
 caught e2 passed
 6
 6
 caught e2 async row
 5
 caught e1 async field
+p 6
+p caught e1 p1
+p caught e2 p2
+q 7
+r caught e2 r

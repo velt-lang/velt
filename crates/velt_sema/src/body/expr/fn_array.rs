@@ -11,6 +11,11 @@ use crate::body::recheck::Mark;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, TyKind};
 
+/// The first type parameter number [`FnCx::open_fn_errors`] gives an object type's opened fields
+/// while it builds the object type (above any a program's types use); each is replaced by the
+/// opened field's type.
+const OPENED_FIELD: u32 = 1 << 24;
+
 impl FnCx<'_, '_> {
     /// Is `t` a container of functions (not a function itself): an array, tuple, generic
     /// type's argument or anonymous object type's field holding one (`null` and `undefined`
@@ -88,12 +93,23 @@ impl FnCx<'_, '_> {
                     .collect();
                 self.cx.ty.intern(TyKind::Tuple(xs))
             }
+            // An object type's field holding an opened function is a type argument of the
+            // object type: an object literal checked against it takes that field's type from its
+            // value (as a generic callee's `T` known only up to its error types), at any depth,
+            // where a fixed field type would convert the value to the open function type.
             TyKind::Adt(d, xs) if self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Anon) => {
                 let fields = self.cx.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
-                let mut shape = vec![];
+                let (mut shape, mut opened) = (vec![], vec![]);
                 for f in &fields {
                     let ty = self.cx.subst(f.declared, &xs);
-                    let ty = self.open_fn_errors(ty, depth + 1);
+                    let open = self.open_fn_errors(ty, depth + 1);
+                    let ty = match open == ty {
+                        true => ty,
+                        false => {
+                            opened.push(open);
+                            self.cx.ty.param(OPENED_FIELD + opened.len() as u32 - 1)
+                        }
+                    };
                     shape.push(ShapeField {
                         name: f.name.clone(),
                         ty,
@@ -101,7 +117,16 @@ impl FnCx<'_, '_> {
                         optional: f.optional,
                     });
                 }
-                self.cx.anon_type_with(&shape, self.module)
+                let (d, params) = self.cx.anon_def_with(&shape, self.module);
+                let args = (params.into_iter())
+                    .map(|p| match *self.cx.ty.kind(p) {
+                        TyKind::Param(i) if i >= OPENED_FIELD => {
+                            opened[(i - OPENED_FIELD) as usize]
+                        }
+                        _ => p,
+                    })
+                    .collect();
+                self.cx.ty.intern(TyKind::Adt(d, args))
             }
             TyKind::Adt(d, xs) => {
                 let xs = (xs.iter())

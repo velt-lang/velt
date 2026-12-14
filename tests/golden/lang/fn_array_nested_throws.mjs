@@ -106,6 +106,150 @@ function maps() {
       console.log(k, "caught", kind(e), e.message);
     }
   }
+  const byObject = new Map([["a", { f: () => 3 }], ["b", { f: () => {
+    throw new E1("object b");
+  } }]]);
+  for (const k of ["a", "b"]) {
+    const o = byObject.get(k);
+    if (o === undefined) {
+      continue;
+    }
+    try {
+      console.log(k, o.f());
+    } catch (e) {
+      console.log(k, "caught", kind(e), e.message);
+    }
+  }
+}
+
+function deep() {
+  const inner = [{ o: { f: () => 1 } }, { o: { f: () => {
+    throw new E1("inner");
+  } } }];
+  for (const x of inner) {
+    try {
+      console.log("inner", x.o.f());
+    } catch (e) {
+      console.log("inner caught", kind(e), e.message);
+    }
+  }
+  const m = new Map([["a", { fs: [() => {
+    throw new E1("fs a");
+  }] }], ["b", { fs: [() => 2] }], ["c", { fs: [() => {
+    throw new E2("fs c");
+  }] }]]);
+  for (const k of ["a", "b", "c"]) {
+    const o = m.get(k);
+    if (o === undefined) {
+      continue;
+    }
+    try {
+      console.log(k, o.fs[0]());
+    } catch (e) {
+      console.log(k, "caught", kind(e), e.message);
+    }
+  }
+  const three = [{ o: { fs: [() => 3] } }, { o: { fs: [() => {
+    throw new E1("three 1");
+  }] } }, { o: { fs: [() => {
+    throw new E2("three 2");
+  }] } }];
+  for (const x of three) {
+    try {
+      console.log("three", x.o.fs[0]());
+    } catch (e) {
+      console.log("three caught", kind(e), e.message);
+    }
+  }
+  const cubes = [[[() => 4]], [[() => {
+    throw new E2("cube");
+  }]]];
+  for (const x of cubes) {
+    try {
+      console.log("cube", x[0][0]());
+    } catch (e) {
+      console.log("cube caught", kind(e), e.message);
+    }
+  }
+  const named = [{ name: "one", run: () => 1 }, { name: "two", run: () => {
+    throw new E2("two");
+  } }];
+  for (const o of named) {
+    try {
+      console.log(o.name, o.run());
+    } catch (e) {
+      console.log(o.name, "caught", kind(e), e.message);
+    }
+  }
+  const pairs = [{ p: ["a", () => 5] }, { p: ["b", () => {
+    throw new E1("pair b");
+  }] }];
+  for (const o of pairs) {
+    try {
+      console.log(o.p[0], o.p[1]());
+    } catch (e) {
+      console.log(o.p[0], "caught", kind(e), e.message);
+    }
+  }
+  const typed = [{ f: (x) => x * 2 }, { f: (x) => {
+    if (x > 1) {
+      throw new E1("typed");
+    }
+    return x;
+  } }];
+  for (const o of typed) {
+    try {
+      console.log("typed", o.f(2));
+    } catch (e) {
+      console.log("typed caught", kind(e), e.message);
+    }
+  }
+  console.log(own(1, 2));
+  console.log(own("x", "y"));
+}
+
+function own(v, w) {
+  const rows = [{ v: v, f: () => v }, { v: w, f: () => {
+    throw new E1("own");
+  } }];
+  const out = [];
+  for (const r of rows) {
+    try {
+      out.push(`${r.v}:${r.f()}`);
+    } catch (e) {
+      out.push(`${r.v}:caught ${kind(e)}`);
+    }
+  }
+  return out.join(" ");
+}
+
+async function deepAsync() {
+  const p = [{ o: { f: async () => 6 } }, { o: { f: async () => {
+    throw new E1("p1");
+  } } }, { o: { f: async () => {
+    throw new E2("p2");
+  } } }];
+  for (const x of p) {
+    try {
+      console.log("p", await x.o.f());
+    } catch (e) {
+      console.log("p caught", kind(e), e.message);
+    }
+  }
+  const q = new Map([["q", { f: async () => 7 }], ["r", { f: async () => {
+    throw new E2("r");
+  } }]]);
+  for (const k of ["q", "r"]) {
+    const o = q.get(k);
+    if (o === undefined) {
+      continue;
+    }
+    try {
+      console.log(k, await o.f());
+    } catch (e) {
+      console.log(k, "caught", kind(e), e.message);
+    }
+  }
 }
 
 function passed() {
@@ -148,8 +292,10 @@ async function main() {
   nested();
   objects();
   maps();
+  deep();
   passed();
   await asyncs();
+  await deepAsync();
 }
 
 main();
