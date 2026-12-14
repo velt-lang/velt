@@ -1,0 +1,137 @@
+// Which members of a workspace a command line selects, and in which order they come.
+
+import { describe, expect, it } from "velt/test";
+import { Workspace } from "vpm";
+import { failure, put, temp } from "../../../vpm/tests/toolchain/_world";
+import { memberOf, withDependents } from "../../src/members/affected";
+import { nameMatches, selectMembers } from "../../src/members/select";
+import { Selection, selectsNothing, takeSelection } from "../../src/members/selection";
+
+/** `core`, `util` (uses core), `app` (uses util) and `tool`. */
+function workspace(): Workspace {
+  const root = temp();
+  put(root, "velt.workspace.velt", `export const workspace: Workspace = { members: ["*"] };\n`);
+  for (const [name, deps] of [
+    ["app", `util: "workspace"`],
+    ["core", ""],
+    ["tool", ""],
+    ["util", `core: "workspace"`],
+  ]) {
+    put(
+      root,
+      `${name}/package.velt`,
+      `export const pkg: Package = { name: "${name}", version: "0.1.0", dependencies: { ${deps} } };\n`,
+    );
+  }
+  return Workspace.load(root);
+}
+
+function named(packages: string[]): Selection {
+  return { workspace: packages.length == 0, packages, affected: null, failFast: false };
+}
+
+function selected(ws: Workspace, packages: string[]): string[] {
+  return selectMembers(ws, named(packages)).map((m) => m.name);
+}
+
+/** The names `withDependents` finds for the member `name`, sorted. */
+function usersOf(ws: Workspace, name: string): string[] {
+  const found = withDependents(ws, ws.members.filter((m) => m.name == name));
+  return Array.from(found).sort();
+}
+
+describe("the selection on a command line", () => {
+  it("is taken out of the arguments", () => {
+    const { selection, rest } = takeSelection([
+      "--workspace",
+      "-p",
+      "app*",
+      "--release",
+      "--package=core",
+      "--affected",
+      "origin/main",
+      "--fail-fast",
+    ]);
+    expect(selection.workspace).toBe(true);
+    expect(selection.failFast).toBe(true);
+    expect(selection.packages).toEqual(["app*", "core"]);
+    expect(selection.affected?.base ?? "none").toBe("origin/main");
+    expect(rest).toEqual(["--release"]);
+  });
+
+  it("may have --affected without a base", () => {
+    const { selection, rest } = takeSelection(["--affected", "--locked", "--", "-p", "x"]);
+    expect(selection.affected).not.toBeNull();
+    expect(selection.affected?.base ?? "none").toBe("none");
+    // What follows -- is the program's.
+    expect(selection.packages).toEqual([]);
+    expect(rest).toEqual(["--locked", "--", "-p", "x"]);
+    const given = takeSelection(["--affected=HEAD~1"]).selection;
+    expect(given.affected?.base ?? "none").toBe("HEAD~1");
+    expect(selectsNothing(given)).toBe(false);
+    expect(selectsNothing(takeSelection(["--release"]).selection)).toBe(true);
+  });
+
+  it("names a member after -p", () => {
+    for (const args of [["-p"], ["-p", "--release"]]) {
+      expect(
+        failure(() => {
+          takeSelection(args);
+        }),
+      ).toBe("`-p` needs a member name or glob");
+    }
+    expect(
+      failure(() => {
+        takeSelection(["--package"]);
+      }),
+    ).toBe("`--package` needs a member name or glob");
+  });
+});
+
+describe("the selected members", () => {
+  it("come after the ones they depend on", () => {
+    const ws = workspace();
+    expect(selected(ws, [])).toEqual(["core", "util", "app", "tool"]);
+    expect(selected(ws, ["app", "c*"])).toEqual(["core", "app"]);
+  });
+
+  it("are an error when a glob matches none", () => {
+    const ws = workspace();
+    for (const globs of [["nope*"], ["app", "nope*"]]) {
+      expect(
+        failure(() => {
+          selectMembers(ws, named(globs));
+        }),
+      ).toBe("`-p nope*` matches no member of the workspace (members: app, core, tool, util)");
+    }
+  });
+});
+
+describe("a glob", () => {
+  it("matches a scoped name with and without its scope", () => {
+    expect(nameMatches("server*", "@org/server")).toBe(true);
+    expect(nameMatches("@org/*", "@org/server")).toBe(true);
+    expect(nameMatches("*", "@org/server")).toBe(true);
+    expect(nameMatches("org*", "@org/server")).toBe(false);
+    expect(nameMatches("@other/*", "@org/server")).toBe(false);
+    expect(nameMatches("core", "core")).toBe(true);
+    expect(nameMatches("core", "core-extra")).toBe(false);
+  });
+});
+
+describe("a changed member", () => {
+  it("counts for those that use it through another", () => {
+    const ws = workspace();
+    expect(usersOf(ws, "core")).toEqual(["app", "core", "util"]);
+    expect(usersOf(ws, "util")).toEqual(["app", "util"]);
+    expect(usersOf(ws, "app")).toEqual(["app"]);
+    expect(usersOf(ws, "tool")).toEqual(["tool"]);
+  });
+
+  it("is the one a file is in, build output aside", () => {
+    const ws = workspace();
+    expect(memberOf(ws, "core/src/lib.velt")?.name ?? "-").toBe("core");
+    expect(memberOf(ws, "core/target/velt/a.o")?.name ?? "-").toBe("-");
+    expect(memberOf(ws, "README.md")?.name ?? "-").toBe("-");
+  });
+});

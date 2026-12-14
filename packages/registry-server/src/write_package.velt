@@ -1,0 +1,120 @@
+// registry-server (internal): what a commit writes to a package's directory. The caller holds the lock
+// and has compared the revision.
+
+import {
+  archiveKey,
+  IndexEntry,
+  PackageChange,
+  PackageIndex,
+  PackageRecord,
+  readPackageArchive,
+  Refusal,
+} from "registry-core";
+import { removeSync, rmSync } from "velt/fs";
+import { join } from "velt/path";
+import { INDEX_FILE, isDirectory, placeFiles, VpmError, writeAtomic } from "vpm";
+import { directoryTaken, README_FILE, readmeDir, versionDir } from "./layout";
+import { OWNERS_FILE, writeOwners } from "./owners";
+
+/** Writes `index`, which is what makes a change count. */
+export function writeIndex(root: string, index: PackageIndex): void throws VpmError {
+  writeAtomic(join(join(root, index.name), INDEX_FILE), index.toJson());
+}
+
+/** Writes the files of the new version `entry`, from the archive in `pending`, to their directory. */
+function placeVersion(
+  root: string,
+  index: PackageIndex,
+  entry: IndexEntry,
+  pending: Map<string, u8[]>,
+): void throws Error {
+  const { name } = index;
+  const { version } = entry;
+  if (directoryTaken(root, index, version)) {
+    throw new Refusal(
+      400,
+      `cannot publish \`${name}\` ${version}: its directory in the registry would be one that another version's files are in; choose another version`,
+    );
+  }
+  const archive = pending.get(archiveKey(entry.checksum));
+  if (archive == null) {
+    throw new VpmError(`the archive of \`${name}\` ${version} wasn't stored`);
+  }
+  // What is there without an index entry is from a publish that didn't get that far.
+  placeFiles(readPackageArchive(archive), versionDir(root, name, version));
+}
+
+/** Writes the README `entry` names when this request brought it. */
+function placeReadme(
+  root: string,
+  name: string,
+  entry: IndexEntry,
+  pending: Map<string, u8[]>,
+): void throws Error {
+  const sum = entry.readme;
+  const text = sum == null ? null : pending.get(archiveKey(sum));
+  if (sum == null || text == null) {
+    return;
+  }
+  const dir = readmeDir(root, name, sum);
+  if (!isDirectory(dir)) {
+    placeFiles([{ path: README_FILE, bytes: text }], dir);
+  }
+}
+
+/**
+ * Applies `change` to the package `current` (null for a new one), with the files in `pending`. The
+ * index is written last, so a package or version is there with its files and its owner, or not at
+ * all. A change that fails leaves nothing of a new package or version.
+ */
+export function writePackage(
+  root: string,
+  change: PackageChange,
+  current: PackageRecord | null,
+  pending: Map<string, u8[]>,
+): void throws Error {
+  const { name } = change;
+  const index = current?.index.copy() ?? new PackageIndex(name);
+  const placed: string[] = [];
+  try {
+    for (const entry of change.changed) {
+      const at = index.versions.findIndex((e: IndexEntry): bool => e.version == entry.version);
+      if (at < 0) {
+        placeVersion(root, index, entry, pending);
+        placed.push(versionDir(root, name, entry.version));
+        index.versions.push(entry);
+      } else {
+        index.versions[at] = entry;
+      }
+      placeReadme(root, name, entry, pending);
+    }
+    const owners = change.owners;
+    if (owners != null) {
+      writeOwners(root, name, owners);
+    } else if (current == null) {
+      // Owners without a package are from a publish that didn't get as far as the index.
+      rmSync(join(join(root, name), OWNERS_FILE), { force: true });
+    }
+    if (current == null || change.changed.length > 0) {
+      writeIndex(root, index);
+    }
+  } catch (e) {
+    undo(root, name, current == null, placed);
+    throw e;
+  }
+}
+
+/** Removes what a failed change wrote: the directories `placed`, and what a new package had. */
+function undo(root: string, name: string, isNew: bool, placed: string[]): void {
+  try {
+    for (const dir of placed) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    if (isNew) {
+      rmSync(join(join(root, name), OWNERS_FILE), { force: true });
+      removeSync(join(root, name));
+    }
+  } catch (e) {
+    // Nothing names what stays: the next publish of the version replaces it.
+  }
+}

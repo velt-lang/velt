@@ -1,0 +1,281 @@
+// registry-server (internal): registry-core's stores over a registry directory, in the layout `velt
+// publish` writes (layout.velt), for one request. Its parts:
+//
+// - A package's record is its `index.json` and `owners.json`, and its revision is made of what they
+//   hold. A commit takes the directory's lock and compares, so it counts with every other writer: a
+//   request here, another server, an administrator.
+// - A commit also looks again at who may make it, as a user may be removed after the request was
+//   checked: the caller is still the one it was, and whoever becomes an owner is a user.
+// - A version's files are kept unpacked in their own directory. The archive a publish stores by its
+//   checksum waits here until the commit gives it its name, so a refused publish writes nothing. One
+//   that is asked for by its checksum is the one of the record read just before.
+
+import {
+  archiveKey,
+  BlobStore,
+  Caller,
+  compareUtf8,
+  guardedScope,
+  indexKey,
+  MetadataDb,
+  normalizedName,
+  PackageChange,
+  PackageRecord,
+  Refusal,
+  ScopeChange,
+  ScopeRecord,
+  SearchEntry,
+  StoredFile,
+} from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { mkdirSync, readFileBytesSync } from "velt/fs";
+import { join } from "velt/path";
+import {
+  FileLock,
+  isDirectory,
+  isFile,
+  legacyIndexError,
+  listFiles,
+  lockRegistry,
+  pack,
+  packageNames,
+  readFiles,
+  searchEntries,
+  VpmError,
+} from "vpm";
+import { callerNow } from "./folder_auth";
+import { README_FILE, readmeDir, versionDir } from "./layout";
+import { ownersText, parseOwners, scopesIn, writeOwners } from "./owners";
+import { shownError } from "./shown_error";
+import { indexText, revisionOf, storedPackage } from "./stored_package";
+import { loadUsers } from "./users";
+import { writePackage } from "./write_package";
+
+/** Newer than any revision: the index file is the record itself, so it is never behind. */
+const CURRENT: i64 = 9_223_372_036_854_775_807;
+
+/** The stores of one request to the registry directory. */
+export class FolderStore implements BlobStore, MetadataDb {
+  readonly #root: string;
+  readonly #authorization: string | null;
+  /** The files this request stored, by key, until a commit names them. */
+  #pending: Map<string, u8[]> = new Map();
+  /** Where the archives and READMEs of the records this request read are, by key. */
+  #archives: Map<string, string> = new Map();
+  #readmes: Map<string, string> = new Map();
+
+  /** For the request whose `Authorization` header is `authorization`. */
+  constructor(root: string, authorization: string | null) {
+    this.#root = root;
+    this.#authorization = authorization;
+  }
+
+  async record(name: string): Promise<PackageRecord | null> {
+    let found: PackageRecord | null = null;
+    try {
+      found = storedPackage(this.#root, name);
+    } catch (e) {
+      throw shownError(this.#root, e);
+    }
+    for (const entry of found?.index.versions ?? []) {
+      this.#archives.set(archiveKey(entry.checksum), versionDir(this.#root, name, entry.version));
+      const readme = entry.readme;
+      if (readme != null) {
+        this.#readmes.set(
+          archiveKey(readme),
+          join(readmeDir(this.#root, name, readme), README_FILE),
+        );
+      }
+    }
+    return found;
+  }
+
+  async revision(name: string): Promise<i64> {
+    return (await this.record(name))?.revision ?? 0;
+  }
+
+  async commit(change: PackageChange): Promise<bool> {
+    const name = change.name;
+    return await this.#locked((): bool => {
+      const legacy = legacyIndexError(this.#root, name);
+      if (legacy != null) {
+        throw new VpmError(legacy);
+      }
+      const current = storedPackage(this.#root, name);
+      if ((current?.revision ?? 0) != change.base) {
+        return false;
+      }
+      if (!this.#mayStill(current?.owners ?? [], change.owners ?? [])) {
+        return false;
+      }
+      const scopeRevision = change.scopeRevision;
+      if (current == null) {
+        if (
+          this.#spelling(normalizedName(name)) != null ||
+          (scopeRevision != null && this.#scopeRevision(guardedScope(name)) != scopeRevision)
+        ) {
+          return false;
+        }
+      }
+      writePackage(this.#root, change, current, this.#pending);
+      return true;
+    });
+  }
+
+  async spelling(normalized: string): Promise<string | null> {
+    return this.#spelling(normalized);
+  }
+
+  #spelling(normalized: string): string | null {
+    const names = packageNames(this.#root);
+    names.sort(compareUtf8);
+    return names.find((name: string): bool => normalizedName(name) == normalized) ?? null;
+  }
+
+  async packageNames(): Promise<string[]> {
+    return packageNames(this.#root);
+  }
+
+  async searchCandidates(terms: string[]): Promise<SearchEntry[]> {
+    return searchEntries(this.#root);
+  }
+
+  async scope(normalized: string): Promise<ScopeRecord | null> {
+    try {
+      return this.#scope(normalized);
+    } catch (e) {
+      throw shownError(this.#root, e);
+    }
+  }
+
+  // A scope is claimed once its directory says who owns it: packages published while the registry
+  // was open have a directory too.
+  #scope(normalized: string): ScopeRecord | null throws VpmError {
+    for (const scope of scopesIn(this.#root)) {
+      if (normalizedName(scope.slice(1)) != normalized) {
+        continue;
+      }
+      const text = ownersText(this.#root, scope);
+      if (text != null) {
+        const owners = parseOwners(this.#root, scope, text);
+        return new ScopeRecord(scope.slice(1), owners, revisionOf([text]));
+      }
+    }
+    return null;
+  }
+
+  #scopeRevision(normalized: string): i64 throws VpmError {
+    return this.#scope(normalized)?.revision ?? 0;
+  }
+
+  async commitScope(change: ScopeChange): Promise<bool> {
+    return await this.#locked((): bool => {
+      const normalized = normalizedName(change.scope);
+      const current = this.#scope(normalized);
+      if ((current?.revision ?? 0) != change.base) {
+        return false;
+      }
+      if (!this.#mayStill(current?.owners ?? [], change.owners)) {
+        return false;
+      }
+      const packageRevision = change.packageRevision;
+      if (packageRevision != null) {
+        const spelled = this.#spelling(normalized);
+        const found = spelled == null ? null : storedPackage(this.#root, spelled);
+        if ((found?.revision ?? 0) != packageRevision) {
+          return false;
+        }
+      }
+      // A claimed scope keeps its first spelling.
+      const name = `@${current?.scope ?? change.scope}`;
+      mkdirSync(join(this.#root, name), { recursive: true });
+      writeOwners(this.#root, name, change.owners);
+      return true;
+    });
+  }
+
+  /** What `f` returns, run while holding the directory's lock. */
+  async #locked(f: () => bool throws Error): Promise<bool> {
+    let lock: FileLock | null = null;
+    try {
+      lock = await lockRegistry(this.#root);
+      return f();
+    } catch (e) {
+      throw e instanceof Refusal ? e : shownError(this.#root, e);
+    } finally {
+      lock?.release();
+    }
+  }
+
+  /**
+   * Whether the request may still write, under the lock: its token is still a user's (or there are
+   * still no users), and each of `owners` that is not in `before` is one. If not, the write is tried
+   * again, and then refused as any other.
+   */
+  #mayStill(before: string[], owners: string[]): bool throws Error {
+    const caller: Caller = callerNow(this.#root, this.#authorization);
+    if (caller.refused) {
+      return false;
+    }
+    const users = loadUsers(this.#root);
+    return owners.every(
+      (owner: string): bool => before.includes(owner) || (users?.has(owner) ?? false),
+    );
+  }
+
+  async putIfAbsent(key: string, bytes: u8[]): Promise<bool> {
+    if (this.#pending.has(key)) {
+      return false;
+    }
+    this.#pending.set(key, bytes);
+    return true;
+  }
+
+  async head(key: string): Promise<StoredFile | null> {
+    const name = indexName(key);
+    if (name == null || (await this.revision(name)) == 0) {
+      return null;
+    }
+    return new StoredFile("", CURRENT);
+  }
+
+  /** Only a commit writes an index (`head`), so there is nothing to store. */
+  async putIfTag(key: string, bytes: u8[], revision: i64, tag: string | null): Promise<bool> {
+    return false;
+  }
+
+  async get(key: string): Promise<u8[] | null> {
+    try {
+      const name = indexName(key);
+      if (name != null) {
+        return this.#index(name);
+      }
+      const dir = this.#archives.get(key);
+      if (dir != null) {
+        return isDirectory(dir) ? pack(readFiles(dir, listFiles(dir))) : null;
+      }
+      const readme = this.#readmes.get(key);
+      return readme != null && isFile(readme) ? readFileBytesSync(readme) : null;
+    } catch (e) {
+      throw shownError(this.#root, e);
+    }
+  }
+
+  #index(name: string): u8[] | null throws VpmError {
+    const text = indexText(this.#root, name);
+    if (text != null) {
+      return utf8Encode(text);
+    }
+    const legacy = legacyIndexError(this.#root, name);
+    if (legacy != null) {
+      throw new VpmError(legacy);
+    }
+    return null;
+  }
+}
+
+/** The package whose index `key` is, or null. */
+function indexName(key: string): string | null {
+  const name = key.slice(indexKey("").indexOf("."), -".json".length);
+  return indexKey(name) == key ? name : null;
+}

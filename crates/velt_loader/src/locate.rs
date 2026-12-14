@@ -43,7 +43,7 @@ pub trait PackageResolver {
     }
 
     /// The directory of npm package `name` that a git dependency of the package containing
-    /// `importer` provides (`vpm::npm::provided`), if one does.
+    /// `importer` provides (`packages/vpm/src/npm/provided.velt`), if one does.
     fn npm_package(&self, importer: &Path, name: &str) -> Option<PathBuf> {
         let _ = (importer, name);
         None

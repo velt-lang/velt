@@ -1,0 +1,215 @@
+// vpm: the `velt` field of the nearest `package.velt`, or of its workspace's `velt.workspace.velt`, read
+// on its own. The launcher reads it before every command, for any version of velt, so it reads the
+// file's tokens and not the whole manifest: a field or a syntax that only the pinned version knows
+// doesn't lose the pin. The selected toolchain checks the rest when it runs.
+
+import { MANIFEST_FILE, Token, TokenKind, tokens, Version, WORKSPACE_FILE } from "registry-core";
+import { utf8Decode } from "velt/encoding";
+import { readFileBytesSync, readFileSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { isFile } from "../files/kind";
+import { parentOf, relative } from "../files/paths";
+import { LOCK_FILE } from "../lock/lockfile";
+import { VpmError } from "../vpm_error";
+import { lists } from "../workspace/globs";
+import { ToolchainRequirement } from "./toolchain_requirement";
+
+/** A package's toolchain requirement, and where it is written. */
+export type Pin = {
+  requirement: ToolchainRequirement;
+  /** The `package.velt` or `velt.workspace.velt` it is in. */
+  manifest: string;
+  /** The value's line, from 1. */
+  line: i64;
+};
+
+/** The version the lockfile beside `manifest` records, or null: a broken lock is the toolchain's to report. */
+export function lockedVersion(manifest: string): Version | null {
+  try {
+    const text = readFileSync(join(dirname(manifest), LOCK_FILE));
+    const version = JSON.parse<{ velt?: string }>(text).velt ?? "";
+    return Version.parse(version);
+  } catch (e) {
+    return null;
+  }
+}
+
+/** The nearest directory at or above `dir` that has `file`, or null. */
+function nearest(dir: string, file: string): string | null {
+  let at: string | null = dir;
+  while (at != null && !isFile(join(at, file))) {
+    at = parentOf(at);
+  }
+  return at;
+}
+
+/**
+ * The pin of the package around `dir` (an absolute path): its own `velt` field, or its workspace's when
+ * the workspace's `members` list it, or the workspace's when `dir` is in a workspace but in no package.
+ * A package below a workspace that doesn't list it keeps to itself. Null outside both, without a
+ * `velt` field, and for a file that isn't Velt (the toolchain then says why); throws when the field is
+ * there but isn't a requirement.
+ */
+export function findPin(dir: string): Pin | null throws VpmError {
+  const workspace = nearest(dir, WORKSPACE_FILE);
+  const found = nearest(dir, MANIFEST_FILE);
+  // A package around the workspace isn't one of its members. Both are above `dir`, so the longer path is
+  // the inner one.
+  const inWorkspace = workspace == null || (found ?? "").length >= workspace.length;
+  const root = inWorkspace ? found : null;
+  if (root != null) {
+    const pin = pinIn(join(root, MANIFEST_FILE), "pkg");
+    if (pin != null) {
+      return pin;
+    }
+  }
+  if (workspace == null) {
+    return null;
+  }
+  const file = join(workspace, WORKSPACE_FILE);
+  if (root != null) {
+    const members = membersOf(readBytes(file));
+    if (members != null && !lists(members, relative(root, workspace))) {
+      return null;
+    }
+  }
+  return pinIn(file, "workspace");
+}
+
+function readBytes(path: string): u8[] throws VpmError {
+  try {
+    const bytes = readFileBytesSync(path);
+    utf8Decode(bytes);
+    return bytes;
+  } catch (e) {
+    throw new VpmError(`cannot read ${path}: ${(e as Error).message}`);
+  }
+}
+
+/** The `velt` field of the object `binding` in the file `path`. */
+function pinIn(path: string, binding: string): Pin | null throws VpmError {
+  const bytes = readBytes(path);
+  const value = fieldOf(bytes, binding, "velt");
+  if (value == null) {
+    return null;
+  }
+  const line = lineAt(bytes, value[0].lo);
+  if (value.length != 1 || value[0].kind != TokenKind.Str) {
+    throw new VpmError(`${path}:${line}: \`velt\` must be a string`);
+  }
+  try {
+    return { requirement: ToolchainRequirement.parse(value[0].text), manifest: path, line };
+  } catch (e) {
+    throw new VpmError(`${path}:${line}: \`velt\`: ${e.message}`);
+  }
+}
+
+/** The globs of a workspace file, or null when it doesn't have them as strings. */
+function membersOf(bytes: u8[]): string[] | null {
+  const value = fieldOf(bytes, "workspace", "members");
+  if (value == null || !value[0].is(TokenKind.Punct, "[")) {
+    return null;
+  }
+  const globs: string[] = [];
+  for (const t of value.slice(1, (value.length as i64) - 1)) {
+    if (t.kind == TokenKind.Str) {
+      globs.push(t.text);
+    } else if (!t.is(TokenKind.Punct, ",")) {
+      return null;
+    }
+  }
+  return globs;
+}
+
+/** The line of byte `at`, from 1. */
+function lineAt(bytes: u8[], at: i64): i64 {
+  let line: i64 = 1;
+  for (let i: i64 = 0; i < at; i++) {
+    if (bytes[i as usize] == 10) {
+      line++;
+    }
+  }
+  return line;
+}
+
+/**
+ * The tokens of the value of `field` in the object `export const <binding> = { … }` of the file, or null:
+ * no such field, or text that isn't Velt or doesn't close the object.
+ */
+function fieldOf(bytes: u8[], binding: string, field: string): Token[] | null {
+  let all: Token[] | null = null;
+  try {
+    all = tokens(bytes);
+  } catch (e) {
+    // Not Velt.
+  }
+  if (all == null) {
+    return null;
+  }
+  const start = objectOf(all, binding);
+  if (start == null) {
+    return null;
+  }
+  let found: Token[] | null = null;
+  let i: usize = start + 1;
+  while (!all[i].is(TokenKind.Punct, "}")) {
+    const end = endOfValue(all, i);
+    if (end == null) {
+      return null;
+    }
+    const key = all[i];
+    const named = key.kind == TokenKind.Word || key.kind == TokenKind.Str;
+    if (found == null && named && key.text == field && all[i + 1].is(TokenKind.Punct, ":")) {
+      found = all.slice((i as i64) + 2, end as i64);
+    }
+    i = all[end].is(TokenKind.Punct, ",") ? end + 1 : end;
+  }
+  return found == null || found.length == 0 ? null : found;
+}
+
+/** The index of the `{` of `export const <binding> … = {` at the top of the file, or null. */
+function objectOf(all: Token[], binding: string): usize | null {
+  let depth: i64 = 0;
+  for (let i: usize = 0; i + 2 < all.length; i++) {
+    depth += nesting(all[i]);
+    if (
+      depth != 0 ||
+      !all[i].is(TokenKind.Word, "export") ||
+      !["const", "let", "var"].includes(all[i + 1].text) ||
+      !all[i + 2].is(TokenKind.Word, binding)
+    ) {
+      continue;
+    }
+    for (let j = i + 3; j + 1 < all.length; j++) {
+      depth += nesting(all[j]);
+      if (depth == 0 && all[j].is(TokenKind.Punct, "=")) {
+        return all[j + 1].is(TokenKind.Punct, "{") ? j + 1 : null;
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+/** What `t` adds to the depth of brackets. */
+function nesting(t: Token): i64 {
+  if (t.kind != TokenKind.Punct) {
+    return 0;
+  }
+  return "{[(".includes(t.text) ? 1 : "}])".includes(t.text) ? -1 : 0;
+}
+
+/** The index of the `,` or `}` that ends the property starting at `from`, or null without one. */
+function endOfValue(all: Token[], from: usize): usize | null {
+  let depth: i64 = 0;
+  for (let i = from; i < all.length; i++) {
+    if (depth == 0 && (all[i].is(TokenKind.Punct, ",") || all[i].is(TokenKind.Punct, "}"))) {
+      return i;
+    }
+    depth += nesting(all[i]);
+    if (depth < 0) {
+      return null;
+    }
+  }
+  return null;
+}

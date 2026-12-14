@@ -1,0 +1,324 @@
+// vpm: publishing a package, and its prebuilt libraries, to a registry. A version never changes once
+// it is published, except that a library for another target may be added to it and that its owner may
+// yank it.
+
+import {
+  ArchiveEntry,
+  compareUtf8,
+  Dependency,
+  hasSources,
+  IndexEntry,
+  Manifest,
+  normalizedName,
+  PackageIndex,
+  sortedKeys,
+  Version,
+} from "registry-core";
+import { join } from "velt/path";
+import { checksumOf, listFiles, pack, readFiles } from "../cache/contents";
+import { isFile } from "../files/kind";
+import { placeFiles } from "../files/place";
+import { isWorkspace, requirementOf } from "../manifest/dependencies";
+import { manifestAt } from "../manifest/manifest_at";
+import { checkBundle, checkHasLibraries, metaOf, readBundle } from "../native/bundle";
+import { VpmError } from "../vpm_error";
+import { Locations } from "./locations";
+import { readIndex, writeIndex } from "./client";
+import { INDEX_FILE, packageNames, readIndexFile } from "./registry_dir";
+import { lockRegistry } from "./registry_lock";
+import { RemoteRegistry } from "./remote_registry";
+
+/** The bundle directories to publish, by target. */
+export type Bundles = Map<string, string>;
+
+// A bundle that passed its checks, read once so what is checked is what is published.
+type CheckedBundle = { target: string; abi: i64; checksum: string; entries: ArchiveEntry[] };
+
+/** The targets whose prebuilt libraries `manifest` promises; null for a package without any. */
+export function promisedTargets(manifest: Manifest): string[] | null {
+  const native = manifest.native;
+  return native != null && hasSources(native) ? native.targets : null;
+}
+
+/** `bundles`, each one `manifest`'s own for its target with all of its libraries. */
+function checkBundles(manifest: Manifest, bundles: Bundles): CheckedBundle[] throws VpmError {
+  const name = manifest.name;
+  if (promisedTargets(manifest) == null && bundles.size > 0) {
+    throw new VpmError(
+      `package \`${name}\` has no \`native\` in package.velt but native libraries were given`,
+    );
+  }
+  const checked: CheckedBundle[] = [];
+  for (const target of sortedKeys(bundles)) {
+    const dir = bundles.get(target) ?? "";
+    checked.push(checkedBundle(dir, name, manifest.version, target, manifest));
+  }
+  return checked;
+}
+
+function checkedBundle(
+  dir: string,
+  name: string,
+  version: string,
+  target: string,
+  manifest: Manifest | null,
+): CheckedBundle throws VpmError {
+  const what = `\`${dir}\``;
+  const entries = readBundle(dir);
+  const meta = metaOf(entries, what);
+  const files = entries.map((e: ArchiveEntry): string => e.path);
+  checkBundle(meta, { name, version, target }, files, what);
+  if (manifest != null) {
+    checkHasLibraries(manifest, meta, what);
+  }
+  return { target, abi: meta.abi, checksum: checksumOf(entries), entries };
+}
+
+/** Throws unless `bundles` has a library for every target `manifest` promises. */
+function checkComplete(manifest: Manifest, bundles: Bundles): void throws VpmError {
+  const targets = promisedTargets(manifest);
+  if (targets == null) {
+    return;
+  }
+  const name = manifest.name;
+  if (targets.length == 0) {
+    throw new VpmError(
+      `cannot publish \`${name}\`: \`native.targets\` is empty (list the targets to publish prebuilt libraries for)`,
+    );
+  }
+  const missing = targets.filter((t: string): bool => !bundles.has(t));
+  if (missing.length > 0) {
+    throw new VpmError(
+      `cannot publish \`${name}\`: no native library for ${missing.join(", ")} (build it with \`velt native build --target <triple>\` on a machine for that target, then pass the bundles with \`--native-artifacts <dir>\`)`,
+    );
+  }
+}
+
+/** Where `dependency` without a `version` comes from, for the error. */
+function sourceOf(dependency: Dependency): string {
+  if (dependency.git != null) {
+    return "a `git` repository";
+  }
+  return dependency.url != null ? "a `url`" : "a `path`";
+}
+
+/**
+ * The requirement of each dependency, which the index lists and an install checks the package against.
+ * A dependency without one isn't published: whoever installs the package has only the registry.
+ */
+export function publishedRequirements(manifest: Manifest): Map<string, string> throws VpmError {
+  const requirements = new Map<string, string>();
+  for (const [dep, spec] of manifest.dependencies) {
+    if (isWorkspace(spec)) {
+      throw new VpmError(
+        `cannot publish \`${manifest.name}\`: dependency \`${dep}\` is \`"workspace"\`; publishing members of a workspace is not supported yet`,
+      );
+    }
+    const version = requirementOf(spec);
+    if (version == null) {
+      throw new VpmError(
+        `cannot publish \`${manifest.name}\`: dependency \`${dep}\` has only ${sourceOf(spec)}; add a \`version\` requirement (a registry package is built from the registry alone)`,
+      );
+    }
+    requirements.set(dep, version);
+  }
+  return requirements;
+}
+
+/**
+ * Throws when `name` is new to the directory registry `root` and differs from another package's name
+ * only in `-` and `_`: their native libraries would share file names.
+ */
+function checkNameIsFree(root: string, name: string): void throws VpmError {
+  if (isFile(join(join(root, name), INDEX_FILE))) {
+    return;
+  }
+  const normalized = normalizedName(name);
+  const names = packageNames(root);
+  names.sort(compareUtf8);
+  for (const other of names) {
+    if (other != name && normalizedName(other) == normalized) {
+      throw new VpmError(
+        `cannot publish \`${name}\`: the registry has \`${other}\`, and names that differ only in \`-\` and \`_\` count as the same; choose another name`,
+      );
+    }
+  }
+}
+
+/** Publishes the package itself; its libraries are added afterwards. */
+async function publishFiles(
+  root: string,
+  loc: Locations,
+  manifest: Manifest,
+): Promise<IndexEntry> throws VpmError {
+  if (loc.remote != null) {
+    return await publishUnlocked(root, loc, manifest);
+  }
+  const lock = await lockRegistry(loc.registry);
+  try {
+    return await publishUnlocked(root, loc, manifest);
+  } finally {
+    lock.release();
+  }
+}
+
+/** `publishFiles` with the lock of a directory registry held. */
+async function publishUnlocked(
+  root: string,
+  loc: Locations,
+  manifest: Manifest,
+): Promise<IndexEntry> throws VpmError {
+  const name = manifest.name;
+  const version = parsedVersion(manifest);
+  const requirements = publishedRequirements(manifest);
+  if (loc.remote == null) {
+    checkNameIsFree(loc.registry, name);
+  }
+  const index = (await readIndex(loc, name)) ?? new PackageIndex(name);
+  if (index.versions.some((v: IndexEntry): bool => isVersion(v, version))) {
+    throw new VpmError(
+      `\`${name}\` ${version.toString()} is already published (bump \`version\` in package.velt)`,
+    );
+  }
+  // Read once, so what is hashed is what is published.
+  const files = readFiles(root, listFiles(root));
+  const entry = new IndexEntry(version.toString(), checksumOf(files));
+  entry.description = manifest.description;
+  entry.keywords = [...manifest.keywords];
+  entry.dependencies = requirements;
+  const url = loc.remote;
+  if (url != null) {
+    await new RemoteRegistry(url).publish(name, entry.version, entry.checksum, pack(files));
+    return entry;
+  }
+  // It may be there from a publish that didn't get as far as the index.
+  placeFiles(files, loc.registryPackage(name, version));
+  index.versions.push(entry);
+  writeIndex(loc, index);
+  return entry;
+}
+
+function isVersion(entry: IndexEntry, version: Version): bool {
+  try {
+    return Version.parse(entry.version).compare(version) == 0;
+  } catch (e) {
+    return false;
+  }
+}
+
+function parsedVersion(manifest: Manifest): Version throws VpmError {
+  try {
+    return Version.parse(manifest.version);
+  } catch (e) {
+    throw new VpmError(`\`${manifest.version}\` is not a version: ${e.message}`);
+  }
+}
+
+/** Adds `bundle` to the published `name` `version` in `loc`'s registry. */
+async function addBundle(
+  loc: Locations,
+  name: string,
+  version: string,
+  bundle: CheckedBundle,
+): Promise<void> throws VpmError {
+  const url = loc.remote;
+  if (url == null) {
+    const lock = await lockRegistry(loc.registry);
+    try {
+      storeBundle(loc, name, version, bundle);
+    } finally {
+      lock.release();
+    }
+    return;
+  }
+  const archive = pack(bundle.entries);
+  await new RemoteRegistry(url).publishNative(
+    name,
+    version,
+    bundle.target,
+    bundle.checksum,
+    archive,
+  );
+}
+
+/** Adds `bundle` to the directory registry, whose lock is held. */
+function storeBundle(
+  loc: Locations,
+  name: string,
+  version: string,
+  bundle: CheckedBundle,
+): void throws VpmError {
+  const index = readIndexFile(loc.registry, name);
+  const entry = index?.entry(version) ?? null;
+  if (index == null || entry == null) {
+    throw new VpmError(`\`${name}\` ${version} is not published`);
+  }
+  const target = bundle.target;
+  const existing = entry.native.get(target);
+  if (existing == bundle.checksum) {
+    return;
+  }
+  if (existing != null) {
+    throw new VpmError(
+      `\`${name}\` ${version} already has a native library for ${target} (published libraries are never replaced; bump \`version\`)`,
+    );
+  }
+  let at = "";
+  try {
+    at = loc.registryNative(name, Version.parse(version), target);
+  } catch (e) {
+    throw new VpmError(`\`${version}\` is not a version: ${e.message}`);
+  }
+  placeFiles(bundle.entries, at);
+  entry.native.set(target, bundle.checksum);
+  const abi = entry.nativeAbi ?? 0;
+  entry.nativeAbi = abi > bundle.abi ? abi : bundle.abi;
+  writeIndex(loc, index);
+}
+
+/**
+ * Publishes the package at `root` to the registry its manifest or `loc` names, with `bundles`: a
+ * library for every target a package with C `sources` lists.
+ */
+export async function publish(
+  root: string,
+  loc: Locations,
+  bundles: Bundles = new Map(),
+): Promise<IndexEntry> throws VpmError {
+  const manifest = manifestAt(root);
+  const to = loc.forPackage(root, manifest);
+  const checked = checkBundles(manifest, bundles);
+  checkComplete(manifest, bundles);
+  const entry = await publishFiles(root, to, manifest);
+  for (const bundle of checked) {
+    await addBundle(to, manifest.name, entry.version, bundle);
+    entry.native.set(bundle.target, bundle.checksum);
+  }
+  return entry;
+}
+
+/**
+ * Adds `bundles` to the version of the package at `root` that is published already, for targets it has
+ * no library for. Adding the same library again changes nothing.
+ */
+export async function addNative(
+  root: string,
+  loc: Locations,
+  bundles: Bundles,
+): Promise<IndexEntry> throws VpmError {
+  const manifest = manifestAt(root);
+  const to = loc.forPackage(root, manifest);
+  const name = manifest.name;
+  if (promisedTargets(manifest) == null) {
+    throw new VpmError(`package \`${name}\` has no \`native\` in package.velt`);
+  }
+  const version = parsedVersion(manifest).toString();
+  for (const bundle of checkBundles(manifest, bundles)) {
+    await addBundle(to, name, version, bundle);
+  }
+  const entry = (await readIndex(to, name))?.entry(version) ?? null;
+  if (entry == null) {
+    throw new VpmError(`\`${name}\` ${version} is not published`);
+  }
+  return entry;
+}

@@ -66,13 +66,12 @@ pub(crate) const TOOLING: &[(&str, &[&str])] = &[
     ("velt_doc", &[]),
     ("velt_tscompat", &["ts_compat", "lint"]),
     ("velt_lint", &["lint", "ts_compat"]),
-    ("velt_fmt", &["templates", "cli_package"]),
+    // `packages`: the templates of `velt new` must be formatted (packages/velt-cli).
+    ("velt_fmt", &["packages", "package_builds"]),
     (
         "vpm",
         &[
-            "cli_package",
-            "registry_cli",
-            "templates",
+            "package_builds",
             "install_layout",
             // `velt check --ts-compat` in a package reads `tsCompat` from the manifest.
             "ts_compat",
@@ -84,15 +83,11 @@ pub(crate) const TOOLING: &[(&str, &[&str])] = &[
             "packages",
         ],
     ),
-    ("velt_registry", &["registry_cli", "cli_package"]),
-    ("velt_http", &["registry_cli", "cli_package"]),
-    // `velt target add`, and the `velt` field `velt new` writes and every command checks.
+    // Asking `velt` (packages/velt-cli), and the `velt` field every command checks.
     (
         "velt_toolchain",
-        &["cli_package", "templates", "install_layout"],
+        &["package_builds", "packages", "install_layout"],
     ),
-    // A separate binary; its tests run the launcher against fake releases.
-    ("velt_launcher", &[]),
 ];
 
 /// Packages that compile or read a crate's sources by path, which the dependency graph doesn't

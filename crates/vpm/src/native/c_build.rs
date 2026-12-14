@@ -54,23 +54,6 @@ pub struct CBuildRequest<'a> {
     pub origin: NativeOrigin,
 }
 
-/// Every `sources` library of `manifest` is in the bundle `meta` describes: a package's manifest
-/// and its bundle come from one publish, but neither is taken on trust at link time.
-pub fn check_has_libraries(
-    manifest: &Manifest,
-    meta: &NativeMeta,
-    what: &str,
-) -> Result<(), String> {
-    for (lib, _) in manifest.c_source_libraries() {
-        if !meta.c.contains_key(lib) {
-            return Err(format!(
-                "{what}: the bundle has no C library `{lib}`, which package.velt builds from `sources`"
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
 /// a time checks and writes it.
 pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
@@ -534,24 +517,6 @@ mod tests {
         assert_ne!(included, source);
         std::fs::write(root.join("native/new.h"), "").unwrap();
         assert_ne!(source, key_of(MANIFEST, linux));
-    }
-
-    #[test]
-    fn a_bundle_has_every_library_the_manifest_builds() {
-        let manifest = Manifest::parse(MANIFEST).unwrap();
-        let mut meta = NativeMeta {
-            package: "p".into(),
-            version: "1.0.0".into(),
-            target: "x86_64-unknown-linux-gnu".into(),
-            abi: 0,
-            exports: Default::default(),
-            c: Default::default(),
-        };
-        let e = check_has_libraries(&manifest, &meta, "`b`").unwrap_err();
-        assert!(e.contains("no C library `tiny`"), "{e}");
-        let files = c_library_files("p", "tiny", &meta.target);
-        meta.c.insert("tiny".into(), files);
-        check_has_libraries(&manifest, &meta, "`b`").unwrap();
     }
 
     #[test]

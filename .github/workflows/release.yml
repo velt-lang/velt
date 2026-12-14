@@ -358,7 +358,7 @@ jobs:
         run: scripts/cross.sh run "$RUNNER_TEMP/cross" ${{ matrix.targets }}
 
   # The release signing key (secret VELT_RELEASE_SIGNING_KEY) must be the private half of the
-  # signing key velt is built with (velt_toolchain::signature::RELEASE_PUBLIC_KEYS[0]; the backup
+  # signing key velt is built with (RELEASE_PUBLIC_KEYS[0] in packages/vpm/src/toolchain/signature.velt; the backup
   # key stays offline, and scripts/release-sign.sh refuses it here): checked on every run, so a
   # mismatch shows before a tag is pushed.
   signing-key:

@@ -1,0 +1,78 @@
+// A web server of files and redirects that counts what it is asked.
+
+import { listen, TcpListener, TcpStream } from "velt/net";
+import { utf8Encode } from "velt/encoding";
+
+/** What is at a path: a body, or where a 302 leads. */
+export type Served = { body: u8[] } | { to: string };
+
+/** Serves what `put` gives it until `close`. */
+export class FileServer {
+  readonly origin: string;
+  /** Every request's head, in order. */
+  readonly heads: string[] = [];
+  #listener: TcpListener;
+  #files: Map<string, Served> = new Map();
+
+  private constructor(listener: TcpListener) {
+    this.#listener = listener;
+    this.origin = `http://127.0.0.1:${listener.port}`;
+  }
+
+  static async start(): Promise<FileServer> {
+    const server = new FileServer(await listen("127.0.0.1:0"));
+    server.#run().catch((e) => {});
+    return server;
+  }
+
+  put(path: string, served: Served): string {
+    this.#files.set(path, served);
+    return `${this.origin}${path}`;
+  }
+
+  /** The paths asked for, with their queries. */
+  get paths(): string[] {
+    return this.heads.map((h: string): string => h.split(" ")[1]);
+  }
+
+  close(): void {
+    this.#listener.close();
+  }
+
+  async #run(): Promise<void, Error> {
+    while (true) {
+      const conn = await this.#listener.accept();
+      try {
+        await this.#answer(conn);
+      } catch (e) {
+        // The client went away.
+      }
+      conn.close();
+    }
+  }
+
+  async #answer(conn: TcpStream): Promise<void, Error> {
+    let head = "";
+    while (!head.includes("\r\n\r\n")) {
+      const piece = await conn.readString();
+      if (piece == "") {
+        return;
+      }
+      head += piece;
+    }
+    this.heads.push(head);
+    const path = head.split(" ")[1].split("?")[0];
+    const served = this.#files.get(path);
+    if (served == null) {
+      await conn.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    } else if ("to" in served) {
+      await conn.write(
+        `HTTP/1.1 302 Found\r\nLocation: ${served.to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`,
+      );
+    } else {
+      const length = served.body.length;
+      await conn.write(`HTTP/1.1 200 OK\r\nContent-Length: ${length}\r\nConnection: close\r\n\r\n`);
+      await conn.writeBytes(served.body);
+    }
+  }
+}

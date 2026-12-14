@@ -2,49 +2,11 @@
 // value (crates/vpm/src/manifest/mod.rs `check_dependency`, crates/vpm/src/git.rs, `define`
 // literals).
 
-import {
-  allChars,
-  anyChar,
-  componentsNormal,
-  isControl,
-  isLowerHex,
-  isWhitespace,
-  trim,
-} from "./chars";
+import { allChars, anyChar, componentsNormal, isLowerHex, isWhitespace, trim } from "./chars";
 import { Dependency } from "./dependency";
+import { gitUrlProblem } from "./git_url";
+import { isInnerPath, urlFieldsProblem } from "./url_fields";
 import { isValidRequirement } from "../semver/requirement";
-
-function gitUrlOk(url: string): string | null {
-  const schemes = ["https://", "http://", "ssh://", "git://", "file://"];
-  const colon = url.indexOf(":");
-  const scp =
-    colon >= 0 &&
-    url.slice(0, colon).includes("@") &&
-    !url.slice(0, colon).includes("/") &&
-    colon + 1 < url.length;
-  const ok =
-    (schemes.some((s: string): bool => url.startsWith(s)) || scp) &&
-    !url.startsWith("-") &&
-    !anyChar(url, (c: number): bool => isWhitespace(c) || isControl(c) || c == 35 || c == 63);
-  if (!ok) {
-    return `\`${url}\` is not a git repository URL (https://…, ssh://…, git@host:path or file://…, without \`?\` or \`#\`)`;
-  }
-  const sep = url.indexOf("://");
-  if (sep >= 0) {
-    const scheme = url.slice(0, sep);
-    const rest = url.slice(sep + 3);
-    const slash = rest.indexOf("/");
-    const authority = slash >= 0 ? rest.slice(0, slash) : rest;
-    const at = authority.lastIndexOf("@");
-    if (at >= 0) {
-      const info = authority.slice(0, at);
-      if (info.includes(":") || scheme.startsWith("http")) {
-        return "a git URL can't hold credentials (they would be printed and written to velt.lock.json); let git supply them with a credential helper (`git config credential.helper`) or use an SSH URL";
-      }
-    }
-  }
-  return null;
-}
 
 function isCommit(s: string): bool {
   return (s.length == 40 || s.length == 64) && allChars(s, isLowerHex);
@@ -68,7 +30,7 @@ function gitFields(name: string, d: Dependency): string | null {
       ? `dependency \`${name}\`: \`${given[0]}\` needs a \`git\` repository`
       : null;
   }
-  const bad = gitUrlOk(url);
+  const bad = gitUrlProblem(url);
   if (bad != null) {
     return `dependency \`${name}\`: ${bad}`;
   }
@@ -92,14 +54,7 @@ function gitFields(name: string, d: Dependency): string | null {
   }
   const path = d.path;
   if (path != null) {
-    const inside =
-      path
-        .split("/")
-        .every(
-          (s: string): bool =>
-            s.length > 0 && s != "." && s != ".." && !s.includes("\\") && !s.includes(":"),
-        ) &&
-      componentsNormal(path, false);
+    const inside = isInnerPath(path) && componentsNormal(path, false);
     if (!inside) {
       return `dependency \`${name}\`: with \`git\`, \`path\` is a \`/\`-separated directory inside the repository, not \`${path}\``;
     }
@@ -121,9 +76,13 @@ export function checkDependency(name: string, d: Dependency): string | null {
     if (bad != null) {
       return bad;
     }
+    const why = urlFieldsProblem(d);
+    if (why != null) {
+      return `dependency \`${name}\`: ${why}`;
+    }
   }
-  if (version == null && d.path == null && d.git == null) {
-    return `dependency \`${name}\` needs a \`version\`, a \`path\` or a \`git\` repository`;
+  if (version == null && d.path == null && d.git == null && d.url == null) {
+    return `dependency \`${name}\` needs a \`version\`, a \`path\`, a \`git\` repository or a \`url\``;
   }
   if (version != null && !isValidRequirement(version)) {
     return `dependency \`${name}\`: invalid version requirement \`${version}\``;

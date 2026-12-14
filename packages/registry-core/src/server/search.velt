@@ -1,4 +1,4 @@
-// registry-core (internal): `GET /api/v1/search?q=<text>` (crates/vpm/src/search.rs). The query
+// registry-core (internal): `GET /api/v1/search?q=<text>`. The query
 // is lowercased and split into terms on whitespace; a package matches when every term is in its
 // name, one of its keywords or its description, each shown for the version `velt add` picks.
 // Ranked by the best tier any term reaches, then by how many terms don't reach it, then by
@@ -9,6 +9,7 @@ import { words } from "../manifest/chars";
 import { json } from "./answer";
 import { IndexEntry } from "./index_entry";
 import { compareUtf8, jsonString } from "./json_text";
+import { SearchEntry } from "../stores/search_entry";
 import { RegistryStores } from "./registry_stores";
 
 /** The most packages one search answers. */
@@ -16,8 +17,7 @@ export const MAX_HITS = 50;
 
 // One package found, with its rank (lower first).
 struct Hit {
-  name: string;
-  entry: IndexEntry;
+  found: SearchEntry;
   tier: i64;
   others: i64;
 }
@@ -100,15 +100,17 @@ function tier(name: string, e: IndexEntry, term: string): i64 {
   return -1;
 }
 
-// `name` ranked for `query` (its `terms`), or null when a term doesn't match.
-function rank(name: string, e: IndexEntry, query: string, terms: string[]): Hit | null {
+// `found` ranked for `query` (its `terms`), or null when a term doesn't match.
+function rank(found: SearchEntry, query: string, terms: string[]): Hit | null {
+  const name = found.name;
+  const e = found.entry;
   const tiers: i64[] = [];
   for (const t of terms) {
-    const found = tier(name, e, t);
-    if (found < 0) {
+    const at = tier(name, e, t);
+    if (at < 0) {
       return null;
     }
-    tiers.push(found);
+    tiers.push(at);
   }
   let best: i64 = 3;
   if (name == query) {
@@ -119,10 +121,10 @@ function rank(name: string, e: IndexEntry, query: string, terms: string[]): Hit 
     best = tiers.reduce((a: i64, b: i64): i64 => (a < b ? a : b), 5);
   }
   const others = tiers.filter((t: i64): bool => t != best).length as i64;
-  return { name, entry: e, tier: best, others };
+  return { found, tier: best, others };
 }
 
-function hitJson(h: Hit): string {
+function hitJson(h: SearchEntry): string {
   let out = `{"name":${jsonString(h.name)},"version":${jsonString(h.entry.version)}`;
   if (h.entry.description != null) {
     out += `,"description":${jsonString(h.entry.description)}`;
@@ -133,13 +135,18 @@ function hitJson(h: Hit): string {
   return `${out}}`;
 }
 
-/** Answers a search for the query string `query` (no `?`) with vpm's `to_json`. */
-export async function search(stores: RegistryStores, query: string): Promise<Response> {
-  const q = queryParam(query).trim().toLowerCase();
+/** The terms of the search `query`, in lower case; a package must match every one. */
+export function searchTerms(query: string): string[] {
+  return words(query.trim().toLowerCase());
+}
+
+/** The packages of `candidates` that `query` (as typed) finds, the best first, at most `MAX_HITS`. */
+export function rankPackages(candidates: SearchEntry[], query: string): SearchEntry[] {
+  const q = query.trim().toLowerCase();
   const terms = words(q);
   const hits: Hit[] = [];
-  for (const candidate of await stores.db.searchCandidates(terms)) {
-    const hit = rank(candidate.name, candidate.entry, q, terms);
+  for (const candidate of candidates) {
+    const hit = rank(candidate, q, terms);
     if (hit != null) {
       hits.push(hit);
     }
@@ -151,8 +158,18 @@ export async function search(stores: RegistryStores, query: string): Promise<Res
     if (a.others != b.others) {
       return a.others < b.others ? -1 : 1;
     }
-    return compareUtf8(a.name, b.name);
+    return compareUtf8(a.found.name, b.found.name);
   });
-  const shown = hits.slice(0, MAX_HITS).map(hitJson);
-  return json(`{"packages":[${shown.join(",")}]}`);
+  return hits.slice(0, MAX_HITS).map((h: Hit): SearchEntry => h.found);
+}
+
+/** The JSON answer listing `packages`. */
+export function searchJson(packages: SearchEntry[]): string {
+  return `{"packages":[${packages.map(hitJson).join(",")}]}`;
+}
+
+/** Answers a search for the query string `query` (no `?`) with vpm's `to_json`. */
+export async function search(stores: RegistryStores, query: string): Promise<Response> {
+  const q = queryParam(query);
+  return json(searchJson(rankPackages(await stores.db.searchCandidates(searchTerms(q)), q)));
 }

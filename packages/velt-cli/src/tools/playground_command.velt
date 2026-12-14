@@ -1,0 +1,146 @@
+// velt-cli: `velt playground`, a page to write and run Velt programs in the browser. The compiler can't
+// run there, so the page sends the program here and gets a WebAssembly module, which the browser runs:
+// a visitor's program never runs on this machine, and the compiler refuses its imports except std's.
+//
+//   GET  /, /playground.js, /worker.js, /style.css   the page (`share/velt/playground`)
+//   GET  /velt_web.mjs                               what runs a module in a browser
+//   POST /api/compile[?release=1]                    a program; a module, or 422 with the errors
+
+import { line } from "../terminal/style";
+import { compilerPath } from "../toolchain/compiler";
+import { ServerArgs } from "../args/server_address";
+import { shareDir } from "../toolchain/share";
+import { HttpServer, serve } from "http-server";
+import { readFileBytesSync, readFileSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { exec, execSync } from "velt/process/child";
+import { Channel, channel } from "velt/sync";
+import { VpmError } from "vpm";
+import { makeTempDir, removeTempDir } from "./temp_dir";
+
+/** The port without `--port`. */
+export const PLAYGROUND_PORT: i64 = 8090;
+/** The longest program, in bytes. */
+const LONGEST: number = 256 * 1024;
+const SCRIPT: string = "text/javascript; charset=utf-8";
+
+/** Serves the playground until the process is stopped. */
+export async function playgroundCommand(at: ServerArgs): Promise<void> throws VpmError {
+  const server = await startPlayground(at);
+  line(`velt playground: http://${at.host}:${server.port}/ (Ctrl+C to stop)`);
+  await new Promise<void>((_) => {});
+}
+
+/** Starts the server. Throws when this toolchain can't build for the browser. */
+export async function startPlayground(at: ServerArgs): Promise<HttpServer> throws VpmError {
+  const playground = new Playground(shareDir("playground"), webGlue());
+  const options = { host: at.host, port: at.port as number, maxBodySize: LONGEST };
+  try {
+    return await serve(options, async (req: Request) => await playground.answer(req));
+  } catch (e) {
+    throw new VpmError(`cannot listen on ${at.host}:${at.port}: ${(e as Error).message}`);
+  }
+}
+
+/** The script that runs a module in a browser, which is the compiler's. */
+function webGlue(): string throws VpmError {
+  const path = compilerPath();
+  let stderr = "";
+  try {
+    const ran = execSync(path, ["playground", "glue"]);
+    if (ran.ok) {
+      return ran.stdout;
+    }
+    stderr = ran.stderr;
+  } catch (e) {
+    throw new VpmError(`cannot run \`${path}\`: ${(e as Error).message}`);
+  }
+  throw new VpmError(stderr.trim().replace("error: ", ""));
+}
+
+class Playground {
+  readonly #pages: string;
+  readonly #glue: string;
+  /** Has room for one build, which uses every core: the next one waits until it is empty. */
+  readonly #building: Channel<bool> = channel<bool>(1);
+
+  constructor(pages: string, glue: string) {
+    this.#pages = pages;
+    this.#glue = glue;
+  }
+
+  async answer(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname == "/api/compile") {
+      return req.method == "POST"
+        ? await this.#compile(req, url.searchParams.get("release") == "1")
+        : text(405, "use POST");
+    }
+    if (req.method != "GET") {
+      return text(404, "not found");
+    }
+    switch (url.pathname) {
+      case "/":
+      case "/index.html":
+        return this.#page("index.html", "text/html; charset=utf-8");
+      case "/playground.js":
+      case "/worker.js":
+        return this.#page(url.pathname.slice(1), SCRIPT);
+      case "/style.css":
+        return this.#page("style.css", "text/css; charset=utf-8");
+      case "/velt_web.mjs":
+        return new Response(this.#glue, { headers: { "content-type": SCRIPT } });
+      default:
+        return text(404, "not found");
+    }
+  }
+
+  #page(file: string, type: string): Response {
+    try {
+      const body = readFileSync(join(this.#pages, file));
+      return new Response(body, { headers: { "content-type": type } });
+    } catch (e) {
+      return text(500, `cannot read ${file}: ${(e as Error).message}`);
+    }
+  }
+
+  async #compile(req: Request, release: bool): Promise<Response> {
+    let source = "";
+    try {
+      source = new TextDecoder("utf-8", { fatal: true }).decode(await req.bytes());
+    } catch (e) {
+      return text(400, "the program must be UTF-8 text");
+    }
+    try {
+      await this.#building.send(true);
+      try {
+        return await build(source, release);
+      } finally {
+        this.#building.tryReceive();
+      }
+    } catch (e) {
+      return text(500, `error: ${(e as Error).message}`);
+    }
+  }
+}
+
+/** Builds `source` for the browser in a directory of its own. */
+async function build(source: string, release: bool): Promise<Response> {
+  const dir = makeTempDir("velt-playground-");
+  try {
+    writeFileSync(join(dir, "main.velt"), source);
+    const args = ["playground", "build", dir, ...(release ? ["--release"] : [])];
+    const ran = await exec(compilerPath(), args);
+    return ran.ok
+      ? new Response(readFileBytesSync(join(dir, "main.wasm")), {
+        headers: { "content-type": "application/wasm" },
+      })
+      : text(422, ran.stderr);
+  } finally {
+    removeTempDir(dir);
+  }
+}
+
+function text(status: number, body: string): Response {
+  return new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
+}

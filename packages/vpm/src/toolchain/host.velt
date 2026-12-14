@@ -1,0 +1,40 @@
+// vpm: this machine as releases name it, and where a toolchain's programs are.
+
+import { arch, platform } from "velt/os";
+import { join } from "velt/path";
+
+/** What a program's file name ends with here: `.exe` on Windows. */
+export const EXE_SUFFIX: string = platform() == "win32" ? ".exe" : "";
+
+/** This machine's processor as target triples name it. */
+export function hostArch(): string {
+  const name = arch();
+  return name == "arm64" ? "aarch64" : name == "x64" ? "x86_64" : name;
+}
+
+/** The triple of this machine in the names of release archives. */
+export function hostTriple(): string {
+  switch (platform()) {
+    case "win32":
+      return `${hostArch()}-pc-windows-msvc`;
+    case "darwin":
+      return `${hostArch()}-apple-darwin`;
+    default:
+      return `${hostArch()}-unknown-linux-gnu`;
+  }
+}
+
+/** How errors name the exit code `code` of a program. */
+export function exitStatus(code: i64): string {
+  return platform() == "win32" ? `exit code: ${code}` : `exit status: ${code}`;
+}
+
+/** `<prefix>/bin/<name>`, a program of the toolchain at `prefix`. */
+export function toolchainProgram(prefix: string, name: string): string {
+  return join(prefix, `bin/${name}${EXE_SUFFIX}`);
+}
+
+/** `<prefix>/bin/velt`: what the launcher starts. */
+export function veltExe(prefix: string): string {
+  return toolchainProgram(prefix, "velt");
+}

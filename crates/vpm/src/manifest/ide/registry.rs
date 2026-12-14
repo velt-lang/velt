@@ -11,8 +11,7 @@ use velt_common::{Diagnostic, FileId, Span};
 
 use super::{scan, At, Completion, CompletionKind};
 use crate::manifest::WORKSPACE_REQUIREMENT;
-use crate::registry::{Index, IndexEntry};
-use crate::search::Hit;
+use crate::registry::{Hit, Index, IndexEntry};
 
 /// Most exact versions offered by version completion.
 const MAX_VERSIONS: usize = 20;

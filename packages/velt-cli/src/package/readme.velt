@@ -1,0 +1,62 @@
+// velt-cli (internal): the README `velt publish` sends for the registry's page. It isn't one of the
+// package's files, so it changes no checksum.
+
+import { status, warning } from "../terminal/style";
+import { utf8Decode } from "velt/encoding";
+import { readDirSync, readFileBytesSync } from "velt/fs";
+import { join } from "velt/path";
+import { isFile, RemoteRegistry } from "vpm";
+
+/** The name of the package's README, in any case; `README.md` first when there are several. */
+export function readmeOf(root: string): string | null {
+  let names: string[] = [];
+  try {
+    names = readDirSync(root);
+  } catch (e) {
+    return null;
+  }
+  const found = names.filter(
+    (name) => name.toLowerCase() == "readme.md" && isFile(join(root, name)),
+  );
+  found.sort();
+  return found.includes("README.md") ? "README.md" : found.length > 0 ? found[0] : null;
+}
+
+/**
+ * Sends the README of the version that was just published. It is published either way, so a README
+ * that can't be sent is a warning.
+ */
+export async function sendReadme(
+  root: string,
+  url: string,
+  name: string,
+  version: string,
+): Promise<void> {
+  const file = readmeOf(root);
+  if (file == null) {
+    return;
+  }
+  let bytes: u8[] = [];
+  try {
+    bytes = readFileBytesSync(join(root, file));
+  } catch (e) {
+    warning(`cannot read \`${join(root, file)}\`: ${(e as Error).message}`);
+    return;
+  }
+  let text = "";
+  try {
+    text = utf8Decode(bytes);
+  } catch (e) {
+    warning(
+      `\`${file}\` is not UTF-8 text; the registry shows no README for \`${name}\` ${version}`,
+    );
+    return;
+  }
+  try {
+    if (await new RemoteRegistry(url).publishReadme(name, version, text)) {
+      status("README", `\`${file}\` for the registry's page`);
+    }
+  } catch (e) {
+    warning(`\`${name}\` ${version} is published, but its README is not: ${e.message}`);
+  }
+}

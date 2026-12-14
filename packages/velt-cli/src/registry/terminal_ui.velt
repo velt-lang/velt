@@ -1,0 +1,42 @@
+// velt-cli (internal): the terminal and the browser of a sign-in.
+
+import { line } from "../terminal/style";
+import { platform } from "velt/os";
+import { execSync } from "velt/process/child";
+import { isOpenable, SignInUi } from "vpm";
+
+/** The program that opens a URL in the user's browser, with the URL as its last argument. */
+export function browserCommand(system: string): string[] {
+  switch (system) {
+    case "darwin":
+      return ["open"];
+    case "win32":
+      // Not `cmd /c start`, which expands `%NAME%` in a URL.
+      return ["rundll32", "url.dll,FileProtocolHandler"];
+    default:
+      return ["xdg-open"];
+  }
+}
+
+/** The user's terminal and browser. */
+export class Terminal implements SignInUi {
+  openUrl(url: string): bool {
+    if (!isOpenable(url)) {
+      return false;
+    }
+    const [program, ...args] = browserCommand(platform());
+    try {
+      return execSync(program, [...args, url]).ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  say(text: string): void {
+    line(text);
+  }
+
+  async wait(seconds: i64): Promise<void> {
+    await sleep(seconds * 1000);
+  }
+}

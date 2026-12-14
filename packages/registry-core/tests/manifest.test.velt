@@ -1,5 +1,5 @@
-// `package.velt` as vpm reads it (src/manifest). crates/veltc/tests/registry_core.rs compares the
-// reader with vpm's over many more manifests.
+// `package.velt` as vpm reads it (src/manifest).
+// packages/velt-cli/tests/readers compares the reader with the compiler's over many more manifests.
 import { describe, expect, it } from "velt/test";
 import { Manifest, ManifestError, readManifest } from "../src/lib";
 

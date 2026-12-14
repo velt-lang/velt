@@ -1,0 +1,46 @@
+// velt-launcher: `velt toolchain list`.
+
+import { Version } from "registry-core";
+import { displayText, Toolchain, VpmError } from "vpm";
+import { Context } from "../context";
+import { releaseIndex } from "../published";
+import { selectedHere } from "../select";
+
+/** The installed toolchains, the newest version first. */
+export function list(ctx: Context): void throws VpmError {
+  const root = ctx.root;
+  const byDefault = root.default();
+  const here = selectedHere(ctx);
+  const marks = (t: Toolchain): string => {
+    return `${t.equals(byDefault) ? "*" : " "}${t.equals(here) ? ">" : " "}`;
+  };
+  const versions = root.versions();
+  const links = root.links();
+  if (versions.length == 0 && links.length == 0) {
+    console.log(
+      `no toolchains installed in ${root.toolchainsDir} (\`velt toolchain install <version>\`)`,
+    );
+    return;
+  }
+  versions.reverse();
+  for (const version of versions) {
+    console.log(`${marks(Toolchain.ofVersion(version))} ${version}`);
+  }
+  for (const { name, prefix } of links) {
+    const toolchain = Toolchain.linked(name);
+    const broken = root.isInstalled(toolchain) ? "" : "  (missing bin/velt)";
+    console.log(`${marks(toolchain)} ${name} -> ${prefix}${broken}`);
+  }
+}
+
+/** The published releases, the newest first. */
+export async function listAvailable(ctx: Context): Promise<void> throws VpmError {
+  const installed = ctx.root.versions().map((v: Version): string => v.toString());
+  const releases = (await releaseIndex(ctx)).releases;
+  releases.reverse();
+  for (const { version, yanked } of releases) {
+    const here = installed.includes(version.toString()) ? "  (installed)" : "";
+    const why = yanked == null ? "" : `  (yanked: ${displayText(yanked)})`;
+    console.log(`${version}${here}${why}`);
+  }
+}

@@ -1,0 +1,18 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "registry-server",
+  version: "0.1.0",
+  description:
+    "The package registry server of `velt registry serve`: a registry directory over HTTP, with its users and owners",
+  entry: "src/lib.velt",
+  dependencies: {
+    "http-server": { path: "../http-server" },
+    "registry-core": { path: "../registry-core" },
+    vpm: { path: "../vpm" },
+    // For the tests: the suite every registry must pass.
+    "registry-conformance": { path: "../registry-conformance" },
+  },
+  // Its files, locks and paths, through the platform's C library.
+  allowNative: ["vpm"],
+};

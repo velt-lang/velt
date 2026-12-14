@@ -198,10 +198,32 @@ describe("the publish policy", () => {
     const answer = await upload(new TestRegistry());
     expect(answer).toContain("400 package.velt: ");
     expect(answer).toContain("`native` has no `c`");
-    const limits = new RegistryLimits();
-    limits.nativePackages = false;
-    const r = new TestRegistry(limits);
-    expect(await upload(r)).toContain("`native` has no `c`");
-    expect(await publishWith(r, [])).toBe("201 published `p` 1.0.0\n");
+  });
+
+  it("takes a package with native code only where the host accepts them", async () => {
+    const upload = async (native: string, files: string[], accepts: bool): Promise<string> => {
+      const limits = new RegistryLimits();
+      limits.nativePackages = accepts;
+      const r = new TestRegistry(limits);
+      const entries = [...packageFiles("p", "1.0.0", `native: { c: { x: { ${native} } } }`)];
+      entries.push(...files.map((path: string): ArchiveEntry => file(path, "int x;")));
+      entries.sort(
+        (a: ArchiveEntry, b: ArchiveEntry): i32 => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+      );
+      const answer = await r.upload("p", "1.0.0", packArchive(entries), contentChecksum(entries));
+      return `${answer.status} ${answer.text}`;
+    };
+    const sources = `sources: ["native/a.c"]`;
+    const system = `system: { default: "z" }`;
+    const refused =
+      "400 cannot publish `p`: this registry doesn't accept packages with native code (`native` in package.velt)";
+    expect(await upload(sources, ["native/a.c"], true)).toBe("201 published `p` 1.0.0\n");
+    expect(await upload(sources, ["native/a.c"], false)).toBe(refused);
+    expect(await upload(system, [], true)).toBe("201 published `p` 1.0.0\n");
+    expect(await upload(system, [], false)).toBe(refused);
+    // Only a package with C sources ships `native/`.
+    expect(await upload(system, ["native/a.h"], true)).toBe(
+      "400 archive contains a disallowed path `native/a.h`",
+    );
   });
 });

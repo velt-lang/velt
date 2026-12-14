@@ -1,0 +1,286 @@
+// registry-core (internal): comparing the URLs that name a package's source, where the comparison
+// is a security boundary: an `allowNative` entry naming a git repository or a URL prefix (#2367)
+// allows native code only from there.
+//
+// Both sides are refused, not repaired, when they hold anything that could make two spellings of
+// one place compare unequal or two places compare equal: anything but ASCII, `.` and `..` segments
+// and any segment starting with `..` (judged before a `;`), empty segments, a backslash, escapes of
+// bytes that can change where a path goes, a host with a `%` or a stray `:`, and credentials.
+
+import { isAscii } from "velt/encoding";
+import { anyChar, isControl, isWhitespace } from "./chars";
+import { gitUrlProblem } from "./git_url";
+import { ManifestError } from "./manifest_error";
+
+function fail(message: string): never {
+  throw new ManifestError(message);
+}
+
+/** `url` with everything but printable ASCII spelled out (`\u{200b}`), for messages. */
+export function escaped(url: string): string {
+  let out = "";
+  for (const c of url) {
+    const p = c.codePointAt(0) ?? 0;
+    if (c == "\\" || c == "'" || c == "\"") {
+      out += `\\${c}`;
+    } else if (c == "\n") {
+      out += "\\n";
+    } else if (c == "\r") {
+      out += "\\r";
+    } else if (c == "\t") {
+      out += "\\t";
+    } else {
+      out += p >= 0x20 && p < 0x7f ? c : `\\u{${p.toString(16)}}`;
+    }
+  }
+  return out;
+}
+
+/** The value of a hex digit's character code, or -1. */
+function hexDigit(c: number): number {
+  if (c >= 48 && c <= 57) {
+    return c - 48;
+  }
+  if (c >= 65 && c <= 70) {
+    return c - 55;
+  }
+  return c >= 97 && c <= 102 ? c - 87 : -1;
+}
+
+/** `% . / \ ; ? #`: double encoding, and what can change where a path goes. */
+const UNSAFE: number[] = [0x25, 0x2e, 0x2f, 0x5c, 0x3b, 0x3f, 0x23];
+
+/**
+ * Refuses what may not be anywhere in a compared URL: servers decode escapes into a path that a
+ * textual comparison never saw, and an invisible or look-alike character would make a printed
+ * entry look like another repository. `%20` stays: real repository names have a space.
+ */
+function refuseEscapes(url: string): void {
+  if (!isAscii(url)) {
+    fail(`\`${escaped(url)}\` contains a character that isn't ASCII`);
+  }
+  if (url.includes("\\")) {
+    fail(`\`${url}\` contains a backslash`);
+  }
+  if (anyChar(url, (c: number): bool => isWhitespace(c) || isControl(c))) {
+    fail(`\`${url}\` contains whitespace or a control character`);
+  }
+  for (let i = url.indexOf("%"); i >= 0; i = url.indexOf("%", i + 1)) {
+    const high = i + 2 < url.length ? hexDigit(url.charCodeAt(i + 1)) : -1;
+    const low = i + 2 < url.length ? hexDigit(url.charCodeAt(i + 2)) : -1;
+    if (high < 0 || low < 0) {
+      fail(`\`${url}\` has a malformed \`%\` escape`);
+    }
+    const byte = high * 16 + low;
+    if (byte < 0x20 || byte >= 0x7f || UNSAFE.includes(byte)) {
+      fail(
+        `\`${url}\` contains \`%${url.slice(i + 1, i + 3)}\`, an encoded byte that can change where the path goes (\`.\`, \`/\`, \`\\\`, \`;\`, \`?\`, \`#\`, \`%\`, a control character or a byte past ASCII)`,
+      );
+    }
+  }
+}
+
+/**
+ * Refuses `.`, `..`, `..x` and empty segments in `path` (but for one trailing `/`), each judged by
+ * its part before a `;`, which some servers drop.
+ */
+function refuseDotSegments(url: string, path: string): void {
+  if (path == "" || path == "/") {
+    return;
+  }
+  if (!path.startsWith("/")) {
+    fail(`\`${url}\` has a path that doesn't start with \`/\``);
+  }
+  const inner = path.slice(1, path.endsWith("/") ? path.length - 1 : path.length);
+  if (inner == "") {
+    return;
+  }
+  for (const segment of inner.split("/")) {
+    const semicolon = segment.indexOf(";");
+    const name = semicolon >= 0 ? segment.slice(0, semicolon) : segment;
+    if (name == "." || name.startsWith("..")) {
+      fail(`\`${url}\` has a \`.\` or \`..\` path segment`);
+    }
+    if (name == "") {
+      fail(`\`${url}\` has an empty path segment (\`//\`, or one starting with \`;\`)`);
+    }
+  }
+}
+
+/** A URL split at its authority. */
+type Parts = {
+  /** Lowercase. */
+  scheme: string;
+  user: string | null;
+  /** Lowercase. */
+  host: string;
+  /** With its `:`; empty when there is none or it is the scheme's default. */
+  port: string;
+  /** Starting with `/`, or empty. */
+  path: string;
+};
+
+/** A host is a name or an address with no `%`, and a `:` only inside `[…]` (IPv6). */
+function checkHost(url: string, host: string): void {
+  const address = host.length > 1 && host.startsWith("[") && host.endsWith("]");
+  const inner = address ? host.slice(1, host.length - 1) : host;
+  const bad = ["[", "]", "%"].some((c: string): bool => inner.includes(c));
+  if (bad || (!address && inner.includes(":"))) {
+    fail(
+      `\`${url}\` has a host that isn't a plain name or \`[address]\` (a \`%\`, or a second \`:\`)`,
+    );
+  }
+}
+
+function defaultPort(scheme: string): string {
+  switch (scheme) {
+    case "https":
+      return ":443";
+    case "http":
+      return ":80";
+    case "ssh":
+      return ":22";
+    case "git":
+      return ":9418";
+    default:
+      return "";
+  }
+}
+
+/** Where a port's `:` is in `hostport`, or -1: digits after the last `:`. */
+function portAt(hostport: string): number {
+  const colon = hostport.lastIndexOf(":");
+  if (colon < 0 || colon + 1 == hostport.length) {
+    return -1;
+  }
+  if (anyChar(hostport.slice(colon + 1), (c: number): bool => c < 48 || c > 57)) {
+    return -1;
+  }
+  return colon;
+}
+
+/**
+ * `user@host:path`, as git reads it: SSH to `host`, with `path` relative to the user's home unless
+ * it starts with `/`. A relative path is spelled `/~/path`, as an `ssh://` URL writes the home, so
+ * `git@h:srv/x` and `git@h:/srv/x` stay two repositories.
+ */
+function splitScp(url: string): Parts {
+  const colon = url.indexOf(":");
+  const userhost = colon >= 0 ? url.slice(0, colon) : "";
+  const path = url.slice(colon + 1);
+  const at = userhost.lastIndexOf("@");
+  const host = userhost.slice(at + 1);
+  if (host == "" || host.includes("/") || path == "") {
+    fail(`\`${url}\` is not a URL`);
+  }
+  checkHost(url, host);
+  return {
+    scheme: "ssh",
+    user: at >= 0 ? userhost.slice(0, at) : null,
+    host: host.toLowerCase(),
+    port: "",
+    path: path.startsWith("/") ? path : `/~/${path}`,
+  };
+}
+
+function split(url: string): Parts {
+  const sep = url.indexOf("://");
+  if (sep < 0) {
+    return splitScp(url);
+  }
+  const scheme = url.slice(0, sep).toLowerCase();
+  const rest = url.slice(sep + 3);
+  const slash = rest.indexOf("/");
+  const authority = slash >= 0 ? rest.slice(0, slash) : rest;
+  const at = authority.lastIndexOf("@");
+  const user = at >= 0 ? authority.slice(0, at) : null;
+  if (user != null && user.includes(":")) {
+    fail(`\`${url}\` holds credentials`);
+  }
+  const hostport = authority.slice(at + 1);
+  const colon = portAt(hostport);
+  const host = colon >= 0 ? hostport.slice(0, colon) : hostport;
+  checkHost(url, host);
+  const port = colon >= 0 ? hostport.slice(colon) : "";
+  return {
+    scheme,
+    user,
+    host: host.toLowerCase(),
+    port: port == defaultPort(scheme) ? "" : port,
+    path: slash >= 0 ? rest.slice(slash) : "",
+  };
+}
+
+/**
+ * One spelling for every way of writing one git repository's URL: scheme and host lowercase, a
+ * default port dropped, `user@host:/path` as `ssh://user@host/path`, and a trailing `/` and a
+ * `.git` ending the last segment's name removed (a segment that is only `.git` is another path).
+ * The path keeps its case. Throws `ManifestError` for a URL that can't be compared safely.
+ */
+export function gitIdentity(url: string): string {
+  const problem = gitUrlProblem(url);
+  if (problem != null) {
+    fail(problem);
+  }
+  refuseEscapes(url);
+  const parts = split(url);
+  refuseDotSegments(url, parts.path);
+  let path = parts.path.endsWith("/") ? parts.path.slice(0, parts.path.length - 1) : parts.path;
+  if (path.endsWith(".git") && !path.endsWith("/.git") && path.includes("/")) {
+    path = path.slice(0, path.length - 4);
+  }
+  const user = parts.user;
+  return `${parts.scheme}://${user != null ? `${user}@` : ""}${parts.host}${parts.port}${path}`;
+}
+
+/** The lowercase `https://host[:port]` and the path of a URL that is safe to compare. */
+function httpsParts(url: string): [string, string] {
+  refuseEscapes(url);
+  if (url.slice(0, 8).toLowerCase() != "https://") {
+    fail(`\`${url}\` is not an https URL`);
+  }
+  const parts = split(url);
+  if (parts.user != null) {
+    fail(`\`${url}\` holds credentials`);
+  }
+  if (parts.host == "") {
+    fail(`\`${url}\` has no host`);
+  }
+  const path = parts.path.split("?")[0].split("#")[0];
+  refuseDotSegments(url, path);
+  return [`https://${parts.host}${parts.port}`, path];
+}
+
+/**
+ * Checks an `allowNative` URL prefix: `https`, a host and at least one path segment under it
+ * (`https://github.com/` alone would allow everything there), no query or fragment.
+ */
+export function checkPrefix(prefix: string): void {
+  const [_, path] = httpsParts(prefix);
+  if (prefix.includes("?") || prefix.includes("#")) {
+    fail(`\`${prefix}\` has a query or a fragment`);
+  }
+  if (path.replaceAll("/", "") == "") {
+    fail(
+      `\`${prefix}\` names a whole host: name a path under it, such as \`https://example.com/owner/project/releases/download/\``,
+    );
+  }
+}
+
+/** Throws unless `url`, an `https` URL to download from, is safe to compare with a prefix. */
+export function checkDownloadable(url: string): void {
+  httpsParts(url);
+}
+
+/**
+ * Whether `url` is under `prefix`: same scheme, host and port, and the prefix's path is the URL's
+ * path or ends where one of its segments ends (`…/o/duck` never matches `…/o/duck-evil`). Throws
+ * `ManifestError` when either can't be compared safely.
+ */
+export function prefixMatches(prefix: string, url: string): bool {
+  checkPrefix(prefix);
+  const [prefixOrigin, written] = httpsParts(prefix);
+  const [origin, path] = httpsParts(url);
+  const prefixPath = written.endsWith("/") ? written.slice(0, written.length - 1) : written;
+  return prefixOrigin == origin && (path == prefixPath || path.startsWith(`${prefixPath}/`));
+}

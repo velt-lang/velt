@@ -1,0 +1,50 @@
+// velt-cli (internal): `package.velt` of a new package, laid out as `velt fmt` does.
+
+/** The repository of the `http-server` package. */
+const REPOSITORY: string = "https://github.com/velt-lang/velt";
+/** The longest line `velt fmt` keeps. */
+const WIDTH: f64 = 100;
+
+/** What a new package's manifest says. */
+export type NewPackage = {
+  name: string;
+  /** The `velt` field: the version that builds it. */
+  pin: string;
+  description: string | null;
+  /**
+   * `http-server` as a dependency, at the toolchain's release, so that the server is the one it was
+   * released with; from `main` for a toolchain of no release.
+   */
+  server: { releaseTag: string } | null;
+};
+
+/** The manifest's text. */
+export function newManifest(pkg: NewPackage): string {
+  const start = 'import type { Package } from "velt/package";\n\n';
+  const fields = [
+    `name: ${JSON.stringify(pkg.name)}`,
+    'version: "0.1.0"',
+    `velt: ${JSON.stringify(pkg.pin)}`,
+  ];
+  if (pkg.description != null) {
+    fields.push(`description: ${JSON.stringify(pkg.description)}`);
+  }
+  const line = `export const pkg: Package = { ${fields.join(", ")} };`;
+  if (pkg.server == null && pkg.description == null && line.length <= WIDTH) {
+    return `${start}${line}\n`;
+  }
+  let text = `${start}export const pkg: Package = {\n`;
+  for (const field of fields) {
+    const line = `  ${field},`;
+    // A value too long for its line gets one of its own.
+    text += line.length <= WIDTH ? `${line}\n` : `${line.replace(": ", ":\n    ")}\n`;
+  }
+  if (pkg.server != null) {
+    const tag = pkg.server.releaseTag;
+    const at = tag == "" ? 'branch: "main"' : `tag: ${JSON.stringify(tag)}`;
+    text +=
+      `  dependencies: {\n    "http-server": {\n      git: "${REPOSITORY}",\n      ${at},\n` +
+      '      path: "packages/http-server",\n    },\n  },\n';
+  }
+  return `${text}};\n`;
+}

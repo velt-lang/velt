@@ -1,0 +1,39 @@
+// vpm (internal): a request to a registry.
+
+import { HttpResponse, request, RequestOptions } from "../http/request";
+import { VpmError } from "../vpm_error";
+import { DEFAULT_REGISTRY } from "./locations";
+import { Unreachable } from "./unreachable";
+
+/**
+ * Set (not empty) for everything run in velt's own repository: requests to the public registry fail,
+ * so a test that names no registry of its own fails instead of reaching it.
+ */
+export const DENY_DEFAULT_VAR: string = "VELT_DENY_DEFAULT_REGISTRY";
+
+/** Throws for the public registry while `$VELT_DENY_DEFAULT_REGISTRY` is set. */
+function checkAllowed(url: string): void throws VpmError {
+  if (!url.startsWith(DEFAULT_REGISTRY) || (process.env[DENY_DEFAULT_VAR] ?? "") == "") {
+    return;
+  }
+  const rest = url.slice(DEFAULT_REGISTRY.length as i64);
+  if (rest == "" || rest.startsWith("/") || rest.startsWith("?")) {
+    throw new VpmError(
+      `refusing to ask ${DEFAULT_REGISTRY}: $${DENY_DEFAULT_VAR} is set (a test must name a local registry with $VELT_REGISTRY or \`registry\`; set the variable empty to use the public registry)`,
+    );
+  }
+}
+
+/** The answer of a registry to `method url`, whatever its status; `Unreachable` without one. */
+export async function ask(
+  method: string,
+  url: string,
+  options: RequestOptions,
+): Promise<HttpResponse> throws VpmError {
+  checkAllowed(url);
+  try {
+    return await request(method, url, options);
+  } catch (e) {
+    throw e.unanswered ? new Unreachable(e.message) : new VpmError(e.message);
+  }
+}

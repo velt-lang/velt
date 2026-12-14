@@ -1,0 +1,248 @@
+// vpm (internal): url dependencies (#2367): the archive is downloaded once, its hash checked on the
+// final bytes before anything reads them, and extracted into `<cache>/url/<sha256>/`, the raw tree.
+// One archive can give several packages: `strip` and `path` choose a directory inside it, so each
+// result is a directory of the raw tree, never a copy.
+
+import { isInnerPath, MANIFEST_FILE } from "registry-core";
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { readDirEntriesSync, realpathSync } from "velt/fs";
+import { join } from "velt/path";
+import { readTree } from "../extract/extract";
+import { Tree } from "../extract/tree";
+import { Place, writeTree } from "../extract/write";
+import { FileLock } from "../files/file_lock";
+import { isDirectory, isFile } from "../files/kind";
+import { checkLinks, treeChecksum } from "../git/tree";
+import { manifestAt } from "../manifest/manifest_at";
+import { Locations } from "../registry/locations";
+import { VpmError } from "../vpm_error";
+import { ArchiveRecord } from "./archive_record";
+import { download } from "./download";
+import { URL_SOURCE, UrlSpec } from "./url_spec";
+
+/** A url package's directory, and the checksum of its tree for the lock. */
+export type UrlPackage = { dir: string; checksum: string };
+
+/** `<cache>/url/<sha256>`: the archive's raw tree. */
+export function rawDir(loc: Locations, hash: string): string {
+  return join(join(loc.cache, URL_SOURCE), hash);
+}
+
+// The archive at `spec.url`, which must have `spec.sha256`.
+async function downloadChecked(spec: UrlSpec): Promise<u8[]> throws VpmError {
+  const bytes = await download(spec.url);
+  const actual = hexEncode(sha256(bytes));
+  if (actual != spec.sha256) {
+    throw new VpmError(
+      `${spec.url} has SHA-256 ${actual}, but the manifest asks for ${spec.sha256}: the archive changed, or the URL names another one (forges' generated archives of a tag can change; use a release asset, or \`git\` with a commit)`,
+    );
+  }
+  return bytes;
+}
+
+// Extracts `bytes` (from `url`) into `raw`, its record written before the tree is renamed there: a raw
+// tree without a record is one no velt finished, so it is replaced rather than trusted. The caller
+// holds the archive's lock.
+function unpack(bytes: u8[], raw: string, url: string): void throws VpmError {
+  try {
+    const tree = readTree(bytes);
+    const links = linksOf(tree);
+    const place: Place = isDirectory(raw) ? "replace" : "new";
+    const at = raw.clone();
+    writeTree(tree, raw, {
+      place,
+      ready: (staging: string): void => {
+        ArchiveRecord.of(at, staging, links).add(url);
+      },
+    });
+  } catch (e) {
+    throw new VpmError(`the archive at ${url} can't be used: ${(e as Error).message}`);
+  }
+}
+
+function linksOf(tree: Tree): string[] {
+  return tree.paths().filter((path: string): bool => tree.node(path)?.kind == "link");
+}
+
+/** The directory `spec` names in the raw tree: `strip` levels down, each alone there, then `path`. */
+function choose(raw: string, spec: UrlSpec): string throws VpmError {
+  const named = (why: string): VpmError => new VpmError(`the archive at ${spec.url}: ${why}`);
+  let dir = raw;
+  for (let level: i32 = 1; level <= spec.strip; level++) {
+    let count: usize = 0;
+    let only = "";
+    try {
+      for (const entry of readDirEntriesSync(dir)) {
+        count++;
+        only = entry.isDirectory() ? entry.name : "";
+      }
+    } catch (e) {
+      throw named(`cannot read \`${dir}\`: ${(e as Error).message}`);
+    }
+    if (count != 1 || only == "") {
+      throw named(
+        `\`strip: ${spec.strip}\` needs one directory at level ${level}, but it has ${count} entries there`,
+      );
+    }
+    dir = join(dir, only);
+  }
+  const sub = spec.subdir;
+  if (sub != null) {
+    dir = join(dir, sub);
+  }
+  let real = "";
+  let realRaw = "";
+  try {
+    real = realpathSync(dir);
+    realRaw = realpathSync(raw);
+  } catch (e) {
+    throw named(`it has no directory \`${sub ?? "."}\``);
+  }
+  const inside =
+    real == realRaw || real.startsWith(`${realRaw}/`) || real.startsWith(`${realRaw}\\`);
+  if (!inside || !isDirectory(dir)) {
+    throw named("`path` leads out of the archive (through a link)");
+  }
+  return dir;
+}
+
+/**
+ * The package directory of `spec`, its archive downloaded and extracted unless the cache has it for
+ * this URL. The tree is read in full every time: with `checksum` (the lock's) it must hash to it, and
+ * without one the raw tree must be what was extracted, so a changed tree never reaches a new lock.
+ */
+export async function checkoutUrl(
+  loc: Locations,
+  spec: UrlSpec,
+  checksum: string | null,
+): Promise<UrlPackage> throws VpmError {
+  const raw = rawDir(loc, spec.sha256);
+  const known = isDirectory(raw) && (ArchiveRecord.read(raw)?.knows(spec.url) ?? false);
+  if (!known) {
+    // Installs that write the same archive take turns, so one waits for the other's tree instead of
+    // extracting its own, and no URL another recorded is lost.
+    const lock = await FileLock.take(`${raw}.lock`);
+    try {
+      await fill(raw, spec);
+    } finally {
+      lock.release();
+    }
+  } else if (checksum == null) {
+    ArchiveRecord.read(raw)?.checkTree(raw, spec);
+  }
+  const dir = choose(raw, spec);
+  const actual = treeChecksum(dir);
+  if (checksum != null && actual != checksum) {
+    throw new VpmError(
+      `checksum mismatch for ${spec.describe()}: velt.lock.json has ${checksum}, the extracted tree hashes to ${actual} (delete \`${raw}\` to download it again)`,
+    );
+  }
+  try {
+    // A link that stays in the archive can leave the part chosen.
+    checkLinks(dir);
+  } catch (e) {
+    const why = e.message.replaceAll("out of the repository", "out of that part");
+    throw new VpmError(`the archive at ${spec.url}: the part \`strip\` and \`path\` choose ${why}`);
+  }
+  return { dir, checksum: actual };
+}
+
+async function fill(raw: string, spec: UrlSpec): Promise<void> throws VpmError {
+  // Looked at again: another install may have finished while this one waited for the lock.
+  const record = isDirectory(raw) ? ArchiveRecord.read(raw) : null;
+  if (record != null && record.knows(spec.url)) {
+    record.checkTree(raw, spec);
+    return;
+  }
+  const bytes = await downloadChecked(spec);
+  if (record == null) {
+    unpack(bytes, raw, spec.url);
+    return;
+  }
+  // Cached from another URL, and this one serves the same bytes.
+  record.checkTree(raw, spec);
+  record.add(spec.url);
+}
+
+/**
+ * The entry `velt add <url>` writes, and the name of the package it found: at `path` of the archive,
+ * or inside the archive's one top directory (`strip: 1`) when there is no `package.velt` there.
+ */
+export async function entryFor(loc: Locations, url: string, path: string | null): Promise<{
+  name: string;
+  spec: UrlSpec;
+}> throws VpmError {
+  if (path != null && !isInnerPath(path)) {
+    throw new VpmError(
+      `\`--path\` with a URL is a \`/\`-separated directory inside the archive, not \`${path}\``,
+    );
+  }
+  const bytes = await download(url);
+  const spec = new UrlSpec(url, hexEncode(sha256(bytes)), 0, path);
+  const raw = rawDir(loc, spec.sha256);
+  const lock = await FileLock.take(`${raw}.lock`);
+  try {
+    const record = isDirectory(raw) ? ArchiveRecord.read(raw) : null;
+    if (record == null) {
+      unpack(bytes, raw, url);
+    } else {
+      record.checkTree(raw, spec);
+      record.add(url);
+    }
+  } finally {
+    lock.release();
+  }
+  let dir = withManifest(raw, spec);
+  if (dir == null) {
+    spec.strip = 1;
+    dir = withManifest(raw, spec);
+  }
+  if (dir == null) {
+    const at = path == null ? "its root" : `\`${path}\``;
+    throw new VpmError(
+      `the archive at ${url} has no \`package.velt\` at ${at}, nor inside one top directory there: name the package's directory with \`--path\``,
+    );
+  }
+  return { name: manifestAt(dir).name, spec };
+}
+
+function withManifest(raw: string, spec: UrlSpec): string | null {
+  try {
+    const dir = choose(raw, spec);
+    return isFile(join(dir, MANIFEST_FILE)) ? dir : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** The archive's root after `strip`, what `path` is relative to, from the directory `dir` of `spec`. */
+export function archiveRoot(dir: string, spec: UrlSpec): string {
+  const sub = spec.subdir;
+  return sub == null ? dir : dir.slice(0, -((sub.length as i64) + 1));
+}
+
+/**
+ * On Windows, a warning per symbolic link inside the package directory `dir` of `spec`'s archive: it
+ * is a file holding its target there, so importing through it fails with errors that don't say why.
+ */
+export function urlLinkWarnings(
+  loc: Locations,
+  spec: UrlSpec,
+  dir: string,
+  windows: bool,
+): string[] {
+  const raw = rawDir(loc, spec.sha256);
+  const record = windows ? ArchiveRecord.read(raw) : null;
+  if (record == null || (dir != raw && !dir.startsWith(`${raw}/`))) {
+    return [];
+  }
+  const prefix = dir == raw ? "" : `${dir.slice((raw.length as i64) + 1)}/`;
+  return record.links
+    .filter((link: string): bool => link.startsWith(prefix))
+    .map(
+      (
+        link: string,
+      ): string => `\`${link}\` is a symbolic link in ${spec.url}; on Windows an archive's links are written as files holding their target, so it can't be imported or read through`,
+    );
+}

@@ -1,0 +1,42 @@
+// velt-cli (internal): the address options of `velt registry serve` and `velt playground`.
+
+import { ArgReader } from "./arg_reader";
+import { UsageError } from "./usage_error";
+
+/** Where a server listens, and the directory it serves when it was given one. */
+export type ServerArgs = { host: string; port: i64; dir: string | null };
+
+/** `--host` and `--port`, and `--dir` when `withDir`. Only this machine reaches the default host. */
+export function parseServer(
+  command: string,
+  args: string[],
+  port: i64,
+  withDir: bool,
+): ServerArgs throws UsageError {
+  const read = new ArgReader(command, args);
+  const found: ServerArgs = { host: "127.0.0.1", port, dir: null };
+  while (read.next()) {
+    if (read.flag == "--host") {
+      found.host = read.value();
+    } else if (read.flag == "--port") {
+      found.port = portOf(read.value());
+    } else if (read.flag == "--dir" && withDir) {
+      found.dir = read.value();
+    } else {
+      throw read.unexpected();
+    }
+  }
+  return found;
+}
+
+function portOf(text: string): i64 throws UsageError {
+  let digits = text != "" && text.length <= 5;
+  for (const c of text) {
+    digits = digits && c >= "0" && c <= "9";
+  }
+  const port = digits ? (Number(text) as i64) : -1;
+  if (port < 0 || port > 65535) {
+    throw new UsageError(`invalid port \`${text}\``);
+  }
+  return port;
+}

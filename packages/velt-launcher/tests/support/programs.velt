@@ -1,0 +1,21 @@
+// The programs the launcher's tests start: the launcher itself and a stand-in for a toolchain's `velt`.
+
+import { readFileBytesSync } from "velt/fs";
+import { buildProgram } from "../../../vpm/tests/support/build_program";
+
+export { REPO } from "../../../vpm/tests/support/build_program";
+
+/** The launcher's path. */
+export async function launcher(): Promise<string> {
+  return await buildProgram("velt-launcher", "src/main.velt", "velt-launcher");
+}
+
+/** The stand-in toolchain's `bin/velt`. */
+export async function fakeVelt(): Promise<string> {
+  return await buildProgram("velt-launcher", "tests/support/fake_velt.velt", "fake-velt");
+}
+
+/** The bytes of the program `path`. */
+export function bytesOf(path: string): u8[] {
+  return readFileBytesSync(path);
+}

@@ -1,0 +1,117 @@
+// registry-server: who owns a package or a scope. `<registry>/<name>/owners.json` lists the users who
+// may publish versions of a package, add native libraries, yank and change its owners, and
+// `<registry>/@<scope>/owners.json` those who may add packages to a scope.
+//
+//   { "owners": ["alice"] }
+//
+// The first user to publish a package, or in a scope, owns it. On a registry with users, a package
+// without owners (published while the registry was open, or whose owners an administrator removed)
+// can't be changed by anyone until an administrator gives it one.
+
+import {
+  compareUtf8,
+  isValidDependencyName,
+  isValidScopePart,
+  jsonArray,
+  jsonField,
+  jsonObject,
+  jsonString,
+} from "registry-core";
+import { readDirSync, readFileSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { join } from "velt/path";
+import { VpmError, writeAtomic } from "vpm";
+
+/** The owners' file in a package's or scope's directory. */
+export const OWNERS_FILE: string = "owners.json";
+
+type OwnersJson = { owners?: string[] };
+
+/** What removing a user changed, sorted; a scope is listed as `@scope`. */
+export type Removed = {
+  /** The packages and scopes the user owned. */
+  owned: string[];
+  /** Those of them that have no owner now: an administrator gives them one. */
+  unowned: string[];
+};
+
+/** The text of the owners' file of `name` (a package, or `@scope`), or null when it has none. */
+export function ownersText(root: string, name: string): string | null throws VpmError {
+  const path = join(join(root, name), OWNERS_FILE);
+  try {
+    return readFileSync(path);
+  } catch (e) {
+    if (e instanceof IoError && (e.code == "ENOENT" || e.code == "ENOTDIR")) {
+      return null;
+    }
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+}
+
+/** The owners in `text`, `name`'s owners' file. */
+export function parseOwners(root: string, name: string, text: string): string[] throws VpmError {
+  try {
+    return JSON.parse<OwnersJson>(text).owners ?? [];
+  } catch (e) {
+    const path = join(join(root, name), OWNERS_FILE);
+    throw new VpmError(`corrupt \`${path}\`: ${(e as Error).message}`);
+  }
+}
+
+/** The owners of `name` (a package, or `@scope`); none when it has no such file. */
+export function readOwners(root: string, name: string): string[] throws VpmError {
+  const text = ownersText(root, name);
+  return text == null ? [] : parseOwners(root, name, text);
+}
+
+/** Writes the owners of `name`, whose directory is there. Call it under the lock. */
+export function writeOwners(root: string, name: string, owners: string[]): void throws VpmError {
+  const list = jsonField("owners", jsonArray(owners.map(jsonString), 1));
+  writeAtomic(join(join(root, name), OWNERS_FILE), `${jsonObject([list], 0)}\n`);
+}
+
+/** The names in the directory `dir`; none when it isn't one. */
+export function namesIn(dir: string): string[] {
+  try {
+    return readDirSync(dir);
+  } catch (e) {
+    return [];
+  }
+}
+
+/** The scopes in the registry directory `root`, each as `@scope`. */
+export function scopesIn(root: string): string[] {
+  return namesIn(root).filter(
+    (name: string): bool => name.startsWith("@") && isValidScopePart(name.slice(1)),
+  );
+}
+
+/** Drops `user` from the owners of every package and scope. Call it under the lock. */
+export function dropUser(root: string, user: string): Removed throws VpmError {
+  // Whatever may have owners, published or not.
+  const names = namesIn(root).filter(isValidDependencyName);
+  for (const scope of scopesIn(root)) {
+    names.push(scope);
+    for (const inner of namesIn(join(root, scope))) {
+      if (isValidDependencyName(`${scope}/${inner}`)) {
+        names.push(`${scope}/${inner}`);
+      }
+    }
+  }
+  names.sort(compareUtf8);
+  const owned: string[] = [];
+  const unowned: string[] = [];
+  for (const name of names) {
+    const owners = readOwners(root, name);
+    if (!owners.includes(user)) {
+      continue;
+    }
+    const left = owners.filter((o: string): bool => o != user);
+    writeOwners(root, name, left);
+    owned.push(name);
+    if (left.length == 0) {
+      unowned.push(name);
+    }
+  }
+  return { owned, unowned };
+}
