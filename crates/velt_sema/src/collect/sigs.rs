@@ -92,6 +92,13 @@ pub(super) fn written_readonly(t: &ast::TypeExpr) -> bool {
 }
 
 pub(crate) fn extern_sig<'m>(cx: &Ctx<'m>, d: DefId, module: usize) -> &'m ast::FnSig {
+    // Its own when it has one: an async C function's import is declared by sema
+    // (`super::c_async`), not by an item of the module.
+    if let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] {
+        if let Some(s) = f.extern_sig {
+            return s;
+        }
+    }
     let span = cx.def_spans[d.0 as usize];
     cx.modules[module]
         .ast
