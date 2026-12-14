@@ -20,11 +20,12 @@
 //! slot still stops with its `ReferenceError` at the same point); later ones, in loops too, are a
 //! compare and a predictable branch. `velt_rt_block_on` (on a JS host `velt_rt_host_main`, which
 //! runs the first turn) hands the lock to the tasks, so a function that calls it is left as it
-//! is. So is a function that may hand the lock over itself, at a call of sched_module.velt's
-//! `handOver` (never inlined) directly or through calls of other functions: a foreign loop's
-//! `runReady()` and the C calls of its code (sched_foreign_loop.velt `beforeC`), and
-//! `schedBlockOn`. In a program with a foreign loop, an indirect call may reach `runReady()` too.
-//! Runs once the rounds are done, so calls inlined into one function share one lookup.
+//! is, and so is one that calls `schedBlockOn`. In a program with a foreign loop, so is a
+//! function that may hand the lock over through a call, directly or through calls of other
+//! functions: of the loop's `runReady()` or of `beforeC` (sched_foreign_loop.velt, before each C
+//! call of the program's own; both never inlined), of `schedBlockOn`, or any indirect call. A
+//! program without one is optimized as before (#4942). Runs once the rounds are done, so calls
+//! inlined into one function share one lookup.
 
 use velt_vir::vir::{
     BasicBlock, BinOp, BlockId, Callee, Const, ExternId, FuncId, Function, Local, LocalDecl,
@@ -54,11 +55,12 @@ pub(crate) struct Lookups {
     state_hooks: [Option<FuncId>; 2],
     block_on: Option<ExternId>,
     host_main: Option<ExternId>,
-    /// Per function: may it hand the module lock over (call sched_module.velt's `handOver`,
-    /// directly or through calls of other functions; `schedBlockOn` does)? A function that calls
-    /// one is left as it is.
+    /// Per function: may it hand the module lock over ([`releases`]; `schedBlockOn` does, the
+    /// executor in Velt's, which hands the lock to the tasks as `velt_rt_block_on` does)? A
+    /// function that calls one is left as it is.
     releases: Vec<bool>,
-    /// The program has a foreign loop (its `runReady()`), which an indirect call may reach.
+    /// The program has a foreign loop (its `runReady()` or `beforeC`), which an indirect call may
+    /// reach.
     indirect_releases: bool,
     /// Lowering's lookup function ([`MODULE_STATE`]), whose only argument is the slot.
     state_func: Option<FuncId>,
@@ -79,6 +81,8 @@ impl Lookups {
                 .position(|f| f.symbol == symbol)
                 .map(|i| FuncId(i as u32))
         };
+        let (releases, indirect_releases) =
+            releases(program, hook(velt_common::std_hook!(sched_block_on)));
         Lookups {
             state: ext("velt_module_state"),
             state_entry: ext(&velt_common::std_hooks::prebuilt::symbol(
@@ -90,12 +94,8 @@ impl Lookups {
             ],
             block_on: ext("velt_rt_block_on"),
             host_main: ext("velt_rt_host_main"),
-            releases: releases(program, &[hook(velt_common::std_hook!(sched_block_on))]),
-            indirect_releases: named(
-                program,
-                velt_common::std_item!(lang_hooks_sched_foreign_loop_turn, "runReady"),
-            )
-            .is_some(),
+            releases,
+            indirect_releases,
             state_func: (program.funcs.iter())
                 .position(|f| f.symbol == MODULE_STATE && f.params.len() == 1)
                 .map(|i| FuncId(i as u32)),
@@ -112,26 +112,27 @@ fn named(program: &Program, name: &str) -> Option<FuncId> {
         .map(|i| FuncId(i as u32))
 }
 
-/// Per function, whether it may hand the module lock over: sched_module.velt's `handOver`, the
-/// functions in `more`, and every function that calls one of them (directly; through calls of
-/// other functions, transitively). With a foreign loop's `runReady()` in the program, every
-/// function that makes an indirect call too.
-fn releases(program: &Program, more: &[Option<FuncId>]) -> Vec<bool> {
+/// Per function, whether it may hand the module lock over, and whether the program has a foreign
+/// loop. Without one, only `schedBlockOn` (`block_on_hook`) does. With one, so do the foreign
+/// loop's `runReady()` and `beforeC` (both never inlined, so their calls stay), every function
+/// that calls one of them or `schedBlockOn` (directly, or through calls of other functions), and
+/// every function that makes an indirect call.
+fn releases(program: &Program, block_on_hook: Option<FuncId>) -> (Vec<bool>, bool) {
     let n = program.funcs.len();
     let mut out = vec![false; n];
-    let hand_over = named(
-        program,
-        velt_common::std_item!(lang_hooks_sched_module, "handOver"),
-    );
     let run_ready = named(
         program,
         velt_common::std_item!(lang_hooks_sched_foreign_loop_turn, "runReady"),
     );
+    let before_c = named(program, velt_common::std_hook!(sched_foreign_before_c));
+    if run_ready.is_none() && before_c.is_none() {
+        if let Some(f) = block_on_hook {
+            out[f.0 as usize] = true;
+        }
+        return (out, false);
+    }
     let mut work: Vec<usize> = vec![];
-    for f in std::iter::once(hand_over)
-        .chain(more.iter().copied())
-        .flatten()
-    {
+    for f in [run_ready, before_c, block_on_hook].into_iter().flatten() {
         out[f.0 as usize] = true;
         work.push(f.0 as usize);
     }
@@ -144,7 +145,7 @@ fn releases(program: &Program, more: &[Option<FuncId>]) -> Vec<bool> {
             };
             match callee {
                 Callee::Func(g) => callers[g.0 as usize].push(i),
-                Callee::Ptr { .. } if run_ready.is_some() && !out[i] => {
+                Callee::Ptr { .. } if !out[i] => {
                     out[i] = true;
                     work.push(i);
                 }
@@ -160,7 +161,7 @@ fn releases(program: &Program, more: &[Option<FuncId>]) -> Vec<bool> {
             }
         }
     }
-    out
+    (out, true)
 }
 
 /// One `velt_module_state(desc, slot)` call (or std's hook for it): its block, descriptor,

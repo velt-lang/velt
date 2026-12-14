@@ -231,23 +231,24 @@ fn a_function_that_hands_the_lock_to_the_tasks_is_left_alone() {
     optimized(&env.program(fb), false);
 }
 
-/// `main` looks a slot up, calls `helper`, and looks it up again; `helper` calls sched_module.velt's
-/// `handOver` (a foreign loop's `runReady()` does, and the C calls of its code): the lock may be
-/// gone after the call, so the second lookup stays, as after `velt_rt_block_on` (#4942).
+/// `main` looks a slot up, calls `helper`, and looks it up again; `helper` calls the foreign
+/// loop's `beforeC` (sched_foreign_loop.velt, before each C call of the loop's code), which may
+/// hand the lock over: it may be gone after the call, so the second lookup stays, as after
+/// `velt_rt_block_on` (#4942). Without the call, or without a foreign loop in the program, the
+/// second lookup is the first one's.
 #[test]
 fn a_function_that_may_hand_the_lock_over_through_a_call_is_left_alone() {
     let mut env = env();
     let main = env.pb.reserve();
     let unit = || Operand::Const(Const::Unit, Unit);
-    let name =
-        velt_vir::mangle::mangle(velt_common::std_item!(lang_hooks_sched_module, "handOver"));
+    let name = velt_vir::mangle::mangle(velt_common::std_hook!(sched_foreign_before_c));
     let mut hb = FuncBuilder::internal(&name, &[], Unit);
     let b = hb.block();
     hb.ret(b, unit());
-    let hand_over = env.pb.add(hb.finish());
+    let before_c = env.pb.add(hb.finish());
     let mut cb = FuncBuilder::internal("helper", &[], Unit);
     let b = cb.block();
-    let b = cb.call(b, Callee::Func(hand_over), vec![], None);
+    let b = cb.call(b, Callee::Func(before_c), vec![], None);
     cb.ret(b, unit());
     let helper = env.pb.add(cb.finish());
     let mut fb = FuncBuilder::export("main", &[I64], I64);
@@ -264,11 +265,54 @@ fn a_function_that_may_hand_the_lock_over_through_a_call_is_left_alone() {
     env.pb.set(main, fb.finish());
     let program = env.pb.finish();
     optimized(&program, false);
-    // Without the call of `handOver` in `helper`, the second lookup is the first one's.
+    // No foreign loop: the function `helper` calls is another one.
+    let mut other = program.clone();
+    other.funcs[before_c.0 as usize].symbol = "other".into();
+    optimized(&other, true);
+    // No call of `beforeC` in `helper`.
     let mut program = program;
     let helper_body = &mut program.funcs[helper.0 as usize];
     helper_body.blocks[0].term = Terminator::Return(unit());
     optimized(&program, true);
+}
+
+/// In a program with a foreign loop, an indirect call may reach its `runReady()`: a lookup after
+/// one is not the one before it. Without a foreign loop it is (#4942).
+#[test]
+fn an_indirect_call_in_a_program_with_a_foreign_loop_is_left_alone() {
+    let mut env = env();
+    let main = env.pb.reserve();
+    let name = velt_vir::mangle::mangle(velt_common::std_item!(
+        lang_hooks_sched_foreign_loop_turn,
+        "runReady"
+    ));
+    let mut hb = FuncBuilder::internal(&name, &[], I64);
+    let b = hb.block();
+    hb.ret(b, Operand::Const(Const::Int(0), I64));
+    let run_ready = env.pb.add(hb.finish());
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let (p, q, r) = (fb.local(Ptr), fb.local(Ptr), fb.local(I64));
+    let b = fb.block();
+    let b = env.lookup(&mut fb, b, 0, p);
+    let target = Operand::Const(Const::Int(0), Ptr);
+    let callee = Callee::Ptr {
+        target,
+        params: vec![],
+        ret: Unit,
+    };
+    let b = fb.call(b, callee, vec![], None);
+    let b = env.lookup(&mut fb, b, 0, q);
+    fb.push(
+        b,
+        Stmt::Assign(Place::local(r), Rvalue::Use(copy_place(deref(q, I64)))),
+    );
+    fb.ret(b, copy_local(r));
+    env.pb.set(main, fb.finish());
+    let program = env.pb.finish();
+    optimized(&program, false);
+    let mut other = program;
+    other.funcs[run_ready.0 as usize].symbol = "other".into();
+    optimized(&other, true);
 }
 
 /// `for (i = 0; i < n; i++) s[slot] += i; return s[slot]` on a native target: each access calls

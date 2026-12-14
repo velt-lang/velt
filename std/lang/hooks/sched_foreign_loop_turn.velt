@@ -6,6 +6,7 @@
 // steps as its own loop does (sched.velt `schedBlockOn`) until its park would wait, which sends
 // it back to the foreign loop instead (sched_park.velt `hostWait`).
 
+import { noInline } from "velt/lang/intrinsics";
 import * as loop from "./sched_loop";
 import * as fl from "./sched_foreign_loop";
 import * as m from "./sched_mem";
@@ -23,8 +24,10 @@ export const UNDER_A_TASK: i64 = -4;
  * Nothing runs, and a negative outcome says why, off the first thread (`OFF_FIRST`), outside a
  * run when none ran (`NO_RUN`; after one ended it is a late wake, and -1), or inside a
  * `runReady()` of the same run (`UNDER_A_TASK`: a loop entered by a task's own call, under its
- * poll).
+ * poll). Never inlined: velt_opt's module_state.rs finds the functions that may hand the module
+ * lock over by their calls of it (and of sched_foreign_loop.velt `beforeC`).
  */
+@noInline
 export function runReady(): i64 {
   const may = fl.mayTurn();
   if (may === 3) {

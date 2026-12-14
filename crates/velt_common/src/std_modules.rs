@@ -165,7 +165,6 @@ table! {
     lang_hooks_sched_foreign_loop_turn => "lang/hooks/sched_foreign_loop_turn",
     lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
-    lang_hooks_sched_module => "lang/hooks/sched_module",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
     lang_hooks_sched_node_handed => "lang/hooks/sched_node_handed",
     lang_hooks_sched_node_transfer => "lang/hooks/sched_node_transfer",

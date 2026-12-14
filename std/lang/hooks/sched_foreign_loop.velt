@@ -28,7 +28,13 @@
 // module's thread-local state; the relay reads `WAKE` and the request a wake names, counted in
 // `CALLS`, so that a run's end frees its request only after them.
 
-import { addressCall, addressCallWord, atomicSpinHint, stdUsed } from "velt/lang/intrinsics";
+import {
+  addressCall,
+  addressCallWord,
+  atomicSpinHint,
+  noInline,
+  stdUsed,
+} from "velt/lang/intrinsics";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as m from "./sched_mem";
@@ -122,7 +128,10 @@ export function away(w: usize): bool {
  * task's). It goes whenever it is held, not only when another thread waits for it: a waiter that
  * marks it contended just after such a look would find the loop waiting in C with it, the hang
  * again. Held and uncontended, it costs one store, and the next access takes it with one CAS.
+ * Never inlined: velt_opt's module_state.rs finds the functions that may hand the lock over by
+ * their calls of it (and of `runReady`), and caches no lookup of module state across one.
  */
+@noInline
 export function beforeC(): void {
   if (AWAY.load("relaxed") !== 0) {
     mod.handOver();
