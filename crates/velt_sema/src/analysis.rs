@@ -46,6 +46,8 @@ pub(crate) fn analyze(
         units::raised::apply(cx);
     }
     let entry = main_fn::check_main(cx, root, root_mod, opts.require_main);
+    // Shares lowering refuses, reported by a check too (#4882): the reachable code is known now.
+    timings::pass("lock_copies::check", || lock_copies::check(cx, entry));
     alias_expand::check_unused_aliases(cx);
     entry
 }
