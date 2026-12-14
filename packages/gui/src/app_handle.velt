@@ -1,0 +1,21 @@
+// gui (internal): `AppHandle`, what other tasks hold to end an app.
+
+import { firstThread } from "velt/task";
+import { Hosted } from "./route";
+
+/** What a task holds to end an app from any thread (`app.handle()`). */
+export class AppHandle {
+  #state: shared<Hosted>;
+
+  constructor(state: shared<Hosted>) {
+    this.#state = state;
+  }
+
+  /** Ends the app, as `App.quit()`, from any thread. */
+  quit(): void {
+    this.#state.quit.store(true);
+    // An empty task on the first thread: the executor wakes the loop for it (ForeignLoopWake),
+    // and the loop sees `quit` at that turn.
+    spawn(async () => {}, { on: firstThread });
+  }
+}
