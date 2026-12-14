@@ -1,0 +1,49 @@
+// `Object.freeze(x)` of an interface value nothing can write (sigx's async cell, #2554): every
+// field of the interfaces is readonly and no method writes one, so the frozen value is `x`
+// itself, as in Node. lang/errors/object_freeze_iface_written refuses it once a write can reach
+// an object of a type implementing the interface.
+const CELL: unique symbol = Symbol("cell");
+
+interface Base {
+  match(f: () => number): number;
+}
+interface Idle extends Base {
+  readonly state: "idle";
+  readonly value: null;
+}
+interface Ready extends Base {
+  readonly state: "ready";
+  readonly value: number;
+}
+type State = Idle | Ready;
+
+function isCell(v: unknown): boolean {
+  return !!v && (v as Record<symbol, unknown>)[CELL] === true;
+}
+
+const INERT: State = (() => {
+  const cell: State = {
+    state: "idle",
+    value: null,
+    match(f: () => number): number {
+      return f();
+    },
+  };
+  Object.defineProperty(cell, CELL, { value: true });
+  return Object.freeze(cell);
+})();
+
+function ready(n: number): State {
+  const r: Ready = {
+    state: "ready",
+    value: n,
+    match(f: () => number): number {
+      return f() + n;
+    },
+  };
+  return Object.freeze(r);
+}
+
+const r = ready(4);
+console.log(INERT.state, INERT.value, isCell(INERT), INERT.match(() => 2));
+console.log(r.state, r.value, isCell(r), r.match(() => 2));
