@@ -29,6 +29,10 @@ use super::unsafe_sites::{self, SiteKind};
 fn raw_std_type(module: &str, name: &str) -> bool {
     (module == std_module!(ffi_ptr) && name == "Ptr")
         || (module == std_module!(ffi_c_function) && name == "CFunction")
+        // A `PinnedBuffer`'s elements' address, as C takes it (#2187 step 6); the buffer itself,
+        // its views and `OwnedLease` are safe.
+        || (module == std_module!(ffi_lease) && name == "Lease")
+        || (module == std_module!(ffi_readonly_lease) && name == "ReadonlyLease")
 }
 
 /// std's raw decorators: `@export("c_name")` (velt/ffi) defines a C symbol, which could replace

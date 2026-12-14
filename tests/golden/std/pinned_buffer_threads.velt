@@ -1,0 +1,36 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A `PinnedBuffer`'s elements are used on one thread at a time (#2187 step 6): a view moved to a
+// task on another worker, while the buffer stays, stops when it is touched there (caught here
+// with `catchPanic`); a buffer moved to another worker alone (no view, no lease) is used there,
+// and back here once it returns. With one worker both tasks run on this thread and touch the
+// elements as usual.
+import { PinnedBuffer, PinnedView } from "velt/ffi";
+import { catchPanic, currentWorker, workerCount } from "velt/task";
+
+async function write(v: PinnedView<u8>): Promise<string> {
+  try {
+    await catchPanic(async () => {
+      v[0] = 9;
+    });
+    return "written";
+  } catch (e) {
+    return "stopped";
+  }
+}
+
+async function fill(buf: PinnedBuffer<u8>): Promise<PinnedBuffer<u8>> {
+  buf.view[2] = 3;
+  return buf;
+}
+
+async function main() {
+  const here: i64 = currentWorker();
+  const away: i64 = workerCount() > 1 ? (here == 0 ? 1 : 0) : here;
+  const buf = new PinnedBuffer<u8>(4);
+  const got = await spawn(write(buf.view), { worker: away });
+  console.log(got == (workerCount() > 1 ? "stopped" : "written"));
+  buf.view[1] = 2;
+  const back = await spawn(fill(buf), { worker: away });
+  console.log(back.view.toArray().slice(1));
+}

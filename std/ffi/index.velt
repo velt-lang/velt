@@ -62,3 +62,21 @@ export { readBytes, readCString, readUtf8 } from "velt/ffi/read";
 
 /** `@export("c_name")`: a top-level Velt function C calls by that name (#2203 step 5). */
 export { export } from "velt/ffi/export";
+
+/**
+ * `length` elements of `T` (a number type, `bool` or a C struct) that never move, lent to C
+ * functions past one call through leases (#2187 step 6).
+ */
+export { PinnedBuffer } from "velt/ffi/pinned_buffer";
+
+/** A `PinnedBuffer<T>`'s elements, read and written from Velt: `buf.view[i]`. */
+export { PinnedView } from "velt/ffi/pinned_view";
+
+/** A `PinnedBuffer<T>`'s elements lent to a C function taking `T *`: `buf.lend()`. */
+export { Lease } from "velt/ffi/lease";
+
+/** A `PinnedBuffer<T>`'s elements lent to a C function taking `const T *`: `buf.lendReadonly()`. */
+export { ReadonlyLease } from "velt/ffi/readonly_lease";
+
+/** A `PinnedBuffer<T>` lent to native code until `end()` gives it back: `lendOwned(buf)`. */
+export { OwnedLease, lendOwned } from "velt/ffi/owned_lease";
