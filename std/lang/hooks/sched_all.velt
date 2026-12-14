@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): `Promise.all` over an array under the executor in Velt (sched.velt,
-// #2649, #2944): `velt_rt_all`'s, `_with_drop`'s and `_or_reject`'s job (`schedAll`), a join
-// that polls only the children that woke.
+// #2649, #2944): `schedAll`, with or without a result drop and settling at the first rejection
+// or not, a join that polls only the children that woke.
 //
 // A join is a heap future (rt_abi_async.md §1, a unit result) and its children's records, in one
 // allocation. Lowering wraps it as it wrapped the runtime's (a boxed promise, which settles
@@ -106,7 +106,7 @@ export const DROPPED: usize = 2;
 export const HANDED: usize = 3;
 
 /**
- * `velt_rt_all*`'s job: a join over the `n` futures at `futs` (theirs now; the pointer array stays
+ * A join over the `n` futures at `futs` (theirs now; the pointer array stays
  * the caller's), each result of `size` bytes moved to `results + i * size`; `rdrop` drops one
  * (0: nothing to drop); `reject`: the first rejection settles it.
  */

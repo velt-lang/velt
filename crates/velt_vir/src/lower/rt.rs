@@ -1,11 +1,12 @@
-//! The runtime functions lowering calls (`docs/internals/contracts/rt_abi.md`) and their VIR
-//! signatures. M2 additions (hash, math, refcounts) and the M3/M4 functions (futures, tasks,
-//! atomics, mutex, string builder, JSON reader) are in `docs/internals/contracts/rt_abi_async.md`.
+//! What lowering calls outside the function it lowers by kind rather than by name: the allocator
+//! and the math functions, which are externs (`docs/internals/contracts/rt_abi.md`), and the jobs
+//! of the executor in Velt (std/lang/hooks/sched*.velt), which lowering does through its hooks
+//! (sched.rs) and which never become externs.
 
 use crate::math::MathOp;
 use crate::vir::Ty;
 
-/// A `velt_rt` function used by lowering.
+/// An extern lowering calls, or a job of the executor in Velt ([`Rt::is_sched`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rt {
     Alloc,
@@ -17,7 +18,8 @@ pub(super) enum Rt {
     Round,
     Trunc,
     FAbs,
-    // M3: futures and tasks (rt_abi_async.md §1, §2, §8, §9)
+    // The executor's jobs (sched.rs `sched_rt`).
+    /// What `console.log` shows of a promise: pending, fulfilled or rejected.
     FutPeek,
     /// The identity of a promise (`===`, keys; #1682).
     FutId,
@@ -25,15 +27,23 @@ pub(super) enum Rt {
     FutAlias,
     /// The holders shared meanwhile are a converted promise's views (#1682).
     FutViews,
+    /// A promise's state boxed on the heap.
     FutBox,
+    /// A boxed promise started now (eager promises).
     FutStart,
+    /// [`Rt::FutStart`], whose rejection nothing may handle yet.
     FutStartRejecting,
+    /// A started promise nobody awaits any more runs on alone.
     FutDetach,
+    /// A promise handed to another task.
     FutTransfer,
+    /// The started promises of a combinator's array are handled.
     FutsHandled,
     Race,
     RaceOk,
+    /// A stored `yieldNow()`.
     YieldNowFut,
+    /// The microtask step of `await`.
     AwaitTick,
     AwaitReady,
     Sleep,
@@ -44,11 +54,30 @@ pub(super) enum Rt {
     HostMain,
     /// The leaf of a host promise (async host functions).
     HostPromise,
+    /// The worker the next spawn runs on (`spawn(p, { worker })`).
     SpawnTarget,
 }
 
 impl Rt {
-    /// (symbol, params, ret, noreturn). `bool` is passed as VIR `Bool` (one byte, 0/1 — rt's `u8`).
+    /// Is this a job of the executor in Velt, which lowering calls a hook for (sched.rs) and
+    /// never an extern?
+    pub(super) fn is_sched(self) -> bool {
+        !matches!(
+            self,
+            Rt::Alloc
+                | Rt::Realloc
+                | Rt::Free
+                | Rt::Sqrt
+                | Rt::Floor
+                | Rt::Ceil
+                | Rt::Round
+                | Rt::Trunc
+                | Rt::FAbs
+        )
+    }
+
+    /// The extern's (symbol, params, ret, noreturn). `bool` is passed as VIR `Bool` (one byte,
+    /// 0/1).
     pub(super) fn sig(self) -> (&'static str, Vec<Ty>, Ty, bool) {
         use Ty::*;
         let math = |op: MathOp| {
@@ -65,38 +94,39 @@ impl Rt {
             Rt::Round => math(MathOp::Round),
             Rt::Trunc => math(MathOp::Trunc),
             Rt::FAbs => math(MathOp::Abs),
-            _ => self.sig_m3(),
+            job => crate::lower::ice(format_args!(
+                "{job:?} is the executor's job, done through its hooks: it has no extern"
+            )),
         }
     }
 
-    /// Signatures of the M3/M4 functions.
-    fn sig_m3(self) -> (&'static str, Vec<Ty>, Ty, bool) {
+    /// The VIR type of the result.
+    pub(super) fn ret(self) -> Ty {
         use Ty::*;
-        let f = |s, params, ret| (s, params, ret, false);
         match self {
-            Rt::FutPeek => f("velt_rt_fut_peek", vec![Ptr], U8),
-            Rt::FutId => f("velt_rt_fut_id", vec![Ptr], U64),
-            Rt::FutAlias => f("velt_rt_fut_alias", vec![Ptr, Ptr, Ptr], Unit),
-            Rt::FutViews => f("velt_rt_fut_views", vec![U8], Unit),
-            Rt::FutBox => f("velt_rt_fut_box", vec![Ptr, Ptr, Ptr, U64, U64], Ptr),
-            Rt::FutStart => f("velt_rt_fut_start", vec![Ptr, Ptr], Unit),
-            Rt::FutStartRejecting => f("velt_rt_fut_start_rejecting", vec![Ptr, Ptr], Unit),
-            Rt::FutDetach => f("velt_rt_fut_detach", vec![Ptr, Ptr], Unit),
-            Rt::FutTransfer => f("velt_rt_fut_transfer", vec![Ptr, Ptr], Unit),
-            Rt::FutsHandled => f("velt_rt_futs_handled", vec![Ptr, U64, Ptr], Unit),
-            Rt::Race => f("velt_rt_race", vec![Ptr, U64, U64], Ptr),
-            Rt::RaceOk => f("velt_rt_race_ok", vec![Ptr, U64, U64, Ptr], Ptr),
-            Rt::YieldNowFut => f("velt_rt_yield_now_fut", vec![], Ptr),
-            Rt::AwaitTick => f("velt_rt_await_tick", vec![Ptr], U64),
-            Rt::AwaitReady => f("velt_rt_await_ready", vec![U64, Ptr], U32),
-            Rt::Sleep => f("velt_rt_sleep", vec![I64], Ptr),
-            Rt::All => f("velt_rt_all", vec![Ptr, U64, U64, Ptr], Ptr),
-            Rt::AllWithDrop => f("velt_rt_all_with_drop", vec![Ptr, U64, U64, Ptr, Ptr], Ptr),
-            Rt::AllOrReject => f("velt_rt_all_or_reject", vec![Ptr, U64, U64, Ptr, Ptr], Ptr),
-            Rt::HostMain => f("velt_rt_host_main", vec![Ptr, Ptr, U64, U64, Ptr], Unit),
-            Rt::HostPromise => f("velt_rt_host_promise", vec![U32], Ptr),
-            Rt::SpawnTarget => f("velt_rt_spawn_target", vec![I64], Unit),
-            other => crate::lower::ice(format_args!("no signature for {other:?}")),
+            Rt::FutPeek => U8,
+            Rt::FutId => U64,
+            Rt::AwaitTick => U64,
+            Rt::AwaitReady => U32,
+            Rt::FutBox
+            | Rt::Race
+            | Rt::RaceOk
+            | Rt::YieldNowFut
+            | Rt::Sleep
+            | Rt::All
+            | Rt::AllWithDrop
+            | Rt::AllOrReject
+            | Rt::HostPromise => Ptr,
+            Rt::FutAlias
+            | Rt::FutViews
+            | Rt::FutStart
+            | Rt::FutStartRejecting
+            | Rt::FutDetach
+            | Rt::FutTransfer
+            | Rt::FutsHandled
+            | Rt::HostMain
+            | Rt::SpawnTarget => Unit,
+            _ => self.sig().2,
         }
     }
 }

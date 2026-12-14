@@ -8,7 +8,7 @@
 //!
 //! The wrapper stays lazy, so dropping it drops `inner` at once, like a `Promise.race` loser: a
 //! runtime leaf (a timer, a signal wait) is cancelled and a started promise keeps running. A
-//! wrapper used as a value starts `inner` instead (`velt_rt_fut_start`), so a widened call runs
+//! wrapper used as a value starts `inner` instead (`schedStart`), so a widened call runs
 //! when it is created. `inner` is marked handled while wrapped: a combinator that polled the
 //! wrapper, or handled it (`Promise.all` that settles on an earlier input before polling this
 //! one), and drops it handles the rejection, like JS. A wrapper dropped without either (a stored
@@ -61,7 +61,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The owned promise `fut` of type `from`, an operand's before a later one that awaits
     /// (all_early.rs `converted_early`), in a wrapper of promise type `to` that awaits a view of
     /// it: `fut` starts (reporting a rejection nobody claims, as a stored promise does) and is
-    /// shared, the wrapper taking a view (`velt_rt_fut_views`), whose take claims nothing, as
+    /// shared, the wrapper taking a view (`schedFutViews`), whose take claims nothing, as
     /// `PromiseSame`'s does (same.rs). A rejection nobody claimed by the checkpoint is the shared
     /// promise's to report (sched_share_watch.velt); the literal, the call or the combinator
     /// that takes the wrapper claims it (sched_share_alias.velt `claimed`). The wrapper stays

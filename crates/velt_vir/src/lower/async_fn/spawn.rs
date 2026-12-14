@@ -4,7 +4,7 @@
 //! passes the task copies. `spawn(c ? f(x) : g(y))` spawns the chosen call the same way, as
 //! `c ? spawn(f(x)) : spawn(g(y))` would (#270). Any other promise — a stored one, already
 //! started by this task — keeps running where it started, and its result is transferred where
-//! it is produced (`velt_rt_fut_transfer`, #160), so the task's join handle delivers nothing
+//! it is produced (`schedTransfer`, #160), so the task's join handle delivers nothing
 //! this task still references.
 
 use velt_sema::hir::{self, TyId, TyKind};
@@ -15,12 +15,12 @@ use crate::vir::{Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// `spawn(p)`: a direct compiled call or async closure literal starts from an inline initial
-    /// state (`velt_rt_spawn`); any other promise is a heap future (`velt_rt_spawn_fut`).
+    /// state (`schedSpawn`); any other promise is a heap future (`schedSpawnFut`).
     /// `detached`: the join handle is dropped at once (a `spawn(...)` statement), so the task's
     /// error is reported as uncaught. `handled`: the caller handles the task's error itself
     /// (`Intrinsic::SpawnHandled`), so a dropped handle drops it quietly. `worker`:
     /// `spawn(p, { worker })` pins the task to that worker (#211): evaluated after the task's
-    /// arguments, right before the runtime spawns it (`velt_rt_spawn_target`).
+    /// arguments, right before the executor spawns it (`schedPinned`).
     pub(in crate::lower) fn spawn(
         &mut self,
         p: &hir::Expr,

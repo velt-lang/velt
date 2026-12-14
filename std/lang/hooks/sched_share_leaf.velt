@@ -164,7 +164,7 @@ export function roleOf(f: usize): usize {
 }
 
 /**
- * `velt_rt_fut_peek` of leaf holder `f` (what `console.log` prints): its role's settled result,
+ * The peek (`schedPeek`) at leaf holder `f` (what `console.log` prints): its role's settled result,
  * copied into `f`'s slot for the formatter to read, claiming nothing; false while pending.
  */
 export function peek(f: usize): bool {

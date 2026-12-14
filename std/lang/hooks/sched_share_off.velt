@@ -46,7 +46,7 @@ export function isOffHolder(f: usize): bool {
   return poll === m.ld(l + link.L_HANDLE) || poll === m.ld(l + link.L_ORIG);
 }
 
-/** `velt_rt_fut_transfer` of `f`, a holder of the off-task hub, with transfer glue `glue`. */
+/** The hand-over of `f`, a holder of the off-task hub, with transfer glue `glue`. */
 @noInline
 export function offTransfer(f: usize, glue: usize): void {
   const l = SHARE_OFF_LINK.load("acquire") as usize;

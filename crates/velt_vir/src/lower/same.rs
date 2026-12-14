@@ -358,7 +358,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Identity of the promises at `a` and `b`: each holder of a shared promise is a pointer
-    /// of its own, so the runtime names the promise they hold (`velt_rt_fut_id`, #1682).
+    /// of its own, so the executor names the promise they hold (`schedFutId`, #1682).
     pub(super) fn promise_identity(&mut self, a: &Place, b: &Place) -> Operand {
         let (x, y) = (self.promise_id(a), self.promise_id(b));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x, y))
