@@ -2,12 +2,18 @@
 //! `generic_assertion`, #1304) whose value, at an instantiation, is of an object type that lacks
 //! a member of the target: `main as TMain & TSub` with `TMain` a `Factory` and `TSub` a
 //! `{ Item: Factory }` (#4947). TypeScript doesn't check the cast, and Node goes on with the
-//! member `undefined`; Velt's object types have fixed layouts, so the target is built from the
-//! value's members (any_object_fill.rs):
-//! - a plain object (a struct or object literal type) lacking only optional members: they are
-//!   absent, as in Node. The members are read through the value's own type (its glue), known
-//!   at the instantiation, so this holds in every program, whether or not it reads members of
-//!   an `any` (`Program::dyn_members`) elsewhere;
+//! same object, the member `undefined`. Velt's object types have fixed layouts, so the run-time
+//! conversion builds a new object of the target type from the value's members
+//! (any_object_fill.rs), which needs member slots in the program's `any` tables. At the
+//! instantiation the value's type is known, so:
+//! - a plain object (a struct or object literal type) or a class's object lacking only optional
+//!   members is built from its members through its own type's glue, and a getter of its class
+//!   by calling it (through the object's vtable where a class overrides it): the members it
+//!   lacks are absent, as in Node, in every program, whether or not it reads members of an
+//!   `any` (`Program::dyn_members`) elsewhere. The new object is a copy, so a write to it
+//!   wouldn't reach the value, where Node's one object would see it: a program that writes a
+//!   field of the target type anywhere (an assignment, or a write through `any`) gets an error
+//!   for such a cast instead ([`super::Cx::instance_diagnostics`]);
 //! - a required member lacking: the conversion could only stop the program with a `TypeError`
 //!   that no `catch` sees, so it is an error where the cast is written, labelled with the call
 //!   that made the instantiation (and, for an instance made in another generic function's
@@ -17,29 +23,93 @@
 //!
 //! A class's object is refused only for a required member that no field, getter or method of
 //! the class, of a class it extends or of a class extending it has (its object may be of a
-//! subclass). Lacking only optional members, it is built from its fields as a plain object is,
-//! unless one of the target's members is a getter or method of such a class: that one is
-//! converted at run time as before, which reads a getter's value where the program has member
-//! slots. `C & { m: number }` at an instantiation with `C` a class is `C` itself, so
-//! there the other parts of the written intersection are what is checked. An interface's
-//! object may be of any implementing type, so its casts stay checked at run time, as every cast
-//! in a program with proxies (where a value may be a view of an object with more members).
+//! subclass). `C & { m: number }` at an instantiation with `C` a class is `C` itself: that cast
+//! passes at run time, and only a read of `m` fails, so it is left to run time. A class member
+//! of the target's that is a method, or a generic, throwing or async getter, leaves the cast to
+//! run time too. An interface's object may be of any implementing type, so its casts stay
+//! checked at run time, as every cast in a program with proxies (where a value may be a view of
+//! an object with more members).
 //!
 //! This is found while lowering an instantiation, so `velt check`, which stops before lowering,
 //! doesn't report it; `velt build` and `velt run` do.
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
-use velt_sema::hir::{self, DefId, TyId, TyKind, TyOp};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
-use super::FnLower;
-use crate::vir::{Operand, Place, Rvalue};
+use super::glue::Glue;
+use super::{Cx, FnLower, Work};
+use crate::vir::{FuncId, Operand, Place, Rvalue};
+
+/// What lowering learns about instantiations for the errors only they show (module docs).
+#[derive(Default)]
+pub(super) struct InstanceFacts {
+    /// The `fn_sites` entry of the function being built: the user code that first requested it
+    /// (a generic function's instance: the call that made it), or `DUMMY`.
+    pub(super) site: Span,
+    /// Per function, the `site` of the function that first requested it: for an instance
+    /// requested in another instance, the call that made that one.
+    pub(super) outer_sites: FxHashMap<FuncId, Span>,
+    /// The `outer_sites` entry of the function being built, or `DUMMY`.
+    outer: Span,
+    /// The object types casts build by copy ([`CastLack::Fill`]), each with the error it is if
+    /// the program writes to an object of that type.
+    filled: Vec<(TyId, Diagnostic)>,
+    /// The object types whose fields the program assigns.
+    written: FxHashSet<TyId>,
+}
+
+impl InstanceFacts {
+    /// Building the function `fid`, first requested at `site`: the sites before, for `leave`.
+    pub(super) fn enter(&mut self, fid: FuncId, site: Span) -> (Span, Span) {
+        let outer = self.outer_sites.get(&fid).copied().unwrap_or_default();
+        let before = (self.site, self.outer);
+        (self.site, self.outer) = (site, outer);
+        before
+    }
+
+    pub(super) fn leave(&mut self, (site, outer): (Span, Span)) {
+        (self.site, self.outer) = (site, outer);
+    }
+}
+
+impl Cx<'_> {
+    /// The errors only instantiations show: `instance_errors`, and the casts built by copy whose
+    /// target type the program writes to (module docs): by a field assignment, or through
+    /// `any` (its write glue).
+    pub(super) fn instance_diagnostics(&self) -> Vec<Diagnostic> {
+        let mut out = self.instance_errors.clone();
+        for (t, d) in &self.inst.filled {
+            let glue = [Glue::AnySet, Glue::AnyTrySet, Glue::AnyDelete];
+            let written = self.inst.written.contains(t)
+                || glue
+                    .iter()
+                    .any(|g| self.work_map.contains_key(&Work::Glue(*g, *t)));
+            if written && !same_error(&out, d) {
+                out.push(d.clone());
+            }
+        }
+        out
+    }
+}
+
+/// Is `d` in `out` already: the same message at the same place?
+fn same_error(out: &[Diagnostic], d: &Diagnostic) -> bool {
+    let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
+    out.iter().any(|o| o.message == d.message && at(o) == at(d))
+}
+
+/// A getter the fill calls: its definition, and the vtable slot a call dispatches through when a
+/// class overrides it (`plain_getter`).
+pub(super) type Getter = (DefId, Option<u32>);
 
 /// What a cast at an instantiation does (module docs).
 pub(super) enum CastLack {
     /// Checked and converted at run time, as any cast.
     Runtime,
-    /// Built from the members of the value, of this type.
-    Fill(TyId),
+    /// Built from the members of the value, of this type; the target's members that are getters
+    /// of its class are read by calling them.
+    Fill(TyId, Vec<(String, Getter)>),
     /// An error: the member the value's type lacks.
     Refuse(String),
 }
@@ -49,15 +119,28 @@ impl FnLower<'_, '_> {
     /// (module docs). An error is reported here.
     pub(super) fn cast_lack(&mut self, a: &hir::Expr, written: TyId, ty: TyId) -> CastLack {
         let lack = self.cast_lack_of(a, written, ty);
-        if let CastLack::Refuse(missing) = &lack {
-            let hir::ExprKind::ToDyn { expr, .. } = &a.kind else {
-                return CastLack::Runtime;
-            };
-            let from = self.sub(expr.ty);
-            let missing = missing.clone();
-            self.report_cast_lack(from, &missing, a.span);
+        let hir::ExprKind::ToDyn { expr, .. } = &a.kind else {
+            return CastLack::Runtime;
+        };
+        let from = self.sub(expr.ty);
+        match &lack {
+            CastLack::Refuse(missing) => {
+                let missing = missing.clone();
+                self.report_cast_lack(from, &missing, a.span);
+            }
+            CastLack::Fill(..) => self.note_fill(from, ty, a.span),
+            CastLack::Runtime => {}
         }
         lack
+    }
+
+    /// An assignment to `place`: a field of an object type is written, which a cast that copies
+    /// into that type can't allow (module docs).
+    pub(super) fn note_object_write(&mut self, place: &hir::Expr) {
+        if let hir::ExprKind::Field { base, .. } = &place.kind {
+            let t = self.sub(base.ty);
+            self.cx.inst.written.insert(t);
+        }
     }
 
     fn cast_lack_of(&mut self, a: &hir::Expr, written: TyId, ty: TyId) -> CastLack {
@@ -74,7 +157,9 @@ impl FnLower<'_, '_> {
             return CastLack::Runtime;
         };
         if fd == td {
-            return self.class_cast_lack(fd, written);
+            // A class's own type: an intersection with a class is that class at an
+            // instantiation, and its run-time check passes (module docs).
+            return CastLack::Runtime;
         }
         let (f, t) = (self.cx.adt_def(fd), self.cx.adt_def(td));
         let plain = |a: &hir::AdtDef| matches!(a.kind, hir::AdtKind::Anon | hir::AdtKind::Struct);
@@ -105,15 +190,22 @@ impl FnLower<'_, '_> {
                 }
             }
             // Only optional members lacking, and none of the target's a getter or method: built
-            // from the fields (the glue reads a subclass's own through its class id). Else
-            // converted at run time, which reads a getter's value where the program has member
-            // slots.
-            let accessor = names.iter().any(|n| self.class_has(fd, n, false));
-            if missing.iter().all(|(_, optional)| *optional)
-                && !accessor
-                && self.object_fills(ty, true)
-            {
-                return CastLack::Fill(from);
+            // from the fields (the glue reads a subclass's own through its class id) and the
+            // getters, called. A method, or a getter some class overrides, setter-only, generic or
+            // throwing, is left to the run-time conversion, which reads it where the program has
+            // member slots.
+            let mut getters = vec![];
+            for n in &names {
+                if !self.class_has(fd, n, false) {
+                    continue;
+                }
+                match self.plain_getter(fd, n) {
+                    Some(g) => getters.push((n.clone(), g)),
+                    None => return CastLack::Runtime,
+                }
+            }
+            if missing.iter().all(|(_, optional)| *optional) && self.object_fills(ty, true) {
+                return CastLack::Fill(from, getters);
             }
             return CastLack::Runtime;
         }
@@ -122,46 +214,12 @@ impl FnLower<'_, '_> {
         }
         let function = self.cx.is_function_object(from) || self.cx.is_function_object(ty);
         if !function && self.object_fills(ty, true) {
-            return CastLack::Fill(from);
+            return CastLack::Fill(from, vec![]);
         }
         if self.cx.hir.dyn_members.is_some() && !self.cx.is_function_object(from) {
             return CastLack::Runtime;
         }
         CastLack::Refuse(missing[0].0.clone())
-    }
-
-    /// A cast to `A & B` whose instantiation is the class `d` itself: an intersection with a class
-    /// is that class (`new C() as C & { m: number }`), so the other parts' members are not in
-    /// the target. A required one that `d` doesn't have (`class_has`) can only be `undefined`
-    /// where the program reads it as present: refused (module docs).
-    fn class_cast_lack(&mut self, d: DefId, written: TyId) -> CastLack {
-        let TyKind::Op(TyOp::Intersect, parts) = self.cx.kind(written) else {
-            return CastLack::Runtime;
-        };
-        let c = self.cx.adt_def(d);
-        if c.kind != hir::AdtKind::Class || c.c_type {
-            return CastLack::Runtime;
-        }
-        for part in parts {
-            let pt = self.sub(part);
-            let Some((pd, _)) = self.plain_adt(pt).filter(|(pd, _)| *pd != d) else {
-                continue;
-            };
-            let p = self.cx.adt_def(pd);
-            if !matches!(p.kind, hir::AdtKind::Anon | hir::AdtKind::Struct) {
-                continue;
-            }
-            let required: Vec<String> = (p.fields.iter())
-                .filter(|m| !m.name.starts_with('#') && !(m.optional || m.cell))
-                .map(|m| m.name.clone())
-                .collect();
-            for name in required {
-                if !self.class_has(d, &name, true) {
-                    return CastLack::Refuse(name);
-                }
-            }
-        }
-        CastLack::Runtime
     }
 
     /// Can an object of the class `d` have a member `name`: a field (when `fields`), getter or
@@ -199,36 +257,113 @@ impl FnLower<'_, '_> {
         false
     }
 
+    /// The getter `name` of the class `d`, its own or a base class's, when the fill can call it:
+    /// the class isn't generic or proxiable, no getter of the name in its family throws or is
+    /// async, and no method has the name (a setter of it is no obstacle). With the vtable slot
+    /// when a class overrides it, which a call dispatches through.
+    fn plain_getter(&mut self, d: DefId, name: &str) -> Option<(DefId, Option<u32>)> {
+        let c = self.cx.adt_def(d);
+        let set = c.accessors.iter().find(|a| a.name == name && a.get)?.set;
+        if c.generics != 0 {
+            return None;
+        }
+        let vtable = c.vtable.clone();
+        let cls = self.cx.intern(TyKind::Adt(d, vec![]));
+        if self.cx.proxiable(cls) {
+            return None;
+        }
+        let mut chain = vec![];
+        for i in 0..self.cx.hir.defs.len() {
+            let s = DefId(i as u32);
+            let hir::Def::Fn(f) = self.cx.hir.def(s) else {
+                continue;
+            };
+            let short = f.name.rsplit('.').next().unwrap_or_default();
+            if short.trim_start_matches("get ").trim_start_matches("set ") != name {
+                continue;
+            }
+            let (Some(t), params) = (f.self_ty, f.params.len()) else {
+                continue;
+            };
+            let TyKind::Adt(owner, _) = self.cx.kind(t) else {
+                continue;
+            };
+            let base = owner == d || self.cx.extends(d, owner);
+            if !base && !self.cx.extends(owner, d) {
+                continue;
+            }
+            if set && params == 2 {
+                continue;
+            }
+            let f = self.cx.fn_def(s);
+            if params != 1 || f.is_async || f.is_generator || self.cx.fn_throws(f, &[]).is_some() {
+                return None;
+            }
+            if base {
+                chain.push(s);
+            }
+        }
+        if let Some(slot) = vtable.iter().position(|m| chain.contains(m)) {
+            return Some((vtable[slot], Some(slot as u32)));
+        }
+        match chain[..] {
+            [def] => Some((def, None)),
+            _ => None,
+        }
+    }
+
     /// The error for a cast of a value of type `from` to a type with the member `missing`, at
     /// `span`, labelled with the call that made the instantiation.
     fn report_cast_lack(&mut self, from: TyId, missing: &str, span: Span) {
         let fname = self.any_target_name(from);
-        let mut d = Diagnostic::error(
+        let d = Diagnostic::error(
             format!("cannot cast a value of type `{fname}` to a type with a member `{missing}`, which `{fname}` doesn't have"),
             span,
         );
-        let site = self.cx.inst_site;
-        if site != Span::DUMMY && site != span {
-            d = d.with_label(site, format!("the value is a `{fname}` at this call"));
-            // Made in another generic function's instance: the call that made that one.
-            let outer = self.cx.outer_site;
-            if outer != Span::DUMMY && outer != site {
-                d = d.with_label(outer, "in the instance this call made");
-            }
-        }
-        let d = d.with_note("in this generic function the cast is checked when the program runs; at this instantiation the value's type lacks the member, so the check could only fail (TypeScript doesn't check a cast, and leaves the member `undefined`)");
-        let seen = (self.cx.instance_errors.iter()).any(|o| {
-            o.message == d.message
-                && o.labels.first().map(|l| l.span) == d.labels.first().map(|l| l.span)
-        });
-        if !seen {
+        let d = self.at_instance(d, &fname, span)
+            .with_note("in this generic function the cast is checked when the program runs; at this instantiation the value's type lacks the member, so the check could only fail (TypeScript doesn't check a cast, and leaves the member `undefined`)");
+        if !same_error(&self.cx.instance_errors, &d) {
             self.cx.instance_errors.push(d);
         }
     }
 
+    /// A cast at `span` of a value of type `from` built by copy into an object of type `ty`
+    /// ([`CastLack::Fill`]): the error it is if the program writes to such objects
+    /// ([`Cx::instance_diagnostics`]).
+    fn note_fill(&mut self, from: TyId, ty: TyId, span: Span) {
+        let (fname, tname) = (self.any_target_name(from), self.any_target_name(ty));
+        let d = Diagnostic::error(
+            format!("cannot cast a value of type `{fname}` to `{tname}`, whose objects this program writes to"),
+            span,
+        );
+        let d = self.at_instance(d, &fname, span)
+            .with_note("at this instantiation the cast makes a new object from the value's members, so a write to it wouldn't reach the value, where in TypeScript the two are one object; cast to a type the value has, or copy it explicitly (`{ ...v }`)");
+        self.cx.inst.filled.push((ty, d));
+    }
+
+    /// `d`, at `span` in a generic function, labelled with the call that made the instantiation
+    /// (the value a `fname` there), and for an instance made in another generic function's
+    /// instance, with the call that made that one.
+    fn at_instance(&self, mut d: Diagnostic, fname: &str, span: Span) -> Diagnostic {
+        let site = self.cx.inst.site;
+        if site != Span::DUMMY && site != span {
+            d = d.with_label(site, format!("the value is a `{fname}` at this call"));
+            let outer = self.cx.inst.outer;
+            if outer != Span::DUMMY && outer != site {
+                d = d.with_label(outer, "in the instance this call made");
+            }
+        }
+        d
+    }
+
     /// `AnyTo(a)` to `ty` where `a` boxes a value of type `src` ([`CastLack::Fill`]): the target
     /// built from the value's members.
-    pub(super) fn any_to_filled(&mut self, a: &hir::Expr, src: TyId, ty: TyId) -> Operand {
+    pub(super) fn any_to_filled(
+        &mut self,
+        a: &hir::Expr,
+        (src, getters): (TyId, &[(String, Getter)]),
+        ty: TyId,
+    ) -> Operand {
         let from = self.sub(a.ty);
         let v = self.consume(a);
         let vt = self.cx.ty(ty);
@@ -239,7 +374,7 @@ impl FnLower<'_, '_> {
         let p = Place::local(self.copy_to_temp(v, fvt));
         let out = Place::local(self.temp(vt));
         let done = self.new_block();
-        self.any_object_fill(&p, (from, Some(src)), ty, &out, done);
+        self.any_object_fill(&p, (from, Some((src, getters))), ty, &out, done);
         // Not an object (a value of `src` always is one): converted at run time, as before.
         let r = self.any_unbox(&p, from, ty);
         self.assign(out.clone(), Rvalue::Use(r));

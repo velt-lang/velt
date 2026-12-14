@@ -1,0 +1,2 @@
+cannot cast a value of type `{ n: number }` to `{ n: number; tag?: string }`, whose objects this program writes to
+velt:11:11: the value is a `{ n: number }` at this call

@@ -525,14 +525,8 @@ struct Cx<'h> {
     user_site: velt_common::Span,
     /// Per function, the `user_site` that first requested it.
     fn_sites: rustc_hash::FxHashMap<FuncId, velt_common::Span>,
-    /// The `fn_sites` entry of the function being built: the user code that first requested it
-    /// (a generic function's instance: the call that made it), or `DUMMY`.
-    inst_site: velt_common::Span,
-    /// Per function, the `inst_site` of the function that first requested it: for an instance
-    /// requested in another instance, the call that made that one.
-    outer_sites: rustc_hash::FxHashMap<FuncId, velt_common::Span>,
-    /// The `outer_sites` entry of the function being built, or `DUMMY`.
-    outer_site: velt_common::Span,
+    /// What instantiations show for the casts in generic code (any_cast_lacks.rs).
+    inst: any_cast_lacks::InstanceFacts,
     /// The first `user_site` that shared each type, or borrowed it through a container
     /// (boxing `note_share`, `note_projection`): where a counted `Atomic` is reported.
     share_sites: rustc_hash::FxHashMap<TyId, velt_common::Span>,

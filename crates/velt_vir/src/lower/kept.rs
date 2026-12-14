@@ -301,7 +301,7 @@ impl Cx<'_> {
             self.atomic_copy_diagnostics(),
             self.unavailable_diagnostics(),
             self.unreduced_diagnostics(),
-            self.instance_errors.clone(),
+            self.instance_diagnostics(),
         ];
         if let Some(d) = diags.iter().flatten().next() {
             return Err(format!("lowering reports: {}", d.message));
