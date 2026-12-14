@@ -151,7 +151,7 @@ pub(crate) fn emit_unit_capped(
         program,
         unit_defines_main(program, unit),
     ));
-    let eh_definitions = crate::eh::definitions(program, target);
+    let eh_definitions = crate::eh::definitions(program, target, personality_of(program, unit));
     out.push_str(&eh_definitions);
     for i in by_symbol(program, unit.declares.iter().copied()) {
         out.push_str(&function_declaration(program, i)?);
@@ -321,6 +321,22 @@ fn unit_defines_main(program: &vir::Program, unit: &Unit) -> bool {
         .position(|f| f.symbol == "velt_main")
         .unwrap_or(0);
     unit.defines.contains(&main) || program.funcs.is_empty()
+}
+
+/// Where `unit` gets the exceptions' personality ([`crate::eh::Personality`]): the unit that
+/// defines `velt_main` defines it, the others declare it; an object that only imports
+/// `velt_main` (a prebuilt std object) has a copy in each unit.
+fn personality_of(program: &vir::Program, unit: &Unit) -> crate::eh::Personality {
+    use crate::eh::Personality;
+    let imported =
+        (program.funcs.iter()).any(|f| f.symbol == "velt_main" && f.linkage == Linkage::Import);
+    if imported {
+        Personality::Copy
+    } else if unit_defines_main(program, unit) {
+        Personality::Define
+    } else {
+        Personality::Declare
+    }
 }
 
 /// Does `unit` write the custom section of the host functions ([`host_manifest`])? The unit that
