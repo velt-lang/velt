@@ -118,15 +118,19 @@ describe("self-update", () => {
   });
 
   it("sweeps staged launchers once they are old", async () => {
-    if (platform() == "win32") {
-      // `touch` sets the time.
-      return;
-    }
     const releases = await Releases.of([]);
     const m = await Machine.with(releases);
     const old = put(m.root, "bin/.velt-new-1", "half");
     const fresh = put(m.root, "bin/.velt-new-2", "new");
-    expect(execSync("touch", ["-t", "202601010000", old]).ok).toBe(true);
+    const aged =
+      platform() == "win32"
+        ? execSync("powershell", [
+          "-NoProfile",
+          "-Command",
+          `(Get-Item -Force -LiteralPath '${old}').LastWriteTime = [datetime]'2026-01-01'`,
+        ])
+        : execSync("touch", ["-t", "202601010000", old]);
+    expect(aged.ok).toBe(true);
     await m.ok(m.work, ["toolchain", "--version"]);
     expect(existsSync(old)).toBe(false);
     expect(existsSync(fresh)).toBe(true);

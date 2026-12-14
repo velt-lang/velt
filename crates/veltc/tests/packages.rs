@@ -373,9 +373,14 @@ package_tests! {
     sqlite_7 = "sqlite" in 7 of 8,
     #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
     sqlite_8 = "sqlite" in 8 of 8,
-    velt_cli = "velt-cli",
+    // Like vpm's, its files together come near the limit on a busy Windows machine.
+    velt_cli_1 = "velt-cli" in 1 of 3,
+    velt_cli_2 = "velt-cli" in 2 of 3,
+    velt_cli_3 = "velt-cli" in 3 of 3,
     velt_launcher = "velt-launcher",
-    vpm = "vpm",
+    vpm_1 = "vpm" in 1 of 3,
+    vpm_2 = "vpm" in 2 of 3,
+    vpm_3 = "vpm" in 3 of 3,
     web = "web",
 }
 
