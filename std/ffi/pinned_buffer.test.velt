@@ -80,27 +80,30 @@ describe("velt/ffi PinnedBuffer", () => {
     expect(a.view.toArray()).toEqual([2.5, 2.5, 2.5]);
   });
 
-  it("is used on one thread: a view elsewhere stops, a buffer moved alone moves its home", async () => {
-    const buf = new PinnedBuffer<u8>(4);
-    const v = buf.view;
-    // The block as another thread's: its home word (pinned_block.velt) set to a token no thread has.
-    // SAFETY: a live block's header, 40 bytes before its elements.
-    const b = Ptr.addressOf<u8>(unsafe { buf.lend() }.ptr) - 40;
-    // SAFETY: as above; the home word is changed only atomically.
-    unsafe {
-      addressAtomicStore<u64>(b + 32, 0xffffffffffffffff, "relaxed");
-    }
-    let stopped = "";
-    try {
-      await catchPanic(async () => v[0]);
-    } catch (e) {
-      stopped = e.message;
-    }
-    expect(stopped.includes("used on another thread than its views'")).toBe(true);
-    // With the view gone the buffer is the block's only holder: this thread becomes its home.
-    v[Symbol.dispose]();
-    expect(buf.view[0]).toBe(0);
-    // SAFETY: as above.
-    expect(unsafe { addressAtomicLoad<u64>(b + 32, "relaxed") } != 0xffffffffffffffff).toBe(true);
-  });
+  it(
+    "is used on one thread: a view elsewhere stops, a buffer moved alone moves its home",
+    async () => {
+      const buf = new PinnedBuffer<u8>(4);
+      const v = buf.view;
+      // The block as another thread's: its home word (pinned_block.velt) set to a token no thread has.
+      // SAFETY: a live block's header, 40 bytes before its elements.
+      const b = Ptr.addressOf<u8>(unsafe { buf.lend() }.ptr) - 40;
+      // SAFETY: as above; the home word is changed only atomically.
+      unsafe {
+        addressAtomicStore<u64>(b + 32, 0xffffffffffffffff, "relaxed");
+      }
+      let stopped = "";
+      try {
+        await catchPanic(async () => v[0]);
+      } catch (e) {
+        stopped = e.message;
+      }
+      expect(stopped.includes("used on another thread than its views'")).toBe(true);
+      // With the view gone the buffer is the block's only holder: this thread becomes its home.
+      v[Symbol.dispose]();
+      expect(buf.view[0]).toBe(0);
+      // SAFETY: as above.
+      expect(unsafe { addressAtomicLoad<u64>(b + 32, "relaxed") } != 0xffffffffffffffff).toBe(true);
+    },
+  );
 });

@@ -376,7 +376,10 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
     }
     for (span, captured) in &w.closures {
         if let Some(l) = captured.iter().find(|l| lease_vars.contains(l)) {
-            errors.push(escaping(*span, &format!("`{}` holds a lease: it", name(*l))));
+            errors.push(escaping(
+                *span,
+                &format!("`{}` holds a lease: it", name(*l)),
+            ));
         }
     }
     for lent in &w.lends {
