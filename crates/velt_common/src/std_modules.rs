@@ -252,6 +252,9 @@ table! {
     ffi_ptr => "ffi/ptr",
     ffi_c_function => "ffi/c_function",
     ffi_native_callback => "ffi/native_callback",
+    /// `NativeHandle<T>` and `HandleClosed` (#2187 step 6).
+    ffi_native_handle => "ffi/native_handle",
+    ffi_handle_closed => "ffi/handle_closed",
     /// `declare c async`: a C call on its library's pool (#2187 step 6).
     ffi_native_call => "ffi/native_call",
     ffi_callback_context => "ffi/callback_context",

@@ -102,6 +102,7 @@ mod env_globals;
 mod generic_dynamic;
 mod identity_eq;
 mod native_callback;
+mod native_handle_args;
 mod overload_sets;
 mod proxy_getters;
 mod static_call;
@@ -327,6 +328,7 @@ pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{callable_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
+pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
 
 impl FnCx<'_, '_> {

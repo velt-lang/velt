@@ -427,7 +427,7 @@ impl FnCx<'_, '_> {
         self.explicit_type_args(&mut slots, n, type_args, (&c.defaults, &c.params), span);
         self.std_callback_arg(d, args);
         self.system_args = self.cx.fn_info(d).has_buffer_params();
-        self.c_args = self.cx.fn_info(d).c.is_some();
+        self.c_args = self.c_call_of(d);
         self.guard_async_defaults = self.async_fn(d);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.void_task = None;

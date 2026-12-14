@@ -20,6 +20,15 @@ export { CFunction } from "velt/ffi/c_function";
 export { NativeCallback } from "velt/ffi/native_callback";
 export type { NativeCallbackOptions } from "velt/ffi/native_callback";
 
+/**
+ * A native object's pointer and its release, which runs exactly once, after the last call that
+ * uses the pointer (#2187 step 6): pass it where a C function takes a `Ptr<T>`.
+ */
+export { NativeHandle } from "velt/ffi/native_handle";
+
+/** Thrown by a use of a closed `NativeHandle`. */
+export { HandleClosed } from "velt/ffi/handle_closed";
+
 /** The user data (`void *`) a C API passes back to a callback: a `NativeCallback`'s `context`. */
 export type { CallbackContext } from "velt/ffi/callback_context";
 
