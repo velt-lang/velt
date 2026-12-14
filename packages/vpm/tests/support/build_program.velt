@@ -57,8 +57,13 @@ export async function buildProgram(pkg: string, source: string, name: string): P
   const lock = await FileLock.take(join(dir, ".lock"));
   try {
     const args = ["build", join(home, source), "-o", exe];
-    // The compiler alone: these packages need nothing but directories.
-    const env = new Map([["VELT_CLI", ""]]);
+    // The compiler alone: these packages need nothing but directories. Without the mark `velt test`
+    // gives each file's process, which a build's stamp would count: the build is then the same in
+    // every file, and up to date after the first.
+    const env = new Map([
+      ["VELT_CLI", ""],
+      ["VELT_TEST_MARK", ""],
+    ]);
     const done = execSync(testCompiler(), args, { cwd: home, env });
     if (!done.ok) {
       throw new Error(`building ${source} failed:\n${done.stdout}${done.stderr}`);
