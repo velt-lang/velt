@@ -1,0 +1,18 @@
+1
+caught e1 n
+typed 3
+typed caught e2 p2
+gaps 2
+null row
+gaps caught e1 g1
+gaps caught e2 g2
+1
+caught e1 o
+ok 20
+bad caught e2 named
+caught e2 passed
+6
+6
+caught e2 async row
+5
+caught e1 async field

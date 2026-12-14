@@ -116,6 +116,7 @@ impl FnCx<'_, '_> {
             None if self.promise_fn(elem) => self.common_fn_rejection(elems, &mut out, elem),
             None if self.never_result_fn(elem) => self.never_fn_elem(elems, &mut out, elem),
             None if self.is_fn_elem(elem) => self.common_fn_rejection(elems, &mut out, elem),
+            None if self.fn_container(elem) => self.common_fn_container(elems, &mut out, elem),
             _ => elem,
         };
         if exp_elem.is_none() && !self.is_fn_elem(elem) {

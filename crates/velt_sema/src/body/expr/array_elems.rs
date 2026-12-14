@@ -21,7 +21,8 @@ impl FnCx<'_, '_> {
         // Promises, and containers of them, join their elements' errors and nullability place
         // by place (`common_rejection`); checked against the first one's type here, a later
         // `[ok, Promise.reject(e)]` row would no longer be a tuple.
-        let promises = self.promise_elems(first);
+        // Containers of functions join the same way (`common_fn_container`).
+        let promises = self.promise_elems(first) || self.fn_container(first);
         let t = &self.cx.ty;
         if t.opt_payload(first).is_some() || t.is_bottom(first) || promises || elems.len() < 2 {
             return first;
