@@ -1,0 +1,18 @@
+// The only files a bundle may hold: `native.json`, and files directly in `shared/` and `static/`.
+
+import { packArchive } from "registry-core";
+import { describe, expect, it } from "velt/test";
+import { openBundleArchive } from "../../src/native/bundle";
+import { thrown } from "../registry/_packages";
+import { bundle, LINUX } from "./_bundles";
+
+describe("a bundle with another file", () => {
+  it("is refused by that file's name", () => {
+    const id = { name: "db", version: "1.0.0", target: LINUX };
+    for (const path of ["shared/a/b", "static/a/b", "src/x.velt", "shared", "package.velt"]) {
+      const archive = packArchive([...bundle(LINUX, ""), { path, bytes: [] }]);
+      const said = thrown(() => openBundleArchive(archive, "x", id, "there"));
+      expect(said).toContain(`\`${path}\``);
+    }
+  });
+});
