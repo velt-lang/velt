@@ -34,20 +34,28 @@ fn rustc() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("rustc"))
 }
 
-/// What the bundle's key adds for crates: the versions of cargo and rustc that build them.
-pub(super) fn tool_versions() -> Result<String, String> {
+/// What the bundle's key adds for the crate at `dir`: the versions of cargo and rustc that build
+/// it, asked in its directory as the build runs them, where rustup honours the crate's
+/// `rust-toolchain.toml`.
+pub(super) fn tool_versions(dir: &Path) -> Result<String, String> {
     let mut out = String::new();
-    for (tool, arg) in [(cargo(), "-V"), (rustc(), "-vV")] {
-        let o = Command::new(tool)
-            .arg(arg)
-            .output()
-            .map_err(|e| no_cargo(&e.to_string()))?;
+    for mut c in version_commands(dir) {
+        let o = c.output().map_err(|e| no_cargo(&e.to_string()))?;
         if !o.status.success() {
             return Err(no_cargo(String::from_utf8_lossy(&o.stderr).trim()));
         }
         out.push_str(&String::from_utf8_lossy(&o.stdout));
     }
     Ok(out)
+}
+
+/// `cargo -V` and `rustc -vV`, run in `dir`.
+fn version_commands(dir: &Path) -> [Command; 2] {
+    [(cargo(), "-V"), (rustc(), "-vV")].map(|(tool, arg)| {
+        let mut c = Command::new(tool);
+        c.arg(arg).current_dir(dir);
+        c
+    })
 }
 
 fn no_cargo(why: &str) -> String {
@@ -245,7 +253,10 @@ fn import_library(dll: &Path, import: &Path, zig: &Tool, target: &str) -> Result
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     // A variable's export (a `#[no_mangle] static`) is imported through a pointer: `DATA`. It is
-    // the export whose address is in no section of code.
+    // the export whose address is in no section of code. A program reads it through
+    // `__imp_<name>`, which the import library has either way; `DATA` leaves out the thunk, so a
+    // reference to the bare symbol is a link error rather than a read of code, as in the import
+    // libraries lld writes for C `sources`.
     let code: Vec<(u64, u64)> = file
         .sections()
         .filter(|s| s.kind() == object::SectionKind::Text)
@@ -307,6 +318,15 @@ mod tests {
             ]
         );
         assert!(link_args("x86_64-pc-windows-msvc", "velt_c_p__md.dll").is_empty());
+    }
+
+    /// The versions are asked where the crate is built, so its `rust-toolchain.toml` picks them.
+    #[test]
+    fn the_tool_versions_are_asked_in_the_crate_s_directory() {
+        let dir = Path::new("native/md");
+        for c in version_commands(dir) {
+            assert_eq!(c.get_current_dir(), Some(dir), "{c:?}");
+        }
     }
 
     /// The root crate's files, from the artifact with a `cdylib`; a path dependency outside
