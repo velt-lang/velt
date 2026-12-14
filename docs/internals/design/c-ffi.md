@@ -614,6 +614,97 @@ export function each(n: i32, each: (i: i32) => void): void {
   calls run on C's thread.
 - `NativeCallback` and `CallbackContext` are raw native API, as `Ptr` is.
 
+### Async calls: `declare c async`
+
+```ts
+declare c("llama") async function llama_decode(ctx: Ptr<llama_context>, batch: Ptr<llama_batch>): i32;
+
+// SAFETY: the context and batch outlive the call: this binding awaits it before freeing either.
+const status = await unsafe { llama_decode(this.#ctx, batch) };
+```
+
+A C function that blocks (hundreds of milliseconds of inference, a database's synchronous API)
+is declared `async`: it declares what C returns, and its calls return a promise of it, run on a
+thread of the library's own pool so the executor's threads never wait. Calls stay `unsafe`.
+
+- **What crosses** is what can be moved into a call that outlives the caller's statement:
+  numbers, `bool`, `Ptr<T>` (and `| null`), C structs by value and `CString`. What is borrowed
+  for a synchronous call is an error naming the parameter: `StrBytes` (`an async call takes a
+  CString`), arrays, `Out`, `Ref`, and C's `...`. So is `errno: true` (the pool thread's `errno`
+  is gone when the promise settles: the call returns its error). A `CString` is moved in, or
+  copied where the caller uses it again; the call drops it on the pool's thread when C is done.
+- **One pool per library** (std/ffi/native_pool.velt), apart from the executor's blocking pool,
+  so a library's long calls never hold up file I/O: at most `VELT_NATIVE_THREADS_<LIB>` threads
+  (the library's name in capitals, other characters `_`; unset, 0 or not a number: the cores
+  this process may use). Threads start on demand and end after 10 s idle; calls past the limit
+  wait in order, and no thread starts past it.
+- **Like a request of Node's thread pool**: a queued or running call keeps the process alive,
+  and a started call runs to its end when nothing awaits it any more (a `Promise.race` loser, a
+  `timeout`), its result dropped. A call whose task the runtime drops while it waits in the queue
+  leaves the queue unrun, dropping what it holds.
+- **How it compiles**: sema writes the declaration as two (`collect/c_async.rs`): the C import,
+  synchronous, under a name no source can spell, and `unsafe function f(a: A): Promise<R> {
+  return nativeCall("lib", () => <import>(a)); }`, where `nativeCall` (std/ffi/native_call.velt)
+  queues the closure on the pool and returns the promise its result settles; the parser imports
+  it into a module that declares an async C function. Nothing else changes for a program without
+  one.
+
+### Completions: `Completion<R>` and velt.h
+
+```ts
+declare c("pg") async function pg_query(conn: Ptr<pg_conn>, sql: CString, done: Completion<PgRows>): void;
+
+// SAFETY: `conn` outlives the call: the binding closes it only after every query settled.
+const rows = await unsafe { pg_query(this.#conn, new CString(sql)) };
+```
+
+A non-blocking C function takes a completion as its last parameter and returns at once; native
+code completes the call later, from any thread, through the toolchain's `velt.h`
+(std/ffi/include/velt.h): `velt_complete(done, &result)`, `velt_fail(done, code, message, len)`
+(the promise rejects with an `IoError`), `velt_cancelled(done)` and `velt_alloc(done, size,
+align)`. Velt calls it without the completion: `pg_query(conn, sql)` is a `Promise<PgRows>`
+that rejects with an `IoError`. Calls are `unsafe`.
+
+- **What `R` is**: what a C function returns (a number, `bool`, `Ptr<T>`, a C struct), `void`,
+  or an owned `u8[]` or `string`, written so: native code fills a `VeltBytes { data, len, cap }`
+  whose block came from `velt_alloc(done, cap, 1)`; the bytes are copied into the result once
+  (a string's checked as UTF-8: invalid text rejects the promise with `EILSEQ`) and the block
+  freed. The declaration returns `void`, and a `Completion<R>` anywhere but the last parameter
+  of an async C function is an error, as is an `R` that can't cross or `string` written through
+  an alias.
+- **Exactly once**: a second `velt_complete` or `velt_fail` stops the program naming the C
+  function (``velt_complete: the completion of `pg_query` was completed already``), never a write
+  into a call that is over. A completion is a block that is never freed: one whose call is over
+  goes back to a free list, reused after 64 others with its generation counted up. The pointer C
+  holds names the generation modulo 2^19: its low 3 bits pick one of eight words of the block
+  that hold the table's address, and 16 bits above its 48-bit address hold the rest (velt.h masks
+  them off). So a completion completed again after its block was reused still names its call
+  until the block was reused 2^19 times: at least 65 * 2^19 (34 million) later calls; on a 32-bit
+  target, which has no bits above the address, 8 * 65. Past that bound a second completion
+  completes another call of the program.
+- **What the call holds** (its arguments, a `CString`) is kept until C completes it, whatever
+  happens to the waiting task; a pending completion keeps the process alive, as a call on the
+  library's pool does. A task that goes away first (cancelled: an HTTP request whose client
+  left) leaves the call: `velt_cancelled` then says so, and the result that comes later is
+  dropped (an owned block freed). A `Promise.race` loser still runs, as any started promise does.
+- **velt.h's functions are inline**, calls through a table the completion points at (as JNI's
+  `env` or N-API's): a library linked as a DLL (every Windows build) or loaded by `velt dev`
+  reaches them as a static one does, with no symbol to resolve. The table is versioned: its first
+  word is the program's `VELT_H_VERSION`, entries are only ever appended, and a function a later
+  version adds checks the version before calling its entry, so a library built against an older
+  velt.h works with any later Velt. The table's functions are
+  `@export`ed Velt functions in std (std/ffi/velt_h.velt, under velt.h's names, which only std
+  may export) and the completions' blocks are std's (std/ffi/completion_table.velt): no runtime
+  code. `<velt.h>` is on the include path of a package's C sources (their build's key covers it)
+  and of the header check, which compares a `Completion<R>` parameter with `VeltCompletion *`.
+- **How it compiles**: sema writes the declaration as two, as for a pool call
+  (`collect/c_async.rs`): the C import, synchronous, under a hidden name, and `unsafe function
+  f(a: A): CompletionPromise<R> { return nativeComplete<R>("f", <owned>, (done: Completion<R>) =>
+  <import>(a, done)); }`; std's `nativeComplete` (std/ffi/native_complete.velt) makes the
+  completion, calls C on the calling thread, keeps the closure until C completes, and waits on a
+  `HandOff` that the completion's `wake` gives. The parser imports both names into a module that
+  declares such a function. Nothing changes for a program without one.
+
 ### Exported functions: `@export("c_name")`
 
 A top-level Velt function that C calls by name or through its address (the Velt scheduler's
@@ -911,6 +1002,12 @@ classes, templates) is a non-goal.
   cost nothing beyond passing an address; an `Out<T>` is a slot the call writes. A pointer is
   one word in a register, with no conversion.
 - `errno: true` adds a call to the C library's `errno` accessor and a store after each call.
+- An async call allocates its closure, a queue node and a hand-off, takes the pool's spin lock
+  twice and wakes a pool thread and then the waiting task, for calls that block far longer. A
+  program without async C functions has none of it.
+- A completed call allocates its record, its closures and a hand-off, takes the completions'
+  spin lock twice (a block taken, one given back), and its completion is a compare-and-swap, a
+  copy of the result and a wake; an owned `u8[]` or `string` result is one copy of its bytes.
 - A `declare c const` is a constant compiled in; a C variable is a load or store per use.
 - At compile time, the header check runs clang once per library and target when its inputs
   change (about 0.2 s per library), and is remembered otherwise; installs compare digests only.
@@ -1002,11 +1099,12 @@ must not depend on code elsewhere.
   native code past one call. A lease for a synchronous call is a borrow the ownership checker
   sees; one moved into an async call keeps the memory until C is done, whatever happens to the
   task.
-- **`declare c async`**, cancellation-safe by one rule: what C keeps is moved into the call and
-  released when C is done. A blocking call runs on the library's own thread pool (sized in the
-  manifest, overridable by the root and at run time). A non-blocking call takes a
-  `Completion<R>` that native code completes once from any thread through a small public C
-  header, `velt.h` (`velt_complete`, `velt_fail`, `velt_cancelled`, `velt_alloc`).
+- **More of `declare c async`**: a pool's size in the package's manifest (`threads`) and the
+  root's (`nativeThreads: { lib: n }`); and `NativeHandle` and lease arguments moved into the
+  call.
+- **An owned result adopted without a copy**: a `u8[]`'s value differs between programs (a word
+  or three), so `nativeComplete` copies the bytes out of native code's block; adopting the block
+  needs an intrinsic that makes an array of a buffer.
 - **Rust crates through `declare c`** (#2187 step 7; `crate` libraries and their generated
   headers are above): the slimmed `velt_native`
   (`#[repr(C)]` types and safe wrappers of velt.h's `Completion` functions), cross targets with

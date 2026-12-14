@@ -62,3 +62,10 @@ export { readBytes, readCString, readUtf8 } from "velt/ffi/read";
 
 /** `@export("c_name")`: a top-level Velt function C calls by that name (#2203 step 5). */
 export { export } from "velt/ffi/export";
+
+/**
+ * The completion of a non-blocking async C function's call (`VeltCompletion *` in C): the last
+ * parameter of `declare c("lib") async function f(…, done: Completion<R>): void`, called as
+ * `f(…)`, a `Promise<R>` native code completes through velt.h (#2187 step 6).
+ */
+export { Completion } from "velt/ffi/completion";

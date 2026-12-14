@@ -252,6 +252,11 @@ table! {
     ffi_ptr => "ffi/ptr",
     ffi_c_function => "ffi/c_function",
     ffi_native_callback => "ffi/native_callback",
+    /// `declare c async`: a C call on its library's pool (#2187 step 6).
+    ffi_native_call => "ffi/native_call",
+    /// `declare c async` with a `Completion<R>`: native code completes the call (#2187 step 6).
+    ffi_native_complete => "ffi/native_complete",
+    ffi_completion => "ffi/completion",
     ffi_callback_context => "ffi/callback_context",
     ffi_c_str => "ffi/c_str",
     ffi_callback_slots => "ffi/callback_slots",

@@ -4,6 +4,7 @@
 
 use super::{Fail, PResult, Parser};
 use crate::ast::*;
+use crate::ast_names::{COMPLETION_PROMISE, NATIVE_COMPLETE_FN, NATIVE_COMPLETE_MODULE};
 use crate::lexer::Tok;
 use velt_common::Span;
 
@@ -119,6 +120,31 @@ impl<'a> Parser<'a> {
             SUPPRESSED_ERROR_CLASS,
             SUPPRESSED_ERROR_MODULE,
         )
+    }
+
+    /// `import { nativeCall as __nativeCall } from "velt/ffi/native_call"`, the function an async
+    /// C function's calls go through (velt_sema `collect/c_async.rs`). As
+    /// [`Self::import_meta_import`], not in the source.
+    pub(super) fn native_call_import(&self) -> Item {
+        self.hidden_import("nativeCall", NATIVE_CALL_FN, NATIVE_CALL_MODULE)
+    }
+
+    /// `import { nativeComplete as __nativeComplete } from "velt/ffi/native_complete"` and the
+    /// type its calls return (`CompletionPromise as __CompletionPromise`), for an async C function
+    /// with a `Completion<R>` (velt_sema `collect/c_async.rs`). As [`Self::native_call_import`].
+    pub(super) fn native_complete_imports(&self) -> [Item; 2] {
+        let mut promise = self.hidden_import(
+            "CompletionPromise",
+            COMPLETION_PROMISE,
+            NATIVE_COMPLETE_MODULE,
+        );
+        if let ItemKind::Import(i) = &mut promise.kind {
+            i.names[0].type_only = true;
+        }
+        [
+            self.hidden_import("nativeComplete", NATIVE_COMPLETE_FN, NATIVE_COMPLETE_MODULE),
+            promise,
+        ]
     }
 
     /// `import { name as alias } from "from"`, with an empty span at the start of the file.

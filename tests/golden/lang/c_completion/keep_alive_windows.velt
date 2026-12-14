@@ -1,0 +1,35 @@
+// requires: windows
+// check: no leaks
+// A pending completion keeps the process alive (#2187 step 6), as a call on a library's pool
+// does: `main` returns before the C thread completes the call, and its continuation still runs.
+// The thread completes it after 0.3 s of its clock, so a process that ended with `main` would
+// end before it.
+// crates/veltc/tests/c_completion.rs has this from C on every system (a C library of macOS
+// or Linux has no `void` function that starts a thread, which a completion's C function
+// must be).
+import { CFunction, Completion, Ptr } from "velt/ffi";
+import * as native from "./_native";
+
+type Start = (arg: Ptr<void> | null) => void;
+
+declare c("c") function clock(): i32;
+declare c("c") async function _beginthread(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<u8[]>,
+): void;
+
+function later(arg: Ptr<void> | null): void {
+  // SAFETY: the C library's clock, read until it moved on.
+  const start = unsafe { clock() };
+  // SAFETY: as above.
+  while (unsafe { clock() } - start < 300) {}
+  native.completeBytes(native.doneOf(arg), [4, 2], 2);
+}
+
+function main() {
+  // SAFETY: the thread completes the call once.
+  const p = unsafe { _beginthread(later, 0) };
+  p.then((bytes) => console.log(`after main: ${bytes}`));
+  console.log("main returns");
+}

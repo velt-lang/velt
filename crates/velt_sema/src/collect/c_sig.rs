@@ -86,26 +86,22 @@ fn c_import(
     if sig.this_param.is_some() {
         cx.err(fixed("has no `this` parameter"), sig.name.span);
     }
-    if sig.is_async {
-        cx.error(
-            Diagnostic::error(
-                format!("C function `{name}` can't be `async` yet"),
-                sig.name.span,
-            )
-            .with_note("async C calls (on the library's pool, or with a `Completion`) come in a later step of #2187"),
-        );
-    }
     // `...args: CVarArgs` last: C's `...`, not a parameter that crosses.
     let variadic = sig
         .params
         .last()
         .is_some_and(|p| p.rest && is_c_var_args(cx, module, &p.ty));
     let fixed = sig.params.len() - usize::from(variadic);
-    let params = sig.params[..fixed]
+    let params: Vec<CTy> = sig.params[..fixed]
         .iter()
         .zip(ps)
         .map(|(p, s)| param(cx, module, name, p, s.ty))
         .collect();
+    if cx.c_async_fns.contains(&sig.name.span) {
+        async_params(cx, name, sig, &params, variadic);
+    }
+    let param_tys: Vec<TyId> = ps.iter().map(|p| p.ty).collect();
+    super::c_async::check_completions(cx, name, sig, &param_tys, ret);
     if let Some(t) = sig.ret.as_ref().filter(|t| mentions_ref(cx, module, t)) {
         cx.error(
             Diagnostic::error(
@@ -125,12 +121,16 @@ fn c_import(
         if cx.is_c_struct_ty(ret) {
             return CTy::Struct;
         }
+        let note = match cx.c_async_fns.contains(&sig.name.span) && shown.starts_with("Promise<") {
+            true => format!("an async C function declares what C returns: its calls give a promise of it (`declare c(\"{library}\") async function {name}(…): R;` is called as `Promise<R>`)"),
+            false => format!("a C function returns `void`, {ALLOWED}"),
+        };
         cx.error(
             Diagnostic::error(
                 format!("C function `{name}` returns `{shown}`, which cannot cross from C"),
                 span,
             )
-            .with_note(format!("a C function returns `void`, {ALLOWED}")),
+            .with_note(note),
         );
         CTy::Void
     });
@@ -140,6 +140,57 @@ fn c_import(
         params,
         ret,
         variadic,
+    }
+}
+
+/// The parameters of async C function `name` (crossing as `params`): an async call runs after
+/// the caller's statement, on the library's pool (`super::c_async`), so it takes only what is
+/// copied or moved into it: scalars, pointers, C structs by value and `CString`. What is borrowed
+/// for a call (`StrBytes`, arrays, `Out`, `Ref`) and C's `...` are errors.
+fn async_params(cx: &mut Ctx, name: &str, sig: &ast::FnSig, params: &[CTy], variadic: bool) {
+    if let Some(c) = sig.c.as_ref().filter(|c| c.errno) {
+        cx.error(
+            Diagnostic::error(
+                format!("async C function `{name}` can't ask for `errno`"),
+                c.span,
+            )
+            .with_note("`errno` is the pool thread's, gone when the call's promise settles: return the error from C (a status or a negative result)"),
+        );
+    }
+    if variadic {
+        let at = sig.params.last().map_or(sig.name.span, |p| p.span);
+        cx.error(
+            Diagnostic::error(format!("async C function `{name}` can't take C's `...`"), at)
+                .with_note("an async call's arguments are moved into it: declare the variadic function synchronous, or declare a fixed form of it"),
+        );
+    }
+    for (p, t) in sig.params.iter().zip(params) {
+        let (what, instead) = match t {
+            CTy::StrBytes => (
+                "`StrBytes` is borrowed for a synchronous call",
+                "an async call takes a `CString`",
+            ),
+            CTy::Buf { .. } => (
+                "an array is borrowed for a synchronous call",
+                "an async call takes a pointer to memory C may keep (`Ptr<T>`)",
+            ),
+            CTy::Out => (
+                "an `Out` is written during a synchronous call",
+                "an async call returns its result",
+            ),
+            CTy::Ref { .. } => (
+                "a `Ref` is borrowed for a synchronous call",
+                "an async call takes the struct by value or a `Ptr<S>`",
+            ),
+            _ => continue,
+        };
+        cx.error(
+            Diagnostic::error(
+                format!("parameter `{}` of async C function `{name}`: {what}", p.name.name),
+                p.ty.span,
+            )
+            .with_note(format!("{instead}; its arguments are moved into the call, which runs on the library's threads")),
+        );
     }
 }
 

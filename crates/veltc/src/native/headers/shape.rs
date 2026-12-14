@@ -127,8 +127,15 @@ fn ptr_target(p: &hir::Program, t: TyId) -> Option<TyId> {
     }
 }
 
-/// The pointee of `Ptr<T>` (or `Ptr<T> | null`) `t`.
+/// The pointee of `Ptr<T>` (or `Ptr<T> | null`) `t`, or of velt/ffi's `Completion<R>`, a
+/// `VeltCompletion *` (std/ffi/include/velt.h, #2187 step 6).
 fn pointee_of_ptr(p: &hir::Program, t: TyId) -> Pointee {
+    if let TyKind::Adt(d, _) = p.types.kind(t) {
+        if matches!(p.def(*d), Def::Adt(a) if a.name == velt_common::std_item!(ffi_completion, "Completion"))
+        {
+            return Pointee::CType("VeltCompletion".into());
+        }
+    }
     match ptr_target(p, t) {
         Some(a) => pointee(p, a),
         None => Pointee::Void,

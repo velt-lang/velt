@@ -640,8 +640,12 @@ fn cc1_command(
     // place of the object is what clang parses the headers with (zig's own `-fsyntax-only`
     // still renames an object it never made).
     let include = include_arg(root);
+    // `<velt.h>`, for a library whose functions take a `Completion<R>` (#2187 step 6).
+    let velt_h = super::c_sources::velt_h_dir()
+        .map(|d| format!("-isystem{}", vpm::relpath::plain(&d).display()));
     let defines = vpm::native::c_build::defines_args(defines);
     let mut plan_args = vec!["cc", "-target", zig_target, &include];
+    plan_args.extend(velt_h.as_deref());
     plan_args.extend(defines.iter().map(String::as_str));
     plan_args.extend(["-c", file, "-o", "probe.o", "-###"]);
     let plan = zig_command(zig, dir)

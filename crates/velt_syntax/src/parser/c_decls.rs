@@ -193,7 +193,9 @@ impl<'a> Parser<'a> {
     }
 
     /// `declare c("<library>"[, { errno: true }]) [async] function name(…): R;` (the caller
-    /// checked [`Self::at_c_decl`]). `async` parses, so sema can say it is not supported yet.
+    /// checked [`Self::at_c_decl`]). An `async` one makes the module import the function its
+    /// calls go through ([`Self::native_call_import`]), and one whose last parameter is a
+    /// `Completion<R>` also those of [`Self::native_complete_imports`].
     pub(super) fn parse_c_decl(&mut self, lo: u32) -> PResult<FnSig> {
         self.bump(); // declare
         self.bump(); // c
@@ -213,7 +215,9 @@ impl<'a> Parser<'a> {
         }
         self.expect(Tok::RParen)?;
         let is_async = self.eat_kw(Kw::Async);
+        self.c_async |= is_async;
         let mut sig = self.parse_fn_sig(lo, is_async)?;
+        self.c_complete |= is_async && sig.params.last().is_some_and(|p| is_completion(&p.ty));
         sig.c = Some(c);
         if sig.is_generator {
             self.error("a C function cannot be a generator", sig.name.span);
@@ -223,4 +227,11 @@ impl<'a> Parser<'a> {
         }
         Ok(sig)
     }
+}
+
+/// Is `t` written `Completion<R>` (velt/ffi's, or a namespace's `ffi.Completion<R>`): an async C
+/// function's completion, which sema gives a call of its own (velt_sema `collect/c_async.rs`)?
+pub(crate) fn is_completion(t: &TypeExpr) -> bool {
+    matches!(&t.kind, TypeExprKind::Named { path, args }
+        if args.len() == 1 && path.last().is_some_and(|n| n.name == "Completion"))
 }
