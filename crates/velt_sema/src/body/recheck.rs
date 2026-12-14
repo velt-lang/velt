@@ -523,6 +523,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut c.record_writes, &copies(5));
     drop_own(&mut c.view_casts, &copies(6));
     drop_own(&mut c.frozen, &copies(7));
+    drop_own(&mut c.defines, &copies(8));
     drop_own(&mut cx.fn_values, &own(&|l| l.fn_values));
     drop_own(&mut cx.iface_writes.part_sites, &own(&|l| l.part_sites));
     drop_own(&mut cx.iface_writes.write_sites, &own(&|l| l.write_sites));
