@@ -1,0 +1,96 @@
+// velt/net (internal): a `write` and `drained` on the reactor of the executor in Velt
+// (std/net/fd_io.velt has the rest of a socket's operations): what the socket doesn't take now
+// goes in the stream's buffer, and the caller waits for it to go out (a wait linked to the
+// source: std/lang/hooks/sched_io_wait.velt `waitLinked`). A stream closed meanwhile ends the
+// wait as Node per kind of close (`waitOut`). The source's lock is held while it is touched,
+// never across an `await`.
+
+import { IoStatus } from "velt/native/status";
+import { promiseAt } from "velt/lang/intrinsics";
+import { utf8Encode } from "velt/encoding/utf8";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as wt from "velt/lang/hooks/sched_io_wait";
+import * as wa from "velt/lang/hooks/sched_io_waiter";
+import * as wr from "velt/lang/hooks/sched_io_write";
+import { aborted, closed, ok, osError } from "velt/net/fd_socket";
+import { addressOf, check, checkNow, handOff } from "velt/net/fd_io";
+
+/**
+ * Waits for the bytes of wait `f` (`wt.waitLinked`, `K_WRITTEN` or `K_DRAINED`, on handle `h`) to
+ * go out, then the stream's state. When another task closed it meanwhile, as Node per kind of
+ * close: a `close` sends what is buffered (Node's `end()`), so the write succeeds once its bytes
+ * are out, or fails with the error that stopped them; an `abort` dropped them (Node's
+ * `destroy()`), and the write fails so.
+ */
+async function waitOut(h: u64, f: usize): Promise<IoStatus> {
+  // SAFETY: `waitLinked` makes a heap future, given up to the promise; its result is an i64.
+  const end = await unsafe { promiseAt<i64>(f) };
+  if (tb.lookup(h) !== 0) {
+    return checkNow(h);
+  }
+  if (end === wa.OUT) {
+    return ok();
+  }
+  if (end === wa.ABORTED) {
+    return aborted();
+  }
+  return end > 0 ? osError(end as i32) : closed();
+}
+
+/** Resolves once every byte of `data[start..end]` is sent, after the bytes buffered before. */
+export async function writeRange(h: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {
+  handOff();
+  const s = tb.enter(h);
+  const st = check(s);
+  if (st.code !== 0 || start >= end) {
+    if (s !== 0) {
+      tb.leave(s);
+    }
+    return st;
+  }
+  const p = addressOf(data, start);
+  const n = (end - start) as usize;
+  let done: usize = 0;
+  if (m.ld(s + io.S_LEN) === 0 && (m.ld32(s + io.S_READY) & io.WRITE) !== 0) {
+    done = wr.sendNow(s, p, n);
+    if (m.ld32(s + io.S_ERR) !== 0 || done === n) {
+      const after = check(s);
+      tb.leave(s);
+      return after;
+    }
+  }
+  wr.append(s, p + done, n - done);
+  if ((m.ld32(s + io.S_READY) & io.WRITE) !== 0) {
+    io.due(s);
+  }
+  const f = wt.waitLinked(s, h, io.K_WRITTEN, m.ld(s + io.S_QUEUED) as u64);
+  tb.leave(s);
+  return await waitOut(h, f);
+}
+
+/** `write` of a string: its UTF-8. */
+export async function writeText(h: u64, data: string): Promise<IoStatus> {
+  const bytes = utf8Encode(data);
+  return await writeRange(h, bytes, 0, bytes.length as u64);
+}
+
+/** Resolves once at most `max` buffered bytes are still to send. */
+export async function drained(h: u64, max: u64): Promise<IoStatus> {
+  const s = tb.enter(h);
+  const st = check(s);
+  if (st.code !== 0) {
+    if (s !== 0) {
+      tb.leave(s);
+    }
+    return st;
+  }
+  if (wt.satisfied(s, io.K_DRAINED, max as usize)) {
+    tb.leave(s);
+    return checkNow(h);
+  }
+  const f = wt.waitLinked(s, h, io.K_DRAINED, max);
+  tb.leave(s);
+  return await waitOut(h, f);
+}
