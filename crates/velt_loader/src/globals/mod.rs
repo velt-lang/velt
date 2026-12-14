@@ -83,7 +83,7 @@ impl Said {
         if (globals.iter()).any(|g| !self.files.contains(&g.file) && loaded(g)) {
             let new = modules.get(self.scanned..).unwrap_or_default();
             for m in new.iter().filter(|m| !m.is_std) {
-                let said = Words::of(&sm.get(m.file).src);
+                let said = Words::of(sm.get(m.file).text());
                 #[cfg(test)]
                 SPLITS.with(|n| n.set(n.get() + 1));
                 // What a source generator of the program writes is not read here: it may mention
@@ -578,7 +578,7 @@ mod tests {
         let uses = |src: &str, word: &str| {
             let mut sm = SourceMap::new();
             let file = sm.add(Path::new("m.velt"), src.to_string());
-            let (module, _) = velt_syntax::parse_file(file, &sm.get(file).src);
+            let (module, _) = velt_syntax::parse_file(file, sm.get(file).text());
             mentions_word(&Words::of(src), &module, word)
         };
         assert!(uses("const b = res.body;", ".body"));
@@ -607,7 +607,7 @@ mod tests {
         let names = |src: &str| {
             let mut sm = SourceMap::new();
             let file = sm.add(Path::new("m.velt"), src.to_string());
-            let (module, _) = velt_syntax::parse_file(file, &sm.get(file).src);
+            let (module, _) = velt_syntax::parse_file(file, sm.get(file).text());
             names_global(&Words::of(src), &module, "Proxy", || true)
         };
         assert!(names("class A {}\nconst a: A = null!;\n"));
@@ -622,7 +622,7 @@ mod tests {
         let names = |src: &str| {
             let mut sm = SourceMap::new();
             let file = sm.add(Path::new("m.velt"), src.to_string());
-            let (module, _) = velt_syntax::parse_file(file, &sm.get(file).src);
+            let (module, _) = velt_syntax::parse_file(file, sm.get(file).text());
             names_global(&Words::of(src), &module, "RegExp", || true)
         };
         assert!(names(
@@ -682,7 +682,7 @@ mod tests {
         let parse = |src: &str| {
             let mut sm = SourceMap::new();
             let file = sm.add(Path::new("main.velt"), src.to_string());
-            velt_syntax::parse_file(file, &sm.get(file).src).0
+            velt_syntax::parse_file(file, sm.get(file).text()).0
         };
         let with = "const f = function (this: any) { return this; };\n";
         assert!(names_global(
@@ -715,7 +715,7 @@ mod tests {
         let parse = |src: &str| {
             let mut sm = SourceMap::new();
             let file = sm.add(Path::new("main.velt"), src.to_string());
-            velt_syntax::parse_file(file, &sm.get(file).src).0
+            velt_syntax::parse_file(file, sm.get(file).text()).0
         };
         let with = "declare host(\"m\") async function f(): Promise<u32>;\n";
         assert!(names_global(

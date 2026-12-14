@@ -66,7 +66,7 @@ pub fn number_double(
         let Some(module) = modules.iter().find(|m| m.file == file) else {
             continue;
         };
-        let at = offset(&f.src, item.line, item.col);
+        let at = offset(f.text(), item.line, item.col);
         let used = Span::new(file, at, at + item.name.len() as u32);
         let decl = analysis
             .def_at(file, at)
@@ -75,7 +75,7 @@ pub fn number_double(
         if !seen.insert((file, decl.unwrap_or(used))) {
             continue;
         }
-        let finding = finding(item, module, f.src.as_str(), used, decl);
+        let finding = finding(item, module, f.text(), used, decl);
         let profile = of_span(used);
         if profile == Profile::Dependency {
             if deps {

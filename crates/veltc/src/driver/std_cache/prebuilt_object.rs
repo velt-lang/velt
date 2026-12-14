@@ -95,7 +95,7 @@ pub(super) fn build(
     let files: Vec<String> = (sess.std_files.iter())
         .map(|&f| sess.sm.get(f))
         .filter(|f| f.path != opts.input)
-        .map(|f| super::prebuilt::file_entry(&f.path, &f.src))
+        .map(|f| super::prebuilt::file_entry(&f.path, f.text()))
         .collect();
     let lower = velt_vir::LowerOptions {
         source_map: Some(&sess.sm),

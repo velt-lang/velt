@@ -262,14 +262,14 @@ pub(super) fn apply(
     let (edits, picked) = velt_lint::fix::pick(diagnostics, which);
     let originals: Vec<(PathBuf, &str)> = edits
         .keys()
-        .map(|f| (sess.sm.get(*f).path.clone(), sess.sm.get(*f).src.as_str()))
+        .map(|f| (sess.sm.get(*f).path.clone(), sess.sm.get(*f).text()))
         .collect();
     let write = |edits: &velt_lint::fix::Edits| -> Result<(), String> {
         let texts: Vec<(PathBuf, String)> = edits
             .iter()
             .map(|(file, list)| {
                 let f = sess.sm.get(*file);
-                (f.path.clone(), velt_lint::fix::apply(&f.src, list))
+                (f.path.clone(), velt_lint::fix::apply(f.text(), list))
             })
             .collect();
         write_all(&texts, &originals)
