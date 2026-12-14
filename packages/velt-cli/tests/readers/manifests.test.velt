@@ -4,7 +4,7 @@
 
 import { readManifest } from "registry-core";
 import { mkdirSync, readFileSync, writeFileSync } from "velt/fs";
-import { cpus } from "velt/os";
+import { cpus, platform } from "velt/os";
 import { join } from "velt/path";
 import { exec } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
@@ -15,6 +15,13 @@ import { FIELDS, KEYS, NAME_KEYS, NAMES, STRINGS, VERSIONS } from "./_parts";
 import { ANNOTATIONS, BODIES, HEAD, IMPORTS, WHOLE } from "./_whole";
 
 const REFUSED = "refused";
+
+/**
+ * Of how many cases one is compared. Each starts the compiler: milliseconds, but 2 s of a debug build
+ * on Windows, where the thousands would take the file past its time limit. Neither reader has code of
+ * one system's own, so there it is enough that they agree on a part.
+ */
+const ONE_IN: number = platform() == "win32" ? 20 : 1;
 
 /** Whether the answers `a` and `b` say the same: an object's members may be in any order. */
 function same(a: string, b: string): bool {
@@ -51,7 +58,8 @@ async function theirs(compiler: string, dir: string): Promise<string> {
 }
 
 /** Expects one answer from both readers for each of `cases`. */
-async function agree(cases: string[]): Promise<void> {
+async function agree(all: string[]): Promise<void> {
+  const cases = all.filter((_, i): bool => i % ONE_IN == 0);
   const root = tempDir();
   const compiler = testCompiler();
   const wrong: string[] = [];
