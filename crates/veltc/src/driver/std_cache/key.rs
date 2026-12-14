@@ -11,8 +11,7 @@
 //!
 //! Whole-program facts that change a function's code (counted types, atomic counts in a program
 //! with threads, frozen and caller-tracking instances, error sets) show in its lowered code, so
-//! the canonical code covers them. One doesn't: whether the program has cleanup pads, which the
-//! optimizers read off its externs ([`Inputs::catches`]); the key holds it.
+//! the canonical code covers them.
 //!
 //! The parameter attributes `noalias`, `readonly` and `frozen` are whole-program facts too
 //! (velt_vir `lower/param_attrs.rs`: whether a type is counted or borrowed inside counted objects
@@ -43,16 +42,6 @@ pub(super) struct Inputs {
     /// For a release build. Both are compiled at `Speed`, but each build lowers its code its own
     /// way, and a debug build's object never serves a release build, nor the other way round.
     pub release: bool,
-    /// The program has cleanup pads (it declares `velt_eh_resume`). A function's program of its
-    /// own takes over the program's externs, and velt_opt reads this fact off them: in such a
-    /// program it keeps promoted memory current on unwind edges (`promote_memory`,
-    /// `borrowed_copies`), which gives one function's code pads it has nowhere else.
-    pub catches: bool,
-}
-
-/// Does `program` have cleanup pads ([`Inputs::catches`])?
-fn catches(program: &vir::Program) -> bool {
-    (program.externs.iter()).any(|e| velt_vir::eh::is_resume(&e.symbol))
 }
 
 /// The parameter attributes an object is compiled with, and keyed by: those of every function
@@ -122,12 +111,8 @@ impl Code {
 }
 
 impl Inputs {
-    /// This velt building `program` with `opts` for `cg`.
-    pub fn of(
-        opts: &BuildOptions,
-        cg: &velt_codegen_cl::CodegenOptions,
-        program: &vir::Program,
-    ) -> Inputs {
+    /// This velt building with `opts` for `cg`.
+    pub fn of(opts: &BuildOptions, cg: &velt_codegen_cl::CodegenOptions) -> Inputs {
         // clang's path, size and modification time (nanoseconds), as explicit fields, and the version
         // it reports: a new clang can sit behind the same three.
         let clang = velt_codegen_llvm::find_clang();
@@ -149,13 +134,12 @@ impl Inputs {
             target: cg.target.clone(),
             cpu: cg.cpu.clone(),
             release: opts.release,
-            catches: catches(program),
         }
     }
 
     /// Who compiled what a debug build links: objects that `velt cache warm` or a prebuilt
     /// toolchain stored, whichever clang did it, for the target's default CPU.
-    pub fn debug(target: &str, program: &vir::Program) -> Inputs {
+    pub fn debug(target: &str) -> Inputs {
         Inputs {
             compiler: crate::build_cache::compiler_identity(),
             backend: "llvm".into(),
@@ -163,7 +147,6 @@ impl Inputs {
             target: target.to_string(),
             cpu: None,
             release: false,
-            catches: catches(program),
         }
     }
 
@@ -195,11 +178,7 @@ impl Inputs {
         h.part(self.opt.as_bytes());
         h.part(self.target.as_bytes());
         h.part(self.cpu.as_deref().unwrap_or("").as_bytes());
-        h.part(&[
-            u8::from(self.cpu.is_some()),
-            u8::from(self.release),
-            u8::from(self.catches),
-        ]);
+        h.part(&[u8::from(self.cpu.is_some()), u8::from(self.release)]);
         h
     }
 }
@@ -216,7 +195,6 @@ mod tests {
             target: "aarch64-apple-darwin".into(),
             cpu: None,
             release: true,
-            catches: false,
         }
     }
 
@@ -268,43 +246,18 @@ mod tests {
                 release: !base().release,
                 ..base()
             },
-            Inputs {
-                catches: !base().catches,
-                ..base()
-            },
         ] {
             assert_ne!(key, other.key_of_digests(&[a, b]));
         }
         assert_eq!(
-            Inputs::debug("t", &vir::Program::default()).cpu,
+            Inputs::debug("t").cpu,
             None,
             "always the default CPU's objects"
         );
         assert!(
-            !Inputs::debug("t", &vir::Program::default()).release,
+            !Inputs::debug("t").release,
             "never a release build's objects"
         );
-    }
-
-    /// A program with cleanup pads keys its objects apart from one without (#4951): a function's
-    /// object compiled in it has pads the other's lacks.
-    #[test]
-    fn a_program_with_cleanup_pads_keys_its_objects_apart() {
-        let mut catching = vir::Program::default();
-        catching.externs.push(vir::ExternFn {
-            symbol: velt_vir::eh::RESUME.into(),
-            params: vec![],
-            ret: vir::Ty::Unit,
-            noreturn: true,
-            host: None,
-            c_decl: None,
-            variadic: false,
-            c_abi: None,
-        });
-        let with = Inputs::debug("t", &catching);
-        let without = Inputs::debug("t", &vir::Program::default());
-        assert!(with.catches && !without.catches);
-        assert_ne!(of(&with, &[F, G]), of(&without, &[F, G]));
     }
 
     /// Each input, changed alone, gives another key.
@@ -312,7 +265,7 @@ mod tests {
     fn every_input_is_in_the_key() {
         let key = of(&base(), &[F, G]);
         assert_eq!(key, of(&base(), &[F, G]), "deterministic");
-        let inputs: [Inputs; 8] = [
+        let inputs: [Inputs; 7] = [
             Inputs {
                 opt: "-O1".into(),
                 ..base()
@@ -339,10 +292,6 @@ mod tests {
             },
             Inputs {
                 release: false,
-                ..base()
-            },
-            Inputs {
-                catches: true,
                 ..base()
             },
         ];
