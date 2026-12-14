@@ -1,0 +1,81 @@
+// velt/lang/hooks (internal): stdout's output a busy worker holds back (#4988). Stdout's buffers
+// reach the OS when they fill, on a flush, at the exit and when a worker goes idle
+// (stdout_buffer.velt); a worker that never goes idle (every thread busy: tasks that yield or
+// compute without end) would hold a line it printed, or published into the shared buffer, until
+// 64 KiB piled up, where Node writes each `console.log` to a pipe as it comes. So a thread that
+// printed and stays busy writes what stdout holds once `STALE_NS` have passed since: at the I/O
+// look of a busy worker (sched_tick.velt `ioDue`, every `IO_INTERVAL` polls, or every poll of a
+// round of yields), the clock read at most once every `LOOK_EVERY` polls of such a round. The
+// write is the flush's (`flushOutput`): this thread's buffer, then the shared one, in their order,
+// as an idle worker's. A worker that goes idle writes everything anyway (`idle`).
+
+import { monotonicNs, monotonicNsAt } from "#clock";
+import { inline, noInline } from "velt/lang/intrinsics";
+import { clearStdoutWritten, stdoutWrittenSince } from "./process";
+import { flushOutput } from "./stdout";
+import * as t from "./sched_task";
+
+/** How long a busy worker holds output back before it writes it (Node writes at once). */
+const STALE_NS: u64 = 10000000;
+/** Polls of a round of yields between two reads of the clock while output is held. */
+const LOOK_EVERY: u32 = 61;
+
+/**
+ * When (the monotonic clock) this thread first held output back that no write has taken since: it
+ * published it into the shared buffer (`published`), or, as the only worker, printed it into its
+ * own buffer (`due`). 0: none.
+ */
+const HELD_SINCE = new ThreadLocal<u64>(0);
+/** The polls of a round of yields since the clock was last read while output is held. */
+const LOOKS = new ThreadLocal<u32>(0);
+
+/**
+ * This thread published its output into the shared buffer (sched_wake.velt `publishMarked`): the
+ * time it is held from, unless older output is held already.
+ */
+@inline("always")
+export function published(): void {
+  if (HELD_SINCE.get() === 0) {
+    HELD_SINCE.set(monotonicNs());
+  }
+}
+
+/** This thread's worker goes idle and writes everything stdout holds (sched_wake.velt). */
+@inline("always")
+export function idle(): void {
+  HELD_SINCE.set(0);
+}
+
+/**
+ * The I/O look of worker `e` (this thread's, in `mode`): output held back for `STALE_NS` is
+ * written. `round`: in a round of yields, which looks every poll. The only worker (`mode` 0)
+ * publishes nothing per poll: what it printed waits in its own buffer, marked (process.velt).
+ */
+@inline("always")
+export function due(e: usize, mode: u32, round: bool): void {
+  if (HELD_SINCE.get() !== 0 || (mode === 0 && stdoutWrittenSince())) {
+    // A round's polls count up to a look in line: the call and the clock once in `LOOK_EVERY`.
+    const n = LOOKS.get() + 1;
+    if (round && n < LOOK_EVERY) {
+      LOOKS.set(n);
+    } else {
+      held(e);
+    }
+  }
+}
+
+/** `due` with output held: the clock read, and what is held written once `STALE_NS` passed. */
+@noInline
+function held(e: usize): void {
+  LOOKS.set(0);
+  const now = monotonicNsAt(e + t.E_CLOCK);
+  const since = HELD_SINCE.get();
+  if (since === 0) {
+    HELD_SINCE.set(now);
+  } else if (now - since >= STALE_NS) {
+    HELD_SINCE.set(0);
+    // The flush takes this thread's buffer too: the mark goes, as a publish's.
+    clearStdoutWritten();
+    flushOutput();
+  }
+}

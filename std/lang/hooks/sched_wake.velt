@@ -11,6 +11,7 @@ import * as ld from "./sched_lead";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
+import * as out from "./sched_output";
 import * as q from "./sched_queue";
 import * as sf from "./sched_spawn_first";
 import * as tk from "./sched_task";
@@ -462,12 +463,15 @@ export function publishPrinted(w: usize): void {
 function publishMarked(w: usize): void {
   clearStdoutWritten();
   publish(w);
+  // Held back from the OS from now until a write takes it (sched_output.velt).
+  out.published();
 }
 
 /** Writes out what this thread and the shared buffer hold: the worker is about to wait. */
 @noInline
 export function handOffOutput(): void {
   flushIdle();
+  out.idle();
 }
 
 /**

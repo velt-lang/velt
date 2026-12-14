@@ -1,0 +1,2 @@
+all threads: read "line 1\n" before the child's exit: true
+1 thread: read "line 1\n" before the child's exit: true

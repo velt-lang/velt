@@ -1,0 +1,62 @@
+// A line printed to a pipe while every worker of the executor stays busy reaches the reader before
+// the program ends, as each `console.log` does in Node (#4988). The child is this very program: a
+// task that yields without end on each worker (`main`'s too), a line printed, and a timer that
+// ends it after 20 seconds. Stdout's buffers reached the OS only when a worker went idle, when
+// 64 KiB piled up or at the exit, so the reader got the line from the exit's flush, 20 seconds
+// late. The parent reads the line, then ends the child. Once with the executor's threads, once
+// with one.
+// timing: when the line arrives is what the test checks: at once (a write held 10 ms at most), or
+// with the exit 20 seconds later; the bound between is 10 seconds.
+import * as child from "velt/process/child";
+import { argv, args } from "velt/process";
+import { workerCount } from "velt/task";
+
+async function spin(): Promise<i64> {
+  let t: i64 = 0;
+  while (t >= 0) {
+    t += 1;
+    await yieldNow();
+    if (t > 1000000000) {
+      t = 0;
+    }
+  }
+  return t;
+}
+
+function busy(): void {
+  for (let k: i64 = 0; k < workerCount(); k++) {
+    spawn(spin(), { worker: k });
+  }
+  console.log("line 1");
+  setTimeout(() => {
+    process.exit(3);
+  }, 20000);
+}
+
+async function read(self: string, threads: string): Promise<void> {
+  const env = new Map<string, string>();
+  if (threads != "") {
+    env.set("VELT_THREADS", threads);
+  }
+  const start = performance.now();
+  const p = child.spawn(self, ["busy"], { stdout: "pipe", env: env });
+  const text = await p.readStdout();
+  const early = performance.now() - start < 10000.0;
+  p.kill();
+  await p.wait();
+  p.close();
+  const label = threads == "" ? "all threads" : `${threads} thread`;
+  console.log(`${label}: read ${JSON.stringify(text)} before the child's exit: ${early}`);
+}
+
+async function main(): Promise<i32> {
+  const a = args();
+  if (a.length > 0 && a[0] == "busy") {
+    busy();
+    return 0;
+  }
+  const self = argv()[0].clone();
+  await read(self, "");
+  await read(self, "1");
+  return 0;
+}
