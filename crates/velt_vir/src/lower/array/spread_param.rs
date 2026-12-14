@@ -101,12 +101,12 @@ impl FnLower<'_, '_> {
             )
             .with_note("what a generic rest is spread from must be a tuple or an array at every instantiation"),
         };
-        let seen = (self.cx.spread_errors.iter()).any(|o| {
+        let seen = (self.cx.instance_errors.iter()).any(|o| {
             o.message == d.message
                 && o.labels.first().map(|l| l.span) == d.labels.first().map(|l| l.span)
         });
         if !seen {
-            self.cx.spread_errors.push(d);
+            self.cx.instance_errors.push(d);
         }
     }
 }

@@ -1,0 +1,29 @@
+// Casts in generic code to an intersection that convert, as Node runs them (#4947): a function
+// with properties to one whose members its type has, and a plain object to one with an optional
+// member its type lacks, which is then absent. The latter builds the target from the object's
+// members, which this program's `any` tables hold because it reads a member of an `any`
+// (`dyn.k`); without that, or for a function with properties, such a cast is refused
+// (generic_cast_lacks_optional.velt).
+type Factory = {
+  (props: { n: number }): string;
+  __name: string;
+};
+
+function factory(name: string): Factory {
+  const f = (p: { n: number }) => name + p.n;
+  return Object.assign(f, { __name: name });
+}
+
+function both<TMain, TSub extends object>(main: TMain, sub: TSub): TMain & TSub {
+  return main as TMain & TSub;
+}
+
+const M = both(factory("menu"), {});
+console.log(M({ n: 1 }), M.__name);
+
+type Tagged = { tag?: string };
+const P = both({ a: 1 }, {} as Tagged);
+console.log(P.a, P.tag);
+
+const dyn: any = { k: 3 };
+console.log(dyn.k);
