@@ -1,0 +1,255 @@
+// velt/lang/hooks (internal): a foreign event loop hosting the executor on the first thread
+// (sched_foreign_loop.velt, #2187 step 9) on Windows: the relay, and the wake of a loop that
+// waits on an event (`post`: `SetEvent`). Worker 0's reactor is an I/O completion port
+// (reactor_afd.velt), which nothing can wait on together with other handles, so there is no
+// descriptor a loop could poll (`fd` is -1, and a run whose wake is `none` is refused).
+//
+// The relay is a thread that watches worker 0's port while worker 0 is in a foreign loop: it
+// dequeues one completion from the port (with worker 0's next deadline as the timeout) and posts
+// it back as it was (the same key, overlapped structure and byte count: a socket's poll result
+// stays in its request, reactor_afd_poll.velt), then wakes worker 0 (`unpark`) and calls the run's
+// wake (`wakeLoop`). Another thread's wake of worker 0 posts a completion to the port
+// (reactor_afd.velt `wake`), so it reaches the foreign loop this way too. Worker 0 arms the relay
+// each time it goes back to the loop (`arm`: a generation and the deadline) and disarms it when
+// `runReady()` starts; the relay wakes only for the generation it still finds armed, once (a
+// compare-and-swap). While not armed it waits on the armed word, not on the port, so worker 0
+// takes its own completions in `runReady()`; armed again with an earlier deadline while it waits
+// on the port, it is kicked by a completion of its own key, which it doesn't post back (worker 0,
+// taking one, reads it as a wake: one more look at its ready work). Only velt/task's
+// `ForeignLoop` imports this module: the relay's entry is an export, which a program has once the
+// module is loaded.
+//
+// Functions are kernel32's, declared from `c` with the signatures std's other
+// declarations of them have (one C symbol has one signature in a program).
+
+import { export as cExport } from "velt/ffi";
+import { Ptr } from "velt/ffi/ptr";
+import { addressCallWord, exportedAddress, noteStdUse } from "velt/lang/intrinsics";
+import * as p from "./reactor_afd_poll";
+import * as dbg from "./sched_debug";
+import * as fl from "./sched_foreign_loop";
+import * as m from "./sched_mem";
+import * as sl from "./sched_sleep";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+import * as th from "./thread_win32";
+import * as os from "./wait_win32";
+
+/** Has this OS the foreign loop's wakes and relay? */
+export const SUPPORTED: bool = true;
+
+declare c("c") function GetQueuedCompletionStatusEx(
+  port: usize,
+  entries: Ptr<u8> | null,
+  count: u32,
+  removed: Ptr<u8> | null,
+  ms: u32,
+  alertable: i32,
+): i32;
+declare c("c") function PostQueuedCompletionStatus(
+  port: usize,
+  bytes: u32,
+  key: usize,
+  overlapped: Ptr<u8> | null,
+): i32;
+declare c("c") function SetEvent(event: Ptr<void> | null): i32;
+
+/** `GetQueuedCompletionStatusEx`'s timeout for no deadline (`INFINITE`). */
+const FOREVER: u32 = 0xffffffff;
+/** The completion key of the relay's kick (worker 0's port's other completions have key 0). */
+const KICK: usize = 0x6b6369;
+
+// The relay's block (lasting: the thread outlives every run): the armed generation (0: not
+// armed), the deadline (ns on `sl.clock()`'s base, `NO_DEADLINE`: none), worker 0's completion
+// port, whether the thread started, whether the relay waits on the port (a u32), the count of
+// completions taken (a u32), and one `OVERLAPPED_ENTRY` (key, overlapped, internal, bytes: 32
+// bytes).
+const R_ARMED: usize = 0;
+const R_DEADLINE: usize = 8;
+const R_PORT: usize = 16;
+const R_STARTED: usize = 24;
+const R_WAITING: usize = 32;
+const R_TAKEN: usize = 36;
+const R_ENTRY: usize = 40;
+const R_SIZE: usize = 72;
+
+const NO_DEADLINE: usize = 0xffffffffffffffff;
+
+/** The relay's block, made by worker 0 on first use. */
+const RELAY = new Atomic<u64>(0);
+/** The last generation `arm` used (worker 0's only). */
+const GEN = new ThreadLocal<u32>(0);
+
+/** No descriptor to poll: a completion port can't be waited on with other handles. */
+export function fd(rb: usize): i32 {
+  return -1;
+}
+
+/**
+ * Wakes a loop that waits on event `fd` (a `HANDLE` from `CreateEventW`, which fits in 32 bits as
+ * every kernel handle does, sign-extended): sets it. From any thread.
+ */
+export function post(fd: i32): void {
+  // SAFETY: the run's wake names an event handle, which the loop keeps open while it runs.
+  unsafe {
+    SetEvent(Ptr.orNull<void>((fd as i64) as usize));
+  }
+}
+
+/**
+ * The relay's block for worker 0's reactor block `rb`, made on first use (worker 0's), and its
+ * thread started: false when the OS refused it. A run whose wake is `none` (`thread` not set)
+ * stops the program: there is no descriptor for its loop to poll.
+ */
+export function prepare(rb: usize, thread: bool): bool {
+  if (!thread) {
+    panic(
+      "ForeignLoop.run: Windows has no ForeignLoop.fd() to poll: wake the loop with ForeignLoopWake.callback",
+    );
+  }
+  // The executor's paths for a foreign loop (sched_park.velt `hostWait`): noted only where a
+  // foreign loop can run, so the WebAssembly executor's prebuilt object leaves them out.
+  noteStdUse("foreignLoop");
+  let r = RELAY.load("acquire") as usize;
+  if (r === 0) {
+    r = m.lastingZeroed(R_SIZE);
+    m.st(r + R_DEADLINE, NO_DEADLINE);
+    m.st(r + R_PORT, m.ld(rb + p.R_PORT));
+    RELAY.store(r as u64, "release");
+  }
+  if (m.ld(r + R_STARTED) === 0) {
+    // SAFETY: `relayMain` is `@export`ed with a thread start's signature; only its address is read.
+    if (!th.start(unsafe { exportedAddress(relayMain) }, r)) {
+      return false;
+    }
+    m.st(r + R_STARTED, 1);
+  }
+  return true;
+}
+
+/**
+ * Worker 0 goes back to the foreign loop, with its next timer due in `ms` (-1: none): the relay
+ * watches its port until then (when started).
+ */
+export function arm(ms: i64): void {
+  const r = RELAY.load("acquire") as usize;
+  if (r === 0 || m.ld(r + R_STARTED) === 0) {
+    return;
+  }
+  const deadline = ms < 0 ? NO_DEADLINE : (sl.clock() as usize) + (ms as usize) * 1000000;
+  let g = GEN.get() + 1;
+  if (g === 0) {
+    g = 1;
+  }
+  GEN.set(g);
+  m.storeRelaxed(r + R_DEADLINE, deadline);
+  m.store32(r + R_ARMED, g);
+  os.wordWake(r + R_ARMED);
+  // A relay already waiting on the port waits with an older deadline: the kick makes it look
+  // again. (Both words are sequentially consistent: a relay that set `R_WAITING` after this read
+  // it reads the new generation before it waits.)
+  if (m.load32(r + R_WAITING) !== 0) {
+    // SAFETY: a completion with the relay's key and no overlapped structure.
+    unsafe {
+      PostQueuedCompletionStatus(m.ld(r + R_PORT), 0, KICK, null);
+    }
+  }
+}
+
+/** `runReady()` starts: the relay wakes nobody for the wait before it. */
+export function disarm(): void {
+  const r = RELAY.load("acquire") as usize;
+  if (r !== 0) {
+    m.store32(r + R_ARMED, 0);
+  }
+}
+
+/** The innermost run's wake (module docs), on the relay's thread. */
+function wakeLoop(): void {
+  const q = fl.wakeBegin();
+  if (q !== 0) {
+    const kind = fl.wakeKind(q);
+    if (kind === fl.WAKE_CALLBACK) {
+      // SAFETY: the C function `ForeignLoopWake.callback` was given, which takes its context
+      // (one pointer) and returns nothing, callable from any thread (its contract).
+      unsafe {
+        addressCallWord(fl.wakeA(q), fl.wakeB(q) as u64);
+      }
+    } else if (kind === fl.WAKE_DESCRIPTOR) {
+      post(fl.wakeA(q) as i32);
+    }
+  }
+  fl.wakeEnd();
+}
+
+/**
+ * Takes one completion from worker 0's port, waiting at most until the deadline: whether it was
+ * one of worker 0's, which is posted back as it was.
+ */
+function takeOne(r: usize, port: usize): bool {
+  const deadline = m.loadRelaxed(r + R_DEADLINE);
+  let ms = FOREVER;
+  if (deadline !== NO_DEADLINE) {
+    const now = sl.clock() as usize;
+    const ns = deadline > now ? deadline - now : 0;
+    // Rounded up: woken before the deadline, worker 0 would find nothing due.
+    const up = (ns + 999999) / 1000000;
+    ms = up >= 0xfffffffe ? 0xfffffffe : (up as u32);
+  }
+  os.fineTimers(ms);
+  if (dbg.handleHeld(dbg.RELAY)) {
+    // A test's hold (sched_debug.velt `relay`): on a word nothing changes or wakes.
+    os.wordWaitFor(r + R_STARTED, m.load32(r + R_STARTED), 300000);
+  }
+  const e = r + R_ENTRY;
+  let ok: i32 = 0;
+  // SAFETY: room for one `OVERLAPPED_ENTRY` and the count in the block.
+  unsafe {
+    ok = GetQueuedCompletionStatusEx(port, m.ptr(e), 1, m.ptr(r + R_TAKEN), ms, 0);
+  }
+  m.store32(r + R_WAITING, 0);
+  if (ok === 0 || m.ld32(r + R_TAKEN) === 0) {
+    return false;
+  }
+  const key = m.ld(e);
+  const overlapped = m.ld(e + 8);
+  if (key === KICK && overlapped === 0) {
+    return false;
+  }
+  // SAFETY: the completion just taken, as it was: its overlapped structure (a poll request of
+  // worker 0's reactor, or none for a wake) is the reactor's, untouched here.
+  unsafe {
+    PostQueuedCompletionStatus(port, m.ld32(e + 24), key, m.ptr(overlapped));
+  }
+  return true;
+}
+
+/** The relay's thread (module docs): runs until the process ends. */
+@cExport("std_sched_foreign_loop_relay")
+function relayMain(arg: Ptr<void> | null): Ptr<void> | null {
+  const r = arg === null ? 0 : Ptr.addressOf(arg);
+  const port = m.ld(r + R_PORT);
+  while (true) {
+    const armed = m.load32(r + R_ARMED);
+    if (armed === 0) {
+      os.wordWait(r + R_ARMED, 0);
+      continue;
+    }
+    m.store32(r + R_WAITING, 1);
+    if (m.load32(r + R_ARMED) !== armed) {
+      m.store32(r + R_WAITING, 0);
+      continue;
+    }
+    const ready = takeOne(r, port);
+    if (m.load32(r + R_ARMED) !== armed) {
+      continue;
+    }
+    const deadline = m.loadRelaxed(r + R_DEADLINE);
+    const due = deadline !== NO_DEADLINE && (sl.clock() as usize) >= deadline;
+    if ((ready || due) && m.cas32(r + R_ARMED, armed, 0) === armed) {
+      wk.unpark(t.main());
+      wakeLoop();
+    }
+  }
+  return null;
+}
