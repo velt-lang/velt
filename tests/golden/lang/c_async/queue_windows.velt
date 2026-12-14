@@ -57,7 +57,9 @@ async function main() {
   console.log(`read: ${await reading}, writes: ${await one} ${await two}`);
   // SAFETY: `buf` came from `malloc`; the read is done with it.
   unsafe { free(buf) };
-  // SAFETY: a byte after the queued writes'.
-  unsafe { _write(out[1], "3", 1) };
+  // A byte queued behind the race's loser, which may not have run yet: the one thread takes
+  // them in order, so it comes last.
+  // SAFETY: as above.
+  await unsafe { _write$queued(out[1], new CString("3"), 1) };
   console.log(`out: ${take(out[0], 5)}`);
 }
