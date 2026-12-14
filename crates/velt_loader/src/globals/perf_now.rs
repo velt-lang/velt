@@ -53,7 +53,7 @@ mod tests {
     fn beyond(src: &str) -> bool {
         let mut sm = SourceMap::new();
         let file = sm.add(Path::new("m.ts"), src.to_string());
-        let (module, _) = velt_syntax::parse_file(file, &sm.get(file).src);
+        let (module, _) = velt_syntax::parse_file(file, sm.get(file).text());
         beyond_now(&module)
     }
 

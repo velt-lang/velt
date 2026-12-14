@@ -231,7 +231,7 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
             .entry(vpm::relpath::absolute(&file.path).into_os_string())
             .or_insert_with(|| probe::Read {
                 stat: None,
-                hash: probe::content_hash(file.src.as_bytes()),
+                hash: probe::content_hash(file.text().as_bytes()),
             });
     }
     // What the build's generators read (entries of their hosts' stamps): files, and what

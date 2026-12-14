@@ -446,7 +446,7 @@ impl Loader<'_, '_> {
 
     fn read_table(&mut self, file: &Path) -> Result<Table, (String, bool)> {
         let (id, module) = self.parsed(file)?;
-        let src = self.sm.get(id).src.clone();
+        let src = self.sm.get(id).text().to_string();
         let locals: BTreeMap<&str, &ast::Item> = module
             .items
             .iter()
@@ -548,7 +548,7 @@ impl Loader<'_, '_> {
             .read(file)
             .map_err(|e| (format!("cannot be read: {e}"), false))?;
         let id = self.sm.add(file, src);
-        let (module, diags) = velt_syntax::parse_file(id, &self.sm.get(id).src);
+        let (module, diags) = velt_syntax::parse_file(id, self.sm.get(id).text());
         let failed = diags.iter().any(Diagnostic::is_error);
         self.diags.extend(diags);
         if failed {
