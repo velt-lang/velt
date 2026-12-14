@@ -410,7 +410,7 @@ fn link_with(
             }
         }
     }
-    let compiled = compile::each(programs, cg);
+    let compiled = compile::each(programs, cg, true);
     for ((symbol, key), object) in compile.iter().zip(compiled) {
         let object = object.map_err(|e| format!("{symbol}: {e}"))?;
         let path = compile::store(cache, key, &object)

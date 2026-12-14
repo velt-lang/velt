@@ -110,3 +110,21 @@ fn an_object_importing_velt_main_keeps_a_copy_per_unit() {
         assert!(!m.contains(DECLARED), "unit {i}:\n{m}");
     }
 }
+
+/// An object the std cache serves to release builds (`crate::emit_served_object`) declares the
+/// personality, which the program's unit of `velt_main` defines; as any other object importing
+/// `velt_main`, it would keep a copy.
+#[test]
+fn a_served_object_declares_the_personality() {
+    let mut p = padded();
+    p.funcs[5].linkage = Linkage::Import;
+    let target = normalize("aarch64-apple-darwin").unwrap();
+    let served = crate::module::emit_module_as(&p, &target, true, true).unwrap();
+    assert!(served.contains(DECLARED), "{served}");
+    assert!(
+        !served.contains(COPIED) && !served.contains(DEFINED),
+        "{served}"
+    );
+    let other = crate::module::emit_module_as(&p, &target, true, false).unwrap();
+    assert!(other.contains(COPIED), "{other}");
+}

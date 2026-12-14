@@ -77,12 +77,23 @@ pub(crate) fn emit_module(
     target: &Target,
     optimized: bool,
 ) -> CodegenResult<String> {
+    emit_module_as(program, target, optimized, false)
+}
+
+/// [`emit_module`]; `served`: [`Unit::served`].
+pub(crate) fn emit_module_as(
+    program: &vir::Program,
+    target: &Target,
+    optimized: bool,
+    served: bool,
+) -> CodegenResult<String> {
     validate_aggregates(program)?;
     let imported = |i: &usize| program.funcs[*i].linkage == Linkage::Import;
     let unit = Unit {
         defines: (0..program.funcs.len()).filter(|i| !imported(i)).collect(),
         declares: (0..program.funcs.len()).filter(imported).collect(),
         statics: (0..program.statics.len()).collect(),
+        served,
         ..Unit::default()
     };
     emit_unit(program, target, optimized, &unit, &Shared::default())
@@ -325,12 +336,14 @@ fn unit_defines_main(program: &vir::Program, unit: &Unit) -> bool {
 
 /// Where `unit` gets the exceptions' personality ([`crate::eh::Personality`]): the unit that
 /// defines `velt_main` defines it, the others declare it; an object that only imports
-/// `velt_main` (a prebuilt std object) has a copy in each unit.
+/// `velt_main` has a copy, unless the std cache serves it to release builds ([`Unit::served`]).
 fn personality_of(program: &vir::Program, unit: &Unit) -> crate::eh::Personality {
     use crate::eh::Personality;
     let imported =
         (program.funcs.iter()).any(|f| f.symbol == "velt_main" && f.linkage == Linkage::Import);
-    if imported {
+    if imported && unit.served {
+        Personality::Declare
+    } else if imported {
         Personality::Copy
     } else if unit_defines_main(program, unit) {
         Personality::Define

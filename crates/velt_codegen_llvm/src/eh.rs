@@ -213,11 +213,14 @@ pub(crate) enum Personality {
     /// The other units of the program declare it, so their frames name the symbol. With a copy in
     /// each (`linkonce_odr`), the assembler wrote a compact-unwind entry's personality as a
     /// relocation to the unit's own copy, and Apple's lld counted each copy as a personality, of
-    /// which the format holds three (#4905).
+    /// which the format holds three (#4905). So do the std cache's objects for release builds
+    /// ([`crate::emit_served_object`]): one with pads is served only to a program whose code has
+    /// them too (its key covers its code), whose unit of `velt_main` defines it.
     Declare,
-    /// A copy of its own (`linkonce_odr`), in an object that only imports `velt_main` (a
-    /// prebuilt std object, velt_common `std_hooks/prebuilt.rs`): it is linked into programs
-    /// that may have no pads, so no other object defines it.
+    /// A copy of its own (`linkonce_odr`), in another object that only imports `velt_main`: a
+    /// prebuilt std object (velt_common `std_hooks/prebuilt.rs`), linked into programs that may
+    /// have no pads, so no other object defines it, or a std cache object for a debug build,
+    /// whose program's personality is Cranelift's.
     Copy,
 }
 

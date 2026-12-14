@@ -94,19 +94,37 @@ pub fn emit_object_timed(
     opts: &CodegenOptions,
     timings: &mut Vec<(&'static str, Duration)>,
 ) -> Result<Vec<u8>, String> {
-    emit_object_cached(program, opts, timings, None).map(|(obj, _)| obj)
+    emit_object_cached(program, opts, timings, None, false).map(|(obj, _)| obj)
 }
 
-/// [`emit_object_timed`], taking the object from `cache` when clang compiled the same IR before.
+/// [`emit_object`] for an object of std code that the std cache serves to release builds
+/// (`program` imports `velt_main`; veltc `std_cache`): it declares the exceptions' personality,
+/// which the unit of the program that defines `velt_main` defines, where [`emit_object`] gives
+/// such an object a copy of its own (`linkonce_odr`). Each copy a compact-unwind entry names is a
+/// personality to Apple's lld, which takes three (#4905). An object for a debug build keeps its
+/// copy: that program's personality is Cranelift's, for LSDAs of another form.
+pub fn emit_served_object(
+    program: &vir::Program,
+    opts: &CodegenOptions,
+) -> Result<Vec<u8>, String> {
+    emit_object_cached(program, opts, &mut vec![], None, true).map(|(obj, _)| obj)
+}
+
+/// [`emit_object_timed`], taking the object from `cache` when clang compiled the same IR before;
+/// `served`: [`emit_served_object`]'s.
 fn emit_object_cached(
     program: &vir::Program,
     opts: &CodegenOptions,
     timings: &mut Vec<(&'static str, Duration)>,
     cache: Option<&dyn CodeCache>,
+    served: bool,
 ) -> Result<(Vec<u8>, bool), String> {
     let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
     let start = Instant::now();
-    let ir = checked_ir(program, &triple, opts.optimize)?;
+    if let Err(errs) = velt_vir::verify(program) {
+        return Err(format!("invalid VIR:\n  {}", errs.join("\n  ")));
+    }
+    let ir = module::emit_module_as(program, &triple, opts.optimize, served)?;
     timings.push(("ir", start.elapsed()));
     let start = Instant::now();
     let (step, obj) = if triple.is_wasm() {
@@ -170,7 +188,7 @@ pub fn emit_objects_cached(
         units::unit_count(program, units)
     };
     if count == 1 {
-        let (obj, hit) = emit_object_cached(program, opts, timings, cache)?;
+        let (obj, hit) = emit_object_cached(program, opts, timings, cache, false)?;
         return Ok((vec![obj], CacheStats::of(&[hit])));
     }
     if let Err(errs) = velt_vir::verify(program) {
