@@ -246,6 +246,7 @@ impl FnCx<'_, '_> {
                 to: exp,
                 span: h.span,
                 existing: false,
+                place: None,
             };
             self.cx.object_copies.frozen.push(frozen);
         }
