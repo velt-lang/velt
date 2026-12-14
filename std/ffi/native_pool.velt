@@ -37,6 +37,7 @@ import {
 import * as r from "#reactor";
 import * as th from "#sched-thread";
 import { processEnv } from "velt/lang/hooks/process";
+import * as dbg from "velt/lang/hooks/sched_debug";
 import * as end from "velt/lang/hooks/sched_end";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as t from "velt/lang/hooks/sched_task";
@@ -236,13 +237,7 @@ export function submit(p: usize, job: () => void): usize {
     // No thread: with none running, nothing would ever take the queue, so this thread runs it.
     lock(p);
     m.st(p + P_THREADS, m.ld(p + P_THREADS) - 1);
-    while (m.ld(p + P_THREADS) === 0) {
-      const job = pop(p);
-      if (job === null) {
-        break;
-      }
-      unlock(p);
-      runJob(job);
+    while (m.ld(p + P_THREADS) === 0 && runQueued(p)) {
       jobDone();
       lock(p);
     }
@@ -283,9 +278,15 @@ export function leave(p: usize, n: usize): void {
   m.release(n, nodeSize());
 }
 
-/** Runs `job`, then drops it with what it captured. */
-function runJob(job: () => void): void {
+/** Runs the queue's first job here, dropped at this return (lock held, released if one ran). */
+function runQueued(p: usize): bool {
+  const job = pop(p);
+  if (job === null) {
+    return false;
+  }
+  unlock(p);
   job();
+  return true;
 }
 
 /** Drops `job` unrun, with what it captured. */
@@ -348,19 +349,40 @@ function nativeMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const p = m.addr(arg);
   initOutput();
   lock(p);
-  while (true) {
-    const job = next(p);
-    unlock(p);
-    if (job === null) {
-      threadEnd();
-      releaseThread();
-      return null;
-    }
-    runJob(job);
-    // What the call printed is visible before its end is counted (stdout is buffered per thread).
-    publishOutput();
+  while (runNext(p)) {
     jobDone();
+    holdEnd(p);
     lock(p);
+  }
+  threadEnd();
+  releaseThread();
+  return null;
+}
+
+/**
+ * Runs pool `p`'s next job (lock held on entry, not on return); false after `KEEP_ALIVE_NS` idle.
+ * The job and what it captured are dropped at this return, before `jobDone` lets the program end.
+ */
+function runNext(p: usize): bool {
+  const job = next(p);
+  unlock(p);
+  if (job === null) {
+    return false;
+  }
+  job();
+  // What the call printed is visible before its end is counted (stdout is buffered per thread).
+  publishOutput();
+  return true;
+}
+
+/**
+ * A test's 200 ms hold after a job's end is counted (`VELT_SCHED_HANDLE_PAUSE=end`): the program
+ * ends meanwhile. No block is made; nothing changes or wakes the pool's limit word waited on.
+ */
+@inline("always")
+function holdEnd(p: usize): void {
+  if (dbg.HANDLE_PAUSE.load("relaxed") === dbg.END_WINDOW) {
+    r.wordWaitFor(p + P_MAX, m.load32(p + P_MAX), 200000);
   }
 }
 
