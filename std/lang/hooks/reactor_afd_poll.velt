@@ -95,11 +95,11 @@ const CANCELLED: u32 = 2;
 const TOMB: usize = 0xffffffffffffffff;
 
 declare c("c") function NtDeviceIoControlFile(
-  file: usize,
-  event: usize,
-  apc: Ptr<u8> | null,
+  file: Ptr<void> | null,
+  event: Ptr<void> | null,
+  apc: Ptr<void> | null,
   context: Ptr<u8> | null,
-  iosb: Ptr<u8> | null,
+  iosb: Ptr<void> | null,
   code: u32,
   input: Ptr<u8> | null,
   inputLen: u32,
@@ -107,7 +107,7 @@ declare c("c") function NtDeviceIoControlFile(
   outputLen: u32,
 ): i32;
 declare c("c") function NtCancelIoFileEx(
-  file: usize,
+  file: Ptr<void> | null,
   request: Ptr<u8> | null,
   iosb: Ptr<u8> | null,
 ): i32;
@@ -280,11 +280,11 @@ function update(r: usize, p: usize): i32 {
   // taken (the request is freed only then); `p` comes back as the completion's `lpOverlapped`.
   unsafe {
     s = NtDeviceIoControlFile(
-      m.ld(r + R_AFD),
-      0,
+      m.ptrTo<void>(m.ld(r + R_AFD)),
+      null,
       null,
       m.ptr(p),
-      m.ptr(p + P_IOSB),
+      m.ptrTo<void>(p + P_IOSB),
       IOCTL_AFD_POLL,
       m.ptr(info),
       32,
@@ -311,7 +311,7 @@ function cancel(r: usize, p: usize): void {
   }
   // SAFETY: the pending poll's status block; a scratch status block of the reactor (locked).
   unsafe {
-    NtCancelIoFileEx(m.ld(r + R_AFD), m.ptr(p + P_IOSB), m.ptr(r + R_CANCEL));
+    NtCancelIoFileEx(m.ptrTo<void>(m.ld(r + R_AFD)), m.ptr(p + P_IOSB), m.ptr(r + R_CANCEL));
   }
 }
 
