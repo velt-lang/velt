@@ -28,6 +28,8 @@ export class CLibrary {
   sources: string[] = [];
   /** The preprocessor definitions its sources and headers are compiled with. */
   defines: [string, string][] = [];
+  /** Directories under `native/` that its sources and headers find `#include <...>` files in. */
+  includes: string[] = [];
 }
 
 function isLetter(c: number): bool {
@@ -146,13 +148,23 @@ function notASource(text: string): string {
   return `\`${text}\` is not a source of the package: a \`/\`-separated path under \`${C_SOURCES_DIR}/\` (\`${C_SOURCES_DIR}/lib.c\`)`;
 }
 
-/** Why `text` is not a relative path of a C file; where it may be is `checkShipped`'s. */
-function sourceProblem(text: string): string | null {
-  const inside =
-    !text.includes("\\") &&
+/** Whether `text` is a `/`-separated path that stays inside the directory it is in. */
+function isInside(text: string): bool {
+  return !text.includes("\\") &&
     !text.includes(":") &&
     text.split("/").every((s: string): bool => s != "" && s != "." && s != "..");
-  if (!inside) {
+}
+
+/** Why `text` is not a directory of the package that a library may list in `includes`. */
+function includeProblem(text: string): string | null {
+  return text.startsWith(`${C_SOURCES_DIR}/`) && isInside(text)
+    ? null
+    : `\`${text}\` is not an include directory of the package: a \`/\`-separated path under \`${C_SOURCES_DIR}/\` (\`${C_SOURCES_DIR}/include\`)`;
+}
+
+/** Why `text` is not a relative path of a C file; where it may be is `together`'s. */
+function sourceProblem(text: string): string | null {
+  if (!isInside(text)) {
     return notASource(text);
   }
   return text.endsWith(".c")
@@ -187,6 +199,23 @@ function sources(p: Problems, v: Data, lib: CLibrary): void {
     p.check(problem);
     if (problem == null) {
       lib.sources.push(text);
+    }
+  }
+}
+
+function includes(p: Problems, v: Data, lib: CLibrary): void {
+  if (!isArray(p, v, "includes")) {
+    return;
+  }
+  for (const e of v.items) {
+    const text = p.string(e, "an include directory");
+    if (text == null) {
+      continue;
+    }
+    const problem = includeProblem(text);
+    p.check(problem);
+    if (problem == null) {
+      lib.includes.push(text);
     }
   }
 }
@@ -248,6 +277,11 @@ function together(p: Problems, name: string, lib: CLibrary): void {
       `C library \`${name}\` lists \`sources\` and \`system\`: a library comes from one of them`,
     );
   }
+  if (lib.sources.length == 0 && lib.headers.length == 0 && lib.includes.length > 0) {
+    p.problems.push(
+      `C library \`${name}\` has \`includes\` but no \`sources\` or \`headers\`: they are where those find their includes`,
+    );
+  }
   if (lib.sources.length == 0) {
     if (lib.defines.length > 0) {
       p.problems.push(
@@ -285,6 +319,8 @@ function library(p: Problems, name: string, v: Data): CLibrary {
       sources(p, value, lib);
     } else if (key == "defines") {
       defines(p, value, lib);
+    } else if (key == "includes") {
+      includes(p, value, lib);
     } else if (key == "headers") {
       headers(p, value, lib);
     } else if (key == "system") {

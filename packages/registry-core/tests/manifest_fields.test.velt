@@ -106,6 +106,16 @@ describe("native.c", () => {
     );
   });
 
+  it("reads the directories its includes are found in", () => {
+    const m = read(
+      `native: { c: { g: { sources: ["native/g/src/a.c"], includes: ["native/g/include", "native/x11"] }, h: { headers: ["native/h.h"], includes: ["native/inc"] } } }`,
+    );
+    expect(m.native?.libraries.get("g")?.includes).toEqual(["native/g/include", "native/x11"]);
+    expect(m.native?.libraries.get("h")?.includes).toEqual(["native/inc"]);
+    expect(m.toJson()).toContain(`"includes":["native/g/include","native/x11"]`);
+    expect(read("native: { c: { x: { unchecked: true } } }").toJson()).not.toContain("includes");
+  });
+
   function system(library: string, condition: string = "default"): string {
     return refusal(
       `native: { c: { x: { system: { ${condition}: ${JSON.stringify(library)} } } } }`,
@@ -212,6 +222,26 @@ describe("native.c", () => {
     });
   }
 
+  for (const bad of [
+    "native",
+    "include",
+    "/native/inc",
+    "native/../inc",
+    "native/./inc",
+    "native//inc",
+    "native/inc/",
+    "native\\inc",
+    "C:/native/inc",
+  ]) {
+    it(`refuses the include directory ${JSON.stringify(bad)}`, () => {
+      expect(
+        refusal(
+          `native: { c: { x: { sources: ["native/a.c"], includes: [${JSON.stringify(bad)}] } } }`,
+        ),
+      ).toContain("is not an include directory of the package");
+    });
+  }
+
   const libraries: [string, string][] = [
     [`c: { system: { default: "c" } }`, "it has no `system`"],
     [`c: { sources: ["native/a.c"] }`, "it has no `sources`"],
@@ -223,6 +253,8 @@ describe("native.c", () => {
     [`x: { unchecked: "yes" }`, "`unchecked` must be a boolean, not a string"],
     [`x: { headers: ["<a.h>"], unchecked: true }`, "lists `headers` and says `unchecked`"],
     [`x: { sources: ["native/a.c"], system: { default: "x" } }`, "lists `sources` and `system`"],
+    [`x: { includes: "native/inc" }`, "`includes` must be an array, not a string"],
+    [`x: { includes: ["native/inc"] }`, "has `includes` but no `sources` or `headers`"],
     [`x: { defines: { A: "1" } }`, "has `defines` but no `sources`"],
     [`x: { sources: ["native/a.c"], defines: { "1A": "1" } }`, "is not a C macro name"],
     [`x: { sources: ["native/a.c"], defines: { "A B": "1" } }`, "is not a C macro name"],
