@@ -26,7 +26,6 @@ import {
   zigSha256,
 } from "../../src/toolchain/zig";
 import { failed, forget, remember, RETRY_AFTER } from "../../src/toolchain/zig_failure";
-import { zigBuildTarget, zigTarget } from "../../src/toolchain/zig_targets";
 import { zip, ZipEntry } from "../extract/_archives";
 import { FileServer, tar } from "./_releases";
 import { failure, failureOf, names, put, temp } from "./_world";
@@ -49,20 +48,6 @@ async function fetchFails(dir: string, url: string, now: i64, idle: i64 = 10_000
     await fetchZig(dir, url, SHA, { idle, total: 600_000, maxBody: 1 << 20 }, now);
   });
 }
-
-describe("zig's targets", () => {
-  it("name the oldest system the runtime supports, for building", () => {
-    expect(zigBuildTarget("aarch64-apple-darwin")).toBe("aarch64-macos.11.0");
-    expect(zigBuildTarget("x86_64-apple-darwin")).toBe("x86_64-macos.10.12");
-    expect(zigBuildTarget("x86_64-unknown-linux-gnu")).toBe("x86_64-linux-gnu.2.17");
-    expect(zigBuildTarget("aarch64-unknown-linux-gnu")).toBe("aarch64-linux-gnu.2.17");
-    expect(zigBuildTarget("x86_64-unknown-linux-musl")).toBe("x86_64-linux-musl");
-    expect(zigBuildTarget("x86_64-pc-windows-msvc")).toBe("x86_64-windows-gnu");
-    expect(zigBuildTarget("wasm32-wasip1")).toBeNull();
-    expect(zigTarget("aarch64-apple-darwin")).toBe("aarch64-macos");
-    expect(zigTarget("aarch64-pc-windows-msvc")).toBe("aarch64-windows-gnu");
-  });
-});
 
 describe("the download", () => {
   it("has a checksum for every host, and refuses another archive", () => {

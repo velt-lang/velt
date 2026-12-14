@@ -16,7 +16,6 @@ import { hexEncode } from "velt/encoding";
 import { mkdirSync, readFileBytesSync } from "velt/fs";
 import { join } from "velt/path";
 import { writeAtomic } from "../files/atomic";
-import { isFile } from "../files/kind";
 import { LOCK_FILE } from "../lock/lockfile";
 import { Locations } from "../registry/locations";
 import { VpmError } from "../vpm_error";
@@ -128,9 +127,4 @@ export function writeRecord(
     throw new VpmError(`cannot create \`${join(root, "target/velt")}\`: ${(e as Error).message}`);
   }
   writeAtomic(path, `${text}\n`);
-}
-
-/** Whether the package in `root` has a record for `target`. */
-export function hasRecord(root: string, target: string | null): bool {
-  return isFile(recordFile(root, target));
 }

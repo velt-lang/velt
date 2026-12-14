@@ -49,8 +49,7 @@ export { signerOf } from "./toolchain/signature";
 export { Trust, trustOf } from "./toolchain/trust";
 export { Existing, installDir, InstallDirOptions, swapIntoPlace } from "./toolchain/install_dir";
 export { unpack, UnpackLimits } from "./toolchain/unpack";
-export { installedZig, LLVM_VERSION, retryZigDownload, zig, ZIG_VERSION } from "./toolchain/zig";
-export { zigBuildTarget, zigTarget } from "./toolchain/zig_targets";
+export { installedZig, retryZigDownload, zig, ZIG_VERSION } from "./toolchain/zig";
 export { VpmError } from "./vpm_error";
 export { FileHandle } from "./files/file_handle";
 export { FileLock } from "./files/file_lock";
@@ -96,7 +95,7 @@ export {
   RootPackage,
 } from "./install/installed";
 export { install, installWorkspace } from "./install/install";
-export { hasRecord, recordFile, writeRecord } from "./install/record";
+export { recordFile, writeRecord } from "./install/record";
 export { signInWithBrowser } from "./login/browser";
 export { signInWithDevice } from "./login/device";
 export { discover, Discovery, SignedIn, SignInUi } from "./login/sign_in";
