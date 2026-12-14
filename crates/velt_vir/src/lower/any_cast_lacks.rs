@@ -4,21 +4,26 @@
 //! `{ Item: Factory }` (#4947). TypeScript doesn't check the cast, and Node goes on with the
 //! member `undefined`; Velt's object types have fixed layouts, so the target is built from the
 //! value's members (any_object_fill.rs):
-//! - only optional members lacking: they are absent, as in Node. The members are read through
-//!   the value's own type (its glue), known at the instantiation, so this holds in every
-//!   program, whether or not it reads members of an `any` (`Program::dyn_members`) elsewhere;
+//! - a plain object (a struct or object literal type) lacking only optional members: they are
+//!   absent, as in Node. The members are read through the value's own type (its glue), known
+//!   at the instantiation, so this holds in every program, whether or not it reads members of
+//!   an `any` (`Program::dyn_members`) elsewhere;
 //! - a required member lacking: the conversion could only stop the program with a `TypeError`
 //!   that no `catch` sees, so it is an error where the cast is written, labelled with the call
-//!   that made the instantiation. So is an optional one where no object can be built (a
-//!   function with properties, or a target the fill doesn't build) and the program has no
-//!   member slots for the run-time conversion.
+//!   that made the instantiation (and, for an instance made in another generic function's
+//!   instance, the call that made that one). So is an optional one where no object can be
+//!   built (a function with properties, or a target the fill doesn't build) and the program
+//!   has no member slots for the run-time conversion.
 //!
-//! Only where the value's members are known: a plain object type (a struct or object literal
-//! type) or a class, whose objects may be of a subclass: a member some subclass has is left to
-//! the run-time check, and the fill reads a subclass's members through its class id. An
-//! interface's object may be of any implementing type, so its casts stay checked at run time,
-//! as every cast in a program with proxies (where a value may be a view of an object with more
-//! members).
+//! A class's object is refused only for a required member that no field, getter or method of
+//! the class, of a class it extends or of a class extending it has (its object may be of a
+//! subclass). Lacking only optional members, it is built from its fields as a plain object is,
+//! unless one of the target's members is a getter or method of such a class: that one is
+//! converted at run time as before, which reads a getter's value where the program has member
+//! slots. `C & { m: number }` at an instantiation with `C` a class is `C` itself, so
+//! there the other parts of the written intersection are what is checked. An interface's
+//! object may be of any implementing type, so its casts stay checked at run time, as every cast
+//! in a program with proxies (where a value may be a view of an object with more members).
 //!
 //! This is found while lowering an instantiation, so `velt check`, which stops before lowering,
 //! doesn't report it; `velt build` and `velt run` do.
@@ -87,13 +92,33 @@ impl FnLower<'_, '_> {
         if missing.is_empty() {
             return CastLack::Runtime;
         }
-        let sub_has = |lw: &mut Self, name: &str| class && lw.subclass_has(fd, name);
-        if let Some((name, _)) = (missing.iter()).find(|(n, opt)| !opt && !sub_has(self, n)) {
-            return CastLack::Refuse(name.clone());
-        }
-        if missing.iter().any(|(_, opt)| !opt) {
-            // A required member only a subclass has: the run-time check.
+        if class {
+            let names: Vec<String> = (t.fields.iter())
+                .filter(|m| !m.name.starts_with('#'))
+                .map(|m| m.name.clone())
+                .collect();
+            // A class's getters and methods are members too, and its object may be of a
+            // subclass: only a required member none of them has is refused.
+            for (name, optional) in &missing {
+                if !optional && !self.class_has(fd, name, true) {
+                    return CastLack::Refuse(name.clone());
+                }
+            }
+            // Only optional members lacking, and none of the target's a getter or method: built
+            // from the fields (the glue reads a subclass's own through its class id). Else
+            // converted at run time, which reads a getter's value where the program has member
+            // slots.
+            let accessor = names.iter().any(|n| self.class_has(fd, n, false));
+            if missing.iter().all(|(_, optional)| *optional)
+                && !accessor
+                && self.object_fills(ty, true)
+            {
+                return CastLack::Fill(from);
+            }
             return CastLack::Runtime;
+        }
+        if let Some((name, _)) = missing.iter().find(|(_, optional)| !optional) {
+            return CastLack::Refuse(name.clone());
         }
         let function = self.cx.is_function_object(from) || self.cx.is_function_object(ty);
         if !function && self.object_fills(ty, true) {
@@ -107,8 +132,8 @@ impl FnLower<'_, '_> {
 
     /// A cast to `A & B` whose instantiation is the class `d` itself: an intersection with a class
     /// is that class (`new C() as C & { m: number }`), so the other parts' members are not in
-    /// the target. A required one that neither `d` nor any class extending it has can only be
-    /// `undefined` where the program reads it as present: refused (module docs).
+    /// the target. A required one that `d` doesn't have (`class_has`) can only be `undefined`
+    /// where the program reads it as present: refused (module docs).
     fn class_cast_lack(&mut self, d: DefId, written: TyId) -> CastLack {
         let TyKind::Op(TyOp::Intersect, parts) = self.cx.kind(written) else {
             return CastLack::Runtime;
@@ -117,7 +142,6 @@ impl FnLower<'_, '_> {
         if c.kind != hir::AdtKind::Class || c.c_type {
             return CastLack::Runtime;
         }
-        let own: Vec<String> = c.fields.iter().map(|m| m.name.clone()).collect();
         for part in parts {
             let pt = self.sub(part);
             let Some((pd, _)) = self.plain_adt(pt).filter(|(pd, _)| *pd != d) else {
@@ -129,11 +153,10 @@ impl FnLower<'_, '_> {
             }
             let required: Vec<String> = (p.fields.iter())
                 .filter(|m| !m.name.starts_with('#') && !(m.optional || m.cell))
-                .filter(|m| !own.contains(&m.name))
                 .map(|m| m.name.clone())
                 .collect();
             for name in required {
-                if !self.subclass_has(d, &name) {
+                if !self.class_has(d, &name, true) {
                     return CastLack::Refuse(name);
                 }
             }
@@ -141,15 +164,39 @@ impl FnLower<'_, '_> {
         CastLack::Runtime
     }
 
-    /// Does a class extending the class `d` have a member `name`?
-    fn subclass_has(&mut self, d: DefId, name: &str) -> bool {
-        (0..self.cx.hir.defs.len()).any(|i| {
+    /// Can an object of the class `d` have a member `name`: a field (when `fields`), getter or
+    /// method of `d`, of a class it extends, or of a class extending it (whose object `d`'s may
+    /// be)?
+    fn class_has(&mut self, d: DefId, name: &str, fields: bool) -> bool {
+        let related = |lw: &Self, s: DefId| s == d || lw.cx.extends(s, d) || lw.cx.extends(d, s);
+        for i in 0..self.cx.hir.defs.len() {
             let s = DefId(i as u32);
-            s != d
-                && matches!(self.cx.hir.def(s), hir::Def::Adt(a) if a.kind == hir::AdtKind::Class
-                    && a.fields.iter().any(|m| m.name == name))
-                && self.cx.extends(s, d)
-        })
+            match self.cx.hir.def(s) {
+                hir::Def::Adt(a) if a.kind == hir::AdtKind::Class => {
+                    if fields && a.fields.iter().any(|m| m.name == name) && related(self, s) {
+                        return true;
+                    }
+                }
+                // A getter or method: `Class.name`, its `this` the class.
+                hir::Def::Fn(f) => {
+                    let short = f.name.rsplit('.').next().unwrap_or_default();
+                    let short = short.trim_start_matches("get ").trim_start_matches("set ");
+                    if short != name {
+                        continue;
+                    }
+                    let Some(t) = f.self_ty else {
+                        continue;
+                    };
+                    if let TyKind::Adt(owner, _) = self.cx.kind(t) {
+                        if related(self, owner) {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// The error for a cast of a value of type `from` to a type with the member `missing`, at
