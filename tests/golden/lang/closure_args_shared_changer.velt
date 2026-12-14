@@ -1,0 +1,47 @@
+// Two closures given to one call capture the same object, and one changes the inside of it (a
+// signal whose `get()` records the read, #4967): the object is shared by both, as JS shares it.
+// The callee keeps the second closure and calls both.
+class Sig<T> {
+  #v: T;
+  reads: i64 = 0;
+  constructor(v: T) {
+    this.#v = v;
+  }
+  get(): T {
+    this.reads += 1;
+    return this.#v;
+  }
+  set(v: T): void {
+    this.#v = v;
+  }
+}
+
+class Node {
+  tag: string;
+  constructor(tag: string) {
+    this.tag = tag;
+  }
+}
+
+class Ui {
+  root: Node;
+  title: (() => string) | null;
+  constructor(view: () => Node, title: (() => string) | null) {
+    this.root = view();
+    this.title = title;
+  }
+}
+
+function show(c: Sig<i64>): Node {
+  return new Node(`${c.get()}`);
+}
+
+function main() {
+  const count = new Sig<i64>(5);
+  const ui = new Ui(() => show(count), () => `Count: ${count.get()}`);
+  count.set(6);
+  console.log(ui.root.tag, ui.title!(), count.reads);
+  // Both closures change the object; the callee calls one, then the other.
+  const twice = (a: () => i64, b: () => i64): i64 => a() * 10 + b();
+  console.log(twice(() => count.get(), () => count.get() + 1), count.reads);
+}
