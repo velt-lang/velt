@@ -17,6 +17,8 @@
 mod codec;
 mod rounds;
 mod site_match;
+#[cfg(test)]
+mod untyped_let_tests;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -472,16 +474,17 @@ impl Ctx<'_> {
         // One that rejects already (`let p = cache.get(k)` of a site holding errors) rejects with
         // those and what the promises assigned to it reject with.
         if let TyKind::Promise(v, e) = *self.ty.kind(t) {
-            return match self.site_error(span, module) {
+            // The site in every check, as a written one is (`promise_site`): what is assigned
+            // in a later check still reaches it.
+            let s = match self.site_error(span, module) {
                 Some(err) => {
                     let all = self.join_errors(Some(e), Some(err)).unwrap_or(err);
                     self.ty.promise_rejecting(v, all)
                 }
-                None => {
-                    self.record_fn_site(span, module, t);
-                    t
-                }
+                None => t,
             };
+            self.record_fn_site(span, module, s);
+            return s;
         }
         let TyKind::FnPtr {
             params,
