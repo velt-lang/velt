@@ -10,6 +10,8 @@ declare c("c") function memcpy$lease(dst: Lease<f64>, src: ReadonlyLease<f64>, n
 declare c("c") function memcmp$lease(a: ReadonlyLease<u8>, b: ReadonlyLease<u8>, n: usize): i32;
 
 import { Ptr } from "velt/ffi";
+import { addressAtomicLoad, addressAtomicStore } from "velt/lang/intrinsics/address";
+import { catchPanic } from "velt/task";
 
 describe("velt/ffi PinnedBuffer", () => {
   it("starts zeroed and C writes it through a lease", () => {
@@ -76,5 +78,29 @@ describe("velt/ffi PinnedBuffer", () => {
     const a = new PinnedBuffer<f32>(3);
     a.view.fill(2.5);
     expect(a.view.toArray()).toEqual([2.5, 2.5, 2.5]);
+  });
+
+  it("is used on one thread: a view elsewhere stops, a buffer moved alone moves its home", async () => {
+    const buf = new PinnedBuffer<u8>(4);
+    const v = buf.view;
+    // The block as another thread's: its home word (pinned_block.velt) set to a token no thread has.
+    // SAFETY: a live block's header, 40 bytes before its elements.
+    const b = Ptr.addressOf<u8>(unsafe { buf.lend() }.ptr) - 40;
+    // SAFETY: as above; the home word is changed only atomically.
+    unsafe {
+      addressAtomicStore<u64>(b + 32, 0xffffffffffffffff, "relaxed");
+    }
+    let stopped = "";
+    try {
+      await catchPanic(async () => v[0]);
+    } catch (e) {
+      stopped = e.message;
+    }
+    expect(stopped.includes("used on another thread than its views'")).toBe(true);
+    // With the view gone the buffer is the block's only holder: this thread becomes its home.
+    v[Symbol.dispose]();
+    expect(buf.view[0]).toBe(0);
+    // SAFETY: as above.
+    expect(unsafe { addressAtomicLoad<u64>(b + 32, "relaxed") } != 0xffffffffffffffff).toBe(true);
   });
 });

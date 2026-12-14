@@ -44,6 +44,15 @@ enum Lend {
     Readonly,
     /// `lendOwned(buf)`.
     Owned,
+    /// `owned.lease` of an `OwnedLease`: borrows `owned`, so its `end()` waits for the lease.
+    Held,
+}
+
+impl Lend {
+    /// A shared borrow: other leases of the same kind may live at the same time.
+    fn shared(self) -> bool {
+        matches!(self, Lend::Readonly | Lend::Held)
+    }
 }
 
 /// A place as written: a variable and the fields read from it.
@@ -105,6 +114,7 @@ impl Modules {
             (m, "PinnedBuffer.lend") if m == self.buffer => Lend::Mut,
             (m, "PinnedBuffer.lendReadonly") if m == self.buffer => Lend::Readonly,
             (m, "lendOwned") if m == self.owned => Lend::Owned,
+            (m, "OwnedLease.lease" | "OwnedLease.get lease") if m == self.owned => Lend::Held,
             _ => return None,
         };
         Some((lend, args.first()?))
@@ -168,7 +178,8 @@ struct Use {
 /// A lend in the function.
 struct Lent {
     lend: Lend,
-    buffer: Path,
+    /// The buffer (the owned lease, for `Held`) as a place; none for a temporary.
+    buffer: Option<Path>,
     /// The buffer as written (`buf`, `this.#logits`).
     shown: String,
     buffer_span: Span,
@@ -254,10 +265,12 @@ impl Visit for Walker<'_, '_, '_> {
                 let passed = self.w.args.contains(&a);
                 self.w.locals.push((e.span, *l, passed));
             }
-            E::Call { args, .. } => {
-                for arg in args {
-                    self.w.args.insert(addr(strip(arg)));
-                    self.w.args.insert(addr(arg));
+            E::Call { callee, args } => {
+                for (k, arg) in args.iter().enumerate() {
+                    if takes_lease(self.cx, callee, k) {
+                        self.w.args.insert(addr(strip(arg)));
+                        self.w.args.insert(addr(arg));
+                    }
                     self.w.call_of_arg.insert(addr(strip(arg)), e.span);
                 }
             }
@@ -270,26 +283,45 @@ impl Visit for Walker<'_, '_, '_> {
             _ => {}
         }
         if let Some((lend, buffer)) = self.modules.lend(self.cx, e) {
-            if lend == Lend::Readonly {
+            if lend.shared() {
                 self.w.readonly_lends.insert(addr(buffer));
             }
             let arg_of = self.w.call_of_arg.get(&a).copied();
             let bound = self.w.inits.get(&a).copied();
-            if lend != Lend::Owned && arg_of.is_none() && bound.is_none() {
+            let passed = self.w.args.contains(&a);
+            if lend != Lend::Owned && !passed && bound.is_none() {
                 self.w.escaping.push(e.span);
             }
-            if let Some(p) = path(buffer) {
-                self.w.lends.push(Lent {
-                    lend,
-                    buffer: p,
-                    shown: super::validate::place_text(self.cx, self.locals, buffer),
-                    buffer_span: buffer.span,
-                    at: e.span,
-                    arg_of,
-                    bound,
-                });
-            }
+            self.w.lends.push(Lent {
+                lend,
+                buffer: path(buffer),
+                shown: super::validate::place_text(self.cx, self.locals, buffer),
+                buffer_span: buffer.span,
+                at: e.span,
+                arg_of,
+                bound,
+            });
         }
+    }
+}
+
+/// May argument `k` of a call of `callee` be a lease? A C function's, or a parameter typed
+/// `Lease<T>` / `ReadonlyLease<T>` of a Velt function that is neither async nor a generator: its
+/// body is checked as this one is, and it returns before the call does. Not a generic parameter,
+/// a function value's or a dynamically dispatched method's, which could keep it.
+fn takes_lease(cx: &Ctx, callee: &Callee, k: usize) -> bool {
+    let Callee::Def(d, _) = callee else {
+        return false;
+    };
+    // A declared function's is built after the checks: its signature says whether it is C's.
+    if cx.try_fn(*d).is_some_and(|f| f.c.is_some()) {
+        return true;
+    }
+    match &cx.defs[d.0 as usize] {
+        Some(Def::Fn(f)) => {
+            !f.is_async && !f.is_generator && f.params.get(k).is_some_and(|p| is_lease(cx, p.ty))
+        }
+        _ => false,
     }
 }
 
@@ -324,10 +356,13 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
     let w = v.w;
     let name = |l: LocalId| f.body.locals[l.0 as usize].name.clone();
     for at in &w.escaping {
-        errors.push(escaping(*at, "this lease"));
+        errors.push(escaping(*at, "a lease"));
     }
     // The variables holding a lease: passed to calls only.
-    let mut lease_vars: Vec<LocalId> = w.lends.iter().filter_map(|l| l.bound).collect();
+    let mut lease_vars: Vec<LocalId> = (w.lends.iter())
+        .filter(|l| l.lend != Lend::Owned)
+        .filter_map(|l| l.bound)
+        .collect();
     lease_vars.extend(
         f.params
             .iter()
@@ -336,18 +371,26 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
     );
     for &(span, l, passed) in &w.locals {
         if lease_vars.contains(&l) && !passed {
-            errors.push(escaping(span, &format!("`{}`", name(l))));
+            errors.push(escaping(span, &format!("`{}` holds a lease: it", name(l))));
         }
     }
     for (span, captured) in &w.closures {
         if let Some(l) = captured.iter().find(|l| lease_vars.contains(l)) {
-            errors.push(escaping(*span, &format!("`{}`", name(*l))));
+            errors.push(escaping(*span, &format!("`{}` holds a lease: it", name(*l))));
         }
     }
     for lent in &w.lends {
         let buffer = &lent.shown;
+        let Some(place) = &lent.buffer else {
+            // A temporary buffer lives to the end of its statement: a lease bound to a `const`
+            // would outlive it.
+            if lent.bound.is_some() && lent.lend != Lend::Owned {
+                errors.push(temporary(lent));
+            }
+            continue;
+        };
         match (lent.lend, lent.bound, lent.arg_of) {
-            (Lend::Owned, ..) => owned(&w, lent, buffer, errors),
+            (Lend::Owned, ..) => owned(&w, lent, place, buffer, errors),
             (_, Some(var), _) => {
                 // From the lend to the variable's last use, and to the end of a loop that use is
                 // in and the variable is declared outside of.
@@ -366,7 +409,7 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
                     .max()
                     .unwrap_or(last.hi);
                 let lease = name(var);
-                for (u, holder) in borrowed_uses(&w, lent, lent.at.hi, hi) {
+                for (u, holder) in borrowed_uses(&w, lent, place, lent.at.hi, hi) {
                     let what = match holder {
                         Some(h) => format!("`{h}` holds `{buffer}`, which is lent to native code until `{lease}` ends; it can't be used here"),
                         None => format!("`{buffer}` is lent to native code until `{lease}` ends; it can't be read here"),
@@ -378,7 +421,7 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
                     );
                 }
                 for (span, captured) in &w.closures {
-                    if within(*span, lent.at, lent.at.hi, hi) && captured.contains(&lent.buffer.0) {
+                    if within(*span, lent.at, lent.at.hi, hi) && captured.contains(&place.0) {
                         errors.push(
                             Diagnostic::error(
                                 format!("`{buffer}` is lent to native code until `{lease}` ends; a closure can't capture it here"),
@@ -390,7 +433,7 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
                 }
             }
             (_, None, Some(call)) => {
-                for (u, holder) in borrowed_uses(&w, lent, call.lo, call.hi) {
+                for (u, holder) in borrowed_uses(&w, lent, place, call.lo, call.hi) {
                     let what = match holder {
                         Some(h) => format!("`{h}` holds `{buffer}`, which is lent to native code for this call; it can't be used here"),
                         None => format!("`{buffer}` is lent to native code for this call; it can't be read here"),
@@ -412,31 +455,33 @@ fn check_fn(cx: &Ctx, modules: &Modules, f: &FnDef, errors: &mut Vec<Diagnostic>
 fn borrowed_uses<'w>(
     w: &'w Walk,
     lent: &'w Lent,
+    place: &'w Path,
     lo: u32,
     hi: u32,
 ) -> impl Iterator<Item = (Span, Option<&'w str>)> + 'w {
     (w.uses.iter())
         .filter(move |u| u.span != lent.buffer_span && within(u.span, lent.at, lo, hi))
-        .filter(|u| overlaps(&u.path, &lent.buffer))
-        .filter(|u| !(lent.lend == Lend::Readonly && u.readonly_lend && u.path == lent.buffer))
-        .map(|u| {
-            let holder = (u.path.1.len() < lent.buffer.1.len()).then_some(u.shown.as_str());
+        .filter(move |u| overlaps(&u.path, place))
+        .filter(move |u| !(lent.lend.shared() && u.readonly_lend && &u.path == place))
+        .map(move |u| {
+            let holder = (u.path.1.len() < place.1.len()).then_some(u.shown.as_str());
             (u.span, holder)
         })
 }
 
 fn note(lend: Lend) -> &'static str {
     match lend {
+        Lend::Held => "C may use the elements while the lease lives: `end()` gives the buffer back, so it waits for the lease's last use",
         Lend::Readonly => "C reads the elements while the lease lives; only other `lendReadonly()` leases of the buffer may be made meanwhile",
         _ => "C may read and write the elements while the lease lives: use the buffer after the lease's last use",
     }
 }
 
 /// `lendOwned(buf)`: the uses of `buf` after it, until `buf` is assigned again.
-fn owned(w: &Walk, lent: &Lent, buffer: &str, errors: &mut Vec<Diagnostic>) {
+fn owned(w: &Walk, lent: &Lent, place: &Path, buffer: &str, errors: &mut Vec<Diagnostic>) {
     let after = lent.at.hi;
     let until = (w.uses.iter())
-        .filter(|u| u.assigned && u.path == lent.buffer && u.span.lo >= after)
+        .filter(|u| u.assigned && &u.path == place && u.span.lo >= after)
         .map(|u| u.span.lo)
         .min()
         .unwrap_or(u32::MAX);
@@ -447,8 +492,8 @@ fn owned(w: &Walk, lent: &Lent, buffer: &str, errors: &mut Vec<Diagnostic>) {
             || u.span.hi > until
             // The buffer or a part of it; what holds it may still be used (`this` of
             // `this.#buf`): the buffer was taken from it.
-            || u.path.0 != lent.buffer.0
-            || !u.path.1.starts_with(&lent.buffer.1)
+            || u.path.0 != place.0
+            || !u.path.1.starts_with(&place.1)
         {
             continue;
         }
@@ -463,10 +508,19 @@ fn owned(w: &Walk, lent: &Lent, buffer: &str, errors: &mut Vec<Diagnostic>) {
     }
 }
 
+/// A lease of a temporary buffer bound to a `const`.
+fn temporary(lent: &Lent) -> Diagnostic {
+    Diagnostic::error(
+        "this lease would outlive its buffer, which is dropped at the end of the statement",
+        lent.at,
+    )
+    .with_note("keep the buffer in a variable or a field and lend that, or pass the lease straight to the C function")
+}
+
 fn escaping(at: Span, what: &str) -> Diagnostic {
     Diagnostic::error(
-        format!("{what} from `lend()` can only be passed to calls"),
+        format!("{what} can only be passed to C functions"),
         at,
     )
-    .with_note("a lease borrows its buffer for the calls it is passed to: bind it to a `const` or pass it straight to the C function; `lendOwned(buf)` lends a buffer past the function")
+    .with_note("a lease borrows its buffer for the calls it is passed to: bind it to a `const` and pass it to C functions, or to a Velt function (neither async nor a generator) whose parameter is a `Lease<T>` or `ReadonlyLease<T>`; `lendOwned(buf)` lends a buffer past the function")
 }
