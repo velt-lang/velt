@@ -1,0 +1,14 @@
+// A cast in generic code of a class's object to an intersection with a required member neither
+// the class nor any class extending it has (#4947). Node prints `1 undefined`; Velt's
+// conversion could only stop the program with a `TypeError`, so it is refused where the cast is
+// written, labelled with the call that made the instantiation.
+class C {
+  n = 1;
+}
+
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+const r = both(new C(), { m: 2 });
+console.log(r.n, r.m);

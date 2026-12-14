@@ -75,7 +75,7 @@
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
 //! is built; empty in a kept lowering), `statics_table` (taken once the release is filled in), `iface_glues`, `fn_tables`, `building`,
 //! `built_log`, `unique_params`, `declared_unique`, `deferred`, `deferred_new`, `versioned`,
-//! `cur_*`, `user_site`, `fn_sites`, `closure_parents` (each closure's entry is written again
+//! `cur_*`, `user_site`, `fn_sites`, `inst_site`, `closure_parents` (each closure's entry is written again
 //! when it is lowered again), `debug`, `map_fields`, `unwinding`. And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
 //! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `atomic_copies`, `share_sites`,

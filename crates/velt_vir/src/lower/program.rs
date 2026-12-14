@@ -153,6 +153,7 @@ impl<'h> Cx<'h> {
             atomic_copies: vec![],
             user_site: velt_common::Span::DUMMY,
             fn_sites: Default::default(),
+            inst_site: velt_common::Span::DUMMY,
             share_sites: Default::default(),
             shared_locks: Default::default(),
             share_from: Default::default(),
@@ -392,6 +393,7 @@ impl<'h> Cx<'h> {
         self.cur_def = work_def(work).or(outer);
         let site = self.fn_sites.get(&fid).copied();
         let outer_site = std::mem::replace(&mut self.user_site, site.unwrap_or_default());
+        let outer_inst = std::mem::replace(&mut self.inst_site, site.unwrap_or_default());
         let outer_mode = std::mem::take(&mut self.cur_mode);
         let outer_tuples = self.start_fn_tuples();
         let prof = super::lower_profile::enter();
@@ -433,6 +435,7 @@ impl<'h> Cx<'h> {
         self.cur_mode = outer_mode;
         self.cur_def = outer;
         self.user_site = outer_site;
+        self.inst_site = outer_inst;
         self.finish_fn_tuples(fid, outer_tuples);
         self.bind_unique_params(fid);
         super::lower_profile::leave(prof, &func);

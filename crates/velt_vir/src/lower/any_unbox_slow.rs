@@ -170,7 +170,7 @@ impl FnLower<'_, '_> {
             self.any_live_view(p, ty, out, done);
             // An object of another object type, where no view can be made: a copy of its
             // members (any_object_fill.rs).
-            self.any_object_fill(p, from, ty, out, done);
+            self.any_object_fill(p, (from, None), ty, out, done);
         }
         // A number of another numeric type (any_number.rs).
         if !self.any_number_convert(p, ty, desc.clone(), out, done) {

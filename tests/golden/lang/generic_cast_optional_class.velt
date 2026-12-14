@@ -1,0 +1,20 @@
+// Casts in generic code of a class's object to an intersection with an optional member the class
+// lacks (#4947): `C & Tagged` at the instantiation is the class itself, and a read of `tag` is
+// `undefined`, as in Node; an object of a subclass that has the member reads it from there.
+// (A required member no class has is refused: generic_cast_lacks_class.velt.)
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+type Tagged = { tag?: string };
+
+class Base {
+  n = 3;
+}
+class Named extends Base {
+  tag = "named";
+}
+const c = both(new Base(), {} as Tagged);
+console.log(c.n, c.tag);
+const d = both(new Named() as Base, {} as Tagged);
+console.log(d.n, d.tag);

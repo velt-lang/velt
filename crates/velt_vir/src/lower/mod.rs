@@ -525,6 +525,9 @@ struct Cx<'h> {
     user_site: velt_common::Span,
     /// Per function, the `user_site` that first requested it.
     fn_sites: rustc_hash::FxHashMap<FuncId, velt_common::Span>,
+    /// The `fn_sites` entry of the function being built: the user code that first requested it
+    /// (a generic function's instance: the call that made it), or `DUMMY`.
+    inst_site: velt_common::Span,
     /// The first `user_site` that shared each type, or borrowed it through a container
     /// (boxing `note_share`, `note_projection`): where a counted `Atomic` is reported.
     share_sites: rustc_hash::FxHashMap<TyId, velt_common::Span>,

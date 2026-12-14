@@ -1,0 +1,2 @@
+cannot cast a value of type `C` to a type with a member `m`, which `C` doesn't have
+the value is a `C` at this call
