@@ -121,12 +121,10 @@ async function steps(other: i64): Promise<void> {
 
 async function main() {
   const ev = event();
-  // SAFETY: NUL-terminated names; kernel32 is loaded in every process.
-  const setEvent =
-    unsafe { GetProcAddress(
-      GetModuleHandleA(new CString("kernel32.dll")),
-      new CString("SetEvent"),
-    ) }!;
+  // SAFETY: a NUL-terminated name; kernel32 is loaded in every process.
+  const kernel32 = unsafe { GetModuleHandleA(new CString("kernel32.dll")) };
+  // SAFETY: as above.
+  const setEvent = unsafe { GetProcAddress(kernel32, new CString("SetEvent")) }!;
   // `SetEvent` takes one pointer-sized handle: a `void fn(void *)` to the caller on x64 and
   // arm64 (its result is ignored).
   const wake = ForeignLoopWake.callback(setEvent, ev);
