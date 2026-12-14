@@ -102,9 +102,7 @@ function failed(what: string): IoError {
       ? "ENOENT"
       : code == 5
         ? "EACCES"
-        : code == 80 || code == 183
-          ? "EEXIST"
-          : code == 32 || code == 33 ? "EBUSY" : "EIO";
+        : code == 80 || code == 183 ? "EEXIST" : code == 32 || code == 33 ? "EBUSY" : "EIO";
   return new IoError(name, `${what}: Windows error ${code}`);
 }
 
