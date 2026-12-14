@@ -150,6 +150,8 @@ pub(crate) struct Parser<'a> {
     using_decl: bool,
     /// The module declares an async C function (`native_call_import`).
     c_async: bool,
+    /// The rows of `crate::CALL_HOLDS` their parameters use, a bit each (`call_hold_import`).
+    c_async_holds: u32,
     /// The modules named by `import("m")` types: (namespace name, specifier, its span).
     import_types: Vec<(String, String, Span)>,
     /// The `this: T` parameter of the parameter list parsed last (`parse_this_param`): its span
@@ -231,6 +233,7 @@ impl<'a> Parser<'a> {
             import_meta: None,
             using_decl: false,
             c_async: false,
+            c_async_holds: 0,
             import_types: vec![],
         }
     }
