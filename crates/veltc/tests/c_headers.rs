@@ -941,6 +941,42 @@ fn std_s_c_declarations_match_every_target_s_headers() {
         output(&o)
     );
     assert!(!output(&o).contains("pread"), "{}", output(&o));
+    std::fs::write(
+        &posix,
+        std::fs::read_to_string(&posix).unwrap().replace(
+            "\ndeclare c(\"c\") function velt_rt_not_exported$x(a: i64): i64;\n",
+            "\n",
+        ),
+    )
+    .unwrap();
+    // A listed file no target loads checks nothing: `#localtime` reads a copy of
+    // time/localtime_posix.velt under another name, which the list doesn't name.
+    std::fs::copy(
+        std.join("time/localtime_posix.velt"),
+        std.join("time/localtime_copy.velt"),
+    )
+    .unwrap();
+    let imports = std.join("imports.velt");
+    let text = std::fs::read_to_string(&imports).unwrap();
+    assert!(
+        text.contains("\"./time/localtime_posix.velt\""),
+        "#localtime moved"
+    );
+    std::fs::write(
+        &imports,
+        text.replace(
+            "\"./time/localtime_posix.velt\"",
+            "\"./time/localtime_copy.velt\"",
+        ),
+    )
+    .unwrap();
+    let o = run();
+    assert!(!o.status.success(), "{}", output(&o));
+    assert!(
+        output(&o).contains("std/time/localtime_posix.velt: listed as checked"),
+        "{}",
+        output(&o)
+    );
 }
 
 fn copy_tree(from: &Path, to: &Path) {
