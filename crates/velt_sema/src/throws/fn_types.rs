@@ -118,6 +118,8 @@ pub(crate) struct FnTypeSeeds {
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
+    /// Where the sets' members were stored from, for diagnostics (`throws::store_origins`).
+    pub(super) origins: super::store_origins::StoreOrigins,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its

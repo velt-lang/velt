@@ -160,7 +160,9 @@ pub(super) fn site_of(cx: &mut Ctx, d: DefId, m: TyId) -> Span {
 
 fn first_site(cx: &mut Ctx, srcs: &[ThrowSrc], m: TyId) -> Option<Span> {
     for s in srcs {
-        let t = src_final(cx, s);
+        // A call through a function type that is a site throws its error-set variable, which
+        // holds `m` once solved (`vars`).
+        let t = src_final(cx, s).map(|t| cx.solved_type(t));
         if t.is_some_and(|t| cx.error_members(t).contains(&m)) {
             return Some(s.span());
         }
@@ -215,7 +217,10 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         // is checked again with this one's errors (`fn_types`), which drops this report.
         let sites = cx.closure_sites_for(d, used_as);
         let site = sites.first().copied();
-        let matched = own_final(cx, d).is_some_and(|own| seed_sites(cx, used_as, own, &sites));
+        let own = own_final(cx, d);
+        let stored_at = cx.fn_info(d).span;
+        let matched = own
+            .is_some_and(|own| cx.storing_at(stored_at, |cx| seed_sites(cx, used_as, own, &sites)));
         // A std trap's type in the app's stage of a check by units keeps the error type std's
         // unit resolved it to; this round's seeds for its site already hold what the closure
         // throws, which is the round a whole-program check drops this report in.
@@ -273,14 +278,78 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         diag.with_note(format!("catch the error inside the function, or {fix}"))
     } else {
         let name = short_name(&f.name);
-        Diagnostic::error(
+        let mut diag = Diagnostic::error(
             format!("`{name}` throws `{mn}`, which its `throws` clause does not allow"),
             at,
         )
-        .with_label(clause, "declared here")
-        .with_note(crate::body::using::clause_note(cx, m, &mn))
+        .with_label(clause, "declared here");
+        // A call through a value of a function type written without `throws`, which some store
+        // made throw `m`: maybe into another value of that type (an alias's, #4975).
+        if let Some((site, store, by_shape)) = store_origin(cx, at, m) {
+            let how = match by_shape {
+                false => format!("`{mn}` was added to it here"),
+                true => format!("this function throws `{mn}`, which every function type of its shape written without `throws` takes"),
+            };
+            diag = diag
+                .with_label(
+                    site,
+                    format!("the function type called, written without `throws`: it throws what is stored into any value of it, which includes `{mn}`"),
+                )
+                .with_label(store, how);
+        }
+        diag.with_note(crate::body::using::clause_note(cx, m, &mn))
     };
     cx.error(d);
+}
+
+/// For an error `m` thrown at `at`, a call through a function value: the site of a function
+/// type written without `throws` the value's type comes from, and where `m` was added to it: a
+/// recorded store (`store_origins`), a closure created for that site that throws `m`, or one
+/// of a type the site matches (`Ctx::seed_fn_sites` adds a closure's errors to every site of
+/// its shape when it can't tell which one the closure is stored into: `true` then).
+fn store_origin(cx: &mut Ctx, at: Span, m: TyId) -> Option<(Span, Span, bool)> {
+    let sites = cx.called_sites(at);
+    if sites.is_empty() {
+        return None;
+    }
+    for &s in &sites {
+        if let Some(store) = cx.recorded_store(s, m) {
+            return Some((s, store, false));
+        }
+    }
+    let throws_m = |cx: &mut Ctx, d: DefId| {
+        let own = own_final(cx, d).map(|t| cx.solved_type(t));
+        own.is_some_and(|t| cx.error_members(t).contains(&m))
+    };
+    let mut closures: Vec<(DefId, Span)> = (cx.fn_sites.closure_defs.iter())
+        .filter(|(_, s)| sites.contains(s))
+        .map(|(d, s)| (*d, *s))
+        .collect();
+    closures.sort_by_key(|(d, _)| d.0);
+    for (d, s) in closures {
+        if throws_m(cx, d) {
+            return Some((s, cx.fn_info(d).span, false));
+        }
+    }
+    let typed: Vec<(Span, TyId)> = (cx.fn_sites.sites.iter())
+        .filter(|(s, _)| sites.contains(s))
+        .copied()
+        .collect();
+    for i in 0..cx.info.len() {
+        let d = DefId(i as u32);
+        let Some(f) = cx.try_fn(d) else {
+            continue;
+        };
+        let user = cx.scopes.get(f.module).is_some_and(|m| !m.is_std);
+        if f.kind != FnKind::Closure || !user || !throws_m(cx, d) {
+            continue;
+        }
+        let used_as = closure_type(cx, d, None);
+        if let Some((s, _)) = typed.iter().find(|(_, g)| cx.site_matches(*g, used_as, 0)) {
+            return Some((*s, cx.fn_info(d).span, true));
+        }
+    }
+    None
 }
 
 /// Closures among `fns` used as values of a function type that does not allow what they throw
@@ -303,7 +372,8 @@ pub(super) fn seed_stored(cx: &mut Ctx, fns: &[DefId]) -> bool {
         if let (Some(own), Some(_)) = (own, cx.error_outside(decl.ty, own)) {
             let used_as = closure_type(cx, d, decl.ty);
             let sites = cx.closure_sites_for(d, used_as);
-            seed_sites(cx, used_as, own, &sites);
+            let stored_at = cx.fn_info(d).span;
+            cx.storing_at(stored_at, |cx| seed_sites(cx, used_as, own, &sites));
         }
     }
     cx.fn_sites.added > before

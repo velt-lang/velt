@@ -1,0 +1,6 @@
+fn_type_closure_store_origin.velt:13:10: error: `useB` throws `SyntaxError`, which its `throws` clause does not allow
+fn_type_closure_store_origin.velt:6:14: the function type called, written without `throws`: it throws what is stored into any value of it, which includes `SyntaxError`
+fn_type_closure_store_origin.velt:22:5: this function throws `SyntaxError`, which every function type of its shape written without `throws` takes
+fn_type_closure_store_origin.velt:19:10: error: `useG` throws `SyntaxError`, which its `throws` clause does not allow
+fn_type_closure_store_origin.velt:16:8: the function type called, written without `throws`: it throws what is stored into any value of it, which includes `SyntaxError`
+fn_type_closure_store_origin.velt:22:5: `SyntaxError` was added to it here

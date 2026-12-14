@@ -36,6 +36,7 @@ mod sets;
 mod source_sites;
 mod std_callers;
 mod std_values;
+mod store_origins;
 mod tdz_stops;
 mod traps;
 mod union_names;
