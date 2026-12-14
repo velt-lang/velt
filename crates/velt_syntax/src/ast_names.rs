@@ -34,6 +34,18 @@ pub const NATIVE_CALL_FN: &str = "__nativeCall";
 /// The std module that exports `nativeCall`.
 pub const NATIVE_CALL_MODULE: &str = velt_common::std_specifier!(ffi_native_call);
 
+/// The local name of the function a call of an async C function with a `Completion<R>` goes
+/// through (#2187 step 6): the parser imports `nativeComplete` from [`NATIVE_COMPLETE_MODULE`]
+/// under it into a module that declares one, and sema writes the function as a call of it.
+pub const NATIVE_COMPLETE_FN: &str = "__nativeComplete";
+
+/// The local name of the type such a function returns (`CompletionPromise<R>`, a promise that
+/// rejects with an `IoError`), imported with [`NATIVE_COMPLETE_FN`].
+pub const COMPLETION_PROMISE: &str = "__CompletionPromise";
+
+/// The std module that exports `nativeComplete` and `CompletionPromise`.
+pub const NATIVE_COMPLETE_MODULE: &str = velt_common::std_specifier!(ffi_native_complete);
+
 /// The prelude function an object-literal property with a computed key known only at run time
 /// is written as a spread of: `{ [k]: v }` is `{ ...computedKey(k, v) }` (a one-entry
 /// `Record<string, V>`). The callee's span is the bracketed key, which tells it from a written

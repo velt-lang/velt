@@ -14,12 +14,17 @@
 //! What crosses is checked on the import ([`super::c_sig`]): only what may be moved into a call
 //! that outlives the caller's statement (no `StrBytes`, borrowed array, `Out` or `Ref`, no `...`).
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
+
+use crate::hir::{IntTy, TyId, TyKind};
 
 use super::declare::{bind_hidden, new_def};
 use super::ItemDefs;
 use crate::ctx::{Ctx, Item};
+
+/// velt/ffi's `Completion<R>` (std/ffi/completion.velt).
+const COMPLETION: &str = velt_common::std_item!(ffi_completion, "Completion");
 
 /// The name the import of async C function `name` is bound under in its module: one no source
 /// can spell (it has a space).
@@ -68,6 +73,9 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
         name: name.to_string(),
         span,
     };
+    if let Some(done) = completion(sig) {
+        return completed(item, sig, import, done);
+    }
     let library = sig.c.as_ref().map_or(String::new(), |c| c.library.clone());
     let lib_span = sig.c.as_ref().map_or(at, |c| c.span);
     let args = (sig.params.iter())
@@ -129,6 +137,150 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
         kind: ast::ItemKind::Function(ast::FnDecl {
             sig: ast::FnSig {
                 ret: Some(named("Promise", vec![result], ret_span)),
+                throws: None,
+                is_async: false,
+                is_unsafe: true,
+                decorators: vec![],
+                c: None,
+                ..sig.clone()
+            },
+            body,
+            overloads: vec![],
+        }),
+        exported: item.exported,
+        span: item.span,
+    }
+}
+
+/// The last parameter of async C function `sig` when it is its completion, written
+/// `Completion<R>` (velt/ffi's): the C function completes its call later, through velt.h.
+pub(crate) fn completion(sig: &ast::FnSig) -> Option<&ast::Param> {
+    sig.params
+        .last()
+        .filter(|p| !p.rest && completion_result(&p.ty).is_some())
+}
+
+/// `R` of a type written `Completion<R>` (or through a namespace, `ffi.Completion<R>`).
+pub(crate) fn completion_result(t: &ast::TypeExpr) -> Option<&ast::TypeExpr> {
+    match &t.kind {
+        ast::TypeExprKind::Named { path, args }
+            if args.len() == 1 && path.last().is_some_and(|n| n.name == "Completion") =>
+        {
+            args.first()
+        }
+        _ => None,
+    }
+}
+
+/// What an owned result written `t` is, for its call (std/ffi/native_complete.velt): 2 for
+/// `string` (its bytes are checked as UTF-8), 1 for `u8[]`, else 0.
+pub(crate) fn owned_kind(t: &ast::TypeExpr) -> u8 {
+    match &t.kind {
+        ast::TypeExprKind::Named { path, args }
+            if args.is_empty() && matches!(path.as_slice(), [n] if n.name == "string") =>
+        {
+            2
+        }
+        ast::TypeExprKind::Array(e) => match &e.kind {
+            ast::TypeExprKind::Named { path, args }
+                if args.is_empty() && matches!(path.as_slice(), [n] if n.name == "u8") =>
+            {
+                1
+            }
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// The item `unsafe function f(params): __CompletionPromise<R> { return __nativeComplete<R>("f",
+/// <owned_kind(R)>, (done: Completion<R>) => <import>(params, done)); }` of async C function `sig`
+/// whose last parameter `done` is its completion (velt/ffi's `nativeComplete`, imported by the
+/// parser: velt_syntax `native_complete_imports`). The C call runs on the calling thread and
+/// returns at once; the closure keeps the arguments until C completes the call.
+fn completed(
+    item: &ast::Item,
+    sig: &ast::FnSig,
+    import: &ast::Ident,
+    done: &ast::Param,
+) -> ast::Item {
+    let span = sig.span;
+    let at = sig.name.span;
+    let result = completion_result(&done.ty)
+        .cloned()
+        .unwrap_or_else(|| named("void", vec![], at));
+    let params: Vec<ast::Param> = sig.params[..sig.params.len() - 1].to_vec();
+    let args = (sig.params.iter())
+        .map(|p| synth(ast::ExprKind::Ident(p.name.clone()), p.name.span))
+        .collect();
+    let c_call = synth(
+        ast::ExprKind::Call {
+            callee: Box::new(synth(ast::ExprKind::Ident(import.clone()), at)),
+            type_args: vec![],
+            args,
+            optional: false,
+        },
+        at,
+    );
+    let closure = synth(
+        ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![ast::ArrowParam {
+                name: done.name.clone(),
+                pattern: None,
+                ty: Some(done.ty.clone()),
+                default: None,
+                optional: false,
+                rest: false,
+            }],
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(c_call)),
+            is_async: false,
+        },
+        at,
+    );
+    let call = synth(
+        ast::ExprKind::Call {
+            callee: Box::new(synth(
+                ast::ExprKind::Ident(ast::Ident {
+                    name: velt_syntax::NATIVE_COMPLETE_FN.to_string(),
+                    span: at,
+                }),
+                at,
+            )),
+            type_args: vec![result.clone()],
+            args: vec![
+                synth(ast::ExprKind::Lit(ast::Lit::Str(sig.name.name.clone())), at),
+                synth(
+                    ast::ExprKind::Lit(ast::Lit::Int {
+                        value: owned_kind(&result).into(),
+                        suffix: None,
+                    }),
+                    at,
+                ),
+                closure,
+            ],
+            optional: false,
+        },
+        at,
+    );
+    let body = ast::Block {
+        stmts: vec![ast::Stmt {
+            kind: ast::StmtKind::Return(Some(call)),
+            span,
+        }],
+        span,
+    };
+    ast::Item {
+        kind: ast::ItemKind::Function(ast::FnDecl {
+            sig: ast::FnSig {
+                params,
+                ret: Some(named(
+                    velt_syntax::COMPLETION_PROMISE,
+                    vec![result],
+                    done.ty.span,
+                )),
                 throws: None,
                 is_async: false,
                 is_unsafe: true,
@@ -208,4 +360,105 @@ fn synth(kind: ast::ExprKind, span: Span) -> ast::Expr {
 /// the two items are kept for good: a few hundred bytes per async C function in a program.
 fn leak(item: ast::Item) -> &'static ast::Item {
     Box::leak(Box::new(item))
+}
+
+/// `R` of type `t` when it is velt/ffi's `Completion<R>`.
+fn completion_of(cx: &Ctx, t: TyId) -> Option<TyId> {
+    match cx.ty.kind(t) {
+        TyKind::Adt(d, args) if cx.adt(*d).is_some_and(|a| a.qual_name == COMPLETION) => {
+            args.first().copied()
+        }
+        _ => None,
+    }
+}
+
+/// Checks the `Completion<R>` parameters of C function `sig` (named `name`, parameter types
+/// `params`, result `ret`): only an async C function's last parameter is one, the function then
+/// returns `void` (its result is `R`), and `R` is what crosses from C as a result, `void`, or an
+/// owned `u8[]` or `string`, written so (its call adopts the buffer: `owned_kind`).
+pub(super) fn check_completions(
+    cx: &mut Ctx,
+    name: &str,
+    sig: &ast::FnSig,
+    params: &[TyId],
+    ret: TyId,
+) {
+    let is_async = cx.c_async_fns.contains(&sig.name.span);
+    let last = sig.params.len().saturating_sub(1);
+    for (i, (p, &t)) in sig.params.iter().zip(params).enumerate() {
+        // The declaration was written as two by the type as written (`completion`): its last
+        // parameter is a completion only when it is written `Completion<R>` and that is velt/ffi's.
+        let written = completion_result(&p.ty).is_some();
+        let ffi = completion_of(cx, t).is_some();
+        if is_async && i == last && written != ffi {
+            let message = match written {
+                true => format!("parameter `{}` of async C function `{name}`: this `Completion` is not velt/ffi's", p.name.name),
+                false => format!("parameter `{}` of async C function `{name}`: write its completion's type as `Completion<R>`, not through an alias", p.name.name),
+            };
+            cx.error(
+                Diagnostic::error(message, p.ty.span).with_note(
+                    "an async C function's last parameter is its completion when it is written `Completion<R>`, imported from \"velt/ffi\"",
+                ),
+            );
+            continue;
+        }
+        let Some(r) = completion_of(cx, t) else {
+            continue;
+        };
+        if !is_async || i != last {
+            cx.error(
+                Diagnostic::error(
+                    format!("parameter `{}` of C function `{name}`: a `Completion<R>` is the last parameter of an async C function", p.name.name),
+                    p.ty.span,
+                )
+                .with_note(format!("`declare c(\"lib\") async function {name}(…, done: Completion<R>): void;` is called without it, as a `Promise<R>` that native code completes through velt.h")),
+            );
+            continue;
+        }
+        if !matches!(cx.ty.kind(ret), TyKind::Unit) {
+            let at = sig.ret.as_ref().map_or(sig.name.span, |t| t.span);
+            let shown = cx.display(ret);
+            cx.error(
+                Diagnostic::error(
+                    format!("async C function `{name}` takes a `Completion<R>`, so it returns `void`, not `{shown}`"),
+                    at,
+                )
+                .with_note("the C function returns at once; its result is `R`, which native code completes the call with (`velt_complete`)"),
+            );
+        }
+        let written = completion_result(&p.ty);
+        let at = written.map_or(p.ty.span, |w| w.span);
+        let owned = match cx.ty.kind(r) {
+            TyKind::Str => Some(("string", 2)),
+            TyKind::Array(e) if matches!(cx.ty.kind(*e), TyKind::Int(IntTy::U8)) => {
+                Some(("u8[]", 1))
+            }
+            _ => None,
+        };
+        if let Some((word, kind)) = owned {
+            if written.map(owned_kind) != Some(kind) {
+                cx.error(
+                    Diagnostic::error(
+                        format!("write the result of `{name}`'s `Completion` as `{word}`"),
+                        at,
+                    )
+                    .with_note("an owned result's bytes are taken from the block native code made (a string's checked as UTF-8), which its call knows from the type as written"),
+                );
+            }
+            continue;
+        }
+        let ok = matches!(cx.ty.kind(r), TyKind::Unit)
+            || cx.is_c_struct_ty(r)
+            || super::c_sig::crossing_ty(cx, r).is_some();
+        if !ok {
+            let shown = cx.display(r);
+            cx.error(
+                Diagnostic::error(
+                    format!("`{name}` can't be completed with `{shown}`: it cannot cross from C"),
+                    at,
+                )
+                .with_note("a completion's result is what a C function returns (a number, `bool`, `Ptr<T>`, a C struct), `void`, or an owned `u8[]` or `string` made with `velt_alloc`"),
+            );
+        }
+    }
 }
