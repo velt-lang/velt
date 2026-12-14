@@ -28,7 +28,9 @@ fi
 dir="$1/cache/zig/$version"
 top="zig-$host-$version"
 if [ ! -f "$dir/$top/$exe" ]; then
-    tmp=$(mktemp -d)
+    mkdir -p "$dir"
+    # On the same drive, so that the last step is a rename.
+    tmp=$(mktemp -d "$dir/.fetch-XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
     curl -fsSL --retry 3 -o "$tmp/zig.$ext" "https://ziglang.org/download/$version/$top.$ext"
     if command -v sha256sum >/dev/null 2>&1; then
@@ -46,7 +48,6 @@ if [ ! -f "$dir/$top/$exe" ]; then
     else
         tar -xJf "$tmp/zig.tar.xz" -C "$tmp"
     fi
-    mkdir -p "$dir"
     mv "$tmp/$top" "$dir/$top"
 fi
 # A path Windows programs read too.

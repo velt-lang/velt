@@ -42,6 +42,15 @@ export function checkDownloadUrl(url: string): void throws VpmError {
   );
 }
 
+/** Where `at`'s redirect to `location` leads. Throws when that is from https to plain http. */
+export function releaseRedirect(at: string, location: string): string throws VpmError {
+  const next = resolveLocation(at, location) ?? location;
+  if (isPlainHttp(next) && !isPlainHttp(at)) {
+    throw new VpmError(`refusing to download ${next}: ${at} redirects to plain http://`);
+  }
+  return next;
+}
+
 /**
  * The bytes at `url`, or null when there is none (HTTP 404). Redirects are followed (release downloads
  * redirect to a storage host), each checked as `url` is, and never from https to plain http.
@@ -77,11 +86,7 @@ export async function downloadFile(
     if (location == null) {
       throw new VpmError(`${at}: a redirect without a Location`);
     }
-    const next = resolveLocation(at, location) ?? location;
-    if (isPlainHttp(next) && !isPlainHttp(at)) {
-      throw new VpmError(`refusing to download ${next}: ${at} redirects to plain http://`);
-    }
-    at = next;
+    at = releaseRedirect(at, location);
   }
   throw new VpmError(`too many redirects downloading ${at}`);
 }

@@ -16,6 +16,7 @@ import {
   checkSha256,
   downloadFile,
   downloadLimits,
+  releaseRedirect,
   sha256Of,
 } from "../../src/toolchain/release_file";
 import { Root } from "../../src/toolchain/root";
@@ -80,6 +81,18 @@ describe("a download", () => {
     expect(await got("/file")).toContain("refusing to download file:///etc/passwd");
     expect(await got("/round")).toContain("too many redirects");
     server.close();
+  });
+
+  it("is never led from https to plain http, also not to this machine", () => {
+    const at = "https://releases.example/v1/a";
+    for (const location of ["http://127.0.0.1/a", "HTTP://127.0.0.1/a", "http://h.example/a"]) {
+      expect(() => releaseRedirect(at, location)).toThrow("redirects to plain http://");
+    }
+    expect(releaseRedirect(at, "https://h.example/a")).toBe("https://h.example/a");
+    expect(releaseRedirect(at, "b")).toBe("https://releases.example/v1/b");
+    expect(releaseRedirect("http://127.0.0.1/a", "http://127.0.0.1:2/b")).toBe(
+      "http://127.0.0.1:2/b",
+    );
   });
 
   it("stops at its limit, and has no bytes where there is nothing", async () => {
