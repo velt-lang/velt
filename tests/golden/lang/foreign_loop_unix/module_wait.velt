@@ -1,0 +1,77 @@
+// requires: unix
+// A foreign loop written in Velt that writes module state after its `runReady()` and then waits
+// in C (`poll` on `ForeignLoop.fd()`), as a binding that renders app state and then waits for the
+// toolkit's events does (#2187 step 9, #4942). The C call hands the module lock over, so a task on
+// another worker that writes module state runs while the loop waits; kept, that task waited for
+// the lock for good, never woke worker 0, and the program never ended. The C call that returns at
+// once between the loop's two writes lets a task see the first write without the second, never
+// the second without the first. (Windows: foreign_loop_windows/module_wait.velt.)
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+/** `poll` over one `struct pollfd`: 8 bytes, `fd` then `events` then `revents` (little-endian). */
+declare c("c") function poll(fds: u8[], n: usize, timeout: i32): i32;
+declare c("c") function getpid(): i32;
+
+let ticks = 0;
+let frames = 0;
+let quit = false;
+/** Written by the loop in this order, a C call between them; read by the ticker. */
+let first = 0;
+let second = 0;
+let secondAhead = false;
+
+/** Twenty timers in turn, each a write of module state and a look at the loop's two writes. */
+async function ticker(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    // timing: a timer only gives the task polls of its own; `main` waits for all 20.
+    await new Promise<void>((r) => setTimeout(r, 10));
+    ticks++;
+    if (second > first) {
+      secondAhead = true;
+    }
+  }
+}
+
+/** Waits on the executor's descriptor for at most `ms` (-1: until it is readable). */
+function waitOnce(fd: i32, ms: i64): void {
+  const p: u8[] = [
+    (fd & 255) as u8,
+    ((fd >> 8) & 255) as u8,
+    ((fd >> 16) & 255) as u8,
+    ((fd >> 24) & 255) as u8,
+    1,
+    0,
+    0,
+    0,
+  ];
+  // SAFETY: one `struct pollfd` (`POLLIN`) in an array of its 8 bytes, which outlives the call.
+  unsafe {
+    poll(p, 1, ms as i32);
+  }
+}
+
+/** The loop: renders (writes module state), waits for the executor, runs what is ready. */
+function runLoop(): string {
+  const fd = ForeignLoop.fd();
+  let next = ForeignLoop.runReady();
+  while (!quit) {
+    frames++;
+    first = frames;
+    // SAFETY: no arguments.
+    unsafe {
+      getpid();
+    }
+    second = frames;
+    waitOnce(fd, next);
+    next = ForeignLoop.runReady();
+  }
+  return `ticks: ${ticks}, frames: ${frames > 0}, second ahead of first: ${secondAhead}`;
+}
+
+async function main() {
+  const h = spawn(ticker(), { worker: 1 });
+  const run = ForeignLoop.run(() => runLoop(), ForeignLoopWake.none());
+  await h;
+  quit = true;
+  console.log(await run);
+}

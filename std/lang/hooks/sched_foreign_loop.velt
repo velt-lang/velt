@@ -111,6 +111,22 @@ export function away(w: usize): bool {
   return stdUsed("foreignLoop") && AWAY.load("relaxed") !== 0 && w === t.main();
 }
 
+/**
+ * `beforeC`: a call of a C function the program declares (or calls through a `CFunction`) is
+ * about to start, in a program with a foreign loop (velt_vir c_call.rs). The foreign loop's code,
+ * out between `runReady()`s, may wait in it (`poll`, a toolkit's iteration), which Velt can't
+ * tell from a call that returns at once: the module lock it holds goes now, as at a
+ * `runReady()`, and its next access of module state takes it again. Kept, a task on another
+ * worker that waits for the lock waits for the loop's next turn, which may wait for that task
+ * (#4942). A task's own poll keeps the lock it holds (`handOver` lets go only of code outside a
+ * task's).
+ */
+export function beforeC(): void {
+  if (AWAY.load("relaxed") !== 0) {
+    mod.handOver();
+  }
+}
+
 /** Is this the first thread, worker 0? */
 export function onFirst(): bool {
   const g = t.main();
