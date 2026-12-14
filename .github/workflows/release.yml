@@ -117,6 +117,29 @@ jobs:
           rustc -vV
           host=$(rustc -vV | sed -n 's/^host: *//p')
           [ "$host" = "${{ matrix.target }}" ] || { echo "::error::host $host, expected ${{ matrix.target }}"; exit 1; }
+      # The clang velt_support's build compiles compiler-rt's helpers for WebAssembly with: one
+      # with the WebAssembly backend, which Apple's clang lacks. Named for the wasm targets only
+      # (`CC_<target>`, which the build takes first), not as VELT_CLANG, which would also replace
+      # the pinned clang velt compiles the prebuilt hook modules with. Named here, not left to the
+      # build's search of the runner image. (Linux's VELT_CLANG, the Debian step's, has it.)
+      - name: clang for WebAssembly (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm@18 >/dev/null
+          clang="$(brew --prefix llvm@18)/bin/clang"
+          "$clang" -print-targets | grep -q wasm32 || { echo "::error::$clang has no WebAssembly backend"; exit 1; }
+          echo "CC_wasm32_wasip1=$clang" >> "$GITHUB_ENV"
+          echo "CC_wasm32_unknown_unknown=$clang" >> "$GITHUB_ENV"
+      - name: clang for WebAssembly (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          clang="C:/Program Files/LLVM/bin/clang.exe"
+          [ -x "$clang" ] || { echo "::error::no LLVM clang at $clang on this runner image"; exit 1; }
+          "$clang" --version
+          "$clang" -print-targets | grep -q wasm32 || { echo "::error::$clang has no WebAssembly backend"; exit 1; }
+          echo "CC_wasm32_wasip1=$clang" >> "$GITHUB_ENV"
+          echo "CC_wasm32_unknown_unknown=$clang" >> "$GITHUB_ENV"
 
       - name: package (Linux, macOS)
         if: runner.os != 'Windows'
