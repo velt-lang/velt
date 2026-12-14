@@ -55,12 +55,12 @@ function blockOf(done: Ptr<VeltCompletion> | null, fn: string): usize {
   if (h == 0) {
     panic(`${fn}: the completion is NULL`);
   }
-  return h & ~(c.BLOCK - 1);
+  return c.blockOfHandle(h);
 }
 
-/** The generation (modulo 8) the pointer C passed names. */
+/** The generation (modulo `c.generations()`) the pointer C passed names. */
 function generationOf(done: Ptr<VeltCompletion> | null): u32 {
-  return ((Ptr.addressOf(done) & (c.BLOCK - 1)) >> 3) as u32;
+  return c.generationOfHandle(Ptr.addressOf(done));
 }
 
 /**
@@ -70,15 +70,21 @@ function generationOf(done: Ptr<VeltCompletion> | null): u32 {
  */
 function claim(b: usize, done: Ptr<VeltCompletion> | null, fn: string): u32 {
   const gen = generationOf(done);
+  const mask = c.generations() - 1;
   const at = c.wordAt(b);
   let w = m.load32(at);
   while (true) {
-    const now = (w >> 4) & 7;
+    const now = (w >> 4) & mask;
     if (now != gen) {
-      // The block went on to another call: this completion was completed before.
-      const which = c.nameOf(b, ((now + 7) & 7) == gen);
+      // The block went on to another call: this completion was completed before. The block
+      // keeps the names of its last two calls.
+      if (((now + mask) & mask) == gen) {
+        panic(
+          `${fn}: the completion of ${c.nameOf(b, true)} was completed already (a completion is completed or failed once)`,
+        );
+      }
       panic(
-        `${fn}: the completion of ${which} was completed already (a completion is completed or failed once)`,
+        `${fn}: a completion was completed again after its call was over (a completion is completed or failed once)`,
       );
     }
     const s = w & 15;
@@ -136,7 +142,7 @@ export function veltFail(
 @cExport("velt_cancelled")
 export function veltCancelled(done: Ptr<VeltCompletion> | null): bool {
   const w = m.load32(c.wordAt(blockOf(done, "velt_cancelled")));
-  return ((w >> 4) & 7) != generationOf(done) || (w & 15) != c.PENDING;
+  return ((w >> 4) & (c.generations() - 1)) != generationOf(done) || (w & 15) != c.PENDING;
 }
 
 /**

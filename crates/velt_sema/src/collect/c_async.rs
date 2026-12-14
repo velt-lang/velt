@@ -386,6 +386,22 @@ pub(super) fn check_completions(
     let is_async = cx.c_async_fns.contains(&sig.name.span);
     let last = sig.params.len().saturating_sub(1);
     for (i, (p, &t)) in sig.params.iter().zip(params).enumerate() {
+        // The declaration was written as two by the type as written (`completion`): its last
+        // parameter is a completion only when it is written `Completion<R>` and that is velt/ffi's.
+        let written = completion_result(&p.ty).is_some();
+        let ffi = completion_of(cx, t).is_some();
+        if is_async && i == last && written != ffi {
+            let message = match written {
+                true => format!("parameter `{}` of async C function `{name}`: this `Completion` is not velt/ffi's", p.name.name),
+                false => format!("parameter `{}` of async C function `{name}`: write its completion's type as `Completion<R>`, not through an alias", p.name.name),
+            };
+            cx.error(
+                Diagnostic::error(message, p.ty.span).with_note(
+                    "an async C function's last parameter is its completion when it is written `Completion<R>`, imported from \"velt/ffi\"",
+                ),
+            );
+            continue;
+        }
         let Some(r) = completion_of(cx, t) else {
             continue;
         };
