@@ -432,6 +432,10 @@ impl FnLower<'_, '_> {
             }
             // `Array.prototype`'s methods (any_array_proto.rs).
             self.array_prototype_member(data, key, &outp, ty);
+            // A property `defineProperty` added (any_added_props.rs).
+            if self.added_props() {
+                self.added_get(data, key, &outp);
+            }
             return self.any_get_fallback(key, &outp);
         }
         match self.cx.kind(ty) {

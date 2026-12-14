@@ -112,6 +112,12 @@ impl FnLower<'_, '_> {
             self.cx.note_dyn_to_any(d);
             self.cx.note_to_object(None);
         }
+        // An `any` or `unknown` key (std's table of added properties, added_props.velt) may
+        // hold any type dynamic values hold, as an `object` converted from one does.
+        let object = matches!(self.cx.kind(kt), TyKind::Dyn(d, _) if Some(d) == self.cx.hir.object);
+        if iface.is_none() && !object {
+            self.cx.note_to_object(None);
+        }
         let k = self.expr(key);
         let tables = iface.is_none_or(|d| self.cx.boxing.dyn_to_any.contains(&d));
         if !self.cx.weak_object() || !tables {

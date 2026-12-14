@@ -4,6 +4,7 @@
 mod abstract_ctor;
 mod access;
 mod accessor_rmw;
+mod added_props;
 mod any_apply;
 mod any_prim;
 mod any_promise_cast;

@@ -95,6 +95,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The table of function properties (#2196), demanded by a write through `any`
     // (`Construct::FnProps`).
     "std/lang/hooks/fn_props",
+    // The table of properties added to objects (#2554), demanded by sema's call for such an
+    // `Object.defineProperty` (`Construct::AddedProps`).
+    "std/lang/hooks/added_props",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
     // Its waiting, which mutex.velt calls by role, and its checked lock.

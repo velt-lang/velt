@@ -1,0 +1,8 @@
+1 function true true
+factory dispose
+false false
+factory dispose
+user dispose
+2 true
+factory dispose
+42 true [ 'tag' ]

@@ -1153,6 +1153,28 @@ process, behind its own lock, which never yields the core (a source generator ma
 `any`); its words are static atomics, its blocks the compiled code's allocator's (counted, and
 given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
 
+## Added properties
+
+Properties `Object.defineProperty` adds to an object, held as `object` or `any`, whose type
+doesn't declare them (#2554; velt_sema `body/expr/added_props.rs`, velt_vir
+`lower/any_added_props.rs`). They live in std (std/lang/hooks/added_props.velt), in a weak map
+of the weak core ("Weak references") keyed by the object, so the table doesn't keep the object
+alive and an entry goes with its object. Its value is a counted class of the property names in
+the order they were added, their values (each an `any`) and attributes (`enumerable`,
+`writable`, `configurable`). Sema calls `addedDefine(x, key, value, enumerable, writable,
+configurable)`. A key the object's type has as an own field is assigned through `any`, keeping
+the field's attributes; another key is added, or replaced while it is configurable, and a
+non-configurable one defined again stops with Node's `TypeError: Cannot redefine property`.
+Lowering calls `addedIndex(obj, key)`, the index or -1, and `addedAt(obj, i)`, a share of the
+value owned by the caller, both by the object's data pointer (`usize`), from the `AnyGet` and
+`AnyHas` slots of an object type after its members (`Construct::AddedProps`: only in a program
+with such a call). The map's handle is a static atomic, not module state, made by the first
+property of the process; the properties belong to their object and are read and written where
+the object is. `Object.defineProperty` of an enumerable property, or with a key known only at
+run time, is refused by sema; so is printing, serializing, listing the keys of or spreading a
+value whose type declares a field named as a key the program adds non-enumerable
+(velt_sema `object_copies/added_hidden.rs`).
+
 ## Output
 Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls
 its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =

@@ -34,11 +34,11 @@ enum Key {
 
 /// A property descriptor written as an object literal.
 #[derive(Default)]
-struct Descriptor<'a> {
-    value: Option<&'a ast::Expr>,
-    enumerable: Option<bool>,
-    writable: Option<bool>,
-    configurable: Option<bool>,
+pub(super) struct Descriptor<'a> {
+    pub(super) value: Option<&'a ast::Expr>,
+    pub(super) enumerable: Option<bool>,
+    pub(super) writable: Option<bool>,
+    pub(super) configurable: Option<bool>,
 }
 
 impl FnCx<'_, '_> {
@@ -532,7 +532,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The attributes a descriptor literal gives (`None`, reported: not one Velt reads).
-    fn descriptor<'a>(&mut self, desc: &'a ast::Expr) -> Option<Descriptor<'a>> {
+    pub(super) fn descriptor<'a>(&mut self, desc: &'a ast::Expr) -> Option<Descriptor<'a>> {
         let ast::ExprKind::Object(props) = &strip_parens(desc).kind else {
             self.cx.err(
                 "`Object.defineProperty` with a descriptor that is not an object literal is not supported yet",
@@ -604,7 +604,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Report `msg` at `span` with `note`.
-    fn not_yet(&mut self, msg: &str, span: Span, note: &str) {
+    pub(super) fn not_yet(&mut self, msg: &str, span: Span, note: &str) {
         self.cx
             .error(Diagnostic::error(msg.to_string(), span).with_note(note.to_string()));
     }

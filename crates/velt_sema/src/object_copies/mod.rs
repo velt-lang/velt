@@ -57,6 +57,7 @@ use crate::object_views::Why;
 mod call_local;
 mod verdict;
 use verdict::Verdict;
+mod added_hidden;
 mod derived;
 mod record_widen;
 mod report;
@@ -313,6 +314,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     seen.extend(
         (type_spreads.iter()).map(|&(part, at, into, _)| (part, at, Seen::Spread(Some(into)))),
     );
+    added_hidden::check(cx, &seen);
     // The spreads into a literal of a known type, with what each literal writes after them.
     let mut spreads: Vec<derived::SpreadInto> = (seen.iter())
         .filter_map(|&(part, at, how)| match how {

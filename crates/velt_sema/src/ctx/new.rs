@@ -249,6 +249,8 @@ impl<'m> Ctx<'m> {
             source_facts: None,
             std_missed: false,
             missing_hooks: vec![],
+            added_props: false,
+            added_hidden: vec![],
             kept_demand: None,
             closure_defs: vec![],
             this_free_closures: FxHashSet::default(),

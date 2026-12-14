@@ -88,6 +88,19 @@ macro_rules! with_weak_hooks {
             /// The program's normal end: the identities released for the leak counters.
             fn_props_exit => lang_hooks_fn_props, "fnPropsExit", sig(() -> void), lowered,
                 constructs(FnProps);
+            // added_props.velt: properties `Object.defineProperty` adds to an object whose type
+            // doesn't declare them (#2554; rt_abi.md "Added properties"), keyed weakly by the
+            // object, in a program that makes such a call (velt_vir `any_added_props.rs`).
+            /// `(x, key, value, enumerable, writable, configurable)`: sema's call for the
+            /// `defineProperty` (velt_sema `body/expr/added_props.rs`).
+            added_define => lang_hooks_added_props, "addedDefine",
+                sig((move any, move string, move any, bool, bool, bool) -> void);
+            /// `(obj, key)`: the index of the property added to the object at `obj`, or -1.
+            added_index => lang_hooks_added_props, "addedIndex", sig((usize, &string) -> i64),
+                lowered, constructs(AddedProps);
+            /// `(obj, index)`: a share of that property's value.
+            added_at => lang_hooks_added_props, "addedAt", sig((usize, i64) -> any), lowered,
+                constructs(AddedProps);
             // views.velt: the live view of each object and array (#1485, #2196; rt_abi.md
             // "Views"), in a program that may make one (`Construct::View`).
             /// `(obj)`: the object's live view, not counted, or 0 (velt_vir `any_view.rs`,

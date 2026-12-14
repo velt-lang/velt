@@ -518,6 +518,11 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     if crate::error_message::on(cx) {
         cx.lazy.live.present |= Construct::ErrorMessage.bit();
     }
+    // A property added to an object through `object` or `any` (`body::expr::added_props`): the
+    // `any` slots of object types read std's table of them.
+    if cx.added_props {
+        cx.lazy.live.present |= Construct::AddedProps.bit();
+    }
     if w.async_host {
         let settled = hook_class(cx, hook_index::host_settled);
         live_classes(cx, settled);
