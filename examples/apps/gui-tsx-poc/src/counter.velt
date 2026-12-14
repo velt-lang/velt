@@ -12,7 +12,7 @@ export function Counter(props: { count: Signal<i64> }): Widget {
     <column>
       <text>Count: {() => `${count.get()}`}</text>
       <row>
-        {/* Block bodies: `() => count.set(…)` is refused as a `Handler` (POC.md, Q1 #1). */}
+        {/* Block bodies: `() => count.set(…)` is refused as a `Handler` (#4964). */}
         <button
           onClick={() => {
             count.set(count.get() + 1);
@@ -31,7 +31,7 @@ export function Counter(props: { count: Signal<i64> }): Widget {
           onClick={async () => {
             // timing: a timer that ends whenever it ends; the test waits for the handler itself.
             await sleep(5);
-            // The handler's type allows no error: it catches its own (POC.md, Q1 #6).
+            // The handler's type allows no error: it catches its own (POC.md).
             let read = false;
             try {
               read = (await readFile("package.velt")).length > 0;

@@ -5,7 +5,7 @@
 
 import { Event, Key, Window } from "gui";
 import { clickable, hit, layout } from "./layout";
-import { effect, flush } from "./signal";
+import { Effect, effect, flush } from "./signal";
 import { Widget, takeDirty } from "./widget";
 
 /** What the loop did. */
@@ -25,6 +25,7 @@ export class Ui {
   root: Widget;
   #win: Window;
   #focus: i64 = -1;
+  #title: Effect | null = null;
   stats: Stats = { events: 0, clicks: 0, frames: 0, effects: 0, lastFrameUs: 0, maxFrameUs: 0 };
 
   constructor(win: Window, view: () => Widget, title: (() => string) | null) {
@@ -32,7 +33,7 @@ export class Ui {
     this.root = view();
     if (title !== null) {
       const t = title;
-      effect(() => {
+      this.#title = effect(() => {
         win.setTitle(t());
       });
     }
@@ -105,7 +106,20 @@ export class Ui {
       }
     }
     this.#win.close();
+    this.dispose();
     return this.stats;
+  }
+
+  /**
+   * Stops the tree's effects and the title's: a signal and an effect that reads it hold each
+   * other, so a tree nobody disposes stays in memory.
+   */
+  dispose(): void {
+    this.root.dispose();
+    const t = this.#title;
+    if (t !== null) {
+      t.dispose();
+    }
   }
 }
 

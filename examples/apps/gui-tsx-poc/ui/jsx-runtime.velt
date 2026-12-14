@@ -64,7 +64,7 @@ function leaf(tag: string, parts: Child[]): Widget {
   const w = new Widget(tag);
   if (bound(parts)) {
     // Made first, then pushed: `w.effects.push(effect(() => … w …))` is refused, since the
-    // closure reaches `w` while `push` changes `w.effects` (POC.md, Q1 #4).
+    // closure reaches `w` while `push` changes `w.effects` (the exclusivity rule, POC.md).
     const e = effect(() => {
       w.text = textOf(parts);
       markDirty();

@@ -42,8 +42,8 @@ describe("gui-tsx-poc", () => {
       const seen = await App.run(async (app) => {
         const win = app.openWindow({ title: "Counter", width: 320, height: 120 });
         const count = signal<i64>(0);
-        // Bound first: two closures capturing `count` as arguments of one call are refused (POC.md,
-        // Q1 #7).
+        // Bound first: two closures capturing `count` as arguments of one call are refused
+        // (#4967).
         const view = () => <Counter count={count} />;
         const title = () => `Count: ${count.get()}`;
         const ui = mount(win, view, title);
@@ -74,8 +74,8 @@ describe("gui-tsx-poc", () => {
     const seen = await App.run(async (app) => {
       const win = app.openWindow({ title: "Counter" });
       const count = signal<i64>(5);
-      // Bound first: two closures capturing `count` as arguments of one call are refused (POC.md,
-      // Q1 #7).
+      // Bound first: two closures capturing `count` as arguments of one call are refused
+      // (#4967).
       const view = () => <Counter count={count} />;
       const title = () => `Count: ${count.get()}`;
       const ui = mount(win, view, title);

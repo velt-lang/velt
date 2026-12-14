@@ -32,7 +32,7 @@ export function For<T>(props: ForProps<T>): Widget {
       let w = byKey.get(k);
       if (w === undefined) {
         // `untracked<Widget>`: without it `T` is inferred from `w`'s type, `Widget | undefined`,
-        // and `w` stays maybe-undefined after the assignment (POC.md, Q1 #3).
+        // and `w` stays maybe-undefined after the assignment (#4966).
         w = untracked<Widget>(() => props.children(item));
         w.key = k;
         made += 1;

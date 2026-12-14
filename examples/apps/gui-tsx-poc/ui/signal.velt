@@ -90,7 +90,7 @@ export class Effect {
   }
 
   // The sources are taken out of the field first: calling `s.forget(this)` while iterating
-  // `this.#sources` is refused, since `forget` could reach `s` through `this` (POC.md, Q1 #5).
+  // `this.#sources` is refused, since `forget` could reach `s` through `this` (the exclusivity rule, POC.md).
   #forgetAll(): void {
     const sources = this.#sources;
     this.#sources = [];

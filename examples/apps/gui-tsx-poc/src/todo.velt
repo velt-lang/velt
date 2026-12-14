@@ -21,7 +21,7 @@ export function TodoList(props: { items: i64 }): Widget {
   return (
     <column>
       <row>
-        {/* `onClick={add}` is refused: a `() => void` value isn't a `Handler` (POC.md, Q1 #2). */}
+        {/* `onClick={add}` is refused: a `() => void` value isn't a `Handler` (#4965). */}
         <button
           onClick={() => {
             add();
