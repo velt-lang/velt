@@ -1,7 +1,7 @@
 //! The executor in Velt's workers with sockets (std/lang/hooks/sched.velt, #2649 step 3): a
 //! socket served from another worker, a listener's connections spread over the workers, and a
-//! connection or server that moves between them. Each program is built with
-//! `VELT_SCHEDULER=std`, runs with `VELT_THREADS=4` and must print what Node prints.
+//! connection or server that moves between them. Each program
+//! runs with `VELT_THREADS=4` and must print what Node prints.
 
 mod no_window;
 mod sched_workers_support;
@@ -408,8 +408,7 @@ fn prints_traced(name: &str, src: &str, want: &str) {
         .arg(&file)
         .arg("-o")
         .arg(&exe)
-        .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std");
+        .current_dir(dir.path());
     let (status, _, err) = run_limited(build, MINUTE);
     let Some(status) = status else {
         panic!(
@@ -419,9 +418,7 @@ fn prints_traced(name: &str, src: &str, want: &str) {
     };
     assert!(status.success(), "{name}: {err}");
     let mut run = no_window::command(&exe);
-    run.env("VELT_THREADS", "4")
-        .env("VELT_SCHED_DEBUG", "500")
-        .env_remove("VELT_SCHEDULER");
+    run.env("VELT_THREADS", "4").env("VELT_SCHED_DEBUG", "500");
     let (status, out, err) = run_limited(run, MINUTE);
     let Some(status) = status else {
         panic!(

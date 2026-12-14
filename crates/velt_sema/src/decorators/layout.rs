@@ -38,7 +38,11 @@ fn declared_transparent(cx: &Ctx, d: DefId) -> bool {
     let Some(a) = cx.adt(d) else {
         return false;
     };
-    let Some(decl) = a.decl.filter(|t| !t.decorators.is_empty() && !t.c_struct) else {
+    let Some(decl) = a
+        .decl
+        .get()
+        .filter(|t| !t.decorators.is_empty() && !t.c_struct)
+    else {
         return false;
     };
     let Some(want) = role(cx, std_hook!(decorator_repr)) else {
@@ -92,7 +96,7 @@ pub(super) fn check(cx: &mut Ctx, d: DefId, is_enum: bool) {
     }
     let kind = match (is_enum, cx.adt(d)) {
         (true, _) => Some("an enum"),
-        (false, Some(a)) if a.decl.is_some_and(|t| t.c_struct) => Some("a `declare c struct`"),
+        (false, Some(a)) if a.c_struct => Some("a `declare c struct`"),
         (false, Some(a)) if a.kind == AdtKind::Struct && a.decl.is_some() => None,
         _ => Some("a class"),
     };

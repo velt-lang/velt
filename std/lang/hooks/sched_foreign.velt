@@ -180,7 +180,7 @@ function release(): void {
 }
 
 /**
- * `velt_rt_fut_start` with no task to drive promise `f` (a C library's thread, the program's
+ * `schedStart` with no task to drive promise `f` (a C library's thread, the program's
  * before the start, a worker outside any task: a module's initializer): a lazy node becomes a
  * started promise of a new task of worker 0 now, so its owner's drop can't cancel it. Its first
  * run is synchronous, as an async call's in JS, on the program's thread or a worker (the program's
@@ -296,7 +296,7 @@ const S_INNER: usize = 24;
 const S_SIZE: usize = 32;
 
 /**
- * `velt_rt_sleep` on a C library's thread: a heap future that completes `ms` milliseconds from now.
+ * `schedSleep` on a C library's thread: a heap future that completes `ms` milliseconds from now.
  * A worker's sleep is made at its first poll, for the time left.
  */
 export function sleep(ms: i64): usize {
@@ -368,8 +368,8 @@ export function spawn(
 }
 
 /**
- * The worker this thread's next spawn is pinned to, plus 1 (0: none): `velt_rt_spawn_target` on a
- * C library's thread (sched.velt `schedPinned`), as worker blocks keep theirs (`E_PIN`), which
+ * The worker this thread's next spawn is pinned to, plus 1 (0: none): the pin of the next spawn
+ * on a C library's thread (sched.velt `schedPinned`), as worker blocks keep theirs (`E_PIN`), which
  * this thread has none of (#4677).
  */
 const PIN = new ThreadLocal<u64>(0);

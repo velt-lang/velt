@@ -65,6 +65,37 @@ impl<T> Lazy<T> {
     }
 }
 
+impl<T> DefTable<Option<T>> {
+    /// Put `x` in entry `i`, frozen or not, without decoding what was there: by units, the stub
+    /// of a std function the program doesn't reach (`lazy_std::units_stubs`), which is what a
+    /// whole-program check has there.
+    pub(crate) fn put_stub(&mut self, i: usize, x: T) {
+        match self.items.get_mut(i) {
+            Some(slot) => *slot = Some(x),
+            // SAFETY: an empty slot, which nothing refers to.
+            None => unsafe { self.items.set(i, Some(x)) },
+        }
+    }
+
+    /// Does entry `i` hold a value, told without decoding it: an entry not decoded yet holds one
+    /// when its encoding is longer than `None`'s one byte (`Option`'s codec).
+    pub(crate) fn holds(&self, i: usize) -> bool {
+        if let Some(x) = self.items.get(i) {
+            return x.is_some();
+        }
+        match &self.lazy {
+            Some(lazy) => {
+                let lo = match i {
+                    0 => lazy.start,
+                    _ => lazy.ends[i - 1],
+                };
+                lazy.ends[i] - lo > 1
+            }
+            None => false,
+        }
+    }
+}
+
 impl<T> std::fmt::Debug for Lazy<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Lazy")
@@ -232,6 +263,21 @@ impl DefTable<Option<crate::hir::Def>> {
     /// Put back definition `i`, which [`DefTable::lift`] took out.
     pub(crate) fn give_back(&mut self, i: usize, def: crate::hir::Def) {
         *self.at_mut(i) = Some(def);
+    }
+
+    /// Mark every entry not decoded yet absent, without decoding it: the std definitions a
+    /// check by units that nothing lowers never read (`CheckOptions::check_only`), which the
+    /// passes over every definition after the bodies would otherwise decode.
+    pub(crate) fn absent_unread(&mut self) {
+        if self.lazy.is_none() || self.items.full() {
+            return;
+        }
+        for i in 0..self.items.len() {
+            if self.items.get(i).is_none() {
+                // SAFETY: an empty slot, which nothing refers to; a `Def` holds no borrow.
+                unsafe { self.items.set(i, Some(crate::hir::Def::Absent)) };
+            }
+        }
     }
 
     /// Mark entry `i` absent (`hir::Def::Absent`), without decoding it: a build by units' std

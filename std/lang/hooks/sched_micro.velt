@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): a task's microtask queue in the executor in Velt (sched.velt,
-// #2649): the steps of `await` (`velt_rt_await_tick` / `_ready`'s job), the callbacks of `then`,
+// #2649): the steps of `await` (`schedAwaitTick` / `schedAwaitReady`), the callbacks of `then`,
 // `catch` and `finally` and `queueMicrotask` (`velt_sched_microtask`'s job, std/prelude/promise.velt),
 // first in, first out, drained at every job boundary of the task (sched.velt `drain`). A task
 // that queues nothing has none: the queue is allocated on its first entry.

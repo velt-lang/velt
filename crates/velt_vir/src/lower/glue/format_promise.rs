@@ -1,6 +1,6 @@
 //! What `console.log` prints for a promise, as Node does: `Promise { <pending> }`,
 //! `Promise { value }` or `Promise { <rejected> reason }`. The promise's state is peeked at
-//! (`velt_rt_fut_peek`), never awaited, and its result stays where it is: printing neither
+//! (`schedPeek`), never awaited, and its result stays where it is: printing neither
 //! claims nor moves it.
 
 use velt_sema::hir::{TyId, TyKind};

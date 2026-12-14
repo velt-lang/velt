@@ -174,7 +174,7 @@ impl FnCx<'_, '_> {
             H::Call {
                 callee: hir::Callee::Def(d, _),
                 ..
-            } => match self.cx.try_fn(*d).and_then(|f| f.source) {
+            } => match self.cx.try_fn(*d).and_then(|f| f.source.get()) {
                 Some(crate::defs::FnSource::Decl(f)) => {
                     (f.sig.ret.as_ref()).is_some_and(|t| self.is_readonly_written(t, 0))
                 }
@@ -204,6 +204,7 @@ impl FnCx<'_, '_> {
             };
             if let Some(f) = a
                 .decl
+                .get()
                 .and_then(|x| x.fields.iter().find(|f| f.name.name == name))
             {
                 return self.is_readonly_written(&f.ty, 0);

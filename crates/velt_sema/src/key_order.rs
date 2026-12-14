@@ -71,7 +71,7 @@ pub(crate) fn may_carry_order_in(cx: &crate::ctx::Ctx, d: DefId) -> bool {
     };
     let declared_struct =
         a.kind == crate::hir::AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);
-    let c_struct = a.decl.is_some_and(|t| t.c_struct);
+    let c_struct = a.c_struct;
     a.kind != crate::hir::AdtKind::Class && !declared_struct && !c_struct
 }
 

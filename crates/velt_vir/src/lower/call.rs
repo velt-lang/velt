@@ -46,12 +46,6 @@ impl FnLower<'_, '_> {
                     if let Some(v) = self.fault_variant_call(*def, &f.name, args) {
                         return v;
                     }
-                    // A frozen write's error or `ToString`'s, outside typed throw sets
-                    // (frozen_mark.rs).
-                    if self.fault_call(&f.name) {
-                        let def = *def;
-                        return self.frozen_fault(|lw| lw.call_def(def, targs, vec![], args));
-                    }
                     let v = self.call_def(*def, targs, vec![], args);
                     self.after_super_inits(*def);
                     v
@@ -215,7 +209,15 @@ impl FnLower<'_, '_> {
         let throws = throws.map(|e| self.cx.subst(e, &targs));
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
-        let r = self.finish_call(vir::Callee::Func(fid), argv, ret, throws);
+        let callee = vir::Callee::Func(fid);
+        // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
+        // (frozen_mark.rs): the call's own, not its arguments'.
+        let json = velt_common::std_hooks::is_json_fault(&f.name);
+        let r = match self.fault_call(&f.name) {
+            true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
+            true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
+            false => self.finish_call(callee, argv, ret, throws),
+        };
         if let Some(join) = view_sort {
             self.goto(join);
             self.switch_to(join);
@@ -243,7 +245,7 @@ impl FnLower<'_, '_> {
         };
         // Only the runtime's declarations: the executor's own `declare c` of one of these symbols
         // (sched_end.velt's probe) calls the runtime.
-        if super::sched::EXTERNS.contains(&x.symbol.as_str()) && x.c.is_none() && self.std_sched() {
+        if super::sched::EXTERNS.contains(&x.symbol.as_str()) && x.c.is_none() {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
             return self.sched_extern(&symbol, args, ret);
         }

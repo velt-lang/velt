@@ -58,7 +58,9 @@ pub(super) type Overrides = FxHashMap<(DefId, String), Vec<DefId>>;
 /// parameter whose type holds no nothing. A rest parameter after them is passed on as it is.
 fn fillable(cx: &Ctx, def: DefId) -> Vec<usize> {
     let f = cx.fn_info(def);
-    let Some(src) = f.source else { return vec![] };
+    let Some(src) = f.source.get() else {
+        return vec![];
+    };
     let sig = crate::body::defaults::fn_sig_ast(src);
     (sig.params.iter().enumerate())
         .filter(|(k, p)| {
@@ -78,7 +80,7 @@ fn fillable(cx: &Ctx, def: DefId) -> Vec<usize> {
 
 /// The default of parameter `k` of method `def` as written.
 fn written_default<'m>(cx: &Ctx<'m>, def: DefId, k: usize) -> Option<&'m ast::Expr> {
-    let src = cx.fn_info(def).source?;
+    let src = cx.fn_info(def).source.get()?;
     let p = crate::body::defaults::fn_sig_ast(src).params.get(k)?;
     p.default.as_ref().filter(|_| !p.optional)
 }
@@ -112,7 +114,7 @@ pub(super) fn fill_positions(
 /// defaults, up to the last parameter at `positions` (each gets a fill slot of its own): from
 /// the first parameter after which every one has a default or is optional.
 pub(super) fn trailing_counts(cx: &Ctx, def: DefId, positions: &[usize]) -> Vec<usize> {
-    let Some(src) = cx.fn_info(def).source else {
+    let Some(src) = cx.fn_info(def).source.get() else {
         return vec![];
     };
     let ps = &crate::body::defaults::fn_sig_ast(src).params;

@@ -39,8 +39,7 @@ export struct BodyParts {
 }
 
 /**
- * The `content-type`s a body implies, by number (0: none); the server runtime numbers them the
- * same (`velt_rt_http_resp_build`).
+ * The `content-type`s a body implies, by number (0: none).
  */
 export const TEXT_TYPE: u32 = 1;
 export const JSON_TYPE: u32 = 2;

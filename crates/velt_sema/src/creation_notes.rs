@@ -11,7 +11,7 @@ impl Ctx<'_> {
         self.adt(d)
             .and_then(|a| a.ctor)
             .and_then(|c| self.fn_info(c).owner)
-            .and_then(|owner| self.adt(owner)?.decl)
+            .and_then(|owner| self.adt(owner)?.decl.get())
             .map_or_else(Default::default, |decl| decl.ctor_visibility)
     }
 

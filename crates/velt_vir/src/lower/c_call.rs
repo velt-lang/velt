@@ -543,9 +543,13 @@ const JS_HOST_C: &[&str] = &[
     "memset",
 ];
 
-/// `wasm32-wasip1` (`wasm32-wasi` is its older name): WebAssembly with wasi-libc.
+/// `wasm32-wasip1` (`wasm32-wasi` is its older name, `wasm32-unknown-wasip1` its full triple):
+/// WebAssembly with wasi-libc.
 pub(super) fn wasi(target: &str) -> bool {
-    matches!(target.trim(), "wasm32-wasip1" | "wasm32-wasi")
+    matches!(
+        target.trim(),
+        "wasm32-wasip1" | "wasm32-wasi" | "wasm32-unknown-wasip1"
+    )
 }
 
 /// A 32-bit WebAssembly target, where C's `size_t` and pointers are 32 bits.

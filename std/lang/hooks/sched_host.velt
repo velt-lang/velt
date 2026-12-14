@@ -156,7 +156,7 @@ const TAKEN: u32 = 2;
 /** The pending leaves (not taken, not dropped), linked through `H_NEXT`. */
 const PENDING = new ThreadLocal<u64>(0);
 
-/** `velt_rt_host_promise(id)`'s job: the leaf of the host promise the glue keeps under `id`. */
+/** `schedHostPromise(id)`: the leaf of the host promise the glue keeps under `id`. */
 export function schedHostPromise(id: u32): usize {
   const f = m.zeroed(H_SIZE);
   // SAFETY: `@export`ed functions (only their addresses are read).

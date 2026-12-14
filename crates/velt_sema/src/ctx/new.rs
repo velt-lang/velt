@@ -21,7 +21,8 @@ impl<'m> Ctx<'m> {
                 is_library: m.is_std || m.is_dependency,
                 ..Default::default()
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         Ctx {
             modules,
             fn_shapes: Default::default(),
@@ -29,6 +30,7 @@ impl<'m> Ctx<'m> {
             gen: Default::default(),
             export_memo: Default::default(),
             units_walked: None,
+            units_walked_defs: None,
             import_targets,
             unit_imports: Vec::new(),
             loads: None,
@@ -38,6 +40,7 @@ impl<'m> Ctx<'m> {
             ty: Types::new(),
             defs: DefTable::default(),
             info: DefTable::default(),
+            std_stubs: DefTable::default(),
             def_spans: DefTable::default(),
             units: false,
             unit_base: 0,

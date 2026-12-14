@@ -1,6 +1,7 @@
 //! The rows of the hook table for operations on `any` values holding objects: their text
 //! (any_text.velt), a record view (any_record.velt), operators (any_ops.velt) and classes as
-//! values (class_object.velt); `Object.*` and spreads are object_hooks.rs's. Kept apart from
+//! values (class_object.velt), and what the program's code called by `JSON.stringify` threw
+//! (json_fault.velt); `Object.*` and spreads are object_hooks.rs's. Kept apart from
 //! the rest of the table ([`super`]), which [`with_any_hooks`] gives on, with these rows after it,
 //! to `with_object_hooks!`.
 
@@ -21,8 +22,10 @@ macro_rules! with_any_hooks {
             any_prim_text => lang_hooks_any_text, "anyPrimText", sig((move any, &string) -> string throws TypeError), lowered;
             /// `any_prim_text` of a primitive, `null` for an object (`ToPrimitive` tries the next method).
             any_prim_try => lang_hooks_any_text, "anyPrimTry", sig((move any, &string) -> or_null(string) throws TypeError), lowered;
-            /// `String(p)` of a proxy through `any`, which reports that it is not supported yet.
-            any_text_unsupported => lang_hooks_any_text, "anyTextUnsupported", sig((&string, &string) -> string), lowered;
+            /// `String(p)` of a proxy through `any` with a hint: `ToPrimitive` through its traps.
+            any_proxy_text => lang_proxy_traps, "proxyText", sig((move any, &string, &string) -> string throws TypeError), lowered;
+            /// `ToPrimitive(p, hint)` of a proxy through `any`, through its traps.
+            any_proxy_primitive => lang_proxy_traps, "proxyPrimitive", sig((move any, &string, &string) -> any throws TypeError), lowered;
             /// `String(v)` of an `any` holding no class instance with `toString()` or `[Symbol.toPrimitive]`.
             any_text => lang_hooks_any_text, "anyText", sig((move any, &string) -> string throws TypeError), lowered;
             /// `String(r)` of an `any` holding a record, where `Object.create(null)` is called.
@@ -133,6 +136,13 @@ macro_rules! with_any_hooks {
             any_ctor_local => lang_hooks_class_object, "anyCtorLocal", sig((&string) -> any);
             /// `v.constructor` of an instance of a std class JavaScript doesn't name: an error.
             any_ctor_unsupported => lang_hooks_class_object, "anyCtorUnsupported", sig((&string) -> any);
+            // json_fault.velt: loaded with `JSON.stringify`.
+            /// What the program's code called by `JSON.stringify` threw, kept (`velt_vir` `any_threw.rs`).
+            json_threw => lang_hooks_json_fault, "jsonThrew", sig((move any) -> void), lowered;
+            /// The text of `JSON.stringify(value, replacer)`, or what was kept thrown (`velt_sema` `json_layout.rs`).
+            json_checked => lang_hooks_json_fault, "jsonChecked", sig((move string) -> string throws any);
+            /// `JSON.stringify` throws what was kept (text_faults.rs).
+            json_throw => lang_hooks_json_fault, "jsonThrow", sig(() -> never throws any);
         }
     };
 }

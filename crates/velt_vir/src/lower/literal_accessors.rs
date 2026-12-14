@@ -92,12 +92,15 @@ impl FnLower<'_, '_> {
     }
 
     /// Run the getter that field `name` of the value at `place` (of type `ty`) holds: its
-    /// result in a new `any` (owned), or `None` when the field holds no getter.
+    /// result in a new `any` (owned), or `None` when the field holds no getter. In glue that returns
+    /// `threw` for an error the getter throws, boxed into `into`.
     pub(super) fn run_literal_getter(
         &mut self,
         place: &Place,
         ty: TyId,
         name: &str,
+        into: &Place,
+        threw: Operand,
     ) -> Option<Place> {
         let (d, _) = self.plain_adt(ty)?;
         let acc = self.accessor_props(d);
@@ -117,7 +120,15 @@ impl FnLower<'_, '_> {
             Ty::Agg(_) => self.addr(place.clone()),
             _ => Operand::Copy(place.clone()),
         };
-        self.any_invoke(&r, this, vec![], &out);
+        match r.throws {
+            Some(e) => {
+                let v = self.call_catching_as(e, into, threw, vec![], |lw| {
+                    lw.invoke_ready(&r, this, vec![])
+                });
+                self.any_box_result(v, &r, &out);
+            }
+            None => self.any_invoke(&r, this, vec![], &out),
+        }
         Some(out)
     }
 }

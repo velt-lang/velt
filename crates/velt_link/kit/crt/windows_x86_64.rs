@@ -7,8 +7,8 @@
 //! `velt_crt.obj` (executables) and, with `--cfg velt_crt_dll`, `velt_crt_dll.obj` (DLLs):
 //! `rustc --crate-type lib --emit obj -C panic=abort -C opt-level=2 -C overflow-checks=off`.
 //! It must not reference anything but the Windows DLL imports below: the object is linked on
-//! its own, without `core` (no panic handler either: the runtime's `std` defines one, and
-//! nothing here can panic). See docs/internals/linking.md for why each piece is needed.
+//! its own, without `core` (no panic handler either: nothing here can panic). See
+//! docs/internals/linking.md for why each piece is needed.
 
 #![no_std]
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
@@ -154,7 +154,7 @@ unsafe fn run_pvfv(mut it: *const Pvfv, end: *const Pvfv) {
 }
 
 // ---- /GS stack cookies ----------------------------------------------------------------------
-// The C code in the runtime (SQLite, mimalloc) is compiled with MSVC's default `/GS`.
+// The C code programs link (mimalloc, SQLite) is compiled with MSVC's default `/GS`.
 
 const DEFAULT_COOKIE: u64 = 0x0000_2B99_2DDF_A232;
 

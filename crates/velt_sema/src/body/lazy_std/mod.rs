@@ -31,7 +31,7 @@ use velt_common::std_hooks::Construct;
 
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo};
-use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 
 mod demanded;
 mod hook_stubs;
@@ -42,6 +42,7 @@ mod record_conversions;
 mod sched_lists;
 mod share_off;
 mod string_core;
+mod stubs;
 mod tuple_conversions;
 mod units_defs;
 
@@ -50,9 +51,12 @@ use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
+pub(crate) use stubs::{fn_stub, stub_unreached};
 
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
-pub(crate) use units_defs::{defs_of, defs_of_modules, exists, units_unreached_hooks, walked};
+pub(crate) use units_defs::{
+    defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
+};
 
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, forget_walk, live_defs,
@@ -201,12 +205,11 @@ pub(crate) struct Lazy {
     /// Check every body (the editor's analysis), and still work the live set out, for one demand
     /// set with `velt check` (`std_load`): nothing is [`deferred`].
     pub check_all: bool,
-    /// The program runs on the executor in Velt (a native target, `CheckOptions::native_executor`):
-    /// live code that runs something on it demands [`SCHED_HOOKS`].
-    pub native_executor: bool,
     /// The build is for the `velt dev` JIT (`CheckOptions::jit`): a `with` demands the hooks that
     /// count its `Mutex` (`Construct::MutexHeld`).
     pub jit: bool,
+    /// Nothing lowers the checked program (`CheckOptions::check_only`).
+    pub check_only: bool,
     /// Per module: how it is checked (empty while off).
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
@@ -282,8 +285,8 @@ impl Lazy {
         Lazy {
             on: std::env::var_os("VELT_CHECK_ALL_STD").is_none(),
             check_all: false,
-            native_executor: true,
             jit: false,
+            check_only: false,
             modules: vec![],
             subclasses: FxHashMap::default(),
             user_record: false,
@@ -505,13 +508,12 @@ pub(super) fn units_restart(cx: &mut Ctx) {
     cx.lazy.literal_method_hook = false;
 }
 
-/// Adds [`SCHED_HOOKS`] to `found` the first time, on a native target (`Lazy::native_executor`)
-/// when live code runs on it (`live::Live::tasks`: async code, or an extern the executor serves). A
+/// Adds [`SCHED_HOOKS`] to `found` the first time, when live code runs on the executor in Velt (`live::Live::tasks`: async code, or an extern the executor serves). A
 /// program without such code doesn't load the executor; lowering then calls module_blocks.velt's
 /// hooks for module state ([`module_hooks`], velt_vir `module_state.rs`), and never calls a task or
 /// timer hook (#2649 P3(a)).
 fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    let wanted = cx.lazy.live.tasks && cx.lazy.native_executor;
+    let wanted = cx.lazy.live.tasks;
     if cx.lazy.sched_hooks || !wanted {
         return;
     }
@@ -564,11 +566,11 @@ const MODULE_HOOKS: &[&str] = &[
     velt_common::std_hook!(module_exit),
 ];
 
-/// Adds [`MODULE_HOOKS`] to `found` the first time, on a native target, when the program has
+/// Adds [`MODULE_HOOKS`] to `found` the first time, when the program has
 /// module state (`live::Live::module_state`: a live stored global). Lowering calls them only for a
 /// program with module state, so a program without any (hello) never loads their module.
 fn module_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    let wanted = cx.lazy.live.module_state && cx.lazy.native_executor;
+    let wanted = cx.lazy.live.module_state;
     if cx.lazy.module_hooks || !wanted {
         return;
     }
@@ -659,97 +661,6 @@ fn record_hooks_needed(cx: &Ctx) -> bool {
     cx.lazy.record_conversion || (cx.lazy.generic_any && cx.lazy.user_record)
 }
 
-/// The deferred definitions nothing reached, each given a stub (an empty function, or a
-/// constant of `void` value) so that every definition has one; for `hir::Program::unchecked`.
-pub(crate) fn stub_unreached(cx: &mut Ctx) -> FxHashSet<DefId> {
-    let mut out = FxHashSet::default();
-    for i in 0..cx.info.len() {
-        let d = DefId(i as u32);
-        if cx.defs[i].is_some() || !deferred(cx, d) {
-            continue;
-        }
-        let def = match &cx.info[i] {
-            DefInfo::Fn(f) if f.state == BodyState::Unchecked => {
-                // `this` first, as `body::driver::declare_params` declares them.
-                let this = f
-                    .this
-                    .as_ref()
-                    .map(|t| ("this".to_string(), t.ty, t.mode, f.name_span));
-                let params: Vec<_> = (this.into_iter())
-                    .chain(
-                        f.params
-                            .iter()
-                            .map(|p| (p.name.clone(), p.ty, p.mode, p.span)),
-                    )
-                    .collect();
-                let locals = (params.iter())
-                    .map(|(name, ty, _, span)| hir::LocalDef {
-                        name: name.clone(),
-                        ty: *ty,
-                        mutable: false,
-                        boxed: false,
-                        weak: false,
-                        span: *span,
-                    })
-                    .collect();
-                let params = (params.iter().enumerate())
-                    .map(|(k, (_, ty, mode, _))| hir::Param {
-                        local: hir::LocalId(k as u32),
-                        ty: *ty,
-                        mode: *mode,
-                    })
-                    .collect();
-                hir::Def::Fn(hir::FnDef {
-                    name: f.name.clone(),
-                    generics: f.generics.len() as u32,
-                    params,
-                    // As the checked body would (`crate::hand_back`).
-                    ret: match crate::hand_back::hands_back(cx, d) {
-                        true => cx.ty.unit,
-                        false => f.ret,
-                    },
-                    is_async: f.is_async || f.is_async_gen,
-                    is_generator: f.is_generator,
-                    self_ty: (f.this.as_ref())
-                        .filter(|_| !f.has_this_param())
-                        .map(|t| t.ty),
-                    captures: vec![],
-                    shares_captures: false,
-                    body: hir::Body {
-                        locals,
-                        block: hir::Block {
-                            stmts: vec![],
-                            value: None,
-                            span: f.span,
-                        },
-                    },
-                    throws: None,
-                    span: f.span,
-                })
-            }
-            DefInfo::Global(g) if g.state == BodyState::Unchecked => {
-                // `finalize::build_defs` makes its definition (a constant's is built there).
-                let unit = cx.ty.unit;
-                let span = g.span;
-                if let DefInfo::Global(g) = &mut cx.info[i] {
-                    g.ty = unit;
-                    g.init = Some(hir::Expr {
-                        kind: E::Lit(hir::Lit::Unit),
-                        ty: unit,
-                        span,
-                    });
-                }
-                out.insert(d);
-                continue;
-            }
-            _ => continue,
-        };
-        cx.defs[i] = Some(def);
-        out.insert(d);
-    }
-    out
-}
-
 #[cfg(test)]
 #[path = "lazy_std_tests.rs"]
 mod tests;
@@ -757,7 +668,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
+        on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
         record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,

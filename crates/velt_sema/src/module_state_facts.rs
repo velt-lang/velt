@@ -78,7 +78,7 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         fn_callbacks: mut callbacks,
         mut init_callbacks,
     } = match app {
-        true => cx.unit_sums.state_facts.clone(),
+        true => cx.unit_sums.state_facts.get().clone(),
         false => StateFacts::default(),
     };
     let fns: Vec<DefId> = cx.unit_fns();
@@ -136,11 +136,11 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         facts.insert(DefId(i as u32), fd);
     }
     if cx.units_stage == Stage::Std {
-        cx.unit_sums.state_facts = StateFacts {
+        cx.unit_sums.state_facts = crate::units::codec::lazy_value::LazyValue::ready(StateFacts {
             facts: facts.clone(),
             fn_callbacks: callbacks.clone(),
             init_callbacks: init_callbacks.clone(),
-        };
+        });
     }
     callbacks.extend(init_callbacks);
     let state = super::has_state(cx);
@@ -471,7 +471,9 @@ mod tests {
             implements: vec![],
             has_dispose: false,
             statics: Default::default(),
-            decl: None,
+            c_struct: false,
+            c_type: false,
+            decl: Default::default(),
         }))
     }
 

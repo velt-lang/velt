@@ -1,6 +1,6 @@
 // velt/net (internal): `#net-tcp`'s default variant (std/imports.velt), which WebAssembly builds
-// take. A WebAssembly program runs on the executor in Velt (#3905), velt_rt_wasm has no network
-// functions, and WebAssembly has no sockets anyway: so nothing here calls the runtime. Connecting
+// take. A WebAssembly program runs on the executor in Velt (#3905) and has no sockets: so nothing
+// here calls out. Connecting
 // and listening fail with `ENOTSUP`, and as no stream or listener ever exists, an operation on one
 // finds none (`EBADF`, as for a closed handle). The names and signatures are
 // std/net/tcp_sched.velt's.

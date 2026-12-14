@@ -185,7 +185,7 @@ impl FnCx<'_, '_> {
             return false;
         }
         loop {
-            let Some(decl) = self.cx.adt(d).and_then(|a| a.decl) else {
+            let Some(decl) = self.cx.adt(d).and_then(|a| a.decl.get()) else {
                 return false;
             };
             let field = (decl.fields.iter()).find(|f| !f.is_static && f.name.name == prop.name);
@@ -218,15 +218,19 @@ impl FnCx<'_, '_> {
             c != sup
                 && !self.cx.declared_in_std(c)
                 && self.cx.class_extends(c, sup)
-                && self.cx.adt(c).and_then(|a| a.decl).is_some_and(|decl| {
-                    decl.fields
-                        .iter()
-                        .any(|f| !f.is_static && f.name.name == name)
-                        || decl.constructor.as_ref().is_some_and(|k| {
-                            crate::body::assigned::this_fields_assigned(&k.body.stmts)
-                                .contains_key(name)
-                        })
-                })
+                && self
+                    .cx
+                    .adt(c)
+                    .and_then(|a| a.decl.get())
+                    .is_some_and(|decl| {
+                        decl.fields
+                            .iter()
+                            .any(|f| !f.is_static && f.name.name == name)
+                            || decl.constructor.as_ref().is_some_and(|k| {
+                                crate::body::assigned::this_fields_assigned(&k.body.stmts)
+                                    .contains_key(name)
+                            })
+                    })
         })
     }
 

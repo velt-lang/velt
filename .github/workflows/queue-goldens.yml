@@ -330,8 +330,9 @@ jobs:
     runs-on: ${{ inputs.os }}
     # About 12 minutes on Windows (two of the test's 8 parts of about 330 s, side by side), plus
     # setup; macOS runs two parts per shard on 3 vCPUs too (with four, its test runs took 25
-    # minutes and the slower job reached this limit, 2026-11-22).
-    timeout-minutes: 40
+    # minutes and the slower job reached this limit, 2026-11-22). Linux's shard 2 of 4 took 32
+    # minutes on a quiet day and passed 40 on busy runners (2026-12-14).
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: write

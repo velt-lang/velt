@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
+use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
@@ -30,7 +31,18 @@ impl FnLower<'_, '_> {
             return self.uncaught_error(err, from);
         }
         if let Some(Some((depth, handler, slot, ty))) = handler {
-            let err = self.widen_error(err, from, ty);
+            // An `any` `JSON.stringify` threw as a fault, at a `catch` whose type takes only some
+            // of its classes (frozen_mark.rs `frozen_fault`): any other is uncaught.
+            let some = self.cx.hir.any_impl.is_some()
+                && from == self.cx.any_ty()
+                && !self.takes_error(ty, from);
+            let err = match some {
+                true => self.any_error_into(err, ty),
+                false => self.widen_error(err, from, ty),
+            };
+            if self.dead() {
+                return;
+            }
             self.store(Place::local(slot), err);
             self.emit_drops_from(depth + 1);
             self.goto(handler);
@@ -54,7 +66,13 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
-            ice("error thrown outside a throwing function or try block")
+            let name = match self.cx.cur_def.map(|d| &self.cx.hir.defs[d.0 as usize]) {
+                Some(hir::Def::Fn(f)) => f.name.as_str(),
+                _ => "?",
+            };
+            ice(format_args!(
+                "error thrown outside a throwing function or try block (in `{name}`)"
+            ))
         };
         let err = self.widen_error(err, from, to);
         self.write_err(err);
@@ -77,7 +95,10 @@ impl FnLower<'_, '_> {
             _ => Place::local(self.copy_to_temp(err, vt)),
         };
         // A frozen write's error: the report is out of line (frozen_mark.rs `frozen_fault`).
-        if self.uncaught_glue {
+        if self.uncaught_glue != UncaughtVia::Inline {
+            if self.uncaught_glue == UncaughtVia::StdErrorGlue && from == self.cx.any_ty() {
+                return self.uncaught_std_error(p);
+            }
             let at = self.addr(p);
             let f = self
                 .cx

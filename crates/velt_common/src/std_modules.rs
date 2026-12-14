@@ -120,6 +120,7 @@ table! {
     lang_hooks_exit => "lang/hooks/exit",
     lang_hooks_iter => "lang/hooks/iter",
     lang_hooks_json => "lang/hooks/json",
+    lang_hooks_json_fault => "lang/hooks/json_fault",
     lang_hooks_json_replace => "lang/hooks/json_replace",
     lang_hooks_locale_case => "lang/hooks/locale_case",
     lang_hooks_locale_compare => "lang/hooks/locale_compare",

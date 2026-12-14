@@ -507,8 +507,8 @@ fn check_renaming(
         }
         cx.units = opts.units;
         cx.wasm32 = opts.wasm32;
-        cx.lazy.native_executor = opts.native_executor;
         cx.lazy.jit = opts.jit;
+        cx.lazy.check_only = opts.check_only;
         cx.loads = loads;
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;
@@ -643,8 +643,9 @@ fn check_renaming(
                     .collect();
                 units::remap_module_facts(&mut cx, &|m| o.in_app(m, base));
                 rewrite_diags(&mut cx);
-                // The generated modules handed in apart, which std's unit does not hold.
-                generating::add_sources(&mut cx, gen);
+                // The generated modules std's unit lacks, as a fresh context gets them: those
+                // handed in apart, and the earlier rounds' with their instances (else made again).
+                generating::install(&mut cx, gen, generator.as_ref());
             }
         }
         if fresh {

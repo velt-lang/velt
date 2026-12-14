@@ -1,5 +1,5 @@
 //! The executor in Velt with more than one worker, or against a copy of std with a module added:
-//! each program is built with `VELT_SCHEDULER=std` only and checks one thing of that build (the
+//! each program checks one thing of its build (the
 //! worker count's bound, a latch's buffer of wakers, a wake delivered while worker 0 decides the
 //! program's end). Split from std_scheduler.rs by size.
 
@@ -20,7 +20,7 @@ fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` (against the std in `std_dir`, or the repository's) and
+/// `src` built (against the std in `std_dir`, or the repository's) and
 /// run with each `(VELT_THREADS, VELT_RT_DEBUG_ALLOC)` of `runs`: exit code and output of each.
 fn std_runs(name: &str, src: &str, std_dir: Option<&Path>, runs: &[(&str, &str)]) -> Vec<String> {
     std_runs_with(name, src, std_dir, runs, &[])
@@ -46,8 +46,7 @@ fn std_runs_with(
         .arg(&file)
         .arg("-o")
         .arg(&exe)
-        .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std");
+        .current_dir(dir.path());
     if let Some(std_dir) = std_dir {
         build.env("VELT_STD", std_dir);
     }
@@ -62,7 +61,6 @@ fn std_runs_with(
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
                 .env("VELT_RT_DEBUG_ALLOC", debug_alloc)
-                .env_remove("VELT_SCHEDULER")
                 .env_remove("VELT_RESCUE")
                 .envs(env.iter().copied())
                 .output()
