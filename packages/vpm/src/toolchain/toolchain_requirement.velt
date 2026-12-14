@@ -32,7 +32,9 @@ export class ToolchainRequirement {
       const bare = first >= "0" && first <= "9";
       return new ToolchainRequirement(text, Requirement.parse(bare ? `~${trimmed}` : trimmed));
     } catch (e) {
-      throw new VpmError(`\`${text}\` is not a version requirement: ${(e as Error).message}`);
+      throw new VpmError(
+        `\`${text}\` is not a version requirement (write one such as \`0.6\`, \`0.6.1\` or \`>=0.6, <0.8\`)`,
+      );
     }
   }
 

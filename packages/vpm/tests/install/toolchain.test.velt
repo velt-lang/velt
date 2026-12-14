@@ -42,7 +42,9 @@ describe("a toolchain requirement", () => {
       const error = thrown(() => {
         ToolchainRequirement.parse(bad);
       });
-      expect(error).toContain(`\`${bad}\` is not a version requirement`);
+      expect(error).toBe(
+        `\`${bad}\` is not a version requirement (write one such as \`0.6\`, \`0.6.1\` or \`>=0.6, <0.8\`)`,
+      );
       expect(pinAccepts(bad, "0.1.0")).toBe(false);
     }
     for (const empty of ["", "  "]) {
