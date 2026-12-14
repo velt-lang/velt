@@ -137,6 +137,7 @@ impl FnCx<'_, '_> {
         let undo = how != Try::Keep;
         let mark = undo.then(|| crate::body::recheck::Mark::here(self.cx));
         let frames = undo.then(|| self.trial_frames());
+        let counter = crate::body::recheck::Mark::here(self.cx);
         let diags = self.cx.diags.len();
         let temps = self.call_temps.len();
         let outer = std::mem::take(&mut self.concat_marks);
@@ -144,7 +145,8 @@ impl FnCx<'_, '_> {
         self.concat_trials += trial;
         let mut h = self.expr(e, exp, want);
         self.concat_trials -= trial;
-        let errors = |s: &Self| s.cx.diags[diags..].iter().any(|d| d.is_error());
+        // Its own errors, not those of a body it checked on demand (#4945).
+        let errors = |s: &Self| counter.own_errors(s.cx);
         let mut ok = !self.concat_marks.failed && !errors(self);
         let rollback = |s: &mut Self, mark: crate::body::recheck::Mark, frames| {
             mark.rollback(s.cx);

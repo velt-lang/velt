@@ -31,9 +31,8 @@ impl Ctx<'_> {
         let l = g.new_local("#value", from, false, span, LocalKind::Temp);
         let mode = g.use_mode(from, Want::Move);
         let h = g.mk(H::Local(l, mode), from, span);
-        let diags = g.cx.diags.len();
         let r = g.try_coerce(h, want);
-        let clean = g.cx.diags.len() == diags;
+        let clean = !mark.own_failed(g.cx);
         drop(g);
         mark.rollback(self);
         match r {

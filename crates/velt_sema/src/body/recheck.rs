@@ -15,6 +15,7 @@
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
+use velt_common::Diagnostic;
 
 /// Lengths of the lists that checking a body appends to.
 #[derive(Clone, Copy)]
@@ -138,6 +139,29 @@ impl Mark {
 
     pub(crate) fn lens(&self) -> Lens {
         self.lens
+    }
+
+    /// The diagnostics the check since the mark (inside a body, [`Self::here`]) reported itself.
+    /// Those of the bodies it checked on demand meanwhile (their segments in the body's frame)
+    /// are theirs: a trial doesn't fail for them, and the rollback unchecks those bodies, whose
+    /// next check reports them again (#4945).
+    pub(crate) fn own_diags<'a>(&self, cx: &'a Ctx) -> impl Iterator<Item = &'a Diagnostic> {
+        let others = cx.rechecks.last().map_or(&[][..], |f| {
+            f.segments.get(self.segments..).unwrap_or_default()
+        });
+        (cx.diags.iter().enumerate().skip(self.lens.diags))
+            .filter(move |(i, _)| !others.iter().any(|(s, e)| (s.diags..e.diags).contains(i)))
+            .map(|(_, d)| d)
+    }
+
+    /// Did the check since the mark report a diagnostic of its own ([`Self::own_diags`])?
+    pub(crate) fn own_failed(&self, cx: &Ctx) -> bool {
+        self.own_diags(cx).next().is_some()
+    }
+
+    /// Did the check since the mark report an error of its own ([`Self::own_diags`])?
+    pub(crate) fn own_errors(&self, cx: &Ctx) -> bool {
+        self.own_diags(cx).any(|d| d.is_error())
     }
 
     /// Undoes everything checked since the mark: what was added is dropped (closures created
