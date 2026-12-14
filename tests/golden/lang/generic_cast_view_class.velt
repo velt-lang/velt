@@ -1,0 +1,16 @@
+// A class's object cast in generic code to an object type with an optional member it lacks
+// (#4947), in a program that reads no member of an `any`: built from its fields, a subclass's
+// through its class id, as Node reads the object's own.
+class Base {
+  n = 1;
+}
+class Tagged extends Base {
+  tag = "t";
+}
+function view<T extends object>(v: T): { n: number; tag?: string } {
+  return v as { n: number; tag?: string };
+}
+const a = view(new Base());
+console.log(a.n, a.tag);
+const b = view(new Tagged() as Base);
+console.log(b.n, b.tag);

@@ -1,0 +1,13 @@
+// A class's object cast in generic code to an intersection with a required member the class
+// lacks (#4947): at the instantiation `C & { m: number }` is `C` itself, so the cast passes, as
+// in Node, and only a read of `m` would fail. A program that doesn't read it runs.
+class C {
+  n = 1;
+}
+
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+const r = both(new C(), { m: 2 });
+console.log(r.n);
