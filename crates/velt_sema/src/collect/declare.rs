@@ -244,10 +244,11 @@ pub(super) fn new_def<'m>(
         }
         ast::ItemKind::ExternFn(s) => {
             // Runtime functions take raw handles: only std may declare them (user code could
-            // call them with forged ones).
-            // The executor's (`velt_sched_*`, lowered to its hooks), the allocator's
-            // (`velt_heap_*`) and a module's state (`velt_module_*`) take them too.
-            let runtime = ["velt_rt_", "velt_sched_", "velt_heap_", "velt_module_"];
+            // call them with forged ones): the executor's (`velt_sched_*`, lowered to its
+            // hooks), the allocator's (`velt_heap_*`) and a module's state (`velt_module_*`).
+            // Not `velt_rt_*`: no runtime library has them any more, and package `rt`'s own
+            // native functions are `velt_rt__*`.
+            let runtime = ["velt_sched_", "velt_heap_", "velt_module_"];
             if runtime.iter().any(|p| s.name.name.starts_with(p)) && !cx.scopes[m].is_std {
                 cx.err(
                     format!(

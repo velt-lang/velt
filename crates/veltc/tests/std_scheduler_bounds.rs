@@ -21,7 +21,7 @@ fn has_threads() -> bool {
 }
 
 /// `src` built (against the std in `std_dir`, or the repository's) and
-/// run with each `(VELT_THREADS, VELT_RT_DEBUG_ALLOC)` of `runs`: exit code and output of each.
+/// run with each `(VELT_THREADS, VELT_DEBUG_ALLOC)` of `runs`: exit code and output of each.
 fn std_runs(name: &str, src: &str, std_dir: Option<&Path>, runs: &[(&str, &str)]) -> Vec<String> {
     std_runs_with(name, src, std_dir, runs, &[])
 }
@@ -60,7 +60,7 @@ fn std_runs_with(
         .map(|(threads, debug_alloc)| {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", debug_alloc)
+                .env("VELT_DEBUG_ALLOC", debug_alloc)
                 .env_remove("VELT_RESCUE")
                 .envs(env.iter().copied())
                 .output()
