@@ -164,29 +164,6 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// Errors for `nothing_clashes`, one per function.
-    pub(super) fn nothing_clash_diagnostics(&self) -> Vec<velt_common::Diagnostic> {
-        let mut seen = FxHashSet::default();
-        let mut out = vec![];
-        for d in &self.nothing_clashes {
-            if !seen.insert(*d) {
-                continue;
-            }
-            let (name, span) = match d.map(|d| self.hir.def(d)) {
-                Some(hir::Def::Fn(f)) => (f.name.rsplit("::").next().unwrap_or(&f.name), f.span),
-                _ => ("the program", velt_common::Span::DUMMY),
-            };
-            out.push(
-                velt_common::Diagnostic::error(
-                    format!("an instance of `{name}` would hold both `null` and `undefined` in one value, which is not supported yet (#930)"),
-                    span,
-                )
-                .with_note("a type argument with one nothing (`T | undefined`) meets an option with the other (`T | null`) in this code"),
-            );
-        }
-        out
-    }
-
     /// Queue the user entry (`velt_main` is queued once everything it reaches is lowered:
     /// `lower_program`). Everything else (callees, generic instances, glue, thunks, vtables) is
     /// queued on demand by `func`, so unused functions are never lowered.
