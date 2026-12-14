@@ -103,11 +103,14 @@ pub(crate) const GOLDENS_TOO: &[&str] = &["vpm"];
 
 /// Files that build WebAssembly besides those with `wasm` in their path
 /// (crates/velt_link/src/wasm.rs, the `wasm_goldens` test): a change to them runs the
-/// WebAssembly goldens ([`Plan::wasm`]). velt_support's build script makes WebAssembly's archive.
+/// WebAssembly goldens ([`Plan::wasm`]). velt_support's build script makes WebAssembly's archive;
+/// golden_archive.rs deals the WebAssembly goldens' test functions to the CI jobs
+/// (`shard_tests`), which only a run of them shows working.
 pub(crate) const WASM_TOO: &[&str] = &[
     "crates/velt_support/build.rs",
     "crates/velt_codegen_llvm/src/target.rs",
     "crates/velt_codegen_llvm/src/llc.rs",
+    "crates/xtask/src/golden_archive.rs",
 ];
 
 /// Changes to these select everything.
