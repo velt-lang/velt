@@ -3,12 +3,15 @@
 import { existsSync, mkdirSync, writeFileSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
-import { describe, expect, it } from "velt/test";
+import { afterEach, describe, expect, it } from "velt/test";
 import { EXE_SUFFIX, removeToolchainTree } from "vpm";
 import { put, temp } from "../../vpm/tests/toolchain/_world";
 import { Env, Machine, placeProgram, prefixOf } from "./support/machine";
 import { launcher } from "./support/programs";
-import { archive, archiveName, Releases } from "./support/releases";
+import { archive, archiveName, closeOpenReleases, Releases } from "./support/releases";
+
+// A test that fails before its own `close` leaves no server listening.
+afterEach(closeOpenReleases);
 
 const OFF: Env = { VELT_TOOLCHAIN_AUTO_INSTALL: "0" };
 

@@ -5,13 +5,16 @@ import { existsSync, rmSync, writeFileSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { execSync } from "velt/process/child";
-import { describe, expect, it } from "velt/test";
+import { afterEach, describe, expect, it } from "velt/test";
 import { EXE_SUFFIX, sha256Of } from "vpm";
 import { names, put, putBytes } from "../../vpm/tests/toolchain/_world";
 import { pkg } from "../package";
 import { Env, Machine, placeProgram, textOf } from "./support/machine";
 import { bytesOf, fakeVelt, launcher } from "./support/programs";
-import { archive, archiveName, Releases } from "./support/releases";
+import { archive, archiveName, closeOpenReleases, Releases } from "./support/releases";
+
+// A test that fails before its own `close` leaves no server listening.
+afterEach(closeOpenReleases);
 
 const UPDATE = ["toolchain", "self-update"];
 const AS_99: Env = { FAKE_VELT_LAUNCHER_VERSION: "99.0.0" };
