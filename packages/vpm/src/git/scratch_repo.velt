@@ -35,7 +35,7 @@ export class ScratchRepo {
     // No template: hooks from the user's `init.templateDir` would run at the checkout.
     git(null, ["init", "-q", "--bare", "--template=", dir]);
     // A named remote: git notes on it that objects left out can be asked for.
-    git(dir, ["remote", "add", "origin", url]);
+    git(dir, ["remote", "add", "--", "origin", url]);
     const filter = partial ? ["--filter=blob:none"] : [];
     git(dir, ["fetch", "-q", "--depth", "1", "--no-tags", ...filter, "origin", commit]);
     const repo = new ScratchRepo(dir, commit);

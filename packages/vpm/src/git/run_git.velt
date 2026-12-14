@@ -29,16 +29,22 @@ const LOCAL_ENV: string[] = [
   "GIT_NAMESPACE",
 ];
 
+/** Whether `name` is one of `LOCAL_ENV`. On Windows a variable's name is the same in any case. */
+function isLocal(name: string): bool {
+  return LOCAL_ENV.includes(platform() == "win32" ? name.toUpperCase() : name);
+}
+
 /** The environment git runs in: this program's without `LOCAL_ENV`, and `extra`. */
 function options(extra: Map<string, string>, input: string): ExecOptions {
   extra.set("GIT_TERMINAL_PROMPT", "0");
   extra.set("LC_ALL", "C");
-  if (!LOCAL_ENV.some((name: string): bool => process.env[name] != null)) {
+  const all = Object.entries(envAll());
+  if (!all.some(([name, _]): bool => isLocal(name))) {
     return { env: extra, input };
   }
   const env = new Map<string, string>();
-  for (const [name, value] of Object.entries(envAll())) {
-    if (!LOCAL_ENV.includes(name)) {
+  for (const [name, value] of all) {
+    if (!isLocal(name)) {
       env.set(name, value);
     }
   }
