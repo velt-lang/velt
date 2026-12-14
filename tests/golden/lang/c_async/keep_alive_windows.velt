@@ -1,0 +1,14 @@
+// requires: windows
+// An async C call keeps the process alive (#2187 step 6) with nothing else waiting for it: C
+// sleeps 200 ms on the pool's thread, `main` returns at once, and the call's continuation still
+// runs, as a request of Node's thread pool does. Without `// check: no leaks`, so the program
+// runs as a user's does (the leak check waits for tasks). keep_alive_unix.velt is this program
+// on macOS and Linux.
+declare c("c") async function Sleep(ms: u32): void;
+
+function main() {
+  // SAFETY: `Sleep` takes a number of milliseconds.
+  const slept = unsafe { Sleep(200) };
+  slept.then(() => console.log("after main: slept"));
+  console.log("main returns");
+}
