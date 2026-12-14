@@ -41,7 +41,7 @@ pub struct GraphPackage {
     pub jsx_import_source: Option<String>,
     /// The package's `define` (name → literal source); the root package's apply to the build.
     pub define: BTreeMap<String, String>,
-    /// npm packages its git dependencies provide (`crate::npm::provided`): package name → its
+    /// npm packages its git dependencies provide (`packages/vpm/src/npm/provided.velt`): package name → its
     /// directory in the checkout. Its imports of them resolve there, before `node_modules`.
     pub npm: BTreeMap<String, PathBuf>,
     /// `root`, canonicalized, for matching importing files.

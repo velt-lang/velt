@@ -67,16 +67,6 @@ impl AllowNative {
             AllowedFrom::Url(url) => serde_json::json!({ "name": self.name, "url": url }),
         }
     }
-
-    /// Where the entry allows the package from, for messages: `the registry or a local path`,
-    /// `the git repository https://…`, `URLs under https://…`.
-    pub fn describe_from(&self) -> String {
-        match &self.from {
-            AllowedFrom::Root => "the registry or a local path".to_string(),
-            AllowedFrom::Git(url) => format!("the git repository {url}"),
-            AllowedFrom::Url(prefix) => format!("URLs under {prefix}"),
-        }
-    }
 }
 
 impl From<&str> for AllowNative {

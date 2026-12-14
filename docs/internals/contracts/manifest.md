@@ -79,8 +79,7 @@ talk to hosts the checkout names); `$VELT_REGISTRY` is always asked.
   as a package root, and every command reading it fails with "`velt.toml` is no longer read; the
   manifest is `package.velt`" plus the file converted to `package.velt`
   (`vpm::manifest::legacy`). A registry or cache copy, or an archive, that has a `velt.toml`
-  cannot be installed or served, and the error says its author must publish a new version
-  (`vpm::manifest::legacy::REPUBLISH`).
+  cannot be installed or served, and the error says its author must publish a new version.
 - `velt manifest --json` prints the validated manifest as JSON in this shape, with the defaults
   filled in (`entry`, `dependencies: {}`, `paths: {}`); the other fields are printed only when
   present.
@@ -227,7 +226,7 @@ whole tree its checksum covers until `velt update` writes it anew. The checksum 
 every use as "Fetched trees" below says. Native code of a git package builds only with
 `VELT_NATIVE_FROM_SOURCE=1`, from a copy of the package in `<cache>/git-native/<name>/<commit>/`.
 `registry::publish` refuses a dependency with only `git` (a `version` beside it is published as the
-requirement). A target without `package.velt` is an npm source (`npm::provided::packages_at`): the
+requirement). A target without `package.velt` is an npm source (`npmPackagesAt`): the
 `package.json` there, plus a workspace root's packages (its globs, each a `package.json`; one
 without a `name` is named after its directory, as npm's `map-workspaces` does: `@scope/name` under a
 scope directory); a `package.json` that can't be read or doesn't parse and a duplicate name are
@@ -324,7 +323,7 @@ package directory inside it, which the record would still vouch for.
   (`Installed::notes`), not builds.
 - **`allowNative`** entries are a name (`AllowedFrom::Root`: the registry or a path source) or `{
   name, git }` (that repository at any commit and directory) or `{ name, url }` (archives under an
-  https prefix, matched by `source_url::prefix_matches` against the url source's URL as written; a
+  https prefix, matched by `prefixMatches` against the url source's URL as written; a
   refusal suggests the URL's directory, and none when that can't be a prefix, such as plain `http`
   to this machine). Read with each check at its value: `git` through `source_url::git_identity`,
   `url` through `source_url::check_prefix` (a path under the host, no credentials, query, fragment,

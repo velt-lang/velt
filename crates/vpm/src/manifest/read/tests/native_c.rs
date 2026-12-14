@@ -258,7 +258,7 @@ fn c_sources_are_decoded() {
     ));
     // `targets` with `sources` is what they publish.
     assert!(m.has_bundles() && m.has_native_code());
-    assert_eq!(m.bundle_targets(), ["aarch64-apple-darwin"]);
+    assert_eq!(m.c_targets, ["aarch64-apple-darwin"]);
     let lib = &m.c_libraries.as_ref().unwrap()["tiny"];
     assert_eq!(lib.sources, ["native/a.c", "native/sub/b.c"]);
     assert_eq!(
