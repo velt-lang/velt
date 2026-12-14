@@ -11,7 +11,16 @@
 
 import { PackageIndex, sortedKeys } from "registry-core";
 import { join } from "velt/path";
-import { isDirectory } from "vpm";
+import { fromHost, isDirectory, normalize } from "vpm";
+
+/**
+ * The registry directory `given` in normal form, as the paths below it have it: `shownError` finds it
+ * in no message otherwise.
+ */
+export function registryRoot(given: string): string {
+  const root = normalize(fromHost(given));
+  return root == "" ? "." : root;
+}
 
 /** Where `version` (as semver writes it) of package `name` is. */
 export function versionDir(root: string, name: string, version: string): string {

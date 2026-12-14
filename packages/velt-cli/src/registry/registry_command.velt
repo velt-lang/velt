@@ -9,6 +9,7 @@ import {
   addUser,
   checkDir,
   isOpen,
+  registryRoot,
   removeUser,
   rotateToken,
   serveRegistry,
@@ -16,7 +17,7 @@ import {
   userNames,
 } from "registry-server";
 import { mkdirSync } from "velt/fs";
-import { fromHost, Locations, VpmError } from "vpm";
+import { Locations, VpmError } from "vpm";
 
 const PORT: i64 = 8091;
 const USAGE: string =
@@ -112,7 +113,7 @@ export async function registryCommand(args: RegistryArgs): Promise<void> throws 
 }
 
 function directory(given: string | null): string throws VpmError {
-  return given == null ? Locations.fromEnv().registry : fromHost(given);
+  return registryRoot(given ?? Locations.fromEnv().registry);
 }
 
 /** Serves until the process is stopped. */

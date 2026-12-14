@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
 import { checksumOf, listFiles, readFiles } from "vpm";
-import { file, filesIn, manifest, packageFiles, put, TestRegistry } from "./_registry";
+import { file, filesIn, manifest, packageFiles, put, tempDir, TestRegistry } from "./_registry";
 
 describe("an upload", () => {
   it("is checked before it is stored", async () => {
@@ -196,6 +196,21 @@ describe("an upload", () => {
     expect(answer.text).toContain("another version's files");
     expect(registry.has("lib/1.0.0-a.native/x86_64-unknown-linux-gnu/native.json")).toBe(true);
     registry.close();
+  });
+
+  it("says nothing of the disk however the registry's directory was given", async () => {
+    for (const given of ["/server", "//server", "/./server", "/a/../server", "/server/"]) {
+      const tmp = tempDir();
+      const root = `${tmp}${given}`;
+      mkdirSync(`${tmp}/a`);
+      const registry = await TestRegistry.start(root);
+      put(root, ".auth/users.json", "{");
+      const answer = await registry.publish("lib", "1.0.0");
+      expect(`${given} ${answer.status}`).toBe(`${given} 500`);
+      expect(answer.text).toContain("`.auth/users.json`");
+      expect(answer.text.includes(tmp)).toBe(false);
+      registry.close();
+    }
   });
 
   it("of a damaged package says so without the registry's path", async () => {
