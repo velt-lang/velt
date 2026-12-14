@@ -139,6 +139,8 @@ impl FnCx<'_, '_> {
         // as an `i32`), but the arguments' own types decide the slots. Error types are not
         // inferred from it (the `Promise<T>` an `await` expects may reject with anything).
         let mut context = slots.clone();
+        // A bare `T` result expected as `R | undefined`: an arrow may give `T = R`.
+        let ret_core = self.ret_core(c, exp);
         // A result expected as `R | undefined` (`topic = createTopic()` into a `Map.get`
         // result) infers from `R` when the callee's result has no nothing of its own.
         let exp = exp.map(|e| match self.cx.ty.core(e) {
@@ -171,7 +173,8 @@ impl FnCx<'_, '_> {
             }
         }
         let args_before = self.cx.diags.len();
-        let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system));
+        let flags = (collect, system, ret_core);
+        let checked = self.args_in_rounds(c, &mut slots, &context, args, flags);
         let reported = self.cx.diags.len() > args_before;
         // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the
         // expected result does, as in TS (`const q: Promise<unknown> = first(rejected)`, #4362).
@@ -425,7 +428,7 @@ impl FnCx<'_, '_> {
         slots: &mut [Option<TyId>],
         context: &[Option<TyId>],
         args: &[ast::Expr],
-        (collect, system): (bool, bool),
+        (collect, system, ret_core): (bool, bool, Option<(usize, TyId)>),
     ) -> Vec<hir::Expr> {
         let order = self.arg_order(c, args, slots);
         // Slots fixed before any argument (explicit type arguments, the receiver's).
@@ -470,6 +473,8 @@ impl FnCx<'_, '_> {
             self.fix_for_context_sensitive(c, &args[i], p.ty, slots, &mut known);
             // `(rq, a: number) => …` for `(rq, ...args: A) => R`: `A = [number]` (`rest_tuple`).
             self.rest_tuple_slot(&args[i], p.ty, &mut known);
+            let owned = p.mode == PassMode::Owned;
+            self.arrow_result_core((&args[i], p.ty, owned), ret_core, slots, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
             let expected = self.cx.subst_known(p.ty, &known);
             let expected = self.rest_form_target(c, i, expected, &args[i]);
@@ -514,7 +519,6 @@ impl FnCx<'_, '_> {
                 None => self.method_value_arg(&args[i], expected),
                 Some(_) => None,
             };
-            let owned = p.mode == PassMode::Owned;
             // A closure created for the parameter throws into its site (`throws::fn_flows`).
             let site = self.param_site(p);
             let outer_target = self.set_target(site);
