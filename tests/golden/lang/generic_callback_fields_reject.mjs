@@ -82,10 +82,63 @@ function syncs() {
   }
 }
 
+async function tell(p) {
+  try {
+    return `value ${await p[0]()}`;
+  } catch (e) {
+    return `caught ${e.message}`;
+  }
+}
+
+function tellSync(p) {
+  try {
+    return `value ${p[0]()}`;
+  } catch (e) {
+    return `caught ${e.message}`;
+  }
+}
+
+function tellObject(o) {
+  try {
+    return `value ${o.f()}`;
+  } catch (e) {
+    return `caught ${e.message}`;
+  }
+}
+
+async function afterOthers() {
+  console.log(await tell([async () => {
+    throw new TypeError("async lit");
+  }, 1]));
+  const tup = [async () => {
+    throw new RangeError("async var");
+  }, 2];
+  console.log(await tell(tup));
+  console.log(tellSync([() => {
+    throw new TypeError("sync lit");
+  }, 1]));
+  const bad = [() => {
+    throw new RangeError("sync var");
+  }, 2];
+  console.log(tellSync(bad));
+  const good = [() => 7, 3];
+  console.log(tellSync(good));
+  console.log(tellObject({ f: () => {
+    throw new TypeError("object lit");
+  } }));
+  const ob = { f: () => {
+    throw new RangeError("object var");
+  } };
+  console.log(tellObject(ob));
+  const og = { f: () => 4 };
+  console.log(tellObject(og));
+}
+
 async function main() {
   await tuples();
   await objects();
   syncs();
+  await afterOthers();
 }
 
 main();

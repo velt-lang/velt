@@ -2,7 +2,8 @@
 // infers `T` from them, some always throwing: a tuple literal (its `T` from a callback that
 // never settles is `never`, and one giving a value works too), a tuple variable, an object
 // variable and literal, an object nested in an object, an object in a tuple, and synchronous
-// callbacks in a tuple and an object (#4941). The Node twin is
+// callbacks in a tuple and an object, and variables passed after a call whose callback throws
+// another error (#4941). The Node twin is
 // generic_callback_fields_reject.mjs.
 function pair<T>(t: [() => Promise<T>, number]): Promise<T> {
   return t[0]();
@@ -88,10 +89,65 @@ function syncs() {
   }
 }
 
+// A tuple or object variable passed after another call of the same generic function whose
+// callback throws another error: each variable keeps the errors it was given.
+async function tell<T>(p: [() => Promise<T>, number]): Promise<string> {
+  try {
+    return `value ${await p[0]()}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+
+function tellSync<T>(p: [() => T, number]): string {
+  try {
+    return `value ${p[0]()}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+
+function tellObject<T>(o: { f: () => T }): string {
+  try {
+    return `value ${o.f()}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+
+async function afterOthers() {
+  console.log(await tell([async () => {
+    throw new TypeError("async lit");
+  }, 1]));
+  const tup: [() => Promise<number>, number] = [async () => {
+    throw new RangeError("async var");
+  }, 2];
+  console.log(await tell(tup));
+  console.log(tellSync([() => {
+    throw new TypeError("sync lit");
+  }, 1]));
+  const bad: [() => number, number] = [() => {
+    throw new RangeError("sync var");
+  }, 2];
+  console.log(tellSync(bad));
+  const good: [() => number, number] = [() => 7, 3];
+  console.log(tellSync(good));
+  console.log(tellObject({ f: () => {
+    throw new TypeError("object lit");
+  } }));
+  const ob: { f: () => number } = { f: () => {
+    throw new RangeError("object var");
+  } };
+  console.log(tellObject(ob));
+  const og: { f: () => number } = { f: () => 4 };
+  console.log(tellObject(og));
+}
+
 async function main() {
   await tuples();
   await objects();
   syncs();
+  await afterOthers();
 }
 
 main();

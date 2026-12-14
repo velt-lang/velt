@@ -10,3 +10,11 @@ in tuple value v
 sync pair caught sync pair
 s
 sync object caught sync object
+caught async lit
+caught async var
+caught sync lit
+caught sync var
+value 7
+caught object lit
+caught object var
+value 4
