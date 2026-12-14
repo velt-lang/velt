@@ -44,6 +44,7 @@ export { HostConfig } from "./manifest/host_config";
 export { LintConfig } from "./manifest/lint_config";
 export { Manifest } from "./manifest/manifest";
 export { hasSources, NativeConfig } from "./manifest/native_config";
+export { isBuilt } from "./manifest/c_library";
 export { checkPrefix, escaped, gitIdentity, prefixMatches } from "./manifest/source_url";
 export {
   archiveUrlProblem,

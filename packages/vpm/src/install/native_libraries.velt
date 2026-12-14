@@ -2,7 +2,7 @@
 // (docs/internals/design/c-ffi.md "Where libraries come from"): the published bundle for the target, else
 // a directory they build into when a program links them. Nothing is built here.
 
-import { hasSources, Manifest, normalizedName, Version } from "registry-core";
+import { hasSources, isBuilt, Manifest, normalizedName, Version } from "registry-core";
 import { realpathSync } from "velt/fs";
 import { join } from "velt/path";
 import { fetchNative } from "../cache/fetch";
@@ -39,7 +39,21 @@ function isBuildable(target: string): bool {
   );
 }
 
-/** Whether `manifest` has C sources that can be built for `target`. */
+/** Whether one of the libraries `manifest` builds is a Rust crate. */
+function hasCrate(manifest: Manifest): bool {
+  const native = manifest.native;
+  if (native == null) {
+    return false;
+  }
+  for (const [_, library] of native.libraries) {
+    if (isBuilt(library) && library.crate != null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether `manifest` has C sources or a Rust crate that can be built for `target`. */
 function builds(manifest: Manifest, target: string): bool {
   const native = manifest.native;
   return native != null && hasSources(native) && isBuildable(target);
@@ -69,12 +83,18 @@ function remoteLibrary(
   work: string,
   target: string,
 ): NativeLibrary | null throws VpmError {
-  if (!builds(manifestAt(dir), target)) {
+  const manifest = manifestAt(dir);
+  if (!builds(manifest, target)) {
     return null;
   }
   if (!fromSourceAllowed()) {
+    // Compiling C runs none of the package's code; building a Rust crate runs its build scripts.
+    const what =
+      hasCrate(manifest)
+        ? "a Rust crate, which it builds here with cargo (running the crate's build scripts)"
+        : "C sources, which it builds here with the pinned zig";
     throw new VpmError(
-      `\`${name}\` from ${from} has C sources, which it builds here with the pinned zig: set ${FROM_SOURCE_VAR}=1 to allow it`,
+      `\`${name}\` from ${from} has ${what}: set ${FROM_SOURCE_VAR}=1 to allow it`,
     );
   }
   return { prebuilt: null, fromSource: join(work, target) };
