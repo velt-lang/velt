@@ -81,7 +81,7 @@ describe("velt/ffi PinnedBuffer", () => {
   });
 
   it(
-    "is used on one thread: a view elsewhere stops, a buffer moved alone moves its home",
+    "is used on one thread: a use elsewhere while a view lives stops, a buffer moved alone moves its home",
     async () => {
       const buf = new PinnedBuffer<u8>(4);
       const v = buf.view;
@@ -94,7 +94,9 @@ describe("velt/ffi PinnedBuffer", () => {
       }
       let stopped = "";
       try {
-        await catchPanic(async () => v[0]);
+        // The closure takes the buffer, not `v`: a closure sharing `v` would keep it, and the
+        // `dispose()` below with it, until the closure is freed, which may be after this resumes.
+        await catchPanic(async () => buf.view[0]);
       } catch (e) {
         stopped = e.message;
       }
