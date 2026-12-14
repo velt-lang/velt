@@ -144,8 +144,8 @@ fn clean(dir: &Path) -> Result<(), String> {
 
 /// A hash of everything a bundle is built from: this build's flags and zig's version, the target,
 /// the package's name and version, each library's name, sources, definitions and crate, and every
-/// file under `native/`, whichever of them the sources include; with a crate, the versions of
-/// cargo and rustc.
+/// file under `native/`, whichever of them the sources include; for each crate, the versions of
+/// cargo and rustc that build it.
 fn key(req: &CBuildRequest) -> Result<String, String> {
     let mut h = Sha256::new();
     let mut add = |bytes: &[u8]| {
@@ -167,13 +167,9 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
             add(value.as_bytes());
         }
         add(config.crate_dir.as_deref().unwrap_or("").as_bytes());
-    }
-    if req
-        .manifest
-        .c_source_libraries()
-        .any(|(_, l)| l.crate_dir.is_some())
-    {
-        add(super::crate_build::tool_versions()?.as_bytes());
+        if let Some(dir) = &config.crate_dir {
+            add(super::crate_build::tool_versions(&req.root.join(dir))?.as_bytes());
+        }
     }
     for file in native_files(req.root)? {
         add(file.as_bytes());

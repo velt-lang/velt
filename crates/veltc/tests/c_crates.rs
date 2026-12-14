@@ -159,6 +159,73 @@ fn run(app: &Path, home: &Path, release: bool) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
+/// The bundle's shared library under `bundles` and the name it records for itself: its soname
+/// (Linux), its install name (macOS). `None` on Windows, where a DLL is found by its file name
+/// and its import library names it (written again for the bundle's name, which running checks).
+fn shared_library(bundles: &Path) -> Option<(PathBuf, Option<String>)> {
+    let ext = if cfg!(target_os = "macos") {
+        "dylib"
+    } else if cfg!(target_os = "linux") {
+        "so"
+    } else {
+        return None;
+    };
+    let mut found = Vec::new();
+    let mut dirs = vec![bundles.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let path = e.path();
+            // cargo's own target directory is beside the bundle (`<bundle>.cargo`).
+            if path.extension().is_some_and(|x| x == "cargo") {
+                continue;
+            }
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == ext) {
+                found.push(path);
+            }
+        }
+    }
+    assert_eq!(found.len(), 1, "the bundle's shared libraries: {found:?}");
+    let lib = found.pop()?;
+    let data = std::fs::read(&lib).unwrap();
+    let name = if cfg!(target_os = "macos") {
+        install_name(&data)
+    } else {
+        soname(&data)
+    };
+    Some((lib, name))
+}
+
+/// An ELF shared library's `DT_SONAME`.
+fn soname(data: &[u8]) -> Option<String> {
+    use object::read::elf::{Dyn, FileHeader};
+    let header = object::elf::FileHeader64::<object::Endianness>::parse(data).unwrap();
+    let endian = header.endian().unwrap();
+    let sections = header.sections(endian, data).unwrap();
+    let (dynamic, link) = sections.dynamic(endian, data).unwrap()?;
+    let strings = sections.strings(endian, data, link).unwrap();
+    dynamic
+        .iter()
+        .find(|d| d.tag32(endian) == Some(object::elf::DT_SONAME as i32))
+        .map(|d| String::from_utf8_lossy(d.string(endian, strings).unwrap()).into_owned())
+}
+
+/// A Mach-O dynamic library's install name (`LC_ID_DYLIB`).
+fn install_name(data: &[u8]) -> Option<String> {
+    use object::read::macho::{LoadCommandVariant, MachOFile64};
+    let file = MachOFile64::<object::Endianness>::parse(data).unwrap();
+    let endian = file.endian();
+    let mut commands = file.macho_load_commands().unwrap();
+    while let Some(c) = commands.next().unwrap() {
+        if let LoadCommandVariant::IdDylib(d) = c.variant().unwrap() {
+            let name = c.string(endian, d.dylib.name).unwrap();
+            return Some(String::from_utf8_lossy(name).into_owned());
+        }
+    }
+    None
+}
+
 /// Debug links the crate's shared library, release its static one beside the runtime (on
 /// Windows the DLL both times); a changed crate rebuilds; a check builds nothing.
 #[test]
@@ -181,6 +248,16 @@ fn a_package_s_crate_builds_and_links_in_every_mode() {
 
     let expected = "42 3 5 70\n";
     assert_eq!(run(&app, &home, false), expected);
+    // The shared library is found by its bundle name, the one it records (not cargo's file).
+    if let Some((lib, name)) = shared_library(&bundles) {
+        let file = lib.file_name().unwrap().to_string_lossy().into_owned();
+        let want = if cfg!(target_os = "macos") {
+            format!("@rpath/{file}")
+        } else {
+            file
+        };
+        assert_eq!(name.as_deref(), Some(&*want), "{}", lib.display());
+    }
     assert_eq!(run(&app, &home, true), expected);
 
     // The release executable holds the library (Linux and macOS) or has its DLL beside it.
