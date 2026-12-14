@@ -281,7 +281,9 @@ fn a_crate_without_headers_is_checked_against_its_generated_header() {
     std::fs::write(&header, format!("{written}\n/* kept */\n")).unwrap();
     let o = velt(&app, &home, &["check"]);
     assert!(o.status.success(), "{}", text(&o));
-    assert!(std::fs::read_to_string(&header).unwrap().contains("/* kept */"));
+    assert!(std::fs::read_to_string(&header)
+        .unwrap()
+        .contains("/* kept */"));
 
     // The crate's function now returns `i64`: the declaration's `i32` is an error at it.
     let lib_file = md.join("native/md/src/lib.rs");
@@ -291,7 +293,9 @@ fn a_crate_without_headers_is_checked_against_its_generated_header() {
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("md_answer"), "{}", text(&o));
     assert!(text(&o).contains("md.h"), "{}", text(&o));
-    assert!(!std::fs::read_to_string(&header).unwrap().contains("/* kept */"));
+    assert!(!std::fs::read_to_string(&header)
+        .unwrap()
+        .contains("/* kept */"));
 
     // A crate cbindgen can't read is an error naming the library.
     std::fs::write(&lib_file, "pub extern \"C\" fn broken( {").unwrap();

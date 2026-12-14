@@ -158,7 +158,9 @@ type HeaderDigests = BTreeMap<String, String>;
 /// generated one.
 fn listed(package: &GraphPackage) -> Vec<String> {
     let libraries = package.c_libraries.iter();
-    libraries.flat_map(|(name, l)| l.checked_headers(name)).collect()
+    libraries
+        .flat_map(|(name, l)| l.checked_headers(name))
+        .collect()
 }
 
 /// The values of `decls` in the record of fetched `package`, by index in `decls`, and the

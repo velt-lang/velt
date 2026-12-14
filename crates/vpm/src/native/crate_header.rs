@@ -69,7 +69,10 @@ fn generate(root: &Path, lib: &str, dir: &str) -> Result<(), String> {
     let crate_root = root.join(dir);
     let config = cbindgen::Config {
         language: cbindgen::Language::C,
-        include_guard: Some(format!("VELT_GENERATED_{}_H", lib.replace('-', "_").to_uppercase())),
+        include_guard: Some(format!(
+            "VELT_GENERATED_{}_H",
+            lib.replace('-', "_").to_uppercase()
+        )),
         autogen_warning: Some(format!(
             "/* Written by velt from the crate `{dir}` (cbindgen); not to be edited. */"
         )),
@@ -101,7 +104,10 @@ fn key(root: &Path, dir: &str) -> Result<String, String> {
     let mut h = Sha256::new();
     h.update(CBINDGEN.as_bytes());
     let prefix = format!("{dir}/");
-    for file in native_files(root)?.iter().filter(|f| f.starts_with(&prefix)) {
+    for file in native_files(root)?
+        .iter()
+        .filter(|f| f.starts_with(&prefix))
+    {
         h.update((file.len() as u64).to_le_bytes());
         h.update(file.as_bytes());
         let path = root.join(file);
@@ -136,7 +142,9 @@ mod tests {
             lib(Some("native/md"), &["native/md.h"], false).checked_headers("md"),
             ["native/md.h"]
         );
-        assert!(lib(Some("native/md"), &[], true).checked_headers("md").is_empty());
+        assert!(lib(Some("native/md"), &[], true)
+            .checked_headers("md")
+            .is_empty());
         assert!(lib(None, &[], false).checked_headers("md").is_empty());
         assert!(is_generated("target/velt-native/headers/md.h"));
         assert!(!is_generated("native/md.h"));
