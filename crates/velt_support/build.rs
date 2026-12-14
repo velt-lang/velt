@@ -2,9 +2,9 @@
 //! helpers programs need (`builtins`), then puts the archive in the target directory
 //! (`target/<profile>/`, or `target/<triple>/<profile>/` with `--target`), where velt_link looks
 //! for it. The helpers are LLVM's compiler-rt builtins, vendored in `compiler-rt/` (its
-//! README.md), except where a program also needs the 128-bit float ones, which aren't vendored
-//! yet: there they are the objects of the Rust toolchain's compiler_builtins. For a WebAssembly
-//! target, compiler_builtins' objects alone, indexed by the toolchain's `llvm-ar`
+//! README.md), except on Linux arm64, whose outline-atomics helpers aren't vendored yet: there
+//! they are the objects of the Rust toolchain's compiler_builtins. For a WebAssembly target, the
+//! helpers alone, compiled by clang and indexed by the toolchain's `llvm-ar`
 //! (rust-toolchain.toml's `llvm-tools`): its programs allocate with wasi-libc's `malloc`.
 
 use std::path::{Path, PathBuf};
@@ -53,7 +53,7 @@ fn make() -> Result<()> {
 /// them for `i128` multiplication with overflow, division, shifts and conversions to and from
 /// floats. MSVC targets get none: no program links one there (every golden's link map, debug and
 /// release), and `__chkstk` is the CRT's. Linux on arm64 gets compiler_builtins' objects instead,
-/// with the 128-bit float helpers musl's `printf` and `strtod` call.
+/// for the outline-atomics helpers (`__aarch64_*`) LLVM's code calls there, not vendored yet.
 const BUILTINS: &[&str] = &[
     "ashlti3.c",
     "ashrti3.c",
@@ -88,13 +88,42 @@ fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
     if var("CARGO_CFG_TARGET_ARCH") == "aarch64" && var("CARGO_CFG_TARGET_OS") == "linux" {
         let rlib = compiler_builtins(&var("TARGET"))?;
         println!("cargo::rerun-if-changed={}", rlib.display());
-        let objects = extract(&rlib, &out.join("builtins"), false)?;
+        let objects = extract(&rlib, &out.join("builtins"))?;
         return Ok((objects, rlib));
     }
+    let mut build = helpers_build(&dir);
+    build.files(BUILTINS.iter().map(|f| dir.join(f)));
+    Ok((build.try_compile_intermediates()?, license))
+}
+
+/// The 128-bit float helpers (`long double` on WebAssembly), which wasi-libc's `printf` and
+/// `strtod` call, and the rounding mode they read (`fp_mode.c`).
+const F128: &[&str] = &[
+    "addtf3.c",
+    "comparetf2.c",
+    "divtf3.c",
+    "extenddftf2.c",
+    "extendsftf2.c",
+    "fixtfdi.c",
+    "fixtfsi.c",
+    "fixunstfdi.c",
+    "fixunstfsi.c",
+    "floatditf.c",
+    "floatsitf.c",
+    "floatunditf.c",
+    "floatunsitf.c",
+    "fp_mode.c",
+    "multf3.c",
+    "subtf3.c",
+    "trunctfdf2.c",
+    "trunctfsf2.c",
+];
+
+/// A build of compiler-rt's files in `dir`, as compiler-rt builds them: optimized, no calls the
+/// helpers would make to themselves, nothing exported beyond the archive.
+fn helpers_build(dir: &Path) -> cc::Build {
     let mut build = cc::Build::new();
-    build.include(&dir).opt_level(3).warnings(false);
-    // As compiler-rt builds them: no calls the helpers would make to themselves, nothing
-    // exported beyond the archive.
+    build.include(dir).opt_level(3).warnings(false);
     for flag in [
         "-fno-builtin",
         "-fvisibility=hidden",
@@ -103,33 +132,92 @@ fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
         build.flag_if_supported(flag);
     }
     build.define("VISIBILITY_HIDDEN", None);
-    build.files(BUILTINS.iter().map(|f| dir.join(f)));
-    Ok((build.try_compile_intermediates()?, license))
+    build
 }
 
-/// WebAssembly's archive: compiler_builtins' objects (what LLVM's code calls and wasi-libc lacks,
-/// `__multi3`), indexed with `llvm-ar`, as `libvelt_support.a` in the target directory.
+/// WebAssembly's archive: compiler-rt's 128-bit integer and float helpers (what LLVM's code and
+/// wasi-libc call and wasi-libc lacks), indexed with `llvm-ar`, as `libvelt_support.a` in the
+/// target directory.
 fn make_wasm() -> Result<()> {
     let out = PathBuf::from(var("OUT_DIR"));
-    let builtins = compiler_builtins(&var("TARGET"))?;
-    println!("cargo::rerun-if-changed={}", builtins.display());
-    let objects_dir = out.join("builtins");
-    let objects = extract(&builtins, &objects_dir, true)?;
+    let dir = PathBuf::from(var("CARGO_MANIFEST_DIR")).join("compiler-rt");
+    println!("cargo::rerun-if-changed={}", dir.display());
+    let mut build = helpers_build(&dir);
+    wasm_compiler(&mut build)?;
+    // No C library's headers: clang's own (`<limits.h>`, `<stdint.h>`, `<float.h>`) are enough.
+    build.flag("-ffreestanding");
+    build.files(BUILTINS.iter().chain(F128).map(|f| dir.join(f)));
+    let objects = build.try_compile_intermediates()?;
     let made = out.join("libsupport.a");
     let _ = std::fs::remove_file(&made);
-    // The objects by file name, from their directory: their full paths, about 400 of them,
-    // pass Windows' limit on a command line (32,767 characters).
     let status = Command::new(llvm_ar()?)
-        .current_dir(&objects_dir)
         .arg("rcs")
         .arg(&made)
-        .args(objects.iter().filter_map(|o| o.file_name()))
+        .args(&objects)
         .status()?;
     if !status.success() {
         return Err(format!("llvm-ar failed ({status})").into());
     }
-    let dir = (out.ancestors().nth(3)).ok_or("OUT_DIR is not in a target directory")?;
-    place(&made, &dir.join("libvelt_support.a"), &builtins)
+    let dir_out = (out.ancestors().nth(3)).ok_or("OUT_DIR is not in a target directory")?;
+    place(
+        &made,
+        &dir_out.join("libvelt_support.a"),
+        &dir.join("LICENSE.TXT"),
+    )
+}
+
+/// The C compiler for WebAssembly: the one named for the target (`CC_<target>`, `CC`), else the
+/// first clang that has the WebAssembly backend: `$VELT_CLANG`, `clang` on the PATH, an LLVM
+/// install's (Windows, Homebrew). Apple's clang has no WebAssembly backend, and on Windows LLVM's
+/// clang is often not on the PATH.
+fn wasm_compiler(build: &mut cc::Build) -> Result<()> {
+    let target = var("TARGET");
+    let named = [
+        "CC".to_string(),
+        format!("CC_{target}"),
+        format!("CC_{}", target.replace('-', "_")),
+    ];
+    for name in named.iter().map(String::as_str).chain(["VELT_CLANG"]) {
+        println!("cargo::rerun-if-env-changed={name}");
+    }
+    if named.iter().any(|v| std::env::var_os(v).is_some()) {
+        return Ok(());
+    }
+    let mut candidates: Vec<PathBuf> = std::env::var_os("VELT_CLANG")
+        .filter(|c| !c.is_empty())
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    candidates.push("clang".into());
+    candidates.push("C:/Program Files/LLVM/bin/clang.exe".into());
+    for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
+        let Ok(entries) = std::fs::read_dir(prefix) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with("llvm") {
+                candidates.push(entry.path().join("bin/clang"));
+            }
+        }
+    }
+    let has_wasm = |clang: &Path| {
+        Command::new(clang)
+            .arg("-print-targets")
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("wasm32"))
+    };
+    match candidates.into_iter().find(|c| has_wasm(c)) {
+        Some(clang) => {
+            build.compiler(clang);
+            Ok(())
+        }
+        None => Err(format!(
+            "no clang with the WebAssembly backend to compile compiler-rt's helpers for {target}: \
+             set $VELT_CLANG or CC_{} to one (LLVM's clang, not Apple's)",
+            target.replace('-', "_")
+        )
+        .into()),
+    }
 }
 
 /// The Rust toolchain's `llvm-ar` (the `llvm-tools` component, for the host).
@@ -209,10 +297,8 @@ fn compiler_builtins(target: &str) -> Result<PathBuf> {
 /// personality (signed 128-bit division, f16 and f128 arithmetic), which only Rust's std defines.
 /// No unwind passes their frames, so on Linux the reference becomes weak, and a link leaves it
 /// null: a musl program has these functions from nowhere else (musl's own `printf` and `strtod`
-/// call the f128 ones on arm64). On macOS those objects are left out: libSystem has the
-/// functions, and arm64's `long double` is 64 bits. For WebAssembly (`wasm`), whose objects this
-/// build doesn't read, every member but the metadata.
-fn extract(rlib: &Path, dir: &Path, wasm: bool) -> Result<Vec<PathBuf>> {
+/// call the f128 ones on arm64).
+fn extract(rlib: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir)?;
     let data = std::fs::read(rlib)?;
@@ -222,12 +308,6 @@ fn extract(rlib: &Path, dir: &Path, wasm: bool) -> Result<Vec<PathBuf>> {
         let mut bytes = member.data(&*data)?.to_vec();
         // The crate's metadata is no object.
         if String::from_utf8_lossy(member.name()).contains("rmeta") {
-            continue;
-        }
-        if wasm {
-            let path = dir.join(format!("builtins-{}.o", out.len()));
-            std::fs::write(&path, &bytes)?;
-            out.push(path);
             continue;
         }
         let Ok(object) = object::File::parse(&*bytes) else {
