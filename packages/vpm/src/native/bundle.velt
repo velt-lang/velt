@@ -180,8 +180,7 @@ export function checkBundle(
 
 /**
  * Throws unless the bundle of `meta` has every library `manifest` builds (from `sources` or a
- * `crate`): they come
- * from one publish, but neither is taken on trust.
+ * `crate`): they come from one publish, but neither is taken on trust.
  */
 export function checkHasLibraries(
   manifest: Manifest,

@@ -560,7 +560,9 @@ registry: "https://registry.example.com",
   `"checksum"` (omitted when absent), taken from the published `package.velt`, also by the server
   from the uploaded archive (never from request headers).
 - Archives (`packages/registry-core/src/archive.velt`) carry `package.velt` + `src/**` (+ `c-headers.json`, + for C
-  `sources`, `native/`, without `target/` and `.git/`); an archive with
+  `sources` or a Rust `crate`, `native/`), without `.git/` and build output: any `target/` under
+  `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
+  `src/target/` is a module, and ships); an archive with
   any other path, such as a `velt.toml`, is rejected. Their checksum is the same content hash
   `velt.lock.json` records, and every download is verified against it before it enters the cache.
 - `https://` uses std's TLS with Mozilla's roots plus the PEM certificates in `$VELT_CA_FILE`; `http://` is plain TCP. Requests go through the proxy the
