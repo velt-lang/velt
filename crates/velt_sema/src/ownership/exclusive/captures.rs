@@ -230,10 +230,12 @@ impl VisitMut for Changes<'_, '_> {
                 ..
             } if named(e) && !inside(e) => self.hit = true,
             // Another reference to it, kept anywhere but a name the scan follows.
+            // (Another holder of a class instance or an array the closures share is one more owner of
+            // the counted object, as in JS: `() => <Counter count={count} />` keeps it in props.)
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::Share),
                 ..
-            } if named(e) && !self.inits.contains(&e.span) => self.hit = true,
+            } if named(e) && !self.inits.contains(&e.span) && !inside(e) => self.hit = true,
             E::Closure(nc) => {
                 for &l in self.names.iter() {
                     if modifies_capture(self.cx, *nc, l, self.depth + 1, self.inside) {

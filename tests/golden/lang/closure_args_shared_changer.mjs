@@ -32,6 +32,13 @@ class Ui {
         this.title = title;
     }
 }
+/** Keeps the signal, as a component's props do. */
+class Props {
+    count;
+    constructor(count) {
+        this.count = count;
+    }
+}
 function show(c) {
     return new Node(`${c.get()}`);
 }
@@ -43,5 +50,8 @@ function main() {
     // Both closures change the object; the callee calls one, then the other.
     const twice = (a, b) => a() * 10 + b();
     console.log(twice(() => count.get(), () => count.get() + 1), count.reads);
+    // The first closure keeps another reference to it (in props), as JSX does with a component's.
+    const kept = new Ui(() => new Node(`${new Props(count).count.get()}`), () => `${count.get()}`);
+    console.log(kept.root.tag, kept.title(), count.reads);
 }
 main();

@@ -15,9 +15,14 @@ function main() {
   // Accepted (#4967): the two closures are the call's only users of `ys`, so they share it, and
   // the second sees the push (lang/closure_args_*.velt).
   const ys: i64[] = [];
-  console.log(twice(() => {
-    ys.push(1);
-  }, () => ys.length as i64));
+  console.log(
+    twice(
+      () => {
+        ys.push(1);
+      },
+      () => ys.length as i64,
+    ),
+  );
   const m = new Mutex<i64[]>([1]);
   m.with((v) => {
     v.push(2);
