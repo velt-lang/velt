@@ -934,6 +934,23 @@ Every library is a logical name in `native.c`, with one source per target:
   header a registry archive doesn't carry. A crate may still list its own `headers` (a
   hand-written one, or cbindgen with its own configuration). Not yet: other targets than the
   host's need the user's cargo set up for them (zig as cargo's linker is to come).
+- **Completing calls from Rust: `velt_native`** (`sdk/rust/velt_native`, a crate outside the
+  compiler's workspace, not published): velt.h in Rust. `Completion<R>` is
+  `#[repr(transparent)]` over the `VeltCompletion *`, so a crate's `extern "C" fn
+  md_render(text: *const c_char, done: Completion<Text>)` is the function `declare c("md") async
+  function md_render(text: CString, done: Completion<string>): void` calls, and the generated
+  header writes it as `typedef VeltCompletion *Completion_Text` (cbindgen reads `velt_native`
+  alone among the dependencies, and the header includes `<velt.h>` for the opaque struct).
+  `complete(self, value)` takes what `R` is: a number, `bool`, raw pointer or `#[repr(C)]`
+  struct (the `unsafe trait Crossing`, which a crate implements for its own structs) as it is,
+  the marker `Void` for `void` (completed with `()`), and a `&[u8]` or `&str` for the markers
+  `Bytes` and `Text`, copied into a
+  block from `velt_alloc`. `fail(self, code, message)`, `is_cancelled` and `from_raw`/`into_raw`
+  complete the set; a `Completion` is `Send`, and one dropped without completing fails the call
+  with `ECANCELED` instead of keeping the program alive. Every function calls through the table
+  the completion points at, as velt.h's do (`#![no_std]`, nothing linked by name). A package
+  keeps a copy under `native/` (a crate's path dependencies are all there): what it ships and
+  what its build's key covers.
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
@@ -1105,10 +1122,8 @@ must not depend on code elsewhere.
 - **An owned result adopted without a copy**: a `u8[]`'s value differs between programs (a word
   or three), so `nativeComplete` copies the bytes out of native code's block; adopting the block
   needs an intrinsic that makes an array of a buffer.
-- **Rust crates through `declare c`** (#2187 step 7; `crate` libraries and their generated
-  headers are above): the slimmed `velt_native`
-  (`#[repr(C)]` types and safe wrappers of velt.h's `Completion` functions), cross targets with
-  zig as cargo's linker, and an off-the-shelf crate as the worked example. Called like any C
+- **Rust crates through `declare c`** (#2187 step 7; `crate` libraries, their generated
+  headers and `velt_native` are above): cross targets with zig as cargo's linker, and an off-the-shelf crate as the worked example. Called like any C
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
   no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
   Rust-specific native ABI this replaces is gone, #2563).

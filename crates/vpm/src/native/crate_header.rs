@@ -77,6 +77,20 @@ fn generate(root: &Path, lib: &str, dir: &str) -> Result<(), String> {
             "/* Written by velt from the crate `{dir}` (cbindgen); not to be edited. */"
         )),
         usize_is_size_t: true,
+        // A `velt_native::Completion<R>` parameter is velt.h's `VeltCompletion *`: cbindgen reads
+        // that crate (only it) to see through the transparent wrapper, and the header takes the
+        // opaque struct from `<velt.h>` (on the header check's include path) rather than
+        // defining it.
+        sys_includes: vec!["velt.h".to_string()],
+        parse: cbindgen::ParseConfig {
+            parse_deps: true,
+            include: Some(vec!["velt_native".to_string()]),
+            ..Default::default()
+        },
+        export: cbindgen::ExportConfig {
+            exclude: vec!["VeltCompletion".to_string()],
+            ..Default::default()
+        },
         ..Default::default()
     };
     let bindings = cbindgen::Builder::new()
@@ -125,6 +139,60 @@ const CBINDGEN: &str = "cbindgen 0.29";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A crate's function that takes a `velt_native::Completion<R>` is declared with velt.h's
+    /// `VeltCompletion *` (through the typedefs cbindgen writes for the wrapper).
+    #[test]
+    fn a_completion_of_velt_native_is_a_velt_completion_pointer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(
+            root.join("package.velt"),
+            "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"p\", version: \"1.0.0\", native: { c: { md: { crate: \"native/md\" } } } };
+",
+        )
+        .unwrap();
+        let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/rust/velt_native");
+        let vendored = root.join("native/velt_native");
+        std::fs::create_dir_all(vendored.join("src")).unwrap();
+        for f in ["Cargo.toml", "Cargo.lock", "src/lib.rs"] {
+            std::fs::copy(sdk.join(f), vendored.join(f)).unwrap();
+        }
+        let dir = root.join("native/md");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"md\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nvelt_native = { path = \"../velt_native\" }\n\n[workspace]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"md\"\nversion = \"0.1.0\"\ndependencies = [\n \"velt_native\",\n]\n\n[[package]]\nname = \"velt_native\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "use velt_native::{Completion, Text};\n\n#[no_mangle]\npub extern \"C\" fn md_sum(a: i64, done: Completion<i64>) { done.complete(a) }\n\n#[no_mangle]\npub extern \"C\" fn md_text(done: Completion<Text>) { done.complete(\"\") }\n\n#[no_mangle]\npub extern \"C\" fn md_raw(done: *mut velt_native::VeltCompletion) { let _ = done; }\n",
+        )
+        .unwrap();
+        generate(root, "md", "native/md").unwrap();
+        let text = std::fs::read_to_string(root.join("target/velt-native/headers/md.h")).unwrap();
+        for want in [
+            "#include <velt.h>",
+            "typedef VeltCompletion *Completion_i64;",
+            "typedef VeltCompletion *Completion_Text;",
+            "void md_sum(int64_t a, Completion_i64 done);",
+            "void md_text(Completion_Text done);",
+            "void md_raw(VeltCompletion *done);",
+        ] {
+            assert!(text.contains(want), "{want}
+{text}");
+        }
+        // velt.h's, not defined again; and nothing else of velt_native's is written.
+        assert!(!text.contains("struct VeltCompletion"), "{text}");
+        assert!(!text.contains("VeltBytes"), "{text}");
+    }
 
     #[test]
     fn a_crate_without_headers_is_checked_against_its_generated_one() {

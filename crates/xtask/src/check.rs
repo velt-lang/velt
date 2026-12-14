@@ -9,7 +9,7 @@ use crate::doctests;
 use crate::golden_archive::{self, Manifest, MANIFEST};
 use crate::graph::Graph;
 use crate::junit;
-use crate::plan::{Goldens, Plan, DIFFTEST};
+use crate::plan::{Goldens, Plan};
 
 mod archive;
 mod shard;
@@ -180,16 +180,20 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
             .args(["--all-targets", "--", "-D", "warnings"]);
         gate.step("clippy", &mut clippy)?;
     }
-    if part.has(Part::Lint) && plan.difftest {
-        gate.difftest_lint()?;
+    if part.has(Part::Lint) {
+        for dir in &plan.own_crates {
+            gate.own_crate_lint(dir)?;
+        }
     }
     if part.has(Part::Test) {
         gate.tests(plan, graph, &ws, test_shard)?;
     }
-    if part.has(Part::Test) && plan.difftest && others {
-        let mut tests = cargo(&["test"]);
-        tests.arg("--manifest-path").arg(difftest_manifest(root));
-        gate.step("tests/difftest unit tests", &mut tests)?;
+    if part.has(Part::Test) && others {
+        for dir in &plan.own_crates {
+            let mut tests = cargo(&["test"]);
+            tests.arg("--manifest-path").arg(own_manifest(root, dir));
+            gate.step(&format!("{} unit tests", dir.trim_end_matches('/')), &mut tests)?;
+        }
     }
     if let Some(file) = &opts.pack {
         if !goldens && !wasm && !identity {
@@ -566,18 +570,19 @@ impl Gate<'_> {
         self.step("editors/vscode: npm test", &mut test)
     }
 
-    /// `cargo fmt --check` and clippy of the differential tester, a crate outside the workspace
-    /// that `--workspace` steps never see.
-    fn difftest_lint(&mut self) -> Result<(), String> {
-        let manifest = difftest_manifest(self.root);
+    /// `cargo fmt --check` and clippy of one of the crates outside the workspace (`dir`), which
+    /// `--workspace` steps never see.
+    fn own_crate_lint(&mut self, dir: &str) -> Result<(), String> {
+        let manifest = own_manifest(self.root, dir);
+        let name = dir.trim_end_matches('/');
         let mut fmt = cargo(&["fmt", "--check", "--manifest-path"]);
         fmt.arg(&manifest);
-        self.step("cargo fmt --check (tests/difftest)", &mut fmt)?;
+        self.step(&format!("cargo fmt --check ({name})"), &mut fmt)?;
         let mut clippy = cargo(&["clippy", "--manifest-path"]);
         clippy
             .arg(&manifest)
             .args(["--all-targets", "--", "-D", "warnings"]);
-        self.step("clippy (tests/difftest)", &mut clippy)
+        self.step(&format!("clippy ({name})"), &mut clippy)
     }
 
     fn step(&mut self, name: &str, cmd: &mut Command) -> Result<(), String> {
@@ -625,8 +630,8 @@ pub(crate) fn workspace_args() -> Vec<String> {
     vec!["--workspace".to_string()]
 }
 
-fn difftest_manifest(root: &Path) -> PathBuf {
-    root.join(DIFFTEST).join("Cargo.toml")
+fn own_manifest(root: &Path, dir: &str) -> PathBuf {
+    root.join(dir).join("Cargo.toml")
 }
 
 /// Without cargo-nextest the selection can't be applied to the tests: say so loudly, since the
