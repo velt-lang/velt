@@ -8,6 +8,7 @@ import { join } from "velt/path";
 import { removeEnv, setEnv } from "velt/process";
 import { describe, expect, it } from "velt/test";
 import { FetchedTree, Installed, InstallOptions } from "../../src/install/installed";
+import { fromHost } from "../../src/files/paths";
 import { placeFiles } from "../../src/files/place";
 import { libraryFiles, NativeMeta, pathsOf } from "../../src/native/native_meta";
 import { addNative } from "../../src/registry/publish";
@@ -162,7 +163,7 @@ describe("C sources", () => {
     w.depends(`db: { path: "../db" }`, `allowNative: ["db"], ${FIELDS}`);
     const installed = await w.install(FOR_LINUX);
     expect(packageOf(installed, "db").fromSource).toBe(
-      join(realpathSync(db), `target/velt-native/${LINUX}`),
+      join(fromHost(realpathSync(db)), `target/velt-native/${LINUX}`),
     );
     expect(packageOf(installed, "app").fromSource).toBe(join(w.app, `target/velt-native/${LINUX}`));
     expect(await from(w, "aarch64-pc-windows-gnullvm")).toContain("aarch64-pc-windows-gnullvm");
