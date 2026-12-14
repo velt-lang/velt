@@ -43,7 +43,8 @@ pub(crate) struct ObjectImpls {
     made: FxHashMap<(DefId, DefId, Vec<TyId>, bool), Option<u32>>,
     /// The object types (and literal interface values) the program converts to `any`.
     pub(crate) sources: Vec<TyId>,
-    seen: FxHashSet<TyId>,
+    /// Those types and the types in them the walk of [`Ctx::note_dyn_object_source`] reached.
+    pub(crate) seen: FxHashSet<TyId>,
     /// The interfaces (with their arguments) dynamic values are converted to.
     targets: Vec<(DefId, Vec<TyId>)>,
     /// What decides whether conversions make views (`crate::object_view_demand::Views`).
@@ -82,12 +83,6 @@ pub(crate) struct ObjectImpls {
 }
 
 impl ObjectImpls {
-    /// The types of the values converted to dynamic types, and the types in them the walk of
-    /// [`Ctx::note_dyn_object_source`] reached.
-    pub(crate) fn converted_to_dyn(&self) -> Vec<TyId> {
-        self.seen.iter().copied().collect()
-    }
-
     /// Is `d` a function of an implementation (made for an object type, or a slot added to a
     /// table later, `crate::impl_fns`)?
     pub(crate) fn keeps(&self, d: DefId) -> bool {
@@ -798,8 +793,7 @@ fn dynamic_object_impl(cx: &mut Ctx, t: TyId, iface: DefId, args: &[TyId]) {
 crate::units::codec::structs! {
     ObjectImpls {
         made, sources, seen, targets, views, generic_targets,
-        param_fillable, assign_setters,
-        kept_fns,
+        param_fillable, assign_setters, kept_fns,
         throw_checks, fresh_checks, downcast_from, widen, method_values, nested_unions,
     }
 }

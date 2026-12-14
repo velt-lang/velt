@@ -142,7 +142,7 @@ impl Ctx<'_> {
     /// The types a value converted to `any` holds anywhere: those converted, and their fields',
     /// elements', options' and union members' types.
     fn dyn_reachable_types(&mut self) -> FxHashSet<TyId> {
-        let mut todo: Vec<TyId> = self.object_impls.converted_to_dyn();
+        let mut todo: Vec<TyId> = self.object_impls.seen.iter().copied().collect();
         let mut out = FxHashSet::default();
         while let Some(t) = todo.pop() {
             if !out.insert(t) {
