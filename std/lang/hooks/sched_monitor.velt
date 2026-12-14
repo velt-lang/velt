@@ -35,6 +35,7 @@ import * as r from "#reactor";
 import * as th from "#sched-thread";
 import * as dbg from "./sched_debug";
 import * as ex from "./sched_exit";
+import * as fl from "./sched_foreign_loop";
 import * as io from "./sched_io";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
@@ -187,9 +188,8 @@ export function kick(g: usize): void {
 
 /** Sleeps `ns` nanoseconds or until a worker hurries it: whether one did. */
 function nap(g: usize, ns: usize): bool {
-  const us = ns / 1000;
-  if (us > 0 && m.load32(g + t.E_MON_HURRY) === 0) {
-    r.wordWaitFor(g + t.E_MON_HURRY, 0, us as u32);
+  if (ns >= 1000 && m.load32(g + t.E_MON_HURRY) === 0) {
+    r.wordWaitFor(g + t.E_MON_HURRY, 0, (ns / 1000) as u32);
   }
   return m.and32(g + t.E_MON_HURRY, 0) !== 0;
 }
@@ -313,9 +313,12 @@ function stallDuties(g: usize, now: usize): void {
   }
 }
 
-/** Awake and no task poll started for `STALL_TICKS` ticks up to tick `now`. */
+/**
+ * Awake and no task poll started for `STALL_TICKS` ticks up to tick `now`; not worker 0 out in a
+ * foreign loop, which waits there (sched_foreign_loop.velt `away`).
+ */
 export function stalled(w: usize, now: usize): bool {
-  return m.load32(w + t.E_PARK) !== 1 && now >= m.ld(w + t.E_PROGRESS) + STALL_TICKS;
+  return m.load32(w + t.E_PARK) !== 1 && now >= m.ld(w + t.E_PROGRESS) + STALL_TICKS && !fl.away(w);
 }
 
 /**

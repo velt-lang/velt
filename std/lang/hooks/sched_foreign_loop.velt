@@ -57,6 +57,8 @@ const Q_SIZE: usize = 48;
 const DEPTH = new ThreadLocal<u64>(0);
 /** `DEPTH`, for other threads (whether worker 0 is lent). */
 const ACTIVE = new Atomic<u64>(0);
+/** Worker 0 is in a run's loop, not in its `runReady()` (`away`). */
+const AWAY = new Atomic<u32>(0);
 /** The requests not entered yet, first asked first, and the last of them. */
 const PENDING = new ThreadLocal<u64>(0);
 const PENDING_LAST = new ThreadLocal<u64>(0);
@@ -94,6 +96,17 @@ export function hosting(e: usize): bool {
 /** Is worker 0 lent to a foreign loop (from any thread)? */
 export function lent(): bool {
   return ACTIVE.load("relaxed") !== 0;
+}
+
+/**
+ * Is `w` worker 0, out in a foreign loop and not in its `runReady()` (from any thread)? It waits
+ * there, as in a park: a wake that took its park word down reaches it through the run's wake, and
+ * it may take a while (the loop's own work) to call `runReady()`. The stall monitor leaves it
+ * alone then (sched_monitor.velt `stalled`): a rescue would take its reactor's events, which the
+ * relay or the loop waits for, and move the tasks its wake was for (#4922).
+ */
+export function away(w: usize): bool {
+  return AWAY.load("relaxed") !== 0 && w === t.main();
 }
 
 /** Is this the first thread, worker 0? */
@@ -190,12 +203,15 @@ export function enter(ms: i64): void {
   ACTIVE.store(depth, "release");
   // The outer run's `runReady()` (if any) goes on once this run ends.
   const turnAt = TURN_AT.get();
+  AWAY.store(1, "relaxed");
   arm(ms);
   // SAFETY: `request`'s job, a C function taking and returning a pointer-sized value, with its
   // argument; called once.
   unsafe {
     addressCall(m.ld(q + Q_JOB), m.ld(q + Q_JOB_ARG));
   }
+  // Back in the step that entered the run (the outer run's `runReady()`, or the park).
+  AWAY.store(0, "relaxed");
   disarm();
   TURN_AT.set(turnAt);
   DEPTH.set(depth - 1);
@@ -219,6 +235,7 @@ export function enter(ms: i64): void {
 export function back(ms: i64): void {
   TIMEOUT.set(ms);
   BACK.set(true);
+  AWAY.store(1, "relaxed");
   arm(ms);
 }
 
@@ -246,6 +263,7 @@ export function mayTurn(): u32 {
 export function turnBegin(): void {
   TURN_AT.set(DEPTH.get());
   BACK.set(false);
+  AWAY.store(0, "relaxed");
   disarm();
   dbg.hostingTurn();
 }
