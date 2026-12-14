@@ -146,6 +146,16 @@ Rules:
   its own on an `EVFILT_READ` of worker 0's, enabled only while armed. A binding's callback there
   is typically `CFRunLoopSourceSignal` and `CFRunLoopWakeUp` on a source in the common modes, which
   also run during live resize and in modal panels.
+  On Windows (std/lang/hooks/foreign_loop_win32.velt) worker 0's reactor is an I/O completion
+  port, which can't be waited on with other handles, so `fd()` is -1 and a `none` wake is
+  refused. The relay waits on the armed word while not armed (so worker 0 takes its own
+  completions in `runReady()`) and, while armed, dequeues one completion from worker 0's port
+  with the deadline as its timeout, posts it back as it was (key, overlapped structure, bytes: a
+  socket's poll result stays in its request) and calls the wake. Armed again while it waits on
+  the port, it is kicked by a completion of its own key, which it doesn't post back; worker 0,
+  taking that one instead, reads it as a wake. A `descriptor` wake is an event's `HANDLE`, which
+  the relay sets; a binding's callback typically posts a message to a window, which modal loops
+  still dispatch, unlike a thread message.
 - **Ending a run**: worker 0 restores the outer run's wake, waits until no wake in flight reads
   the run's request, and frees it.
 - **A handler's work** (sched_foreign_loop.velt `calledBack`, which lowering calls after an
@@ -201,14 +211,8 @@ foreign loop, and one thread hop for a wake from another thread.
 
 ## Limitations
 
-- On Linux and macOS only (Windows below).
+- On Linux, macOS and Windows (on Windows without `fd()`, so without a `none` wake).
 - `ForeignLoopWake.callback` takes a raw function pointer (`Ptr<void>`), so only packages allowed
   native code (`allowNative`) build one; `CFunction` will type it.
 - A blocking call on the first thread blocks the foreign loop too: blocking C calls belong in
   `declare c async` or on another worker.
-
-## Not yet implemented
-
-- **Windows**: an I/O completion port can't be waited on with other handles, so `fd()` is -1; the
-  relay dequeues one completion from worker 0's port and posts it back, then calls the wake (a
-  binding posts a message to a window, which modal loops still dispatch, unlike a thread message).

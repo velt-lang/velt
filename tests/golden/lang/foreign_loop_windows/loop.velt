@@ -1,0 +1,138 @@
+// requires: windows
+// A foreign event loop hosting the executor on the first thread on Windows (#2187 step 9,
+// velt/task's `ForeignLoop`): the loop waits on an event of its own with no timeout, as a toolkit
+// whose timers are its own does, so only the relay wakes it: for a timer of the first thread's
+// (the deadline), a socket's read (a poll's completion the relay takes from worker 0's port and
+// posts back), and a wake from another worker. The outer loop's wake is a C callback (kernel32's
+// `SetEvent` on the event), a modal loop's inside it a `descriptor` wake (its event's handle).
+import { CString, Ptr } from "velt/ffi";
+import { connect, listen } from "velt/net";
+import { channel } from "velt/sync";
+import { ForeignLoop, ForeignLoopWake, firstThread, isFirstThread, workerCount } from "velt/task";
+
+declare c type _SECURITY_ATTRIBUTES;
+declare c("c") function CreateEventW(
+  security: Ptr<_SECURITY_ATTRIBUTES> | null,
+  manual: i32,
+  initial: i32,
+  name: Ptr<u16> | null,
+): Ptr<void> | null;
+declare c("c") function WaitForSingleObject(h: Ptr<void> | null, ms: u32): u32;
+declare c("c") function GetModuleHandleA(name: CString): Ptr<void> | null;
+declare c("c") function GetProcAddress(module: Ptr<void> | null, name: CString): Ptr<void> | null;
+
+const INFINITE: u32 = 0xffffffff;
+
+/** Whether the loop running ends at its next wake (the first thread's only). */
+let quit = false;
+/** The modal loop's turns so far, the one under way included. */
+let modalTurns: i64 = 0;
+let modalQuit = false;
+
+/** A new auto-reset event. */
+function event(): Ptr<void> {
+  // SAFETY: no security attributes and no name; the event stays open for the program's life.
+  return unsafe { CreateEventW(null, 0, 0, null) }!;
+}
+
+/** The loop: waits on `ev`, then runs what is ready, until `quit`; its count of turns. */
+function runLoop(ev: Ptr<void>): i64 {
+  let turns: i64 = 1;
+  ForeignLoop.runReady();
+  while (!quit) {
+    // SAFETY: the loop's event, open for the program's life.
+    unsafe {
+      WaitForSingleObject(ev, INFINITE);
+    }
+    ForeignLoop.runReady();
+    turns++;
+  }
+  quit = false;
+  return turns;
+}
+
+/** The modal loop, with its own event: the outer loop's wakes wait meanwhile. */
+function runModal(ev: Ptr<void>): i64 {
+  modalTurns = 1;
+  ForeignLoop.runReady();
+  while (!modalQuit) {
+    // SAFETY: as in `runLoop`.
+    unsafe {
+      WaitForSingleObject(ev, INFINITE);
+    }
+    modalTurns++;
+    ForeignLoop.runReady();
+  }
+  return modalTurns;
+}
+
+async function steps(other: i64): Promise<void> {
+  // timing: a timer that fires while the foreign loop waits is what this checks; the program
+  // ends only after it fired, however late.
+  await sleep(1);
+  console.log(`a timer while the loop waits, on the first thread: ${isFirstThread()}`);
+  const server = await listen("127.0.0.1:0");
+  const port = server.port;
+  const writer = spawn(
+    async () => {
+      const c = await connect(`127.0.0.1:${port}`);
+      await c.write("hello");
+      c.close();
+    },
+    { worker: other },
+  );
+  const conn = await server.accept();
+  const text = await conn.readString();
+  console.log(`a socket read on the first thread: ${text}, ${isFirstThread()}`);
+  conn.close();
+  server.close();
+  await writer;
+  const ch = channel<i64>();
+  spawn(
+    async () => {
+      let s: i64 = 0;
+      for (let i: i64 = 1; i <= 100; i++) {
+        s += i;
+      }
+      await ch.send(s);
+    },
+    { worker: other },
+  );
+  console.log(`woken by another worker: ${await ch.receive()}`);
+  spawn(
+    async () => {
+      // timing: it runs inside the modal loop, however late, and quits it once a timer woke the
+      // loop for a turn of its own, not after any length of time.
+      await sleep(1);
+      while (modalTurns < 2) {
+        await sleep(1);
+      }
+      console.log(`in the modal loop, on the first thread: ${isFirstThread()}`);
+      modalQuit = true;
+    },
+    { on: firstThread },
+  );
+  const modal = event();
+  const wake = ForeignLoopWake.descriptor(Ptr.addressOf(modal) as i32);
+  const turns = await ForeignLoop.run(() => runModal(modal), wake);
+  console.log(`the modal loop returned: ${turns > 1}`);
+  quit = true;
+}
+
+async function main() {
+  const ev = event();
+  // SAFETY: NUL-terminated names; kernel32 is loaded in every process.
+  const setEvent =
+    unsafe { GetProcAddress(
+      GetModuleHandleA(new CString("kernel32.dll")),
+      new CString("SetEvent"),
+    ) }!;
+  // `SetEvent` takes one pointer-sized handle: a `void fn(void *)` to the caller on x64 and
+  // arm64 (its result is ignored).
+  const wake = ForeignLoopWake.callback(setEvent, ev);
+  const other = workerCount() - 1;
+  const done = spawn(steps(other), { on: firstThread });
+  const turns = await ForeignLoop.run(() => runLoop(ev), wake);
+  await done;
+  console.log(`the loop returned: ${turns > 1}`);
+}
