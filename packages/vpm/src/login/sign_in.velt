@@ -29,12 +29,23 @@ export type Discovery = {
 };
 
 /** A finished sign-in. */
-export type SignedIn = {
-  token: string;
-  user: string;
+export class SignedIn {
+  // Private, so printing the object shows no token.
+  readonly #token: string;
+  readonly user: string;
   /** The day the token stops working (`YYYY-MM-DD`). */
-  expires: string;
-};
+  readonly expires: string;
+
+  constructor(token: string, user: string, expires: string) {
+    this.#token = token;
+    this.user = user;
+    this.expires = expires;
+  }
+
+  get token(): string {
+    return this.#token;
+  }
+}
 
 /** The terminal and the browser of a sign-in; a test plays both. */
 export interface SignInUi {
@@ -184,5 +195,6 @@ export async function askToken(
   if (!displaySafe(signedIn.user) || !displaySafe(signedIn.expires)) {
     throw new VpmError(`registry ${api} answered the sign-in with an invalid user name or date`);
   }
-  return { kind: "token", signedIn };
+  const { token, user, expires } = signedIn;
+  return { kind: "token", signedIn: new SignedIn(token, user, expires) };
 }

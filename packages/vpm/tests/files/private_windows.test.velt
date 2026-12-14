@@ -1,0 +1,33 @@
+// On Windows, a private file's access list: one entry, its owner's, and nothing from the directory.
+
+import { readFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { writePrivate } from "../../src/files/atomic";
+import { tempDir } from "../extract/_archives";
+
+describe("a private file on Windows", () => {
+  it("is its owner's alone, also when it is written again", () => {
+    if (platform() != "win32") {
+      return;
+    }
+    const path = join(tempDir(), "credentials.json");
+    for (const text of ["a", "b"]) {
+      writePrivate(path, text);
+      expect(readFileSync(path)).toBe(text);
+      const quoted = path.replaceAll("'", "''");
+      const shown = execSync("powershell", [
+        "-NoProfile",
+        "-Command",
+        `(Get-Acl -LiteralPath '${quoted}').Sddl`,
+      ]);
+      const sddl = shown.stdout.trim();
+      const access = sddl.slice(sddl.indexOf("D:"));
+      expect(access.startsWith("D:P")).toBe(true);
+      expect(access.split("(").length - 1).toBe(1);
+      expect(access).toContain(";;;OW)");
+    }
+  });
+});
