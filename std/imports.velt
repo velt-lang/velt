@@ -88,12 +88,14 @@ export const imports: Imports = {
   /**
    * A foreign event loop hosting the executor on the first thread
    * (std/lang/hooks/sched_foreign_loop.velt, #2187 step 9): worker 0's reactor descriptor, a
-   * descriptor's wake and the relay on Linux and macOS; elsewhere none yet (`ForeignLoop.run`
+   * descriptor's wake and the relay on Linux and macOS; on Windows the relay over worker 0's
+   * completion port and an event's wake (no descriptor); elsewhere none yet (`ForeignLoop.run`
    * refuses).
    */
   "#foreign-loop": {
     darwin: "./lang/hooks/foreign_loop_darwin.velt",
     linux: "./lang/hooks/foreign_loop_linux.velt",
+    win32: "./lang/hooks/foreign_loop_win32.velt",
     default: "./lang/hooks/foreign_loop_none.velt",
   },
   /**
