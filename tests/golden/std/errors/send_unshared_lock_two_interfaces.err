@@ -1,0 +1,2 @@
+send_unshared_lock_two_interfaces.velt:37:9: error: a `Wrap` cannot be passed to another task: it holds a lock
+= note: a value passed to another task (a spawned call's argument, a channel message, a task's result) is copied for it, and a copied `Mutex` or `RwLock` is a second lock with its own value: share the lock instead (`shared(new Mutex(...))`, a `shared<Mutex<T>>`), which every copy shares
