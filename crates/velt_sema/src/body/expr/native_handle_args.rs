@@ -51,14 +51,15 @@ impl FnCx<'_, '_> {
         let Some((handle, held)) = self.handle_of(h.ty) else {
             return Err(h);
         };
-        if self.c_handle_arg != Some(h.span) || held != pointee {
+        let here = self.c_handle_arg.filter(|(at, _)| *at == h.span);
+        if here != Some((h.span, false)) || held != pointee {
             let (have, want) = (self.cx.display(h.ty), self.cx.display(exp));
-            let why = if self.c_handle_arg == Some(h.span) {
-                format!("the handle's pointer is a `Ptr<{}>`", self.cx.display(held))
-            } else if self.c_pointer_call_arg == Some(h.span) {
-                "a call through a `CFunction` doesn't take a handle".to_string()
-            } else {
-                "here it is a value of its own, not a pointer".to_string()
+            let why = match here {
+                Some((_, false)) => {
+                    format!("the handle's pointer is a `Ptr<{}>`", self.cx.display(held))
+                }
+                Some((_, true)) => "a call through a `CFunction` doesn't take a handle".to_string(),
+                None => "here it is a value of its own, not a pointer".to_string(),
             };
             self.cx.error(
                 Diagnostic::error(format!("`{have}` can't be passed for a `{want}`: {why}"), h.span)
@@ -84,7 +85,11 @@ impl FnCx<'_, '_> {
         let mut cur = t;
         for _ in 0..64 {
             if let TyKind::Adt(d, args) = self.cx.ty.kind(cur) {
-                if self.cx.adt(*d).is_some_and(|a| a.qual_name == NATIVE_HANDLE) {
+                if self
+                    .cx
+                    .adt(*d)
+                    .is_some_and(|a| a.qual_name == NATIVE_HANDLE)
+                {
                     return args.first().map(|held| (cur, *held));
                 }
             }

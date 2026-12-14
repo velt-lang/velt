@@ -243,7 +243,7 @@ impl FnCx<'_, '_> {
             self.flow_into(&h, site);
             let outer_target = self.set_target(site);
             // A `NativeHandle<T>` for a C function's `Ptr<T>` (`native_handle_args.rs`).
-            let handle_at = (c_fn && self.is_c_ptr(target)).then_some(h.span);
+            let handle_at = (c_fn && self.is_c_ptr(target)).then_some((h.span, false));
             let outer_handle = std::mem::replace(&mut self.c_handle_arg, handle_at);
             // A view for a C or host function's byte buffer (`system_args.rs`), as it is.
             let mut h = if system && self.is_byte_array(target) && self.is_byte_view(h.ty) {
@@ -525,7 +525,7 @@ impl FnCx<'_, '_> {
             let site = self.param_site(p);
             let outer_target = self.set_target(site);
             let want = want_of(p.mode);
-            let handle_at = (c_fn && self.is_c_ptr(p.ty)).then_some(args[i].span);
+            let handle_at = (c_fn && self.is_c_ptr(p.ty)).then_some((args[i].span, false));
             let outer_handle = std::mem::replace(&mut self.c_handle_arg, handle_at);
             let view = system.then(|| self.system_view_arg(&args[i], p.ty, want));
             let h = match (view.flatten(), adapted, bound, arrow) {
