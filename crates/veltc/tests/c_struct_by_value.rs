@@ -14,7 +14,7 @@
 //! `VELT_LINKER` can name) and run with `VELT_ABI_RUNNER` (an emulator, its words split at
 //! whitespace: `qemu-aarch64-static`, `wine`), so one Linux machine checks every convention
 //! (docs/internals/design/c-ffi.md "C structs"). wasm32's runs on any Unix machine with wasmtime
-//! and node ([`structs_cross_to_c_and_back_by_value_on_wasm32`]).
+//! ([`structs_cross_to_c_and_back_by_value_on_wasm32`]).
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -448,12 +448,10 @@ fn expected_wasm() -> String {
     shapes.chain(late).map(|l| format!("{l}\n")).collect()
 }
 
-/// **wasm32** (`wasm32-wasip1` under wasmtime, `wasm32-unknown-unknown` in the JS glue under
-/// node, debug and release builds): the same shapes and calls against C compiled by zig's clang
-/// for the target and linked into the module. There only std may call C, so the Velt side is a
-/// module of a copy of std (`velt/probe`, std_copy.rs), whose C functions are named as the
-/// runtime's (`velt_rt_abi_*`, which the JS host links from std; the header renames C's), and
-/// the C object goes into the module through `VELT_LINKER`, a script running the Rust
+/// **wasm32** (`wasm32-wasip1` under wasmtime, debug and release builds): the same shapes and
+/// calls against C compiled by zig's clang for the target and linked into the module. There only
+/// std may call C, so the Velt side is a module of a copy of std (`velt/probe`, std_copy.rs),
+/// whose C functions are named `velt_abi_*` (the header renames C's), and the C object goes into the module through `VELT_LINKER`, a script running the Rust
 /// toolchain's lld with it. A struct holding a pointer, `size_t` or `ptrdiff_t` (S14, S23-S25, S30, S31)
 /// crosses as its twin in C's layout, where they are 4 bytes (lower/c_struct_wasm.rs).
 #[cfg(unix)]
@@ -494,7 +492,7 @@ fn structs_cross_to_c_and_back_by_value_on_wasm32() {
 #[cfg(unix)]
 fn wasm_probe(shapes: &[Vec<&Field>]) -> String {
     let mut v = String::from("import { Ptr, Ref } from \"velt/ffi\";\n\nfunction ptrOf(a: i64): Ptr<void> | null {\n  // SAFETY: never read through; an address made from a number's low 32 bits.\n  return unsafe { Ptr.orNull<void>((a as u32) as usize) };\n}\n\n");
-    v.push_str(&velt_shapes(shapes, "c", "velt_rt_abi_"));
+    v.push_str(&velt_shapes(shapes, "c", "velt_abi_"));
     v.push_str("export function all(): string[] {\n  const out = shapes();\n  for (const line of late()) {\n    out.push(line);\n  }\n  for (const line of nested()) {\n    out.push(line);\n  }\n  return out;\n}\n");
     v
 }
@@ -508,13 +506,13 @@ fn out_and_arrays_of_structs_holding_a_word_are_refused_on_wasm32() {
     let probe = "import { Out, Ptr } from \"velt/ffi\";\n\
         export declare c struct W { p: Ptr<void> | null; n: usize; }\n\
         export declare c struct Plain { a: i32; b: f64; }\n\
-        declare c(\"c\") function velt_rt_abi_fill(o: Out<W>): void;\n\
-        declare c(\"c\") function velt_rt_abi_fill_all(xs: W[], n: i32): void;\n\
-        declare c(\"c\") function velt_rt_abi_plain(o: Out<Plain>, xs: Plain[]): void;\n\
+        declare c(\"c\") function velt_abi_fill(o: Out<W>): void;\n\
+        declare c(\"c\") function velt_abi_fill_all(xs: W[], n: i32): void;\n\
+        declare c(\"c\") function velt_abi_plain(o: Out<Plain>, xs: Plain[]): void;\n\
         export function run(): void {\n  const o = new Out<W>({ p: null, n: 0 });\n  const xs: W[] = [];\n  \
         const q = new Out<Plain>({ a: 0, b: 0 });\n  const ys: Plain[] = [];\n  \
         // SAFETY: built, never run.\n  \
-        unsafe {\n    velt_rt_abi_fill(o);\n    velt_rt_abi_fill_all(xs, 0);\n    velt_rt_abi_plain(q, ys);\n  }\n}\n";
+        unsafe {\n    velt_abi_fill(o);\n    velt_abi_fill_all(xs, 0);\n    velt_abi_plain(q, ys);\n  }\n}\n";
     let std = std_copy::with_probe(dir.path(), probe);
     let app = dir.path().join("app");
     std::fs::create_dir_all(&app).unwrap();

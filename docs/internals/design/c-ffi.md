@@ -436,8 +436,8 @@ declare c struct CGRect { origin: CGPoint; size: CGSize; }
   `VELT_ABI_TARGET`, for another target under an emulator (scripts/abi-cross.sh runs arm64 Linux
   under qemu). On wasm32 the same shapes are called from a module of a copy of std (only std
   calls C there), with the C compiled for the target by zig and linked into the module, under
-  wasmtime (`wasm32-wasip1`) and in the JS glue under node (`wasm32-unknown-unknown`), debug and
-  release. CI runs it on x86-64 Linux (the c-headers job, wasm32 too) and arm64 Linux and
+  wasmtime (`wasm32-wasip1`), debug and release (`wasm32-unknown-unknown`'s JS host calls no C
+  function that takes a struct). CI runs it on x86-64 Linux (the c-headers job, wasm32 too) and arm64 Linux and
   Windows (c-struct-abi) for every pull request that touches it, and on macOS and x86-64 Windows
   nightly; the c-headers job also compares every C function's signature in Velt's LLVM IR with
   clang's for Win64, Apple's arm64, arm64 Linux and arm64 Windows.
