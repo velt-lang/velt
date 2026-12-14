@@ -743,7 +743,11 @@ A `PinnedBuffer<T>` (velt/ffi, `std/ffi/pinned_buffer.velt`) is `length` element
 number type, `bool` or a C struct) in a block outside the counted heap (`rawAlloc`), which never
 moves or grows and starts zeroed. Its header holds two atomic counts (`pinned_block.velt`): the
 block's holders (the buffer, each `PinnedView` and each owned lease), the last of which frees it,
-and the leases out. Velt reads and writes the elements through `view` (`view[i]`,
+and the leases out; and the block's home thread. A buffer or view is an ordinary object a task
+may move to another thread while the block stays shared, so Velt code touching the elements on
+another thread than the home stops the program, unless the buffer is the block's only holder
+with no lease out (it moved there alone), and then that thread becomes the home. A view keeps
+the elements alive after its buffer is disposed. Velt reads and writes the elements through `view` (`view[i]`,
 `view[i] = x`, `fill`, `toArray`, `for...of`); C gets their address only through a lease:
 
 | Lease | Made by | C type | Checked |
@@ -764,9 +768,16 @@ The borrows are sema's `ownership/leases.rs`, after every body is checked:
   `lease` ends; it can't be read here ``), and so is a use of what holds it (`this` of
   `this.#logits`, which a method could read the buffer through); a shared borrow allows other
   `lendReadonly()`s.
-- A lease from `lend()` lives only for calls: it may be passed to calls and bound to a `const`,
-  and its variable, or a parameter of a lease type, only passed to calls. Returning, storing or
-  capturing one is an error.
+- A lease from `lend()` (or an owned lease's `lease`) lives only for calls: it may be passed to
+  C functions, and to Velt functions that are neither async nor generators whose parameter is a
+  `Lease<T>` or `ReadonlyLease<T>` (their bodies are checked the same way, and they return before
+  the call does), and bound to a `const`; that variable, or a parameter of a lease type, may only
+  be passed on the same way. A generic parameter, a function value's or a dynamically dispatched
+  method's can't take one, and returning, storing or capturing one is an error. A lease of a
+  temporary buffer (`make().lend()`) may be passed to a call but not bound, since the buffer is
+  dropped at the end of the statement.
+- An owned lease's `lease` bound to a `const` borrows the owned lease as `lendReadonly()` does
+  the buffer: `end()` or any other use of it while the variable lives is an error.
 - `lendOwned(buf)` takes the buffer: a use of `buf` (or a part of it) after it, until `buf` is
   assigned again, is an error. At run time the buffer is empty (a use through another reference
   stops the program) and a view made before stops the program when touched while the lease is
@@ -775,7 +786,9 @@ The borrows are sema's `ownership/leases.rs`, after every body is checked:
 
 Places are read as written (a variable and its fields), so a second name for the buffer is not
 followed: the run-time checks and the `SAFETY` comment of the `unsafe` block that lends cover
-those. The pass runs only when the program has loaded `PinnedBuffer`, and looks at a function's
+those. `lendOwned` of a second name while a `lend()` lease of the same buffer lives is
+undefined: such leases cost nothing at run time, so nothing counts them, and the owned lease's
+`end()` may let the block go while the first lease is still passed to C. The pass runs only when the program has loaded `PinnedBuffer`, and looks at a function's
 calls once before walking it.
 
 ### Checking declarations against C headers
