@@ -83,7 +83,6 @@ export function quit(): void {
   unsafe {
     fl_quit();
   }
-  ;
 }
 
 export function quitModal(): void {
@@ -91,7 +90,6 @@ export function quitModal(): void {
   unsafe {
     fl_quit_modal();
   }
-  ;
 }
 
 /** Runs the loop until `quit()`: its count of wakes. With `watch`, it polls `ForeignLoop.fd()`. */
