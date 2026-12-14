@@ -13,7 +13,11 @@ import * as native from "./_native";
 type Start = (arg: Ptr<void> | null) => void;
 
 declare c("c") function clock(): i32;
-declare c("c") async function _beginthread(start: CFunction<Start>, stack: u32, done: Completion<u8[]>): void;
+declare c("c") async function _beginthread(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<u8[]>,
+): void;
 
 function later(arg: Ptr<void> | null): void {
   // SAFETY: the C library's clock, read until it moved on.
