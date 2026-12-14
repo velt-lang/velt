@@ -63,6 +63,7 @@ mod programs_m3;
 mod proxy_field_routes;
 mod rc_inline;
 mod read_own_called;
+mod rest_pads;
 mod shape_dicts;
 mod shape_guard;
 mod spread_update;
