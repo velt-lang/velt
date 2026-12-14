@@ -19,8 +19,6 @@ pub(super) enum Rt {
     FAbs,
     // M3: futures and tasks (rt_abi_async.md §1, §2, §8, §9)
     FutPeek,
-    /// Another holder of a promise (shared promises, #212).
-    FutShare,
     /// The identity of a promise (`===`, keys; #1682).
     FutId,
     /// A converted promise stands for the promise it wraps (#1682).
@@ -30,14 +28,11 @@ pub(super) enum Rt {
     FutBox,
     FutStart,
     FutStartRejecting,
-    /// An unhandled rejection waits for the task's microtasks (`build_unclaimed`).
-    UnhandledDefer,
     FutDetach,
     FutTransfer,
     FutsHandled,
     Race,
     RaceOk,
-    YieldNow,
     YieldNowFut,
     AwaitTick,
     AwaitReady,
@@ -45,14 +40,10 @@ pub(super) enum Rt {
     All,
     AllWithDrop,
     AllOrReject,
-    BlockOn,
     /// Hand the root of `main` to the turns a JS host drives (entry.rs).
     HostMain,
     /// The leaf of a host promise (async host functions).
     HostPromise,
-    Spawn,
-    SpawnTransfer,
-    SpawnFut,
     SpawnTarget,
 }
 
@@ -84,20 +75,17 @@ impl Rt {
         let f = |s, params, ret| (s, params, ret, false);
         match self {
             Rt::FutPeek => f("velt_rt_fut_peek", vec![Ptr], U8),
-            Rt::FutShare => f("velt_rt_fut_share", vec![Ptr, U64, Ptr, Ptr], Ptr),
             Rt::FutId => f("velt_rt_fut_id", vec![Ptr], U64),
             Rt::FutAlias => f("velt_rt_fut_alias", vec![Ptr, Ptr, Ptr], Unit),
             Rt::FutViews => f("velt_rt_fut_views", vec![U8], Unit),
             Rt::FutBox => f("velt_rt_fut_box", vec![Ptr, Ptr, Ptr, U64, U64], Ptr),
             Rt::FutStart => f("velt_rt_fut_start", vec![Ptr, Ptr], Unit),
             Rt::FutStartRejecting => f("velt_rt_fut_start_rejecting", vec![Ptr, Ptr], Unit),
-            Rt::UnhandledDefer => f("velt_rt_unhandled_defer", vec![], U8),
             Rt::FutDetach => f("velt_rt_fut_detach", vec![Ptr, Ptr], Unit),
             Rt::FutTransfer => f("velt_rt_fut_transfer", vec![Ptr, Ptr], Unit),
             Rt::FutsHandled => f("velt_rt_futs_handled", vec![Ptr, U64, Ptr], Unit),
             Rt::Race => f("velt_rt_race", vec![Ptr, U64, U64], Ptr),
             Rt::RaceOk => f("velt_rt_race_ok", vec![Ptr, U64, U64, Ptr], Ptr),
-            Rt::YieldNow => f("velt_rt_yield_now", vec![Ptr], Unit),
             Rt::YieldNowFut => f("velt_rt_yield_now_fut", vec![], Ptr),
             Rt::AwaitTick => f("velt_rt_await_tick", vec![Ptr], U64),
             Rt::AwaitReady => f("velt_rt_await_ready", vec![U64, Ptr], U32),
@@ -105,20 +93,8 @@ impl Rt {
             Rt::All => f("velt_rt_all", vec![Ptr, U64, U64, Ptr], Ptr),
             Rt::AllWithDrop => f("velt_rt_all_with_drop", vec![Ptr, U64, U64, Ptr, Ptr], Ptr),
             Rt::AllOrReject => f("velt_rt_all_or_reject", vec![Ptr, U64, U64, Ptr, Ptr], Ptr),
-            Rt::BlockOn => f("velt_rt_block_on", vec![Ptr, Ptr], Unit),
             Rt::HostMain => f("velt_rt_host_main", vec![Ptr, Ptr, U64, U64, Ptr], Unit),
             Rt::HostPromise => f("velt_rt_host_promise", vec![U32], Ptr),
-            Rt::Spawn => f(
-                "velt_rt_spawn",
-                vec![Ptr, Ptr, Ptr, U64, U64, U64, Ptr],
-                Ptr,
-            ),
-            Rt::SpawnTransfer => f(
-                "velt_rt_spawn_transfer",
-                vec![Ptr, Ptr, Ptr, U64, U64, U64, Ptr, Ptr],
-                Ptr,
-            ),
-            Rt::SpawnFut => f("velt_rt_spawn_fut", vec![Ptr, U64, Ptr], Ptr),
             Rt::SpawnTarget => f("velt_rt_spawn_target", vec![I64], Unit),
             other => crate::lower::ice(format_args!("no signature for {other:?}")),
         }

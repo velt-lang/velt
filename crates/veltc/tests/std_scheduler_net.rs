@@ -1,5 +1,5 @@
 //! velt/net on the reactor of the executor in Velt (std/lang/hooks/sched_io.velt,
-//! std/net/tcp_sched.velt, #2649 step 2): a program compiled with `VELT_SCHEDULER=std` opens
+//! std/net/tcp_sched.velt, #2649 step 2): a program opens
 //! non-blocking sockets the worker waits on in kqueue or epoll, sends what `writeLater` queued at
 //! the end of each poll and before it waits, and is woken from the runtime's threads through the
 //! reactor. Each program is built with the variable, runs with `VELT_THREADS=1` (killed after a
@@ -18,7 +18,7 @@ fn manifest() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` and run: its stdout, and its binary.
+/// `src` built and run: its stdout, and its binary.
 fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -32,7 +32,6 @@ fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -42,7 +41,6 @@ fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
     );
     let mut child = command(&exe)
         .env("VELT_THREADS", "1")
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -296,8 +294,8 @@ fn net_users(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// `velt check` of `file` (from its folder, so a golden finds its package) with
-/// `VELT_SCHEDULER=std`, or `velt build` into `out` when given (lowering finds what checking
+/// `velt check` of `file` (from its folder, so a golden finds its package),
+/// or `velt build` into `out` when given (lowering finds what checking
 /// doesn't, such as two signatures of one C symbol): whether it passed, and its diagnostics.
 fn check(file: &Path, out: Option<&Path>) -> (bool, String) {
     let mut c = command(env!("CARGO_BIN_EXE_velt"));
@@ -309,8 +307,7 @@ fn check(file: &Path, out: Option<&Path>) -> (bool, String) {
             .arg(o),
         None => c.arg("check").arg(file.file_name().unwrap()),
     };
-    c.current_dir(file.parent().unwrap())
-        .env("VELT_SCHEDULER", "std");
+    c.current_dir(file.parent().unwrap());
     let o = c.output().unwrap();
     let text = format!(
         "{}{}",
@@ -322,7 +319,7 @@ fn check(file: &Path, out: Option<&Path>) -> (bool, String) {
 
 /// The `std-scheduler` variants of velt/net (std/net/tcp_sched.velt, the reactors) keep the
 /// default's signatures, error types included: every velt/net user among the goldens (the
-/// http-server package's included) compiles under `VELT_SCHEDULER=std` as its golden says: it
+/// http-server package's included) compiles as its golden says: it
 /// fails exactly when the golden has an `.err` file. A variant whose function threw `TypeError` failed
 /// `serve`'s `throws` clause; a C declaration of errno's location with another signature than
 /// the compiler's clashed in every program reading `lastOsError()`.
@@ -704,16 +701,11 @@ async function main() {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     for run in 0..10 {
-        let o = command(&exe)
-            .env("VELT_THREADS", "4")
-            .env_remove("VELT_SCHEDULER")
-            .output()
-            .unwrap();
+        let o = command(&exe).env("VELT_THREADS", "4").output().unwrap();
         assert_eq!(
             (
                 o.status.code(),
@@ -726,7 +718,7 @@ async function main() {
     }
 }
 
-/// `src` built with `VELT_SCHEDULER=std` and run `times` times with each of `threads` workers,
+/// `src` built and run `times` times with each of `threads` workers,
 /// the block counters on (their wait at the end included): each run ends with status 0 and
 /// prints `want`. For the ends of programs that race another thread: a task finishing on another
 /// worker, a reactor's late wake. The block counts are not compared: a runtime thread that holds
@@ -752,7 +744,6 @@ fn std_runs_ending(name: &str, src: &str, want: &str, threads: &[&str], times: u
         .arg("-o")
         .arg(&exe)
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -765,7 +756,6 @@ fn std_runs_ending(name: &str, src: &str, want: &str, threads: &[&str], times: u
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
                 .env("VELT_RC_STATS", "1")
-                .env_remove("VELT_SCHEDULER")
                 .output()
                 .unwrap();
             let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");

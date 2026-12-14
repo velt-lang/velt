@@ -51,7 +51,7 @@ fn a_mutex_wait_keeps_the_module_lock() {
     runs_the_same_every_time(MUTEX_GOLDEN, 4);
 }
 
-/// Build golden `golden` with `VELT_SCHEDULER=std` and run it `runs` times with one worker and
+/// Build golden `golden` and run it `runs` times with one worker and
 /// with four: every run prints its `.out`.
 fn runs_the_same_every_time(golden: &str, runs: u32) {
     let dir = test_dir::TestDir::new();
@@ -65,18 +65,13 @@ fn runs_the_same_every_time(golden: &str, runs: u32) {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     stdout(&build);
     let want = expected_of(golden);
     for threads in ["1", "4"] {
         for run in 0..runs {
-            let out = command(&exe)
-                .env("VELT_THREADS", threads)
-                .env_remove("VELT_SCHEDULER")
-                .output()
-                .unwrap();
+            let out = command(&exe).env("VELT_THREADS", threads).output().unwrap();
             assert_eq!(stdout(&out), want, "{golden}: {threads} workers, run {run}");
         }
     }

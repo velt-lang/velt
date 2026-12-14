@@ -52,7 +52,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // boxed all the same: handed to another task, its result is transferred by the box, a
         // node its own task drives, as the race's children (that executor's nodes) are not the
         // runtime's to mark (sched.velt `schedTransfer`, #2854).
-        if self.cx.promise_error(t).is_none() && !(race && self.std_sched()) {
+        if self.cx.promise_error(t).is_none() && !race {
             return None;
         }
         Some(if race { self.box_race(v, t) } else { v })
@@ -71,7 +71,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 ..
             }
         );
-        if !race || !self.std_sched() || self.dead() {
+        if !race || self.dead() {
             return fut;
         }
         let v = Operand::Copy(Place::local(self.box_race_future(fut, t)));

@@ -2,7 +2,7 @@
 //! `sleep` resumes in timer order (deadline, then creation) whoever polls it, and `setTimeout` /
 //! `setInterval` / `setImmediate` callbacks run in Node's order (one list per delay, the lists by
 //! expiry and id, the check phase for immediates, each callback's microtasks before the next).
-//! Each program is built with `VELT_SCHEDULER=std`, runs with `VELT_THREADS=1` and must print
+//! Each program is built, runs with `VELT_THREADS=1` and must print
 //! what Node prints, with the executor's timers in its binary.
 //! Delays are longer than the busy waits before them, so a loaded machine cannot change the order.
 
@@ -15,7 +15,7 @@ use no_window::command;
 mod no_window;
 mod test_dir;
 
-/// `src` built with `VELT_SCHEDULER=std` and run with `VELT_THREADS=1`, which must exit with
+/// `src` built and run with `VELT_THREADS=1`, which must exit with
 /// `code`: its stdout, and its binary.
 fn build_and_run(dir: &Path, name: &str, src: &str, code: i32) -> (String, Vec<u8>) {
     build_and_run_on(dir, name, src, code, "1")
@@ -39,7 +39,6 @@ fn build_and_run_on(
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr);
@@ -52,7 +51,6 @@ fn build_and_run_on(
 fn run_exe(exe: &Path, threads: &str, code: i32, what: &str) -> String {
     let mut child = command(exe)
         .env("VELT_THREADS", threads)
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -73,7 +71,7 @@ fn run_exe(exe: &Path, threads: &str, code: i32, what: &str) -> String {
     out
 }
 
-/// Whether a `VELT_SCHEDULER=std` program builds here: the executor in Velt waits in an epoll,
+/// Whether a program builds here: the executor in Velt waits in an epoll,
 /// kqueue or (Windows) AFD reactor; other OSes have none.
 fn std_builds_here() -> bool {
     cfg!(any(unix, windows))
@@ -466,13 +464,11 @@ fn output_reaches_a_pipe_before_the_worker_sleeps() {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let mut child = command(&exe)
         .env("VELT_THREADS", "1")
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();

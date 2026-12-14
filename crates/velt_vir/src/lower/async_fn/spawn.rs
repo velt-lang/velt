@@ -98,21 +98,12 @@ impl FnLower<'_, '_> {
             if !detached && self.cx.root_transfers(slot) {
                 args.push(cfunc(self.cx.func(Work::Glue(Glue::TransferRoot, slot))));
             }
-            if self.std_sched() {
-                // The executor in Velt: the task may finish on another worker than its
-                // joiner's (pinned, or moved by the placement policy), so its result is
-                // transferred as it finishes, as the runtime's.
-                self.pin(worker);
-                // A result that can be an error keeps where it was thrown for the join (#4128).
-                let rejects = !detached && self.cx.promise_error(pty).is_some();
-                return self.sched_spawn(args, rejects, ty);
-            }
-            if args.len() == 8 {
-                self.pin(worker);
-                return self.rt_value(Rt::SpawnTransfer, args, ty);
-            }
+            // The task may finish on another worker than its joiner's (pinned, or moved by the
+            // placement policy), so its result is transferred as it finishes.
             self.pin(worker);
-            return self.rt_value(Rt::Spawn, args, ty);
+            // A result that can be an error keeps where it was thrown for the join (#4128).
+            let rejects = !detached && self.cx.promise_error(pty).is_some();
+            return self.sched_spawn(args, rejects, ty);
         }
         let fut = match self.kind(p.ty) {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
@@ -142,16 +133,11 @@ impl FnLower<'_, '_> {
         if !self.dead() {
             self.transfer_result(fut.clone(), pty);
         }
-        if self.std_sched() {
-            // The executor in Velt: a task polling the heap future on this worker, or on the
-            // worker it is pinned to.
-            self.pin(worker);
-            // A result that can be an error keeps where it was thrown for the join (#4128).
-            let rejects = !detached && self.cx.promise_error(pty).is_some();
-            return self.sched_spawn_fut(fut, rsize, result_drop, rejects, ty);
-        }
+        // A task polling the heap future on this worker, or on the worker it is pinned to.
         self.pin(worker);
-        self.rt_value(Rt::SpawnFut, vec![fut, rsize, result_drop], ty)
+        // A result that can be an error keeps where it was thrown for the join (#4128).
+        let rejects = !detached && self.cx.promise_error(pty).is_some();
+        self.sched_spawn_fut(fut, rsize, result_drop, rejects, ty)
     }
 
     /// `spawn(p, { worker })`: the next spawn on this thread pins its task to `worker` (the

@@ -6,8 +6,8 @@ use velt_loader as loader;
 use velt_sema::hir;
 
 use super::{
-    load_modules, native_executor, prebuilt_finder, std_cache, std_summary, units_key, BuildError,
-    BuildOptions, CheckScope, Session, StdLoad,
+    load_modules, prebuilt_finder, std_cache, std_summary, units_key, BuildError, BuildOptions,
+    CheckScope, Session, StdLoad,
 };
 
 /// Type-check the loaded program (and the native declarations against their libraries).
@@ -82,7 +82,6 @@ fn sema_once(
         eager_std: scope.eager_std,
         units: scope.units,
         std_key: units_key::units_std_key(sess, scope, loaded),
-        native_executor: native_executor(opts),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
         std_stubs: sess.stubbed,

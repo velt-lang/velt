@@ -118,7 +118,7 @@ impl FnLower<'_, '_> {
             .collect();
         let later_yields = suspends.iter().skip(1).any(|s| s.1);
         let later_awaits = suspends.iter().skip(1).any(|s| s.0);
-        let start = self.std_sched() && !later_yields;
+        let start = !later_yields;
         if start && later_awaits && !self.in_std() {
             self.cx
                 .sched_observers

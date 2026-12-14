@@ -1,4 +1,4 @@
-//! Goldens that failed only under the executor in Velt (`VELT_SCHEDULER=std`, #2649), run under
+//! Goldens that failed only under the executor in Velt (#2649), run under
 //! it: once it is the only executor every golden runs on it, and until then these keep what was
 //! fixed for it fixed. Each is built with the variable and run with 1 and 4 workers; its output,
 //! exit code and stderr lines must be the golden's, and a golden that checks for leaks must
@@ -44,7 +44,7 @@ const GOLDENS: &[&str] = &[
     "lang/spawn_handle_dropped_after_reject",
 ];
 
-/// `file` built with `VELT_SCHEDULER=std` (from its folder, so a golden finds its packages) into
+/// `file` built (from its folder, so a golden finds its packages) into
 /// `exe`.
 fn build_std(file: &Path, exe: &Path) {
     let o = command(env!("CARGO_BIN_EXE_velt"))
@@ -53,7 +53,6 @@ fn build_std(file: &Path, exe: &Path) {
         .arg("-o")
         .arg(exe)
         .current_dir(file.parent().unwrap())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -72,7 +71,6 @@ fn run(exe: &Path, dir: &Path, threads: &str) -> (i32, String, String) {
         .env("VELT_THREADS", threads)
         .env("VELT_RC_STATS", "1")
         .env("VELT_RT_DEBUG_ALLOC", "1")
-        .env_remove("VELT_SCHEDULER")
         .env_remove("VELT_RESCUE")
         .output()
         .unwrap();
@@ -165,7 +163,6 @@ fn a_maybe_promise_printed_by_a_program_without_tasks_builds_and_prints() {
             .arg("-o")
             .arg(&exe)
             .current_dir(dir.path())
-            .env("VELT_SCHEDULER", "std")
             .env_remove("VELT_EAGER_STD");
         if eager {
             build.env("VELT_EAGER_STD", "1");
@@ -265,7 +262,6 @@ fn an_uncaught_exit_of_a_program_without_tasks_builds_and_ends_with_1() {
             .arg("-o")
             .arg(&exe)
             .current_dir(dir.path())
-            .env("VELT_SCHEDULER", "std")
             .env_remove("VELT_EAGER_STD");
         if eager {
             build.env("VELT_EAGER_STD", "1");
