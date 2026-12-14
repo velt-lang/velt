@@ -7,9 +7,12 @@
 //   `velt_fail`) reads live memory and stops the program naming the C function, instead of
 //   writing into freed memory. A block whose call is over goes back to a free list and is reused
 //   after `QUARANTINE` others, with its generation counted up. Its first eight words all hold the
-//   table's address, and the pointer C gets is the block's address plus 8 times the generation
-//   modulo 8: a completion completed again after its block was reused still names its call
-//   (until the block has been reused eight more times).
+//   table's address. The pointer C gets names the generation modulo 2^19 (`generations()`): its
+//   low 3 bits pick one of the eight words, and its 16 bits above a 48-bit address hold the rest
+//   (velt.h masks them off before it reads the table). So a completion completed again after its
+//   block was reused still names its call until the block has been reused 2^19 times: at least
+//   65 * 2^19 (34 million) later calls. On a 32-bit target the pointer has no bits above the
+//   address: 8 generations there.
 // - **A call's record** (`R_…`, freed when both sides are done with it) holds the result's bytes,
 //   the failure's code and message, and three closures the waiting call gave: `wake` (gives the
 //   waiting task its turn), `drop` (drops a result nobody took) and `keep` (holds the call's
@@ -47,9 +50,16 @@ const QUARANTINE: usize = 64;
 export const BLOCK: usize = 128;
 /** Blocks made at a time. */
 const CHUNK: usize = 32;
+/** The bits of a pointer C gets above its address, which hold a generation's high bits. */
+export const TAG_SHIFT: u64 = 48;
+
+/** The generations a pointer C gets tells apart: 2^19 (2^3 on a 32-bit target). */
+export function generations(): u32 {
+  return slotSize<usize>() == 8 ? 1 << 19 : 8;
+}
 
 // The list: its lock, the free blocks (a FIFO), how many, the rest of the last chunk made, and
-// velt.h's table (four functions).
+// velt.h's table (its version and four functions).
 const L_LOCK: usize = 0;
 const L_HEAD: usize = 8;
 const L_TAIL: usize = 16;
@@ -57,8 +67,10 @@ const L_FREE: usize = 24;
 const L_NEXT: usize = 32;
 const L_END: usize = 40;
 const L_FNS: usize = 64;
-/** A list's size: velt.h's table is its last four words. */
-export const L_SIZE: usize = 96;
+/** A list's size: velt.h's table is its last five words. */
+export const L_SIZE: usize = 104;
+/** velt.h's version (`VELT_H_VERSION`), the table's first word. */
+const VELT_H_VERSION: usize = 1;
 
 // A block: eight words holding the table's address (the pointer C gets is one of them), the state
 // word, the record, the C function's name and the previous call's (each a static string's two
@@ -149,11 +161,26 @@ export function start(l: usize, name: string, size: usize): usize {
   return b;
 }
 
-/** The pointer C gets for block `b`: the table word of its generation. */
+/**
+ * The pointer C gets for block `b`: the table word of its generation's low 3 bits, the rest of
+ * the generation above the address.
+ */
 export function handle(b: usize): Ptr<VeltCompletion> {
-  const gen = (m.load32(b + B_WORD) >> 4) as usize;
-  // SAFETY: inside the block, a word holding the table's address, which velt.h reads.
-  return unsafe { Ptr.at<VeltCompletion>(b + (gen & 7) * 8) };
+  const gen = (m.load32(b + B_WORD) >> 4) & (generations() - 1);
+  const word = (b + ((gen & 7) as usize) * 8) as u64;
+  // SAFETY: velt.h reads the table through the address below the tag: inside the block, a word
+  // holding the table's address.
+  return unsafe { Ptr.at<VeltCompletion>((word | (((gen >> 3) as u64) << TAG_SHIFT)) as usize) };
+}
+
+/** The block a pointer C passed (`h`, not 0) names: its address, the tag masked off. */
+export function blockOfHandle(h: usize): usize {
+  return (((h as u64) & ((1 << TAG_SHIFT) - 1)) as usize) & ~(BLOCK - 1);
+}
+
+/** The generation (modulo `generations()`) a pointer C passed names. */
+export function generationOfHandle(h: usize): u32 {
+  return ((((h as u64) >> TAG_SHIFT) << 3) as u32) | (((h & (BLOCK - 1)) >> 3) as u32);
 }
 
 /** The record of block `b`, while its call holds it. */
@@ -280,6 +307,9 @@ function take(l: usize): usize {
     // Blocks never freed, aligned to `BLOCK` so a pointer's generation is its low bits.
     const raw = m.lastingZeroed(CHUNK * BLOCK + BLOCK);
     const first = (raw + BLOCK - 1) & ~(BLOCK - 1);
+    if (((first + CHUNK * BLOCK) as u64) >> TAG_SHIFT != 0) {
+      panic("ICE: a completion's block is above the 48-bit addresses velt.h's pointers tag");
+    }
     m.st(l + L_NEXT, first);
     m.st(l + L_END, first + CHUNK * BLOCK);
   }
@@ -315,7 +345,10 @@ export function wordAt(b: usize): usize {
   return b + B_WORD;
 }
 
-/** The functions of list `l`'s table, velt.h's, in its order (its first use). */
+/**
+ * The functions of list `l`'s table, velt.h's, in its order after its version (its first use).
+ * Entries are only ever appended, and the version counts them up.
+ */
 export function setTable(
   l: usize,
   complete: usize,
@@ -323,10 +356,11 @@ export function setTable(
   cancelled: usize,
   alloc: usize,
 ): void {
-  m.st(l + L_FNS, complete);
-  m.st(l + L_FNS + 8, fail);
-  m.st(l + L_FNS + 16, cancelled);
-  m.st(l + L_FNS + 24, alloc);
+  m.st(l + L_FNS, VELT_H_VERSION);
+  m.st(l + L_FNS + 8, complete);
+  m.st(l + L_FNS + 16, fail);
+  m.st(l + L_FNS + 24, cancelled);
+  m.st(l + L_FNS + 32, alloc);
 }
 
 /** The C function whose call block `b` completes (`prev`: the one before it). */

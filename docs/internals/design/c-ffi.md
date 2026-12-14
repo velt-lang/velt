@@ -675,9 +675,13 @@ that rejects with an `IoError`. Calls are `unsafe`.
 - **Exactly once**: a second `velt_complete` or `velt_fail` stops the program naming the C
   function (``velt_complete: the completion of `pg_query` was completed already``), never a write
   into a call that is over. A completion is a block that is never freed: one whose call is over
-  goes back to a free list, reused after 64 others with its generation counted up, and the
-  pointer C holds is the block's address plus 8 times the generation modulo 8, so a completion
-  completed again after its block was reused still names its call (until eight more reuses).
+  goes back to a free list, reused after 64 others with its generation counted up. The pointer C
+  holds names the generation modulo 2^19: its low 3 bits pick one of eight words of the block
+  that hold the table's address, and 16 bits above its 48-bit address hold the rest (velt.h masks
+  them off). So a completion completed again after its block was reused still names its call
+  until the block was reused 2^19 times: at least 65 * 2^19 (34 million) later calls; on a 32-bit
+  target, which has no bits above the address, 8 * 65. Past that bound a second completion
+  completes another call of the program.
 - **What the call holds** (its arguments, a `CString`) is kept until C completes it, whatever
   happens to the waiting task; a pending completion keeps the process alive, as a call on the
   library's pool does. A task that goes away first (cancelled: an HTTP request whose client
@@ -685,7 +689,10 @@ that rejects with an `IoError`. Calls are `unsafe`.
   dropped (an owned block freed). A `Promise.race` loser still runs, as any started promise does.
 - **velt.h's functions are inline**, calls through a table the completion points at (as JNI's
   `env` or N-API's): a library linked as a DLL (every Windows build) or loaded by `velt dev`
-  reaches them as a static one does, with no symbol to resolve. The table's functions are
+  reaches them as a static one does, with no symbol to resolve. The table is versioned: its first
+  word is the program's `VELT_H_VERSION`, entries are only ever appended, and a function a later
+  version adds checks the version before calling its entry, so a library built against an older
+  velt.h works with any later Velt. The table's functions are
   `@export`ed Velt functions in std (std/ffi/velt_h.velt, under velt.h's names, which only std
   may export) and the completions' blocks are std's (std/ffi/completion_table.velt): no runtime
   code. `<velt.h>` is on the include path of a package's C sources (their build's key covers it)

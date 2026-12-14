@@ -18,11 +18,16 @@ mod reload_support;
 mod test_dir;
 mod zig_env;
 
-const HEADER: &str = "#include <stdint.h>\n#include <velt.h>\n\nvoid ccomp_double(int64_t n, VeltCompletion *done);\nvoid ccomp_text(VeltCompletion *done);\nvoid ccomp_bytes(VeltCompletion *done);\nvoid ccomp_fail(VeltCompletion *done);\nvoid ccomp_late(VeltCompletion *done);\nvoid ccomp_now(int64_t n, VeltCompletion *done);\nvoid ccomp_twice(VeltCompletion *done);\n";
+const HEADER: &str = "#include <stdint.h>\n#include <velt.h>\n\nvoid ccomp_double(int64_t n, VeltCompletion *done);\nvoid ccomp_text(VeltCompletion *done);\nvoid ccomp_bytes(VeltCompletion *done);\nvoid ccomp_fail(VeltCompletion *done);\nvoid ccomp_late(VeltCompletion *done);\nvoid ccomp_now(int64_t n, VeltCompletion *done);\nvoid ccomp_twice(VeltCompletion *done);\nvoid ccomp_keep(VeltCompletion *done);\nvoid ccomp_probe(int64_t n, VeltCompletion *done);\nvoid ccomp_stale(void);\nvoid ccomp_asks(VeltCompletion *done);\nint32_t ccomp_asked_after(void);\n";
 
 /// A thread per call (`spawn`) completes it: twice its number, a string, bytes, a failure, or
 /// (`ccomp_late`) bytes after 0.3 s; `ccomp_now` completes its call before it returns, and
-/// `ccomp_twice` completes its call twice there.
+/// `ccomp_twice` completes its call twice there. `ccomp_keep` keeps its completion after it
+/// completed it, `ccomp_probe` completes its own call with its number unless C holds the same
+/// pointer from `ccomp_keep` (then it completes that with 99, as a stale second completion would
+/// complete another call), and `ccomp_stale` completes the kept one again. `ccomp_asks` completes
+/// its call with the table's version, whether velt.h matches it and `velt_cancelled` before (100,
+/// 10, 1), and `ccomp_asked_after` gives `velt_cancelled` after it completed.
 const SOURCE: &str = r#"#include "ccomp.h"
 #include <stdlib.h>
 #include <string.h>
@@ -115,6 +120,40 @@ void ccomp_twice(VeltCompletion *done) {
   velt_complete(done, &r);
   velt_complete(done, &r);
 }
+
+static VeltCompletion *kept;
+
+void ccomp_keep(VeltCompletion *done) {
+  int64_t r = 0;
+  kept = done;
+  velt_complete(done, &r);
+}
+
+void ccomp_probe(int64_t n, VeltCompletion *done) {
+  int64_t stale = 99;
+  if (done == kept) {
+    velt_complete(kept, &stale);
+    return;
+  }
+  velt_complete(done, &n);
+}
+
+void ccomp_stale(void) {
+  int64_t r = 99;
+  velt_complete(kept, &r);
+}
+
+static int32_t asked_after = -1;
+
+void ccomp_asks(VeltCompletion *done) {
+  const VeltCompletionFns *fns = velt_h_fns(done);
+  int64_t r = (int64_t)fns->version * 100 + (fns->version >= VELT_H_VERSION) * 10 +
+              velt_cancelled(done);
+  velt_complete(done, &r);
+  asked_after = velt_cancelled(done);
+}
+
+int32_t ccomp_asked_after(void) { return asked_after; }
 "#;
 
 const LIB: &str = r#"import { Completion } from "velt/ffi";
@@ -126,6 +165,11 @@ declare c("ccomp") async function ccomp_fail(done: Completion<i64>): void;
 declare c("ccomp") async function ccomp_late(done: Completion<u8[]>): void;
 declare c("ccomp") async function ccomp_now(n: i64, done: Completion<i64>): void;
 declare c("ccomp") async function ccomp_twice(done: Completion<i64>): void;
+declare c("ccomp") async function ccomp_keep(done: Completion<i64>): void;
+declare c("ccomp") async function ccomp_probe(n: i64, done: Completion<i64>): void;
+declare c("ccomp") function ccomp_stale(): void;
+declare c("ccomp") async function ccomp_asks(done: Completion<i64>): void;
+declare c("ccomp") function ccomp_asked_after(): i32;
 
 export async function run(): Promise<void> {
   // SAFETY: each C function completes its call once.
@@ -149,12 +193,35 @@ export async function run(): Promise<void> {
   const fast: Promise<u8[]> = Promise.resolve<u8[]>([9]);
   // SAFETY: as above.
   console.log(await Promise.race([fast, unsafe { ccomp_bytes() }]));
+  // SAFETY: C completes it once, inside the call.
+  console.log(await unsafe { ccomp_asks() });
+  // SAFETY: it reads a number C stored.
+  console.log(unsafe { ccomp_asked_after() });
 }
 
 /** A call C completes twice: the second completion stops the program. */
 export async function twice(): Promise<void> {
   // SAFETY: C completes it twice, inside the call; the program stops there.
   console.log(await unsafe { ccomp_twice() });
+}
+
+/**
+ * C keeps call 0's completion, 600 calls follow (each block reused about nine times), and none of
+ * them gets the kept pointer; then C completes the kept one again, which stops the program.
+ */
+export async function stale(): Promise<void> {
+  // SAFETY: C completes it once, and keeps it.
+  await unsafe { ccomp_keep() };
+  for (let i: i64 = 1; i <= 600; i++) {
+    // SAFETY: C completes it once (with 99 only if it holds the kept pointer).
+    const r = await unsafe { ccomp_probe(i) };
+    if (r != i) {
+      console.log(`call ${i} resolved with ${r}`);
+    }
+  }
+  console.log("600 calls");
+  // SAFETY: none: it completes call 0 again, which stops the program.
+  unsafe { ccomp_stale() };
 }
 
 async function report(): Promise<void> {
@@ -172,10 +239,11 @@ export function later(): void {
 const MAIN: &str = "import { run } from \"ccomp\";\n\nasync function main() {\n  await run();\n}\n";
 
 const TWICE: &str = "import { twice } from \"ccomp\";\n\nasync function main() {\n  console.log(\"before\");\n  await twice();\n}\n";
+const STALE: &str = "import { stale } from \"ccomp\";\n\nasync function main() {\n  await stale();\n}\n";
 const LATER: &str = "import { later } from \"ccomp\";\n\nfunction main() {\n  later();\n  console.log(\"main returns\");\n}\n";
 
 const EXPECTED: &str =
-    "42\n42\nhéllo from a C thread\nEIO: the device broke\n[ 1, 2, 3 ]\n[ 2, 4 ]\n[ 9 ]\n";
+    "42\n42\nhéllo from a C thread\nEIO: the device broke\n[ 1, 2, 3 ]\n[ 2, 4 ]\n[ 9 ]\n110\n1\n";
 
 /// `dir/ccomp`, its C library, and `dir/app` (`main`), which allows it.
 fn project(dir: &Path, header: &str) -> PathBuf {
@@ -200,6 +268,7 @@ fn project(dir: &Path, header: &str) -> PathBuf {
     std::fs::write(app.join("src/main.velt"), MAIN).unwrap();
     std::fs::write(app.join("src/twice.velt"), TWICE).unwrap();
     std::fs::write(app.join("src/later.velt"), LATER).unwrap();
+    std::fs::write(app.join("src/stale.velt"), STALE).unwrap();
     app
 }
 
@@ -295,6 +364,30 @@ fn a_second_completion_stops_the_program_naming_the_function() {
         "{}",
         text(&o)
     );
+}
+
+/// A completion C keeps after its call is over names no later call, however often its block was
+/// reused (65 * 2^19 calls on a 64-bit target), so completing it again stops the program instead
+/// of completing another call: the 520th call here had call 0's pointer when a pointer named
+/// the generation modulo 8.
+#[test]
+fn a_stale_completion_names_no_later_call() {
+    let Some(_zig) = zig_env::zig("build C sources that include velt.h") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = project(dir.path(), HEADER);
+    for args in [&["run", "src/stale.velt"][..], &["run", "--release", "src/stale.velt"][..]] {
+        let o = velt(&app, &home, args);
+        assert_eq!(o.status.code(), Some(101), "{args:?}: {}", text(&o));
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "600 calls\n", "{args:?}: {}", text(&o));
+        assert!(
+            text(&o).contains("velt_complete: a completion was completed again after its call was over"),
+            "{args:?}: {}",
+            text(&o)
+        );
+    }
 }
 
 #[test]
