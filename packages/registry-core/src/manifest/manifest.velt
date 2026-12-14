@@ -68,6 +68,9 @@ function nativeJson(native: NativeConfig): string {
     if (lib.defines.length > 0) {
       fields.push(`"defines":${stringMap(new Map<string, string>(lib.defines))}`);
     }
+    if (lib.includes.length > 0) {
+      fields.push(`"includes":${strings(lib.includes)}`);
+    }
     libraries.push(`${quote(name)}:{${fields.join(",")}}`);
   }
   const targets = native.targets.length > 0 ? `"targets":${strings(native.targets)},` : "";
