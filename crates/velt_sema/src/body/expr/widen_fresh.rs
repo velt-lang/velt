@@ -533,6 +533,12 @@ impl FnCx<'_, '_> {
         if f == exp || self.converts_to(f, exp) || self.widens_promise(f, exp) {
             return true;
         }
+        // A function that throws or rejects with less than the type allows converts through a
+        // wrapper; one that throws more into a type written without `throws` adds its errors to
+        // that type's sites, and the next check converts it (#4941).
+        if self.cx.fn_throws_differ(f, exp).is_some() {
+            return true;
+        }
         if depth > 8 {
             return false;
         }

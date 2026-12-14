@@ -1,0 +1,12 @@
+tuple caught tuple
+tuple value 8
+tuple var caught tuple var
+object var caught object var
+object value 7
+object lit caught object lit
+nested caught nested
+in tuple caught in tuple
+in tuple value v
+sync pair caught sync pair
+s
+sync object caught sync object
