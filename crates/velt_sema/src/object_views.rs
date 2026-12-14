@@ -8,7 +8,7 @@ use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
 use crate::frozen_reach::Reach;
-use crate::hir::{Expr, TyId, TyKind};
+use crate::hir::{DefId, Expr, LocalId, TyId, TyKind};
 use crate::object_copies::{each_body, holds_by, related, Copy, Frozen, Seen, Write};
 use crate::visit::{self, VisitMut};
 
@@ -366,6 +366,82 @@ fn checked_write(w: &Write) -> bool {
     w.dynamic || (w.checkable && w.ty.is_some())
 }
 
+/// `frozen` with `Object.freeze(x)` of an interface value `x` given as one record per type
+/// implementing the interface (or one extending it), seen as the interface: the objects `x` may
+/// be. Such a value carries no frozen mark, so any write reaching one of them is an error
+/// (`check_frozen`); an interface nothing implements freezes nothing. The writes followed are
+/// those of object types and through interfaces, which are all the writes of an object type or
+/// of a literal with methods (whose own type is hidden: its methods see `this` as the
+/// interface). A class's or a struct's own field writes are not followed, so freezing an
+/// interface one of them implements is refused here.
+fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
+    let mut out = vec![];
+    for f in frozen {
+        let TyKind::Dyn(i, _) = *cx.ty.kind(f.from) else {
+            out.push(f.clone());
+            continue;
+        };
+        // `Object.isFrozen` of a value of this interface, or of one related to it, answers
+        // `false` (`body::expr::object_frozen`): with no mark to read, it couldn't tell.
+        let asked = (cx.objects.is_frozen_types.clone().into_iter()).find(|&t| {
+            matches!(*cx.ty.kind(t), TyKind::Dyn(j, _)
+                if j == i || cx.iface_extends_def(j, i, 0) || cx.iface_extends_def(i, j, 0))
+        });
+        if let Some(t) = asked {
+            let (shown, asked) = (cx.display(f.to), cx.display(t));
+            cx.error(
+                Diagnostic::error(format!("`Object.freeze` of a `{shown}`, in a program that asks `Object.isFrozen` of a `{asked}`, is not supported yet"), f.span)
+                    .with_note("Velt keeps no frozen mark on an interface value, so `Object.isFrozen` can't tell a frozen one: freeze an object literal, `Object.freeze({ ... })`, or use a `Readonly<T>` type"),
+            );
+            continue;
+        }
+        let impls: Vec<(TyId, crate::hir::DefId)> =
+            cx.impls.iter().map(|m| (m.ty, m.iface)).collect();
+        let mut types: Vec<TyId> = vec![];
+        let mut unfollowed: Option<TyId> = None;
+        for (t, j) in impls {
+            if !(j == i || cx.iface_extends_def(j, i, 0)) || types.contains(&t) {
+                continue;
+            }
+            let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
+                continue;
+            };
+            // `body::expr::iface_object`'s hidden type of a literal with methods, `I literal` (a
+            // name no declared type has; a struct, or a class once its fields are written).
+            let literal = cx.adt(d).is_some_and(|a| a.name.ends_with(" literal"));
+            match cx.is_object_type(t) || literal {
+                true => types.push(t),
+                false => unfollowed = unfollowed.or(Some(t)),
+            }
+        }
+        if let Some(t) = unfollowed {
+            let (shown, by) = (cx.display(f.to), cx.display(t));
+            cx.error(
+                Diagnostic::error(format!("`Object.freeze` of a `{shown}` is not supported yet"), f.span)
+                    .with_note(format!("Node throws a `TypeError` when a frozen object's field is written, and Velt doesn't follow the writes of `{by}`, which implements `{shown}`: freeze an object literal, `Object.freeze({{ ... }})`, or use a `Readonly<T>` type")),
+            );
+            continue;
+        }
+        out.extend(types.into_iter().map(|t| Frozen {
+            from: t,
+            ..f.clone()
+        }));
+    }
+    out
+}
+
+/// Is local `l` of function `d` assigned after its declaration (or not known)?
+fn local_assigned(cx: &Ctx, d: DefId, l: LocalId) -> bool {
+    match &cx.defs[d.0 as usize] {
+        Some(crate::hir::Def::Fn(f)) => f
+            .body
+            .locals
+            .get(l.0 as usize)
+            .is_none_or(|x| x.mutable || x.boxed),
+        _ => true,
+    }
+}
+
 /// Frozen objects seen as a type whose fields can be written (`Copies::frozen`): an
 /// `Object.freeze` result where such a type is expected (`const d: Desc = Object.freeze({ ... })`),
 /// or `Object.freeze(x)` of a value made before. Node throws when a frozen object's field is
@@ -380,10 +456,24 @@ pub(crate) fn check_frozen(
     frozen: &[Frozen],
     seen: &[(TyId, Span, Seen)],
     writes: &[Write],
+    defines: &[(Span, DefId, LocalId)],
 ) {
     let mut found = vec![];
     let mut reach = Reach::default();
-    for f in frozen {
+    let frozen = implementations(cx, frozen);
+    for f in &frozen {
+        // The brands defined on the frozen local before the freeze, in its function, while the
+        // local is never assigned: they define the property of the object before Node freezes
+        // it (`const cell = { … }; Object.defineProperty(cell, KEY, …); Object.freeze(cell)`).
+        let before: Vec<Span> = match f.place {
+            Some((fd, l)) if !local_assigned(cx, fd, l) => (defines.iter())
+                .filter(|&&(s, d, x)| {
+                    d == fd && x == l && s.file == f.span.file && s.lo < f.span.lo
+                })
+                .map(|&(s, ..)| s)
+                .collect(),
+            _ => vec![],
+        };
         let names: Vec<String> = match cx.ty.kind(f.from).clone() {
             TyKind::Adt(d, _) => (cx.adt(d).into_iter())
                 .flat_map(|a| a.fields.iter().map(|x| x.name.clone()))
@@ -400,7 +490,8 @@ pub(crate) fn check_frozen(
         }
         let mut dynamic: Option<bool> = None;
         let mut hits = writes.iter().filter(|w| {
-            (w.name.is_empty() || names.contains(&w.name))
+            !before.contains(&w.span)
+                && (w.name.is_empty() || names.contains(&w.name))
                 && w.ty
                     .is_none_or(|t| related(cx, t, f.from) || related(cx, t, f.to))
                 && (!w.dynamic || *dynamic.get_or_insert_with(|| made_dynamic(cx, f, seen)))
