@@ -1,0 +1,116 @@
+// Arrays of functions where some throw: a plain `const` array of arrows throwing different
+// errors (its type throws their union), one whose first element never returns, such an array
+// passed for an `(() => number)[]` parameter written without `throws` (the parameter's type
+// takes what the elements throw), a fresh array of a named function and an arrow for a
+// parameter that allows more, and spread copies of an array, which convert each function as
+// one passed alone is (#4907). The Node twin is fn_array_throws.mjs.
+class Shape extends Error {}
+
+function sum(fns: (() => number)[]): number {
+  let s = 0;
+  for (const f of fns) {
+    s += f();
+  }
+  return s;
+}
+
+function sumWide(fns: (() => number throws Error)[]): number {
+  let s = 0;
+  for (const f of fns) {
+    s += f();
+  }
+  return s;
+}
+
+function sumAsync(fns: (() => Promise<number>)[]): Promise<number[]> {
+  return Promise.all(fns.map((f) => f()));
+}
+
+function bad(): number throws RangeError {
+  throw new RangeError("bad");
+}
+
+function kind(e: unknown): string {
+  return e instanceof RangeError ? "range" : e instanceof Shape ? "shape" : "error";
+}
+
+function plain() {
+  const fs = [() => 1, (): number => {
+    if (Number("2") == 2) throw new RangeError("two");
+    return 2;
+  }, (): number => {
+    if (Number("3") == 3) throw new Shape("three");
+    return 3;
+  }];
+  for (const f of fs) {
+    try {
+      console.log(f());
+    } catch (e) {
+      console.log("caught", kind(e), (e as Error).message);
+    }
+  }
+  const gs = [() => {
+    throw new RangeError("first");
+  }, () => 5];
+  console.log(gs[1]());
+  try {
+    gs[0]();
+  } catch (e) {
+    console.log("caught", kind(e), (e as Error).message);
+  }
+}
+
+function passed() {
+  const fs = [() => 5, (): number => {
+    if (Number("1") == 1) throw new RangeError("passed");
+    return 1;
+  }];
+  try {
+    console.log(sum(fs));
+  } catch (e) {
+    console.log("caught", kind(e), (e as Error).message);
+  }
+  console.log(sum([() => 1, () => 2]));
+}
+
+function widened() {
+  try {
+    console.log(sumWide([bad, () => 3]));
+  } catch (e) {
+    console.log("caught", kind(e), (e as Error).message);
+  }
+  const fs = [bad];
+  try {
+    console.log(sumWide([...fs]));
+  } catch (e) {
+    console.log("caught", kind(e), (e as Error).message);
+  }
+}
+
+async function spreadAsync() {
+  const fs = [async () => 5, async () => {
+    throw new RangeError("spread");
+  }];
+  try {
+    await sumAsync([...fs]);
+  } catch (e) {
+    console.log("caught", kind(e), (e as Error).message);
+  }
+  try {
+    await sumAsync([async () => 2, async () => {
+      throw new Error("literal");
+    }]);
+  } catch (e) {
+    console.log("caught", kind(e), (e as Error).message);
+  }
+  console.log(fs.length);
+}
+
+async function main() {
+  plain();
+  passed();
+  widened();
+  await spreadAsync();
+}
+
+main();
