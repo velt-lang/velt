@@ -82,13 +82,10 @@ impl Ctx<'_> {
         // A function type returning a generator, written without `throws`: what the call throws
         // (a generator function's defaults) goes to its call's site, the generator's errors to
         // the type's own (#4470).
-        let (have, call) = match self.call_var_site(to) {
-            Some(k) if e != self.ty.never => (re, Some((k, e))),
-            _ => (have, None),
+        let have = match self.seed_call_errors(from, to, e, se.is_some()) {
+            true => re,
+            false => have,
         };
-        if let Some((k, e)) = call {
-            self.seed_fn_sites(to, e, Some(k), Some(from));
-        }
         if let Some(have) = have {
             let site = self.target_site(to);
             // Stored into the site written for `to` (not one of the same shape, which a std

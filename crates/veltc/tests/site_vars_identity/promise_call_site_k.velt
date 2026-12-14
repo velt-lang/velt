@@ -1,0 +1,28 @@
+// A function type whose promise has a written error type, written without `throws`, keeps that
+// error type in its name with error-set variables, as without them.
+class E1 extends Error {
+  n: number = 4;
+}
+
+type Q = () => Promise<number, E1>;
+
+const g: Q = async () => {
+  throw new E1("y");
+};
+
+function mk(): { g: Q } | number {
+  return Math.random() > 2 ? 3 : { g: g };
+}
+
+async function main(): Promise<void> {
+  const o = mk();
+  if (typeof o != "number") {
+    try {
+      console.log(await o.g());
+    } catch (e) {
+      console.log("o");
+    }
+  }
+}
+
+await main();

@@ -95,10 +95,6 @@ const KNOWN: &[(&str, Kind)] = &[
         Kind::Vir("_V4read_T3f64"),
     ),
     (
-        "golden/lang/generator_default_throws_typed_value.velt",
-        Kind::Builds(true),
-    ),
-    (
         "golden/lang/generator_default_typed_value.velt",
         Kind::Rounds,
     ),
@@ -138,6 +134,9 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/std/http_server/handler_known_gap_store_by_key.velt",
         Kind::Rounds,
     ),
+    // An `as unknown as` function type whose calls throw through `any`: the solved sets
+    // don't hold, and the check with variables is checked again with them (#4856).
+    ("golden/lang/unknown_cast_fn_throws.velt", Kind::Rounds),
     ("golden/lang/generic_fn_values_instances.velt", Kind::Rounds),
 ];
 

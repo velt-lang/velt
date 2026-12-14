@@ -5,7 +5,7 @@ use velt_common::Span;
 
 use super::{call_site, is_call_site};
 use crate::ctx::Ctx;
-use crate::hir::TyId;
+use crate::hir::{TyId, TyKind};
 
 impl Ctx<'_> {
     /// Is `t` the type of a function type written without `throws` in this check (a site)?
@@ -32,5 +32,47 @@ impl Ctx<'_> {
             self.add_to_site(s, &members);
         }
         !matching.is_empty()
+    }
+
+    /// What a function of type `from` throws when called (`err`), stored into function type
+    /// `to`, which returns a promise or a generator (`rejects`): it goes to `to`'s call site, as
+    /// in a check with variables, where that is the call site's variable. Without variables
+    /// (`VELT_NO_SITE_VARS`, or checked again with the sets written in), the call site of the
+    /// site written for `to`, or with none known those of the sites `to` matches, so both checks
+    /// keep it out of what the promise rejects with. True when a call site took it.
+    pub(in crate::throws) fn seed_call_errors(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        err: TyId,
+        rejects: bool,
+    ) -> bool {
+        if err == self.ty.never {
+            return false;
+        }
+        if let Some(k) = self.call_var_site(to) {
+            self.seed_fn_sites(to, err, Some(k), Some(from));
+            return true;
+        }
+        let TyKind::FnPtr { throws, .. } = *self.ty.kind(to) else {
+            return false;
+        };
+        if !rejects || self.err_var(throws).is_some() {
+            return false;
+        }
+        match self.own_target_site(to) {
+            Some(s) => self.seed_fn_sites(to, err, Some(call_site(s)), Some(from)),
+            None => self.seed_fn_call_sites(to, err),
+        }
+    }
+
+    /// The current target site when it is the one written for `to` itself (not a promise's
+    /// within its type, as `target_site` also finds).
+    fn own_target_site(&self, to: TyId) -> Option<Span> {
+        let s = self.fn_sites.target?;
+        let to = self.site_core(to);
+        let mut here = self.fn_sites.by_file.get(&s.file).into_iter().flatten();
+        here.any(|&i| self.fn_sites.sites[i] == (s, to))
+            .then_some(s)
     }
 }
