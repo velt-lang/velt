@@ -375,13 +375,20 @@ package_tests! {
     sqlite_7 = "sqlite" in 7 of 8,
     #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
     sqlite_8 = "sqlite" in 8 of 8,
-    // Its files build and start the programs: many times as slow on Windows as elsewhere.
-    velt_cli_1 = "velt-cli" in 1 of 6,
-    velt_cli_2 = "velt-cli" in 2 of 6,
-    velt_cli_3 = "velt-cli" in 3 of 6,
-    velt_cli_4 = "velt-cli" in 4 of 6,
-    velt_cli_5 = "velt-cli" in 5 of 6,
-    velt_cli_6 = "velt-cli" in 6 of 6,
+    // Its files build and start the programs: many times as slow on Windows as elsewhere, where a
+    // part of six took more than the limit. Of twelve, each has at most one of the slow files.
+    velt_cli_1 = "velt-cli" in 1 of 12,
+    velt_cli_2 = "velt-cli" in 2 of 12,
+    velt_cli_3 = "velt-cli" in 3 of 12,
+    velt_cli_4 = "velt-cli" in 4 of 12,
+    velt_cli_5 = "velt-cli" in 5 of 12,
+    velt_cli_6 = "velt-cli" in 6 of 12,
+    velt_cli_7 = "velt-cli" in 7 of 12,
+    velt_cli_8 = "velt-cli" in 8 of 12,
+    velt_cli_9 = "velt-cli" in 9 of 12,
+    velt_cli_10 = "velt-cli" in 10 of 12,
+    velt_cli_11 = "velt-cli" in 11 of 12,
+    velt_cli_12 = "velt-cli" in 12 of 12,
     velt_launcher = "velt-launcher",
     vpm_1 = "vpm" in 1 of 4,
     vpm_2 = "vpm" in 2 of 4,
