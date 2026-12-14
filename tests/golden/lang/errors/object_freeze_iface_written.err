@@ -1,0 +1,5 @@
+object_freeze_iface_written.velt:49:16: error: `Object.freeze` of a `Counter`, in a program that assigns field `n`, is not supported yet
+object_freeze_iface_written.velt:53:12: error: `Object.freeze` of a `Ticker`, in a program that assigns field `ticks`, is not supported yet
+object_freeze_iface_written.velt:56:12: error: `Object.freeze` of a `Named` is not supported yet
+object_freeze_iface_written.velt:70:14: error: `Object.freeze` of a `Tag`, in a program that assigns field `[KEY]`, is not supported yet
+object_freeze_iface_written.velt:83:15: error: `Object.freeze` of a `Flag`, in a program that asks `Object.isFrozen` of a `Flag`, is not supported yet
