@@ -1,5 +1,6 @@
-// A handler that gives a number is still no `() => void | Promise<void>` (TypeScript refuses it
-// too): only one giving nothing becomes `undefined` (#4964, #4965).
+// A handler that gives a number is still no `() => void | Promise<void>`, and an arrow giving
+// nothing is still no `() => number | undefined` (TypeScript refuses both): only a result made of
+// `void`, `undefined` and `Promise<void>` takes an arrow giving nothing (#4964, #4965).
 type U = () => void | Promise<void>;
 function takeU(h: U): void {
   h();
@@ -7,3 +8,4 @@ function takeU(h: U): void {
 const five = () => 5;
 takeU(() => 5);
 takeU(five);
+const maybe: () => number | undefined = () => console.log("nothing");
