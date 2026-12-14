@@ -147,9 +147,9 @@ impl FnLower<'_, '_> {
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Use(q)))
     }
 
-    /// Does `velt_rt_fut_share` go to the executor's hub (sched_share.velt, #2854)? Only where the
-    /// executor is loaded: a program that runs nothing on it has none of its nodes, and every
-    /// promise it shares is the runtime's, for the runtime's hub.
+    /// Does the share of a promise go to the executor's hub (sched_share.velt, #2854)? Only where
+    /// the executor is loaded: a program that runs nothing on it has none of its nodes, and every
+    /// promise it shares goes to the off-task hub (share_off.velt).
     pub(super) fn sched_share_live(&self) -> bool {
         self.sched_hook_live(velt_common::std_hook!(sched_share))
     }
@@ -182,14 +182,13 @@ impl FnLower<'_, '_> {
         hooks::sched_block_on(self, poll, state, stay).emit(self);
     }
 
-    /// `spawn(f(...))` from an initial state: `velt_rt_spawn`'s arguments, then the result's
-    /// transfer glue when it has one (`velt_rt_spawn_transfer`'s eighth argument; the task may
-    /// finish on another worker than its joiner's, with promises it started still using the
-    /// result's objects there); its join handle, of promise type `ty`, owned by this expression
-    /// like the runtime's (`rt_value`): a use moves it and an unused one is dropped, where a
-    /// plain temporary would be shared at its use and never dropped itself. `rejects`: the
-    /// task's result is a `Result`, whose error keeps where it was thrown for the join, as a
-    /// started promise's (`_start_rejecting`).
+    /// `spawn(f(...))` from an initial state: seven arguments, then the result's transfer glue
+    /// when it has one (an eighth argument, else null; the task may finish on another worker than
+    /// its joiner's, with promises it started still using the result's objects there); its join
+    /// handle, of promise type `ty`, owned by this expression like the runtime's (`rt_value`): a
+    /// use moves it and an unused one is dropped, where a plain temporary would be shared at its
+    /// use and never dropped itself. `rejects`: the task's result is a `Result`, whose error keeps
+    /// where it was thrown for the join, as a started promise's (`schedStart` with `rejecting`).
     pub(super) fn sched_spawn(
         &mut self,
         args: Vec<Operand>,
@@ -226,7 +225,7 @@ impl FnLower<'_, '_> {
         self.owned_result(Some(d), ty)
     }
 
-    /// `spawn(p)` of a heap future `fut` (`velt_rt_spawn_fut`'s arguments): a task on this
+    /// `spawn(p)` of a heap future `fut` (`schedSpawnFut`'s arguments): a task on this
     /// thread polling it; its join handle, of promise type `ty`. `rejects`: as
     /// [`FnLower::sched_spawn`]'s.
     pub(super) fn sched_spawn_fut(
@@ -286,7 +285,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `velt_rt_fut_share`'s job (another holder of promise `f`, into `out`): the executor in
+    /// The share of a promise (another holder of promise `f`, into `out`): the executor in
     /// Velt's hub (sched_share.velt, #2854), or in a program that runs nothing on the executor the
     /// off-task hub (share_off.velt, #2196 J), with the result's size, `share` (a `SharePoll` glue
     /// or null) and `drop` (its drop glue or null).
@@ -315,41 +314,9 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(out))
     }
 
-    /// Runtime call `r` with `args` (result into `dest`) as the executor in Velt's hook, when it
-    /// has one; else `args` and `dest` back.
-    pub(super) fn sched_rt(
-        &mut self,
-        r: Rt,
-        args: Vec<Operand>,
-        dest: Option<Place>,
-    ) -> Result<(), (Vec<Operand>, Option<Place>)> {
-        if !matches!(
-            r,
-            Rt::FutBox
-                | Rt::FutStart
-                | Rt::FutStartRejecting
-                | Rt::FutDetach
-                | Rt::All
-                | Rt::AllWithDrop
-                | Rt::AllOrReject
-                | Rt::Race
-                | Rt::RaceOk
-                | Rt::FutTransfer
-                | Rt::FutId
-                | Rt::FutAlias
-                | Rt::FutViews
-                | Rt::FutsHandled
-                | Rt::FutPeek
-                | Rt::AwaitTick
-                | Rt::AwaitReady
-                | Rt::SpawnTarget
-                | Rt::Sleep
-                | Rt::YieldNowFut
-                | Rt::HostMain
-                | Rt::HostPromise
-        ) {
-            return Err((args, dest));
-        }
+    /// The executor's job `r` ([`Rt::is_sched`]) with `args` (result into `dest`), through its
+    /// hook.
+    pub(super) fn sched_rt(&mut self, r: Rt, args: Vec<Operand>, dest: Option<Place>) {
         // A program that runs nothing on the executor has no node of it to peek at, and its hooks
         // are neither loaded nor checked (#2880). Every promise there prints as pending: only a
         // holder awaited until it settled shows its result, and nothing is awaited without the
@@ -359,7 +326,7 @@ impl FnLower<'_, '_> {
             if let Some(d) = dest {
                 self.assign(d, Rvalue::Use(cint(0, Ty::U8)));
             }
-            return Ok(());
+            return;
         }
         // Likewise a promise's identity and its aliases: without the executor no holder of its
         // hub exists. A holder of the off-task hub has its original's identity (share_off.velt,
@@ -374,17 +341,17 @@ impl FnLower<'_, '_> {
                     if let Some(d) = dest {
                         self.assign(d, Rvalue::Use(v));
                     }
-                    return Ok(());
+                    return;
                 }
-                (Rt::FutAlias | Rt::FutViews, _) => return Ok(()),
+                (Rt::FutAlias | Rt::FutViews, _) => return,
                 _ => {}
             }
         }
-        let ret = r.sig().2;
+        let ret = r.ret();
         if matches!(r, Rt::FutStart | Rt::FutStartRejecting | Rt::FutDetach) {
             self.cx.sched_tasks = true;
         }
-        // What the runtime's function would have told await_order.rs by being declared (#3081).
+        // A job that observes `await` steps (await_order.rs, #3081).
         if let Some(s) = observer_of(r) {
             self.cx.sched_observers.insert(s);
         }
@@ -483,8 +450,8 @@ impl FnLower<'_, '_> {
                             .op(),
                     )
                 }
-                // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `velt_rt_all` has
-                // no result drop.
+                // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `Rt::All` has no
+                // result drop.
                 (
                     Rt::All | Rt::AllWithDrop | Rt::AllOrReject,
                     [futs, n, size, results, rest @ ..],
@@ -508,7 +475,7 @@ impl FnLower<'_, '_> {
                     Some(c.emit(self).op())
                 }
                 // `Promise.race` and `Promise.any` over an array (sched_race.velt `schedRace`),
-                // with the result's drop when lowering gave one (`velt_rt_race`'s has none).
+                // with the result's drop when lowering gave one (`Rt::Race`'s has none).
                 (Rt::Race | Rt::RaceOk, [futs, n, size, rest @ ..]) => {
                     let rdrop = match rest {
                         [d] => self.as_usize(d.clone()),
@@ -559,7 +526,6 @@ impl FnLower<'_, '_> {
         if let (Some(v), Some(d)) = (v, dest) {
             self.assign(d, Rvalue::Cast(v, ret));
         }
-        Ok(())
     }
 
     /// A call of extern `symbol` (one of [`EXTERNS`]) with `args`, of result type `ret`, as the
@@ -642,16 +608,17 @@ impl FnLower<'_, '_> {
     }
 }
 
-/// The runtime function (await_order.rs `OBSERVERS`) whose job the executor in Velt's hook for
-/// `r` does, when `r` is one that can make a task's await word non-0.
+/// The job of await_order.rs `OBSERVERS` that `r` is, when it can make a task's await word
+/// non-0.
 fn observer_of(r: Rt) -> Option<&'static str> {
+    use super::async_fn::await_order as order;
     Some(match r {
-        Rt::FutStart => "velt_rt_fut_start",
-        Rt::FutStartRejecting => "velt_rt_fut_start_rejecting",
-        Rt::FutDetach => "velt_rt_fut_detach",
-        Rt::Race => "velt_rt_race",
-        Rt::RaceOk => "velt_rt_race_ok",
-        Rt::AllOrReject => "velt_rt_all_or_reject",
+        Rt::FutStart => order::START,
+        Rt::FutStartRejecting => order::START_REJECTING,
+        Rt::FutDetach => order::DETACH,
+        Rt::Race => order::RACE,
+        Rt::RaceOk => order::RACE_OK,
+        Rt::AllOrReject => order::ALL_OR_REJECT,
         _ => return None,
     })
 }

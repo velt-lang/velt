@@ -478,10 +478,6 @@ impl<'h> Cx<'h> {
     /// task, entry.rs).
     pub(super) fn reaches_tasks(&self) -> bool {
         self.sched_tasks
-            || self
-                .extern_map
-                .keys()
-                .any(|s| s.starts_with("velt_rt_fut_start") || s.starts_with("velt_rt_spawn"))
     }
 
     /// [`func_for`](Self::func_for), called directly from code that is `checked` or not.

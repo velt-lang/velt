@@ -7,23 +7,6 @@
 
 use velt_vir::vir::Program;
 
-/// The groups (`velt_rt_<group>_…`) of lowering's async markers (velt_vir `lower/rt.rs`), which
-/// the executor's hooks replace: futures, tasks, `Promise.all` and `race`, `await`, sleeps and
-/// yields, none of which touches anything outside the program. No runtime defines a function any
-/// more (#2196), so any other `velt_rt_` name counts as outside.
-const PURE_RUNTIME: &[&str] = &[
-    "all",
-    "await",
-    "block",
-    "fut",
-    "futs",
-    "race",
-    "sleep",
-    "spawn",
-    "unhandled",
-    "yield",
-];
-
 /// C library functions std calls that touch only the program's memory or this thread's error
 /// slot: allocation, the memory and string helpers, and `errno` (macOS's `__error`, glibc's
 /// `__errno_location`, the CRT's `_errno`; Win32's `GetLastError` and `SetLastError`, Winsock's),
@@ -376,11 +359,8 @@ fn reason(symbol: &str) -> Option<String> {
         }
         return Some(format!("a C function `{symbol}`"));
     };
-    if let Some(runtime) = rest.strip_prefix("rt_") {
-        let group = runtime.split('_').next().unwrap_or("");
-        if PURE_RUNTIME.contains(&group) {
-            return None;
-        }
+    // No runtime defines a function any more (#2196): a `velt_rt_` name counts as outside.
+    if rest.starts_with("rt_") {
         return Some(format!("a runtime function `{symbol}`"));
     }
     // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which grows.
@@ -658,6 +638,8 @@ mod tests {
             "velt_rt_fs_open_read",
             "velt_rt_json_parse",
             "velt_rt_newthing_x",
+            "velt_rt_fut_start",
+            "velt_rt_spawn",
         ] {
             assert_eq!(outside(gone), format!("a runtime function `{gone}`"));
         }
@@ -667,9 +649,6 @@ mod tests {
         );
         for inside in [
             "velt_sched_timer_new",
-            "velt_rt_fut_start",
-            "velt_rt_spawn",
-            "velt_rt_await_tick",
             "velt_heap_alloc",
             "velt_heap_realloc",
             "velt_heap_free",

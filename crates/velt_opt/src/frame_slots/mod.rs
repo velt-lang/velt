@@ -18,7 +18,7 @@
 //! - a pointer to a part of the frame (`q = &(*state).f`) is followed only when `q` is assigned
 //!   once and only dereferenced; if it is passed to a call or a memory copy, the part it
 //!   points to is *exposed* and none of its slots is promoted (the callee may keep the pointer,
-//!   like `velt_rt_all`'s result buffer); any other use of such an address leaves the function
+//!   like `schedAll`'s result buffer); any other use of such an address leaves the function
 //!   alone. Pointers stored in the frame were built by (b) in this same function, so every
 //!   part they point to is exposed as well.
 //!
@@ -41,7 +41,7 @@
 //! param is marked `noalias`. Nothing else can then hold a pointer into the frame: this
 //! function never handed one out, in this poll or an earlier one, and the caller hands the
 //! frame over exclusively. Poll functions that pass a part of the frame on (a child's
-//! `$poll`, `velt_rt_all`'s result buffer) do not get it: the callee may keep that pointer
+//! `$poll`, `schedAll`'s result buffer) do not get it: the callee may keep that pointer
 //! and use it during a later poll, through code that does not receive the frame (the same
 //! reason Rust emits no `noalias` for `Pin<&mut Self>` of a generator). Nor does a generator's
 //! resume function: its frame lives in the `Generator` object, which the body can reach

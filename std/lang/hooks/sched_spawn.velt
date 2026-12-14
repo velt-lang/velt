@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): `spawn` under the executor in Velt (sched.velt, #2649):
-// `velt_rt_spawn`'s and `velt_rt_spawn_fut`'s jobs. On a worker the task is made on its block and
+// `schedSpawn` and `schedSpawnFut`. On a worker the task is made on its block and
 // queued there; on the program's thread before the executor started, `exec` starts it first; on
 // a thread that isn't the program's (a C library's, calling an exported function), the task goes
 // to worker 0 through its inbox (sched_foreign.velt, #3085).
