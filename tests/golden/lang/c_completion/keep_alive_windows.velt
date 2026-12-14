@@ -19,12 +19,16 @@ declare c("c") async function _beginthread(
   done: Completion<u8[]>,
 ): void;
 
+// Static data: the thread frees no block of Velt's after it completed the call (the program
+// ends then, and the leak check would count it).
+const FOUR_TWO: u8[] = [4, 2];
+
 function later(arg: Ptr<void> | null): void {
   // SAFETY: the C library's clock, read until it moved on.
   const start = unsafe { clock() };
   // SAFETY: as above.
   while (unsafe { clock() } - start < 300) {}
-  native.completeBytes(native.doneOf(arg), [4, 2], 2);
+  native.completeBytes(native.doneOf(arg), FOUR_TWO, 2);
 }
 
 function main() {

@@ -108,18 +108,22 @@ function cText(s: string): Ptr<void> {
 export function fail(done: Ptr<Done>, code: string, message: string): void {
   const c = cText(code);
   const m = cText(message);
-  // SAFETY: both NUL-terminated blocks outlive the call, which copies them; the length leaves out
-  // the NUL.
+  const len = byteLength(message);
+  // SAFETY: both NUL-terminated blocks outlive the call, which copies them.
   unsafe {
-    fns(done).fail(
-      done,
-      Ptr.cast<u8, void>(c),
-      Ptr.cast<u8, void>(m),
-      CString.bytesOf(new CString(message)).length as usize - 1,
-    );
+    fns(done).fail(done, Ptr.cast<u8, void>(c), Ptr.cast<u8, void>(m), len);
     free(c);
     free(m);
   }
+}
+
+/**
+ * The UTF-8 length of `s`. A function of its own, so the blocks it makes are freed before the
+ * caller completes the call: a completion may let the program end, and a block of Velt's freed
+ * after that (C's thread still running) counts as leaked.
+ */
+function byteLength(s: string): usize {
+  return CString.bytesOf(new CString(s)).length as usize - 1;
 }
 
 /** `velt_cancelled(done)`. */

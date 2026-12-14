@@ -687,6 +687,9 @@ that rejects with an `IoError`. Calls are `unsafe`.
   library's pool does. A task that goes away first (cancelled: an HTTP request whose client
   left) leaves the call: `velt_cancelled` then says so, and the result that comes later is
   dropped (an owned block freed). A `Promise.race` loser still runs, as any started promise does.
+  The last completion may let the program end at once, so native code written in Velt (a
+  function on C's thread, as the goldens' `_native.velt` is) frees its blocks before it
+  completes: one freed afterwards is freed after the leak check's count (`check: no leaks`).
 - **velt.h's functions are inline**, calls through a table the completion points at (as JNI's
   `env` or N-API's): a library linked as a DLL (every Windows build) or loaded by `velt dev`
   reaches them as a static one does, with no symbol to resolve. The table is versioned: its first
