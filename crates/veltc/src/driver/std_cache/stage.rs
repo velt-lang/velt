@@ -48,6 +48,7 @@ pub(in crate::driver) fn optimize(
             optimize_serving(sess, opts, program, &served.symbols())?;
             served.take_out(program);
             sess.std_objects = served.linked(program);
+            super::personality::add(&mut sess.std_objects, program, opts, &cg, &place);
             Ok(())
         }
         Use::Release => {
@@ -65,6 +66,7 @@ pub(in crate::driver) fn optimize(
                         );
                     }
                     sess.std_objects = linked.objects;
+                    super::personality::add(&mut sess.std_objects, program, opts, &cg, &place);
                 }
                 Err(why) => {
                     place.clear();

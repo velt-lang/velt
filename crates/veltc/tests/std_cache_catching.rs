@@ -5,7 +5,7 @@
 //! catches (veltc `std_cache::compile::as_if_catching`). Before, `pushLong` and
 //! `pushLongNegative` (std/lang/number/integer) got a pad in one kind of program only, under
 //! one key: a program that catches could be served the object without it, and one that doesn't
-//! could link an object naming a personality nothing defined.
+//! could link an object naming a personality nothing defined. Both programs link and run.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -78,6 +78,19 @@ fn a_std_object_is_the_same_from_a_program_that_catches_and_one_that_does_not() 
             .filter(|(p, _)| p.components().any(|c| c.as_os_str() == "stdfn"))
             .collect::<BTreeMap<_, _>>();
         assert!(!stdfn.is_empty(), "{name}: no std objects stored");
+        // It links (a program without pads gets the personality its objects name from an
+        // object of its own: veltc `std_cache::personality`) and runs.
+        let exe = dir
+            .join(name)
+            .with_extension(std::env::consts::EXE_EXTENSION);
+        let run = crate::no_window::command(&exe).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "123456789 -987654321 42\n",
+            "{name}: exit {:?}: {}",
+            run.status.code(),
+            String::from_utf8_lossy(&run.stderr)
+        );
         stdfn
     };
     let catches = objects("catches", CATCHES);

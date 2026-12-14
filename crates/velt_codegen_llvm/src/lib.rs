@@ -99,15 +99,28 @@ pub fn emit_object_timed(
 
 /// [`emit_object`] for an object of std code that the std cache serves to release builds
 /// (`program` imports `velt_main`; veltc `std_cache`): it declares the exceptions' personality,
-/// which the unit of the program that defines `velt_main` defines, where [`emit_object`] gives
-/// such an object a copy of its own (`linkonce_odr`). Each copy a compact-unwind entry names is a
-/// personality to Apple's lld, which takes three (#4905). An object for a debug build keeps its
+/// which the unit of the program that defines `velt_main` defines where the program has pads,
+/// else [`emit_personality_object`]'s object, where [`emit_object`] gives such an object a copy
+/// of its own (`linkonce_odr`). Each copy a compact-unwind entry names is a personality to
+/// Apple's lld, which takes three (#4905). An object for a debug build keeps its
 /// copy: that program's personality is Cranelift's, for LSDAs of another form.
 pub fn emit_served_object(
     program: &vir::Program,
     opts: &CodegenOptions,
 ) -> Result<Vec<u8>, String> {
     emit_object_cached(program, opts, &mut vec![], None, true).map(|(obj, _)| obj)
+}
+
+/// An object that defines the exceptions' personality alone, for a release build whose own code
+/// has no pads but whose link takes std cache objects that name it ([`emit_served_object`]'s,
+/// which declare it; veltc `std_cache::personality`). `Ok(None)` on targets without it (Windows
+/// and WebAssembly).
+pub fn emit_personality_object(opts: &CodegenOptions) -> Result<Option<Vec<u8>>, String> {
+    let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    let Some(ir) = eh::personality_module(&triple) else {
+        return Ok(None);
+    };
+    clang::compile_cached(ir, &triple, true, None).map(|(obj, _)| Some(obj))
 }
 
 /// [`emit_object_timed`], taking the object from `cache` when clang compiled the same IR before;

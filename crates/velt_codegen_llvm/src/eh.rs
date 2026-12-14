@@ -214,8 +214,8 @@ pub(crate) enum Personality {
     /// each (`linkonce_odr`), the assembler wrote a compact-unwind entry's personality as a
     /// relocation to the unit's own copy, and Apple's lld counted each copy as a personality, of
     /// which the format holds three (#4905). So do the std cache's objects for release builds
-    /// ([`crate::emit_served_object`]), for which the unit of `velt_main` of a program that
-    /// imports functions defines it, pads or not ([`definitions`]).
+    /// ([`crate::emit_served_object`]): the unit of `velt_main` defines it where the program has
+    /// pads, else the link adds [`crate::emit_personality_object`]'s object.
     Declare,
     /// A copy of its own (`linkonce_odr`), in another object that only imports `velt_main`: a
     /// prebuilt std object (velt_common `std_hooks/prebuilt.rs`), linked into programs that may
@@ -245,13 +245,9 @@ pub(crate) fn definitions(
     let catches = catching == Catching::Itanium;
     // The personality, where a frame names it: `velt_eh_try`'s, or a cleanup pad's (a program
     // with pads declares `velt_eh_resume`).
-    // The unit of `velt_main` also defines it where nothing in the program names it, when the
-    // program links objects of std functions it imports (the std cache's): those declare it,
-    // and their key doesn't say whether they were compiled with pads. One function's code with
-    // one key gets a pad that only resumes where its program has `velt_eh_resume` (#4951).
-    let imports = personality == Personality::Define
-        && (program.funcs.iter()).any(|f| f.linkage == vir::Linkage::Import);
-    if catches && (calls(eh::is_try) || calls(eh::is_resume) || imports) {
+    // A program without pads whose link takes std cache objects that name it gets it from an
+    // object of its own ([`crate::emit_personality_object`]).
+    if catches && (calls(eh::is_try) || calls(eh::is_resume)) {
         let ir = fill(ITANIUM_PERSONALITY);
         match personality {
             Personality::Copy => out.push_str(&ir),
@@ -284,6 +280,20 @@ pub(crate) fn definitions(
         );
     }
     out
+}
+
+/// A module that defines the personality alone (`define hidden`) for `target`, or `None` where
+/// the target has none ([`Catching::Itanium`] only).
+pub(crate) fn personality_module(target: &Target) -> Option<String> {
+    if Catching::of_triple(&target.triple) != Catching::Itanium {
+        return None;
+    }
+    let ir = fill(ITANIUM_PERSONALITY).replacen("define linkonce_odr hidden", "define hidden", 1);
+    Some(format!(
+        "target triple = \"{}\"\n\n{ir}\nattributes {FN_ATTRS} = {{ {} }}\n",
+        target.triple,
+        target.function_attributes().join(" ")
+    ))
 }
 
 /// `ir` with its placeholders filled in.

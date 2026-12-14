@@ -25,6 +25,7 @@
 mod compile;
 mod key;
 mod no_inline;
+mod personality;
 pub(crate) mod prebuilt;
 mod prebuilt_object;
 mod select;
