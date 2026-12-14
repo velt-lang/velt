@@ -3,6 +3,7 @@
 //! object for an async method, whose promise keeps it), and the arguments converted from the
 //! `any[]` a slot receives (`any_params`).
 
+use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, DynMember, Nothing, PassMode, TyId, TyKind};
 
 use super::{cint, FnLower};
@@ -11,6 +12,10 @@ use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 /// How deeply the result of a member called from glue may nest types when that is deeper than
 /// its receiver's type ([`FnLower::grows_past_bound`]).
 const MAX_GLUE_DEPTH: u32 = 16;
+
+/// How deeply [`FnLower::type_depth`] counts: far enough past [`MAX_GLUE_DEPTH`] that a
+/// receiver past the bound still compares with its result, however much a call nests.
+const DEPTH_CAP: u32 = 8 * MAX_GLUE_DEPTH;
 
 /// A method or getter ready to call (only a `Proxy` method throws: proxy_throws.rs).
 pub(super) struct Ready {
@@ -66,17 +71,24 @@ impl FnLower<'_, '_> {
     }
 
     /// Does a member of a value of type `recv` that returns `ret` grow its receiver's type past
-    /// [`MAX_GLUE_DEPTH`]: is `ret` deeper than `recv`, past the bound, and made again of a class
-    /// or object type `recv` is made of? Its result goes back as an `any`, whose glue is made for
-    /// its type, whose members' glue is made for theirs: a method of `Box<T>` returning a
-    /// `Box<{ value: T }>` (or two classes returning each other at a deeper argument) would ask
-    /// for ever deeper types, and lowering never finished (#4906). Such a member is not called
-    /// from glue past the bound (`ST_UNSUPPORTED`). A result deep once (a plain class's method
-    /// returning `number[][]…`) makes its glue and stops: it is called.
+    /// [`MAX_GLUE_DEPTH`]: is `ret` deeper than `recv`, and either past the bound and made again
+    /// of a class or object type `recv` is made of, or deeper than a receiver already past it?
+    /// Its result goes back as an `any`, whose glue is made for its type, whose members' glue is
+    /// made for theirs: a method of `Box<T>` returning a `Box<{ value: T }>`, or two classes
+    /// returning each other at a deeper argument (`Ping<T>`'s `pong` returning a `Pong<T[]>`,
+    /// made of no class `recv` is), would ask for ever deeper types, and lowering never finished
+    /// (#4906). Such a member is not called from glue past the bound (`ST_UNSUPPORTED`). A
+    /// result deep once (a plain class's method returning `number[][]…`), or as deep as its
+    /// receiver, makes its glue and stops: it is called.
     fn grows_past_bound(&self, recv: TyId, ret: TyId) -> bool {
-        let deep = self.type_depth(ret, 0);
-        if deep <= MAX_GLUE_DEPTH || deep <= self.type_depth(recv, 0) {
+        let mut memo = FxHashMap::default();
+        let deep = self.type_depth(ret, &mut memo);
+        let from = self.type_depth(recv, &mut memo);
+        if deep <= MAX_GLUE_DEPTH || deep <= from {
             return false;
+        }
+        if from > MAX_GLUE_DEPTH {
+            return true;
         }
         let mut own = vec![];
         self.adt_defs(recv, 0, &mut |d| own.push(d));
@@ -109,19 +121,22 @@ impl FnLower<'_, '_> {
     }
 
     /// How deeply `t` nests types (through type arguments, elements and payloads), counted up
-    /// to one past [`MAX_GLUE_DEPTH`].
-    fn type_depth(&self, t: TyId, d: u32) -> u32 {
-        if d > MAX_GLUE_DEPTH {
-            return d;
+    /// to one past [`DEPTH_CAP`]. Each type is measured once (`memo`): a type made of the same
+    /// part twice (`Map<K, K>`) would double the walk at each level.
+    fn type_depth(&self, t: TyId, memo: &mut FxHashMap<TyId, u32>) -> u32 {
+        if let Some(&h) = memo.get(&t) {
+            return h;
         }
-        let mut most = d;
+        let mut h = 0;
         for p in self.type_parts(t) {
-            most = most.max(self.type_depth(p, d + 1));
-            if most > MAX_GLUE_DEPTH {
+            h = h.max(1 + self.type_depth(p, memo));
+            if h > DEPTH_CAP {
                 break;
             }
         }
-        most
+        let h = h.min(DEPTH_CAP + 1);
+        memo.insert(t, h);
+        h
     }
 
     /// `this` for a method called on the value of type `ty` an `any`'s `data` holds.
