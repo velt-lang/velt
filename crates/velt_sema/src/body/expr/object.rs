@@ -421,7 +421,7 @@ impl FnCx<'_, '_> {
         // `struct_name` reported why the name is no struct: the literal form is not the problem.
         let Some((d, slots)) = found else {
             self.props(props).iter().for_each(|(n, v)| {
-                self.prop_value(n, *v, None);
+                self.prop_value(n, *v, None, true);
             });
             return self.error_expr(span);
         };
@@ -625,7 +625,7 @@ impl FnCx<'_, '_> {
                 }
                 if crate::collect::exports::def_member_maybe_dropped(self.cx, d, &pname.name) {
                     // The parser may have dropped its declaration (`Ctx::recovered`).
-                    self.prop_value(pname, *value, None);
+                    self.prop_value(pname, *value, None, true);
                     continue;
                 }
                 self.cx.error(
@@ -640,7 +640,7 @@ impl FnCx<'_, '_> {
                         "objects have a fixed shape; use a `Map<string, V>` for dynamic keys",
                     ),
                 );
-                self.prop_value(pname, *value, None);
+                self.prop_value(pname, *value, None, true);
                 continue;
             };
             self.check_private(fields[i].private_to, &pname.name, pname.span);
