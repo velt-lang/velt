@@ -1,0 +1,51 @@
+// `Object.assign(f, ...sources)` onto a function value (#2554, sigx's compound.ts): Node adds the
+// sources' own properties to the function and returns the function itself. Velt keeps them in
+// the function's property table (std/lang/hooks/fn_props.velt), and a cast to a type with the
+// keys reads them back from it.
+type Factory = (props: { n: number }) => string;
+
+function compound<TMain extends Factory, TSub extends Record<string, Factory>>(
+  main: TMain,
+  sub: TSub,
+): TMain & TSub {
+  return Object.assign(main, sub) as TMain & TSub;
+}
+
+const Parent: Factory = (p) => "parent " + p.n;
+const Child: Factory = (p) => "child " + p.n;
+const Title: Factory = (p) => "title " + p.n;
+
+// A type parameter bounded by a record, as sigx's `compound`.
+const Menu = compound(Parent, { Item: Child, Title });
+console.log(Menu({ n: 1 }));
+console.log(Menu.Item({ n: 2 }), Menu.Title({ n: 3 }));
+const held: any = Parent;
+console.log(typeof held.Item, "Title" in held, "Other" in held);
+
+// An object literal source onto a function value: the result is the function.
+const Card: Factory = (p) => "card " + p.n;
+const back = Object.assign(Card, { Body: Child, size: 2 });
+console.log(back({ n: 4 }));
+const cardAny: any = Card;
+console.log(cardAny.size, cardAny.Body({ n: 5 }));
+
+// An optional field is copied while present; a later source replaces an earlier key.
+interface Extra {
+  label?: string;
+  size: number;
+}
+const none: Extra = { size: 7 };
+const some: Extra = { label: "hi", size: 8 };
+const Box: Factory = (p) => "box " + p.n;
+Object.assign(Box, none);
+const boxAny: any = Box;
+console.log("label" in boxAny, boxAny.size);
+Object.assign(Box, some);
+console.log(boxAny.label, boxAny.size);
+
+// A record source.
+const parts: Record<string, Factory> = { Head: Title, Foot: Child };
+const Page: Factory = (p) => "page " + p.n;
+Object.assign(Page, parts);
+const pageAny: any = Page;
+console.log(pageAny.Head({ n: 6 }), pageAny.Foot({ n: 7 }));

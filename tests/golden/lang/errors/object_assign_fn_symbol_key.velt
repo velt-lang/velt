@@ -1,0 +1,10 @@
+// `Object.assign` onto a function adds the sources' string keys to its property table (#2554);
+// a symbol-keyed property of a source is not supported there yet, where Node would add it too.
+const TAG = Symbol("tag");
+type Tagged = { [TAG]: number; size: number };
+
+const f = (n: number): number => n + 1;
+const src: Tagged = { [TAG]: 1, size: 2 };
+Object.assign(f, src);
+const held: any = f;
+console.log(held.size);

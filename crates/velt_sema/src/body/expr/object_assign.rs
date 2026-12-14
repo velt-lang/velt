@@ -2,7 +2,7 @@
 //! the target in order, through its setters (synthesized assignments `target.k = source.k`, so
 //! the usual checks apply), and the target itself as the result. A record target takes any keys
 //! (a record source through `[RECORD_EXTEND]`); an object or class target only the fields its type
-//! declares, since Velt objects can't gain fields. A variable or field path target is written in
+//! declares, since Velt objects can't gain fields; a function any key (object_assign_fn.rs). A variable or field path target is written in
 //! place and is the result itself; an optional source field is copied only while present.
 
 use velt_common::{Diagnostic, Span};
@@ -137,7 +137,9 @@ impl FnCx<'_, '_> {
         let record_defined_only = self
             .record_args(tty)
             .is_some_and(|(_, v)| !self.cx.ty.nothing_of(v).is_some_and(|n| n.has_undefined()));
-        let fields = match record {
+        // A function takes any key, written through `any` (object_assign_fn.rs).
+        let fn_target = !record && self.fn_assign_target(tty);
+        let fields = match record || fn_target {
             true => None,
             false => match self.assign_target_fields(tty, target.span) {
                 Some(f) => Some(f),
@@ -153,12 +155,13 @@ impl FnCx<'_, '_> {
         // A variable, field path or element is written in place (each index evaluated once):
         // a temporary would be a copy of an object stored inline (one of numbers and booleans
         // only), and the writes would miss it.
-        let in_place = (!record && is_place(target) && reads_place(&t))
+        let in_place = (!record && !fn_target && is_place(target) && reads_place(&t))
             .then(|| self.place_once(target, span, &mut lets));
         let t_read = match in_place {
             Some(_) => t,
             None => self.named_temp(&tname, t, &mut lets),
         };
+        let any_name = fn_target.then(|| self.fn_assign_any(&tname, span, &mut lets));
         let exp = record.then_some(tty);
         let checked: Vec<hir::Expr> = (sources.iter())
             .map(|src| self.expr(src, exp, Want::Borrow))
@@ -206,6 +209,9 @@ impl FnCx<'_, '_> {
             } else if record && self.record_args(sty).is_some() {
                 let s = self.coerce(s, tty);
                 SourceCopy::Record(self.named_temp(&sname, s, &mut lets))
+            } else if fn_target && self.fn_assign_entries_source(sty) {
+                self.named_temp(&sname, s, &mut lets);
+                SourceCopy::Entries
             } else {
                 let Some(keys) = self.assign_source_keys(sty, src.span) else {
                     continue;
@@ -230,9 +236,24 @@ impl FnCx<'_, '_> {
                     });
                     continue;
                 }
+                SourceCopy::Entries => {
+                    let any = any_name
+                        .as_deref()
+                        .expect("ICE: a function target held as any");
+                    self.fn_assign_entries(any, &sname, span, &mut lets);
+                    continue;
+                }
                 SourceCopy::Keys(keys) => keys,
             };
             for (key, optional) in keys {
+                if fn_target && crate::property_order::symbol_key(&key).is_some() {
+                    let key = self.cx.shown_name(&key);
+                    self.cx.err(
+                        format!("`Object.assign` of the symbol-keyed `{key}` onto a function is not supported yet"),
+                        src.span,
+                    );
+                    continue;
+                }
                 if let Some(fields) = &fields {
                     if !fields.contains(&key) {
                         let tn = self.cx.display(tty);
@@ -267,9 +288,10 @@ impl FnCx<'_, '_> {
                     },
                     span,
                 );
-                let target_read = match &in_place {
-                    Some(e) => e.clone(),
-                    None => read(&tname),
+                let target_read = match (&in_place, &any_name) {
+                    (Some(e), _) => e.clone(),
+                    (None, Some(any)) => read(any),
+                    (None, None) => read(&tname),
                 };
                 let place = match record {
                     true => ast::ExprKind::Index {
@@ -309,9 +331,11 @@ impl FnCx<'_, '_> {
                     },
                     span,
                 );
-                let defined_only = match record {
-                    true => record_defined_only,
-                    false => !self.slot_takes_undefined(tty, &key),
+                let defined_only = match (record, fn_target) {
+                    (true, _) => record_defined_only,
+                    // A property added through `any` holds any value.
+                    (false, true) => false,
+                    (false, false) => !self.slot_takes_undefined(tty, &key),
                 };
                 let cond = match defined_only {
                     false => present,
@@ -728,4 +752,6 @@ enum SourceCopy {
     Record(hir::Expr),
     /// The own keys it gives (`assign_source_keys`).
     Keys(Vec<(String, bool)>),
+    /// A record (or a type parameter bounded by one) onto a function: its entries.
+    Entries,
 }
