@@ -19,6 +19,8 @@ use crate::native::{
     c_library_files, c_library_name, CLibraryFiles, NativeLib, NativeMeta, NativeOrigin, META_FILE,
 };
 
+mod apple_sdk;
+
 /// What every source is compiled with. A change here rebuilds every library ([`key`]).
 ///
 /// One build serves debug and release programs alike, so it is optimized. `-fPIC` because it goes
@@ -176,6 +178,13 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
                 add(link.as_bytes());
             }
         }
+        if apple_sdk::needed(req.target, &config, &links) {
+            let name = &req.manifest.package.name;
+            let sdk = apple_sdk::find()
+                .map_err(|e| format!("package `{name}`, C library `{lib}`: {e}"))?;
+            add(b"sdk");
+            add(apple_sdk::version(&sdk).as_bytes());
+        }
     }
     for file in native_files(req.root)? {
         add(file.as_bytes());
@@ -253,7 +262,12 @@ fn build_library(
             return Err(format!("source `{source}` is not in the package"));
         }
     }
-    compile_all(req.root, config, tool, &objects)?;
+    let links = library.links_for(req.target);
+    let sdk = match apple_sdk::needed(req.target, config, &links) {
+        true => Some(apple_sdk::find()?),
+        false => None,
+    };
+    compile_all(req.root, config, (tool, sdk.as_deref()), &objects)?;
     let names: Vec<String> = (0..config.sources.len()).map(object_name).collect();
     let files = c_library_files(&req.manifest.package.name, lib, req.target);
     mkdir(&bundle.join("shared"))?;
@@ -268,7 +282,6 @@ fn build_library(
         args.extend(names.iter().cloned());
         tool.run(&objects, &args)?;
     }
-    let links = library.links_for(req.target);
     let lib_links = (lib, links.as_slice());
     link_shared(req, lib_links, &files, &names, tool, bundle, &objects)?;
     std::fs::remove_dir_all(bundle.join("objects"))
@@ -294,9 +307,11 @@ fn absolute(path: &Path) -> Result<String, String> {
 fn compile_all(
     root: &Path,
     config: &CLibraryConfig,
-    tool: &Tool,
+    (tool, sdk): (&Tool, Option<&Path>),
     objects: &Path,
 ) -> Result<(), String> {
+    let sdk_arg = sdk.map(absolute).transpose()?;
+    let sdk_arg = sdk_arg.as_deref();
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let jobs = cores.clamp(1, MAX_JOBS);
     let sources: Vec<(usize, &String)> = config.sources.iter().enumerate().collect();
@@ -308,8 +323,9 @@ fn compile_all(
                     scope.spawn(move || {
                         let object = absolute(&objects.join(object_name(*n)))?;
                         let deps = objects.join(format!("{n}.d"));
-                        let args =
-                            compile_args(tool.target, config, source, &object, &absolute(&deps)?);
+                        let deps_arg = absolute(&deps)?;
+                        let lib = (config, sdk_arg);
+                        let args = compile_args(tool.target, lib, source, &object, &deps_arg);
                         tool.run(root, &args)
                             .map_err(|e| format!("compiling `{source}`: {e}"))?;
                         let list = std::fs::read_to_string(&deps).map_err(|e| {
@@ -317,7 +333,7 @@ fn compile_all(
                                 "compiling `{source}`: zig wrote no list of the files it read: {e}"
                             )
                         })?;
-                        check_reads(root, tool.zig, source, &list)
+                        check_reads(root, (tool.zig, sdk), source, &list)
                     })
                 })
                 .collect();
@@ -334,9 +350,11 @@ fn compile_all(
     Ok(())
 }
 
+/// `zig cc`'s arguments for `source` of `config`, against the macOS SDK `sdk` if given
+/// ([`apple_sdk`]).
 fn compile_args(
     zig_target: &str,
-    config: &CLibraryConfig,
+    (config, sdk): (&CLibraryConfig, Option<&str>),
     source: &str,
     object: &str,
     deps: &str,
@@ -348,8 +366,8 @@ fn compile_args(
     args.extend(CFLAGS.iter().map(|s| s.to_string()));
     args.extend(defines_args(&config.defines));
     args.extend(includes_args(&config.includes));
-    // A `.m` (only under `platforms.darwin`) is Objective-C by its extension: untested, since
-    // Cocoa's headers need the macOS SDK, which zig doesn't ship.
+    args.extend(sdk.map(apple_sdk::compile_args).unwrap_or_default());
+    // A `.m` (only under `platforms.darwin`) is Objective-C by its extension.
     args.extend(["-c".to_string(), source.to_string()]);
     args.extend(["-o".to_string(), object.to_string()]);
     args.extend(["-MD", "-MT", "deps", "-MF", deps].map(str::to_string));
@@ -359,15 +377,23 @@ fn compile_args(
 /// Refuse a file that compiling `source` read (`list`, clang's dependency list) outside the
 /// package's `native/` and zig's own headers: the build's key covers only `native/`, and only
 /// `native/` is published, so a file elsewhere (`#include "../inc/x.h"`, `-I.`'s package root)
-/// would neither rebuild the library when it changes nor reach those who rebuild it.
-fn check_reads(root: &Path, zig: &Path, source: &str, list: &str) -> Result<(), String> {
+/// would neither rebuild the library when it changes nor reach those who rebuild it. The macOS
+/// SDK's headers (`sdk`, [`apple_sdk`]) are the system's, as zig's are.
+fn check_reads(
+    root: &Path,
+    (zig, sdk): (&Path, Option<&Path>),
+    source: &str,
+    list: &str,
+) -> Result<(), String> {
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let native = canonical(&root.join(C_SOURCES_DIR));
     let toolchain = canonical(zig).parent().map(Path::to_path_buf);
+    let sdk = sdk.map(canonical);
     for file in dependency_paths(list) {
         let path = canonical(&root.join(&file));
-        let inside =
-            path.starts_with(&native) || toolchain.as_ref().is_some_and(|t| path.starts_with(t));
+        let inside = path.starts_with(&native)
+            || toolchain.as_ref().is_some_and(|t| path.starts_with(t))
+            || sdk.as_ref().is_some_and(|s| path.starts_with(s));
         if !inside {
             return Err(format!(
                 "`{source}` includes `{file}`, which is outside `{C_SOURCES_DIR}/`: a library's C files are all under `{C_SOURCES_DIR}/`, which is what the package ships and what its build is keyed on"

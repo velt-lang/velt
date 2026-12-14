@@ -147,7 +147,7 @@ fn a_compile_has_the_target_s_platform_defines_and_includes() {
     let lib = &manifest.c_libraries.as_ref().unwrap()["tiny"];
     let args = |target: &str| {
         let config = lib.for_target(target);
-        compile_args("t", &config, "native/a.c", "/o/0.o", "/o/0.d").join(" ")
+        compile_args("t", (&config, None), "native/a.c", "/o/0.o", "/o/0.d").join(" ")
     };
     let linux = args("x86_64-unknown-linux-gnu");
     assert!(
@@ -185,7 +185,7 @@ fn a_compile_has_fixed_flags_and_a_relative_source() {
     };
     let args = compile_args(
         "x86_64-linux-gnu",
-        &config,
+        (&config, None),
         "native/a.c",
         "/o/0.o",
         "/o/0.d",
@@ -208,7 +208,7 @@ fn a_compile_has_fixed_flags_and_a_relative_source() {
     };
     let args = compile_args(
         "x86_64-linux-gnu",
-        &config,
+        (&config, None),
         "native/a.c",
         "/o/0.o",
         "/o/0.d",
@@ -251,7 +251,7 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
         "deps: native/a.c native/inc/a.h ./native/inc/a.h {}\n",
         string_h.display()
     );
-    check_reads(&root, &zig, "native/a.c", &ok).unwrap();
+    check_reads(&root, (&zig, None), "native/a.c", &ok).unwrap();
     for read in [
         "inc/more.h",
         "native/../inc/more.h",
@@ -260,7 +260,7 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
     ] {
         let e = check_reads(
             &root,
-            &zig,
+            (&zig, None),
             "native/a.c",
             &format!("deps: native/a.c {read}\n"),
         )
@@ -272,5 +272,61 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
     }
     let absolute = tmp.path().join("outside.h");
     let list = format!("deps: native/a.c {}\n", absolute.display());
-    assert!(check_reads(&root, &zig, "native/a.c", &list).is_err());
+    assert!(check_reads(&root, (&zig, None), "native/a.c", &list).is_err());
+    // The macOS SDK's headers, where the library compiles against it.
+    let sdk = tmp.path().join("MacOSX.sdk");
+    std::fs::create_dir_all(sdk.join("usr/include")).unwrap();
+    std::fs::write(sdk.join("usr/include/objc.h"), "").unwrap();
+    let list = format!(
+        "deps: native/a.c {}\n",
+        sdk.join("usr/include/objc.h").display()
+    );
+    assert!(check_reads(&root, (&zig, None), "native/a.c", &list).is_err());
+    check_reads(&root, (&zig, Some(&sdk)), "native/a.c", &list).unwrap();
+}
+
+/// Only an Apple target's library with Objective-C or a framework compiles against the SDK,
+/// whose headers come before zig's.
+#[test]
+fn objective_c_and_frameworks_compile_against_the_macos_sdk() {
+    let mac = "aarch64-apple-darwin";
+    let with = |sources: &[&str]| CLibraryConfig {
+        sources: sources.iter().map(|s| s.to_string()).collect(),
+        ..CLibraryConfig::default()
+    };
+    let framework = ["framework:Cocoa".to_string()];
+    assert!(apple_sdk::needed(
+        mac,
+        &with(&["native/a.c", "native/w.m"]),
+        &[]
+    ));
+    assert!(apple_sdk::needed(mac, &with(&["native/a.c"]), &framework));
+    assert!(!apple_sdk::needed(
+        mac,
+        &with(&["native/a.c"]),
+        &["z".into()]
+    ));
+    let linux = "x86_64-unknown-linux-gnu";
+    assert!(!apple_sdk::needed(
+        linux,
+        &with(&["native/w.m"]),
+        &framework
+    ));
+    let config = with(&["native/w.m"]);
+    let args = compile_args(
+        "aarch64-macos",
+        (&config, Some("/sdk")),
+        "native/w.m",
+        "/o/0.o",
+        "/o/0.d",
+    );
+    let all = args.join(" ");
+    assert!(
+        all.contains("-I. -isysroot /sdk -isystem /sdk/usr/include -iframework /sdk/System/Library/Frameworks -c native/w.m"),
+        "{all}"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = "{\"DisplayName\":\"macOS 27.0\",\"Version\":\"27.0\",\"x\":1}";
+    std::fs::write(tmp.path().join("SDKSettings.json"), settings).unwrap();
+    assert_eq!(apple_sdk::version(tmp.path()), "27.0");
 }

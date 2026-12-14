@@ -822,8 +822,12 @@ Every library is a logical name in `native.c`, with one source per target:
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
   package root with relative paths and `SOURCE_DATE_EPOCH=0`, so two builds in other directories
-  give the same bytes. A source may read only `native/` and zig's own headers; anything else is
-  refused, since the package would not ship it. A bundle is reused while a hash of its inputs
+  give the same bytes. A library that has Objective-C sources or a `framework:` link on an Apple
+  target compiles against the macOS SDK (`SDKROOT`, else `xcrun --show-sdk-path`; Cocoa's headers
+  and those they include are the SDK's, which zig does not ship): its headers come before zig's,
+  its version is part of the bundle's key, and without one the build says so. A source may read
+  only `native/`, zig's own headers and that SDK; anything else is refused, since the package
+  would not ship it. A bundle is reused while a hash of its inputs
   (zig's version, flags, target, package, the target's sources, defines, includes and links,
   and every file under
   `native/`) is
@@ -967,9 +971,9 @@ must not depend on code elsewhere.
   `CFunction` of code that captures nothing.
 - `declare c const` cannot be a string; a macro of a string literal is an error.
 - `va_list` parameters (`vprintf`) cannot be declared.
-- `sources` are C, and Objective-C under `platforms.darwin`, which compiles only with a macOS
-  SDK zig does not ship (untested). Frameworks cannot be built from `sources`, and header lists
-  are not per build condition.
+- `sources` are C, and Objective-C under `platforms.darwin`, which compiles only where a macOS
+  SDK is (a Mac, or `SDKROOT`). Frameworks cannot be built from `sources`, and header lists are
+  not per build condition.
 - On Windows, an export cannot be called by name from a package's C sources (the DLL cannot call
   into the executable), and `velt dev` cannot find the out-of-line stdio functions. Under
   `velt dev`, an export cannot be called by name (its address works).

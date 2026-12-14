@@ -882,3 +882,47 @@ fn platforms_add_sources_and_defines_on_their_targets() {
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("tiny_platform"), "{}", text(&o));
 }
+
+/// macOS: a `platforms.darwin` Objective-C source compiles against the macOS SDK, and its
+/// `framework:` link reaches the program, in debug (the shared library) and release (the static
+/// one).
+#[cfg(target_os = "macos")]
+#[test]
+fn darwin_objective_c_sources_and_frameworks_build_and_link() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = home_with_zig_cache(dir.path());
+    let app = project(dir.path());
+    let tiny = dir.path().join("tiny");
+    std::fs::write(
+        tiny.join("native/tiny.h"),
+        format!("{HEADER}#ifdef TINY_MAC\nint tiny_mac(void);\n#endif\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        tiny.join("native/mac.m"),
+        "#import <Foundation/Foundation.h>\n#include \"tiny.h\"\n\nint tiny_mac(void) {\n  @autoreleasepool {\n    NSString *s = [NSString stringWithFormat:@\"%@-%d\", @\"cocoa\", TINY_MAC];\n    return (int)[s length];\n  }\n}\n",
+    )
+    .unwrap();
+    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_mac(): i32;\n\nexport function mac(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_mac() }};\n}}\n");
+    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
+    std::fs::write(
+        app.join("src/main.velt"),
+        "import { mac } from \"tiny\";\n\nfunction main() {\n  console.log(mac());\n}\n",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
+    let darwin = manifest.replace(
+        "defines: {",
+        "platforms: { darwin: { sources: [\"native/mac.m\"], defines: { TINY_MAC: \"1000\" }, links: [\"framework:Foundation\"] } }, defines: {",
+    );
+    assert_ne!(manifest, darwin);
+    std::fs::write(tiny.join("package.velt"), &darwin).unwrap();
+    // "cocoa-1000": Foundation formatted it.
+    assert_eq!(run_host(&app, &home, &[], false), "10\n");
+    assert_eq!(run_host(&app, &home, &[], true), "10\n");
+    // An SDKROOT that is no SDK is named, before zig runs.
+    let o = velt(&app, &home, &[("SDKROOT", "/nonexistent-sdk")], &["run"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("is no macOS SDK"), "{}", text(&o));
+}
