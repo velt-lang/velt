@@ -169,6 +169,7 @@ fn the_archive_serves_what_no_shared_library_defines() {
                     target: &triple,
                     out: &kit_dir,
                     lld: &lld,
+                    cc: velt_link::kit::build::c_compiler(),
                     runtime: None,
                 })
                 .unwrap_or_else(|e| panic!("kit build failed:\n{e}"));
