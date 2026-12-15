@@ -308,6 +308,19 @@ pub fn key_orders(
     key_orders_with(entries, fields, eligible, &FxHashSet::default())
 }
 
+/// [`key_orders_with`] the program's classes whose objects carry their own order: the ones the
+/// check found ([`find_ordered_classes`]), or found now.
+pub(crate) fn key_orders_in(
+    cx: &crate::ctx::Ctx,
+    entries: &[(DefId, Vec<u32>)],
+    fields: impl Fn(DefId) -> usize,
+    eligible: impl Fn(DefId) -> bool,
+) -> KeyOrders {
+    let carriers = cx.ordered_classes.clone();
+    let carriers = carriers.unwrap_or_else(|| find_ordered_classes(cx));
+    key_orders_with(entries, fields, eligible, &carriers)
+}
+
 /// [`key_orders`], with the classes whose objects carry their own order (`carriers`, the
 /// classes of [`ordered_class_roots`]' hierarchies): per-object, and so is a spread's result
 /// with one of them as a source.

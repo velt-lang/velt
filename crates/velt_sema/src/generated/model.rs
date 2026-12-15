@@ -166,9 +166,7 @@ impl Builder {
             entries.extend(crate::readonly::twin_orders(cx, twin_of));
             let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
             let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);
-            let carriers = cx.ordered_classes.clone();
-            let carriers = carriers.unwrap_or_else(|| crate::key_order::find_ordered_classes(cx));
-            let orders = crate::key_order::key_orders_with(&entries, fields, eligible, &carriers);
+            let orders = crate::key_order::key_orders_in(cx, &entries, fields, eligible);
             self.key_orders = Some((n, orders));
         }
         let Some((_, orders)) = &self.key_orders else {
@@ -432,7 +430,6 @@ impl Builder {
                     if kind != AdtKind::Class && !decl_c_struct {
                         (m.key_order, m.per_object) = self.key_order(cx, d);
                     } else if kind == AdtKind::Class {
-                        // A class's objects may carry their own order (key_order.rs).
                         m.per_object = self.key_order(cx, d).1;
                     }
                     for (name, declared, optional, readonly, private, has_default, at, extra) in
