@@ -81,11 +81,10 @@ fn a_join_childs_first_run_lowers_the_word_when_it_unwinds() {
 }
 
 /// The functions of `v` whose symbol contains `name` and that call the `await` step's tick
-/// (`schedAwaitTick`, or the runtime's `velt_rt_await_tick`).
+/// (`schedAwaitTick`).
 fn ticks_in(v: &vir::Program, name: &str) -> usize {
     let tick = |c: &vir::Callee| match c {
         vir::Callee::Func(id) => v.funcs[id.0 as usize].symbol.contains("schedAwaitTick"),
-        vir::Callee::Extern(id) => v.externs[id.0 as usize].symbol == "velt_rt_await_tick",
         _ => false,
     };
     (v.funcs.iter())

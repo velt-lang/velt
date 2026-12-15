@@ -397,7 +397,7 @@ impl Gate<'_> {
                 }
             };
             if test.is_some() {
-                c.env("VELT_RT_WASM_PREBUILT", "1");
+                c.env("VELT_WASM_PREBUILT", "1");
             }
             if let Some(filter) = &selected {
                 c.env("VELT_GOLDEN", filter);

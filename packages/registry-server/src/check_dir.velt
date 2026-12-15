@@ -50,7 +50,7 @@ export function checkDir(root: string): void throws VpmError {
   const problems = nameProblems(root);
   if (problems.length > 0) {
     throw new VpmError(
-      `\`${root}\` has packages whose names this version refuses (package names are lowercase words joined by single \`-\` or \`_\`, \`-\` and \`_\` count as the same, and names starting with \`rt\`, \`sig\` or \`native\` are reserved):\n  ${problems.join("\n  ")}\nrename or remove those package directories, then start the server again`,
+      `\`${root}\` has packages whose names this version refuses (package names are lowercase words joined by single \`-\` or \`_\`, \`-\` and \`_\` count as the same, and \`std\`, \`velt\` and Windows device names are reserved):\n  ${problems.join("\n  ")}\nrename or remove those package directories, then start the server again`,
     );
   }
   const old = legacyPackages(root);

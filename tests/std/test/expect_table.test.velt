@@ -2,7 +2,7 @@
 // objects hold one array, so `u64[]` is a counted type, and `toEqual` reads the table in place
 // through a frozen instance: the message it builds with `inspect` must not count the table's
 // header, which has no count word in front of it. In a release run that freed a stack address
-// (under `VELT_RT_DEBUG_ALLOC=1`: "free of a block that was not allocated here"; without it a
+// (under `VELT_DEBUG_ALLOC=1`: "free of a block that was not allocated here"; without it a
 // crash or nothing, depending on what the stack held). `std/crypto/field_p256.test.velt` crashed
 // this way. The golden lang/frozen_table_format checks the release build with the checking
 // allocator on every run.

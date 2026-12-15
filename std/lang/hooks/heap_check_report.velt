@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): what std's checking allocator (heap_check.velt) writes to standard
-// error, byte for byte as velt_rt's `debug_alloc.rs` and `str/stats.rs` did:
+// error:
 //
 //     velt debug-alloc: <what> (block 0x<hex>, size <n>)
 //     velt debug-alloc: use after free: followed a pointer read from a freed block (address 0x<hex>)

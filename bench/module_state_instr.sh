@@ -31,7 +31,7 @@ for ref in "$1" "$2"; do
   dir=$WORK/$sha
   for p in proxy/proxy_signal proxy/proxy_tick_proxiable; do
     exe=$dir/$(basename $p)
-    (cd "$dir" && VELT_RT_LIB="$dir/target/release/libvelt_support.a" "$dir/target/release/velt" build \
+    (cd "$dir" && VELT_SUPPORT_LIB="$dir/target/release/libvelt_support.a" "$dir/target/release/velt" build \
       --release "bench/$p.velt" -o "$exe" >/dev/null)
     echo "$ref $(basename $p) instr=$(refs "$exe")"
   done

@@ -4,7 +4,7 @@
 //! drains the list after the microtasks reports it if it is still nobody's, as Node reports a
 //! rejection without a handler once the microtask queue is drained. Each program is built with
 //! the executor in Velt and runs with the debug runtime's block counters
-//! (`VELT_RT_DEBUG_ALLOC=1 VELT_RC_STATS=1`) at one worker and at more.
+//! (`VELT_DEBUG_ALLOC=1 VELT_RC_STATS=1`) at one worker and at more.
 
 use std::io::Read;
 use std::path::Path;
@@ -69,7 +69,7 @@ fn counted_runs(dir: &Path, name: &str, want: &str, runs: usize) {
         for run in 0..runs {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
                 .output()
                 .unwrap();
@@ -274,7 +274,7 @@ fn reports_once_in(
     for threads in threads {
         let mut c = command(&exe);
         c.env("VELT_THREADS", threads)
-            .env("VELT_RT_DEBUG_ALLOC", "1")
+            .env("VELT_DEBUG_ALLOC", "1")
             .env("VELT_RC_STATS", "1");
         match pause {
             Some(w) => c.env("VELT_SCHED_HANDLE_PAUSE", w),

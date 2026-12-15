@@ -3,7 +3,7 @@
 //! task it is passed to awaits or drops it, maybe on another worker while the first task finishes
 //! it. The finish and the await meet only in the node's flags and awaiter word, which must be
 //! claimed atomically, or the awaiting task is never woken. Each program runs several times at 2
-//! workers with the checking allocator and the block count (`VELT_RT_DEBUG_ALLOC=1`,
+//! workers with the checking allocator and the block count (`VELT_DEBUG_ALLOC=1`,
 //! `VELT_RC_STATS=1`): the result printed, every block freed.
 
 use std::path::{Path, PathBuf};
@@ -65,7 +65,7 @@ fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
 fn run(exe: &Path, threads: &str) -> (i32, String, String) {
     let o = command(exe)
         .env("VELT_THREADS", threads)
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env_remove("VELT_RESCUE")
         .output()

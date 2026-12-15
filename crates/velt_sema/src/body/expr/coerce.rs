@@ -53,6 +53,11 @@ impl FnCx<'_, '_> {
         }
         // `K` (a constant holding a fresh symbol) where its `typeof K` is expected.
         h = self.unique_symbol_value(h, exp);
+        // Nothing where a `T | void` is expected: `undefined` (#4986).
+        h = match self.void_value_as_undefined(h, exp) {
+            Ok(u) => return Ok(u),
+            Err(h) => h,
+        };
         // Read-only arrays first: a twin has its array's kind, which the rules below would take
         // as the same array (#3061).
         if h.ty != exp {
@@ -68,6 +73,16 @@ impl FnCx<'_, '_> {
                 R::Done(c) => return Ok(c),
                 R::Refused(h) => return Err(h),
             };
+            // `T | void` is `T | undefined`, also inside function types (#4986): the value
+            // converts as the one without them does, between the types without them.
+            // A value that converts only as the marked type does (a `() => void` function
+            // whose adapter gives `undefined` for a `T | void` result) converts below.
+            if let Some(plain) = self.cx.ty.voids_apart(h.ty, exp) {
+                h = match self.coerce_without_voids(h, plain, exp) {
+                    Ok(c) => return Ok(c),
+                    Err(h) => h,
+                };
+            }
         }
         // `{ p } | typeof K` where `{ p } | symbol` is expected: one layout once lowered.
         if self.cx.widens_unique(h.ty, exp) {

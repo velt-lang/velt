@@ -179,7 +179,7 @@ fn a_program_with_module_state_calls_the_blocks_object() {
 /// as the loaded module does.
 #[test]
 fn the_object_s_blocks_are_freed_at_a_counted_normal_exit() {
-    let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
+    let counted = [("VELT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     for (src, expected) in [(SYNC, SYNC_OUT), (TASKS, TASKS_OUT)] {
         let tmp = test_dir::TestDir::new();
         let dir = tmp.path();

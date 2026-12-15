@@ -346,42 +346,38 @@ fn the_standard_library_names_are_reserved() {
 }
 
 #[test]
-fn names_whose_native_prefix_is_velts_own_are_reserved() {
-    for name in NATIVE_PREFIX_NAMES {
-        let text =
-            format!("export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\" }};");
-        let err = Manifest::parse(&text).unwrap_err();
-        assert!(
-            err.contains(&format!("the package name `{name}` is reserved")),
-            "{err}"
-        );
-        assert!(!is_valid_package_name(name));
-        let dep = format!(
-            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", dependencies: {{ {name}: \"1\" }} }};"
-        );
-        let err = Manifest::parse(&dep).unwrap_err();
-        assert!(
-            err.contains(&format!("`velt_{name}_…` is Velt's own")),
-            "{err}"
-        );
-    }
-    // A reserved first component reserves the name: `rt-str` would export `velt_rt_str__…`.
-    for name in ["rt-str", "rt_str", "native-init", "sig-x", "sig_velt"] {
-        assert!(is_native_prefix_name(name), "{name}");
-        assert!(!is_valid_package_name(name), "{name}");
-        let text =
-            format!("export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\" }};");
-        let err = Manifest::parse(&text).unwrap_err();
-        assert!(
-            err.contains("rename the package (for example `my-"),
-            "{err}"
-        );
-    }
-    // The C library's prefixes are ordinary names now: exports start with `velt_`.
+fn names_once_reserved_for_velts_own_symbols_are_ordinary() {
+    // `rt`, `sig` and `native` were reserved for the runtime's `velt_rt_…`, the signature records'
+    // `velt_sig_…` and the init functions' `velt_native_…`, which are gone. A package's exports are
+    // `velt_<package>__…` (two underscores), so they never meet the compiler's own `velt_<word>_…`
+    // names, and the C library's prefixes were ordinary names already.
     for name in [
-        "pthread", "sem", "shm", "posix", "runtime", "signal", "natives", "rtx",
+        "rt",
+        "rt-str",
+        "rt_str",
+        "sig",
+        "sig-x",
+        "sig_velt",
+        "native",
+        "native-init",
+        "native_x",
+        "pthread",
+        "sem",
+        "shm",
+        "posix",
+        "runtime",
+        "signal",
+        "natives",
+        "rtx",
     ] {
         assert!(is_valid_package_name(name), "{name}");
+        let text =
+            format!("export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\" }};");
+        assert!(Manifest::parse(&text).is_ok(), "{name}");
+        let dep = format!(
+            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", dependencies: {{ \"{name}\": \"1\" }} }};"
+        );
+        assert!(Manifest::parse(&dep).is_ok(), "{name}");
     }
 }
 

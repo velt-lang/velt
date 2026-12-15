@@ -3,7 +3,7 @@
 //! owned; `crate::ownership::soften_moves` keeps it a move too). Anything else holding a promise
 //! (an object, an array, a closure capturing one) goes to the task like any other value, moved
 //! or copied: a copy holds other holders of the same promises, which the transfer hands over to
-//! the task (velt_rt task/shared.rs, #212).
+//! the task (std/lang/hooks/sched_share_hand.velt, #212).
 
 use velt_common::Span;
 

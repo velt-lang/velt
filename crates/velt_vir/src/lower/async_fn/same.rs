@@ -2,8 +2,8 @@
 //! `Promise<T>` used as a `Promise<unknown>`), is `p` in JS. So `q` stands for `p`
 //! (`schedFutAlias`: `===` and `Set` / `Map` keys see `p`), and its rejection is `p`'s:
 //! `q` awaits `p` through a view (`schedFutViews`), which handles nothing, and an unclaimed
-//! rejection of `q` is reported only when no other holder of `p` took it (velt_rt's
-//! task/identity.rs).
+//! rejection of `q` is reported only when no other holder of `p` took it (std's
+//! sched_node_report.velt).
 
 use velt_sema::hir::{self, TyId};
 

@@ -52,16 +52,16 @@ describe("a registry directory", () => {
     put(root, "@acme/fine/index.json", EMPTY);
     expect(problem(root)).toBe("");
     // Published before the rules changed: an invalid name, and two that count as the same.
-    put(root, "rt-utils/index.json", EMPTY);
+    put(root, "old--utils/index.json", EMPTY);
     put(root, "my-pkg/index.json", EMPTY);
     put(root, "my_pkg/index.json", EMPTY);
     const refused = problem(root);
     expect(refused).toContain(`\`${root}\` has packages whose names this version refuses`);
-    expect(refused).toContain("\n  `rt-utils` is no longer a valid package name\n");
+    expect(refused).toContain("\n  `old--utils` is no longer a valid package name\n");
     expect(refused).toContain("\n  `my-pkg` and `my_pkg` differ only in `-` and `_`\n");
     expect(refused).toContain("rename or remove those package directories");
     // A directory without an index is no package.
-    rmSync(join(root, "rt-utils"), { recursive: true });
+    rmSync(join(root, "old--utils"), { recursive: true });
     rmSync(join(root, "my_pkg/index.json"));
     expect(problem(root)).toBe("");
   });

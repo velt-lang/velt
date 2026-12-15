@@ -204,7 +204,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   (`$VELT_LLVM_BIN`, else rustup's `llvm-tools`, `PATH` or Homebrew's LLVM, else, unless
   `$VELT_LLVM_BIN` is set, the clang of the pinned zig, downloaded on first use),
   `wasm-ld` (`$VELT_LINKER`, the bundled lld, rustup's `rust-lld`, `wasm-ld` on PATH) and
-  velt_support's `libvelt_support.a` (`$VELT_RT_LIB`, else cargo's `target/<triple>/<profile>/`, else
+  velt_support's `libvelt_support.a` (`$VELT_SUPPORT_LIB`, else cargo's `target/<triple>/<profile>/`, else
   `<prefix>/lib/<triple>/`, where a release ships the `wasm32-unknown-unknown` one, else, for
   WASI, `<prefix>/lib/targets/wasm32-wasip1/`, the target pack `velt target add wasm32-wasip1`
   installs). WASI builds also need wasi-libc (`$VELT_WASI_SYSROOT`, else beside the runtime, where
@@ -427,7 +427,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   result with `"fixed": {"fixes", "files", "undone": [string]}`. Not with `--std`; any other
   `--fix=<mode>` is an error.
 - Linking: a program links `velt_support`'s archive (`libvelt_support.a` / `velt_support.lib`:
-  mimalloc and compiler helpers), found at `$VELT_RT_LIB`, next to `velt`, its parent directory or
+  mimalloc and compiler helpers), found at `$VELT_SUPPORT_LIB`, next to `velt`, its parent directory or
   `<prefix>/lib`, plus a generated `<stem>.entry.<o|obj>` holding `main`. The linker: the bundled lld
   (`<prefix>/lib/velt/lld[.exe]`, in a checkout the Rust toolchain's `rust-lld`) with the
   target's link kit (`<prefix>/lib/targets/<triple>/`, `kit.stamp` of the current format) when
@@ -495,8 +495,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
   Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
-  entries), `stdhook` (prebuilt hook modules, below), `stdhooklib` (their library for `velt
-  dev`, below), `llvm`
+  entries), `stdeh` (the exceptions' personality's object, for a release build that links std
+  objects naming it while its own code has no pads), `stdhook` (prebuilt hook modules, below),
+  `stdhooklib` (their library for `velt dev`, below), `llvm`
   (unit objects, keyed by clang's path, size, time, reported version (for zig's clang, zig's
   version with it) and arguments, whether it is zig's, the host triple and the IR),
   `std-ast` (std files' parses, `velt_syntax::encode_module`, keyed by the compiler identity,
@@ -986,7 +987,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (a token for every registry server,
     overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
     for `https://` registries).
-  - `VELT_RT_LIB` (the archive programs link),
+  - `VELT_SUPPORT_LIB` (the archive programs link),
     `VELT_LINKER` (`bundled`, `system`, or a linker program).
   - `VELT_CLANG` (clang for the LLVM backend), `VELT_CLANG_PROBE_LIMIT_MS` (how long a clang gets
     to answer `--version` or the small compile, default 30000: for tests of a clang that hangs),

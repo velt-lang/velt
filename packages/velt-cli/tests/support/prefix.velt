@@ -35,7 +35,7 @@ export async function installed(): Promise<Sandbox> {
     VELT_COMPILER: "",
     VELT_STD: "",
     VELT_SHARE: "",
-    VELT_RT_LIB: "",
+    VELT_SUPPORT_LIB: "",
   });
 }
 

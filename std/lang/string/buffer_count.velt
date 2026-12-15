@@ -18,7 +18,7 @@ import { COUNT, HEADER, prefixOf } from "velt/lang/string/prefix";
 
 /** Adds a reference to the buffer whose text is at `data`, which the caller holds one to. */
 export function retain(data: usize): void {
-  // With `VELT_RT_DEBUG_ALLOC=1`, a count that is the poison of a freed block is reported.
+  // With `VELT_DEBUG_ALLOC=1`, a count that is the poison of a freed block is reported.
   countRead(data - COUNT);
   // SAFETY: a live buffer's count, 8 bytes before its text, changed only atomically.
   unsafe {

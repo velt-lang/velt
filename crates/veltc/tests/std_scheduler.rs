@@ -84,7 +84,7 @@ fn prints_exiting(name: &str, src: &str, want: &str, code: i32) {
 }
 
 /// [`prints`], then the std build run again with the debug runtime's block counters
-/// (`VELT_RT_DEBUG_ALLOC=1 VELT_RC_STATS=1`): every block allocated through the runtime must be
+/// (`VELT_DEBUG_ALLOC=1 VELT_RC_STATS=1`): every block allocated through the runtime must be
 /// freed by the end. The programs return objects from their tasks, which the counters see
 /// wherever the executor takes its task blocks from: a join handle never dropped keeps its
 /// task's result (an unclaimed one in the task's slot, a claimed one as the share the handle's
@@ -119,7 +119,7 @@ fn prints_freeing_all_runs(name: &str, src: &str, want: &str, runs: usize) {
         for run in 0..runs {
             let mut cmd = command(&exe);
             cmd.env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
                 .env_remove("VELT_RESCUE");
             if let Some(r) = rescue {

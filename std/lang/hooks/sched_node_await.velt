@@ -3,7 +3,7 @@
 //
 // A promise handed to another task (a `spawn` argument) is awaited or dropped by its owner on
 // one worker while its task finishes it on another (#2881, #2891). The two meet only in the
-// flags and the awaiter word, as in the runtime's `finish` (velt_rt task/local/node/mod.rs):
+// flags and the awaiter word, as in `finish` (sched_node_finish.velt):
 // - The finish sets FINISHED with an atomic or, and the owner's drop sets DETACHED the same way:
 //   whichever comes second sees the other's bit in the old word and drops the result (once).
 // - The owner stores its waker with an atomic swap and then reads FINISHED again; the finish

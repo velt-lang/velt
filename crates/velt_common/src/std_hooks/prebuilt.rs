@@ -2,8 +2,7 @@
 //! and return only numbers, `bool`s and strings is compiled once, with everything it reaches,
 //! into one object of the build cache (`veltc` `driver/prebuilt`). Where a build finds that
 //! object, sema checks a `hookCall` of such an entry as a call of the declared function
-//! [`symbol`] (`velt_sema` `lazy_std/hook_stubs.rs`), as it checked the `velt_rt_*` extern the
-//! hook replaced, and a `lowered` entry its constructs demand is declared the same way, which
+//! [`symbol`] (`velt_sema` `lazy_std/hook_stubs.rs`), as it checks any extern, and a `lowered` entry its constructs demand is declared the same way, which
 //! lowering's builder then calls (`velt_vir` `hook_calls.rs`): the module is not loaded,
 //! checked, lowered or optimized, and the link adds the object. Where it doesn't, the build
 //! loads the module as for any other hook.

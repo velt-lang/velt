@@ -70,7 +70,7 @@ fn run(exe: &Path, dir: &Path, threads: &str) -> (i32, String, String) {
         .current_dir(dir)
         .env("VELT_THREADS", threads)
         .env("VELT_RC_STATS", "1")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env_remove("VELT_RESCUE")
         .output()
         .unwrap();
