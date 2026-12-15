@@ -15,7 +15,7 @@ use velt_common::Span;
 
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -25,8 +25,8 @@ pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
 pub(crate) struct Views {
     /// The object types dynamic values are cast to (`FnCx::note_view_cast`).
     pub targets: Vec<TyId>,
-    /// A cast's type mentions type parameters (`u as Box<T>`): what it becomes is found where
-    /// its function is instantiated.
+    /// A cast's type, or its value's, mentions type parameters (`u as Box<T>`, `a as A & B`,
+    /// `v as Holder` of a `v: T`): what it becomes is found where its function is instantiated.
     pub generic: bool,
     /// Bodies are checked as in a program whose values may be views: a round before found one
     /// (`Assumed::views`).
@@ -147,15 +147,25 @@ impl Ctx<'_> {
             && !self.has_type_params(t)
     }
 
-    /// `u as T` in `cast<T>`, `u as Box<T>`: the object types such a target becomes where its
-    /// function is instantiated.
+    /// Is `t` a type known only per instantiation that may be an object type there: a type
+    /// parameter, or an intersection with one (`A & B`, `T & { tag?: string }`, #4984)?
+    fn deferred_object(&self, t: TyId) -> bool {
+        matches!(
+            self.ty.kind(t),
+            TyKind::Param(_) | TyKind::Op(TyOp::Intersect, _)
+        )
+    }
+
+    /// `u as T` in `cast<T>`, `u as Box<T>`, `a as A & B`: the object types such a target
+    /// becomes where its function is instantiated.
     pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
-        if !self.object_impls.views.generic || self.object_impls.sources.is_empty() {
+        // Its sources include the values of type parameters it converts (`view_sources`).
+        if !self.object_impls.views.generic {
             return vec![];
         }
         let mut keep = |cx: &mut Ctx, t: TyId| {
             let t = cx.ty.opt_payload(t).unwrap_or(t);
-            matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
+            cx.deferred_object(t) || cx.is_object_type(t)
         };
         let mut out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
         for t in &mut out {
@@ -185,11 +195,18 @@ impl FnCx<'_, '_> {
             return;
         }
         let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
-        let param = matches!(self.cx.ty.kind(core), TyKind::Param(_));
+        let param = self.cx.deferred_object(core);
         if !param && !self.cx.is_object_type(core) {
             return;
         }
         self.cx.note_view_target(h.ty);
+        // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
+        // is where the function is instantiated (`view_sources`, #4984).
+        if let H::ToDyn { expr, .. } = &value.kind {
+            if self.cx.has_type_params(expr.ty) {
+                self.cx.object_impls.views.generic = true;
+            }
+        }
         if !self.cx.object_impls.views.casts.contains(&value.span) {
             self.cx.object_impls.views.casts.push(value.span);
         }
