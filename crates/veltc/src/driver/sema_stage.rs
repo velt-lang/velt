@@ -6,8 +6,8 @@ use velt_loader as loader;
 use velt_sema::hir;
 
 use super::{
-    load_modules, native_executor, prebuilt_finder, std_cache, std_summary, units_key, BuildError,
-    BuildOptions, CheckScope, Session, StdLoad,
+    load_modules, prebuilt_finder, std_cache, std_summary, units_key, BuildError, BuildOptions,
+    CheckScope, Session, StdLoad,
 };
 
 /// Type-check the loaded program (and the native declarations against their libraries).
@@ -59,13 +59,9 @@ pub(super) fn sema_stage(
         scope.to_mut().preload.extend(fresh);
         // The load again numbers its files as the first one did: what the check makes without a
         // file of its own (`Span::DUMMY`, file 0) stays in the first std module.
-        let mut sm = velt_common::SourceMap::new();
-        for (_, f) in sess.sm.files().take(before_load as usize) {
-            sm.add(f.path.clone(), f.src.clone());
-        }
-        sess.sm = sm;
+        sess.sm.truncate(before_load as usize);
         *loaded = load_modules(sess, opts, &scope)?;
-        sess.stop_if_errors()?;
+        super::all_std::settled(sess)?;
     }
 }
 
@@ -82,7 +78,6 @@ fn sema_once(
         eager_std: scope.eager_std,
         units: scope.units,
         std_key: units_key::units_std_key(sess, scope, loaded),
-        native_executor: native_executor(opts),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
         std_stubs: sess.stubbed,
@@ -161,6 +156,6 @@ fn finish_sema(
         sess.c_libs = crate::native::c_links(hir, &sess.sm, opts.packages.as_ref(), &opts.target());
         std_summary::write(hir, &opts.input.display().to_string());
     }
-    sess.stop_if_errors()?;
+    super::all_std::settled(sess)?;
     hir.ok_or_else(|| BuildError::Ice("sema returned no program but reported no errors".into()))
 }

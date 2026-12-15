@@ -197,7 +197,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The uninitialized place `p` of VIR type `t` set to zero, every byte of it: a union's
+    /// The uninitialized (or moved-from) place `p` of VIR type `t` set to zero, every byte of it: a union's
     /// layout lists its tag only, so [`zero_value`](Self::zero_value) leaves the payload of its
     /// first member, which a drop reads, unset.
     pub(super) fn zero_slot(&mut self, p: &Place, t: Ty) {

@@ -46,7 +46,7 @@ impl FnCx<'_, '_> {
         exp: TyId,
         slot: (DefId, usize),
     ) -> hir::Expr {
-        let h = self.prop_value(key, None, Some(exp));
+        let h = self.prop_value(key, None, Some(exp), false);
         self.bind_slot_result(None, h, slot)
     }
 }

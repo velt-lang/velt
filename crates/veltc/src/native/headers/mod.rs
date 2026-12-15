@@ -131,13 +131,14 @@ pub fn check(
         }
     }
     for ((root, library), (package, decls)) in groups {
-        let (headers, unchecked, defines) = match package.c_libraries.get(&library) {
+        let (headers, unchecked, defines, includes) = match package.c_libraries.get(&library) {
             Some(lib) => (
                 lib.headers.as_slice(),
                 lib.unchecked,
                 lib.defines.as_slice(),
+                lib.includes.as_slice(),
             ),
-            None => (&[][..], false, &[][..]),
+            None => (&[][..], false, &[][..], &[][..]),
         };
         if unchecked {
             continue;
@@ -149,7 +150,11 @@ pub fn check(
         let Some(zig_target) = zig_target(target) else {
             continue;
         };
-        let read = LibraryHeaders { headers, defines };
+        let read = LibraryHeaders {
+            headers,
+            defines,
+            includes,
+        };
         let record = match package.fetched {
             true => compare_record(package, &library, &decls, read, zig_target, diags),
             false => check_library(&root, &library, read, &decls, (zig_target, target), diags),
@@ -230,6 +235,8 @@ struct LibraryHeaders<'a> {
     /// `defines`: the package's own sources see their headers as these make them, and so does
     /// the check.
     defines: &'a [(String, String)],
+    /// `includes`: where its sources find their includes, and so does the check.
+    includes: &'a [String],
 }
 
 fn check_library(
@@ -240,7 +247,7 @@ fn check_library(
     (zig_target, target): (&str, &str),
     diags: &mut Diagnostics,
 ) -> Option<LibraryRecord> {
-    let (headers, defines) = (read.headers, read.defines);
+    let (headers, defines, includes) = (read.headers, read.defines, read.includes);
     let first = decls[0].span;
     let home = match vpm::locations::velt_home() {
         Ok(home) => home,
@@ -252,7 +259,7 @@ fn check_library(
     let key = cache_key(root, read, decls, target);
     let remembered = home.join("cache").join("headers").join(&key);
     if let Some(read) = still_holds(&remembered) {
-        return Some(library_record(root, decls, defines, &read));
+        return Some(library_record(root, decls, (defines, includes), &read));
     }
     let parsed =
         velt_toolchain::zig::zig(&home).and_then(|zig| parse(&zig, &home, root, read, zig_target));
@@ -299,7 +306,11 @@ fn check_library(
             .map_err(|e| format!("{}: {e}", dir.display()))
             .and_then(|()| velt_toolchain::zig::zig(&home))
             .and_then(|zig| {
-                let read = LibraryHeaders { headers, defines };
+                let read = LibraryHeaders {
+                    headers,
+                    defines,
+                    includes,
+                };
                 structs::check_layouts(
                     &zig,
                     &dir,
@@ -334,7 +345,7 @@ fn check_library(
     };
     // Remembered only when it passed; a failure to write it costs a check next time.
     remember(&remembered, &read);
-    Some(library_record(root, decls, defines, &read))
+    Some(library_record(root, decls, (defines, includes), &read))
 }
 
 /// Remember at `remembered` that a check which read `read` passed. The file is replaced whole
@@ -491,6 +502,9 @@ fn cache_key(root: &Path, read: LibraryHeaders, decls: &[Decl], target: &str) ->
     for (name, value) in read.defines {
         h.update(format!("{name}={value}\0"));
     }
+    for dir in read.includes {
+        h.update(format!("-I{dir}\0"));
+    }
     h.update(velt_toolchain::zig::VERSION);
     h.update([0]);
     h.update(target);
@@ -565,7 +579,7 @@ fn parse_in(
     let source = includes(root, read.headers)?;
     let file = dir.join("headers.c");
     std::fs::write(&file, source).map_err(|e| e.to_string())?;
-    let mut full = cc1_command(zig, dir, root, "headers.c", read.defines, zig_target)?;
+    let mut full = cc1_command(zig, dir, root, "headers.c", read, zig_target)?;
     full.push("-ast-dump=json".into());
     full.extend(
         [
@@ -609,22 +623,28 @@ fn zig_command(zig: &Path, dir: &Path) -> std::process::Command {
 }
 
 /// zig's arguments for clang to read `file` (in `dir`, including from the package at `root`)
-/// with `defines` for `zig_target`, producing nothing yet: the caller says what it wants out.
+/// with the library's `defines` and `includes` for `zig_target`, producing nothing yet: the caller
+/// says what it wants out.
 fn cc1_command(
     zig: &Path,
     dir: &Path,
     root: &Path,
     file: &str,
-    defines: &[(String, String)],
+    read: LibraryHeaders,
     zig_target: &str,
 ) -> Result<Vec<String>, String> {
     // `zig cc -###` prints the clang command it would run; that command with the AST dump in
     // place of the object is what clang parses the headers with (zig's own `-fsyntax-only`
     // still renames an object it never made).
     let include = include_arg(root);
-    let defines = vpm::native::c_build::defines_args(defines);
+    let defines = vpm::native::c_build::defines_args(read.defines);
+    // Under the package root, as the build's `-I<dir>` are under the directory it runs in.
+    let includes: Vec<String> = (read.includes.iter())
+        .map(|dir| include_arg(&root.join(dir)))
+        .collect();
     let mut plan_args = vec!["cc", "-target", zig_target, &include];
     plan_args.extend(defines.iter().map(String::as_str));
+    plan_args.extend(includes.iter().map(String::as_str));
     plan_args.extend(["-c", file, "-o", "probe.o", "-###"]);
     let plan = zig_command(zig, dir)
         .args(&plan_args)

@@ -193,7 +193,8 @@ impl<'a> Parser<'a> {
     }
 
     /// `declare c("<library>"[, { errno: true }]) [async] function name(…): R;` (the caller
-    /// checked [`Self::at_c_decl`]). `async` parses, so sema can say it is not supported yet.
+    /// checked [`Self::at_c_decl`]). An `async` one makes the module import the function its
+    /// calls go through ([`Self::native_call_import`]).
     pub(super) fn parse_c_decl(&mut self, lo: u32) -> PResult<FnSig> {
         self.bump(); // declare
         self.bump(); // c
@@ -213,6 +214,7 @@ impl<'a> Parser<'a> {
         }
         self.expect(Tok::RParen)?;
         let is_async = self.eat_kw(Kw::Async);
+        self.c_async |= is_async;
         let mut sig = self.parse_fn_sig(lo, is_async)?;
         sig.c = Some(c);
         if sig.is_generator {

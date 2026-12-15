@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): boxed and started promises in the executor in Velt (sched.velt,
-// #2649; rt_abi_async.md §1.1): `velt_rt_fut_box`'s and `velt_rt_fut_start`'s jobs.
+// #2649; rt_abi_async.md §1.1): `schedBox`'s and `schedStart`'s jobs.
 //
 // A node is `[head (128)][VeltFut header (16)][state]`; the promise is the header's address, so
 // the state's result (its offset 0) is the result slot at +16. The head: the node's waker table
@@ -108,7 +108,7 @@ export const ADOPTED: u32 = 512;
  */
 export const YIELDING: u32 = 524288;
 
-/** `velt_rt_fut_box`: a lazy node of the `size`-byte initial state at `state`. */
+/** `schedBox`: a lazy node of the `size`-byte initial state at `state`. */
 export function boxed(
   poll: usize,
   drop: usize,
@@ -290,7 +290,7 @@ export function setFlags(n: usize, f: u32): void {
 }
 
 /**
- * `velt_rt_fut_start`: promise `f` (a lazy node; anything else stays as it is) starts now on
+ * `schedStart`: promise `f` (a lazy node; anything else stays as it is) starts now on
  * task `task` (0 outside a task: it stays lazy), its result dropped with `rdrop` if nobody
  * claims it. Its first run is synchronous: the task's await word is raised meanwhile.
  */
@@ -357,9 +357,8 @@ export function firstRun(task: usize, n: usize): void {
 }
 
 /**
- * Has node promise `f` settled with its result still in its slot (`velt_rt_fut_peek`)? A panicked
- * node is finished with nothing in its slot (sched_node_catch.velt `panicked`): not settled, as
- * with the runtime's `node::peek`.
+ * Has node promise `f` settled with its result still in its slot (`schedPeek`)? A panicked node
+ * is finished with nothing in its slot (sched_node_catch.velt `panicked`): not settled.
  */
 export function peek(f: usize): bool {
   return (m.load32(nodeOf(f) + N_FLAGS) & (FINISHED | DELIVERED | PANICKED)) === FINISHED;

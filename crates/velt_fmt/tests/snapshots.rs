@@ -557,6 +557,31 @@ function f() {
     );
 }
 
+/// `unsafe { … };` is the block statement: the `;` after it leaves no empty statement to print
+/// on a line of its own (#4910).
+#[test]
+fn unsafe_block_with_a_semicolon_is_one_statement() {
+    assert_fmt(
+        "function f() {\n  // SAFETY: none needed.\n  unsafe { abs(1) };\n  unsafe { g(); h() } ; // done\n  x();\n}\nunsafe { top() };\n",
+        "function f() {
+  // SAFETY: none needed.
+  unsafe {
+    abs(1);
+  }
+  unsafe {
+    g();
+    h();
+  } // done
+  x();
+}
+
+unsafe {
+  top();
+}
+",
+    );
+}
+
 #[test]
 fn unsafe_accessors_and_abstract_methods_keep_their_modifier() {
     assert_fmt(

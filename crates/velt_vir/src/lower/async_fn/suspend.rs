@@ -14,7 +14,7 @@
 //!
 //! - a direct call of a compiled async function embeds the child state (a VIR local that the
 //!   spill pass moves into this state) — no allocation;
-//! - `yieldNow()` calls the executor's `schedYield(cx)` (`velt_rt_yield_now` on WebAssembly) and
+//! - `yieldNow()` calls the executor's `schedYield(cx)` and
 //!   suspends once; the record it returns (its token) is kept across the suspension, handed to
 //!   `schedYieldReady(cx, record)` when it resumes, and to `schedYieldDrop` by its cancel
 //!   (#3687);
@@ -337,8 +337,8 @@ impl FnLower<'_, '_> {
     }
 
     /// The step of an `await` once its operand settled: the code after it runs one microtask
-    /// later, as in Node (rt_abi_async.md §1, velt_rt local/micro.rs). Only when the task's await
-    /// word (`*(*cx)`) is not 0 can another job run first; then `velt_rt_await_tick` queues the
+    /// later, as in Node (rt_abi_async.md §1, std's sched_micro.velt). Only when the task's
+    /// await word (`*(*cx)`) is not 0 can another job run first; then `schedAwaitTick` queues the
     /// step and its ticket is waited for. `drop_held` drops the settled value when the state is
     /// cancelled meanwhile. Standard-library code takes no step: the prelude counts Node's steps
     /// itself (std/prelude/promise.velt). Nor does a program in which nothing can make the word
@@ -425,19 +425,12 @@ impl FnLower<'_, '_> {
     /// (#3241), and it stays suspended then.
     fn await_yield(&mut self) -> Operand {
         let cx = self.poll_cx();
-        let std = self.std_sched();
-        // The yield's token (its record on its task's list, or none: rt_abi_async.md
-        // `velt_rt_yield_now`, #3687), kept across the suspension: the resume
-        // asks by it whose turn came (the children of an inline `Promise.all` share their
-        // parent's cx, and a resume may poll with another cx than the yield's), and the cancel
-        // drops it.
-        let token = std.then(|| {
-            let t = self.sched_yield(cx.clone());
-            self.copy_to_temp(t, Ty::U64)
-        });
-        if !std {
-            self.call_rt(Rt::YieldNow, vec![cx], None);
-        }
+        // The yield's token (its record on its task's list, or none: sched_yield.velt, #3687),
+        // kept across the suspension: the resume asks by it whose turn came (the children of an
+        // inline `Promise.all` share their parent's cx, and a resume may poll with another cx
+        // than the yield's), and the cancel drops it.
+        let t = self.sched_yield(cx);
+        let token = Some(self.copy_to_temp(t, Ty::U64));
         let (k, resume) = self.suspension();
         self.tla_suspends();
         // The suspension itself, a block of its own: a resume asked too early comes back to it.

@@ -399,6 +399,7 @@ pub fn check_std(
     let read = LibraryHeaders {
         headers: &headers,
         defines: &std_defines(target),
+        includes: &[],
     };
     check_library(root, "c", read, &decls, (zig_target, target), diags);
 }

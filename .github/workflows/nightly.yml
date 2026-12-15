@@ -129,7 +129,7 @@ jobs:
       - name: the packages' tests, release builds
         if: ${{ !cancelled() && matrix.test-shard == '2/2' }}
         timeout-minutes: 60
-        run: cargo test -p veltc --test packages release:: -- --ignored --test-threads=2
+        run: "cargo test -p veltc --test packages release:: -- --ignored --test-threads=2"
       - name: disk used by the gate
         if: ${{ !cancelled() }}
         run: df -h /

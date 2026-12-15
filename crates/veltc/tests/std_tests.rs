@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 mod no_window;
 mod process_tree;
 mod test_dir;
+mod test_jobs;
 mod timed_output;
 
 fn root() -> PathBuf {
@@ -132,6 +133,7 @@ fn run_tests(
     }
     let mut command = no_window::command(env!("CARGO_BIN_EXE_velt"));
     command.arg("test").arg(dir).arg("--no-cache");
+    test_jobs::cap(&mut command);
     if release {
         // No block counters there: an exported `VELT_RC_STATS=1` would fail every file.
         command.arg("--release").env_remove("VELT_RC_STATS");

@@ -29,7 +29,7 @@ pub(crate) struct Cx<'a> {
 impl Cx<'_> {
     /// The source text of `span` (in any loaded file).
     pub fn text(&self, span: Span) -> &str {
-        let src = &self.sm.get(span.file).src;
+        let src = self.sm.get(span.file).text();
         src.get(span.lo as usize..span.hi as usize).unwrap_or("")
     }
 

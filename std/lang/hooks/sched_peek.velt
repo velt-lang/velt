@@ -1,4 +1,4 @@
-// velt/lang/hooks (internal): `velt_rt_fut_peek` under the executor in Velt (sched.velt
+// velt/lang/hooks (internal): the peek at a promise under the executor in Velt (sched.velt
 // `schedPeek`): whether a promise settled with its result still in its slot, which `console.log`
 // then prints (`Promise { 42 }`) without claiming it.
 

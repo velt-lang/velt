@@ -1,9 +1,11 @@
-//! Makes the archive programs link (src/lib.rs): compiles mimalloc's C sources and adds the
-//! objects of the Rust toolchain's compiler_builtins, then puts the archive in the target
-//! directory (`target/<profile>/`, or `target/<triple>/<profile>/` with `--target`), where
-//! velt_link looks for it. For a WebAssembly target, compiler_builtins' objects alone, indexed by
-//! the toolchain's `llvm-ar` (rust-toolchain.toml's `llvm-tools`): its programs allocate with
-//! wasi-libc's `malloc`.
+//! Makes the archive programs link (src/lib.rs): compiles mimalloc's C sources and the compiler
+//! helpers programs need (`builtins`), then puts the archive in the target directory
+//! (`target/<profile>/`, or `target/<triple>/<profile>/` with `--target`), where velt_link looks
+//! for it. The helpers are LLVM's compiler-rt builtins, vendored in `compiler-rt/` (its
+//! README.md), except where a program also needs the 128-bit float ones, which aren't vendored
+//! yet: there they are the objects of the Rust toolchain's compiler_builtins. For a WebAssembly
+//! target, compiler_builtins' objects alone, indexed by the toolchain's `llvm-ar`
+//! (rust-toolchain.toml's `llvm-tools`): its programs allocate with wasi-libc's `malloc`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -31,9 +33,7 @@ fn var(name: &str) -> String {
 
 fn make() -> Result<()> {
     let out = PathBuf::from(var("OUT_DIR"));
-    let builtins = compiler_builtins(&var("TARGET"))?;
-    println!("cargo::rerun-if-changed={}", builtins.display());
-    let objects = extract(&builtins, &out.join("builtins"), false)?;
+    let (objects, old) = builtins(&out)?;
     let mut build = mimalloc(&out)?;
     build.objects(&objects);
     // Not `velt_support`: a `rustc-link-lib` of the crate's own name. No Rust code links it.
@@ -46,7 +46,65 @@ fn make() -> Result<()> {
     };
     // `<target>/<profile>/build/velt_support-<hash>/out`.
     let dir = (out.ancestors().nth(3)).ok_or("OUT_DIR is not in a target directory")?;
-    place(&out.join(made), &dir.join(name), &builtins)
+    place(&out.join(made), &dir.join(name), &old)
+}
+
+/// The compiler-rt builtins a native program may call, all 128-bit integer helpers: LLVM calls
+/// them for `i128` multiplication with overflow, division, shifts and conversions to and from
+/// floats. MSVC targets get none: no program links one there (every golden's link map, debug and
+/// release), and `__chkstk` is the CRT's. Linux on arm64 gets compiler_builtins' objects instead,
+/// with the 128-bit float helpers musl's `printf` and `strtod` call.
+const BUILTINS: &[&str] = &[
+    "ashlti3.c",
+    "ashrti3.c",
+    "divti3.c",
+    "fixdfti.c",
+    "fixsfti.c",
+    "fixunsdfti.c",
+    "fixunssfti.c",
+    "floattidf.c",
+    "floattisf.c",
+    "floatuntidf.c",
+    "floatuntisf.c",
+    "int_util.c",
+    "lshrti3.c",
+    "modti3.c",
+    "muloti4.c",
+    "multi3.c",
+    "udivmodti4.c",
+    "udivti3.c",
+    "umodti3.c",
+];
+
+/// The objects of the compiler helpers for this target (see [`BUILTINS`]), and an input older
+/// than this run for [`place`].
+fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
+    let dir = PathBuf::from(var("CARGO_MANIFEST_DIR")).join("compiler-rt");
+    println!("cargo::rerun-if-changed={}", dir.display());
+    let license = dir.join("LICENSE.TXT");
+    if var("CARGO_CFG_TARGET_ENV") == "msvc" {
+        return Ok((vec![], license));
+    }
+    if var("CARGO_CFG_TARGET_ARCH") == "aarch64" && var("CARGO_CFG_TARGET_OS") == "linux" {
+        let rlib = compiler_builtins(&var("TARGET"))?;
+        println!("cargo::rerun-if-changed={}", rlib.display());
+        let objects = extract(&rlib, &out.join("builtins"), false)?;
+        return Ok((objects, rlib));
+    }
+    let mut build = cc::Build::new();
+    build.include(&dir).opt_level(3).warnings(false);
+    // As compiler-rt builds them: no calls the helpers would make to themselves, nothing
+    // exported beyond the archive.
+    for flag in [
+        "-fno-builtin",
+        "-fvisibility=hidden",
+        "-fomit-frame-pointer",
+    ] {
+        build.flag_if_supported(flag);
+    }
+    build.define("VISIBILITY_HIDDEN", None);
+    build.files(BUILTINS.iter().map(|f| dir.join(f)));
+    Ok((build.try_compile_intermediates()?, license))
 }
 
 /// WebAssembly's archive: compiler_builtins' objects (what LLVM's code calls and wasi-libc lacks,
