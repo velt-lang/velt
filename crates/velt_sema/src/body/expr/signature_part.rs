@@ -18,6 +18,10 @@ impl FnCx<'_, '_> {
     /// The note for a mismatch of `found` against `expected` in an overload signature's body,
     /// when a part of `found` smaller than all of it is what doesn't convert.
     pub(super) fn signature_part_note(&mut self, expected: TyId, found: TyId) -> Option<String> {
+        // Only an argument's: the result's conversion reports its own.
+        if !self.in_signature_call {
+            return None;
+        }
         self.signature_body()?;
         let (part, into) = self.misfit_part(found, expected, 0)?;
         if part == found {
@@ -43,7 +47,9 @@ impl FnCx<'_, '_> {
         if let Some(members) = self.found_members(found) {
             for m in members {
                 if !targets.iter().any(|&t| self.converts_to(m, t)) {
-                    return self.misfit_part(m, expected, depth + 1).or(Some((m, expected)));
+                    return self
+                        .misfit_part(m, expected, depth + 1)
+                        .or(Some((m, expected)));
                 }
             }
             return Some((found, expected));

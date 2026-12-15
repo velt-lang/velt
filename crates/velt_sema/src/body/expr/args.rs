@@ -115,7 +115,9 @@ impl FnCx<'_, '_> {
             .map_or_else(|| self.pack_rest(c, args), |t| Some((t.clone(), 0..0)))
         {
             Some((p, skip)) if !skip.is_empty() => {
-                return self.check_call_skipping(c, skip, slots, &p, exp, span)
+                // The call checked there is still the signature's call of its implementation.
+                self.signature_result_hint = signature_result;
+                return self.check_call_skipping(c, skip, slots, &p, exp, span);
             }
             Some((p, _)) => {
                 packed = p;
@@ -196,10 +198,7 @@ impl FnCx<'_, '_> {
             || (reported
                 && slots.iter().any(Option::is_none)
                 && checked.iter().any(|h| self.cx.ty.has_error(h.ty)));
-        if let Some(hint) = signature_result.filter(|_| !quiet) {
-            self.slots_from_signature_result(c, &mut slots, hint);
-        }
-        self.default_slots(c, &mut slots);
+        self.default_slots(c, &mut slots, signature_result.filter(|_| !quiet));
         // An explicit type argument is where its slot's bound is checked; then the arguments.
         let typed = explicit.iter().filter_map(|&(k, s)| {
             let t = slots.get(k).copied().flatten()?;

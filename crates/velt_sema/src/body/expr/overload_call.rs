@@ -344,18 +344,24 @@ impl FnCx<'_, '_> {
     fn signature_value(&mut self, e: &ast::Expr, ret: TyId, site: Option<Span>) -> hir::Expr {
         // The implementation's call takes it before its arguments are checked, so no call
         // among them sees it (`signature_slots`).
-        self.signature_result_hint = Some(ret);
+        // `return await f(a)` matches the implementation's promise of the result.
+        let hint = match e.kind {
+            ast::ExprKind::Await(_) => self.cx.ty.promise(ret),
+            _ => ret,
+        };
+        self.signature_result_hint = Some(hint);
         self.signature_unfixed.clear();
+        self.in_signature_call = true;
         let h = self.expr(e, None, Want::Move);
+        self.in_signature_call = false;
         self.signature_result_hint = None;
         let unfixed = std::mem::take(&mut self.signature_unfixed);
         if self.cx.ty.has_error(h.ty) {
             return h;
         }
         let before = self.cx.diags.len();
-        let span = h.span;
         let h = self.signature_conversion(h, ret, site);
-        self.signature_misfit(before, &unfixed, span);
+        self.signature_misfit(before, &unfixed);
         h
     }
 
