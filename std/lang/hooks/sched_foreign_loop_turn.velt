@@ -25,7 +25,7 @@ export const UNDER_A_TASK: i64 = -4;
  * run when none ran (`NO_RUN`; after one ended it is a late wake, and -1), or inside a
  * `runReady()` of the same run (`UNDER_A_TASK`: a loop entered by a task's own call, under its
  * poll). Never inlined: velt_opt's module_state.rs finds the functions that may hand the module
- * lock over by their calls of it (and of sched_foreign_loop.velt `beforeC`).
+ * lock over by their calls of it (and of sched_foreign_loop.velt `letGo`).
  */
 @noInline
 export function runReady(): i64 {

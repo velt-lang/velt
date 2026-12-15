@@ -128,14 +128,22 @@ export function away(w: usize): bool {
  * task's). It goes whenever it is held, not only when another thread waits for it: a waiter that
  * marks it contended just after such a look would find the loop waiting in C with it, the hang
  * again. Held and uncontended, it costs one store, and the next access takes it with one CAS.
- * Never inlined: velt_opt's module_state.rs finds the functions that may hand the lock over by
- * their calls of it (and of `runReady`), and caches no lookup of module state across one.
  */
-@noInline
 export function beforeC(): void {
   if (AWAY.load("relaxed") !== 0) {
-    mod.handOver();
+    letGo();
   }
+}
+
+/**
+ * `beforeC`'s hand-over, while worker 0 is out in the loop. Never inlined, so a C call away from
+ * the loop costs one relaxed load: velt_opt's module_state.rs finds the functions that may hand
+ * the lock over by their calls of it (and of `runReady`), and caches no lookup of module state
+ * across one.
+ */
+@noInline
+export function letGo(): void {
+  mod.handOver();
 }
 
 /** Is this the first thread, worker 0? */

@@ -232,23 +232,26 @@ fn a_function_that_hands_the_lock_to_the_tasks_is_left_alone() {
 }
 
 /// `main` looks a slot up, calls `helper`, and looks it up again; `helper` calls the foreign
-/// loop's `beforeC` (sched_foreign_loop.velt, before each C call of the loop's code), which may
-/// hand the lock over: it may be gone after the call, so the second lookup stays, as after
-/// `velt_rt_block_on` (#4942). Without the call, or without a foreign loop in the program, the
-/// second lookup is the first one's.
+/// loop's `letGo` (sched_foreign_loop.velt, `beforeC`'s hand-over before each C call of the
+/// loop's code), which may hand the lock over: it may be gone after the call, so the second
+/// lookup stays, as after `velt_rt_block_on` (#4942). Without the call, or without a foreign loop
+/// in the program, the second lookup is the first one's.
 #[test]
 fn a_function_that_may_hand_the_lock_over_through_a_call_is_left_alone() {
     let mut env = env();
     let main = env.pb.reserve();
     let unit = || Operand::Const(Const::Unit, Unit);
-    let name = velt_vir::mangle::mangle(velt_common::std_hook!(sched_foreign_before_c));
+    let name = velt_vir::mangle::mangle(velt_common::std_item!(
+        lang_hooks_sched_foreign_loop,
+        "letGo"
+    ));
     let mut hb = FuncBuilder::internal(&name, &[], Unit);
     let b = hb.block();
     hb.ret(b, unit());
-    let before_c = env.pb.add(hb.finish());
+    let let_go = env.pb.add(hb.finish());
     let mut cb = FuncBuilder::internal("helper", &[], Unit);
     let b = cb.block();
-    let b = cb.call(b, Callee::Func(before_c), vec![], None);
+    let b = cb.call(b, Callee::Func(let_go), vec![], None);
     cb.ret(b, unit());
     let helper = env.pb.add(cb.finish());
     let mut fb = FuncBuilder::export("main", &[I64], I64);
@@ -267,9 +270,9 @@ fn a_function_that_may_hand_the_lock_over_through_a_call_is_left_alone() {
     optimized(&program, false);
     // No foreign loop: the function `helper` calls is another one.
     let mut other = program.clone();
-    other.funcs[before_c.0 as usize].symbol = "other".into();
+    other.funcs[let_go.0 as usize].symbol = "other".into();
     optimized(&other, true);
-    // No call of `beforeC` in `helper`.
+    // No call of `letGo` in `helper`.
     let mut program = program;
     let helper_body = &mut program.funcs[helper.0 as usize];
     helper_body.blocks[0].term = Terminator::Return(unit());
