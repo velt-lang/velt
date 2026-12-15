@@ -8,6 +8,15 @@ use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
 impl Ctx<'_> {
+    /// The function type `t`, written with `throws` in `module`: in a program's module, a value
+    /// held as `any` doesn't convert to it when its `throws` can't hold what that value throws
+    /// (`report_dynamic_throws`).
+    pub(super) fn note_written_throws(&mut self, t: TyId, module: usize) {
+        if self.scopes.get(module).is_some_and(|s| !s.is_std) {
+            self.written_throws_fns.insert(t);
+        }
+    }
+
     /// Is `t` the type of a function type written without `throws` in this check (a site)?
     pub(crate) fn is_fn_site_type(&self, t: TyId) -> bool {
         self.fn_sites.sites.iter().any(|&(_, g)| g == t)
