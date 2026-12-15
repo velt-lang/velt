@@ -35,6 +35,7 @@
 //! `BorrowMut` or `Owned` one.
 
 mod captures;
+mod changed;
 mod conflict;
 mod groups;
 mod intrinsic_code;
@@ -397,7 +398,27 @@ impl Checker<'_, '_> {
                 && u.text != w.text
                 && *relaxed.get_or_init(|| callee.is_some_and(|c| self.relaxed_callee(c)))
         };
-        if let Some(mut d) = first_conflict(&uses, &skip) {
+        let mut conflict = first_conflict(&uses, &skip);
+        let mut changed_shares = vec![];
+        if let Some(d) = &conflict {
+            // A closure capturing an object another argument lends the callee to change shares
+            // it, as a `const` bound to it first would (`changed`).
+            let object = |l: LocalId| {
+                let ty = self.locals[l.0 as usize].ty;
+                by_reference(l) || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..))
+            };
+            let mut tried = uses.clone();
+            if let Some(caps) = changed::share_changed_captures(&mut tried, object) {
+                if first_conflict(&tried, &skip).is_none() {
+                    for (c, outer) in caps {
+                        changed_shares.push((c, outer, Some(d.clone()), false));
+                    }
+                    uses = tried;
+                    conflict = None;
+                }
+            }
+        }
+        if let Some(mut d) = conflict {
             // A function value the callee calls only with values it makes (a `JSON.stringify`
             // replacer) changes another argument only through what it captures (#3943).
             if let Some(Callee::Def(f, _)) = callee {
@@ -438,6 +459,7 @@ impl Checker<'_, '_> {
                 self.shares.push((c, outer, Some(err.clone()), true));
             }
         }
+        self.shares.extend(changed_shares);
     }
 }
 
