@@ -155,14 +155,59 @@ impl LockHiding {
 }
 
 /// Does a closure's parameter or result type `own` fit `t` in a function type: the same type,
-/// or one with type parameters, which a generic closure's instantiation may make `t`.
+/// or one with type parameters that a generic closure's instantiation may make `t`. Its shape
+/// is matched with the parameters as any type (`T[]` fits `string[]`, not `string`, #4915).
+/// Where an instantiation may rewrite the shape (a union or an object type with a parameter in
+/// it, whose members or fields the argument changes), a type with parameters fits any type.
 fn fits(cx: &Ctx, own: TyId, t: TyId) -> bool {
+    fits_at(cx, own, t, 0)
+}
+
+/// How deeply [`fits`] matches shapes; past it a type with parameters fits.
+const MAX_FIT_DEPTH: u32 = 16;
+
+fn fits_at(cx: &Ctx, own: TyId, t: TyId, depth: u32) -> bool {
     if own == t {
         return true;
     }
     let mut ps = vec![];
     crate::types::collect_params(&cx.ty, own, &mut ps);
-    !ps.is_empty()
+    if ps.is_empty() {
+        return false;
+    }
+    let (ko, kt) = (cx.ty.kind(own), cx.ty.kind(t));
+    if matches!(ko, TyKind::Param(_)) || depth > MAX_FIT_DEPTH || !rigid(cx, ko) {
+        return true;
+    }
+    // The same kind of type around different parts: compared with every part blanked.
+    let blank = cx.ty.never;
+    let head = |k: &TyKind| crate::types::map_children(k, &mut |_| blank);
+    if head(ko) != head(kt) {
+        return false;
+    }
+    let (po, pt) = (crate::types::children(ko), crate::types::children(kt));
+    po.len() == pt.len()
+        && po
+            .iter()
+            .zip(&pt)
+            .all(|(&a, &b)| fits_at(cx, a, b, depth + 1))
+}
+
+/// Does every instantiation of a type of kind `k` keep its shape: an array, map, result,
+/// promise, tuple, function type, interface, or a class or struct (not an object type or a
+/// union, which an argument may rewrite, nor an option, whose payload may be an option)?
+fn rigid(cx: &Ctx, k: &TyKind) -> bool {
+    match k {
+        TyKind::Array(_)
+        | TyKind::Map(..)
+        | TyKind::Result(..)
+        | TyKind::Promise(..)
+        | TyKind::Tuple(_)
+        | TyKind::FnPtr { .. }
+        | TyKind::Dyn(..) => true,
+        TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| a.kind != AdtKind::Anon),
+        _ => false,
+    }
 }
 
 /// What [`Ctx::holds_lock`]'s walk counts.
