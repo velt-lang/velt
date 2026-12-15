@@ -1,0 +1,177 @@
+// gui (internal): `Window`, a desktop window and its input events.
+
+import { CString, Ptr, readCString } from "velt/ffi";
+import { Channel, channel } from "velt/sync";
+import { isFirstThread } from "velt/task";
+import * as c from "./glfw";
+import { Event } from "./event";
+import { Hosted } from "./route";
+
+/** The largest side of a window, in screen coordinates (X11's limit). */
+const MAX_SIZE: i64 = 32767;
+
+/** What `App.openWindow` makes: its size in screen coordinates, and its title. */
+export type WindowOptions = { title?: string; width?: i64; height?: i64 };
+
+/**
+ * A desktop window (`app.openWindow(options)`). Its methods may be called only on the first
+ * thread: in `App.run`'s body, or a task spawned `{ on: firstThread }`. Events come out of
+ * `next()` in order; the window stays open until `close()` or the app's end.
+ */
+export class Window {
+  #handle: Ptr<c.GLFWwindow> | null;
+  #events: Channel<Event>;
+  #state: shared<Hosted>;
+  #width: i64;
+  #height: i64;
+
+  constructor(state: shared<Hosted>, options: WindowOptions) {
+    onFirst("App.openWindow");
+    const width = options.width ?? 640;
+    const height = options.height ?? 480;
+    if (width < 1 || width > MAX_SIZE || height < 1 || height > MAX_SIZE) {
+      throw new RangeError(
+        `App.openWindow: a size of ${width}x${height}: each side is 1 to ${MAX_SIZE}`,
+      );
+    }
+    const title = new CString(options.title ?? "");
+    const [w, h] = [width as i32, height as i32];
+    // SAFETY: on the first thread, between `glfwInit` and `glfwTerminate` (the app runs).
+    const handle = unsafe { c.glfwCreateWindow(w, h, title, null, null) };
+    if (handle === null) {
+      // SAFETY: GLFW's own text, valid until its next call on this thread.
+      const why = unsafe { readCString(c.gui_last_error()) };
+      throw new Error(`gui: cannot open a window: ${why}`);
+    }
+    // SAFETY: `handle` was just made, on this thread.
+    unsafe {
+      c.gui_watch(handle);
+    }
+    this.#handle = handle;
+    this.#events = channel<Event>();
+    this.#state = state;
+    this.#width = width;
+    this.#height = height;
+    state.routes.trySend({ window: Ptr.addressOf(handle) as u64, events: this.#events });
+  }
+
+  /**
+   * The window's next event, in the order they happened; waits for one. Null once the window is
+   * closed (`close()`, or the app ended).
+   */
+  async next(): Promise<Event | null> {
+    const e = await this.#events.receive();
+    if (e !== null && e.kind === "resize") {
+      this.#width = e.width;
+      this.#height = e.height;
+    }
+    return e;
+  }
+
+  /** The next event if one is waiting, else null (never waits). */
+  poll(): Event | null {
+    const e = this.#events.tryReceive();
+    if (e !== null && e.kind === "resize") {
+      this.#width = e.width;
+      this.#height = e.height;
+    }
+    return e;
+  }
+
+  /** Sets the title bar's text. */
+  setTitle(title: string): void {
+    const h = this.#live("Window.setTitle");
+    // SAFETY: a live window, on the first thread.
+    unsafe {
+      c.glfwSetWindowTitle(h, new CString(title));
+    }
+  }
+
+  /** The title bar's text. */
+  get title(): string {
+    const h = this.#live("Window.title");
+    // SAFETY: a live window, on the first thread; GLFW's copy is read before its next call.
+    const p = unsafe { c.glfwGetWindowTitle(h) };
+    // SAFETY: as above; a NUL-terminated string GLFW keeps until the title changes.
+    return p === null ? "" : unsafe { readCString(p) };
+  }
+
+  /** The window's width in screen coordinates, as of the last event read. */
+  get width(): i64 {
+    return this.#width;
+  }
+
+  /** The window's height in screen coordinates, as of the last event read. */
+  get height(): i64 {
+    return this.#height;
+  }
+
+  /** Whether the window is still open (not closed, and the app still runs). */
+  get open(): bool {
+    return this.#handle !== null && !this.#state.ended.load();
+  }
+
+  /** Closes the window: `next()` returns null from then on. Closing twice does nothing. */
+  close(): void {
+    onFirst("Window.close");
+    const h = this.#handle;
+    if (h === null) {
+      return;
+    }
+    this.#handle = null;
+    if (this.#state.ended.load()) {
+      // The app's end destroyed it.
+      return;
+    }
+    this.#state.routes.trySend({ window: Ptr.addressOf(h) as u64, events: null });
+    this.#events.close();
+    // SAFETY: a live window, on the first thread; no event of it is used after this.
+    unsafe {
+      c.glfwDestroyWindow(h);
+    }
+  }
+
+  /** Test support: a synthetic key event from the X server. */
+  sendKeyForTest(keysym: i32, press: bool): bool {
+    const h = this.#live("Window.sendKeyForTest");
+    // SAFETY: a live window, on the first thread.
+    return unsafe { c.gui_test_send_key(h, keysym, press ? 1 : 0) } === 0;
+  }
+
+  /** Test support: the window manager's close request from the X server. */
+  sendCloseForTest(): bool {
+    const h = this.#live("Window.sendCloseForTest");
+    // SAFETY: a live window, on the first thread.
+    return unsafe { c.gui_test_send_close(h) } === 0;
+  }
+
+  /**
+   * Test support: `count` key events (or close requests, with `close`) queued for this window at
+   * once, as GLFW's callbacks queue them while it waits.
+   */
+  queueForTest(close: bool, count: i64): void {
+    const h = this.#live("Window.queueForTest");
+    // SAFETY: a live window, on the first thread, which the queue belongs to.
+    unsafe {
+      c.gui_test_queue(h, close ? c.GUI_CLOSE : c.GUI_KEY, count as i32);
+    }
+  }
+
+  #live(what: string): Ptr<c.GLFWwindow> {
+    onFirst(what);
+    const h = this.#handle;
+    if (h === null || this.#state.ended.load()) {
+      throw new Error(`${what}: the window is closed`);
+    }
+    return h;
+  }
+}
+
+/** Stops the program unless on the first thread, where GLFW must be called. */
+export function onFirst(what: string): void {
+  if (!isFirstThread()) {
+    panic(
+      `${what}: not on the first thread: call it from App.run's body or a task spawned { on: firstThread }`,
+    );
+  }
+}
