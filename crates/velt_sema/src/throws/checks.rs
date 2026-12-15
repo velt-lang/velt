@@ -61,7 +61,10 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
                         closure_too_early(cx, d, m);
                     }
                 }
-                Some(m) => clause_violation(cx, d, m, decl.ty, decl.span),
+                Some(m) => {
+                    let m = reported_member(cx, d, (decl.ty, own), m);
+                    clause_violation(cx, d, m, decl.ty, decl.span)
+                }
                 None => {}
             }
         }
@@ -185,6 +188,37 @@ fn from_hook_in_generated(cx: &mut Ctx, d: DefId, m: TyId) -> bool {
         }
     }
     false
+}
+
+/// Which of the errors function `d` throws outside its `throws` clause (`allowed`; what it
+/// throws: `own`) to report, `first` being the first of them. One a store into a function type
+/// it calls through is known to have added (`store_origin`), directly before by shape, then by
+/// name: the report names that store, and doesn't depend on the order the error types were
+/// built in. Without such a store, `first`.
+fn reported_member(
+    cx: &mut Ctx,
+    d: DefId,
+    (allowed, own): (Option<TyId>, Option<TyId>),
+    first: TyId,
+) -> TyId {
+    let Some(own) = own else {
+        return first;
+    };
+    let mut best: Option<(bool, String, TyId)> = None;
+    for m in cx.error_members(own) {
+        if cx.ty.is_bottom(m) || cx.error_outside(allowed, Some(m)).is_none() {
+            continue;
+        }
+        let at = site_of(cx, d, m);
+        let Some((_, _, by_shape)) = store_origin(cx, at, m) else {
+            continue;
+        };
+        let key = (by_shape, cx.display(m), m);
+        if best.as_ref().is_none_or(|b| (key.0, &key.1) < (b.0, &b.1)) {
+            best = Some(key);
+        }
+    }
+    best.map_or(first, |(_, _, m)| m)
 }
 
 fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clause: Span) {
@@ -312,9 +346,14 @@ fn store_origin(cx: &mut Ctx, at: Span, m: TyId) -> Option<(Span, Span, bool)> {
     if sites.is_empty() {
         return None;
     }
+    // A store recorded into the site itself; one that reached it by shape only if no closure
+    // was created for the site with `m`.
+    let mut shaped = None;
     for &s in &sites {
-        if let Some(store) = cx.recorded_store(s, m) {
-            return Some((s, store, false));
+        match cx.recorded_store(s, m) {
+            Some((store, false)) => return Some((s, store, false)),
+            Some((store, true)) => shaped = shaped.or(Some((s, store, true))),
+            None => {}
         }
     }
     let throws_m = |cx: &mut Ctx, d: DefId| {
@@ -330,6 +369,9 @@ fn store_origin(cx: &mut Ctx, at: Span, m: TyId) -> Option<(Span, Span, bool)> {
         if throws_m(cx, d) {
             return Some((s, cx.fn_info(d).span, false));
         }
+    }
+    if shaped.is_some() {
+        return shaped;
     }
     let typed: Vec<(Span, TyId)> = (cx.fn_sites.sites.iter())
         .filter(|(s, _)| sites.contains(s))

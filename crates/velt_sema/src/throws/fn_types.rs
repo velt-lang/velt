@@ -615,9 +615,11 @@ impl Ctx<'_> {
             self.fn_sites.structural.push((v, matching, members));
             return found;
         }
+        let was = self.fn_sites.found.origins.by_shape(true);
         for &s in &matching {
             self.add_to_site(s, &members);
         }
+        self.fn_sites.found.origins.by_shape(was);
         !matching.is_empty()
     }
 

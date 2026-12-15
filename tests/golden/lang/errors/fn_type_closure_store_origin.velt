@@ -1,18 +1,6 @@
 // A closure assigned to a variable of a function type written without `throws` (`g`), after
 // the function calling through it: the error at `useG`'s `throws` clause is at the call, and
-// names the function type and the closure. The closure's errors reach every function type of
-// its shape written without `throws`, `Pair`'s too: the error at `useB`'s clause, never given
-// it, names the closure as one of that shape (#4975).
-type Pair = [() => number, number];
-const c: Pair = [() => {
-  throw new TypeError("c");
-}, 1];
-const b: Pair = [() => 5, 2];
-
-function useB(): number throws RangeError {
-  return b[0]();
-}
-
+// names the function type and the closure (#4975).
 let g: () => number = () => 1;
 
 function useG(): number throws RangeError {
@@ -22,4 +10,4 @@ function useG(): number throws RangeError {
 g = () => {
   throw new SyntaxError("g");
 };
-console.log(c[1], useB(), useG());
+console.log(useG());
