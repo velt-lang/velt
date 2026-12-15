@@ -203,8 +203,11 @@ VIR as without this design (`bench/vir_identical.sh`), WebAssembly's prebuilt ex
 paths out, and `on: firstThread` is the existing pin. A program that hosts the executor pays a
 thread (the relay, for `callback` and `descriptor` wakes), a `poll` and a write per wait of the
 foreign loop, and one thread hop for a wake from another thread. A C call the program makes pays a
-relaxed load (whether worker 0 is out in the loop), and on the loop's thread a thread-local read
-and, with the module lock held, its release.
+relaxed load (whether worker 0 is out in the loop), and on the loop's thread a call (`letGo`), a
+thread-local read and, with the module lock held, its release. The first access of module state
+after such a call, or after `runReady()`, looks its block up again instead of using the one the
+function looked up before (about 19 instructions in a release build on x86-64): the module lock
+may have gone in the call.
 
 ## Diagnostics
 
