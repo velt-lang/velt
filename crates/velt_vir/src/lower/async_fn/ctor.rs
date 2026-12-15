@@ -2,7 +2,7 @@
 //! - [`init_state`](FnLower::init_state): write the tag and the inputs into a state place
 //!   (embedded awaits, spawns, `async main`, boxed constructors);
 //! - `f` itself ([`Work::Fn`] of an async def) with the ordinary calling convention: builds the
-//!   state from its arguments and boxes it (`velt_rt_fut_box`) — a promise *value*. For async
+//!   state from its arguments and boxes it (`schedBox`) — a promise *value*. For async
 //!   closures it is the closure's `code`, called with the borrow ABI: every call's state gets
 //!   its own clone of the owned captures (an async closure may be called many times — e.g. a
 //!   request handler — and its promises may outlive the closure), or, for a local async

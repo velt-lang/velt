@@ -235,6 +235,9 @@ fn build(
     let any_generators = cx.any_generators();
     let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
+    // The walks above substitute the arguments of the types they reach, which interns records
+    // no code has (#4883): they get their definitions too.
+    finalize::build_late_adts(&mut cx, built);
     let ctx::Ctx {
         ty,
         defs,

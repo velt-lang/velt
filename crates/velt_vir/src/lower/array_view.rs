@@ -118,6 +118,8 @@ impl Cx<'_> {
             return;
         }
         self.facts.array_view_targets.insert(t);
+        // Its elements' record members convert in std (union_record_view.rs).
+        self.note_inner_records(e);
         // The view converts its elements out of `any` (`arrayViewSyncAt`, in the prelude):
         // an object among them may be a view too (any_view.rs), as when the program converts
         // one itself.

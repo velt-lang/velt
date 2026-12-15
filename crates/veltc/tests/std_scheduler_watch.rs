@@ -17,7 +17,7 @@ mod no_window;
 mod rc_stats;
 mod test_dir;
 
-/// `src` built with `VELT_SCHEDULER=std`, then run with `VELT_THREADS=1`: its stdout.
+/// `src` built, then run with `VELT_THREADS=1`: its stdout.
 fn build_and_run(dir: &Path, name: &str, src: &str) -> String {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -28,7 +28,6 @@ fn build_and_run(dir: &Path, name: &str, src: &str) -> String {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -36,11 +35,7 @@ fn build_and_run(dir: &Path, name: &str, src: &str) -> String {
         "{name}: {}",
         String::from_utf8_lossy(&o.stderr)
     );
-    let o = command(&exe)
-        .env("VELT_THREADS", "1")
-        .env_remove("VELT_SCHEDULER")
-        .output()
-        .unwrap();
+    let o = command(&exe).env("VELT_THREADS", "1").output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
     assert!(
         o.status.success(),
@@ -57,7 +52,7 @@ fn exe_name(name: &str) -> String {
 /// Builds and runs `src`, which prints `want`; then `runs` times with one worker and with four,
 /// counted: it prints `want` and frees every block.
 fn prints_counted(name: &str, src: &str, want: &str, runs: usize) {
-    // A `VELT_SCHEDULER=std` program builds on unix only (no reactor in Velt on Windows yet).
+    // A program builds on unix only (no reactor in Velt on Windows yet).
     if !cfg!(unix) {
         return;
     }
@@ -76,7 +71,6 @@ fn counted_runs(dir: &Path, name: &str, want: &str, runs: usize) {
                 .env("VELT_THREADS", threads)
                 .env("VELT_RT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
-                .env_remove("VELT_SCHEDULER")
                 .output()
                 .unwrap();
             let stderr = String::from_utf8_lossy(&o.stderr);

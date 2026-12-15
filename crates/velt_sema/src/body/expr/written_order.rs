@@ -115,7 +115,7 @@ impl<'e> FnCx<'_, '_> {
                     let found = entries.iter_mut().find_map(|(_, v)| find_prop(v, key));
                     match found {
                         Some(v) => {
-                            let h = self.prop_value(key, value, exp);
+                            let h = self.prop_value(key, value, exp, true);
                             let mode = self.use_mode(h.ty, Want::Move);
                             let mut t = self.temp("<prop>", h, &mut stmts);
                             set_place_mode(&mut t, mode);
@@ -123,7 +123,7 @@ impl<'e> FnCx<'_, '_> {
                         }
                         // Overridden by a later spread: evaluated for its effects only.
                         None if part.effects == Effects::Writes => {
-                            let h = self.prop_value(key, value, exp);
+                            let h = self.prop_value(key, value, exp, true);
                             let span = h.span;
                             stmts.push(hir::Stmt {
                                 kind: S::Expr(h),

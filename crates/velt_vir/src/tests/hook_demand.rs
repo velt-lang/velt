@@ -29,23 +29,8 @@ fn a_hook_sema_did_not_demand_is_an_ice() {
     lower_ok(&p);
 }
 
-/// With a subclass, so that it has a table.
-const CLASS_NOTHING_PRINTS: &str = "class P { v: u32 = 1; }\nclass Q extends P { w: i64 = 2; }\n\
-     function main() {\n  const p: P = new Q();\n  console.log(p.v > 0);\n}\n";
-
-/// Nothing formats it, so its table has no format glue, and the glue's hooks aren't demanded
-/// (#2513).
-#[test]
-#[ignore = "#2921"]
-fn a_class_nothing_formats_has_no_format_glue() {
-    let v = lower_src(CLASS_NOTHING_PRINTS);
-    assert!(
-        !v.funcs.iter().any(|f| f.symbol.contains("objformat")),
-        "format glue:\n{v}"
-    );
-}
-
-/// With it gone from the table, each path that reaches formatting must still get it. Every class
+/// A class's format glue is in its table only when something formats it, so each path that
+/// reaches formatting must demand it. Every class
 /// here has a header, so its text goes through that slot: printed, in a template, in an `any` and
 /// in an interface, printed in an array and in a field, or thrown.
 #[test]

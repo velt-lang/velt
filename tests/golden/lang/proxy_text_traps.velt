@@ -1,0 +1,39 @@
+// Reads through a forwarding get trap during a conversion (#4826), in Node's order: the inherited
+// valueOf gives the object, so + reads toString next; a trap that changes toString or the tag is
+// honoured; an array's toString reads join, length and its elements through the trap.
+const log: string[] = [];
+const traced: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any, r: any): any {
+    log.push(String(k));
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(traced + "", `${traced}`, traced == "[object Object]");
+console.log(log.join(","));
+const changed: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any, r: any): any {
+    if (k === "toString") {
+      return () => "changed";
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(changed + "", `${changed}`);
+const tagged: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any, r: any): any {
+    return k === Symbol.toStringTag ? "Tg" : Reflect.get(t, k, r);
+  },
+});
+console.log(tagged + "", String(tagged));
+let seen = "";
+const arr: any = new Proxy([1, 2] as any, {
+  get(t: any, k: any, r: any): any {
+    seen += String(k) + " ";
+    if (k === "1") {
+      return 20;
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(String(arr), `${arr}`, arr + "");
+console.log(seen);

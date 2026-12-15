@@ -18,16 +18,7 @@ pub(crate) fn path(opts: CheckOptions, found: [bool; 4]) -> Option<PathBuf> {
     let dir = std::env::var_os("VELT_UNITS_DISK")?;
     let std_key = opts.std_key?;
     let mut h = rustc_hash::FxHasher::default();
-    std::hash::Hash::hash(
-        &(
-            std_key,
-            opts.eager_std,
-            opts.native_executor,
-            opts.jit,
-            found,
-        ),
-        &mut h,
-    );
+    std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, found), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
     Some(PathBuf::from(dir).join(format!("{key:016x}.unit")))

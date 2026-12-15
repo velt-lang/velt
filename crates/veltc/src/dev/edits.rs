@@ -81,21 +81,21 @@ impl Snapshot {
     ) -> Snapshot {
         let dir = own_dir(root);
         let std: HashSet<FileId> = sess.std_files.iter().copied().collect();
+        // Nor a file whose text is read on its first use: a std stub's (`all_std::add_stubs`),
+        // whose text a snapshot would read for nothing.
         let (own, others): (Vec<_>, Vec<_>) = (sess.sm.files())
-            .filter(|(id, _)| !std.contains(id))
+            .filter(|(id, f)| !std.contains(id) && !f.is_deferred())
             .partition(|(_, f)| {
                 let path = std::fs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
                 path.starts_with(&dir)
             });
-        let mut snapshot = Snapshot::of_after(
-            own.iter().map(|(_, f)| (f.path.as_path(), f.src.as_str())),
-            prev,
-        );
+        let mut snapshot =
+            Snapshot::of_after(own.iter().map(|(_, f)| (f.path.as_path(), f.text())), prev);
         snapshot.others = (others.iter())
             .map(|(_, f)| {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
-                f.src.hash(&mut h);
+                f.text().hash(&mut h);
                 (f.path.clone(), h.finish())
             })
             .collect();
@@ -434,5 +434,24 @@ function main() {
         assert_eq!(own_dir(Path::new("main.velt")), cwd);
         assert_eq!(own_dir(Path::new("./main.velt")), cwd);
         assert!(!own_dir(Path::new("main.velt")).as_os_str().is_empty());
+    }
+
+    /// A snapshot reads no std stub's text (`all_std::add_stubs`, read on its first use), also
+    /// one the build doesn't list as std's: it is no file of the program's or a package's.
+    #[test]
+    fn a_snapshot_reads_no_stub_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("main.velt");
+        // On disk, as a build's files are: the program's own are told by their canonical path
+        // (`own_dir`), which on Windows is not the path as given.
+        std::fs::write(&root, "function main() {}\n").unwrap();
+        let mut sess = crate::driver::Session::new();
+        sess.sm.add(&root, "function main() {}\n");
+        sess.sm.add("/opt/pkg/lib.velt", "export const x = 1;\n");
+        let stub = (sess.sm).add_deferred("/opt/velt/std/x.velt", Box::new(|| Ok("x".into())));
+        let snapshot = Snapshot::of_build(&sess, &root);
+        assert!(sess.sm.get(stub).is_unread(), "the stub's text was read");
+        let others: Vec<&Path> = snapshot.others.iter().map(|(p, _)| p.as_path()).collect();
+        assert_eq!(others, [Path::new("/opt/pkg/lib.velt")]);
     }
 }

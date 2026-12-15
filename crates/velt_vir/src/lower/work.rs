@@ -114,7 +114,7 @@ pub(super) enum Work {
     /// Poll / drop of the promise-value wrapper of a throwing async function (async_fn/value.rs).
     ValuePoll(DefId, Vec<TyId>),
     ValueDrop(DefId, Vec<TyId>),
-    /// Poll / drop of the heap future wrapping `velt_rt_all` for `Promise.all` with element `T`.
+    /// Poll / drop of the heap future around `schedAll`'s join for `Promise.all` with element `T`.
     AllPoll(TyId),
     AllDrop(TyId),
     /// Poll / drop of the wrapper that boxes a kept `Promise.race` over results of type `T`

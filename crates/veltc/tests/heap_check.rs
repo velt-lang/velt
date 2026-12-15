@@ -25,11 +25,14 @@ export function free(p: u64, size: u64, align: u64): void {
   heapFree(p, size, align);
 }
 
-/** Writes byte `v` at `p`. */
-export function poke(p: u64, v: u8): void {
+/**
+ * Changes the byte at `p`, whatever it holds: a freed block is filled with a random address, so
+ * a fixed value written there is now and then the one it had, which no check can find.
+ */
+export function poke(p: u64): void {
   // SAFETY: none: the tests write where they must not.
   unsafe {
-    addressStore<u8>(p as usize, v);
+    addressStore<u8>(p as usize, addressLoad<u8>(p as usize) ^ 1);
   }
 }
 
@@ -163,20 +166,20 @@ fn each_misuse_aborts_with_its_report() {
             (
                 // Over 16-aligned, the canaries before the header.
                 "underflow",
-                "const p = alloc(24, 32);\n  poke(p - 20, 1);\n  free(p, 24, 32);",
+                "const p = alloc(24, 32);\n  poke(p - 20);\n  free(p, 24, 32);",
                 "buffer underflow: the bytes before the block were overwritten",
                 24,
             ),
             (
                 "overflow",
-                "const p = alloc(24, 8);\n  poke(p + 24, 1);\n  free(p, 24, 8);",
+                "const p = alloc(24, 8);\n  poke(p + 24);\n  free(p, 24, 8);",
                 "buffer overflow: the bytes after the block were overwritten",
                 24,
             ),
             (
                 // Found when the block leaves the quarantine (16,384 blocks later).
                 "evicted",
-                "const p = alloc(24, 8);\n  free(p, 24, 8);\n  poke(p + 3, 1);\n  \
+                "const p = alloc(24, 8);\n  free(p, 24, 8);\n  poke(p + 3);\n  \
                  for (let i = 0; i < 16400; i++) {\n    free(alloc(24, 8), 24, 8);\n  }",
                 "write after free: a freed block was modified",
                 24,
@@ -195,7 +198,7 @@ fn a_write_after_free_is_found_at_the_end() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
     let modified = "write after free: a freed block was modified";
-    let body = "const p = alloc(40, 8);\n  free(p, 40, 8);\n  poke(p + 3, 1);";
+    let body = "const p = alloc(40, 8);\n  free(p, 40, 8);\n  poke(p + 3);";
     for (name, tail) in [("at_end", ""), ("at_exit", "\n  process.exit(3);")] {
         let body = format!("{body}{tail}");
         let out = run(&dir, name, &body, &[], &["VELT_RT_DEBUG_ALLOC"]);
@@ -286,7 +289,7 @@ fn the_counters_report_the_blocks() {
         (a.parse::<u64>().unwrap(), f.parse::<u64>().unwrap())
     };
     let leaky = "for (let i = 0; i < 10; i++) {\n    free(alloc(24, 8), 24, 8);\n  }\n  \
-                 poke(alloc(24, 8), 1);";
+                 poke(alloc(24, 8));";
     for vars in [
         &["VELT_RC_STATS"][..],
         &["VELT_RC_STATS", "VELT_RT_DEBUG_ALLOC"][..],

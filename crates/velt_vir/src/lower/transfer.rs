@@ -84,7 +84,7 @@ impl Cx<'_> {
             // Its env is counted (the transfer glue moves a unique one).
             TyKind::Closure(_) | TyKind::FnPtr { .. } => return true,
             TyKind::Array(e) | TyKind::Shared(e) => vec![e],
-            // Its result reaches the awaiter on another task (`velt_rt_fut_transfer`, #160).
+            // Its result reaches the awaiter on another task (`schedTransfer`, #160).
             TyKind::Promise(..) if promises => return true,
             TyKind::Promise(r, e) => vec![r, e],
             // The object behind it may be of any subclass, with fields of its own.

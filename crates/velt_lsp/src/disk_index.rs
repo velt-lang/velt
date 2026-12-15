@@ -174,7 +174,7 @@ fn index_file(path: &Path, modified: Option<SystemTime>) -> Indexed {
     let default_specifiers = crate::code_actions::exports::default_specifiers(&ast);
     let symbols = file_symbols(&SourceFile {
         path,
-        text: &sm.get(file).src,
+        text: sm.get(file).text(),
         ast: &ast,
     });
     Indexed {

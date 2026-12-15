@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): `Promise.race` and `Promise.any` over an array under the executor in
-// Velt (sched.velt, #2649, #2196): `velt_rt_race`'s and `velt_rt_race_ok`'s jobs (`schedRace`).
+// Velt (sched.velt, #2649, #2196): `schedRace`, with `firstOk` for `Promise.any`.
 //
 // A race is a join (sched_all.velt `core`: its fields, its children's records and their waker
 // table, the ready stack, the awaiter's waker) followed by its own heap future, whose result slot
@@ -32,7 +32,7 @@ import * as wk from "./sched_wake";
 // others run (`Promise.any`).
 const R_FIRST_OK: usize = 0;
 
-/** `velt_rt_race*`'s job: a race over the `n` futures at `futs` (theirs now), results of `size`. */
+/** A race over the `n` futures at `futs` (theirs now), results of `size`. */
 export function schedRace(futs: usize, count: u64, bytes: u64, rdrop: usize, firstOk: bool): usize {
   const n = count as usize;
   const size = bytes as usize;

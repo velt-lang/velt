@@ -115,7 +115,7 @@ impl Ambients {
                 tsx: false,
                 defines: None,
             };
-            let parsed = velt_syntax::parse_with(id, &sm.get(id).src, &opts);
+            let parsed = velt_syntax::parse_with(id, sm.get(id).text(), &opts);
             // A declaration file with imports or exports is a module no one loads here: only
             // its `declare global` is global.
             let is_module = parsed.is_module;

@@ -1,0 +1,39 @@
+// A lock not behind a `shared` behind two interfaces, sent to another task (#4855): a `Wrap`
+// of a class holding a `Ctr`, which a lock-holding class converts to. The only conversion to
+// `Ctr` is inside the one to `Wrap`, so the lock in a `Wrap` is found only once `Ctr` is known
+// to hide one. Refused at the send.
+import { channel } from "velt/sync";
+
+interface Ctr {
+  add(): number;
+}
+
+interface Wrap {
+  inner(): number;
+}
+
+class Counter implements Ctr {
+  #m: Mutex<number> = new Mutex(0);
+  add(): number {
+    return this.#m.with((n) => {
+      n += 1;
+      return n;
+    });
+  }
+}
+
+class Holder implements Wrap {
+  c: Ctr;
+  constructor(c: Ctr) {
+    this.c = c;
+  }
+  inner(): number {
+    return this.c.add();
+  }
+}
+
+async function main(): Promise<void> {
+  const w: Wrap = new Holder(new Counter());
+  await channel<Wrap>(1).send(w);
+}
+main();

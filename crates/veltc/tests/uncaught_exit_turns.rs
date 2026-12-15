@@ -57,7 +57,6 @@ fn no_callback_runs_after_the_uncaught_report() {
                 .env("VELT_RC_STATS", "1")
                 .env("VELT_SCHED_HANDLE_PAUSE", "deciding")
                 .env_remove("VELT_RESCUE")
-                .env_remove("VELT_SCHEDULER")
                 .output()
                 .unwrap();
             let got = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");

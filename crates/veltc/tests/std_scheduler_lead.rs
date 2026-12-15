@@ -23,7 +23,7 @@ fn sched_lead_white_box_tests_pass() {
     );
 }
 
-/// `src` built with `VELT_SCHEDULER=std` in `dir`, then run `runs` times with `threads` workers
+/// `src` built in `dir`, then run `runs` times with `threads` workers
 /// and `env`: each run's stdout, after it exited with 0 within a minute.
 fn runs(
     dir: &Path,
@@ -42,7 +42,6 @@ fn runs(
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -67,7 +66,6 @@ fn runs_of(
     for run in 0..runs {
         let mut child = command(exe)
             .env("VELT_THREADS", threads)
-            .env_remove("VELT_SCHEDULER")
             .env("VELT_SCHED_LEAD", "1")
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
