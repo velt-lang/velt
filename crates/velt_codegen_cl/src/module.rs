@@ -419,15 +419,21 @@ pub(crate) fn declare_all<M: Module>(
                 externs.push(None);
                 continue;
             }
+            // One the loaded hook library defines (its objects' values): the program calls its
+            // accessor there, so both use the library's value on each thread.
+            let library = matches!(naming, Naming::Dev(..))
+                && crate::hook_libraries::lookup(&e.symbol).is_some();
+            let linkage = if library {
+                Linkage::Import
+            } else {
+                Linkage::Local
+            };
+            let id = declare_function(module, call_conv, &e.symbol, &e.params, e.ret, linkage)?;
+            if library {
+                externs.push(Some(id));
+                continue;
+            }
             let sig = make_signature(call_conv, &e.params, e.ret)?;
-            let id = declare_function(
-                module,
-                call_conv,
-                &e.symbol,
-                &e.params,
-                e.ret,
-                Linkage::Local,
-            )?;
             // A `velt dev` version imports the session's key slot (dev/mod.rs), so every
             // version of the program uses one key per constant.
             let shared = matches!(naming, Naming::Dev(..));
