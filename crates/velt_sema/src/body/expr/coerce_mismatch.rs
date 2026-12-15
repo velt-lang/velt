@@ -38,6 +38,13 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(found.ty) == Some(crate::any::Dynamic::Unknown) {
             return self.unknown_use_error(found.span);
         }
+        // A `[X, ...A]` value where an array (`unknown[]`) or another type is expected (#943).
+        if self.cx.has_tuple_rest(found.ty) {
+            let what = format!("using it where `{}` is expected", self.cx.display(expected));
+            if self.refuse_tuple_rest(found.ty, &what, found.span) {
+                return;
+            }
+        }
         // A read-only array where a mutable one is expected (#3061): TypeScript's TS4104 (also
         // the elaboration of its TS2322 and TS2345). Before the widening report, which says
         // TypeScript allows a conversion it refuses here.

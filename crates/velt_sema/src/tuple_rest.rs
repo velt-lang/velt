@@ -65,6 +65,42 @@ impl Ctx<'_> {
         }
     }
 
+    /// Does deferred type `op` (made by `o`) keep its shape where `canon` would reduce it: a
+    /// tuple whose spread part is still unknown (`[X, ...?]` while a call infers it), where
+    /// an array literal or an arrow is checked against it (`type_level.open_rest`), so the
+    /// literal is typed as a tuple.
+    pub(crate) fn keeps_open_rest(&self, o: TyOp, op: TyId) -> bool {
+        self.type_level.open_rest && matches!(o, TyOp::TupleRest(_)) && self.ty.has_error(op)
+    }
+
+    /// `TupleRest(k)` over `args` flattened when its part is itself a tuple (`[X, ...[P, Q]]`
+    /// is `[X, P, Q]`, also with type parameters in the other elements) or another
+    /// `TupleRest` (`[X, ...[P, ...B]]` is `[X, P, ...B]`), as substituting a type argument
+    /// makes it; `None` when the part is neither.
+    pub(crate) fn flatten_tuple_rest(&mut self, o: TyOp, args: &[TyId]) -> Option<TyId> {
+        let TyOp::TupleRest(k) = o else {
+            return None;
+        };
+        let k = k as usize;
+        let part = *args.get(k)?;
+        let (before, after) = (&args[..k], &args[k + 1..]);
+        if let TyKind::Tuple(xs) = self.ty.kind(part).clone() {
+            let mut out = before.to_vec();
+            out.extend(xs);
+            out.extend_from_slice(after);
+            return Some(self.ty.intern(TyKind::Tuple(out)));
+        }
+        let (ib, ipart, ia) = self.tuple_rest_parts(part)?;
+        let mut out = before.to_vec();
+        out.extend(ib);
+        let at = out.len();
+        out.push(ipart);
+        out.extend(ia);
+        out.extend_from_slice(after);
+        let span = self.type_level.op_sites.get(&part).copied().unwrap_or(Span::DUMMY);
+        Some(self.tuple_rest(out, at, span))
+    }
+
     /// `(before, part, after)` of a `TupleRest` type.
     pub(crate) fn tuple_rest_parts(&self, t: TyId) -> Option<(Vec<TyId>, TyId, Vec<TyId>)> {
         let TyKind::Op(TyOp::TupleRest(k), args) = self.ty.kind(t) else {
@@ -145,6 +181,33 @@ impl Ctx<'_> {
             }
             return self.match_ty(part, actual, slots) && ok;
         }
+        // Another tuple with a spread (`[string, ...B]` passed on from a generic body): the
+        // fixed elements match the ones at its ends, and the part takes what is between them,
+        // its own spread included (`A = B`, or `[number, ...B]` for a longer fixed start).
+        if let Some((ab, apart, aa)) = self.tuple_rest_parts(actual) {
+            if ab.len() < before.len() || aa.len() < after.len() {
+                return false;
+            }
+            let mut ok = true;
+            for (p, a) in before.iter().zip(&ab) {
+                ok &= self.match_ty(*p, *a, slots);
+            }
+            for (p, a) in after.iter().zip(&aa[aa.len() - after.len()..]) {
+                ok &= self.match_ty(*p, *a, slots);
+            }
+            let lead = &ab[before.len()..];
+            let tail = &aa[..aa.len() - after.len()];
+            let mid = match (lead.is_empty(), tail.is_empty()) {
+                (true, true) => apart,
+                _ => {
+                    let mut elems = lead.to_vec();
+                    elems.push(apart);
+                    elems.extend_from_slice(tail);
+                    self.tuple_rest(elems, lead.len(), Span::DUMMY)
+                }
+            };
+            return self.match_ty(part, mid, slots) && ok;
+        }
         let TyKind::Tuple(xs) = self.ty.kind(actual).clone() else {
             return false;
         };
@@ -155,8 +218,10 @@ impl Ctx<'_> {
         self.match_ty(part, mid, slots)
     }
 
+
     /// The elements of tuple `xs` between `before` and `after`, those matched against them;
-    /// `None` when `xs` is too short or one doesn't match.
+    /// `None` when `xs` is too short or one doesn't match, with why in
+    /// `type_level.tuple_rest_miss`.
     fn tuple_middle(
         &mut self,
         before: &[TyId],
@@ -164,18 +229,45 @@ impl Ctx<'_> {
         xs: &[TyId],
         slots: &mut [Option<TyId>],
     ) -> Option<Vec<TyId>> {
-        if xs.len() < before.len() + after.len() {
+        let fixed = before.len() + after.len();
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        if xs.len() < fixed {
+            let tuple = self.ty.intern(TyKind::Tuple(xs.to_vec()));
+            let why = format!(
+                "`{}` has {} element{}, and the tuple type with a spread needs at least {fixed} element{} (those before and after the spread)",
+                self.display(tuple),
+                xs.len(),
+                plural(xs.len()),
+                plural(fixed),
+            );
+            self.type_level.tuple_rest_miss = Some(why);
             return None;
         }
         let end = xs.len() - after.len();
-        let mut ok = true;
-        for (p, a) in before.iter().zip(xs) {
-            ok &= self.match_ty(*p, *a, slots);
+        let pairs = (before.iter().zip(xs).enumerate())
+            .chain(after.iter().zip(&xs[end..]).enumerate().map(|(i, p)| (end + i, p)));
+        let pairs: Vec<(usize, (&TyId, &TyId))> = pairs.collect();
+        let mut miss = None;
+        for (i, (p, a)) in pairs {
+            if !self.match_ty(*p, *a, slots) && miss.is_none() {
+                miss = Some((i, *p, *a));
+            }
         }
-        for (p, a) in after.iter().zip(&xs[end..]) {
-            ok &= self.match_ty(*p, *a, slots);
+        if let Some((i, p, a)) = miss {
+            let tuple = self.ty.intern(TyKind::Tuple(xs.to_vec()));
+            let tuple = self.display(tuple);
+            let found = self.display(a);
+            let why = match self.has_type_params(p) {
+                true => format!("element {i} of `{tuple}`, `{found}`, doesn't match the tuple type with a spread"),
+                false => format!(
+                    "element {i} of `{tuple}` is `{found}`, where the tuple type with a spread has `{}`",
+                    self.display(p)
+                ),
+            };
+            self.type_level.tuple_rest_miss = Some(why);
+            return None;
         }
-        ok.then(|| xs[before.len()..end].to_vec())
+        Some(xs[before.len()..end].to_vec())
     }
 
     /// A union of tuples against `[before, ...part, after]`: every member matches, and the part
@@ -191,9 +283,16 @@ impl Ctx<'_> {
         let mut mids = vec![];
         for &m in members {
             let TyKind::Tuple(xs) = self.ty.kind(m).clone() else {
+                let why = format!("the union's member `{}` is not a tuple", self.display(m));
+                self.type_level.tuple_rest_miss = Some(why);
                 return false;
             };
             let Some(middle) = self.tuple_middle(before, after, &xs, slots) else {
+                // Which member of the union failed.
+                if let Some(why) = self.type_level.tuple_rest_miss.take() {
+                    let why = format!("the union's member {why}");
+                    self.type_level.tuple_rest_miss = Some(why);
+                }
                 return false;
             };
             let mid = self.ty.intern(TyKind::Tuple(middle));

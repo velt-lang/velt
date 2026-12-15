@@ -29,6 +29,17 @@ impl Ctx<'_> {
             match self.ty.kind(r).clone() {
                 TyKind::Tuple(xs) => out.extend(xs),
                 TyKind::Error => return self.ty.error,
+                // A spread of a type parameter is the deferred `TupleRest` also inside a form
+                // deferred as a whole (an alias over `[string, ...A]` keeps its shape), but not
+                // in a pattern that binds names (`[infer F, ...infer R]`), refused as before.
+                _ if self.has_type_params(r)
+                    && generic.is_none()
+                    && env.locals.is_empty()
+                    && !matches!(self.ty.kind(r), TyKind::Array(_)) =>
+                {
+                    generic = Some((out.len(), t.span));
+                    out.push(r);
+                }
                 _ if self.has_type_params(r) && self.defer_param_form() => return self.ty.error,
                 // `[X, ...T[]]`: an array rest, whose length a tuple can't say (below).
                 TyKind::Array(_) => {
