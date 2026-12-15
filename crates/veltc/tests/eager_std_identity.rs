@@ -747,16 +747,22 @@ fn std_code_converting_an_any_to_an_interface_runs_on_demand_and_up_front() {
         "const s: any = new Set([1, 2, 3]);\nconst items = itemsOfAny(s);\nconsole.log(items.length, items[2]);\n",
     )
     .unwrap();
-    for eager in ["0", "1"] {
-        let out = velt_with_std(&std, tmp.path())
-            .env("VELT_EAGER_STD", eager)
-            .arg("run")
-            .arg(&main)
-            .output()
-            .unwrap();
+    // On demand is without the variable: the loader only asks whether it is set (velt_loader
+    // more.rs `demand_std_on`), so `VELT_EAGER_STD=0` would load std up front too.
+    for eager in [false, true] {
+        let mut c = velt_with_std(&std, tmp.path());
+        match eager {
+            true => c.env("VELT_EAGER_STD", "1"),
+            false => c.env_remove("VELT_EAGER_STD"),
+        };
+        let out = c.arg("run").arg(&main).output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(out.status.success(), "VELT_EAGER_STD={eager}: {err}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "3 3\n", "{eager}");
+        assert!(out.status.success(), "up front {eager}: {err}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "3 3\n",
+            "up front {eager}"
+        );
     }
 }
 
