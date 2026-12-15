@@ -1,0 +1,19 @@
+// An array of async arrows held in a variable, passed for a parameter whose function type
+// another call makes reject with more (`Error` besides the variable's `RangeError`): the array
+// can't be used as one of the wider type, since other code still holds it, as with an array of
+// promises; a spread copy converts (fn_array_throws.velt).
+function all(fns: (() => Promise<number>)[]): Promise<number[]> {
+  return Promise.all(fns.map((f) => f()));
+}
+
+async function main() {
+  const fs = [async () => 5, async () => {
+    throw new RangeError("r");
+  }];
+  await all(fs);
+  await all([async () => {
+    throw new Error("e");
+  }]);
+}
+
+main();

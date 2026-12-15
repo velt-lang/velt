@@ -527,6 +527,12 @@ pub(super) fn check_method_sig(
         )
     };
     super::unsafe_methods::implements(cx, def, &format!("`{iname}.{}`", m.name));
+    // The parameter types it writes hold what the interface's do (`throws::written_params`).
+    let own: Vec<velt_common::Span> = cx.fn_info(def).params.iter().map(|p| p.span).collect();
+    for (ip, op) in m.params.iter().zip(own) {
+        // Unpaired, the signatures differ and the check below refuses the method.
+        let _ = cx.link_written_params(ip.span, op);
+    }
     let iface_args = own_generics_match(cx, def, owner_args.len(), m, iface_args, iname)?;
     let iface_args = &iface_args[..];
     let ps: Vec<TyId> = ps.into_iter().map(|t| cx.subst(t, owner_args)).collect();

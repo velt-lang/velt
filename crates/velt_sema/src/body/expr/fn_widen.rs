@@ -82,11 +82,10 @@ impl FnCx<'_, '_> {
         // back to the mismatch the caller reports.
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
-        let diags = self.cx.diags.len();
         let keep = h.clone();
         let (from, span, exact) = (h.ty, h.span, self.exact_fn(&h));
         match self.adapt_fn(h, exp) {
-            Ok(w) if self.cx.diags.len() == diags && w.ty == exp => {
+            Ok(w) if !mark.own_failed(self.cx) && w.ty == exp => {
                 // A rest parameter taking only `exp`'s arguments hides the others; a function
                 // taking fewer parameters is widened (`crate::fn_hiding`).
                 if matches!(self.cx.ty.kind(from), TyKind::FnPtr { rest: true, .. })
@@ -207,7 +206,6 @@ impl FnCx<'_, '_> {
     fn passed_converts(&mut self, from: TyId, to: TyId, span: velt_common::Span) -> bool {
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
-        let diags = self.cx.diags.len();
         let l = self.new_local("#trial", from, false, span, LocalKind::Let);
         let mode = if self.cx.is_copy(from) {
             UseMode::Copy
@@ -215,7 +213,7 @@ impl FnCx<'_, '_> {
             UseMode::Move
         };
         let read = self.mk(H::Local(l, mode), from, span);
-        let ok = self.try_coerce(read, to).is_ok() && self.cx.diags.len() == diags;
+        let ok = self.try_coerce(read, to).is_ok() && !mark.own_failed(self.cx);
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         ok
@@ -475,9 +473,8 @@ impl FnCx<'_, '_> {
     ) -> Option<hir::Expr> {
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
-        let diags = self.cx.diags.len();
         let w = make(self);
-        if self.cx.diags.len() == diags && w.ty == fn_ty {
+        if !mark.own_failed(self.cx) && w.ty == fn_ty {
             return Some(w);
         }
         mark.rollback(self.cx);

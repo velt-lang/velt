@@ -182,7 +182,7 @@ export function safe(): i64 {
 #[test]
 fn raw_api_is_imported_only_by_allowed_native_packages() {
     let dir = test_dir::TestDir::new();
-    let main = "import { CString, Ptr, readCString } from \"velt/ffi\";\nimport * as ffi from \"velt/ffi\";\nimport { FILE, nothing, safe, Ptr as P } from \"bind\";\n\nfunction f(p: ffi.Ptr<u8>, q: Ptr<u8>, r: P<FILE>): void {}\n\nfunction main() {\n  const c = new CString(\"x\");\n  console.log(ffi.byteLength(\"ab\"), safe());\n  const g = ffi.readUtf8;\n}\n";
+    let main = "import { CString, Ptr, readCString } from \"velt/ffi\";\nimport * as ffi from \"velt/ffi\";\nimport { FILE, nothing, safe, Ptr as P } from \"bind\";\n\nfunction f(p: ffi.Ptr<u8>, q: Ptr<u8>, r: P<FILE>): void {}\n\nfunction main() {\n  const c = new CString(\"x\");\n  console.log(ffi.byteLength(\"ab\"), safe());\n  const g = ffi.readUtf8;\n}\nimport { Lease, PinnedBuffer, ReadonlyLease } from \"velt/ffi\";\n";
     project(dir.path(), RAW_LIB, NATIVE, main, ALLOW);
     let out = errors(dir.path());
     for raw in [
@@ -193,13 +193,16 @@ fn raw_api_is_imported_only_by_allowed_native_packages() {
         "main.velt:3:31: error: `Ptr` of `bind` is raw native API",
         "main.velt:5:19: error: `ffi.Ptr` is raw native API",
         "main.velt:10:17: error: `ffi.readUtf8` is raw native API",
+        "main.velt:12:10: error: `Lease` of `velt/ffi` is raw native API",
+        "main.velt:12:31: error: `ReadonlyLease` of `velt/ffi` is raw native API",
     ] {
         assert!(out.contains(raw), "{raw}:\n{out}");
     }
     assert!(!out.contains("`CString` of"), "{out}");
     assert!(!out.contains("byteLength"), "{out}");
+    assert!(!out.contains("`PinnedBuffer` of"), "{out}");
     assert!(!out.contains("`safe` of"), "{out}");
-    assert_eq!(out.matches("is raw native API").count(), 7, "{out}");
+    assert_eq!(out.matches("is raw native API").count(), 9, "{out}");
 }
 
 #[test]

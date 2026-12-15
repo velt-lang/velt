@@ -266,7 +266,13 @@ fn from_headers(
         .map(|(name, lib)| {
             let headers = lib.headers.as_slice();
             let defines = lib.defines.as_slice();
-            (name, LibraryHeaders { headers, defines })
+            let includes = lib.includes.as_slice();
+            let read = LibraryHeaders {
+                headers,
+                defines,
+                includes,
+            };
+            (name, read)
         })
         .collect();
     if libraries.is_empty() {
@@ -464,6 +470,9 @@ fn probes_of(
     let mut h = Sha256::new();
     for (name, value) in read_with.defines {
         h.update(format!("{name}={value}\0"));
+    }
+    for dir in read_with.includes {
+        h.update(format!("-I{dir}\0"));
     }
     h.update(velt_toolchain::zig::VERSION);
     h.update([0]);

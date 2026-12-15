@@ -72,7 +72,7 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
- * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting` or `deciding`,
+ * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting`, `deciding` or `relay`,
  * `handlePause(window)` holds the calling thread for 50 ms there (`adopt` for 200 ms, computing;
  * `hosting` wakes instead):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
@@ -117,10 +117,14 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  *   found the list empty would (`tryDecide`), and worker 0 leaves every decision to the others,
  *   so `main`'s turns run on during it. A turn granted then waits until the decision, or for the
  *   exit its report hands on (#4854).
+ * - `relay` (17): foreign_loop_win32.velt `takeOne`, the Windows relay's deadline read and its
+ *   wait on worker 0's port not begun, held 300 ms (no block made): worker 0 may arm it again
+ *   meanwhile with an earlier deadline, which only its kick then brings to it (#4922).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
- * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs and
- * std_scheduler_false_end.rs run the programs that failed through them.
+ * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs,
+ * std_scheduler_false_end.rs and foreign_loop_windows.rs run the programs that failed through
+ * them.
  */
 export const HANDLE_PAUSE = new Atomic<u64>(0);
 
@@ -185,6 +189,9 @@ export const CHECKPOINT: u64 = 15;
 
 /** The window `deciding`. */
 export const DECIDING: u64 = 16;
+
+/** The window `relay`. */
+export const RELAY: u64 = 17;
 
 /**
  * The window `checkpoint` (sched_node_report.velt `report`): until the flags at `at` have `bit`,
@@ -305,6 +312,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(CHECKPOINT, "relaxed");
   } else if (v === "deciding") {
     HANDLE_PAUSE.store(DECIDING, "relaxed");
+  } else if (v === "relay") {
+    HANDLE_PAUSE.store(RELAY, "relaxed");
   }
 }
 

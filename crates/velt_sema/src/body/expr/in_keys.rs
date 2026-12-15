@@ -130,7 +130,10 @@ impl FnCx<'_, '_> {
         {
             return Some(Presence::Yes);
         }
-        let declared = self.cx.declared_presence(t, name);
+        let declared = match self.program_valued_iface_of(t) {
+            Some(d) => self.cx.iface_declared_presence(d, name),
+            None => self.cx.declared_presence(t, name),
+        };
         if declared.is_none() && report {
             self.cx.error(
                 Diagnostic::error(

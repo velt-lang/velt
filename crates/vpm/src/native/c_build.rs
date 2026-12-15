@@ -168,6 +168,13 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
             add(name.as_bytes());
             add(value.as_bytes());
         }
+        // Only when there are some, so the key of a library without them stays what it was.
+        if !config.includes.is_empty() {
+            add(b"includes");
+            for dir in &config.includes {
+                add(dir.as_bytes());
+            }
+        }
     }
     // velt.h's functions are inline: a library built against one copy of it has its table's
     // layout compiled in.
@@ -348,6 +355,7 @@ fn compile_args(
         .collect();
     args.extend(CFLAGS.iter().map(|s| s.to_string()));
     args.extend(defines_args(&config.defines));
+    args.extend(includes_args(&config.includes));
     args.extend(["-c".to_string(), source.to_string()]);
     args.extend(["-o".to_string(), object.to_string()]);
     args.extend(["-MD", "-MT", "deps", "-MF", deps].map(str::to_string));
@@ -408,6 +416,12 @@ pub fn dependency_paths(list: &str) -> Vec<String> {
         paths.push(path);
     }
     paths
+}
+
+/// `-I<dir>` for each of `includes` (directories under `native/`, relative to the package root,
+/// where compiles run), after the root's own `-I.`.
+pub fn includes_args(includes: &[String]) -> Vec<String> {
+    includes.iter().map(|dir| format!("-I{dir}")).collect()
 }
 
 /// `-DNAME=value` for each of `defines`.
@@ -527,6 +541,14 @@ mod tests {
         assert_ne!(base, changed("X: \"2\""));
         assert_ne!(base, changed("Y: \"1\""));
         assert_ne!(base, key_of(&MANIFEST.replace("1.0.0", "1.0.1"), linux));
+        let with_includes = |dirs: &str| {
+            let text = MANIFEST.replace("defines:", &format!("includes: [{dirs}], defines:"));
+            key_of(&text, linux)
+        };
+        let one = with_includes("\"native/inc\"");
+        assert_ne!(base, one);
+        assert_ne!(one, with_includes("\"native/inc2\""));
+        assert_ne!(one, with_includes("\"native/inc\", \"native/x\""));
 
         // Not built from these.
         std::fs::write(root.join("native/target/a.o"), "built").unwrap();
@@ -586,6 +608,23 @@ mod tests {
         );
         // One argument, whatever the value holds.
         assert!(args.contains(&"-DX=a b".to_string()), "{args:?}");
+        // `includes` after the package root's `-I.`, in order.
+        let config = CLibraryConfig {
+            includes: vec!["native/g/include".into(), "native/x11".into()],
+            ..CLibraryConfig::default()
+        };
+        let args = compile_args(
+            "x86_64-linux-gnu",
+            &config,
+            "native/a.c",
+            "/o/0.o",
+            "/o/0.d",
+        );
+        let all = args.join(" ");
+        assert!(
+            all.contains("-I. -Inative/g/include -Inative/x11 -c native/a.c"),
+            "{all}"
+        );
     }
 
     #[test]

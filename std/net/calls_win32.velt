@@ -102,7 +102,7 @@ declare c("c") function FormatMessageA(
   language: u32,
   buf: Ptr<u8> | null,
   size: u32,
-  args: Ptr<u8> | null,
+  args: Ptr<void> | null,
 ): u32;
 
 export function socket(family: i32, kind: i32, protocol: i32): i32 {

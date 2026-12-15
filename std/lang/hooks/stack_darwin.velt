@@ -4,12 +4,11 @@
 // size it was created with).
 
 import { Ptr } from "velt/ffi/ptr";
-import * as m from "./mem_raw";
 
 // `pthread_t` is a pointer on macOS.
-declare c("c") function pthread_self$stack(): Ptr<u8> | null;
-declare c("c") function pthread_get_stackaddr_np(thread: Ptr<u8> | null): Ptr<u8> | null;
-declare c("c") function pthread_get_stacksize_np(thread: Ptr<u8> | null): usize;
+declare c("c") function pthread_self$stack(): Ptr<void> | null;
+declare c("c") function pthread_get_stackaddr_np(thread: Ptr<void> | null): Ptr<void> | null;
+declare c("c") function pthread_get_stacksize_np(thread: Ptr<void> | null): usize;
 
 /** Whether this platform says where a thread's stack ends. */
 export const STACK_BOUNDS: bool = true;
@@ -19,7 +18,7 @@ export function stackLowest(): usize {
   // SAFETY: `pthread_self` has no precondition, and the two others take the thread it returned.
   unsafe {
     const t = pthread_self$stack();
-    const top = m.addr(pthread_get_stackaddr_np(t));
+    const top = Ptr.addressOf(pthread_get_stackaddr_np(t));
     const size = pthread_get_stacksize_np(t);
     return top > size ? top - size : 0;
   }

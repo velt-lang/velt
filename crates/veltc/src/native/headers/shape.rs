@@ -7,6 +7,10 @@ use super::compare::{Pointee, Scalar, Shape};
 
 /// What a parameter or result of type `t` (crossing as `c`) passes.
 pub(super) fn shape(p: &hir::Program, t: TyId, c: CTy) -> Shape {
+    if let Some(readonly) = lease(p, t) {
+        let pointee = first_arg(p, t).map_or(Pointee::Void, |a| pointee(p, a));
+        return Shape::Lease { pointee, readonly };
+    }
     match c {
         CTy::Int(i) => Shape::Scalar(int(i)),
         CTy::F32 => Shape::Scalar(Scalar::F32),
@@ -114,6 +118,21 @@ fn option_inner(p: &hir::Program, t: TyId) -> TyId {
 fn first_arg(p: &hir::Program, t: TyId) -> Option<TyId> {
     match p.types.kind(t) {
         TyKind::Adt(_, args) => args.first().copied(),
+        _ => None,
+    }
+}
+
+/// Whether `t` is velt/ffi's `ReadonlyLease<T>` (or its `Lease<T>`, `false`), if it is either: a
+/// transparent struct of the elements' `Ptr<T>` (#2187 step 6).
+fn lease(p: &hir::Program, t: TyId) -> Option<bool> {
+    let TyKind::Adt(d, _) = p.types.kind(t) else {
+        return None;
+    };
+    match p.def(*d) {
+        Def::Adt(a) if a.name == velt_common::std_item!(ffi_lease, "Lease") => Some(false),
+        Def::Adt(a) if a.name == velt_common::std_item!(ffi_readonly_lease, "ReadonlyLease") => {
+            Some(true)
+        }
         _ => None,
     }
 }

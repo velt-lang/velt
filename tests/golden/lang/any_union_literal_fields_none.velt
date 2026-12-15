@@ -1,0 +1,17 @@
+// An `any` whose literal fields name no member of the union of object types it is converted to
+// stops with a `TypeError` naming the union, as other conversions of an `any` to a union do
+// (Node returns the object as it is). One whose fields name a member converts to it.
+type Idle = { readonly state: "idle"; readonly hasValue: false };
+type Ready = { readonly state: "ready"; readonly value: number; readonly hasValue: true };
+type State = Idle | Ready;
+
+function seam(engine: any): State {
+  return engine as State;
+}
+
+function main(): void {
+  console.log(seam({ state: "ready", value: 1, hasValue: true }).state);
+  console.log(seam({ state: "pending", hasValue: false }).state);
+}
+
+main();

@@ -58,6 +58,7 @@ mod string_compare;
 mod strings;
 mod target;
 mod tbaa;
+mod tls_library;
 mod types;
 mod units;
 
@@ -72,6 +73,7 @@ pub use clang_search::{
 pub use clang_zig::{set_installed_zig, set_pinned_llvm, InstalledZig};
 pub use llc::{find_wasm_tools, set_zig, LlvmTools, ZigSource};
 pub use target::{calls_outline_atomics, is_wasm};
+pub use tls_library::thread_locals_object;
 /// Options for [`emit_object`]: the same struct as the Cranelift backend's, so the driver can
 /// pass one value to either backend.
 pub use velt_codegen_cl::CodegenOptions;
