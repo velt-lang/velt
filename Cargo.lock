@@ -1228,6 +1228,7 @@ dependencies = [
  "rustc-hash",
  "velt_codegen_cl",
  "velt_opt",
+ "velt_support",
  "velt_vir",
 ]
 
@@ -1339,7 +1340,6 @@ version = "0.6.0"
 dependencies = [
  "cc",
  "libmimalloc-sys",
- "object",
 ]
 
 [[package]]

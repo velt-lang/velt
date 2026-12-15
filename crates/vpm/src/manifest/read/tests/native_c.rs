@@ -303,7 +303,7 @@ fn c_sources_that_are_not_are_errors() {
     ));
     assert_eq!(
         message,
-        "`native/a.cc` is not a C file: `sources` builds `.c` files for now"
+        "`native/a.cc` is not a C file: `sources` builds `.c` files for now (and `.m` under `platforms.darwin`)"
     );
     let (message, _) = error(&with("native: { c: { x: { sources: [] } } }"));
     assert_eq!(message, "`sources` is empty; remove the field instead");

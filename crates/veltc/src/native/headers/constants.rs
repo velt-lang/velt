@@ -259,11 +259,15 @@ fn from_headers(
     target: &str,
     diags: &mut Diagnostics,
 ) -> (Vec<(usize, CConstant)>, HeaderDigests) {
-    let libraries: Vec<(&String, LibraryHeaders)> = package
-        .c_libraries
-        .iter()
+    // Each as the target's build compiles it, with its `platforms` entries' defines and includes.
+    let for_target: Vec<(&String, vpm::manifest::CLibraryConfig)> = (package.c_libraries.iter())
         .filter(|(_, lib)| !lib.headers.is_empty())
+        .map(|(name, lib)| (name, lib.for_target(target)))
+        .collect();
+    let libraries: Vec<(&String, LibraryHeaders)> = for_target
+        .iter()
         .map(|(name, lib)| {
+            let name = *name;
             let headers = lib.headers.as_slice();
             let defines = lib.defines.as_slice();
             let includes = lib.includes.as_slice();

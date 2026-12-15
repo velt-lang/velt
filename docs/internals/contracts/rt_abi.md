@@ -645,7 +645,7 @@ integer lanes) reverses the bytes within each lane.
 
 `velt_simd_f32x4_mul_add` and `velt_simd_f64x2_mul_add` compute `a * b + c` with one
 rounding on every target: the FMA instruction where the CPU has it, and otherwise libm's `fmaf` /
-`fma` per lane (which the link provides: `-lm`, the C runtime, compiler-builtins on wasm).
+`fma` per lane (which the link provides: `-lm`, the C runtime, wasi-libc on wasm).
 `_mul_add_fast` may fuse or not, whichever is faster (LLVM's `llvm.fmuladd`; a multiply and an add
 in Cranelift).
 
