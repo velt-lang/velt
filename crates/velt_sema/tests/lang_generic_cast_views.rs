@@ -6,7 +6,8 @@ mod common;
 use common::programs::ok_src;
 
 /// `both(a, b)` returns `a` cast to `A & B`; the caller gives it a `{ a }` and a `{ tag? }`.
-const BOTH: &str = "function both<TMain, TSub extends object>(main: TMain, sub: TSub): TMain & TSub {
+const BOTH: &str =
+    "function both<TMain, TSub extends object>(main: TMain, sub: TSub): TMain & TSub {
   return main as TMain & TSub;
 }
 type Tagged = { tag?: string };
