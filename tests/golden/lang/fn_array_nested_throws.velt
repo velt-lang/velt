@@ -1,0 +1,312 @@
+// Array literals whose elements hold functions one level down, some throwing: arrays of
+// arrows, object literals with a function field and `[key, function]` pairs building a `Map`,
+// where one element's function throws and another's doesn't (the literal's function type
+// throws what they throw), a later element's parameter typed from the first, a `null` row,
+// async functions rejecting, such a literal passed for an `(() => number)[][]` parameter
+// written without `throws`, and functions two and three levels down in arrays, objects and a
+// `Map`'s entries (#4907). The Node twin is fn_array_nested_throws.mjs.
+class E1 extends Error {}
+class E2 extends Error {}
+
+function kind(e: unknown): string {
+  return e instanceof E1 ? "e1" : e instanceof E2 ? "e2" : "error";
+}
+
+function call(label: string, f: (x: number) => number): void {
+  try {
+    console.log(label, f(2));
+  } catch (e) {
+    console.log(label, "caught", kind(e), (e as Error).message);
+  }
+}
+
+function total(rows: (() => number)[][]): number {
+  let s = 0;
+  for (const row of rows) {
+    for (const f of row) {
+      s += f();
+    }
+  }
+  return s;
+}
+
+function nested() {
+  const rows = [[(): number => 1], [(): number => {
+    throw new E1("n");
+  }]];
+  for (const row of rows) {
+    for (const f of row) {
+      try {
+        console.log(f());
+      } catch (e) {
+        console.log("caught", kind(e), (e as Error).message);
+      }
+    }
+  }
+  const typed = [[(x: number) => x + 1], [(x) => {
+    throw new E2("p" + x);
+  }]];
+  for (const row of typed) {
+    for (const f of row) {
+      call("typed", f);
+    }
+  }
+  const gaps = [[(x: number): number => x], null, [(x: number): number => {
+    throw new E1("g1");
+  }], [(x: number): number => {
+    throw new E2("g2");
+  }]];
+  for (const row of gaps) {
+    if (row === null) {
+      console.log("null row");
+      continue;
+    }
+    for (const f of row) {
+      call("gaps", f);
+    }
+  }
+}
+
+function objects() {
+  const objs = [{ f: (): number => 1 }, { f: (): number => {
+    throw new E1("o");
+  } }];
+  for (const o of objs) {
+    try {
+      console.log(o.f());
+    } catch (e) {
+      console.log("caught", kind(e), (e as Error).message);
+    }
+  }
+  const named = [{ name: "ok", f: (x: number) => x * 10 }, { name: "bad", f: (x: number): number => {
+    throw new E2("named");
+  } }];
+  for (const o of named) {
+    call(o.name, o.f);
+  }
+}
+
+function maps() {
+  const m = new Map([["a", (): number => 1], ["b", (): number => {
+    throw new E1("map b");
+  }]]);
+  for (const k of ["a", "b"]) {
+    const f = m.get(k);
+    if (f === undefined) {
+      continue;
+    }
+    try {
+      console.log(k, f());
+    } catch (e) {
+      console.log(k, "caught", kind(e), (e as Error).message);
+    }
+  }
+  const byNumber = new Map([[1, (x: number): number => x], [2, (x: number): number => {
+    throw new E1("one");
+  }], [3, (x: number): number => {
+    throw new E2("two");
+  }]]);
+  for (const [k, f] of byNumber) {
+    try {
+      console.log(k, f(k));
+    } catch (e) {
+      console.log(k, "caught", kind(e), (e as Error).message);
+    }
+  }
+  const byObject = new Map([["a", { f: (): number => 3 }], ["b", { f: (): number => {
+    throw new E1("object b");
+  } }]]);
+  for (const k of ["a", "b"]) {
+    const o = byObject.get(k);
+    if (o === undefined) {
+      continue;
+    }
+    try {
+      console.log(k, o.f());
+    } catch (e) {
+      console.log(k, "caught", kind(e), (e as Error).message);
+    }
+  }
+}
+
+// Two and three levels down, and mixes: objects in objects, arrays in objects in a `Map`'s
+// entries (a thrower first, another error later), arrays three deep, fields beside the
+// function, a tuple in an object, a later parameter typed from the first, a generic
+// function's own type in a field, and promises in objects in arrays.
+function deep() {
+  const inner = [{ o: { f: (): number => 1 } }, { o: { f: (): number => {
+    throw new E1("inner");
+  } } }];
+  for (const x of inner) {
+    try {
+      console.log("inner", x.o.f());
+    } catch (e) {
+      console.log("inner caught", kind(e), (e as Error).message);
+    }
+  }
+  const m = new Map([["a", { fs: [(): number => {
+    throw new E1("fs a");
+  }] }], ["b", { fs: [(): number => 2] }], ["c", { fs: [(): number => {
+    throw new E2("fs c");
+  }] }]]);
+  for (const k of ["a", "b", "c"]) {
+    const o = m.get(k);
+    if (o === undefined) {
+      continue;
+    }
+    try {
+      console.log(k, o.fs[0]());
+    } catch (e) {
+      console.log(k, "caught", kind(e), (e as Error).message);
+    }
+  }
+  const three = [{ o: { fs: [(): number => 3] } }, { o: { fs: [(): number => {
+    throw new E1("three 1");
+  }] } }, { o: { fs: [(): number => {
+    throw new E2("three 2");
+  }] } }];
+  for (const x of three) {
+    try {
+      console.log("three", x.o.fs[0]());
+    } catch (e) {
+      console.log("three caught", kind(e), (e as Error).message);
+    }
+  }
+  const cubes = [[[(): number => 4]], [[(): number => {
+    throw new E2("cube");
+  }]]];
+  for (const x of cubes) {
+    try {
+      console.log("cube", x[0][0]());
+    } catch (e) {
+      console.log("cube caught", kind(e), (e as Error).message);
+    }
+  }
+  const named = [{ name: "one", run: (): number => 1 }, { name: "two", run: (): number => {
+    throw new E2("two");
+  } }];
+  for (const o of named) {
+    try {
+      console.log(o.name, o.run());
+    } catch (e) {
+      console.log(o.name, "caught", kind(e), (e as Error).message);
+    }
+  }
+  const pairs = [{ p: ["a", (): number => 5] as [string, () => number] }, { p: ["b", (): number => {
+    throw new E1("pair b");
+  }] as [string, () => number] }];
+  for (const o of pairs) {
+    try {
+      console.log(o.p[0], o.p[1]());
+    } catch (e) {
+      console.log(o.p[0], "caught", kind(e), (e as Error).message);
+    }
+  }
+  const typed = [{ f: (x: number): number => x * 2 }, { f: (x) => {
+    if (x > 1) {
+      throw new E1("typed");
+    }
+    return x;
+  } }];
+  for (const o of typed) {
+    try {
+      console.log("typed", o.f(2));
+    } catch (e) {
+      console.log("typed caught", kind(e), (e as Error).message);
+    }
+  }
+  console.log(own(1, 2));
+  console.log(own("x", "y"));
+}
+
+function own<T>(v: T, w: T): string {
+  const rows = [{ v: v, f: (): T => v }, { v: w, f: (): T => {
+    throw new E1("own");
+  } }];
+  const out: string[] = [];
+  for (const r of rows) {
+    try {
+      out.push(`${r.v}:${r.f()}`);
+    } catch (e) {
+      out.push(`${r.v}:caught ${kind(e)}`);
+    }
+  }
+  return out.join(" ");
+}
+
+async function deepAsync() {
+  const p = [{ o: { f: async (): Promise<number> => 6 } }, { o: { f: async (): Promise<number> => {
+    throw new E1("p1");
+  } } }, { o: { f: async (): Promise<number> => {
+    throw new E2("p2");
+  } } }];
+  for (const x of p) {
+    try {
+      console.log("p", await x.o.f());
+    } catch (e) {
+      console.log("p caught", kind(e), (e as Error).message);
+    }
+  }
+  const q = new Map([["q", { f: async (): Promise<number> => 7 }], ["r", { f: async (): Promise<number> => {
+    throw new E2("r");
+  } }]]);
+  for (const k of ["q", "r"]) {
+    const o = q.get(k);
+    if (o === undefined) {
+      continue;
+    }
+    try {
+      console.log(k, await o.f());
+    } catch (e) {
+      console.log(k, "caught", kind(e), (e as Error).message);
+    }
+  }
+}
+
+function passed() {
+  try {
+    console.log(total([[() => 1, () => 2], [(): number => {
+      throw new E2("passed");
+    }]]));
+  } catch (e) {
+    console.log("caught", kind(e), (e as Error).message);
+  }
+  console.log(total([[() => 1], [() => 2, () => 3]]));
+}
+
+async function asyncs() {
+  const rows = [[async (): Promise<number> => 6], [async (): Promise<number> => {
+    throw new E2("async row");
+  }]];
+  for (const row of rows) {
+    for (const g of row) {
+      try {
+        console.log(await g());
+      } catch (e) {
+        console.log("caught", kind(e), (e as Error).message);
+      }
+    }
+  }
+  const objs = [{ g: async (): Promise<number> => 5 }, { g: async (): Promise<number> => {
+    throw new E1("async field");
+  } }];
+  for (const o of objs) {
+    try {
+      console.log(await o.g());
+    } catch (e) {
+      console.log("caught", kind(e), (e as Error).message);
+    }
+  }
+}
+
+async function main() {
+  nested();
+  objects();
+  maps();
+  deep();
+  passed();
+  await asyncs();
+  await deepAsync();
+}
+
+main();
