@@ -3,10 +3,11 @@
 //! only stores its argument), it cannot run a closure argument before it returns, so the
 //! closure's capture of what another argument lends the callee is no use during the call
 //! ([`take_stored_captures`]). A closure argument that takes over what another argument only
-//! borrows shares it ([`share_borrowed_captures`]).
+//! borrows shares it ([`share_borrowed_captures`]), and closure arguments that are the only
+//! users of an object they capture share it ([`share_object_captures`]).
 
 use super::stores::{self, Stores};
-use super::uses::{Access, Use};
+use super::uses::{Access, Place, Use};
 use super::ArgUses;
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, LocalId};
@@ -99,6 +100,66 @@ pub(super) fn share_borrowed_captures(uses: &mut ArgUses) -> Vec<(usize, usize, 
             if borrowed && only_borrows {
                 uses[i].0[k].access = Access::Shared;
                 out.push((i, k, c, outer));
+            }
+        }
+    }
+    out
+}
+
+/// Closure arguments that capture the same class instance or array (`by_reference`), when
+/// those whole-variable captures are the call's only uses of it (#4967): `mount(() =>
+/// view(count), () => title(count))`, where one closure changes the inside of `count` (a
+/// signal's `get()` records the read). The callee may run the closures in any order and keep
+/// them, as JS's would, and each sees the one object: their uses are shared, so the object is
+/// counted (no `noalias`). A closure that reassigns or takes over the variable keeps the conflict
+/// (`modifies_capture`, after the call is checked). Only closures passed as the arguments
+/// themselves: a variable also used while an argument is evaluated (a closure given to the
+/// receiver's own call, `p.then(() => log.push(1)).then(() => log.push(2))`) is left to the
+/// other rules. The captures: (closure, variable).
+pub(super) fn share_object_captures(
+    uses: &mut ArgUses,
+    by_reference: impl Fn(LocalId) -> bool,
+) -> Vec<(DefId, LocalId)> {
+    let whole = |u: &Use, root: LocalId| {
+        u.capture.is_some_and(|(_, outer)| outer == root)
+            && u.place.root == root
+            && u.place.proj.is_empty()
+    };
+    let mut roots: Vec<LocalId> = vec![];
+    for (direct, _) in uses.iter() {
+        for u in direct {
+            if let Some((_, outer)) = u.capture {
+                if whole(u, outer) && by_reference(outer) && !roots.contains(&outer) {
+                    roots.push(outer);
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    for root in roots {
+        let place = Place { root, proj: vec![] };
+        let mut args = 0;
+        let mut only_captures = true;
+        for (direct, nested) in uses.iter() {
+            only_captures &= !nested.iter().any(|u| u.place.overlaps(&place));
+            let mut here = false;
+            for u in direct.iter().filter(|u| u.place.overlaps(&place)) {
+                here = true;
+                only_captures &= whole(u, root);
+            }
+            args += usize::from(here);
+        }
+        if !only_captures || args < 2 {
+            continue;
+        }
+        for (direct, _) in uses.iter_mut() {
+            for u in direct.iter_mut().filter(|u| u.place.overlaps(&place)) {
+                u.access = Access::Shared;
+                if let Some(cap) = u.capture {
+                    if !out.contains(&cap) {
+                        out.push(cap);
+                    }
+                }
             }
         }
     }
