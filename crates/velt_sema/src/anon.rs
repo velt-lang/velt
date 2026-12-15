@@ -58,6 +58,8 @@ pub(crate) struct ObjectState {
     pub frozen_keys: FxHashSet<String>,
     /// The keys of the freezable types this round found, for the next (`freezable::grown`).
     pub frozen_found: FxHashSet<String>,
+    /// The interfaces the program never makes a value of (`crate::never_made`).
+    pub never_made: crate::never_made::NeverMade,
     /// The types of the values given to `Object.isFrozen` (`freezable` module docs).
     pub is_frozen_types: Vec<TyId>,
     /// The object types made as `Partial<I>` of an interface `I` with methods, with `I`'s value
@@ -781,7 +783,7 @@ pub(crate) fn absent_is_null(ty: &crate::types::Types, kind: AdtKind, f: &FieldI
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     ObjectState {
-        frozen, frozen_defs, freezable, frozen_keys, frozen_found, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
+        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
         brands, hidden, layouts, class_values, expansive_cut,
     }
     ShapeField {
