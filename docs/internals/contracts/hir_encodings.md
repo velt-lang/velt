@@ -1424,6 +1424,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type instead of an `Upcast` around it, with the requirement `TyOp::Convert` (reduced to the
   target when the spread's fields are the target's, each of its type or that type with
   `undefined`): lowering builds the target type from the parts.
+- `Object.assign(x, ...sources)` with `x` of a type known only per instantiation (#379, owner
+  decision q374) is the same `Intrinsic::SpreadObject` over `x` and the sources, whose type is
+  `TyOp::Assign` over the parts' types (additive). Sema reduces it as `TyOp::Spread` but keeps
+  the first part's function (`#call`) first when that part is a callable object, so the result is
+  a callable object; lowering finds `#call` in that part by name like any other field.
+  JavaScript writes the sources' fields into `x` itself: here the result is a new object, so the
+  reduction records the copy of `x` with `crate::object_copies` (which also refuses a dynamic
+  conversion of a value that may be `x`, since the copy has fields `x` lacks), and a source field
+  `x` has is an error at that instantiation.
 - A value of a generic body used as another type of that body, where TypeScript accepts it and
   the fields are known only per instantiation (`s: T & { tag }` as `T` or as `{ tag }`, `{ ...t }`
   as `T`, `{ ...t, tag }` as `T & { tag }`), is an `Upcast` of it: the same value. Sema records

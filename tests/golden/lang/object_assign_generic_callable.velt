@@ -1,0 +1,35 @@
+// `Object.assign(main, sub) as TMain & TSub` in a generic function (sigx's `compound`, #379,
+// owner decision q374): JavaScript adds the sources' fields to the target itself and returns it.
+// Velt's objects have fixed fields, so the result is a new object of the intersection, with the
+// target's fields and function and the sources' fields. It runs as Node does when the program
+// can't tell the new object from the target; lang/errors/object_assign_generic_* refuse each way
+// it could.
+type Factory = { (props: { label: string }): string; __name: string };
+
+function make(name: string): Factory {
+  const f = ((props: { label: string }) => `<${name}>${props.label}</${name}>`) as Factory;
+  f.__name = name;
+  return f;
+}
+
+function compound<TMain extends Factory, TSub extends Record<string, Factory>>(
+  main: TMain,
+  sub: TSub,
+): TMain & TSub {
+  return Object.assign(main, sub) as (TMain & TSub);
+}
+
+function extend<T extends { id: number }, S extends object>(t: T, s: S): T & S {
+  return Object.assign(t, s) as (T & S);
+}
+
+const Menu = compound(make("menu"), { Item: make("item"), Title: make("title") });
+console.log(Menu({ label: "m" }), Menu.__name);
+console.log(Menu.Item({ label: "i" }), Menu.Title.__name);
+const Card = compound(make("card"), { Body: make("body") });
+console.log(Card({ label: "c" }), Card.Body({ label: "b" }));
+
+const e = extend({ id: 7 }, { tag: "x", n: 2 });
+console.log(e.id, e.tag, e.n);
+const twice = extend(extend({ id: 1 }, { a: true }), { b: "s" });
+console.log(twice.id, twice.a, twice.b);

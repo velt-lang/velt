@@ -58,6 +58,9 @@ impl Cx<'_> {
             TyKind::Op(velt_sema::hir::TyOp::Spread, args) => {
                 format!("op...<{}>", list(args, stack))
             }
+            TyKind::Op(velt_sema::hir::TyOp::Assign, args) => {
+                format!("opassign<{}>", list(args, stack))
+            }
             TyKind::Op(velt_sema::hir::TyOp::Convert(c), args) => {
                 format!("opas{c}<{}>", list(args, stack))
             }

@@ -109,7 +109,7 @@ impl Names {
                 .collect::<Vec<_>>()
                 .join(" & "),
             TyKind::Op(crate::hir::TyOp::ErrSite(_), _) => "Error".to_string(),
-            TyKind::Op(crate::hir::TyOp::Spread, args) => {
+            TyKind::Op(crate::hir::TyOp::Spread | crate::hir::TyOp::Assign, args) => {
                 let parts: Vec<String> = args
                     .iter()
                     .map(|t| format!("...{}", self.show(*t, param)))

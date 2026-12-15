@@ -15,7 +15,7 @@ impl FnCx<'_, '_> {
     pub(super) fn deferred_object(&self, t: TyId) -> bool {
         matches!(
             self.cx.ty.kind(t),
-            TyKind::Param(_) | TyKind::Op(TyOp::Intersect | TyOp::Spread, _)
+            TyKind::Param(_) | TyKind::Op(TyOp::Intersect | TyOp::Spread | TyOp::Assign, _)
         )
     }
 
@@ -38,6 +38,42 @@ impl FnCx<'_, '_> {
         props: &[ast::ObjectProp],
         exp: Option<TyId>,
         span: velt_common::Span,
+    ) -> hir::Expr {
+        self.deferred_parts(props, exp, span, TyOp::Spread)
+    }
+
+    /// `Object.assign(x, ...sources)` with `x` of a type known only per instantiation, its value
+    /// used as an object type (`as T & S`, owner decision q374): the parts as `{ ...x,
+    /// ...sources }` builds them, of the deferred type `TyOp::Assign`, which keeps `x`'s function
+    /// when it is a callable object. JavaScript writes the sources' fields into `x` itself; this
+    /// is a new object, and the copy is checked where the program could tell
+    /// (`Ctx::reduce_assign`). `None` for another call.
+    pub(super) fn deferred_assign(
+        &mut self,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: velt_common::Span,
+    ) -> Option<hir::Expr> {
+        let target = args.first()?;
+        if args.len() < 2 || args.iter().any(|a| matches!(a.kind, ast::ExprKind::Spread(_))) {
+            return None;
+        }
+        if !self.peek_ty(target).is_some_and(|t| self.deferred_object(t)) {
+            return None;
+        }
+        let props: Vec<ast::ObjectProp> = (args.iter())
+            .map(|a| ast::ObjectProp::Spread(a.clone()))
+            .collect();
+        Some(self.deferred_parts(&props, exp, span, TyOp::Assign))
+    }
+
+    /// The object of `props` (`deferred_spread`), of the deferred type `op` over its parts.
+    fn deferred_parts(
+        &mut self,
+        props: &[ast::ObjectProp],
+        exp: Option<TyId>,
+        span: velt_common::Span,
+        op: TyOp,
     ) -> hir::Expr {
         let mut lets = vec![];
         let mut parts: Vec<hir::Expr> = vec![];
@@ -110,7 +146,7 @@ impl FnCx<'_, '_> {
         for (k, at, _) in places.into_iter().filter(|p| p.2) {
             let span = parts[k].span;
             let place = std::mem::replace(&mut parts[k], self.error_expr(span));
-            let copy = self.spread_parts(vec![place], span);
+            let copy = self.spread_parts(vec![place], span, TyOp::Spread);
             let mut stmts = vec![];
             let mut read = self.temp("<spread>", copy, &mut stmts);
             set_place_mode(&mut read, UseMode::Borrow);
@@ -118,15 +154,20 @@ impl FnCx<'_, '_> {
             copies.push((at, stmts));
         }
         super::written_order::insert_at(&mut lets, copies);
-        let value = self.spread_parts(parts, span);
+        let value = self.spread_parts(parts, span, op);
         self.with_lets(lets, value)
     }
 
-    /// The object of `parts`' fields: an `Intrinsic::SpreadObject` of the deferred type
-    /// `TyOp::Spread`.
-    fn spread_parts(&mut self, parts: Vec<hir::Expr>, span: velt_common::Span) -> hir::Expr {
+    /// The object of `parts`' fields: an `Intrinsic::SpreadObject` of the deferred type `o`
+    /// (`TyOp::Spread` or `TyOp::Assign`).
+    fn spread_parts(
+        &mut self,
+        parts: Vec<hir::Expr>,
+        span: velt_common::Span,
+        o: TyOp,
+    ) -> hir::Expr {
         let tys: Vec<TyId> = parts.iter().map(|p| p.ty).collect();
-        let op = self.cx.ty.intern(TyKind::Op(TyOp::Spread, tys));
+        let op = self.cx.ty.intern(TyKind::Op(o, tys));
         self.cx.type_level.op_sites.entry(op).or_insert(span);
         self.cx
             .type_level
@@ -167,7 +208,7 @@ impl FnCx<'_, '_> {
     /// The parts of `t`: an intersection's or spread's, flattened; `t` itself otherwise.
     pub(super) fn object_parts(&self, t: TyId) -> Vec<TyId> {
         match self.cx.ty.kind(t) {
-            TyKind::Op(TyOp::Intersect | TyOp::Spread, ps) => {
+            TyKind::Op(TyOp::Intersect | TyOp::Spread | TyOp::Assign, ps) => {
                 ps.iter().flat_map(|&p| self.object_parts(p)).collect()
             }
             _ => vec![t],

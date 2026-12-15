@@ -1,0 +1,10 @@
+// `Object.assign(t, s) as T & S` in a generic function makes a new object (#379,
+// lang/object_assign_generic_callable); a source field the target has would be written into
+// Node's target, which the new object leaves as it was: refused at that instantiation.
+function extend<T extends { id: number }, S extends object>(t: T, s: S): T & S {
+  return Object.assign(t, s) as (T & S);
+}
+
+const o = { id: 1 };
+const r = extend(o, { id: 2, tag: "x" });
+console.log(o.id, r.id, r.tag);
