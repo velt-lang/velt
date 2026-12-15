@@ -24,7 +24,7 @@ pub(crate) struct Lens {
     throw_checks: usize,
     fresh_checks: usize,
     fn_hiding: usize,
-    object_copies: [usize; 8],
+    object_copies: [usize; 9],
     fn_values: usize,
     part_sites: usize,
     write_sites: usize,
@@ -547,6 +547,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut c.record_writes, &copies(5));
     drop_own(&mut c.view_casts, &copies(6));
     drop_own(&mut c.frozen, &copies(7));
+    drop_own(&mut c.defines, &copies(8));
     drop_own(&mut cx.fn_values, &own(&|l| l.fn_values));
     drop_own(&mut cx.iface_writes.part_sites, &own(&|l| l.part_sites));
     drop_own(&mut cx.iface_writes.write_sites, &own(&|l| l.write_sites));
@@ -626,7 +627,7 @@ mod tests {
             throw_checks: 0,
             fresh_checks: 0,
             fn_hiding: 0,
-            object_copies: [0; 8],
+            object_copies: [0; 9],
             fn_values: 0,
             part_sites: 0,
             write_sites: 0,
