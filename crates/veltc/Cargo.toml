@@ -63,3 +63,7 @@ lsp-types = "0.95"
 tempfile = "3.27.0"
 # Reading a release build's object (tests/heap_sroa_counted.rs: which calls `velt_main` makes).
 object = { version = "0.39", default-features = false, features = ["std", "read_core", "archive", "elf", "coff", "macho"] }
+
+[build-dependencies]
+# src/dev/host.c: what `velt dev`'s programs and std's hook library take from `velt` (build.rs).
+cc = "1.5.1"

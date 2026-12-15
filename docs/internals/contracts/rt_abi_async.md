@@ -1065,7 +1065,7 @@ closed channel means the other side has gone away.
 A JIT program calls no runtime function: `velt` holds no copy of the runtime. What it takes from
 `velt` is in the symbol table veltc registers with `JITBuilder::symbol`
 (`crates/veltc/src/dev/process_statics.rs` `symbol_table`): mimalloc's functions, which std's heap
-hooks call and which is `velt`'s own global allocator, and the words of std's process statics.
+hooks call and which is `velt`'s own global allocator, and the words of std's process statics (C, `crates/veltc/src/dev/host.c`).
 Other symbols (`memcpy`, `fmod`, ...) resolve from the process.
 
 On Windows x64 the JIT (`velt_codegen_cl::DevSession`) registers each loaded program's unwind

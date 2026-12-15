@@ -1,42 +1,39 @@
 //! The words of std's process statics (std/lang/hooks/process_statics.velt, velt_common
 //! `std_hooks/prebuilt.rs` "State") in a `velt dev` host: `velt` defines one per process static
 //! a native program shares (`prebuilt::shares_static`; the WebAssembly executor's are ordinary
-//! static atomics natively), under its symbol (`velt_process_<name>`), and exports it (veltc `build.rs`). The JIT session takes them for the program's words (velt_codegen_cl
-//! `dev/mod.rs`, `static_atomic_words`), and std's hook library (`std_cache/prebuilt_jit.rs`)
-//! imports them from `velt`, so the program and every library a reload loads use one word per
-//! process static for the life of the process.
-
-#![allow(non_upper_case_globals)]
+//! static atomics natively), under its symbol (`velt_process_<name>`), in C (src/dev/host.c),
+//! and exports it (veltc `build.rs`). The JIT session takes them for the program's words
+//! (velt_codegen_cl `dev/mod.rs`, `static_atomic_words`), and std's hook library
+//! (`std_cache/prebuilt_jit.rs`) imports them from `velt`, so the program and every library a
+//! reload loads use one word per process static for the life of the process.
 
 use std::sync::atomic::AtomicU64;
 
-/// `STR_EPOCH`.
-#[no_mangle]
-pub static velt_process_str_epoch: AtomicU64 = AtomicU64::new(0);
-
-/// `CLOCK_FREQUENCY`.
-#[no_mangle]
-pub static velt_process_clock_frequency: AtomicU64 = AtomicU64::new(0);
-
-/// `HEAP_CHECK`: std's checking allocator, which the JIT doesn't use (driver/heap_hooks.rs): its
-/// word stays 0.
-#[no_mangle]
-pub static velt_process_heap_check: AtomicU64 = AtomicU64::new(0);
+extern "C" {
+    // src/dev/host.c: `uint64_t`s, which the code using them reads and writes atomically.
+    /// `STR_EPOCH`.
+    static velt_process_str_epoch: AtomicU64;
+    /// `CLOCK_FREQUENCY`.
+    static velt_process_clock_frequency: AtomicU64;
+    /// `HEAP_CHECK`: std's checking allocator, which the JIT doesn't use (driver/heap_hooks.rs):
+    /// its word stays 0.
+    static velt_process_heap_check: AtomicU64;
+}
 
 /// Each word's symbol and address, for the JIT session's symbol table.
 pub(crate) fn words() -> [(&'static str, *const u8); 3] {
     [
         (
             "velt_process_str_epoch",
-            &velt_process_str_epoch as *const AtomicU64 as *const u8,
+            (&raw const velt_process_str_epoch).cast(),
         ),
         (
             "velt_process_clock_frequency",
-            &velt_process_clock_frequency as *const AtomicU64 as *const u8,
+            (&raw const velt_process_clock_frequency).cast(),
         ),
         (
             "velt_process_heap_check",
-            &velt_process_heap_check as *const AtomicU64 as *const u8,
+            (&raw const velt_process_heap_check).cast(),
         ),
     ]
 }
