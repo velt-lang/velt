@@ -158,7 +158,7 @@ written in Velt (`std/net/http`), and the database drivers are packages (`packag
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
 call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
 own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one
-thread, and link velt_support's archive (Rust's compiler_builtins) and wasi-libc.
+thread, and link velt_support's archive (LLVM's compiler-rt helpers) and wasi-libc.
 
 ## Crates
 
