@@ -17,10 +17,12 @@ use crate::vir::{self, BinOp, BlockId, Operand, Place, Rvalue, Terminator, Ty};
 use velt_sema::hir::TyId;
 
 impl FnLower<'_, '_> {
-    /// Does the program add properties to objects (sema checked std's `addedIndex`)?
+    /// Does the program add properties to objects: did sema demand std's `addedIndex`
+    /// (`Construct::AddedProps`)? Not whether the hook is there: a build by units loads every
+    /// std hook, also for a unit of a program that adds none.
     pub(super) fn added_props(&self) -> bool {
-        self.cx
-            .std_hook_callable(velt_common::std_hook!(added_index))
+        let index = velt_common::std_hooks::hook_index::added_index;
+        self.cx.hir.hooks_demanded.contains(index)
     }
 
     /// Look `key` up among the properties added to the object at `data`: the current block
