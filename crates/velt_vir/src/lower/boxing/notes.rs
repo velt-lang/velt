@@ -29,6 +29,9 @@ impl Cx<'_> {
 
     /// Record that values of the object type `t` are compared by identity.
     pub(in crate::lower) fn note_identity(&mut self, t: TyId) {
+        // Also for the casts built by copy, which an identity comparison would tell apart
+        // (any_cast_lacks.rs).
+        self.inst.compared.insert(t);
         // A C struct and a `struct` value (#641) have no identity (same.rs compares their
         // content); a C struct keeps C's layout.
         if self.c_struct(t) || self.value_struct(t) {

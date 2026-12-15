@@ -139,6 +139,15 @@ const KNOWN: &[(&str, Kind)] = &[
         Kind::Rounds,
     ),
     ("golden/lang/generic_fn_values_instances.velt", Kind::Rounds),
+    // An object variable `og: { f: () => number }` passed to `tellObject<T>(o: { f: () => T })`
+    // after one whose function throws `RangeError` (#4941): with variables, the two sets of
+    // `() => number` and `() => T` are one, so `og`'s holds `RangeError`; without them a store
+    // flows one way, `og`'s set stays empty and `og` converts through a wrapper (#2602, as
+    // `review_u1.velt`; the output is the same).
+    (
+        "golden/lang/generic_callback_fields_reject.velt",
+        Kind::Vir(" () => f64 }"),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

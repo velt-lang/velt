@@ -52,9 +52,6 @@ pub(crate) fn check_dependency_name(name: &str) -> Result<(), String> {
     if is_windows_device_name(name) {
         return Err(device_name(name));
     }
-    if is_native_prefix_name(name) {
-        return Err(native_prefix(name));
-    }
     if is_valid_package_name(name) {
         Ok(())
     } else {

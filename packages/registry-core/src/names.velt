@@ -6,12 +6,6 @@
 /** Names no package may have: `velt` (and `std`, its former name) is the standard library's. */
 export const RESERVED_NAMES: string[] = ["std", "velt"];
 
-/**
- * First name components whose native export prefix would be Velt's own: `velt_rt_` (runtime
- * functions), `velt_sig_` (signature records) and `velt_native_` (init functions).
- */
-export const NATIVE_PREFIX_NAMES: string[] = ["rt", "sig", "native"];
-
 function isLower(c: string): bool {
   return c >= "a" && c <= "z";
 }
@@ -49,19 +43,6 @@ function asciiLower(s: string): string {
   return out;
 }
 
-/** Whether `name` is one of [`NATIVE_PREFIX_NAMES`], or one followed by `-` or `_`. */
-export function isNativePrefixName(name: string): bool {
-  for (const r of NATIVE_PREFIX_NAMES) {
-    if (name.startsWith(r)) {
-      const rest = name.slice(r.length);
-      if (rest.length == 0 || isSeparator(rest.slice(0, 1))) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 /** `-` and `_` separate words, one at a time and never at the end. */
 function separatorsOk(name: string): bool {
   let previous = false;
@@ -91,14 +72,13 @@ function restOk(name: string): bool {
 
 /**
  * Whether `name` is a valid package name: lowercase letters and digits starting with a letter,
- * words joined by single `-` or `_` (never doubled, mixed or at the end), not reserved, not a
- * native prefix and not a Windows device name.
+ * words joined by single `-` or `_` (never doubled, mixed or at the end), not reserved and not
+ * a Windows device name.
  */
 export function isValidPackageName(name: string): bool {
   return (
     !RESERVED_NAMES.includes(name) &&
     !isWindowsDeviceName(name) &&
-    !isNativePrefixName(name) &&
     separatorsOk(name) &&
     name.length > 0 &&
     isLower(name.slice(0, 1)) &&
@@ -177,17 +157,6 @@ function reserved(name: string): string {
   return `the package name \`${name}\` is reserved for the standard library`;
 }
 
-function nativePrefix(name: string): string {
-  let first = name;
-  for (const r of NATIVE_PREFIX_NAMES) {
-    if (name.startsWith(r)) {
-      first = r;
-      break;
-    }
-  }
-  return `the package name \`${name}\` is reserved: a package's native functions are named \`velt_<package>__…\`, and \`velt_${first}_…\` is Velt's own; rename the package (for example \`my-${name}\`)`;
-}
-
 function checkScopedName(name: string, what: string): string | null {
   if (isValidDependencyName(name)) {
     return null;
@@ -206,9 +175,6 @@ export function checkName(name: string): string | null {
   if (isWindowsDeviceName(name)) {
     return deviceName(name);
   }
-  if (isNativePrefixName(name)) {
-    return nativePrefix(name);
-  }
   if (isValidPackageName(name)) {
     return null;
   }
@@ -225,9 +191,6 @@ export function checkDependencyName(name: string): string | null {
   }
   if (isWindowsDeviceName(name)) {
     return deviceName(name);
-  }
-  if (isNativePrefixName(name)) {
-    return nativePrefix(name);
   }
   if (isValidPackageName(name)) {
     return null;

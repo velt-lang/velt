@@ -12,7 +12,7 @@ fn notify(conn: &Connection, method: &str, params: Value) {
         .unwrap();
 }
 
-/// A std file shows no diagnostics: before, `velt_rt_*` declarations were "only the standard
+/// A std file shows no diagnostics: before, runtime declarations were "only the standard
 /// library may declare it" and `Date.now()` was user code's `number` (std/net/http/fetch/file.velt
 /// stores it in an `i64`). A prelude file is the prelude module already loaded.
 #[test]

@@ -2,14 +2,35 @@
 // std/imports.velt): started once per process and never cleaned up, as libuv does for Node. A
 // `WSAStartup`/`WSACleanup` pair costs milliseconds, which every `hostname()` would pay.
 
-declare c("c") function WSAStartup$os(version: u16, data: u8[]): i32;
+import { Ptr } from "velt/ffi";
+import { rawAlloc, rawFree } from "velt/lang/intrinsics";
+
+/** Winsock's `WSADATA`, which `WSAStartup` fills (408 bytes on 64-bit Windows). */
+declare c type WSADATA;
+
+declare c("c") function WSAStartup$os(version: u16, data: Ptr<WSADATA> | null): i32;
 declare c("c") function WSACleanup(): i32;
+
+/** Room for a `WSADATA`, with some to spare. */
+const WSADATA_SIZE: usize = 512;
 
 /** Whether this process started Winsock for velt/os (it stays started). */
 const STARTED = new Atomic<u8>(0);
 
 /** How many times velt/os called `WSAStartup` (std/os/winsock.test.velt reads it). */
 const STARTS = new Atomic<u32>(0);
+
+/** `WSAStartup` for Winsock 2.2: 0, or its error. */
+function startup(): i32 {
+  const wsa = rawAlloc(WSADATA_SIZE);
+  // SAFETY: room for a `WSADATA`, which the call writes and nothing reads after.
+  const r = unsafe { WSAStartup$os(0x0202, Ptr.orNull<WSADATA>(wsa)) };
+  // SAFETY: from `rawAlloc` of this size, freed once.
+  unsafe {
+    rawFree(wsa, WSADATA_SIZE);
+  }
+  return r;
+}
 
 /**
  * Starts Winsock for velt/os once per process. `WSAStartup` counts, so a race of two first
@@ -19,10 +40,8 @@ export function startWinsock(): bool {
   if (STARTED.load("acquire") !== 0) {
     return true;
   }
-  const wsa: u8[] = new Array<u8>(512).fill(0);
   STARTS.add(1, "relaxed");
-  // SAFETY: room for a `WSADATA` (408 bytes on 64-bit Windows).
-  if (unsafe { WSAStartup$os(0x0202, wsa) } !== 0) {
+  if (startup() !== 0) {
     return false;
   }
   STARTED.store(1, "release");
@@ -43,10 +62,6 @@ export function checkLeftStarted(): bool {
   if (unsafe { WSACleanup() } !== 0) {
     return false;
   }
-  const wsa: u8[] = new Array<u8>(512).fill(0);
-  // SAFETY: room for a `WSADATA` (408 bytes on 64-bit Windows).
-  unsafe {
-    WSAStartup$os(0x0202, wsa);
-  }
+  startup();
   return true;
 }

@@ -55,8 +55,8 @@ for spec in hello::hello.velt app10k:app10k:main.velt; do
       debug) args=(build "$file" -o out) ;;
       release) args=(build --release "$file" -o out) ;;
     esac
-    b=$(VELT_RT_LIB=$(runtime "$base" native) instr "$base" "$work/$dir" "${args[@]}")
-    h=$(VELT_RT_LIB=$(runtime "$head" native) instr "$head" "$work/$dir" "${args[@]}")
+    b=$(VELT_SUPPORT_LIB=$(runtime "$base" native) instr "$base" "$work/$dir" "${args[@]}")
+    h=$(VELT_SUPPORT_LIB=$(runtime "$head" native) instr "$head" "$work/$dir" "${args[@]}")
     row "$name" "$mode" "$b" "$h"
   done
 done
@@ -64,9 +64,9 @@ done
 for target in wasm32-wasip1 wasm32-unknown-unknown; do
   for file in hello.velt process.velt; do
     name="${file%.velt}"
-    b=$(VELT_RT_LIB=$(runtime "$base" "$target") instr "$base" "$work" build --release \
+    b=$(VELT_SUPPORT_LIB=$(runtime "$base" "$target") instr "$base" "$work" build --release \
       --target "$target" "$file" -o "base-$name-$target.wasm")
-    h=$(VELT_RT_LIB=$(runtime "$head" "$target") instr "$head" "$work" build --release \
+    h=$(VELT_SUPPORT_LIB=$(runtime "$head" "$target") instr "$head" "$work" build --release \
       --target "$target" "$file" -o "head-$name-$target.wasm")
     row "$name" "build $target" "$b" "$h"
     row "$name" "size $target" "$(stat -c %s "$work/base-$name-$target.wasm")" \
@@ -76,7 +76,7 @@ done
 
 for side in base head; do
   tree=${!side}
-  (cd "$work" && VELT_STD="$tree/std" VELT_RT_LIB=$(runtime "$tree" native) \
+  (cd "$work" && VELT_STD="$tree/std" VELT_SUPPORT_LIB=$(runtime "$tree" native) \
     "$tree/target/release/velt" build --release process.velt -o "$side-process" >/dev/null)
 done
 run() { # <exe>

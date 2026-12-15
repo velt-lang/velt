@@ -2,7 +2,7 @@
 //! repositories of their own, docs/internals/design/std-layout.md §3): `velt test` in each, as
 //! their users run it, one test per package ([`package_tests`]; packages/sqlite's files are split
 //! over eight, each running `velt test <file>` for its share in turn) in a debug build with the checking
-//! allocator (`VELT_RT_DEBUG_ALLOC=1`: a use after free or a double free aborts, and the block
+//! allocator (`VELT_DEBUG_ALLOC=1`: a use after free or a double free aborts, and the block
 //! counters on: `VELT_RC_STATS=1`, so a test file that leaves a block unfreed fails). The release
 //! builds, most of the time, are ignored tests (`-- --ignored`), which the nightly run has, as is
 //! the debug build of packages/sqlite outside Linux (its flake run on Windows and macOS). A run
@@ -21,6 +21,10 @@
 //! `VELT_TEST_REDISS_CA` (packages/redis). `scripts/linux-check.sh --services` starts the servers
 //! and sets them, as CI does; without them this test says which were not set.
 //!
+//! packages/gui opens windows: its tests run on Linux only, against an X server of their own
+//! (`Xvfb`: GitHub's Ubuntu runners have it; without it they are skipped, except in CI), started
+//! per run and named to the tests by `DISPLAY`.
+//!
 //! Filter with `VELT_PACKAGES=<name>` (several separated by `,`).
 
 use std::io::{Read, Write};
@@ -32,6 +36,7 @@ mod process_tree;
 mod test_dir;
 mod test_jobs;
 mod timed_output;
+mod xvfb;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -127,6 +132,7 @@ fn run_tests(
     release: bool,
     shard: Option<(usize, usize)>,
     lock: std::fs::File,
+    display: Option<&str>,
 ) -> Option<String> {
     let all = package_files(package);
     let files = shard.map_or_else(|| all.clone(), |s| shard_of(&all, s));
@@ -152,9 +158,12 @@ fn run_tests(
             command.arg("--release").env_remove("VELT_RC_STATS");
         } else {
             command.env("VELT_RC_STATS", "1");
-            if std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
-                command.env("VELT_RT_DEBUG_ALLOC", "1");
+            if std::env::var_os("VELT_DEBUG_ALLOC").is_none() {
+                command.env("VELT_DEBUG_ALLOC", "1");
             }
+        }
+        if let Some(display) = display {
+            command.env("DISPLAY", display);
         }
         command
             .current_dir(package)
@@ -312,7 +321,16 @@ fn package_passes(name: &str, release: bool, shard: Option<(usize, usize)>) {
     let lock = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("packages-{name}.lock"));
     let lock = std::fs::File::create(lock).expect("the package's lock");
     lock.lock().expect("lock the package");
-    if let Some(report) = run_tests(&package, release, shard, lock) {
+    let x = if name == "gui" {
+        match xvfb::Xvfb::start() {
+            Some(x) => Some(x),
+            None => return,
+        }
+    } else {
+        None
+    };
+    let display = x.as_ref().map(|x| x.display.as_str());
+    if let Some(report) = run_tests(&package, release, shard, lock, display) {
         panic!("{report}");
     }
 }
@@ -346,6 +364,9 @@ macro_rules! package_tests {
 
 package_tests! {
     cloudflare = "cloudflare",
+    // X11 through GLFW for now; the macOS and Windows backends come later.
+    #[cfg_attr(not(target_os = "linux"), ignore = "packages/gui has only its X11 backend yet")]
+    gui = "gui",
     host_cloudflare = "host-cloudflare",
     http_server = "http-server",
     postgres = "postgres",

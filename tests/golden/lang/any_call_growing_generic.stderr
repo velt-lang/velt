@@ -1,0 +1,3 @@
+:18:11: warning: `wrap` returns `Box<{ value: T }>`, whose members return deeper types again: a call of `wrap` through `any` stops the program with a `TypeError` once its result's types are 16 levels deep
+:45:11: warning: `pong` returns `Pong<{ value: T }>`, whose members return deeper types again: a call of `pong` through `any` stops the program with a `TypeError` once its result's types are 16 levels deep
+:55:11: warning: `ping` returns `Ping<{ value: T }>`, whose members return deeper types again: a call of `ping` through `any` stops the program with a `TypeError` once its result's types are 16 levels deep

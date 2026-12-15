@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): the guard of std's checking allocator (heap_check.velt, #872) on
-// macOS and Linux, the `#heap-guard` variant, as velt_rt's `guard.rs` did. When the checks
+// macOS and Linux, the `#heap-guard` variant. When the checks
 // turn on, a range of address space nobody can access is reserved (256 MiB on each side of its
 // middle), and freed blocks are filled with an address a little past that middle: a pointer read
 // from a freed block faults inside the range when followed, and the handler installed here for

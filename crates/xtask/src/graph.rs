@@ -134,8 +134,8 @@ mod tests {
                 "[package]\nname = \"velt_fmt\"\n[dev-dependencies]\n# velt_sema = \"x\"\n[dependencies.velt_syntax]\npath = \"../syntax\"\n",
             ),
             m(
-                "rt",
-                "[package]\nname = \"velt_rt\"\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n",
+                "os",
+                "[package]\nname = \"velt_os\"\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n",
             ),
         ])
     }
@@ -152,7 +152,7 @@ mod tests {
             g.deps["velt_fmt"],
             BTreeSet::from(["velt_syntax".to_string()])
         );
-        assert!(g.deps["velt_rt"].is_empty());
+        assert!(g.deps["velt_os"].is_empty());
     }
 
     #[test]
@@ -161,7 +161,7 @@ mod tests {
         let all = g.with_dependents(&BTreeSet::from(["velt_common".to_string()]));
         let want = ["velt_common", "velt_fmt", "velt_sema", "velt_syntax"];
         assert_eq!(all, want.iter().map(|s| s.to_string()).collect());
-        let rt = g.with_dependents(&BTreeSet::from(["velt_rt".to_string()]));
-        assert_eq!(rt.len(), 1);
+        let os = g.with_dependents(&BTreeSet::from(["velt_os".to_string()]));
+        assert_eq!(os.len(), 1);
     }
 }

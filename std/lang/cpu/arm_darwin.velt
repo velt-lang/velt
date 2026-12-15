@@ -2,27 +2,29 @@
 // std/imports.velt), as the feature word's arm64 bits: one `hw.optional` sysctl per feature (1
 // where the CPU has it, absent on an older CPU or an Intel Mac). Called on arm64 only.
 
+import { Ptr } from "velt/ffi/ptr";
 import { addressLoad, addressStore, noInline, strDataAddress } from "velt/lang/intrinsics";
 
-// Addresses, not velt/ffi's `Out` boxes or the arrays and `CString` velt/os has (the same C
-// types): the start-up check allocates nothing on the heap (an `Out` is a heap box per call), and
-// arrays and `CString` in code every program runs would bring their helpers into every program.
+// Pointers made from addresses (`Ptr.orNull`), not velt/ffi's `Out` boxes or the arrays and
+// `CString` velt/os has (the same C types): the start-up check allocates nothing on the heap (an
+// `Out` is a heap box per call), and arrays and `CString` in code every program runs would bring
+// their helpers into every program. `mmap` and `munmap` as velt/fs declares them.
 declare c("c") function sysctlbyname(
-  name: usize,
-  old: usize,
-  oldLen: usize,
-  newValue: usize,
+  name: Ptr<u8> | null,
+  old: Ptr<void> | null,
+  oldLen: Ptr<usize> | null,
+  newValue: Ptr<void> | null,
   newLen: usize,
 ): i32;
 declare c("c") function mmap(
-  addr: usize,
+  addr: Ptr<void> | null,
   len: usize,
   prot: i32,
   flags: i32,
   fd: i32,
   offset: i64,
-): usize;
-declare c("c") function munmap(addr: usize, len: usize): i32;
+): Ptr<void> | null;
+declare c("c") function munmap(addr: Ptr<void> | null, len: usize): i32;
 
 // `PROT_READ | PROT_WRITE`, `MAP_PRIVATE | MAP_ANON` on macOS, and `MAP_FAILED`.
 const PROT_RW: i32 = 3;
@@ -38,10 +40,18 @@ function on(words: usize, name: string): bool {
     addressStore<i32>(words, 0);
     addressStore<u64>(words + 8, 4);
   }
-  const r =
-    // SAFETY: a NUL-terminated name; room for one `int` at `words`, which the length at
-    // `words + 8` says; no new value.
-    unsafe { sysctlbyname(strDataAddress(name), words, words + 8, 0, 0) };
+  let r: i32 = 0;
+  // SAFETY: a NUL-terminated name; room for one `int` at `words`, which the length at
+  // `words + 8` says; no new value.
+  unsafe {
+    r = sysctlbyname(
+      Ptr.orNull<u8>(strDataAddress(name)),
+      Ptr.orNull<void>(words),
+      Ptr.orNull<usize>(words + 8),
+      null,
+      0,
+    );
+  }
   // SAFETY: as above.
   const len = unsafe { addressLoad<u64>(words + 8) };
   // SAFETY: as above.
@@ -60,7 +70,7 @@ export function detectArm(): u64 {
   // from its first statement and no static (an `Atomic`, which brings velt/sync/epoch and the
   // printing it reaches into every program) is needed. No page: no feature.
   // SAFETY: an anonymous private mapping, unmapped below.
-  const w = unsafe { mmap(0, 16, PROT_RW, MAP_PRIVATE_ANON, -1, 0) };
+  const w = Ptr.addressOf(unsafe { mmap(null, 16, PROT_RW, MAP_PRIVATE_ANON, -1, 0) });
   if (w === MAP_FAILED || w === 0) {
     return 0;
   }
@@ -76,7 +86,7 @@ export function detectArm(): u64 {
     flag(on(w, "hw.optional.arm.FEAT_AES\0"), 40);
   // SAFETY: the page mapped above, used no more.
   unsafe {
-    munmap(w, 16);
+    munmap(Ptr.orNull<void>(w), 16);
   }
   return found;
 }

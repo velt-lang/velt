@@ -4,7 +4,7 @@
 //! `kind`), until the monitor finds one of its polls stalled, turns the locks on (`locksOn`, which
 //! waits for the operation under way) and starts a spare. These programs make that hand-over land
 //! in the middle of many such operations, and check the result, that every block is freed
-//! (`VELT_RC_STATS=1` with the checking allocator, `VELT_RT_DEBUG_ALLOC=1`) and, through
+//! (`VELT_RC_STATS=1` with the checking allocator, `VELT_DEBUG_ALLOC=1`) and, through
 //! `VELT_RESCUE_STATS=1`, that a rescue happened at all.
 
 use std::io::Read;
@@ -95,7 +95,7 @@ fn run_with(exe: &Path, threads: &str, env: &[(&str, &str)]) -> Run {
     let mut c = command(exe);
     c.envs(env.iter().copied())
         .env("VELT_THREADS", threads)
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env("VELT_RESCUE_STATS", "1")
         .env_remove("VELT_RESCUE");

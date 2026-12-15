@@ -1,6 +1,7 @@
 //! `velt_eh_try` and its personality (`velt_vir::eh`, docs/internals/design/unwinding.md): the
 //! module defines them when the program calls `velt_eh_try`, `linkonce_odr` so that units and
-//! the std cache's objects each may and the link keeps one.
+//! the std cache's objects each may and the link keeps one. The personality is defined once in a
+//! program, by the unit of `velt_main`, and declared by its other units ([`Personality`]).
 //!
 //! On targets with the Itanium unwinder the call of `code(env)` is an `invoke` whose landing pad
 //! catches everything the personality lets through (`catch ptr null`) and returns the exception
@@ -203,9 +204,33 @@ declare ptr @llvm.localrecover(ptr, ptr, i32)
 declare ptr @llvm.eh.recoverfp(ptr, ptr)
 "#;
 
-/// The definitions of `velt_eh_try` and its personality, and of `velt_eh_catches`, for those the
-/// program calls.
-pub(crate) fn definitions(program: &vir::Program, target: &Target) -> String {
+/// Where a unit gets the personality from ([`definitions`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Personality {
+    /// The program's one definition: in the unit that defines `velt_main`. Not `linkonce_odr`,
+    /// which LLVM drops from a unit with no pad of its own.
+    Define,
+    /// The other units of the program declare it, so their frames name the symbol. With a copy in
+    /// each (`linkonce_odr`), the assembler wrote a compact-unwind entry's personality as a
+    /// relocation to the unit's own copy, and Apple's lld counted each copy as a personality, of
+    /// which the format holds three (#4905). So do the std cache's objects for release builds
+    /// ([`crate::emit_served_object`]): the unit of `velt_main` defines it where the program has
+    /// pads, else the link adds [`crate::emit_personality_object`]'s object.
+    Declare,
+    /// A copy of its own (`linkonce_odr`), in another object that only imports `velt_main`: a
+    /// prebuilt std object (velt_common `std_hooks/prebuilt.rs`), linked into programs that may
+    /// have no pads, so no other object defines it, or a std cache object for a debug build,
+    /// whose program's personality is Cranelift's.
+    Copy,
+}
+
+/// The definitions of `velt_eh_try` and its personality (where `personality` says), and of
+/// `velt_eh_catches`, for those the program calls.
+pub(crate) fn definitions(
+    program: &vir::Program,
+    target: &Target,
+    personality: Personality,
+) -> String {
     let calls = |f: fn(&str) -> bool| program.externs.iter().any(|e| f(&e.symbol));
     let catching = Catching::of_triple(&target.triple);
     let mut out = String::new();
@@ -220,8 +245,23 @@ pub(crate) fn definitions(program: &vir::Program, target: &Target) -> String {
     let catches = catching == Catching::Itanium;
     // The personality, where a frame names it: `velt_eh_try`'s, or a cleanup pad's (a program
     // with pads declares `velt_eh_resume`).
+    // A program without pads whose link takes std cache objects that name it gets it from an
+    // object of its own ([`crate::emit_personality_object`]).
     if catches && (calls(eh::is_try) || calls(eh::is_resume)) {
-        out.push_str(&fill(ITANIUM_PERSONALITY));
+        let ir = fill(ITANIUM_PERSONALITY);
+        match personality {
+            Personality::Copy => out.push_str(&ir),
+            Personality::Define => {
+                out.push_str(&ir.replacen("define linkonce_odr hidden", "define hidden", 1));
+            }
+            Personality::Declare => {
+                let _ = writeln!(
+                    out,
+                    "declare hidden i32 @{}(i32, i32, i64, ptr, ptr)",
+                    eh::PERSONALITY
+                );
+            }
+        }
     }
     if !calls(eh::is_try) {
         return out;
@@ -240,6 +280,20 @@ pub(crate) fn definitions(program: &vir::Program, target: &Target) -> String {
         );
     }
     out
+}
+
+/// A module that defines the personality alone (`define hidden`) for `target`, or `None` where
+/// the target has none ([`Catching::Itanium`] only).
+pub(crate) fn personality_module(target: &Target) -> Option<String> {
+    if Catching::of_triple(&target.triple) != Catching::Itanium {
+        return None;
+    }
+    let ir = fill(ITANIUM_PERSONALITY).replacen("define linkonce_odr hidden", "define hidden", 1);
+    Some(format!(
+        "target triple = \"{}\"\n\n{ir}\nattributes {FN_ATTRS} = {{ {} }}\n",
+        target.triple,
+        target.function_attributes().join(" ")
+    ))
 }
 
 /// `ir` with its placeholders filled in.

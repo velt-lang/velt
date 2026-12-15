@@ -1,7 +1,6 @@
 // velt/lang/hooks (tests): the debug cell check of the executor in Velt (#2832), run by
-// `velt test std/`. Tasks are played by ids passed in (any nonzero number), as velt_rt's
-// tests/abi/cells.rs plays them for the runtime's check; cells are distinct addresses (the table
-// only keys on them).
+// `velt test std/`. Tasks are played by ids passed in (any nonzero number); cells are distinct
+// addresses (the table only keys on them).
 import { describe, expect, it } from "velt/test";
 import {
   cellName,

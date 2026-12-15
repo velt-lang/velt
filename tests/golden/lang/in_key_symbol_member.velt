@@ -1,0 +1,25 @@
+// `k in o` with a key known only at run time, on an interface that another interface extends
+// with a symbol-keyed member: a string key never names that member, so `in` is answered from
+// the names the value's types have.
+const TAG = Symbol("tag");
+interface Named {
+  name: string;
+  greet(): string;
+}
+interface Tagged extends Named {
+  [TAG]?: string;
+}
+class Person implements Named {
+  name = "Ada";
+  age = 36;
+  greet(): string {
+    return "hi " + this.name;
+  }
+}
+function has(n: Named, k: string): boolean {
+  return k in n;
+}
+const p = new Person();
+console.log(has(p, "name"), has(p, "age"), has(p, "greet"), has(p, "nope"), has(p, "tag"));
+const tagged: Tagged = { name: "Bo", greet: () => "hey" };
+console.log(TAG in tagged, "name" in tagged);

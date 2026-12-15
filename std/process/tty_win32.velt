@@ -4,9 +4,10 @@
 // are no handles.
 
 import { Out } from "velt/ffi/out";
+import { Ptr } from "velt/ffi/ptr";
 
-declare c("c") function GetStdHandle(which: u32): usize;
-declare c("c") function GetConsoleMode(console: usize, mode: Out<u32>): i32;
+declare c("c") function GetStdHandle(which: u32): Ptr<void> | null;
+declare c("c") function GetConsoleMode(console: Ptr<void> | null, mode: Out<u32>): i32;
 
 // Per standard stream (0, 1, 2): 0 not asked yet, 1 not a terminal, 2 a terminal (as on POSIX,
 // std/process/tty_posix.velt).

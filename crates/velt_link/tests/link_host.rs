@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The tests set `$VELT_RT_LIB`, `$VELT_LINKER` and, for some links, the search path (`$PATH`),
+/// The tests set `$VELT_SUPPORT_LIB`, `$VELT_LINKER` and, for some links, the search path (`$PATH`),
 /// which every test reads (`rustc` and `cc` are run from it): one at a time, every one of them.
 static ENV: Mutex<()> = Mutex::new(());
 
@@ -146,7 +146,7 @@ fn build_standin_rt(dir: &Path, triple: &str) -> PathBuf {
             "--crate-type",
             "staticlib",
             "--crate-name",
-            "velt_rt",
+            "support_stub",
             "-O",
             "-o",
         ])
@@ -232,10 +232,10 @@ fn link_and_run_on_host() {
         obj,
     } = Setup::new("host");
     std::env::set_var("VELT_LINKER", "system");
-    // $VELT_RT_LIB is the first place find_runtime_lib looks.
-    std::env::set_var("VELT_RT_LIB", &rt);
+    // $VELT_SUPPORT_LIB is the first place find_runtime_lib looks.
+    std::env::set_var("VELT_SUPPORT_LIB", &rt);
     let found = velt_link::find_runtime_lib(&triple).unwrap();
-    std::env::remove_var("VELT_RT_LIB");
+    std::env::remove_var("VELT_SUPPORT_LIB");
     assert_eq!(found, rt);
 
     for release in [false, true] {
@@ -638,6 +638,7 @@ fn bundled_linker_links_and_runs() {
         target: &setup.triple,
         out: &kit_dir,
         lld: &lld,
+        cc: velt_link::kit::build::c_compiler(),
         runtime: None,
     })
     .unwrap_or_else(|e| panic!("kit build failed:\n{e}"));

@@ -38,7 +38,7 @@ the checked, saturating and wrapping arithmetic of the integer types is prelude 
 
 | Family | Module | Operations | Runtime function behind it |
 |---|---|---|---|
-| math | `velt_vir::math` (`MathOp`) | sqrt, floor, ceil, JS round, trunc, abs, integer pow, f64/f32/f16/bf16 bits and conversions, umulh, ToInt32 and the int32 helpers, clz/ctz/popcount, fused multiply-add | velt_rt's `math.rs` for most; `velt_math_*` operations have none |
+| math | `velt_vir::math` (`MathOp`) | sqrt, floor, ceil, JS round, trunc, abs, integer pow, f64/f32/f16/bf16 bits and conversions, umulh, ToInt32 and the int32 helpers, clz/ctz/popcount, fused multiply-add none (#2196) |
 | simd | `velt_vir::simd` (`SimdCall`) | lane operations, loads and stores, masks, shuffles, the 256-bit `f32x8` | none: always inline |
 | velt/arch | `velt_vir::arch` (`SimdCall::Arch`) | velt/arch's instructions, one per row of its table (CRC32, BMI, `pshufb`, the dot products, …) | none: LLVM only, in gated code |
 | arch | `velt_vir::simd` (`ExtOp`, `Ext`) | SHA, carry-less multiply, AES rounds | none: behind a CPU check |
@@ -239,9 +239,7 @@ comment. velt/ffi's unsafe functions are the public surface ([c-ffi.md](c-ffi.md
 
 ### Adding an intrinsic
 
-1. **Declare it** in `std/lang/intrinsics/<family>.velt` with a doc comment, or, for one that std
-   reaches through a runtime function, `declare function velt_rt_<family>_<name>` in the std
-   module that uses it.
+1. **Declare it** in `std/lang/intrinsics/<family>.velt` with a doc comment.
 2. **Register it** in its family's enum in `velt_vir` with its symbol and signature; give a
    runtime function its effects in `effects`.
 3. **Define its reference**: the runtime function, or for an always-inline operation the

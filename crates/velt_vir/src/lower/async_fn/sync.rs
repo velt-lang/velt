@@ -302,7 +302,7 @@ impl FnLower<'_, '_> {
     /// `m.with(f)` / `rw.write(f)` (`read`: `rw.read(f)`): lock, `f(value)`, unlock; the result
     /// is `f`'s. `read` takes an `RwLock`'s lock shared, so readers run at once, unless its value
     /// can reach what read mode cannot protect (boxing/locks.rs): there the callback runs in
-    /// velt_rt's read mode, which leaves the objects the readers share uncounted and stops a
+    /// std's read mode (read_mode.velt), which leaves the objects the readers share uncounted and stops a
     /// write to one.
     fn mutex_with(&mut self, m: &hir::Expr, f: &hir::Expr, ty: TyId, read: bool) -> Operand {
         let mty = self.sub(m.ty);
@@ -393,7 +393,7 @@ impl FnLower<'_, '_> {
         );
         let ret = self.sub(ty);
         // A callback that may reach a declared function's properties held as `any`, which are
-        // module state (velt_rt fn_props.rs): the module lock comes first, so the callback
+        // module state (std/lang/hooks/fn_props.velt): the module lock comes first, so the callback
         // never waits for it while it holds the lock (std/lang/hooks/sched_module.velt
         // `withStart`; WebAssembly has one thread and no lock). Sema lists the callbacks that
         // never reach them (`Program::lock_free_callbacks`).

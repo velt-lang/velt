@@ -139,7 +139,7 @@ pub(crate) struct ProgramBuilder {
     pub p: Program,
 }
 
-/// Extern ids of the M1 runtime functions: each field is the id of `velt_rt_<field>`.
+/// Extern ids of the M1 runtime functions: each field is the id of `velt_test_<field>`.
 pub(crate) struct Rt {
     pub write_str: ExternId,
     pub write_i64: ExternId,

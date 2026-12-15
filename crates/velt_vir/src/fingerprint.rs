@@ -120,6 +120,30 @@ impl<'p> Canon<'p> {
         fingerprint(&self.text(func))
     }
 
+    /// [`Self::function`] with each reference to a prebuilt hook's function spelled as one to its
+    /// entry point in the hook's object (`velt_hook_<name>`, an extern): the same for code that
+    /// calls a module compiled into the program and code that calls it in `velt dev`'s hook
+    /// library (veltc `prebuilt_jit.rs`), as a reload moves modules between the two. For a key
+    /// that asks whether two versions' code makes the same values (the module state's, which a
+    /// reload keeps when the key holds); whether a function changed is [`Self::function`]'s.
+    pub fn function_hooks_as_entries(&self, func: &Function) -> Fingerprint {
+        let text = self.text(func);
+        let entries = hook_entries();
+        // Words are separated by spaces and lines by newlines; a function's name is a word.
+        let lines: Vec<String> = (text.split('\n'))
+            .map(|line| {
+                let words: Vec<std::borrow::Cow<str>> = (line.split(' '))
+                    .map(|w| match w.strip_prefix('F').and_then(|n| entries.get(n)) {
+                        Some(entry) => format!("E{entry}").into(),
+                        None => w.into(),
+                    })
+                    .collect();
+                words.join(" ")
+            })
+            .collect();
+        fingerprint(&lines.join("\n"))
+    }
+
     /// The canonical text [`Self::function`] fingerprints, for a key of its own (the std cache
     /// hashes it, BLAKE3, next to the compiler and target).
     pub fn text(&self, func: &Function) -> String {
@@ -549,6 +573,20 @@ fn target_static(target: &Const) -> &StaticId {
         Const::Static(s) => s,
         _ => &NONE,
     }
+}
+
+/// Each prebuilt hook's function (its mangled qualified name) to its entry point's symbol in its
+/// module's object ([`Canon::function_hooks_as_entries`]).
+fn hook_entries() -> &'static std::collections::HashMap<String, String> {
+    use velt_common::std_hooks::{prebuilt, HOOKS};
+    static ENTRIES: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        (HOOKS.iter())
+            .filter(|h| h.prebuilt)
+            .map(|h| (crate::mangle::mangle(&h.qualified()), prebuilt::symbol(h)))
+            .collect()
+    })
 }
 
 /// Two independent 64-bit hashes of `text` (std's SipHash with fixed keys, so the result is the

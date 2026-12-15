@@ -340,7 +340,7 @@ pub enum Intrinsic {
     /// `new RwLock<T>(x)` → `RwLock<T>` (lock word + value, like `Mutex<T>`)
     RwLockNew,
     /// `rw.read(f)` on `RwLock<T>` or `shared<RwLock<T>>`: `MutexWith` with the lock taken shared,
-    /// readers at once (velt_rt's read mode); sema rejects a callback that modifies it.
+    /// readers at once (std's read mode, read_mode.velt); sema rejects a callback that modifies it.
     LockRead,
     /// `a.load(order)` on an `Atomic<T>` (design/atomics.md; `T` an integer or `bool`): `(a: borrow
     /// Atomic<T>, order: u8) -> T`. Every `Atomic*` ordering is an integer literal: 0 relaxed, 1

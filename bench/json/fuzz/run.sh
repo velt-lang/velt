@@ -29,7 +29,7 @@ for prog in strings numbers to_number values; do
     flag=""
     [[ $mode == release ]] && flag="--release"
     # shellcheck disable=SC2086 # an empty flag is no word
-    (cd "$WORK" && VELT_RT_DEBUG_ALLOC=1 "$VELT" run $flag "$prog.velt" > "$prog.$mode")
+    (cd "$WORK" && VELT_DEBUG_ALLOC=1 "$VELT" run $flag "$prog.velt" > "$prog.$mode")
     if cmp -s "$WORK/$prog.node" "$WORK/$prog.$mode"; then
       echo "  $mode: same"
     else

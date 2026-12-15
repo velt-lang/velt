@@ -1,4 +1,4 @@
-//! Emulation of the `velt_rt` functions from rt_abi.md on the interpreter's memory. Heap strings
+//! Emulation of the runtime functions from rt_abi.md on the interpreter's memory. Heap strings
 //! are tracked so tests can detect leaks, double frees and frees of static data.
 
 use super::Interp;

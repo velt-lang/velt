@@ -1,0 +1,2 @@
+error: instantiating `f<T[]>` from `Box.m<T>` grows without end
+`Box.m` calls `f` with `T[]`, which calls `Box.m` again (`Box.m` is called through `any`, on a value of the cycle's types)

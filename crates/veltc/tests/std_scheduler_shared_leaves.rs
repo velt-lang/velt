@@ -40,9 +40,9 @@ fn runs_even(exe: &Path, name: &str, want: &str, threads: &str, checked: bool) {
     let mut c = command(exe);
     c.env("VELT_THREADS", threads).env("VELT_RC_STATS", "1");
     if checked {
-        c.env("VELT_RT_DEBUG_ALLOC", "1");
+        c.env("VELT_DEBUG_ALLOC", "1");
     } else {
-        c.env_remove("VELT_RT_DEBUG_ALLOC");
+        c.env_remove("VELT_DEBUG_ALLOC");
     }
     let o = c.output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);

@@ -1,0 +1,9 @@
+// gui: desktop windows, input events and an event loop that hosts the executor (README.md).
+// GLFW owns the process's first thread while an `App` runs (velt/task's `ForeignLoop`), and runs
+// the executor's work there between its waits: timers, sockets and tasks go on while windows are
+// open, and the program's code, on that thread, may await.
+
+export { App } from "./app";
+export { AppHandle } from "./app_handle";
+export { Event, Key, Mods } from "./event";
+export { Window, WindowOptions } from "./window";

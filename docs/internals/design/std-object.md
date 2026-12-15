@@ -181,7 +181,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
 
 - **Front end skipped.** When a check meets a `hookCall` of such a hook and the cache holds its
   module's object, sema types the call against a declared function `velt_hook_<entry>`
-  (`crates/velt_sema/src/body/lazy_std/hook_stubs.rs` `declared`), as it would a `velt_rt_*`
+  (`crates/velt_sema/src/body/lazy_std/hook_stubs.rs` `declared`), as it would any
   extern; the module is never loaded, checked, lowered or optimized, and the link adds the object.
   A `lowered` hook its constructs demand is declared the same way (`declared_lowered`), and
   lowering's builder calls the declared function as an extern (`crates/velt_vir/src/lower/

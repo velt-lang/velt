@@ -412,8 +412,7 @@ at the record's address (velt_vir `push_symbol`).
 
 std's start-up hook `cpuStart` (std/lang/hooks/cpu.velt, velt_common `std_hooks` `cpu_start`),
 which `velt_main` calls right after `processStart` and before any other Velt code, does the
-check the runtime's `velt_rt_check_cpu` did until #3222 step 3 (its Rust, `velt_rt` `cpu.rs`, is
-deleted), in every build for x86-64 and arm64, Cranelift's too (`#cpu-start` picks the
+start-up check of the CPU's features (#3222 step 3; no runtime code is involved), in every build for x86-64 and arm64, Cranelift's too (`#cpu-start` picks the
 architecture's detection; on wasm it does nothing). The hook and everything it reaches run before
 anything knows what the CPU has, so they are compiled for the architecture's baseline CPU
 whatever `--cpu` says (`vir::Function::baseline`, `velt_vir::start_up`): LLVM gives them, and the
@@ -517,7 +516,7 @@ Which form runs:
 
 The scalar math operations `velt_math_*` (`sqrt floor ceil round trunc fabs f64_bits bits_f64
 umulh to_int32 mul_int32 add_int32 clz32 clz64 ctz64 popcount64`) have **no runtime function**
-(velt_rt defined them until #2196, as `velt_rt_math_*` until M5 of #2196 renamed them):
+(#2196):
 `velt_vir::math::MathOp` gives each symbol's operation and VIR signature, the verifier rejects one
 of these externs with another signature, and every backend emits all of them inline (an
 instruction, or a short sequence: JS's `Math.round`, and ToInt32 whose cold path for |x| ≥ 2^63,
@@ -801,7 +800,7 @@ arm64 (LSE and RCpc in every CPU) and x86-64, release builds get the instruction
 `core::sync::atomic` gets (`ldapr`, `stlr`, `ldadd`, `casal`; `mov`, `lock xadd`). On arm64
 Linux (generic armv8-a) clang compiles with `-moutline-atomics`, as Rust does: a
 read-modify-write calls an `__aarch64_*` helper (libgcc's or compiler-rt's, the one in
-`velt_rt` included) that uses LSE when the CPU has it; `max` and `min` have no helper and stay
+velt_support's archive included) that uses LSE when the CPU has it; `max` and `min` have no helper and stay
 LL/SC loops, as in Rust. Cranelift's atomics are all sequentially consistent, which is correct
 for every ordering. On wasm without threads they are plain loads and stores.
 `velt/sync`'s `Backoff` (std/sync/backoff.velt) yields the thread with std's `#thread-yield`:
@@ -849,7 +848,7 @@ struct ModuleDesc {
   const char *names;   /* each slot's name, NUL-terminated, in slot order */
   void (*rest)(void *state); /* the root file's slots, or NULL */
 };
-/* no runtime defines these any more (velt_rt_wasm did, #2196 9c): */
+/* no runtime defines these: lowering calls std's hooks (#2196 9c): */
 void *velt_module_state(const struct ModuleDesc *desc, uint64_t slot);
 void *velt_module_block(const struct ModuleDesc *desc);
 void velt_module_ready(void *state, uint64_t n);
@@ -888,7 +887,7 @@ gets a block of its own, which `rest` (when not null) completes after `init`, as
 
 The call takes the process-wide *module lock* unless the thread holds it: inside a task until
 the end of the poll, and every later poll of that task takes it at its start; outside a task (a
-synchronous `main`) until `main`'s root starts (std's `schedBlockOn`, `velt_rt_block_on` on
+synchronous `main`) until `main`'s root starts (std's `schedBlockOn`, `schedBlockOn` on
 WebAssembly) or until `main` returns. The lock is std's, the executor's
 (std/lang/hooks/sched_module.velt): a program without the executor has one thread and no lock,
 and neither has WebAssembly. A program that never reaches module state pays nothing per task.
@@ -1196,7 +1195,7 @@ calls `velt_heap_realloc` for an empty buffer too (an old size of 0 allocates).
 
 A debug `velt`'s builds take std's checking variant of the hooks instead
 (std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
-as above, and when the program runs with `VELT_RT_DEBUG_ALLOC=1` every block is checked (the layout
+as above, and when the program runs with `VELT_DEBUG_ALLOC=1` every block is checked (the layout
 of the runtime's own `DebugAlloc`: a header and canaries, the poison and the quarantine, the guard's
 fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the variables, and
 `velt_main` calls `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
@@ -1239,7 +1238,7 @@ keeps its check inside, where LLVM doesn't see it. Every native AOT build, debug
 calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A debug `velt` compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
-every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
+every block when the program runs with `VELT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
 too. Every WebAssembly build, WASI's or a JS host's, calls them over wasi-libc's `malloc`, its
 prebuilt objects included. A toolchain ships the objects its builds take, in
 `lib/hooks/<target>` (veltc's std_cache/shipped.rs).
@@ -1250,7 +1249,7 @@ then whole 64-byte lines, and an aligned pair of them one 128-byte block (one ca
 Apple's CPUs, an adjacent pair that others fetch together), as a B-tree node's two lines are.
 Every allocation, growth and free of one buffer passes the same alignment.
 
-`VELT_RT_DEBUG_ALLOC=1` with a **debug** `velt`'s program (a `velt` cargo built without `--release`,
+`VELT_DEBUG_ALLOC=1` with a **debug** `velt`'s program (a `velt` cargo built without `--release`,
 e.g. every golden run) checks every allocation of the process (generated code and runtime alike):
 blocks carry a header and canaries and start filled with `0xCD`; a free checks for double
 frees, foreign pointers, a size different from the allocation's and overwritten canaries

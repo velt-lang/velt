@@ -167,8 +167,7 @@ impl FnCx<'_, '_> {
             let mark = crate::body::recheck::Mark::here(self.cx);
             let frames = self.trial_frames();
             let diags = self.cx.diags.len();
-            let fits =
-                value(self, k).is_some() && !self.cx.diags[diags..].iter().any(|d| d.is_error());
+            let fits = value(self, k).is_some() && !mark.own_errors(self.cx);
             mark.rollback(self.cx);
             self.cx.diags.truncate(diags);
             self.restore_trial_frames(frames);

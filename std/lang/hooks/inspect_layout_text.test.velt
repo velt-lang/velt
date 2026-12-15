@@ -1,7 +1,7 @@
 // velt/lang/hooks (tests): `console.log`'s line breaking (inspect_layout_text.velt) on the text
 // the printer writes. Expected texts are Node 22's `util.inspect(v)`; the inputs are the same
 // values printed on one line (`util.inspect(v, { compact: true, breakLength: Infinity })`), as
-// the printer writes them. The cases velt_rt's layout was tested with. Run by `velt test std/`.
+// the printer writes them. The cases the layout was first tested with. Run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
 import { strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { fitsAsIs, fitsAsIsHidden, layoutText } from "velt/lang/hooks/inspect_layout_text";

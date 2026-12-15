@@ -4,12 +4,31 @@
 //! into no program. The library calls the mimalloc inside `velt`, which exports its functions
 //! for it (veltc `build.rs`): one allocator.
 //!
-//! **Which modules.** Those but [`COMPILED_IN`] whose object keeps no thread-local value (no `tls` line in its
-//! manifest): the program defines those (module docs of `prebuilt`), and the loader can't resolve
-//! a symbol defined in the JIT's memory. The others are compiled into the program, as before. The
-//! process statics an object imports (its `static` lines) are the exception: `velt` defines and
-//! exports their words (src/dev/process_statics.rs), which the JIT session takes for the
-//! program's, so the program and every library loaded in the process use the same words.
+//! **Which modules.** A module stays in the program when live code may hold the address of one
+//! of its functions, or when the module keeps state of its own that the running program holds: a
+//! reload that moved it between the program and a library would restart the program
+//! (velt_codegen_cl `dev/classify.rs`: a function live values may call was removed), or leave
+//! the program's state in the other copy (every version of a `velt dev` program shares the
+//! program's one copy of a word, a library has its own): module state would start over, and
+//! threads that never return (workers in a loop) would park and read through one copy while
+//! reloaded code wakes and writes through the other. Those are the modules whose manifest has
+//! `held` lines (`prebuilt_object::held`): std's writer (its exit flush, handed to the C library,
+//! and its buffers), the mutex slow path (its thread end call, handed to `pthread_key_create`,
+//! and its park table and reader list), the blocks of module state (their table), and the
+//! process's arguments (kept once read). Every other prebuilt module whose object the cache or
+//! the toolchain has is in the library, where `velt` defines the words of the process statics it imports (its `static` lines): `velt`
+//! exports them (src/dev/process_statics.rs), and the JIT session takes them for the program's,
+//! so the program and every library loaded in the process use the same words. The loader can't
+//! resolve a symbol defined in the JIT's memory, so the library defines the objects' thread-local
+//! values (their `tls` lines) itself, in one more unit compiled at the link (velt_codegen_llvm
+//! `tls_library.rs`), with both accessors of each, exported; a JIT program that uses one of
+//! those values calls its accessors there (velt_codegen_cl `module.rs`), so each thread has one
+//! value. A library replaced after a std edit starts its values over. The objects keep their
+//! `initialexec` accesses, which a linked program needs: on Linux a library opened at run time
+//! takes them from the C library's spare static thread-local space, which their few words fit.
+//! Each library takes some (about 0x90 bytes) and is never closed: once a long run of std edits
+//! has used that space up, a library no longer loads, and the modules are compiled in (the
+//! fallback).
 //!
 //! **One library.** At a check's first lookup of a hook, the objects of every such module that
 //! the cache or the toolchain has make one library (velt_link `hook_library.rs`): one link per
@@ -22,25 +41,18 @@
 //! (`Cache::put_file`), so two `velt dev` at once each see a whole file, and garbage collection
 //! sweeps it as any entry.
 //!
-//! **Fallback.** No build cache, no linker, a link that fails or a library that doesn't load: every
-//! module is a miss, compiled into the program as before, and `-v` says why. Never an error.
+//! **Fallback.** No build cache, no linker (or no clang for the thread-local values' unit), a link
+//! that fails or a library that doesn't load: every module is a miss, compiled into the program as
+//! before, and `-v` says why. Never an error.
 
 use std::sync::OnceLock;
 
 use super::*;
 
-/// The modules kept compiled into the JIT program, out of the library, because a live value of
-/// the program holds the address of one of their functions: the process's arguments, whose
-/// executable path on Windows is a constant computed on first use (a thunk). A reload that moved
-/// such a module between the program and the library would have to restart the program
-/// (velt_codegen_cl `dev/classify.rs`: a function live values may call was removed), and every
-/// first reload after a start without the library would.
-const COMPILED_IN: &[&str] = &["lang_hooks_process_argv"];
-
 /// The build cache's kind for hook libraries.
 const LIB_KIND: &str = "stdhooklib";
 /// The first part of a library's key.
-const LIB_HEADER: &str = "velt prebuilt hook library 1";
+const LIB_HEADER: &str = "velt prebuilt hook library 2";
 
 /// The std files of the modules in the library loaded last: `velt dev` watches them (a host's
 /// reloads keep the check that took the library, and load nothing of those modules).
@@ -130,6 +142,7 @@ impl Finder {
             cache,
             key,
             objects: found.iter().map(|(_, f)| f.object.clone()).collect(),
+            thread_locals: thread_locals(&found),
             verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
         };
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
@@ -157,9 +170,10 @@ impl Finder {
                 "velt: std's prebuilt hook library is open already"
             ));
         }
-        let symbols: Vec<String> = (found.iter())
+        let mut symbols: Vec<String> = (found.iter())
             .flat_map(|(m, _)| prebuilt::of_module(m).map(|(_, h)| prebuilt::symbol(h)))
             .collect();
+        symbols.extend(accessors(&thread_locals(&found)));
         velt_codegen_cl::load_hook_library(&library, &symbols)
             .map_err(|e| format!("their library does not load: {e}"))?;
         // Each module's manifest lists the std files its world loaded, most of them shared.
@@ -176,7 +190,7 @@ impl Finder {
     /// The objects of the modules that qualify (module docs), and their library's key.
     pub(super) fn qualifying(&self) -> Result<(Modules, Key), String> {
         let mut modules: Vec<&'static str> = (HOOKS.iter())
-            .filter(|h| h.prebuilt && !COMPILED_IN.contains(&h.module_entry))
+            .filter(|h| h.prebuilt)
             .map(|h| h.module_entry)
             .collect();
         modules.sort_unstable();
@@ -190,11 +204,14 @@ impl Finder {
             key.part(host_exe_name()?.as_bytes());
         }
         for m in modules {
+            // Their thread-local values are the library's (`link`).
             let hosted = |f: &Found| {
                 let defined = |s: &String| crate::dev::process_statics::defines(s);
-                f.tls.is_empty() && f.statics.iter().all(defined)
+                f.statics.iter().all(defined)
             };
-            let Some(f) = self.find(m).filter(hosted) else {
+            // The running program holds a function's address or a word of it (module docs).
+            let held = |f: &Found| !f.held.is_empty();
+            let Some(f) = self.find(m).filter(|f| hosted(f) && !held(f)) else {
                 continue;
             };
             key.part(m.as_bytes())
@@ -229,6 +246,7 @@ fn link_in_background(link: Link) {
         cache,
         key,
         objects,
+        thread_locals,
         verbose,
     } = link;
     {
@@ -257,6 +275,7 @@ fn link_in_background(link: Link) {
     ])
     .args(verbose.then_some(SAY))
     .args(&objects)
+    .args(&thread_locals)
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::null());
     if !verbose {
@@ -309,6 +328,8 @@ struct Link {
     cache: &'static velt_build_cache::Cache,
     key: Key,
     objects: Vec<PathBuf>,
+    /// The objects' thread-local values (their `tls` lines), which the library defines.
+    thread_locals: Vec<String>,
     /// `-v`: say how the link ended.
     verbose: bool,
 }
@@ -372,7 +393,12 @@ fn one_line(why: &str) -> String {
 /// lock file beside the manifests, held while linking (a second process waits, then finds the
 /// library stored). Temporary directories that links killed in the middle left are removed first.
 /// The process runs at a lower priority ([`lower_priority`]): only that command calls this.
-pub(crate) fn link_library(target: &str, key: &str, objects: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn link_library(
+    target: &str,
+    key: &str,
+    objects: &[PathBuf],
+    thread_locals: &[String],
+) -> Result<(), String> {
     lower_priority();
     let key = parse_key(key).ok_or_else(|| format!("not a key: `{key}`"))?;
     let cache = crate::build_cache::cache().ok_or("the build cache is off")?;
@@ -391,7 +417,7 @@ pub(crate) fn link_library(target: &str, key: &str, objects: &[PathBuf]) -> Resu
     sweep_stale_link_dirs(&std::env::temp_dir(), std::time::SystemTime::now());
     let linked = match cache.path_of(LIB_KIND, &key) {
         Some(_) => Ok(()),
-        None => link(target, cache, &key, objects).map(drop),
+        None => link(target, cache, &key, objects, thread_locals).map(drop),
     };
     // Also after a failed link: the next one makes the file again.
     drop(lock);
@@ -453,6 +479,7 @@ pub(super) fn link(
     cache: &velt_build_cache::Cache,
     key: &Key,
     objects: &[PathBuf],
+    thread_locals: &[String],
 ) -> Result<PathBuf, String> {
     let os = velt_link::TargetOs::from_triple(target)
         .ok_or_else(|| format!("no library for `{target}`"))?;
@@ -466,6 +493,18 @@ pub(super) fn link(
     // when a killed link leaves it): not a name others could make first.
     let dir = private_dir().ok_or("no temporary directory of its own for the link")?;
     let tmp = dir.0.join(name);
+    // The thread-local values' storage and accessors (velt_codegen_llvm `tls_library.rs`).
+    let mut objects = objects.to_vec();
+    if !thread_locals.is_empty() {
+        let unit = velt_codegen_llvm::thread_locals_object(thread_locals, target)
+            .map_err(|e| format!("its thread-local values: {e}"))?;
+        let path = dir.0.join(match os {
+            velt_link::TargetOs::Windows => "thread_locals.obj",
+            _ => "thread_locals.o",
+        });
+        std::fs::write(&path, unit).map_err(|e| format!("{}: {e}", path.display()))?;
+        objects.push(path);
+    }
     let exe = match os {
         velt_link::TargetOs::Windows => host_exe_name()?,
         _ => String::new(),
@@ -475,7 +514,7 @@ pub(super) fn link(
         data: crate::dev::host_exports::HOST_DATA,
         functions: crate::dev::host_exports::HOST_FUNCTIONS,
     };
-    let linked = velt_link::link_hook_library(target, objects, &tmp, &host);
+    let linked = velt_link::link_hook_library(target, &objects, &tmp, &host);
     let stored = linked.map(|()| cache.put_file(LIB_KIND, key, &tmp));
     drop(dir);
     match stored? {
@@ -483,6 +522,35 @@ pub(super) fn link(
         false => None,
     }
     .ok_or_else(|| "their library could not be stored in the build cache".into())
+}
+
+/// The thread-local values (`tls` lines) of the objects `found`, each once.
+pub(super) fn thread_locals(found: &Modules) -> Vec<String> {
+    let mut tls: Vec<String> = found
+        .iter()
+        .flat_map(|(_, f)| f.tls.iter().cloned())
+        .collect();
+    tls.sort_unstable();
+    tls.dedup();
+    tls
+}
+
+/// Both accessors of each of the thread-local values `thread_locals`, which the library defines
+/// and exports whichever of them the objects call: the program may call the other.
+pub(super) fn accessors(thread_locals: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = (thread_locals.iter())
+        .filter_map(|s| velt_vir::tls::TlsCall::of_symbol(s))
+        .flat_map(|c| {
+            let (id, bits, init) = (c.id(), c.bits(), c.init());
+            [
+                velt_vir::tls::TlsCall::Get { id, bits, init }.symbol(),
+                velt_vir::tls::TlsCall::Set { id, bits, init }.symbol(),
+            ]
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 #[cfg(test)]

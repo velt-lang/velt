@@ -1,0 +1,9 @@
+idle 1
+ready 7 2
+failed boom 3
+stale late 5 4
+idle
+ready 7
+failed boom
+stale late 5
+ready 3

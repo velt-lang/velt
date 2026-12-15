@@ -27,7 +27,7 @@ function report(s: string, n: string, froms: number[]) {
 }
 
 function main() {
-  // The runtime's table (crates/velt_rt/scripts/gen_str_table.js), with `from` out of range.
+  // The table the runtime's Rust tests had, with `from` out of range.
   const froms = [-5, 0, 1, 3, 4, 9, 10, 100, 9007199254740991];
   for (const n of [
     "",

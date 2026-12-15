@@ -127,7 +127,7 @@ fn velt(src: &str, args: &[&str]) -> (String, String) {
         .arg("main.velt")
         .env("VELT_STD", std_dir())
         .env("VELT_RC_STATS", "1")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .current_dir(dir.path())
         .output()
         .unwrap();

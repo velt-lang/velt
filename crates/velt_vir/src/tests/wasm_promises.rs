@@ -1,37 +1,51 @@
-//! What the runtime answers about a promise in a program that runs nothing on the executor in
-//! Velt: nothing, on any target, WebAssembly's included, whose runtime has no promises (#3905):
-//! the peek is 0 with no call, and a share and an identity go to std's off-task hub
-//! (lower/sched.rs `sched_rt` and `sched_share`, std/lang/hooks/share_off.velt, #2196 J), so the
-//! module links no such function.
+//! What a promise's glue calls in a program with no async code: std's hooks, the same on every
+//! target, WebAssembly's included (#3905, #2196 J): its peek (`console.log`), its share (a copy)
+//! and its identity (`===`, a `Map` key) are std/lang/hooks's `schedPeek`, `schedShare` and
+//! `schedFutId`, and no C or runtime function is called.
 
 use super::c_wasi::{check_for, lower_checked_for};
+use super::frozen_uncaught::calls;
 use crate::vir;
 
 /// Promise-typed members held as `any` in a program with no async code: printed, copied and
 /// compared, so their peek, share and identity glue is lowered.
 const SRC: &str = include_str!("../../../../tests/golden/lang/any_promise_no_async.velt");
 
-const ASKS: [&str; 3] = ["velt_rt_fut_peek", "velt_rt_fut_share", "velt_rt_fut_id"];
+/// The hooks a promise's glue calls.
+const HOOKS: [&str; 3] = ["schedPeek", "schedShare", "schedFutId"];
 
-fn asks(target: &str) -> Vec<String> {
+/// What the glue of `Promise<…>` calls on `target`: the hooks of [`HOOKS`] it calls (a symbol
+/// ends with the hook's mangled name, `<length><name>`), and its calls of anything but std's
+/// functions, other glue, std's allocator (`velt_heap_*`) and thread-local words (`velt_tls_*`).
+fn glue_calls(target: &str) -> (Vec<&'static str>, Vec<String>) {
     let (p, sm) = check_for(SRC, target);
     let v: vir::Program = lower_checked_for(&p, &sm, target).unwrap_or_else(|e| panic!("{e}"));
-    (v.externs.iter())
-        .filter(|x| ASKS.contains(&x.symbol.as_str()))
-        .map(|x| x.symbol.clone())
-        .collect()
+    let called: Vec<String> = (v.funcs.iter())
+        .filter(|f| f.symbol.starts_with("_G") && f.symbol.contains("Promise"))
+        .flat_map(|f| calls(&v, f))
+        .collect();
+    let hooks = (HOOKS.into_iter())
+        .filter(|h| {
+            let tail = format!("{}{h}", h.len());
+            called.iter().any(|s| s.ends_with(&tail))
+        })
+        .collect();
+    let other = (called.into_iter())
+        .filter(|s| !s.starts_with("_V3std") && !s.starts_with("_G"))
+        .filter(|s| !s.starts_with("velt_heap_") && !s.starts_with("velt_tls_"))
+        .collect();
+    (hooks, other)
 }
 
 #[test]
-fn webassembly_asks_the_runtime_nothing_about_promises() {
-    for target in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
-        assert_eq!(asks(target), Vec::<String>::new(), "{target}");
+fn a_promises_glue_calls_std_s_hooks_on_every_target() {
+    for target in [
+        "wasm32-wasip1",
+        "wasm32-unknown-unknown",
+        "x86_64-unknown-linux-gnu",
+    ] {
+        let (hooks, other) = glue_calls(target);
+        assert_eq!(hooks, HOOKS, "{target}");
+        assert!(other.is_empty(), "{target}: {other:?}");
     }
-}
-
-#[test]
-fn a_native_target_asks_the_runtime_nothing_either() {
-    // std answers there too.
-    let native = asks("x86_64-unknown-linux-gnu");
-    assert_eq!(native, Vec::<String>::new());
 }

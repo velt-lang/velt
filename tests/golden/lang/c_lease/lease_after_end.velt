@@ -1,0 +1,21 @@
+// An owned lease's `lease` read after `end()` stops the program instead of handing C memory
+// the buffer owns again.
+import { Lease, PinnedBuffer, Ptr, lendOwned } from "velt/ffi";
+
+declare c("c") function memset(p: Lease<u8>, c: i32, n: usize): Ptr<void>;
+
+function main() {
+  // SAFETY: memset writes before `end()` only (the second call stops first).
+  const lease = unsafe { lendOwned(new PinnedBuffer<u8>(4)) };
+  // SAFETY: as above.
+  unsafe {
+    memset(lease.lease, 1, 4);
+  }
+  const buf = lease.end();
+  console.log(buf.view.toArray());
+  // SAFETY: as above.
+  unsafe {
+    memset(lease.lease, 2, 4);
+  }
+  console.log("not reached");
+}
