@@ -90,6 +90,9 @@ pub(crate) struct Unit {
     pub statics: Vec<usize>,
     /// Statics an earlier unit defines that this one uses (`available_externally`; ascending).
     pub static_imports: Vec<usize>,
+    /// The unit is an object of std code the std cache serves to release builds
+    /// ([`crate::emit_served_object`]), whose personality the program defines.
+    pub served: bool,
 }
 
 /// Which definitions other units refer to: they get `hidden` instead of local linkage.

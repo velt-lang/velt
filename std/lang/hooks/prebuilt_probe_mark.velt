@@ -1,0 +1,6 @@
+// velt/lang/hooks (internal): a thread-local value of the test of prebuilt hook modules
+// (prebuilt_probe.velt), which the object of that module and a program both use
+// (velt_common `std_hooks/prebuilt.rs` `THREAD_SHARED`). No std code uses it.
+
+/** A value of each thread's that a program may set and the prebuilt test hook reads. */
+export const PROBE_MARK = new ThreadLocal<u64>(0);

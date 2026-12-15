@@ -43,6 +43,43 @@ impl FnCx<'_, '_> {
         Ok(self.mk(kind, target, span))
     }
 
+    /// An object literal with getters where a union `U` with a view is expected (sigx's
+    /// `{ get state() {…}, …, run, reset } as AsyncAction<T, In>`, #4850): it implements `U`'s
+    /// view interface, as a literal written where that interface is expected does, and is the
+    /// view. Each read of a field calls its getter, as Node reads the one object. `None` for a
+    /// literal without getters (a member, by its literal fields) or another expected type.
+    pub(super) fn union_view_literal(
+        &mut self,
+        props: &[ast::ObjectProp],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if !props
+            .iter()
+            .any(|p| super::iface_object::is_accessor(p).is_some())
+        {
+            return None;
+        }
+        let u = self.hint(exp)?;
+        let (def, variant, view) = self.cx.union_view_new(u)?;
+        let TyKind::Dyn(iface, args) = self.cx.ty.kind(view).clone() else {
+            return None;
+        };
+        let h = self.iface_object(props, (iface, args, view), span);
+        if self.cx.ty.has_error(h.ty) {
+            return Some(h);
+        }
+        self.cx.union_view_made(def);
+        let (_, type_args) = self.cx.union_def(u)?;
+        let kind = H::Variant {
+            def,
+            type_args,
+            variant,
+            args: vec![h],
+        };
+        Some(self.mk(kind, u, span))
+    }
+
     /// `h` (no member of the union) as view interface value `view`.
     fn view_source(
         &mut self,

@@ -1,0 +1,23 @@
+// A method that calls a generic function at a deeper type, which holds a `Box` of that type as
+// `any` and calls the method through it (issue #4948): the glue of each `Box` instantiates the
+// method at a deeper type, whose call instantiates the function deeper still. Lowering never
+// finished; it is reported as other growing generic recursion is (`f<T>` calling `f<T[]>`).
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  m(n: number): number {
+    if (n == 0) {
+      return 0;
+    }
+    return f<T[]>([this.v], n - 1) + 1;
+  }
+}
+
+function f<U>(x: U, n: number): number {
+  const a: any = new Box(x);
+  return a.m(n);
+}
+
+console.log(f<number>(1, 3));

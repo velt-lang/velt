@@ -119,8 +119,8 @@ mod headers;
 pub use c_decls::{link_args as c_link_args, links as c_links};
 pub use c_sources::{dev_libraries as c_dev_libraries, system_libraries as c_system_libraries};
 pub use headers::{
-    read_constants as read_c_constants, stamp_inputs as c_stamp_inputs, zig_target,
-    Checked as CChecked, Constants as CConstants,
+    never_met as std_c_files_never_met, read_constants as read_c_constants,
+    stamp_inputs as c_stamp_inputs, zig_target, Checked as CChecked, Constants as CConstants,
 };
 pub use report::note_checked;
 mod report;

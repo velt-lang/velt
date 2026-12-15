@@ -1,0 +1,35 @@
+// A result written `T | void` takes a value giving nothing, as in TypeScript (#4986): an
+// arrow's expression body, a `let` and a `return` give `undefined` there after it runs. Velt
+// holds `T | void` as `T | undefined`, which converts to and from it as itself.
+type OnError = (e: string) => boolean | void;
+function report(cb: OnError, e: string): string {
+  const r = cb(e);
+  return r === undefined ? "nothing" : String(r);
+}
+function log(s: string): void {
+  console.log("log", s);
+}
+console.log(report((e) => e === "x", "x"));
+console.log(report((e) => log(e), "y"));
+console.log(report((e) => { log(e); }, "z"));
+function direct(cb: (e: string) => boolean | void): string {
+  return String(cb("d"));
+}
+console.log(direct((e) => log(e)));
+function maybe(flag: boolean): number | void {
+  if (flag) return 1;
+  return log("maybe");
+}
+console.log(maybe(true), maybe(false));
+const v: string | void = log("let");
+console.log(v === undefined);
+const plain: number | undefined = maybe(true) as number | undefined;
+const back: number | void = plain;
+console.log(plain, back);
+function each<T>(xs: T[], f: (x: T) => boolean | void): string {
+  return xs.map((x) => String(f(x))).join(",");
+}
+console.log(each([1, 2], (x) => log(String(x))));
+const k: () => number | undefined = () => 2;
+const again: () => number | void = k;
+console.log(k(), again());

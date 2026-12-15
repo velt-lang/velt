@@ -112,6 +112,38 @@ pub fn of_symbol(symbol: &str) -> Option<usize> {
     HOOKS.iter().position(|h| h.prebuilt && h.name == name)
 }
 
+/// The prebuilt hooks a module constant's initializer may call as pure functions: each computes
+/// its result from its arguments alone (no effects, no state, the same result for the same
+/// arguments) and throws nothing (the prelude's method checks the arguments first). velt_sema
+/// (`body/pure_hooks.rs`) takes a call of one as pure whether it reaches the entry, the stub or
+/// the definition, so a constant it initializes is a value in every build; a call of any other
+/// prebuilt hook is not pure. Each is a hook std calls by role, its object keeping no state of its
+/// own ([`private`]), and throws nothing by the table (checked by `prebuilt_tests.rs`).
+const PURE: &[&str] = &[
+    "number_to_exponential",
+    "number_to_precision",
+    "number_to_fixed",
+    "number_parse_long",
+    "number_shortest",
+    "string_trim",
+    "string_trim_start",
+    "string_trim_end",
+    "string_join",
+    "string_replace",
+    "string_replace_all",
+    "string_to_upper",
+    "string_to_lower",
+    "string_slice",
+    "string_repeat",
+    "string_pad_start",
+    "string_pad_end",
+];
+
+/// Is prebuilt hook `h` pure ([`PURE`])?
+pub fn pure(h: &Hook) -> bool {
+    h.prebuilt && PURE.contains(&h.name)
+}
+
 /// Per prebuilt module (its table entry): the std modules whose state its object keeps as its own
 /// (module docs, "State"), the module itself among them. Each is imported only by the others of
 /// its list and by tests (`veltc`'s `prebuilt_private_modules` test).
@@ -324,6 +356,11 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
+    // The test of prebuilt hook modules: a value a program sets and the object reads.
+    (
+        "lang_hooks_prebuilt_probe",
+        &["std/lang/hooks/prebuilt_probe_mark"],
+    ),
     // The executor on WebAssembly prints, translates string positions and reads the clock as the
     // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
     // the thread's record of `RwLock` readers, which the executor reads too (a pool thread

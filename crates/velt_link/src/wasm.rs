@@ -1,6 +1,7 @@
 //! WebAssembly linking with `wasm-ld`: program object + `libvelt_support.a` → `.wasm` module.
-//! That archive is the Rust toolchain's compiler_builtins for the target (what LLVM's code calls
-//! and wasi-libc lacks, such as `__multi3`; crates/velt_support); std and wasi-libc are the rest.
+//! That archive is LLVM's compiler-rt helpers for the target (what LLVM's code and wasi-libc call
+//! and wasi-libc lacks, such as `__multi3` and the 128-bit float ones; crates/velt_support); std
+//! and wasi-libc are the rest.
 //!
 //! - `wasm32-wasip1`: a WASI command module. wasi-libc's `crt1-command.o` provides `_start`
 //!   (which calls the program's `__main_void`) and `libc.a` what std's

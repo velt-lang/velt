@@ -1,0 +1,23 @@
+// An `any` converted to a union of an interface with a literal field and a record, in a program
+// that writes through a record view (#4982): the glue that sets a field through `any`, made for
+// every object type then, stopped the compiler on the interface's literal field ("attempted to
+// create a Unit local"). A field of one literal holds no storage, so a write of its own value
+// to it stores nothing.
+interface X {
+  t: "x";
+  s: string;
+}
+
+type U = X | Record<string, string>;
+
+function main(): void {
+  const d: any = { t: "x", s: "r" };
+  const v: U = d;
+  console.log(typeof v);
+  const rec: any = { a: "1", b: "2" };
+  const view = rec as Record<string, string>;
+  view["a"] = "changed";
+  console.log(Object.keys(view).join(","), view["a"], view["b"]);
+}
+
+main();

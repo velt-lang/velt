@@ -126,9 +126,8 @@ impl FnCx<'_, '_> {
         }
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
-        let diags = self.cx.diags.len();
         let h = self.expr(e, Some(elem), Want::Move);
-        if self.cx.diags.len() == diags {
+        if !mark.own_failed(self.cx) {
             return h;
         }
         mark.rollback(self.cx);
