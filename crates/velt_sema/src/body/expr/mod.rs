@@ -160,6 +160,8 @@ mod iface_write;
 mod in_keys;
 mod in_member_keys;
 mod in_place_chain;
+mod in_std_types;
+pub(crate) use in_std_types::ProgramValued;
 mod index_keys;
 mod indexers;
 mod int32;
