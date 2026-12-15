@@ -28,6 +28,18 @@ function use(key) {
   };
 }
 
+// The same in an option: the frozen object, another object or `null`.
+const FIXED = Object.freeze({ a: 1, s: "x" });
+function maybe(n) {
+  if (n === 0) {
+    return FIXED;
+  }
+  if (n === 1) {
+    return null;
+  }
+  return { a: 2, s: "y" };
+}
+
 function write(o, k, v) {
   try {
     o[k] = v;
@@ -58,3 +70,8 @@ try {
 }
 console.log(frozen.state, frozen.loading, live.state);
 console.log(use(null) === INERT);
+const fixed = maybe(0);
+const open = maybe(2);
+write(fixed, "a", 5);
+write(open, "a", 5);
+console.log(maybe(1), fixed.a, open.a, FIXED.a);

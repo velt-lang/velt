@@ -432,9 +432,11 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
 
 /// `f` with an `Object.freeze` result where a union is expected seen as the union's member of
 /// the frozen object's own type, when it has one (`object_copies::related`): the union holds that
-/// object itself, so it is written, and keeps its frozen mark, as that member. Without one, `f`.
+/// object itself, so it is written, and keeps its frozen mark, as that member. Also a union in an
+/// option (`A | B | null`). Without one, `f`.
 fn union_member(cx: &mut Ctx, f: &Frozen) -> Frozen {
-    let held = (cx.union_members(f.to).into_iter().flatten()).find(|&m| related(cx, m, f.from));
+    let union = cx.ty.opt_payload(f.to).unwrap_or(f.to);
+    let held = (cx.union_members(union).into_iter().flatten()).find(|&m| related(cx, m, f.from));
     Frozen {
         to: held.unwrap_or(f.to),
         ..f.clone()
