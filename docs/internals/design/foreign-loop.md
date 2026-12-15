@@ -180,9 +180,9 @@ Rules:
   (`away`) and only on the code outside a task there: a task's poll keeps its lock. Since the
   lock may be gone after a call of `runReady()` or of `letGo` (`beforeC`'s hand-over; both never
   inlined), velt_opt's module_state.rs keeps no lookup of module state across one in a program
-  with a foreign loop: it leaves alone every function that calls one of them, `schedBlockOn`, or
-  a function that does, and every function with an indirect call. A program without a foreign
-  loop is optimized as before.
+  with a foreign loop: after a call of one of them, of `schedBlockOn`, of a function that calls
+  one (directly or not), or an indirect call, the next lookup asks again. A program without a
+  foreign loop is optimized as before.
 - **A handler's work** (sched_foreign_loop.velt `calledBack`, which lowering calls after an
   exported function's call in a program that notes the fact): as an exported function returns to
   C on the first thread between `runReady()`s, its output is handed off, and a task it queued

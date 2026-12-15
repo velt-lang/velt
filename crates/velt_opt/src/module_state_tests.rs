@@ -231,13 +231,31 @@ fn a_function_that_hands_the_lock_to_the_tasks_is_left_alone() {
     optimized(&env.program(fb), false);
 }
 
+/// Whether `main` (function 0) goes on from its call of `callee` by forgetting the lookup it
+/// cached (`ms.checked = 0`), so that the next lookup asks again.
+fn forgets_after(p: &Program, callee: &Callee) -> bool {
+    let f = &p.funcs[0];
+    let forgets = |b: BlockId| match f.blocks[b.0 as usize].stmts.first() {
+        Some(Stmt::Assign(to, Rvalue::Use(Operand::Const(Const::Int(0), U64)))) => {
+            f.locals[to.local.0 as usize].name.as_deref() == Some("ms.checked")
+        }
+        _ => false,
+    };
+    f.blocks.iter().any(|b| match &b.term {
+        Terminator::Call {
+            callee: c, next, ..
+        } => c == callee && forgets(*next),
+        _ => false,
+    })
+}
+
 /// `main` looks a slot up, calls `helper`, and looks it up again; `helper` calls the foreign
 /// loop's `letGo` (sched_foreign_loop.velt, `beforeC`'s hand-over before each C call of the
 /// loop's code), which may hand the lock over: it may be gone after the call, so the second
-/// lookup stays, as after `velt_rt_block_on` (#4942). Without the call, or without a foreign loop
-/// in the program, the second lookup is the first one's.
+/// lookup asks again (#4942). Without the call, or without a foreign loop in the program, the
+/// second lookup is the first one's.
 #[test]
-fn a_function_that_may_hand_the_lock_over_through_a_call_is_left_alone() {
+fn a_lookup_after_a_call_that_may_hand_the_lock_over_asks_again() {
     let mut env = env();
     let main = env.pb.reserve();
     let unit = || Operand::Const(Const::Unit, Unit);
@@ -267,22 +285,23 @@ fn a_function_that_may_hand_the_lock_over_through_a_call_is_left_alone() {
     fb.ret(b, copy_local(r));
     env.pb.set(main, fb.finish());
     let program = env.pb.finish();
-    optimized(&program, false);
+    let call = Callee::Func(helper);
+    assert!(forgets_after(&optimized(&program, true), &call));
     // No foreign loop: the function `helper` calls is another one.
     let mut other = program.clone();
     other.funcs[let_go.0 as usize].symbol = "other".into();
-    optimized(&other, true);
+    assert!(!forgets_after(&optimized(&other, true), &call));
     // No call of `letGo` in `helper`.
     let mut program = program;
     let helper_body = &mut program.funcs[helper.0 as usize];
     helper_body.blocks[0].term = Terminator::Return(unit());
-    optimized(&program, true);
+    assert!(!forgets_after(&optimized(&program, true), &call));
 }
 
 /// In a program with a foreign loop, an indirect call may reach its `runReady()`: a lookup after
-/// one is not the one before it. Without a foreign loop it is (#4942).
+/// one asks again. Without a foreign loop it is the one before (#4942).
 #[test]
-fn an_indirect_call_in_a_program_with_a_foreign_loop_is_left_alone() {
+fn a_lookup_after_an_indirect_call_in_a_program_with_a_foreign_loop_asks_again() {
     let mut env = env();
     let main = env.pb.reserve();
     let name = velt_vir::mangle::mangle(velt_common::std_item!(
@@ -303,7 +322,7 @@ fn an_indirect_call_in_a_program_with_a_foreign_loop_is_left_alone() {
         params: vec![],
         ret: Unit,
     };
-    let b = fb.call(b, callee, vec![], None);
+    let b = fb.call(b, callee.clone(), vec![], None);
     let b = env.lookup(&mut fb, b, 0, q);
     fb.push(
         b,
@@ -312,10 +331,10 @@ fn an_indirect_call_in_a_program_with_a_foreign_loop_is_left_alone() {
     fb.ret(b, copy_local(r));
     env.pb.set(main, fb.finish());
     let program = env.pb.finish();
-    optimized(&program, false);
+    assert!(forgets_after(&optimized(&program, true), &callee));
     let mut other = program;
     other.funcs[run_ready.0 as usize].symbol = "other".into();
-    optimized(&other, true);
+    assert!(!forgets_after(&optimized(&other, true), &callee));
 }
 
 /// `for (i = 0; i < n; i++) s[slot] += i; return s[slot]` on a native target: each access calls

@@ -20,12 +20,13 @@
 //! slot still stops with its `ReferenceError` at the same point); later ones, in loops too, are a
 //! compare and a predictable branch. `velt_rt_block_on` (on a JS host `velt_rt_host_main`, which
 //! runs the first turn) hands the lock to the tasks, so a function that calls it is left as it
-//! is, and so is one that calls `schedBlockOn`. In a program with a foreign loop, so is a
-//! function that may hand the lock over through a call, directly or through calls of other
-//! functions: of the loop's `runReady()` or of `letGo` (sched_foreign_loop.velt, `beforeC`'s
-//! hand-over before each C call of the program's own; both never inlined), of `schedBlockOn`, or
-//! any indirect call. A program without one is optimized as before (#4942). Runs once the rounds
-//! are done, so calls inlined into one function share one lookup.
+//! is, and so is one that calls `schedBlockOn`. In a program with a foreign loop, a call that may
+//! hand the lock over, directly or through calls of other functions, is a point after which the
+//! next lookup asks again (`checked = 0` where the call goes on): a call of the loop's
+//! `runReady()` or of `letGo` (sched_foreign_loop.velt, `beforeC`'s hand-over before each C call
+//! of the program's own; both never inlined), of `schedBlockOn`, or any indirect call. A program
+//! without one is optimized as before (#4942). Runs once the rounds are done, so calls inlined
+//! into one function share one lookup.
 
 use velt_vir::vir::{
     BasicBlock, BinOp, BlockId, Callee, Const, ExternId, FuncId, Function, Local, LocalDecl,
@@ -57,7 +58,8 @@ pub(crate) struct Lookups {
     host_main: Option<ExternId>,
     /// Per function: may it hand the module lock over ([`releases`]; `schedBlockOn` does, the
     /// executor in Velt's, which hands the lock to the tasks as `velt_rt_block_on` does)? A
-    /// function that calls one is left as it is.
+    /// function that calls one is left as it is; with a foreign loop, its lookups after the call
+    /// ask again.
     releases: Vec<bool>,
     /// The program has a foreign loop (its `runReady()` or `letGo`), which an indirect call may
     /// reach.
@@ -209,13 +211,34 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
         return false;
     }
     let mut sites = vec![];
+    // In a program with a foreign loop: the blocks a call that may hand the lock over goes on to
+    // (or unwinds to), where the next lookup asks again.
+    let mut resets: Vec<BlockId> = vec![];
     for (bi, b) in func.blocks.iter().enumerate() {
         let Terminator::Call {
-            callee, args, dest, ..
+            callee,
+            args,
+            dest,
+            next,
+            unwind,
         } = &b.term
         else {
             continue;
         };
+        let releases = match callee {
+            Callee::Func(f) => lookups.releases.get(f.0 as usize) == Some(&true),
+            Callee::Ptr { .. } => lookups.indirect_releases,
+            _ => false,
+        };
+        if releases {
+            if !lookups.indirect_releases {
+                // `schedBlockOn` in a program without a foreign loop.
+                return false;
+            }
+            resets.push(*next);
+            resets.extend(*unwind);
+            continue;
+        }
         let desc = match callee {
             Callee::Extern(e) => {
                 if Some(*e) == lookups.block_on || Some(*e) == lookups.host_main {
@@ -235,9 +258,6 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
                 }
             }
             Callee::Func(f) => {
-                if lookups.releases.get(f.0 as usize) == Some(&true) {
-                    return false;
-                }
                 if Some(*f) == lookups.state_func {
                     // The descriptor is the function's: the function stands for it.
                     if let ([slot], Some(dest)) = (&args[..], dest) {
@@ -264,7 +284,6 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
                 }
                 args.first().and_then(|a| desc_static(b, a))
             }
-            Callee::Ptr { .. } if lookups.indirect_releases => return false,
             _ => continue,
         };
         let dest_ty = dest
@@ -304,6 +323,15 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
             }
         };
         rewrite(func, &site, checked, block);
+    }
+    // After a call that may hand the lock over, the next lookup asks again (and takes the lock).
+    resets.sort_by_key(|b| b.0);
+    resets.dedup();
+    for b in resets {
+        let forget = (caches.iter())
+            .map(|&(_, _, c, _)| Stmt::Assign(Place::local(c), Rvalue::Use(int(0, Ty::U64))))
+            .collect();
+        prepend_stmts(func, b.0 as usize, forget);
     }
     let init = caches
         .iter()
