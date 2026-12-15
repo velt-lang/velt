@@ -1,0 +1,10 @@
+main.velt:37:22: error: this lease would outlive its buffer, which is dropped at the end of the statement
+  = note: keep the buffer in a variable or a field and lend that, or pass the lease straight to the C function
+main.velt:52:24: error: a lease can only be passed to C functions
+  = note: a lease borrows its buffer for the calls it is passed to: bind it to a `const` and pass it to C functions, or to a Velt function (neither async nor a generator) whose parameter is a `Lease<T>` or `ReadonlyLease<T>`; `lendOwned(buf)` lends a buffer past the function
+main.velt:61:25: error: a lease can only be passed to C functions
+  = note: a lease borrows its buffer for the calls it is passed to: bind it to a `const` and pass it to C functions, or to a Velt function (neither async nor a generator) whose parameter is a `Lease<T>` or `ReadonlyLease<T>`; `lendOwned(buf)` lends a buffer past the function
+main.velt:75:15: error: `kept` holds a lease: it can only be passed to C functions
+  = note: a lease borrows its buffer for the calls it is passed to: bind it to a `const` and pass it to C functions, or to a Velt function (neither async nor a generator) whose parameter is a `Lease<T>` or `ReadonlyLease<T>`; `lendOwned(buf)` lends a buffer past the function
+main.velt:68:16: error: `ol` is lent to native code until `l` ends; it can't be read here
+  = note: C may use the elements while the lease lives: `end()` gives the buffer back, so it waits for the lease's last use

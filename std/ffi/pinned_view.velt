@@ -1,0 +1,128 @@
+// velt/ffi (internal): `PinnedView<T>`, a `PinnedBuffer<T>`'s elements as Velt reads and writes
+// them (pinned_buffer.velt `view`). Every access checks that no owned or async lease of the
+// block is out (one atomic load), since C may be writing the elements then.
+
+import { addressCopy, ptrFromAddress, ptrRead, ptrWrite } from "velt/lang/intrinsics/address";
+import { slotSize } from "velt/lang/intrinsics/slot";
+import {
+  blockCheckHome,
+  blockData,
+  blockLength,
+  blockNew,
+  blockRelease,
+  blockRetain,
+} from "./pinned_block";
+
+/**
+ * A `PinnedBuffer<T>`'s elements (`buf.view`): `view[i]` reads one, `view[i] = x` writes it, and
+ * `for (const x of view)` reads them in order. It keeps the elements alive. Touching it while an
+ * owned lease of its buffer is out stops the program.
+ */
+export class PinnedView<T> {
+  #block: usize;
+
+  constructor(block: usize) {
+    blockRetain(block);
+    this.#block = block;
+  }
+
+  /** A view of block `b` (std only: `PinnedBuffer.view`). */
+  static of<T>(b: usize): PinnedView<T> {
+    return new PinnedView<T>(b);
+  }
+
+  /** The number of elements. */
+  get length(): number {
+    return blockLength(this.#block) as number;
+  }
+
+  #at(i: number): usize {
+    const n = blockLength(this.#block);
+    if (!(i >= 0 && i < (n as number) && Math.floor(i) == i)) {
+      panic(`index ${i} is out of range for a PinnedBuffer of ${n} elements`);
+    }
+    blockCheckHome(this.#block);
+    return i as usize;
+  }
+
+  /** Element `i` (`view[i]`); an index out of range stops the program. */
+  [Symbol.index](i: number): T {
+    const k = this.#at(i);
+    // SAFETY: element `k` of a live block of `T`s, which no lease lets C touch now.
+    return unsafe { ptrRead<T>(ptrFromAddress<T>(blockData(this.#block)), k) };
+  }
+
+  /** Writes element `i` (`view[i] = x`); an index out of range stops the program. */
+  [Symbol.setIndex](i: number, x: T): void {
+    const k = this.#at(i);
+    // SAFETY: as in `[Symbol.index]`.
+    unsafe {
+      ptrWrite<T>(ptrFromAddress<T>(blockData(this.#block)), k, x);
+    }
+  }
+
+  /** Sets every element to `x`. */
+  fill(x: T): void {
+    blockCheckHome(this.#block);
+    // SAFETY: a block's data is never 0, and holds its `T`s.
+    const p = unsafe { ptrFromAddress<T>(blockData(this.#block)) };
+    const n = blockLength(this.#block);
+    let k: usize = 0;
+    while (k < n) {
+      // SAFETY: as in `[Symbol.index]`.
+      unsafe {
+        ptrWrite<T>(p, k, x);
+      }
+      k += 1;
+    }
+  }
+
+  /** The elements, copied into an array. */
+  toArray(): T[] {
+    blockCheckHome(this.#block);
+    // SAFETY: a block's data is never 0, and holds its `T`s.
+    const p = unsafe { ptrFromAddress<T>(blockData(this.#block)) };
+    const n = blockLength(this.#block);
+    const out: T[] = [];
+    let k: usize = 0;
+    while (k < n) {
+      // SAFETY: as in `[Symbol.index]`.
+      out.push(unsafe { ptrRead<T>(p, k) });
+      k += 1;
+    }
+    return out;
+  }
+
+  /** The elements in order. */
+  *[Symbol.iterator](): Generator<T> {
+    const n = blockLength(this.#block);
+    let k: usize = 0;
+    while (k < n) {
+      blockCheckHome(this.#block);
+      // SAFETY: as in `[Symbol.index]`.
+      yield unsafe { ptrRead<T>(ptrFromAddress<T>(blockData(this.#block)), k) };
+      k += 1;
+    }
+  }
+
+  /** A view of a new block with a copy of the elements (what a task given the view gets). */
+  clone(): PinnedView<T> {
+    blockCheckHome(this.#block);
+    const n = blockLength(this.#block);
+    const copy = blockNew(n, slotSize<T>());
+    // SAFETY: two live blocks of `n` `T`s, the new one not yet handed out.
+    unsafe {
+      addressCopy(blockData(copy), blockData(this.#block), n * slotSize<T>());
+    }
+    const v = new PinnedView<T>(copy);
+    blockRelease(copy);
+    return v;
+  }
+
+  [Symbol.dispose](): void {
+    if (this.#block != 0) {
+      blockRelease(this.#block);
+      this.#block = 0;
+    }
+  }
+}

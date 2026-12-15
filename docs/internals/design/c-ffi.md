@@ -764,6 +764,72 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   export nothing references.
 - **WebAssembly**: using the decorator is an error there.
 
+### Buffers C keeps: `PinnedBuffer<T>` and leases
+
+```ts
+declare c("llama") function llama_decode_into(
+  ctx: Ptr<llama_context>, batch: Ptr<llama_batch>, logits: Lease<f32>): i32;
+
+const logits = new PinnedBuffer<f32>(vocab);
+// SAFETY: llama writes `logits` only during this call.
+unsafe { llama_decode_into(ctx, batch, logits.lend()) };
+const top = argmax(logits.view);
+```
+
+A `PinnedBuffer<T>` (velt/ffi, `std/ffi/pinned_buffer.velt`) is `length` elements of `T` (a
+number type, `bool` or a C struct) in a block outside the counted heap (`rawAlloc`), which never
+moves or grows and starts zeroed. Its header holds two atomic counts (`pinned_block.velt`): the
+block's holders (the buffer, each `PinnedView` and each owned lease), the last of which frees it,
+and the leases out; and the block's home thread. A buffer or view is an ordinary object a task
+may move to another thread while the block stays shared, so Velt code touching the elements on
+another thread than the home stops the program, unless the buffer is the block's only holder
+with no lease out (it moved there alone), and then that thread becomes the home. A view a caught
+panic unwound past on Windows stays counted (no cleanup pads there, [unwinding](unwinding.md),
+#2979), so its buffer keeps that home. A view keeps
+the elements alive after its buffer is disposed. Velt reads and writes the elements through `view` (`view[i]`,
+`view[i] = x`, `fill`, `toArray`, `for...of`); C gets their address only through a lease:
+
+| Lease | Made by | C type | Checked |
+|---|---|---|---|
+| `Lease<T>` for a call | `buf.lend()` (unsafe) | `T *` | compile time: a mutable borrow of `buf` |
+| `ReadonlyLease<T>` for a call | `buf.lendReadonly()` (unsafe) | `const T *` (a `T *` without `const` too) | compile time: a shared borrow of `buf` |
+| owned | `lendOwned(buf)` (unsafe), kept in a field | `owned.lease` is a `Lease<T>` | compile time (the buffer moves into it) and run time (the leases out) |
+
+`Lease<T>` and `ReadonlyLease<T>` are `@repr("transparent")` structs of the elements' `Ptr<T>`,
+so a lease crosses as the pointer and costs nothing; the header check takes a `Lease<T>` only
+for a non-const `T *` (`C only reads the elements: declare it ReadonlyLease<T>`).
+
+The borrows are sema's `ownership/leases.rs`, after every body is checked:
+
+- A lease passed straight to a call borrows the buffer for that call; one bound to a `const`
+  until the variable's last use, or to the end of a loop the variable is declared outside of and
+  used in. A use of the buffer meanwhile is an error (`` `logits` is lent to native code until
+  `lease` ends; it can't be read here ``), and so is a use of what holds it (`this` of
+  `this.#logits`, which a method could read the buffer through); a shared borrow allows other
+  `lendReadonly()`s.
+- A lease from `lend()` (or an owned lease's `lease`) lives only for calls: it may be passed to
+  C functions, and to Velt functions that are neither async nor generators whose parameter is a
+  `Lease<T>` or `ReadonlyLease<T>` (their bodies are checked the same way, and they return before
+  the call does), and bound to a `const`; that variable, or a parameter of a lease type, may only
+  be passed on the same way. A generic parameter, a function value's or a dynamically dispatched
+  method's can't take one, and returning, storing or capturing one is an error. A lease of a
+  temporary buffer (`make().lend()`) may be passed to a call but not bound, since the buffer is
+  dropped at the end of the statement.
+- An owned lease's `lease` bound to a `const` borrows the owned lease as `lendReadonly()` does
+  the buffer: `end()` or any other use of it while the variable lives is an error.
+- `lendOwned(buf)` takes the buffer: a use of `buf` (or a part of it) after it, until `buf` is
+  assigned again, is an error. At run time the buffer is empty (a use through another reference
+  stops the program) and a view made before stops the program when touched while the lease is
+  out; `end()` gives the buffer back, and `end()` twice or `lease` after `end()` stops the
+  program. An owned lease dropped without `end()` lets go of the elements.
+
+Places are read as written (a variable and its fields), so a second name for the buffer is not
+followed: the run-time checks and the `SAFETY` comment of the `unsafe` block that lends cover
+those. `lendOwned` of a second name while a `lend()` lease of the same buffer lives is
+undefined: such leases cost nothing at run time, so nothing counts them, and the owned lease's
+`end()` may let the block go while the first lease is still passed to C. The pass runs only when the program has loaded `PinnedBuffer`, and looks at a function's
+calls once before walking it.
+
 ### Checking declarations against C headers
 
 Every declaration of a library that has headers is checked against them, so a wrong `int` for
@@ -996,6 +1062,9 @@ error: parameter 4 of C function `sqlite3_bind_text` is `int` in sqlite3.h:…, 
 error: C function `abs` has two signatures: …
 error: `sqlite3` has no library on wasm32-wasip1: only the C library `c` (wasi-libc) is
        linked there
+error: `logits` is lent to native code until `lease` ends; it can't be read here
+error: `lease` from `lend()` can only be passed to calls
+error: `buf` was lent to native code by `lendOwned`; it can't be used after
 ```
 
 ## Alternatives considered
@@ -1050,10 +1119,9 @@ must not depend on code elsewhere.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
 - **A ring that keeps only the latest call.**
-- **`PinnedBuffer<T>` and leases**: memory outside the counted heap that never moves, lent to
-  native code past one call. A lease for a synchronous call is a borrow the ownership checker
-  sees; one moved into an async call keeps the memory until C is done, whatever happens to the
-  task.
+- **Leases moved into an async call** (`PinnedBuffer<T>`, above): the lease's count keeps the
+  memory until C is done, whatever happens to the task; `view` stops the program while the
+  block is lent, and `await buf.returned()` waits for it.
 - **More of `declare c async`**: a pool's size in the package's manifest (`threads`) and the
   root's (`nativeThreads: { lib: n }`); `NativeHandle` and lease arguments moved into the call;
   and non-blocking calls, which take a `Completion<R>` that native code completes once from any
