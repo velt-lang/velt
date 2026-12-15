@@ -55,6 +55,7 @@ mod driver;
 mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
+mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
 mod for_helpers;
@@ -130,11 +131,11 @@ mod yield_infer;
 use self::expr::trial_memo::NamedLocal;
 use rustc_hash::FxHashMap;
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::{Bound, FnKind, ThrowSrc};
-use crate::hir::{self, DefId, LocalDef, LocalId, TyId, UseMode};
+use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
@@ -717,82 +718,5 @@ impl<'a, 'm> FnCx<'a, 'm> {
 
     pub fn local_kind(&self, l: LocalId) -> LocalKind {
         self.f.kinds[l.0 as usize]
-    }
-
-    /// Use mode of a value of type `ty` for the given consumer (places written or mutably
-    /// borrowed are `BorrowMut` even for Copy types).
-    pub fn use_mode(&mut self, ty: TyId, want: Want) -> UseMode {
-        if want == Want::BorrowMut {
-            UseMode::BorrowMut
-        } else if self.cx.is_copy(ty) {
-            UseMode::Copy
-        } else {
-            match want {
-                Want::Move => UseMode::Move,
-                Want::Borrow => UseMode::Borrow,
-                Want::BorrowMut => UseMode::BorrowMut,
-            }
-        }
-    }
-
-    /// The loop / `switch` entry a `break` or `continue` targets (unlabeled: the innermost
-    /// entry for `break`, the innermost loop for `continue`).
-    pub fn loop_target(
-        &mut self,
-        label: Option<&velt_syntax::ast::Ident>,
-        what: &str,
-        span: Span,
-    ) -> Option<usize> {
-        let is_continue = what == "continue";
-        let found = match label {
-            None => self
-                .f
-                .loops
-                .iter()
-                .rposition(|lp| !(is_continue && lp.is_switch)),
-            Some(l) => {
-                let found = self
-                    .f
-                    .loops
-                    .iter()
-                    .rposition(|lp| lp.label.as_deref() == Some(l.name.as_str()));
-                if found.is_none() {
-                    self.cx
-                        .err(format!("use of undeclared label `{}`", l.name), l.span);
-                    return None;
-                }
-                found
-            }
-        };
-        let Some(i) = found else {
-            let msg = if is_continue || self.f.loops.is_empty() {
-                format!("`{what}` outside of a loop")
-            } else {
-                format!("`{what}` outside of a loop or `switch`")
-            };
-            self.cx.err(msg, span);
-            return None;
-        };
-        if is_continue && self.f.loops[i].is_switch {
-            self.cx.err("`continue` cannot target a `switch`", span);
-            return None;
-        }
-        if self.f.finally_loops.is_some_and(|n| i < n) {
-            self.cx.error(
-                Diagnostic::error(format!("`{what}` cannot leave a `finally` block in a generator"), span)
-                    .with_note("TypeScript allows this; Velt doesn't because the `finally` block also runs when the generator is closed early (`return()`, or dropping it), where the generator must finish; write the loop inside the `finally` block, or move the `finally` code out of the loop"),
-            );
-            return None;
-        }
-        Some(i)
-    }
-
-    /// Record something that may throw at this point (caught by the innermost `try`, else
-    /// propagated by the function).
-    pub fn throw_src(&mut self, s: ThrowSrc) {
-        match self.f.tries.last_mut() {
-            Some(t) => t.push(s),
-            None => self.f.uncaught.push(s),
-        }
     }
 }
