@@ -891,7 +891,10 @@ the pool's thread after C returns, or unrun when the task leaves the queue, what
 to the task. Meanwhile `view` and another `lend()` stop the program, and `await buf.returned()`
 waits: the last lease back takes the block's list of waiters under its lock and gives each its
 `HandOff`. A hold checks the block's header for its magic word before it counts. The borrow the
-checker sees ends with the call, as for any call.
+checker sees ends with the call, as for any call. A non-blocking function (a `Completion<R>`,
+below) holds its leases the same way: its closure, which `nativeComplete` keeps until C completed
+the call and the waiting call left, owns the holds, so the buffer stays lent while C may write it
+and is given back before the caller goes on.
 
 Places are read as written (a variable and its fields), so a second name for the buffer is not
 followed: the run-time checks and the `SAFETY` comment of the `unsafe` block that lends cover

@@ -78,33 +78,8 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
     }
     let library = sig.c.as_ref().map_or(String::new(), |c| c.library.clone());
     let lib_span = sig.c.as_ref().map_or(at, |c| c.span);
-    // An argument C keeps is held for the call (`velt_syntax::CALL_HOLDS`): `const <held> =
-    // __holdLease(p)` before the call goes to the pool, and the closure, which owns the hold,
-    // passes `<held>.lease`. So a lease's buffer stays lent until C is done.
-    let mut holds = vec![];
-    let mut released = vec![];
-    let args = (sig.params.iter())
-        .map(|p| {
-            let arg = synth(ast::ExprKind::Ident(p.name.clone()), p.name.span);
-            let Some(hold) = velt_syntax::call_hold(&p.ty) else {
-                return arg;
-            };
-            let held = ident(&format!("{} (held)", p.name.name), p.name.span);
-            released.push((held.clone(), hold.release));
-            holds.push(const_stmt(
-                &held,
-                call(ident(hold.local, p.name.span), vec![arg]),
-            ));
-            synth(
-                ast::ExprKind::Member {
-                    object: Box::new(synth(ast::ExprKind::Ident(held), p.name.span)),
-                    prop: ident(hold.field, p.name.span),
-                    optional: false,
-                },
-                p.name.span,
-            )
-        })
-        .collect();
+    // So a lease's buffer stays lent until C is done (`held_args`).
+    let (mut holds, args, released) = held_args(&sig.params);
     let mut c_call = match sig.params.iter().any(borrowed) {
         // The import's check reports the parameter (`c_sig::async_params`); the closure makes no
         // call, so nothing else is said about it.
@@ -197,6 +172,42 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
     }
 }
 
+/// The arguments of a call of the C function with parameters `params`, where an argument C keeps
+/// is held for the call (`velt_syntax::CALL_HOLDS`): `const <held> = __holdLease(p)` (in the
+/// statements returned, before the call is made), and the call's closure, which owns the hold,
+/// passes `<held>.lease`. With each hold and the method that gives it back.
+fn held_args(params: &[ast::Param]) -> (Vec<ast::Stmt>, Vec<ast::Expr>, Vec<(ast::Ident, &'static str)>) {
+    let ident = |name: &str, span: Span| ast::Ident {
+        name: name.to_string(),
+        span,
+    };
+    let mut holds = vec![];
+    let mut released = vec![];
+    let args = (params.iter())
+        .map(|p| {
+            let arg = synth(ast::ExprKind::Ident(p.name.clone()), p.name.span);
+            let Some(hold) = velt_syntax::call_hold(&p.ty) else {
+                return arg;
+            };
+            let held = ident(&format!("{} (held)", p.name.name), p.name.span);
+            released.push((held.clone(), hold.release));
+            holds.push(const_stmt(
+                &held,
+                call(ident(hold.local, p.name.span), vec![arg]),
+            ));
+            synth(
+                ast::ExprKind::Member {
+                    object: Box::new(synth(ast::ExprKind::Ident(held), p.name.span)),
+                    prop: ident(hold.field, p.name.span),
+                    optional: false,
+                },
+                p.name.span,
+            )
+        })
+        .collect();
+    (holds, args, released)
+}
+
 /// The last parameter of async C function `sig` when it is its completion, written
 /// `Completion<R>` (velt/ffi's): the C function completes its call later, through velt.h.
 pub(crate) fn completion(sig: &ast::FnSig) -> Option<&ast::Param> {
@@ -242,7 +253,10 @@ pub(crate) fn owned_kind(t: &ast::TypeExpr) -> u8 {
 /// <owned_kind(R)>, (done: Completion<R>) => <import>(params, done)); }` of async C function `sig`
 /// whose last parameter `done` is its completion (velt/ffi's `nativeComplete`, imported by the
 /// parser: velt_syntax `native_complete_imports`). The C call runs on the calling thread and
-/// returns at once; the closure keeps the arguments until C completes the call.
+/// returns at once; the closure keeps the arguments until C completes the call. A lease is held
+/// for the call as a pool's call holds it (`held_args`): the closure owns the hold, which
+/// `nativeComplete` drops once C completed the call and the waiting call left, before the caller
+/// goes on, so the buffer stays lent while C may write it.
 fn completed(
     item: &ast::Item,
     sig: &ast::FnSig,
@@ -255,9 +269,7 @@ fn completed(
         .cloned()
         .unwrap_or_else(|| named("void", vec![], at));
     let params: Vec<ast::Param> = sig.params[..sig.params.len() - 1].to_vec();
-    let args = (sig.params.iter())
-        .map(|p| synth(ast::ExprKind::Ident(p.name.clone()), p.name.span))
-        .collect();
+    let (mut holds, args, _) = held_args(&sig.params);
     let c_call = synth(
         ast::ExprKind::Call {
             callee: Box::new(synth(ast::ExprKind::Ident(import.clone()), at)),
@@ -310,13 +322,11 @@ fn completed(
         },
         at,
     );
-    let body = ast::Block {
-        stmts: vec![ast::Stmt {
-            kind: ast::StmtKind::Return(Some(call)),
-            span,
-        }],
+    holds.push(ast::Stmt {
+        kind: ast::StmtKind::Return(Some(call)),
         span,
-    };
+    });
+    let body = ast::Block { stmts: holds, span };
     ast::Item {
         kind: ast::ItemKind::Function(ast::FnDecl {
             sig: ast::FnSig {
