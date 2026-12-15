@@ -1,0 +1,28 @@
+// requires: unix
+// A program with a foreign loop (one `ForeignLoop.run`), then 5M C calls in `main`'s code on
+// worker 0 and 5M in a task on worker 1, with no module state between them: what a C call costs
+// in such a program (sched_foreign_loop.velt `beforeC`). bench/foreign_loop_c_calls.sh.
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+declare c("c") function getpid(): i32;
+
+function calls(n: i64): i64 {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    // SAFETY: no arguments.
+    s += unsafe { getpid() } as i64;
+  }
+  return s;
+}
+
+async function many(): Promise<i64> {
+  return calls(5000000);
+}
+
+async function main() {
+  const ran = await ForeignLoop.run(() => ForeignLoop.runReady(), ForeignLoopWake.none());
+  const h = spawn(many(), { worker: 1 });
+  const a = calls(5000000);
+  const b = await h;
+  console.log(ran >= -1, a > 0, b > 0);
+}
