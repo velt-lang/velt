@@ -36,7 +36,8 @@ export {
 } from "./archive";
 export { isValidRequirement, Requirement } from "./semver/requirement";
 export { AllowNative } from "./manifest/allow_native";
-export { C_SOURCES_DIR, CLibrary } from "./manifest/c_library";
+export { C_SOURCES_DIR } from "./manifest/c_checks";
+export { CLibrary } from "./manifest/c_library";
 export { Dependency } from "./manifest/dependency";
 export { gitUrlProblem } from "./manifest/git_url";
 export { HostConfig } from "./manifest/host_config";

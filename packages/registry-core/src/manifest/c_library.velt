@@ -2,19 +2,19 @@
 // crates/vpm/src/manifest/read/native.rs): where a C library comes from per target, and the headers
 // its declarations are checked against.
 
-import { utf8Length } from "velt/encoding";
-import { codePoints } from "./chars";
+import {
+  C_SOURCES_DIR,
+  conditionProblem,
+  headerProblem,
+  isArray,
+  isName,
+  nameTooLong,
+  notASource,
+  systemProblem,
+} from "./c_checks";
+import { CPlatform, decodeDefines, decodeIncludes, decodePlatforms, decodeSources } from "./c_platform";
 import { Data, DataKind } from "./data";
 import { Problems } from "./problems";
-
-/** The directory of a package holding what its `sources` libraries are built from. */
-export const C_SOURCES_DIR = "native";
-
-/** The longest library key and system library name: well inside every linker's limits. */
-const MAX_LIBRARY_NAME = 64;
-
-/** A `system` condition: one a native target's build has. */
-const CONDITIONS = ["native", "darwin", "linux", "win32", "default"];
 
 /** A C library of a package. */
 export class CLibrary {
@@ -30,194 +30,8 @@ export class CLibrary {
   defines: [string, string][] = [];
   /** Directories under `native/` that its sources and headers find `#include <...>` files in. */
   includes: string[] = [];
-}
-
-function isLetter(c: number): bool {
-  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-}
-
-function isDigit(c: number): bool {
-  return c >= 48 && c <= 57;
-}
-
-/** Whether `s` has only ASCII letters, digits and the characters of `others`; not empty. */
-function isName(s: string, others: string): bool {
-  const extra = codePoints(others);
-  const points = codePoints(s);
-  return points.length > 0 &&
-    points.every((c: number): bool => isLetter(c) || isDigit(c) || extra.includes(c));
-}
-
-function nameTooLong(name: string): string | null {
-  const bytes = utf8Length(name);
-  if (bytes <= MAX_LIBRARY_NAME) {
-    return null;
-  }
-  const start = codePoints(name)
-    .slice(0, 24)
-    .map((c: number): string => String.fromCodePoint(c))
-    .join("");
-  return `\`${start}…\` is too long for a library name: ${bytes} bytes, at most ${MAX_LIBRARY_NAME}`;
-}
-
-/** Where `.so.1.2` starts in `lower`, or -1. */
-function versionedAt(lower: string): number {
-  const at = lower.indexOf(".so.");
-  const rest = at >= 0 ? codePoints(lower.slice(at + 4)) : [];
-  if (at >= 0 && rest.every((c: number): bool => isDigit(c) || c == 46)) {
-    return at;
-  }
-  return -1;
-}
-
-/**
- * The library whose file `name` names: `foo` of `foo.lib`, `foo.dll`, `libfoo.a`, `libfoo.so`,
- * `libfoo.so.1` and `libfoo.dylib`, in any case; null for anything else, such as `python3.11`.
- */
-function libraryOfFile(name: string): string | null {
-  const lower = name.toLowerCase();
-  for (const suffix of [".lib", ".dll"]) {
-    if (lower.endsWith(suffix)) {
-      return name.slice(0, name.length - suffix.length);
-    }
-  }
-  let end = versionedAt(lower);
-  for (const suffix of [".a", ".so", ".dylib"]) {
-    if (end < 0 && lower.endsWith(suffix)) {
-      end = lower.length - suffix.length;
-    }
-  }
-  if (end < 0) {
-    return null;
-  }
-  const stem = name.slice(0, end);
-  return stem.startsWith("lib") && stem.length > 3 ? stem.slice(3) : stem;
-}
-
-/**
- * Why `text` is not a `system` library: `name` (linked as `-lname`), or `framework:Name` under
- * `darwin`. Never starting with `-`, so a manifest names a library and never passes the linker a
- * flag.
- */
-function systemProblem(condition: string, text: string): string | null {
-  const framework = text.startsWith("framework:");
-  const name = framework ? text.slice(10) : text;
-  const long = nameTooLong(name);
-  if (long != null) {
-    return long;
-  }
-  if (!isName(name, "_-.+") || name.startsWith("-") || name.startsWith(".")) {
-    return `\`${text}\` is not a system library: a library name such as \`sqlite3\` (linked as \`-lsqlite3\`), or \`framework:Name\` for a macOS framework`;
-  }
-  const library = libraryOfFile(name);
-  if (library != null) {
-    return `\`${text}\` is a library's file: name the library, not its file: \`${library}\``;
-  }
-  if (framework && condition != "darwin") {
-    return `\`${text}\` under \`${condition}\`: a framework is macOS-only: put it under \`darwin\``;
-  }
-  return null;
-}
-
-function conditionProblem(condition: string): string | null {
-  if (CONDITIONS.includes(condition)) {
-    return null;
-  }
-  const known = CONDITIONS.map((c: string): string => `\`${c}\``).join(", ");
-  return `\`${condition}\` is not a condition of a native target: a C library's are ${known}`;
-}
-
-/** Whether `path` is `/`-separated plain names, safe to write into a `#include`. */
-function isHeaderPath(path: string): bool {
-  return path
-    .split("/")
-    .every((s: string): bool => isName(s, "_-+.") && s != "." && s != ".." && !s.startsWith("-"));
-}
-
-function headerProblem(text: string): string | null {
-  if (text.length > 1 && text.startsWith("<") && text.endsWith(">")) {
-    const inner = text.slice(1, text.length - 1);
-    return isHeaderPath(inner) ? null : `\`${text}\` is not a header name`;
-  }
-  return isHeaderPath(text)
-    ? null
-    : `\`${text}\` is not a header of the package: a \`/\`-separated path inside it (\`native/lib.h\`), or \`<name.h>\` for a C library header`;
-}
-
-function notASource(text: string): string {
-  return `\`${text}\` is not a source of the package: a \`/\`-separated path under \`${C_SOURCES_DIR}/\` (\`${C_SOURCES_DIR}/lib.c\`)`;
-}
-
-/** Whether `text` is a `/`-separated path that stays inside the directory it is in. */
-function isInside(text: string): bool {
-  return !text.includes("\\") &&
-    !text.includes(":") &&
-    text.split("/").every((s: string): bool => s != "" && s != "." && s != "..");
-}
-
-/** Why `text` is not a directory of the package that a library may list in `includes`. */
-function includeProblem(text: string): string | null {
-  return text.startsWith(`${C_SOURCES_DIR}/`) && isInside(text)
-    ? null
-    : `\`${text}\` is not an include directory of the package: a \`/\`-separated path under \`${C_SOURCES_DIR}/\` (\`${C_SOURCES_DIR}/include\`)`;
-}
-
-/** Why `text` is not a relative path of a C file; where it may be is `together`'s. */
-function sourceProblem(text: string): string | null {
-  if (!isInside(text)) {
-    return notASource(text);
-  }
-  return text.endsWith(".c")
-    ? null
-    : `\`${text}\` is not a C file: \`sources\` builds \`.c\` files for now`;
-}
-
-function isMacroName(name: string): bool {
-  return isName(name, "_") && !isDigit(name.charCodeAt(0));
-}
-
-function isArray(p: Problems, v: Data, what: string): bool {
-  if (v.kind != DataKind.Array) {
-    p.problems.push(`\`${what}\` must be an array, not ${v.describe()}`);
-  }
-  return v.kind == DataKind.Array;
-}
-
-function sources(p: Problems, v: Data, lib: CLibrary): void {
-  if (!isArray(p, v, "sources")) {
-    return;
-  }
-  if (v.items.length == 0) {
-    p.problems.push("`sources` is empty; remove the field instead");
-  }
-  for (const e of v.items) {
-    const text = p.string(e, "a source file");
-    if (text == null) {
-      continue;
-    }
-    const problem = sourceProblem(text);
-    p.check(problem);
-    if (problem == null) {
-      lib.sources.push(text);
-    }
-  }
-}
-
-function includes(p: Problems, v: Data, lib: CLibrary): void {
-  if (!isArray(p, v, "includes")) {
-    return;
-  }
-  for (const e of v.items) {
-    const text = p.string(e, "an include directory");
-    if (text == null) {
-      continue;
-    }
-    const problem = includeProblem(text);
-    p.check(problem);
-    if (problem == null) {
-      lib.includes.push(text);
-    }
-  }
+  /** What a `sources` library adds on the targets with a build condition, in the order written. */
+  platforms: [string, CPlatform][] = [];
 }
 
 function headers(p: Problems, v: Data, lib: CLibrary): void {
@@ -229,20 +43,6 @@ function headers(p: Problems, v: Data, lib: CLibrary): void {
     if (text != null) {
       p.check(headerProblem(text));
       lib.headers.push(text);
-    }
-  }
-}
-
-function defines(p: Problems, v: Data, lib: CLibrary): void {
-  if (!p.object(v, "`defines`")) {
-    return;
-  }
-  for (let i = 0; i < v.keys.length; i++) {
-    const name = v.keys[i];
-    p.check(isMacroName(name) ? null : `\`${name}\` is not a C macro name`);
-    const text = p.string(v.items[i], "a definition's value");
-    if (text != null) {
-      lib.defines.push([name, text]);
     }
   }
 }
@@ -288,11 +88,23 @@ function together(p: Problems, name: string, lib: CLibrary): void {
         `C library \`${name}\` has \`defines\` but no \`sources\`: they are what the package's sources are compiled with`,
       );
     }
+    if (lib.platforms.length > 0) {
+      p.problems.push(
+        `C library \`${name}\` has \`platforms\` but no \`sources\`: they add to the sources it builds on every target`,
+      );
+    }
     return;
   }
-  // A library's sources and its own headers are what the package ships: under `native/`.
+  // A library's sources (its platforms' too) and its own headers are what the package ships:
+  // under `native/`.
   const under = (path: string): bool => path.startsWith(`${C_SOURCES_DIR}/`);
-  for (const source of lib.sources) {
+  const all = lib.sources.slice();
+  for (const entry of lib.platforms) {
+    for (const source of entry[1].sources) {
+      all.push(source);
+    }
+  }
+  for (const source of all) {
     p.check(under(source) ? null : notASource(source));
   }
   const header = lib.headers.find((h: string): bool => !h.startsWith("<") && !under(h));
@@ -316,11 +128,13 @@ function library(p: Problems, name: string, v: Data): CLibrary {
         `\`c\` is the platform's C library, which every target links: it has no \`${key}\``,
       );
     } else if (key == "sources") {
-      sources(p, value, lib);
+      lib.sources = decodeSources(p, value, null);
     } else if (key == "defines") {
-      defines(p, value, lib);
+      lib.defines = decodeDefines(p, value);
     } else if (key == "includes") {
-      includes(p, value, lib);
+      lib.includes = decodeIncludes(p, value);
+    } else if (key == "platforms") {
+      lib.platforms = decodePlatforms(p, value);
     } else if (key == "headers") {
       headers(p, value, lib);
     } else if (key == "system") {

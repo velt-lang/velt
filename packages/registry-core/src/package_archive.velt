@@ -6,7 +6,7 @@
 import { EncodingError, utf8Decode } from "velt/encoding";
 import { ArchiveEntry, checkPackagePaths, MANIFEST_FILE, readArchive } from "./archive";
 import { readManifest } from "./manifest/decode";
-import { C_SOURCES_DIR } from "./manifest/c_library";
+import { C_SOURCES_DIR } from "./manifest/c_checks";
 import { ManifestError } from "./manifest/manifest_error";
 import { hasSources } from "./manifest/native_config";
 

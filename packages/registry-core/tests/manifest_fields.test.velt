@@ -116,6 +116,21 @@ describe("native.c", () => {
     expect(read("native: { c: { x: { unchecked: true } } }").toJson()).not.toContain("includes");
   });
 
+  it("reads what targets with a build condition add (`platforms`)", () => {
+    const m = read(
+      `native: { c: { g: { sources: ["native/a.c"], platforms: { darwin: { sources: ["native/cocoa.m"], defines: { M: "1" }, includes: ["native/mac"], links: ["framework:Cocoa"] }, linux: { sources: ["native/x11.c"], links: ["X11"] }, default: {} } } } }`,
+    );
+    const platforms = m.native?.libraries.get("g")?.platforms ?? [];
+    expect(platforms.map((p): string => p[0])).toEqual(["darwin", "linux", "default"]);
+    expect(platforms[0][1].sources).toEqual(["native/cocoa.m"]);
+    expect(platforms[0][1].defines).toEqual([["M", "1"]]);
+    expect(platforms[0][1].includes).toEqual(["native/mac"]);
+    expect(platforms[1][1].links).toEqual(["X11"]);
+    expect(m.toJson()).toContain(
+      `"platforms":{"darwin":{"sources":["native/cocoa.m"],"defines":{"M":"1"},"includes":["native/mac"],"links":["framework:Cocoa"]},"linux":{"sources":["native/x11.c"],"links":["X11"]},"default":{}}`,
+    );
+  });
+
   function system(library: string, condition: string = "default"): string {
     return refusal(
       `native: { c: { x: { system: { ${condition}: ${JSON.stringify(library)} } } } }`,
@@ -260,6 +275,46 @@ describe("native.c", () => {
     [`x: { sources: ["native/a.c"], defines: { "A B": "1" } }`, "is not a C macro name"],
     [`x: { sources: ["native/a.c"], headers: ["src/a.h"] }`, "is not under `native/`"],
     ["x: 1", "a C library must be an object, not a number"],
+    [
+      `x: { sources: ["native/a.m"] }`,
+      "only macOS compiles: list it in `platforms.darwin.sources`",
+    ],
+    [
+      `x: { sources: ["native/a.c"], platforms: { linux: { sources: ["native/a.m"] } } }`,
+      "an Objective-C file is macOS-only",
+    ],
+    [
+      `x: { sources: ["native/a.c"], platforms: { freebsd: {} } }`,
+      "`freebsd` is not a condition of a native target",
+    ],
+    [
+      `x: { sources: ["native/a.c"], platforms: { linux: { links: ["framework:Cocoa"] } } }`,
+      "a framework is macOS-only",
+    ],
+    [
+      `x: { sources: ["native/a.c"], platforms: { linux: { links: ["-lfoo"] } } }`,
+      "is not a system library",
+    ],
+    [
+      `x: { sources: ["native/a.c"], platforms: { linux: { links: "m" } } }`,
+      "`links` must be an array, not a string",
+    ],
+    [
+      `x: { sources: ["native/a.c"], platforms: { linux: { cflags: [] } } }`,
+      "unknown key `cflags`",
+    ],
+    [
+      `x: { sources: ["native/a.c"], platforms: { linux: 1 } }`,
+      "a `platforms` entry must be an object",
+    ],
+    [
+      `x: { headers: ["native/a.h"], platforms: { linux: { links: ["m"] } } }`,
+      "has `platforms` but no `sources`",
+    ],
+    [
+      `x: { sources: ["native/a.c"], platforms: { linux: { sources: ["a.c"] } } }`,
+      "`a.c` is not a source of the package",
+    ],
   ];
   for (const [library, why] of libraries) {
     it(`refuses ${library}`, () => {

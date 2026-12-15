@@ -49,6 +49,24 @@ function stringMap(m: Map<string, string>): string {
   return `{${parts.join(",")}}`;
 }
 
+/** The `sources`, `defines` and `includes` a C library (or one of its `platforms`) has, into `fields`. */
+function buildListsJson(
+  fields: string[],
+  sources: string[],
+  defines: [string, string][],
+  includes: string[],
+): void {
+  if (sources.length > 0) {
+    fields.push(`"sources":${strings(sources)}`);
+  }
+  if (defines.length > 0) {
+    fields.push(`"defines":${stringMap(new Map<string, string>(defines))}`);
+  }
+  if (includes.length > 0) {
+    fields.push(`"includes":${strings(includes)}`);
+  }
+}
+
 function nativeJson(native: NativeConfig): string {
   const libraries: string[] = [];
   for (const [name, lib] of native.libraries) {
@@ -62,14 +80,18 @@ function nativeJson(native: NativeConfig): string {
     if (lib.unchecked) {
       fields.push(`"unchecked":true`);
     }
-    if (lib.sources.length > 0) {
-      fields.push(`"sources":${strings(lib.sources)}`);
-    }
-    if (lib.defines.length > 0) {
-      fields.push(`"defines":${stringMap(new Map<string, string>(lib.defines))}`);
-    }
-    if (lib.includes.length > 0) {
-      fields.push(`"includes":${strings(lib.includes)}`);
+    buildListsJson(fields, lib.sources, lib.defines, lib.includes);
+    if (lib.platforms.length > 0) {
+      const platforms: string[] = [];
+      for (const [condition, platform] of lib.platforms) {
+        const entry: string[] = [];
+        buildListsJson(entry, platform.sources, platform.defines, platform.includes);
+        if (platform.links.length > 0) {
+          entry.push(`"links":${strings(platform.links)}`);
+        }
+        platforms.push(`${quote(condition)}:{${entry.join(",")}}`);
+      }
+      fields.push(`"platforms":{${platforms.join(",")}}`);
     }
     libraries.push(`${quote(name)}:{${fields.join(",")}}`);
   }
