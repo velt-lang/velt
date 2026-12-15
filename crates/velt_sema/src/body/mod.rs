@@ -421,17 +421,18 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is of a host or C function: its buffer parameters take
     /// views too (`system_args.rs`).
     pub system_args: bool,
-    /// ...and it is a C function's (`declare c`), for the messages.
-    pub c_args: bool,
+    /// ...and which C function it calls, if one (`expr::native_handle_args`: handles).
+    pub c_args: expr::CCall,
+    /// A C function's `Ptr<T>` argument being checked, and the C function it is for (handles).
+    pub c_handle_arg: Option<(Span, expr::CCall)>,
     /// Checking the `Object.keys(x)` of a plain value inside the typed proxy hooks (`proxy.rs`).
     pub proxy_keys_inner: bool,
     /// Checking the branch of the typed proxy hooks taken when `x` is one (`proxy.rs`
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
-    /// How many `unsafe { … }` blocks and expressions enclose the code being
-    /// checked, lexically: closures inside one are unsafe code too, a nested function
-    /// declaration is not (`unsafe_code.rs`).
+    /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
+    /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
     /// The explicit type arguments of the call about to be checked (at the first span): the
     /// slot each fills and its span, where a type bound it breaks is reported (`tsc` TS2344).
@@ -657,7 +658,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             species_ctor: false,
             asserted_target: false,
             system_args: false,
-            c_args: false,
+            c_args: expr::CCall::No,
+            c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
             unsafe_depth: 0,
