@@ -300,6 +300,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The functions with a `this` parameter whose value (a `ThisFn` forwarding to them,
     /// `expr::this_param`) is being checked: a read of one inside is no value again.
     pub this_fn_forwarding: Vec<DefId>,
+    pub program_valued_ifaces: expr::ProgramValued,
     pub f: Frame,
     /// Enclosing frames of the closure being checked (innermost last).
     pub outer: Vec<Frame>,
@@ -598,6 +599,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             enclosing_locals: vec![],
             generic_arrow: false,
             this_fn_forwarding: vec![],
+            program_valued_ifaces: vec![],
             asserted_fn: None,
             asserted_lit: None,
             early_reads: vec![],
