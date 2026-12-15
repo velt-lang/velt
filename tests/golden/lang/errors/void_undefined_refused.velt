@@ -1,0 +1,11 @@
+// A result written `T | undefined` (not `T | void`) takes no value giving nothing, as
+// TypeScript refuses it (TS2322): not from an arrow's expression body, a `let` or a `return`
+// (#4986).
+function log(s: string): void {
+  console.log(s);
+}
+const a: () => number | undefined = () => log("a");
+const b: number | undefined = log("b");
+function c(): number | undefined {
+  return log("c");
+}

@@ -88,18 +88,20 @@ export const imports: Imports = {
   /**
    * A foreign event loop hosting the executor on the first thread
    * (std/lang/hooks/sched_foreign_loop.velt, #2187 step 9): worker 0's reactor descriptor, a
-   * descriptor's wake and the relay on Linux and macOS; elsewhere none yet (`ForeignLoop.run`
+   * descriptor's wake and the relay on Linux and macOS; on Windows the relay over worker 0's
+   * completion port and an event's wake (no descriptor); elsewhere none yet (`ForeignLoop.run`
    * refuses).
    */
   "#foreign-loop": {
     darwin: "./lang/hooks/foreign_loop_darwin.velt",
     linux: "./lang/hooks/foreign_loop_linux.velt",
+    win32: "./lang/hooks/foreign_loop_win32.velt",
     default: "./lang/hooks/foreign_loop_none.velt",
   },
   /**
    * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
    * `malloc` under WASI, mimalloc elsewhere, checked and counted when the program runs with
-   * `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
+   * `VELT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
    */
   "#heap-c": {
     wasi: "./lang/hooks/heap_wasm.velt",
@@ -143,6 +145,15 @@ export const imports: Imports = {
   "#stdout-await": {
     wasm: "./lang/hooks/out_await_none.velt",
     default: "./lang/hooks/out_await.velt",
+  },
+  /**
+   * The output a busy worker holds back, written once it is 10 ms old: native targets only
+   * (WebAssembly's one thread writes it when it goes idle, and its prebuilt executor may not reach
+   * the one-thread buffer's static atomic).
+   */
+  "#sched-output": {
+    wasm: "./lang/hooks/sched_output_none.velt",
+    default: "./lang/hooks/sched_output.velt",
   },
   "#stdout-os": {
     win32: "./lang/hooks/out_win32.velt",

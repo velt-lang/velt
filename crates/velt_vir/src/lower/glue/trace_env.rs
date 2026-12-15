@@ -4,7 +4,7 @@
 //!
 //! A function value's static type does not say which closure's environment it holds, and the
 //! environment's header has no room for a trace entry (environments the runtime makes have the
-//! same three words: velt_rt `fn_props.rs`). So the trace glue of a function value of type `F`
+//! same three words: std/lang/hooks/fn_props_env.velt). So the trace glue of a function value of type `F`
 //! compares the environment's drop entry, which is per closure instance (`Work::EnvDrop`), with
 //! those of the closures made at `F`'s key (`Boxing::env_traced`, cycles_keys.rs), and visits
 //! the environment with the matching closure's trace glue (`Work::EnvTrace`). An environment

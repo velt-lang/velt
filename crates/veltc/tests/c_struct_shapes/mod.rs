@@ -337,14 +337,15 @@ pub fn split_top(s: &str) -> Vec<String> {
     out
 }
 
-/// On wasm32 (`wasm32-wasip1` under wasmtime, `wasm32-unknown-unknown` in the JS glue under
-/// node, debug and release builds), what `probe`'s function `f` prints, compared with
-/// `expected`: `probe` is the module `velt/probe` of a copy of std (on WebAssembly only std
-/// calls C), whose C functions are named as the runtime's (`velt_rt_abi_*`, which the JS host
-/// links from std); `h` and `c` are the C side, compiled for the target by zig's clang with
-/// each of `names` renamed so, and linked into the module through `VELT_LINKER`, a script
-/// running the Rust toolchain's lld with it. Without wasmtime or node a flavor is skipped, but
-/// with `VELT_ABI_WASM=1` (ci.yml's c-headers job) that fails. `name`: the work directory.
+/// On wasm32 (`wasm32-wasip1` under wasmtime, debug and release builds), what `probe`'s
+/// function `f` prints, compared with `expected`: `probe` is the module `velt/probe` of a copy of
+/// std (on WebAssembly only std calls C), whose C functions are named `velt_abi_*`; `h` and `c`
+/// are the C side, compiled for the target by zig's clang with each of `names` renamed so, and
+/// linked into the module through `VELT_LINKER`, a script running the Rust toolchain's lld with
+/// it. `wasm32-unknown-unknown` has no flavor: its JS host links only the wasi-libc functions
+/// that import nothing (velt_vir lower/c_call.rs `JS_HOST_C`), none of which takes a struct.
+/// Without wasmtime the test is skipped, but with `VELT_ABI_WASM=1` (ci.yml's c-headers job)
+/// that fails. `name`: the work directory.
 #[cfg(unix)]
 // Not every test sharing this module runs on wasm32.
 #[allow(dead_code)]
@@ -365,7 +366,7 @@ pub fn run_wasm(
     let _ = std::fs::remove_dir_all(&work);
     let std = crate::std_copy::with_probe(&work, probe);
     let renames: String = (names.iter())
-        .map(|n| format!("#define {n} velt_rt_abi_{n}\n"))
+        .map(|n| format!("#define {n} velt_abi_{n}\n"))
         .collect();
     std::fs::write(work.join("abi.h"), format!("{renames}{h}")).unwrap();
     std::fs::write(work.join("abi.c"), c).unwrap();
@@ -374,56 +375,53 @@ pub fn run_wasm(
     let main = format!("import {{ {f} }} from \"velt/probe\";\n\nfunction main() {{\n  for (const line of {f}()) {{\n    console.log(line);\n  }}\n}}\n");
     std::fs::write(app.join("src/main.velt"), main).unwrap();
     let lld = rust_lld(&root);
-    for (target, runner, zig_target) in [
-        ("wasm32-wasip1", "wasmtime", "wasm32-wasi"),
-        ("wasm32-unknown-unknown", "node", "wasm32-freestanding"),
-    ] {
-        if let Some(missing) = crate::wasm_tools::missing_tools(target, runner) {
-            assert!(!on, "VELT_ABI_WASM=1, but {missing} is not available");
-            eprintln!("skipped {target}: {missing} is not available");
-            continue;
+    let (target, runner, zig_target) = ("wasm32-wasip1", "wasmtime", "wasm32-wasi");
+    if let Some(missing) = crate::wasm_tools::missing_tools(target, runner) {
+        assert!(!on, "VELT_ABI_WASM=1, but {missing} is not available");
+        eprintln!("skipped {target}: {missing} is not available");
+        let _ = std::fs::remove_dir_all(&work);
+        return;
+    }
+    crate::wasm_tools::build_runtime(&root, target);
+    let obj = work.join(format!("abi-{zig_target}.o"));
+    let o = crate::no_window::command(zig)
+        .args(["cc", "-target", zig_target, "-O1", "-c", "-o"])
+        .arg(&obj)
+        .arg(work.join("abi.c"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let linker = work.join(format!("link-{zig_target}.sh"));
+    let script = format!(
+        "#!/bin/sh\nexec '{}' -flavor wasm '{}' \"$@\"\n",
+        lld.display(),
+        obj.display()
+    );
+    std::fs::write(&linker, script).unwrap();
+    let mut perms = std::fs::metadata(&linker).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+    std::fs::set_permissions(&linker, perms).unwrap();
+    for release in [false, true] {
+        let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["run", "--target", target]);
+        if release {
+            cmd.arg("--release");
         }
-        crate::wasm_tools::build_runtime(&root, target);
-        let obj = work.join(format!("abi-{zig_target}.o"));
-        let o = crate::no_window::command(zig)
-            .args(["cc", "-target", zig_target, "-O1", "-c", "-o"])
-            .arg(&obj)
-            .arg(work.join("abi.c"))
+        let o = cmd
+            .arg("src/main.velt")
+            .current_dir(&app)
+            .env("NO_COLOR", "1")
+            .env("VELT_STD", &std)
+            .env("VELT_LINKER", &linker)
             .output()
             .unwrap();
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        let linker = work.join(format!("link-{zig_target}.sh"));
-        let script = format!(
-            "#!/bin/sh\nexec '{}' -flavor wasm '{}' \"$@\"\n",
-            lld.display(),
-            obj.display()
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            o.status.success(),
+            "{target} release={release}:\n{out}{err}"
         );
-        std::fs::write(&linker, script).unwrap();
-        let mut perms = std::fs::metadata(&linker).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
-        std::fs::set_permissions(&linker, perms).unwrap();
-        for release in [false, true] {
-            let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
-            cmd.args(["run", "--target", target]);
-            if release {
-                cmd.arg("--release");
-            }
-            let o = cmd
-                .arg("src/main.velt")
-                .current_dir(&app)
-                .env("NO_COLOR", "1")
-                .env("VELT_STD", &std)
-                .env("VELT_LINKER", &linker)
-                .output()
-                .unwrap();
-            let out = String::from_utf8_lossy(&o.stdout);
-            let err = String::from_utf8_lossy(&o.stderr);
-            assert!(
-                o.status.success(),
-                "{target} release={release}:\n{out}{err}"
-            );
-            assert_eq!(out, expected, "{target} release={release}:\n{err}");
-        }
+        assert_eq!(out, expected, "{target} release={release}:\n{err}");
     }
     let _ = std::fs::remove_dir_all(&work);
 }

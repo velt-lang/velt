@@ -33,9 +33,11 @@ pub(crate) fn erase(
     if cx.fn_sites.vars.is_empty() {
         cx.name_unions_as_written(&[]);
     }
-    // A read-only array is a twin of `T[]` of the same kind, which `erase_ty` interns as `T[]`.
+    // A read-only array is a twin of `T[]` of the same kind, which `erase_ty` interns as `T[]`;
+    // a `T | void` the twin of `T | undefined`.
     if cx.readonly_twins.is_empty()
         && !cx.ty.has_readonly_arrays()
+        && !cx.ty.has_void_unions()
         && cx.brands.is_empty()
         && cx.fn_sites.vars.is_empty()
         && !cx.any_unknown_views

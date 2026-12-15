@@ -59,9 +59,9 @@ pub fn runs(program: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Whether the runtime libraries are prebuilt (`VELT_RT_WASM_PREBUILT=1`).
+/// Whether the runtime libraries are prebuilt (`VELT_WASM_PREBUILT=1`).
 pub fn prebuilt() -> bool {
-    std::env::var_os("VELT_RT_WASM_PREBUILT").is_some_and(|v| v == "1")
+    std::env::var_os("VELT_WASM_PREBUILT").is_some_and(|v| v == "1")
 }
 
 /// Why this flavor cannot be tested here, if it cannot. A run with prebuilt runtimes exists to
@@ -77,7 +77,7 @@ pub fn missing_tools(triple: &str, runner: &str) -> Option<String> {
     if let Some(missing) = &missing {
         assert!(
             !prebuilt(),
-            "VELT_RT_WASM_PREBUILT=1, but {missing} is not available"
+            "VELT_WASM_PREBUILT=1, but {missing} is not available"
         );
         eprintln!("NOTE: {triple} not tested: {missing} is not available");
     }
@@ -87,7 +87,7 @@ pub fn missing_tools(triple: &str, runner: &str) -> Option<String> {
 /// Builds the runtime library the `velt run --target` builds link. Every shard calls this in a
 /// process of its own, at the same time: cargo locks the build directory, so the first call
 /// builds it and the others wait and then find it up to date; none returns before the library is
-/// complete. Prebuilt (`VELT_RT_WASM_PREBUILT=1`), it is not built again: in a checkout that
+/// complete. Prebuilt (`VELT_WASM_PREBUILT=1`), it is not built again: in a checkout that
 /// only unpacked the build, cargo would find every source newer than its record of the build.
 pub fn build_runtime(root: &Path, triple: &str) {
     if prebuilt() {

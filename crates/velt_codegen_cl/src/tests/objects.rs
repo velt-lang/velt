@@ -80,7 +80,7 @@ fn check_object(bytes: &[u8], fmt: BinaryFormat, arch: Architecture, program: &P
         match find(&obj_name(fmt, &e.symbol)) {
             Some(s) => assert!(s.is_undefined(), "{ctx}: {} must be undefined", e.symbol),
             None => assert!(
-                !used || !e.symbol.starts_with("velt_rt_"),
+                !used || !e.symbol.starts_with("velt_test_"),
                 "{ctx}: no {}",
                 e.symbol
             ),

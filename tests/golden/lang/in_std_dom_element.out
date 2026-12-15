@@ -1,0 +1,9 @@
+property value
+property tagName
+property getAttribute
+property toString
+attribute aria-label
+aria-label=y
+true true false true
+true false
+true true true false

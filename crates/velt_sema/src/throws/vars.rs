@@ -349,6 +349,12 @@ impl Ctx<'_> {
     /// set, [`unify_err_vars`](Self::unify_err_vars))? For types a value passes between both
     /// ways (a method's signature and the one it implements or overrides, operands compared).
     pub(crate) fn same_ty(&mut self, a: TyId, b: TyId) -> bool {
+        if a == b {
+            return true;
+        }
+        // `T | void` is `T | undefined` here: signatures compare as the values they hold
+        // (`Types::void_union`, #4986).
+        let (a, b) = self.ty.voids_apart(a, b).unwrap_or((a, b));
         if a == b || !self.fn_sites.use_vars {
             return a == b;
         }

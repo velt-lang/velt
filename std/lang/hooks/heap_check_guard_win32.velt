@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): the guard of std's checking allocator (heap_check.velt, #872) on
-// Windows, the `#heap-guard` variant, as velt_rt's `guard.rs` did: a reserved range nobody
+// Windows, the `#heap-guard` variant: a reserved range nobody
 // can access (`VirtualAlloc` with `MEM_RESERVE` and `PAGE_NOACCESS`), whose middle freed blocks
 // hold, and a first vectored exception handler that reports an access violation inside it as a
 // pointer read from a freed block (heap_check_guard_posix.velt has the rest of the story).
@@ -17,7 +17,7 @@ declare c("c") function VirtualAlloc$check(
 ): Ptr<u8> | null;
 declare c("c") function AddVectoredExceptionHandler$check(
   first: u32,
-  handler: Ptr<u8> | null,
+  handler: Ptr<void> | null,
 ): Ptr<u8> | null;
 
 const MEM_RESERVE: u32 = 0x2000;
@@ -44,7 +44,7 @@ export function reserve(s: usize, size: usize): usize {
   // SAFETY: `onException` has the signature of a vectored exception handler, and only reads the
   // exception record; a first handler runs ahead of every other.
   unsafe {
-    AddVectoredExceptionHandler$check(1, ptr(exportedAddress(onException)));
+    AddVectoredExceptionHandler$check(1, Ptr.orNull<void>(exportedAddress(onException)));
   }
   return start;
 }

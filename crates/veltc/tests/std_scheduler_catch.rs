@@ -352,7 +352,7 @@ async function main() {
 }
 
 /// Programs whose panicked promise or task is reached through the runtime's shared-promise hub
-/// (velt_rt task/shared.rs: a promise read where it stays, `kept[0]`, or awaited at two places),
+/// (std/lang/hooks/sched_share.velt: a promise read where it stays, `kept[0]`, or awaited at two places),
 /// and what each must give: its exit code and stdout.
 const SHARED: &[(&str, &str, i32, &str)] = &[
     (

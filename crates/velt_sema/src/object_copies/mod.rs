@@ -51,7 +51,7 @@ use velt_common::Span;
 
 use crate::copy_flow::{CopyFlow, Store};
 use crate::ctx::Ctx;
-use crate::hir::{DefId, TyId, TyKind};
+use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
 mod call_local;
@@ -181,6 +181,10 @@ pub(crate) struct Copies {
     pub dynamic_records: bool,
     /// Frozen objects seen as a type whose fields can be written (`object_views::check_frozen`).
     pub frozen: Vec<Frozen>,
+    /// `Object.defineProperty(x, KEY, …)` of a symbol brand on a local `x`: the key's span (the
+    /// write's), the function and the local. A brand defined before the same local is frozen
+    /// (`Frozen::place`) is not a write to the frozen object (`object_views::check_frozen`).
+    pub defines: Vec<(Span, DefId, LocalId)>,
     /// Spreads in generic code as their instantiations reduce them (`Ctx::reduce_spread`): a part's
     /// type, where the spread is written and the object type it makes. Reductions are kept once
     /// made, so these are never rolled back; [`check`] adds them as `Seen::Spread(Some(_))`.
@@ -201,11 +205,13 @@ pub(crate) struct Frozen {
     pub span: Span,
     /// `Object.freeze(x)` of a value made before (not an object literal): it keeps its type.
     pub existing: bool,
+    /// `x` a local: the function and the local (`Copies::defines`).
+    pub place: Option<(DefId, LocalId)>,
 }
 
 impl Copies {
     /// How many of each there are now (`body::recheck::Lens`).
-    pub(crate) fn mark(&self) -> [usize; 8] {
+    pub(crate) fn mark(&self) -> [usize; 9] {
         [
             self.copies.len(),
             self.writes.len(),
@@ -215,11 +221,12 @@ impl Copies {
             self.record_writes.len(),
             self.view_casts.len(),
             self.frozen.len(),
+            self.defines.len(),
         ]
     }
 
     /// Drop what was added since `mark`.
-    pub(crate) fn rollback(&mut self, mark: [usize; 8]) {
+    pub(crate) fn rollback(&mut self, mark: [usize; 9]) {
         self.copies.truncate(mark[0]);
         self.writes.truncate(mark[1]);
         self.seen.truncate(mark[2]);
@@ -228,6 +235,7 @@ impl Copies {
         self.record_writes.truncate(mark[5]);
         self.view_casts.truncate(mark[6]);
         self.frozen.truncate(mark[7]);
+        self.defines.truncate(mark[8]);
     }
 
     /// The index of key `k` in `in_keys` (for `Seen::In`).
@@ -282,6 +290,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         mut view_casts,
         writes,
         frozen,
+        defines,
         type_spreads,
         spread_after,
         dynamic_records,
@@ -439,7 +448,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
     }
     crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
-    crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes);
+    crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes, &defines);
     crate::object_views::check_record_sources(cx, &copies, &view_casts);
     crate::object_views::check_view_spreads(cx, &seen, &view_casts);
     if !strict.is_empty() {

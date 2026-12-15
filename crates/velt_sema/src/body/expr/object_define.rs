@@ -160,6 +160,13 @@ impl FnCx<'_, '_> {
                 (Key::Member(prop), n.clone())
             }
         };
+        // A brand defined on a local: not a write to the object once the local is frozen after it
+        // (`Copies::defines`).
+        if let (Key::Index(_), ast::ExprKind::Ident(x)) = (&key_place, &strip_parens(o).kind) {
+            if let (Some(l), Some(f)) = (self.declared_local(&x.name), self.body_def) {
+                self.cx.object_copies.defines.push((key.span, f, l));
+            }
+        }
         // A std class's `@own()` accessor with a setter is the instance's own data property in
         // JavaScript (a regex's `lastIndex`, #3883): a `value` written through the setter.
         let own_data = |fx: &mut Self| {

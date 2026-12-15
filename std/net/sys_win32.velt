@@ -15,9 +15,9 @@ declare c("c") function WSAIoctl(
   inputLen: u32,
   output: Ptr<u8> | null,
   outputLen: u32,
-  returned: Ptr<u8> | null,
-  overlapped: Ptr<u8> | null,
-  routine: Ptr<u8> | null,
+  returned: Ptr<u32> | null,
+  overlapped: Ptr<void> | null,
+  routine: Ptr<void> | null,
 ): i32;
 
 /** `SIO_TCP_INITIAL_RTO` (`_WSAIOW(IOC_VENDOR, 17)`). */
@@ -67,7 +67,17 @@ export function beforeConnect(fd: i32, sa: usize): void {
   m.st32(buf, NO_SYN_RETRIES);
   // SAFETY: the 4-byte parameters at `buf`, the count of bytes returned at `buf + 8`.
   unsafe {
-    WSAIoctl(fd as usize, SIO_TCP_INITIAL_RTO, m.ptr(buf), 4, null, 0, m.ptr(buf + 8), null, null);
+    WSAIoctl(
+      fd as usize,
+      SIO_TCP_INITIAL_RTO,
+      m.ptr(buf),
+      4,
+      null,
+      0,
+      m.ptrTo<u32>(buf + 8),
+      null,
+      null,
+    );
   }
   m.release(buf, 16);
 }

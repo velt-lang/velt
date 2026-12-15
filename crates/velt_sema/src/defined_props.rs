@@ -1,7 +1,8 @@
 //! Symbol brands added with `Object.defineProperty(obj, KEY, { value })` (#922), found before
 //! the declarations are collected. Velt objects have the fields their type declares, so the
 //! brand becomes an optional field `[KEY]?: T` of the type `obj` is declared with (an interface
-//! or an object type alias of the program: `const cell: Cell = { ... }`, or `{ ... } as Cell`);
+//! or an object type alias of the program: `const cell: Cell = { ... }`, or `{ ... } as Cell`;
+//! for a union alias, each interface or object type of the union, [`expand_unions`]);
 //! `KEY in v` then tests it on any `Cell`, as JavaScript finds the property on the objects that
 //! have it. `T` is the type of the value, a literal (`true`, `null`, a string or a number).
 //!
@@ -16,7 +17,7 @@
 use velt_syntax::ast::{self, ExprKind as E};
 use velt_syntax::visit::{self, Visit};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
@@ -115,6 +116,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
     if adds.is_empty() {
         return (brands, None);
     }
+    let adds = expand_unions(&own, adds);
     let mut out: Vec<SourceModule> = modules
         .iter()
         .map(|m| SourceModule {
@@ -211,6 +213,70 @@ fn hoist_keys(module: &mut ast::Module, keys: &[&str]) {
     });
     module.items.extend(descriptions);
     module.items.extend(hoisted);
+}
+
+/// `adds` with a member for a union alias (`type State = Idle | Ready`) given to each type of
+/// the union instead, through nested unions: a value of the union is an object of one of them,
+/// and `defineProperty` adds the property to that object. A member that is not an interface or
+/// an object type alias of the program gets nothing (`add_members`), as a type the program
+/// doesn't declare.
+fn expand_unions(
+    own: &[(usize, &SourceModule)],
+    adds: Vec<(String, ast::Ident, ast::TypeExpr)>,
+) -> Vec<(String, ast::Ident, ast::TypeExpr)> {
+    let mut unions: FxHashMap<String, Vec<String>> = FxHashMap::default();
+    for (_, m) in own {
+        m.ast
+            .items
+            .iter()
+            .for_each(|i| collect_unions(i, &mut unions));
+    }
+    if unions.is_empty() {
+        return adds;
+    }
+    let mut out: Vec<(String, ast::Ident, ast::TypeExpr)> = vec![];
+    for (name, field, ty) in adds {
+        let mut work = vec![name];
+        let mut seen = FxHashSet::default();
+        while let Some(n) = work.pop() {
+            if !seen.insert(n.clone()) {
+                continue;
+            }
+            match unions.get(&n) {
+                Some(members) => work.extend(members.iter().cloned()),
+                None => {
+                    let same = |b: &(String, ast::Ident, ast::TypeExpr)| {
+                        b.0 == n && b.1.name == field.name
+                    };
+                    if !out.iter().any(same) {
+                        out.push((n, field.clone(), ty.clone()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The program's union type aliases `item` declares (also in a function body: a script's top
+/// level), each with the names of its named members.
+fn collect_unions(item: &ast::Item, unions: &mut FxHashMap<String, Vec<String>>) {
+    match &item.kind {
+        ast::ItemKind::TypeAlias(a) => {
+            if let ast::TypeExprKind::Union(members) = &a.ty.kind {
+                let names = members.iter().filter_map(type_name).collect();
+                unions.insert(a.name.name.clone(), names);
+            }
+        }
+        ast::ItemKind::Function(f) => {
+            for s in &f.body.stmts {
+                if let ast::StmtKind::Item(i) = &s.kind {
+                    collect_unions(i, unions);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Add the brand members `adds` names to `item`, if it declares one of their types, or to the

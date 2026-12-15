@@ -221,8 +221,7 @@ with_fault_variant_hooks! {
     float_push => lang_hooks_number_float, "floatPush", sig((&mut string, f64) -> void), lowered, fallback,
         bench("float_to_string");
 
-    // prebuilt_probe.velt: the test of prebuilt hook modules (`prebuilt`), nothing else: no std
-    // code calls them; veltc's test `prebuilt_hooks.rs` calls them by role from a std of its own.
+    // prebuilt_probe.velt: tests of prebuilt hook modules, called only by veltc's tests (by role).
     /// The first `digits` digits of `x`'s whole part (`|x|` below 2^53), from an `u8[]`.
     prebuilt_probe_text => lang_hooks_prebuilt_probe, "probeText", sig((f64, i64) -> string),
         prebuilt;
@@ -231,6 +230,8 @@ with_fault_variant_hooks! {
         sig((&string, usize, usize, bool) -> f64), prebuilt;
     /// `STR_EPOCH` as the object reads it: the program's word (`prebuilt.rs` "State").
     prebuilt_probe_epoch => lang_hooks_prebuilt_probe, "probeEpoch", sig(() -> u64), prebuilt;
+    /// `PROBE_MARK` as the object reads it: one value per thread with the program's.
+    prebuilt_probe_mark => lang_hooks_prebuilt_probe, "probeMark", sig(() -> u64), prebuilt;
 
     // process_statics.velt: the process-wide statics std shares between a program and the
     // prebuilt objects it links (#2779).
@@ -337,7 +338,7 @@ with_fault_variant_hooks! {
     /// `size` zero bytes from mimalloc's zeroed allocation. Lowering calls it itself.
     heap_alloc_zeroed => lang_hooks_heap, "heapAllocZeroed", sig((u64, u64) -> u64), lowered;
     /// `velt_main`'s first call in a build with std's checking allocator (`debug-runtime`,
-    /// `velt_vir::LowerOptions::heap_checks`): it reads `VELT_RT_DEBUG_ALLOC` and `VELT_RC_STATS`.
+    /// `velt_vir::LowerOptions::heap_checks`): it reads `VELT_DEBUG_ALLOC` and `VELT_RC_STATS`.
     heap_start => lang_hooks_heap, "heapStart", sig(() -> void), lowered;
     /// The end of `velt_main` in a build with std's checking allocator (`debug-runtime`,
     /// `velt_vir::LowerOptions::heap_checks`): `(code, statics table)`, after stdout's flush. With

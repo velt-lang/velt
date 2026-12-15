@@ -1,0 +1,38 @@
+// A closure in an async function that captures a `Mutex` or an `RwLock` held by value, while the
+// variable is used after the closure is made, shares it: the closure would get a second lock with
+// its own value (#4882). Refused by `velt check` as by `velt build`
+// (crates/veltc/tests/check_lock_shares.rs runs the check). A sync function's closure borrows
+// the lock instead (std/lock_capture_kept). Also in functions held by module-level constants,
+// called from an async and from a sync function.
+const work = async (): Promise<number> => {
+  const m = new Mutex(0);
+  const f = () => m.with((n) => n + 1);
+  return f() + m.with((n) => n);
+};
+
+const later = async function (): Promise<number> {
+  const m = new Mutex(0);
+  const f = () => m.with((n) => n + 2);
+  return f() + m.with((n) => n);
+};
+
+function fromSync(): void {
+  later().then((n) => console.log(n));
+}
+
+async function main(): Promise<void> {
+  const m = new Mutex(0);
+  const f = () =>
+    m.with((n) => {
+      n += 1;
+      return n;
+    });
+  console.log(f());
+  console.log(m.with((n) => n));
+  const r = new RwLock(5);
+  const g = () => r.read((n) => n);
+  console.log(g(), r.read((n) => n + 1));
+  console.log(await work());
+  fromSync();
+}
+main();

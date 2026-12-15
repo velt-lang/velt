@@ -1,0 +1,1 @@
+cannot cast a value of type `Factory` to a type with a member `tag`, which `Factory` doesn't have

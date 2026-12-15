@@ -49,7 +49,7 @@ export class Conn {}
 export interface Readable { read(): i64; }
 export enum Mode { A, B }
 export type Port = u16;
-export declare function velt_rt_tcp(fd: i64): i64;
+export declare function velt_test_tcp(fd: i64): i64;
 function hidden(): void {}
 extend<T> Array<T> {
   first(): T { return this[0]; }
@@ -120,7 +120,7 @@ fn packages_modules_exports_imports_and_extends() {
             ("Readable", ExportKind::Interface, None),
             ("Mode", ExportKind::Enum, None),
             ("Port", ExportKind::TypeAlias, None),
-            ("velt_rt_tcp", ExportKind::Extern, None),
+            ("velt_test_tcp", ExportKind::Extern, None),
         ]
     );
     let extends: Vec<(&str, &str, bool)> = net
