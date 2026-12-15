@@ -1,0 +1,4 @@
+closure_args_still_refused.velt:28:7: error: cannot use `p` here: this call may modify it through another argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+closure_args_still_refused.velt:18:7: error: cannot use `bag` here: this call may modify it through another argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
