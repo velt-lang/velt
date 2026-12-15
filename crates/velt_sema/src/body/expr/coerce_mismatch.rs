@@ -12,10 +12,13 @@ impl FnCx<'_, '_> {
         // `reject(v)` of a promise without a written error type, a union with a `Promise<T>`
         // member or a closure's `return`: the program is checked again with what was stored
         // there, which drops this report (`throws::promise_sites`).
-        self.cx.seed_reject(found.ty, expected);
-        self.cx.seed_reject_fn(found.ty, expected);
-        self.cx.seed_promise_site(found.ty, expected);
-        self.cx.seed_source_sites(found.ty, expected);
+        // What they add to sites is stored there by this value (`throws::store_origins`).
+        self.cx.storing_at(found.span, |cx| {
+            cx.seed_reject(found.ty, expected);
+            cx.seed_reject_fn(found.ty, expected);
+            cx.seed_promise_site(found.ty, expected);
+            cx.seed_source_sites(found.ty, expected);
+        });
         // A function value whose errors take a `ReferenceError` of a `const` read before its
         // declaration: checked again with those reads stopping the program instead
         // (`throws::tdz_stops`), which drops this report when that was the cause. Not when the
@@ -283,7 +286,6 @@ impl FnCx<'_, '_> {
             })
     }
 
-    /// Is `t` an anonymous object type (`{ v: number }`, a generic alias's instance)?
     /// For a value of type `from` refused as a `to`: the first place where a function in them
     /// throws (or its promise rejects with) other errors, with both sets.
     fn error_sets_note(&mut self, from: TyId, to: TyId) -> Option<String> {
@@ -299,6 +301,7 @@ impl FnCx<'_, '_> {
         ))
     }
 
+    /// Is `t` an anonymous object type (`{ v: number }`, a generic alias's instance)?
     fn is_anon(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
             if self.cx.adt(*d).is_some_and(|a| a.kind == crate::hir::AdtKind::Anon))

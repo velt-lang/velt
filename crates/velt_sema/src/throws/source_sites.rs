@@ -20,7 +20,11 @@ impl Ctx<'_> {
     /// checked again).
     pub(crate) fn seed_source_sites(&mut self, from: TyId, to: TyId) -> bool {
         let mut seeded = false;
+        // The sites `from`'s function types match are its own written types
+        // (`throws::store_origins`).
+        let was = self.fn_sites.found.origins.own_sites(true);
         self.source_sites_at(from, to, 0, &mut seeded);
+        self.fn_sites.found.origins.own_sites(was);
         seeded
     }
 
