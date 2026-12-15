@@ -104,6 +104,17 @@ impl FnCx<'_, '_> {
             // Such a module's calls are the program's own (a program that loads `ThisFn`
             // calls through `any` with its helpers).
             self.cx.fn_sites.any_calls = true;
+            // The keys glue is called with (`instantiation_cycles::any_growth`), as lowering
+            // notes them: a literal key by its text, any other key as every name.
+            if matches!(i, hir::Intrinsic::AnyCall) {
+                match args.get(1).map(|k| &k.kind) {
+                    Some(hir::ExprKind::Lit(hir::Lit::Str(name))) => {
+                        let name = name.to_string();
+                        self.cx.method_facts.glue_keys.insert(name);
+                    }
+                    _ => self.cx.method_facts.computed_glue = true,
+                }
+            }
             // Whether they throw is the program's: its check by units checks such a body of
             // std's again (`units::glue`).
             if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
