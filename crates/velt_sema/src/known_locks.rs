@@ -3,14 +3,19 @@
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{AdtKind, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 impl Ctx<'_> {
     /// Does a value of type `t` reach a `Mutex` or `RwLock`, whose value is read only under
     /// its lock (through a `shared`, a field, an element or a payload)? Interface and `any`
     /// values are not looked into: what they hold was checked when it went in.
     pub fn holds_lock(&mut self, t: TyId) -> bool {
-        self.holds_lock_in(t, LockWalk::All, &mut rustc_hash::FxHashSet::default())
+        self.holds_lock_in(
+            t,
+            LockWalk::All,
+            None,
+            &mut rustc_hash::FxHashSet::default(),
+        )
     }
 
     /// [`Self::holds_lock`], where a class's private `#` field counts only for a lock in it that
@@ -21,19 +26,51 @@ impl Ctx<'_> {
     /// `shared` one. An `AbortSignal` (its `#cell`, a `shared<Mutex<…>>`) or a `Request` holding
     /// one is such a value.
     pub fn holds_visible_lock(&mut self, t: TyId) -> bool {
-        self.holds_lock_in(t, LockWalk::Visible, &mut rustc_hash::FxHashSet::default())
+        self.holds_lock_in(
+            t,
+            LockWalk::Visible,
+            None,
+            &mut rustc_hash::FxHashSet::default(),
+        )
+    }
+
+    /// Does a value of type `t` reach a `Mutex` or `RwLock` not behind a `shared` (a class's
+    /// `#` fields included), also through what `hiding` lists (`crate::weak_threads`): an
+    /// interface or base-class value some lock-holding type converts to, or a function value
+    /// that may be a closure capturing a lock. A copy of the value for another task holds a
+    /// second lock of its own, while every copy shares a `shared` one (#4855).
+    pub(crate) fn holds_unshared_lock_with(&mut self, t: TyId, hiding: &LockHiding) -> bool {
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.holds_lock_in(t, LockWalk::Unshared, Some(hiding), &mut seen)
     }
 
     fn holds_lock_in(
         &mut self,
         t: TyId,
         walk: LockWalk,
+        hiding: Option<&LockHiding>,
         seen: &mut rustc_hash::FxHashSet<(TyId, LockWalk)>,
     ) -> bool {
         if !seen.insert((t, walk)) || self.dynamic(t).is_some() {
             return false;
         }
         let parts: Vec<(TyId, LockWalk)> = match self.ty.kind(t).clone() {
+            // A value of an interface or base class some lock-holding type converts to.
+            TyKind::Adt(d, _) | TyKind::Dyn(d, _)
+                if hiding.is_some_and(|h| h.defs.contains(&d)) =>
+            {
+                return true
+            }
+            TyKind::Dyn(_, args) if hiding.is_some() => {
+                args.into_iter().map(|a| (a, walk)).collect()
+            }
+            // A closure capturing a lock, or a function value one may be.
+            TyKind::Closure(n) if hiding.is_some() => {
+                return hiding.is_some_and(|h| h.closures.contains(&n))
+            }
+            TyKind::FnPtr { params, ret, .. } if hiding.is_some() => {
+                return hiding.is_some_and(|h| h.fits_fn(self, &params, ret))
+            }
             TyKind::Dyn(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => {
                 return false
             }
@@ -76,8 +113,56 @@ impl Ctx<'_> {
         };
         parts
             .into_iter()
-            .any(|(p, w)| self.holds_lock_in(p, w, seen))
+            .any(|(p, w)| self.holds_lock_in(p, w, hiding, seen))
     }
+}
+
+/// What may hide a lock not behind a `shared` from a value's written type
+/// ([`Ctx::holds_unshared_lock_with`]).
+#[derive(Default)]
+pub(crate) struct LockHiding {
+    /// Interfaces and base classes some lock-holding type converts to.
+    pub defs: rustc_hash::FxHashSet<DefId>,
+    /// The program's closures that capture a lock (a capture whose type holds one).
+    pub closures: rustc_hash::FxHashSet<DefId>,
+    /// Their signatures: parameter types, the result, and whether the closure is async (its
+    /// function type's result is then a promise of that result).
+    pub sigs: Vec<(Vec<TyId>, TyId, bool)>,
+}
+
+impl LockHiding {
+    /// May a function value of a type with `params` and `ret` be one of the closures: a
+    /// closure with those parameters and that result? (Its type says nothing of what it
+    /// captures, so every closure that could be the value counts.)
+    pub(crate) fn fits_type(&self, cx: &Ctx, t: TyId) -> bool {
+        match cx.ty.kind(t) {
+            TyKind::FnPtr { params, ret, .. } => self.fits_fn(cx, params, *ret),
+            _ => false,
+        }
+    }
+
+    fn fits_fn(&self, cx: &Ctx, params: &[TyId], ret: TyId) -> bool {
+        self.sigs.iter().any(|(ps, r, is_async)| {
+            ps.len() == params.len()
+                && ps.iter().zip(params).all(|(&p, &q)| fits(cx, p, q))
+                && match (is_async, cx.ty.kind(ret)) {
+                    (true, TyKind::Promise(v, _)) => fits(cx, *r, *v),
+                    (true, _) => false,
+                    (false, _) => fits(cx, *r, ret),
+                }
+        })
+    }
+}
+
+/// Does a closure's parameter or result type `own` fit `t` in a function type: the same type,
+/// or one with type parameters, which a generic closure's instantiation may make `t`.
+fn fits(cx: &Ctx, own: TyId, t: TyId) -> bool {
+    if own == t {
+        return true;
+    }
+    let mut ps = vec![];
+    crate::types::collect_params(&cx.ty, own, &mut ps);
+    !ps.is_empty()
 }
 
 /// What [`Ctx::holds_lock`]'s walk counts.

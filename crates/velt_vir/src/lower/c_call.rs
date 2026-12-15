@@ -31,6 +31,8 @@ enum CArg {
     /// A C struct by value, of the type: passed as the C calling convention says
     /// (c_struct_call.rs).
     Struct(Operand, TyId),
+    /// A `NativeHandle`'s block, for a `Ptr<T>` parameter: entered at the call (c_handles.rs).
+    Handle(Operand),
 }
 
 /// The first C declaration of a symbol: where it is and how it reads, for the error of a second
@@ -188,6 +190,12 @@ impl FnLower<'_, '_> {
                 vals.push(CArg::Struct(v, self.sub(a.ty)));
                 continue;
             }
+            if let CTy::Ptr { .. } = t {
+                if let Some(b) = self.handle_arg(a) {
+                    vals.push(CArg::Handle(b));
+                    continue;
+                }
+            }
             let v = match t {
                 // `Ptr<T>` and `Ptr<T> | null` are C's pointer word already (#3094); a
                 // `@repr("transparent")` struct of one passes it.
@@ -226,6 +234,13 @@ impl FnLower<'_, '_> {
         }
         let mut cargs = vec![];
         let mut structs = vec![];
+        let handles: Vec<Operand> = (vals.iter())
+            .filter_map(|v| match v {
+                CArg::Handle(b) => Some(b.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut entered = self.enter_handles(&handles).into_iter();
         for v in vals {
             structs.push(match &v {
                 CArg::Struct(_, t) => Some(*t),
@@ -234,6 +249,9 @@ impl FnLower<'_, '_> {
             cargs.push(match v {
                 CArg::Ready(o) => o,
                 CArg::Struct(o, _) => o,
+                CArg::Handle(_) => entered
+                    .next()
+                    .unwrap_or_else(|| ice("a handle argument not entered")),
                 CArg::Buffer(arg) => {
                     let view = match &arg {
                         Arg::Value(p, t) | Arg::Sub { place: p, t, .. } => {
@@ -268,7 +286,9 @@ impl FnLower<'_, '_> {
                 ret,
                 span: x.span,
             };
-            return self.c_call_by_value(call, &c, (ctys, cargs, structs));
+            let result = self.c_call_by_value(call, &c, (ctys, cargs, structs));
+            self.leave_handles(&handles);
+            return result;
         }
         let cret = c_vir(c.ret, wasm);
         let link = base_symbol(&symbol);
@@ -318,6 +338,7 @@ impl FnLower<'_, '_> {
                         });
                 if !compatible {
                     self.c_clash(def, (link, &shown, &sig), x.span);
+                    self.leave_handles(&handles);
                     return match cret {
                         Ty::Unit => unit(),
                         t => Operand::Copy(Place::local(self.temp(t))),
@@ -353,6 +374,8 @@ impl FnLower<'_, '_> {
         if c.errno {
             self.capture_errno(&c.library);
         }
+        // After `errno` is read: the last leave of a closed handle runs its release, C code.
+        self.leave_handles(&handles);
         for (place, t) in written {
             self.view_flush(Operand::Copy(place), t, ViewFlush::Kept);
         }
@@ -522,9 +545,13 @@ const JS_HOST_C: &[&str] = &[
     "memset",
 ];
 
-/// `wasm32-wasip1` (`wasm32-wasi` is its older name): WebAssembly with wasi-libc.
+/// `wasm32-wasip1` (`wasm32-wasi` is its older name, `wasm32-unknown-wasip1` its full triple):
+/// WebAssembly with wasi-libc.
 pub(super) fn wasi(target: &str) -> bool {
-    matches!(target.trim(), "wasm32-wasip1" | "wasm32-wasi")
+    matches!(
+        target.trim(),
+        "wasm32-wasip1" | "wasm32-wasi" | "wasm32-unknown-wasip1"
+    )
 }
 
 /// A 32-bit WebAssembly target, where C's `size_t` and pointers are 32 bits.

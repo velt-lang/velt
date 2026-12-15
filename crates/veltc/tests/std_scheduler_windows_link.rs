@@ -1,4 +1,4 @@
-//! The C functions a `VELT_SCHEDULER=std` program calls on Windows are ones the link's import
+//! The C functions a program calls on Windows are ones the link's import
 //! libraries export (std/lang/hooks/reactor_afd.velt, std/net/calls_win32.velt), checked from
 //! any OS through the LLVM IR. Split from std_scheduler_net.rs.
 
@@ -14,7 +14,7 @@ fn manifest() -> &'static Path {
 }
 
 /// Windows' reactor (std/lang/hooks/reactor_afd.velt) and its Winsock calls (std/net/
-/// calls_win32.velt), the threads and the parking: every C function a `VELT_SCHEDULER=std`
+/// calls_win32.velt), the threads and the parking: every C function a
 /// program using sockets, name lookups and files calls on Windows is one the link's import
 /// libraries export (kernel32, ntdll, ws2_32, the synchronization library, the UCRT), debug and
 /// release. Checked from any OS through the LLVM IR, since a Windows link needs Windows; the
@@ -68,8 +68,7 @@ async function main() {
         let mut c = command(env!("CARGO_BIN_EXE_velt"));
         c.args(["build", "main.velt", "--emit", "llvm"])
             .args(["--target", "x86_64-pc-windows-msvc"])
-            .current_dir(dir.path())
-            .env("VELT_SCHEDULER", "std");
+            .current_dir(dir.path());
         if release {
             c.arg("--release");
         }

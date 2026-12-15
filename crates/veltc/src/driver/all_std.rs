@@ -143,11 +143,7 @@ pub(crate) fn load(
         .collect();
     velt_sema::set_program_load(Some(program_load));
     sess.diagnostics.truncate(before.0);
-    let mut sm = velt_common::SourceMap::new();
-    for (_, f) in sess.sm.files().take(before.1) {
-        sm.add(f.path.clone(), f.src.clone());
-    }
-    sess.sm = sm;
+    sess.sm.truncate(before.1);
     let all = with_all_std(scope.clone(), opts)?;
     let load = super::load_options(sess.generator_build, opts, &all);
     velt_loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
@@ -195,12 +191,17 @@ pub(crate) fn add_stubs(
         let Some(file) = file_of.remove(&path) else {
             continue;
         };
-        // An unreadable file has no stub: std's unit then has a module the load lacks and is
-        // refused, and the check loads all of std, which reports the file.
-        let Ok(src) = loaded.state.read_std_unparsed(&file) else {
-            continue;
+        // Its text is read on its first use when std's snapshot holds it as it is on disk: most
+        // stubs' never are ([`settled`] reports a read that fails). An unreadable file has
+        // no stub: std's unit then has a module the load lacks and is refused, and the check
+        // loads all of std, which reports the file.
+        let id = match loaded.state.deferred_std_unparsed(&file) {
+            Some(read) => sess.sm.add_deferred(file, read),
+            None => match loaded.state.read_std_unparsed(&file) {
+                Ok(src) => sess.sm.add(file, src),
+                Err(_) => continue,
+            },
         };
-        let id = sess.sm.add(file, src);
         loaded.modules.push(velt_sema::SourceModule {
             path,
             is_std: true,
@@ -218,6 +219,30 @@ pub(crate) fn add_stubs(
         });
     }
     Ok(true)
+}
+
+/// Stop if the session has errors, after reading the texts of the files read on their first use
+/// ([`add_stubs`]) that its diagnostics point into, so they show where they are, and reporting
+/// each such read that failed, there or before (lowering's line tables): std edited during the
+/// build, whose text is then not the one checked.
+pub(super) fn settled(sess: &mut super::Session) -> Result<(), BuildError> {
+    let files = sess.sm.files().count();
+    for d in &sess.diagnostics {
+        for l in d.labels.iter().filter(|l| (l.span.file.0 as usize) < files) {
+            sess.sm.get(l.span.file).text();
+        }
+    }
+    for (file, why) in sess.sm.read_failures() {
+        let said = |d: &velt_common::Diagnostic| {
+            d.message == why && d.labels.first().is_some_and(|l| l.span.file == file)
+        };
+        if !sess.diagnostics.iter().any(said) {
+            let at = velt_common::Span::new(file, 0, 0);
+            sess.diagnostics
+                .push(velt_common::Diagnostic::error(why, at));
+        }
+    }
+    sess.stop_if_errors()
 }
 
 /// The path of `file` below `root`, with `/` separators: the files [`std_files`] lists are

@@ -221,8 +221,7 @@ with_fault_variant_hooks! {
     float_push => lang_hooks_number_float, "floatPush", sig((&mut string, f64) -> void), lowered, fallback,
         bench("float_to_string");
 
-    // prebuilt_probe.velt: the test of prebuilt hook modules (`prebuilt`), nothing else: no std
-    // code calls them; veltc's test `prebuilt_hooks.rs` calls them by role from a std of its own.
+    // prebuilt_probe.velt: tests of prebuilt hook modules, called only by veltc's tests (by role).
     /// The first `digits` digits of `x`'s whole part (`|x|` below 2^53), from an `u8[]`.
     prebuilt_probe_text => lang_hooks_prebuilt_probe, "probeText", sig((f64, i64) -> string),
         prebuilt;
@@ -231,6 +230,8 @@ with_fault_variant_hooks! {
         sig((&string, usize, usize, bool) -> f64), prebuilt;
     /// `STR_EPOCH` as the object reads it: the program's word (`prebuilt.rs` "State").
     prebuilt_probe_epoch => lang_hooks_prebuilt_probe, "probeEpoch", sig(() -> u64), prebuilt;
+    /// `PROBE_MARK` as the object reads it: one value per thread with the program's.
+    prebuilt_probe_mark => lang_hooks_prebuilt_probe, "probeMark", sig(() -> u64), prebuilt;
 
     // process_statics.velt: the process-wide statics std shares between a program and the
     // prebuilt objects it links (#2779).
@@ -357,7 +358,7 @@ with_fault_variant_hooks! {
     process_exit => lang_hooks_exit, "endProcess", sig((i32) -> never), lowered;
     /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered;
-    // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).
+    // sched.velt: the executor in Velt (#2649), which runs every program's tasks.
     /// The program's thread, marked by `velt_main` first thing (#3085): the executor's worker 0
     /// starts only there (program_thread.velt).
     program_thread => lang_hooks_program_thread, "programThread", sig(() -> void), lowered, prebuilt;
@@ -372,7 +373,7 @@ with_fault_variant_hooks! {
     /// `(job, ctx)`: `job(ctx, cx)` run on worker 0 as a task of its own, from any thread
     /// (sched_foreign.velt `post`): a `NativeCallback`'s queued calls.
     sched_post => lang_hooks_sched, "schedPost", sig((usize, usize) -> void), prebuilt;
-    /// `velt_rt_block_on`'s job: `(poll, state)`.
+    /// `velt_main`'s root task run to its end: `(poll, state, stay)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
     /// Natively, in a program that lends the first thread to a foreign loop (#2187 step 9,
     /// sched_foreign_loop.velt): `(failed, finish, state)`, the root of `main`'s `MainFailed` and
@@ -385,35 +386,37 @@ with_fault_variant_hooks! {
     /// such a program: the module lock that a foreign loop's code holds goes, so the loop never
     /// waits in C with it (#4942).
     sched_foreign_before_c => lang_hooks_sched_foreign_loop, "beforeC", sig(() -> void), lowered;
-    /// `velt_rt_host_main`'s on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
-    /// the turns the host drives run the root.
+    /// `velt_main`'s root on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
+    /// the turns the host drives run it.
     sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;
-    /// `velt_rt_host_promise`'s on a JS host: `(id)`, the leaf of the glue's promise `id`.
+    /// A host promise on a JS host: `(id)`, the leaf of the glue's promise `id`.
     sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered, prebuilt;
-    /// `velt_rt_spawn`'s: `(poll, drop, state, size, align, result_size, result_drop, transfer)`,
-    /// then whether the result is a `Result` (the root can reject); the handle.
+    /// A spawn from an initial state: `(poll, drop, state, size, align, result_size, result_drop,
+    /// transfer)`, then whether the result is a `Result` (the root can reject); the handle.
     sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
     // The yields' rows: yield_hooks.rs.
     /// The end of `velt_main` with its exit code (0: the tasks left run).
     sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered, prebuilt;
-    /// `velt_rt_fut_box`'s: `(poll, drop, state, size, align)`, the lazy boxed promise.
+    /// A boxed promise of an initial state: `(poll, drop, state, size, align)`, lazy.
     sched_box => lang_hooks_sched, "schedBox", sig((usize, usize, usize, u64, u64) -> usize), lowered, prebuilt;
-    /// `velt_rt_fut_start`'s, `_start_rejecting`'s (`(f, result_drop, rejecting)`), `_detach`'s.
+    /// A promise started now (`(f, result_drop, rejecting)`), and one its owner gives up
+    /// without cancelling it (`(f, quiet_drop)`).
     sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered, prebuilt;
     sched_detach => lang_hooks_sched, "schedDetach", sig((usize, usize) -> void), lowered, prebuilt;
-    /// `velt_rt_fut_transfer`'s: `(f, transfer_glue)` (#2854).
+    /// The hand-over of a promise to another task: `(f, transfer_glue)` (#2854).
     sched_transfer => lang_hooks_sched_node_transfer, "schedTransfer", sig((usize, usize) -> void), lowered, prebuilt;
-    /// `velt_rt_fut_share`'s: `(f, result_size, share_poll, result_drop)`, another holder (#2854).
+    /// Another holder of a promise: `(f, result_size, share_poll, result_drop)` (#2854).
     sched_share => lang_hooks_sched_share, "schedShare", sig((usize, u64, usize, usize) -> usize), lowered, prebuilt;
-    /// `velt_rt_fut_id`'s: `(f)`, the promise's identity (#1682, #2854).
+    /// `(f)`, the promise's identity (#1682, #2854).
     sched_fut_id => lang_hooks_sched_share, "schedFutId", sig((usize) -> u64), lowered, prebuilt;
-    /// `velt_rt_fut_alias`'s: `(w, inner, quiet)`; `velt_rt_fut_views`' `(on)` (#2854).
+    /// Converted promise `w` is an alias of `inner`: `(w, inner, quiet)`; the holders made from
+    /// now on are views: `(on)` (#2854).
     sched_fut_alias => lang_hooks_sched_share_alias, "schedFutAlias", sig((usize, usize, usize) -> void), lowered, prebuilt;
     sched_fut_views => lang_hooks_sched_share_alias, "schedFutViews", sig((u8) -> void), lowered, prebuilt;
-    /// `velt_rt_fut_share`'s in a program that runs nothing on the executor: `(f, result_size,
-    /// share_poll, result_drop)`, another holder in the off-task hub (#2196 J).
+    /// Another holder of a promise in a program that runs nothing on the executor: `(f,
+    /// result_size, share_poll, result_drop)`, a holder in the off-task hub (#2196 J).
     share_off => lang_hooks_share_off, "shareOff", sig((usize, u64, usize, usize) -> usize), lowered;
-    /// `velt_rt_fut_id`'s there: `(f)`, the promise's identity (#2196 J).
+    /// The promise's identity there: `(f)` (#2196 J).
     share_off_id => lang_hooks_share_off, "shareOffId", sig((usize) -> u64), lowered;
     /// `velt_main`'s, in a program with a function C calls: the executor's link to the off-task
     /// hub, for a share on a C library's own thread (#2196 J).
@@ -424,18 +427,19 @@ with_fault_variant_hooks! {
     sched_wrapped => lang_hooks_sched_share_alias, "schedWrapped", sig((usize, usize) -> void), lowered, prebuilt;
     sched_given_back => lang_hooks_sched_share_alias, "schedGivenBack", sig((usize, usize) -> void), lowered, prebuilt;
     sched_box_handled => lang_hooks_sched_share_alias, "schedBoxHandled", sig((usize) -> bool), lowered, prebuilt;
-    /// `velt_rt_futs_handled`'s: `(futs, n, quiet_drop)`.
+    /// The `n` promises at `futs` go to a combinator, which handles them: `(futs, n, quiet_drop)`.
     sched_handled => lang_hooks_sched, "schedHandled", sig((usize, u64, usize) -> void), lowered, prebuilt;
-    /// `velt_rt_all`'s, `_with_drop`'s and `_or_reject`'s: `(futs, n, result_size, results,
-    /// result_drop, reject)`, the join's heap future (#2944).
+    /// `Promise.all` over an array: `(futs, n, result_size, results, result_drop, reject)`, the
+    /// join's heap future (#2944).
     sched_all => lang_hooks_sched_all, "schedAll", sig((usize, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
-    /// `velt_rt_race`'s and `velt_rt_race_ok`'s: `(futs, n, result_size, reject_drop, first_ok)`,
-    /// the race's heap future (#2196).
+    /// `Promise.race` and `Promise.any` over an array: `(futs, n, result_size, reject_drop,
+    /// first_ok)`, the race's heap future (#2196).
     sched_race => lang_hooks_sched_race, "schedRace", sig((usize, u64, u64, usize, bool) -> usize), lowered, prebuilt;
-    /// `velt_rt_fut_peek`'s (`console.log` of a promise): `(f)`, 1 when it settled with its result
+    /// What `console.log` of a promise peeks at: `(f)`, 1 when it settled with its result
     /// in its slot.
     sched_peek => lang_hooks_sched, "schedPeek", sig((usize) -> u32), lowered, prebuilt;
-    /// `velt_rt_await_tick`'s: `(cx)`, the ticket; then `velt_rt_await_ready`'s: `(ticket, cx)`.
+    /// The microtask step of an `await`: `(cx)`, the ticket; then whether its turn has come:
+    /// `(ticket, cx)`.
     sched_await_tick => lang_hooks_sched, "schedAwaitTick", sig((usize) -> u64), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
@@ -453,12 +457,12 @@ with_fault_variant_hooks! {
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered, prebuilt;
     sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered, prebuilt;
     sched_tla_at => lang_hooks_sched, "schedTlaAt", sig((&string) -> void), lowered, prebuilt;
-    /// `velt_rt_spawn_fut`'s: `(f, result_size, result_drop)`, then whether the result is a
-    /// `Result` (the root can reject), the handle; then
-    /// `velt_rt_spawn_target`'s (`(worker)`: the next spawn is pinned to that worker).
+    /// A spawn of a heap future: `(f, result_size, result_drop)`, then whether the result is a
+    /// `Result` (the root can reject), the handle; then the pin of the next spawn (`(worker)`:
+    /// the next spawn is pinned to that worker).
     sched_spawn_fut => lang_hooks_sched_spawn, "schedSpawnFut", sig((usize, u64, usize, bool) -> usize), lowered, prebuilt;
     sched_pinned => lang_hooks_sched, "schedPinned", sig((i64) -> void), lowered, prebuilt;
-    /// `velt_rt_sleep`'s: `(ms)`, a heap future; then the Node timer order's `velt_sched_timer_new`,
+    /// `sleep`: `(ms)`, a heap future; then the Node timer order's `velt_sched_timer_new`,
     /// `_turn`, `_again`, `_clear`, `_free`, then `velt_sched_uncaught_now`.
     sched_sleep => lang_hooks_sched, "schedSleep", sig((i64) -> usize), lowered, prebuilt;
     sched_timer_new => lang_hooks_sched, "schedTimerNew", sig((i64) -> u64), lowered, prebuilt;
@@ -771,7 +775,7 @@ with_fault_variant_hooks! {
 mod keys;
 pub use keys::{Key, KEYS};
 mod scheduler;
-pub use scheduler::{std_scheduler, SCHEDULER_ENV, SCHED_EXTERNS, SCHED_UNREF_DUE};
+pub use scheduler::{SCHED_EXTERNS, SCHED_UNREF_DUE};
 mod lookup;
 pub use lookup::{find, is_lowered};
 mod fault_variants;

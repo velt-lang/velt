@@ -49,6 +49,9 @@ pub(super) struct Built {
     /// The symbols of the process statics its code uses (`prebuilt::static_symbol`), whose words
     /// the program linking it defines.
     pub statics: Vec<String>,
+    /// What of the object a running program holds ([`held`]): `velt dev` keeps such a module
+    /// compiled into the program (`prebuilt_jit.rs`).
+    pub held: Vec<String>,
 }
 
 /// Compile object `module_entry` (the std module table entry naming it, `prebuilt::object_of`:
@@ -95,7 +98,7 @@ pub(super) fn build(
     let files: Vec<String> = (sess.std_files.iter())
         .map(|&f| sess.sm.get(f))
         .filter(|f| f.path != opts.input)
-        .map(|f| super::prebuilt::file_entry(&f.path, &f.src))
+        .map(|f| super::prebuilt::file_entry(&f.path, f.text()))
         .collect();
     let lower = velt_vir::LowerOptions {
         source_map: Some(&sess.sm),
@@ -136,6 +139,7 @@ pub(super) fn build(
         let main = vir::Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Import);
         program.funcs.push(main);
     }
+    let held = held(&program);
     shares_nothing(&program, &own, &own_tls, &names)?;
     calls_nothing_else(&program, &calls)?;
     calls_out_are_externs(&program, &calls)?;
@@ -159,7 +163,65 @@ pub(super) fn build(
         files,
         tls,
         statics,
+        held,
     })
+}
+
+/// What of the object `program` a running program holds, so that a reload that moved the
+/// object's module between the program and `velt dev`'s library would break it: `address <f>`
+/// for each function whose address its code takes ([`address_taken`]), and `state <word>` for
+/// each word of its own it writes ([`own_words`]), which every version of a `velt dev` program
+/// shares in the program's one copy while the library has a copy of its own (a module's blocks
+/// of module state, a lock's parked threads, the writer's buffers).
+fn held(program: &vir::Program) -> Vec<String> {
+    let addresses = address_taken(program)
+        .into_iter()
+        .map(|f| format!("address {f}"));
+    let words = own_words(program).into_iter().map(|w| format!("state {w}"));
+    addresses.chain(words).collect()
+}
+
+/// The writable words (static atomics) the code of `program` reaches that it defines itself,
+/// sorted: by symbol, or by their stable id (`vir::StaticData::mutable`). The process statics it
+/// imports from the program ([`import_process_statics`]) are the program's own words.
+fn own_words(program: &vir::Program) -> Vec<String> {
+    let (_, statics) = reached(program);
+    let mut out: Vec<String> = (statics.iter())
+        .map(|&s| &program.statics[s])
+        .filter(|s| s.linkage != Linkage::Import)
+        .filter_map(|s| {
+            let id = s.mutable?;
+            Some(s.symbol.clone().unwrap_or_else(|| format!("{id:016x}")))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The functions whose address the code of `program` takes, in a body or through a static's
+/// relocations, sorted: an exit flush handed to the C library, a thread's end call handed to
+/// `pthread_key_create`, a module constant's thunk, a closure. `velt dev` restarts a program
+/// when a reload removes such a function from it (velt_codegen_cl `dev/classify.rs`), as moving
+/// its module into the hook library would.
+fn address_taken(program: &vir::Program) -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut take = |c: &Const| {
+        if let Const::Func(g) = c {
+            out.insert(program.funcs[g.0 as usize].symbol.clone());
+        }
+    };
+    for f in program.funcs.iter().filter(|f| !f.blocks.is_empty()) {
+        super::select::visit(f, &mut |op| {
+            if let Operand::Const(c, _) = op {
+                take(c);
+            }
+        });
+    }
+    for s in &program.statics {
+        s.relocs.iter().for_each(|(_, target)| take(target));
+    }
+    out.into_iter().collect()
 }
 
 /// Make the word of each process static the world defines (under its symbol, as every program's:

@@ -94,9 +94,8 @@ impl Cx<'_> {
                     }
                 }
             }
-            // The executor in Velt's exports (std/lang/hooks/sched*.velt) are live whenever
-            // `VELT_SCHEDULER=std` is set. Both WebAssembly targets run the executor in Velt, whose
-            // code takes the address of each it uses (`exportedAddress` builds it): not seeded, not
+            // The executor in Velt's exports (std/lang/hooks/sched*.velt) are live whenever it is
+            // loaded. Both WebAssembly targets run the executor in Velt, whose code takes the address of each it uses (`exportedAddress` builds it): not seeded, not
             // reported. The functions a JS host's glue calls are module exports, seeded above. std's
             // exports handed to the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
             for e in self.hir.c_exports.iter().filter(|e| {

@@ -91,6 +91,7 @@ use velt_common::{Diagnostics, FileId};
 pub fn is_synthesized_import(import: &ast::Import) -> bool {
     let meta = hidden_import(import, ast::IMPORT_META_MODULE, ast::IMPORT_META_CLASS);
     meta || is_suppressed_error_import(import)
+        || hidden_import(import, ast::NATIVE_CALL_MODULE, ast::NATIVE_CALL_FN)
         || (import.namespace.as_ref()).is_some_and(|n| n.name.starts_with("import("))
 }
 

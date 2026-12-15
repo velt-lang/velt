@@ -48,7 +48,7 @@ impl FnCx<'_, '_> {
         };
         // `{ m: a }` (or `{ a }`) of a value of widening literals: a `string` field, unless
         // under `as const`.
-        let h = self.prop_value(name, value, any);
+        let h = self.prop_value(name, value, any, true);
         match (any, value) {
             _ if self.in_as_const => h,
             (None, Some(v)) => self.widened_ref(v, h),
@@ -72,12 +72,14 @@ impl FnCx<'_, '_> {
 
     /// The value of property `name`: `value`, or the variable `name` for `{ name }`. A function
     /// named there is adapted to an expected function type as an initializer is
-    /// (`adapted_prop_fn`).
+    /// (`adapted_prop_fn`). `plain`: the literal is of an object type, not an interface's
+    /// (`StoredRead::plain`).
     pub(super) fn prop_value(
         &mut self,
         name: &ast::Ident,
         value: Option<&ast::Expr>,
         exp: Option<TyId>,
+        plain: bool,
     ) -> hir::Expr {
         if let Some(h) = self.adapted_prop_fn(name, value, exp) {
             return h;
@@ -87,7 +89,7 @@ impl FnCx<'_, '_> {
             None => self.ident_expr(name, exp, Want::Move),
         };
         // A function not written here, stored as the property (`literal_this.rs`).
-        self.stored_value(name, value, &h);
+        self.stored_value(name, value, &h, plain);
         // A promise that rejects, stored into a field or record value whose `Promise<T>` is
         // written without an error type: that site takes its errors (`throws::promise_sites`).
         // The literal converts its values to the expected types after the site is no longer
@@ -110,7 +112,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         watched: bool,
     ) -> hir::Expr {
-        let h = self.prop_value(name, value, exp);
+        let h = self.prop_value(name, value, exp, true);
         if !watched {
             return h;
         }

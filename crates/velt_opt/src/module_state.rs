@@ -18,15 +18,15 @@
 //! `if checked <= slot { block = velt_module_state(&DESC, slot); checked = slot + 1 }`
 //! followed by a copy of `block`. The first access asks the runtime as before (an uninitialized
 //! slot still stops with its `ReferenceError` at the same point); later ones, in loops too, are a
-//! compare and a predictable branch. `velt_rt_block_on` (on a JS host `velt_rt_host_main`, which
-//! runs the first turn) hands the lock to the tasks, so a function that calls it is left as it
-//! is, and so is one that calls `schedBlockOn`. In a program with a foreign loop, a call that may
-//! hand the lock over, directly or through calls of other functions, is a point after which the
-//! next lookup asks again (`checked = 0` where the call goes on): a call of the loop's
-//! `runReady()` or of `letGo` (sched_foreign_loop.velt, `beforeC`'s hand-over before each C call
-//! of the program's own; both never inlined), of `schedBlockOn`, or any indirect call. A program
-//! without one is optimized as before (#4942). Runs once the rounds are done, so calls inlined
-//! into one function share one lookup.
+//! compare and a predictable branch. The executor's `schedBlockOn` (on a JS host `schedHostMain`,
+//! which runs the first turn) hands the lock to the tasks, so a function that calls it is left as
+//! it is. In a program with a foreign loop, a call that may hand the lock over, directly or
+//! through calls of other functions, is a point after which the next lookup asks again
+//! (`checked = 0` where the call goes on): a call of the loop's `runReady()` or of `letGo`
+//! (sched_foreign_loop.velt, `beforeC`'s hand-over before each C call of the program's own; both
+//! never inlined), of `schedBlockOn` or `schedHostMain`, or any indirect call. A program without
+//! one is optimized as before (#4942). Runs once the rounds are done, so calls inlined into one
+//! function share one lookup.
 
 use velt_vir::vir::{
     BasicBlock, BinOp, BlockId, Callee, Const, ExternId, FuncId, Function, Local, LocalDecl,
@@ -54,10 +54,8 @@ pub(crate) struct Lookups {
     /// module_blocks.velt's in a program without the executor. Their address argument is the
     /// descriptor cast to an integer (`desc_static`), their result the block as one.
     state_hooks: [Option<FuncId>; 2],
-    block_on: Option<ExternId>,
-    host_main: Option<ExternId>,
-    /// Per function: may it hand the module lock over ([`releases`]; `schedBlockOn` does, the
-    /// executor in Velt's, which hands the lock to the tasks as `velt_rt_block_on` does)? A
+    /// Per function: may it hand the module lock over ([`releases`]; the executor in Velt's
+    /// `schedBlockOn` and, on a JS host, `schedHostMain` do, handing the lock to the tasks)? A
     /// function that calls one is left as it is; with a foreign loop, its lookups after the call
     /// ask again.
     releases: Vec<bool>,
@@ -83,8 +81,11 @@ impl Lookups {
                 .position(|f| f.symbol == symbol)
                 .map(|i| FuncId(i as u32))
         };
-        let (releases, indirect_releases) =
-            releases(program, hook(velt_common::std_hook!(sched_block_on)));
+        let roots = [
+            hook(velt_common::std_hook!(sched_block_on)),
+            hook(velt_common::std_hook!(sched_host_main)),
+        ];
+        let (releases, indirect_releases) = releases(program, roots);
         Lookups {
             state: ext("velt_module_state"),
             state_entry: ext(&velt_common::std_hooks::prebuilt::symbol(
@@ -94,8 +95,6 @@ impl Lookups {
                 hook(velt_common::std_hook!(sched_module_state)),
                 hook(velt_common::std_hook!(module_state)),
             ],
-            block_on: ext("velt_rt_block_on"),
-            host_main: ext("velt_rt_host_main"),
             releases,
             indirect_releases,
             state_func: (program.funcs.iter())
@@ -115,11 +114,11 @@ fn named(program: &Program, name: &str) -> Option<FuncId> {
 }
 
 /// Per function, whether it may hand the module lock over, and whether the program has a foreign
-/// loop. Without one, only `schedBlockOn` (`block_on_hook`) does. With one, so do the foreign
-/// loop's `runReady()` and `letGo` (both never inlined, so their calls stay), every function
-/// that calls one of them or `schedBlockOn` (directly, or through calls of other functions), and
-/// every function that makes an indirect call.
-fn releases(program: &Program, block_on_hook: Option<FuncId>) -> (Vec<bool>, bool) {
+/// loop. Without one, only the executor's roots (`schedBlockOn`, `schedHostMain`) do. With one,
+/// so do the foreign loop's `runReady()` and `letGo` (both never inlined, so their calls stay),
+/// every function that calls one of them or a root (directly, or through calls of other
+/// functions), and every function that makes an indirect call.
+fn releases(program: &Program, roots: [Option<FuncId>; 2]) -> (Vec<bool>, bool) {
     let n = program.funcs.len();
     let mut out = vec![false; n];
     let run_ready = named(
@@ -131,13 +130,16 @@ fn releases(program: &Program, block_on_hook: Option<FuncId>) -> (Vec<bool>, boo
         velt_common::std_item!(lang_hooks_sched_foreign_loop, "letGo"),
     );
     if run_ready.is_none() && let_go.is_none() {
-        if let Some(f) = block_on_hook {
+        for f in roots.into_iter().flatten() {
             out[f.0 as usize] = true;
         }
         return (out, false);
     }
     let mut work: Vec<usize> = vec![];
-    for f in [run_ready, let_go, block_on_hook].into_iter().flatten() {
+    for f in [run_ready, let_go, roots[0], roots[1]]
+        .into_iter()
+        .flatten()
+    {
         out[f.0 as usize] = true;
         work.push(f.0 as usize);
     }
@@ -232,7 +234,7 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
         };
         if releases {
             if !lookups.indirect_releases {
-                // `schedBlockOn` in a program without a foreign loop.
+                // A root of the executor in a program without a foreign loop.
                 return false;
             }
             resets.push(*next);
@@ -241,9 +243,6 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
         }
         let desc = match callee {
             Callee::Extern(e) => {
-                if Some(*e) == lookups.block_on || Some(*e) == lookups.host_main {
-                    return false;
-                }
                 if Some(*e) == lookups.state_entry {
                     args.first().and_then(|a| desc_static(b, a))
                 } else if Some(*e) == lookups.state {

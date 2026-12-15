@@ -1,0 +1,27 @@
+// A program that holds a generic class as `any` whose method returns the class with a deeper
+// argument (`Box<T>`'s `wrap` returns a `Box<{ value: T }>`), and destructures an `any` and calls
+// a method through one (issue #4883). Whether a value held as `any` may hold a generator or a
+// throwing function is asked by following its fields and methods with their type arguments: that
+// now stops a bounded number of levels deep, where it made ever deeper types until it gave up
+// (minutes). any_held_generic_fn_shapes.velt has the object types that walk makes. Node twin:
+// any_held_growing_generic.mjs.
+class Box<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+  get(): T {
+    return this.value;
+  }
+  wrap(): Box<{ value: T }> {
+    return new Box({ value: this.value });
+  }
+}
+
+const held: any = new Box(1);
+const pair: any = [1, 2];
+const [first, second] = pair;
+console.log(first, second, held.value);
+console.log(held.get());
+const box = new Box("a");
+console.log(box.wrap().wrap().value.value.value);

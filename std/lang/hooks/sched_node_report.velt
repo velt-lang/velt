@@ -148,7 +148,7 @@ function offWorker(n: usize): void {
 }
 
 /**
- * A node's flag: a combinator took it (`velt_rt_futs_handled`), or the wrapper of a converted
+ * A node's flag: a combinator took it (`schedHandled`), or the wrapper of a converted
  * promise, until it gives it back (sched_share_alias.velt): its result drop is a quiet one.
  */
 export const HANDLED: u32 = 16384;

@@ -58,21 +58,14 @@ fn run_main(p: &Program, n: u64, ready: u64) -> Result<(u64, usize), Trap> {
 struct Env {
     pb: ProgramBuilder,
     state: ExternId,
-    block_on: ExternId,
     desc: StaticId,
 }
 
 fn env() -> Env {
     let mut pb = ProgramBuilder::new();
     let state = pb.ext("velt_module_state", &[Ptr, U64], Ptr, false);
-    let block_on = pb.ext("velt_rt_block_on", &[Ptr, Ptr], Unit, false);
     let desc = pb.stat(&[0; 48], 8);
-    Env {
-        pb,
-        state,
-        block_on,
-        desc,
-    }
+    Env { pb, state, desc }
 }
 
 impl Env {
@@ -213,22 +206,42 @@ fn one_lookup_outside_a_loop_is_left_alone() {
     optimized(&env.program(fb), false);
 }
 
+/// The executor's root hook hands the lock to the tasks between two lookups: natively
+/// `schedBlockOn`, on a JS host `schedHostMain` (sched_host.velt). Each is a function of the
+/// program (its second), which the pass finds by name.
 #[test]
 fn a_function_that_hands_the_lock_to_the_tasks_is_left_alone() {
-    let env = env();
-    let mut fb = FuncBuilder::export("main", &[I64], I64);
-    let (p, q, r) = (fb.local(Ptr), fb.local(Ptr), fb.local(I64));
-    let b = fb.block();
-    let b = env.lookup(&mut fb, b, 0, p);
-    let null = || Operand::Const(Const::Int(0), Ptr);
-    let b = fb.call(b, Callee::Extern(env.block_on), vec![null(), null()], None);
-    let b = env.lookup(&mut fb, b, 0, q);
-    fb.push(
-        b,
-        Stmt::Assign(Place::local(r), Rvalue::Use(copy_place(deref(q, I64)))),
-    );
-    fb.ret(b, copy_local(r));
-    optimized(&env.program(fb), false);
+    let roots = [
+        (velt_common::std_hook!(sched_block_on), vec![U64, U64, U64]),
+        (
+            velt_common::std_hook!(sched_host_main),
+            vec![U64, U64, U64, U64, U64],
+        ),
+    ];
+    for (name, params) in roots {
+        let mut env = env();
+        let mut fb = FuncBuilder::export("main", &[I64], I64);
+        let (p, q, r) = (fb.local(Ptr), fb.local(Ptr), fb.local(I64));
+        let b = fb.block();
+        let b = env.lookup(&mut fb, b, 0, p);
+        let zeros = params.iter().map(|&t| int(0, t)).collect();
+        let root = Callee::Func(velt_vir::vir::FuncId(1));
+        let b = fb.call(b, root, zeros, None);
+        let b = env.lookup(&mut fb, b, 0, q);
+        fb.push(
+            b,
+            Stmt::Assign(Place::local(r), Rvalue::Use(copy_place(deref(q, I64)))),
+        );
+        fb.ret(b, copy_local(r));
+        env.pb.add(fb.finish());
+        let mut hf = FuncBuilder::internal(&velt_vir::mangle::mangle(name), &params, Unit);
+        let b = hf.block();
+        hf.ret(b, Operand::Const(Const::Unit, Unit));
+        env.pb.add(hf.finish());
+        let program = env.pb.finish();
+        let mut p = program.clone();
+        assert!(!run(&Lookups::find(&p), &mut p.funcs[0]), "{name}: {p}");
+    }
 }
 
 /// Whether `main` (function 0) goes on from its call of `callee` by forgetting the lookup it
