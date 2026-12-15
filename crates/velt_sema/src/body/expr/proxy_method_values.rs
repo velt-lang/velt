@@ -76,6 +76,12 @@ pub(crate) struct MethodFacts {
     /// Its own code spreads or destructures an `any` (std's hooks call `next()` through `any`
     /// on its behalf: `throws::any_calls::generator_throws`).
     pub(crate) any_iterated: bool,
+    /// The literal keys of the calls through `any` its own code makes, as lowering notes them
+    /// for glue (`instantiation_cycles::any_growth`).
+    pub(crate) glue_keys: BTreeSet<String>,
+    /// One of those calls has a key that is not a literal (`o[k]()` with `k` computed): glue
+    /// may call any member.
+    pub(crate) computed_glue: bool,
 }
 
 impl MethodFacts {
@@ -282,6 +288,7 @@ pub(crate) fn finish(cx: &mut Ctx) -> (bool, Vec<String>) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     MethodFacts {
-        reads, forwards, named, read_names, traps, call_names, any_iterated,
+        reads, forwards, named, read_names, traps, call_names, any_iterated, glue_keys,
+        computed_glue,
     }
 }

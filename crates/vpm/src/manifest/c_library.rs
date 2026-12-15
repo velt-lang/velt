@@ -21,6 +21,10 @@ pub struct CLibraryConfig {
     pub sources: Vec<String>,
     /// `defines`: the preprocessor definitions its sources and headers are compiled with.
     pub defines: Vec<(String, String)>,
+    /// `includes`: directories under `native/`, relative to the package root, that its sources
+    /// and headers find `#include <...>` files in (`native/glfw/include`), searched in order
+    /// after the package root.
+    pub includes: Vec<String>,
 }
 
 /// The directory of a package holding what its `sources` libraries are built from: all of it

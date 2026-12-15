@@ -97,6 +97,11 @@ impl FnLower<'_, '_> {
     /// the store, so whatever the drop runs sees the new value).
     pub(super) fn any_replace(&mut self, p: Place, val: Operand, t: TyId) {
         let vt = self.cx.ty(t);
+        // A field of one literal (`t: "x"`) has no storage: the value it takes is the one it
+        // holds (#4982).
+        if vt == Ty::Unit {
+            return;
+        }
         let old = Place::local(self.copy_to_temp(Operand::Copy(p.clone()), vt));
         self.store(p, val);
         self.drop_glue(old, t);

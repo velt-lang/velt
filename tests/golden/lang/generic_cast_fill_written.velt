@@ -1,0 +1,13 @@
+// A cast in generic code of a plain object to an intersection with an optional member it lacks
+// (#4947), in a program that writes to objects of the target type. The cast makes a new object
+// from the value's members, so the write `r.n = 5` wouldn't reach `o`, where Node, with one
+// object, prints `5 5 undefined`: refused where the cast is written. (Without the write it
+// converts: generic_cast_optional_fill.velt.)
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+const o = { n: 1 };
+const r = both(o, {} as { tag?: string });
+r.n = 5;
+console.log(o.n, r.n, r.tag);

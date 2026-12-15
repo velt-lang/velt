@@ -45,6 +45,11 @@ async function main(): Promise<void> {
   console.log("let", await spawn(run(q), { worker: 1 % workerCount() }));
   const r = made();
   console.log("made", await spawn(run(r), { worker: 1 % workerCount() }));
+  // A closure that calls a closure using the lock: the lock is named (#4915). A generic
+  // closure's parameter `T[]` fits a `string[]`.
+  const c = () => f();
+  console.log("calls", await spawn(run(c), { worker: 1 % workerCount() }));
+  await channel<(xs: string[]) => number>(1).send(counter<string>(new Mutex(0)));
 }
 main();
 
@@ -57,6 +62,14 @@ function mk<T>(m: Mutex<number>): (x: T) => number {
   return (x: T) =>
     m.with((n) => {
       n += 1;
+      return n;
+    });
+}
+
+function counter<T>(m: Mutex<number>): (xs: T[]) => number {
+  return (xs: T[]) =>
+    m.with((n) => {
+      n += xs.length;
       return n;
     });
 }

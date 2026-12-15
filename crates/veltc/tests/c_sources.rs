@@ -354,7 +354,7 @@ fn changed_defines_are_refused_from_a_git_dependency() {
         let out = text(&o);
         assert!(!o.status.success(), "{args:?}: {out}");
         assert!(
-            out.contains("C library `tiny` in package `tiny` has other `defines` than its author checked its headers with"),
+            out.contains("C library `tiny` in package `tiny` has other `defines` or `includes` than its author checked its headers with"),
             "{args:?}: {out}"
         );
     }
@@ -395,6 +395,67 @@ fn a_define_changes_a_constant_s_value() {
     )
     .unwrap();
     assert_eq!(run_host(&app, &home, &[], false), "52\n51\n");
+}
+
+/// `includes` makes `#include <...>` find a directory under `native/`, for the sources and for
+/// the header check alike: the header includes `<limits/answer.h>` and the source
+/// `<extra/more.h>`, which neither finds without it; a change in such a header rebuilds.
+#[test]
+fn includes_find_headers_under_native() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = home_with_zig_cache(dir.path());
+    let app = project(dir.path());
+    let tiny = dir.path().join("tiny");
+    for d in ["native/inc/limits", "native/vendor/extra"] {
+        std::fs::create_dir_all(tiny.join(d)).unwrap();
+    }
+    std::fs::write(
+        tiny.join("native/inc/limits/answer.h"),
+        "#define TINY_LIMIT 41\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tiny.join("native/vendor/extra/more.h"),
+        "#define EXTRA 100\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tiny.join("native/tiny.h"),
+        format!("#include <limits/answer.h>\n{HEADER}"),
+    )
+    .unwrap();
+    let source = source(0).replace("return ANSWER + MORE + 0;", "return ANSWER + MORE + EXTRA;");
+    std::fs::write(
+        tiny.join("native/tiny.c"),
+        format!("#include <extra/more.h>\n{source}"),
+    )
+    .unwrap();
+    let lib = format!("{LIB}\ndeclare c const TINY_LIMIT: i32;\n\nexport function limit(): i32 {{\n  return TINY_LIMIT;\n}}\n");
+    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
+    std::fs::write(
+        app.join("src/main.velt"),
+        "import { answer, limit } from \"tiny\";\n\nfunction main() {\n  console.log(answer());\n  console.log(limit());\n}\n",
+    )
+    .unwrap();
+    // Without `includes`, the header check and the build find neither.
+    let o = velt(&app, &home, &[], &["run"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("answer.h"), "{}", text(&o));
+    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
+    let included = manifest.replace(
+        "defines: {",
+        "includes: [\"native/inc\", \"native/vendor\"], defines: {",
+    );
+    assert_ne!(manifest, included);
+    std::fs::write(tiny.join("package.velt"), included).unwrap();
+    assert_eq!(run_host(&app, &home, &[], false), "142\n41\n");
+    std::fs::write(
+        tiny.join("native/vendor/extra/more.h"),
+        "#define EXTRA 200\n",
+    )
+    .unwrap();
+    assert_eq!(run_host(&app, &home, &[], false), "242\n41\n");
 }
 
 /// A source may include only what is under `native/`, which the build is keyed on and the

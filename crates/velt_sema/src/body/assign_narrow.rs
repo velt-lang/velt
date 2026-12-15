@@ -101,10 +101,11 @@ impl FnCx<'_, '_> {
         }
         let union = self.cx.ty.core(ty).unwrap_or(ty);
         if self.cx.union_def(union).is_some_and(|(d, _)| d == *def) && inner.ty == union {
-            // A view (`x as U`, `crate::union_views`) is no member.
+            // A view (`x as U`, a literal with getters, `crate::union_views`) is no member, also
+            // in the round that first makes one, before its family is assumed.
             if self
                 .cx
-                .union_view(union)
+                .union_view_new(union)
                 .is_some_and(|(_, v, _)| v == *variant)
             {
                 return;

@@ -1,0 +1,99 @@
+// gui (internal): the loop that owns the first thread while an `App` runs (`ForeignLoop.run`'s
+// loop): GLFW waits for input, the executor runs what is ready on the first thread in between,
+// and queued input goes to each window's channel.
+
+import { Ptr } from "velt/ffi";
+import { Channel } from "velt/sync";
+import { ForeignLoop } from "velt/task";
+import * as c from "./glfw";
+import { Event } from "./event";
+import { toEvent } from "./convert";
+import { Hosted, WINDOW_QUEUE } from "./route";
+
+/**
+ * Runs until `state.quit`: what the first thread does while the app runs. Then it destroys the
+ * windows still open and closes their channels (a task waiting in `next()` gets null).
+ */
+export function eventLoop(state: shared<Hosted>): i64 {
+  const routes = new Map<u64, Channel<Event>>();
+  let turns: i64 = 0;
+  for (;;) {
+    // Timers, sockets and the tasks of the first thread: the program's handlers among them.
+    const ms = ForeignLoop.runReady();
+    turns += 1;
+    take(state, routes);
+    if (state.quit.load()) {
+      end(state, routes);
+      return turns;
+    }
+    // SAFETY: on the first thread, where GLFW was initialized, outside its callbacks.
+    unsafe {
+      if (ms < 0) {
+        c.glfwWaitEvents();
+      } else if (ms === 0) {
+        c.glfwPollEvents();
+      } else {
+        c.glfwWaitEventsTimeout((ms as f64) / 1000.0);
+      }
+    }
+    deliver(state, routes);
+  }
+}
+
+/** The app's end: every window still open is destroyed, and its channel closed. */
+function end(state: shared<Hosted>, routes: Map<u64, Channel<Event>>): void {
+  state.ended.store(true);
+  for (const [window, events] of routes) {
+    events.close();
+    // SAFETY: a window the program opened and has not closed (closing takes its route away), on
+    // the first thread, outside GLFW's callbacks; `ended` keeps its `Window` from using it again.
+    unsafe {
+      c.glfwDestroyWindow(Ptr.at<c.GLFWwindow>(window as usize));
+    }
+  }
+  routes.clear();
+}
+
+/** The windows opened and closed since the last turn. */
+function take(state: shared<Hosted>, routes: Map<u64, Channel<Event>>): void {
+  for (;;) {
+    const r = state.routes.tryReceive();
+    if (r === null) {
+      return;
+    }
+    const events = r.events;
+    if (events === null) {
+      routes.delete(r.window);
+    } else {
+      routes.set(r.window, events);
+    }
+  }
+}
+
+/** The events GLFW queued while it waited, each to its window's channel. */
+function deliver(state: shared<Hosted>, routes: Map<u64, Channel<Event>>): void {
+  for (;;) {
+    // SAFETY: on the first thread, which the queue belongs to.
+    const e = unsafe { c.gui_next_event() };
+    if (e.kind === c.GUI_NONE) {
+      break;
+    }
+    const w = e.window;
+    if (w === null) {
+      continue;
+    }
+    const events = routes.get(Ptr.addressOf(w) as u64);
+    const ev = toEvent(e);
+    if (events === undefined || ev === null) {
+      continue;
+    }
+    // Unbounded, so a close always fits: other events past the limit are dropped.
+    if (events.length >= WINDOW_QUEUE && ev.kind !== "close") {
+      state.dropped.add(1);
+    } else {
+      events.trySend(ev);
+    }
+  }
+  // SAFETY: on the first thread.
+  state.dropped.add(unsafe { c.gui_dropped() });
+}

@@ -1,0 +1,37 @@
+// The counter driven by key presses from the X server (an Xvfb the test harness starts).
+import { App } from "gui";
+import { describe, expect, it } from "velt/test";
+import { count, title } from "../src/counter";
+
+// X keysyms.
+const XK_UP: i32 = 0xff52;
+const XK_DOWN: i32 = 0xff54;
+const XK_SPACE: i32 = 0x20;
+const XK_ESCAPE: i32 = 0xff1b;
+
+describe("counter", () => {
+  it("counts the keys pressed until Escape", async () => {
+    const result = await App.run(async (app) => {
+      const win = app.openWindow({ title: "Counter" });
+      for (const k of [XK_UP, XK_UP, XK_SPACE, XK_DOWN, XK_ESCAPE]) {
+        expect(win.sendKeyForTest(k, true)).toBe(true);
+      }
+      return await count(win);
+    });
+    expect(result).toBe("count 2, saved 4");
+  });
+
+  it("ends at the close button", async () => {
+    const result = await App.run(async (app) => {
+      const win = app.openWindow({ title: "Counter" });
+      expect(win.sendKeyForTest(XK_SPACE, true)).toBe(true);
+      expect(win.sendCloseForTest()).toBe(true);
+      return await count(win);
+    });
+    expect(result).toBe("count 1, saved 1");
+  });
+
+  it("shows the count in the title", () => {
+    expect(title(3)).toBe("Count: 3");
+  });
+});

@@ -180,15 +180,18 @@ pub enum Command {
     /// `<dir>/std.snapshot`, as a toolchain carries it in `lib/std-snapshot` (for packaging a
     /// release).
     CacheStdSnapshot { out: PathBuf },
-    /// `velt cache hook-library --target <t> --key <hex> [--say] <object>...` (internal, not in
+    /// `velt cache hook-library --target <t> --key <hex> [--say] <input>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
-    /// `--say`: say how the link ended on the standard error (the host's `-v`).
+    /// `--say`: say how the link ended on the standard error (the host's `-v`). An input that is
+    /// a `velt_tls_*` symbol names a thread-local value the library defines; the others are
+    /// objects.
     CacheHookLibrary {
         target: String,
         key: String,
         say: bool,
         objects: Vec<PathBuf>,
+        thread_locals: Vec<String>,
     },
     /// `velt native build [--target <triple>]`: build the package's native library bundle.
     NativeBuild { target: Option<String> },
@@ -323,11 +326,18 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 let say = rest
                     .first()
                     .is_some_and(|a| a == crate::driver::PREBUILT_SAY);
+                let inputs = &rest[usize::from(say)..];
+                let tls = |a: &&String| velt_vir::tls::TlsCall::of_symbol(a).is_some();
                 Ok(Command::CacheHookLibrary {
                     target: target.clone(),
                     key: key.clone(),
                     say,
-                    objects: rest[usize::from(say)..].iter().map(PathBuf::from).collect(),
+                    objects: inputs
+                        .iter()
+                        .filter(|a| !tls(a))
+                        .map(PathBuf::from)
+                        .collect(),
+                    thread_locals: inputs.iter().filter(tls).cloned().collect(),
                 })
             }
             _ => Err(
@@ -503,6 +513,7 @@ mod tests {
                 key: "k".into(),
                 say: false,
                 objects: vec![PathBuf::from("a.o"), PathBuf::from("b.o")],
+                thread_locals: vec![],
             }
         );
         assert_eq!(
@@ -514,7 +525,8 @@ mod tests {
                 "--key",
                 "k",
                 "--say",
-                "a.o"
+                "a.o",
+                "velt_tls_get_7_64_0"
             ])
             .unwrap(),
             Command::CacheHookLibrary {
@@ -522,6 +534,7 @@ mod tests {
                 key: "k".into(),
                 say: true,
                 objects: vec![PathBuf::from("a.o")],
+                thread_locals: vec!["velt_tls_get_7_64_0".into()],
             }
         );
         assert!(p(&["frobnicate"])

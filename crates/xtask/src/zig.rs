@@ -17,13 +17,25 @@ use crate::check::{exe, target_dir};
 use crate::plan::{Goldens, Plan, Veltc};
 
 /// The repository's packages with C `sources` (`packages/<name>/`).
-pub const PACKAGES: &[&str] = &["sqlite"];
+pub const PACKAGES: &[&str] = &["gui", "sqlite"];
+
+/// Those of [`PACKAGES`] whose C sources build only for Linux (packages/gui: GLFW's X11 backend,
+/// until its macOS and Windows backends come), whose bundle the goldens' step builds on Linux
+/// hosts only. No golden depends on them.
+pub const LINUX_ONLY: &[&str] = &["gui"];
+
+/// The packages whose bundle the goldens' step builds on a host running `os` (`std::env::consts::OS`).
+pub fn bundled_on(os: &str) -> Vec<&'static str> {
+    (PACKAGES.iter().copied())
+        .filter(|p| os == "linux" || !LINUX_ONLY.contains(p))
+        .collect()
+}
 
 /// The programs outside `packages/` that depend on one of [`PACKAGES`] by path and are tests
 /// themselves, by directory: an example app's `velt test` (`example_apps`) and its goldens
 /// (`demo*.velt` with an `.out`). The benchmarks that do (bench/chat, bench/db, bench/feed,
 /// bench/sqlite) are compiled by `bench_programs` and are no test file of their own.
-pub const DEPENDENTS: &[&str] = &["examples/apps/todo-api/"];
+pub const DEPENDENTS: &[&str] = &["examples/apps/counter-window/", "examples/apps/todo-api/"];
 
 /// The `veltc` test binaries that build them: each package's `velt test` (`packages`), the
 /// example apps' (`example_apps`) and the benchmarks (`bench_programs`).
@@ -98,7 +110,7 @@ pub fn bundle_builds(root: &Path, plan: &Plan) -> Vec<(String, Command)> {
         return vec![];
     }
     let velt = target_dir(root).join("debug").join(exe("velt"));
-    (PACKAGES.iter())
+    (bundled_on(std::env::consts::OS).into_iter())
         .map(|p| {
             let mut build = Command::new(&velt);
             build
@@ -141,6 +153,20 @@ mod tests {
                 let rel = path.strip_prefix(root).expect("under the root");
                 out.push(rel.to_string_lossy().replace('\\', "/"));
             }
+        }
+    }
+
+    /// packages/gui's X11 sources don't build for Windows or macOS: the step leaves it out there.
+    #[test]
+    fn the_goldens_build_linux_only_bundles_on_linux_only() {
+        assert_eq!(bundled_on("linux"), PACKAGES);
+        for os in ["windows", "macos"] {
+            let bundled = bundled_on(os);
+            assert!(!bundled.contains(&"gui"), "{os}: {bundled:?}");
+            assert!(bundled.contains(&"sqlite"), "{os}: {bundled:?}");
+        }
+        for p in LINUX_ONLY {
+            assert!(PACKAGES.contains(p), "{p} is not in PACKAGES");
         }
     }
 

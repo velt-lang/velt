@@ -253,6 +253,7 @@ impl FnLower<'_, '_> {
     /// an object type or array hashed is counted (its pointer is the object); until lowering
     /// counts it (the next pass), the address of the place stands in.
     fn identity_hash(&mut self, place: &Place, ty: TyId) -> Operand {
+        self.cx.inst.compared.insert(ty);
         if self.cx.copied_object(ty) {
             self.cx.note_identity(ty);
             self.cx.note_share(ty);

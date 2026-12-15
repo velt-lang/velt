@@ -59,8 +59,10 @@ pub fn execute(cmd: Command) -> ExitCode {
             key,
             say,
             objects,
+            thread_locals,
         } => {
-            let linked = crate::driver::prebuilt_link_library(&target, &key, &objects);
+            let linked =
+                crate::driver::prebuilt_link_library(&target, &key, &objects, &thread_locals);
             if say {
                 return crate::driver::prebuilt_say_link(linked);
             }

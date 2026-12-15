@@ -53,8 +53,8 @@ fn has_param(cx: &Ctx, t: TyId) -> bool {
         || (crate::types::children(kind).into_iter()).any(|c| has_param(cx, c))
 }
 
-/// Does `t` hold a record with string keys: itself, a part of it, or a field of a class or struct
-/// in it (the type an `any` converts to)?
+/// Does `t` hold a record with string keys: itself, a part of it, a field of a class or struct
+/// or a member of a union in it (the type an `any` converts to)?
 pub(super) fn holds_string_record(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
     if !seen.insert(t) {
         return false;
@@ -69,6 +69,17 @@ pub(super) fn holds_string_record(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>)
             .map(|a| a.fields.iter().map(|f| f.ty).collect())
             .unwrap_or_default();
         if fields.into_iter().any(|f| holds_string_record(cx, f, seen)) {
+            return true;
+        }
+        // A union's members (`X | Record<string, string>`), as declared: a generic one's
+        // `Record<string, T>` still has string keys.
+        let members: Vec<TyId> = (cx.enum_info(d).iter())
+            .flat_map(|e| e.variants.iter().flat_map(|v| v.payload.iter().copied()))
+            .collect();
+        if members
+            .into_iter()
+            .any(|m| holds_string_record(cx, m, seen))
+        {
             return true;
         }
     }

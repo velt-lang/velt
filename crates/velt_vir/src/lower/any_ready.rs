@@ -3,10 +3,27 @@
 //! object for an async method, whose promise keeps it), and the arguments converted from the
 //! `any[]` a slot receives (`any_params`).
 
+use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, DynMember, Nothing, PassMode, TyId, TyKind};
 
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
+
+/// How deeply the result of a member called from glue may nest types when that is deeper than
+/// its receiver's type ([`FnLower::grows_past_bound`]).
+const MAX_GLUE_DEPTH: u32 = 16;
+
+/// How deeply [`FnLower::type_depth`] counts: far enough past [`MAX_GLUE_DEPTH`] that a
+/// receiver past the bound still compares with its result, however much a call nests.
+const DEPTH_CAP: u32 = 8 * MAX_GLUE_DEPTH;
+
+/// How large, written out, the result of a member called from glue may be when that is larger
+/// than its receiver's type ([`FnLower::grows_past_bound`]).
+const MAX_GLUE_SIZE: usize = 128;
+
+/// How far [`FnLower::type_size`] counts: far enough past [`MAX_GLUE_SIZE`] that one call's
+/// result still compares with its receiver, however much it multiplies.
+const SIZE_CAP: usize = 64 * MAX_GLUE_SIZE;
 
 /// A method or getter ready to call (only a `Proxy` method throws: proxy_throws.rs).
 pub(super) struct Ready {
@@ -50,7 +67,7 @@ impl FnLower<'_, '_> {
             .then_some(())?;
         let (ret, _) = self.cx.call_sig(f);
         let ret = self.cx.subst(ret, &targs);
-        if !self.cx.any_boxable(ret) {
+        if !self.cx.any_boxable(ret) || self.grows_past_bound(ty, ret) {
             return None;
         }
         Some(Ready {
@@ -59,6 +76,115 @@ impl FnLower<'_, '_> {
             ret,
             throws,
         })
+    }
+
+    /// Does a member of a value of type `recv` that returns `ret` grow its receiver's type past
+    /// [`MAX_GLUE_DEPTH`]: is `ret` deeper than `recv`, and either past the bound and made again
+    /// of a class or object type `recv` is made of, or deeper than a receiver already past it?
+    /// Its result goes back as an `any`, whose glue is made for its type, whose members' glue is
+    /// made for theirs: a method of `Box<T>` returning a `Box<{ value: T }>`, or two classes
+    /// returning each other at a deeper argument (`Ping<T>`'s `pong` returning a `Pong<T[]>`,
+    /// made of no class `recv` is), would ask for ever deeper types, and lowering never finished
+    /// (#4906). Such a member is not called from glue past the bound (`ST_UNSUPPORTED`). A
+    /// result deep once (a plain class's method returning `number[][]…`), or as deep as its
+    /// receiver, makes its glue and stops: it is called.
+    ///
+    /// Or is `ret` larger written out than `recv`, and past [`MAX_GLUE_SIZE`]? A method of
+    /// `T<X>` returning a `T<[X, X, X]>` or a `T<{ a: X; b: X }>` multiplies its type at each
+    /// step, and glue for a type takes time in its written-out size, long before the depth bound.
+    fn grows_past_bound(&self, recv: TyId, ret: TyId) -> bool {
+        let mut sizes = FxHashMap::default();
+        let big = self.type_size(ret, &mut sizes);
+        if big > MAX_GLUE_SIZE && big > self.type_size(recv, &mut sizes) {
+            return true;
+        }
+        let mut memo = FxHashMap::default();
+        let deep = self.type_depth(ret, &mut memo);
+        let from = self.type_depth(recv, &mut memo);
+        if deep <= MAX_GLUE_DEPTH || deep <= from {
+            return false;
+        }
+        if from > MAX_GLUE_DEPTH {
+            return true;
+        }
+        let mut own = vec![];
+        self.adt_defs(recv, 0, &mut |d| own.push(d));
+        let mut again = false;
+        self.adt_defs(ret, 0, &mut |d| again |= own.contains(&d));
+        again
+    }
+
+    /// Each class, struct, object type and union `t` is made of, to [`MAX_GLUE_DEPTH`] levels.
+    /// Each type is visited once (a part that appears twice would double the walk per level).
+    fn adt_defs(&self, t: TyId, d: u32, f: &mut dyn FnMut(DefId)) {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut work = vec![(t, d)];
+        while let Some((t, d)) = work.pop() {
+            if d > MAX_GLUE_DEPTH || !seen.insert(t) {
+                continue;
+            }
+            if let TyKind::Adt(def, _) = self.cx.kind(t) {
+                f(def);
+            }
+            work.extend(self.type_parts(t).into_iter().map(|p| (p, d + 1)));
+        }
+    }
+
+    /// How large `t` is written out, counted up to one past [`SIZE_CAP`]: its parts are those of
+    /// [`Self::type_parts`] and an object type's fields. Each type is measured once (`memo`); a
+    /// type that reaches itself (a recursive object type) counts no more through itself.
+    fn type_size(&self, t: TyId, memo: &mut FxHashMap<TyId, usize>) -> usize {
+        if let Some(&s) = memo.get(&t) {
+            return s;
+        }
+        memo.insert(t, 0);
+        let mut parts = self.type_parts(t);
+        if let TyKind::Adt(d, _) = self.cx.kind(t) {
+            if let velt_sema::hir::Def::Adt(a) = self.cx.hir.def(d) {
+                if a.kind == velt_sema::hir::AdtKind::Anon {
+                    parts.extend(a.fields.iter().map(|f| f.ty));
+                }
+            }
+        }
+        let mut s = 1usize;
+        for p in parts {
+            s = s.saturating_add(self.type_size(p, memo));
+            if s > SIZE_CAP {
+                break;
+            }
+        }
+        let s = s.min(SIZE_CAP + 1);
+        memo.insert(t, s);
+        s
+    }
+
+    /// The types `t` is made of directly: type arguments, elements and payloads.
+    fn type_parts(&self, t: TyId) -> Vec<TyId> {
+        match self.cx.kind(t) {
+            TyKind::Adt(_, a) | TyKind::Tuple(a) => a,
+            TyKind::Array(e) | TyKind::Option(e, _) => vec![e],
+            TyKind::Map(k, v) | TyKind::Promise(k, v) => vec![k, v],
+            _ => vec![],
+        }
+    }
+
+    /// How deeply `t` nests types (through type arguments, elements and payloads), counted up
+    /// to one past [`DEPTH_CAP`]. Each type is measured once (`memo`): a type made of the same
+    /// part twice (`Map<K, K>`) would double the walk at each level.
+    fn type_depth(&self, t: TyId, memo: &mut FxHashMap<TyId, u32>) -> u32 {
+        if let Some(&h) = memo.get(&t) {
+            return h;
+        }
+        let mut h = 0;
+        for p in self.type_parts(t) {
+            h = h.max(1 + self.type_depth(p, memo));
+            if h > DEPTH_CAP {
+                break;
+            }
+        }
+        let h = h.min(DEPTH_CAP + 1);
+        memo.insert(t, h);
+        h
     }
 
     /// `this` for a method called on the value of type `ty` an `any`'s `data` holds.
