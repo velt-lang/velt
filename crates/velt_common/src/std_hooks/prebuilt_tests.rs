@@ -299,3 +299,25 @@ fn process_statics_have_symbols() {
     }
     assert_eq!(of_static_symbol("velt_static_atomic_7"), None);
 }
+
+/// The hooks marked pure are prebuilt functions std calls by role, which throw nothing (the
+/// table's `throws`, which velt_sema's test `std_hooks.rs` checks against each definition) and
+/// whose objects keep no state of their own on any target ([`private`]); no other is pure.
+#[test]
+fn pure_hooks_throw_nothing_and_keep_no_state() {
+    for name in PURE {
+        let h = HOOKS.iter().find(|h| h.name == *name);
+        let h = h.unwrap_or_else(|| panic!("`{name}` is no hook"));
+        assert!(h.prebuilt && pure(h) && !h.lowered, "{name}");
+        let Sig::Fn(f) = &h.sig else {
+            panic!("`{name}` is no function")
+        };
+        assert!(f.throws.is_none() && !f.is_async, "{name}");
+        for wasm in [false, true] {
+            let object = object_of(h.module_entry, wasm);
+            assert!(private(object).is_empty(), "{name} ({object})");
+        }
+    }
+    let marked = HOOKS.iter().filter(|h| pure(h)).count();
+    assert_eq!(marked, PURE.len());
+}
