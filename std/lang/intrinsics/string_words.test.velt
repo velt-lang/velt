@@ -154,12 +154,10 @@ describe("strFromWords and strStoreWords", () => {
     unsafe {
       strStoreWords(b, a0, a1, a2);
     }
-    ;
     // SAFETY: the empty string, in place of the reference `b` now holds.
     unsafe {
       strStoreWords(a, 0, 0, 0);
     }
-    ;
     expect(a).toBe("");
     expect(b).toBe(text);
     expect(strWord0(b)).toBe(at);
@@ -171,7 +169,6 @@ describe("strFromWords and strStoreWords", () => {
     unsafe {
       strStoreWords(b, 0, 0, 0);
     }
-    ;
     expect(c).toBe(text);
     expect(c.length).toBe(80);
     expect(strWord0(c)).toBe(at);

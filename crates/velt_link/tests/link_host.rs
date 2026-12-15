@@ -638,6 +638,7 @@ fn bundled_linker_links_and_runs() {
         target: &setup.triple,
         out: &kit_dir,
         lld: &lld,
+        cc: velt_link::kit::build::c_compiler(),
         runtime: None,
     })
     .unwrap_or_else(|e| panic!("kit build failed:\n{e}"));

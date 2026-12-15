@@ -115,7 +115,6 @@ impl FnCx<'_, '_> {
             self.refused_reads.clone(),
             self.literal.clone(),
         );
-        let diags = self.cx.diags.len();
         let saved = (self.jsx_list_fold.replace(row.span), self.jsx_list_folded);
         self.jsx_list_folded = false;
         self.jsx_list_trial = true;
@@ -124,7 +123,7 @@ impl FnCx<'_, '_> {
         let folded = self.jsx_list_folded;
         (self.jsx_list_fold, self.jsx_list_folded) = saved;
         let strings = self.cx.ty.array(self.cx.ty.str_);
-        if !folded || h.ty != strings || self.cx.diags.len() != diags || !self.is_array_map(&h) {
+        if !folded || h.ty != strings || mark.own_failed(self.cx) || !self.is_array_map(&h) {
             mark.rollback(self.cx);
             (self.f, self.outer, self.refused_reads, self.literal) = frames;
             return false;

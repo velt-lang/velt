@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "allowNative": [
+    "gui"
+  ],
+  "packages": [
+    {
+      "name": "gui",
+      "version": "0.1.0",
+      "source": "path+../../../packages/gui"
+    }
+  ]
+}

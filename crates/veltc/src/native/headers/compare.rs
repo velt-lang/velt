@@ -3,6 +3,12 @@
 
 use super::ctype::{CType, Headers};
 
+#[path = "compare_text.rs"]
+mod text;
+pub use text::foreign_convention;
+pub(super) use text::velt_for;
+use text::{named_pointee_note, text_bytes};
+
 /// A number as it crosses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scalar {
@@ -67,6 +73,12 @@ pub enum Shape {
         name: String,
         readonly: bool,
         const_only: bool,
+    },
+    /// velt/ffi's `Lease<T>` (a `T *` C may write) or `ReadonlyLease<T>` (`readonly`: a
+    /// `const T *`, or a `T *` without `const`): a `PinnedBuffer<T>`'s elements (#2187 step 6).
+    Lease {
+        pointee: Pointee,
+        readonly: bool,
     },
     /// A C struct by value, by name: a field of another C struct.
     Struct(String),
@@ -133,6 +145,16 @@ fn describe_as(shape: &Shape, recorded: bool) -> String {
         Shape::OutPtr(p @ Pointee::Fn(..)) => format!("Out<CFunction<{}> | null>", pointee(p)),
         Shape::OutPtr(p) => format!("Out<Ptr<{}> | null>", pointee(p)),
         Shape::OutStruct(name) => format!("Out<{name}>"),
+        Shape::Lease {
+            pointee: p,
+            readonly,
+        } => {
+            format!(
+                "{}Lease<{}>",
+                if *readonly { "Readonly" } else { "" },
+                pointee(p)
+            )
+        }
         Shape::RefStruct {
             name,
             nullable: false,
@@ -149,12 +171,25 @@ fn describe_as(shape: &Shape, recorded: bool) -> String {
     }
 }
 
-/// C's typedefs of pointer-sized integers, which `isize` and `usize` require.
+/// C's typedefs of pointer-sized integers, which `isize` and `usize` require: the C library's,
+/// and the Windows SDK's (`SIZE_T`, `ULONG_PTR`, `UINT_PTR` under `SOCKET`, …).
 fn is_pointer_sized(names: &[String]) -> bool {
     names.iter().any(|n| {
         matches!(
             n.trim_start_matches('_'),
-            "size_t" | "ssize_t" | "ptrdiff_t" | "intptr_t" | "uintptr_t" | "SIZE_TYPE__"
+            "size_t"
+                | "ssize_t"
+                | "ptrdiff_t"
+                | "intptr_t"
+                | "uintptr_t"
+                | "SIZE_TYPE__"
+                | "SIZE_T"
+                | "SSIZE_T"
+                | "ULONG_PTR"
+                | "LONG_PTR"
+                | "UINT_PTR"
+                | "INT_PTR"
+                | "DWORD_PTR"
         )
     })
 }
@@ -198,6 +233,20 @@ pub fn compare_in(shape: &Shape, c: &CType, h: &Headers) -> Result<(), String> {
                 pointee_names,
                 ..
             } => self::pointee(p, pointee, pointee_names, h),
+            _ => Err(format!("declare {}", velt_for(c))),
+        },
+        Shape::Lease { pointee: p, readonly } => match c {
+            CType::Pointer {
+                pointee,
+                pointee_names,
+                is_const,
+                ..
+            } => {
+                if !*readonly && *is_const {
+                    return Err("C only reads the elements: declare it `ReadonlyLease<T>`".into());
+                }
+                self::pointee(p, pointee, pointee_names, h)
+            }
             _ => Err(format!("declare {}", velt_for(c))),
         },
         Shape::Text => match c {
@@ -402,81 +451,6 @@ fn pointee(p: &Pointee, c: &CType, names: &[String], h: &Headers) -> Result<(), 
     }
 }
 
-/// What to declare for a pointer to the C struct or union `n` (a name the header writes): a
-/// defined struct is a `declare c struct`, the one already declared for its definition if there
-/// is one; anything else (a struct only declared, a union) is a `declare c type`.
-fn named_pointee_note(n: &str, h: &Headers) -> String {
-    match h.record(n) {
-        Some((r, _)) if r.defined && !r.union => {
-            match h.declared.iter().find(|d| h.same_record(d, n)) {
-                Some(d) if d == n => format!("it points at C struct `{n}`: declare `Ptr<{n}>`"),
-                Some(d) => format!("it points at C struct `{n}`, declared as `{d}`: declare `Ptr<{d}>`"),
-                None => format!(
-                    "it points at C struct `{n}`: declare `Ptr<{n}>`, with `declare c struct {n} {{ … }}`"
-                ),
-            }
-        }
-        _ => format!("it points at C type `{n}`: declare `Ptr<{n}>`, with `declare c type {n};`"),
-    }
-}
-
-/// Bytes a `const char *` can be: `char`, `signed char`, `unsigned char` or `void`.
-fn text_bytes(c: &CType) -> bool {
-    matches!(c, CType::Int { bits: 8, .. } | CType::Void)
-}
-
-/// What to declare for C type `c`, for messages.
-pub(super) fn velt_for(c: &CType) -> String {
-    match c {
-        CType::Void => "`void`".into(),
-        CType::Bool => "`bool`".into(),
-        CType::Float => "`f32`".into(),
-        CType::Double => "`f64`".into(),
-        CType::Enum { bits, signed } => {
-            let sign = if *signed == Some(false) { "u" } else { "i" };
-            format!("`{sign}{bits}` (a C enum)")
-        }
-        CType::Int {
-            bits,
-            signed,
-            names,
-            ..
-        } => {
-            if is_pointer_sized(names) {
-                format!("`{}`", if *signed { "isize" } else { "usize" })
-            } else {
-                format!("`{}{bits}`", if *signed { "i" } else { "u" })
-            }
-        }
-        CType::Pointer { pointee, .. } => match &**pointee {
-            CType::Named(n) => format!("a `Ptr<{n}>` (with `declare c type {n}`)"),
-            CType::Void => "a `Ptr<void>`".into(),
-            _ => "a pointer (`Ptr<T>`, an array, `Out<T>`)".into(),
-        },
-        CType::Named(n) => format!("C struct `{n}` by value (`declare c struct {n} {{ … }}`)"),
-        CType::FunctionPointer(_) => "a `CFunction<F>` of its signature".into(),
-        CType::Unknown(n) => format!("`{n}`, which can't cross"),
-    }
-}
-
-/// The first of a C function's type attributes (`ctype::CFunction::attributes`) that makes it
-/// called other than the target's C calling convention, which is how `declare c` calls:
-/// `ms_abi` is Windows' own, `sysv_abi` every other target's. `cdecl` is the C convention, and
-/// `stdcall`, `fastcall` and `thiscall` are 32-bit x86's, which 64-bit targets ignore;
-/// `noreturn` changes no call. Any other attribute is taken as a convention (`vectorcall`,
-/// `pcs("aapcs")`, `preserve_most`, `swiftcall`): what isn't known is refused.
-pub fn foreign_convention(attributes: &[String], windows: bool) -> Option<&str> {
-    attributes
-        .iter()
-        .find(|a| match a.as_str() {
-            "cdecl" | "stdcall" | "fastcall" | "thiscall" | "noreturn" => false,
-            "ms_abi" => !windows,
-            "sysv_abi" => windows,
-            _ => true,
-        })
-        .map(String::as_str)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,6 +541,41 @@ mod tests {
         assert!(compare(&usize, &int(64, false)).is_err());
     }
 
+    /// The Windows SDK's pointer-sized typedefs: a `SOCKET` is a `UINT_PTR`, a `SIZE_T` a
+    /// `ULONG_PTR`, both `usize`; `DWORD`, 32 bits, is not.
+    #[test]
+    fn windows_pointer_sized_typedefs_need_usize() {
+        let usize = Shape::Scalar(Scalar::Int {
+            bits: 64,
+            signed: false,
+            pointer_sized: true,
+        });
+        for names in [
+            &["SOCKET", "UINT_PTR"][..],
+            &["SIZE_T", "ULONG_PTR"],
+            &["DWORD_PTR"],
+        ] {
+            let c = CType::Int {
+                bits: 64,
+                signed: false,
+                names: names.iter().map(|n| n.to_string()).collect(),
+                plain_char: false,
+            };
+            assert!(compare(&usize, &c).is_ok(), "{names:?}");
+            assert_eq!(
+                compare(&velt_int(64, false), &c).unwrap_err(),
+                "declare `usize`"
+            );
+        }
+        let dword = CType::Int {
+            bits: 32,
+            signed: false,
+            names: vec!["DWORD".into()],
+            plain_char: false,
+        };
+        assert!(compare(&usize, &dword).is_err());
+    }
+
     #[test]
     fn pointers_match_their_pointee() {
         let sqlite = ptr(CType::Named("sqlite3".into()), false, &["sqlite3"]);
@@ -621,6 +630,27 @@ mod tests {
             variadic: true,
         })));
         assert!(compare(&f(vec![], Shape::Void), &variadic).is_err());
+    }
+
+    #[test]
+    fn leases_follow_const() {
+        let elem = Scalar::F32;
+        let floats = |is_const| ptr(CType::Float, is_const, &[]);
+        let lease = |readonly| Shape::Lease {
+            pointee: Pointee::Scalar(elem.clone()),
+            readonly,
+        };
+        // `Lease<f32>` is a `float *` C may write; `ReadonlyLease<f32>` a `const float *`, or a
+        // `float *` an API declared without `const`.
+        assert!(compare(&lease(false), &floats(false)).is_ok());
+        assert_eq!(
+            compare(&lease(false), &floats(true)).unwrap_err(),
+            "C only reads the elements: declare it `ReadonlyLease<T>`"
+        );
+        assert!(compare(&lease(true), &floats(true)).is_ok());
+        assert!(compare(&lease(true), &floats(false)).is_ok());
+        assert!(compare(&lease(false), &ptr(CType::Double, false, &[])).is_err());
+        assert!(compare(&lease(true), &CType::Float).is_err());
     }
 
     #[test]

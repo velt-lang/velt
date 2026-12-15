@@ -1,0 +1,34 @@
+// The rules for async C functions (#2187 step 6): an async call runs on the library's threads
+// after the caller's statement, so it takes only what is copied or moved into it, never what is
+// borrowed for a call; it declares C's result, which its calls give a promise of; and a call is
+// unsafe, as a synchronous one is.
+import { CString, CVarArgs, Out, Ptr, Ref, StrBytes } from "velt/ffi";
+
+declare c struct Pair {
+  a: i32;
+  b: i32;
+}
+
+declare c("c") async function strlen$bytes(s: StrBytes): usize;
+declare c("c") async function sum$array(xs: readonly i32[], n: usize): i32;
+declare c("c") async function frexp$out(x: f64, e: Out<i32>): f64;
+declare c("c") async function pair$ref(p: Ref<Pair>): i32;
+declare c("c") async function printf$async(f: CString, ...args: CVarArgs): i32;
+declare c("c", { errno: true }) async function close$errno(fd: i32): i32;
+declare c("c") async function abs$promise(n: i32): Promise<i32>;
+
+// Allowed: numbers, pointers, a C struct by value and a `CString`.
+declare c("c") async function abs(n: i32): i32;
+declare c("c") async function free$later(p: Ptr<u8> | null): void;
+declare c("c") async function pair$value(p: Pair): i32;
+declare c("c") async function puts(s: CString): i32;
+
+async function main() {
+  // Outside unsafe code.
+  console.log(await abs(-1));
+  // A `CString` the caller uses after the call is copied into it.
+  const s = new CString("used after the call");
+  // SAFETY: `puts` reads the copy, which the call owns until C returns.
+  await unsafe { puts(s) };
+  console.log(s);
+}

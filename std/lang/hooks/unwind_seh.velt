@@ -28,10 +28,10 @@ declare c("c") function RaiseException(
   code: u32,
   flags: u32,
   count: u32,
-  args: Ptr<u8> | null,
+  args: Ptr<usize> | null,
 ): void;
 declare c("c") function abort(): void;
-declare c("c") function SetUnhandledExceptionFilter(filter: usize): usize;
+declare c("c") function SetUnhandledExceptionFilter(filter: Ptr<void> | null): Ptr<void> | null;
 declare c("c") function SwitchToThread(): i32;
 
 /** Ends the process at once (a panic during a cleanup): C's `abort`. */
@@ -109,8 +109,8 @@ function install(): void {
   }
   // SAFETY: `unclaimed` takes `EXCEPTION_POINTERS` and returns a filter's answer, with the C
   // calling convention (`fnAddress`).
-  const previous = unsafe { SetUnhandledExceptionFilter(fnAddress(unclaimed)) };
-  PREVIOUS.store(previous as u64, "relaxed");
+  const previous = unsafe { SetUnhandledExceptionFilter(Ptr.orNull<void>(fnAddress(unclaimed))) };
+  PREVIOUS.store(Ptr.addressOf(previous) as u64, "relaxed");
   INSTALLED.store(DONE, "release");
 }
 
@@ -167,7 +167,7 @@ export function raise(msg: string): void {
     const text = Ptr.orNull<u8>(at + HEADER);
     memcpy(text, msg, n);
     memset(Ptr.orNull<u8>(at + HEADER + n), 0, 1);
-    RaiseException(CODE, NONCONTINUABLE, 1, Ptr.orNull<u8>(at + 8));
+    RaiseException(CODE, NONCONTINUABLE, 1, Ptr.orNull<usize>(at + 8));
     free(e);
     LIVE.sub(1);
   }

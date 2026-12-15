@@ -100,6 +100,8 @@ impl FnCx<'_, '_> {
                     || self.widens(a, b)
                     || self.copies_to(a, b)
                     || self.widens_promise(a, b)
+                    // Functions convert through a wrapper, which allows what they throw (#4907).
+                    || self.cx.fn_throws_differ(a, b) == Some(true)
             }
             (TyKind::Adt(..), TyKind::Adt(..)) => self.widened_fields(from, to).is_some(),
             // A tuple is an array in JavaScript: a fresh one is rebuilt from shares of its

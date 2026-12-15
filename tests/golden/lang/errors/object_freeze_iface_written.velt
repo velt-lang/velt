@@ -1,0 +1,84 @@
+// `Object.freeze(x)` of an interface value where a write can reach an object of a type
+// implementing the interface (#2554): Node throws a `TypeError` at the write to the frozen
+// object, and Velt keeps no frozen mark on an interface value yet, so the freeze is refused.
+// Through the interface's own field, and through a method of a literal or of a class that writes
+// `this`. lang/object_freeze_iface_value accepts the values nothing writes.
+interface Counter {
+  n: number;
+  get(): number;
+}
+interface Ticker {
+  ticks: number;
+  tick(): void;
+}
+
+function counter(n: number): Counter {
+  return {
+    n,
+    get(): number {
+      return this.n;
+    },
+  };
+}
+
+function ticker(): Ticker {
+  return {
+    ticks: 0,
+    tick(): void {
+      this.ticks += 1;
+    },
+  };
+}
+
+interface Named {
+  readonly name: string;
+  rename(n: string): void;
+}
+
+class Person implements Named {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  rename(n: string): void {
+    this.name = n;
+  }
+}
+
+const a = counter(1);
+const frozen = Object.freeze(a);
+const b = counter(2);
+b.n = 3;
+const t = ticker();
+const ft = Object.freeze(t);
+t.tick();
+const p: Named = new Person("ann");
+const fp = Object.freeze(p);
+p.rename("bo");
+// A brand defined after the freeze (one defined before it is fine: object_freeze_iface_value).
+const KEY: unique symbol = Symbol("key");
+interface Tag {
+  readonly t: number;
+  read(): number;
+}
+const tag: Tag = {
+  t: 1,
+  read(): number {
+    return this.t;
+  },
+};
+const ftag = Object.freeze(tag);
+Object.defineProperty(tag, KEY, { value: true });
+// `Object.isFrozen` of an interface value: with no mark to read, it can't tell a frozen one.
+interface Flag {
+  readonly on: boolean;
+  get(): boolean;
+}
+const flag: Flag = {
+  on: true,
+  get(): boolean {
+    return this.on;
+  },
+};
+const fflag = Object.freeze(flag);
+console.log(frozen.get(), b.get(), ft.ticks, fp.name, ftag.read(), Object.isFrozen(fflag));

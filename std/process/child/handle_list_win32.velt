@@ -16,35 +16,35 @@ declare c("c") function InitializeProcThreadAttributeList(
   list: Ptr<_PROC_THREAD_ATTRIBUTE_LIST> | null,
   count: u32,
   flags: u32,
-  size: Out<u64>,
+  size: Out<usize>,
 ): i32;
 declare c("c") function UpdateProcThreadAttribute(
   list: Ptr<_PROC_THREAD_ATTRIBUTE_LIST> | null,
   flags: u32,
-  attribute: u64,
+  attribute: usize,
   value: Ptr<void> | null,
-  size: u64,
+  size: usize,
   previous: Ptr<void> | null,
-  returned: Ptr<u64> | null,
+  returned: Ptr<usize> | null,
 ): i32;
 declare c("c") function DeleteProcThreadAttributeList(
   list: Ptr<_PROC_THREAD_ATTRIBUTE_LIST> | null,
 ): void;
 declare c("c") function SetLastError(e: u32): void;
 
-const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: u64 = 0x20002;
+const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x20002;
 
 /**
  * A `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` of the `count` handles at `at` (which stay alive while
  * it is used): its block (its size, then the list at 8), or 0 on failure (`GetLastError`).
  */
 export function handleList(at: usize, count: usize): usize {
-  const size = new Out<u64>(0);
+  const size = new Out<usize>(0);
   // SAFETY: asks only for the size of a list of one attribute (and fails, saying so).
   unsafe {
     InitializeProcThreadAttributeList(null, 1, 0, size);
   }
-  const n = size.value as usize;
+  const n = size.value;
   if (n === 0) {
     return 0;
   }
@@ -64,7 +64,7 @@ export function handleList(at: usize, count: usize): usize {
       0,
       PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
       m.ptrTo<void>(at),
-      8 * (count as u64),
+      8 * count,
       null,
       null,
     );

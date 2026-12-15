@@ -425,6 +425,9 @@ pub(crate) struct Ctx<'m> {
     /// Name spans of the functions made from local arrows inside unsafe code: their bodies are
     /// unsafe code (`body::unsafe_code`).
     pub unsafe_arrow_fns: FxHashSet<Span>,
+    /// Name spans of the async C functions (`declare c("lib") async function`): their imports,
+    /// made synchronous, run on the library's pool (`collect::c_async`).
+    pub c_async_fns: FxHashSet<Span>,
     /// Why recursive aliases were not rewritten (`recursive_aliases::Blocked`).
     pub alias_blocked: crate::recursive_aliases::Blocked,
     /// Name spans of capturing nested functions reported by `crate::nested_closures`.

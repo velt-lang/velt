@@ -17,6 +17,8 @@
 mod codec;
 mod rounds;
 mod site_match;
+#[cfg(test)]
+mod untyped_let_tests;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -458,19 +460,33 @@ impl Ctx<'_> {
     /// initializer's type `t`: a function type is a site too (it may be assigned a closure that
     /// throws), as if written there.
     pub(crate) fn untyped_let_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
+        // A promise or nothing (`let p = cache.get(k)`, a `Promise<T> | undefined`): the promise
+        // is the site, as in a `Promise<T> | undefined` written there.
+        if let TyKind::Option(inner, n) = *self.ty.kind(t) {
+            if matches!(self.ty.kind(inner), TyKind::Promise(..)) {
+                let site = self.untyped_let_site(inner, span, module);
+                return match site == inner {
+                    true => t,
+                    false => self.ty.intern(TyKind::Option(site, n)),
+                };
+            }
+        }
         // A promise that can't reject: it rejects with what the promises assigned to it later
         // reject with (`let p = plain(1); p = f(2)`), as a `Promise<T>` written there would.
+        // One that rejects already (`let p = cache.get(k)` of a site holding errors) rejects with
+        // those and what the promises assigned to it reject with.
         if let TyKind::Promise(v, e) = *self.ty.kind(t) {
-            if e != self.ty.never {
-                return t;
-            }
-            return match self.site_error(span, module) {
-                Some(err) => self.ty.promise_rejecting(v, err),
-                None => {
-                    self.record_fn_site(span, module, t);
-                    t
+            // The site in every check, as a written one is (`promise_site`): what is assigned
+            // in a later check still reaches it.
+            let s = match self.site_error(span, module) {
+                Some(err) => {
+                    let all = self.join_errors(Some(e), Some(err)).unwrap_or(err);
+                    self.ty.promise_rejecting(v, all)
                 }
+                None => t,
             };
+            self.record_fn_site(span, module, s);
+            return s;
         }
         let TyKind::FnPtr {
             params,
@@ -615,11 +631,7 @@ impl Ctx<'_> {
             self.fn_sites.structural.push((v, matching, members));
             return found;
         }
-        let was = self.fn_sites.found.origins.by_shape(true);
-        for &s in &matching {
-            self.add_to_site(s, &members);
-        }
-        self.fn_sites.found.origins.by_shape(was);
+        self.add_by_shape(&matching, &members);
         !matching.is_empty()
     }
 

@@ -51,7 +51,14 @@ impl FnCx<'_, '_> {
                 );
                 return self.error_expr(span);
             }
-            _ => Some(!self.may_hold_object(t)),
+            _ => {
+                // An interface value: never frozen, unless the program freezes one, which
+                // `object_views::check_frozen` then refuses (it can't be told here).
+                if matches!(self.cx.ty.kind(t), TyKind::Dyn(..)) {
+                    self.cx.objects.is_frozen_types.push(t);
+                }
+                Some(!self.may_hold_object(t))
+            }
         };
         match answer {
             Some(b) => {

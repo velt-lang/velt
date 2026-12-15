@@ -95,6 +95,16 @@ impl StoreOrigins {
 }
 
 impl Ctx<'_> {
+    /// `members` added to the sites a structural match found (`matching`), each recorded as
+    /// reaching them by its shape.
+    pub(super) fn add_by_shape(&mut self, matching: &[Span], members: &[Portable]) {
+        let was = self.fn_sites.found.origins.by_shape(true);
+        for &s in matching {
+            self.add_to_site(s, members);
+        }
+        self.fn_sites.found.origins.by_shape(was);
+    }
+
     /// Run `f`, recording what it adds to sites as stored at `at`.
     pub(crate) fn storing_at<T>(&mut self, at: Span, f: impl FnOnce(&mut Self) -> T) -> T {
         let was = self.fn_sites.found.origins.current.replace(at);
