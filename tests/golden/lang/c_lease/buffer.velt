@@ -1,0 +1,81 @@
+// check: no leaks
+// A `PinnedBuffer<T>` lent to C (#2187 step 6): C writes and reads its elements through leases
+// for one call, Velt through its view, and an owned lease kept in a field lends it across calls
+// until `end()` gives it back. Every block is freed: the buffer's, its views' and the leases'.
+import { Lease, OwnedLease, PinnedBuffer, Ptr, ReadonlyLease, lendOwned } from "velt/ffi";
+
+declare c("c") function memset(p: Lease<u8>, c: i32, n: usize): Ptr<void>;
+declare c("c") function memcpy(dst: Lease<f64>, src: ReadonlyLease<f64>, n: usize): Ptr<void>;
+
+declare c struct Pair {
+  a: i32;
+  b: f32;
+}
+
+declare c("c") function memset$pairs(p: Lease<Pair>, c: i32, n: usize): Ptr<void>;
+
+/** Keeps its buffer lent to "C" between calls, as a binding keeps a context's output. */
+class Stream {
+  #out: OwnedLease<u8>;
+
+  constructor(buf: PinnedBuffer<u8>) {
+    // SAFETY: C uses the memory only in `step`, before `finish` ends the lease.
+    this.#out = unsafe { lendOwned(buf) };
+  }
+
+  step(byte: i32): void {
+    // SAFETY: the lease holds the buffer's 4 bytes.
+    unsafe {
+      memset(this.#out.lease, byte, 4);
+    }
+  }
+
+  finish(): PinnedBuffer<u8> {
+    return this.#out.end();
+  }
+}
+
+function main() {
+  const bytes = new PinnedBuffer<u8>(4);
+  console.log(bytes.length, bytes.view.toArray());
+  // SAFETY: memset writes the 4 bytes during the call only.
+  unsafe {
+    memset(bytes.lend(), 7, 4);
+  }
+  console.log(bytes.view.toArray());
+
+  const a = new PinnedBuffer<f64>(3);
+  const v = a.view;
+  v[0] = 1.5;
+  v[2] = -0.25;
+  const b = new PinnedBuffer<f64>(3);
+  // SAFETY: memcpy reads `a` and writes `b`, 24 bytes each, during the call only.
+  const lease = unsafe { b.lend() };
+  // SAFETY: as above.
+  unsafe {
+    memcpy(lease, a.lendReadonly(), 24);
+  }
+  let sum = 0;
+  for (const x of b.view) {
+    sum += x;
+  }
+  console.log(b.view[0], b.view[2], sum);
+
+  const pairs = new PinnedBuffer<Pair>(2);
+  pairs.view[1] = { a: 3, b: 0.5 } as Pair;
+  console.log(pairs.view[1].a, pairs.view[1].b, pairs.view[0].a);
+  // SAFETY: the 2 pairs' bytes, during the call only.
+  unsafe {
+    memset$pairs(pairs.lend(), 0, 16);
+  }
+  console.log(pairs.view[1].a);
+
+  const s = new Stream(new PinnedBuffer<u8>(4));
+  s.step(1);
+  s.step(2);
+  const back = s.finish();
+  console.log(back.view.toArray());
+  const copy = back.clone();
+  copy.view[0] = 9;
+  console.log(back.view[0], copy.view[0]);
+}

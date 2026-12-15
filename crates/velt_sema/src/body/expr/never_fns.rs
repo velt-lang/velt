@@ -139,13 +139,28 @@ impl FnCx<'_, '_> {
     /// A slot that, once every argument is checked, only the value of a promise that never
     /// settles reached (`Promise.all([stopA("x")])`: `Promise<T>[]` against `Promise<never,
     /// Error>[]`) is `never`, as TypeScript infers it; `match_ty` takes nothing from `never`.
+    /// The promise may be an array's element, a tuple's, a function's result or an object
+    /// type's field (`{ f: () => Promise<T> }` given a `{ f: () => Promise<never, E> }`, #4941).
     pub(super) fn never_promise_slot(
         &mut self,
         pat: TyId,
         actual: TyId,
         slots: &mut [Option<TyId>],
     ) {
+        self.never_promise_at(pat, actual, slots, 0);
+    }
+
+    fn never_promise_at(
+        &mut self,
+        pat: TyId,
+        actual: TyId,
+        slots: &mut [Option<TyId>],
+        depth: u32,
+    ) {
         let never = self.cx.ty.never;
+        if depth > 8 {
+            return;
+        }
         match (
             self.cx.ty.kind(pat).clone(),
             self.cx.ty.kind(actual).clone(),
@@ -157,17 +172,43 @@ impl FnCx<'_, '_> {
                     }
                 }
             }
+            (TyKind::FnPtr { ret: p, .. }, TyKind::FnPtr { ret: a, .. }) => {
+                self.never_promise_at(p, a, slots, depth + 1);
+            }
+            (TyKind::Tuple(ps), TyKind::Tuple(xs)) if ps.len() == xs.len() => {
+                for (p, a) in ps.into_iter().zip(xs) {
+                    self.never_promise_at(p, a, slots, depth + 1);
+                }
+            }
+            (TyKind::Adt(d, pargs), TyKind::Adt(e, aargs)) if self.anon_pair(d, e) => {
+                let field_tys = |s: &mut Self, d, args: &[TyId]| {
+                    let fields = s.cx.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
+                    (fields.into_iter())
+                        .map(|f| (f.name, s.cx.subst(f.declared, args)))
+                        .collect::<Vec<_>>()
+                };
+                let (ps, xs) = (field_tys(self, d, &pargs), field_tys(self, e, &aargs));
+                for (name, p) in ps {
+                    if let Some((_, a)) = xs.iter().find(|(n, _)| *n == name) {
+                        self.never_promise_at(p, *a, slots, depth + 1);
+                    }
+                }
+            }
             _ => {
                 let (Some(p), Some(a)) =
                     (self.cx.ty.array_elem(pat), self.cx.ty.array_elem(actual))
                 else {
                     return;
                 };
-                if matches!(self.cx.ty.kind(a), TyKind::Promise(..)) {
-                    self.never_promise_slot(p, a, slots);
-                }
+                self.never_promise_at(p, a, slots, depth + 1);
             }
         }
+    }
+
+    /// Are `d` and `e` anonymous object types (whose fields a pattern matches by name)?
+    fn anon_pair(&self, d: hir::DefId, e: hir::DefId) -> bool {
+        let anon = |x| self.cx.adt(x).is_some_and(|a| a.kind == hir::AdtKind::Anon);
+        anon(d) && anon(e)
     }
 
     /// A `never` expression statement `e` (checked as `h`) that TypeScript doesn't take as ending

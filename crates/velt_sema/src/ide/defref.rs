@@ -139,7 +139,7 @@ impl Builder<'_, '_, '_> {
             DefInfo::Fn(f) => Some(self.function(f)),
             DefInfo::Adt(a) => {
                 let (kind, kw) = match a.kind {
-                    AdtKind::Class if a.decl.is_some_and(|t| t.is_abstract) => {
+                    AdtKind::Class if a.decl.get().is_some_and(|t| t.is_abstract) => {
                         (DefKind::Class, "abstract class")
                     }
                     AdtKind::Class => (DefKind::Class, "class"),
@@ -360,7 +360,7 @@ fn generics(names: &[String]) -> String {
 
 /// `private ` / `protected ` before a constructor's signature (nothing when public).
 fn ctor_visibility(cx: &Ctx, owner: Option<DefId>) -> &'static str {
-    let decl = owner.and_then(|o| cx.adt(o)).and_then(|a| a.decl);
+    let decl = owner.and_then(|o| cx.adt(o)).and_then(|a| a.decl.get());
     match decl.map(|d| d.ctor_visibility) {
         Some(velt_syntax::ast::CtorVisibility::Private) => "private ",
         Some(velt_syntax::ast::CtorVisibility::Protected) => "protected ",

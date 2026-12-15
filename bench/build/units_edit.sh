@@ -10,7 +10,8 @@
 # where allowed, cachegrind with `UNITS_EDIT_CACHEGRIND=1`, else -). Modes:
 # - `whole`: the default whole-program check;
 # - `units`: `VELT_UNITS=2` with `VELT_UNITS_DISK` (std's unit loaded from disk after the first
-#   build).
+#   build, which makes it with `VELT_UNITS_MAKE=1`); the script stops when an edit's build didn't
+#   load it.
 # The program's file is restored afterwards. Wall-clock is only comparable on an idle machine;
 # the instructions are comparable under load.
 set -euo pipefail
@@ -72,10 +73,22 @@ for file in "${programs[@]}"; do
       mkdir -p "$WORK/units"
       export VELT_UNITS=2 VELT_UNITS_DISK=$WORK/units
     fi
-    state=first; echo "$program $kind $mode first $(run)"
+    # By units the first build makes std's unit: without `VELT_UNITS_MAKE` a build no unit serves
+    # is whole-program and makes none.
+    state=first
+    if [ $mode = units ]; then
+      echo "$program $kind $mode first $(VELT_UNITS_MAKE=1 run)"
+    else
+      echo "$program $kind $mode first $(run)"
+    fi
     for i in 1 2 3; do
       edit "$file"; state=edit$i
       echo "$program $kind $mode edit$i $(run)"
+      if [ $mode = units ] \
+        && ! grep -q "std's unit loaded from disk" "$WORK/logs/$name-$kind-$mode-$state.log"; then
+        echo "units_edit.sh: $program edit$i by units didn't load std's unit from disk (a whole-program build)" >&2
+        exit 3
+      fi
     done
     cp "$WORK/$name.orig" "$file"
   done

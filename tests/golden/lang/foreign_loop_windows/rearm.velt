@@ -1,0 +1,69 @@
+// requires: windows
+// The relay of a foreign loop on Windows (#2187 step 9) armed again while it waits on worker 0's
+// completion port: the loop sets a timer of the executor's from its own code and runs the ready
+// work, which arms the relay with the timer's deadline; then it waits on its event alone, which
+// only the relay sets. Where the timer is worker 0's (one worker), the relay may have read the
+// deadline before that arm (none: nothing was pending) and wait on the port with it, so it is
+// kicked to look again. crates/veltc/tests/foreign_loop_windows.rs holds the relay between its
+// read and its wait (`VELT_SCHED_HANDLE_PAUSE=relay`), which reaches that case in every run.
+import { CString, Ptr } from "velt/ffi";
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+declare c type _SECURITY_ATTRIBUTES;
+declare c("c") function CreateEventW(
+  security: Ptr<_SECURITY_ATTRIBUTES> | null,
+  manual: i32,
+  initial: i32,
+  name: Ptr<u16> | null,
+): Ptr<void> | null;
+declare c("c") function WaitForSingleObject(h: Ptr<void> | null, ms: u32): u32;
+declare c("c") function GetModuleHandleA(name: CString): Ptr<void> | null;
+declare c("c") function GetProcAddress(module: Ptr<void> | null, name: CString): Ptr<void> | null;
+
+/** `WaitForSingleObject`'s result for a wait that timed out. */
+const WAIT_TIMEOUT: u32 = 258;
+
+/** Whether the executor's timer fired (the first thread's only). */
+let fired = false;
+
+function runLoop(ev: Ptr<void>): string {
+  // Nothing of the executor's is pending: the relay waits with no deadline.
+  ForeignLoop.runReady();
+  // timing: the loop's own frame; however long it takes, the relay waits on the port by then or
+  // reads the new deadline when it gets there.
+  // SAFETY: the loop's event, open for the program's life.
+  unsafe {
+    WaitForSingleObject(ev, 100);
+  }
+  setTimeout(
+    () => {
+      fired = true;
+    },
+    20,
+  );
+  ForeignLoop.runReady();
+  let turns = 2;
+  while (!fired) {
+    // timing: only the relay sets the event; 5 s is far past the timer, and a lost wake waits
+    // forever.
+    // SAFETY: as above.
+    if (unsafe { WaitForSingleObject(ev, 5000) } === WAIT_TIMEOUT) {
+      return "no wake";
+    }
+    ForeignLoop.runReady();
+    turns++;
+  }
+  return `the timer set by the loop fired: ${turns > 2}`;
+}
+
+async function main() {
+  // SAFETY: no security attributes and no name; the event stays open for the program's life.
+  const ev = unsafe { CreateEventW(null, 0, 0, null) }!;
+  // SAFETY: a NUL-terminated name; kernel32 is loaded in every process.
+  const kernel32 = unsafe { GetModuleHandleA(new CString("kernel32.dll")) };
+  // SAFETY: as above.
+  const setEvent = unsafe { GetProcAddress(kernel32, new CString("SetEvent")) }!;
+  // `SetEvent` takes one pointer-sized handle: a `void fn(void *)` to the caller on x64 and
+  // arm64 (its result is ignored).
+  console.log(await ForeignLoop.run(() => runLoop(ev), ForeignLoopWake.callback(setEvent, ev)));
+}

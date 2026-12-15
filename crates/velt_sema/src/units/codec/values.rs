@@ -148,7 +148,14 @@ impl Codec for String {
     }
     fn dec(r: &mut Reader) -> Self {
         let n = r.len();
-        match std::str::from_utf8(r.take(n)) {
+        let bytes = r.take(n);
+        // Most of a unit's strings are short ASCII names: told so without the UTF-8 check's
+        // call (std's unit decodes tens of thousands).
+        if bytes.is_ascii() {
+            // SAFETY: ASCII bytes are valid UTF-8.
+            return unsafe { std::str::from_utf8_unchecked(bytes) }.to_owned();
+        }
+        match std::str::from_utf8(bytes) {
             Ok(s) => s.to_string(),
             Err(_) => {
                 r.fail();

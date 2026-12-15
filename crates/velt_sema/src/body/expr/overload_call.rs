@@ -33,7 +33,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         let d = self.body_def?;
-        let src = self.cx.fn_info(d).source?;
+        let src = self.cx.fn_info(d).source.get()?;
         let name = &crate::body::defaults::fn_sig_ast(src).name.name;
         sig_of(name).is_some().then(|| name.clone())
     }
@@ -167,8 +167,7 @@ impl FnCx<'_, '_> {
             let mark = crate::body::recheck::Mark::here(self.cx);
             let frames = self.trial_frames();
             let diags = self.cx.diags.len();
-            let fits =
-                value(self, k).is_some() && !self.cx.diags[diags..].iter().any(|d| d.is_error());
+            let fits = value(self, k).is_some() && !mark.own_errors(self.cx);
             mark.rollback(self.cx);
             self.cx.diags.truncate(diags);
             self.restore_trial_frames(frames);

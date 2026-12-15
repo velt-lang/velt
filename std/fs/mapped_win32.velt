@@ -9,7 +9,7 @@
 import { Ptr } from "velt/ffi/ptr";
 import { letGo, MapOptions, Mapping, newOwner, outsideFile, partOf } from "velt/fs/mapped_part";
 import { winError, winPath } from "velt/fs/whole/win_path";
-import { addressArrayOwned, fnAddress } from "velt/lang/intrinsics";
+import { addressArrayOwned, addressLoad, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
 import { errnoOfWin32 } from "velt/os/win_error";
 
 /** C's `SECURITY_ATTRIBUTES`: never passed. */
@@ -26,7 +26,9 @@ declare c("c") function CreateFileW(
 ): Ptr<void> | null;
 declare c("c") function GetFileAttributesW(name: readonly u16[]): u32;
 declare c("c") function GetFileType(handle: Ptr<void>): u32;
-declare c("c") function GetFileSizeEx(handle: Ptr<void>, size: i64[]): i32;
+/** Win32's `LARGE_INTEGER` (8 bytes), which `GetFileSizeEx` writes. */
+declare c type LARGE_INTEGER;
+declare c("c") function GetFileSizeEx(handle: Ptr<void>, size: Ptr<LARGE_INTEGER> | null): i32;
 declare c("c") function CreateFileMappingW(
   file: Ptr<void>,
   security: Ptr<_SECURITY_ATTRIBUTES> | null,
@@ -115,14 +117,20 @@ export function mapFile(path: string, options: MapOptions | undefined): Mapping 
     close(file);
     throw winError(EINVAL, "mmap", path);
   }
-  const sized: i64[] = [0];
+  const sized = rawAlloc(8);
   // SAFETY: `sized` holds the 8 bytes the call writes.
-  if (unsafe { GetFileSizeEx(file, sized) } === 0) {
+  const ok = unsafe { GetFileSizeEx(file, Ptr.orNull<LARGE_INTEGER>(sized)) } !== 0;
+  // SAFETY: written by the call when it succeeded, and read only then.
+  const size = ok ? (unsafe { addressLoad<i64>(sized) } as number) : 0;
+  // SAFETY: from `rawAlloc` of this size, freed once.
+  unsafe {
+    rawFree(sized, 8);
+  }
+  if (!ok) {
     const code = lastWin32();
     close(file);
     throw winError(errnoOfWin32(code), "fstat", path);
   }
-  const size = sized[0] as number;
   const part = partOf(size, options);
   if (part == null) {
     close(file);

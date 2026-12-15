@@ -138,6 +138,8 @@ pub(crate) fn run(cx: &mut Ctx) {
                     bind(cx, inst);
                 }
             }
+            // By units, std's glue the bound instances reach is checked for the program now.
+            crate::units::glue::after_generated(cx);
             // Without a generator and nothing waiting, what the checked code demands is the
             // final check's (`super::instances`): nothing here can use it.
             if pending.is_empty() && cx.gen.generate.is_none() {

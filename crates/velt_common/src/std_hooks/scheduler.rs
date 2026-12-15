@@ -1,18 +1,5 @@
-//! Which executor lowering calls (#2649): the executor in Velt (std/lang/hooks/sched.velt) on every
-//! native target since the switch; a wasm target keeps `velt_rt_wasm`'s (lowering's `std_sched`).
-
-/// The environment variable that selected the executor in Velt at compile time before the
-/// switch (`VELT_SCHEDULER=std`, #2649 step 3.1). The compiler no longer reads it: it is accepted
-/// and ignored, and the runtime doesn't read it either.
-pub const SCHEDULER_ENV: &str = "VELT_SCHEDULER";
-
-/// Is the executor in Velt the program's (on a native target)? Always, since the switch (#2649):
-/// sema checks std/lang/hooks/sched for live code that runs on it and lowering calls its hooks
-/// (`sched_block_on`, `sched_spawn`, `sched_yield`, `sched_finish`) in place of the runtime's
-/// executor. Kept for its callers until #2649 D3 removes it.
-pub fn std_scheduler() -> bool {
-    true
-}
+//! The externs whose jobs the executor in Velt (std/lang/hooks/sched.velt, #2649) does: it runs
+//! every program's tasks, natively and on WebAssembly (#3905).
 
 /// The externs std declares whose jobs the executor in Velt does (lowering calls its hooks in
 /// their place, velt_vir `lower/sched.rs`): the prelude's microtasks (std/prelude/promise.velt),

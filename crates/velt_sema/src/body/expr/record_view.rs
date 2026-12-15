@@ -102,7 +102,7 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 let m = self.cx.record_view_member(view, &name.name)?;
-                let h = self.prop_value(name, value, Some(m));
+                let h = self.prop_value(name, value, Some(m), true);
                 let errors = self.cx.diags.len();
                 let h = self.coerce(h, m);
                 if self.cx.diags.len() != errors {

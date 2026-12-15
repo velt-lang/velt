@@ -67,12 +67,9 @@ impl FnLower<'_, '_> {
     /// Before std's table of a function's properties is reached: a declared function's
     /// are module state, so the module lock comes first, as for an access of module state
     /// (std/lang/hooks/sched_module.velt `touch`; the table's own lock is taken after it). Which
-    /// function it is is known only at run time, so any function's properties take it. On
-    /// WebAssembly, one thread, nothing.
+    /// function it is is known only at run time, so any function's properties take it.
     fn fn_props_touch(&mut self) {
-        if self.std_sched() {
-            self.module_lock(super::module_state::Access::Touch, vec![], None);
-        }
+        self.module_lock(super::module_state::Access::Touch, vec![], None);
     }
 
     /// The identity of the function value an `any`'s data pointer `data` stands for: its

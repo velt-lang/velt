@@ -41,7 +41,7 @@ pub(super) fn resolve_def_sigs(cx: &mut Ctx, items: &ItemDefs) {
     for d in defs {
         match &cx.info[d.0 as usize] {
             DefInfo::Fn(f) => {
-                let (module, source) = (f.module, f.source);
+                let (module, source) = (f.module, f.source.get());
                 let sig = match source {
                     Some(FnSource::Decl(decl)) => &decl.sig,
                     _ => extern_sig(cx, d, module),
@@ -92,6 +92,13 @@ pub(super) fn written_readonly(t: &ast::TypeExpr) -> bool {
 }
 
 pub(crate) fn extern_sig<'m>(cx: &Ctx<'m>, d: DefId, module: usize) -> &'m ast::FnSig {
+    // Its own when it has one: an async C function's import is declared by sema
+    // (`super::c_async`), not by an item of the module.
+    if let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] {
+        if let Some(s) = f.extern_sig {
+            return s;
+        }
+    }
     let span = cx.def_spans[d.0 as usize];
     cx.modules[module]
         .ast
@@ -302,7 +309,7 @@ fn infers_ret(cx: &Ctx, d: DefId) -> bool {
     let key = f.name.rsplit('.').next().unwrap_or_default();
     matches!(f.kind, FnKind::Free | FnKind::Method | FnKind::Static)
         && !is_setter_key(key)
-        && super::ret_infer::returns_value(f.source)
+        && super::ret_infer::returns_value(f.source.get())
 }
 
 /// The result and error type of a function whose promise carries its errors (an async function,
@@ -411,7 +418,7 @@ struct Owner<'a> {
 fn adt_methods(cx: &mut Ctx, d: DefId) {
     let a = cx.adt(d).expect("ICE: adt");
     let (decl, module, qual, generics) = (
-        a.decl.expect("ICE: adt decl"),
+        a.decl.get().expect("ICE: adt decl"),
         a.module,
         a.qual_name.clone(),
         a.generics.clone(),
@@ -572,7 +579,7 @@ fn ctor_def<'m>(cx: &mut Ctx<'m>, o: &Owner, c: &'m ast::FnDecl) -> DefId {
 fn iface_methods(cx: &mut Ctx, d: DefId) {
     let i = cx.iface(d).expect("ICE: iface");
     let (decl, module, qual, generics) = (
-        i.decl.expect("ICE: iface decl"),
+        i.decl.get().expect("ICE: iface decl"),
         i.module,
         i.qual_name.clone(),
         i.generics.clone(),
@@ -606,13 +613,10 @@ fn iface_methods(cx: &mut Ctx, d: DefId) {
                 gp.name.span,
             );
         }
-        // No promise sites in a generic interface method's parameters: what a call stores there
-        // would not reach the implementations' own parameter types, which a generic method of
-        // an object literal does not compare (`throws::promise_sites`).
-        let off = !m.sig.generics.is_empty() || cx.fn_sites.async_ret;
-        let outer = std::mem::replace(&mut cx.fn_sites.async_ret, off);
+        // A generic method's parameters have promise sites too: an object literal's generic
+        // method that writes its own parameter types takes what is stored into these
+        // (`throws::written_params`).
         let ps = params(cx, &m.sig.params, &env);
-        cx.fn_sites.async_ret = outer;
         // Where its result is written, for the site there (`throws::promise_sites`).
         if let Some(t) = &m.sig.ret {
             cx.note_written_type(name.span, t.span);

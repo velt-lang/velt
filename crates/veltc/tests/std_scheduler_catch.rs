@@ -18,12 +18,12 @@ fn manifest() -> &'static Path {
 
 /// Where the executor in Velt catches: generated code catches with the Itanium unwinder (macOS
 /// and Linux; Windows' structured exceptions are not built yet, so a panic under `catchPanic`
-/// ends a `VELT_SCHEDULER=std` program there: decision 3 on #2649).
+/// ends a program there: decision 3 on #2649).
 fn catches_here() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
-/// `file` built with `VELT_SCHEDULER=std` (from its folder, so a golden finds its packages) into
+/// `file` built (from its folder, so a golden finds its packages) into
 /// `exe`.
 fn build_std(file: &Path, exe: &Path) {
     let o = command(env!("CARGO_BIN_EXE_velt"))
@@ -32,7 +32,6 @@ fn build_std(file: &Path, exe: &Path) {
         .arg("-o")
         .arg(exe)
         .current_dir(file.parent().unwrap())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -59,7 +58,6 @@ fn run_rescue(
     let mut c = command(exe);
     c.current_dir(dir)
         .env("VELT_THREADS", threads)
-        .env_remove("VELT_SCHEDULER")
         .env_remove("VELT_RESCUE");
     if let Some(r) = rescue {
         c.env("VELT_RESCUE", r);
@@ -436,7 +434,6 @@ fn a_panicked_promise_or_task_through_a_shared_promise_ends_or_raises_as_with_th
             let mut c = command(&exe);
             c.current_dir(dir.path())
                 .env("VELT_THREADS", threads)
-                .env_remove("VELT_SCHEDULER")
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
             let child = c.spawn().unwrap();
@@ -773,7 +770,7 @@ fn a_promise_started_under_a_catch_panics_alone() {
         assert_eq!(
             (code, out.as_str()),
             (0, want),
-            "VELT_SCHEDULER=std, {threads} workers; stderr: {err}"
+            "{threads} workers; stderr: {err}"
         );
         assert_eq!(err.matches("panic: first ").count(), 30, "stderr: {err}");
     }

@@ -15,6 +15,7 @@
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
+use velt_common::Diagnostic;
 
 /// Lengths of the lists that checking a body appends to.
 #[derive(Clone, Copy)]
@@ -23,7 +24,7 @@ pub(crate) struct Lens {
     throw_checks: usize,
     fresh_checks: usize,
     fn_hiding: usize,
-    object_copies: [usize; 8],
+    object_copies: [usize; 9],
     fn_values: usize,
     part_sites: usize,
     write_sites: usize,
@@ -138,6 +139,29 @@ impl Mark {
 
     pub(crate) fn lens(&self) -> Lens {
         self.lens
+    }
+
+    /// The diagnostics the check since the mark (inside a body, [`Self::here`]) reported itself.
+    /// Those of the bodies it checked on demand meanwhile (their segments in the body's frame)
+    /// are theirs: a trial doesn't fail for them, and the rollback unchecks those bodies, whose
+    /// next check reports them again (#4945).
+    pub(crate) fn own_diags<'a>(&self, cx: &'a Ctx) -> impl Iterator<Item = &'a Diagnostic> {
+        let others = cx.rechecks.last().map_or(&[][..], |f| {
+            f.segments.get(self.segments..).unwrap_or_default()
+        });
+        (cx.diags.iter().enumerate().skip(self.lens.diags))
+            .filter(move |(i, _)| !others.iter().any(|(s, e)| (s.diags..e.diags).contains(i)))
+            .map(|(_, d)| d)
+    }
+
+    /// Did the check since the mark report a diagnostic of its own ([`Self::own_diags`])?
+    pub(crate) fn own_failed(&self, cx: &Ctx) -> bool {
+        self.own_diags(cx).next().is_some()
+    }
+
+    /// Did the check since the mark report an error of its own ([`Self::own_diags`])?
+    pub(crate) fn own_errors(&self, cx: &Ctx) -> bool {
+        self.own_diags(cx).any(|d| d.is_error())
     }
 
     /// Undoes everything checked since the mark: what was added is dropped (closures created
@@ -350,6 +374,29 @@ pub(crate) fn reuse_closure(cx: &mut Ctx, name: &str) -> Option<DefId> {
     }
 }
 
+/// The closures `old` that an earlier check of a body made, which is checked again from the start
+/// (`units::glue`): its next check creates them again in the same definitions, under the same
+/// names, as the check after a rollback does ([`renumber`]).
+pub(crate) fn reuse_closures(cx: &mut Ctx, old: &[DefId]) {
+    renumber(cx, old, &[]);
+}
+
+/// After the check [`reuse_closures`] prepared: the closures of `old` it did not make again,
+/// which nothing references now (as [`drop_orphan`] leaves them). Whether each was made again.
+pub(crate) fn drop_unmade_closures(cx: &mut Ctx, old: &[DefId]) -> Vec<bool> {
+    old.iter()
+        .map(|&c| {
+            let name = cx.fn_info(c).name.clone();
+            if cx.dropped_closures.get(&name) != Some(&c) {
+                return true;
+            }
+            cx.dropped_closures.remove(&name);
+            drop_orphan(cx, c);
+            false
+        })
+        .collect()
+}
+
 /// The closures `dropped` of a rolled-back check are numbered again from where they started,
 /// and kept by name for the check that creates them again (`reuse_closure`): a closure's
 /// name doesn't depend on what was tried, or which program reached its function first
@@ -500,6 +547,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut c.record_writes, &copies(5));
     drop_own(&mut c.view_casts, &copies(6));
     drop_own(&mut c.frozen, &copies(7));
+    drop_own(&mut c.defines, &copies(8));
     drop_own(&mut cx.fn_values, &own(&|l| l.fn_values));
     drop_own(&mut cx.iface_writes.part_sites, &own(&|l| l.part_sites));
     drop_own(&mut cx.iface_writes.write_sites, &own(&|l| l.write_sites));
@@ -532,7 +580,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     renumber(cx, &own_closures, &kept);
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
-    let place = |d: DefId| match cx.fn_info(d).source {
+    let place = |d: DefId| match cx.fn_info(d).source.get() {
         Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
         _ => cx.fn_info(d).span,
     };
@@ -579,7 +627,7 @@ mod tests {
             throw_checks: 0,
             fresh_checks: 0,
             fn_hiding: 0,
-            object_copies: [0; 8],
+            object_copies: [0; 9],
             fn_values: 0,
             part_sites: 0,
             write_sites: 0,

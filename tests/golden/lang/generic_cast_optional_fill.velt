@@ -1,0 +1,23 @@
+// Casts in generic code to an intersection with optional members the value's own type lacks
+// (#4947), in a program that reads no member of an `any` (so its `any` tables have no member
+// slots): the target is built from the value's members, read through its own type, and the
+// lacking ones are absent, as Node leaves them `undefined`. A class's object:
+// generic_cast_optional_class.velt.
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+type Tagged = { tag?: string };
+const r = both({ n: 1 }, {} as Tagged);
+console.log(r.n, r.tag);
+
+// Nested: the member the value has is converted as `AnyTo` converts it.
+type Opts = { size?: number; label?: string };
+const s = both({ inner: { x: 2 }, label: "s" }, {} as Opts);
+console.log(s.inner.x, s.label, s.size);
+
+// The same instantiation from two calls.
+function tagged<T extends object>(v: T): T & Tagged {
+  return both(v, {} as Tagged);
+}
+console.log(tagged({ n: 4 }).tag, tagged({ n: 5 }).n);

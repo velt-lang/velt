@@ -63,7 +63,7 @@ impl FnCx<'_, '_> {
         // A C function's array of other numbers takes `xs.subarray(…)` of its own type too.
         let elem = self.cx.ty.array_elem(pty);
         let numbers = !bytes
-            && self.c_args
+            && self.c_args != super::CCall::No
             && elem.is_some_and(|t| self.cx.ty.is_int(t) || self.cx.ty.is_float(t));
         if !bytes && !numbers {
             return None;
@@ -141,7 +141,7 @@ impl FnCx<'_, '_> {
         if self.is_readonly_source(h, 0) {
             self.cx.error(
                 Diagnostic::error(
-                    match self.c_args {
+                    match self.c_args != super::CCall::No {
                         true => "a read-only array cannot be passed for a buffer the C function writes",
                         false => "a read-only array cannot be passed for a buffer the host function writes",
                     },
@@ -174,7 +174,7 @@ impl FnCx<'_, '_> {
             H::Call {
                 callee: hir::Callee::Def(d, _),
                 ..
-            } => match self.cx.try_fn(*d).and_then(|f| f.source) {
+            } => match self.cx.try_fn(*d).and_then(|f| f.source.get()) {
                 Some(crate::defs::FnSource::Decl(f)) => {
                     (f.sig.ret.as_ref()).is_some_and(|t| self.is_readonly_written(t, 0))
                 }
@@ -204,6 +204,7 @@ impl FnCx<'_, '_> {
             };
             if let Some(f) = a
                 .decl
+                .get()
                 .and_then(|x| x.fields.iter().find(|f| f.name.name == name))
             {
                 return self.is_readonly_written(&f.ty, 0);

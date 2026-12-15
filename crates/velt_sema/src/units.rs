@@ -49,7 +49,7 @@ pub struct Summaries {
     pub(crate) json_needs: crate::json::JsonNeeds,
     /// What each body and initializer of the unit does with module state
     /// (`module_state::check_locked_access`).
-    pub(crate) state_facts: crate::module_state::StateFacts,
+    pub(crate) state_facts: codec::lazy_value::LazyValue<crate::module_state::StateFacts>,
     /// The modules each module of the unit names in its code (`crate::linked`).
     pub(crate) module_edges: crate::linked::ModuleEdges,
     /// The unit's functions that hand a parameter to a channel, with those parameters
@@ -60,9 +60,9 @@ pub struct Summaries {
     /// What the `try`s with a `catch` in each of the unit's functions throw: the program may
     /// make it more (`throws::std_callers`), and the function is then checked again ([`glue`]).
     pub(crate) caught: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
-    /// The unit's functions whose bodies are checked as they are because a program may have
-    /// `Proxy`, as std's stage has it: checked again for a program that doesn't load it
-    /// ([`glue`]).
+    /// The unit's functions whose bodies asked whether the program has `Proxy`: std's stage
+    /// checks most as a program that doesn't load it has them (`FnCx::uses_proxy`), and a
+    /// program whose answer differs checks them again ([`glue`]).
     pub(crate) proxy_bodies: rustc_hash::FxHashSet<crate::hir::DefId>,
     /// The unit's code that reads, calls or writes a member of an `any` (`AnyDefs::members`,
     /// `lazy_std`'s walk).
@@ -83,6 +83,11 @@ pub struct Summaries {
     /// writes and looks, as a whole-program check does, and std's JSON needs number its looks
     /// (`Seen::Dynamic`) among them. Moved into the unit's `object_copies` when it is finished.
     pub(crate) copies: crate::object_copies::Copies,
+    /// The span of each std function's body, and how many of each list of `copies` std's check
+    /// left: the app's check drops what std recorded in the bodies it doesn't reach
+    /// (`object_copies::units_reached`).
+    pub(crate) body_spans: Vec<(crate::hir::DefId, velt_common::Span)>,
+    pub(crate) copies_lens: Vec<u32>,
     /// std's method calls whose trailing arguments take the callee's default (left out, or
     /// `undefined` written for them), by the call's span: the number of arguments written
     /// (`std_calls`, #3789).
@@ -119,6 +124,18 @@ pub struct Summaries {
     /// program loads, whatever code it reaches (`lazy_std`'s walk of a check by units). Which of
     /// them the program initializes, and when, is its own check's (`module_state::order`).
     pub(crate) slots: Vec<crate::hir::DefId>,
+    /// Whether the unit declares a generated function (`Ctx::has_generated_fns`, which then needs
+    /// not read every one of its definitions).
+    pub(crate) generated_fns: bool,
+    /// The unit's host functions (declared with `@host`), for the app's check that each is
+    /// declared with the same types everywhere (`collect::host_sig::same_imports`).
+    pub(crate) host_fns: Vec<crate::hir::DefId>,
+    /// The unit's closures (`ownership::exclusive::runs_code`, which reads them without reading
+    /// every definition).
+    pub(crate) closures: Vec<crate::hir::DefId>,
+    /// The unit's `private` methods, sorted (`any::dyn_members`, which leaves std's out of a
+    /// class's `any` table without reading each method's record).
+    pub(crate) private_fns: Vec<crate::hir::DefId>,
 }
 
 /// The code of a unit that uses something a program pays for when its own code, or std code it
@@ -177,8 +194,9 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
-        declared_modes, declared_now, trap_sites, copies, left_out_calls, left_out_general, raised,
+        declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
+        generated_fns, host_fns, closures, private_fns,
     }
     Users { fns, outside, }
 }
@@ -281,17 +299,77 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.trap_sites = cx.std_trap_sites();
     // What std's stage found of the program's own code (none of it) is asked again by the app's.
     cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
+    cx.unit_sums.copies_lens = crate::object_copies::units_reached::lens(&cx.object_copies);
+    cx.unit_sums.body_spans = crate::object_copies::units_reached::body_spans(cx);
     cx.object_copies.makes_proxies = None;
     cx.object_copies.trap_proxies = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
     cx.unit_sums.slots = slots(cx);
+    // Its declared functions and constants as `finalize::build_defs` makes them, which depends
+    // on their records alone: built here, the app's stage reads none of the records.
+    for i in 0..cx.info.len() {
+        let fixed = matches!(
+            cx.info[i],
+            crate::defs::DefInfo::Fn(_) | crate::defs::DefInfo::Global(_)
+        );
+        if fixed && cx.defs[i].is_none() {
+            cx.defs[i] = crate::finalize::fixed_def(cx, i);
+        }
+        // Its functions with bodies take their error types as `build_defs` gives them: the
+        // app's stage builds none of std's definitions again but the program's glue.
+        if matches!(cx.defs[i], Some(crate::hir::Def::Fn(_))) {
+            crate::finalize::finish_fn(cx, i);
+        }
+    }
+    // Their stubs, with the error types so finished.
+    cx.std_stubs = std_stubs(cx);
+    cx.unit_sums.host_fns = (0..cx.info.len())
+        .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
+        .map(|i| crate::hir::DefId(i as u32))
+        .collect();
+    cx.unit_sums.closures = (0..cx.info.len())
+        .filter(|&i| {
+            matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.kind == crate::defs::FnKind::Closure)
+        })
+        .map(|i| crate::hir::DefId(i as u32))
+        .collect();
+    cx.unit_sums.private_fns = (0..cx.info.len())
+        .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.is_private))
+        .map(|i| crate::hir::DefId(i as u32))
+        .collect();
+    cx.unit_sums.generated_fns =
+        (cx.info.iter()).any(|d| matches!(d, crate::defs::DefInfo::Fn(f) if f.generator.is_some()));
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     codec::unit::clear_memos(cx);
     cx.freeze_defs();
     cx.unit_base = cx.defs.len() as u32;
+}
+
+/// The stubs of std's functions with a body ([`Ctx::std_stubs`]), with the throws std's check
+/// gave each.
+fn std_stubs(cx: &Ctx) -> crate::ctx::DefTable<Option<crate::hir::Def>> {
+    use crate::hir::Def;
+    (0..cx.info.len())
+        .map(|i| {
+            let d = crate::hir::DefId(i as u32);
+            let crate::defs::DefInfo::Fn(f) = &cx.info[i] else {
+                return None;
+            };
+            let Some(Def::Fn(checked)) = cx.defs[i].as_ref().filter(|_| f.source.is_some()) else {
+                return None;
+            };
+            let mut stub = crate::body::lazy_std::fn_stub(cx, d);
+            if let Def::Fn(s) = &mut stub {
+                s.throws = checked.throws;
+                s.ret = checked.ret;
+            }
+            Some(stub)
+        })
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// A check by units that std's unit can't serve: one with std's unreached modules as stubs

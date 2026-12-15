@@ -105,7 +105,7 @@
 //! * `f$drop(state: ptr)`: sets the cancel bit and runs the poll function, whose cancel blocks
 //!   drop the pending child and every live value (never `finally` code, never the result).
 //! * `f(args…) -> ptr` with the ordinary calling convention: the promise *value*, i.e. the
-//!   initial state boxed with `velt_rt_fut_box` (for async closures: the closure's `code`). A
+//!   initial state boxed by the executor's `schedBox` (for async closures: the closure's `code`). A
 //!   throwing `f`'s value is wrapped so `+16` holds `T`; an `Err` there is an uncaught error.
 //!
 //! The state struct is `[result @0] tag: u32 @field 0, then the VIR locals that survive a
@@ -114,12 +114,12 @@
 //! fit). `await` of a direct call to a compiled async function embeds the child's state in
 //! the parent's (no allocation); other promises (rt leaf futures, join handles, boxed
 //! promises) are polled through their header (`f->poll(f, cx)`, inline). `spawn` of a direct
-//! call or an async closure literal copies its initial state into the task (`velt_rt_spawn`).
+//! call or an async closure literal copies its initial state into the task (`schedSpawn`).
 //! `await Promise.all([…])` of an array literal polls its children in place (done flags in the
-//! state); any other `Promise.all(ps)` wraps `velt_rt_all[_with_drop]` in a small compiled
+//! state); any other `Promise.all(ps)` wraps the executor's join (`schedAll`) in a small compiled
 //! future whose result is the `T[]`. Each call of an async closure clones its owned captures
 //! into the new state.
-//! `async main`: `velt_main` builds the state on its stack and calls `velt_rt_block_on`.
+//! `async main`: `velt_main` builds the state on its stack and calls `schedBlockOn`.
 //!
 //! # Source locations (`lower_with`)
 //! With a source map, every VIR statement and terminator records the location of the HIR
@@ -239,6 +239,8 @@ pub fn compiler_symbol(symbol: &str) -> bool {
 pub mod mangle;
 pub mod math;
 pub mod parallel;
+mod refusing;
+pub use refusing::{refusing, Refusal};
 pub mod simd;
 pub mod start_up;
 pub mod tls;

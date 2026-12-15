@@ -172,3 +172,17 @@ fn a_cold_check_by_units_loads_the_program_once() {
     assert!(said.contains("checked whole-program"), "{said}");
     assert_eq!(n, 2, "{said}");
 }
+
+/// The whole-program check of a check by units that no unit on disk serves loads the program
+/// again, which reports again what the first load did: a warning of the parse (`main` never
+/// called in a file with top-level statements) is reported once, not once per load.
+#[test]
+fn a_check_no_unit_serves_reports_its_load_s_warnings_once() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let src = "console.log(\"a\");\nfunction main() {}\n";
+    let (passed, said) = check(dir.path(), &disk, src, false);
+    assert!(passed, "{said}");
+    assert!(said.contains("checked whole-program"), "{said}");
+    assert_eq!(said.matches("is never called").count(), 1, "{said}");
+}

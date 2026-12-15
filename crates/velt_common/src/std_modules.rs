@@ -120,6 +120,7 @@ table! {
     lang_hooks_exit => "lang/hooks/exit",
     lang_hooks_iter => "lang/hooks/iter",
     lang_hooks_json => "lang/hooks/json",
+    lang_hooks_json_fault => "lang/hooks/json_fault",
     lang_hooks_json_replace => "lang/hooks/json_replace",
     lang_hooks_locale_case => "lang/hooks/locale_case",
     lang_hooks_locale_compare => "lang/hooks/locale_compare",
@@ -251,6 +252,11 @@ table! {
     ffi_ptr => "ffi/ptr",
     ffi_c_function => "ffi/c_function",
     ffi_native_callback => "ffi/native_callback",
+    /// `NativeHandle<T>` and `HandleClosed` (#2187 step 6).
+    ffi_native_handle => "ffi/native_handle",
+    ffi_handle_closed => "ffi/handle_closed",
+    /// `declare c async`: a C call on its library's pool (#2187 step 6).
+    ffi_native_call => "ffi/native_call",
     ffi_callback_context => "ffi/callback_context",
     ffi_c_str => "ffi/c_str",
     ffi_callback_slots => "ffi/callback_slots",
@@ -260,6 +266,10 @@ table! {
     ffi_ref => "ffi/ref",
     ffi_export => "ffi/export",
     ffi_c_var_args => "ffi/c_var_args",
+    ffi_pinned_buffer => "ffi/pinned_buffer",
+    ffi_lease => "ffi/lease",
+    ffi_readonly_lease => "ffi/readonly_lease",
+    ffi_owned_lease => "ffi/owned_lease",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",

@@ -17,6 +17,8 @@
 mod codec;
 mod rounds;
 mod site_match;
+#[cfg(test)]
+mod untyped_let_tests;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -182,7 +184,7 @@ pub(crate) struct FnSites {
     pub(crate) tdz_thrown: FxHashSet<Span>,
     /// The late `const` (by name span) each read of `tdz_thrown` (by span) is of: what a
     /// function's errors take a `ReferenceError` from (`Ctx::tdz_decls_of`).
-    pub(crate) tdz_reads: FxHashMap<Span, Span>,
+    pub(crate) tdz_reads: crate::units::codec::lazy_map::LazyMap<Span, Span>,
     /// `ReferenceError`, when this check stopped reads of more late `const`s: the next check
     /// infers its sets without what those reads threw (`throws::tdz_stops`).
     pub(super) tdz_strip: Option<DefId>,
@@ -208,7 +210,7 @@ pub(crate) struct FnSites {
     /// The same for a call through a value read from a known site.
     pub(super) indirect_sites: FxHashMap<Span, Option<TyId>>,
     /// The written type of each parameter and field, by the span of its name.
-    pub(super) written: FxHashMap<Span, Span>,
+    pub(super) written: crate::units::codec::lazy_map::LazyMap<Span, Span>,
     /// The site the value being checked is stored into (an argument's parameter, a variable's
     /// or a field's type): what a closure created there throws goes into that site only.
     pub target: Option<Span>,
@@ -242,7 +244,7 @@ pub(crate) struct FnSites {
     /// Where the body of a type alias is written, by the span of a use of the alias (`const r:
     /// Pages` with `type Pages = Record<string, Promise<string>>`): that use's sites are in the
     /// body (`Ctx::site_in`).
-    pub alias_written: FxHashMap<Span, Span>,
+    pub alias_written: crate::units::codec::lazy_map::LazyMap<Span, Span>,
     /// Async closures checked for a function type with a promise member in its result: the
     /// argument's span and the closure's (`promise_sites`).
     pub async_args: Vec<(Span, Span)>,
@@ -251,7 +253,7 @@ pub(crate) struct FnSites {
     pub closure_return: Option<Span>,
     pub closure_rejects: Vec<(Span, TyId)>,
     /// The site each closure (by its span) was created for.
-    pub(super) closure_sites: FxHashMap<Span, Span>,
+    pub(super) closure_sites: crate::units::codec::lazy_map::LazyMap<Span, Span>,
     /// The site each closure was created for by the variable of the function type it was
     /// checked against: exact where spans are shared (a signature's adapters, #3033).
     pub(super) closure_defs: FxHashMap<DefId, Span>,
@@ -456,19 +458,33 @@ impl Ctx<'_> {
     /// initializer's type `t`: a function type is a site too (it may be assigned a closure that
     /// throws), as if written there.
     pub(crate) fn untyped_let_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
+        // A promise or nothing (`let p = cache.get(k)`, a `Promise<T> | undefined`): the promise
+        // is the site, as in a `Promise<T> | undefined` written there.
+        if let TyKind::Option(inner, n) = *self.ty.kind(t) {
+            if matches!(self.ty.kind(inner), TyKind::Promise(..)) {
+                let site = self.untyped_let_site(inner, span, module);
+                return match site == inner {
+                    true => t,
+                    false => self.ty.intern(TyKind::Option(site, n)),
+                };
+            }
+        }
         // A promise that can't reject: it rejects with what the promises assigned to it later
         // reject with (`let p = plain(1); p = f(2)`), as a `Promise<T>` written there would.
+        // One that rejects already (`let p = cache.get(k)` of a site holding errors) rejects with
+        // those and what the promises assigned to it reject with.
         if let TyKind::Promise(v, e) = *self.ty.kind(t) {
-            if e != self.ty.never {
-                return t;
-            }
-            return match self.site_error(span, module) {
-                Some(err) => self.ty.promise_rejecting(v, err),
-                None => {
-                    self.record_fn_site(span, module, t);
-                    t
+            // The site in every check, as a written one is (`promise_site`): what is assigned
+            // in a later check still reaches it.
+            let s = match self.site_error(span, module) {
+                Some(err) => {
+                    let all = self.join_errors(Some(e), Some(err)).unwrap_or(err);
+                    self.ty.promise_rejecting(v, all)
                 }
+                None => t,
             };
+            self.record_fn_site(span, module, s);
+            return s;
         }
         let TyKind::FnPtr {
             params,

@@ -122,8 +122,8 @@ pub(crate) fn inherit_from(cx: &mut Ctx, d: DefId, p: &Bound, keep: &dyn Fn(&str
 
 fn inherit_field(cx: &mut Ctx, d: DefId, f: FieldInfo, pname: &str) {
     let i = cx.iface(d).expect("ICE: iface");
-    let synthesized = i.decl.is_none();
-    let own = i.decl.map_or(0, |decl| decl.fields.len());
+    let synthesized = i.decl.get().is_none();
+    let own = i.decl.get().map_or(0, |decl| decl.fields.len());
     let at = i.fields.iter().position(|g| g.name == f.name);
     let found = at.map(|k| (k < own, i.fields[k].ty, i.fields[k].span));
     match found {

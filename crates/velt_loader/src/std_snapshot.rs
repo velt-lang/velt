@@ -40,6 +40,7 @@
 use std::cell::RefCell;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use velt_build_cache::{Key, KeyHasher};
 use velt_common::FileId;
@@ -90,7 +91,10 @@ mod tests;
 #[path = "std_snapshot_unchanged.rs"]
 mod unchanged;
 
-use index::{open_index, put_bytes, read_at, ShippedId, Source};
+#[path = "std_snapshot_deferred.rs"]
+mod deferred;
+
+use index::{open_index, put_bytes, ShippedId, Source};
 
 /// The cache's kind for the snapshot's own directory.
 const KIND: &str = "std-snapshot";
@@ -163,7 +167,7 @@ pub(crate) struct StdSnapshot {
     real_root: PathBuf,
     /// The snapshot file, and the file opened for reading (`None`: no snapshot yet).
     path: PathBuf,
-    file: Option<File>,
+    file: Option<Arc<File>>,
     file_size: u64,
     compiler: Key,
     entries: HashMap<String, Entry>,
@@ -179,7 +183,7 @@ pub(crate) struct StdSnapshot {
     /// resolved it ([`Self::note_key`]).
     confirmed: RefCell<HashMap<String, Confirmed>>,
     /// The toolchain's snapshot file and its size, when it has one for this compiler.
-    shipped: Option<(File, u64)>,
+    shipped: Option<(Arc<File>, u64)>,
     /// What says which toolchain snapshot that is ([`ShippedId`]): the cache's entries that
     /// point into one are served only from that one.
     shipped_id: ShippedId,
@@ -230,7 +234,7 @@ impl StdSnapshot {
         let own = Source::Cache(snap.shipped_id);
         if let Some((file, size, _, entries)) = open_index(&snap.path, &cache.compiler, own) {
             snap.entries = entries;
-            (snap.file, snap.file_size) = (Some(file), size);
+            (snap.file, snap.file_size) = (Some(Arc::new(file)), size);
         } else {
             // A load with no snapshot of its own makes one ([`Self::save`], when dropped, with no
             // cache at hand): its directory now, in a root marked as a cache.
@@ -241,7 +245,7 @@ impl StdSnapshot {
             for (rel, entry) in entries {
                 snap.entries.entry(rel).or_insert(entry);
             }
-            snap.shipped = Some((file, size));
+            snap.shipped = Some((Arc::new(file), size));
         }
         Some(snap)
     }
@@ -355,28 +359,16 @@ impl StdSnapshot {
                 crc,
                 shipped_file,
             } => {
-                let (file, file_size) = match shipped_file {
-                    true => self.shipped.as_ref().map(|(f, n)| (f, *n))?,
-                    false => (self.file.as_ref()?, self.file_size),
-                };
+                let (file, file_size) = self.file_of(shipped_file)?;
                 // The skeleton and the source, or the source and the parse.
-                let (at, first, second, crc) = match part {
+                let pair = match part {
                     Part::Skeleton => (at, skel, src, skel_crc),
                     Part::Parse => (at.checked_add(u64::from(skel))?, src, ast, crc),
                 };
-                let end = at.checked_add(u64::from(first) + u64::from(second))?;
-                if end > file_size {
-                    return None;
-                }
-                let mut buf = vec![0u8; first as usize + second as usize];
-                read_at(file, &mut buf, at).ok()?;
-                if crc32fast::hash(&buf) != crc {
-                    return None;
-                }
-                let rest = buf.split_off(first as usize);
+                let (head, rest) = deferred::read_pair(file, file_size, pair)?;
                 let (src, bytes) = match part {
-                    Part::Skeleton => (rest, buf),
-                    Part::Parse => (buf, rest),
+                    Part::Skeleton => (rest, head),
+                    Part::Parse => (head, rest),
                 };
                 Some((String::from_utf8(src).ok()?, bytes))
             }
@@ -641,7 +633,7 @@ impl Loader<'_, '_> {
         if let Some(module) = served.and_then(|bytes| velt_syntax::decode_module(&bytes, file)) {
             return module;
         }
-        let src = &self.sm.get(file).src;
+        let src = self.sm.get(file).text();
         let (module, diags) = self.std_parser.parse(file, src, plain_ts, on_disk);
         if let Some(snap) = self
             .snapshot

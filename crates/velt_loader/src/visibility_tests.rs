@@ -266,6 +266,25 @@ fn a_package_is_user_code() {
 }
 
 #[test]
+fn the_import_the_parser_adds_for_an_async_c_function_is_not_the_users() {
+    let t = Tree::new();
+    let std = std_tree(&t);
+    t.write("std/ffi/index.velt", "export const x = 1;\n");
+    t.write(
+        "std/ffi/native_call.velt",
+        "export function nativeCall(library: string): void {}\n",
+    );
+    let main = "declare c(\"c\") async function abs(n: i32): i32;\nfunction main() {}\n";
+    assert_eq!(errors(&t, &std, main), Vec::<String>::new());
+    // Written by hand, the same import is an error, also under the parser's alias.
+    let main = "import { nativeCall } from \"velt/ffi/native_call\";\nfunction main() {}\n";
+    assert_eq!(errors(&t, &std, main).len(), 1);
+    let main = "import { nativeCall as __nativeCall } from \"velt/ffi/native_call\";\n\
+                function main() {}\n";
+    assert_eq!(errors(&t, &std, main).len(), 1);
+}
+
+#[test]
 fn the_import_the_parser_adds_for_import_meta_is_not_the_users() {
     let t = Tree::new();
     let std = std_tree(&t);

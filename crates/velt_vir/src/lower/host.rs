@@ -7,7 +7,7 @@
 //! (extern_args.rs `unavailable_diagnostics`).
 //!
 //! The call of an async host function is the import, which calls the JS function and returns the
-//! id of its promise, then the promise leaf of that id (`velt_rt_host_promise`), which yields
+//! id of its promise, then the promise leaf of that id (`schedHostPromise`), which yields
 //! std's `HostSettled<W>` (std/host/promise.velt), and the promise of std's hook awaiting it: it
 //! throws an `IoError` for a rejection and makes the value (a `HostRef` of a slot).
 

@@ -43,6 +43,7 @@ pub(crate) fn plan(
     twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>,
     cache: &mut FxHashMap<TyId, TyId>,
     defs: &crate::ctx::DefTable<Option<Def>>,
+    cands: &[usize],
     solved: &[(TyId, TyId)],
 ) -> Plan {
     let base = std::mem::take(cache);
@@ -52,11 +53,12 @@ pub(crate) fn plan(
         .filter(|(t, s)| t != s)
         .map(|(t, _)| *t)
         .collect();
-    let unions: Vec<DefId> = (defs.iter().enumerate())
+    let at = |i: usize| (i, &defs[i]);
+    let unions: Vec<DefId> = (cands.iter().map(|&i| at(i)))
         .filter(|(_, d)| matches!(d, Some(Def::Enum(e)) if e.is_union && e.generics == 0))
         .map(|(i, _)| DefId(i as u32))
         .collect();
-    let anons: Vec<DefId> = (defs.iter().enumerate())
+    let anons: Vec<DefId> = (cands.iter().map(|&i| at(i)))
         .filter(|(i, d)| {
             // Only plain shapes: nothing but their fields tells two of them apart.
             matches!(d, Some(Def::Adt(a)) if a.kind == AdtKind::Anon && a.generics == 0

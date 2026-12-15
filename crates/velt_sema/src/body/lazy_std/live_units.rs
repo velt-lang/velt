@@ -118,6 +118,17 @@ fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
                 (loaded[module], new[module], any) = (true, true, true);
             }
         }
+        // What those import, transitively, as the loader loads it: lazy std seeds the hooks and
+        // the by-name functions of those modules too (`process::stdoutWritten`, which lowering
+        // calls for every `console.log`, is in a module the prelude imports through another).
+        if !any {
+            let closure = import_closure(cx, &loaded);
+            for (m, &c) in closure.iter().enumerate().take(loaded.len()) {
+                if c && !loaded[m] {
+                    (loaded[m], new[m], any) = (true, true, true);
+                }
+            }
+        }
         if !any {
             break;
         }
@@ -295,6 +306,13 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         }
     }
     let set = walk_units_live_set(cx);
+    let base = cx.unit_base;
+    let mut std_defs: Vec<usize> = (set.iter())
+        .filter(|d| d.0 < base)
+        .map(|d| d.0 as usize)
+        .collect();
+    std_defs.sort_unstable();
+    cx.units_walked_defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));
     set
 }

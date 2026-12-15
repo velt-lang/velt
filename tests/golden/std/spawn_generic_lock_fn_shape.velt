@@ -1,0 +1,30 @@
+// check: also with VELT_THREADS=1
+// A generic closure that uses a lock not behind a `shared` may be any function value whose type
+// matches its shape with its type parameter as any type (#4915): `(xs: T[]) => number` may be a
+// `(xs: string[]) => number` (std/errors/send_unshared_lock_closure), not a `(x: string) =>
+// number`, which crosses to another task here.
+import { workerCount } from "velt/task";
+
+function counter<T>(m: Mutex<number>): (xs: T[]) => number {
+  return (xs: T[]) =>
+    m.with((n) => {
+      n += xs.length;
+      return n;
+    });
+}
+
+function pick(f: (x: string) => number): (x: string) => number {
+  return f;
+}
+
+async function run(f: (x: string) => number): Promise<number> {
+  return f("abc");
+}
+
+async function main(): Promise<void> {
+  const count = counter<string>(new Mutex(0));
+  console.log("here", count(["a", "b"]), count(["c"]));
+  const len = pick((x: string) => x.length);
+  console.log("there", await spawn(run(len), { worker: 1 % workerCount() }));
+}
+main();

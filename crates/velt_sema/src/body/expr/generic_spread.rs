@@ -94,7 +94,7 @@ impl FnCx<'_, '_> {
                 continue;
             }
             let hint = self.field_hint(&expected, &key.name);
-            let h = self.prop_value(key, value, hint);
+            let h = self.prop_value(key, value, hint, true);
             let h = match hint {
                 Some(t) => self.coerce(h, t),
                 None => h,

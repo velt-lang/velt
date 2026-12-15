@@ -373,6 +373,8 @@ impl FnCx<'_, '_> {
             // its `catch` is typed as for a call through `any` (catch_any.rs). A closure in one of
             // those functions (the `ToPrimitive` dispatch's `() => any` steps, any_prim.rs) is a
             // function of its own, which lowering faults in (velt_vir `fault_call`).
+            let json = velt_common::std_hooks::is_json_fault(&f.name);
+            self.f.json_calls += u32::from(json && !self.cx.scopes[self.module].is_std);
             self.note_any_call();
             return;
         }

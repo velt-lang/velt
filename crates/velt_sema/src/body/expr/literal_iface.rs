@@ -275,7 +275,7 @@ impl FnCx<'_, '_> {
                     };
                     let Some(ty) = h else {
                         // Reported where the literal checks it.
-                        self.prop_value(&key, v, None);
+                        self.prop_value(&key, v, None, false);
                         return None;
                     };
                     fields.push(field(&key, ty));
@@ -542,7 +542,7 @@ impl FnCx<'_, '_> {
         let saved = self.method_this.replace((e.span, dyn_ty));
         let h = self.expr(e, Some(exp), Want::Move);
         self.method_this = saved;
-        let failed = self.cx.diags.len() > diags;
+        let failed = mark.own_failed(self.cx);
         mark.rollback(self.cx);
         self.cx.diags.truncate(diags);
         self.call_temps.truncate(temps);
@@ -569,7 +569,7 @@ impl FnCx<'_, '_> {
             fields,
             methods: vec![],
             parents: vec![],
-            decl: None,
+            decl: Default::default(),
         };
         let d = self.cx.alloc_def(span, DefInfo::Iface(Box::new(info)));
         self.cx.literal_ifaces.insert(d);

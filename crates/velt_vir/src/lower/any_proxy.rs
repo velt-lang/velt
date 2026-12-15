@@ -114,6 +114,32 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// [`proxy_invoke`](Self::proxy_invoke) in glue that returns `threw` for what the method
+    /// throws, boxed into `out`.
+    pub(super) fn proxy_invoke_catching(
+        &mut self,
+        name: &str,
+        (data, ty): (vir::Local, TyId),
+        args: Vec<(Place, TyId)>,
+        out: &Place,
+        threw: Operand,
+    ) -> bool {
+        let m = self.plain_adt(ty).and_then(|(d, _)| {
+            (self.dyn_members_of(d).into_iter())
+                .find(|m| m.name == name && m.kind == DynMemberKind::Method)
+        });
+        let Some((r, e)) = (m.and_then(|m| self.ready(ty, &m))).and_then(|r| {
+            let e = r.throws?;
+            Some((r, e))
+        }) else {
+            return self.proxy_invoke(name, data, ty, args, out);
+        };
+        let this = self.any_this(data, ty);
+        let v = self.call_catching_as(e, out, threw, vec![], |s| s.invoke_ready(&r, this, args));
+        self.any_box_result(v, &r, out);
+        true
+    }
+
     /// [`proxy_invoke`](Self::proxy_invoke) in a call slot (or `AnyApplyThis`'s glue): in a
     /// program whose calls through `any` throw, an error the method throws leaves the slot with
     /// `ST_THREW` (any_threw.rs `call_catching`). The owned `after` are dropped after the call, on

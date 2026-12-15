@@ -34,7 +34,7 @@ pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
         return;
     }
     let f = cx.fn_info(d);
-    let Some(src) = f.source else { return };
+    let Some(src) = f.source.get() else { return };
     let (module, names, name, owner) =
         (f.module, f.generics.names.clone(), f.name.clone(), f.owner);
     let has_body = !f.is_generator;
@@ -326,7 +326,11 @@ pub(super) fn iface_defaults(cx: &mut Ctx, from: u32) {
 
 fn own_iface_defaults(cx: &mut Ctx, d: DefId) {
     let i = cx.iface(d).expect("ICE: iface");
-    let (decl, module, qual) = (i.decl.expect("ICE: decl"), i.module, i.qual_name.clone());
+    let (decl, module, qual) = (
+        i.decl.get().expect("ICE: decl"),
+        i.module,
+        i.qual_name.clone(),
+    );
     let mut names = i.generics.names.clone();
     names.push("Self".into());
     for m in &decl.methods {
@@ -371,6 +375,7 @@ fn inherited_iface_defaults(cx: &mut Ctx, d: DefId) {
     let i = cx.iface(d).expect("ICE: iface");
     let own: Vec<String> = i
         .decl
+        .get()
         .map(|decl| {
             decl.methods
                 .iter()
@@ -390,7 +395,8 @@ fn inherited_iface_defaults(cx: &mut Ctx, d: DefId) {
         let declaring = parents.iter().find_map(|a| {
             let ai = cx.iface(a.iface)?;
             let declares = ai
-                .decl?
+                .decl
+                .get()?
                 .methods
                 .iter()
                 .any(|x| cx.method_key(ai.module, &x.sig.name, x.is_setter) == m.name);
@@ -420,7 +426,7 @@ pub(crate) fn applied_default_note(
     sigs: [(DefId, &[TyId], &[TyId]); 2],
 ) -> Option<String> {
     let (def, i) = sigs.into_iter().find_map(|(d, own, other)| {
-        let sig = fn_sig_ast(cx.fn_info(d).source?);
+        let sig = fn_sig_ast(cx.fn_info(d).source.get()?);
         let i = (0..sig.params.len())
             .find(|&i| applied_in_callee(&sig.params[i]) && own.get(i) != other.get(i))?;
         Some((d, i))
@@ -428,7 +434,7 @@ pub(crate) fn applied_default_note(
     let f = cx.fn_info(def);
     let ty = f.params.get(i)?.ty;
     let inner = undefined_only(cx, ty)?;
-    let name = &fn_sig_ast(f.source?).params[i].name.name;
+    let name = &fn_sig_ast(f.source.get()?).params[i].name.name;
     let name = if name.starts_with('#') {
         "this parameter"
     } else {

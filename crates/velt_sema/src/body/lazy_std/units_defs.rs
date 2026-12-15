@@ -14,9 +14,24 @@ use crate::hir::DefId;
 /// reads ([`super::walks`]), for a loop over every definition that asks before it reads one:
 /// reading a definition of std's unit decodes it. A list, so the loop may write `cx`.
 pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
-    (0..n)
-        .filter(|&i| super::walks(cx, DefId(i as u32)))
-        .collect()
+    // The walk's std definitions, listed in order with its memo (`units_live_set`): this list
+    // and the definitions from the unit's base on, without asking the set of each definition.
+    let listed = match (&cx.lazy.units_live_memo, &cx.units_walked_defs) {
+        (Some((defs, info, set)), Some((key, list))) if *key == (*defs, *info, set.len()) => {
+            Some(list)
+        }
+        _ => None,
+    };
+    match listed.filter(|_| cx.units_stage == crate::units::Stage::App) {
+        Some(list) => {
+            let base = (cx.unit_base as usize).min(n);
+            let below = list.partition_point(|&i| i < base);
+            (list[..below].iter().copied()).chain(base..n).collect()
+        }
+        None => (0..n)
+            .filter(|&i| super::walks(cx, DefId(i as u32)))
+            .collect(),
+    }
 }
 
 /// Is definition `d` one the program has: in the app's stage of a check by units, one of a
@@ -37,16 +52,21 @@ pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
     }
 }
 
+/// Is module `m` one the program has: in the app's stage of a check by units once the walk is
+/// prepared, one lazy std would have loaded; otherwise every module. Its scope is then read
+/// without decoding the others' (`Ctx::scopes`).
+pub(crate) fn module_exists(cx: &Ctx, m: usize) -> bool {
+    cx.units_stage != crate::units::Stage::App
+        || cx.lazy.units_live_memo.is_none()
+        || cx.lazy.units_loaded_memo.get(m).copied().unwrap_or(true)
+}
+
 /// The definitions of kind `kind` (`units::kind`) a pass over every definition of that kind
 /// reads, in definition order. In the app's stage of a check by units: std's of the modules lazy
 /// std would have loaded for the program (found by `prepare_walk`; every one before it), by the
 /// unit's summary, then the app's. Otherwise every definition of that kind.
 pub(crate) fn defs_of(cx: &Ctx, kind: u8) -> Vec<usize> {
-    let loaded = &cx.lazy.units_loaded_memo;
-    let walked = cx.lazy.units_live_memo.is_some();
-    defs_of_modules(cx, kind, &|m| {
-        !walked || loaded.get(m).copied().unwrap_or(true)
-    })
+    defs_of_modules(cx, kind, &|m| module_exists(cx, m))
 }
 
 /// [`defs_of`] with the modules of std's unit whose definitions are read given by `keep` (by
@@ -67,6 +87,48 @@ pub(crate) fn defs_of_modules(cx: &Ctx, kind: u8, keep: &dyn Fn(usize) -> bool) 
     // A unit without places (none should be): read its definitions.
     out.extend((places.len()..base).filter(|&i| of_kind(i)));
     out.extend((base..cx.info.len()).filter(|&i| of_kind(i)));
+    out
+}
+
+/// In the app's stage of a check by units, the stub ([`crate::ctx::Ctx::std_stubs`]) in place of
+/// each std function of a module the program loads that its walk doesn't reach
+/// ([`super::walks`]), as a whole-program check holds one for each function lazy std leaves
+/// unchecked; the functions stubbed. Neither the function nor its record is decoded: a program
+/// that reads none of them pays for none.
+pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
+    if cx.units_stage != crate::units::Stage::App || cx.lazy.check_all {
+        return vec![];
+    }
+    super::prepare_walk(cx);
+    let n = (cx.unit_base as usize)
+        .min(cx.unit_sums.places.len())
+        .min(cx.std_stubs.len());
+    let mut out = vec![];
+    for i in 0..n {
+        let (kind, m) = cx.unit_sums.places[i];
+        let d = DefId(i as u32);
+        let whole = || (cx.lazy.modules.get(m as usize)).is_some_and(|l| l.whole);
+        if kind != crate::units::kind::FN
+            || m == crate::units::NO_MODULE
+            || !exists(cx, d)
+            || super::walks(cx, d)
+            || !cx.std_stubs.holds(i)
+            || whole()
+        {
+            continue;
+        }
+        // Nothing lowers a check's program: the function is absent, its stub not decoded.
+        if cx.lazy.check_only {
+            cx.defs.mark_absent(i);
+            out.push(d);
+            continue;
+        }
+        let stub = cx.std_stubs[i].clone();
+        if let Some(stub) = stub {
+            cx.defs.put_stub(i, stub);
+            out.push(d);
+        }
+    }
     out
 }
 

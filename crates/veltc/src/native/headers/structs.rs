@@ -286,7 +286,7 @@ pub(super) fn check_layouts(
         .collect();
     let includes = super::includes(root, read.headers)?;
     std::fs::write(dir.join(SOURCE), probe_source(&includes, &asked)).map_err(|e| e.to_string())?;
-    let mut cc1 = super::cc1_command(zig, dir, root, SOURCE, read.defines, zig_target)?;
+    let mut cc1 = super::cc1_command(zig, dir, root, SOURCE, read, zig_target)?;
     cc1.push("-ast-dump=json".into());
     let out = super::zig_command(zig, dir)
         .args(&cc1)

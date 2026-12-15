@@ -1,9 +1,10 @@
 //! A dynamic value converted to a union (`FnCx::dynamic_to_members`), and which members it is
-//! told apart by: the one interface or object type member with no test of its own, and the one
-//! function type member, told by `typeof`. Of several function type members (`((e: Event) =>
-//! void) | (() => void)`, std's listeners), a function converts to the one with the most
-//! parameters (two with as many are ambiguous, an error): it is called through the `any` it came from, which passes the arguments a
-//! function without them leaves alone, as in JavaScript.
+//! told apart by: the one interface or object type member with no test of its own (several are
+//! told apart by their literal fields, dynamic_discriminants.rs), and the one function type
+//! member, told by `typeof`. Of several function type members (`((e: Event) => void) | (() =>
+//! void)`, std's listeners), a function converts to the one with the most parameters (two with
+//! as many are ambiguous, an error): it is called through the `any` it came from, which passes
+//! the arguments a function without them leaves alone, as in JavaScript.
 
 use velt_common::{Diagnostic, Span};
 
@@ -42,6 +43,7 @@ impl FnCx<'_, '_> {
             None => self.remaining_member(&members),
             Some(_) => None,
         };
+        let rest = rest.map(|r| self.record_over_literal_member(r, &members));
         if let Some(r) = rest {
             let x = self.mk(H::Local(tmp, UseMode::Borrow), dty, span);
             let share = self.intrinsic(Intrinsic::Share, vec![x], dty, span);
@@ -51,6 +53,7 @@ impl FnCx<'_, '_> {
         }
         let skip = |m: &TyId| Some(*m) != catch_all && Some(*m) != rest;
         let arrays = self.array_members(&members);
+        let mut reads = None;
         for &m in members.iter().rev().filter(|m| skip(m)) {
             // `Array.isArray` tells one array member from the others, not two arrays apart.
             let tested = match self.cx.ty.kind(m) {
@@ -65,7 +68,14 @@ impl FnCx<'_, '_> {
                 _ if self.unique_symbol_of(m).is_some() => {
                     self.unique_member_from_any(tmp, dty, m, span)
                 }
-                _ => self.member_test(tmp, dty, m, span),
+                // An interface or object type among several: told apart by its literal fields
+                // (dynamic_discriminants.rs).
+                _ => match self.member_test(tmp, dty, m, span) {
+                    Some(t) => Some(t),
+                    None => {
+                        self.discriminated_member_test((tmp, dty), m, &members, &mut reads, span)
+                    }
+                },
             };
             let Some((test, value)) = tested else {
                 if catch_all.is_some() {
@@ -90,14 +100,19 @@ impl FnCx<'_, '_> {
             };
             result = self.mk(kind, exp, span);
         }
+        let mut stmts = vec![hir::Stmt {
+            kind: hir::StmtKind::Let {
+                local: tmp,
+                init: Some(init),
+            },
+            span,
+        }];
+        // The fields the literal-field tests read, once (dynamic_discriminants.rs).
+        if let Some(r) = reads {
+            stmts.extend(r.stmts);
+        }
         let block = hir::Block {
-            stmts: vec![hir::Stmt {
-                kind: hir::StmtKind::Let {
-                    local: tmp,
-                    init: Some(init),
-                },
-                span,
-            }],
+            stmts,
             value: Some(Box::new(result)),
             span,
         };
@@ -130,14 +145,31 @@ impl FnCx<'_, '_> {
     /// keys: an object no other member's test takes is read as one, as `x as Record<string, V>`
     /// reads it.
     pub(super) fn remaining_member(&self, members: &[TyId]) -> Option<TyId> {
-        self.untested_member(members).or_else(|| {
-            let mut records = members.iter().copied().filter(|&m| {
-                let key = self.record_args(m).map(|(k, _)| k);
-                key.is_some_and(|k| k == self.cx.ty.str_)
-            });
-            let one = records.next();
-            one.filter(|_| records.next().is_none())
-        })
+        (self.untested_member(members)).or_else(|| self.string_record_member(members))
+    }
+
+    /// The one `Record` with string keys among `members`.
+    fn string_record_member(&self, members: &[TyId]) -> Option<TyId> {
+        let mut records = members.iter().copied().filter(|&m| {
+            let key = self.record_args(m).map(|(k, _)| k);
+            key.is_some_and(|k| k == self.cx.ty.str_)
+        });
+        let one = records.next();
+        one.filter(|_| records.next().is_none())
+    }
+
+    /// The member that takes what no other member's test takes, `r`, or in `X | Record<string,
+    /// V>` where `X` has literal fields (`t: "x"`), the record: an object whose fields are not
+    /// `X`'s literals is no `X` but is a record, as TypeScript reads it, so `X` is told by its
+    /// literal fields (dynamic_discriminants.rs) and the record takes the rest.
+    fn record_over_literal_member(&mut self, r: TyId, members: &[TyId]) -> TyId {
+        let Some(record) = self.string_record_member(members) else {
+            return r;
+        };
+        match self.literal_fields(r) {
+            Some(fields) if record != r && !fields.is_empty() => record,
+            _ => r,
+        }
     }
 
     /// The one member of `members` that [`Self::member_test`] has no test for, when every other
