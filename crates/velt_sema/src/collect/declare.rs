@@ -246,8 +246,8 @@ pub(super) fn new_def<'m>(
             // Runtime functions take raw handles: only std may declare them (user code could
             // call them with forged ones): the executor's (`velt_sched_*`, lowered to its
             // hooks), the allocator's (`velt_heap_*`) and a module's state (`velt_module_*`).
-            // Not `velt_rt_*`: no runtime library has them any more, and package `rt`'s own
-            // native functions are `velt_rt__*`.
+            // Any other `velt_` name is a C function's like any other (a package's native
+            // functions are `velt_<package>__*`).
             let runtime = ["velt_sched_", "velt_heap_", "velt_module_"];
             if runtime.iter().any(|p| s.name.name.starts_with(p)) && !cx.scopes[m].is_std {
                 cx.err(

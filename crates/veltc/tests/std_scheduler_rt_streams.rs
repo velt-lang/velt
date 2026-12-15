@@ -86,8 +86,8 @@ fn blocks(o: &Output) -> Option<(u64, u64)> {
 /// (`_V3stdP3netP11pair__posixN13connectedPair`), which a macOS or Linux binary's symbol table
 /// holds. Not the file's name: only a Linux binary has that, in its DWARF; a macOS one leaves
 /// DWARF in the objects, and the file has no panic locations to name it. None on Windows
-/// (empty): a Windows binary names neither, and there the runtime has no pair of its own either
-/// (`velt_rt_tcp_pair` is gone), so a `streamPair` that links is std's.
+/// (empty): a Windows binary names neither, and no runtime has a pair of its own any more, so a
+/// `streamPair` that links is std's.
 const PAIR: &[u8] = if cfg!(windows) { b"" } else { b"pair__posix" };
 
 /// The marker of velt/net's listener in Velt (std/net/fd_socket.velt `listenOn`), which a macOS

@@ -323,7 +323,7 @@ mod tests {
         let declared =
             |s: &str| vir::Function::new(s.into(), vec![], vir::Ty::I64, Linkage::Import);
         let program = vir::Program {
-            funcs: vec![declared("a"), declared("velt_rt_other")],
+            funcs: vec![declared("a"), declared("velt_test_other")],
             ..vir::Program::default()
         };
         let linked = served.linked(&program);

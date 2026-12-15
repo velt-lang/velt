@@ -10,7 +10,8 @@
 //! Examples: `main` → `_V4main`, `User.greet` → `_V4UserM5greet`, `std/fs::readFile` →
 //! `_V3stdP2fsN8readFile`, `main::{closure#0}` → `_V4mainN17_7bclosure_230_7d`.
 //! Because escaped text never starts with a digit, decoding is unambiguous, so distinct names always
-//! produce distinct symbols. Runtime symbols start with `velt_rt_`, so they can never collide.
+//! produce distinct symbols. C functions' and std's hook externs' symbols never start with `_V`,
+//! so they can never collide.
 //!
 //! Generic instances append `_T` and one more segment holding their type arguments as written
 //! (`sum<i64>` → `_V3sum_T3i64`); glue names its type the same way (`_Gdrop_5Point`). Symbols

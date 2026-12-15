@@ -4,8 +4,7 @@
 //!
 //! None of them is a runtime function: every backend emits each inline (one instruction or a
 //! short sequence), as the SIMD externs, and [`MathOp::eval`] is the reference for what each
-//! computes. Those velt_rt defined until #2196 were named `velt_rt_math_*` until M5 of
-//! #2196 renamed them. Optimizers treat all of them as arithmetic. This module
+//! computes. Optimizers treat all of them as arithmetic. This module
 //! is the one place that says which symbols those are, with their signatures: backends and
 //! passes match on [`MathOp`], not on symbol strings, and the verifier rejects one of these
 //! externs whose signature is not its operation's.
