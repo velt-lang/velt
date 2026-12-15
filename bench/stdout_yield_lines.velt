@@ -1,0 +1,8 @@
+// 50,000 lines of `console.log`, each followed by an awaited yield (bench/stdout_busy_ab.sh, #4988):
+// a busy worker that prints in every poll, its output held back between its I/O looks.
+async function main() {
+  for (let i = 0; i < 50000; i++) {
+    console.log("line", i);
+    await yieldNow();
+  }
+}

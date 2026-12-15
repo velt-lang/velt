@@ -10,6 +10,7 @@ import * as io from "./sched_io";
 import * as w from "./sched_io_write";
 import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
+import * as out from "#sched-output";
 import * as pk from "./sched_park";
 import * as q from "./sched_queue";
 import * as mv from "./sched_sleep_move";
@@ -30,6 +31,9 @@ const BACKLOG: usize = 256;
  */
 @noInline
 export function ioDue(e: usize, mode: u32): bool {
+  // Before a round's idle look leaves the rest out: a worker in an endless round of yields still
+  // writes the output it holds back (sched_output.velt). The polls until its next look at it.
+  const held = out.due(e, yr.marked(e));
   if (yr.marked(e) && pk.roundIdle(e)) {
     // The round's look finds nothing to fire (sched_park.velt `roundIdle`).
     return false;
@@ -38,7 +42,8 @@ export function ioDue(e: usize, mode: u32): bool {
     // With the I/O tick, a lazy worker 0's progress (sched_monitor.velt `lazyDuties`).
     m.st(e + t.E_LOOKS, m.ld(e + t.E_LOOKS) + 1);
   }
-  m.st(e + t.E_TICK, interval(e, mode));
+  const next = interval(e, mode);
+  m.st(e + t.E_TICK, held !== 0 && held < next ? held : next);
   const round = yr.marked(e);
   // The timers due are looked at now: the next yield starts the next round.
   yr.looked(e);
