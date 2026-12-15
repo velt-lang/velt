@@ -722,8 +722,10 @@ fn the_c_bundles_are_built_before_the_goldens_that_link_them() {
         plan(&["examples/apps/todo-api/demo_sqlite.velt"]),
     ] {
         let builds = crate::zig::bundle_builds(root, &plan);
-        assert_eq!(builds.len(), crate::zig::PACKAGES.len());
-        for ((_, build), p) in builds.iter().zip(crate::zig::PACKAGES) {
+        // Those that build on this host (packages/gui's only on Linux).
+        let bundled = crate::zig::bundled_on(std::env::consts::OS);
+        assert_eq!(builds.len(), bundled.len());
+        for ((_, build), p) in builds.iter().zip(&bundled) {
             assert_eq!(build.get_program(), velt.as_os_str());
             let args: Vec<_> = build.get_args().collect();
             assert_eq!(args, ["native", "build"]);
