@@ -1,0 +1,6 @@
+a timer while the loop waits, on the first thread: true
+a socket read on the first thread: hello, true
+woken by another worker: 5050
+in the modal loop, on the first thread: true
+the modal loop returned: true
+the loop returned: true
