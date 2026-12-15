@@ -1,6 +1,6 @@
 #!/bin/sh
 # Wall time of the debug-mode golden runs, the ones under the checking allocator
-# (VELT_RT_DEBUG_ALLOC=1): how much a change to crates/velt_rt/src/debug_alloc* costs the suite.
+# (VELT_DEBUG_ALLOC=1): how much a change to crates/velt_rt/src/debug_alloc* costs the suite.
 # Run it from the repository root on the base and on the branch, on the same machine, with the
 # test binary already built (`cargo test --workspace --test golden --no-run`).
 # Usage: bench/debug_goldens_time.sh <label> [log]

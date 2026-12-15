@@ -214,7 +214,7 @@ fn fill(
     missing: Vec<(usize, Keys)>,
 ) -> Vec<(usize, PathBuf)> {
     let (each, stored_before) = to_compile(cache, missing);
-    let mut stored = serve::compile_missing(program, names, cg, cache, each, DEPTH);
+    let mut stored = serve::compile_missing(program, names, cg, cache, each, DEPTH, true);
     // A function's own first (stored in the order given), then the one without.
     stored.extend(stored_before);
     stored.sort_by_key(|(i, _)| *i);
@@ -323,7 +323,7 @@ mod tests {
         let declared =
             |s: &str| vir::Function::new(s.into(), vec![], vir::Ty::I64, Linkage::Import);
         let program = vir::Program {
-            funcs: vec![declared("a"), declared("velt_rt_other")],
+            funcs: vec![declared("a"), declared("velt_test_other")],
             ..vir::Program::default()
         };
         let linked = served.linked(&program);

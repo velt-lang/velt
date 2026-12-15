@@ -25,7 +25,7 @@ for round in range(2):
     for way in ["run", "build"]:
         cache = os.path.join(work, f"cache-{way}-{round}")
         shutil.rmtree(cache, ignore_errors=True)
-        env = dict(os.environ, VELT_STD=os.path.join(repo, "std"), VELT_BUILD_CACHE=cache, VELT_RT_DEBUG_ALLOC="1", VELT_BUILD_STAMP="off")
+        env = dict(os.environ, VELT_STD=os.path.join(repo, "std"), VELT_BUILD_CACHE=cache, VELT_DEBUG_ALLOC="1", VELT_BUILD_STAMP="off")
         cpu = 0.0; same = 0; bad = []
         for f in sample:
             if way == "run":

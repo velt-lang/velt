@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x17";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x18";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -118,7 +118,7 @@ unit_fields! {
         kept_demand,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, global_props, generic_arrow_fns, generic_arrow_all,
-        unsafe_arrow_fns, alias_blocked, kept_nested, closure_groups, group_names,
+        unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
         has_overloads, gen_throw, overloaded_methods, ns_private, global_namespaces, recovered,
         // Set again by the app's collection (`collect::collect_app`).
         shapes_done, bodies_ok, collected_defs,
@@ -461,10 +461,14 @@ impl Codec for Types {
             // The inverse of `readonly_elems`: built again when decoding.
             readonly_arrays: _,
             readonly_elems,
+            // The inverse of `void_plains`: built again when decoding.
+            void_unions: _,
+            void_plains,
         } = self;
-        // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), which
-        // interning its kind again would not give back.
+        // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
+        // `T | void` one of `T | undefined`, which interning its kind again would not give back.
         readonly_elems.enc(w);
+        void_plains.enc(w);
         w.uint(table.len() as u64);
         for i in 0..table.len() as u32 {
             table.kind(TyId(i)).enc(w);
@@ -479,6 +483,8 @@ impl Codec for Types {
     fn dec(r: &mut Reader) -> Self {
         let readonly_elems: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
         let readonly_arrays = readonly_elems.iter().map(|(&a, &e)| (e, a)).collect();
+        let void_plains: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
+        let void_unions = void_plains.iter().map(|(&v, &p)| (p, v)).collect();
         let n = r.len();
         let mut table = TyTable::new();
         for i in 0..n as u32 {
@@ -486,7 +492,8 @@ impl Codec for Types {
             if r.failed {
                 break;
             }
-            let id = match readonly_elems.contains_key(&TyId(i)) {
+            let twin = readonly_elems.contains_key(&TyId(i)) || void_plains.contains_key(&TyId(i));
+            let id = match twin {
                 true => table.twin(k),
                 false => table.intern(k),
             };
@@ -516,6 +523,8 @@ impl Codec for Types {
             inferred_fns: Codec::dec(r),
             readonly_arrays,
             readonly_elems,
+            void_unions,
+            void_plains,
         }
     }
 }

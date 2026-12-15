@@ -1,0 +1,30 @@
+// A method called through `any` whose result is 17 levels of types deep, but the same each
+// time (issue #4906): its result's glue is made once, so it is called, and only a result that
+// grows its receiver's own types (any_call_growing_generic.velt) is bounded. Node twin:
+// any_call_deep_result.mjs.
+class Holder {
+  deep(): number[][][][][][][][][][][][][][][][][] {
+    return [[[[[[[[[[[[[[[[[7]]]]]]]]]]]]]]]]];
+  }
+}
+
+class Pair<D> {
+  value: D;
+  constructor(value: D) {
+    this.value = value;
+  }
+  same(): Pair<D> {
+    return new Pair(this.value);
+  }
+}
+
+const h: any = new Holder();
+let v: any = h.deep();
+let n = 0;
+while (Array.isArray(v)) {
+  v = v[0];
+  n++;
+}
+console.log(17, n, v);
+const p: any = new Pair([[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]);
+console.log(JSON.stringify(p.same().same().value).length);

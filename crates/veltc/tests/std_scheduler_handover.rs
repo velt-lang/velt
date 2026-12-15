@@ -5,7 +5,7 @@
 //! holders resume in Node's order and, handed to another task, await a copy made on the
 //! promise's task (sched_share_hand.velt). Each program
 //! prints what Node prints, and runs with the debug runtime's block
-//! counters (`VELT_RT_DEBUG_ALLOC=1 VELT_RC_STATS=1`) with one worker and with four: every block
+//! counters (`VELT_DEBUG_ALLOC=1 VELT_RC_STATS=1`) with one worker and with four: every block
 //! is freed, none is used after it was freed.
 
 use std::path::Path;
@@ -68,7 +68,7 @@ fn counted_runs(dir: &Path, name: &str, want: &str, runs: usize) {
         for run in 0..runs {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
                 .output()
                 .unwrap();

@@ -149,7 +149,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `TyKind::Promise(T)`) yields a started promise: boxed, then started (hybrid promises,
   https://veltlang.com/docs/reference/async/). On native targets lowering calls the executor
   in Velt's hooks for these jobs (`schedBox`, `schedStart`; velt_vir `lower/sched.rs`); on wasm
-  the runtime's `velt_rt_fut_box` and `velt_rt_fut_start`.
+  the runtime's `schedBox` and `schedStart`.
 - `Intrinsic::SpawnHandled` (`spawnHandled(p)`, standard library only) is
   `Intrinsic::Spawn` whose rejection the caller handles itself (`TaskScope.spawn`: the scope
   fails with it). A dropped `Spawn` handle reports its task's rejection as uncaught; a dropped
@@ -198,7 +198,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `p` the temporary itself. `q` is `p` for identity and rejection reports (rt_abi_async.md
   §1.3, #1682); used as a value, it starts `q`.
 - `async main` → `velt_main` runs it as the root task: std's hook `schedBlockOn`
-  (std/lang/hooks/sched.velt) natively, `velt_rt_host_main` on a JS host, `velt_rt_block_on` on
+  (std/lang/hooks/sched.velt) natively, `schedHostMain` on a JS host, `schedBlockOn` on
   other wasm targets (velt_vir `lower/entry.rs`).
 - std wraps rt I/O with `declare async function` externs (`ExternFnDef::is_async`); rt results
   use `IoResult` layout = Velt `struct { code: i32; message: string; value: T }`.
@@ -1163,7 +1163,7 @@ rt_abi_async.md §9.2). `rw.write(f)` is `MutexWith` on an
 `RwLock` or `shared<RwLock<T>>` receiver, with every rule `with` has. `rw.read(f)` is
 `Call { Intrinsic(LockRead), [rw, f] }` with the same shape and rules, and sema reports a closure
 literal or named function `f` that modifies its parameter once modes are inferred
-(`ownership/locked/read_only.rs`). Lowering takes the lock shared and runs `f` in velt_rt's read
+(`ownership/locked/read_only.rs`). Lowering takes the lock shared and runs `f` in read
 mode (rt_abi_async.md §9.1).
 
 ## `ThreadLocal<T>` (docs/internals/design/atomics.md; additive)

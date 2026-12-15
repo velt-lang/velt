@@ -9,8 +9,8 @@
 //! `{ data: view | 1, len: 0, cap: 0 }`, `view` the hook `ArrayView<U>`: the original
 //! array as an `any` (`__target`) and a mirror `U[]` of its elements (`__seen`). No pointer is
 //! tagged, so retain and release are those of any box. A plain array's data pointer is never odd
-//! (#1963): buffers come from the allocator, and the runtime's empty arrays have an even dangling
-//! pointer (`velt_rt::bytes::empty_data`; Rust's own for bytes is 1). On a view type:
+//! (#1963): buffers come from the allocator, and empty arrays have an even dangling pointer
+//! (Rust's own for bytes is 1). On a view type:
 //!
 //! | operation | `data & 1` clear | `data & 1` set (a view) |
 //! |---|---|---|
@@ -118,6 +118,8 @@ impl Cx<'_> {
             return;
         }
         self.facts.array_view_targets.insert(t);
+        // Its elements' record members convert in std (union_record_view.rs).
+        self.note_inner_records(e);
         // The view converts its elements out of `any` (`arrayViewSyncAt`, in the prelude):
         // an object among them may be a view too (any_view.rs), as when the program converts
         // one itself.

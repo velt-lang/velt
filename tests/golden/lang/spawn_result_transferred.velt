@@ -1,6 +1,6 @@
 // check: no leaks
 // A spawned task's result reaches the joining task transferred (rt_abi_async.md
-// `velt_rt_spawn_transfer`): moved when nothing on the task references it any more, copied
+// `schedSpawn`): moved when nothing on the task references it any more, copied
 // when a promise the task started still uses it. The task's promise keeps counting on its own
 // object, and the joining task's copy stays as delivered. The task reports over a channel once
 // it is done with its object, which orders its output before the next line of `main`; it prints

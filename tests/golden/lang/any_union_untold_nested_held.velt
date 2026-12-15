@@ -1,0 +1,37 @@
+// A union whose members no run-time test tells apart (both have `t: "a"`), as the type of a field
+// in the conversion of an `any`, where the program converts values of the members themselves to
+// `any`, or the field may be absent or `null`: those values convert (an `X` held by the `any` is
+// that member), so the conversion is no error (`any_nested_unions.rs`).
+type X = { readonly t: "a"; readonly n: number };
+type Y = { readonly t: "a"; readonly s: string };
+type Holder = { readonly inner: X | Y };
+type Maybe = { readonly name: string; readonly inner?: X | Y };
+type Nullable = { readonly name: string; readonly inner: X | Y | null };
+
+function held(v: any): Holder {
+  return v as Holder;
+}
+
+function maybe(v: any): Maybe {
+  return v as Maybe;
+}
+
+function nullable(v: any): Nullable {
+  return v as Nullable;
+}
+
+function show(i: X | Y): string {
+  return "n" in i ? `x${i.n}` : `y${i.s}`;
+}
+
+function main(): void {
+  const x: X = { t: "a", n: 4 };
+  const h: any = { inner: x };
+  console.log(show(held(h).inner));
+  const m = maybe({ name: "m" } as any);
+  console.log(m.name, m.inner === undefined);
+  const z = nullable({ name: "z", inner: null } as any);
+  console.log(z.name, z.inner === null);
+}
+
+main();

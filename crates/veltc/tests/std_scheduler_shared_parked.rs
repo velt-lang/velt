@@ -4,7 +4,7 @@
 //! the task is found parked for ever (sched_task_lost.velt `parks`) and dropped, with the promise
 //! and its hub. Before, the hub's clone of the root's waker kept the task, and the task kept the
 //! promise, to the end of the program. Each program runs counted with the checking allocator
-//! (`VELT_RC_STATS=1`, `VELT_RT_DEBUG_ALLOC=1`, which also checks each such park) at 4 and 8
+//! (`VELT_RC_STATS=1`, `VELT_DEBUG_ALLOC=1`, which also checks each such park) at 4 and 8
 //! workers: exit 0, its output, and every block freed. The programs pin tasks to workers 1 and 2,
 //! so not at one worker.
 
@@ -70,7 +70,7 @@ fn check_at(name: &str, src: &str, want: &str, runs: usize, workers: &[&str], fr
         for i in 0..runs {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
                 .env_remove("VELT_RESCUE")
                 .output()

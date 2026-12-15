@@ -8,7 +8,7 @@
 //! than memory, each stop with the runtime's message. And which builds call the hooks: native and
 //! WebAssembly builds, debug and release, whatever variables they are built with. A debug
 //! `velt`'s builds take the checking variant (heap_check.rs tests its checks and counts). The
-//! probes never run with `VELT_RT_DEBUG_ALLOC` or `VELT_RC_STATS` set.
+//! probes never run with `VELT_DEBUG_ALLOC` or `VELT_RC_STATS` set.
 
 use std::path::Path;
 use std::process::Output;
@@ -213,7 +213,7 @@ fn velt(dir: &test_dir::TestDir, name: &str, main: &str, args: &[&str]) -> Outpu
         .env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_RC_STATS")
-        .env_remove("VELT_RT_DEBUG_ALLOC")
+        .env_remove("VELT_DEBUG_ALLOC")
         .current_dir(dir.path())
         .output()
         .unwrap()
@@ -517,7 +517,7 @@ fn emit(dir: &test_dir::TestDir, emit: &str, args: &[&str], env: &[(&str, &str)]
         .env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_RC_STATS")
-        .env_remove("VELT_RT_DEBUG_ALLOC")
+        .env_remove("VELT_DEBUG_ALLOC")
         .current_dir(dir.path());
     for (k, v) in env {
         cmd.env(k, v);
@@ -553,7 +553,7 @@ fn builds_call_the_hooks_debug_and_release() {
         assert_eq!(calls(&dir, &release, &[]), HOOKS, "{target}");
     }
     // The variables are the program's when it runs, not the build's.
-    for var in ["VELT_RC_STATS", "VELT_RT_DEBUG_ALLOC"] {
+    for var in ["VELT_RC_STATS", "VELT_DEBUG_ALLOC"] {
         assert_eq!(calls(&dir, &["--release"], &[(var, "1")]), HOOKS, "{var}");
         assert_eq!(calls(&dir, &[], &[(var, "1")]), HOOKS, "{var}");
     }
@@ -632,7 +632,7 @@ fn no_escape_build(dir: &test_dir::TestDir, emit: &str, out: Option<&Path>) -> V
     cmd.env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_RC_STATS")
-        .env_remove("VELT_RT_DEBUG_ALLOC")
+        .env_remove("VELT_DEBUG_ALLOC")
         .current_dir(dir.path());
     let built = cmd.output().unwrap();
     assert!(built.status.success(), "{}", text("build", &built));
@@ -746,14 +746,14 @@ fn a_release_build_on_a_debug_runtime_runs_with_its_checks_and_counts() {
         .env("VELT_STD", &std)
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_RC_STATS")
-        .env_remove("VELT_RT_DEBUG_ALLOC")
+        .env_remove("VELT_DEBUG_ALLOC")
         .current_dir(dir.path())
         .output()
         .unwrap();
     text("build", &built);
     let ran = no_window::command(&exe)
         .env("VELT_RC_STATS", "1")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -798,7 +798,7 @@ fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
             .env("VELT_STD", dir.path().join("std"))
             .env("VELT_BUILD_CACHE", "off")
             .env_remove("VELT_RC_STATS")
-            .env_remove("VELT_RT_DEBUG_ALLOC")
+            .env_remove("VELT_DEBUG_ALLOC")
             .current_dir(dir.path());
         text("vir", &cmd.output().unwrap())
     };

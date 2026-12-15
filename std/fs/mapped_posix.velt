@@ -111,7 +111,7 @@ export const COPIES: bool = false;
 // nothing tells the two apart.
 //
 // The handler is installed only over the default action: a program that ignores `SIGBUS`, or
-// has a handler of its own (the runtime's debug allocator, VELT_RT_DEBUG_ALLOC), keeps it.
+// has a handler of its own (the runtime's debug allocator, VELT_DEBUG_ALLOC), keeps it.
 // The handler allocates and locks nothing: the line's bytes and the default action are blocks
 // made before it is installed, their addresses in static atomics. It lives in this variant, which
 // only the targets with `mmap` load, so no other target names its C functions.
@@ -128,7 +128,12 @@ const DEFAULT = new Atomic<u64>(0);
 /** 1 once a handler has written the line: two threads that fault at once write it once. */
 const PRINTED = new Atomic<u32>(0);
 
-declare c("c") function sigaction$mapped(sig: i32, act: Ptr<u8> | null, old: Ptr<u8> | null): i32;
+// `struct sigaction *`: its room is laid out here, passed as `void *`.
+declare c("c") function sigaction$mapped(
+  sig: i32,
+  act: Ptr<void> | null,
+  old: Ptr<void> | null,
+): i32;
 declare c("c") function write$mapped(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
 declare c("c") function raise$mapped(sig: i32): i32;
 
@@ -143,7 +148,7 @@ function reportBusErrors(): void {
   }
   const act = m.zeroed(sg.ACTION_SIZE);
   // SAFETY: a `struct sigaction` at `act` for the action there is now; nothing is installed.
-  const asked = unsafe { sigaction$mapped(sg.SIGBUS, null, m.ptr(act)) };
+  const asked = unsafe { sigaction$mapped(sg.SIGBUS, null, m.ptrTo<void>(act)) };
   // The handler is the first word: 0 is `SIG_DFL`.
   if (asked !== 0 || m.ld(act) !== 0) {
     m.release(act, sg.ACTION_SIZE);
@@ -170,7 +175,7 @@ function reportBusErrors(): void {
   m.st(act, unsafe { exportedAddress(onBusError) });
   m.st32(act + sg.FLAGS_AT, sg.SA_SIGINFO as u32);
   // An empty mask: the zeroed `sigset_t`. SAFETY: a `struct sigaction` at `act`.
-  const rc = unsafe { sigaction$mapped(sg.SIGBUS, m.ptr(act), null) };
+  const rc = unsafe { sigaction$mapped(sg.SIGBUS, m.ptrTo<void>(act), null) };
   m.release(act, sg.ACTION_SIZE);
   if (rc !== 0) {
     // Refused: the next mapping tries again.
@@ -199,7 +204,7 @@ function onBusError(sig: i32, info: usize, context: usize): void {
     if (code >= 1 && code <= 3 && PRINTED.compareExchange(0, 1, "acquire") === 0) {
       write$mapped(2, m.ptr(text), LENGTH.load("acquire") as usize);
     }
-    sigaction$mapped(sig, m.ptr(fallback), null);
+    sigaction$mapped(sig, m.ptrTo<void>(fallback), null);
     raise$mapped(sig);
   }
 }

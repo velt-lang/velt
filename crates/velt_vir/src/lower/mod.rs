@@ -91,6 +91,7 @@ mod c_callback;
 mod c_export;
 mod c_export_struct;
 pub(crate) mod c_global;
+mod c_handles;
 mod c_layout;
 mod c_pointer_checks;
 mod c_struct_call;
@@ -498,6 +499,8 @@ struct Cx<'h> {
     honoured_clones: FxHashMap<TyId, Option<DefId>>,
     /// Memoized `dyn_modes` per (interface, slot).
     dyn_modes_memo: FxHashMap<(DefId, u32), Option<Vec<hir::PassMode>>>,
+    /// `holds_mutex` by type, depth and `atomic` (param_attrs.rs): a wide type repeats parts.
+    mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     anon: types::AnonShapes,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).

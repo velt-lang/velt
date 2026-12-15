@@ -202,12 +202,15 @@ impl Ctx<'_> {
     fn resolve_union(&mut self, t: &ast::TypeExpr, parts: &[ast::TypeExpr], env: &TyEnv) -> TyId {
         let mut nothing: Option<Nothing> = None;
         let mut members = vec![];
+        let mut void = false;
         for p in parts {
             let n = match p.kind {
                 ast::TypeExprKind::Null => Nothing::Null,
-                // `T | void` is `T | undefined` (`crate::unions`).
+                // `T | void` is `T | undefined` (`crate::unions`), marked as written with
+                // `void` (`Types::void_union`).
                 ast::TypeExprKind::Undefined | ast::TypeExprKind::Void => {
                     self.writes_undefined |= !self.scopes[env.module].is_std;
+                    void |= matches!(p.kind, ast::TypeExprKind::Void);
                     Nothing::Undefined
                 }
                 _ => {
@@ -217,7 +220,11 @@ impl Ctx<'_> {
             };
             nothing = Some(nothing.map_or(n, |m| m.join(n)));
         }
-        self.union_with(&members, nothing, t.span)
+        let u = self.union_with(&members, nothing, t.span);
+        match void && !members.is_empty() {
+            true => self.ty.void_union(u),
+            false => u,
+        }
     }
 
     fn resolve_named(

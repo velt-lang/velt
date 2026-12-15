@@ -1,0 +1,11 @@
+// requires: windows
+// A foreign loop's `none` wake on Windows (#2187 step 9): its loop would poll `ForeignLoop.fd()`,
+// which Windows hasn't (worker 0's completion port can't be waited on with other handles), so
+// `ForeignLoop.run` stops the program, saying which wake to use.
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+async function main() {
+  console.log(`fd: ${ForeignLoop.fd()}`);
+  await ForeignLoop.run(() => 0, ForeignLoopWake.none());
+  console.log("not reached");
+}

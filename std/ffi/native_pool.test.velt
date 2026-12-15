@@ -1,0 +1,90 @@
+// velt/ffi (tests): the pools async C calls run on (native_pool.velt, #2187 step 6), driven with
+// Velt closures for jobs. A job waits on a gate word in raw memory before it ends, so what the
+// pool does while its threads are busy is seen without timing: its thread count is taken when a
+// job is queued, and a queued job that leaves never runs.
+import { describe, expect, it } from "velt/test";
+import { setEnv } from "velt/process";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as pool from "./native_pool";
+
+const GATE: usize = 0;
+const DONE: usize = 8;
+const RAN: usize = 16;
+
+/** A job that waits for the gate at `mem` to open, then counts itself done (and as `RAN + 8k`). */
+function gated(mem: usize, k: usize): () => void {
+  return () => {
+    while (m.load(mem + GATE) === 0) {
+      m.yieldCore();
+    }
+    m.inc(mem + RAN + 8 * k);
+    m.inc(mem + DONE);
+  };
+}
+
+/** Waits until `n` jobs counted themselves done at `mem`. */
+function waitDone(mem: usize, n: usize): void {
+  while (m.load(mem + DONE) < n) {
+    m.yieldCore();
+  }
+}
+
+describe("a C library's pool", () => {
+  it("starts no more threads than its limit, however many calls wait", () => {
+    setEnv("VELT_NATIVE_THREADS_POOL_LIMIT", "2");
+    const p = pool.poolOf("pool-limit");
+    const mem = m.zeroed(16 + 8 * 5);
+    const nodes: usize[] = [];
+    for (let k: usize = 0; k < 5; k++) {
+      nodes.push(pool.submit(p, gated(mem, k)));
+    }
+    const started = pool.threads(p);
+    m.storeRelease(mem + GATE, 1);
+    waitDone(mem, 5);
+    for (const n of nodes) {
+      pool.leave(p, n);
+    }
+    m.release(mem, 16 + 8 * 5);
+    expect(started).toBe(2 as usize);
+  });
+
+  it("takes a queued call out unrun when its caller leaves, dropping what it holds", () => {
+    setEnv("VELT_NATIVE_THREADS_POOL_LEAVE", "1");
+    const p = pool.poolOf("pool-leave");
+    const mem = m.zeroed(16 + 8 * 2);
+    const first = pool.submit(p, gated(mem, 0));
+    // Its closure holds an array, which the leak verdict sees freed.
+    const held: u8[] = [1, 2, 3];
+    const second = pool.submit(p, () => {
+      m.inc(mem + RAN + 8);
+      const n = held.length;
+    });
+    pool.leave(p, second);
+    m.storeRelease(mem + GATE, 1);
+    waitDone(mem, 1);
+    pool.leave(p, first);
+    expect(m.load(mem + RAN)).toBe(1 as usize);
+    expect(m.load(mem + RAN + 8)).toBe(0 as usize);
+    m.release(mem, 16 + 8 * 2);
+  });
+
+  it("is one per library, named by its whole name", () => {
+    const a = pool.poolOf("pool-a");
+    expect(pool.poolOf("pool-a")).toBe(a);
+    expect(pool.poolOf("pool-ab") === a).toBe(false);
+    expect(pool.poolOf("pool-b") === a).toBe(false);
+  });
+
+  it("reads its limit from VELT_NATIVE_THREADS_<LIB>, else the cores", () => {
+    expect(pool.threadsVar("llama.cpp")).toBe("VELT_NATIVE_THREADS_LLAMA_CPP");
+    expect(pool.threadsVar("Ab9-z")).toBe("VELT_NATIVE_THREADS_AB9_Z");
+    const cores = pool.limit("pool-unset");
+    expect(cores >= 1).toBe(true);
+    setEnv("VELT_NATIVE_THREADS_POOL_SET", " 7 ");
+    expect(pool.limit("pool-set")).toBe(7 as usize);
+    for (const bad of ["0", "-2", "x", "", "99999"]) {
+      setEnv("VELT_NATIVE_THREADS_POOL_BAD", bad);
+      expect(pool.limit("pool-bad")).toBe(cores);
+    }
+  });
+});

@@ -9,7 +9,7 @@
 
 use rustc_hash::FxHashSet;
 
-use super::any_calls::{std_class, subst, MAX_TYPES};
+use super::any_calls::{larger_than, std_class, subst, MAX_NESTING, MAX_TYPES, MAX_TYPE_SIZE};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
@@ -51,16 +51,21 @@ impl Ctx<'_> {
         }
     }
 
-    /// May a value of one of the types `todo` hold a generator: itself, its fields, elements,
+    /// May a value of one of the types `held` hold a generator: itself, its fields, elements,
     /// type arguments and union members, what its methods and accessors return, the
     /// implementations of an interface it is held as?
-    fn may_hold_generator(&mut self, mut todo: Vec<TyId>) -> bool {
+    fn may_hold_generator(&mut self, held: Vec<TyId>) -> bool {
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
-        while let Some(t) = todo.pop() {
+        // Each type with how many generic classes and object types deep it was reached.
+        let mut work: Vec<(TyId, u32)> = held.into_iter().map(|t| (t, 0)).collect();
+        // What the type taken holds, at its depth: the parts of a class or object type with type
+        // arguments one deeper.
+        let (mut todo, mut deeper): (Vec<TyId>, Vec<TyId>) = (vec![], vec![]);
+        while let Some((t, n)) = work.pop() {
             if !seen.insert(t) {
                 continue;
             }
-            if seen.len() > MAX_TYPES {
+            if seen.len() > MAX_TYPES || n > MAX_NESTING || larger_than(self, t, MAX_TYPE_SIZE) {
                 return true;
             }
             let k = self.ty.kind(t).clone();
@@ -78,7 +83,11 @@ impl Ctx<'_> {
                         todo.extend(a.base);
                         parts.extend(methods.into_iter().map(|m| self.fn_info(m).ret));
                         for p in parts {
-                            todo.push(subst(self, p, args));
+                            deeper.push(subst(self, p, args));
+                        }
+                        // Without arguments the parts are types already made: no deeper.
+                        if args.is_empty() {
+                            todo.append(&mut deeper);
                         }
                     }
                     None => todo.extend(self.union_members(t).unwrap_or_default()),
@@ -90,6 +99,8 @@ impl Ctx<'_> {
                 _ => {}
             }
             todo.extend(crate::types::children(&k));
+            work.extend(todo.drain(..).map(|c| (c, n)));
+            work.extend(deeper.drain(..).map(|c| (c, n + 1)));
         }
         false
     }

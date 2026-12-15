@@ -34,7 +34,7 @@ pub fn for_document(
     let known = |span: Span| {
         span == Span::DUMMY
             || ((span.file.0 as usize) < files
-                && span.hi as usize <= analysis.sm.get(span.file).src.len())
+                && span.hi as usize <= analysis.sm.get(span.file).text().len())
     };
     let slow = slow.iter().filter_map(|d| {
         let primary = d.labels.first().map(|l| l.span)?;
@@ -137,7 +137,7 @@ fn convert(
         .filter_map(|l| {
             let file = analysis.sm.get(l.span.file);
             let uri = uri_of(&file.path)?;
-            let range = LineIndex::new(&file.src).range(l.span.lo, l.span.hi);
+            let range = LineIndex::new(file.text()).range(l.span.lo, l.span.hi);
             Some(DiagnosticRelatedInformation {
                 location: Location::new(uri, range),
                 message: l.message.clone(),

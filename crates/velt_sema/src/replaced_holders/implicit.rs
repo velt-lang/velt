@@ -40,7 +40,7 @@
 //!    already counted where it is passed or created (`Effects::callbacks`, `Effects::values`).
 //! 7. **Async bodies after a suspension**: only at an `await` (`Effects::anything`).
 //!
-//! 8. **Releasing a weakly held object** (velt_rt weak tables, docs/internals/design/weak-refs.md):
+//! 8. **Releasing a weakly held object** (std/lang/hooks/weak_maps.velt, docs/internals/design/weak-refs.md):
 //!    when a `WeakMap` key's last reference goes, the runtime removes its entries from every map
 //!    and drops their values (their `[Symbol.dispose]()`, 3); dropping a map (std's
 //!    `WeakMap[Symbol.dispose]`, an extern call) drops all its values. So a value of a key type

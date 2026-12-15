@@ -532,7 +532,7 @@ impl FnCx<'_, '_> {
                 }
                 (Value::Prop(k, value), None) => {
                     self.no_such_field(d, &k, &sname);
-                    self.prop_value(&k, value, None);
+                    self.prop_value(&k, value, None, true);
                     continue;
                 }
                 (Value::Held(k, ..), None) => {

@@ -43,7 +43,8 @@ pub(crate) struct ObjectImpls {
     made: FxHashMap<(DefId, DefId, Vec<TyId>, bool), Option<u32>>,
     /// The object types (and literal interface values) the program converts to `any`.
     pub(crate) sources: Vec<TyId>,
-    seen: FxHashSet<TyId>,
+    /// Those types and the types in them the walk of [`Ctx::note_dyn_object_source`] reached.
+    pub(crate) seen: FxHashSet<TyId>,
     /// The interfaces (with their arguments) dynamic values are converted to.
     targets: Vec<(DefId, Vec<TyId>)>,
     /// What decides whether conversions make views (`crate::object_view_demand::Views`).
@@ -76,6 +77,9 @@ pub(crate) struct ObjectImpls {
     /// Interface methods read as object-literal properties' values, and the slots literals fill
     /// with methods reading `this` (`crate::iface_method_values`).
     pub method_values: crate::iface_method_values::MethodValues,
+    /// The unions an `any` conversion converts through the glue whose members no test tells
+    /// apart (`body/expr/any_nested_unions.rs`).
+    pub(crate) nested_unions: crate::body::expr::any_nested_unions::NestedUnions,
 }
 
 impl ObjectImpls {
@@ -789,8 +793,7 @@ fn dynamic_object_impl(cx: &mut Ctx, t: TyId, iface: DefId, args: &[TyId]) {
 crate::units::codec::structs! {
     ObjectImpls {
         made, sources, seen, targets, views, generic_targets,
-        param_fillable, assign_setters,
-        kept_fns,
-        throw_checks, fresh_checks, downcast_from, widen, method_values,
+        param_fillable, assign_setters, kept_fns,
+        throw_checks, fresh_checks, downcast_from, widen, method_values, nested_unions,
     }
 }

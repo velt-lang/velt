@@ -1,0 +1,18 @@
+// A generic arrow used as a generic function type (an object literal's generic method) whose
+// parameter types differ from the type's in more than what promises reject with: TypeScript
+// accepts it, as method parameters are bivariant, but the values the type's callers pass would
+// be read with another layout, so it is refused. Before, these compiled: the first stopped
+// with a segmentation fault, the second printed a number read as a string.
+class UrlError extends Error {}
+
+interface Scope {
+  run<T>(source: unknown, fn: () => T | Promise<T>): Promise<T>;
+}
+
+interface Picker {
+  pick<T>(x: T): number;
+}
+
+const other: Scope = { run: async <T>(s: unknown, f: () => Promise<T>): Promise<T> => await f() };
+const p: Picker = { pick: <T>(x: string): number => x.length };
+console.log(typeof other, p.pick(12345));

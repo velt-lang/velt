@@ -5,7 +5,7 @@
 //! with a probe module added, and `velt` uses it through `$VELT_STD` (as inline_markers.rs does).
 //!
 //! `runs_the_same` is what matters in every case: a wrong memo reads a stale or unset pointer.
-//! `VELT_RT_DEBUG_ALLOC=1` catches a read of a freed block.
+//! `VELT_DEBUG_ALLOC=1` catches a read of a freed block.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -273,7 +273,7 @@ fn setup(dir: &test_dir::TestDir) -> Command {
     let mut velt = no_window::command(env!("CARGO_BIN_EXE_velt"));
     velt.env("VELT_STD", &std)
         .env("VELT_BUILD_CACHE", "off")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .current_dir(dir.path());
     velt
 }

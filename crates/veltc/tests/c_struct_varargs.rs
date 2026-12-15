@@ -395,7 +395,7 @@ fn variadic_calls_match_clangs_on_the_other_targets() {
 }
 
 /// wasm32 (c_struct_shapes.rs `run_wasm`): every call of `all()`, debug and release (LLVM both),
-/// under wasmtime and in the JS glue under node. A one-scalar struct crosses as its scalar, one
+/// under wasmtime. A one-scalar struct crosses as its scalar, one
 /// narrower than 32 bits widened to an `int`'s slot, a `float` as it is; any other struct as
 /// the address of a copy, as wasm32's variadic convention passes a `byval` argument.
 #[cfg(unix)]
@@ -410,7 +410,7 @@ fn structs_cross_in_variadic_calls_on_wasm32() {
         .flat_map(|i| ["mk", "chk", "echo", "va", "vli", "vlf"].map(|f| format!("{f}{i}")))
         .collect();
     names.extend(["vfix", "vret", "vstraddle"].map(String::from));
-    let probe = velt_lib(&shapes, "c", "velt_rt_abi_", "(a as u32) as usize");
+    let probe = velt_lib(&shapes, "c", "velt_abi_", "(a as u32) as usize");
     let expected = expected_all(&shapes);
     run_wasm(
         "c-struct-varargs-wasm32",

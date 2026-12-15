@@ -1,0 +1,12 @@
+// velt/lang/hooks (internal): stdout's output a busy worker holds back (sched_output.velt, #4988)
+// on WebAssembly: its one thread writes what stdout holds when it goes idle and at the exit, as
+// before, and nothing here reaches the one-thread buffer (stdout_buffer_one.velt), whose static
+// atomic a prebuilt hook module for WebAssembly may not reach.
+
+/** The worker goes idle: nothing is held back here. */
+export function idle(): void {}
+
+/** The I/O tick of worker `e`: nothing is held back here (0). */
+export function due(e: usize, round: bool): usize {
+  return 0;
+}

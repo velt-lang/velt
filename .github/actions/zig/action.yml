@@ -7,7 +7,7 @@ description: >-
   (crates/xtask/src/zig.rs: `zig_tests`, `zig_goldens`, and every `--full` run).
   VELT_ZIG alone runs none of the header tests. A job without it that builds C sources still
   works: velt downloads the pinned zig from ziglang.org on first use. It also restores the C
-  bundles of the repository's packages with C sources (packages/sqlite/target/velt-native,
+  bundles of the repository's packages with C sources (packages/*/target/velt-native,
   zig.rs's PACKAGES), so a job builds SQLite only when what the bundle is built from changed.
 inputs:
   working-directory:
@@ -55,9 +55,12 @@ runs:
     # by the prefix only costs its download (about 5 MB).
     - uses: actions/cache@v4
       with:
-        path: ${{ inputs.working-directory }}/packages/sqlite/target/velt-native
+        path: |
+          ${{ inputs.working-directory }}/packages/gui/target/velt-native
+          ${{ inputs.working-directory }}/packages/sqlite/target/velt-native
         key: >-
-          c-bundles-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/sqlite/package.velt',
+          c-bundles-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/gui/package.velt',
+          'packages/gui/native/**', 'packages/sqlite/package.velt',
           'packages/sqlite/native/**', 'crates/velt_toolchain/src/zig.rs',
           'crates/vpm/src/native/c_build.rs') }}
         restore-keys: c-bundles-${{ runner.os }}-${{ runner.arch }}-

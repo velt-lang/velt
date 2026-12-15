@@ -1,0 +1,113 @@
+// `k in o` on std's `Element` (sigx `patchProp.ts`: `key in dom`): Velt has no DOM, so every
+// value held as an `Element` is one of the program's, and `in` is answered from the names its
+// types have, as for an interface the program declares (#379).
+class FakeInput implements Element {
+  readonly tagName: string = "INPUT";
+  id = "";
+  className = "";
+  innerHTML = "";
+  outerHTML = "";
+  readonly namespaceURI: string | null = null;
+  readonly nodeType: number = 1;
+  readonly nodeName: string = "INPUT";
+  nodeValue: string | null = null;
+  textContent: string | null = null;
+  readonly isConnected: boolean = false;
+  readonly parentNode: ParentNode | null = null;
+  readonly parentElement: HTMLElement | null = null;
+  readonly firstChild: ChildNode | null = null;
+  readonly lastChild: ChildNode | null = null;
+  readonly nextSibling: ChildNode | null = null;
+  readonly previousSibling: ChildNode | null = null;
+  readonly childNodes: readonly ChildNode[] = [];
+  readonly children: readonly Element[] = [];
+  readonly firstElementChild: Element | null = null;
+  readonly lastElementChild: Element | null = null;
+  value = "";
+  attrs: string[] = [];
+  addEventListener(_type: string, _cb: EventListenerOrEventListenerObject | null, _o?: AddEventListenerOptions | boolean): void {}
+  removeEventListener(_type: string, _cb: EventListenerOrEventListenerObject | null, _o?: EventListenerOptions | boolean): void {}
+  dispatchEvent(_e: Event): boolean {
+    return false;
+  }
+  appendChild<T extends Node>(node: T): T {
+    return node;
+  }
+  insertBefore<T extends Node>(node: T, _child: Node | null): T {
+    return node;
+  }
+  removeChild<T extends Node>(child: T): T {
+    return child;
+  }
+  replaceChild<T extends Node>(_node: Node, child: T): T {
+    return child;
+  }
+  cloneNode(_subtree?: boolean): Node {
+    return this;
+  }
+  contains(_other: Node | null): boolean {
+    return false;
+  }
+  compareDocumentPosition(_other: Node): number {
+    return 0;
+  }
+  querySelector(_s: string): Element | null {
+    return null;
+  }
+  querySelectorAll(_s: string): NodeListOf<Element> {
+    return [];
+  }
+  remove(): void {}
+  getAttribute(_n: string): string | null {
+    return null;
+  }
+  setAttribute(n: string, v: string): void {
+    this.attrs.push(n + "=" + v);
+  }
+  setAttributeNS(_ns: string | null, n: string, v: string): void {
+    this.attrs.push(n + "=" + v);
+  }
+  removeAttribute(_n: string): void {}
+  removeAttributeNS(_ns: string | null, _n: string): void {}
+  hasAttribute(_n: string): boolean {
+    return false;
+  }
+  matches(_s: string): boolean {
+    return false;
+  }
+  scrollIntoView(_arg?: boolean | ScrollIntoViewOptions): void {}
+}
+
+// A key known only at run time, as `patchProp` tests it.
+function setProp(dom: Element, key: string, v: string): string {
+  if (key in dom) {
+    return "property " + key;
+  }
+  dom.setAttribute(key, v);
+  return "attribute " + key;
+}
+
+// Literal keys: a declared member, one only the class has, an absent one.
+function literalKeys(dom: Element): string {
+  return ["tagName" in dom, "value" in dom, "maxLength" in dom, "toString" in dom].join(" ");
+}
+
+function first<T>(xs: T[]): T {
+  return xs[0];
+}
+
+const el = new FakeInput();
+console.log(setProp(el, "value", "x"));
+console.log(setProp(el, "tagName", "x"));
+console.log(setProp(el, "getAttribute", "x"));
+console.log(setProp(el, "toString", "x"));
+console.log(setProp(el, "aria-label", "y"));
+console.log(el.attrs.join(","));
+console.log(literalKeys(el));
+// Held as `Element` through a generic parameter and through `any`.
+const held: Element = first<Element>([el]);
+console.log("value" in held, "nope" in held);
+const loose: any = el;
+const back = loose as Element;
+const keys = ["value", "attrs", "nodeType", "missing"];
+console.log(keys.map((k) => k in back).join(" "));

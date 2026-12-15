@@ -65,7 +65,7 @@ fn a_loop_with_another_call_is_not_copied() {
     let mut p = Shape::new(Lanes::F32).program();
     let other = p.externs.len();
     p.externs.push(ExternFn {
-        symbol: "velt_rt_other".into(),
+        symbol: "velt_test_other".into(),
         ..p.externs[0].clone()
     });
     for b in &mut p.funcs[0].blocks {

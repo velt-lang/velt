@@ -434,7 +434,7 @@ fn velt_counted(dir: &test_dir::TestDir, main: &str, args: &[&str]) -> Output {
         .args(&all)
         .env("VELT_STD", &std)
         .env("VELT_RC_STATS", "1")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .current_dir(dir.path())
         .output()
         .unwrap()

@@ -38,7 +38,7 @@ for target in wasm32-wasip1 wasm32-unknown-unknown; do
     for side in base head; do
       if [ $side = base ]; then tree=$base t=$base_t; else tree=$head t=$head_t; fi
       out="$work/$name-$side-$target.wasm"
-      n=$(cd "$work" && VELT_STD="$tree/std" VELT_RT_LIB="$t/$target/release/libvelt_support.a" \
+      n=$(cd "$work" && VELT_STD="$tree/std" VELT_SUPPORT_LIB="$t/$target/release/libvelt_support.a" \
         count "$t/release/velt" build --release --target "$target" "$name.velt" -o "$out")
       eval "${side}_n=\$n; ${side}_size=\$(stat -c %s \"\$out\" 2>/dev/null || echo 0)"
     done

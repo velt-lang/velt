@@ -93,7 +93,8 @@ fn replaces(col: &Collector<'_, '_>, w: &Use, later: bool) -> bool {
         (Access::Unique, _) => true,
         (Access::Move, None) => later,
         (Access::Move, Some((c, outer))) => {
-            col.locals[outer.0 as usize].boxed || later && modifies_capture(col.cx, c, outer, 0)
+            col.locals[outer.0 as usize].boxed
+                || later && modifies_capture(col.cx, c, outer, 0, false)
         }
     }
 }
