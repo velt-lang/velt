@@ -567,7 +567,8 @@ impl FnCx<'_, '_> {
         let diags = self.cx.diags.len();
         let temps = self.call_temps.len();
         let ty = check(self);
-        let failed = self.cx.diags.len() > diags;
+        // Only its own: an error of a body it checked on demand is that body's (#4945).
+        let failed = mark.own_failed(self.cx);
         mark.rollback(self.cx);
         self.cx.diags.truncate(diags);
         self.call_temps.truncate(temps);
