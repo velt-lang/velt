@@ -426,10 +426,8 @@ impl Ctx<'_> {
             throws,
             rest,
         });
-        // Written with `throws` in a program's module: a value held as `any` doesn't convert to
-        // it when its `throws` can't hold what that value throws (`report_dynamic_throws`).
-        if throws_clause.is_some() && self.scopes.get(env.module).is_some_and(|s| !s.is_std) {
-            self.written_throws_fns.insert(t);
+        if throws_clause.is_some() {
+            self.note_written_throws(t, env.module);
         }
         if throws_clause.is_none() {
             self.record_fn_site(span, env.module, t);
