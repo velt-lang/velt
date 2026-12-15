@@ -100,7 +100,11 @@ fn reached(cx: &mut Ctx) -> Option<Reached> {
     if !cx.units || cx.units_stage != crate::units::Stage::App {
         return None;
     }
-    if cx.unit_sums.body_spans.is_empty() || cx.unit_sums.copies_lens.len() != 9 {
+    // Lengths of another layout of the lists (a unit summary of an older compiler) are not
+    // read; the count follows [`lens`], so a list added to `Copies::mark` keeps this working.
+    if cx.unit_sums.body_spans.is_empty()
+        || cx.unit_sums.copies_lens.len() != lens(&Copies::default()).len()
+    {
         return None;
     }
     let live = crate::body::lazy_std::units_live_set(cx);
