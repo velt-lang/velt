@@ -68,6 +68,12 @@ pub enum Shape {
         readonly: bool,
         const_only: bool,
     },
+    /// velt/ffi's `Lease<T>` (a `T *` C may write) or `ReadonlyLease<T>` (`readonly`: a
+    /// `const T *`, or a `T *` without `const`): a `PinnedBuffer<T>`'s elements (#2187 step 6).
+    Lease {
+        pointee: Pointee,
+        readonly: bool,
+    },
     /// A C struct by value, by name: a field of another C struct.
     Struct(String),
     Void,
@@ -133,6 +139,16 @@ fn describe_as(shape: &Shape, recorded: bool) -> String {
         Shape::OutPtr(p @ Pointee::Fn(..)) => format!("Out<CFunction<{}> | null>", pointee(p)),
         Shape::OutPtr(p) => format!("Out<Ptr<{}> | null>", pointee(p)),
         Shape::OutStruct(name) => format!("Out<{name}>"),
+        Shape::Lease {
+            pointee: p,
+            readonly,
+        } => {
+            format!(
+                "{}Lease<{}>",
+                if *readonly { "Readonly" } else { "" },
+                pointee(p)
+            )
+        }
         Shape::RefStruct {
             name,
             nullable: false,
@@ -211,6 +227,20 @@ pub fn compare_in(shape: &Shape, c: &CType, h: &Headers) -> Result<(), String> {
                 pointee_names,
                 ..
             } => self::pointee(p, pointee, pointee_names, h),
+            _ => Err(format!("declare {}", velt_for(c))),
+        },
+        Shape::Lease { pointee: p, readonly } => match c {
+            CType::Pointer {
+                pointee,
+                pointee_names,
+                is_const,
+                ..
+            } => {
+                if !*readonly && *is_const {
+                    return Err("C only reads the elements: declare it `ReadonlyLease<T>`".into());
+                }
+                self::pointee(p, pointee, pointee_names, h)
+            }
             _ => Err(format!("declare {}", velt_for(c))),
         },
         Shape::Text => match c {
@@ -669,6 +699,27 @@ mod tests {
             variadic: true,
         })));
         assert!(compare(&f(vec![], Shape::Void), &variadic).is_err());
+    }
+
+    #[test]
+    fn leases_follow_const() {
+        let elem = Scalar::F32;
+        let floats = |is_const| ptr(CType::Float, is_const, &[]);
+        let lease = |readonly| Shape::Lease {
+            pointee: Pointee::Scalar(elem.clone()),
+            readonly,
+        };
+        // `Lease<f32>` is a `float *` C may write; `ReadonlyLease<f32>` a `const float *`, or a
+        // `float *` an API declared without `const`.
+        assert!(compare(&lease(false), &floats(false)).is_ok());
+        assert_eq!(
+            compare(&lease(false), &floats(true)).unwrap_err(),
+            "C only reads the elements: declare it `ReadonlyLease<T>`"
+        );
+        assert!(compare(&lease(true), &floats(true)).is_ok());
+        assert!(compare(&lease(true), &floats(false)).is_ok());
+        assert!(compare(&lease(false), &ptr(CType::Double, false, &[])).is_err());
+        assert!(compare(&lease(true), &CType::Float).is_err());
     }
 
     #[test]

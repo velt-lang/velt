@@ -1,0 +1,112 @@
+// velt/ffi (tests): white-box tests, run by `velt test std/`.
+//
+// `PinnedBuffer<T>` and its leases (#2187 step 6): C writes and reads the elements through a
+// lease, Velt through the view, and an owned lease takes the buffer until `end()`.
+import { describe, expect, it } from "velt/test";
+import { Lease, PinnedBuffer, ReadonlyLease, lendOwned } from "velt/ffi";
+
+declare c("c") function memset$lease(p: Lease<u8>, c: i32, n: usize): Ptr<u8>;
+declare c("c") function memcpy$lease(dst: Lease<f64>, src: ReadonlyLease<f64>, n: usize): Ptr<u8>;
+declare c("c") function memcmp$lease(a: ReadonlyLease<u8>, b: ReadonlyLease<u8>, n: usize): i32;
+
+import { Ptr } from "velt/ffi";
+import { addressAtomicLoad, addressAtomicStore } from "velt/lang/intrinsics/address";
+import { catchPanic } from "velt/task";
+
+describe("velt/ffi PinnedBuffer", () => {
+  it("starts zeroed and C writes it through a lease", () => {
+    const buf = new PinnedBuffer<u8>(16);
+    expect(buf.length).toBe(16);
+    expect(buf.view[3]).toBe(0);
+    // SAFETY: memset writes the 16 bytes during the call only.
+    unsafe {
+      memset$lease(buf.lend(), 7, 16);
+    }
+    expect(buf.view[0]).toBe(7);
+    expect(buf.view[15]).toBe(7);
+  });
+
+  it("Velt writes through the view and C reads it", () => {
+    const a = new PinnedBuffer<f64>(4);
+    const b = new PinnedBuffer<f64>(4);
+    const v = a.view;
+    v[0] = 1.5;
+    v[3] = -2;
+    // SAFETY: memcpy reads `a` and writes `b` during the call only.
+    unsafe {
+      memcpy$lease(b.lend(), a.lendReadonly(), 32);
+    }
+    expect(b.view.toArray()).toEqual([1.5, 0, 0, -2]);
+  });
+
+  it("read-only leases of one buffer live together", () => {
+    const a = new PinnedBuffer<u8>(8);
+    // SAFETY: memcmp reads during the call only.
+    const same = unsafe { memcmp$lease(a.lendReadonly(), a.lendReadonly(), 8) };
+    expect(same).toBe(0);
+  });
+
+  it("an owned lease takes the buffer and end() gives it back", () => {
+    const buf = new PinnedBuffer<u8>(4);
+    // SAFETY: nothing keeps the address past `end()`.
+    const lease = unsafe { lendOwned(buf) };
+    // SAFETY: memset writes during the call only.
+    unsafe {
+      memset$lease(lease.lease, 9, 4);
+    }
+    expect(lease.ended).toBe(false);
+    const back = lease.end();
+    expect(lease.ended).toBe(true);
+    expect(back.view.toArray()).toEqual([9, 9, 9, 9]);
+  });
+
+  it("a copy has its own elements", () => {
+    const a = new PinnedBuffer<i32>(2);
+    a.view[1] = 5;
+    const b = a.clone();
+    b.view[1] = 6;
+    expect(a.view[1]).toBe(5);
+    expect(b.view[1]).toBe(6);
+    let sum = 0;
+    for (const x of b.view) {
+      sum += x;
+    }
+    expect(sum).toBe(6);
+  });
+
+  it("fill sets every element", () => {
+    const a = new PinnedBuffer<f32>(3);
+    a.view.fill(2.5);
+    expect(a.view.toArray()).toEqual([2.5, 2.5, 2.5]);
+  });
+
+  it(
+    "is used on one thread: a use elsewhere while a view lives stops, a buffer moved alone moves its home",
+    async () => {
+      const buf = new PinnedBuffer<u8>(4);
+      const v = buf.view;
+      // The block as another thread's: its home word (pinned_block.velt) set to a token no thread has.
+      // SAFETY: a live block's header, 40 bytes before its elements.
+      const b = Ptr.addressOf<u8>(unsafe { buf.lend() }.ptr) - 40;
+      // SAFETY: as above; the home word is changed only atomically.
+      unsafe {
+        addressAtomicStore<u64>(b + 32, 0xffffffffffffffff, "relaxed");
+      }
+      let stopped = "";
+      try {
+        // The closure takes the buffer, not `v`: a closure sharing `v` would keep it, and the
+        // `dispose()` below with it, until the closure is freed, which may be after this resumes
+        // (#4920).
+        await catchPanic(async () => buf.view[0]);
+      } catch (e) {
+        stopped = e.message;
+      }
+      expect(stopped.includes("used on another thread than its views'")).toBe(true);
+      // With the view gone the buffer is the block's only holder: this thread becomes its home.
+      v[Symbol.dispose]();
+      expect(buf.view[0]).toBe(0);
+      // SAFETY: as above.
+      expect(unsafe { addressAtomicLoad<u64>(b + 32, "relaxed") } != 0xffffffffffffffff).toBe(true);
+    },
+  );
+});
