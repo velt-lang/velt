@@ -11,6 +11,7 @@ import * as ld from "./sched_lead";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
+import * as out from "./sched_output";
 import * as q from "./sched_queue";
 import * as sf from "./sched_spawn_first";
 import * as tk from "./sched_task";
@@ -468,6 +469,7 @@ function publishMarked(w: usize): void {
 @noInline
 export function handOffOutput(): void {
   flushIdle();
+  out.idle();
 }
 
 /**

@@ -1,0 +1,79 @@
+// A line printed to a pipe while every worker of the executor stays busy reaches the reader before
+// the program ends, as each `console.log` does in Node (#4988). The child is this very program: on
+// each worker (`main`'s too) a task that polls without end, `main` prints a line, and a timer
+// ends the child after 20 seconds. Stdout's buffers reached the OS only when a worker went idle,
+// when 64 KiB piled up or at the exit, so the reader got the line from the exit's flush, 20
+// seconds late. The parent reads the line, then ends the child. The tasks yield at once
+// ("yields"), or compute 100 milliseconds by the clock before each yield ("long polls": a worker
+// that looked at the output every so many polls wrote it seconds late). Each with the executor's
+// threads and with one.
+// timing: when the line arrives is what the test checks: within a poll (a write held 10 ms at
+// most), or seconds later; the bound between is 3 seconds.
+import * as child from "velt/process/child";
+import { argv, args } from "velt/process";
+import { workerCount } from "velt/task";
+
+async function spin(poll: f64): Promise<i64> {
+  let t: i64 = 0;
+  while (t >= 0) {
+    t += 1;
+    if (poll > 0.0) {
+      const until = performance.now() + poll;
+      while (performance.now() < until) {
+        t += 1;
+      }
+    }
+    await yieldNow();
+    if (t > 1000000000) {
+      t = 0;
+    }
+  }
+  return t;
+}
+
+function busy(poll: f64): void {
+  for (let k: i64 = 0; k < workerCount(); k++) {
+    spawn(spin(poll), { worker: k });
+  }
+  console.log("line 1");
+  setTimeout(() => {
+    process.exit(3);
+  }, 20000);
+}
+
+async function read(self: string, mode: string, threads: string): Promise<void> {
+  const env = new Map<string, string>();
+  if (threads != "") {
+    env.set("VELT_THREADS", threads);
+  }
+  const start = performance.now();
+  const p = child.spawn(self, [mode], { stdout: "pipe", env: env });
+  const text = await p.readStdout();
+  const early = performance.now() - start < 3000.0;
+  try {
+    // A child that came to its exit meanwhile may refuse it (Windows).
+    p.kill();
+  } catch (e) {}
+  await p.wait();
+  p.close();
+  const label = threads == "" ? "all threads" : `${threads} thread`;
+  console.log(`${mode}, ${label}: read ${JSON.stringify(text)} in time: ${early}`);
+}
+
+async function main(): Promise<i32> {
+  const a = args();
+  if (a.length > 0 && a[0] == "yields") {
+    busy(0.0);
+    return 0;
+  }
+  if (a.length > 0 && a[0] == "long") {
+    busy(100.0);
+    return 0;
+  }
+  const self = argv()[0].clone();
+  for (const mode of ["yields", "long"]) {
+    await read(self, mode, "");
+    await read(self, mode, "1");
+  }
+  return 0;
+}
