@@ -143,6 +143,11 @@ impl FnCx<'_, '_> {
                 return Some(h);
             }
         }
+        if name == "defineProperties" {
+            if let Some(h) = self.any_define_properties(args, span) {
+                return Some(h);
+            }
+        }
         if let Some(h) = self.reject_dynamic_args(&format!("Object.{name}"), args, span) {
             return Some(h);
         }

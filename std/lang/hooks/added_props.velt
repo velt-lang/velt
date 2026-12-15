@@ -15,6 +15,10 @@
 
 import { weakMapGet as rawGet, weakMapSet as rawSet } from "./weak";
 import { weakMapDrop, weakMapGet, weakMapSet, weakMapValue } from "velt/lang/intrinsics";
+import { FnPropDefine } from "./fn_props_define";
+// A write a function's property refuses throws Node's `TypeError` to the writing function's
+// `catch` through this module's `classCallError` (velt_vir `any_set_site.rs`).
+import "./class_object";
 
 /** The properties added to one object, in the order they were added. */
 class Added {
@@ -82,18 +86,27 @@ function publish(map: u32, x: any, a: Added): void {
  * `Object.defineProperty(x, key, { value, enumerable, writable, configurable })` where `x`'s type
  * doesn't declare `key`: the property added to `x`, or defined again as Node's
  * ValidateAndApplyPropertyDescriptor does for a data property. `given` has a `GIVEN_*` bit for
- * each attribute the descriptor names; an attribute it leaves out is `false` for a new property
- * and kept for one defined again.
+ * each attribute the descriptor names (fn_props_define.velt's also for `value` and `get`); an
+ * attribute it leaves out is `false` for a new property and kept for one defined again.
+ *
+ * A function's properties are its table's (fn_props.velt), which also keeps accessors: the
+ * descriptor is written to the function through `any`, and its `AnySet` slot defines the
+ * property with it (Node's `TypeError` at that write when the property refuses it).
  */
 export function addedDefine(
   x: any,
   key: string,
   value: any,
+  getter: any,
   enumerable: bool,
   writable: bool,
   configurable: bool,
   given: i64,
 ): void {
+  if (typeof x === "function") {
+    x[key] = new FnPropDefine(value, getter, enumerable, writable, configurable, given);
+    return;
+  }
   let a: Added | undefined = undefined;
   const map = MAP.load("acquire");
   if (map !== 0) {

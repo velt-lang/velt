@@ -261,6 +261,17 @@ impl FnCx<'_, '_> {
             Ok(boxed) => return self.any_keys(boxed, span),
             Err(obj) => obj,
         };
+        // A function value: the enumerable properties a program gave it (velt_vir
+        // `any_fn_props.rs`), listed through `any` as one held there.
+        if matches!(
+            self.cx.ty.kind(obj.ty),
+            TyKind::FnPtr { .. } | TyKind::Closure(_)
+        ) {
+            if let Some(any) = self.any_ty() {
+                let boxed = self.compared_operand(obj, any);
+                return self.any_keys(boxed, span);
+            }
+        }
         self.cx
             .object_copies
             .observe(obj.ty, span, crate::object_copies::Seen::Keys);

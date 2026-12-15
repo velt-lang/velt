@@ -248,6 +248,7 @@ impl FnCx<'_, '_> {
             Ok(h) => h,
             Err(h) => (self.present_cast(h, target, span))
                 .or_else(|h| self.related_iface_cast(h, target, span))
+                .or_else(|h| self.fn_object_cast(h, target, span))
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
         self.note_view_cast(&h);
