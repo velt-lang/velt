@@ -10,7 +10,7 @@ import * as io from "./sched_io";
 import * as w from "./sched_io_write";
 import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
-import * as out from "./sched_output";
+import * as out from "#sched-output";
 import * as pk from "./sched_park";
 import * as q from "./sched_queue";
 import * as mv from "./sched_sleep_move";
