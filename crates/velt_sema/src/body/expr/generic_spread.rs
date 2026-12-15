@@ -68,6 +68,16 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
+        // Only where the new object is the value the program goes on with: the call's value
+        // used as a type (`return Object.assign(t, s) as T & S`), onto a variable used nowhere
+        // else in the function (`reused_assign_targets`). JavaScript's `Object.assign` for its
+        // effect on the target (the result dropped, or the target used again) keeps the error.
+        exp?;
+        let probe = self.expr(target, None, Want::Borrow);
+        let hir::ExprKind::Local(l, _) = probe.kind else {
+            return None;
+        };
+        self.f.assign_copied.push((l, span));
         let props: Vec<ast::ObjectProp> = (args.iter())
             .map(|a| ast::ObjectProp::Spread(a.clone()))
             .collect();
@@ -94,8 +104,12 @@ impl FnCx<'_, '_> {
                 ast::ObjectProp::Spread(e) => {
                     self.flush_props(&mut run, &mut parts, &mut lets, span);
                     let h = self.expr(e, None, Want::Borrow);
-                    let seen = crate::object_copies::Seen::Spread(None);
-                    self.cx.object_copies.observe(h.ty, e.span, seen);
+                    // `Object.assign`'s parts aren't spreads a program looks with: its copy of
+                    // the target is checked as one (`Ctx::reduce_assign`).
+                    if op == TyOp::Spread {
+                        let seen = crate::object_copies::Seen::Spread(None);
+                        self.cx.object_copies.observe(h.ty, e.span, seen);
+                    }
                     // A source that may be `undefined` or `null` (`...v`, `v: V | undefined`):
                     // the object of its fields, each absent while it is missing.
                     let h = match self.cx.has_type_params(h.ty) {

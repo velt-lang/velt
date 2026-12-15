@@ -167,7 +167,11 @@ impl Ctx<'_> {
                 return self.ty.error;
             }
         }
+        // The parts' spreads `reduce_spread` records are not looks of the program: the copy of
+        // the target is checked as one (below).
+        let spreads = self.object_copies.type_spreads.len();
         let spread = self.reduce_spread(op, args.clone(), span);
+        self.object_copies.type_spreads.truncate(spreads);
         if spread == self.ty.error {
             return spread;
         }

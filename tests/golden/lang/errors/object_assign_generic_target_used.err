@@ -1,0 +1,2 @@
+object_assign_generic_target_used.velt:6:15: error: a variable given fields by `Object.assign` in a generic function is used elsewhere in the function: not supported yet (#379)
+object_assign_generic_target_used.velt:5:13: error: a value of type `{ a: f64 }` converts to `{ a: f64; b: f64 }` by copying its fields, and this program prints a `{ a: f64; b: f64 }`: Node would show the original object's fields, in its order

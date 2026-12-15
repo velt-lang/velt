@@ -41,6 +41,7 @@
 //! (velt_vir lower/record_view.rs, #4809), and a write through one counts as one through `any`
 //! for the freeze checks (`Write::view`).
 
+mod assign;
 mod codec;
 
 use std::cell::RefCell;
@@ -577,6 +578,9 @@ fn sees(
     in_keys: &[String],
     looks: &Dynamic,
 ) -> bool {
+    if assign::source_seen(cx, c, t, how, in_keys, looks) {
+        return true;
+    }
     match how {
         Seen::In(i) => {
             let k = &in_keys[i as usize];
@@ -595,9 +599,6 @@ fn sees(
             }
             members.into_iter().any(|m| related(cx, m, c.to))
         }
-        // An `Object.assign` result (`Ctx::reduce_assign`) has fields its source lacks, which
-        // Node's source has too: the source seen through a dynamic type shows them missing.
-        Seen::Dynamic(_) if crate::generic_spread::adds_fields(cx, c) => looks.holds(cx, t, c.from),
         Seen::Dynamic(_) | Seen::FromDynamic => false,
         // A copy of an object type's value (which has exactly its type's fields) with every
         // field in order shows what the original would, as one of a fresh source does.
