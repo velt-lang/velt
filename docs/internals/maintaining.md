@@ -296,7 +296,7 @@ otherwise the **OS-sensitive subset** (owner, 2026-12-07: a train waited hours f
 runners). Both are data in `crates/xtask/src/os_subset.rs`, with their tests:
 
 - OS layers (`OS_LAYERS`, `os_layer_reason`): code generation (`velt_codegen_cl`,
-  `velt_codegen_llvm`), the runtime crates (`velt_rt*`), `velt_link`, `velt_toolchain`,
+  `velt_codegen_llvm`), `velt_support`, `velt_link`, `velt_toolchain`,
   `velt_launcher`, build scripts, `rust-toolchain.toml`, `.cargo/`, `Cargo.lock`, `.github/`,
   `scripts/`, `crates/xtask/`, the parts of std that talk to the OS (`std/fs`, `net`, `os`,
   `process`, `host`, `native`, `ffi`, `task`, `time`, `arch/arm`, `prelude/timers.velt`),

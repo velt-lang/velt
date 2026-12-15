@@ -1,0 +1,78 @@
+// requires: windows
+// A foreign loop written in Velt that writes module state after its `runReady()` and then waits
+// in C (`WaitForSingleObject` on its event), as a binding that renders app state and then waits
+// for the toolkit's events does (#2187 step 9, #4942). The C call hands the module lock over, so
+// a task on another worker that writes module state runs while the loop waits; kept, that task
+// waited for the lock for good, never woke worker 0, and the program never ended. The C call that
+// returns at once between the loop's two writes lets a task see the first write without the
+// second, never the second without the first. (Unix: foreign_loop_unix/module_wait.velt.)
+import { CString, Ptr } from "velt/ffi";
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+declare c type _SECURITY_ATTRIBUTES;
+declare c("c") function CreateEventW(
+  security: Ptr<_SECURITY_ATTRIBUTES> | null,
+  manual: i32,
+  initial: i32,
+  name: Ptr<u16> | null,
+): Ptr<void> | null;
+declare c("c") function WaitForSingleObject(h: Ptr<void> | null, ms: u32): u32;
+declare c("c") function GetCurrentProcessId(): u32;
+declare c("c") function GetModuleHandleA(name: CString): Ptr<void> | null;
+declare c("c") function GetProcAddress(module: Ptr<void> | null, name: CString): Ptr<void> | null;
+
+const INFINITE: u32 = 0xffffffff;
+
+let ticks = 0;
+let frames = 0;
+let quit = false;
+/** Written by the loop in this order, a C call between them; read by the ticker. */
+let first = 0;
+let second = 0;
+let secondAhead = false;
+
+/** Twenty timers in turn, each a write of module state and a look at the loop's two writes. */
+async function ticker(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    // timing: a timer only gives the task polls of its own; `main` waits for all 20.
+    await new Promise<void>((r) => setTimeout(r, 10));
+    ticks++;
+    if (second > first) {
+      secondAhead = true;
+    }
+  }
+}
+
+/** The loop: renders (writes module state), waits on its event, runs what is ready. */
+function runLoop(ev: Ptr<void>): string {
+  let next = ForeignLoop.runReady();
+  while (!quit) {
+    frames++;
+    first = frames;
+    // SAFETY: no arguments.
+    unsafe {
+      GetCurrentProcessId();
+    }
+    second = frames;
+    // SAFETY: the loop's event, open for the program's life.
+    unsafe {
+      WaitForSingleObject(ev, next < 0 ? INFINITE : (next as u32));
+    }
+    next = ForeignLoop.runReady();
+  }
+  return `ticks: ${ticks}, frames: ${frames > 0}, second ahead of first: ${secondAhead}`;
+}
+
+async function main() {
+  const h = spawn(ticker(), { worker: 1 });
+  // SAFETY: no security attributes and no name; the event stays open for the program's life.
+  const ev = unsafe { CreateEventW(null, 0, 0, null) }!;
+  // SAFETY: a NUL-terminated name; kernel32 is loaded in every process.
+  const kernel32 = unsafe { GetModuleHandleA(new CString("kernel32.dll")) };
+  // SAFETY: as above.
+  const setEvent = unsafe { GetProcAddress(kernel32, new CString("SetEvent")) }!;
+  const run = ForeignLoop.run(() => runLoop(ev), ForeignLoopWake.callback(setEvent, ev));
+  await h;
+  quit = true;
+  console.log(await run);
+}

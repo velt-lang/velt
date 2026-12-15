@@ -90,6 +90,9 @@ pub(crate) struct Unit {
     pub statics: Vec<usize>,
     /// Statics an earlier unit defines that this one uses (`available_externally`; ascending).
     pub static_imports: Vec<usize>,
+    /// The unit is an object of std code the std cache serves to release builds
+    /// ([`crate::emit_served_object`]), whose personality the program defines.
+    pub served: bool,
 }
 
 /// Which definitions other units refer to: they get `hidden` instead of local linkage.
@@ -288,13 +291,7 @@ const OWN: u8 = 1;
 const MODULE_STATE: u8 = 2;
 
 fn side_of(symbol: &str) -> u8 {
-    let std = [
-        "_V3std",
-        "_V15_3cgenerated_3eP3std",
-        "_G",
-        "std_",
-        "velt_rt",
-    ];
+    let std = ["_V3std", "_V15_3cgenerated_3eP3std", "_G", "std_"];
     if symbol.starts_with(MODULE_STATE_PREFIX)
         || MODULE_STATE_HOOKS.iter().any(|p| symbol.starts_with(p))
     {

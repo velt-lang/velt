@@ -10,7 +10,7 @@ dir=$(cd "$(dirname "$0")" && pwd)
 [ $# -gt 0 ] || set -- "$dir/hot.ts" "$dir/eq.ts" "$dir/eq_num.ts" "$dir/eq_null.ts" "$dir/cast_member.ts" "$dir/cast_member_boxonce.ts"
 tmp=$(mktemp -d)
 for p in "$@"; do
-  VELT_STD="$std" VELT_RT_LIB="$rt" "$velt" build "$p" -o "$tmp/prog" --release
+  VELT_STD="$std" VELT_SUPPORT_LIB="$rt" "$velt" build "$p" -o "$tmp/prog" --release
   n=$(valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$tmp/prog" 2>&1 >/dev/null |
     sed -n 's/.*I[[:space:]]*refs:[[:space:]]*\([0-9,]*\).*/\1/p' | tr -d ,)
   printf '%s\t%s\n' "$(basename "$p")" "$n"

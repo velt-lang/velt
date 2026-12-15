@@ -29,7 +29,7 @@ instr() {
 side() {
   local src=$1 t=$2 p=$3 tag=$4
   local exe=$WORK/$(basename "$p" .velt)-$tag
-  export VELT_STD=$src/std VELT_RT_LIB=$t/release/libvelt_support.a
+  export VELT_STD=$src/std VELT_SUPPORT_LIB=$t/release/libvelt_support.a
   local c b r
   c=$(instr "$WORK/check-$tag.out" "$t/release/velt" check "$p")
   b=$(instr "$WORK/build-$tag.out" "$t/release/velt" build --release "$p" -o "$exe")

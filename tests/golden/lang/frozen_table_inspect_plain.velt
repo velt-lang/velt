@@ -1,4 +1,4 @@
-// check: also with VELT_RT_DEBUG_ALLOC=1
+// check: also with VELT_DEBUG_ALLOC=1
 // #3414's repro as it was reported: `toEqual` against a module constant table in a frozen
 // instance freed a stack address in a release build (lang/frozen_table_format covers the other
 // format paths).

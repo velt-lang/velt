@@ -1,7 +1,7 @@
 //! `rw.read(f)` (`Intrinsic::LockRead`) gives the callback the locked value while other readers
 //! read it too: a callback that may modify it (its parameter is written, directly or through a
 //! function it passes it to, as mode inference found) is an error, for a named function as for a
-//! literal. A function value, whose body is not visible, is an error too: velt_rt's read mode
+//! literal. A function value, whose body is not visible, is an error too: std's read mode (read_mode.velt)
 //! stops a write only to an object with a count (one that has aliases, which mode inference cannot
 //! follow).
 //!

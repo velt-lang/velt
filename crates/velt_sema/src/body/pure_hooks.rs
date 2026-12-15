@@ -54,3 +54,30 @@ fn prebuilt_modules() -> &'static FxHashSet<String> {
             .collect()
     })
 }
+
+/// A call's arguments as the marks of [`velt_common::pure_std`] read them: each an integer
+/// literal's value (through casts), `None` for any other expression.
+pub(crate) fn literal_args(args: &[crate::hir::Expr]) -> Vec<Option<u128>> {
+    use crate::hir::{ExprKind as E, Lit};
+    fn literal(e: &crate::hir::Expr) -> Option<u128> {
+        match &e.kind {
+            E::Lit(Lit::Int(v)) => Some(*v),
+            E::Cast(inner) => literal(inner),
+            _ => None,
+        }
+    }
+    args.iter().map(literal).collect()
+}
+
+/// The purity of a call of `f` with arguments `literals` ([`literal_args`]) where `f` is a std
+/// function marked pure (`velt_common::pure_std`): whether its arguments pass its own checks;
+/// `None` for any other function.
+pub(crate) fn of_std_call(cx: &Ctx, f: DefId, literals: &[Option<u128>]) -> Option<bool> {
+    let info = cx.try_fn(f)?;
+    if !cx.modules[info.module].is_std {
+        return None;
+    }
+    // A std function's name is its qualified name (`std/lang/number/to_fixed::f64.toFixed`).
+    let marked = (velt_common::pure_std::PURE_STD.iter()).find(|p| p.qualified == info.name)?;
+    Some(velt_common::pure_std::call_passes(marked, literals))
+}

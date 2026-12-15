@@ -25,6 +25,25 @@ pub struct CLibraryConfig {
     /// and headers find `#include <...>` files in (`native/glfw/include`), searched in order
     /// after the package root.
     pub includes: Vec<String>,
+    /// `platforms`: what a `sources` library adds on the targets with a build condition, by
+    /// condition in the order written ([`CLibraryConfig::for_target`]).
+    pub platforms: Vec<(String, CPlatformConfig)>,
+}
+
+/// `platforms.<condition>` of a C library built from `sources`: what a target with that condition
+/// compiles and links besides the library's own lists (GLFW's `cocoa_init.m` and `_GLFW_COCOA` on
+/// macOS, `x11_init.c` on Linux).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CPlatformConfig {
+    /// More C files under `native/` (and `.m` Objective-C ones under `darwin`).
+    pub sources: Vec<String>,
+    /// More preprocessor definitions, after the library's.
+    pub defines: Vec<(String, String)>,
+    /// More include directories under `native/`, after the library's.
+    pub includes: Vec<String>,
+    /// The system libraries the bundled library itself needs (`gdi32`, `framework:Cocoa`), which
+    /// the program's link adds.
+    pub links: Vec<String>,
 }
 
 /// The directory of a package holding what its `sources` libraries are built from: all of it
@@ -74,5 +93,48 @@ impl CLibraryConfig {
             .iter()
             .find(|(cond, _)| conditions.contains(cond))
             .map(|(_, lib)| lib.as_str())
+    }
+
+    /// The `platforms` entries a build for `triple` has the condition of: every one, in the
+    /// order written.
+    fn platforms_for(&self, triple: &str) -> impl Iterator<Item = &CPlatformConfig> {
+        let conditions = crate::imports::conditions(triple, None);
+        (self.platforms.iter())
+            .filter(move |(cond, _)| conditions.contains(cond))
+            .map(|(_, platform)| platform)
+    }
+
+    /// The library as a build for `triple` compiles it: its `sources`, `defines` and `includes`,
+    /// each followed by those of every `platforms` entry the build has, in the order written. A
+    /// source listed again (in `sources` and an entry, or in two entries the build has) is
+    /// compiled once, where it first appears: twice would define its symbols twice. The result
+    /// has no `platforms`; a library without them is returned as it is.
+    pub fn for_target(&self, triple: &str) -> CLibraryConfig {
+        let mut out = CLibraryConfig {
+            platforms: Vec::new(),
+            ..self.clone()
+        };
+        for platform in self.platforms_for(triple) {
+            for source in &platform.sources {
+                if !out.sources.contains(source) {
+                    out.sources.push(source.clone());
+                }
+            }
+            out.defines.extend(platform.defines.iter().cloned());
+            out.includes.extend(platform.includes.iter().cloned());
+        }
+        out
+    }
+
+    /// The system libraries the library built from `sources` needs on `triple` (`platforms`'
+    /// `links`): each once, in the order written.
+    pub fn links_for(&self, triple: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for link in self.platforms_for(triple).flat_map(|p| &p.links) {
+            if !out.contains(link) {
+                out.push(link.clone());
+            }
+        }
+        out
     }
 }

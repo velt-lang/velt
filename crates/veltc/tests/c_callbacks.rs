@@ -654,7 +654,7 @@ export function reenter(): i32 {
         helper_project(dir.path(), main);
         let mut outs = vec![];
         for args in modes() {
-            let o = run(dir.path(), args, &[("VELT_RT_DEBUG_ALLOC", "1")]);
+            let o = run(dir.path(), args, &[("VELT_DEBUG_ALLOC", "1")]);
             let all = text(&o);
             assert_eq!(o.status.code(), Some(code), "velt {args:?}:\n{all}");
             assert!(!all.contains("velt debug-alloc:"), "velt {args:?}:\n{all}");

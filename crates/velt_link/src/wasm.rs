@@ -282,16 +282,11 @@ pub fn runtime_lib_candidates(dir: &Path, flavor: WasmFlavor) -> Vec<PathBuf> {
     out
 }
 
-/// Programs using the parts of the runtime WebAssembly lacks fail with undefined `velt_rt_*`
-/// symbols, and a declaration that disagrees with the runtime with a signature mismatch; say
-/// why.
+/// A declaration that disagrees with what std or wasi-libc defines fails with a signature
+/// mismatch; say why. (What WebAssembly lacks, sockets or processes, is refused before the link:
+/// velt_vir `extern_args.rs` `unavailable_diagnostics`.)
 fn explain_missing_symbols(msg: String) -> String {
-    if msg.contains("undefined symbol: velt_rt_") {
-        format!(
-            "{msg}\nnote: WebAssembly programs cannot use TCP, an HTTP server or child processes (the \
-             wasm runtime has no sockets or processes)"
-        )
-    } else if msg.contains("signature mismatch") {
+    if msg.contains("signature mismatch") {
         format!(
             "{msg}\nnote: a runtime function is declared with a different signature than \
              std or wasi-libc defines (a compiler bug; please report it)"
@@ -395,10 +390,9 @@ mod tests {
         assert!(!runtime_lib_candidates(bin, WasmFlavor::Browser)
             .iter()
             .any(|p| p.to_string_lossy().contains("targets")));
-        assert!(
-            explain_missing_symbols("undefined symbol: velt_rt_tcp_listen".into())
-                .contains("cannot use TCP")
-        );
+        assert!(explain_missing_symbols("signature mismatch: f".into()).contains("compiler bug"));
+        let undefined = "undefined symbol: velt_net_listen".to_string();
+        assert_eq!(explain_missing_symbols(undefined.clone()), undefined);
     }
 
     /// wasi-libc comes from `$VELT_WASI_SYSROOT`, else from beside the runtime (the target

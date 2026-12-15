@@ -39,13 +39,14 @@ done
 for side in base head; do
   t=$W/$side; V=$t/target/release/velt
   cd "$t/src"
-  for p in tests/golden/m1/hello.velt examples/todo_api.velt; do
+  # VIR_EXTRA: more programs whose VIR must not change (an async C program without leases).
+  for p in tests/golden/m1/hello.velt examples/todo_api.velt ${VIR_EXTRA:-}; do
     n=$(basename "$p" .velt)
     VELT_STD=$t/src/std VELT_BUILD_CACHE=off "$V" build --release --emit vir "$p" 2>/dev/null | sed "s|$t/src|SRC|g" > "$W/$n-$side.vir"
   done
   VELT_STD=$t/src/std VELT_BUILD_CACHE=off "$V" build --release tests/golden/m1/hello.velt -o "$W/hello-$side" > /dev/null 2>&1
   echo "run $side hello=$(cg "$W/hello-$side")"
 done
-for n in hello todo_api; do
+for n in hello todo_api $(for p in ${VIR_EXTRA:-}; do basename "$p" .velt; done); do
   cmp -s "$W/$n-base.vir" "$W/$n-head.vir" && echo "$n VIR identical" || echo "$n VIR differs"
 done

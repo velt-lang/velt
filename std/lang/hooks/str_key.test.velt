@@ -27,7 +27,7 @@ function asciiStrings(): string[] {
 
 describe("strHash", () => {
   it("gives the runtime's hash of the same text", () => {
-    // The values of velt_rt `hash.rs`, which this function replaced (bench/stdport has its
+    // The values of the Rust hash this function replaced (bench/stdport has its
     // formula in Rust): the hash is how keys spread in a map, and must not change by accident.
     const pinned: [string, string][] = [
       ["", "7acdbb98b1344213"],

@@ -1,0 +1,29 @@
+// requires: unix
+// A program with a foreign loop (one `ForeignLoop.run`), then 1M C calls in `main`'s code on
+// worker 0 and 1M in a task on worker 1, each followed by a write of module state: the write
+// looks its block up again after each call, which may have handed the module lock over
+// (velt_opt module_state.rs). bench/foreign_loop_c_calls.sh.
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+declare c("c") function getpid(): i32;
+
+let total = 0;
+
+function writes(n: i64): void {
+  for (let i: i64 = 0; i < n; i++) {
+    // SAFETY: no arguments.
+    total += unsafe { getpid() } > 0 ? 1 : 0;
+  }
+}
+
+async function many(): Promise<void> {
+  writes(1000000);
+}
+
+async function main() {
+  const ran = await ForeignLoop.run(() => ForeignLoop.runReady(), ForeignLoopWake.none());
+  const h = spawn(many(), { worker: 1 });
+  await h;
+  writes(1000000);
+  console.log(ran >= -1, total);
+}

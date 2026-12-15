@@ -13,7 +13,7 @@ A=$(realpath "$1"); B=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3")
 export A B W ROOT VELT_BUILD_CACHE=off
 export STDPORT_INPUTS=${STDPORT_INPUTS:-$W/stdport-inputs}
 
-irs() { VELT_STD=$1/std VELT_RT_LIB=$1/libvelt_support.a "$1/velt" build --release --emit llvm "$2"; }
+irs() { VELT_STD=$1/std VELT_SUPPORT_LIB=$1/libvelt_support.a "$1/velt" build --release --emit llvm "$2"; }
 ir_count() {
   local exe=$1
   VELT_THREADS=1 VELT_RESCUE=0 timeout "${TO:-900}" valgrind --tool=cachegrind --cache-sim=no \
@@ -31,8 +31,8 @@ one() {
     echo "$rel same"
   else
     local ia ib same=same
-    VELT_STD=$A/std VELT_RT_LIB=$A/libvelt_support.a "$A/velt" build --release "$src" -o "$a.exe" >/dev/null 2>&1
-    VELT_STD=$B/std VELT_RT_LIB=$B/libvelt_support.a "$B/velt" build --release "$src" -o "$b.exe" >/dev/null 2>&1
+    VELT_STD=$A/std VELT_SUPPORT_LIB=$A/libvelt_support.a "$A/velt" build --release "$src" -o "$a.exe" >/dev/null 2>&1
+    VELT_STD=$B/std VELT_SUPPORT_LIB=$B/libvelt_support.a "$B/velt" build --release "$src" -o "$b.exe" >/dev/null 2>&1
     ia=$(ir_count "$a.exe"); ib=$(ir_count "$b.exe")
     cmp -s "$a.exe.out" "$b.exe.out" || same=DIFF
     echo "$rel diff $ia $ib $(python3 -c "print(f'{($ib/$ia-1)*100:+.3f}%')") $same"

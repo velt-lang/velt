@@ -80,8 +80,8 @@
 //! a hash of its path; `all`: every golden, as the Linux merge queue and the nightly check them)
 //! and by Cranelift for the others (`release_backend`).
 //! The debug-mode run of each program uses the debug runtime's checking allocator
-//! (`VELT_RT_DEBUG_ALLOC=1`, std/lang/hooks/heap_check.velt): a use after free, double free
-//! or buffer overflow aborts with `velt debug-alloc: ...`. Set `VELT_RT_DEBUG_ALLOC=0` to turn it
+//! (`VELT_DEBUG_ALLOC=1`, std/lang/hooks/heap_check.velt): a use after free, double free
+//! or buffer overflow aborts with `velt debug-alloc: ...`. Set `VELT_DEBUG_ALLOC=0` to turn it
 //! off, or `=1` to check the release-mode runs too.
 //! Builds fill and link std's prebuilt hook objects, as an installed toolchain's do
 //! (`VELT_PREBUILT_HOOKS=fill`), but for one golden in 8, which compiles them in as a checkout's
@@ -685,11 +685,11 @@ fn a_heap_budget_runs_on_a_fixed_worker_count() {
 }
 
 /// The variables a program runs with: [`run_env`]'s, the debug run's checking allocator (unless
-/// the caller chose, `VELT_RT_DEBUG_ALLOC=0`) and the block counts a `counted` golden checks.
+/// the caller chose, `VELT_DEBUG_ALLOC=0`) and the block counts a `counted` golden checks.
 fn program_env(env: Option<&EnvVar>, budgeted: bool, debug: bool, counted: bool) -> EnvVar {
     let mut vars = run_env(env, budgeted);
-    if debug && std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
-        vars.push(("VELT_RT_DEBUG_ALLOC".into(), "1".into()));
+    if debug && std::env::var_os("VELT_DEBUG_ALLOC").is_none() {
+        vars.push(("VELT_DEBUG_ALLOC".into(), "1".into()));
     }
     if counted {
         vars.push(("VELT_RC_STATS".into(), "1".into()));

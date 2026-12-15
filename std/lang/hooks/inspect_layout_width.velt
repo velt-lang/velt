@@ -91,7 +91,6 @@ export function hasByte(w: u64, b: u8): bool {
  * Node normalizes the text to NFC before it measures, and the table is per code point, so the two
  * differ only where NFC joins code points into one of another width: a Hangul syllable written as
  * its jamo, or one of the two-part Indic vowel signs (U+09C7 U+09BE is 1 column in Node, 2 here).
- * velt_rt's layout counted them per code point too.
  */
 export function displayWidth(s: string, start: u64, end: u64): u64 {
   const data = strDataAddress(s) as u64;

@@ -44,7 +44,7 @@ for name in hello lines; do
         t=$([ $side = base ] && echo "$base_t" || echo "$head_t")
         dir=$([ $cache = off ] && echo off || echo "$work/cache-$side")
         out="$work/$name-$mode-$cache-$side.wasm"
-        export VELT_RT_LIB="$t/$wasm/release/libvelt_support.a"
+        export VELT_SUPPORT_LIB="$t/$wasm/release/libvelt_support.a"
         rm -f "$out"
         if [ $cache = filled ]; then
           (cd "$work" && VELT_BUILD_CACHE="$dir" VELT_PREBUILT_HOOKS=fill \
@@ -65,7 +65,7 @@ for name in hello lines; do
       echo "$name $mode cache $cache output: base $base_sum head $head_sum"
     done
   done
-  unset VELT_RT_LIB
+  unset VELT_SUPPORT_LIB
   for side in base head; do
     t=$([ $side = base ] && echo "$base_t" || echo "$head_t")
     rm -f "$work/$name-native-$side"

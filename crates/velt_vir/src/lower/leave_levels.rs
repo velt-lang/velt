@@ -240,8 +240,8 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `f`, transfers moving what a `read` callback made into code outside every read (velt_rt
-    /// `lkLeaveTo(u64::MAX)`): in a nested callback (`in_caller_frame`), or the result
+    /// `f`, transfers moving what a `read` callback made into code outside every read (std's
+    /// `lkLeaveTo(u64::MAX)`, std/lang/hooks/read_mode.velt): in a nested callback (`in_caller_frame`), or the result
     /// of a `read` that a `Work::Deferred` instance calls (async_fn/sync.rs).
     pub(super) fn leave_to_outside(&mut self, f: impl FnOnce(&mut Self)) {
         if self.dead() {

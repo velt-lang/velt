@@ -111,7 +111,7 @@ export const COPIES: bool = false;
 // nothing tells the two apart.
 //
 // The handler is installed only over the default action: a program that ignores `SIGBUS`, or
-// has a handler of its own (the runtime's debug allocator, VELT_RT_DEBUG_ALLOC), keeps it.
+// has a handler of its own (the runtime's debug allocator, VELT_DEBUG_ALLOC), keeps it.
 // The handler allocates and locks nothing: the line's bytes and the default action are blocks
 // made before it is installed, their addresses in static atomics. It lives in this variant, which
 // only the targets with `mmap` load, so no other target names its C functions.

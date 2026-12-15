@@ -48,7 +48,7 @@ fn build_std(dir: &Path, name: &str, src: &str, std: Option<&Path>) -> std::path
 fn run_counted(exe: &Path, threads: &str) -> (bool, String) {
     let mut child = command(exe)
         .env("VELT_THREADS", threads)
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

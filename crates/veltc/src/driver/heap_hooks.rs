@@ -9,7 +9,7 @@
 //! links, crates/velt_support), and `velt dev`'s JIT, over `velt`'s own mimalloc. A debug `velt`'s
 //! builds compile std's checking variant (`#heap-c`'s `debug-runtime`,
 //! std/lang/hooks/heap_check.velt), which checks and counts every block when the program runs
-//! with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`.
+//! with `VELT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`.
 //!
 //! No build has another allocator. Lowering without the hooks is left to velt_vir's own tests
 //! (programs without std) and to the JIT of a program for a WebAssembly target, which runs on

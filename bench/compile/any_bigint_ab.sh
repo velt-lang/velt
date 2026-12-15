@@ -30,7 +30,7 @@ build() { # side mode source exe
   local tree=$BASE t=$BASE_T flag=() rt=debug
   [[ $1 == head ]] && tree=$HEAD t=$HEAD_T
   [[ $2 == release ]] && flag=(--release) rt=release
-  VELT_STD=$tree/std VELT_RT_LIB=$t/$rt/libvelt_support.a cg "$4.build" "$t/debug/velt" build "${flag[@]}" "$3" -o "$4"
+  VELT_STD=$tree/std VELT_SUPPORT_LIB=$t/$rt/libvelt_support.a cg "$4.build" "$t/debug/velt" build "${flag[@]}" "$3" -o "$4"
 }
 row() {
   awk -v r="$1" -v b="$2" -v h="$3" 'BEGIN { printf "%-26s %14d %14d %+7.2f%%\n", r, b, h, (h - b) * 100 / b }'
