@@ -84,9 +84,9 @@ libraries.
 generated import libraries and `ucrtbase.dll` imported, a link with lld-link leaves the symbols
 below undefined (`_fltused` only when `velt.exe` itself is linked); Rust's MSVC panics need
 nothing more, since `ucrtbase.dll` exports `__CxxFrameHandler3` and `_CxxThrowException`. They
-are what Visual Studio's CRT startup objects provide, and `kit/crt/windows_x86_64.rs` provides them
-(`rustc --emit obj` of a `no_std` file; `velt_crt.obj` for executables, `velt_crt_dll.obj` for
-DLLs):
+are what Visual Studio's CRT startup objects provide, and `kit/crt/windows_x86_64.c` provides them
+(a freestanding C file that includes no header, compiled by clang; `velt_crt.obj` for
+executables, `velt_crt_dll.obj` for DLLs with `-DVELT_CRT_DLL`):
 
 | Symbols | Needed by | What the startup object does |
 |---|---|---|
@@ -121,11 +121,10 @@ glibc 2.31 or newer (the release toolchains' baseline, Debian 11).
   build` writes an ELF object defining them (`object` crate) and links it into a shared library
   with lld (`-soname`, a version script): the executable records the same `NEEDED` entries and
   symbol versions a real link records.
-- **`crt1.o`** (`kit/crt/linux_gnu.rs`): what `Scrt1.o`, `crti.o`/`crtn.o`, gcc's
-  `crtbeginS.o` and `libc_nonshared.a` provide:
+- **`crt1.o`** (`kit/crt/linux_gnu.c`, compiled by clang with `-fPIC`): what `Scrt1.o`,
+  `crti.o`/`crtn.o`, gcc's `crtbeginS.o` and `libc_nonshared.a` provide:
   - `_start`, which calls `__libc_start_main` with an `init` function running
-    `.preinit_array` and `.init_array`. glibc before 2.34 does not run them itself, and Rust's
-    `std` reads `argv` from an `.init_array` entry.
+    `.preinit_array` and `.init_array`. glibc before 2.34 does not run them itself.
   - `__dso_handle` (hidden), for `__cxa_atexit` and thread-local destructors.
   - The `libc_nonshared.a` wrappers glibc 2.31 links statically: `stat64`/`fstat64`/
     `lstat64`/`fstatat64` and the non-64 names (→ `__xstat64` …), `mknod`/`mknodat`, `atexit`,

@@ -187,6 +187,11 @@ impl FnCx<'_, '_> {
             _ => want,
         };
         let h = self.closure(&plain, Some(want), true);
+        // Its parameters take what the type passes (named as written while checked).
+        let refused = match (&g, &h.kind) {
+            (Some(_), H::Closure(def)) => !self.closure_takes(*def, want, e.span),
+            _ => false,
+        };
         self.cx.display_params = shown;
         self.cx.closure_constraints = outer;
         let own_bounds = self.bounds[m..].to_vec();
@@ -195,6 +200,9 @@ impl FnCx<'_, '_> {
         let H::Closure(def) = h.kind else {
             return h;
         };
+        if refused {
+            return self.error_expr(e.span);
+        }
         let (iface, args) = match g {
             Some(g) => {
                 self.closure_errors_into(&g, h.ty, e.span);

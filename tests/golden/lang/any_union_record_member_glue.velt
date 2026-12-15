@@ -1,0 +1,18 @@
+// A field of type `X | Record<string, string>` converted through `any` (the glue's conversion,
+// #4982), in a program with no other conversion to a record: the record's hooks were not loaded
+// for a record inside a union, and the compiler stopped ("`Record.recordGet` was left
+// unchecked").
+interface X {
+  t: "x";
+  s: string;
+}
+
+type U = X | Record<string, string>;
+
+function main(): void {
+  const c: any = { v: { t: "z", s: "q" } };
+  const w: { v: U } = c;
+  console.log("converted");
+}
+
+main();

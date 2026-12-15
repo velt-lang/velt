@@ -65,7 +65,7 @@ impl Cx<'_> {
     }
 
     /// The value type of the prelude's `Record<string, V>` that `t` is, `None` for another type.
-    fn view_record_value(&self, t: TyId) -> Option<TyId> {
+    pub(super) fn view_record_value(&self, t: TyId) -> Option<TyId> {
         let TyKind::Adt(d, args) = self.raw_kind(t) else {
             return None;
         };
@@ -86,16 +86,20 @@ impl Cx<'_> {
     /// Record an `AnyTo` to the type `t` (not counted in the standard library): a record type
     /// with string keys may become a view type.
     pub(super) fn note_record_view(&mut self, t: TyId) {
-        let std = self.shapes.std_glue
+        if !self.lowering_std() && self.view_record_value(t).is_some() {
+            self.facts.record_view_targets.insert(t);
+        }
+    }
+
+    /// Is the code being lowered the standard library's (a std body or its shared glue)?
+    pub(super) fn lowering_std(&self) -> bool {
+        self.shapes.std_glue
             || self.cur_def.is_some_and(|d| match self.hir.def(d) {
                 hir::Def::Fn(f) => f
                     .name
                     .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
                 _ => false,
-            });
-        if !std && self.view_record_value(t).is_some() {
-            self.facts.record_view_targets.insert(t);
-        }
+            })
     }
 
     /// The view types implied by this pass's facts.

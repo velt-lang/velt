@@ -82,6 +82,11 @@ impl Stubs {
         self.at_check.contains(&index)
     }
 
+    /// The hook (its index in `HOOKS`) whose stub is `d`.
+    pub(super) fn hook_of(&self, d: DefId) -> Option<usize> {
+        self.hooks.get(&d).map(|&(index, _)| index)
+    }
+
     /// Has the check made any stub?
     pub(super) fn any(&self) -> bool {
         !self.hooks.is_empty()

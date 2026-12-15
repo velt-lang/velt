@@ -43,7 +43,7 @@ impl FnCx<'_, '_> {
         }
         let (head, extra) = args.split_at(c.params.len());
         self.system_args = self.cx.fn_info(d).has_buffer_params();
-        self.c_args = true;
+        self.c_args = super::native_handle_args::CCall::Declared;
         let slots = vec![None; c.slot_names.len()];
         let ck = self.check_call(&c, slots, head, exp, span);
         let mut all = ck.args;

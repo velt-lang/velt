@@ -1,0 +1,37 @@
+// check: also with VELT_THREADS=1
+// Closures that use a lock not behind a `shared` but never leave their function (#4855): one
+// bound to a `const` that is only called, one called where it is written, and one passed as a
+// lock's callback. None can be a function value held elsewhere, so a function value of the same
+// type crossing to another task (a `let`, an object field) is not taken for one of them.
+// std/errors/send_unshared_lock_closure refuses the closures that do get away.
+import { workerCount } from "velt/task";
+
+async function run(f: () => number): Promise<number> {
+  return f();
+}
+
+function bump(): number {
+  const m = new Mutex(0);
+  const f = () =>
+    m.with((n) => {
+      n += 1;
+      return n;
+    });
+  return f();
+}
+
+function nested(): number {
+  const m = new Mutex(10);
+  const r = new RwLock(5);
+  const now = (() => m.with((n) => n + 1))();
+  return now + m.with((n) => r.read((k) => n + k));
+}
+
+async function main(): Promise<void> {
+  console.log("local", bump(), nested());
+  let p = () => 7;
+  console.log("there", await spawn(run(p), { worker: 1 % workerCount() }));
+  const o = { g: () => 8 };
+  console.log("field", await spawn(run(o.g), { worker: 1 % workerCount() }));
+}
+main();

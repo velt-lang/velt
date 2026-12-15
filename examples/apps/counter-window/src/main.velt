@@ -1,0 +1,11 @@
+// A counter in a desktop window: `velt run` on Linux with an X server (packages/gui).
+import { App } from "gui";
+import { count } from "./counter";
+
+async function main() {
+  const result = await App.run(async (app) => {
+    const win = app.openWindow({ title: "Counter", width: 320, height: 120 });
+    return await count(win);
+  });
+  console.log(result);
+}

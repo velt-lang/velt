@@ -1,0 +1,49 @@
+// A type parameter bounded by a union with a record member (sigx's `KeyJson`, whose object member
+// is `{ readonly [key: string]: KeyJson }`; #4809): its value is converted to the bound as a view
+// of the one object, so a key made of an object literal or a `Record<string, string>` reads
+// its entries, as in Node. It was refused at compile time.
+type Falsy = null | undefined | false | "";
+type KeyJson =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly KeyJson[]
+  | { readonly [key: string]: KeyJson };
+type KeyValue = string | readonly KeyJson[];
+
+function canon(v: KeyJson): string {
+  if (v === null || typeof v !== "object") {
+    return JSON.stringify(v);
+  }
+  if (Array.isArray(v)) {
+    return "[" + v.map((x) => canon(x)).join(",") + "]";
+  }
+  const rec = v as { readonly [key: string]: KeyJson };
+  const keys = Object.keys(rec).sort();
+  return "{" + keys.map((k) => JSON.stringify(k) + ":" + canon(rec[k]!)).join(",") + "}";
+}
+
+function useKey<const K extends KeyValue>(key: () => K | Falsy): string;
+function useKey(key: () => KeyValue | Falsy): string {
+  const k = key();
+  if (!k) {
+    return "idle";
+  }
+  return typeof k === "string" ? k : canon(k);
+}
+
+function main(): void {
+  const rec: Record<string, string> = { id: "x", a: "y" };
+  console.log(useKey(() => "plain"));
+  console.log(useKey(() => ["user", 7, true, null]));
+  console.log(useKey(() => ["a", rec]));
+  console.log(useKey(() => ["q", { b: 1, a: [2, "z"] }]));
+  console.log(useKey(() => ["n", { outer: { y: "2", x: "1" } }]));
+  const on = false;
+  console.log(useKey(() => (on ? ["x", rec] : null)));
+  rec["id"] = "changed";
+  console.log(useKey(() => ["after", rec]), rec["id"]);
+}
+
+main();

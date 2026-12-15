@@ -28,7 +28,7 @@
 //! `catch` variable that is an `any` now), the program is checked again without the flag
 //! ([`Ctx::without_any_calls`]), as it was before.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_modules::ANY_CALL_MODULES;
 use velt_common::Span;
 
@@ -40,6 +40,51 @@ use crate::hir::{self, TyId, TyKind};
 /// How many types the search looks at, at most: a program past it counts as converting a
 /// throwing function (a call through `any` throws `any`, which is always sound).
 pub(super) const MAX_TYPES: usize = 1 << 14;
+
+/// How many generic classes and object types deep the search follows fields and methods, at
+/// most, with the type arguments of each: a method of `Box<T>` that returns a `Box<{ value: T }>` makes a
+/// deeper type at each step, and each costs more to make (#4883). A program past it counts as
+/// [`MAX_TYPES`] does.
+pub(super) const MAX_NESTING: u32 = 64;
+
+/// How large, written out, a type the search reaches may be ([`larger_than`]): a method of
+/// `T<X>` that returns a `T<[X, X]>`, `T<[X, X, X]>` or `T<{ a: X; b: X }>` multiplies its type
+/// at each step, and the walks over a type's parts (substitution's canonical object types, which
+/// are named by their written form; `has_error`) take time in its written-out size (#4906). A
+/// program past it counts as [`MAX_TYPES`] does.
+pub(super) const MAX_TYPE_SIZE: usize = 1 << 12;
+
+/// Is `t`, written out, made of more than `most` types? Its parts are its type arguments,
+/// elements and payloads, and an object type's fields (an object type made by substitution holds
+/// its parts there, `{ a: X; b: X }` at a deeper `X`). Each type is measured once, so the count
+/// costs a visit per distinct type, however often a part appears; a type that reaches itself
+/// (a recursive object type) counts no more through itself.
+pub(super) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
+    fn size(cx: &Ctx, t: TyId, most: usize, memo: &mut FxHashMap<TyId, usize>) -> usize {
+        if let Some(&s) = memo.get(&t) {
+            return s;
+        }
+        memo.insert(t, 0);
+        let k = cx.ty.kind(t);
+        let mut parts = crate::types::children(k);
+        if let TyKind::Adt(d, _) = k {
+            if let Some(a) = cx.adt(*d).filter(|a| a.kind == hir::AdtKind::Anon) {
+                parts.extend(a.fields.iter().map(|f| f.ty));
+            }
+        }
+        let mut s = 1usize;
+        for p in parts {
+            s = s.saturating_add(size(cx, p, most, memo));
+            if s > most {
+                break;
+            }
+        }
+        let s = s.min(most + 1);
+        memo.insert(t, s);
+        s
+    }
+    size(cx, t, most, &mut FxHashMap::default()) > most
+}
 
 impl FnCx<'_, '_> {
     /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
@@ -59,6 +104,17 @@ impl FnCx<'_, '_> {
             // Such a module's calls are the program's own (a program that loads `ThisFn`
             // calls through `any` with its helpers).
             self.cx.fn_sites.any_calls = true;
+            // The keys glue is called with (`instantiation_cycles::any_growth`), as lowering
+            // notes them: a literal key by its text, any other key as every name.
+            if matches!(i, hir::Intrinsic::AnyCall) {
+                match args.get(1).map(|k| &k.kind) {
+                    Some(hir::ExprKind::Lit(hir::Lit::Str(name))) => {
+                        let name = name.to_string();
+                        self.cx.method_facts.glue_keys.insert(name);
+                    }
+                    _ => self.cx.method_facts.computed_glue = true,
+                }
+            }
             // Whether they throw is the program's: its check by units checks such a body of
             // std's again (`units::glue`).
             if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
@@ -389,12 +445,16 @@ impl Before {
 /// share their error type: `groups`), the implementations of an interface?
 fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
-    let mut todo: Vec<TyId> = held.to_vec();
-    while let Some(t) = todo.pop() {
+    // Each type with how many generic classes and object types deep it was reached.
+    let mut work: Vec<(TyId, u32)> = held.iter().map(|&t| (t, 0)).collect();
+    // What the type taken holds, at its depth; the parts of a class or object type with type
+    // arguments are one deeper.
+    let (mut todo, mut deeper): (Vec<TyId>, Vec<TyId>) = (vec![], vec![]);
+    while let Some((t, n)) = work.pop() {
         if !seen.insert(t) {
             continue;
         }
-        if seen.len() > MAX_TYPES {
+        if seen.len() > MAX_TYPES || n > MAX_NESTING || larger_than(cx, t, MAX_TYPE_SIZE) {
             return true;
         }
         let k = cx.ty.kind(t).clone();
@@ -404,7 +464,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                 if known_throwing(cx, Some(*throws), now) {
                     return true;
                 }
-                todo.push(*ret);
+                work.push((*ret, n));
                 continue;
             }
             TyKind::Closure(d) => {
@@ -419,7 +479,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                 if generator_throws(cx, args) {
                     return true;
                 }
-                todo.extend(args.iter().copied());
+                work.extend(args.iter().map(|&a| (a, n)));
                 continue;
             }
             // A standard library class holds the program's functions only through its type
@@ -428,14 +488,15 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
             // errors are carried back too). An object type is the shape of the program's values
             // wherever it was first written.
             TyKind::Adt(d, args) if std_class(cx, *d) => {
-                todo.extend(args.iter().copied());
+                work.extend(args.iter().map(|&a| (a, n)));
                 continue;
             }
             TyKind::Adt(d, args) => {
                 let Some(a) = cx.adt(*d) else {
                     // A union holds what its members hold.
-                    todo.extend(cx.union_members(t).unwrap_or_default());
-                    todo.extend(crate::types::children(&k));
+                    let members = cx.union_members(t).unwrap_or_default();
+                    work.extend(members.into_iter().map(|m| (m, n)));
+                    work.extend(crate::types::children(&k).into_iter().map(|c| (c, n)));
                     continue;
                 };
                 let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
@@ -449,12 +510,16 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                         return true;
                     }
                     let r = cx.fn_info(m).ret;
-                    todo.push(subst(cx, r, args));
+                    deeper.push(subst(cx, r, args));
                 }
                 for f in fields {
-                    todo.push(subst(cx, f, args));
+                    deeper.push(subst(cx, f, args));
                 }
-                todo.extend(base);
+                deeper.extend(base);
+                // Without arguments the parts are types already made: no deeper.
+                if args.is_empty() {
+                    todo.append(&mut deeper);
+                }
             }
             TyKind::Dyn(i, _) if cx.dynamic(t).is_none() => {
                 let impls: Vec<TyId> = (cx.impls.iter())
@@ -466,6 +531,8 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
             _ => {}
         }
         todo.extend(crate::types::children(&k));
+        work.extend(todo.drain(..).map(|c| (c, n)));
+        work.extend(deeper.drain(..).map(|c| (c, n + 1)));
     }
     false
 }

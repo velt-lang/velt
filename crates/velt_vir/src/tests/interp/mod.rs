@@ -1,4 +1,4 @@
-//! Test-only VIR interpreter with an emulated `velt_rt` (rt_abi.md). Lets us check lowered programs
+//! Test-only VIR interpreter with emulated externs (rt.rs). Lets us check lowered programs
 //! against the golden `.out` files without a backend, and detect leaks / double frees / bad frees.
 //!
 //! Memory model: one byte-addressed heap (statics + runtime allocations, never reused, freed bytes
@@ -6,12 +6,8 @@
 //! bits interpreted by their VIR type (arith.rs).
 
 mod arith;
-mod async_rt;
 mod atomic;
-mod cancel;
 mod drops;
-mod local;
-mod net;
 mod rt;
 mod strbuf;
 
@@ -19,7 +15,6 @@ use rustc_hash::FxHashMap;
 
 use crate::vir::*;
 use arith::{binop, cast, from_f, from_i128, mask, to_f, to_i128};
-pub(super) use cancel::{poll_then_drop, Arg};
 
 /// Observable result of running a program.
 pub(super) struct Outcome {
@@ -41,10 +36,6 @@ const STACK_BASE: u64 = 1 << 40;
 const FUNC_BASE: u64 = 1 << 50;
 /// Extern function "addresses": `EXTERN_BASE + ExternId` (never dereferenced).
 const EXTERN_BASE: u64 = 1 << 51;
-/// The "addresses" of the emulated runtime's poll and drop functions, which every heap future's
-/// header holds (rt_abi_async.md §1; never dereferenced): compiled code calls through them.
-const FUT_POLL_ENTRY: u64 = EXTERN_BASE - 2;
-const FUT_DROP_ENTRY: u64 = EXTERN_BASE - 1;
 const STEP_LIMIT: u64 = 200_000_000;
 
 /// A value: raw scalar bits or the bytes of an aggregate.
@@ -77,8 +68,6 @@ struct Interp<'p> {
     /// The throw location's slot (`velt_test_set_thrown_at`, the builder's stub of std's
     /// `setThrownAt`: address of a static string, 0 = none).
     throw_loc: u64,
-    /// Emulated async runtime (async_rt.rs, net.rs).
-    exec: async_rt::Exec,
     /// The bracketed drops counted (drops.rs).
     drops: drops::Drops,
     /// The `velt_tls_*` values (`crate::tls`) of the one thread, by id; unset ones start as their
@@ -118,7 +107,7 @@ impl<'p> Interp<'p> {
     fn new(p: &'p Program) -> Self {
         let mut it = Interp {
             p,
-            // Bytes 8..16: `cx` (async_rt.rs `CX`), pointing at the await word at 16..24 (0).
+            // Bytes 8..16: a task context, pointing at its await word at 16..24 (0).
             heap: [0u64, 16, 0].iter().flat_map(|w| w.to_le_bytes()).collect(),
             stack: vec![],
             statics: vec![],
@@ -129,7 +118,6 @@ impl<'p> Interp<'p> {
             frees: 0,
             allocations: 0,
             throw_loc: 0,
-            exec: async_rt::Exec::default(),
             drops: drops::Drops::default(),
             tls: FxHashMap::default(),
         };
@@ -368,12 +356,7 @@ impl Interp<'_> {
                         ret,
                     } => {
                         let t = self.operand(f, slots, target).0.s();
-                        if t == FUT_POLL_ENTRY {
-                            V::S(self.fut_poll(argv[0].s())?)
-                        } else if t == FUT_DROP_ENTRY {
-                            self.fut_drop(argv[0].s())?;
-                            V::S(0)
-                        } else if let Some(e) = t.checked_sub(EXTERN_BASE) {
+                        if let Some(e) = t.checked_sub(EXTERN_BASE) {
                             let raw: Vec<u64> = argv.iter().map(V::s).collect();
                             let sym = &self.p.externs[e as usize].symbol;
                             V::S(self.rt(sym, &raw)?)

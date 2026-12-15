@@ -517,3 +517,80 @@ fn moving_a_throw_to_another_line_changes_no_hot_reload_fingerprint() {
     assert_eq!(at(0, Mode::HotReload), at(3, Mode::HotReload));
     assert_ne!(at(0, Mode::Link), at(3, Mode::Link));
 }
+
+/// A call of a prebuilt std hook through its function and one through its entry point in the
+/// hook's object (`velt_hook_<name>`) spell the same for [`Canon::function_hooks_as_entries`],
+/// and differ for [`Canon::function`]; a call of another extern differs for both.
+#[test]
+fn a_hook_call_through_its_function_or_its_entry_is_the_same_for_the_state_key() {
+    use velt_common::std_hooks::{prebuilt, HOOKS};
+    let hook = HOOKS.iter().find(|h| h.prebuilt).expect("a prebuilt hook");
+    let callee = |c: Callee| {
+        let mut f = Function::new("_V1f".into(), vec![], Ty::Unit, Linkage::Internal);
+        f.blocks = vec![
+            BasicBlock {
+                stmts: vec![],
+                term: Terminator::Call {
+                    callee: c,
+                    args: vec![],
+                    dest: None,
+                    next: BlockId(1),
+                    unwind: None,
+                },
+            },
+            BasicBlock {
+                stmts: vec![],
+                term: Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)),
+            },
+        ];
+        f
+    };
+    let hook_fn = Function::new(
+        crate::mangle::mangle(&hook.qualified()),
+        vec![],
+        Ty::Unit,
+        Linkage::Internal,
+    );
+    let ext = |symbol: String| ExternFn {
+        symbol,
+        params: vec![],
+        ret: Ty::Unit,
+        noreturn: false,
+        host: None,
+        c_decl: None,
+        variadic: false,
+        c_abi: None,
+    };
+    let compiled_in = Program {
+        funcs: vec![callee(Callee::Func(FuncId(1))), hook_fn],
+        ..Program::default()
+    };
+    let in_library = Program {
+        funcs: vec![callee(Callee::Extern(ExternId(0)))],
+        externs: vec![ext(prebuilt::symbol(hook))],
+        ..Program::default()
+    };
+    let other = Program {
+        funcs: vec![callee(Callee::Extern(ExternId(0)))],
+        externs: vec![ext("velt_test_other".into())],
+        ..Program::default()
+    };
+    let (a, b, c) = (
+        Canon::new(&compiled_in, Mode::HotReload),
+        Canon::new(&in_library, Mode::HotReload),
+        Canon::new(&other, Mode::HotReload),
+    );
+    let (fa, fb, fc) = (&compiled_in.funcs[0], &in_library.funcs[0], &other.funcs[0]);
+    assert_eq!(
+        a.function_hooks_as_entries(fa),
+        b.function_hooks_as_entries(fb),
+        "{}\n{}",
+        a.text(fa),
+        b.text(fb)
+    );
+    assert_ne!(a.function(fa), b.function(fb));
+    assert_ne!(
+        b.function_hooks_as_entries(fb),
+        c.function_hooks_as_entries(fc)
+    );
+}

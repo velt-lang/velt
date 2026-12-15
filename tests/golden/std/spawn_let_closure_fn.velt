@@ -1,0 +1,31 @@
+// check: also with VELT_THREADS=1
+// A `let` bound to a closure and never assigned again is that closure, like a `const` (#4855):
+// a closure capturing nothing crosses to another task, though a closure of the same type that
+// uses a lock not behind a `shared` is passed around on this task. A `let` assigned again may
+// hold any closure of its type (std/errors/send_unshared_lock_closure).
+import { workerCount } from "velt/task";
+
+async function run(f: () => number): Promise<number> {
+  return f();
+}
+
+function twice(f: () => number): number {
+  f();
+  return f();
+}
+
+async function main(): Promise<void> {
+  const m = new Mutex(0);
+  console.log(
+    "here",
+    twice(() =>
+      m.with((n) => {
+        n += 1;
+        return n;
+      }),
+    ),
+  );
+  let p = () => 7;
+  console.log("there", await spawn(run(p), { worker: 1 % workerCount() }));
+}
+main();

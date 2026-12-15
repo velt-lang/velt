@@ -56,6 +56,7 @@ mod callables;
 mod check_work;
 pub mod closure_sites;
 mod collect;
+mod contained_closures;
 mod copy_flow;
 mod copy_types;
 mod creation_notes;
@@ -95,8 +96,10 @@ mod holds_promise;
 mod hook_calls;
 mod hooks;
 pub mod key_order;
+mod lock_copies;
 mod shown_accessors;
 pub mod transfer_starts;
+mod unshared_locks;
 pub mod value_params;
 #[doc(hidden)]
 pub use hook_calls::hook_args;
@@ -232,25 +235,10 @@ pub use timings::check_rounds;
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
 
-/// Stack for the checking thread: the passes recurse over the AST/HIR (bounded by the parser's
-/// nesting limit), which can exceed the 1 MB main-thread stack on Windows.
-pub(crate) const SEMA_STACK_BYTES: usize = 64 << 20;
-
-/// How much of the checking thread's stack inferring return types may use: the rest is left for
-/// checking the deepest body (`body::returns::ret_of`).
-pub(crate) const SEMA_STACK_BUDGET: usize = 48 << 20;
-
-/// The budget when the checking thread could not be spawned and the caller's stack (of unknown
-/// size, at least the 1 MB of a Windows main thread) is used instead.
-pub(crate) const FALLBACK_STACK_BUDGET: usize = 512 << 10;
-
-/// The address of a local of the caller's frame: how deep the stack is here (it grows down on
-/// every supported target).
-#[inline(never)]
-pub(crate) fn stack_address() -> usize {
-    let marker = 0u8;
-    std::hint::black_box(&marker) as *const u8 as usize
-}
+mod sema_stack;
+pub(crate) use sema_stack::{
+    stack_address, FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET, SEMA_STACK_BYTES,
+};
 
 /// CONTRACT: check a whole program. `modules[root]` must define `main`.
 /// Returns `Some(program)` iff there are no errors; warnings may accompany either outcome.
