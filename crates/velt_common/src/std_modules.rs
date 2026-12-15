@@ -271,6 +271,7 @@ table! {
     ffi_lease => "ffi/lease",
     ffi_readonly_lease => "ffi/readonly_lease",
     ffi_owned_lease => "ffi/owned_lease",
+    ffi_held_lease => "ffi/held_lease",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",

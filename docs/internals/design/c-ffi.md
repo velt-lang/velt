@@ -823,6 +823,17 @@ The borrows are sema's `ownership/leases.rs`, after every body is checked:
   out; `end()` gives the buffer back, and `end()` twice or `lease` after `end()` stops the
   program. An owned lease dropped without `end()` lets go of the elements.
 
+A lease passed to a `declare c async` function is **moved into the call**. The function sema
+writes for it (`collect/c_async.rs`) binds each parameter whose type is written as a row of
+`velt_syntax::CALL_HOLDS` to a hold first (`const held = __holdLease(p)`, std's
+`held_lease.velt`), and the closure that runs on the library's pool passes `held.lease`: the
+closure owns the hold, so the block counts as lent (and stays) until the closure is dropped, on
+the pool's thread after C returns, or unrun when the task leaves the queue, whatever happened
+to the task. Meanwhile `view` and another `lend()` stop the program, and `await buf.returned()`
+waits: the last lease back takes the block's list of waiters under its lock and gives each its
+`HandOff`. A hold checks the block's header for its magic word before it counts. The borrow the
+checker sees ends with the call, as for any call.
+
 Places are read as written (a variable and its fields), so a second name for the buffer is not
 followed: the run-time checks and the `SAFETY` comment of the `unsafe` block that lends cover
 those. `lendOwned` of a second name while a `lend()` lease of the same buffer lives is
@@ -1119,11 +1130,8 @@ must not depend on code elsewhere.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
 - **A ring that keeps only the latest call.**
-- **Leases moved into an async call** (`PinnedBuffer<T>`, above): the lease's count keeps the
-  memory until C is done, whatever happens to the task; `view` stops the program while the
-  block is lent, and `await buf.returned()` waits for it.
 - **More of `declare c async`**: a pool's size in the package's manifest (`threads`) and the
-  root's (`nativeThreads: { lib: n }`); `NativeHandle` and lease arguments moved into the call;
+  root's (`nativeThreads: { lib: n }`); `NativeHandle` arguments moved into the call;
   and non-blocking calls, which take a `Completion<R>` that native code completes once from any
   thread through a small public C header, `velt.h` (`velt_complete`, `velt_fail`,
   `velt_cancelled`, `velt_alloc`).

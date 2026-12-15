@@ -34,6 +34,53 @@ pub const NATIVE_CALL_FN: &str = "__nativeCall";
 /// The std module that exports `nativeCall`.
 pub const NATIVE_CALL_MODULE: &str = velt_common::std_specifier!(ffi_native_call);
 
+/// How an async C function holds an argument for the call (#2187 step 6): what C keeps is moved
+/// into the call. A parameter whose type is written `ty` (`Lease<T>`, `ffi.Lease<T>`) is bound
+/// first to `hold(p)`, the function `name` of `module` imported as `local`, and the closure that
+/// runs on the library's pool passes the held value's `field`, then gives what C returned through
+/// the held value's method `release` (`held.release(r)`, returning `r`), which lets go of it
+/// before the pool wakes the task (velt_sema `collect/c_async.rs`).
+pub struct CallHold {
+    pub ty: &'static str,
+    pub local: &'static str,
+    pub name: &'static str,
+    pub module: &'static str,
+    pub field: &'static str,
+    pub release: &'static str,
+}
+
+/// The arguments async C functions hold, one row per written parameter type.
+pub const CALL_HOLDS: &[CallHold] = &[
+    CallHold {
+        ty: "Lease",
+        local: "__holdLease",
+        name: "holdLease",
+        module: velt_common::std_specifier!(ffi_held_lease),
+        field: "lease",
+        release: "done",
+    },
+    CallHold {
+        ty: "ReadonlyLease",
+        local: "__holdReadonlyLease",
+        name: "holdReadonlyLease",
+        module: velt_common::std_specifier!(ffi_held_lease),
+        field: "readonlyLease",
+        release: "done",
+    },
+];
+
+/// The row of [`CALL_HOLDS`] of a parameter written with type `t`, by the type's name (sema
+/// checks the type the name means: a look-alike fails to type-check against the hold).
+pub fn call_hold(t: &crate::ast::TypeExpr) -> Option<&'static CallHold> {
+    match &t.kind {
+        crate::ast::TypeExprKind::Named { path, .. } => {
+            let name = path.last()?.name.as_str();
+            CALL_HOLDS.iter().find(|h| h.ty == name)
+        }
+        _ => None,
+    }
+}
+
 /// The prelude function an object-literal property with a computed key known only at run time
 /// is written as a spread of: `{ [k]: v }` is `{ ...computedKey(k, v) }` (a one-entry
 /// `Record<string, V>`). The callee's span is the bracketed key, which tells it from a written

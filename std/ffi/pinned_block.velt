@@ -9,7 +9,12 @@
 //  16 u64 the block's bytes (what `rawFree` takes)
 //  24 u64 the elements
 //  32 u64 the home thread's token: Velt reads and writes the elements on that thread only
-//  40 the elements, aligned to 8 (`rawAlloc`'s alignment)
+//  40 u64 the tasks awaiting `returned()`: a list of nodes (0: none), under the lock
+//  48 u32 the lock of that list and of the leases out reaching 0
+//  52 u32 MAGIC, which a lease's block is checked for before an async call holds it
+//  56 the elements, aligned to 8 (`rawAlloc`'s alignment)
+//
+// A waiter's node, `rawAlloc`ed: 0 the next node (0: none), 8 its `shared<HandOff<bool>>`.
 //
 // Views and buffers are ordinary objects a task may move to another thread, while the block
 // stays shared: a view moved away, or the buffer moved while a view stays, would let two threads
@@ -17,16 +22,21 @@
 // the program, unless the buffer is the block's only holder with no lease out (it moved there
 // alone), and then that thread becomes its home.
 
-import { rawAlloc, rawFree } from "velt/lang/intrinsics/slot";
+import { atomicSpinHint } from "velt/lang/intrinsics/atomic";
+import { rawAlloc, rawFree, slotPut, slotSize, slotTake } from "velt/lang/intrinsics/slot";
 import {
   addressAtomicCas,
   addressAtomicLoad,
   addressAtomicRmw,
+  addressAtomicStore,
   addressLoad,
   addressStore,
 } from "velt/lang/intrinsics/address";
+import { HandOff } from "velt/sync/hand_off";
 
-const HEADER: usize = 40;
+const HEADER: usize = 56;
+/** "PINB": what a block's header holds at 52. */
+const MAGIC: u32 = 0x50494e42;
 
 /** Each thread's token (0: none yet), given out from `TOKENS`. */
 const TOKENS = new Atomic<u64>(0);
@@ -56,6 +66,9 @@ export function blockNew(length: usize, size: usize): usize {
     addressStore<u64>(b + 16, bytes as u64);
     addressStore<u64>(b + 24, length as u64);
     addressStore<u64>(b + 32, token());
+    addressStore<u64>(b + 40, 0);
+    addressStore<u32>(b + 48, 0);
+    addressStore<u32>(b + 52, MAGIC);
     let at: usize = 0;
     while (at + 8 <= data) {
       addressStore<u64>(b + HEADER + at, 0);
@@ -128,13 +141,92 @@ export function blockLend(b: usize): void {
   }
 }
 
+/**
+ * The block whose elements are at `data`, a lease's address. Unsafe: `data` is a
+ * `PinnedBuffer`'s (a lease made by `lend()`, `lendReadonly()` or an owned lease), and the
+ * caller holds the block meanwhile; stops the program when the header isn't a block's.
+ */
+export unsafe function blockOfData(data: usize): usize {
+  const b = data - HEADER;
+  // SAFETY: the caller's promise that a block's header is there.
+  if (unsafe { addressLoad<u32>(b + 52) } != MAGIC) {
+    panic("an async C call was given a lease that isn't a PinnedBuffer's");
+  }
+  return b;
+}
+
 /** A lease of block `b` comes back, and lets go of the block. */
 export function blockReturn(b: usize): void {
-  // SAFETY: as in `blockLeases`; the lease held the block, so it is live here.
-  unsafe {
-    addressAtomicRmw<u64>(b + 8, "sub", 1, "acqrel");
-  }
+  blockUnlend(b);
   blockRelease(b);
+}
+
+function lock(b: usize): void {
+  // SAFETY: a live block's lock word, changed only atomically.
+  unsafe {
+    while (addressAtomicCas<u32>(b + 48, 0, 1, "acquire", "relaxed") != 0) {
+      atomicSpinHint();
+    }
+  }
+}
+
+function unlock(b: usize): void {
+  // SAFETY: as in `lock`, held by this thread.
+  unsafe {
+    addressAtomicStore<u32>(b + 48, 0, "release");
+  }
+}
+
+/**
+ * One lease of block `b` fewer out (the caller keeps holding the block): the last one wakes the
+ * tasks awaiting `returned()`, on whatever thread it runs (a library pool's, for an async call).
+ */
+export function blockUnlend(b: usize): void {
+  lock(b);
+  // SAFETY: the count and the list of a live block, under its lock.
+  const left = unsafe { addressAtomicRmw<u64>(b + 8, "sub", 1, "acqrel") } - 1;
+  let node: usize = 0;
+  if (left == 0) {
+    // SAFETY: as above.
+    unsafe {
+      node = addressLoad<u64>(b + 40) as usize;
+      addressStore<u64>(b + 40, 0);
+    }
+  }
+  unlock(b);
+  while (node != 0) {
+    // SAFETY: a node this list held, taken off it above, its hand-off put there once.
+    const next = unsafe { addressLoad<u64>(node) } as usize;
+    // SAFETY: as above.
+    const h = unsafe { slotTake<shared<HandOff<bool>>>(node + 8) };
+    const back = h.give(true);
+    // SAFETY: the node's own block, taken once.
+    unsafe {
+      rawFree(node, 8 + slotSize<shared<HandOff<bool>>>());
+    }
+    node = next;
+  }
+}
+
+/**
+ * Puts `h` on block `b`'s list of tasks awaiting `returned()`, given when its leases out reach 0:
+ * false when none is out (nothing to wait for).
+ */
+export function blockAwait(b: usize, h: shared<HandOff<bool>>): bool {
+  lock(b);
+  if (blockLeases(b) == 0) {
+    unlock(b);
+    return false;
+  }
+  const node = rawAlloc(8 + slotSize<shared<HandOff<bool>>>());
+  // SAFETY: a new node of that size; the list of a live block, under its lock.
+  unsafe {
+    slotPut<shared<HandOff<bool>>>(node + 8, h);
+    addressStore<u64>(node, addressLoad<u64>(b + 40));
+    addressStore<u64>(b + 40, node as u64);
+  }
+  unlock(b);
+  return true;
 }
 
 /**

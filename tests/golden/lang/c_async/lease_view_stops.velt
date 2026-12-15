@@ -1,0 +1,21 @@
+// requires: unix
+// A buffer lent to an async C call can't be read until C is done: its view stops the program
+// while the call holds the lease (C may be writing the elements), and so does lending it again.
+import { Lease, PinnedBuffer } from "velt/ffi";
+
+declare c("c") function pipe(fds: i32[]): i32;
+declare c("c") async function read$lease(fd: i32, buf: Lease<u8>, n: usize): isize;
+
+async function main() {
+  const p: i32[] = [0, 0];
+  // SAFETY: the array has room for the two descriptors.
+  unsafe {
+    pipe(p);
+  }
+  const buf = new PinnedBuffer<u8>(4);
+  // SAFETY: the call holds the buffer's 4 bytes until `read` returns.
+  const reading = unsafe { read$lease(p[0], buf.lend(), 4) };
+  console.log("lent");
+  console.log(buf.view[0]);
+  console.log("not reached", await reading);
+}
