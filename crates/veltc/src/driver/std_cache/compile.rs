@@ -140,9 +140,16 @@ pub(super) fn program_of(
                 &program.statics,
                 &mut alone.statics,
             );
+            // The call-site inlining hints name the program's functions: this program's ids, and
+            // a callee it doesn't have is no hint here (#4956).
+            f.inline_calls = (f.inline_calls.iter())
+                .filter_map(|c| funcs.get(&(c.0 as usize)).copied())
+                .collect();
         } else {
             f.blocks.clear();
             f.locals.truncate(f.params.len());
+            // A declaration has no calls to hint.
+            f.inline_calls.clear();
         }
         alone.funcs.push(f);
     }

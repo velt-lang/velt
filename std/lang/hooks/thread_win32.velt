@@ -29,7 +29,7 @@ declare c type _SECURITY_ATTRIBUTES;
 
 declare c("c") function CreateThread(
   attributes: Ptr<_SECURITY_ATTRIBUTES> | null,
-  stack: u64,
+  stack: usize,
   start: Ptr<void> | null,
   arg: Ptr<u8> | null,
   flags: u32,
@@ -40,8 +40,8 @@ declare c("c") function GetActiveProcessorCount(group: u16): u32;
 declare c("c") function GetCurrentProcess$cpu(): Ptr<void>;
 declare c("c") function GetProcessAffinityMask$cpu(
   process: Ptr<void>,
-  processMask: Ptr<u64> | null,
-  systemMask: Ptr<u64> | null,
+  processMask: Ptr<usize> | null,
+  systemMask: Ptr<usize> | null,
 ): i32;
 declare c("c") function QueryInformationJobObject(
   job: Ptr<void> | null,
@@ -79,7 +79,7 @@ export function cores(): usize {
   // (8) with its returned length (4), and is freed once, after its last read.
   unsafe {
     const self = GetCurrentProcess$cpu();
-    if (GetProcessAffinityMask$cpu(self, Ptr.orNull<u64>(b), Ptr.orNull<u64>(b + 8)) !== 0) {
+    if (GetProcessAffinityMask$cpu(self, Ptr.orNull<usize>(b), Ptr.orNull<usize>(b + 8)) !== 0) {
       let mask = m.ld(b);
       let k: usize = 0;
       while (mask !== 0) {
@@ -132,7 +132,7 @@ function startThread(start: usize, arg: usize): bool {
   unsafe {
     h = CreateThread(
       null,
-      STACK as u64,
+      STACK,
       Ptr.orNull<void>(start),
       m.ptrTo<u8>(arg),
       STACK_SIZE_PARAM_IS_A_RESERVATION,

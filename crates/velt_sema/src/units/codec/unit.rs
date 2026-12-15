@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x16";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x17";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -118,7 +118,7 @@ unit_fields! {
         kept_demand,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, global_props, generic_arrow_fns, generic_arrow_all,
-        unsafe_arrow_fns, alias_blocked, kept_nested, closure_groups, group_names,
+        unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
         has_overloads, gen_throw, overloaded_methods, ns_private, global_namespaces, recovered,
         // Set again by the app's collection (`collect::collect_app`).
         shapes_done, bodies_ok, collected_defs,

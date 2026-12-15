@@ -29,7 +29,6 @@ fn build(dir: &Path, name: &str, src: &str) -> PathBuf {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -51,8 +50,7 @@ fn run(exe: &Path, threads: &str) -> (Option<i32>, String) {
 /// checking allocator does not, so it hides whatever depends on an address being reused.
 fn run_as(exe: &Path, threads: &str, counted: bool) -> (Option<i32>, String) {
     let mut c = command(exe);
-    c.env_remove("VELT_SCHEDULER")
-        .env_remove("VELT_RESCUE")
+    c.env_remove("VELT_RESCUE")
         .env_remove("VELT_RC_STATS")
         .env_remove("VELT_RT_DEBUG_ALLOC")
         .env("VELT_THREADS", threads);

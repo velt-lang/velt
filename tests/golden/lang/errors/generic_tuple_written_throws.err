@@ -1,0 +1,2 @@
+generic_tuple_written_throws.velt:17:18: error: mismatched types
+  = note: they differ in what a function in them throws: the `() => f64 throws RangeError` found throws `RangeError`, the one expected throws `TypeError` (a function type written without `throws` throws what is stored into it)

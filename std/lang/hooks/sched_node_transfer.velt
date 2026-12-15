@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): a promise of the executor in Velt handed to another task
-// (`velt_rt_fut_transfer`'s job, #160, #2854; sched_node.velt has the node's layout).
+// (`schedTransfer`, #160, #2854; sched_node.velt has the node's layout).
 //
 // The owner hands the promise over (`spawn(use(p))`, a channel, a captured closure): the other
 // task claims its result. Its transfer glue, kept in the node's head, runs on the result on the
@@ -27,13 +27,12 @@ import * as lt from "./sched_task_lost";
 export const HANDED_OVER: u32 = 2048;
 
 /**
- * `velt_rt_fut_transfer` (the hook lowering calls under `VELT_SCHEDULER=std`): the owner hands
- * promise `f` to another task. A node of this executor keeps `glue` (null: nothing to transfer)
- * for its task to run on the result as it finishes (`transfer`); a spawned task's join handle has
- * nothing to transfer (the task's inputs were); a holder of a shared promise forwards to a proxy
- * (sched_share_hand.velt); a holder of the off-task hub gives the hub the glue, which makes
- * every holder's result its own (share_off.velt `shareOffTransfer`); a runtime leaf produces
- * nothing to transfer.
+ * The owner hands promise `f` to another task. A node of this executor keeps `glue` (null:
+ * nothing to transfer) for its task to run on the result as it finishes (`transfer`); a spawned
+ * task's join handle has nothing to transfer (the task's inputs were); a holder of a shared
+ * promise forwards to a proxy (sched_share_hand.velt); a holder of the off-task hub gives the hub
+ * the glue, which makes every holder's result its own (share_off.velt `shareOffTransfer`); a
+ * runtime leaf produces nothing to transfer.
  */
 export function schedTransfer(f: usize, glue: usize): void {
   if (m.ld(f) === fnAddress(sh.holderPoll)) {
@@ -61,7 +60,7 @@ export function schedTransfer(f: usize, glue: usize): void {
 }
 
 /**
- * `velt_rt_fut_transfer` for promise `f`, if it is a node (its header's poll is `hdrPoll`; false
+ * The hand-over of promise `f`, if it is a node (its header's poll is `hdrPoll`; false
  * otherwise). `glue` (null when the result holds nothing counted) is kept for the task driving
  * the node to run as it finishes (`finished`); a node that already finished, and whose result
  * nobody took, is transferred now, here on its owner's task. A node that crossed before keeps

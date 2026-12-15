@@ -75,11 +75,11 @@
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
 //! is built; empty in a kept lowering), `statics_table` (taken once the release is filled in), `iface_glues`, `fn_tables`, `building`,
 //! `built_log`, `unique_params`, `declared_unique`, `deferred`, `deferred_new`, `versioned`,
-//! `cur_*`, `user_site`, `fn_sites`, `closure_parents` (each closure's entry is written again
+//! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry is written again
 //! when it is lowered again), `debug`, `map_fields`, `unwinding`. And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
 //! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `atomic_copies`, `share_sites`,
-//! `shared_locks`, `share_from`.
+//! `shared_locks`, `share_from`, `inst`'s filled and written object types.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
@@ -255,9 +255,9 @@ impl Cx<'_> {
         self.same_whole(asked.whole)
     }
 
-    /// How many of the runtime functions that observe `await` steps the program calls
-    /// (async_fn/await_order.rs: a runtime function is declared once something calls it), also
-    /// as the executor in Velt's hooks for their jobs (sched.rs, #3081).
+    /// How many of the jobs that observe `await` steps (async_fn/await_order.rs) the program does:
+    /// through the executor in Velt's hooks (sched.rs, #3081), or a `declare c` of one of std's
+    /// externs.
     fn observers(&self) -> usize {
         (async_fn::await_order::OBSERVERS.iter())
             .filter(|s| self.extern_map.contains_key(**s) || self.sched_observers.contains(**s))

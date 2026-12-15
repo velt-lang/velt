@@ -148,6 +148,8 @@ pub(crate) struct Parser<'a> {
     import_meta: Option<Span>,
     /// The module has a `using` or `await using` declaration (`suppressed_error_import`).
     using_decl: bool,
+    /// The module declares an async C function (`native_call_import`).
+    c_async: bool,
     /// The modules named by `import("m")` types: (namespace name, specifier, its span).
     import_types: Vec<(String, String, Span)>,
     /// The `this: T` parameter of the parameter list parsed last (`parse_this_param`): its span
@@ -228,6 +230,7 @@ impl<'a> Parser<'a> {
             after_decorators: 0,
             import_meta: None,
             using_decl: false,
+            c_async: false,
             import_types: vec![],
         }
     }

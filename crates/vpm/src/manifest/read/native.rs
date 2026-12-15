@@ -155,6 +155,24 @@ impl Reader<'_> {
                                 }
                             }
                         }
+                        "includes" => {
+                            let ValueKind::Array(elems) = &f.kind else {
+                                self.error(
+                                    format!("`includes` must be an array, not {}", f.kind.describe()),
+                                    f.span,
+                                );
+                                continue;
+                            };
+                            for elem in elems {
+                                if let Some(text) = self.string(elem, "an include directory") {
+                                    let checked = check_include(text);
+                                    if checked.is_ok() {
+                                        lib.includes.push(text.to_string());
+                                    }
+                                    self.check(checked, elem.span);
+                                }
+                            }
+                        }
                         "headers" => {
                             let ValueKind::Array(elems) = &f.kind else {
                                 self.error(
@@ -223,6 +241,15 @@ impl Reader<'_> {
                             "C library `{}` lists `{}`: a library comes from one of them",
                             name.name,
                             from.join("` and `")
+                        ),
+                        name.span,
+                    );
+                }
+                if lib.sources.is_empty() && lib.headers.is_empty() && !lib.includes.is_empty() {
+                    self.error(
+                        format!(
+                            "C library `{}` has `includes` but no `sources` or `headers`: they are where those find their includes",
+                            name.name
                         ),
                         name.span,
                     );
@@ -434,6 +461,23 @@ fn check_crate_dir(text: &str) -> Result<String, String> {
         ));
     }
     Ok(dir.to_string())
+}
+
+/// `Ok` for an `includes` entry: a `/`-separated directory under `native/`, which is what the
+/// package ships and what its build is keyed on (a directory elsewhere would be neither).
+fn check_include(text: &str) -> Result<(), String> {
+    let inside = text.starts_with(&format!("{C_SOURCES_DIR}/"))
+        && !text.contains('\\')
+        && !text.contains(':')
+        && !text
+            .split('/')
+            .any(|p| p == ".." || p == "." || p.is_empty());
+    match inside {
+        true => Ok(()),
+        false => Err(format!(
+            "`{text}` is not an include directory of the package: a `/`-separated path under `{C_SOURCES_DIR}/` (`{C_SOURCES_DIR}/include`)"
+        )),
+    }
 }
 
 /// `Ok` for a `defines` key: a C identifier, so it stays one argument's name.

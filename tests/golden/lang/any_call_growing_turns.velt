@@ -1,0 +1,35 @@
+// Two classes that return each other at an array of their argument (`Ping<T>`'s `pong` returns a
+// `Pong<T[]>`), called through `any` (issue #4906): each result goes back as an `any`, whose glue
+// is made for its type, whose member returns a deeper type still, though no result is made of a
+// class its receiver is made of. Lowering never finished; now a member whose result is deeper
+// than a receiver already past the bound (16 levels) is not called from glue, so the program
+// builds and runs as Node does up to there. any_call_growing_generic.velt has results made of
+// the receiver's own class. Node twin: any_call_growing_turns.mjs.
+class Ping<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+  pong(): Pong<T[]> {
+    return new Pong([this.value]);
+  }
+}
+
+class Pong<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+  ping(): Ping<T[]> {
+    return new Ping([this.value]);
+  }
+}
+
+const ball: any = new Ping(2);
+console.log(JSON.stringify(ball.pong().ping().pong().value));
+
+let rally: any = new Pong("s");
+for (let i = 1; i <= 6; i++) {
+  rally = rally.ping().pong();
+}
+console.log(JSON.stringify(rally.value));

@@ -173,9 +173,16 @@ impl FnCx<'_, '_> {
     /// object, a variable, a call's result) is recorded: Node calls it with the literal as
     /// `this` (`o.name()`), while a method read as a value keeps the object it was read from
     /// (#746). Once every body is checked, it is refused when a method of that name on any
-    /// interface or class may read `this` (`crate::iface_method_values`). A function written
-    /// there (an arrow, a function expression, a method) is the literal's own.
-    pub(super) fn stored_value(&mut self, name: &ast::Ident, v: Option<&ast::Expr>, h: &hir::Expr) {
+    /// interface or class may read `this` (`crate::iface_method_values`), and, in a literal of
+    /// an object type (`plain`), the program calls a property of that name as a method. A
+    /// function written there (an arrow, a function expression, a method) is the literal's own.
+    pub(super) fn stored_value(
+        &mut self,
+        name: &ast::Ident,
+        v: Option<&ast::Expr>,
+        h: &hir::Expr,
+        plain: bool,
+    ) {
         // Std's literals are its own: a program's method names say nothing about them.
         let dynamic = self.may_be_any_fn(h.ty);
         // `null` / `undefined` for a function that may be absent is no function.
@@ -236,6 +243,7 @@ impl FnCx<'_, '_> {
             methods,
             sig,
             dynamic,
+            plain,
         };
         self.cx.object_impls.method_values.reads.push(r);
     }

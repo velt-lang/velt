@@ -37,8 +37,7 @@ fn program(e: Edit) -> Program {
     program_in(e, false)
 }
 
-/// `program`, its users reaching the block as under the executor in Velt (`VELT_SCHEDULER=std`)
-/// when `std_sched`: through the std hook `schedModuleState(desc as usize, slot)` (lowered to a
+/// `program`, its users reaching the block as under the executor in Velt when `std_sched`: through the std hook `schedModuleState(desc as usize, slot)` (lowered to a
 /// function of the program), which here passes them on to `velt_module_state`.
 fn program_in(e: Edit, std_sched: bool) -> Program {
     let (mut pb, _) = ProgramBuilder::new();

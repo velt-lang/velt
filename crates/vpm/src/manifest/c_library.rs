@@ -25,6 +25,10 @@ pub struct CLibraryConfig {
     /// `Cargo.lock`) whose `extern "C"` functions the library is. `velt native build` builds it
     /// with cargo.
     pub crate_dir: Option<String>,
+    /// `includes`: directories under `native/`, relative to the package root, that its sources
+    /// and headers find `#include <...>` files in (`native/glfw/include`), searched in order
+    /// after the package root.
+    pub includes: Vec<String>,
 }
 
 /// The directory of a package holding what its `sources` libraries are built from: all of it

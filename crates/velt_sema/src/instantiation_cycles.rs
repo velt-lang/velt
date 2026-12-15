@@ -36,6 +36,8 @@ use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::inst_sites::ParamCall;
 use crate::types::collect_params;
 
+mod any_growth;
+
 /// Type parameter `.1` of function `.0`.
 type Node = (DefId, u32);
 
@@ -50,6 +52,21 @@ enum Site {
     Object(TyId),
     /// A method call through a type parameter.
     Param(ParamCall),
+    /// A value made `any` (or another dynamic type): the members its glue calls
+    /// ([`any_growth`]).
+    Any(TyId),
+}
+
+/// What makes an edge.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A call, or a value whose methods run.
+    Call,
+    /// The glue of a value made `any` calls a member ([`any_growth`]).
+    Glue,
+    /// The glue of a member's result, which goes back as an `any`, calls a member: lowering
+    /// bounds how deep such results grow ([`any_growth`]).
+    Result,
 }
 
 /// An edge of the expansion graph and the call that makes it.
@@ -63,13 +80,15 @@ struct Edge {
     /// The call is only lowered for instances whose source parameter may hold a primitive and
     /// it makes the target an object type (module docs).
     allowed: bool,
+    kind: Kind,
 }
 
-/// Does [`check`] find a growing cycle (without reporting it)? For a pass that runs before it
-/// and would carry types around such a cycle (`any_iface_sites::instantiated_conversions`).
+/// Does [`check`] find a growing cycle of calls (without reporting it)? For a pass that runs
+/// before it and would carry types around such a cycle
+/// (`any_iface_sites::instantiated_conversions`).
 pub(crate) fn has_growing_cycle(cx: &mut Ctx) -> bool {
     let sites = collect(cx);
-    let edges = edges(cx, sites);
+    let edges = edges(cx, sites, false);
     if !edges.iter().any(|e| e.grows) {
         return false;
     }
@@ -82,21 +101,35 @@ pub(crate) fn has_growing_cycle(cx: &mut Ctx) -> bool {
 }
 
 /// Reports every call that instantiates a generic function with ever-growing type arguments
-/// (`true`: something was reported; the requirement passes must not run then).
+/// (`true`: something was reported; the requirement passes must not run then), and warns at
+/// each member whose results grow through `any` alone ([`any_growth`]).
 pub(crate) fn check(cx: &mut Ctx) -> bool {
     let sites = collect(cx);
-    let edges = edges(cx, sites);
+    let edges = edges(cx, sites, true);
     if !edges.iter().any(|e| e.grows) {
         return false;
     }
     let graph = Graph::new(&edges);
     let comp = graph.components();
     let mut reported: FxHashSet<Span> = FxHashSet::default();
+    let mut results: Vec<DefId> = vec![];
     for (i, e) in edges.iter().enumerate() {
         let (a, b) = (graph.index[&e.from], graph.index[&e.to]);
-        if e.grows && !e.allowed && comp[a] == comp[b] && reported.insert(e.span) {
+        if !e.grows || e.allowed || comp[a] != comp[b] {
+            continue;
+        }
+        if e.kind == Kind::Result {
+            if !results.contains(&e.from.0) {
+                results.push(e.from.0);
+            }
+        } else if reported.insert(e.span) {
             let back = graph.path(&edges, b, a, &comp);
             report(cx, &edges, i, &back);
+        }
+    }
+    if reported.is_empty() {
+        for m in results {
+            any_growth::warn(cx, m);
         }
     }
     !reported.is_empty()
@@ -115,6 +148,12 @@ fn collect(cx: &mut Ctx) -> Sites {
     // rest of std alone was looked for in std's unit. Asked before a body is read (reading one
     // of a unit's decodes it).
     crate::body::lazy_std::prepare_walk(cx);
+    // Glue calls members only when the program uses members of an `any`.
+    let glue = cx.any.filter(|a| a.members);
+    let dynamic = |t: TyId| match (glue, cx.ty.kind(t)) {
+        (Some(a), TyKind::Dyn(d, _)) => [a.any, a.unknown, a.object, a.function].contains(d),
+        _ => false,
+    };
     let tys = &cx.ty;
     let param_of = |t: TyId| match tys.kind(t) {
         TyKind::Param(p) => Some(*p),
@@ -134,6 +173,11 @@ fn collect(cx: &mut Ctx) -> Sites {
         let guards = crate::visit_ref::primitive_guards(&f.body.block, &param_of);
         crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
             let guard = guards.get(&(e as *const Expr)).copied().unwrap_or(0);
+            if let E::ToDyn { expr, .. } = &e.kind {
+                if dynamic(e.ty) {
+                    sites.push((Site::Any(expr.ty), e.span, guard));
+                }
+            }
             let site = match &e.kind {
                 E::Call {
                     callee: Callee::Def(d, targs),
@@ -190,11 +234,14 @@ fn collect(cx: &mut Ctx) -> Sites {
     out
 }
 
-fn edges(cx: &mut Ctx, sites: Sites) -> Vec<Edge> {
+/// The edges of `sites`, and with `glue` those of the members glue calls ([`any_growth`]).
+fn edges(cx: &mut Ctx, sites: Sites, glue: bool) -> Vec<Edge> {
     let mut dispatch = Dispatch::default();
+    let reach = any_growth::Reach::of(cx).filter(|_| glue);
     let mut out = vec![];
     for (f, list) in sites {
         for (site, span, guard) in list {
+            let mut kind = Kind::Call;
             let calls = match site {
                 Site::Call(g, targs) => vec![(g, targs)],
                 Site::Closure(c) => {
@@ -203,11 +250,19 @@ fn edges(cx: &mut Ctx, sites: Sites) -> Vec<Edge> {
                 }
                 Site::Object(t) => object_calls(cx, &mut dispatch, t),
                 Site::Param(p) => param_calls(cx, &p),
+                Site::Any(t) => {
+                    let Some(reach) = &reach else { continue };
+                    kind = Kind::Glue;
+                    any_growth::glue_calls(cx, reach, t)
+                }
             };
             for (g, targs) in calls {
-                call_edges(cx, (f, g), &targs, span, guard, &mut out);
+                call_edges(cx, (f, g), &targs, (span, guard, kind), &mut out);
             }
         }
+    }
+    if let Some(reach) = &reach {
+        any_growth::result_edges(cx, reach, &mut out);
     }
     out
 }
@@ -269,8 +324,7 @@ fn call_edges(
     cx: &Ctx,
     (f, g): (DefId, DefId),
     targs: &[TyId],
-    span: Span,
-    guard: u64,
+    (span, guard, kind): (Span, u64, Kind),
     out: &mut Vec<Edge>,
 ) {
     for (j, t) in targs.iter().enumerate() {
@@ -288,6 +342,7 @@ fn call_edges(
                 targs: targs.to_vec(),
                 span,
                 allowed: !bare && guarded && object,
+                kind,
             });
         }
     }
@@ -473,6 +528,17 @@ fn report(cx: &mut Ctx, edges: &[Edge], i: usize, back: &[usize]) {
             ts => format!(" through `{}`", ts.join("`, `")),
         };
         format!("`{f}` calls {g_called} with `{grown}`, which calls `{f}` again{via}")
+    };
+    // A cycle closed by glue: a value made `any`, whose member the program calls through it.
+    let glue = std::iter::once(i)
+        .chain(back.iter().copied())
+        .find(|&b| edges[b].kind != Kind::Call);
+    let cycle = match glue {
+        Some(b) => {
+            let m = fn_name(cx, edges[b].callee);
+            format!("{cycle} (`{m}` is called through `any`, on a value of the cycle's types)")
+        }
+        None => cycle,
     };
     cx.error(
         Diagnostic::error(

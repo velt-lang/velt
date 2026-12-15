@@ -36,3 +36,23 @@ console.log(d.anon);",
     let want = format!("{TESTED} a write through an interface or a type parameter");
     assert!(r.contains(&want), "{r}");
 }
+
+#[test]
+fn a_write_reaching_a_frozen_interface_value_is_named() {
+    let r = err_src(
+        "interface Counter { n: number; get(): number; }
+function counter(n: number): Counter {
+  return { n, get(): number { return this.n; } };
+}
+const a = counter(1);
+const frozen = Object.freeze(a);
+const b = counter(2);
+b.n = 3;
+console.log(frozen.get(), b.get());",
+    );
+    assert!(
+        r.contains("Velt keeps no frozen mark on an interface value (`Counter`)"),
+        "{r}"
+    );
+    assert!(!r.contains("without type parameters"), "{r}");
+}

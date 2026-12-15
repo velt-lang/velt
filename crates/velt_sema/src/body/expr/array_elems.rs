@@ -21,14 +21,16 @@ impl FnCx<'_, '_> {
         // Promises, and containers of them, join their elements' errors and nullability place
         // by place (`common_rejection`); checked against the first one's type here, a later
         // `[ok, Promise.reject(e)]` row would no longer be a tuple.
-        let promises = self.promise_elems(first);
+        // Containers of functions join the same way (`common_fn_container`).
+        let promises = self.promise_elems(first) || self.fn_container(first);
         let t = &self.cx.ty;
         if t.opt_payload(first).is_some() || t.is_bottom(first) || promises || elems.len() < 2 {
             return first;
         }
         for (i, e) in elems.iter().enumerate() {
             if out[i].is_none() {
-                out[i] = Some(self.mixed_elem(e, first));
+                let hint = self.later_elem_hint(e, first);
+                out[i] = Some(self.mixed_elem(e, hint));
             }
             let ty = out[i].as_ref().map_or(first, |h| h.ty);
             if ty != first && self.cx.ty.core(ty) == Some(first) {
@@ -64,6 +66,37 @@ impl FnCx<'_, '_> {
         self.iterator_elems(out).unwrap_or(elem)
     }
 
+    /// The type element `e` of an array literal whose first element is of type `first` is
+    /// checked against: for an arrow where `first` is a function type, `first` unknown in what
+    /// it throws and rejects with, so `[async () => 1, async () => { throw e; }]` rejects and
+    /// `[() => 1, () => { throw e; }]` throws what the second throws
+    /// ([`Self::common_fn_rejection`] joins them, #4907); else `first`. Only the error types are
+    /// left open: the parameters stay `first`'s, which the join compares.
+    fn later_elem_hint(&mut self, e: &ast::Expr, first: TyId) -> TyId {
+        let TyKind::FnPtr {
+            params, ret, rest, ..
+        } = self.cx.ty.kind(first).clone()
+        else {
+            return first;
+        };
+        // A first function whose result never arrives takes its type from a later one instead
+        // (`never_fn_elem`), checked against it as written.
+        if super::args::as_arrow(e).is_none() || self.never_result_fn(first) {
+            return first;
+        }
+        let error = self.cx.ty.error;
+        let ret = match *self.cx.ty.kind(ret) {
+            TyKind::Promise(v, _) => self.cx.ty.promise_rejecting(v, error),
+            _ => ret,
+        };
+        self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws: error,
+            rest,
+        })
+    }
+
     /// Is `t` a function type returning a promise (an `async` function's)?
     pub(super) fn promise_fn(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::FnPtr { ret, .. }
@@ -74,14 +107,18 @@ impl FnCx<'_, '_> {
     /// (`[grow, stop]`, `async` functions): a function of the same parameters returning a
     /// promise of the value the elements give (one that never settles, `Promise<never>`, fits
     /// any) and rejecting with the union of their errors, as TS has no error types to tell them
-    /// apart (#4382). Checks the elements into `out`; `first` when they differ otherwise, which
-    /// `coerce` then reports.
+    /// apart (#4382). For other functions (`[() => 1, () => { throw e; }]`), one of the same
+    /// parameters and result throwing the union of what they throw (#4907). Checks the elements
+    /// into `out`; `first` when they differ otherwise, which `coerce` then reports.
     pub(super) fn common_fn_rejection(
         &mut self,
         elems: &[ast::Expr],
         out: &mut [Option<hir::Expr>],
         first: TyId,
     ) -> TyId {
+        if !self.promise_fn(first) {
+            return self.common_fn_throws(elems, out, first);
+        }
         let TyKind::FnPtr {
             params,
             throws,
@@ -94,7 +131,8 @@ impl FnCx<'_, '_> {
         let (mut value, mut errors) = (None, vec![]);
         for (i, e) in elems.iter().enumerate() {
             if out[i].is_none() {
-                out[i] = Some(self.expr(e, Some(first), Want::Move));
+                let hint = self.later_elem_hint(e, first);
+                out[i] = Some(self.expr(e, Some(hint), Want::Move));
             }
             let t = out[i].as_ref().map_or(first, |h| h.ty);
             let TyKind::FnPtr {
@@ -123,6 +161,54 @@ impl FnCx<'_, '_> {
         let errors: Vec<TyId> = errors.into_iter().filter(|e| *e != never).collect();
         let err = self.cx.error_union(&errors).unwrap_or(never);
         let ret = self.cx.ty.promise_rejecting(value.unwrap_or(never), err);
+        self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        })
+    }
+
+    /// [`Self::common_fn_rejection`] of functions not returning a promise: the first one's
+    /// type throwing the union of what the elements throw.
+    fn common_fn_throws(
+        &mut self,
+        elems: &[ast::Expr],
+        out: &mut [Option<hir::Expr>],
+        first: TyId,
+    ) -> TyId {
+        let TyKind::FnPtr {
+            params,
+            ret,
+            throws: first_throws,
+            rest,
+        } = self.cx.ty.kind(first).clone()
+        else {
+            return first;
+        };
+        let mut errors = vec![];
+        for (i, e) in elems.iter().enumerate() {
+            if out[i].is_none() {
+                let hint = self.later_elem_hint(e, first);
+                out[i] = Some(self.expr(e, Some(hint), Want::Move));
+            }
+            let t = out[i].as_ref().map_or(first, |h| h.ty);
+            match self.cx.ty.kind(t).clone() {
+                TyKind::FnPtr {
+                    params: p,
+                    ret: v,
+                    throws: x,
+                    rest: r,
+                } if p == params && v == ret && r == rest => errors.push(x),
+                _ => return first,
+            }
+        }
+        if errors.iter().all(|x| *x == first_throws) {
+            return first;
+        }
+        let never = self.cx.ty.never;
+        let errors: Vec<TyId> = errors.into_iter().filter(|e| *e != never).collect();
+        let throws = self.cx.error_union(&errors).unwrap_or(never);
         self.cx.ty.intern(TyKind::FnPtr {
             params,
             ret,

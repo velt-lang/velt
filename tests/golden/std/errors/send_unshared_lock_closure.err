@@ -1,0 +1,14 @@
+send_unshared_lock_closure.velt:28:9: error: a function that uses `m` cannot be passed to another task: `m` holds a lock
+send_unshared_lock_closure.velt:31:40: error: a function that uses `m` cannot be passed to another task: `m` holds a lock
+send_unshared_lock_closure.velt:33:36: error: a function that uses `m` cannot be passed to another task: `m` holds a lock
+send_unshared_lock_closure.velt:35:36: error: a function that uses `m` cannot be passed to another task: `m` holds a lock
+send_unshared_lock_closure.velt:38:9: error: a `(string) => f64` cannot be passed to another task: it may be a function that uses `m`, which holds a lock
+send_unshared_lock_closure.velt:63:5: `m` is used here
+send_unshared_lock_closure.velt:39:9: error: a `(f64) => f64` cannot be passed to another task: it may be a function that uses `m`, which holds a lock
+send_unshared_lock_closure.velt:22:5: `m` is used here
+send_unshared_lock_closure.velt:42:40: error: a `() => f64` cannot be passed to another task: it may be a function that uses `m`, which holds a lock
+send_unshared_lock_closure.velt:45:38: error: a `() => f64` cannot be passed to another task: it may be a function that uses `m`, which holds a lock
+send_unshared_lock_closure.velt:47:39: error: a `() => f64` cannot be passed to another task: it may be a function that uses `m`, which holds a lock
+send_unshared_lock_closure.velt:51:40: error: a function that uses `f` cannot be passed to another task: `f` may be a function that uses `m`, which holds a lock
+send_unshared_lock_closure.velt:52:9: error: a `(string[]) => f64` cannot be passed to another task: it may be a function that uses `m`, which holds a lock
+= note: a value passed to another task (a spawned call's argument, a channel message, a task's result) is copied for it, and a copied `Mutex` or `RwLock` is a second lock with its own value: share the lock instead (`shared(new Mutex(...))`, a `shared<Mutex<T>>`), which every copy shares

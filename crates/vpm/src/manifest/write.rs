@@ -125,6 +125,11 @@ pub(super) fn to_velt(m: &Manifest) -> String {
                         .map(|(name, value)| format!("{}: {}", key(name), string_lit(value)));
                     fields.push(format!("defines: {}", inline_object(defines)));
                 }
+                if !lib.includes.is_empty() {
+                    let includes: Vec<String> =
+                        lib.includes.iter().map(|s| string_lit(s)).collect();
+                    fields.push(format!("includes: [{}]", includes.join(", ")));
+                }
                 format!("{}: {}", key(name), inline_object(fields.into_iter()))
             });
             parts.push(format!("c: {}", inline_object(libs)));
@@ -282,6 +287,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
                             .map(|(name, value)| (name.clone(), json!(value)))
                             .collect();
                         entry["defines"] = json!(defines);
+                    }
+                    if !lib.includes.is_empty() {
+                        entry["includes"] = json!(lib.includes);
                     }
                     (name.clone(), entry)
                 })
