@@ -294,6 +294,9 @@ impl Ctx<'_> {
             {
                 self.object_field_pairs(from, to)
             }
+            // `[() => Promise<never, E>, number]` stored as a `[() => Promise<T>, number]`: the
+            // promise the function returns (#4941).
+            (&TyKind::FnPtr { ret: a, .. }, &TyKind::FnPtr { ret: b, .. }) => vec![(a, b)],
             _ => vec![],
         };
         if pairs.is_empty() {
@@ -335,7 +338,9 @@ impl Ctx<'_> {
             return 0;
         }
         match self.ty.kind(t) {
-            &TyKind::Array(e) => self.rejection_places(e, depth + 1),
+            &TyKind::Array(e) | &TyKind::FnPtr { ret: e, .. } => {
+                self.rejection_places(e, depth + 1)
+            }
             TyKind::Tuple(xs) | TyKind::Adt(_, xs) => xs
                 .iter()
                 .map(|&x| self.rejection_places(x, depth + 1))

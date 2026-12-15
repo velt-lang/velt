@@ -1,0 +1,84 @@
+// An object literal with getters cast to a union with a view (sigx's `use-action.ts`:
+// `{ get state() {…}, …, run, reset } as AsyncAction<T, In>`, #4850): the literal implements the
+// union's view interface and is the view, so each read calls its getter as Node reads the one
+// object: the state moves as the action runs and resets, `switch` and `===` test the live value,
+// and the methods (a generic one, functions given by shorthand) are the literal's. It was refused
+// ("getters and setters in object literals are not supported yet").
+type Presence<T> = { readonly value: T; readonly hasValue: true } | { readonly value: null; readonly hasValue: false };
+interface Arms<T, R> {
+  ready?: (v: T) => R;
+  idle?: () => R;
+}
+interface ActionBase<T> {
+  match<R>(arms: Arms<T, R>): R | undefined;
+  run(n: number): Promise<T>;
+  reset(): void;
+}
+type Action<T> = ActionBase<T> &
+  (
+    | { readonly state: "idle"; readonly value: null; readonly hasValue: false; readonly error: null; readonly loading: false }
+    | ({ readonly state: "pending"; readonly error: null; readonly loading: true } & Presence<T>)
+    | { readonly state: "ready"; readonly value: T; readonly hasValue: true; readonly error: null; readonly loading: false }
+    | ({ readonly state: "errored"; readonly error: Error; readonly loading: false } & Presence<T>)
+  );
+type Name = "idle" | "pending" | "ready" | "errored";
+
+function useAction(f: (n: number) => number): Action<number> {
+  const s: { st: Name; data: number | null; has: boolean; err: Error | null } = { st: "idle", data: null, has: false, err: null };
+  const run = async (n: number): Promise<number> => {
+    s.st = "pending";
+    const r = f(n);
+    s.st = "ready";
+    s.data = r;
+    s.has = true;
+    return r;
+  };
+  const reset = (): void => {
+    s.st = "idle";
+    s.data = null;
+    s.has = false;
+  };
+  const action = {
+    get state() {
+      return s.st;
+    },
+    get value() {
+      return s.data;
+    },
+    get hasValue() {
+      return s.has;
+    },
+    get error() {
+      return s.err;
+    },
+    get loading() {
+      return s.st === "pending";
+    },
+    match<R>(arms: Arms<number, R>): R | undefined {
+      if (s.st === "ready" && arms.ready && s.data !== null) return arms.ready(s.data);
+      if (s.st === "idle" && arms.idle) return arms.idle();
+      return undefined;
+    },
+    run,
+    reset,
+  } as Action<number>;
+  return action;
+}
+
+async function main(): Promise<void> {
+  const a = useAction((n) => n * 2);
+  console.log(a.state, a.loading);
+  await a.run(4);
+  switch (a.state) {
+    case "ready":
+      console.log("ready", a.value + 1);
+      break;
+    default:
+      console.log("other");
+  }
+  console.log(a.match({ ready: (v) => `got ${v}`, idle: () => "none" }));
+  a.reset();
+  console.log(a.state, a.hasValue, a.match({ ready: (v) => `got ${v}`, idle: () => "none" }));
+}
+
+main();

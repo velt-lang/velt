@@ -1,0 +1,65 @@
+// check: no leaks
+// A C call given several `NativeHandle`s (#2187 step 6) enters them once every argument is
+// evaluated, in order: when one is closed, the call leaves those it entered before it and throws
+// `HandleClosed`, so their objects are still released when they are disposed. A handle passes for
+// a `Ptr<T> | null` parameter too.
+import { HandleClosed, NativeHandle, Ptr } from "velt/ffi";
+
+declare c("c") function malloc(n: usize): Ptr<u8> | null;
+declare c("c") function free(p: Ptr<u8>): void;
+declare c("c") function memset(p: Ptr<u8>, c: i32, n: usize): Ptr<u8>;
+declare c("c") function memcpy(dst: Ptr<u8>, src: Ptr<u8>, n: usize): Ptr<u8>;
+declare c("c") function strlen$maybe(p: Ptr<u8> | null): usize;
+
+/** A block of `n` bytes from C's allocator, freed by its handle's release. */
+function block(name: string, n: usize): NativeHandle<u8> {
+  // SAFETY: a fresh block, whose only owner is the handle made below.
+  const p = unsafe { malloc(n) }!;
+  return new NativeHandle<u8>(p, (q) => {
+    // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
+    unsafe {
+      free(q);
+    }
+    console.log(`released ${name}`);
+  });
+}
+
+/** The number of the next argument, counting the arguments evaluated. */
+let evaluated = 0;
+
+function count(n: usize): usize {
+  evaluated++;
+  return n;
+}
+
+function main() {
+  const a = block("a", 8);
+  const b = block("b", 8);
+  // SAFETY: both blocks have 8 bytes; `b` holds a NUL-terminated text after the first call.
+  unsafe {
+    memset(b, 0, 8);
+    memset(b, 66, 3);
+    memcpy(a, b, count(8));
+    console.log(strlen$maybe(a));
+  }
+  b.dispose();
+  try {
+    // SAFETY: as above; `b` is closed, so the call is not made.
+    unsafe {
+      memcpy(a, b, count(8));
+    }
+  } catch (e) {
+    console.log(e instanceof HandleClosed, evaluated);
+  }
+  try {
+    // SAFETY: as above.
+    unsafe {
+      memcpy(b, a, count(8));
+    }
+  } catch (e) {
+    console.log(e instanceof HandleClosed, evaluated);
+  }
+  // `a` was left after each refused call: its release runs at once.
+  a.dispose();
+  console.log("end");
+}

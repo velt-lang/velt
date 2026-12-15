@@ -485,6 +485,10 @@ impl FnLower<'_, '_> {
         if self.cx.mentions_ph(ty) {
             return self.shape_any_to(a, ty);
         }
+        if let super::any_cast_lacks::CastLack::Fill(src, getters) = self.cast_lack(a, written, ty)
+        {
+            return self.any_to_filled(a, (src, &getters), ty);
+        }
         // A tuple converted to a tuple type through `any` (sema's `dynamic_tuple_view`): its
         // type is boxed, so the `any` holds the tuple itself, which the view writes back to.
         if let (TyKind::Tuple(_), hir::ExprKind::ToDyn { expr, .. }) = (self.cx.kind(ty), &a.kind) {

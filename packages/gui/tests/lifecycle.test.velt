@@ -1,0 +1,177 @@
+// gui: an app's start and end, on X11 under Xvfb (crates/veltc/tests/packages.rs): one app at a
+// time, quitting from another worker, many windows and many apps, and what is refused once an
+// app ends.
+import { App, Window } from "../src/lib";
+import { timeout, workerCount } from "velt/task";
+import { describe, expect, it } from "velt/test";
+
+/** The message of what `f` threw, or "" when it returned. */
+async function thrown(f: () => Promise<void>): Promise<string> {
+  try {
+    await f();
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return "";
+}
+
+describe("App's lifecycle", () => {
+  it("refuses a second app inside a running one, whose windows stay usable", async () => {
+    const seen = await App.run(async (app) => {
+      const win = app.openWindow({ title: "outer" });
+      const inner = await thrown(async () => {
+        await App.run(async (app2) => app2.openWindow({ title: "inner" }).open);
+      });
+      win.setTitle("still mine");
+      return `${inner}; ${win.open} ${win.title}`;
+    });
+    expect(seen).toBe("App.run: an app is already running; true still mine");
+  });
+
+  it("refuses a second app started beside a running one", async () => {
+    const first = spawn(
+      App.run(async (app) => {
+        const win = app.openWindow({ title: "first" });
+        // timing: the second app is refused whenever it starts while this one runs.
+        await sleep(100);
+        return win.title;
+      }),
+    );
+    const second = await thrown(async () => {
+      // timing: started once the first one runs, however late.
+      await sleep(20);
+      await App.run(async (app) => app.openWindow({ title: "second" }).title);
+    });
+    expect(await first).toBe("first");
+    expect(second).toBe("App.run: an app is already running");
+  });
+
+  it("ends when another worker's task quits it", async () => {
+    const seen = await App.run(async (app) => {
+      const win = app.openWindow({ title: "handle" });
+      const h = app.handle();
+      spawn(
+        async () => {
+          // timing: any time after the body waits for input.
+          await sleep(10);
+          h.quit();
+        },
+        { worker: workerCount() - 1 },
+      );
+      while ((await win.next()) !== null) {}
+      return win.open;
+    });
+    expect(seen).toBe(false);
+  });
+
+  it("opens and closes 50 windows in one app", async () => {
+    const seen = await App.run(async (app) => {
+      let open = 0;
+      for (let i = 0; i < 50; i++) {
+        const w = app.openWindow({ title: `w${i}`, width: 40 + i, height: 30 });
+        if (w.open && w.width === 40 + i) {
+          open += 1;
+        }
+        w.close();
+        if (w.open) {
+          open -= 100;
+        }
+      }
+      return open;
+    });
+    expect(seen).toBe(50);
+  });
+
+  it("runs 10 apps one after another", async () => {
+    let ran = 0;
+    for (let i = 0; i < 10; i++) {
+      const title = await App.run(async (app) => app.openWindow({ title: `app ${i}` }).title);
+      if (title === `app ${i}`) {
+        ran += 1;
+      }
+    }
+    expect(ran).toBe(10);
+  });
+
+  it("refuses a window once the app ends, and a window's use after it", async () => {
+    const seen = await App.run(async (app) => {
+      const win = app.openWindow({ title: "ending" });
+      app.quit();
+      const late = await thrown(async () => {
+        app.openWindow({ title: "late" });
+      });
+      // The loop ends at its next turn; the window's channel closes then.
+      while ((await win.next()) !== null) {}
+      const used = await thrown(async () => {
+        win.setTitle("after");
+      });
+      return `${late}; ${used}; ${win.open}`;
+    });
+    expect(seen).toBe(
+      "App.openWindow: the app is ending; Window.setTitle: the window is closed; false",
+    );
+  });
+
+  it("refuses a window size out of range", async () => {
+    const seen = await App.run(async (app) => {
+      return await thrown(async () => {
+        app.openWindow({ width: 4294967396, height: 10 });
+      });
+    });
+    expect(seen).toBe("App.openWindow: a size of 4294967396x10: each side is 1 to 32767");
+  });
+
+  it("keeps every window's close when its input overflows the queue", async () => {
+    const seen = await App.run(async (app) => {
+      const a = app.openWindow({ title: "a" });
+      const b = app.openWindow({ title: "b" });
+      // More than the queue holds (4096), then a close for each window, before the loop reads
+      // any of it: the closes must both survive the keys dropped.
+      a.queueForTest(false, 5000);
+      a.queueForTest(true, 1);
+      b.queueForTest(true, 1);
+      const closed = async (w: Window): Promise<i64> => {
+        let keys: i64 = 0;
+        for (;;) {
+          const e = await w.next();
+          if (e === null || e.kind === "close") {
+            return e === null ? -1 : keys;
+          }
+          if (e.kind === "key") {
+            keys += 1;
+          }
+        }
+      };
+      const ka = await timeout(closed(a), 10000);
+      const kb = await timeout(closed(b), 10000);
+      return `a: ${ka > 0} after keys, b: ${kb}, dropped: ${app.dropped > 0}`;
+    });
+    expect(seen).toBe("a: true after keys, b: 0, dropped: true");
+  });
+
+  it("starts each app with an empty queue", async () => {
+    // The first app ends with events queued and unread, more than the queue holds.
+    await App.run(async (app) => {
+      const w = app.openWindow({ title: "left" });
+      w.queueForTest(false, 5000);
+      w.queueForTest(true, 1);
+      return 0;
+    });
+    const seen = await App.run(async (app) => {
+      const w = app.openWindow({ title: "next" });
+      w.queueForTest(false, 1);
+      let closes = 0;
+      for (;;) {
+        const e = await timeout(w.next(), 10000);
+        if (e === null || e.kind === "key") {
+          break;
+        }
+        if (e.kind === "close") {
+          closes += 1;
+        }
+      }
+      return `closes: ${closes}, dropped: ${app.dropped}`;
+    });
+    expect(seen).toBe("closes: 0, dropped: 0");
+  });
+});

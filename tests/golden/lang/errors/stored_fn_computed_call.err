@@ -1,0 +1,1 @@
+stored_fn_computed_call.velt:15:18: error: the value of property `custom` is a function not written in the literal, and it has the type of method `text`, which may use `this`, so it is not supported yet

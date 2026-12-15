@@ -1,0 +1,16 @@
+// A class's object cast in generic code to an object type with an optional member it lacks
+// (#4947), in a program without member slots (it reads no member of an `any`), where the program
+// writes to the class's objects: the cast's new object wouldn't see the write to the class's
+// object, so it is refused.
+class Base {
+  n = 1;
+}
+
+function view<T extends object>(v: T): { n: number; tag?: string } {
+  return v as { n: number; tag?: string };
+}
+
+const b = new Base();
+const a = view(b);
+b.n = 5;
+console.log(b.n, a.n, a.tag);

@@ -145,11 +145,12 @@ impl FnLower<'_, '_> {
     /// narrowed `x.f`, a field of a local with a drop flag) into a fresh temporary and leave the
     /// all-zero value behind, which drops as nothing: the local's own drop, which may run on any
     /// path later, then skips the moved part (sema forbids using it again until reassigned).
+    /// Every byte is zeroed ([`zero_slot`](Self::zero_slot)): a union's payload left as it was
+    /// would drop, as the union's first member, what the moved value owns (#4897).
     fn take_part(&mut self, p: Place, ty: TyId) -> Operand {
         let vt = self.cx.ty(ty);
         let out = self.copy_to_temp(Operand::Copy(p.clone()), vt);
-        let zero = self.zero_value(vt);
-        self.assign(p, Rvalue::Use(zero));
+        self.zero_slot(&p, vt);
         Operand::Copy(Place::local(out))
     }
 
@@ -347,12 +348,12 @@ impl FnLower<'_, '_> {
             Some(id) => self.mark_moved(id),
             None if part_root(inner).is_some_and(|id| self.info[id.0 as usize].droppable) => {
                 // The payload of an option / union inside a local (`x.f!`): it is copied out
-                // and the whole option becomes null / the union its zero value (`take_part`).
+                // and the whole option becomes null / the union its zero value, every byte of it
+                // (`take_part`).
                 let vt = self.cx.ty(pty);
                 let out = self.copy_to_temp(Operand::Copy(payload.clone()), vt);
                 let ot = self.vty(inner.ty);
-                let zero = self.zero_value(ot);
-                self.assign(p.clone(), Rvalue::Use(zero));
+                self.zero_slot(p, ot);
                 return Some(Operand::Copy(Place::local(out)));
             }
             None => {
@@ -479,6 +480,7 @@ impl FnLower<'_, '_> {
 
     /// `place = value`: evaluate the target's indices, then the new value; drop the old, store.
     pub(super) fn assign_expr(&mut self, place: &hir::Expr, value: &hir::Expr) -> Operand {
+        self.note_object_write(place);
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
         }
