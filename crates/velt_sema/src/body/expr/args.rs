@@ -10,7 +10,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::ops::untyped;
-use super::tuple_rest_lit::tuple_shaped;
+use super::tuple_rest_lit::{holds_literal, tuple_shaped};
 use super::widen_fresh::is_fresh;
 use crate::body::{FnCx, Want};
 use crate::defs::{Bound, ParamSig};
@@ -172,6 +172,7 @@ impl FnCx<'_, '_> {
             }
         }
         let args_before = self.cx.diags.len();
+        self.cx.type_level.tuple_rest_miss = None;
         let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system));
         let reported = self.cx.diags.len() > args_before;
         // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the
@@ -472,7 +473,7 @@ impl FnCx<'_, '_> {
             // `(rq, a: number) => …` for `(rq, ...args: A) => R`: `A = [number]` (`rest_tuple`).
             self.rest_tuple_slot(&args[i], p.ty, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
-            let open = self.cx.has_tuple_rest(p.ty) && tuple_shaped(&args[i]);
+            let open = self.cx.has_tuple_rest_field(p.ty) && tuple_shaped(&args[i]);
             let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
             let expected = self.cx.subst_known(p.ty, &known);
             self.cx.type_level.open_rest = shut;
@@ -523,6 +524,10 @@ impl FnCx<'_, '_> {
             let site = self.param_site(p);
             let outer_target = self.set_target(site);
             let want = want_of(p.mode);
+            // An object or array literal holding a tuple for a spread still being inferred
+            // (`{ t: ["a", 1] }`): its members' expected types are made as it is checked.
+            let lit = open && holds_literal(&args[i]);
+            let shut = std::mem::replace(&mut self.cx.type_level.open_rest, lit || shut);
             let view = system.then(|| self.system_view_arg(&args[i], p.ty, want));
             let h = match (view.flatten(), adapted, bound, arrow) {
                 (Some(h), ..) => h,
@@ -544,6 +549,7 @@ impl FnCx<'_, '_> {
                     }
                 },
             };
+            self.cx.type_level.open_rest = shut;
             self.set_target(outer_target);
             self.std_callback = None;
             let h = match collect {
@@ -704,10 +710,12 @@ impl FnCx<'_, '_> {
             [one] => format!("type parameter {one}"),
             [init @ .., last] => format!("type parameters {} and {last}", init.join(", ")),
         };
-        let note = uninferred_note(c);
-        self.cx.error(
-            Diagnostic::error(format!("cannot infer {list} of {}", c.what), span).with_note(note),
-        );
+        let mut d = Diagnostic::error(format!("cannot infer {list} of {}", c.what), span);
+        // Why a tuple didn't match a tuple type with a spread (`crate::tuple_rest`).
+        if let Some(why) = self.cx.type_level.tuple_rest_miss.take() {
+            d = d.with_note(why);
+        }
+        self.cx.error(d.with_note(uninferred_note(c)));
     }
 
     /// An arrow function passed directly as an argument: non-escaping, unless the parameter

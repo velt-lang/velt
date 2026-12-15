@@ -47,15 +47,23 @@ impl FnCx<'_, '_> {
         if let Some(TyKind::Tuple(ts)) = exp.map(|t| self.cx.ty.kind(t).clone()) {
             return self.tuple_lit(elems, &ts, exp.expect("ICE: tuple"), span);
         }
-        if let Some(ts) = exp.and_then(|t| self.tuple_rest_elems(t, elems, span)) {
-            let ty = self.cx.ty.intern(TyKind::Tuple(ts.clone()));
-            return self.tuple_lit(elems, &ts, ty, span);
+        match exp.and_then(|t| self.tuple_rest_elems(t, elems, span)) {
+            Some(Ok(ts)) => {
+                let ty = self.cx.ty.intern(TyKind::Tuple(ts.clone()));
+                return self.tuple_lit(elems, &ts, ty, span);
+            }
+            Some(Err(h)) => return h,
+            None => {}
         }
         let raw_elem = exp.and_then(|t| self.literal_elem(t, elems));
         let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and
-        // `V`) still says the elements are tuples: the first one is checked against it.
-        let tuple_shape = raw_elem.filter(|t| matches!(self.cx.ty.kind(*t), TyKind::Tuple(_)));
+        // `V`) still says the elements are tuples: the first one is checked against it. So does a
+        // tuple with a spread still being inferred (`[string, ...A][]`, `type_level.open_rest`).
+        let tuple_shape = raw_elem.filter(|t| {
+            matches!(self.cx.ty.kind(*t), TyKind::Tuple(_))
+                || self.cx.tuple_rest_parts(*t).is_some()
+        });
         // A function type unknown only in what it throws (from a generic callee's expected
         // result) still types the parameters of an arrow element.
         let first_hint = tuple_shape.or_else(|| raw_elem.and_then(|t| self.error_types_unknown(t)));

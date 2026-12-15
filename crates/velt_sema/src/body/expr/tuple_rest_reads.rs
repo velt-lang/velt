@@ -1,10 +1,11 @@
 //! Reads of a value whose type is a tuple with a spread of a type parameter (`t: [X, ...A]` in
 //! a generic body, #943), as TypeScript allows them: an element of the fixed elements before
 //! the spread has its own type and is at its own place in every instantiation (`t[0]` is an
-//! `X`), and `t.length` is a `number`, read per instantiation through an `any`. Other reads
-//! (an index past those elements, which moves with `A`'s length) are refused.
+//! `X`), and `t.length` is a `number`, read per instantiation through an `any`. Other uses
+//! (an index past those elements, which moves with `A`'s length, iteration, spreads, array
+//! methods, destructuring, an array expected) are refused as not supported yet (#943).
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::member::base_mode;
@@ -30,11 +31,8 @@ impl FnCx<'_, '_> {
             _ => None,
         };
         let Some((k, ety)) = k.and_then(|k| before.get(k).map(|t| (k, *t))) else {
-            let tn = self.cx.display(obj.ty);
-            self.cx.err(
-                format!("only the elements before the spread of `{tn}` can be read by index, with an integer literal"),
-                index.span,
-            );
+            let what = "reading an element by a variable index or past the spread";
+            self.refuse_tuple_rest(obj.ty, what, index.span);
             return Ok(self.error_expr(span));
         };
         set_place_mode(&mut obj, base_mode(want));
@@ -66,6 +64,25 @@ impl FnCx<'_, '_> {
         };
         let f64_ = self.cx.ty.f64;
         Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![read], f64_, span))
+    }
+
+    /// Refuses operation `what` (`for...of`, a spread, a method, `[...]` destructuring, an
+    /// array type expected) on a value of type `t` when that is a tuple with a spread of a
+    /// type parameter, as not supported yet (#943): `true` when reported. None of them reaches
+    /// the conversion to an array through an `any`, which a boxed tuple doesn't make.
+    pub(crate) fn refuse_tuple_rest(&mut self, t: hir::TyId, what: &str, span: Span) -> bool {
+        if self.open_tuple_rest(t).is_none() {
+            return false;
+        }
+        let tn = self.cx.display(t);
+        self.cx.error(
+            Diagnostic::error(
+                format!("{what} is not supported yet (#943) on `{tn}`, a tuple with a spread of a type parameter"),
+                span,
+            )
+            .with_note("in a generic body, read the elements before the spread by index (`t[0]`) and `t.length`, or pass the value on where the same tuple type is expected"),
+        );
+        true
     }
 
     /// The parts of `t` when it is a `TupleRest` whose spread still mentions a type parameter.

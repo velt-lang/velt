@@ -200,6 +200,12 @@ impl Ctx<'_> {
             TyKind::Op(o, args) => {
                 // A deferred type whose arguments are all known now is evaluated (#934).
                 let args: Vec<TyId> = args.iter().map(|a| c(self, *a)).collect();
+                // `[X, ...[P, ...B]]` (a substituted spread) is `[X, P, ...B]`.
+                if let Some(flat) = self.flatten_tuple_rest(o, &args) {
+                    let out = c(self, flat);
+                    self.memo_canon(t, out);
+                    return out;
+                }
                 let op = self.ty.intern(TyKind::Op(o, args));
                 let mut ps = vec![];
                 crate::types::collect_params(&self.ty, op, &mut ps);
@@ -214,12 +220,7 @@ impl Ctx<'_> {
                         self.type_level.op_modules.entry(op).or_insert(m);
                     }
                 }
-                // A tuple whose spread part is still unknown (`[X, ...?]` while a call infers
-                // it) keeps its shape where an array literal or an arrow is checked against it
-                // (`type_level.open_rest`), so the literal is typed as a tuple.
-                let open_rest = self.type_level.open_rest
-                    && matches!(o, crate::hir::TyOp::TupleRest(_))
-                    && self.ty.has_error(op);
+                let open_rest = self.keeps_open_rest(o, op);
                 let out = if !open_rest && (ps.is_empty() || self.reducible_now(op)) {
                     self.reduce_op(op)
                 } else {
