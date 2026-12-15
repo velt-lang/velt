@@ -2,6 +2,7 @@
 // over many more names.
 import { describe, expect, it } from "velt/test";
 import {
+  checkDependencyName,
   checkName,
   checkUserName,
   isValidDependencyName,
@@ -36,31 +37,26 @@ describe("package names", () => {
     }
   });
 
-  it("refuses reserved, native-prefix and device names", () => {
-    for (const name of [
-      "std",
-      "velt",
-      "rt",
-      "sig",
-      "native",
-      "rt-str",
-      "sig_x",
-      "con",
-      "nul",
-      "com1",
-      "lpt9",
-    ]) {
+  it("refuses reserved and device names", () => {
+    for (const name of ["std", "velt", "con", "nul", "com1", "lpt9"]) {
       expect(isValidPackageName(name)).toBe(false);
     }
     expect(isValidPackageName("rtx")).toBe(true);
     expect(isValidPackageName("console")).toBe(true);
   });
 
+  it("accepts the names once reserved for Velt's own symbols", () => {
+    for (const name of ["rt", "sig", "native", "rt-str", "sig_x", "native-init"]) {
+      expect(isValidPackageName(name)).toBe(true);
+      expect(checkName(name)).toBe(null);
+      expect(checkDependencyName(name)).toBe(null);
+    }
+  });
+
   it("explains a refusal", () => {
     expect(checkName("json")).toBe(null);
     expect(checkName("std") ?? "").toContain("reserved for the standard library");
     expect(checkName("CON") ?? "").toContain("device name on Windows");
-    expect(checkName("rt-str") ?? "").toContain("velt_rt_");
     expect(checkName("My") ?? "").toContain("invalid package name");
     expect(checkName("@a/b")).toBe(null);
     expect(checkName("@A/b") ?? "").toContain("invalid scoped package name");

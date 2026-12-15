@@ -36,7 +36,7 @@ for name in hello panics clock; do
   for side in base head; do
     if [ $side = base ]; then std=$base_std; else std=$head_std; fi
     out="$work/$name-$side.wasm"
-    (cd "$work" && VELT_STD="$std" VELT_RT_LIB="$t/$target/release/libvelt_support.a" \
+    (cd "$work" && VELT_STD="$std" VELT_SUPPORT_LIB="$t/$target/release/libvelt_support.a" \
       VELT_BUILD_CACHE=off "$t/release/velt" build --release --target "$target" "$name.velt" \
       -o "$out" >/dev/null 2>&1)
     size=$(stat -c %s "$out" 2>/dev/null || echo 0)

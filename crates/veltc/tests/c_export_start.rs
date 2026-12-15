@@ -541,7 +541,7 @@ fn a_shared_object_promise_awaited_on_two_workers_gives_each_its_own_object() {
         } else {
             vec!["run", "--release"]
         };
-        let env = [("VELT_THREADS", "4"), ("VELT_RT_DEBUG_ALLOC", "1")];
+        let env = [("VELT_THREADS", "4"), ("VELT_DEBUG_ALLOC", "1")];
         for round in 0..5 {
             let (code, out) = velt(&app, &home, &run, &env);
             assert_eq!(code, Some(0), "{profile:?} run {round}: {out}");

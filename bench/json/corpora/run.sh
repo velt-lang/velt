@@ -14,7 +14,7 @@
 # MEASURE=time (default): best wall-clock time in ms and MB/s (input bytes x rounds / time).
 # MEASURE=instructions (macOS): the fewest instructions retired (`/usr/bin/time -l`), in
 # billions, and per input byte (x rounds); steadier than time on a loaded machine.
-# VELT=<path to a release velt> skips building the compiler (set VELT_STD and VELT_RT_LIB to
+# VELT=<path to a release velt> skips building the compiler (set VELT_STD and VELT_SUPPORT_LIB to
 # match); otherwise velt and velt_rt are built (release) in the workspace's target directory.
 # The first run downloads the corpora (about 4.4 MB, from GitHub; fetch.sh); later runs only
 # check their SHA-256. There is no Windows version.

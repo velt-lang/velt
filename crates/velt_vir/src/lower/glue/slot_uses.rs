@@ -16,7 +16,7 @@
 //! entries not followed become null, and `velt_opt`'s `dead_funcs` drops the glue no one else
 //! calls. Interface tables get their clone, format, share and transfer entries while lowering,
 //! when something dispatches them (demand.rs), so that glue is never lowered at all; `any` tables
-//! keep all their entries: the runtime reads some of them (`velt_rt::fn_props`). A `velt dev`
+//! keep all their entries: the runtime reads some of them (std/lang/hooks/fn_props.velt). A `velt dev`
 //! version keeps every entry of every table (`GlueSlots::keep_all`).
 
 use rustc_hash::{FxHashMap, FxHashSet};

@@ -169,7 +169,7 @@ mod tests {
              export function over(x: string): string;\n\
              export function over(x: i64 | string): i64 | string { return x; }\n\
              export unsafe function raw(): void {}\n\
-             declare function velt_rt_x(): void;\n\
+             declare function velt_test_x(): void;\n\
              export class C { x: i64 = 1; m(): i64 { return this.x; } }\n\
              export class O extends C { n(x: i64): i64; n(x: string): string; n(x: i64 | string): i64 | string { return x; } }\n\
              export interface Plain { x: i64; }\n\
@@ -190,7 +190,7 @@ mod tests {
         }
         for left in [
             "plain",
-            "velt_rt_x",
+            "velt_test_x",
             "interface Plain",
             "U =",
             "LOCAL",

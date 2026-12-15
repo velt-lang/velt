@@ -1,6 +1,6 @@
 //! Which `with`, `read` and `write` callbacks may reach a function's properties held as `any`
 //! (#924; `hir::Program::lock_free_callbacks`). A declared function's properties are module
-//! state the runtime keeps (velt_rt fn_props.rs), and a callback cannot wait for the module lock
+//! state std keeps (std/lang/hooks/fn_props.velt), and a callback cannot wait for the module lock
 //! while it holds a `Mutex`: lowering takes the module lock before the lock of every call whose
 //! callback may reach them (std/lang/hooks/sched_module.velt `withStart`). This finds the others,
 //! which never do, so their calls cost what they cost before.

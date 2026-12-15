@@ -91,7 +91,7 @@ pub(super) fn native_packages(
                         name.clone(),
                         lib.system_for(target).map(str::to_string),
                         Checked::of(lib),
-                        lib.sources.clone(),
+                        lib.for_target(target).sources,
                     )
                 })
                 .collect(),

@@ -16,8 +16,8 @@
 // the blocks' own fast path was inlined here; a call is made for another block, or for a slot
 // beyond the ones known to be initialized.
 //
-// A declared function's properties held as `any` are module state too (the runtime keeps them,
-// velt_rt fn_props.rs): lowering touches the lock before it reaches any function's properties
+// A declared function's properties held as `any` are module state too (std keeps them,
+// fn_props.velt): lowering touches the lock before it reaches any function's properties
 // (`touch`), as an access does. A callback of `with`, `read` or `write` in a program that may give
 // functions properties may reach them, which the compiler cannot see, so the lock is taken before
 // the `Mutex` or `RwLock` (`withStart`) and given back after its unlock (`withEnd`): the callback
@@ -182,7 +182,7 @@ export function held(): bool {
 
 /**
  * `touch`: what an access of module state takes, before a function's properties held as `any`
- * are reached (a declared function's are module state, velt_rt fn_props.rs).
+ * are reached (a declared function's are module state, fn_props.velt).
  */
 export function touch(): void {
   if (HELD.get() < IN_POLL) {

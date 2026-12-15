@@ -1,0 +1,76 @@
+// requires: unix
+// check: no leaks
+// A `PinnedBuffer`'s lease moved into an async C call (#2187 step 6): the call holds the buffer
+// until C is done, whatever happens to the task that awaited it. A race the call loses leaves it
+// reading into the buffer; `returned()` waits for it. A buffer dropped while C still reads into
+// it stays until C returns (a write after a free would abort under the debug allocator), and is
+// freed then. A read-only lease goes into a write. lease_windows.velt is this program on the C
+// library of Windows.
+import { Lease, PinnedBuffer, ReadonlyLease } from "velt/ffi";
+
+declare c("c") function pipe(fds: i32[]): i32;
+declare c("c") function write(fd: i32, s: StrBytes, n: usize): isize;
+declare c("c") async function read$lease(fd: i32, buf: Lease<u8>, n: usize): isize;
+declare c("c") async function write$lease(fd: i32, buf: ReadonlyLease<u8>, n: usize): isize;
+
+import { StrBytes } from "velt/ffi";
+
+async function main() {
+  const a: i32[] = [0, 0];
+  const b: i32[] = [0, 0];
+  // SAFETY: each array has room for the two descriptors.
+  unsafe {
+    pipe(a);
+    pipe(b);
+  }
+  const buf = new PinnedBuffer<u8>(4);
+  // Nothing is lent: at once.
+  await buf.returned();
+  // The pool's thread waits in `read` until bytes come; the race doesn't wait for it.
+  const lost = await Promise.race([
+    // SAFETY: the call holds the buffer's 4 bytes until `read` returns.
+    unsafe { read$lease(a[0], buf.lend(), 4) },
+    Promise.resolve(-1 as isize),
+  ]);
+  console.log(`race: ${lost}`);
+  // SAFETY: the bytes the held read takes.
+  unsafe {
+    write(a[1], "abcd", 4);
+  }
+  await buf.returned();
+  console.log(buf.view.toArray());
+
+  // Dropped while C reads into it.
+  {
+    const gone = new PinnedBuffer<u8>(4);
+    const loser = await Promise.race([
+      // SAFETY: as above.
+      unsafe { read$lease(b[0], gone.lend(), 4) },
+      Promise.resolve(-1 as isize),
+    ]);
+    console.log(`race: ${loser}`);
+  }
+  // SAFETY: the bytes the read of the dropped buffer takes, into the block its lease kept.
+  unsafe {
+    write(b[1], "wxyz", 4);
+  }
+
+  // A read-only lease: C writes the buffer's bytes into the pipe.
+  // SAFETY: the call holds the buffer's 4 bytes until `write` returns.
+  const n = await unsafe { write$lease(a[1], buf.lendReadonly(), 4) };
+  // SAFETY: as above.
+  const back = await unsafe { read$lease(a[0], buf.lend(), 4) };
+  console.log(`wrote ${n}, read ${back}`, buf.view.toArray());
+
+  // The buffer is back as soon as a call's promise settles: rounds of a write and a read, each
+  // lending it again at once.
+  let sum = 0;
+  for (let i = 0; i < 200; i++) {
+    // SAFETY: as above.
+    await unsafe { write$lease(a[1], buf.lendReadonly(), 4) };
+    // SAFETY: as above.
+    await unsafe { read$lease(a[0], buf.lend(), 4) };
+    sum += buf.view[3];
+  }
+  console.log(`rounds: ${sum}`);
+}
