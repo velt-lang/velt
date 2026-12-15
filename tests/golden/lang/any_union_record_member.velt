@@ -1,0 +1,32 @@
+// An `any` converted to `X | Record<string, string>`, where `X` has a literal field (#4982): an
+// object whose literal field is not `X`'s (or that lacks it) is the record, as TypeScript reads
+// it, and one with `t: "x"` is the `X`; the conversion threw "the value is not a "x"" for the
+// first. Fields of that union type convert through `any` the same way.
+interface X {
+  t: "x";
+  s: string;
+}
+
+type U = X | Record<string, string>;
+
+function keys(u: U): string {
+  const r = u as Record<string, string>;
+  return Object.keys(r).join(",") + " " + r["s"];
+}
+
+function main(): void {
+  const other: any = { t: "z", s: "q" };
+  const a: U = other;
+  console.log(keys(a));
+  const ex: any = { t: "x", s: "r" };
+  const b: U = ex;
+  console.log((b as X).t, (b as X).s);
+  const plain: any = { k: "v", s: "w" };
+  const c: U = plain;
+  console.log(keys(c));
+  const held: any = { v: { t: "z", s: "n" }, w: { t: "x", s: "m" } };
+  const h: { v: U; w: U } = held;
+  console.log(keys(h.v), (h.w as X).s);
+}
+
+main();
