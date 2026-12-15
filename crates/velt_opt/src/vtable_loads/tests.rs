@@ -17,7 +17,7 @@ struct Heap;
 impl crate::interp::Host for Heap {
     fn call(&mut self, ext: &ExternFn, args: &[u64], mem: &mut Memory) -> Result<u64, Trap> {
         match ext.symbol.as_str() {
-            "velt_rt_alloc" => mem.alloc_heap(args[0], args[1]),
+            "velt_heap_alloc" => mem.alloc_heap(args[0], args[1]),
             _ => Ok(0),
         }
     }
@@ -45,8 +45,8 @@ struct Env {
 
 fn env() -> Env {
     let mut pb = ProgramBuilder::new();
-    let alloc = pb.ext("velt_rt_alloc", &[U64, U64], Ptr, false);
-    pb.ext("velt_rt_free", &[Ptr, U64, U64], Unit, false);
+    let alloc = pb.ext("velt_heap_alloc", &[U64, U64], Ptr, false);
+    pb.ext("velt_heap_free", &[Ptr, U64, U64], Unit, false);
     let keep = pb.ext("keep", &[Ptr], Unit, false);
     let sq = pb.agg("Sq object", 16, 8, &[(Ptr, 0), (I64, 8)]);
     let shape = pb.agg("Shape object", 8, 8, &[(Ptr, 0)]);

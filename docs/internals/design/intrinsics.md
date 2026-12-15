@@ -115,9 +115,9 @@ comment. velt/ffi's unsafe functions are the public surface ([c-ffi.md](c-ffi.md
   memcpy in every backend, so the ranges must not overlap (each caller says why they can't).
   std's string core copies text between buffers with it (std/lang/string/append.velt).
 - `rawAlloc(n)`, `rawFree(p, n)` and `rawRealloc(p, old, n)` (std/lang/intrinsics/slot.velt) are
-  blocks of the allocator generated code uses (`velt_rt_alloc`, `_free`, `_realloc`), aligned to
+  blocks of the allocator generated code uses (`velt_heap_alloc`, `_free`, `_realloc`), aligned to
   8, which the leak counters and the debug allocator see. A resize gives up `p`: the backends
-  know `velt_rt_realloc` as the allocator's resize, which frees the old block when it moves.
+  know `velt_heap_realloc` as the allocator's resize, which frees the old block when it moves.
 - `addressArray<T>(address, length): T[]` is an array over memory it does not own: the header
   `{ data: address, len: length, cap: 0 }`, the form a constant table's read-only data has, so
   dropping it frees nothing and a copy of it is an ordinary array. `T` is a number type or `bool`.

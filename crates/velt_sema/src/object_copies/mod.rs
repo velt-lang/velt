@@ -35,8 +35,11 @@
 //! `Conversion::ProxyOnly` where no object literal builds the source type (a proxy keeps its
 //! identity through it, a plain value throws a `TypeError`).
 //!
-//! A record has no view: `x as Record<K, V>` of an object with fields is a copy too
-//! (`Copy::record`), an error once the program writes to such a record or to a field of `x`'s type.
+//! A record has no view by a cast of a typed value: `x as Record<K, V>` of an object with fields
+//! is a copy too (`Copy::record`), an error once the program writes to such a record or to a field
+//! of `x`'s type. Converted through `any` (`x as unknown as Record<string, V>`) it is a view
+//! (velt_vir lower/record_view.rs, #4809), and a write through one counts as one through `any`
+//! for the freeze checks (`Write::view`).
 
 mod codec;
 
@@ -48,12 +51,16 @@ use velt_common::Span;
 
 use crate::copy_flow::{CopyFlow, Store};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
+mod call_local;
+mod verdict;
+use verdict::Verdict;
 mod derived;
 mod record_widen;
 mod report;
+pub(crate) mod units_reached;
 use report::{look_words, report_seen, report_write, with_notes};
 
 /// One conversion that copied the fields `fields` of a `from` value into a new `to`.
@@ -96,10 +103,14 @@ pub(crate) struct Write {
     /// An assignment of a field the next round can check against a frozen mark
     /// (`crate::freezable`, `FnCx::frozen_write_check`): `o.f = v` and its compound forms.
     pub checkable: bool,
-    /// A keyed write or delete through a record of `any` or `unknown` values, which may be a
-    /// view of an object an `any` holds (`dynamic` too): for the freeze checks only
+    /// A keyed write or delete through a record with `string` keys, which may be a view of an
+    /// object an `any` holds (`dynamic` too): for the freeze checks only
     /// (`object_views`), as the copy checks never followed writes through views.
     pub view: bool,
+    /// Written through interface `I` (`x.f = v` of an `x: I`, or of a type parameter bounded by
+    /// `I`): it reaches only objects of types converted to `I`, to an interface extending it or
+    /// to one converted to it (`object_views::iface_reaches`); read by the freeze checks only.
+    pub iface: Option<DefId>,
 }
 
 /// How a program looks at a value (other than reading its fields).
@@ -118,6 +129,8 @@ pub(crate) enum Seen {
     Spread(Option<TyId>),
     /// `"k" in x` for a key `x`'s type lacks: `Copies::in_keys[i]`.
     In(u32),
+    /// `k in x` with a key known only at run time: it may be any name the value has.
+    InAny,
     /// A dynamic value converted to this type (`AnyTo`): it may be any object a write through
     /// `any` reaches.
     FromDynamic,
@@ -156,17 +169,21 @@ pub(crate) struct Copies {
     pub proxies: bool,
     /// Where the value of each `Seen::Dynamic` conversion may come from.
     pub dyn_sources: Vec<Vec<Store>>,
-    /// Whether the program's own code has a `new Proxy(...)` (`FnCx::program_makes_proxies`),
+    /// Whether the program's own code has a `new Proxy(...)` (`FnCx::constructs_proxies`),
     /// once asked.
     pub makes_proxies: Option<bool>,
     /// Whether one of those has a handler that is not an empty object literal
     /// (`FnCx::program_has_traps`), once asked.
     pub trap_proxies: Option<bool>,
-    /// The program's own code converts a dynamic value to a record of `any` or `unknown` values:
-    /// a record may be a view, and a write through one reaches an object (`Write::view`).
+    /// The program's own code converts a dynamic value to a record with `string` keys: a record
+    /// may be a view, and a write through one reaches an object (`Write::view`).
     pub dynamic_records: bool,
     /// Frozen objects seen as a type whose fields can be written (`object_views::check_frozen`).
     pub frozen: Vec<Frozen>,
+    /// `Object.defineProperty(x, KEY, …)` of a symbol brand on a local `x`: the key's span (the
+    /// write's), the function and the local. A brand defined before the same local is frozen
+    /// (`Frozen::place`) is not a write to the frozen object (`object_views::check_frozen`).
+    pub defines: Vec<(Span, DefId, LocalId)>,
     /// Spreads in generic code as their instantiations reduce them (`Ctx::reduce_spread`): a part's
     /// type, where the spread is written and the object type it makes. Reductions are kept once
     /// made, so these are never rolled back; [`check`] adds them as `Seen::Spread(Some(_))`.
@@ -187,11 +204,13 @@ pub(crate) struct Frozen {
     pub span: Span,
     /// `Object.freeze(x)` of a value made before (not an object literal): it keeps its type.
     pub existing: bool,
+    /// `x` a local: the function and the local (`Copies::defines`).
+    pub place: Option<(DefId, LocalId)>,
 }
 
 impl Copies {
     /// How many of each there are now (`body::recheck::Lens`).
-    pub(crate) fn mark(&self) -> [usize; 8] {
+    pub(crate) fn mark(&self) -> [usize; 9] {
         [
             self.copies.len(),
             self.writes.len(),
@@ -201,11 +220,12 @@ impl Copies {
             self.record_writes.len(),
             self.view_casts.len(),
             self.frozen.len(),
+            self.defines.len(),
         ]
     }
 
     /// Drop what was added since `mark`.
-    pub(crate) fn rollback(&mut self, mark: [usize; 8]) {
+    pub(crate) fn rollback(&mut self, mark: [usize; 9]) {
         self.copies.truncate(mark[0]);
         self.writes.truncate(mark[1]);
         self.seen.truncate(mark[2]);
@@ -214,6 +234,7 @@ impl Copies {
         self.record_writes.truncate(mark[5]);
         self.view_casts.truncate(mark[6]);
         self.frozen.truncate(mark[7]);
+        self.defines.truncate(mark[8]);
     }
 
     /// The index of key `k` in `in_keys` (for `Seen::In`).
@@ -268,11 +289,26 @@ pub(crate) fn check(cx: &mut Ctx) {
         mut view_casts,
         writes,
         frozen,
+        defines,
         type_spreads,
         spread_after,
         dynamic_records,
         ..
-    } = taken(cx);
+    } = {
+        let mut c = taken(cx);
+        units_reached::drop_unreached(cx, &mut c);
+        c
+    };
+    // Which writes there are decides which objects may be views (`Ctx::views_changed`).
+    if cx.object_impls.views.asked() {
+        let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
+            .map(|m| m.file)
+            .collect();
+        cx.object_impls.views.writes = (writes.iter())
+            .filter(|w| !std.contains(&w.span.file))
+            .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
+            .collect();
+    }
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.
@@ -323,7 +359,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic: Default::default(),
         generic: Default::default(),
     };
-    moved_copies(cx, &mut copies, (&writes, &in_keys), &looks);
+    moved_copies(cx, &mut copies, (&writes, &record_writes, &in_keys), &looks);
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
     let views = |cx: &Ctx, c: &Copy| {
@@ -338,59 +374,51 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut flagged = vec![false; copies.len()];
     // Conversions allowed only for proxies: a plain source throws instead of being copied.
     let mut strict = vec![];
+    // The record copies that only live during a call (`call_local`), found once one is needed.
+    let mut call_local: Option<call_local::CallLocal> = None;
+    let facts = verdict::Facts {
+        record_writes: &record_writes,
+        writes: &writes,
+        seen: &seen,
+        in_keys: &in_keys,
+        looks: &looks,
+    };
     for (ci, c) in copies.iter().enumerate() {
-        if c.record {
-            let written = match record_widen::of_record(cx, c) {
-                true => record_widen::written(cx, (c, ci), &record_writes, &writes, &looks),
-                false => record_writes
-                    .iter()
-                    .find(|w| record_widen::related_base(cx, w.0, c.to))
-                    .map(|w| w.1),
-            };
-            if let Some(at) = written {
-                record_widen::report_write(cx, c, at);
-                continue;
-            }
-            // Identity: the record is another object, which a dynamic value may hold.
-            let shown = seen.iter().find(|s| {
-                matches!(s.2, Seen::Identity | Seen::Key)
-                    && compared(cx, s.0, &mut FxHashSet::default())
-                        .into_iter()
-                        .any(|m| cx.dynamic(m).is_some() || record_widen::related_base(cx, m, c.to))
-            });
-            match shown {
-                Some(&(t, span, how)) if record_widen::of_record(cx, c) => {
-                    record_widen::report_identity(cx, c, t, span, how);
-                    continue;
-                }
-                Some(&(t, span, how)) => {
-                    report_seen(cx, c, t, span, how, &in_keys);
-                    continue;
-                }
-                None => {}
+        let mut found = verdict::verdict(cx, (c, ci), &facts, None);
+        // A record copy passed straight to a call that only reads it: only what runs during
+        // the call can tell it (`call_local`).
+        if found.is_some() && c.record && !c.generic {
+            if let Some(b) = call_local::during(cx, &mut call_local, &copies, c.span) {
+                found = verdict::verdict(cx, (c, ci), &facts, Some(&b));
             }
         }
         let proxy_only = proxies && !c.record && !built.iter().any(|&t| related(cx, t, c.from));
-        if let Some(w) = assigned(cx, (c, ci), &writes, &looks) {
-            flagged[ci] = true;
-            match views(cx, c) {
-                true => viewed.push((c, Why::Write(w))),
-                false if proxy_only && !c.generic => strict.push((c.span, c.to)),
-                false => report_write(cx, c, w),
+        match found {
+            None => {}
+            Some(Verdict::RecordWrite(at)) => record_widen::report_write(cx, c, at),
+            Some(Verdict::RecordIdentity(t, span, how)) => {
+                record_widen::report_identity(cx, c, t, span, how)
             }
-        } else if let Some(&(t, span, how)) = seen
-            .iter()
-            .find(|s| sees(cx, (c, ci), s.0, s.2, &in_keys, &looks))
-        {
-            flagged[ci] = true;
-            let shown = matches!(
-                how,
-                Seen::Printed | Seen::Serialized | Seen::Keys | Seen::Spread(_)
-            );
-            match views(cx, c) && !shown {
-                true => viewed.push((c, Why::Seen(t, span, how))),
-                false if proxy_only && !c.generic => strict.push((c.span, c.to)),
-                false => report_seen(cx, c, t, span, how, &in_keys),
+            Some(Verdict::RecordSeen(t, span, how)) => report_seen(cx, c, t, span, how, &in_keys),
+            Some(Verdict::Write(w)) => {
+                flagged[ci] = true;
+                match views(cx, c) {
+                    true => viewed.push((c, Why::Write(w))),
+                    false if proxy_only && !c.generic => strict.push((c.span, c.to)),
+                    false => report_write(cx, c, w),
+                }
+            }
+            Some(Verdict::Seen(t, span, how)) => {
+                flagged[ci] = true;
+                let shown = matches!(
+                    how,
+                    Seen::Printed | Seen::Serialized | Seen::Keys | Seen::Spread(_)
+                );
+                match views(cx, c) && !shown {
+                    true => viewed.push((c, Why::Seen(t, span, how))),
+                    false if proxy_only && !c.generic => strict.push((c.span, c.to)),
+                    false => report_seen(cx, c, t, span, how, &in_keys),
+                }
             }
         }
     }
@@ -417,8 +445,8 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
-    crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes);
-    crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes);
+    crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
+    crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes, &defines);
     crate::object_views::check_record_sources(cx, &copies, &view_casts);
     crate::object_views::check_view_spreads(cx, &seen, &view_casts);
     if !strict.is_empty() {
@@ -434,22 +462,26 @@ pub(crate) fn check(cx: &mut Ctx) {
 fn moved_copies(
     cx: &mut Ctx,
     copies: &mut [Copy],
-    (writes, in_keys): (&[Write], &[String]),
+    (writes, record_writes, in_keys): (&[Write], &[(TyId, Span)], &[String]),
     looks: &Dynamic,
 ) {
     let compares = || (looks.seen.iter()).any(|s| matches!(s.2, Seen::Identity | Seen::Key));
-    if writes.is_empty() && !compares() {
+    if writes.is_empty() && record_writes.is_empty() && !compares() {
         return;
     }
     let spans: Vec<Span> = (copies.iter())
-        .filter(|c| !c.fresh && !c.generic && !c.record && c.span != Span::DUMMY)
+        .filter(|c| !c.fresh && !c.generic && c.span != Span::DUMMY)
         .filter(|c| c.source.is_some())
         .map(|c| c.span)
         .collect();
     if spans.is_empty() {
         return;
     }
-    let moved = crate::moved_copies::moved_sources(cx, &spans);
+    let records: Vec<Span> = (copies.iter())
+        .filter(|c| c.record && spans.contains(&c.span))
+        .map(|c| c.span)
+        .collect();
+    let moved = crate::moved_copies::moved_sources(cx, &spans, &records);
     for (ci, c) in copies.iter_mut().enumerate() {
         if !moved.contains(&(c.span, c.to)) {
             continue;
@@ -568,7 +600,7 @@ fn sees(
         // field in order shows what the original would, as one of a fresh source does.
         // Unless the source may itself be a spread result of a copy (`derived`), which lacks
         // fields Node's object has.
-        Seen::Spread(_) | Seen::Printed | Seen::Serialized | Seen::Keys
+        Seen::Spread(_) | Seen::Printed | Seen::Serialized | Seen::Keys | Seen::InAny
             if derived::exempt(cx, c, &looks.derived) =>
         {
             false

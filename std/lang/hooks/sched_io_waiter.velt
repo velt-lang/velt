@@ -1,0 +1,212 @@
+// velt/lang/hooks (internal): the waiters of the executor's reactor's sources (sched_io_wait.velt
+// makes, polls and drops them): a waiter's layout, the count of linked waits, and the wakes of a
+// source's waiters: all of them at a failure, an abort and a free (`wakeAll`), and at progress
+// and a close those that can end (`wakeReady`). A wait for bytes to go out (`K_WRITTEN`,
+// `K_DRAINED`) remembers how it ended when it was woken (`W_OUTCOME`): a `write` whose bytes were
+// sent succeeded even when its stream was closed before the writer ran again, and one closed
+// (`close`, which sends what is buffered, as Node's `end()`) before its bytes went out waits for
+// them and succeeds then, or fails with the error that stopped them.
+
+import { inline } from "velt/lang/intrinsics";
+import * as io from "./sched_io";
+import * as m from "./sched_mem";
+import * as tb from "./sched_io_table";
+import * as wo from "./sched_wake_output";
+
+// A waiter: its source's handle, what it waits for, its place in the source's list, its waker,
+// the source it is linked into (0: none), its deadline (monotonic nanoseconds, 0: none), its
+// place in the timer list, whether it is there, whether its deadline passed.
+
+/** The handle of the waiter's source, until the wait completes (then `W_RESULT`). */
+export const W_SOURCE: usize = 16;
+/**
+ * The result word once the wait completed, over `W_SOURCE` on purpose: `promiseAt<T>` reads a
+ * completed heap future's result from the word after its header (poll, drop), and the handle is
+ * not read again then.
+ */
+export const W_RESULT: usize = 16;
+export const W_KIND: usize = 24;
+export const W_ARG: usize = 32;
+export const W_PREV: usize = 40;
+export const W_NEXT: usize = 48;
+export const W_WAKER: usize = 56;
+export const W_LINKED: usize = 64;
+export const W_DEADLINE: usize = 72;
+export const W_TNEXT: usize = 80;
+export const W_TPREV: usize = 88;
+export const W_TIMED: usize = 96;
+export const W_EXPIRED: usize = 104;
+/** The source it was linked into last (0: never), whose lock guards its links and waker. */
+export const W_SRC: usize = 112;
+/**
+ * A heap future that ends the wait too once it completes (an abort signal's wait, `waitAlso`), 0:
+ * none; the waiter owns it. With `ALSO_FLAG` set, a flag's address instead.
+ */
+export const W_ALSO: usize = 120;
+/**
+ * 1: an idle wait (`waitIdle`), not counted with the linked waits, so it keeps the process alive no
+ * more than an `unref()`'d Node socket does; 0: counted.
+ */
+export const W_IDLE: usize = 128;
+/**
+ * How a wait for bytes to go out stood when it was woken last (`outcome`): `OUT`, `NOT_OUT`,
+ * `ABORTED`, or the error (an errno, above 0) that stopped its bytes.
+ */
+export const W_OUTCOME: usize = 136;
+/** `W_OUTCOME`: its bytes went out. */
+export const OUT: i64 = 0;
+/** `W_OUTCOME`: its bytes are not out (yet), with no failure. */
+export const NOT_OUT: i64 = -1;
+/** `W_OUTCOME`: the stream was aborted (`abort`, Node's `destroy()`): its bytes were dropped. */
+export const ABORTED: i64 = -2;
+export const W_SIZE: usize = 144;
+
+/**
+ * Wakes every waiter of source `s` (locked); each polls again and waits again when it must. The
+ * waits leave the count after their tasks are queued: the end's scan (sched_end.velt `busy`)
+ * reads the count first, so a count without them means their tasks are seen queued (or their
+ * workers' wakes counted), whichever thread delivers (a parked worker also counts itself awake
+ * before it delivers: sched_io.velt `park`; the stall monitor's thread turns a busy worker's
+ * reactor while the others are parked). A failure, an abort and a free wake them so; for progress
+ * and a close, `wakeReady`.
+ */
+export function wakeAll(s: usize): void {
+  wakeSome(s, true);
+}
+
+/**
+ * `wakeAll` for progress (bytes sent, a readiness event) and a close: a wait for bytes to go out
+ * that they are not out for yet stays linked, so the send that gets them out (or the failure that
+ * stops them) wakes it, with its outcome. Woken by a partial send instead, it would be off the
+ * list when the last send and a close come before its task runs again; woken by a close, it would
+ * end before its bytes, which the close still sends.
+ */
+export function wakeReady(s: usize): void {
+  wakeSome(s, false);
+}
+
+function wakeSome(s: usize, all: bool): void {
+  let w = m.ld(s + io.S_WAITERS);
+  if (w === 0) {
+    return;
+  }
+  let kept: usize = 0;
+  let n: isize = 0;
+  while (w !== 0) {
+    const next = m.ld(w + W_NEXT);
+    const kind = m.ld32(w + W_KIND);
+    if (kind >= io.K_WRITTEN) {
+      const now = outcome(s, kind, m.ld(w + W_ARG));
+      m.st(w + W_OUTCOME, now as usize);
+      if (!all && now === NOT_OUT) {
+        // Relinked in front of the ones kept so far: the list's order is no promise.
+        m.st(w + W_NEXT, kept);
+        m.st(w + W_PREV, 0);
+        if (kept !== 0) {
+          m.st(kept + W_PREV, w);
+        }
+        kept = w;
+        w = next;
+        continue;
+      }
+    }
+    if (m.ld(w + W_IDLE) === 0) {
+      n++;
+    }
+    m.st(w + W_LINKED, 0);
+    m.st(w + W_PREV, 0);
+    m.st(w + W_NEXT, 0);
+    const k = m.ld(w + W_WAKER);
+    if (k !== 0) {
+      m.st(w + W_WAKER, 0);
+      if (kind !== io.K_READ) {
+        // Room to write: output, which waits behind input (sched_task.velt `asOutput`).
+        wo.wakeOutput(k);
+      } else {
+        m.wakeOwned(k);
+      }
+    }
+    w = next;
+  }
+  m.st(s + io.S_WAITERS, kept);
+  waiting(-n);
+}
+
+/**
+ * How the bytes a wait for `kind` (`K_WRITTEN`, `K_DRAINED`) with `arg` is for stand on `s`: out,
+ * not out, aborted, or stopped by an error (`W_OUTCOME`).
+ */
+@inline("always")
+export function outcome(s: usize, kind: u32, arg: usize): i64 {
+  if ((m.ld32(s + io.S_FLAGS) & io.F_ABORTED) !== 0) {
+    return ABORTED;
+  }
+  const e = m.ld32(s + io.S_ERR);
+  if (e !== 0) {
+    return e as i64;
+  }
+  const out =
+    kind === io.K_WRITTEN
+      ? m.ld(s + io.S_WRITTEN) >= arg
+      : m.ld(s + io.S_QUEUED) - m.ld(s + io.S_WRITTEN) <= arg;
+  return out ? OUT : NOT_OUT;
+}
+
+/** Waiter `f` wakes the task of context `cx` (its source locked). */
+@inline("always")
+export function keepWaker(f: usize, cx: usize): void {
+  const w = m.ld(cx + 8);
+  const old = m.ld(f + W_WAKER);
+  if (old !== w) {
+    m.st(f + W_WAKER, m.wakerClone(w));
+    if (old !== 0) {
+      m.wakerDrop(old);
+    }
+  }
+}
+
+/** Links waiter `f` into source `s` (locked), counted unless idle. */
+export function link(f: usize, s: usize): void {
+  const head = m.ld(s + io.S_WAITERS);
+  m.st(f + W_NEXT, head);
+  m.st(f + W_PREV, 0);
+  if (head !== 0) {
+    m.st(head + W_PREV, f);
+  }
+  m.st(s + io.S_WAITERS, f);
+  m.st(f + W_LINKED, s);
+  m.st(f + W_SRC, s);
+  if (m.ld(f + W_IDLE) === 0) {
+    waiting(1);
+  }
+}
+
+/**
+ * Is waiter `f`, of a closed handle, still linked to its source, which sends its bytes yet (a
+ * close leaves such waits linked: sched_io_waiter.velt `wakeReady`)? Then it wakes the task of
+ * `cx` once they are out or stopped. A source is freed only after it woke every waiter, so a
+ * linked one is still `f`'s.
+ */
+export function stillLinked(f: usize, cx: usize): bool {
+  const s = m.ld(f + W_SRC);
+  if (s === 0) {
+    return false;
+  }
+  tb.lock(s);
+  const linked = m.ld(f + W_LINKED) !== 0;
+  if (linked) {
+    keepWaker(f, cx);
+  }
+  tb.unlock(s);
+  return linked;
+}
+
+/**
+ * `d` more (or fewer) waits linked into a source: the I/O block's count, which only its thread
+ * writes. A release: the end's scan that reads the count also sees the tasks queued before.
+ */
+@inline("always")
+export function waiting(d: isize): void {
+  const b = io.io();
+  m.storeRelease(b + io.IO_WAITING, ((m.ld(b + io.IO_WAITING) as isize) + d) as usize);
+}

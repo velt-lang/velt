@@ -3,7 +3,7 @@
 //! for an `Error` (Node's first line), or `Uncaught <value>` for any other thrown value as
 //! `console.log` prints it (Node prints `a string` for `throw "a string"`), to stderr, is dropped,
 //! and makes the process exit with 1. An `async main` runs its state machine with
-//! `velt_rt_block_on` (state on `velt_main`'s stack) and reads the result at `state + 0`. So does
+//! `schedBlockOn` (state on `velt_main`'s stack) and reads the result at `state + 0`. So does
 //! a synchronous `main` of a program that starts promises or tasks (timers, microtasks, `spawn`):
 //! its root task (`SyncMainRoot`) calls `main` and stores the result, so what `main` starts runs
 //! on that task, as in Node, where `main end` prints before the callbacks `main` queued. A
@@ -14,7 +14,7 @@
 //! stdout.rs), at each of its returns.
 //!
 //! On a JS host (`wasm32-unknown-unknown`) the thread cannot wait: instead of blocking on it,
-//! `velt_main` hands the root to `velt_rt_host_main` (std's `schedHostMain`, lower/sched.rs) with
+//! `velt_main` hands the root to std's `schedHostMain` (lower/sched.rs) with
 //! the code that runs after it (`MainFinish`: the uncaught error, the exit code), which the turns
 //! call when the root is done, in whichever turn of the host that is (sched_host.velt).
 
@@ -196,19 +196,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.finish("_Gsync_main_root".into(), vec![Ty::Ptr, Ty::Ptr], Ty::U32)
     }
 
-    /// The root task `poll` with its state in `s` (unpolled): natively `velt_rt_block_on`, and
-    /// the state's address (the code after it follows); on a JS host `velt_rt_host_main`, and
+    /// The root task `poll` with its state in `s` (unpolled): natively `schedBlockOn`, and
+    /// the state's address (the code after it follows); on a JS host `schedHostMain`, and
     /// `None` (the turns run the code after it, `MainFinish`; module docs).
     fn run_root(&mut self, poll: Operand, s: vir::Local) -> Option<Operand> {
         let a = self.addr(Place::local(s));
         let js_host = super::host::js_host(&self.cx.target);
-        if self.std_sched() && !js_host {
+        if !js_host {
             self.foreign_root(&a);
             self.sched_block_on(poll, a.clone());
-            return Some(a);
-        }
-        if !js_host {
-            self.call_rt(Rt::BlockOn, vec![poll, a.clone()], None);
             return Some(a);
         }
         let (size, align) = self.cx.size_align(self.locals[s.0 as usize].ty);
@@ -343,7 +339,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.report_uncaught_with(|lw, buf| lw.push_text(buf, text));
     }
 
-    fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
+    pub(super) fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
         hooks::uncaught_report(self).emit(self);

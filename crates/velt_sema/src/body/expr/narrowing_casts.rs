@@ -44,11 +44,15 @@ impl FnCx<'_, '_> {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
-        // `src as () => T` of a `T | (() => T)`: each written function type has its own error
-        // site, so the member is the function type that differs only in that one.
+        // `src as () => T` of a `T | (() => T)`: the member is the function type that differs
+        // only in what it throws (`fn_member_like`). One that throws more than the cast's type
+        // keeps its own type, so what it throws is still caught or passed on: TypeScript's
+        // assertion doesn't look at it.
         if let Some(m) = self.fn_member_like(h.ty, target) {
             let member = self.narrowing_assertion(h, m, span)?;
-            return self.try_coerce(member, target);
+            return Ok(match self.try_coerce(member, target) {
+                Ok(h) | Err(h) => h,
+            });
         }
         if generic(self, h.ty) || generic(self, target) {
             if !self.param_union(h.ty) {
@@ -156,8 +160,12 @@ impl FnCx<'_, '_> {
     }
 
     /// The member of union `u` (or of what it holds besides `null`/`undefined`) that is the
-    /// function type `target` but for the error sites of the two (`() => T` written twice), when
-    /// `target` itself is not one; `None` otherwise.
+    /// function type `target` but for what the two throw, when `target` itself is not one;
+    /// `None` otherwise. Each written function type has its own error site (`() => T` written
+    /// twice), and a check without error-set variables writes in what each site was found to
+    /// throw (`throws::recheck`): a member stored a throwing function throws its error where the
+    /// cast's own type throws nothing (sigx's `keyArg as () => KeyValue | Falsy`), as does one
+    /// written `() => T throws E`.
     fn fn_member_like(&mut self, u: TyId, target: TyId) -> Option<TyId> {
         let core = self.cx.ty.core(u).unwrap_or(u);
         let members = self.cx.union_members(core)?;
@@ -165,26 +173,18 @@ impl FnCx<'_, '_> {
             return None;
         }
         let TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest,
+            params, ret, rest, ..
         } = self.cx.ty.kind(target).clone()
         else {
             return None;
         };
-        let site =
-            |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Op(hir::TyOp::ErrSite(_), _));
-        if !site(self, throws) {
-            return None;
-        }
         let like = |s: &Self, m: TyId| match s.cx.ty.kind(m) {
             TyKind::FnPtr {
                 params: p,
                 ret: r,
-                throws: t,
                 rest: x,
-            } => *p == params && *r == ret && *x == rest && site(s, *t),
+                ..
+            } => *p == params && *r == ret && *x == rest,
             _ => false,
         };
         let found: Vec<TyId> = members.into_iter().filter(|m| like(self, *m)).collect();

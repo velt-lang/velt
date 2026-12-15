@@ -1,7 +1,7 @@
 //! Walking the code right after an allocation, while the new block is still private to the
 //! function: what `dead_fills` (#560) and `vtable_loads` (#559) learn about new objects.
 //!
-//! From `p = velt_rt_alloc(..)`, the walk follows the one path the program takes next into
+//! From `p = velt_heap_alloc(..)`, the walk follows the one path the program takes next into
 //! blocks no other path enters (gotos, the continuations of calls and branches on a null test
 //! of the new pointer, which is never null; up to any other branch, a join, a return or a
 //! switch), tracking the locals that point into the block (`q = p`, `q = p + c`) with their

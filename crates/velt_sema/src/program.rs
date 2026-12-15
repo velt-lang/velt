@@ -133,6 +133,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         hooks_demanded,
         live,
         any_fn_views,
+        object_views,
         generated,
         decorators,
         c_exports,
@@ -188,7 +189,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("unchecked", set(unchecked)),
         ("hooks_demanded", one(hooks_demanded)),
         ("live", one(live.as_ref().map(set))),
-        ("any_fn_views", one(any_fn_views)),
+        ("any_fn_views", one((any_fn_views, object_views))),
         ("generated", set(generated)),
         ("decorators", set(decorators)),
         ("c_exports", one(c_exports)),
@@ -212,6 +213,10 @@ fn build(
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
     finalize::build_late_adts(&mut cx, built);
     layout_merge::merge(&mut cx);
+    // Nothing lowers a check's program: the std definitions it never read stay unread.
+    if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
+        cx.defs.absent_unread();
+    }
     let type_names = readonly::erase(&mut cx, &mut generated);
     cx.debug_distinct_variants();
     let module_state = module_state::build(&mut cx, entry);
@@ -230,6 +235,9 @@ fn build(
     let any_generators = cx.any_generators();
     let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
+    // The walks above substitute the arguments of the types they reach, which interns records
+    // no code has (#4883): they get their definitions too.
+    finalize::build_late_adts(&mut cx, built);
     let ctx::Ctx {
         ty,
         defs,
@@ -252,9 +260,11 @@ fn build(
         lock_free_callbacks,
         fn_views,
         fn_shapes,
+        object_impls,
         ..
     } = cx;
     let any_fn_views = fn_views.into_program();
+    let object_views = object_impls.views.into_program();
     let program = hir::Program {
         types: ty.table,
         defs: (defs.into_vec().into_iter())
@@ -307,6 +317,7 @@ fn build(
         hooks_demanded,
         live: live.map(|l| l.into_iter().collect()),
         any_fn_views,
+        object_views,
         generated: generated.into_iter().collect(),
         decorators: std::mem::take(&mut cx.decorator_uses).into_iter().collect(),
         c_callbacks,

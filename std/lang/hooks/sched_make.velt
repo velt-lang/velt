@@ -113,7 +113,7 @@ export function joinTable(w: usize, table: u32): void {
 
 /**
  * The home of a task spawned now from worker `e`: `e`, or the worker the spawn is pinned to
- * (`velt_rt_spawn_target`, taken once); flag `PINNED` for a pinned one.
+ * (`schedPinned`, taken once); flag `PINNED` for a pinned one.
  */
 @inline("always")
 export function home(e: usize, k: usize): void {

@@ -1,5 +1,5 @@
 //! The executor in Velt with more than one worker, or against a copy of std with a module added:
-//! each program is built with `VELT_SCHEDULER=std` only and checks one thing of that build (the
+//! each program checks one thing of its build (the
 //! worker count's bound, a latch's buffer of wakers, a wake delivered while worker 0 decides the
 //! program's end). Split from std_scheduler.rs by size.
 
@@ -20,7 +20,7 @@ fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` (against the std in `std_dir`, or the repository's) and
+/// `src` built (against the std in `std_dir`, or the repository's) and
 /// run with each `(VELT_THREADS, VELT_RT_DEBUG_ALLOC)` of `runs`: exit code and output of each.
 fn std_runs(name: &str, src: &str, std_dir: Option<&Path>, runs: &[(&str, &str)]) -> Vec<String> {
     std_runs_with(name, src, std_dir, runs, &[])
@@ -46,8 +46,7 @@ fn std_runs_with(
         .arg(&file)
         .arg("-o")
         .arg(&exe)
-        .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std");
+        .current_dir(dir.path());
     if let Some(std_dir) = std_dir {
         build.env("VELT_STD", std_dir);
     }
@@ -62,7 +61,6 @@ fn std_runs_with(
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
                 .env("VELT_RT_DEBUG_ALLOC", debug_alloc)
-                .env_remove("VELT_SCHEDULER")
                 .env_remove("VELT_RESCUE")
                 .envs(env.iter().copied())
                 .output()
@@ -265,18 +263,27 @@ fn patch_std(std_dir: &Path, variant: &str) {
         return;
     }
     let mut wait = read_std(std_dir, "lang/hooks/sched_io_wait.velt");
+    // The wakes and the count of linked waits (sched_io_waiter.velt `wakeSome`, `waiting`).
+    let mut waiter = read_std(std_dir, "lang/hooks/sched_io_waiter.velt");
     let mut io = read_std(std_dir, "lang/hooks/sched_io.velt");
     let mut end = read_std(std_dir, "lang/hooks/sched_end.velt");
     wait.push_str(PAUSE);
+    waiter.push_str(&PAUSE.replace("now()", "wt.now()"));
+    let imports = "import * as io from \"./sched_io\";\n";
+    patch(
+        &mut waiter,
+        imports,
+        &format!("{imports}import * as wt from \"./sched_io_wait\";\n"),
+    );
     io.push_str(&PAUSE.replace("now()", "wt.now()"));
     end.push_str(&PAUSE.replace("now()", "wt.now()"));
     patch(
-        &mut wait,
+        &mut waiter,
         "  let n: isize = 0;\n",
         "  let n: isize = 0;\n  pause(200);\n",
     );
     patch(
-        &mut wait,
+        &mut waiter,
         "  waiting(-n);\n}\n",
         "  waiting(-n);\n  pause(400);\n}\n",
     );
@@ -306,12 +313,12 @@ fn patch_std(std_dir: &Path, variant: &str) {
     match variant {
         "unguarded" => {
             patch(&mut io, awake, "");
-            patch(&mut wait, count_first.0, count_first.1);
-            patch(&mut wait, "  waiting(-n);\n", "");
+            patch(&mut waiter, count_first.0, count_first.1);
+            patch(&mut waiter, "  waiting(-n);\n", "");
         }
         "awake_only" => {
-            patch(&mut wait, count_first.0, count_first.1);
-            patch(&mut wait, "  waiting(-n);\n", "");
+            patch(&mut waiter, count_first.0, count_first.1);
+            patch(&mut waiter, "  waiting(-n);\n", "");
             patch(&mut end, &in_order, &format!("{queues}{pause}{waits}"));
         }
         "order_only" => {
@@ -334,6 +341,7 @@ fn patch_std(std_dir: &Path, variant: &str) {
         _ => patch(&mut end, &in_order, &format!("{waits}{pause}{queues}")),
     }
     std::fs::write(std_dir.join("lang/hooks/sched_io_wait.velt"), wait).unwrap();
+    std::fs::write(std_dir.join("lang/hooks/sched_io_waiter.velt"), waiter).unwrap();
     std::fs::write(std_dir.join("lang/hooks/sched_io.velt"), io).unwrap();
     std::fs::write(std_dir.join("lang/hooks/sched_end.velt"), end).unwrap();
 }

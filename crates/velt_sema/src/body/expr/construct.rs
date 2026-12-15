@@ -85,7 +85,7 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
-        if let Some(a) = self.cx.adt(d).filter(|a| a.decl.is_some_and(|t| t.c_type)) {
+        if let Some(a) = self.cx.adt(d).filter(|a| a.c_type) {
             let msg = format!(
                 "`{0}` is a C type: it exists only behind a `Ptr<{0}>`, which C functions give",
                 a.name
@@ -97,7 +97,7 @@ impl FnCx<'_, '_> {
         if let Some(a) = self
             .cx
             .adt(d)
-            .filter(|a| a.decl.is_some_and(|t| t.is_abstract))
+            .filter(|a| a.decl.get().is_some_and(|t| t.is_abstract))
         {
             let msg = format!(
                 "cannot create an instance of abstract class `{}` (TypeScript's TS2511)",

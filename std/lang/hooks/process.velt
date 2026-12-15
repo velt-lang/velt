@@ -45,6 +45,15 @@ const LAZY_PANY = new ThreadLocal<usize>(0);
 /** The bit of `E_PANY` a write sets (sched_task.velt `PANY_PRINTED`). */
 export const PRINTED: usize = 8;
 
+/**
+ * On a worker's thread, its `E_HELD` and `E_TICK` words (sched_task.velt), 0 elsewhere: the first
+ * write after a publish sets `E_HELD` from 0 to 1 and the I/O tick to 1 (`firstWrite`), so the end
+ * of the poll looks at how long the output is held (sched_output.velt). Only that thread reads and
+ * writes the words.
+ */
+const HELD_WORD = new ThreadLocal<usize>(0);
+const TICK_WORD = new ThreadLocal<usize>(0);
+
 /** Marks that this thread wrote to standard output: before each write of it. */
 @inline("always")
 export function stdoutWritten(): void {
@@ -61,6 +70,38 @@ function firstWrite(): void {
   if (a !== 0) {
     markLazy(a);
   }
+  const h = HELD_WORD.get();
+  // SAFETY: this thread's worker's `E_HELD` (`setHeldWord`), its block lasting.
+  if (h !== 0 && unsafe { addressLoad<usize>(h) } === 0) {
+    markHeld(h, TICK_WORD.get());
+  }
+}
+
+/** Output is held from now on: `E_HELD` at `h` and the I/O tick at `tick` are 1. */
+function markHeld(h: usize, tick: usize): void {
+  // SAFETY: a worker's `E_HELD` and `E_TICK` (`setHeldWord`), on its own thread, its block lasting.
+  unsafe {
+    addressStore<usize>(h, 1);
+    addressStore<usize>(tick, 1);
+  }
+}
+
+/**
+ * This thread is a worker, its `E_HELD` word at `h` and its I/O tick at `tick`: its first writes
+ * after a publish set them.
+ */
+export function setHeldWord(h: usize, tick: usize): void {
+  HELD_WORD.set(h);
+  TICK_WORD.set(tick);
+  // Written before (`main`'s thread before the executor started): held from now on.
+  if (STDOUT_WRITTEN.get()) {
+    markHeld(h, tick);
+  }
+}
+
+/** This thread's worker's `E_HELD` word, 0 on a thread that is no worker's. */
+export function heldWord(): usize {
+  return HELD_WORD.get();
 }
 
 /** A lazy worker 0's `E_PANY` word at `a` gets `PRINTED`. */

@@ -158,7 +158,7 @@ pub(crate) fn ordered_classes_in<'a>(cx: &'a mut crate::ctx::Ctx<'_>) -> &'a FxH
 pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
     let class = |d: DefId| {
         let a = cx.adt(d).filter(|a| a.kind == crate::hir::AdtKind::Class)?;
-        if a.decl.is_some_and(|t| t.c_type) {
+        if a.decl.get().is_some_and(|t| t.c_type) {
             return None;
         }
         let base = match a.base.map(|b| cx.ty.kind(b)) {
@@ -238,7 +238,7 @@ pub(crate) fn may_carry_order_in(cx: &crate::ctx::Ctx, d: DefId) -> bool {
     };
     let declared_struct =
         a.kind == crate::hir::AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);
-    let c_struct = a.decl.is_some_and(|t| t.c_struct);
+    let c_struct = a.c_struct;
     a.kind != crate::hir::AdtKind::Class && !declared_struct && !c_struct
 }
 

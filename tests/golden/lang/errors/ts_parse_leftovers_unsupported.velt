@@ -1,6 +1,6 @@
-// TypeScript that parses but is not supported yet: variadic tuple types (#943) and optional
-// tuple elements (#938).
-type Key<A extends unknown[]> = () => readonly [string, ...A];
+// TypeScript that parses but is not supported yet: a tuple spread of an array type (#943) and
+// optional tuple elements (#938).
+type Rows = [string, ...number[]];
 
 type Wire = [kind: string, platform?: string];
 

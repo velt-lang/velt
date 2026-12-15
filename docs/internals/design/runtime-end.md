@@ -41,7 +41,7 @@ Besides `main` and the debug runtime's marker `VELT_RT_DEBUG_BUILD` (below), on 
 | Exit | `velt_rt_exit` | gone with M3a: std's `endProcess` (`lang/hooks/exit.velt`) | done |
 | Strings | `velt_rt_str_concat`, `_append`, `_clone`, `_own`, `_drop` | velt_vir, velt_opt, velt_codegen_cl and velt_codegen_llvm (inline fast paths of `concat` and `drop`), veltc; std: `_own` in `lang/hooks/panic.velt`, `lang/string/byte_slice.velt`, `case_out.velt` | K: S3, S4 ([string-core.md](string-core.md); #4358, #4392, #4512) |
 | The builder | `velt_rt_strbuf_new`, `_adopt`, `_commit`, `_push_str`, `_push_bytes`, `_push_words`, `_push_u8s`, `_push_bool`, `_push_byte`, `_finish`, `_drop` | velt_vir, velt_opt, velt_sema (`_push_words`), veltc; std: about 24 files that build text (JSON, `lang/bytes/*`, inspect, number text) | K: S2 with S4 |
-| Memory | `velt_rt_alloc`, `velt_rt_realloc`, `velt_rt_free` | velt_vir, velt_opt (`heap_calls` makes release builds call std's `lang/hooks/heap.velt`), velt_codegen_llvm (allocator attributes), velt_sema, veltc (`driver/heap_hooks.rs`) | L |
+| Memory | `velt_heap_alloc`, `velt_heap_realloc`, `velt_heap_free` | velt_vir, velt_opt (`heap_calls` makes release builds call std's `lang/hooks/heap.velt`), velt_codegen_llvm (allocator attributes), velt_sema, veltc (`driver/heap_hooks.rs`) | L |
 | Entry | none (`velt_rt_start` and `main` gone with M3b) | | done |
 
 Gone since this note was first written (57 then): the output, the latch and shared promises,
@@ -66,8 +66,8 @@ Besides its exports, velt_rt holds what no other track names:
 
 `velt_rt_wasm` had no code left: its programs linked it for Rust's compiler_builtins
 (`__multi3`). It is deleted (M5); a WebAssembly program links velt_support's archive instead,
-which `crates/velt_support/build.rs` makes for each wasm target from the toolchain's
-compiler_builtins, as it does for native targets, and its JavaScript glue is
+which `crates/velt_support/build.rs` makes for each wasm target from the vendored compiler-rt
+helpers, compiled by clang, and its JavaScript glue is
 `crates/veltc/js/`. `HostRef`'s release
 and clone and the exports the JS glue converts host functions' values with are std code
 (std/host/rt.velt). The executor, files, sockets, cell checks and catching are std's on
@@ -84,19 +84,21 @@ which the toolchain ships beside its runtime library.
 
 ### Names that keep the prefix
 
-Some names start with `velt_rt_` without being runtime symbols:
-- the externs lowering emits that a std hook replaces on every target, and the deleted-hook
-  lists of velt_common `std_hooks/deleted.rs` (M5 step 4d);
-- `velt_rt_module_state` and `velt_rt_module_block`, which lowering emits for WebAssembly until
-  the executor in Velt takes them (#3905).
+Some names start with `velt_rt_` without being runtime symbols: the externs lowering emits
+that a std hook replaces on every target (the futures' and tasks' `velt_rt_fut_*`,
+`velt_rt_spawn*`, `velt_rt_all*`, …). The hook table keeps no record of the externs its hooks
+replaced (M5 step 4e).
 
 M5's renames gave the others names of their own: the std functions written in Velt that kept
 the name of the extern they replaced are camelCase (`velt_rt_child_spawn` is `childSpawn`,
 `velt_rt_tcp_listen` `tcpListen`), the backends' intrinsics `velt_rt_math_*` are `velt_math_*`,
 and the externs only the executor in Velt serves (`velt_rt_timer_*`, `velt_rt_latch_*`,
 `velt_rt_keep_alive_*`, `velt_rt_microtask`, `velt_rt_task_id`, `velt_rt_uncaught_now`, through
-velt_common's `SCHED_EXTERNS`) are `velt_sched_*`. The rest follow, so that a `velt_rt_` name
-always means a runtime symbol until none is left.
+velt_common's `SCHED_EXTERNS`) are `velt_sched_*`, the allocator's calls `velt_rt_alloc`,
+`velt_rt_realloc` and `velt_rt_free` are `velt_heap_alloc`, `velt_heap_realloc` and
+`velt_heap_free`, and a module's state `velt_rt_module_state`, `velt_rt_module_block` and
+`velt_rt_module_ready` is `velt_module_state`, `velt_module_block` and `velt_module_ready`
+(rt_abi.md "Memory", "Module state").
 
 ## Design
 
@@ -163,11 +165,24 @@ runtime:
    them for the program's words, and the library imports them from `velt`; `dev/calls_out.rs`
    does the same for the hooks std's objects call out to. That keeps one word per process static
    across reloads, which load a new library, so M4 keeps it: the words of each module it moves
-   into the library join veltc's list. A module's thread-locals are defined by the library, and
-   the JIT program imports their addresses through `dlsym`, as it imports functions.
-   Thread-locals in a library opened at run time use the general-dynamic model on all three OSes.
-   The library of each cache key grows with the modules it holds; its size per key is reported
-   next to #4279's.
+   into the library join veltc's list. A module's thread-locals are defined by the library, in
+   one more unit compiled at its link (velt_codegen_llvm `tls_library.rs`) with both accessors of
+   each, exported; a JIT program that uses one calls its accessors there, as it calls the hooks.
+   The objects keep their `initialexec` accesses, which a linked program needs: on Linux a
+   library opened at run time takes them from glibc's spare static TLS, which the few words fit;
+   Mach-O and COFF have one model. Done: every prebuilt module is in the library but those that
+   stay in the program. The rule: a module whose function's address the C library or a live
+   value may hold, or whose private state live code on other threads shares, stays in the
+   program, as moving it between the program and the library would make that reload restart the
+   program, or leave its state in the other copy (module state would start over; workers would
+   park on one copy while reloaded code wakes the other). A module's manifest lists the
+   functions whose address its object's code takes and the words of its own it writes (`held`
+   lines), and veltc keeps each such module out: std's writer of stdout and stderr (its exit
+   flush, registered with the C library, and its buffers), the mutex slow path (its thread end
+   call, handed to `pthread_key_create`, and its park table and reader list), the blocks of
+   module state (their table), and the process's arguments (kept once read). On Linux each library takes about
+   0x90 bytes of glibc's static TLS surplus and is never closed; once that runs out, a library
+   no longer loads and the modules are compiled in.
 2. **The allocator.** The JIT program, the library and `velt` must use one mimalloc, so a block
    allocated on one side can be freed on the other. veltc depends on the `mimalloc` crate and names
    it as `velt`'s global allocator: compiler code, not runtime. `velt` exports the mimalloc entry
@@ -214,10 +229,13 @@ interleaved, best of N, on Linux, macOS and Windows.
 ### mimalloc without velt_rt
 
 The crate `velt_support` has no code: its build script compiles mimalloc's C sources (those of
-`libmimalloc-sys`, so `velt` and programs use one pinned version) and adds the objects of the Rust
-toolchain's `compiler_builtins`, the compiler helpers a Windows link has from nowhere else (some name Rust's unwinding personality, which only Rust's std defines: on Linux
-that reference is made weak, and on macOS, whose libSystem has the functions, those objects are
-left out). veltc
+`libmimalloc-sys`, so `velt` and programs use one pinned version) and the compiler helpers LLVM's
+code calls: the 128-bit integer helpers of LLVM's compiler-rt builtins, vendored in
+`crates/velt_support/compiler-rt/` (none on MSVC, where no program links one), and for
+WebAssembly also the 128-bit float helpers wasi-libc's `printf` and `strtod` call. Linux arm64
+still takes the Rust toolchain's `compiler_builtins`, for its outline-atomics helpers, until those
+are vendored too (some of its objects name Rust's unwinding personality, which only Rust's std
+defines: that reference is made weak). veltc
 depends on the crate, so a build of `velt` alone gives a checkout a working `velt run`, and
 mimalloc is compiled once per Cargo build, never per Velt build. The archive goes where velt_link
 finds the runtime library (`find_runtime_lib`, `$VELT_RT_LIB`): `libvelt_support.a`

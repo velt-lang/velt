@@ -485,10 +485,10 @@ impl FnLower<'_, '_> {
     /// (`data`, `desc`; any_object_fill.rs), when `ty`'s objects carry their own order: the
     /// fields in the order that object lists its keys (`Object.keys` through the descriptor), as
     /// Node keeps the object, then the ones it lacks in declaration order. `names`: `ty`'s
-    /// fields.
+    /// fields. `src`: that object's type, whose keys glue is called directly.
     pub(super) fn fill_order_word(
         &mut self,
-        (data, desc): (&Operand, &Operand),
+        (data, desc, src): (&Operand, &Operand, Option<TyId>),
         ty: TyId,
         names: &[String],
     ) -> Option<Operand> {
@@ -502,12 +502,18 @@ impl FnLower<'_, '_> {
         let kt = self.cx.ty(sa);
         let keys = Place::local(self.temp(kt));
         let ka = self.addr(keys.clone());
-        let st = self.any_slot(
-            desc.clone(),
-            super::any_keys::SLOT_KEYS,
-            vec![data.clone(), ka],
-            vec![Ty::Ptr; 2],
-        );
+        let st = match src {
+            Some(s) => {
+                let g = super::glue::Glue::AnyKeys;
+                self.direct_glue(g, s, vec![data.clone(), ka])
+            }
+            None => self.any_slot(
+                desc.clone(),
+                super::any_keys::SLOT_KEYS,
+                vec![data.clone(), ka],
+                vec![Ty::Ptr; 2],
+            ),
+        };
         // `out` gathers nibbles from bit 4 on, `at` is the next one's shift, `seen` the fields
         // placed.
         let (out, at, seen) = (self.temp(Ty::U64), self.temp(Ty::U64), self.temp(Ty::U64));

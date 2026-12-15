@@ -12,12 +12,8 @@ use super::{FnLower, Work};
 use crate::vir::{self, Operand, Place, Terminator, Ty};
 
 impl FnLower<'_, '_> {
-    /// A call of module lock access `a` (`Touch`, `With`, `WithEnd`) on a native target.
-    /// WebAssembly has one thread and no lock: callers make no call there.
+    /// A call of module lock access `a` (`Touch`, `With`, `WithEnd`).
     pub(super) fn module_lock(&mut self, a: Access, args: Vec<Operand>, dest: Option<Place>) {
-        if !self.std_sched() {
-            super::ice("a module lock call on a target without the executor in Velt");
-        }
         let f = self.cx.func(Work::ModuleAccess(a));
         self.call(vir::Callee::Func(f), args, dest, false);
     }

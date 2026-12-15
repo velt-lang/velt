@@ -1,4 +1,4 @@
-//! With `VELT_SCHEDULER=std`, only a program that runs something on the executor in Velt has it
+//! Only a program that runs something on the executor in Velt has it
 //! (#2649 P3(a), velt_sema `lazy_std` `sched_hooks`): async code anywhere it reaches (also through
 //! a function value, or inside std behind a synchronous API), or an extern the executor serves
 //! (timers, microtasks, `new Promise`'s latch). A program without such code is built as without
@@ -12,7 +12,7 @@ use no_window::command;
 mod no_window;
 mod test_dir;
 
-/// `src` built with `VELT_SCHEDULER=std` and run: its stdout, and its binary.
+/// `src` built and run: its stdout, and its binary.
 fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -26,7 +26,6 @@ fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -34,11 +33,7 @@ fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
         "{name}: {}",
         String::from_utf8_lossy(&o.stderr)
     );
-    let o = command(&exe)
-        .env("VELT_THREADS", "1")
-        .env_remove("VELT_SCHEDULER")
-        .output()
-        .unwrap();
+    let o = command(&exe).env("VELT_THREADS", "1").output().unwrap();
     assert_eq!(
         o.status.code(),
         Some(0),
@@ -112,7 +107,7 @@ fn module_state_with_tasks_takes_the_executors_lock() {
     check("state_tasks", src, "2\n", true, true);
 }
 
-/// The VIR of `files` (name, source; the first is the root), built with `VELT_SCHEDULER=std`.
+/// The VIR of `files` (name, source; the first is the root).
 fn vir_of(files: &[(&str, &str)]) -> String {
     vir_with(files, &[])
 }
@@ -126,7 +121,6 @@ fn vir_with(files: &[(&str, &str)], env: &[(&str, &str)]) -> String {
     let o = command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", files[0].0, "--emit", "vir"])
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .env_remove("VELT_EAGER_STD")
         .env_remove("VELT_CHECK_ALL_STD")
         .envs(env.iter().copied())
@@ -158,7 +152,7 @@ fn module_state_takes_one_path_decided_after_the_initializers() {
     }
     let runtime = |vir: &str| {
         let helpers = vir.split("\nfn#").filter(|f| f.contains("_Gmodule_"));
-        helpers.filter(|f| f.contains("velt_rt_module_")).count()
+        helpers.filter(|f| f.contains("velt_module_")).count()
     };
     assert_eq!(
         runtime(&std),
@@ -186,7 +180,7 @@ fn state_read_by_code_only_an_initializer_reaches_takes_one_path() {
         "the executor's lock is not used:\n{std}"
     );
     let helpers = std.split("\nfn#").filter(|f| f.contains("_Gmodule_"));
-    let runtime: Vec<&str> = helpers.filter(|f| f.contains("velt_rt_module_")).collect();
+    let runtime: Vec<&str> = helpers.filter(|f| f.contains("velt_module_")).collect();
     assert!(
         runtime.is_empty(),
         "an access calls the runtime's entry:\n{}",
@@ -204,7 +198,7 @@ fn std_copy(dir: &Path) -> std::path::PathBuf {
     std
 }
 
-/// `file` built into `exe` over the std root `std`, with `VELT_SCHEDULER=std`.
+/// `file` built into `exe` over the std root `std`.
 fn build_with_std(std: &Path, file: &Path, exe: &Path) -> std::process::Output {
     command(env!("CARGO_BIN_EXE_velt"))
         .arg("build")
@@ -212,7 +206,6 @@ fn build_with_std(std: &Path, file: &Path, exe: &Path) -> std::process::Output {
         .arg("-o")
         .arg(exe)
         .current_dir(file.parent().unwrap())
-        .env("VELT_SCHEDULER", "std")
         .env("VELT_STD", std)
         .env("VELT_BUILD_CACHE", "off")
         .env("VELT_BUILD_STAMP", "off")
@@ -291,7 +284,7 @@ fn programs_running_nothing_on_the_executor_load_none_of_it() {
             "{name}: {}",
             String::from_utf8_lossy(&o.stderr)
         );
-        let o = command(&exe).env_remove("VELT_SCHEDULER").output().unwrap();
+        let o = command(&exe).output().unwrap();
         let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
         assert_eq!((o.status.code(), out.as_str()), (Some(0), want), "{name}");
     }
@@ -333,7 +326,7 @@ fn a_hook_called_by_role_that_drifted_from_the_table_is_an_ice() {
 /// Without std's modules on demand (`VELT_EAGER_STD`, `VELT_CHECK_ALL_STD`, the editor's
 /// analysis), the loader loads what std calls by role up front with the executor (#2882): the
 /// blocking pool, the reactor, the child processes and the resolver. Programs using `velt/fs`,
-/// `velt/net/dns` and `velt/process/child` build under `VELT_SCHEDULER=std` with every std module
+/// `velt/net/dns` and `velt/process/child` build with every std module
 /// loaded, and give the VIR they give on demand (cli.md: "byte for byte the same").
 #[test]
 fn programs_calling_by_role_build_the_same_with_std_up_front() {

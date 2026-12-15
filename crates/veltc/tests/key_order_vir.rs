@@ -78,7 +78,7 @@ fn object_keys_of_a_reordered_type_is_a_constant_array() {
         k.lines().count(),
         "reordered:\n{m}\n\ndeclaration order:\n{k}"
     );
-    for grow in ["_Garray_grow(", "velt_rt_realloc("] {
+    for grow in ["_Garray_grow(", "velt_heap_realloc("] {
         assert!(!m.contains(grow), "{grow} in\n{m}");
     }
     let names = |v: &str| -> Vec<String> {

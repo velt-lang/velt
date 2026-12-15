@@ -9,6 +9,8 @@
 // held wakers are woken (`decided`). Late, never early.
 
 import { atomicAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
+import * as hl from "./sched_handed_later";
 import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
 import * as tf from "./sched_turn_fresh";
@@ -44,7 +46,9 @@ function hold(w: usize): void {
 /** A decision ran (sched_node_handed.velt `tryDecide`): with nothing listed, the held turns go on. */
 @inline("always")
 export function decided(): void {
-  if (HELD.load("relaxed") !== 0) {
+  // Sequentially consistent, as `hold`'s push and look: a decision that ends after the push sees
+  // the cell, or the push's look sees it ended (sched_node_handed.velt `pending`).
+  if (HELD.load() !== 0) {
     decidedSlow();
   }
 }
@@ -53,6 +57,20 @@ export function decided(): void {
 function decidedSlow(): void {
   if (!hr.pending()) {
     wakeHeld();
+  }
+}
+
+/**
+ * The test window `deciding` (sched_debug.velt), in sched_node_handed.velt `decide` with entries
+ * taken off the list and not decided yet: the held turns are offered a wake, as a decision on
+ * another worker that found the list empty would (`tryDecide`), then the decision waits 50 ms.
+ */
+@noInline
+export function decidingWindow(): void {
+  if (dbg.handleHeld(dbg.DECIDING)) {
+    decided();
+    hl.decided();
+    dbg.handlePause(dbg.DECIDING);
   }
 }
 

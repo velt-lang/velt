@@ -48,7 +48,9 @@ pub(crate) struct ModuleState {
     pub desc: StaticId,
     /// The descriptor by contents (size, alignment, slot names, which functions initialize and
     /// drop the block) and the fingerprints of those functions, which spell the block's layout
-    /// and the initializers: two versions with the same key can share one block.
+    /// and the initializers, a std hook's call the same through its function or its entry in
+    /// the hook library (`Canon::function_hooks_as_entries`): two versions with the same key can
+    /// share one block.
     pub key: Vec<Fingerprint>,
     /// Keys of the functions that reach the block (pass the descriptor to the runtime: a slot's
     /// address, or the whole block's).
@@ -180,15 +182,14 @@ fn layouts(program: &Program, canon: &Canon) -> FxHashMap<String, FxHashMap<Stri
 }
 
 /// The module state of `program`: its descriptor is the static every function reaching the
-/// block passes to `velt_rt_module_state`, or on a native target to std's hooks instead (the
+/// block passes to `velt_module_state`, or on a native target to std's hooks instead (the
 /// executor in Velt's `schedModuleState` and `schedModuleBlock`, module_blocks.velt's
 /// `moduleState` and `moduleBlock` without it), which take it cast to a `usize`.
 fn module_state(program: &Program, canon: &Canon) -> Option<ModuleState> {
-    // `velt_rt_module_state(desc, slot)` for a slot, `velt_rt_module_block(desc)` for the block.
+    // `velt_module_state(desc, slot)` for a slot, `velt_module_block(desc)` for the block.
     let reaches = |e: usize| {
-        (program.externs.get(e)).is_some_and(|e| {
-            e.symbol == "velt_rt_module_state" || e.symbol == "velt_rt_module_block"
-        })
+        (program.externs.get(e))
+            .is_some_and(|e| e.symbol == "velt_module_state" || e.symbol == "velt_module_block")
     };
     let hooks = [
         velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_state)),
@@ -224,9 +225,12 @@ fn module_state(program: &Program, canon: &Canon) -> Option<ModuleState> {
     let desc = desc?;
     let data = program.statics.get(desc.0 as usize)?;
     let mut key = vec![canon.static_fingerprint(desc)];
+    // An initializer that calls a std hook makes the same values whether the hook's module is
+    // compiled into the program or in `velt dev`'s hook library, which a reload may move it into.
     for (_, target) in &data.relocs {
         if let Const::Func(f) = target {
-            key.extend(program.funcs.get(f.0 as usize).map(|f| canon.function(f)));
+            let f = program.funcs.get(f.0 as usize);
+            key.extend(f.map(|f| canon.function_hooks_as_entries(f)));
         }
     }
     users.sort();

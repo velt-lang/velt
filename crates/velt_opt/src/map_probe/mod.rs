@@ -67,7 +67,7 @@ pub(crate) struct Probes {
     /// object calls instead.
     compare: Option<ExternId>,
     clone: StrHook,
-    /// `velt_rt_alloc`: returns fresh memory, writes nothing a probe can read.
+    /// `velt_heap_alloc`: returns fresh memory, writes nothing a probe can read.
     alloc: Option<ExternId>,
 }
 
@@ -105,7 +105,7 @@ impl Probes {
                 .collect(),
             compare: ext(velt_vir::math::STR_COMPARE_ENTRY),
             clone: StrHook::clone_of(program),
-            alloc: ext("velt_rt_alloc"),
+            alloc: ext("velt_heap_alloc"),
         }
     }
 

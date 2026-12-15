@@ -1,7 +1,7 @@
 //! Which programs std's unit on disk serves (`VELT_UNITS=2` with `VELT_UNITS_DISK`, velt_sema
 //! `units::disk`, #2943): a program that leaves std's check as it is keeps std's unit from its
 //! check and loads it in the next one, also when it writes keys directly (`o[k] = v`) or declares
-//! a class named as one of std's.
+//! a class named as one of std's; and which of std's bodies a check that loads it checks again.
 
 mod no_window;
 mod test_dir;
@@ -346,4 +346,112 @@ console.log(1);
             "{name} was let through: {said}"
         );
     }
+}
+
+/// A check by units of a hello program in `dir`, std's unit kept in `dir/units`, with the build
+/// cache `cache` (a directory or `off`): how many std files the key of std's sources read and
+/// hashed, and what the check printed.
+fn key_reads(dir: &std::path::Path, cache: &std::ffi::OsStr) -> (usize, String) {
+    std::fs::write(dir.join("main.velt"), "console.log(\"hi\");\n").unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["check", "main.velt"])
+        .current_dir(dir)
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", dir.join("units"))
+        .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_UNITS_KEY_TRACE", "1")
+        .env("VELT_BUILD_CACHE", cache)
+        .env_remove("VELT_UNITS_FREEZE")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{said}");
+    let read = (said.lines())
+        .find_map(|l| {
+            l.strip_prefix("velt-units: key read ")?
+                .strip_suffix(" std files")
+        })
+        .and_then(|n| n.parse::<usize>().ok());
+    (
+        read.unwrap_or_else(|| panic!("no key read count:\n{said}")),
+        said,
+    )
+}
+
+/// The key of std's sources hashes std's files once: those std's snapshot doesn't hold (most of
+/// std for a hello program) are kept beside std's unit by size and time (`std-file-hashes`), and
+/// the next check reads none of them. Before, every check read and hashed them again.
+#[test]
+fn the_key_of_std_s_sources_reads_std_s_files_once() {
+    let dir = test_dir::TestDir::new();
+    let cache = dir.path().join("cache");
+    let (first, said) = key_reads(dir.path(), cache.as_os_str());
+    assert!(first > 100, "{said}");
+    let (again, said) = key_reads(dir.path(), cache.as_os_str());
+    assert_eq!(again, 0, "{said}");
+}
+
+/// With the build cache off, the key reads and hashes every std file each time and keeps no
+/// memo: std's snapshot is off then too, and an edit that keeps a file's size and modification
+/// time must not be missed.
+#[test]
+fn with_the_build_cache_off_the_key_reads_every_std_file_each_time() {
+    let dir = test_dir::TestDir::new();
+    let off = std::ffi::OsStr::new("off");
+    let (first, said) = key_reads(dir.path(), off);
+    assert!(first > 100, "{said}");
+    let (again, said) = key_reads(dir.path(), off);
+    assert_eq!(again, first, "{said}");
+    assert!(!dir.path().join("units/std-file-hashes").exists());
+}
+
+/// `velt check` of `src` by units with std's unit kept in `disk` (made by the first check), and
+/// the std bodies the app's check checked again (`VELT_UNITS_GLUE_TRACE`): whether it passed,
+/// whether std's unit came from disk, and those bodies' names.
+fn glue_checked_again(disk: &std::path::Path, src: &str) -> (bool, bool, Vec<String>) {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["check", "main.velt"])
+        .current_dir(dir.path())
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", disk)
+        .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_UNITS_GLUE_TRACE", "1")
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_FREEZE")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let again = (said.lines())
+        .filter_map(|l| l.strip_prefix("velt-units: glue checked again: "))
+        .map(str::to_string)
+        .collect();
+    let loaded = said.contains("std's unit loaded from disk");
+    (out.status.success(), loaded, again)
+}
+
+/// std's unit has the bodies that ask whether the program has `Proxy` as a program without it
+/// does, as most are: a hello program checks none of std's bodies again. One that makes a proxy
+/// checks those of them its code reaches again, where std's stage answered otherwise. Before,
+/// std's unit had them as a program with `Proxy` does, and a hello program checked 129 bodies
+/// again (todo-api over 6,000 times).
+#[test]
+fn a_program_without_proxy_checks_none_of_std_s_proxy_bodies_again() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let hello = "console.log(\"hi\");\n";
+    let (ok, _, _) = glue_checked_again(&disk, hello);
+    assert!(ok);
+    let (ok, loaded, again) = glue_checked_again(&disk, hello);
+    assert!(ok && loaded, "std's unit was not loaded");
+    assert!(again.is_empty(), "checked again: {again:?}");
+    let proxy = r#"
+const p: any = new Proxy({ a: 1 } as any, {});
+console.log(p.a);
+console.log("a" in p);
+"#;
+    let (ok, loaded, again) = glue_checked_again(&disk, proxy);
+    assert!(ok && loaded, "std's unit was not loaded");
+    assert!(!again.is_empty(), "nothing checked again");
 }

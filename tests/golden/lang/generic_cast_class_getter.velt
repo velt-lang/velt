@@ -1,0 +1,49 @@
+// A class's object cast in generic code to an object type whose members include getters of the
+// class (#4947, #4973), in a program that reads no member of an `any`: the target is built by
+// calling them, through the object's vtable where a class overrides one, as Node reads them.
+class C {
+  n = 1;
+  get tag(): string {
+    return "g" + this.n;
+  }
+}
+class D extends C {
+  extra = 5;
+}
+class P {
+  n = 2;
+  #t = "p";
+  get tag(): string {
+    return this.#t;
+  }
+  set tag(v: string) {
+    this.#t = v;
+  }
+}
+class E {
+  n = 3;
+  get tag(): string {
+    return "e";
+  }
+}
+class F extends E {
+  override get tag(): string {
+    return "f";
+  }
+}
+
+function view<T extends object>(v: T): { n: number; tag?: string } {
+  return v as { n: number; tag?: string };
+}
+
+const a = view(new C());
+console.log(a.n, a.tag);
+const b = view(new D() as C);
+console.log(b.n, b.tag);
+const p = new P();
+const c = view(p);
+console.log(c.n, c.tag);
+const e = view(new E());
+console.log(e.n, e.tag);
+const f = view(new F() as E);
+console.log(f.n, f.tag);

@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): a holder of a shared promise of the executor in Velt handed to
-// another task (sched_share.velt; velt_rt_wasm's task/shared.rs `hand_over` for its executor).
+// another task (sched_share.velt).
 //
 // A shared promise stays on the task it is shared on: its node and settled result are that task's.
 // The owner hands a holder over (`spawn(use(p))`, a channel, a captured closure): its role goes to
@@ -26,7 +26,7 @@ import * as tr from "./sched_node_transfer";
 import * as x from "./sched_node_ext";
 
 /**
- * `velt_rt_fut_transfer` for holder `f` (its header's poll is `holderPoll`), with transfer glue
+ * The hand-over of holder `f` (its header's poll is `holderPoll`), with transfer glue
  * `glue` (0: nothing to transfer).
  */
 export function handOver(f: usize, glue: usize): void {

@@ -59,8 +59,8 @@ use crate::srclocs::push_stmt;
 use crate::str_hooks::StrHook;
 use crate::visit::{stmt_operands, successors, term_operands};
 
-/// `velt_rt_alloc(size, align)`: fresh memory, nothing else written.
-const ALLOC: &str = "velt_rt_alloc";
+/// `velt_heap_alloc(size, align)`: fresh memory, nothing else written.
+const ALLOC: &str = "velt_heap_alloc";
 /// std's `byteSlice(s, start, end, units, out)` (std/lang/string/byte_slice.velt, `@noInline`):
 /// bytes of the string at `s` in `*out`, the cut of an ASCII string's `slice` (std's `sliceOf`,
 /// inline) and of std's others (`views.rs`). It allocates or shares, and frees nothing.

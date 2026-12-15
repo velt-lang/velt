@@ -224,7 +224,7 @@ impl Interp<'_> {
             }
             "velt_test_set_thrown_at" => self.throw_loc = a[0],
             "velt_test_thrown_at" => return Ok(self.throw_loc),
-            "velt_rt_alloc" => {
+            "velt_heap_alloc" => {
                 assert!(
                     a[1].is_power_of_two() && a[1] <= 8,
                     "interp: alignment {}",
@@ -232,13 +232,13 @@ impl Interp<'_> {
                 );
                 return Ok(self.heap_alloc(a[0]));
             }
-            "velt_rt_realloc" => return Ok(self.realloc(a[0], a[1], a[3])),
+            "velt_heap_realloc" => return Ok(self.realloc(a[0], a[1], a[3])),
             // The C library std's clocks call (std/lang/hooks/clock_darwin.velt, clock_linux.velt): its buffer is
-            // C memory, kept for the thread's life, so not counted as a leak; the clocks read the
-            // emulated time (`exec.now`, ms), the wall clock from 2023-11-14.
+            // C memory, kept for the thread's life, so not counted as a leak; the clocks stand
+            // still at 1 ns, the wall clock from 2023-11-14.
             "calloc" => return Ok(self.raw_alloc(a[0] * a[1])),
             "clock_gettime" => {
-                let ns = (self.exec.now * 1e6) as u64 + 1;
+                let ns = 1u64;
                 let ns = if a[0] == 0 {
                     ns + 1_700_000_000_000_000_000
                 } else {
@@ -248,7 +248,7 @@ impl Interp<'_> {
                 self.write_bytes(a[1] + 8, &(ns % 1_000_000_000).to_le_bytes());
                 return Ok(0);
             }
-            // Windows' clocks (std/lang/hooks/clock_win32.velt), the same emulated time: the
+            // Windows' clocks (std/lang/hooks/clock_win32.velt), the same time: the
             // performance counter counts nanoseconds (its frequency is 10^9), and the system
             // time is 100 ns ticks since 1601, 11,644,473,600 s before the Unix epoch.
             "QueryPerformanceFrequency" => {
@@ -256,12 +256,12 @@ impl Interp<'_> {
                 return Ok(1);
             }
             "QueryPerformanceCounter" => {
-                let ns = (self.exec.now * 1e6) as u64 + 1;
+                let ns = 1u64;
                 self.write_bytes(a[0], &ns.to_le_bytes());
                 return Ok(1);
             }
             "GetSystemTimePreciseAsFileTime" => {
-                let ns = (self.exec.now * 1e6) as u64 + 1 + 1_700_000_000_000_000_000;
+                let ns = 1u64 + 1_700_000_000_000_000_000;
                 let ticks = ns / 100 + 116_444_736_000_000_000;
                 self.write_bytes(a[0], &ticks.to_le_bytes());
                 return Ok(0);
@@ -273,7 +273,7 @@ impl Interp<'_> {
                     (h ^ x as u64).wrapping_mul(0x100_0000_01b3)
                 }));
             }
-            "velt_rt_free" => {
+            "velt_heap_free" => {
                 assert_eq!(
                     self.allocs.get(&a[0]).copied(),
                     Some(a[1].max(1)),
@@ -313,16 +313,16 @@ impl Interp<'_> {
             "IsProcessorFeaturePresent" => return Ok(0),
             m if m.starts_with("velt_math_") => return Ok(math(m, f64::from_bits(a[0])).to_bits()),
             other => {
-                return self
-                    .rt_async(other, a)
-                    .unwrap_or_else(|| panic!("interp: unknown extern {other}"))
+                return Ok(self
+                    .rt_strbuf(other, a)
+                    .unwrap_or_else(|| panic!("interp: unknown extern {other}")))
             }
         }
         Ok(0)
     }
 
     fn realloc(&mut self, p: u64, old: u64, new: u64) -> u64 {
-        // An old size of 0 allocates, as `velt_rt_realloc` does (array growth from empty).
+        // An old size of 0 allocates, as `velt_heap_realloc` does (array growth from empty).
         if old == 0 {
             return self.heap_alloc(new);
         }

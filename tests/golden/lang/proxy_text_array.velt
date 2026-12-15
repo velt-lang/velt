@@ -1,0 +1,14 @@
+// An array's toString through a forwarding get trap (#4826) in a program that calls no join by
+// name: join, length and the elements are read through the trap, which changes one.
+let log = "";
+const arr: any = new Proxy([1, 2] as any, {
+  get(t: any, k: any, r: any): any {
+    log += String(k) + " ";
+    if (k === "1") {
+      return 20;
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(String(arr), `${arr}`, arr + "");
+console.log(log);

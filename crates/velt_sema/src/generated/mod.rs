@@ -291,10 +291,10 @@ impl Ctx<'_> {
 
     /// Does the program declare a generated function? (No cost for programs without one.)
     pub(crate) fn has_generated_fns(&self) -> bool {
-        // A unit's functions by their records: a std module may be only a stub, with no items
-        // (`units::disk`). Below the unit's base there are none outside a check by units.
-        let unit = (self.info.iter().take(self.unit_base as usize))
-            .any(|d| matches!(d, DefInfo::Fn(f) if f.generator.is_some()));
+        // A unit's functions as its summary tells (a std module may be only a stub, with no
+        // items, `units::disk`; reading every record would decode it). Below the unit's base
+        // there are none outside a check by units.
+        let unit = self.unit_base > 0 && self.unit_sums.generated_fns;
         unit || self.modules.iter().any(|m| {
             m.ast.items.iter().any(|i| {
                 matches!(&i.kind, velt_syntax::ast::ItemKind::Function(f) if f.sig.generator.is_some())
@@ -407,7 +407,8 @@ pub(crate) fn demand_with_keys(
     let (functions, index) = functions(cx);
     let mut requests = vec![];
     let mut roots = vec![];
-    for (inst, (key, _, _)) in found.iter().zip(keys) {
+    for i in request_order(cx, found) {
+        let (inst, (key, _, _)) = (&found[i], &keys[i]);
         let (g, targs, at) = inst;
         let Some(&function) = index.get(g).filter(|_| is_missing(inst)) else {
             continue;
@@ -433,6 +434,30 @@ pub(crate) fn demand_with_keys(
         model,
         stale: cx.gen.binding.stale,
     })
+}
+
+/// The order the generators are asked for the instances of `found` in, which is the order of
+/// their code in the modules generated: by where each is first demanded (the module's path and
+/// the place in it), then by its function's name and its type arguments as written. Not the
+/// walk's, which follows the definitions' ids and so differs between a check by units, where
+/// std's come first, and a whole-program check.
+fn request_order(cx: &Ctx, found: &[demand::Instance]) -> Vec<usize> {
+    let paths: rustc_hash::FxHashMap<FileId, &str> = (cx.modules.iter())
+        .map(|m| (m.file, m.path.as_str()))
+        .collect();
+    let place = |s: &Span| (paths.get(&s.file).copied().unwrap_or(""), s.lo, s.hi);
+    let rank: Vec<_> = (found.iter())
+        .map(|(g, targs, at)| {
+            let sites = cx.gen.binding.walked.sites.get(&(*g, targs.clone()));
+            let first = (sites.into_iter().flatten().map(place).min()).unwrap_or_else(|| place(at));
+            let name = cx.try_fn(*g).map_or("", |f| f.name.as_str());
+            let shown: Vec<String> = targs.iter().map(|t| cx.display(*t)).collect();
+            (first, name, shown.join(", "))
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..found.len()).collect();
+    order.sort_by(|&a, &b| rank[a].cmp(&rank[b]).then(a.cmp(&b)));
+    order
 }
 
 impl Ctx<'_> {

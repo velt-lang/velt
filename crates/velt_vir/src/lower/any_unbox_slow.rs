@@ -20,6 +20,9 @@
 //! glue's message has no such words), when the value is not an `any` (the glue takes one), and
 //! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`).
 
+mod union_literal_fields;
+mod union_record_view;
+
 use velt_sema::hir::{TyId, TyKind};
 
 use super::glue::Glue;
@@ -125,9 +128,16 @@ impl FnLower<'_, '_> {
                 _ => 0,
             };
             self.union_array_view(p, desc.clone(), ty, n, out, done);
+            // An object of another type whose literal fields name a member
+            // (union_literal_fields.rs), before one taken as a record member, which any object is.
+            self.union_literal_fields(p, from, ty, n, out, done);
+            // An object as a record member (union_record_view.rs).
+            self.union_record_view(p, desc.clone(), ty, n, out, done);
             // An object implementing an interface member (`s as Named | Sided`, #3073).
             self.union_iface(p, ty, n, out, done);
-            self.union_object_view(p, desc.clone(), ty, n, out, done);
+            if self.cx.boxing.proxies_anywhere {
+                self.union_object_view(p, desc.clone(), ty, n, out, done);
+            }
             self.any_type_error(desc, ty);
             return;
         }
@@ -141,7 +151,8 @@ impl FnLower<'_, '_> {
         self.any_to_fn_view(p, ty, desc.clone(), out, done);
         // An object implementing the interface, or the interface at other type arguments.
         self.any_to_iface(p, ty, out, done);
-        if self.cx.proxiable(ty) {
+        let views = self.cx.proxiable(ty) && self.cx.boxing.proxies_anywhere;
+        if views {
             // A proxy converted to a type that may hold one: the tagged `Proxy` object.
             let err = self.new_block();
             let data = Operand::Copy(proj(p, Proj::Field(0)));
@@ -162,10 +173,12 @@ impl FnLower<'_, '_> {
             // An array, or a tuple of other element types: a view of it (tuple_view.rs).
             self.tuple_view_make(p, desc.clone(), ty, out, done);
         }
-        if !self.cx.proxiable(ty) {
+        if !views {
+            // An object that has a view now (any_view.rs): that view.
+            self.any_live_view(p, ty, out, done);
             // An object of another object type, where no view can be made: a copy of its
             // members (any_object_fill.rs).
-            self.any_object_fill(p, from, ty, out, done);
+            self.any_object_fill(p, (from, None), ty, out, done);
         }
         // A number of another numeric type (any_number.rs).
         if !self.any_number_convert(p, ty, desc.clone(), out, done) {

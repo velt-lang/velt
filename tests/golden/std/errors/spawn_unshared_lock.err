@@ -1,0 +1,6 @@
+spawn_unshared_lock.velt:42:32: error: a `Counter` cannot be passed to another task: it holds a lock
+spawn_unshared_lock.velt:44:32: error: a `Mutex<f64>` cannot be passed to another task: it holds a lock
+spawn_unshared_lock.velt:45:31: error: a function that uses `m` cannot be passed to another task: `m` holds a lock
+spawn_unshared_lock.velt:46:22: error: a `Counter` cannot be the result of a spawned task: it holds a lock
+spawn_unshared_lock.velt:48:11: error: a `Failed` cannot be thrown from a spawned task: it holds a lock
+= note: a value passed to another task (a spawned call's argument, a channel message, a task's result) is copied for it, and a copied `Mutex` or `RwLock` is a second lock with its own value: share the lock instead (`shared(new Mutex(...))`, a `shared<Mutex<T>>`), which every copy shares

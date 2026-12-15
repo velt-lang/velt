@@ -1,5 +1,5 @@
 //! Module state (module-level `let`s, hir_encodings.md "Module state"): every slot lives in the
-//! process-wide block that `velt_rt_module_state(&DESC)` returns, allocated and initialized by
+//! process-wide block that `velt_module_state(&DESC)` returns, allocated and initialized by
 //! `init` on the first access (rt_abi.md "Module state"). A program without module
 //! state gets none of this.
 //!
@@ -214,10 +214,6 @@ impl FnLower<'_, '_> {
     /// The module state block (a `Ptr`), to reach slot `slot` (the runtime stops with a
     /// `ReferenceError` when that slot's initializer has not run yet).
     fn module_block(&mut self, slot: u32) -> Operand {
-        if !self.std_sched() {
-            // Without the executor in Velt there is nothing to decide: the runtime's entry.
-            return self.state_through(cint(slot as i128, Ty::U64));
-        }
         // The descriptor now, so that the initializers it names are built with the rest of the
         // program, before the access functions decide.
         self.cx.module_desc();
@@ -245,12 +241,9 @@ impl FnLower<'_, '_> {
             let b = b.emit(self).op();
             return self.rvalue_temp(Ty::Ptr, Rvalue::Cast(b, Ty::Ptr));
         }
-        let f = self.cx.extern_sym(
-            "velt_rt_module_state",
-            vec![Ty::Ptr, Ty::U64],
-            Ty::Ptr,
-            false,
-        );
+        let f = self
+            .cx
+            .extern_sym("velt_module_state", vec![Ty::Ptr, Ty::U64], Ty::Ptr, false);
         let p = self.temp(Ty::Ptr);
         self.call(
             vir::Callee::Extern(f),
@@ -354,13 +347,9 @@ impl FnLower<'_, '_> {
                 }
                 // Slots up to this one may be read from now on.
                 let n = cint(ready_count(i + 1, len), Ty::U64);
-                if lw.std_sched() {
-                    let ready = lw.cx.func(Work::ModuleAccess(Access::Ready));
-                    let args = vec![Operand::Copy(Place::local(state)), n];
-                    lw.call(vir::Callee::Func(ready), args, None, false);
-                } else {
-                    lw.ready_through(Operand::Copy(Place::local(state)), n);
-                }
+                let ready = lw.cx.func(Work::ModuleAccess(Access::Ready));
+                let args = vec![Operand::Copy(Place::local(state)), n];
+                lw.call(vir::Callee::Func(ready), args, None, false);
             }
             lw.pop_scope();
             lw.pop_scope();
@@ -384,9 +373,6 @@ impl FnLower<'_, '_> {
     /// The module state block, allocated and initialized on the first access, without the
     /// check that a slot is initialized (rt_abi.md "Module state").
     fn whole_block(&mut self) -> Operand {
-        if !self.std_sched() {
-            return self.block_through();
-        }
         self.cx.module_desc();
         let f = self.cx.func(Work::ModuleAccess(Access::Block));
         let p = self.temp(Ty::Ptr);
@@ -411,7 +397,7 @@ impl FnLower<'_, '_> {
         }
         let f = self
             .cx
-            .extern_sym("velt_rt_module_block", vec![Ty::Ptr], Ty::Ptr, false);
+            .extern_sym("velt_module_block", vec![Ty::Ptr], Ty::Ptr, false);
         let p = self.temp(Ty::Ptr);
         let args = vec![Operand::Const(Const::Static(desc), Ty::Ptr)];
         self.call(vir::Callee::Extern(f), args, Some(Place::local(p)), false);
@@ -579,12 +565,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             hooks::module_ready(self, ty::USize::arg(st), ty::U64::arg(n)).emit(self);
             return;
         }
-        let ready = self.cx.extern_sym(
-            "velt_rt_module_ready",
-            vec![Ty::Ptr, Ty::U64],
-            Ty::Unit,
-            false,
-        );
+        let ready =
+            self.cx
+                .extern_sym("velt_module_ready", vec![Ty::Ptr, Ty::U64], Ty::Unit, false);
         self.call(vir::Callee::Extern(ready), vec![state, n], None, false);
     }
 }

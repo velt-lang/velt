@@ -23,6 +23,29 @@ use super::{ice, Cx};
 use crate::vir::{Ty, STR_AGG};
 
 impl<'h> Cx<'h> {
+    /// Errors for `nothing_clashes`, one per function.
+    pub(super) fn nothing_clash_diagnostics(&self) -> Vec<velt_common::Diagnostic> {
+        let mut seen = FxHashSet::default();
+        let mut out = vec![];
+        for d in &self.nothing_clashes {
+            if !seen.insert(*d) {
+                continue;
+            }
+            let (name, span) = match d.map(|d| self.hir.def(d)) {
+                Some(hir::Def::Fn(f)) => (f.name.rsplit("::").next().unwrap_or(&f.name), f.span),
+                _ => ("the program", velt_common::Span::DUMMY),
+            };
+            out.push(
+                velt_common::Diagnostic::error(
+                    format!("an instance of `{name}` would hold both `null` and `undefined` in one value, which is not supported yet (#930)"),
+                    span,
+                )
+                .with_note("a type argument with one nothing (`T | undefined`) meets an option with the other (`T | null`) in this code"),
+            );
+        }
+        out
+    }
+
     /// The kind of `t`, with a `T | null | undefined` seen as what its value is: an option of
     /// a `T | null` whose own nothing is `undefined` (hir_encodings.md "Undefined"), so glue
     /// and layout treat it as two nested options.

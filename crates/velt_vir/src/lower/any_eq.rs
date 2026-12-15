@@ -325,7 +325,7 @@ impl FnLower<'_, '_> {
         }
         if self.cx.boxing.any_promise_types {
             // Two promise types (a cast's and the promise it converts, any_promise_cast.rs):
-            // the promises each holder stands for (`velt_rt_fut_id`).
+            // the promises each holder stands for (their identity, `schedFutId`).
             let both = self.any_both_promises(&xa, &xb);
             let (promises_bb, plain_bb) = (self.new_block(), self.new_block());
             self.branch(both, promises_bb, plain_bb);

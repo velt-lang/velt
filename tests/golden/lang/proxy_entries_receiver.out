@@ -1,0 +1,4 @@
+entries m:self n:self
+values m:self n:self
+rest m:self {"n":"n:self"}
+spread {"m":"m:self","n":"n:self"}

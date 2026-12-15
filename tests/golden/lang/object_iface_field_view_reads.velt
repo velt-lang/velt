@@ -1,0 +1,30 @@
+// Reads of an interface field that an object converted through `unknown` holds as an object of
+// another layout, in a program with no `any` of its own: the field's own object, as in Node
+// (#4705; a TypeError before).
+interface Inner {
+  url: string;
+}
+interface Helper {
+  readonly isServer: boolean;
+  readonly ctx?: Inner;
+}
+interface Ctx {
+  name: string;
+  ssr: Helper;
+  hello(): string;
+}
+
+function make(inner: Inner): Ctx {
+  const ssrHelper = { isServer: true, ctx: inner };
+  const init = { name: "c", ssr: ssrHelper, hello: () => "hi" };
+  return init as unknown as Ctx;
+}
+
+const c = make({ url: "/" });
+let n = 0;
+let len = 0;
+for (let i = 0; i < 3; i++) {
+  if (c.ssr.isServer) n++;
+  len += c.ssr.ctx!.url.length;
+}
+console.log(n, len);

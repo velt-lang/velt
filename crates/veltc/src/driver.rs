@@ -30,6 +30,7 @@ mod sema_stage;
 mod std_load;
 mod std_summary;
 mod units_key;
+mod units_lowering;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 use sema_stage::sema_stage;
@@ -187,6 +188,8 @@ pub struct CheckScope {
     /// Only with `VELT_UNITS_MAKE` is such a check made by units, with all of std, keeping std's
     /// unit for the next (`all_std::making`).
     pub whole: Option<Box<CheckScope>>,
+    /// Nothing lowers the checked program (`velt check`: `velt_sema::CheckOptions::check_only`).
+    pub check_only: bool,
 }
 
 /// What a successful build produced.
@@ -220,11 +223,14 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    /// Every std file below the std root, listed once (`all_std::std_files_once`).
+    pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
-    /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`).
-    pub units_unserved: bool,
+    /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
+    /// load reports again what that one did. The number of diagnostics before that load.
+    pub units_unserved: Option<usize>,
     /// All loaded source files.
     pub sm: SourceMap,
     /// Diagnostics from every stage so far.
@@ -413,7 +419,7 @@ fn load_stage(
     scope: &CheckScope,
 ) -> Result<loader::Loaded, BuildError> {
     let loaded = load_modules(sess, opts, scope)?;
-    sess.stop_if_errors()?;
+    all_std::settled(sess)?;
     Ok(loaded)
 }
 
@@ -430,20 +436,6 @@ fn load_modules(
     let loaded = all_std::load(sess, opts, scope)?;
     sess.record("parse", t);
     Ok(loaded)
-}
-
-/// Does the build's target run on the executor in Velt? Native targets, WASI (on its one thread)
-/// and a JS host (in the turns the host drives, std/lang/hooks/sched_host.velt; #3905).
-pub(crate) fn native_executor(opts: &BuildOptions) -> bool {
-    match opts.target.as_deref() {
-        Some(t) if velt_codegen_llvm::is_wasm(t) => {
-            matches!(
-                t.trim(),
-                "wasm32-wasip1" | "wasm32-wasi" | "wasm32-unknown-unknown"
-            )
-        }
-        _ => true,
-    }
 }
 
 /// The prebuilt hook modules' objects a check of the program may call (`std_cache::prebuilt`):
@@ -489,33 +481,40 @@ fn compile_to_vir_linking(
     dest: VirFor,
 ) -> Result<vir::Program, BuildError> {
     let mut scope = CheckScope {
-        preload: vec![],
         require_main: true,
-        extra_roots: vec![],
-        eager_std: false,
-        units: false,
         prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe || dest == VirFor::Jit,
         jit: dest == VirFor::Jit,
-        std_stubs: false,
-        whole: None,
+        ..CheckScope::default()
     };
     // A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects
     // are built from the whole-program check's std, so such a build compiles std with the program.
     // A source generator's host is built apart, as a check by units builds it (`all_std`).
+    let whole = scope.clone();
     if std::env::var_os("VELT_UNITS").is_some() && !sess.generator_build {
         scope = all_std::for_units(scope, opts)?;
         scope.prebuilt = false;
     }
+    let units = scope.units;
+    // What a check again starts from: the files and diagnostics from before this one.
+    let before = (sess.sm.files().count(), sess.diagnostics.len());
     let checked = check_program(sess, opts, &scope)?;
-    lower_checked(sess, opts, dest, checked)
+    let mut refused = None;
+    let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
+    match refused {
+        Some(why) => units_lowering::whole_again(sess, opts, dest, &whole, before, &why),
+        None => lowered,
+    }
 }
 
 /// Lowering, verification and the optimizer for a checked program (`compile_to_vir_linking`).
+/// With `refused`, a program checked by units: a lowering that meets what the check left out
+/// sets it to why (`velt_vir::refusing`), and the result is no program.
 fn lower_checked(
     sess: &mut Session,
     opts: &BuildOptions,
     dest: VirFor,
     checked: hir::Program,
+    refused: Option<&mut Option<String>>,
 ) -> Result<vir::Program, BuildError> {
     if sess.interfaces.is_some() {
         let t = Instant::now();
@@ -558,34 +557,39 @@ fn lower_checked(
         cycle_sites: false,
     };
     let mut dev_opt = None;
-    let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
-        (true, Some(hir)) => Some(velt_vir::lower_with_cycle_sites(hir, &lower_opts)),
-        _ => None,
-    };
-    let lowered = match sites_of {
-        Some(r) => r.map(|(p, sites)| {
-            sess.cycle_sites = sites;
-            p
-        }),
-        None => match warm::lower_kept(sess, &mut hir, &lower_opts, seed_in.is_some()) {
-            Ok(Some((p, how))) => {
-                dev_opt = Some(how);
-                Ok(p)
-            }
-            Ok(None) => match hir.as_deref() {
-                Some(hir) if seed_in.is_some() => {
-                    velt_vir::lower_seeded(hir, &lower_opts).map(|(p, seed)| {
-                        sess.counted_seed = Some(seed);
-                        p
-                    })
+    let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
+        let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
+            (true, Some(hir)) => Some(velt_vir::lower_with_cycle_sites(hir, &lower_opts)),
+            _ => None,
+        };
+        let lowered = match sites_of {
+            Some(r) => r.map(|(p, sites)| {
+                sess.cycle_sites = sites;
+                p
+            }),
+            None => match warm::lower_kept(sess, &mut hir, &lower_opts, seed_in.is_some()) {
+                Ok(Some((p, how))) => {
+                    dev_opt = Some(how);
+                    Ok(p)
                 }
-                Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
-                None => return Err(BuildError::Ice("no checked program".into())),
+                Ok(None) => match hir.as_deref() {
+                    Some(hir) if seed_in.is_some() => {
+                        velt_vir::lower_seeded(hir, &lower_opts).map(|(p, seed)| {
+                            sess.counted_seed = Some(seed);
+                            p
+                        })
+                    }
+                    Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
+                    None => return Err(BuildError::Ice("no checked program".into())),
+                },
+                Err(diags) => Err(diags),
             },
-            Err(diags) => Err(diags),
-        },
+        };
+        Ok(lowered)
     };
+    let lowered = units_lowering::lower(refused.is_some(), lower);
     sess.sm = sm;
+    let lowered = units_lowering::refused(lowered, refused)?;
     // A lowering that gives no counted types (a splice) keeps them.
     if sess.counted_seed.is_none() {
         sess.counted_seed = seed_in;
@@ -594,10 +598,12 @@ fn lower_checked(
         Ok(p) => p,
         Err(diags) => {
             sess.diagnostics.extend(diags);
-            sess.stop_if_errors()?;
+            all_std::settled(sess)?;
             return Err(BuildError::Ice("lowering reported no errors".into()));
         }
     };
+    // Lowering's line tables read std files on their first use: one whose read failed stops it.
+    all_std::settled(sess)?;
     // A kept lowering holds the program it lowered.
     let kept = sess.kept_lowering.take();
     let lowered_hir = (kept.as_ref().map(|k| k.hir()))

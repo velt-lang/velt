@@ -5,12 +5,19 @@
 //! (`--locked`); an app where no test ran fails too. The apps' `demo.velt` programs run as goldens;
 //! this covers their `*.test.velt` files.
 //!
+//! The apps that open windows ([`WINDOWED`]) run on Linux only, against an X server of their own
+//! (`Xvfb`, crates/veltc/tests/xvfb), as packages/gui's own tests do.
+//!
 //! Filter with `VELT_EXAMPLE_APPS=<name>` (several separated by `,`).
 
 use std::path::{Path, PathBuf};
 
 mod no_window;
 mod test_dir;
+mod xvfb;
+
+/// The apps that open windows (packages/gui, whose only backend yet is X11).
+const WINDOWED: &[&str] = &["counter-window"];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -29,6 +36,10 @@ fn apps(root: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.join("tests").is_dir() && p.join("package.velt").is_file())
         .filter(|p| wanted(&p.file_name().unwrap().to_string_lossy()))
+        .filter(|p| {
+            cfg!(target_os = "linux")
+                || !WINDOWED.contains(&&*p.file_name().unwrap().to_string_lossy())
+        })
         .collect();
     apps.sort();
     apps
@@ -75,7 +86,17 @@ fn run_tests(app: &Path) -> Option<String> {
     let dir = tmp.path().join("examples/apps").join(&name);
     copy_app(app, &dir);
     link_packages(&root(), tmp.path());
-    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+    let x = if WINDOWED.contains(&name.as_str()) {
+        // Without Xvfb (outside CI) the app is skipped.
+        Some(xvfb::Xvfb::start()?)
+    } else {
+        None
+    };
+    let mut command = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    if let Some(x) = &x {
+        command.env("DISPLAY", &x.display);
+    }
+    let out = command
         .args(["test", "--locked"])
         .current_dir(&dir)
         .env("VELT_HOME", tmp.path().join("home"))

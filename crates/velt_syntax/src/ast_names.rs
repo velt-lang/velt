@@ -26,6 +26,14 @@ pub const SUPPRESSED_ERROR_CLASS: &str = "__SuppressedError";
 /// The std module that exports `SuppressedError`.
 pub const SUPPRESSED_ERROR_MODULE: &str = velt_common::std_specifier!(lang_suppressed_error);
 
+/// The local name of the function an async C function's call goes through (`declare c("lib")
+/// async function`, #2187 step 6): the parser imports `nativeCall` from [`NATIVE_CALL_MODULE`]
+/// under it into a module that declares one, and sema writes the function as a call of it.
+pub const NATIVE_CALL_FN: &str = "__nativeCall";
+
+/// The std module that exports `nativeCall`.
+pub const NATIVE_CALL_MODULE: &str = velt_common::std_specifier!(ffi_native_call);
+
 /// The prelude function an object-literal property with a computed key known only at run time
 /// is written as a spread of: `{ [k]: v }` is `{ ...computedKey(k, v) }` (a one-entry
 /// `Record<string, V>`). The callee's span is the bracketed key, which tells it from a written

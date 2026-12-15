@@ -229,7 +229,8 @@ pub(crate) struct FnInfo<'m> {
     /// Pass modes are part of a dynamically dispatched ABI (vtable / interface / closure /
     /// extern): no ownership inference, moving out of params is an error.
     pub fixed_modes: bool,
-    pub source: Option<FnSource<'m>>,
+    /// Where its body comes from: by units, std's resolved from std's unit when first read.
+    pub source: crate::units::codec::lazy_source::LazySource<'m>,
     pub state: BodyState,
     /// Uncaught throw sources of the body (filled by the body pass).
     pub throw_srcs: Vec<ThrowSrc>,
@@ -317,6 +318,9 @@ pub(crate) struct FnInfo<'m> {
     pub mutated_through: Vec<(String, Span)>,
     /// `mutated_captures` was not empty when the closure was checked (`changes_held`).
     pub assigns_capture: bool,
+    /// Its declaration's result is written `this` ([`FnInfo::returns_this`], read without the
+    /// declaration).
+    pub ret_this: bool,
 }
 
 impl<'m> FnInfo<'m> {
@@ -330,7 +334,9 @@ impl<'m> FnInfo<'m> {
             Some(FnSource::Decl(decl)) => decl.sig.generator.clone(),
             _ => None,
         };
-        self.source = source;
+        self.ret_this = matches!(source, Some(FnSource::Decl(d))
+            if d.sig.ret.as_ref().is_some_and(is_this_type));
+        self.source = crate::units::codec::lazy_source::LazySource::ready(source);
     }
 }
 
@@ -368,7 +374,7 @@ impl FnInfo<'_> {
     pub fn has_this_param(&self) -> bool {
         matches!(self.kind, FnKind::Free | FnKind::Closure)
             && self.this.is_some()
-            && self.source.is_some_and(|s| match s {
+            && self.source.get().is_some_and(|s| match s {
                 FnSource::Decl(d) => d.sig.this_param.is_some(),
                 _ => false,
             })
@@ -388,10 +394,7 @@ impl FnInfo<'_> {
         if self.inherits_this {
             return true;
         }
-        let Some(FnSource::Decl(d)) = self.source else {
-            return false;
-        };
-        self.kind == FnKind::Method && d.sig.ret.as_ref().is_some_and(is_this_type)
+        self.kind == FnKind::Method && self.ret_this
     }
 }
 
@@ -473,7 +476,11 @@ pub(crate) struct AdtInfo<'m> {
     pub has_dispose: bool,
     /// `static readonly` fields: one `Def::Global` each.
     pub statics: FxHashMap<String, DefId>,
-    pub decl: Option<&'m ast::TypeDecl>,
+    /// Declared `@cStruct` / `@cType` (its declaration's flags, read without it).
+    pub c_struct: bool,
+    pub c_type: bool,
+    /// Its declaration: by units, std's resolved from std's unit when first read.
+    pub decl: crate::units::codec::lazy_ast::LazyAst<'m, ast::TypeDecl>,
 }
 
 #[derive(Clone, Debug)]
@@ -535,7 +542,8 @@ pub(crate) struct IfaceInfo<'m> {
     pub methods: Vec<IfaceMethod>,
     /// Direct `extends` interfaces (args in terms of this interface's generics).
     pub parents: Vec<Bound>,
-    pub decl: Option<&'m ast::InterfaceDecl>,
+    /// Its declaration: by units, std's resolved from std's unit when first read.
+    pub decl: crate::units::codec::lazy_ast::LazyAst<'m, ast::InterfaceDecl>,
 }
 
 #[derive(Clone, Debug)]

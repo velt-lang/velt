@@ -24,12 +24,12 @@ use super::{Boxing, ShareKind};
 use crate::lower::{Cx, FnLower};
 use crate::vir::{Callee, ExternFn, FuncId, Terminator, Ty};
 
-/// Runtime functions that never call back into the program, and families of them.
-const LEAF_RT: &[&str] = &["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"];
-const LEAF_RT_FAMILIES: &[&str] = &["velt_rt_write_", "velt_rt_str", "velt_math_"];
+/// Externs that never call back into the program: the allocator and the math operations.
+const LEAF_RT: &[&str] = &["velt_heap_alloc", "velt_heap_realloc", "velt_heap_free"];
+const LEAF_RT_FAMILIES: &[&str] = &["velt_math_"];
 
-/// Can a call of runtime function `e` run code of the program? Only through a pointer to it,
-/// or by running drop glue queued earlier.
+/// Can a call of extern `e` run code of the program? Only through a pointer to it, or by
+/// running drop glue queued earlier.
 pub(in crate::lower) fn calls_back(e: &ExternFn) -> bool {
     let s = e.symbol.as_str();
     let leaf = LEAF_RT.contains(&s)

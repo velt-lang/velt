@@ -70,7 +70,7 @@ fn stored_closures_keep_a_heap_env() {
     // The runtime's allocator, or std's hook in a build with the heap hooks.
     let main = body(&vir, "_V4main");
     assert!(
-        main.contains("velt_rt_alloc") || main.contains("N9heapAlloc("),
+        main.contains("velt_heap_alloc") || main.contains("N9heapAlloc("),
         "{vir}"
     );
 }
@@ -93,7 +93,7 @@ fn borrowing_held_closures_get_a_frame_env() {
     );
     let bump = body(&vir, "_V1TM4bump");
     assert!(
-        !bump.contains("velt_rt_alloc") && !bump.contains("N9heapAlloc("),
+        !bump.contains("velt_heap_alloc") && !bump.contains("N9heapAlloc("),
         "{vir}"
     );
     assert!(!vir.contains("_Genv_clone_"), "{vir}");

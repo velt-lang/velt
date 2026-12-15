@@ -7,10 +7,10 @@
 //! - **Windows (MSVC):** import libraries for the system DLLs the runtime imports and for the
 //!   Universal CRT (`ucrt.lib` → `ucrtbase.dll`), generated from `kit/windows/*.def`, plus
 //!   `velt_crt.obj` / `velt_crt_dll.obj`: the startup code Visual Studio's CRT objects provide
-//!   (`kit/crt/windows_x86_64.rs`).
+//!   (`kit/crt/windows_x86_64.c`).
 //! - **Linux (glibc):** stub shared libraries (`libc.so.6`, …) that define the symbols and
 //!   symbol versions of glibc 2.31 (`kit/linux/<arch>.txt`), and `crt1.o`
-//!   (`kit/crt/linux_gnu.rs`). Executables run on any glibc from 2.31 on.
+//!   (`kit/crt/linux_gnu.c`). Executables run on any glibc from 2.31 on.
 //! - **Linux (musl):** musl's crt objects and `libc.a` plus `libunwind.a` (the `self-contained`
 //!   copies the Rust toolchain ships), and the runtime built for musl: fully static executables.
 //! - **macOS:** `.tbd` text stubs for `libSystem` and the two frameworks the runtime uses

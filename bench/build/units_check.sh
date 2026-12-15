@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # `velt check` of each program, whole-program and by units with std's checked unit loaded from
-# disk (`VELT_UNITS=2`, `VELT_UNITS_DISK`; a first check fills it), in instructions retired by
+# disk (`VELT_UNITS=2`, `VELT_UNITS_DISK`; a first check with `VELT_UNITS_MAKE=1` fills it: without
+# it a check no unit serves is whole-program and makes none, and the script stops when the measured
+# check didn't load the unit), in instructions retired by
 # `velt` (cachegrind, so they compare under load) and wall-clock sema time from `-v` (#2943
 # lane B):
 #
@@ -23,7 +25,7 @@ count() {
   ins=$(cat "$WORK"/cg/*.log | sed -n 's/.*I[[:space:]]*refs:[[:space:]]*\([0-9,]*\).*/\1/p' \
     | tr -d , | awk '{ s += $1 } END { print s }')
   printf 'instructions=%s %s\n' "$ins" \
-    "$(awk '/^velt: (parse|sema) / { printf "%s=%.0f ", $2, $3 } /from disk/ { printf "unit=loaded " }' "$WORK/log")"
+    "$(awk '/^velt: (parse|sema) / { printf "%s=%.0f ", $2, $3 } /unit loaded from disk/ { printf "unit=loaded " }' "$WORK/log")"
 }
 for file in "${programs[@]}"; do
   program=${file#"$start/"}
@@ -33,7 +35,13 @@ for file in "${programs[@]}"; do
   echo "$program whole $(count "$file")"
   rm -rf "$WORK/units"
   export VELT_UNITS=2 VELT_UNITS_DISK=$WORK/units
-  "$VELT" check "$file" >/dev/null 2>&1 || true
-  echo "$program units $(count "$file")"
+  VELT_UNITS_MAKE=1 "$VELT" check "$file" >/dev/null 2>&1 || true
+  row=$(count "$file")
+  echo "$program units $row"
+  case $row in
+    *unit=loaded*) ;;
+    *) echo "units_check.sh: $program by units didn't load std's unit from disk (a whole-program check)" >&2
+       exit 3 ;;
+  esac
   cd "$start"
 done

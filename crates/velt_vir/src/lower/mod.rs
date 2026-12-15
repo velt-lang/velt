@@ -25,6 +25,7 @@ mod any_array_proto;
 mod any_await;
 mod any_borrowed;
 mod any_builtin;
+mod any_cast_lacks;
 mod any_checks;
 mod any_delete;
 mod any_enum;
@@ -90,6 +91,7 @@ mod c_callback;
 mod c_export;
 mod c_export_struct;
 pub(crate) mod c_global;
+mod c_handles;
 mod c_layout;
 mod c_pointer_checks;
 mod c_struct_call;
@@ -196,6 +198,7 @@ mod quiet;
 mod rc;
 mod receiver;
 mod record_view;
+mod record_view_drop;
 mod record_view_own;
 mod reg_args;
 mod replaceable;
@@ -326,8 +329,10 @@ struct Cx<'h> {
     unreduced: Vec<TyId>,
     /// Closures whose last parameter is a rest parameter (`abi.rs` `rest_tuple_params`).
     rest_closures: FxHashSet<DefId>,
-    /// Instantiations a spread of a generic value into a rest can't serve (array/spread_param.rs).
-    spread_errors: Vec<velt_common::Diagnostic>,
+    /// Errors only an instantiation shows: a spread of a generic value into a rest it can't
+    /// serve (array/spread_param.rs), a cast to a type with a member the value's type lacks
+    /// (any_cast_lacks.rs).
+    instance_errors: Vec<velt_common::Diagnostic>,
     /// C functions called with a signature their symbol already has another one of (c_call.rs).
     c_clashes: Vec<velt_common::Diagnostic>,
     /// The symbols C functions declared (c_call.rs): a later extern of the same symbol with
@@ -495,6 +500,8 @@ struct Cx<'h> {
     honoured_clones: FxHashMap<TyId, Option<DefId>>,
     /// Memoized `dyn_modes` per (interface, slot).
     dyn_modes_memo: FxHashMap<(DefId, u32), Option<Vec<hir::PassMode>>>,
+    /// `holds_mutex` by type, depth and `atomic` (param_attrs.rs): a wide type repeats parts.
+    mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     anon: types::AnonShapes,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
@@ -522,6 +529,8 @@ struct Cx<'h> {
     user_site: velt_common::Span,
     /// Per function, the `user_site` that first requested it.
     fn_sites: rustc_hash::FxHashMap<FuncId, velt_common::Span>,
+    /// What instantiations show for the casts in generic code (any_cast_lacks.rs).
+    inst: any_cast_lacks::InstanceFacts,
     /// The first `user_site` that shared each type, or borrowed it through a container
     /// (boxing `note_share`, `note_projection`): where a counted `Atomic` is reported.
     share_sites: rustc_hash::FxHashMap<TyId, velt_common::Span>,
@@ -772,8 +781,8 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
-    /// An uncaught error is reported by a call of `Glue::Uncaught` (frozen_mark.rs).
-    uncaught_glue: bool,
+    /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
+    uncaught_glue: frozen_mark::UncaughtVia,
     /// How many objects are being built from a record's or object's members around this
     /// conversion (`any_record_fill`, `any_object_fill`): a member is filled the same way up to
     /// `any_record::FILL_DEPTH` deep, so a type that contains itself ends.

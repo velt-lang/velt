@@ -100,6 +100,8 @@ impl FnCx<'_, '_> {
                     || self.widens(a, b)
                     || self.copies_to(a, b)
                     || self.widens_promise(a, b)
+                    // Functions convert through a wrapper, which allows what they throw (#4907).
+                    || self.cx.fn_throws_differ(a, b) == Some(true)
             }
             (TyKind::Adt(..), TyKind::Adt(..)) => self.widened_fields(from, to).is_some(),
             // A tuple is an array in JavaScript: a fresh one is rebuilt from shares of its
@@ -531,6 +533,12 @@ impl FnCx<'_, '_> {
     fn literal_converts(&mut self, h: &hir::Expr, exp: TyId, depth: u32) -> bool {
         let f = h.ty;
         if f == exp || self.converts_to(f, exp) || self.widens_promise(f, exp) {
+            return true;
+        }
+        // A function that throws or rejects with less than the type allows converts through a
+        // wrapper; one that throws more into a type written without `throws` adds its errors to
+        // that type's sites, and the next check converts it (#4941).
+        if self.cx.fn_throws_differ(f, exp).is_some() {
             return true;
         }
         if depth > 8 {

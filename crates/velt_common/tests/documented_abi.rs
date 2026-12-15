@@ -58,9 +58,9 @@ fn the_contracts_document_no_runtime_symbol() {
         include_str!("../../../docs/internals/contracts/rt_abi_async.md"),
     ];
     let none: BTreeSet<String> = docs.iter().flat_map(|d| no_runtime_rows(d)).collect();
-    // That the tables were read at all: the allocator's rows, which lowering's calls name and
-    // std's hooks define.
-    for known in ["velt_rt_alloc", "velt_rt_realloc", "velt_rt_free"] {
+    // That the tables were read at all: futures' rows, which lowering's calls name and std's
+    // hooks define.
+    for known in ["velt_rt_fut_share", "velt_rt_fut_id", "velt_rt_fut_peek"] {
         assert!(none.contains(known), "{known} not read from the tables");
     }
     let promised: Vec<String> = docs

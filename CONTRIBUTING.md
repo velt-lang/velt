@@ -54,7 +54,8 @@ the two rebuilds `velt_opt` and everything above it. (`--workspace --test golden
 
 The end-to-end tests take `VELT_GOLDEN=a,b` (files matching any of the substrings),
 `VELT_GOLDEN_MODES=debug` or `release` (one build mode only), `VELT_GOLDEN_JOBS=<n>` (default
-one per core, at most 16), `VELT_GOLDEN_TIMEOUT=<s>` (default 120), `VELT_GOLDEN_SHARD=<i>/<n>`
+one per core, at most 16; `VELT_TEST_JOBS=<n>` caps the workers of each `velt test` that
+`std_tests` and `packages` start, its `--jobs`, default one per core), `VELT_GOLDEN_TIMEOUT=<s>` (default 120), `VELT_GOLDEN_SHARD=<i>/<n>`
 (the i-th of n interleaved shards) and `VELT_GOLDEN_STRICT=1` (failures under a `.pending`
 directory fail the run too). The debug runs use the runtime's checking allocator
 (`VELT_RT_DEBUG_ALLOC=1`; `=0` turns it off): a use after free (a read through a dangling
@@ -156,8 +157,7 @@ did, the file-size rule (below) on the changed Rust files, and clippy with
 `-D warnings` on the changed crates and the crates depending on them (`tests/difftest` too when
 it changed), the timing lint (above) on the changed test files and goldens, and the std hook table's tests
 (`cargo test -p velt_sema --test std_hooks` when `std/` or the table changed,
-`-p velt_common --test hook_replaces` when the compiler crates, the runtime or `bench/stdport/`
-did). It runs every check and then lists what failed with how to fix it; warm, it takes
+`-p velt_common --test hook_benches` when `bench/stdport/` or the warm-up list did). It runs every check and then lists what failed with how to fix it; warm, it takes
 well under a minute. `cargo xtask install-hooks` installs a git `pre-push` hook that runs it
 before every push; worktrees share the clone's hooks, so once per clone is enough. The hook never
 replaces a `pre-push` hook it didn't install (`--force` does, keeping the old one as

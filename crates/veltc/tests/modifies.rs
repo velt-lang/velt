@@ -74,8 +74,8 @@ fn modifies_names_a_parameter_of_a_generated_function() {
     // On a std function with a body, which no generator writes.
     let dir = test_dir::TestDir::new();
     let std = dir.path().join("std");
-    let plain = "function jsonCircular(): never {";
-    let marked = "@modifies()\nfunction jsonCircular(): never {";
+    let plain = "export function jsonLeave(id: u64): void {";
+    let marked = "@modifies()\nexport function jsonLeave(id: u64): void {";
     edited_std(&std, "encoding/json/generated.velt", plain, marked);
     let out = check_with_std(&std, None, JSON_PROGRAM);
     let said = String::from_utf8_lossy(&out.stderr).to_string();

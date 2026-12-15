@@ -24,7 +24,7 @@ structs! {
         is_async, host, c, intrinsic, unsafe_intrinsic, rest, sig_unsafe, generator,
         extern_sig, is_generator, is_async_gen, soft_moves, is_private, is_getter, inline_marker, variant,
         inherits_this, escaping, keeps_fn_params, soft_params, modified_params,
-        modified_captures, lent_fn_params, mutated_captures, mutated_through, assigns_capture,
+        modified_captures, lent_fn_params, mutated_captures, mutated_through, assigns_capture, ret_this,
     }
     GeneratorSpec { spec, span }
     MethodRef { def, is_static }
@@ -35,7 +35,8 @@ structs! {
     Redefined { field, at, name, init, throws }
     AdtInfo<'_> {
         name, qual_name, kind, module, span, generics, fields, own_fields_start, redefined, base,
-        methods, ctor, own_ctor, vtable, vslots, implements, has_dispose, statics, decl,
+        methods, ctor, own_ctor, vtable, vslots, implements, has_dispose, statics, c_struct,
+        c_type, decl,
     }
     VariantInfo { name, payload, discriminant, str_value }
     EnumInfo<'_> { name, qual_name, span, generics, variants, is_union, decl }

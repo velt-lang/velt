@@ -15,6 +15,11 @@
 //! set is closed over the types sharing a value's storage (`object_copies::related`), so a
 //! write through a view type is tested too (`hir::Program::freezable`).
 //!
+//! A write through `any`, or through a record that may be a view of an object an `any` holds,
+//! reaches such a type's objects through its write glue, which tests the mark too (step 2 of
+//! #2623, `velt_vir` `any_set.rs`): the field is not written, and the write site throws the same
+//! `TypeError`.
+//!
 //! Arrays (#3513) are keyed by their element type (`frozen_array.rs`); lowering finds their types.
 //!
 //! A type is freezable when it is an object type without type parameters (not a class, nor an
@@ -81,10 +86,11 @@ pub(crate) fn close_over_views(cx: &mut Ctx, found: &[TyId]) {
     if found.is_empty() {
         return;
     }
-    let defs: Vec<DefId> = (0..cx.info.len() as u32)
-        .map(DefId)
-        .filter(|&d| cx.adt(d).is_some_and(|a| a.generics.names.is_empty()))
-        .collect();
+    let defs: Vec<DefId> = (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT)
+        .into_iter())
+    .map(|i| DefId(i as u32))
+    .filter(|&d| cx.adt(d).is_some_and(|a| a.generics.names.is_empty()))
+    .collect();
     let mut objects = vec![];
     for d in defs {
         let t = cx.ty.intern(TyKind::Adt(d, vec![]));
@@ -108,8 +114,8 @@ pub(crate) fn finish(cx: &mut Ctx) {
     if cx.objects.frozen_keys.is_empty() {
         return;
     }
-    for i in 0..cx.info.len() as u32 {
-        let d = DefId(i);
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
         let Some(n) = cx.adt(d).map(|a| a.generics.names.len()) else {
             continue;
         };

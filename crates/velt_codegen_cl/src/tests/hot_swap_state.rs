@@ -12,7 +12,7 @@ use super::*;
 use crate::{DevSession, Reload};
 
 thread_local! {
-    /// The descriptors `velt_rt_module_state` was called with, in order.
+    /// The descriptors `velt_module_state` was called with, in order.
     static DESCS: RefCell<Vec<usize>> = const { RefCell::new(vec![]) };
     /// The block every call returns, one per test thread: the test programs never read it.
     static SLOT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -37,12 +37,11 @@ fn program(e: Edit) -> Program {
     program_in(e, false)
 }
 
-/// `program`, its users reaching the block as under the executor in Velt (`VELT_SCHEDULER=std`)
-/// when `std_sched`: through the std hook `schedModuleState(desc as usize, slot)` (lowered to a
-/// function of the program), which here passes them on to `velt_rt_module_state`.
+/// `program`, its users reaching the block as under the executor in Velt when `std_sched`: through the std hook `schedModuleState(desc as usize, slot)` (lowered to a
+/// function of the program), which here passes them on to `velt_module_state`.
 fn program_in(e: Edit, std_sched: bool) -> Program {
     let (mut pb, _) = ProgramBuilder::new();
-    let state = pb.ext("velt_rt_module_state", &[Ptr, U64], Ptr, false);
+    let state = pb.ext("velt_module_state", &[Ptr, U64], Ptr, false);
     let hook = std_sched.then(|| {
         let symbol = velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_state));
         let mut fb = FuncBuilder::internal(&symbol, &[U64, U64], U64);
@@ -118,7 +117,7 @@ fn run(main: extern "C" fn() -> i32) -> (i32, Vec<usize>) {
 
 fn session() -> DevSession {
     let mut symbols = stub_symbols().to_vec();
-    symbols.push(("velt_rt_module_state", module_state as *const u8));
+    symbols.push(("velt_module_state", module_state as *const u8));
     DevSession::new(&symbols)
 }
 

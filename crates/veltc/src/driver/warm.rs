@@ -72,16 +72,17 @@ fn warm_inner(
             jit: true,
             std_stubs: false,
             whole: None,
+            check_only: false,
         };
         let sema_opts = velt_sema::CheckOptions {
             require_main: scope.require_main,
             eager_std: scope.eager_std,
             units: scope.units,
             std_key: None,
-            native_executor: super::native_executor(opts),
             wasm32: super::wasm32(opts),
             jit: scope.jit,
             std_stubs: false,
+            check_only: false,
         };
         let t = Instant::now();
         match reparsed(sess, kept, cold_files, &edited, sema_opts) {
@@ -89,7 +90,7 @@ fn warm_inner(
                 sess.record("sema (warm)", t);
                 sess.splice_files = Some(edited_files);
                 sess.keep_lowering = true;
-                let lowered = lower_checked(sess, opts, VirFor::Jit, *checked);
+                let lowered = lower_checked(sess, opts, VirFor::Jit, *checked, None);
                 return warm_lowered(sess, lowered);
             }
             Fast::Refused(why) => {
@@ -115,7 +116,7 @@ fn warm_inner(
             return Ok(None);
         }
         for (_, f) in cold_files.files().skip(loaded_files) {
-            sess.sm.add(f.path.clone(), f.src.clone());
+            sess.sm.add_file(f);
         }
         sess.std_files = (files.iter())
             .filter(|(_, std)| *std)
@@ -165,7 +166,7 @@ fn warm_inner(
         sess.record("sema (warm)", t);
         sess.splice_files = Some(edited_files);
         sess.keep_lowering = true;
-        let lowered = lower_checked(sess, opts, VirFor::Jit, checked);
+        let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
         warm_lowered(sess, lowered)
     }
 }
@@ -196,7 +197,7 @@ fn warm_lowered(
 pub fn copy_files(sm: &velt_common::SourceMap) -> velt_common::SourceMap {
     let mut copy = velt_common::SourceMap::new();
     for (_, f) in sm.files() {
-        copy.add(f.path.clone(), f.src.clone());
+        copy.add_file(f);
     }
     copy
 }
@@ -334,14 +335,15 @@ fn reparsed(
     let mut sm = velt_common::SourceMap::new();
     let mut changed = vec![];
     for (id, f) in cold_files.files() {
-        let now = match module_of.get(&id) {
-            Some(_) => match std::fs::read_to_string(&f.path) {
-                Ok(text) => text,
-                Err(_) => return Fast::Load,
-            },
-            None => f.src.clone(),
+        // Only the program's own modules are read again; the others are kept as they were.
+        if !module_of.contains_key(&id) {
+            sm.add_file(f);
+            continue;
+        }
+        let Ok(now) = std::fs::read_to_string(&f.path) else {
+            return Fast::Load;
         };
-        if now != f.src {
+        if now != f.text() {
             changed.push(id);
         }
         sm.add(f.path.clone(), now);
@@ -377,12 +379,12 @@ fn reparsed(
         let path = sess.sm.get(id).path.clone();
         let main = paths[m] == "main";
         // The file's previous text parses this way to the module the load made of it.
-        let before = velt_loader::reparse(&path, id, &cold_files.get(id).src, main);
+        let before = velt_loader::reparse(&path, id, cold_files.get(id).text(), main);
         let loaded = kept.parsed_module(m).map(|m| &m.ast);
         if before.is_none() || format!("{before:?}") != format!("{:?}", loaded) {
             return Fast::Load;
         }
-        let Some(ast) = velt_loader::reparse(&path, id, &sess.sm.get(id).src, main) else {
+        let Some(ast) = velt_loader::reparse(&path, id, sess.sm.get(id).text(), main) else {
             return Fast::Load;
         };
         replaced.push((m, ast));

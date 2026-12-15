@@ -23,7 +23,7 @@ fn sched_lead_white_box_tests_pass() {
     );
 }
 
-/// `src` built with `VELT_SCHEDULER=std` in `dir`, then run `runs` times with `threads` workers
+/// `src` built in `dir`, then run `runs` times with `threads` workers
 /// and `env`: each run's stdout, after it exited with 0 within a minute.
 fn runs(
     dir: &Path,
@@ -42,7 +42,6 @@ fn runs(
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -67,7 +66,6 @@ fn runs_of(
     for run in 0..runs {
         let mut child = command(exe)
             .env("VELT_THREADS", threads)
-            .env_remove("VELT_SCHEDULER")
             .env("VELT_SCHED_LEAD", "1")
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
@@ -99,9 +97,15 @@ fn runs_of(
 /// between them. The worker in the outer reactor delivers worker 1's events while worker 1 sleeps
 /// on its word and runs the task itself: some requests are served off its home (none without the
 /// outer reactor, `VELT_SCHED_LEAD=0` or not asked for, nor when the waiting worker queues the
-/// tasks on their home's inbox). Every run ends: a worker that parked while the stall monitor looked at the outer reactor
-/// slept on its word, and with every worker asleep nobody waited in the outer reactor (8 runs of
-/// 10 hung before the monitor woke one).
+/// tasks on their home's inbox). Every run ends: a worker that parked while the stall monitor
+/// looked at the outer reactor slept on its word, and with every worker asleep nobody waited in the
+/// outer reactor (8 runs of 10 hung before the monitor woke one).
+///
+/// The runs without the outer reactor also go without the monitor's rescue (`VELT_RESCUE=0`): with
+/// the cores busy, worker 1's thread got no core for a while and the monitor gave its task to
+/// another worker, which served the rest off home (13 runs of 1200 with 4 workers on 2 busy
+/// cores, each with `rescues=1`; none of 1200 without the rescue, #4867). The runs with it keep
+/// the monitor: it wakes a worker to wait in the outer reactor when every worker sleeps on its word.
 #[test]
 fn a_sleeping_workers_connection_runs_on_the_worker_that_waits_for_all() {
     let dir = test_dir::TestDir::new();
@@ -122,13 +126,14 @@ fn a_sleeping_workers_connection_runs_on_the_worker_that_waits_for_all() {
         );
     }
     // Without it: `VELT_SCHED_LEAD=0`, and not asked for (empty, as unset: it is opt-in, #4540).
+    // Nor with a rescue, which moves a stalled worker's tasks for good.
     for lead in ["0", ""] {
         for out in runs(
             dir.path(),
             "off_home",
             src,
             "4",
-            &[("VELT_SCHED_LEAD", lead)],
+            &[("VELT_SCHED_LEAD", lead), ("VELT_RESCUE", "0")],
             2,
         ) {
             assert_eq!(

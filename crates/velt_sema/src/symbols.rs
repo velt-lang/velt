@@ -531,6 +531,12 @@ impl Ctx<'_> {
         }
     }
 
+    /// [`Self::declared_presence`] on interface `d`, std's too: for a std interface whose values
+    /// only the program makes (`body::expr::in_std_types`).
+    pub(crate) fn iface_declared_presence(&self, d: DefId, name: &str) -> Option<Presence> {
+        self.iface_presence(d, name, 0)
+    }
+
     fn iface_presence(&self, d: DefId, name: &str, depth: u32) -> Option<Presence> {
         let i = self.iface(d)?;
         if depth > 32 {

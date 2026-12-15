@@ -119,7 +119,7 @@ const DESC_REST: usize = 40;
 const ALL_READY: usize = 0xffff_ffff_ffff_ffff;
 
 /**
- * `velt_rt_module_state` in a program without the executor (velt_common std_hooks.rs
+ * `velt_module_state` in a program without the executor (velt_common std_hooks.rs
  * `module_state`): one thread, so no lock; the executor's workers go through sched_module.velt.
  * Kept a call, as the runtime's entry was: velt_opt's `module_state` pass (#1571), which runs
  * after inlining, makes the accesses of one function call ask once by finding this call.
@@ -129,12 +129,12 @@ export function moduleState(desc: usize, slot: u64): usize {
   return state(desc, slot);
 }
 
-/** `velt_rt_module_block` in a program without the executor. */
+/** `velt_module_block` in a program without the executor. */
 export function moduleBlock(desc: usize): usize {
   return block(desc);
 }
 
-/** `velt_rt_module_ready` in a program without the executor. */
+/** `velt_module_ready` in a program without the executor. */
 export function moduleReady(state: usize, n: u64): void {
   ready(state, n);
 }

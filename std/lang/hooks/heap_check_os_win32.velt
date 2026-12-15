@@ -15,8 +15,8 @@ declare c("c") function WriteFile$check(
   file: Ptr<u8> | null,
   buf: Ptr<u8> | null,
   len: u32,
-  written: Ptr<u8> | null,
-  overlapped: Ptr<u8> | null,
+  written: Ptr<u32> | null,
+  overlapped: Ptr<void> | null,
 ): i32;
 declare c("c") function abort$check(): void;
 declare c("c") function RtlDllShutdownInProgress$check(): u8;
@@ -50,7 +50,7 @@ export function writeErr(p: usize, n: usize, scratch: usize): void {
   const err = unsafe { GetStdHandle$check(STD_ERROR_HANDLE) };
   // SAFETY: `n` bytes the caller owns, to the process's standard error handle.
   unsafe {
-    WriteFile$check(err, ptr(p), n as u32, ptr(scratch), null);
+    WriteFile$check(err, ptr(p), n as u32, Ptr.orNull<u32>(scratch), null);
   }
 }
 

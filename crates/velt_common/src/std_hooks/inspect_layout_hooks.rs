@@ -14,10 +14,7 @@ macro_rules! with_inspect_layout_hooks {
             /// After a top-level value written on one line from byte `start`: broken across lines as
             /// Node's `util.inspect` breaks it.
             inspect_layout => lang_hooks_inspect_layout, "inspectLayout", sig((&mut string, u64) -> void),
-                lowered, fallback, constructs(Format, Dynamic),
-                // The runtime's `inspect_begin` cleared the pieces before each value; the layout
-                // takes a value's pieces when it lays the value out.
-                replaces("velt_rt_strbuf_inspect_layout", "velt_rt_strbuf_inspect_begin");
+                lowered, fallback, constructs(Format, Dynamic);
             /// The value at bytes `start..` of the builder laid out, "" when it stays as it is (called by
             /// role from `inspectLayout`).
             inspect_layout_text => lang_hooks_inspect_layout_text, "inspectLayoutText",
@@ -33,8 +30,7 @@ macro_rules! with_inspect_layout_hooks {
             /// The text from byte `start` to the end of the builder is what a custom inspect returned:
             /// the layout keeps it as one piece.
             inspect_atom => lang_hooks_inspect_layout_text, "inspectAtom", sig((&string, u64) -> void),
-                lowered, fallback, constructs(Format, Dynamic), replaces("velt_rt_strbuf_inspect_atom"),
-                prebuilt;
+                lowered, fallback, constructs(Format, Dynamic), prebuilt;
             /// Before a user's custom inspect: the pieces so far, saved for `inspect_atoms_restore`.
             inspect_atoms_save => lang_hooks_inspect_layout_text, "inspectAtomsSave", sig(() -> u64),
                 lowered, fallback, constructs(Format, Dynamic), prebuilt;

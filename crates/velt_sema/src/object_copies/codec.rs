@@ -7,17 +7,17 @@ crate::units::codec::structs! {
     Copies {
         copies, writes, seen, in_keys, in_optional, null_literals, record_writes, view_casts,
         view_pairs, proxies, dyn_sources, makes_proxies, trap_proxies, dynamic_records, frozen,
-        spread_after,
+        spread_after, defines,
         type_spreads,
     }
     Copy {
         from, to, fields, absent, span, source, fresh, in_order, generic, record,
     }
     Write {
-        ty, name, span, dynamic, checkable, view,
+        ty, name, span, dynamic, checkable, view, iface,
     }
     Frozen {
-        from, to, span, existing,
+        from, to, span, existing, place,
     }
 }
 crate::units::codec::enums! {
@@ -31,5 +31,6 @@ crate::units::codec::enums! {
         6 => FromDynamic,
         7 => Dynamic(f0),
         8 => Key,
+        9 => InAny,
     }
 }

@@ -102,5 +102,5 @@ fn an_array_only_named_again_in_a_loop_is_in_locals() {
         .find(|f| f.lines().next().is_some_and(|h| h.contains("N9shortPath")))
         .unwrap_or_else(|| panic!("no shortPath in:\n{vir}"));
     assert!(body.contains("realloc("), "{body}");
-    assert!(!body.contains("velt_rt_alloc(32_u64"), "{body}");
+    assert!(!body.contains("velt_heap_alloc(32_u64"), "{body}");
 }

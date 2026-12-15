@@ -281,13 +281,13 @@ fn what_cant_cross_and_unknown_libraries_are_errors() {
     let dir = test_dir::TestDir::new();
     project(
         dir.path(),
-        "declare c(\"c\") function puts(s: string): i32;\ndeclare c(\"c\") async function later(): Promise<void>;\n\nexport const x = 1;\n",
+        "declare c(\"c\") function puts(s: string): i32;\ndeclare c(\"c\", { errno: true }) async function later(): i32;\n\nexport const x = 1;\n",
         "import { x } from \"cmath\";\n\nfunction main() {\n  console.log(x);\n}\n",
     );
     let out = check(dir.path());
     for want in [
         "`string` cannot be passed to C: declare parameter `s` of `puts` as `StrBytes`",
-        "C function `later` can't be `async` yet",
+        "async C function `later` can't ask for `errno`",
     ] {
         assert!(out.contains(want), "missing `{want}` in:\n{out}");
     }

@@ -21,7 +21,8 @@ impl<'m> Ctx<'m> {
                 is_library: m.is_std || m.is_dependency,
                 ..Default::default()
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         Ctx {
             modules,
             fn_shapes: Default::default(),
@@ -29,6 +30,7 @@ impl<'m> Ctx<'m> {
             gen: Default::default(),
             export_memo: Default::default(),
             units_walked: None,
+            units_walked_defs: None,
             import_targets,
             unit_imports: Vec::new(),
             loads: None,
@@ -38,6 +40,7 @@ impl<'m> Ctx<'m> {
             ty: Types::new(),
             defs: DefTable::default(),
             info: DefTable::default(),
+            std_stubs: DefTable::default(),
             def_spans: DefTable::default(),
             units: false,
             unit_base: 0,
@@ -115,6 +118,7 @@ impl<'m> Ctx<'m> {
             hooked_classes: FxHashSet::default(),
             glue_bodies: FxHashSet::default(),
             replaced_unions: FxHashSet::default(),
+            var_union_matches: false,
             module_slots: Vec::new(),
             lock_free_callbacks: FxHashSet::default(),
             module_scripts: Vec::new(),
@@ -188,6 +192,7 @@ impl<'m> Ctx<'m> {
             unwraps: vec![],
             generic_arrow_fns: FxHashSet::default(),
             unsafe_arrow_fns: FxHashSet::default(),
+            c_async_fns: FxHashSet::default(),
             kept_nested: FxHashSet::default(),
             late_consts: FxHashSet::default(),
             generator_values: FxHashMap::default(),

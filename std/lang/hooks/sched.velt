@@ -172,8 +172,8 @@ export function schedFinish(code: i32): void {
 }
 
 /**
- * `velt_rt_spawn_target`: the next spawn from this worker is pinned to worker `worker`, where it
- * starts and stays (out of range: a panic with the runtime's message).
+ * The pin of the next spawn: the next spawn from this worker is pinned to worker `worker`, where
+ * it starts and stays (out of range: a panic with the runtime's message).
  */
 export function schedPinned(worker: i64): void {
   if (worker === 0 && fg.foreign()) {
@@ -224,7 +224,7 @@ export function schedCurrentWorker(): u64 {
 }
 
 /**
- * `velt_rt_fut_box`: a lazy boxed promise of the initial state at `state` (on any thread: a C
+ * A lazy boxed promise of the initial state at `state` (on any thread: a C
  * library's thread's start hands it to worker 0, sched_foreign.velt). Inlined: it is every async
  * call's entry point, and a program split into codegen units keeps it inlined into a large `main`
  * only so (#3097).
@@ -241,9 +241,8 @@ export function schedTaskId(): u64 {
 }
 
 /**
- * `velt_rt_fut_start` (`rejecting`: `_start_rejecting`): promise `f` starts now, on the task being
- * polled; with none (off the workers, or a module's initializer), on a task of its own
- * (sched_foreign.velt `start`).
+ * Promise `f` starts now (`rejecting`: it can reject), on the task being polled; with none (off
+ * the workers, or a module's initializer), on a task of its own (sched_foreign.velt `start`).
  */
 export function schedStart(f: usize, rdrop: usize, rejecting: bool): void {
   mk.refuseInRead();
@@ -258,7 +257,7 @@ export function schedStart(f: usize, rdrop: usize, rejecting: bool): void {
 }
 
 /**
- * `velt_rt_fut_detach`: the owner gives up promise `f` without cancelling it: a lazy one starts
+ * The owner gives up promise `f` without cancelling it: a lazy one starts
  * now (its result dropped quietly with `qdrop`), and keeps running; anything else is dropped.
  */
 export function schedDetach(f: usize, qdrop: usize): void {
@@ -296,13 +295,13 @@ export function schedDetach(f: usize, qdrop: usize): void {
   node.nodeDrop(f);
 }
 
-/** `velt_rt_fut_peek` (what `console.log` prints of a promise): sched_peek.velt. */
+/** The peek at a promise (what `console.log` prints of it): sched_peek.velt. */
 export function schedPeek(f: usize): u32 {
   return pk.peek(f);
 }
 
 /**
- * `velt_rt_futs_handled`: the `n` promises at `futs` go to a combinator, which handles their
+ * The `n` promises at `futs` go to a combinator, which handles their
  * rejections: a started one's or a spawned task's result nobody claims is dropped with `qdrop`,
  * quietly.
  */
@@ -318,7 +317,7 @@ export function schedHandled(futs: usize, n: u64, qdrop: usize): void {
   }
 }
 
-/** `velt_rt_await_tick`: the step of an `await` whose word is not 0; its ticket (0: go on). */
+/** The step of an `await` whose word is not 0; its ticket (0: go on). */
 export function schedAwaitTick(cx: usize): u64 {
   if (t.exec() === 0) {
     return 0;
@@ -346,7 +345,7 @@ export function schedAwaitTick(cx: usize): u64 {
   return micro.enqueue(k, m.wakerClone(w), false);
 }
 
-/** `velt_rt_await_ready`: has the step's turn come (1)? If not, it resumes `cx`'s waker. */
+/** Has the step's turn come (1)? If not, it resumes `cx`'s waker. */
 export function schedAwaitReady(ticket: u64, cx: usize): u32 {
   const w = m.ld(cx + 8);
   const k = t.exec() === 0 ? 0 : wk.taskOf(w);
@@ -381,8 +380,8 @@ export function schedUnrefDue(): usize {
 }
 
 /**
- * `velt_rt_sleep`: a heap future that completes `ms` milliseconds from now, in timer order; on a
- * C library's thread, one that waits for a worker's first poll (sched_foreign.velt `sleep`).
+ * `sleep`: a heap future that completes `ms` milliseconds from now, in timer order; on a C
+ * library's thread, one that waits for a worker's first poll (sched_foreign.velt `sleep`).
  */
 export function schedSleep(ms: i64): usize {
   if (stdUsed("foreignCalls") && !t.onWorker() && fg.foreign()) {
@@ -440,17 +439,17 @@ export function schedTlaAt(site: string): void {
   end.tlaAt(t.main(), site);
 }
 
-/** `velt_rt_module_state`: the module state block, to reach slot `slot` (sched_module.velt). */
+/** `velt_module_state`: the module state block, to reach slot `slot` (sched_module.velt). */
 export function schedModuleState(desc: usize, slot: u64): usize {
   return mod.state(desc, slot);
 }
 
-/** `velt_rt_module_block`: the module state block without the slot check (the root's `main`). */
+/** `velt_module_block`: the module state block without the slot check (the root's `main`). */
 export function schedModuleBlock(desc: usize): usize {
   return mod.block(desc);
 }
 
-/** `velt_rt_module_ready`: the block's slots below `n` are initialized. */
+/** `velt_module_ready`: the block's slots below `n` are initialized. */
 export function schedModuleReady(state: usize, n: u64): void {
   mod.ready(state, n);
 }

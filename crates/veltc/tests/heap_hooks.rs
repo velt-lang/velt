@@ -485,7 +485,7 @@ fn frees_under_wasi() {
 /// What the VIR of `points.velt` calls: the runtime's allocator, or std's hooks in its place.
 #[derive(Debug, PartialEq)]
 struct Calls {
-    /// `velt_rt_alloc` and `velt_rt_realloc`, each.
+    /// `velt_heap_alloc` and `velt_heap_realloc`, each.
     runtime: (bool, bool),
     /// std's `heapAlloc`.
     hooks: bool,
@@ -530,7 +530,7 @@ fn calls(dir: &test_dir::TestDir, args: &[&str], env: &[(&str, &str)]) -> Calls 
     let vir = emit(dir, "vir", args, env);
     let called = |name: &str| vir.lines().any(|l| l.contains("call") && l.contains(name));
     Calls {
-        runtime: (called("velt_rt_alloc"), called("velt_rt_realloc")),
+        runtime: (called("velt_heap_alloc"), called("velt_heap_realloc")),
         hooks: vir.contains("P4heapN9heapAlloc"),
         wrappers: (called("velt.heap.alloc"), called("velt.heap.realloc")),
     }
@@ -561,7 +561,7 @@ fn builds_call_the_hooks_debug_and_release() {
 
 /// The wrappers stay out of line and carry the runtime allocator's memory effects (rt_abi.md
 /// "Memory"), so a loop that grows an array sees the same call as with the runtime's:
-/// `velt_rt_realloc`'s attributes on the realloc wrapper; on the alloc wrapper the `noalias`
+/// `velt_heap_realloc`'s attributes on the realloc wrapper; on the alloc wrapper the `noalias`
 /// result, `allocsize` and the memory effects, but no `allockind` nor family, so its call stays
 /// when nothing frees the block (velt_codegen_llvm `Allocator`).
 #[test]
@@ -605,7 +605,7 @@ fn the_wrappers_carry_the_runtime_allocators_attributes() {
     assert!(realloc_groups.contains("noinline"), "{realloc_groups}");
     assert!(realloc_groups.contains("allockind(\"realloc,aligned\")"));
     assert!(realloc_groups.contains("allocsize(3)"));
-    assert!(realloc_groups.contains("\"alloc-family\"=\"velt_rt_alloc\""));
+    assert!(realloc_groups.contains("\"alloc-family\"=\"velt_heap_alloc\""));
 }
 
 /// Objects made in a loop and called through an interface and a base class (bench/typical/
@@ -645,7 +645,7 @@ const ALLOCATORS: [&str; 4] = [
     "mi_malloc",
     "velt.heap.alloc",
     "allocLarge",
-    "velt_rt_alloc",
+    "velt_heap_alloc",
 ];
 
 /// mimalloc's functions carry the runtime's `allockind` and `alloc-family` (#4104): LLVM deletes
@@ -670,7 +670,7 @@ fn an_object_that_does_not_escape_is_not_allocated() {
     no_escape_build(&dir, "obj", Some(&obj));
     let bytes = std::fs::read(&obj).unwrap();
     let names = |s: &[u8]| bytes.windows(s.len()).any(|w| w == s);
-    for name in [&b"velt_rt_alloc"[..], b"velt_rt_free"] {
+    for name in [&b"velt_heap_alloc"[..], b"velt_heap_free"] {
         let shown = String::from_utf8_lossy(name);
         assert!(!names(name), "the object still calls {shown}");
     }

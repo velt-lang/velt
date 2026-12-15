@@ -1,7 +1,6 @@
-// velt/lang/hooks (internal): shared promises in the executor in Velt (`velt_rt_fut_share`'s job,
-// #212, #2854; velt_rt_wasm's task/shared.rs does it for WebAssembly's executor): a promise of
-// this executor (a node, sched_node.velt) that several places hold, each of which may await it
-// and gets the result, as in JS.
+// velt/lang/hooks (internal): shared promises in the executor in Velt (`schedShare`, #212, #2854;
+// on WebAssembly too since #3905): a promise of this executor (a node, sched_node.velt) that
+// several places hold, each of which may await it and gets the result, as in JS.
 //
 // The first share turns the node into a shared one in place: its header's poll and drop become
 // the holder's (`holderPoll`, `holderDrop`), and the node's head points at its hub (`N_HUB`).
@@ -137,13 +136,12 @@ function offWorker(): usize {
 }
 
 /**
- * `velt_rt_fut_share` (the hook lowering calls under `VELT_SCHEDULER=std`): another holder of
- * promise `f` (0: none), a handle of its own. `size` is the result's size, `share` its
- * `SharePoll` glue (0: copied as it is), `rdrop` its drop glue (0: nothing to drop). On a task,
- * a node of this executor is shared as itself, and any other promise (a join handle, a `sleep`, a
- * race, a runtime leaf) through a lazy node that drives it, whose holder it becomes in place
- * (sched_share_leaf.velt). On a C library's own thread, whatever worker 0 runs meanwhile, and
- * outside any task, and for a holder of the off-task hub, it is the off-task hub's
+ * Another holder of promise `f` (0: none), a handle of its own. `size` is the result's size,
+ * `share` its `SharePoll` glue (0: copied as it is), `rdrop` its drop glue (0: nothing to drop).
+ * On a task, a node of this executor is shared as itself, and any other promise (a join handle,
+ * a `sleep`, a race, a runtime leaf) through a lazy node that drives it, whose holder it becomes
+ * in place (sched_share_leaf.velt). On a C library's own thread, whatever worker 0 runs
+ * meanwhile, and outside any task, and for a holder of the off-task hub, it is the off-task hub's
  * ([`offWorker`], share_off.velt).
  */
 @inline("always")
@@ -222,10 +220,10 @@ export function schedShare(p: usize, size: u64, share: usize, rdrop: usize): usi
 }
 
 /**
- * `velt_rt_fut_id` (#1682): the identity of promise `f`. A holder's is its original's, or its
- * proxy's once it was handed to this task (that proxy is this task's own promise), and a converted
- * promise stands for the one it converts (sched_share_alias.velt). A holder of the off-task hub
- * has its original's (share_off.velt).
+ * The identity of promise `f` (#1682). A holder's is its original's, or its proxy's once it was
+ * handed to this task (that proxy is this task's own promise), and a converted promise stands for
+ * the one it converts (sched_share_alias.velt). A holder of the off-task hub has its original's
+ * (share_off.velt).
  */
 export function schedFutId(f: usize): u64 {
   let g = f;

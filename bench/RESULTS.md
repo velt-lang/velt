@@ -655,7 +655,7 @@ Results of past experiments that still hold, so they are not repeated:
   their own array); dropping the Fibonacci multiply on integer keys costs +27% (FxHash's top bits
   alone probe longer). The remaining gap to hashbrown on misses and deletes is memory: hashbrown
   probes a 1-byte control array where Velt probes 8-byte slot words.
-- **Allocator attributes.** Declaring `velt_rt_alloc` / `velt_rt_realloc` / `velt_rt_free` like
+- **Allocator attributes.** Declaring `velt_heap_alloc` / `velt_heap_realloc` / `velt_heap_free` like
   rustc's `__rust_alloc` family measured no gain: LLVM's BasicAA gives up on nested phis of
   allocation results. Preallocating (one allocation, no phi) is what removes the loads and stores.
 - **Async frames.** A poll function's frame is `noalias` only when no frame address leaves the

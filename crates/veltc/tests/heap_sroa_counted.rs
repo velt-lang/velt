@@ -215,7 +215,7 @@ fn cyclic_objects_are_not_allocated() {
     let at = ir.find("@velt_main(").expect("velt_main");
     let main = &ir[at..at + ir[at..].find("\n}").expect("its end")];
     let allocators = [
-        "@velt_rt_alloc(",
+        "@velt_heap_alloc(",
         "heapAlloc",
         "@malloc(",
         "velt.heap.alloc",

@@ -128,15 +128,25 @@ const KNOWN: &[(&str, Kind)] = &[
     // variable, so `seed_generic_sites` checks the program again with the solved sets written in
     // (`FnSites::fallback`); without them the set is known in the first round (#4831, #4836).
     ("golden/lang/fn_type_decided_rest.velt", Kind::Rounds),
-    ("golden/lang/generic_fn_values_instances.velt", Kind::Rounds),
-    // `Promise.allSettled` over elements of different types (#4802): the tuple's rejection type
-    // is the union of the elements' promise error types, which are variables while `main` is
-    // checked, so `(b.reason as Error)` is lowered as a cast of a union (a copy of the reason,
-    // dropped after) where the check without variables borrows a `LookupError`. Same layouts and
-    // output (#4831, #4837).
+    // The hints a check keeps for the next one (what a function in a recursion throws, what a
+    // slot of an interface throws: `throws::hints`) are keyed by `DefId`, checked against the
+    // def's span. With variables, the second check interns one more error union (`never |
+    // TypeError`, a variable's) before the program's closures are made, so their `DefId`s move
+    // by one, the hints of the first check are not found, and are added again: a third check.
+    // The VIR is the same (#4932).
     (
-        "golden/lang/promise_settled_any_tuple.velt",
-        Kind::Vir("_V4main"),
+        "golden/std/http_server/handler_known_gap_store_by_key.velt",
+        Kind::Rounds,
+    ),
+    ("golden/lang/generic_fn_values_instances.velt", Kind::Rounds),
+    // An object variable `og: { f: () => number }` passed to `tellObject<T>(o: { f: () => T })`
+    // after one whose function throws `RangeError` (#4941): with variables, the two sets of
+    // `() => number` and `() => T` are one, so `og`'s holds `RangeError`; without them a store
+    // flows one way, `og`'s set stays empty and `og` converts through a wrapper (#2602, as
+    // `review_u1.velt`; the output is the same).
+    (
+        "golden/lang/generic_callback_fields_reject.velt",
+        Kind::Vir(" () => f64 }"),
     ),
 ];
 

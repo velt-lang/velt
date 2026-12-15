@@ -449,6 +449,10 @@ impl FnCx<'_, '_> {
         if self.cx.ty.is_bottom(h.ty) {
             return self.bottom_operand(vec![], h, span);
         }
+        // No object of the type is read through a view (`crate::view_refusal`).
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.object_impls.views.frozen.push(h.ty);
+        }
         // An array: its frozen mark (`frozen_array.rs`, #3513).
         if self.cx.ty.array_elem(h.ty).is_some() {
             return self.freeze_array(h, span);
@@ -466,6 +470,7 @@ impl FnCx<'_, '_> {
                 to: h.ty,
                 span,
                 existing: !fresh,
+                place: None,
             };
             self.cx.object_copies.frozen.push(frozen);
             // A freezable type's value (`crate::freezable`): its mark set.
@@ -473,6 +478,25 @@ impl FnCx<'_, '_> {
                 let t = h.ty;
                 return self.intrinsic(Intrinsic::Freeze, vec![h], t, span);
             }
+            return h;
+        }
+        // An interface value made before: the same value, an error once a write can reach an
+        // object of a type implementing the interface (`object_views::check_frozen`, which
+        // follows the implementations). It carries no frozen mark.
+        if !fresh && matches!(self.cx.ty.kind(h.ty), TyKind::Dyn(..)) {
+            let place = match &strip_parens(arg).kind {
+                ast::ExprKind::Ident(x) => self.declared_local(&x.name).zip(self.body_def),
+                _ => None,
+            }
+            .map(|(l, d)| (d, l));
+            let frozen = crate::object_copies::Frozen {
+                from: h.ty,
+                to: h.ty,
+                span,
+                existing: true,
+                place,
+            };
+            self.cx.object_copies.frozen.push(frozen);
             return h;
         }
         let Some(frozen) = frozen else {
@@ -563,7 +587,8 @@ impl FnCx<'_, '_> {
         let diags = self.cx.diags.len();
         let temps = self.call_temps.len();
         let ty = check(self);
-        let failed = self.cx.diags.len() > diags;
+        // Only its own: an error of a body it checked on demand is that body's (#4945).
+        let failed = mark.own_failed(self.cx);
         mark.rollback(self.cx);
         self.cx.diags.truncate(diags);
         self.call_temps.truncate(temps);

@@ -157,7 +157,7 @@ impl Ctx<'_> {
             }
             TyKind::Adt(d, _) => self
                 .adt(*d)
-                .is_none_or(|a| a.decl.is_none_or(|t| t.c_type || t.c_struct)),
+                .is_none_or(|a| !a.decl.is_some() || a.c_type || a.c_struct),
             _ => false,
         }
     }

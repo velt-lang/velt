@@ -161,7 +161,7 @@ pub fn finish(
             out.extend(diags);
             continue;
         };
-        let src = f.src.as_str();
+        let src = f.text();
         let mut allows = Allows::parse(file, src);
         out.extend(diags.into_iter().filter(|d| {
             let (Some(code), Some(label)) = (&d.code, d.labels.first()) else {

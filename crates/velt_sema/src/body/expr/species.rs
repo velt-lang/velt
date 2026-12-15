@@ -57,7 +57,7 @@ impl FnCx<'_, '_> {
             if self
                 .cx
                 .adt(c)
-                .is_some_and(|a| a.decl.is_some_and(|t| t.is_abstract))
+                .is_some_and(|a| a.decl.get().is_some_and(|t| t.is_abstract))
             {
                 continue;
             }
@@ -130,8 +130,7 @@ impl FnCx<'_, '_> {
         let temps = self.call_temps.len();
         let args = &args[..self.species_arity(c, args.len())];
         let h = self.species_construct(c, args, span);
-        let ok =
-            !self.cx.ty.is_bottom(h.ty) && !self.cx.diags[diags..].iter().any(|d| d.is_error());
+        let ok = !self.cx.ty.is_bottom(h.ty) && !mark.own_errors(self.cx);
         mark.rollback(self.cx);
         self.cx.diags.truncate(diags);
         self.call_temps.truncate(temps);

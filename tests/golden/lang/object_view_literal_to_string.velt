@@ -1,0 +1,13 @@
+// A view of a literal with accessors and its own `toString` converts as the literal does,
+// though the view's type has no `toString` (#4795), as in Node.
+const o = {
+  n: 1,
+  get twice(): number {
+    return this.n * 2;
+  },
+  toString(): string {
+    return "o" + this.n;
+  },
+};
+const w = o as unknown as { n: number; twice: number };
+console.log(w.n, w.twice, `${o}`, `${w}`, w + "", String(w));

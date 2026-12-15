@@ -515,7 +515,7 @@ impl FnLower<'_, '_> {
         self.switch_to(grow);
         let (stride, align) = self.stride(elem);
         if stride == 0 {
-            // No buffer to refuse: `velt_rt_realloc` never sees zero-sized elements.
+            // No buffer to refuse: `velt_heap_realloc` never sees zero-sized elements.
             self.check_len(n.clone(), 0);
         }
         let a = self.addr(arr.clone());
@@ -639,7 +639,7 @@ impl FnLower<'_, '_> {
         full_hook(self, v.clone());
         let (stride, align) = self.stride(elem);
         if stride == 0 {
-            // No buffer to refuse: `velt_rt_realloc` never sees zero-sized elements.
+            // No buffer to refuse: `velt_heap_realloc` never sees zero-sized elements.
             let next = Rvalue::Binary(BinOp::Add, len.clone(), cint(1, Ty::U64));
             let next = self.rvalue_temp(Ty::U64, next);
             self.check_len(next, 0);

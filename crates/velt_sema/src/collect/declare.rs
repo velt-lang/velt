@@ -136,7 +136,7 @@ pub(crate) fn fn_placeholder<'m>(
             kind,
             FnKind::Extern | FnKind::Closure | FnKind::IfaceDefault
         ),
-        source: None,
+        source: crate::units::codec::lazy_source::LazySource::ready(None),
         state: BodyState::Unchecked,
         throw_srcs: vec![],
         declared_throws: None,
@@ -169,6 +169,7 @@ pub(crate) fn fn_placeholder<'m>(
         modified_params: 0,
         modified_captures: 0,
         lent_fn_params: 0,
+        ret_this: false,
     };
     info.set_source(source);
     info
@@ -187,6 +188,12 @@ pub(super) fn declare_item<'m>(
             bind(cx, m, item, name, Item::Def(id));
         }
         return;
+    }
+    if let ast::ItemKind::ExternFn(s) = &item.kind {
+        if s.c.is_some() && s.is_async {
+            super::c_async::declare(cx, m, item, s, items);
+            return;
+        }
     }
     let Some(name) = item_ident(item) else { return };
     let qual = cx.qualify(m, &name.name);
@@ -238,8 +245,9 @@ pub(super) fn new_def<'m>(
         ast::ItemKind::ExternFn(s) => {
             // Runtime functions take raw handles: only std may declare them (user code could
             // call them with forged ones).
-            // The executor's (`velt_sched_*`, lowered to its hooks) take them too.
-            let runtime = ["velt_rt_", "velt_sched_"];
+            // The executor's (`velt_sched_*`, lowered to its hooks), the allocator's
+            // (`velt_heap_*`) and a module's state (`velt_module_*`) take them too.
+            let runtime = ["velt_rt_", "velt_sched_", "velt_heap_", "velt_module_"];
             if runtime.iter().any(|p| s.name.name.starts_with(p)) && !cx.scopes[m].is_std {
                 cx.err(
                     format!(
@@ -307,6 +315,11 @@ pub(super) fn new_def<'m>(
         super::constants::declare_statics(cx, m, id, t);
     }
     Some((name, Item::Def(id)))
+}
+
+/// Binds `it` in module `m` under `name`, one no source can spell (so nothing else binds it).
+pub(super) fn bind_hidden(cx: &mut Ctx, m: usize, name: &ast::Ident, it: Item) {
+    cx.scopes[m].items.insert(name.name.clone(), it);
 }
 
 fn bind(cx: &mut Ctx, m: usize, item: &ast::Item, name: &ast::Ident, it: Item) {
@@ -415,7 +428,9 @@ fn adt_info(m: usize, t: &ast::TypeDecl, kind: AdtKind, qual: String) -> DefInfo
             .iter()
             .any(|m| !m.is_static && m.decl.sig.name.name == DISPOSE),
         statics: FxHashMap::default(),
-        decl: Some(t),
+        c_struct: t.c_struct,
+        c_type: t.c_type,
+        decl: crate::units::codec::lazy_ast::LazyAst::ready(Some(t)),
     }))
 }
 
@@ -441,7 +456,7 @@ fn iface_info(m: usize, d: &ast::InterfaceDecl, qual: String) -> DefInfo<'_> {
         fields: vec![],
         methods: vec![],
         parents: vec![],
-        decl: Some(d),
+        decl: crate::units::codec::lazy_ast::LazyAst::ready(Some(d)),
     }))
 }
 

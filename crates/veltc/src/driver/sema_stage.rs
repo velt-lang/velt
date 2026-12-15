@@ -6,8 +6,8 @@ use velt_loader as loader;
 use velt_sema::hir;
 
 use super::{
-    load_modules, native_executor, prebuilt_finder, std_cache, std_summary, units_key, BuildError,
-    BuildOptions, CheckScope, Session, StdLoad,
+    load_modules, prebuilt_finder, std_cache, std_summary, units_key, BuildError, BuildOptions,
+    CheckScope, Session, StdLoad,
 };
 
 /// Type-check the loaded program (and the native declarations against their libraries).
@@ -27,14 +27,18 @@ pub(super) fn sema_stage(
     // The files the session had before the program's load, which a load again keeps.
     let before_load = (loaded.modules.iter()).map(|m| m.file.0).min().unwrap_or(0);
     loop {
-        let diags_before = sess.diagnostics.len();
+        let mut diags_before = sess.diagnostics.len();
         // A check by units that std's unit can't serve, from its load (no unit on disk for these
         // std sources) or from the check (`velt_sema::take_stubs_refused`: a program that shapes
         // std's unit, `get message()` on an error class): checked again whole-program, or with
-        // all of std when it makes std's unit (`all_std::unserved`).
-        let (hir, refused, unserved) = match std::mem::take(&mut sess.units_unserved) {
-            true => (None, vec![], true),
-            false => {
+        // all of std when it makes std's unit (`all_std::unserved`). What that load reported, the
+        // load again reports.
+        let (hir, refused, unserved) = match sess.units_unserved.take() {
+            Some(n) => {
+                diags_before = n;
+                (None, vec![], true)
+            }
+            None => {
                 let (hir, refused) = sema_once(sess, opts, &scope, loaded);
                 (hir, refused, scope.units && velt_sema::take_stubs_refused())
             }
@@ -55,13 +59,9 @@ pub(super) fn sema_stage(
         scope.to_mut().preload.extend(fresh);
         // The load again numbers its files as the first one did: what the check makes without a
         // file of its own (`Span::DUMMY`, file 0) stays in the first std module.
-        let mut sm = velt_common::SourceMap::new();
-        for (_, f) in sess.sm.files().take(before_load as usize) {
-            sm.add(f.path.clone(), f.src.clone());
-        }
-        sess.sm = sm;
+        sess.sm.truncate(before_load as usize);
         *loaded = load_modules(sess, opts, &scope)?;
-        sess.stop_if_errors()?;
+        super::all_std::settled(sess)?;
     }
 }
 
@@ -78,10 +78,10 @@ fn sema_once(
         eager_std: scope.eager_std,
         units: scope.units,
         std_key: units_key::units_std_key(sess, scope, loaded),
-        native_executor: native_executor(opts),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
         std_stubs: sess.stubbed,
+        check_only: scope.check_only,
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;
@@ -156,6 +156,6 @@ fn finish_sema(
         sess.c_libs = crate::native::c_links(hir, &sess.sm, opts.packages.as_ref(), &opts.target());
         std_summary::write(hir, &opts.input.display().to_string());
     }
-    sess.stop_if_errors()?;
+    super::all_std::settled(sess)?;
     hir.ok_or_else(|| BuildError::Ice("sema returned no program but reported no errors".into()))
 }

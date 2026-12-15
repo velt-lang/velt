@@ -62,7 +62,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         (poll, drop, w)
     }
 
-    /// Box a heap-future form (see [`value_future`](Self::value_future)) with `velt_rt_fut_box`.
+    /// Box a heap-future form (see [`value_future`](Self::value_future)) with `schedBox`.
     pub(super) fn box_future(&mut self, (poll, drop, s): (FuncId, FuncId, Local)) -> Operand {
         let st = self.locals[s.0 as usize].ty;
         let (size, align) = self.cx.size_align(st);

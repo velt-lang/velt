@@ -1,0 +1,4 @@
+yields, all threads: read "line 1\n" in time: true
+yields, 1 thread: read "line 1\n" in time: true
+long, all threads: read "line 1\n" in time: true
+long, 1 thread: read "line 1\n" in time: true

@@ -2,6 +2,7 @@
 // through Win32 and Winsock, as libuv reads them for Node.
 
 import { Out } from "velt/ffi/out";
+import { Ptr } from "velt/ffi/ptr";
 import { wideText } from "velt/ffi/wide";
 import type { CpuInfo } from "./cpu_info";
 import { windowsCpus, windowsMemory, windowsUptime } from "./machine_win32";
@@ -9,9 +10,9 @@ import { windowsCpuUsage, windowsNames } from "./names_win32";
 import { windowsTmpdir } from "./tmpdir";
 import { startWinsock } from "./winsock_win32";
 
-declare c("c") function GetCurrentProcess(): usize;
+declare c("c") function GetCurrentProcess(): Ptr<void>;
 declare c("c") function GetProcessAffinityMask(
-  process: usize,
+  process: Ptr<void>,
   processMask: Out<usize>,
   systemMask: Out<usize>,
 ): i32;

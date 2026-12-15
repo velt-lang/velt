@@ -1,6 +1,6 @@
 //! Arrays `T[]` = `{ data: ptr, len: u64, cap: u64 }` with elements at `data + i * size(T)`
 //! (aggregate sizes are multiples of their alignment, so size is the stride). An empty array
-//! has a null buffer and `cap == 0`; buffers come from `velt_rt_alloc` and grow by amortized
+//! has a null buffer and `cap == 0`; buffers come from `velt_heap_alloc` and grow by amortized
 //! doubling (the shared `ArrayGrow` helper, starting at 4). A buffer has its element's
 //! alignment, and `LINE_ALIGN` when the element's size is a multiple of 64 bytes, so each element
 //! of such an array is whole cache lines ([`FnLower::stride`]). `cap == 0` with elements is a
@@ -19,7 +19,7 @@
 //! elements (fewer of larger ones, [`max_elems`]) and a byte size never wraps. It is checked where
 //! a length is chosen, off the hot paths: a capacity (`with_capacity`, in its test for an empty
 //! one), `reserve`'s growth, an array from native code (`adopt_array`), and doubling, where
-//! `velt_rt_realloc` refuses the buffer (so `ArrayGrow`, inlined into every `push`, stays as
+//! `velt_heap_realloc` refuses the buffer (so `ArrayGrow`, inlined into every `push`, stays as
 //! small as it was; zero-sized elements, which never reach it, are checked at the call).
 //! `alloc_elems` itself does not check: its other callers copy an array (a clone, a pattern's
 //! rest), whose length is within the limit already, or build a literal.

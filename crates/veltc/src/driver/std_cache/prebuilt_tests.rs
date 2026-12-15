@@ -51,6 +51,7 @@ fn an_object_gone_from_the_cache_by_the_link_is_still_linked() {
         files: vec![],
         tls: vec![],
         statics: vec![],
+        held: vec![],
     };
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
 
@@ -154,6 +155,7 @@ fn an_object_gone_before_the_check_is_a_miss() {
         files: vec![],
         tls: vec![],
         statics: vec![],
+        held: vec![],
     };
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
     assert!(!finder.linked(hook));
@@ -183,6 +185,7 @@ fn a_changed_std_file_is_a_miss_and_a_copy_of_the_same_is_not() {
             files,
             tls: vec![],
             statics: vec![],
+            held: vec![],
         };
         write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
         change(&std_file);
@@ -235,6 +238,7 @@ fn the_manifests_of_a_build_look_at_a_shared_std_file_once() {
             files: files.clone(),
             tls: vec![],
             statics: vec![],
+            held: vec![],
         };
         write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
     };
@@ -297,15 +301,17 @@ fn store_stand_in(
         files: vec![],
         tls,
         statics,
+        held: vec![],
     };
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
 }
 
 /// `velt dev`'s finder (`prebuilt_jit.rs`): a library the cache lacks is a miss for this check
 /// (it is linked in the background), one that can't be linked (here, not an object at all) says
-/// why, and a module that keeps thread-local values of the program's is in none; one that imports
-/// a process static is in it (`velt` defines the word: `dev/process_statics.rs`). Each module
-/// left out is compiled in: never an error.
+/// why. A module that keeps thread-local values is in it (the library defines them, with both
+/// accessors of each), and so is one that imports a process static `velt` defines
+/// (`dev/process_statics.rs`); one importing another static is in none. Each module left out is
+/// compiled in: never an error.
 #[test]
 fn a_jit_finder_misses_what_its_library_cannot_hold() {
     let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
@@ -322,7 +328,7 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     assert_eq!(found.len(), 1);
     let objects: Vec<PathBuf> = found.iter().map(|(_, f)| f.object.clone()).collect();
     let cache = unlinkable.cache.unwrap();
-    let why = jit::link(&unlinkable.target, cache, &key, &objects).unwrap_err();
+    let why = jit::link(&unlinkable.target, cache, &key, &objects, &[]).unwrap_err();
     assert!(why.contains("linker"), "{why}");
     let why = unlinkable.library().err().unwrap_or_default();
     assert!(why.contains("being linked"), "{why}");
@@ -330,11 +336,18 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     let tmp = tempfile::tempdir().unwrap();
     let shared = jit(tmp.path());
     let tls = "velt_tls_get_11522480141130477179_64_0".to_string();
-    store_stand_in(&shared, tmp.path(), hook, (vec![tls], vec![]));
-    assert!(shared.cached(HOOKS[hook].module_entry).is_some());
-    let why = shared.qualifying().err().unwrap_or_default();
+    store_stand_in(&shared, tmp.path(), hook, (vec![tls.clone()], vec![]));
+    let (found, _) = shared.qualifying().unwrap();
+    assert_eq!(jit::thread_locals(&found), std::slice::from_ref(&tls));
+    let set = "velt_tls_set_11522480141130477179_64_0".to_string();
+    assert_eq!(jit::accessors(&[tls.clone(), set.clone()]), [tls, set]);
+    let tmp = tempfile::tempdir().unwrap();
+    let foreign = jit(tmp.path());
+    let other = "velt_process_not_velts".to_string();
+    store_stand_in(&foreign, tmp.path(), hook, (vec![], vec![other]));
+    let why = foreign.qualifying().err().unwrap_or_default();
     assert!(why.contains("none of their objects"), "{why}");
-    assert!(!shared.linked(hook));
+    assert!(!foreign.linked(hook));
     let tmp = tempfile::tempdir().unwrap();
     let hosted = jit(tmp.path());
     let epoch = "velt_process_str_epoch".to_string();

@@ -31,8 +31,9 @@ pub(crate) fn with_all_std(
 
 /// The scope of a check by units or of the oracle's whole-std mode ([`wanted`]): with std as a
 /// unit of its own kept on disk (`VELT_UNITS=2`, `VELT_UNITS_DISK`), the program and the std
-/// it reaches, the rest of std as stubs ([`add_stubs`]) that std's unit on disk serves;
-/// otherwise [`with_all_std`].
+/// it reaches, the rest of std as stubs ([`add_stubs`]) that std's unit on disk serves, or the
+/// whole-program check it came from when the disk keeps no unit and the check makes none
+/// ([`making`]); otherwise [`with_all_std`].
 pub(crate) fn for_units(
     mut scope: CheckScope,
     opts: &BuildOptions,
@@ -45,6 +46,15 @@ pub(crate) fn for_units(
         && std::env::var_os("VELT_STD_SUMMARY_EAGER").is_none();
     if !disk {
         return with_all_std(scope, opts);
+    }
+    // No unit on disk for any std (a cold check that makes none): the whole-program check from the
+    // start, without the load with stubs it would throw away ([`load`]), which loads std eagerly
+    // and costs more than the whole-program check's own load.
+    if !making() && !velt_sema::units_kept_any() {
+        eprintln!("velt-units: no std unit on disk for these std sources: checked whole-program");
+        let mut whole = scope.clone();
+        whole.whole = None;
+        return Ok(whole);
     }
     scope.eager_std = true;
     scope.units = true;
@@ -113,11 +123,12 @@ pub(crate) fn load(
         .map_err(BuildError::Failed)?;
     sess.stubbed = scope.std_stubs && add_stubs(sess, scope, &mut loaded)?;
     velt_sema::set_program_load(None);
-    sess.units_unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
-    if sess.units_unserved {
+    let unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
+    sess.units_unserved = unserved.then_some(before.0);
+    if unserved {
         eprintln!("velt-units: no std unit on disk for these std sources: checked whole-program");
     }
-    if sess.stubbed || !scope.std_stubs || sess.units_unserved {
+    if sess.stubbed || !scope.std_stubs || unserved {
         return Ok(loaded);
     }
     // The load again with all of std resolves re-exports of std's modules that only std modules
@@ -132,11 +143,7 @@ pub(crate) fn load(
         .collect();
     velt_sema::set_program_load(Some(program_load));
     sess.diagnostics.truncate(before.0);
-    let mut sm = velt_common::SourceMap::new();
-    for (_, f) in sess.sm.files().take(before.1) {
-        sm.add(f.path.clone(), f.src.clone());
-    }
-    sess.sm = sm;
+    sess.sm.truncate(before.1);
     let all = with_all_std(scope.clone(), opts)?;
     let load = super::load_options(sess.generator_build, opts, &all);
     velt_loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
@@ -165,9 +172,8 @@ pub(crate) fn add_stubs(
     })?;
     // Each std file by the module it is the file of.
     let mut file_of: std::collections::HashMap<String, PathBuf> = Default::default();
-    for file in std_files(&std)? {
-        if let Ok(rel) = file.strip_prefix(&std) {
-            let rel = rel.to_string_lossy().replace('\\', "/");
+    for file in std_files_once(sess, &std)? {
+        if let Some(rel) = rel_below(&std, &file) {
             let path = format!("std/{}", velt_loader::module_path(&rel));
             file_of.entry(path).or_insert(file);
         }
@@ -185,12 +191,17 @@ pub(crate) fn add_stubs(
         let Some(file) = file_of.remove(&path) else {
             continue;
         };
-        // An unreadable file has no stub: std's unit then has a module the load lacks and is
-        // refused, and the check loads all of std, which reports the file.
-        let Ok(src) = loaded.state.read_std_unparsed(&file) else {
-            continue;
+        // Its text is read on its first use when std's snapshot holds it as it is on disk: most
+        // stubs' never are ([`settled`] reports a read that fails). An unreadable file has
+        // no stub: std's unit then has a module the load lacks and is refused, and the check
+        // loads all of std, which reports the file.
+        let id = match loaded.state.deferred_std_unparsed(&file) {
+            Some(read) => sess.sm.add_deferred(file, read),
+            None => match loaded.state.read_std_unparsed(&file) {
+                Ok(src) => sess.sm.add(file, src),
+                Err(_) => continue,
+            },
         };
-        let id = sess.sm.add(file, src);
         loaded.modules.push(velt_sema::SourceModule {
             path,
             is_std: true,
@@ -208,6 +219,74 @@ pub(crate) fn add_stubs(
         });
     }
     Ok(true)
+}
+
+/// Stop if the session has errors, after reading the texts of the files read on their first use
+/// ([`add_stubs`]) that its diagnostics point into, so they show where they are, and reporting
+/// each such read that failed, there or before (lowering's line tables): std edited during the
+/// build, whose text is then not the one checked.
+pub(super) fn settled(sess: &mut super::Session) -> Result<(), BuildError> {
+    let files = sess.sm.files().count();
+    for d in &sess.diagnostics {
+        for l in d.labels.iter().filter(|l| (l.span.file.0 as usize) < files) {
+            sess.sm.get(l.span.file).text();
+        }
+    }
+    for (file, why) in sess.sm.read_failures() {
+        let said = |d: &velt_common::Diagnostic| {
+            d.message == why && d.labels.first().is_some_and(|l| l.span.file == file)
+        };
+        if !sess.diagnostics.iter().any(said) {
+            let at = velt_common::Span::new(file, 0, 0);
+            sess.diagnostics
+                .push(velt_common::Diagnostic::error(why, at));
+        }
+    }
+    sess.stop_if_errors()
+}
+
+/// The path of `file` below `root`, with `/` separators: the files [`std_files`] lists are
+/// `root` joined with their path, so their bytes start with `root`'s, which is told without
+/// `Path::strip_prefix`'s walk over the components of both (a thousand std files per check). A
+/// path not so written is compared by its components.
+fn rel_below(root: &Path, file: &Path) -> Option<String> {
+    let (r, f) = (
+        root.as_os_str().as_encoded_bytes(),
+        file.as_os_str().as_encoded_bytes(),
+    );
+    let rest = match f.strip_prefix(r) {
+        Some(rest) if r.ends_with(b"/") || r.ends_with(b"\\") => Some(rest),
+        Some([b'/' | b'\\', rest @ ..]) => Some(rest),
+        _ => None,
+    };
+    // Only a path written plainly: no empty or `.` component, which components drop.
+    let plain = |rest: &[u8]| {
+        let sep = |b: u8| b == b'/' || b == b'\\';
+        !rest.is_empty()
+            && !sep(rest[0])
+            && rest[0] != b'.'
+            && !(rest.windows(2)).any(|w| sep(w[0]) && (sep(w[1]) || w[1] == b'.'))
+    };
+    match rest.filter(|rest| plain(rest)) {
+        Some(rest) => Some(String::from_utf8_lossy(rest).replace('\\', "/")),
+        None => (file.strip_prefix(root).ok()).map(|rel| rel.to_string_lossy().replace('\\', "/")),
+    }
+}
+
+/// [`std_files`] of `std`, listed once per session: a check by units reads the list for its
+/// key and for its stubs.
+pub(crate) fn std_files_once(
+    sess: &mut super::Session,
+    std: &Path,
+) -> Result<Vec<PathBuf>, BuildError> {
+    if let Some((root, files)) = &sess.std_file_list {
+        if root == std {
+            return Ok(files.clone());
+        }
+    }
+    let files = std_files(std)?;
+    sess.std_file_list = Some((std.to_path_buf(), files.clone()));
+    Ok(files)
 }
 
 /// Every file of the standard library at `std` (its tests and its import map aside), sorted.
@@ -251,4 +330,34 @@ pub(crate) fn unselected_variants(
 
 pub(crate) fn file_key(f: &Path) -> PathBuf {
     std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rel_below;
+    use std::path::Path;
+
+    #[test]
+    fn rel_below_gives_what_strip_prefix_gives() {
+        let root = Path::new("/home/u/velt/std");
+        let cases = [
+            ("/home/u/velt/std/net/pair.velt", Some("net/pair.velt")),
+            ("/home/u/velt/std/a.velt", Some("a.velt")),
+            ("/home/u/velt/stdx/a.velt", None),
+            ("/home/u/velt/other/a.velt", None),
+            ("/home/u/velt/std//net/./pair.velt", Some("net/./pair.velt")),
+        ];
+        for (file, want) in cases {
+            let file = Path::new(file);
+            let by_components = file
+                .strip_prefix(root)
+                .ok()
+                .map(|r| r.to_string_lossy().replace('\\', "/"));
+            assert_eq!(rel_below(root, file).as_deref(), want, "{file:?}");
+            assert_eq!(rel_below(root, file), by_components, "{file:?}");
+        }
+        let trailing = Path::new("/home/u/velt/std/");
+        let file = Path::new("/home/u/velt/std/net/pair.velt");
+        assert_eq!(rel_below(trailing, file).as_deref(), Some("net/pair.velt"));
+    }
 }

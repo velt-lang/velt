@@ -40,11 +40,7 @@ pub(super) fn check_recovering_loaded(
             return Ok((loaded, checked));
         }
         sess.diagnostics.truncate(diags_before);
-        let mut sm = velt_common::SourceMap::new();
-        for (_, f) in sess.sm.files().take(files_before) {
-            sm.add(f.path.clone(), f.src.clone());
-        }
-        sess.sm = sm;
+        sess.sm.truncate(files_before);
         scope.to_mut().preload.extend(fresh);
     }
 }
@@ -62,16 +58,12 @@ fn check_recovering_once(
     let diags_before = sess.diagnostics.len();
     let files_before = sess.sm.files().count();
     let mut loaded = load_modules(sess, opts, scope)?;
-    if (sess.stubbed || sess.units_unserved) && sess.has_errors() {
+    if (sess.stubbed || sess.units_unserved.is_some()) && sess.has_errors() {
         // The check past syntax errors checks std from its modules, not stubs: loaded again for
         // the check std's unit can't serve (`all_std::unserved`), its syntax errors reported once.
-        sess.units_unserved = false;
+        sess.units_unserved = None;
         sess.diagnostics.truncate(diags_before);
-        let mut sm = velt_common::SourceMap::new();
-        for (_, f) in sess.sm.files().take(files_before) {
-            sm.add(f.path.clone(), f.src.clone());
-        }
-        sess.sm = sm;
+        sess.sm.truncate(files_before);
         let instead = super::all_std::unserved(scope, opts)?;
         return check_recovering_once(sess, opts, &instead);
     }
@@ -91,7 +83,7 @@ fn check_recovering_once(
     // Owned: the std modules the check demands are added to the source map meanwhile.
     let sources: Vec<(usize, String)> = (loaded.modules.iter().enumerate())
         .filter(|(_, m)| broken.contains(&m.file))
-        .map(|(i, m)| (i, sess.sm.get(m.file).src.clone()))
+        .map(|(i, m)| (i, sess.sm.get(m.file).text().to_string()))
         .collect();
     let recovered: Vec<(usize, &str)> = sources.iter().map(|(i, s)| (*i, s.as_str())).collect();
     let sema_opts = velt_sema::CheckOptions {
@@ -99,10 +91,10 @@ fn check_recovering_once(
         eager_std: scope.eager_std,
         units: scope.units,
         std_key: None,
-        native_executor: super::native_executor(opts),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
         std_stubs: false,
+        check_only: scope.check_only,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
     // (`sema_stage`): the load left them to the check (#3150).

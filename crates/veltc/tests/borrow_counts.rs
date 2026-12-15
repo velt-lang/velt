@@ -105,7 +105,7 @@ fn a_local_reading_a_field_array_keeps_no_count() {
     let sum = function(&vir, "ReaderM3sum(");
     // No count word (8 bytes before the array) is touched, and nothing is freed.
     assert!(
-        !sum.contains("-8_i64") && !sum.contains("velt_rt_free"),
+        !sum.contains("-8_i64") && !sum.contains("velt_heap_free"),
         "{sum}"
     );
 }

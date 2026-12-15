@@ -5,7 +5,7 @@
 use velt_common::{Diagnostic, Span};
 
 use crate::body::FnCx;
-use crate::hir::{self, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     pub fn report_mismatch(&mut self, expected: TyId, found: &hir::Expr) {
@@ -15,6 +15,7 @@ impl FnCx<'_, '_> {
         self.cx.seed_reject(found.ty, expected);
         self.cx.seed_reject_fn(found.ty, expected);
         self.cx.seed_promise_site(found.ty, expected);
+        self.cx.seed_source_sites(found.ty, expected);
         // A function value whose errors take a `ReferenceError` of a `const` read before its
         // declaration: checked again with those reads stopping the program instead
         // (`throws::tdz_stops`), which drops this report when that was the cause. Not when the
@@ -115,7 +116,13 @@ impl FnCx<'_, '_> {
             self.cx.ty.nothing_of(expected),
         ) {
             if !have.within(want) {
-                let (x, y) = (have.word(), want.word());
+                // The nothing `want` lacks: on a `T | null | undefined` the other one.
+                let missing = match (have, want) {
+                    (Nothing::Both, Nothing::Null) => Nothing::Undefined,
+                    (Nothing::Both, Nothing::Undefined) => Nothing::Null,
+                    (h, _) => h,
+                };
+                let (x, y) = (missing.word(), want.word());
                 self.cx.error(
                     Diagnostic::error(
                         format!("type `{f}` is not assignable to type `{e}` (TypeScript's TS2322)"),
@@ -130,6 +137,11 @@ impl FnCx<'_, '_> {
         }
         let mut d = Diagnostic::error("mismatched types", found.span)
             .with_note(format!("expected {e}, found {f}"));
+        // What their functions throw, which a function type written without `throws` doesn't
+        // print (both types may print alike).
+        if let Some(note) = self.error_sets_note(found.ty, expected) {
+            d = d.with_note(note);
+        }
         if self.cx.ty.is_float(expected) && matches!(found.kind, H::Lit(hir::Lit::Int(_))) {
             d = d.with_note(
                 "integer literals are not floats; write it with a decimal point, e.g. `1.0`",
@@ -265,6 +277,21 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` an anonymous object type (`{ v: number }`, a generic alias's instance)?
+    /// For a value of type `from` refused as a `to`: the first place where a function in them
+    /// throws (or its promise rejects with) other errors, with both sets.
+    fn error_sets_note(&mut self, from: TyId, to: TyId) -> Option<String> {
+        let (f, have, want) = self.cx.error_set_differences(from, to).into_iter().next()?;
+        let show = |t: Option<TyId>| match t {
+            Some(t) => format!("throws `{}`", self.cx.display(t)),
+            None => "throws nothing".to_string(),
+        };
+        let (have, want) = (show(have), show(want));
+        let ft = self.cx.display(f);
+        Some(format!(
+            "they differ in what a function in them throws: the `{ft}` found {have}, the one expected {want} (a function type written without `throws` throws what is stored into it)"
+        ))
+    }
+
     fn is_anon(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
             if self.cx.adt(*d).is_some_and(|a| a.kind == crate::hir::AdtKind::Anon))
