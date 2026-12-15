@@ -614,6 +614,78 @@ export function each(n: i32, each: (i: i32) => void): void {
   calls run on C's thread.
 - `NativeCallback` and `CallbackContext` are raw native API, as `Ptr` is.
 
+### Native objects: `NativeHandle<T>`
+
+```ts
+const db = new NativeHandle<sqlite3>(raw, (p) => {
+  // SAFETY: `raw` came from `sqlite3_open_v2`; the handle runs its release once.
+  unsafe { sqlite3_close_v2(p) };
+});
+// SAFETY: `db` is an open connection while the handle holds it.
+unsafe { sqlite3_exec(db, sql, null, null, null) };
+db.dispose();
+```
+
+A class that holds a bare `Ptr` and frees it in `[Symbol.dispose]()` can free the object under
+a call still using it (a callback that disposes during the call, an async call on a pool
+thread). `NativeHandle<T>` (velt/ffi, after .NET's `SafeHandle`) holds the pointer and its
+release, and counts the calls in flight:
+
+- `new NativeHandle(ptr, release)` takes ownership; `release` runs **exactly once**, on the
+  thread of the last call in flight, so it reaches no module state.
+- **Passed where a C function takes `Ptr<T>`** (or `Ptr<T> | null`), the call enters the handle
+  once every argument is evaluated and leaves it after C returns (and after `errno` is read);
+  `handle.use(p => …)` (unsafe) lends the raw pointer to a closure the same way.
+- `dispose()` closes it: the release runs at once when no call is in flight, else at the end of
+  the last one. The handle's last reference going disposes it too. `dispose()` is the way to
+  close a handle that is still shared: its drop hook, `[Symbol.dispose]()`, runs when the last
+  reference goes, and a call of it on one of several references (or on `this`) closes nothing.
+- An object of a class extending `NativeHandle<T>` passes for `Ptr<T>` as the handle it is; a
+  call through a `CFunction` doesn't take a handle (a type error saying so), nor does an async C
+  function yet (#4977: its call runs on the library's threads after the statement).
+- Entering a closed handle throws **`HandleClosed`**, a catchable error that the call may throw
+  (a call given several handles leaves those it entered first), never a use of the freed object.
+- **How it compiles**: sema lets the argument stay a `NativeHandle<T>` where it would otherwise
+  be a type error (`body/expr/native_handle_args.rs`), and lowering enters and leaves its block
+  (`lower/c_handles.rs`, std/ffi/native_handle.velt: a state word with the count and the
+  closed, released and owned flags, the pointer and the release). A program that passes no
+  handle compiles as before.
+
+### Async calls: `declare c async`
+
+```ts
+declare c("llama") async function llama_decode(ctx: Ptr<llama_context>, batch: Ptr<llama_batch>): i32;
+
+// SAFETY: the context and batch outlive the call: this binding awaits it before freeing either.
+const status = await unsafe { llama_decode(this.#ctx, batch) };
+```
+
+A C function that blocks (hundreds of milliseconds of inference, a database's synchronous API)
+is declared `async`: it declares what C returns, and its calls return a promise of it, run on a
+thread of the library's own pool so the executor's threads never wait. Calls stay `unsafe`.
+
+- **What crosses** is what can be moved into a call that outlives the caller's statement:
+  numbers, `bool`, `Ptr<T>` (and `| null`), C structs by value and `CString`. What is borrowed
+  for a synchronous call is an error naming the parameter: `StrBytes` (`an async call takes a
+  CString`), arrays, `Out`, `Ref`, and C's `...`. So is `errno: true` (the pool thread's `errno`
+  is gone when the promise settles: the call returns its error). A `CString` is moved in, or
+  copied where the caller uses it again; the call drops it on the pool's thread when C is done.
+- **One pool per library** (std/ffi/native_pool.velt), apart from the executor's blocking pool,
+  so a library's long calls never hold up file I/O: at most `VELT_NATIVE_THREADS_<LIB>` threads
+  (the library's name in capitals, other characters `_`; unset, 0 or not a number: the cores
+  this process may use). Threads start on demand and end after 10 s idle; calls past the limit
+  wait in order, and no thread starts past it.
+- **Like a request of Node's thread pool**: a queued or running call keeps the process alive,
+  and a started call runs to its end when nothing awaits it any more (a `Promise.race` loser, a
+  `timeout`), its result dropped. A call whose task the runtime drops while it waits in the queue
+  leaves the queue unrun, dropping what it holds.
+- **How it compiles**: sema writes the declaration as two (`collect/c_async.rs`): the C import,
+  synchronous, under a name no source can spell, and `unsafe function f(a: A): Promise<R> {
+  return nativeCall("lib", () => <import>(a)); }`, where `nativeCall` (std/ffi/native_call.velt)
+  queues the closure on the pool and returns the promise its result settles; the parser imports
+  it into a module that declares an async C function. Nothing else changes for a program without
+  one.
+
 ### Exported functions: `@export("c_name")`
 
 A top-level Velt function that C calls by name or through its address (the Velt scheduler's
@@ -692,6 +764,72 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   export nothing references.
 - **WebAssembly**: using the decorator is an error there.
 
+### Buffers C keeps: `PinnedBuffer<T>` and leases
+
+```ts
+declare c("llama") function llama_decode_into(
+  ctx: Ptr<llama_context>, batch: Ptr<llama_batch>, logits: Lease<f32>): i32;
+
+const logits = new PinnedBuffer<f32>(vocab);
+// SAFETY: llama writes `logits` only during this call.
+unsafe { llama_decode_into(ctx, batch, logits.lend()) };
+const top = argmax(logits.view);
+```
+
+A `PinnedBuffer<T>` (velt/ffi, `std/ffi/pinned_buffer.velt`) is `length` elements of `T` (a
+number type, `bool` or a C struct) in a block outside the counted heap (`rawAlloc`), which never
+moves or grows and starts zeroed. Its header holds two atomic counts (`pinned_block.velt`): the
+block's holders (the buffer, each `PinnedView` and each owned lease), the last of which frees it,
+and the leases out; and the block's home thread. A buffer or view is an ordinary object a task
+may move to another thread while the block stays shared, so Velt code touching the elements on
+another thread than the home stops the program, unless the buffer is the block's only holder
+with no lease out (it moved there alone), and then that thread becomes the home. A view a caught
+panic unwound past on Windows stays counted (no cleanup pads there, [unwinding](unwinding.md),
+#2979), so its buffer keeps that home. A view keeps
+the elements alive after its buffer is disposed. Velt reads and writes the elements through `view` (`view[i]`,
+`view[i] = x`, `fill`, `toArray`, `for...of`); C gets their address only through a lease:
+
+| Lease | Made by | C type | Checked |
+|---|---|---|---|
+| `Lease<T>` for a call | `buf.lend()` (unsafe) | `T *` | compile time: a mutable borrow of `buf` |
+| `ReadonlyLease<T>` for a call | `buf.lendReadonly()` (unsafe) | `const T *` (a `T *` without `const` too) | compile time: a shared borrow of `buf` |
+| owned | `lendOwned(buf)` (unsafe), kept in a field | `owned.lease` is a `Lease<T>` | compile time (the buffer moves into it) and run time (the leases out) |
+
+`Lease<T>` and `ReadonlyLease<T>` are `@repr("transparent")` structs of the elements' `Ptr<T>`,
+so a lease crosses as the pointer and costs nothing; the header check takes a `Lease<T>` only
+for a non-const `T *` (`C only reads the elements: declare it ReadonlyLease<T>`).
+
+The borrows are sema's `ownership/leases.rs`, after every body is checked:
+
+- A lease passed straight to a call borrows the buffer for that call; one bound to a `const`
+  until the variable's last use, or to the end of a loop the variable is declared outside of and
+  used in. A use of the buffer meanwhile is an error (`` `logits` is lent to native code until
+  `lease` ends; it can't be read here ``), and so is a use of what holds it (`this` of
+  `this.#logits`, which a method could read the buffer through); a shared borrow allows other
+  `lendReadonly()`s.
+- A lease from `lend()` (or an owned lease's `lease`) lives only for calls: it may be passed to
+  C functions, and to Velt functions that are neither async nor generators whose parameter is a
+  `Lease<T>` or `ReadonlyLease<T>` (their bodies are checked the same way, and they return before
+  the call does), and bound to a `const`; that variable, or a parameter of a lease type, may only
+  be passed on the same way. A generic parameter, a function value's or a dynamically dispatched
+  method's can't take one, and returning, storing or capturing one is an error. A lease of a
+  temporary buffer (`make().lend()`) may be passed to a call but not bound, since the buffer is
+  dropped at the end of the statement.
+- An owned lease's `lease` bound to a `const` borrows the owned lease as `lendReadonly()` does
+  the buffer: `end()` or any other use of it while the variable lives is an error.
+- `lendOwned(buf)` takes the buffer: a use of `buf` (or a part of it) after it, until `buf` is
+  assigned again, is an error. At run time the buffer is empty (a use through another reference
+  stops the program) and a view made before stops the program when touched while the lease is
+  out; `end()` gives the buffer back, and `end()` twice or `lease` after `end()` stops the
+  program. An owned lease dropped without `end()` lets go of the elements.
+
+Places are read as written (a variable and its fields), so a second name for the buffer is not
+followed: the run-time checks and the `SAFETY` comment of the `unsafe` block that lends cover
+those. `lendOwned` of a second name while a `lend()` lease of the same buffer lives is
+undefined: such leases cost nothing at run time, so nothing counts them, and the owned lease's
+`end()` may let the block go while the first lease is still passed to C. The pass runs only when the program has loaded `PinnedBuffer`, and looks at a function's
+calls once before walking it.
+
 ### Checking declarations against C headers
 
 Every declaration of a library that has headers is checked against them, so a wrong `int` for
@@ -746,13 +884,15 @@ native: {
   remembered check's key and of `c-headers.json`'s digests.
 - **A mismatch is a build error** naming the declaration and the header line.
 - **Remembered**: a check that passed is kept in `$VELT_HOME/cache/headers/`, keyed by zig's
-  version, the target, the headers' names, the library's `defines` and the declarations, with a
+  version, the target, the headers' names, the library's `defines` and `includes` and the
+  declarations, with a
   digest of every file the parse read, so clang runs again only when one changes. The package's
   files among them are build-stamp inputs, so a changed header rebuilds the program.
 - **Installs check what was checked.** `velt native headers` checks a package on every target
   with C headers (macOS, Linux gnu and musl, Windows; x86_64 and aarch64) and writes
   `c-headers.json` at the package root: per target and library, a digest of each declaration, of
-  each of the package's own headers the parse read, and of the library's `defines`, plus the
+  each of the package's own headers the parse read, and of the library's `defines` (with its
+  `includes`, when it has any), plus the
   values of its `declare c const`s. `velt publish` runs it for a package with `native.c`; git
   packages commit the file. A fetched package's declarations must be in the record for the
   build's target, and each recorded header it ships must have its digest. Users never run clang.
@@ -808,13 +948,16 @@ Every library is a logical name in `native.c`, with one source per target:
   `velt dev` opens them (`dlopen` with `RTLD_GLOBAL`, `LoadLibraryA`). The bundled linker's kits
   have only the platform's own libraries, so another system library links with the system
   linker.
-- **`sources`**: `.c` files under `native/` with optional `defines`, built by `velt native build`
+- **`sources`**: `.c` files under `native/` with optional `defines` and `includes` (directories
+  under `native/` searched for `#include <...>` after the package root, for vendored sources
+  written for an include path: `-Inative/glfw/include`), built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
   package root with relative paths and `SOURCE_DATE_EPOCH=0`, so two builds in other directories
   give the same bytes. A source may read only `native/` and zig's own headers; anything else is
   refused, since the package would not ship it. A bundle is reused while a hash of its inputs
-  (zig's version, flags, target, package, sources, defines and every file under `native/`) is
+  (zig's version, flags, target, package, sources, defines, includes and every file under
+  `native/`) is
   unchanged. Libraries are built when a program links or loads them
   (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
   `targets` entry, and installs fetch and verify the bundles
@@ -887,6 +1030,9 @@ classes, templates) is a non-goal.
   cost nothing beyond passing an address; an `Out<T>` is a slot the call writes. A pointer is
   one word in a register, with no conversion.
 - `errno: true` adds a call to the C library's `errno` accessor and a store after each call.
+- An async call allocates its closure, a queue node and a hand-off, takes the pool's spin lock
+  twice and wakes a pool thread and then the waiting task, for calls that block far longer. A
+  program without async C functions has none of it.
 - A `declare c const` is a constant compiled in; a C variable is a load or store per use.
 - At compile time, the header check runs clang once per library and target when its inputs
   change (about 0.2 s per library), and is remembered otherwise; installs compare digests only.
@@ -916,6 +1062,9 @@ error: parameter 4 of C function `sqlite3_bind_text` is `int` in sqlite3.h:…, 
 error: C function `abs` has two signatures: …
 error: `sqlite3` has no library on wasm32-wasip1: only the C library `c` (wasi-libc) is
        linked there
+error: `logits` is lent to native code until `lease` ends; it can't be read here
+error: `lease` from `lend()` can only be passed to calls
+error: `buf` was lent to native code by `lendOwned`; it can't be used after
 ```
 
 ## Alternatives considered
@@ -969,20 +1118,15 @@ must not depend on code elsewhere.
 - **C arrays in C structs** become fields once Velt has fixed-size arrays.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
-- **`NativeHandle<T>`**, after .NET's `SafeHandle`: a native object's pointer with its release,
-  which runs exactly once. It counts calls in flight: passing it for a `Ptr<T>` parameter takes
-  a reference for the call, `dispose()` marks it closed, the release runs when the last call
-  ends, and using a closed handle throws `HandleClosed`, never a use-after-free.
 - **A ring that keeps only the latest call.**
-- **`PinnedBuffer<T>` and leases**: memory outside the counted heap that never moves, lent to
-  native code past one call. A lease for a synchronous call is a borrow the ownership checker
-  sees; one moved into an async call keeps the memory until C is done, whatever happens to the
-  task.
-- **`declare c async`**, cancellation-safe by one rule: what C keeps is moved into the call and
-  released when C is done. A blocking call runs on the library's own thread pool (sized in the
-  manifest, overridable by the root and at run time). A non-blocking call takes a
-  `Completion<R>` that native code completes once from any thread through a small public C
-  header, `velt.h` (`velt_complete`, `velt_fail`, `velt_cancelled`, `velt_alloc`).
+- **Leases moved into an async call** (`PinnedBuffer<T>`, above): the lease's count keeps the
+  memory until C is done, whatever happens to the task; `view` stops the program while the
+  block is lent, and `await buf.returned()` waits for it.
+- **More of `declare c async`**: a pool's size in the package's manifest (`threads`) and the
+  root's (`nativeThreads: { lib: n }`); `NativeHandle` and lease arguments moved into the call;
+  and non-blocking calls, which take a `Completion<R>` that native code completes once from any
+  thread through a small public C header, `velt.h` (`velt_complete`, `velt_fail`,
+  `velt_cancelled`, `velt_alloc`).
 - **Rust crates through `declare c`**: a `crate` library kind, built with cargo, exporting
   `extern "C"` functions checked against a header generated from the crate, called like any C
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and

@@ -1,0 +1,41 @@
+// A union told apart by literal fields where another conversion of an `any` converts it: a
+// field of an object type, a member's field, an array's elements (velt_vir
+// `any_unbox_slow/union_literal_fields.rs`). They were a `TypeError` on valid data.
+type X = { readonly t: "x"; readonly n: number };
+type Y = { readonly t: "y"; readonly s: string };
+type Holder = { readonly inner: X | Y };
+type Outer =
+  | { readonly kind: "one"; readonly inner: X | Y }
+  | { readonly kind: "two"; readonly items: (X | Y)[] };
+
+function held(v: any): Holder {
+  return v as Holder;
+}
+
+function seam(v: any): Outer {
+  return v as Outer;
+}
+
+function show(i: X | Y): string {
+  return i.t === "x" ? `x${i.n}` : `y${i.s}`;
+}
+
+function pick(v: any): X | Y | string {
+  return v as X | Y | string;
+}
+
+function main(): void {
+  const iy: any = { t: "y", s: "q" };
+  const h = held({ inner: iy } as any);
+  console.log("held", h.inner.t === "y" ? h.inner.s : h.inner.n);
+  const ix: any = { t: "x", n: 4 };
+  const items: any = [ix, iy];
+  const ra: any = { kind: "one", inner: iy };
+  const rb: any = { kind: "two", items: items };
+  for (const o of [seam(ra), seam(rb)]) {
+    console.log(o.kind === "one" ? show(o.inner) : o.items.map(show).join(","));
+  }
+  console.log(pick("plain"));
+}
+
+main();

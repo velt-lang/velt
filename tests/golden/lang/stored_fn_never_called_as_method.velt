@@ -1,0 +1,59 @@
+// A function from a variable stored in an object literal of an object type, while a class has a
+// method of the same type that reads `this` (sigx's `di/factory.ts`: `{ instance, dispose,
+// customDispose }`). The property is only ever called as a function, after a destructuring or
+// a read into a variable, where Node passes no `this` either: it was refused ("it has the type
+// of method `text`, which may use `this`"). The same for a property named as a class's method that
+// reads `this` (`who`), which the program calls only on the class itself (`a.who()`).
+class Label {
+  name = "k";
+  text(): string {
+    return "label " + this.name;
+  }
+}
+
+class A {
+  tag = "A";
+  who(): string {
+    return "who:" + this.tag;
+  }
+}
+
+type Made = { n: number; custom: (() => string) | null };
+type Tagged = { tag: string; who: () => string };
+
+function tagged(pick: boolean): Tagged {
+  let who = (): string => "lit";
+  if (pick) {
+    who = (): string => "picked";
+  }
+  return { tag: "O", who };
+}
+
+function make(over: boolean): Made {
+  let custom: (() => string) | null = null;
+  const set = (f: () => string): void => {
+    custom = f;
+  };
+  if (over) {
+    set(() => "custom " + over);
+  }
+  return { n: 1, custom };
+}
+
+function main(): void {
+  console.log(new Label().text());
+  const { n, custom } = make(true);
+  if (custom) {
+    console.log(custom(), n);
+  }
+  const m = make(false);
+  const c = m.custom;
+  console.log(m.custom === null, c === null);
+  const again = make(true).custom;
+  console.log(again === null ? "none" : again());
+  const a = new A();
+  const { tag, who } = tagged(true);
+  console.log(a.who(), tag, who(), tagged(false).tag);
+}
+
+main();

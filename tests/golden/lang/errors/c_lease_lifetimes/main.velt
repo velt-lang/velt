@@ -1,0 +1,83 @@
+// A lease must not outlive its buffer (#2187 step 6): a lease of a temporary buffer can't be
+// bound to a `const`; a lease can only be passed to C functions and to Velt functions (neither
+// async nor generators) whose parameter is a lease, so it can't leave through a generic
+// function's result or across an `await`; and an owned lease's `lease` bound to a `const` keeps
+// the owned lease from ending while it lives.
+import { Lease, PinnedBuffer, lendOwned } from "velt/ffi";
+
+declare c("c") function memset(p: Lease<u8>, c: i32, n: usize): Ptr<u8>;
+
+import { Ptr } from "velt/ffi";
+
+function make(n: number): PinnedBuffer<u8> {
+  return new PinnedBuffer<u8>(n);
+}
+
+function keep<T>(x: T): T {
+  return x;
+}
+
+function fill(l: Lease<u8>): void {
+  // SAFETY: memset writes during the call only.
+  unsafe {
+    memset(l, 1, 4096);
+  }
+}
+
+async function later(l: Lease<u8>): Promise<void> {
+  await Promise.resolve(0);
+  // SAFETY: refused before it matters.
+  unsafe {
+    memset(l, 7, 4096);
+  }
+}
+
+function temporary(): void {
+  // SAFETY: refused: the buffer is gone at the end of this statement.
+  const l = unsafe { make(4096).lend() };
+  // SAFETY: as above.
+  unsafe {
+    memset(l, 7, 4096);
+  }
+  // Straight to the call: the temporary lives to the end of the statement.
+  // SAFETY: memset writes during the call only.
+  unsafe {
+    memset(make(4096).lend(), 7, 4096);
+  }
+}
+
+function generic(): Lease<u8> {
+  const buf = make(4096);
+  // SAFETY: refused: a generic function could keep it.
+  return keep(unsafe { buf.lend() });
+}
+
+function across(): Promise<void> {
+  const buf = make(4096);
+  // A Velt function taking a lease: allowed.
+  // SAFETY: as in `fill`.
+  fill(unsafe { buf.lend() });
+  // SAFETY: refused: an async function keeps it past this call.
+  return later(unsafe { buf.lend() });
+}
+
+function owned(): void {
+  // SAFETY: memset writes before `end()`.
+  const ol = unsafe { lendOwned(make(4096)) };
+  const l = ol.lease;
+  const back = ol.end();
+  // SAFETY: as above.
+  unsafe {
+    memset(l, 7, 4096);
+  }
+  console.log(back.length);
+  const kept = ol.lease;
+  console.log(kept);
+}
+
+async function main() {
+  temporary();
+  generic();
+  await across();
+  owned();
+}

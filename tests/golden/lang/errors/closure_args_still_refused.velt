@@ -1,0 +1,35 @@
+// What two closures given to one call still may not do with one captured variable (#4967):
+// reassign it, or change a value that isn't a class instance or an array (an object literal's
+// field). Changing the inside of a class instance or an array is allowed: the object is shared.
+class Bag {
+  items: i64[] = [];
+}
+
+type Point = { x: i64; y: i64 };
+
+function both(a: () => i64, b: () => i64): i64 {
+  return a() + b();
+}
+
+function main() {
+  let bag = new Bag();
+  console.log(
+    both(
+      () => bag.items.length,
+      () => {
+        bag = new Bag();
+        return 0;
+      },
+    ),
+  );
+  const p: Point = { x: 1, y: 2 };
+  console.log(
+    both(
+      () => p.x,
+      () => {
+        p.x += 1;
+        return p.x;
+      },
+    ),
+  );
+}

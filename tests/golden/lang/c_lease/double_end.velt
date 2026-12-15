@@ -1,0 +1,11 @@
+// An owned lease ended twice stops the program: the buffer was given back already.
+import { PinnedBuffer, lendOwned } from "velt/ffi";
+
+function main() {
+  // SAFETY: nothing uses the memory.
+  const lease = unsafe { lendOwned(new PinnedBuffer<u8>(4)) };
+  const buf = lease.end();
+  console.log(buf.length);
+  lease.end();
+  console.log("not reached");
+}

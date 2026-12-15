@@ -1,0 +1,113 @@
+// An `any` converted to a union of several interface or object types told apart by literal
+// fields (sigx's `AsyncState<T>`, whose errored member splits on `hasValue`; #924): each member
+// is tested by its literal fields read through the `any`, then converted to that member as
+// `x as M` converts it. A union allowed one such member before.
+interface Base {
+  refresh(): number;
+}
+interface Idle extends Base {
+  readonly state: "idle";
+  readonly hasValue: false;
+}
+interface Ready extends Base {
+  readonly state: "ready";
+  readonly value: number;
+  readonly hasValue: true;
+}
+interface Failed extends Base {
+  readonly state: "errored";
+  readonly error: string;
+  readonly hasValue: false;
+}
+interface Stale extends Base {
+  readonly state: "errored";
+  readonly error: string;
+  readonly value: number;
+  readonly hasValue: true;
+}
+type Cell = Idle | Ready | Failed | Stale;
+
+class IdleCell implements Idle {
+  readonly state: "idle" = "idle";
+  readonly hasValue: false = false;
+  refresh(): number {
+    return 1;
+  }
+}
+class ReadyCell implements Ready {
+  readonly state: "ready" = "ready";
+  readonly hasValue: true = true;
+  constructor(readonly value: number) {}
+  refresh(): number {
+    return 2;
+  }
+}
+class FailedCell implements Failed {
+  readonly state: "errored" = "errored";
+  readonly hasValue: false = false;
+  constructor(readonly error: string) {}
+  refresh(): number {
+    return 3;
+  }
+}
+class StaleCell implements Stale {
+  readonly state: "errored" = "errored";
+  readonly hasValue: true = true;
+  constructor(
+    readonly error: string,
+    readonly value: number,
+  ) {}
+  refresh(): number {
+    return 4;
+  }
+}
+
+function showCell(s: Cell): string {
+  if (s.state === "errored") {
+    return s.hasValue ? `stale ${s.error} ${s.value} ${s.refresh()}` : `failed ${s.error} ${s.refresh()}`;
+  }
+  return s.hasValue ? `${s.state} ${s.value} ${s.refresh()}` : `${s.state} ${s.refresh()}`;
+}
+
+function cellOf(engine: any): Cell {
+  return engine as Cell;
+}
+
+// Object types, one of them an intersection with a union (`Errored<T>`).
+type Presence<T> =
+  | { readonly value: T; readonly hasValue: true }
+  | { readonly value: null; readonly hasValue: false };
+type Waiting = { readonly state: "idle"; readonly hasValue: false };
+type Done<T> = { readonly state: "ready"; readonly value: T; readonly hasValue: true };
+type Errored<T> = { readonly state: "errored"; readonly error: string } & Presence<T>;
+type State<T> = Waiting | Done<T> | Errored<T>;
+
+function show(s: State<number>): string {
+  if (s.state === "errored") {
+    return s.hasValue ? `stale ${s.error} ${s.value}` : `failed ${s.error}`;
+  }
+  return s.hasValue ? `${s.state} ${s.value}` : s.state;
+}
+
+function stateOf(engine: any): State<number> {
+  return engine as State<number>;
+}
+
+function main(): void {
+  const cells: any[] = [new IdleCell(), new ReadyCell(7), new FailedCell("boom"), new StaleCell("late", 5)];
+  for (const c of cells) {
+    console.log(showCell(cellOf(c)));
+  }
+  const waiting: Waiting = { state: "idle", hasValue: false };
+  const done: Done<number> = { state: "ready", value: 7, hasValue: true };
+  const failed: Errored<number> = { state: "errored", error: "boom", value: null, hasValue: false };
+  const stale: Errored<number> = { state: "errored", error: "late", value: 5, hasValue: true };
+  const states: any[] = [waiting, done, failed, stale];
+  for (const s of states) {
+    console.log(show(stateOf(s)));
+  }
+  // An object of another type, with the member's literal values.
+  console.log(show(stateOf({ state: "ready", value: 3, hasValue: true })));
+}
+
+main();

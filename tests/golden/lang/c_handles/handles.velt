@@ -1,0 +1,63 @@
+// check: no leaks
+// `NativeHandle<T>` (#2187 step 6): a native object's pointer with its release, which runs
+// exactly once. The handle is passed where a C function takes a `Ptr<T>`, and `use` lends the
+// pointer to a closure; once disposed, both throw `HandleClosed`, a catchable error, and never
+// reach the freed object. A handle nobody disposes is released when its last reference goes.
+import { HandleClosed, NativeHandle, Ptr } from "velt/ffi";
+
+declare c("c") function malloc(n: usize): Ptr<u8> | null;
+declare c("c") function free(p: Ptr<u8>): void;
+declare c("c") function memset(p: Ptr<u8>, c: i32, n: usize): Ptr<u8>;
+declare c("c") function strlen(p: Ptr<u8>): usize;
+
+/** A block of `n` bytes from C's allocator, freed by its handle's release. */
+function block(name: string, n: usize): NativeHandle<u8> {
+  // SAFETY: a fresh block, whose only owner is the handle made below.
+  const p = unsafe { malloc(n) }!;
+  return new NativeHandle<u8>(p, (q) => {
+    // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
+    unsafe {
+      free(q);
+    }
+    console.log(`released ${name}`);
+  });
+}
+
+/** A text of `n` letters in the handle's block: its length, as C measures it. */
+function fill(h: NativeHandle<u8>, n: usize): usize throws HandleClosed {
+  // SAFETY: the block has room for `n` letters and the NUL `memset` leaves after the first call.
+  unsafe {
+    memset(h, 0, n + 1);
+    memset(h, 65, n);
+    return strlen(h);
+  }
+}
+
+function main() {
+  const h = block("a", 16);
+  console.log(fill(h, 5), h.closed);
+  // SAFETY: the closure reads the block's first byte and keeps nothing.
+  const first = unsafe { h.use((p) => Ptr.read(p, 0)) };
+  console.log(first);
+  h.dispose();
+  h.dispose();
+  console.log(h.closed);
+  try {
+    fill(h, 3);
+  } catch (e) {
+    console.log(e instanceof HandleClosed, e.message);
+  }
+  try {
+    // SAFETY: as above.
+    unsafe {
+      h.use((p) => Ptr.read(p, 0));
+    }
+  } catch (e) {
+    console.log(e instanceof HandleClosed);
+  }
+  {
+    const b = block("b", 8);
+    console.log(fill(b, 2));
+  }
+  console.log("end");
+}

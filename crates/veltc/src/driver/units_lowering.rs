@@ -41,11 +41,7 @@ pub(super) fn whole_again(
     why: &str,
 ) -> Result<velt_vir::vir::Program, BuildError> {
     eprintln!("velt-units: built whole-program: {why}");
-    let mut sm = velt_common::SourceMap::new();
-    for (_, f) in sess.sm.files().take(before.0) {
-        sm.add(f.path.clone(), f.src.clone());
-    }
-    sess.sm = sm;
+    sess.sm.truncate(before.0);
     sess.diagnostics.truncate(before.1);
     sess.stubbed = false;
     sess.pending_kept = None;

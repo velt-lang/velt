@@ -1,0 +1,19 @@
+// A view made before the buffer was lent with `lendOwned` stops the program when touched while
+// the lease is out (C may be writing the elements), and works again once `end()` gave it back.
+import { PinnedBuffer, lendOwned } from "velt/ffi";
+
+function main() {
+  const buf = new PinnedBuffer<u8>(4);
+  const view = buf.view;
+  view[0] = 1;
+  // SAFETY: nothing uses the memory.
+  const lease = unsafe { lendOwned(buf) };
+  console.log(lease.ended);
+  const back = lease.end();
+  console.log(view[0], back.view[0]);
+  // SAFETY: as above.
+  const again = unsafe { lendOwned(back) };
+  console.log(again.ended);
+  view[1] = 2;
+  console.log("not reached");
+}

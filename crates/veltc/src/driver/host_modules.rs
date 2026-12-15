@@ -36,7 +36,7 @@ pub(super) fn check_build(
         &host.package,
     );
     sess.diagnostics.extend(diags);
-    sess.stop_if_errors()
+    super::all_std::settled(sess)
 }
 
 /// Diagnostics for the host modules `program` imports that a build for host package `host` has no

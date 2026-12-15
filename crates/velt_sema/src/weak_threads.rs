@@ -51,6 +51,16 @@ struct Found<'a, 'm> {
     needs: Vec<(TyId, Need)>,
     /// Closure literals passed to another task, captures checked after the walk.
     task_fns: Vec<(DefId, Span)>,
+    /// Where a closure whose captures `task_fns` lists is passed to another task: the value
+    /// crossing there is that closure (`unshared_locks`).
+    known: Vec<Span>,
+    /// Locals passed to another task, and where: a local bound once to a closure is that
+    /// closure (`closure_locals`).
+    local_fns: Vec<(LocalId, Span)>,
+    /// Locals declared with a closure literal.
+    closure_locals: FxHashMap<LocalId, DefId>,
+    /// Locals assigned after their declaration.
+    assigned: FxHashSet<LocalId>,
     /// Closure literals passed to `with`, captures checked after the walk.
     lock_fns: Vec<DefId>,
     /// Closure literals given to `shared(...)` or as a lock's value, which several tasks may
@@ -74,8 +84,15 @@ impl Found<'_, '_> {
         crate::body::expr::tasks::spawned_calls(p, &mut calls);
         for a in calls.into_iter().flatten() {
             self.needs.push((a.ty, Need::Cross(GenCopy::Task, a.span)));
-            if let E::Closure(n) = peel(a).kind {
-                self.task_fns.push((n, a.span));
+            self.cross_fn(a, a.span);
+        }
+        // The function a spawned call runs through a value (`spawn((async () => …)())`,
+        // `spawn(f())`): it runs on the other task with what it captures.
+        let mut callees = vec![];
+        spawned_callees(p, &mut callees);
+        for c in callees {
+            if !self.cross_fn(c, c.span) {
+                self.needs.push((c.ty, Need::Cross(GenCopy::Task, c.span)));
             }
         }
         if let E::Local(l, _) = &peel(p).kind {
@@ -83,8 +100,27 @@ impl Found<'_, '_> {
                 self.needs.push((t, Need::Cross(GenCopy::TaskPromise, at)));
                 if let Some(n) = closure {
                     self.task_fns.push((n, at));
+                    self.known.push(at);
                 }
             }
+        }
+    }
+
+    /// A value `a` passed to another task at `at`: a closure written there has its captures
+    /// cross (`task_fns`), and is known (`known`); a local is looked at after the walk
+    /// (`local_fns`). Is `a` a closure written there?
+    fn cross_fn(&mut self, a: &Expr, at: Span) -> bool {
+        match peel(a).kind {
+            E::Closure(n) => {
+                self.task_fns.push((n, at));
+                self.known.push(at);
+                true
+            }
+            E::Local(l, _) => {
+                self.local_fns.push((l, at));
+                false
+            }
+            _ => false,
         }
     }
 }
@@ -98,6 +134,9 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
         else {
             return;
         };
+        if let E::Closure(n) = peel(init).kind {
+            self.closure_locals.insert(*local, n);
+        }
         if !matches!(self.cx.ty.kind(init.ty), TyKind::Promise(..)) {
             return;
         }
@@ -118,6 +157,11 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
+            if let E::Local(l, _) = peel(place).kind {
+                self.assigned.insert(l);
+            }
+        }
         match &e.kind {
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::MutexWith | Intrinsic::LockRead),
@@ -190,8 +234,8 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
                         self.needs.push((*t, Need::Cross(GenCopy::Task, e.span)));
                     }
                 }
-                if let Some(E::Closure(n)) = args.get(1).map(|a| &peel(a).kind) {
-                    self.task_fns.push((*n, e.span));
+                if let Some(a) = args.get(1) {
+                    self.cross_fn(a, e.span);
                 }
             }
             E::Call {
@@ -241,8 +285,29 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
     }
 }
 
+/// The function values the calls `spawn(p)` starts call through, as `spawned_calls` finds the
+/// calls (a conditional's branches, a block's value).
+fn spawned_callees<'e>(p: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match &p.kind {
+        E::Call {
+            callee: Callee::Indirect(f),
+            ..
+        } => out.push(f),
+        E::If { then, els, .. } => {
+            spawned_callees(then, out);
+            spawned_callees(els, out);
+        }
+        E::Block(b) => {
+            if let Some(v) = &b.value {
+                spawned_callees(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `e` without the conversions, shares and transfers around it.
-fn peel(mut e: &Expr) -> &Expr {
+pub(crate) fn peel(mut e: &Expr) -> &Expr {
     loop {
         e = match &e.kind {
             E::WrapSome(x) | E::Upcast(x) | E::ToDyn { expr: x, .. } => x,
@@ -255,9 +320,12 @@ fn peel(mut e: &Expr) -> &Expr {
     }
 }
 
+/// A capture of a closure ([`captures`]).
+pub(crate) type Captured = (TyId, String, Span, bool);
+
 /// The captures of closure `n`: type, name, where the captured variable is declared, and whether
 /// it is a `weak` variable (whose slot belongs to this task's weak core, whatever its type).
-pub(crate) fn captures(cx: &Ctx, n: DefId) -> Vec<(TyId, String, Span, bool)> {
+pub(crate) fn captures(cx: &Ctx, n: DefId) -> Vec<Captured> {
     match &cx.defs[n.0 as usize] {
         Some(Def::Fn(f)) => f
             .captures
@@ -319,6 +387,9 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
         own.entry(d).or_default().push((t, Need::Cross(what, at)));
     }
     let (mut lock_fns, mut task_fns, mut async_fns) = (vec![], vec![], vec![]);
+    let mut known: FxHashSet<Span> = FxHashSet::default();
+    // Closures reached through a local bound to them, and where they cross (`known` too).
+    let mut local_task_fns: Vec<(DefId, Span)> = vec![];
     let mut shared_fns = vec![];
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
     // definition is read (reading decodes it).
@@ -334,6 +405,10 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
             std,
             needs: vec![],
             task_fns: vec![],
+            known: vec![],
+            local_fns: vec![],
+            closure_locals: FxHashMap::default(),
+            assigned: FxHashSet::default(),
             lock_fns: vec![],
             shared_fns: vec![],
             async_fns: vec![],
@@ -341,6 +416,20 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
             promises: FxHashMap::default(),
         };
         crate::visit_ref::block(&f.body.block, &mut found);
+        // A local passed to another task that is bound once to a closure and never assigned
+        // (a `const`, or a `let` with no assignment; not boxed, so no closure assigns it) is
+        // that closure.
+        for &(l, at) in &found.local_fns {
+            let local = &f.body.locals[l.0 as usize];
+            if let Some(&n) = found.closure_locals.get(&l) {
+                let once = !local.mutable || !found.assigned.contains(&l);
+                if once && !local.boxed {
+                    local_task_fns.push((n, at));
+                    found.known.push(at);
+                }
+            }
+        }
+        known.extend(std::mem::take(&mut found.known));
         lock_fns.extend(std::mem::take(&mut found.lock_fns));
         task_fns.extend(std::mem::take(&mut found.task_fns));
         async_fns.extend(std::mem::take(&mut found.async_fns));
@@ -359,6 +448,19 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
         for (t, name, _, weak) in captures(cx, n) {
             let what = GenCopy::TaskFn(name);
             capture_crossing(cx, own.entry(n).or_default(), (t, weak), what, at);
+        }
+    }
+    // A closure found through a local is judged by its captures for locks only: its `weak`
+    // captures are left to the transfer's check at run time, as before (weak_capture_transfer,
+    // weak_field_transfer_closure), so those crossings are skipped below.
+    let mut local_spans: FxHashSet<Span> = FxHashSet::default();
+    for (n, at) in local_task_fns {
+        local_spans.insert(at);
+        for (t, name, _, weak) in captures(cx, n) {
+            if !weak {
+                let need = Need::Cross(GenCopy::TaskFn(name), at);
+                own.entry(n).or_default().push((t, need));
+            }
         }
     }
     for n in async_fns {
@@ -434,10 +536,12 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
         }
     }
     concrete.sort_by_key(|(s, ..)| (s.file, s.lo, s.hi));
+    crate::unshared_locks::check(cx, &concrete, &sources, &known);
     let mut reported = FxHashSet::default();
     for (at, t, what, via) in concrete {
         let written = via.is_none() && checked_where_written(&what) && cx.holds_weak(t);
-        if written || !cx.holds_weak_with(t, &hiding) || !reported.insert(at) {
+        let through_local = matches!(what, GenCopy::TaskFn(_)) && local_spans.contains(&at);
+        if written || through_local || !cx.holds_weak_with(t, &hiding) || !reported.insert(at) {
             continue;
         }
         // What the value hides, when it holds a weak collection only that way: the source

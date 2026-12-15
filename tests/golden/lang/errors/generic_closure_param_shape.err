@@ -1,0 +1,2 @@
+generic_closure_param_shape.velt:16:29: error: parameter `f` has type `() => Promise<T>`, but this function is used as one whose callers pass a `() => T | Promise<T>`
+generic_closure_param_shape.velt:17:27: error: parameter `x` has type `string`, but this function is used as one whose callers pass a `T`

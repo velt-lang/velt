@@ -16,7 +16,7 @@ export { keepArgs, keptArg, keptCount } from "./args_keep";
 /** `int *_NSGetArgc(void)` (<crt_externs.h>). */
 declare c("c") function _NSGetArgc(): Ptr<i32>;
 /** `char ***_NSGetArgv(void)`. */
-declare c("c") function _NSGetArgv(): Ptr<usize>;
+declare c("c") function _NSGetArgv(): Ptr<void>;
 /** `int _NSGetExecutablePath(char *buf, uint32_t *bufsize)` (<mach-o/dyld.h>). */
 declare c("c") function _NSGetExecutablePath(buf: u8[], size: u32[]): i32;
 

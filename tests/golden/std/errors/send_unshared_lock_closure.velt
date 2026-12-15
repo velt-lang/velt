@@ -1,0 +1,75 @@
+// A closure held in a local, passed to another task as a function value (#4855): its type says
+// nothing of what it captures, and a closure that uses a `Mutex` not behind a `shared` would run
+// there with a copy of the lock, so the two tasks count apart (Node prints `there 1 here 2`).
+// Refused on a channel, as a spawned call's argument and as the function a spawned call runs
+// through, as a closure written at the crossing is (spawn_unshared_lock); `shared` is not.
+import { channel, Channel } from "velt/sync";
+import { workerCount } from "velt/task";
+
+async function take(ch: Channel<() => number>): Promise<number> {
+  let last = 0;
+  for await (const g of ch) last = g();
+  return last;
+}
+
+async function run(f: () => number): Promise<number> {
+  return f();
+}
+
+async function main(): Promise<void> {
+  const m = new Mutex(0);
+  const f = () =>
+    m.with((n) => {
+      n += 1;
+      return n;
+    });
+  const ch = channel<() => number>(1);
+  const task = spawn(take(ch), { worker: 1 % workerCount() });
+  await ch.send(f);
+  ch.close();
+  console.log("there", await task, "here", f());
+  console.log("there", await spawn(run(f), { worker: 1 % workerCount() }), "here", f());
+  // A spawned call through a closure: an async IIFE, and an async closure held in a local.
+  console.log("iife", await spawn((async () => m.with((n) => n))(), { worker: 1 % workerCount() }));
+  const g = async () => m.with((n) => n);
+  console.log("local", await spawn(g(), { worker: 1 % workerCount() }));
+  // A generic closure, and a closure adapted to a function type taking more parameters.
+  const h = mk<string>(new Mutex(0));
+  await channel<(x: string) => number>(1).send(h);
+  await channel<(x: number) => number>(1).send(f);
+  // A closure in an array, one a `let` is assigned again, and one a function returns.
+  const fs = [() => m.with((n) => n)];
+  console.log("array", await spawn(run(fs[0]), { worker: 1 % workerCount() }));
+  let q = () => 0;
+  q = () => m.with((n) => n);
+  console.log("let", await spawn(run(q), { worker: 1 % workerCount() }));
+  const r = made();
+  console.log("made", await spawn(run(r), { worker: 1 % workerCount() }));
+  // A closure that calls a closure using the lock: the lock is named (#4915). A generic
+  // closure's parameter `T[]` fits a `string[]`.
+  const c = () => f();
+  console.log("calls", await spawn(run(c), { worker: 1 % workerCount() }));
+  await channel<(xs: string[]) => number>(1).send(counter<string>(new Mutex(0)));
+}
+main();
+
+function made(): () => number {
+  const m = new Mutex(0);
+  return () => m.with((n) => n);
+}
+
+function mk<T>(m: Mutex<number>): (x: T) => number {
+  return (x: T) =>
+    m.with((n) => {
+      n += 1;
+      return n;
+    });
+}
+
+function counter<T>(m: Mutex<number>): (xs: T[]) => number {
+  return (xs: T[]) =>
+    m.with((n) => {
+      n += xs.length;
+      return n;
+    });
+}

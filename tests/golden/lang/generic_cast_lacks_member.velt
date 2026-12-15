@@ -1,0 +1,24 @@
+// A cast in generic code to an intersection with a member the value's own type lacks, at an
+// instantiation (#4947): `main as TMain & TSub` with `TMain` a `Factory` and `TSub` holding
+// `Item`. TypeScript doesn't check the cast and Node prints `menu1 menu`, leaving `M.Item`
+// `undefined`; Velt checks such a cast when the program runs, where it could only fail, so it
+// is refused where it is written.
+type Factory = {
+  (props: { n: number }): string;
+  __name: string;
+};
+
+function factory(name: string): Factory {
+  const f = (p: { n: number }) => name + p.n;
+  return Object.assign(f, { __name: name });
+}
+
+function both<TMain extends Factory, TSub extends Record<string, Factory>>(
+  main: TMain,
+  sub: TSub,
+): TMain & TSub {
+  return main as TMain & TSub;
+}
+
+const M = both(factory("menu"), { Item: factory("item") });
+console.log(M({ n: 1 }), M.__name);

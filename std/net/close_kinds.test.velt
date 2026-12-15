@@ -1,0 +1,148 @@
+// velt/net (tests): a stream closed while a `write` waits for its bytes, as Node per kind of
+// close (#4816). `close()` sends what is buffered, as Node's `end()`: the bytes reach the peer and
+// the write succeeds once they are out (fd_io.velt `waitOut`; the write's wait stays on the
+// source: sched_io_waiter.velt `wakeReady`). `abort()` drops them, as Node's `destroy()`: the
+// peer gets none of them and the write fails (ECONNRESET, "the stream was aborted"). Before, a
+// close delivered the bytes and failed the write with EBADF.
+//
+// A call of an async function runs to its first wait: `a.write(...)` has queued its bytes when
+// it returns its promise, so the close comes after, whatever the threads do. The writer then
+// runs on a closed handle after its bytes went out, on every OS: its outcome comes from its wait,
+// not from the handle.
+import { describe, expect, it } from "velt/test";
+import { IoError } from "velt/io";
+import { streamPair, TcpStream } from "velt/net";
+
+/** Fills what `a`'s socket takes now: the bytes written. */
+function fill(a: TcpStream): number {
+  const block: u8[] = [];
+  for (let k = 0; k < 65536; k++) {
+    block.push(120);
+  }
+  let filled = 0;
+  while (true) {
+    const n = a.tryWrite(block);
+    if (n <= 0) {
+      return filled;
+    }
+    filled += n as number;
+  }
+}
+
+/** Promise `p`'s outcome: "ok" or the error's code and message. */
+async function outcome(p: Promise<void, IoError>): Promise<string> {
+  try {
+    await p;
+    return "ok";
+  } catch (e) {
+    return `${e.code} ${e.message}`;
+  }
+}
+
+/** Reads `b` to its end: the number of bytes. */
+async function readAll(b: TcpStream): Promise<number> {
+  let total = 0;
+  while (true) {
+    const d = await b.read();
+    if (d.length == 0) {
+      return total;
+    }
+    total += d.length as number;
+  }
+}
+
+/** `readAll(b)` as text, for a `Promise.all` with `outcome`. */
+async function counted(b: TcpStream): Promise<string> {
+  return `${await readAll(b)}`;
+}
+
+describe("velt/net a close while a write waits", () => {
+  // Nothing of the write is sent before the close: the socket is full.
+  it("close() sends the write's bytes, and the write succeeds", async () => {
+    const [a, b] = streamPair();
+    const filled = fill(a);
+    const write = a.write("p".repeat(1000));
+    a.close();
+    expect(await readAll(b)).toBe(filled + 1000);
+    expect(await outcome(write)).toBe("ok");
+    b.close();
+  });
+
+  // Part of the write is sent before the close: the reader takes what filled the socket and some
+  // of the write's bytes first. (On Linux the rest waits in the buffer at the close; Windows'
+  // loopback connection takes all of it in the send the first read allows.)
+  it("close() sends the rest of a write partly sent, and the write succeeds", async () => {
+    const [a, b] = streamPair();
+    const filled = fill(a);
+    const size = 4 * 1024 * 1024;
+    const write = a.write("p".repeat(size as i64));
+    let got = 0;
+    while (got <= filled) {
+      got += (await b.read()).length as number;
+    }
+    a.close();
+    expect(got + (await readAll(b))).toBe(filled + size);
+    expect(await outcome(write)).toBe("ok");
+    b.close();
+  });
+
+  // The write is polled again while its bytes are still to send, on a closed handle: its task
+  // wakes for each read of the same `Promise.all`. The wait goes on (sched_io_wait.velt
+  // `stillLinked`) instead of ending without its bytes.
+  it("close() leaves a write polled again before its bytes are out waiting", async () => {
+    const [a, b] = streamPair();
+    const filled = fill(a);
+    const write = a.write("p".repeat(100000));
+    a.close();
+    const [done, read] = await Promise.all([outcome(write), counted(b)]);
+    expect(done).toBe("ok");
+    expect(read).toBe(`${filled + 100000}`);
+    b.close();
+  });
+
+  // A `drained()` (a TLS write's wait) goes the same way.
+  it("close() sends what drained() waits for, and drained() succeeds", async () => {
+    const [a, b] = streamPair();
+    const filled = fill(a);
+    a.writeLater("p".repeat(1000));
+    const drained = a.drained(0);
+    a.close();
+    expect(await readAll(b)).toBe(filled + 1000);
+    expect(await outcome(drained)).toBe("ok");
+    b.close();
+  });
+
+  // The peer goes before the bytes are out: sending them fails, and so does the write, with that
+  // error (sched_io_waiter.velt `outcome`: the source's errno), not EBADF.
+  it("close() then a peer that goes fails the write with the send's error", async () => {
+    const [a, b] = streamPair();
+    fill(a);
+    const write = a.write("p".repeat(1000));
+    a.close();
+    b.abort();
+    // The send's own error: EPIPE where the peer's end is gone (Linux, macOS), ECONNRESET with
+    // the OS's message where it reset the connection (Windows' loopback connection).
+    const failed = await outcome(write);
+    const code = failed.split(" ")[0];
+    expect(code == "EPIPE" || code == "ECONNRESET").toBe(true);
+    expect(failed.includes("the stream was aborted")).toBe(false);
+    b.close();
+  });
+
+  it("abort() drops the write's bytes, and the write fails", async () => {
+    const [a, b] = streamPair();
+    const filled = fill(a);
+    const write = a.write("p".repeat(1000));
+    a.abort();
+    expect(await outcome(write)).toBe("ECONNRESET the stream was aborted");
+    a.close();
+    let got = 0;
+    try {
+      got = await readAll(b);
+    } catch (e) {
+      // The aborted end may reset the connection: what arrived before is all there is.
+    }
+    expect(got <= filled).toBe(true);
+    b.close();
+  });
+});

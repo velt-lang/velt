@@ -1,0 +1,1 @@
+generic_method_promise_sites_unpaired.velt:12:30: error: the type of parameter `f` doesn't match `Scope.run`'s where a promise or a function's errors are inferred

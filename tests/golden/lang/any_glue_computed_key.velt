@@ -1,0 +1,28 @@
+// A method calling a generic function at a deeper type, whose `Box` that function holds as
+// `any` (issue #4948), in a program that calls another value's method by a computed key
+// (`o[key]()`). Such a call reads the member and calls the value: glue calls no method by it, so
+// `m`, never called through `any` by name, makes no deeper instance, and the program builds and
+// runs as Node does. any_glue_growing_call.velt calls `m` through `any`, which never ends.
+// Node twin: any_glue_computed_key.mjs.
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  m(n: number): number {
+    return n == 0 ? 0 : f<T[]>([this.v], n - 1) + 1;
+  }
+}
+
+function f<U>(x: U, n: number): number {
+  const a: any = new Box(x);
+  return a.v === undefined ? 0 : n;
+}
+
+const o: any = {
+  k(): number {
+    return 5;
+  },
+};
+const key = "k";
+console.log(f<number>(1, 3), o[key]());

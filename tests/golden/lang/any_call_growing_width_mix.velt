@@ -1,0 +1,22 @@
+// A generic class whose method returns the class at a wider argument
+// (`M<{ l: X[]; p: [X, X] }>`), called through
+// `any` (issue #4906): each step multiplies the type written out, so one call kept the build
+// from finishing, in the checker (an object type is named by its written form) or in lowering
+// (glue for each result type). The searches through `any` and the glue now stop at a bound on
+// the written-out size of a type, past which a call stops with a `TypeError`, as past the depth
+// bound. any_call_growing_wide.velt grows by pairs. Node twin: any_call_growing_width_mix.mjs.
+class M<X> {
+  v: X;
+  constructor(v: X) {
+    this.v = v;
+  }
+  grow(): M<{ l: X[]; p: [X, X] }> {
+    return new M<{ l: X[]; p: [X, X] }>({ l: [this.v], p: [this.v, this.v] });
+  }
+}
+
+let x: any = new M("m");
+for (let i = 1; i <= 3; i++) {
+  x = x.grow();
+  console.log("M", i, JSON.stringify(x.v).length);
+}

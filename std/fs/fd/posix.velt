@@ -302,7 +302,6 @@ function statWith(
   unsafe {
     free(st);
   }
-  ;
   return out;
 }
 

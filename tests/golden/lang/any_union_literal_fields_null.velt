@@ -1,0 +1,16 @@
+// `null` converted to a union of object types told apart by literal fields (and a string)
+// passes no member's test: the `TypeError` naming the union, not a read of a property of
+// `null` (Node returns `null`).
+type A = { readonly kind: "a"; readonly n: number };
+type B = { readonly kind: "b"; readonly s: string };
+
+function pick(v: any): A | B | string {
+  return v as A | B | string;
+}
+
+function main(): void {
+  console.log(pick("plain"));
+  console.log(pick(null));
+}
+
+main();

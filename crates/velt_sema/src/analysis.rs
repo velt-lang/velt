@@ -46,6 +46,8 @@ pub(crate) fn analyze(
         units::raised::apply(cx);
     }
     let entry = main_fn::check_main(cx, root, root_mod, opts.require_main);
+    // Shares lowering refuses, reported by a check too (#4882): the reachable code is known now.
+    timings::pass("lock_copies::check", || lock_copies::check(cx, entry));
     alias_expand::check_unused_aliases(cx);
     entry
 }
@@ -129,6 +131,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     cx.upcast_writes();
     timings::pass("iface_method_values::check", || {
         crate::iface_method_values::check(cx)
+    });
+    timings::pass("any_nested_unions::check", || {
+        crate::body::expr::any_nested_unions::check(cx)
     });
     timings::pass("check_adapter_writes", || cx.check_adapter_writes());
     timings::pass("check_adapted_array_reads", || {
@@ -222,6 +227,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("undefined_args::check_instantiations", || {
         undefined_args::check_instantiations(cx)
     });
+    timings::pass("ownership::check_leases", || ownership::check_leases(cx));
     timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
     timings::pass("ownership::validate_moves", || {
         ownership::validate_moves(cx)
