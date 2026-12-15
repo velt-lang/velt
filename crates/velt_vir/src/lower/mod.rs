@@ -90,6 +90,7 @@ mod c_callback;
 mod c_export;
 mod c_export_struct;
 pub(crate) mod c_global;
+mod c_handles;
 mod c_layout;
 mod c_pointer_checks;
 mod c_struct_call;

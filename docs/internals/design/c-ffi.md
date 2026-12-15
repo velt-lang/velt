@@ -614,6 +614,43 @@ export function each(n: i32, each: (i: i32) => void): void {
   calls run on C's thread.
 - `NativeCallback` and `CallbackContext` are raw native API, as `Ptr` is.
 
+### Native objects: `NativeHandle<T>`
+
+```ts
+const db = new NativeHandle<sqlite3>(raw, (p) => {
+  // SAFETY: `raw` came from `sqlite3_open_v2`; the handle runs its release once.
+  unsafe { sqlite3_close_v2(p) };
+});
+// SAFETY: `db` is an open connection while the handle holds it.
+unsafe { sqlite3_exec(db, sql, null, null, null) };
+db.dispose();
+```
+
+A class that holds a bare `Ptr` and frees it in `[Symbol.dispose]()` can free the object under
+a call still using it (a callback that disposes during the call, an async call on a pool
+thread). `NativeHandle<T>` (velt/ffi, after .NET's `SafeHandle`) holds the pointer and its
+release, and counts the calls in flight:
+
+- `new NativeHandle(ptr, release)` takes ownership; `release` runs **exactly once**, on the
+  thread of the last call in flight, so it reaches no module state.
+- **Passed where a C function takes `Ptr<T>`** (or `Ptr<T> | null`), the call enters the handle
+  once every argument is evaluated and leaves it after C returns (and after `errno` is read);
+  `handle.use(p => …)` (unsafe) lends the raw pointer to a closure the same way.
+- `dispose()` closes it: the release runs at once when no call is in flight, else at the end of
+  the last one. The handle's last reference going disposes it too. `dispose()` is the way to
+  close a handle that is still shared: its drop hook, `[Symbol.dispose]()`, runs when the last
+  reference goes, and a call of it on one of several references (or on `this`) closes nothing.
+- An object of a class extending `NativeHandle<T>` passes for `Ptr<T>` as the handle it is; a
+  call through a `CFunction` doesn't take a handle (a type error saying so), nor does an async C
+  function yet (#4977: its call runs on the library's threads after the statement).
+- Entering a closed handle throws **`HandleClosed`**, a catchable error that the call may throw
+  (a call given several handles leaves those it entered first), never a use of the freed object.
+- **How it compiles**: sema lets the argument stay a `NativeHandle<T>` where it would otherwise
+  be a type error (`body/expr/native_handle_args.rs`), and lowering enters and leaves its block
+  (`lower/c_handles.rs`, std/ffi/native_handle.velt: a state word with the count and the
+  closed, released and owned flags, the pointer and the release). A program that passes no
+  handle compiles as before.
+
 ### Async calls: `declare c async`
 
 ```ts
@@ -781,13 +818,15 @@ native: {
   remembered check's key and of `c-headers.json`'s digests.
 - **A mismatch is a build error** naming the declaration and the header line.
 - **Remembered**: a check that passed is kept in `$VELT_HOME/cache/headers/`, keyed by zig's
-  version, the target, the headers' names, the library's `defines` and the declarations, with a
+  version, the target, the headers' names, the library's `defines` and `includes` and the
+  declarations, with a
   digest of every file the parse read, so clang runs again only when one changes. The package's
   files among them are build-stamp inputs, so a changed header rebuilds the program.
 - **Installs check what was checked.** `velt native headers` checks a package on every target
   with C headers (macOS, Linux gnu and musl, Windows; x86_64 and aarch64) and writes
   `c-headers.json` at the package root: per target and library, a digest of each declaration, of
-  each of the package's own headers the parse read, and of the library's `defines`, plus the
+  each of the package's own headers the parse read, and of the library's `defines` (with its
+  `includes`, when it has any), plus the
   values of its `declare c const`s. `velt publish` runs it for a package with `native.c`; git
   packages commit the file. A fetched package's declarations must be in the record for the
   build's target, and each recorded header it ships must have its digest. Users never run clang.
@@ -843,13 +882,16 @@ Every library is a logical name in `native.c`, with one source per target:
   `velt dev` opens them (`dlopen` with `RTLD_GLOBAL`, `LoadLibraryA`). The bundled linker's kits
   have only the platform's own libraries, so another system library links with the system
   linker.
-- **`sources`**: `.c` files under `native/` with optional `defines`, built by `velt native build`
+- **`sources`**: `.c` files under `native/` with optional `defines` and `includes` (directories
+  under `native/` searched for `#include <...>` after the package root, for vendored sources
+  written for an include path: `-Inative/glfw/include`), built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
   package root with relative paths and `SOURCE_DATE_EPOCH=0`, so two builds in other directories
   give the same bytes. A source may read only `native/` and zig's own headers; anything else is
   refused, since the package would not ship it. A bundle is reused while a hash of its inputs
-  (zig's version, flags, target, package, sources, defines and every file under `native/`) is
+  (zig's version, flags, target, package, sources, defines, includes and every file under
+  `native/`) is
   unchanged. Libraries are built when a program links or loads them
   (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
   `targets` entry, and installs fetch and verify the bundles
@@ -1007,10 +1049,6 @@ must not depend on code elsewhere.
 - **C arrays in C structs** become fields once Velt has fixed-size arrays.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
-- **`NativeHandle<T>`**, after .NET's `SafeHandle`: a native object's pointer with its release,
-  which runs exactly once. It counts calls in flight: passing it for a `Ptr<T>` parameter takes
-  a reference for the call, `dispose()` marks it closed, the release runs when the last call
-  ends, and using a closed handle throws `HandleClosed`, never a use-after-free.
 - **A ring that keeps only the latest call.**
 - **`PinnedBuffer<T>` and leases**: memory outside the counted heap that never moves, lent to
   native code past one call. A lease for a synchronous call is a borrow the ownership checker

@@ -21,10 +21,13 @@ impl FnCx<'_, '_> {
         self.literal_use_as(&h, exp);
         match self.try_coerce(h, exp) {
             Ok(h) => h,
-            Err(h) => {
-                self.report_mismatch(exp, &h);
-                h
-            }
+            Err(h) => match self.native_handle_arg(h, exp) {
+                Ok(h) => h,
+                Err(h) => {
+                    self.report_mismatch(exp, &h);
+                    h
+                }
+            },
         }
     }
 
