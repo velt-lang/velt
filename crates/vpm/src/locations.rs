@@ -76,8 +76,10 @@ impl Locations {
     }
 
     /// [`Locations::from_env`] with `$VELT_HOME` resolved to `home` and `$VELT_REGISTRY`'s value.
+    /// The cache is under `home` without `.` and `..`, as `velt` names it in an install record
+    /// (packages/vpm/src/registry/locations.velt joins the two).
     pub fn from_vars(home: PathBuf, velt_registry: Option<PathBuf>) -> Locations {
-        let mut loc = Locations::under(&home);
+        let mut loc = Locations::under(&crate::relpath::normalize(&home));
         match velt_registry {
             Some(reg) if is_url(&reg.to_string_lossy()) => {
                 loc.remote = Some(reg.to_string_lossy().into_owned());
@@ -128,6 +130,14 @@ mod tests {
         let named = loc.with_registry(NAMED);
         assert_eq!(named.remote.as_deref(), NAMED);
         assert!(!named.remote_is_default);
+    }
+
+    /// `VELT_HOME=app/../home` named a cache that no install record matched, so every build
+    /// failed with "… is not up to date".
+    #[test]
+    fn the_cache_is_under_velt_home_without_dots() {
+        let loc = Locations::from_vars("/w/app/../home/./x/..".into(), None);
+        assert_eq!(loc.cache, Path::new("/w/home/cache"));
     }
 
     #[test]
