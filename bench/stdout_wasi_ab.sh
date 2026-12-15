@@ -58,7 +58,7 @@ for name in hello lines tasks; do
       if [ $side = base ]; then t=$base_t std=$base_std; else t=$head_t std=$head_std; fi
       dir=$([ $cache = off ] && echo off || echo "$work/cache-$side")
       out="$work/$name-$cache-$side.wasm"
-      export VELT_STD="$std" VELT_RT_LIB="$t/$target/release/libvelt_support.a"
+      export VELT_STD="$std" VELT_SUPPORT_LIB="$t/$target/release/libvelt_support.a"
       if [ $cache = filled ]; then
         (cd "$work" && VELT_BUILD_CACHE="$dir" VELT_PREBUILT_HOOKS=fill \
           "$t/release/velt" build --release --target $target "$name.velt" -o "$out" >/dev/null 2>&1)

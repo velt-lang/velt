@@ -1,15 +1,15 @@
-// Only the standard library may declare `velt_rt_*` runtime functions: they take raw handles,
-// and user code could call them with forged ones. The executor's `velt_sched_*`, the
-// allocator's `velt_heap_*` and a module's state `velt_module_*` likewise.
+// Only the standard library may declare the executor's `velt_sched_*`, the allocator's
+// `velt_heap_*` and a module's state `velt_module_*`: they take raw handles, and user code could
+// call them with forged ones. `velt_rt_*` is no runtime's any more: package `rt`'s own native
+// functions are `velt_rt__*`, so declaring one is no error.
 import { free } from "plain";
 
-declare function velt_rt_regex_free(r: u64): void;
 declare function velt_sched_latch_open(latch: u64): void;
 declare function velt_heap_free(p: u64, size: u64, align: u64): void;
 declare function velt_module_state(id: u64): u64;
+declare function velt_rt__probe(x: u64): u64;
 
 function main() {
-  velt_rt_regex_free(4096);
   velt_sched_latch_open(4096);
   free(4096);
 }

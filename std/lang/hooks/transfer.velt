@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): the copies made during one transfer of a value to another thread
-// (#351, #352; rt_abi_async.md "Transfers"), which replaced velt_rt's `transfer_map.rs` (#3584).
+// (#351, #352; rt_abi_async.md "Transfers") (#3584).
 // A source-to-copy map, so an object reached twice in the copied graph is copied once (`p.x ===
 // p.y` still holds on the other side, as with structured clone) and a cycle is copied as a cycle
 // instead of recursing until the stack overflows.
@@ -17,7 +17,7 @@
 // copy as they would anywhere else. Outside a transfer every call returns after reading one
 // thread-local. The check loads this module only for a program that can start a transfer
 // (`Construct::Transfer`, velt_common `ON_DEMAND_MODULES`). The entry points are `@noInline`, calls
-// as velt_rt's were: inlined, the map's probes and allocations went into every clone glue, and with
+// stay calls: inlined, the map's probes and allocations went into every clone glue, and with
 // it into the frozen instances that inline the glue, which then read and wrote count words
 // (veltc `tests/frozen_instances.rs`).
 //

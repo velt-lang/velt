@@ -1,6 +1,6 @@
 // velt/lang/string (internal): owned.velt's `ownedText`, a string that owns its bytes: a copy of
 // a borrowed string keeps its text after the bytes it borrowed are gone (the debug std tests run
-// with `VELT_RT_DEBUG_ALLOC=1`, which poisons a freed block), and any other string is shared.
+// with `VELT_DEBUG_ALLOC=1`, which poisons a freed block), and any other string is shared.
 import { describe, expect, it } from "velt/test";
 import { strBorrowedWords, strDataAddress, strWord0, strWord2 } from "velt/lang/intrinsics";
 import { ownedText } from "velt/lang/string/owned";

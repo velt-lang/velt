@@ -10,7 +10,9 @@ mod test_dir;
 
 fn velt(cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(args).current_dir(cwd).env_remove("VELT_RT_LIB");
+    cmd.args(args)
+        .current_dir(cwd)
+        .env_remove("VELT_SUPPORT_LIB");
     for (k, v) in env {
         cmd.env(k, v);
     }

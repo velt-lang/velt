@@ -2,7 +2,7 @@
 # Identity and hashing on a proxiable object type (#1485): proxy_identity_keys.velt (`Map` and
 # `Set` keyed by an object type), proxy_identity_index.velt (`indexOf` / `includes` over an
 # array of it) and proxy_view_convert.velt (conversions that make views), each built by two
-# compilers (LLVM release, with the release runtime `$VELT_RT_LIB` when set) and run
+# compilers (LLVM release, with the release runtime `$VELT_SUPPORT_LIB` when set) and run
 # interleaved RUNS times. Prints the range of user seconds per program and compiler, and stops
 # when the two builds print different output.
 #

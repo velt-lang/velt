@@ -291,13 +291,7 @@ const OWN: u8 = 1;
 const MODULE_STATE: u8 = 2;
 
 fn side_of(symbol: &str) -> u8 {
-    let std = [
-        "_V3std",
-        "_V15_3cgenerated_3eP3std",
-        "_G",
-        "std_",
-        "velt_rt",
-    ];
+    let std = ["_V3std", "_V15_3cgenerated_3eP3std", "_G", "std_"];
     if symbol.starts_with(MODULE_STATE_PREFIX)
         || MODULE_STATE_HOOKS.iter().any(|p| symbol.starts_with(p))
     {

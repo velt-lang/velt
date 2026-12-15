@@ -46,7 +46,7 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
 ```
 
 - **Names** (`src/names.velt`): package names (lowercase words joined by single `-` or `_`; not
-  `std`, `velt`, a native prefix such as `rt-…`, or a Windows device name), scoped names
+  `std`, `velt` or a Windows device name), scoped names
   (`@scope/name`) and registry user names.
 - **Versions** (`src/semver/version.velt`): semver 2.0 versions, parsed and ordered exactly as the
   Rust `semver` crate does for `velt` (numbers up to `u64`'s largest; build metadata ordered

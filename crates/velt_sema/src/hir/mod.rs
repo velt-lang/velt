@@ -393,7 +393,7 @@ impl Program {
 #[derive(Clone, Debug)]
 pub enum Def {
     Fn(FnDef),
-    /// `declare function` — external C-ABI symbol provided by velt_rt or a native lib.
+    /// `declare function` — external C-ABI symbol provided by std, the C library or a native lib.
     ExternFn(ExternFnDef),
     // M2+ draft
     Adt(AdtDef),

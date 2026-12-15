@@ -419,9 +419,6 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
     if is_windows_device_name(name) {
         return Err(device_name(name));
     }
-    if is_native_prefix_name(name) {
-        return Err(native_prefix(name));
-    }
     if is_valid_package_name(name) {
         Ok(())
     } else {
@@ -578,7 +575,6 @@ pub fn is_valid_package_name(name: &str) -> bool {
     let mut chars = name.chars();
     !RESERVED_NAMES.contains(&name)
         && !is_windows_device_name(name)
-        && !is_native_prefix_name(name)
         && name_separators_ok(name)
         && matches!(chars.next(), Some('a'..='z'))
         && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
@@ -612,30 +608,6 @@ pub fn is_valid_user_name(name: &str) -> bool {
     !is_windows_device_name(name)
         && matches!(chars.next(), Some('a'..='z'))
         && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
-}
-
-/// First name components whose native export prefix would be Velt's own: `velt_rt_`
-/// (runtime functions), `velt_sig_` (signature records) and `velt_native_` (init functions).
-pub const NATIVE_PREFIX_NAMES: &[&str] = &["rt", "sig", "native"];
-
-/// Whether `name` is reserved by [`NATIVE_PREFIX_NAMES`]: one of them, or one followed by `-` or
-/// `_` (`rt-str` would export `velt_rt_str__…`, next to the runtime's `velt_rt_str_…`).
-pub fn is_native_prefix_name(name: &str) -> bool {
-    NATIVE_PREFIX_NAMES.iter().any(|r| {
-        name.strip_prefix(r)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '_']))
-    })
-}
-
-fn native_prefix(name: &str) -> String {
-    let first = NATIVE_PREFIX_NAMES
-        .iter()
-        .find(|r| name.starts_with(*r))
-        .copied()
-        .unwrap_or(name);
-    format!(
-        "the package name `{name}` is reserved: a package's native functions are named `velt_<package>__…`, and `velt_{first}_…` is Velt's own; rename the package (for example `my-{name}`)"
-    )
 }
 
 /// `-` and `_` separate words, one at a time and never at the end: `my--pkg`, `my__pkg`, `my-_pkg`
