@@ -17,7 +17,6 @@ export unsafe function readBytes(p: Ptr<u8>, len: usize): u8[] {
     unsafe {
       memcpy(out, p, len);
     }
-    ;
   }
   return out;
 }

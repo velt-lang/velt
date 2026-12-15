@@ -10,7 +10,7 @@
 //! - `f$drop(state: ptr)` ([`Work::AsyncDrop`]): sets `DROP_BIT` in the tag and calls the poll
 //!   function, so cancellation reuses the scope/drop-flag machinery of the body.
 //! - `f` itself ([`Work::Fn`]) with the ordinary calling convention: builds the initial state
-//!   from its arguments and boxes it with `velt_rt_fut_box` (a promise *value*).
+//!   from its arguments and boxes it with the executor's `schedBox` (a promise *value*).
 //!
 //! The state struct is not designed up front: after the poll function is built, spill.rs runs a
 //! liveness analysis on it and moves every VIR local that is live at function entry (i.e. live

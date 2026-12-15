@@ -1,0 +1,60 @@
+// A handler type that allows an async handler, `() => void | Promise<void>` (Velt reads
+// `T | void` as `T | undefined`), takes one that gives nothing: an arrow whose expression body
+// gives nothing (`() => c.set(1)`), a `() => void` value, and one taking fewer parameters, in an
+// optional field and as a parameter, as TypeScript does (#4964, #4965). Each gives `undefined`
+// after it runs.
+class Counter {
+  n: number = 0;
+  set(v: number): void {
+    this.n = v;
+  }
+}
+
+type U = () => void | Promise<void>;
+type E = (x: number) => void | Promise<void>;
+type P = { onClick?: U; onKey?: E };
+
+async function fire(p: P): Promise<void> {
+  if (p.onClick !== undefined) {
+    const r = p.onClick();
+    console.log("onClick gave", r === undefined ? "undefined" : "a promise");
+    await r;
+  }
+  if (p.onKey !== undefined) {
+    await p.onKey(7);
+  }
+}
+
+function takeU(h: U): void {
+  h();
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function main(): Promise<void> {
+  const c = new Counter();
+  await fire({ onClick: () => c.set(c.n + 1) });
+  await fire({ onClick: async () => {
+    await wait(1);
+    c.set(c.n + 10);
+  } });
+  const add = () => {
+    c.set(c.n + 100);
+  };
+  await fire({ onClick: add });
+  const key = (x: number) => {
+    c.set(c.n + x);
+  };
+  await fire({ onKey: key });
+  await fire({ onKey: add });
+  await fire({ onKey: (x) => c.set(c.n + x * 1000) });
+  const mk = (): U => () => c.set(c.n + 1);
+  await fire({ onClick: mk() });
+  takeU(() => console.log("required parameter, expression body"));
+  takeU(add);
+  console.log(c.n);
+}
+
+main();

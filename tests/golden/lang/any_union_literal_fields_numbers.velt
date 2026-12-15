@@ -1,0 +1,33 @@
+// A union told apart by number literals where another conversion of an `any` converts it (a
+// field of an object type, an array's elements): the glue compares numbers by value, as `===`
+// does (`1`, `1.0` and `0.5 + 0.5` are the member with `t: 1`). It was a `TypeError` on valid
+// data, while the direct conversion told the members apart.
+type One = { readonly t: 1; readonly n: number };
+type Two = { readonly t: 2; readonly s: string };
+type Holder = { readonly inner: One | Two };
+type List = { readonly items: (One | Two)[] };
+
+function held(v: any): Holder {
+  return v as Holder;
+}
+
+function listed(v: any): List {
+  return v as List;
+}
+
+function show(i: One | Two): string {
+  return i.t === 1 ? `one${i.n}` : `two${i.s}`;
+}
+
+function main(): void {
+  const a: any = { t: 2, s: "q" };
+  console.log(show(held({ inner: a } as any).inner));
+  const b: any = { t: 1.0, n: 4 };
+  console.log(show(held({ inner: b } as any).inner));
+  const half = 0.5;
+  const c: any = { t: half + half, n: 5 };
+  const items: any = [c, a, b];
+  console.log(listed({ items: items } as any).items.map(show).join(","));
+}
+
+main();

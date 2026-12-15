@@ -1,0 +1,25 @@
+// A generic function converts a `Box<T>` to `any`, and the program destructures an `any` (issue
+// #4883). Asking whether a value held as `any` may hold a generator follows `Box<T>`'s methods
+// with `T` substituted, which makes object types over the function's parameter (`{ value: { value:
+// T0 } }`) after the definitions were built: they get their definitions, where the check stopped
+// with "ICE: definition left unfilled without an error". Node twin: any_held_generic_fn_shapes.mjs.
+class Box<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+  get(): T {
+    return this.value;
+  }
+  wrap(): Box<{ value: T }> {
+    return new Box({ value: this.value });
+  }
+}
+function hold<T>(x: T): any {
+  return new Box(x);
+}
+const held = hold(1);
+const pair: any = [1, 2];
+const [first] = pair;
+console.log(first, held.value);
+console.log(held.get());

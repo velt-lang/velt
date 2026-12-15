@@ -1,5 +1,5 @@
 //! Sockets' closes on the reactor of the executor in Velt (std/lang/hooks/sched_io_table.velt
-//! `closing`, #2649): a program that opens and closes sockets under `VELT_SCHEDULER=std` frees
+//! `closing`, #2649): a program that opens and closes sockets frees
 //! every block it counted, and on Windows a closed socket's poll completion never reaches the
 //! source that took its place (std/lang/hooks/reactor_afd_poll.velt). Split from
 //! std_scheduler_net.rs.
@@ -18,7 +18,7 @@ fn manifest() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// `src` (file `name`) built with `VELT_SCHEDULER=std` against std folder `std` (the
+/// `src` (file `name`) built against std folder `std` (the
 /// repository's when `None`): the binary.
 fn build_std(dir: &Path, name: &str, src: &str, std: Option<&Path>) -> std::path::PathBuf {
     let file = dir.join(format!("{name}.velt"));
@@ -30,8 +30,7 @@ fn build_std(dir: &Path, name: &str, src: &str, std: Option<&Path>) -> std::path
         .arg(&file)
         .arg("-o")
         .arg(&exe)
-        .current_dir(dir)
-        .env("VELT_SCHEDULER", "std");
+        .current_dir(dir);
     if let Some(std) = std {
         build.env("VELT_STD", std);
     }
@@ -51,7 +50,6 @@ fn run_counted(exe: &Path, threads: &str) -> (bool, String) {
         .env("VELT_THREADS", threads)
         .env("VELT_RT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

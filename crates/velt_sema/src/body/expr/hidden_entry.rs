@@ -293,7 +293,7 @@ impl FnCx<'_, '_> {
         self.rest_entry = tys.map(|t| (e.span, t));
         let h = self.closure_in(e, Some(entry_ty), escaping);
         self.rest_entry = None;
-        let errors = self.cx.diags[diags..].iter().any(|d| d.is_error());
+        let errors = mark.own_errors(self.cx);
         let entry = match h.kind {
             hir::ExprKind::Closure(d) if !errors && h.ty == entry_ty => Some(d),
             _ => None,

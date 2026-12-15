@@ -1,2 +1,0 @@
-TypeError: the text of a Proxy through `any` is not supported yet (#924) at
-any_text_proxy.velt:12:

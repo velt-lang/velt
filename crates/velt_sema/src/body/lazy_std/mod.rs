@@ -53,6 +53,11 @@ pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 pub(crate) use stubs::{fn_stub, stub_unreached};
 
+/// The hook (its index in `HOOKS`) whose stub is `d` ([`hook_stubs`]).
+pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
+    cx.lazy.stubs.hook_of(d)
+}
+
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
@@ -205,9 +210,6 @@ pub(crate) struct Lazy {
     /// Check every body (the editor's analysis), and still work the live set out, for one demand
     /// set with `velt check` (`std_load`): nothing is [`deferred`].
     pub check_all: bool,
-    /// The program runs on the executor in Velt (a native target, `CheckOptions::native_executor`):
-    /// live code that runs something on it demands [`SCHED_HOOKS`].
-    pub native_executor: bool,
     /// The build is for the `velt dev` JIT (`CheckOptions::jit`): a `with` demands the hooks that
     /// count its `Mutex` (`Construct::MutexHeld`).
     pub jit: bool,
@@ -288,7 +290,6 @@ impl Lazy {
         Lazy {
             on: std::env::var_os("VELT_CHECK_ALL_STD").is_none(),
             check_all: false,
-            native_executor: true,
             jit: false,
             check_only: false,
             modules: vec![],
@@ -512,13 +513,12 @@ pub(super) fn units_restart(cx: &mut Ctx) {
     cx.lazy.literal_method_hook = false;
 }
 
-/// Adds [`SCHED_HOOKS`] to `found` the first time, on a native target (`Lazy::native_executor`)
-/// when live code runs on it (`live::Live::tasks`: async code, or an extern the executor serves). A
+/// Adds [`SCHED_HOOKS`] to `found` the first time, when live code runs on the executor in Velt (`live::Live::tasks`: async code, or an extern the executor serves). A
 /// program without such code doesn't load the executor; lowering then calls module_blocks.velt's
 /// hooks for module state ([`module_hooks`], velt_vir `module_state.rs`), and never calls a task or
 /// timer hook (#2649 P3(a)).
 fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    let wanted = cx.lazy.live.tasks && cx.lazy.native_executor;
+    let wanted = cx.lazy.live.tasks;
     if cx.lazy.sched_hooks || !wanted {
         return;
     }
@@ -571,11 +571,11 @@ const MODULE_HOOKS: &[&str] = &[
     velt_common::std_hook!(module_exit),
 ];
 
-/// Adds [`MODULE_HOOKS`] to `found` the first time, on a native target, when the program has
+/// Adds [`MODULE_HOOKS`] to `found` the first time, when the program has
 /// module state (`live::Live::module_state`: a live stored global). Lowering calls them only for a
 /// program with module state, so a program without any (hello) never loads their module.
 fn module_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    let wanted = cx.lazy.live.module_state && cx.lazy.native_executor;
+    let wanted = cx.lazy.live.module_state;
     if cx.lazy.module_hooks || !wanted {
         return;
     }
@@ -673,7 +673,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, native_executor, jit, check_only, modules, subclasses, user_record, generic_any,
+        on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
         record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,

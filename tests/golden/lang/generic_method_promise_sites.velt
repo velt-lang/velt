@@ -1,0 +1,71 @@
+// A generic interface method's parameters infer what a promise stored into them rejects with,
+// as a method of fixed types' do, and its implementations take it: an object literal's
+// generic method, whose parameter types come from the interface or are written there, and a
+// class's method, generic or not (sigx's `ServerFnScope.run`), its types written directly or
+// through an alias, or as `any`.
+class UrlError extends Error {}
+
+interface Scope {
+  run<T>(source: unknown, fn: () => T | Promise<T>): Promise<T>;
+}
+
+interface FixedScope {
+  run(source: unknown, fn: () => number | Promise<number>): Promise<number>;
+}
+
+type Thunk<T> = () => T | Promise<T>;
+
+class ClassScope implements Scope {
+  async run<T>(source: unknown, fn: () => T | Promise<T>): Promise<T> {
+    return await fn();
+  }
+}
+
+class FixedClassScope implements FixedScope {
+  async run(source: unknown, fn: () => number | Promise<number>): Promise<number> {
+    return await fn();
+  }
+}
+
+async function through<T>(scope: Scope, fn: () => T | Promise<T>): Promise<T> {
+  return await scope.run("src", () => fn());
+}
+
+async function fixed(scope: FixedScope, fn: () => number | Promise<number>): Promise<number> {
+  return await scope.run("src", () => fn());
+}
+
+async function check(name: string, run: () => Promise<number>): Promise<void> {
+  try {
+    console.log(name, await run());
+  } catch (e) {
+    console.log(name, "caught", (e as Error).message, e instanceof UrlError);
+  }
+}
+
+const bad = async (): Promise<number> => {
+  throw new UrlError("bad url");
+};
+
+async function main(): Promise<void> {
+  const inferred: Scope = { run: async (s, f) => await f() };
+  const written: Scope = {
+    run: async <T>(s: unknown, f: () => T | Promise<T>): Promise<T> => await f(),
+  };
+  await check("inferred", () => through(inferred, () => 1));
+  await check("inferred", () => through(inferred, bad));
+  await check("written", () => through(written, bad));
+  const viaAlias: Scope = { run: async <T>(s: unknown, f: Thunk<T>): Promise<T> => await f() };
+  const fixedWritten: FixedScope = {
+    run: async (s: unknown, f: () => number | Promise<number>): Promise<number> => await f(),
+  };
+  const untyped: Scope = { run: async <T>(s: unknown, f: any): Promise<T> => await f() };
+  await check("alias", () => through(viaAlias, bad));
+  await check("fixed written", () => fixed(fixedWritten, bad));
+  await check("any", () => through(untyped, bad));
+  await check("class", () => through(new ClassScope(), bad));
+  await check("fixed class", () => fixed(new FixedClassScope(), bad));
+  await check("fixed class", () => fixed(new FixedClassScope(), () => 2));
+}
+
+main();

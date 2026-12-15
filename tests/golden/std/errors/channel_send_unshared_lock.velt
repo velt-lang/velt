@@ -1,0 +1,39 @@
+// A class instance sent over a typed channel is copied for the receiving task (#4855). One whose
+// field holds a `Mutex` not behind a `shared` would arrive with a second lock and its own value,
+// so the two tasks would count apart: refused, as the conversion to `any` is ("it holds a
+// lock"). A private `#` field and a public one alike; a `shared` lock is shared by every copy
+// (std/channel_shared_lock).
+import { channel, Channel } from "velt/sync";
+import { workerCount } from "velt/task";
+
+class Counter {
+  #m: Mutex<number> = new Mutex(0);
+  add(): number {
+    return this.#m.with((n) => {
+      n += 1;
+      return n;
+    });
+  }
+}
+
+class Open {
+  m: RwLock<number> = new RwLock(0);
+}
+
+async function bump(ch: Channel<Counter>): Promise<number> {
+  let last = 0;
+  for await (const c of ch) last = c.add();
+  return last;
+}
+
+async function main(): Promise<void> {
+  const counter = new Counter();
+  const ch = channel<Counter>(1);
+  const task = spawn(bump(ch), { worker: 1 % workerCount() });
+  for (let i = 0; i < 1000; i++) await ch.send(counter);
+  ch.close();
+  console.log("there", await task, "here", counter.add());
+  const open = channel<Open>(1);
+  open.trySend(new Open());
+}
+main();

@@ -1,7 +1,7 @@
 //! `Intrinsic::PromiseSame` (#1682): `q`, a `then` of promise `p` that converts its value (a
 //! `Promise<T>` used as a `Promise<unknown>`), is `p` in JS. So `q` stands for `p`
-//! (`velt_rt_fut_alias`: `===` and `Set` / `Map` keys see `p`), and its rejection is `p`'s:
-//! `q` awaits `p` through a view (`velt_rt_fut_views`), which handles nothing, and an unclaimed
+//! (`schedFutAlias`: `===` and `Set` / `Map` keys see `p`), and its rejection is `p`'s:
+//! `q` awaits `p` through a view (`schedFutViews`), which handles nothing, and an unclaimed
 //! rejection of `q` is reported only when no other holder of `p` took it (velt_rt's
 //! task/identity.rs).
 

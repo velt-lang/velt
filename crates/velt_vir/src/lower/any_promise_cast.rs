@@ -11,7 +11,7 @@
 //!   (any_await.rs), and that is put in a converting wrapper of the target type: step 1's
 //!   widening wrapper (`async_fn/widen.rs`) with `narrow_slot` as its conversion. Each wrapper
 //!   polls the promise it holds itself, so awaiting the cast takes no turn more than awaiting
-//!   the held promise, and each is an alias of it (`velt_rt_fut_alias`), so the cast is `===`
+//!   the held promise, and each is an alias of it (`schedFutAlias`), so the cast is `===`
 //!   to the held promise, as in JavaScript (any_eq.rs compares two promise types by the
 //!   promise each stands for).
 //! - **When it settles** (`narrow_slot`): the value is converted to `T` as `v as T` converts it.

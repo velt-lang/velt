@@ -114,8 +114,10 @@ impl FnCx<'_, '_> {
         let mut other = None;
         for p in props {
             let h = match p {
-                ast::ObjectProp::KeyValue(name, value) => self.prop_value(name, Some(value), v),
-                ast::ObjectProp::Shorthand(name) => self.prop_value(name, None, v),
+                ast::ObjectProp::KeyValue(name, value) => {
+                    self.prop_value(name, Some(value), v, true)
+                }
+                ast::ObjectProp::Shorthand(name) => self.prop_value(name, None, v, true),
                 ast::ObjectProp::Spread(e) if computed_entry(e).is_some() => {
                     let (_, value) = computed_entry(e).expect("ICE: a computed entry");
                     self.expr(value, v, crate::body::Want::Move)

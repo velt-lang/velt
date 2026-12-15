@@ -1,0 +1,2 @@
+:13:11: warning: `pong` returns `Pong<T[]>`, whose members return deeper types again: a call of `pong` through `any` stops the program with a `TypeError` once its result's types are 16 levels deep
+:23:11: warning: `ping` returns `Ping<T[]>`, whose members return deeper types again: a call of `ping` through `any` stops the program with a `TypeError` once its result's types are 16 levels deep
