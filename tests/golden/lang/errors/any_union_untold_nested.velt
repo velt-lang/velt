@@ -1,0 +1,25 @@
+// A union whose members no run-time test tells apart (both have `t: "a"`), as the type of a field
+// every value has, in the conversion of an `any`: no `any` in the program holds an `X`, a `Y` or a
+// `Holder`, so every value throws the `TypeError`. Refused, as the conversion of the union itself
+// is (`v as X | Y`).
+type X = { readonly t: "a"; readonly n: number };
+type Y = { readonly t: "a"; readonly s: string };
+type Holder = { readonly name: string; readonly inner: X | Y };
+type Outer = { readonly holder: Holder };
+
+function held(v: any): Holder {
+  return v as Holder;
+}
+
+function outer(v: any): Outer {
+  return v as Outer;
+}
+
+function main(): void {
+  const raw: any = { name: "h", inner: { t: "a", n: 1 } };
+  console.log(held(raw).name);
+  const wrapped: any = { holder: raw };
+  console.log(outer(wrapped).holder.name);
+}
+
+main();
