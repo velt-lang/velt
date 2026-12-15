@@ -1,0 +1,32 @@
+// check: also with VELT_THREADS=1
+// A class instance holding a `shared` lock, sent over a typed channel to a task on another
+// worker (#4855): the copy shares the lock, so both tasks count on one value. One holding a
+// lock not behind a `shared` is refused (std/errors/channel_send_unshared_lock).
+import { channel, Channel } from "velt/sync";
+import { workerCount } from "velt/task";
+
+class Counter {
+  #m: shared<Mutex<number>> = shared(new Mutex(0));
+  add(): number {
+    return this.#m.with((n) => {
+      n += 1;
+      return n;
+    });
+  }
+}
+
+async function bump(ch: Channel<Counter>): Promise<number> {
+  let last = 0;
+  for await (const c of ch) last = c.add();
+  return last;
+}
+
+async function main(): Promise<void> {
+  const counter = new Counter();
+  const ch = channel<Counter>(1);
+  const task = spawn(bump(ch), { worker: 1 % workerCount() });
+  for (let i = 0; i < 1000; i++) await ch.send(counter);
+  ch.close();
+  console.log("there", await task, "here", counter.add());
+}
+main();

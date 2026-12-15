@@ -63,7 +63,7 @@ impl FnCx<'_, '_> {
         let diags = self.cx.diags.len();
         let span = h.span;
         let g = self.exact_or_forwarding(h.clone(), exp, n);
-        if self.cx.diags.len() == diags {
+        if !mark.own_failed(self.cx) {
             self.report_dynamic_throws(exp, span);
             // It may hold a function taking more parameters (`crate::fn_hiding`).
             self.cx.note_dynamic_fn(exp, h.span);
@@ -255,7 +255,7 @@ impl FnCx<'_, '_> {
             s.generic_closure(arrow, Some(exp))
         });
         self.forward_unbounded.set(false);
-        if self.cx.diags.len() == diags {
+        if !mark.own_failed(self.cx) {
             self.mark_fresh(&mut g, exp);
             return Ok(g);
         }
@@ -299,7 +299,7 @@ impl FnCx<'_, '_> {
             s.generic_closure(arrow, Some(exp))
         });
         self.forwarding_items.set(held);
-        if self.cx.diags.len() == diags {
+        if !mark.own_failed(self.cx) {
             self.mark_fresh(&mut g, exp);
             return Ok(g);
         }

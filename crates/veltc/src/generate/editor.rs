@@ -36,7 +36,7 @@ impl Program {
             return None;
         }
         let files = (sm.files())
-            .map(|(_, f)| (f.path.clone(), f.src.clone()))
+            .map(|(_, f)| (f.path.clone(), f.text().to_string()))
             .collect();
         Some(Program {
             files,

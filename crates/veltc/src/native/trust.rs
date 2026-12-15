@@ -29,6 +29,10 @@ use super::unsafe_sites::{self, SiteKind};
 fn raw_std_type(module: &str, name: &str) -> bool {
     (module == std_module!(ffi_ptr) && name == "Ptr")
         || (module == std_module!(ffi_c_function) && name == "CFunction")
+        // A `PinnedBuffer`'s elements' address, as C takes it (#2187 step 6); the buffer itself,
+        // its views and `OwnedLease` are safe.
+        || (module == std_module!(ffi_lease) && name == "Lease")
+        || (module == std_module!(ffi_readonly_lease) && name == "ReadonlyLease")
 }
 
 /// std's raw decorators: `@export("c_name")` (velt/ffi) defines a C symbol, which could replace
@@ -107,7 +111,7 @@ pub(super) fn check(
         let trust = trust_of(m, sm, graph);
         let found = unsafe_sites::find(&m.ast);
         if let Trust::Trusted = trust {
-            lint(&found.sites, &sm.get(m.file).src, diags);
+            lint(&found.sites, sm.get(m.file).text(), diags);
             trusted.push((m.file, found.sites));
             continue;
         }

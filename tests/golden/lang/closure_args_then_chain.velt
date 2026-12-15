@@ -1,0 +1,39 @@
+// Promise chains whose callbacks all push to one array or change one class instance: the
+// receiver of each `.then` is itself a call given a closure over the same variable, so the
+// variable is used while an argument is evaluated, not only by the closure arguments (#4967
+// shares those). These keep compiling as before and run in Node's order.
+class Log {
+  items: string[] = [];
+  add(s: string): void {
+    this.items.push(s);
+  }
+}
+
+function later(v: number): Promise<number> {
+  return Promise.resolve(v);
+}
+
+async function main(): Promise<void> {
+  const order: string[] = [];
+  const log = new Log();
+  const a = later(1)
+    .then((v) => order.push("a" + v))
+    .then(() => order.push("a2"));
+  const b = later(2)
+    .then((v) => {
+      log.add("b" + v);
+    })
+    .then(() => {
+      log.add("b" + log.items.length);
+    });
+  const c = later(3).then(
+    (v) => order.push("c" + v),
+    () => order.push("c failed"),
+  );
+  await a;
+  await b;
+  await c;
+  console.log(order.join(" "), log.items.join(" "));
+}
+
+main();

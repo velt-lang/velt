@@ -12,7 +12,7 @@
 //! per direct call site (`Work::Tracked`) whose panics report the call site, a larger one takes
 //! it as a parameter (`ARG_LOC`; see track_caller.rs).
 
-use velt_common::{SourceMap, Span};
+use velt_common::{SourceFile, SourceMap, Span};
 use velt_sema::property_order::SYMBOL_KEY_PREFIX;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -42,10 +42,22 @@ pub(super) struct LocMap {
     /// Path per `FileId` in texts the program prints: as `files`, but `std/<path>` for a
     /// standard-library file.
     shown: Vec<String>,
-    /// Byte offset of the start of each line, per file.
-    line_starts: Vec<Vec<u32>>,
+    /// Byte offset of the start of each line, per file: of a file whose text is read on its first
+    /// use (std's files a check by units has stubs of), made on the first location asked of it.
+    line_starts: Vec<std::sync::OnceLock<Vec<u32>>>,
+    /// The files whose texts are read on their first use and were not when the tables were made.
+    unread: Vec<Option<SourceFile>>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
+}
+
+/// The byte offset of the start of each line of `text`.
+fn line_starts_of(text: &str) -> Vec<u32> {
+    // `match_indices` of a `char` searches with memchr: a large generated file (a table, #3457)
+    // costs a fraction of a byte-at-a-time scan.
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i as u32 + 1))
+        .collect()
 }
 
 /// Where the source map holds the code generated for std's modules (veltc `GENERATED_DIR`).
@@ -56,6 +68,7 @@ impl LocMap {
     pub(super) fn new(sm: &SourceMap, std_root: Option<&std::path::Path>) -> LocMap {
         let mut files = vec![];
         let mut line_starts = vec![];
+        let mut unread = vec![];
         let mut std_files = vec![];
         let mut shown = vec![];
         // The loader names a file a conditional import picks (`#name`, std/imports.velt) by its
@@ -87,11 +100,13 @@ impl LocMap {
                 None => path.clone(),
             });
             files.push(path);
-            // `match_indices` of a `char` searches with memchr: a large generated file (a table,
-            // #3457) costs a fraction of a byte-at-a-time scan.
-            let starts = std::iter::once(0)
-                .chain(f.src.match_indices('\n').map(|(i, _)| i as u32 + 1))
-                .collect();
+            let starts = std::sync::OnceLock::new();
+            if f.is_unread() {
+                unread.push(Some(f.copy()));
+            } else {
+                let _ = starts.set(line_starts_of(f.text()));
+                unread.push(None);
+            }
             line_starts.push(starts);
             // Code a std generator wrote for a std module (`<generated>/std/…`, veltc's
             // generated modules) is std's too: an error it throws is reported at the user's
@@ -102,13 +117,18 @@ impl LocMap {
             files,
             shown,
             line_starts,
+            unread,
             std_files,
         }
     }
 
     /// Location of the start of `span`; `None` for unknown files.
     pub(super) fn loc(&self, span: Span) -> Option<SrcLoc> {
-        let starts = self.line_starts.get(span.file.0 as usize)?;
+        let i = span.file.0 as usize;
+        let starts = self.line_starts.get(i)?.get_or_init(|| {
+            let file = self.unread.get(i).and_then(Option::as_ref);
+            file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
+        });
         let line = starts.partition_point(|&s| s <= span.lo).max(1);
         let col = span.lo - starts[line - 1] + 1;
         Some(SrcLoc {
@@ -305,6 +325,26 @@ mod tests {
         }
         assert!(m.loc(Span::new(FileId(7), 0, 0)).is_none());
         assert_eq!(m.describe(at(9)), "a.velt:4:3");
+    }
+
+    /// A file whose text is read on its first use (a stub's) is read when a location in it is
+    /// asked, not when the tables are made; one whose read fails is at line 1.
+    #[test]
+    fn a_deferred_file_is_read_on_its_first_location() {
+        let mut sm = SourceMap::new();
+        sm.add("a.velt", "ab\ncd");
+        let read = sm.add_deferred("b.velt", Box::new(|| Ok("x\nyz\n".to_string())));
+        let never = sm.add_deferred("c.velt", Box::new(|| Ok("z".to_string())));
+        let failed = sm.add_deferred("d.velt", Box::new(|| Err("gone".to_string())));
+        let m = LocMap::new(&sm, None);
+        assert!(sm.get(read).is_unread() && sm.get(never).is_unread());
+        let at = |file, lo| m.loc(Span::new(file, lo, lo)).map(|l| (l.line, l.col));
+        assert_eq!(at(read, 3), Some((2, 2)));
+        assert!(!sm.get(read).is_unread());
+        assert!(sm.get(never).is_unread());
+        assert_eq!(at(failed, 4), Some((1, 5)));
+        assert_eq!(sm.read_failures(), vec![(failed, "gone".to_string())]);
+        assert_eq!(at(FileId(0), 4), Some((2, 2)));
     }
 
     #[test]

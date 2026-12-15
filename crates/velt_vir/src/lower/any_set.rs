@@ -97,6 +97,11 @@ impl FnLower<'_, '_> {
     /// the store, so whatever the drop runs sees the new value).
     pub(super) fn any_replace(&mut self, p: Place, val: Operand, t: TyId) {
         let vt = self.cx.ty(t);
+        // A field of one literal (`t: "x"`) has no storage: the value it takes is the one it
+        // holds (#4982).
+        if vt == Ty::Unit {
+            return;
+        }
         let old = Place::local(self.copy_to_temp(Operand::Copy(p.clone()), vt));
         self.store(p, val);
         self.drop_glue(old, t);
@@ -519,6 +524,8 @@ impl FnLower<'_, '_> {
     /// `Cx::any_boxable`) the `any` at `p` (owned, consumed here) holds: the member whose type
     /// the value has, else a `TypeError` naming the union.
     pub(super) fn any_unbox_union(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
+        // A record member views an object of another type (union_record_view.rs).
+        self.cx.note_inner_records(ty);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));

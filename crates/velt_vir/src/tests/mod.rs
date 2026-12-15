@@ -1,13 +1,13 @@
 //! Lowering tests on hand-built HIR (builder.rs), shaped the way sema produces it. Programs are
-//! lowered, verified, and executed by a VIR interpreter with an emulated runtime (interp/), which
-//! checks outputs against the goldens and fails on leaks, double frees and backend traps.
+//! lowered, verified, and executed by a VIR interpreter (interp/), which checks outputs against
+//! the goldens and fails on leaks, double frees and backend traps. It has no async runtime:
+//! async programs are lowered and checked here, and run end to end in the goldens.
 
 mod address_thunk;
 mod all_word;
 mod array_drop_owner;
 mod builder;
 mod builder_m2;
-mod builder_m3;
 mod builder_prelude;
 mod c_globals;
 mod c_mismatch;
@@ -33,7 +33,6 @@ mod frozen_uncaught;
 mod fut_header;
 mod goldens;
 mod hook_demand;
-mod hybrid;
 mod inline_hint;
 mod interp;
 mod is_unique;
@@ -50,8 +49,6 @@ mod m2_errors;
 mod m2_generics;
 mod m2_values;
 mod m3_async;
-mod m3_edges;
-mod m3_io;
 mod m3_state;
 mod m3_tasks;
 mod member_slots;
@@ -59,7 +56,6 @@ mod module_append;
 mod mutex_held;
 mod numeric;
 mod param_attrs;
-mod programs_m3;
 mod proxy_field_routes;
 mod rc_inline;
 mod read_own_called;
@@ -129,11 +125,6 @@ fn run_src(src: &str) -> interp::Outcome {
 /// Expected stdout of an M2 golden program.
 fn m2_golden(name: &str) -> String {
     golden_out("m2", name)
-}
-
-/// Expected stdout of an M3/M4 golden program.
-fn m3_golden(name: &str) -> String {
-    golden_out("m3", name)
 }
 
 /// The source of golden program `tests/golden/<dir>/<name>.velt`, for [`run_src`].

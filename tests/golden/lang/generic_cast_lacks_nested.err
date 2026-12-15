@@ -1,0 +1,3 @@
+cannot cast a value of type `{ n: number }` to a type with a member `m`, which `{ n: number }` doesn't have
+velt:9:10: the value is a `{ n: number }` at this call
+velt:12:11: in the instance this call made

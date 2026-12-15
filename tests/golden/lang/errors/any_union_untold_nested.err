@@ -1,0 +1,2 @@
+any_union_untold_nested.velt:11:10: error: converting an `any` to `Holder` is not supported yet (#924): no run-time test tells the members of `X | Y` apart
+any_union_untold_nested.velt:15:10: error: converting an `any` to `Outer` is not supported yet (#924): no run-time test tells the members of `X | Y` apart

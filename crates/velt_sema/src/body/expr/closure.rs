@@ -584,7 +584,10 @@ impl FnCx<'_, '_> {
                         if matches!(self.cx.ty.kind(r), TyKind::Option(x, _) if *x == unit) {
                             self.inferred_result(e);
                         }
-                        self.returned(e, r)
+                        match self.void_body_as_undefined(e, r) {
+                            Some(h) => h,
+                            None => self.returned(e, r),
+                        }
                     }
                     // `() => a` of a constant of widening literals: so is a call's result.
                     None => {

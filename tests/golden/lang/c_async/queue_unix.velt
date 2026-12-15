@@ -1,0 +1,65 @@
+// requires: unix
+// check: no leaks
+// The queue of a C library's pool (#2187 step 6), with one thread (`VELT_NATIVE_THREADS_C`, read
+// when the pool starts): a call that blocks holds it, and the calls after it wait, in order. A
+// `CString` argument is freed once C is done with it. queue_windows.velt is this program on
+// the C library of Windows.
+import { CString, Ptr, StrBytes } from "velt/ffi";
+import { setEnv } from "velt/process";
+
+declare c("c") function pipe(fds: i32[]): i32;
+declare c("c") function write(fd: i32, s: StrBytes, n: usize): isize;
+declare c("c") function read(fd: i32, buf: u8[], n: usize): isize;
+declare c("c") function malloc(n: usize): Ptr<u8>;
+declare c("c") function free(p: Ptr<u8>): void;
+declare c("c") async function read$held(fd: i32, buf: Ptr<u8>, n: usize): isize;
+declare c("c") async function write$queued(fd: i32, s: CString, n: usize): isize;
+
+/** The bytes waiting in pipe `fd`, `n` of them, as text. */
+function take(fd: i32, n: usize): string {
+  const buf: u8[] = new Array<u8>(n as number).fill(0);
+  // SAFETY: `buf` has room for `n` bytes.
+  const got = unsafe { read(fd, buf, n) };
+  return String.fromCharCode(...buf.slice(0, got as number));
+}
+
+async function main() {
+  setEnv("VELT_NATIVE_THREADS_C", "1");
+  const held: i32[] = [0, 0];
+  const out: i32[] = [0, 0];
+  // SAFETY: each array has room for the two descriptors.
+  unsafe {
+    pipe(held);
+    pipe(out);
+  }
+  // SAFETY: a block for the read, freed below.
+  const buf = unsafe { malloc(8) };
+  // The pool's one thread waits in `read` until a byte comes.
+  // SAFETY: `buf` has room for the byte, and is freed after the call returned.
+  const reading = unsafe { read$held(held[0], buf, 1) };
+  // These wait behind it, in order.
+  // SAFETY: each call owns its NUL-terminated copy until C returns.
+  const one = unsafe { write$queued(out[1], new CString("1"), 1) };
+  // SAFETY: as above.
+  const two = unsafe { write$queued(out[1], new CString("2"), 1) };
+  // A race that doesn't wait for this one: it still runs, after them, as a request of Node's
+  // thread pool does.
+  const lost = await Promise.race([
+    // SAFETY: as above.
+    unsafe { write$queued(out[1], new CString("X"), 1) },
+    Promise.resolve(-1 as isize),
+  ]);
+  console.log(`race: ${lost}`);
+  // SAFETY: a byte before the queued writes', which wait for the held read.
+  unsafe { write(out[1], "0", 1) };
+  // SAFETY: a byte for the held read.
+  unsafe { write(held[1], "h", 1) };
+  console.log(`read: ${await reading}, writes: ${await one} ${await two}`);
+  // SAFETY: `buf` came from `malloc`; the read is done with it.
+  unsafe { free(buf) };
+  // A byte queued behind the race's loser, which may not have run yet: the one thread takes
+  // them in order, so it comes last.
+  // SAFETY: as above.
+  await unsafe { write$queued(out[1], new CString("3"), 1) };
+  console.log(`out: ${take(out[0], 5)}`);
+}
