@@ -45,6 +45,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
     }
 
+    /// Before a call of a C function the program declares (`std`: std declares it, or the code
+    /// is std's), in a program that notes `foreignLoop`: the module lock the foreign loop's code
+    /// holds goes (sched_foreign_loop.velt `beforeC`), so the loop never waits in C with it.
+    pub(super) fn foreign_before_c(&mut self, std: bool) {
+        if !std && self.cx.std_used("foreignLoop") {
+            hooks::sched_foreign_before_c(self).emit(self);
+        }
+    }
+
     /// `(state: ptr) -> u32`: 1 when the root of `main` whose state is at `state` failed (it threw,
     /// or returned an exit code other than 0), else 0; it reports and drops nothing.
     pub(super) fn build_main_failed(cx: &'c mut super::Cx<'h>) -> Function {
