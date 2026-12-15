@@ -1,0 +1,59 @@
+// A symbol brand defined on a variable declared with a union of interfaces (sigx's async cell,
+// #2554): `Object.defineProperty(cell, CELL, { value: true })` adds the property to the object,
+// so the brand becomes an optional field of each interface of the union, also through a nested
+// union. A value of another member without the call has no brand, as in Node.
+const CELL: unique symbol = Symbol("cell");
+
+interface Base {
+  match(f: () => number): number;
+}
+interface Idle extends Base {
+  readonly state: "idle";
+  readonly value: null;
+}
+interface Ready extends Base {
+  readonly state: "ready";
+  readonly value: number;
+}
+interface Failed extends Base {
+  readonly state: "failed";
+  readonly value: null;
+}
+type Settled = Ready | Failed;
+type State = Idle | Settled;
+
+function isCell(v: unknown): boolean {
+  return !!v && (v as Record<symbol, unknown>)[CELL] === true;
+}
+
+const idle: State = (() => {
+  const cell: State = {
+    state: "idle",
+    value: null,
+    match(f: () => number): number {
+      return f();
+    },
+  };
+  Object.defineProperty(cell, CELL, { value: true });
+  return cell;
+})();
+
+function ready(n: number, branded: boolean): State {
+  const cell: State = {
+    state: "ready",
+    value: n,
+    match(f: () => number): number {
+      return f() + n;
+    },
+  };
+  if (branded) {
+    Object.defineProperty(cell, CELL, { value: true });
+  }
+  return cell;
+}
+
+const r = ready(2, true);
+const plain = ready(3, false);
+console.log(idle.state, isCell(idle), CELL in idle, idle.match(() => 1));
+console.log(r.state, r.value, isCell(r), isCell(plain), CELL in plain, r.match(() => 1));
+console.log(isCell({}), isCell(null));
