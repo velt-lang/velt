@@ -10,8 +10,8 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::job::Job;
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, FnLower, Glue};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
@@ -368,7 +368,7 @@ impl FnLower<'_, '_> {
     pub(super) fn promise_id(&mut self, p: &Place) -> Operand {
         let r = self.temp(Ty::U64);
         let f = Operand::Copy(p.clone());
-        self.call_rt(Rt::FutId, vec![f], Some(Place::local(r)));
+        self.sched_job(Job::FutId, vec![f], Some(Place::local(r)));
         Operand::Copy(Place::local(r))
     }
 
