@@ -185,6 +185,14 @@ impl Ctx<'_> {
             self.canon_memo.insert(t, out);
             return out;
         }
+        // So does a `T | void` (its kind is `T | undefined`'s: `Types::void_union`).
+        if self.ty.is_void_union(t) {
+            let p = self.ty.void_plain(t);
+            let p = c(self, p);
+            let out = self.ty.void_union(p);
+            self.canon_memo.insert(t, out);
+            return out;
+        }
         let k = match self.ty.kind(t).clone() {
             TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|a| c(self, *a)).collect()),
             TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|a| c(self, *a)).collect()),
