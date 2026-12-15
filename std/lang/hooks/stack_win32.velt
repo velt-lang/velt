@@ -7,9 +7,10 @@ import { Ptr } from "velt/ffi/ptr";
 import { addressLoad } from "velt/lang/intrinsics";
 import * as m from "./mem_raw";
 
+// `PULONG_PTR`: the SDK's headers declare it with `ULONG_PTR` as `unsigned __int64 *`.
 declare c("c") function GetCurrentThreadStackLimits(
-  low: Ptr<usize> | null,
-  high: Ptr<usize> | null,
+  low: Ptr<u64> | null,
+  high: Ptr<u64> | null,
 ): void;
 
 /** Whether this platform says where a thread's stack ends. */
@@ -20,7 +21,7 @@ export function stackLowest(): usize {
   const a = m.lastingZeroed(16);
   // SAFETY: `a` holds the two `ULONG_PTR`s the call writes.
   unsafe {
-    GetCurrentThreadStackLimits(m.ptrTo<usize>(a), m.ptrTo<usize>(a + 8));
+    GetCurrentThreadStackLimits(m.ptrTo<u64>(a), m.ptrTo<u64>(a + 8));
   }
   // SAFETY: written above (0 if not, from the zeroed block).
   const low = unsafe { addressLoad<usize>(a) };

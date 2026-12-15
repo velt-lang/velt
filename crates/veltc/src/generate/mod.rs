@@ -666,7 +666,7 @@ fn blame_generators(
             let path = sm.get(span.file).path.display().to_string();
             let line_text = sm
                 .get(span.file)
-                .src
+                .text()
                 .lines()
                 .nth(line.saturating_sub(1))
                 .unwrap_or("");

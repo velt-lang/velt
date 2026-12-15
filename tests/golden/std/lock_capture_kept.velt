@@ -1,0 +1,36 @@
+// Lock captures `velt check` and `velt build` both accept (#4882): in an async function, a `Mutex`
+// moved into the closure that uses it (nothing uses the variable after); in a sync function, a
+// closure borrowing a `Mutex` and an `RwLock` that are used after it (one lock: Node prints the
+// same); and an async function nobody calls that shares one. Only a share in code the program
+// runs is refused (std/errors/lock_capture_shared).
+async function unused(): Promise<number> {
+  const m = new Mutex(0);
+  const f = () => m.with((n) => n);
+  f();
+  return m.with((n) => n);
+}
+
+function borrowed(): void {
+  const m = new Mutex(0);
+  const f = () =>
+    m.with((n) => {
+      n += 1;
+      return n;
+    });
+  console.log(f(), m.with((n) => n + 1));
+  const r = new RwLock(5);
+  const g = () => r.read((n) => n);
+  console.log(g(), r.read((n) => n + 1));
+}
+
+async function main(): Promise<void> {
+  const m = new Mutex(1);
+  const f = () =>
+    m.with((n) => {
+      n += 1;
+      return n;
+    });
+  console.log(f(), f());
+  borrowed();
+}
+main();

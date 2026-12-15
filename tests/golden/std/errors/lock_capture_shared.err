@@ -1,0 +1,4 @@
+lock_capture_shared.velt:9:13: error: this shares a `Mutex` held by value, which would make it a second lock
+lock_capture_shared.velt:15:13: error: this shares a `Mutex` held by value, which would make it a second lock
+lock_capture_shared.velt:25:13: error: this shares a `Mutex` held by value, which would make it a second lock
+lock_capture_shared.velt:33:13: error: this shares a `RwLock` held by value, which would make it a second lock

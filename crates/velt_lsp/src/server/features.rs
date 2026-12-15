@@ -110,7 +110,7 @@ impl Server<'_> {
                 let file = analysis.sm.get(module.file);
                 search.add(&SourceFile {
                     path: &file.path,
-                    text: &file.src,
+                    text: file.text(),
                     ast: &module.ast,
                 });
             }
@@ -143,7 +143,7 @@ fn action(
         }
         let file = analysis.sm.get(span.file);
         let uri = lsp_types::Url::from_file_path(&file.path).ok()?;
-        let range = LineIndex::new(&file.src).range(span.lo, span.hi);
+        let range = LineIndex::new(file.text()).range(span.lo, span.hi);
         changes
             .entry(uri)
             .or_default()

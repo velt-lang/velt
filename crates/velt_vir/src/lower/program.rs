@@ -51,7 +51,7 @@ impl<'h> Cx<'h> {
             unavailable: vec![],
             unreduced: vec![],
             rest_closures: Default::default(),
-            spread_errors: vec![],
+            instance_errors: vec![],
             c_clashes: vec![],
             c_symbols: Default::default(),
             c_globals: Default::default(),
@@ -141,6 +141,7 @@ impl<'h> Cx<'h> {
             own_clones: None,
             honoured_clones: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
+            mutex_memo: FxHashMap::default(),
             anon: Default::default(),
             generated_canon: None,
             cur_def: None,
@@ -153,35 +154,13 @@ impl<'h> Cx<'h> {
             atomic_copies: vec![],
             user_site: velt_common::Span::DUMMY,
             fn_sites: Default::default(),
+            inst: Default::default(),
             share_sites: Default::default(),
             shared_locks: Default::default(),
             share_from: Default::default(),
             map_fields: 0,
             unwinding: Default::default(),
         }
-    }
-
-    /// Errors for `nothing_clashes`, one per function.
-    pub(super) fn nothing_clash_diagnostics(&self) -> Vec<velt_common::Diagnostic> {
-        let mut seen = FxHashSet::default();
-        let mut out = vec![];
-        for d in &self.nothing_clashes {
-            if !seen.insert(*d) {
-                continue;
-            }
-            let (name, span) = match d.map(|d| self.hir.def(d)) {
-                Some(hir::Def::Fn(f)) => (f.name.rsplit("::").next().unwrap_or(&f.name), f.span),
-                _ => ("the program", velt_common::Span::DUMMY),
-            };
-            out.push(
-                velt_common::Diagnostic::error(
-                    format!("an instance of `{name}` would hold both `null` and `undefined` in one value, which is not supported yet (#930)"),
-                    span,
-                )
-                .with_note("a type argument with one nothing (`T | undefined`) meets an option with the other (`T | null`) in this code"),
-            );
-        }
-        out
     }
 
     /// Queue the user entry (`velt_main` is queued once everything it reaches is lowered:
@@ -322,6 +301,7 @@ impl<'h> Cx<'h> {
         self.work_map.insert(work.clone(), id);
         if self.user_site != velt_common::Span::DUMMY {
             self.fn_sites.insert(id, self.user_site);
+            self.inst.outer_sites.insert(id, self.inst.site);
         }
         self.queue.push_back((id, work));
         if let Some(w) = shared {
@@ -392,6 +372,7 @@ impl<'h> Cx<'h> {
         self.cur_def = work_def(work).or(outer);
         let site = self.fn_sites.get(&fid).copied();
         let outer_site = std::mem::replace(&mut self.user_site, site.unwrap_or_default());
+        let outer_inst = self.inst.enter(fid, site.unwrap_or_default());
         let outer_mode = std::mem::take(&mut self.cur_mode);
         let outer_tuples = self.start_fn_tuples();
         let prof = super::lower_profile::enter();
@@ -433,6 +414,7 @@ impl<'h> Cx<'h> {
         self.cur_mode = outer_mode;
         self.cur_def = outer;
         self.user_site = outer_site;
+        self.inst.leave(outer_inst);
         self.finish_fn_tuples(fid, outer_tuples);
         self.bind_unique_params(fid);
         super::lower_profile::leave(prof, &func);

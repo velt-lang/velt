@@ -440,6 +440,11 @@ fn decide(cx: &mut Ctx, f: DefId) -> Result<(), Impure> {
     {
         return Ok(());
     }
+    match super::pure_hooks::of_hook(cx, f) {
+        Some(true) => return Ok(()),
+        Some(false) => return at("calls a std hook that may have effects", name_span),
+        None => {}
+    }
     if info.kind == FnKind::Extern {
         return at(
             "calls an external function, which may have effects",

@@ -413,7 +413,7 @@ fn resolve(at: &At, sm: &SourceMap) -> Option<(FileId, u32)> {
     let (file, f) = sm
         .files()
         .find(|(_, f)| velt_tscompat::canonical(&f.path) == wanted)?;
-    (at.offset as usize <= f.src.len()).then_some((file, at.offset))
+    (at.offset as usize <= f.text().len()).then_some((file, at.offset))
 }
 
 /// The class declarations of `module` (nested ones too) with their items' spans.

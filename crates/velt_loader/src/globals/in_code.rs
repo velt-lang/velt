@@ -170,7 +170,7 @@ mod tests {
     fn in_code_of(src: &str, name: &str) -> bool {
         let mut sm = SourceMap::new();
         let file = sm.add(Path::new("m.ts"), src.to_string());
-        let (module, _) = velt_syntax::parse_file(file, &sm.get(file).src);
+        let (module, _) = velt_syntax::parse_file(file, sm.get(file).text());
         in_code(src, &module, name, &mut None)
     }
 

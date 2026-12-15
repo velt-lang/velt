@@ -8,13 +8,13 @@ use velt_common::SourceMap;
 
 use crate::{load_program, LoadOptions, Loaded, StdAstCache};
 
-const A: &str = "export function core(): i64 { return 1; }\n";
+pub(super) const A: &str = "export function core(): i64 { return 1; }\n";
 /// `A` edited without changing its length.
-const B: &str = "export function core(): i64 { return 2; }\n";
+pub(super) const B: &str = "export function core(): i64 { return 2; }\n";
 
 /// A std root whose prelude is `core.velt` (`src`), with a global module no program names,
 /// its files' times a minute back.
-fn std_root(src: &str) -> tempfile::TempDir {
+pub(super) fn std_root(src: &str) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let prelude = tmp.path().join("prelude");
     std::fs::create_dir_all(&prelude).unwrap();
@@ -27,7 +27,7 @@ fn std_root(src: &str) -> tempfile::TempDir {
 }
 
 /// Write `src` to `path` with a modification time `secs` seconds back (settled).
-fn write_back(path: &Path, src: &str, secs: u64) {
+pub(super) fn write_back(path: &Path, src: &str, secs: u64) {
     std::fs::write(path, src).unwrap();
     let f = std::fs::File::options().write(true).open(path).unwrap();
     f.set_modified(SystemTime::now() - Duration::from_secs(secs))

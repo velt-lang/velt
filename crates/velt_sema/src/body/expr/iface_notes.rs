@@ -58,7 +58,7 @@ impl FnCx<'_, '_> {
 }
 
 /// "an" before a written type that starts with a vowel (`an Iterable<f64>`), "a" otherwise.
-fn article(ty: &str) -> &'static str {
+pub(crate) fn article(ty: &str) -> &'static str {
     match ty.chars().next() {
         Some(c) if "AEIOUaeiou".contains(c) => "an",
         _ => "a",

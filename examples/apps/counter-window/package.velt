@@ -1,0 +1,10 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "counter-window",
+  version: "0.1.0",
+  description: "A counter in a desktop window (packages/gui)",
+  // gui binds GLFW through `declare c`.
+  allowNative: ["gui"],
+  dependencies: { gui: { path: "../../../packages/gui" } },
+};

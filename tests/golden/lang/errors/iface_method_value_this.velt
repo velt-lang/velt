@@ -280,8 +280,8 @@ function storeClassMethod(k: Kept) {
 console.log(storeClassMethod(new Kept()).shout());
 
 // A method value that escapes through a function's result or an array, a static method that
-// reads `this`, and a class's method in each arm of `?:`: refused by the name, wherever the
-// value came from.
+// reads `this`, and a class's method in each arm of `?:` (called on the literal, `t.tag()`):
+// refused by the name, wherever the value came from.
 interface Esc {
   name: string;
   viaReturn(): string;
@@ -315,7 +315,7 @@ function storeEscapes(e: Esc, c: Counter2, d: Counter2, b: boolean) {
   const a = { name: "array", viaArray: held[0] };
   const s = { current: Counter2.current };
   const t = { tag: b ? c.tag : d.tag };
-  return [r.name, a.name, typeof s, typeof t];
+  return [r.name, a.name, typeof s, t.tag()];
 }
 console.log(storeEscapes(esc, new Counter2(), new Counter2(), true).join(" "));
 

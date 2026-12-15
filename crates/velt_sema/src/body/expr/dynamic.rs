@@ -515,6 +515,9 @@ impl FnCx<'_, '_> {
             self.cx.error(d);
             return self.error_expr(span);
         }
+        // A union on the way that no test tells apart, where every value would throw
+        // (any_nested_unions.rs).
+        self.note_nested_unions(exp, span);
         // An array of another element type becomes a view, which reads the array through `any`
         // (array_view_cast.rs).
         self.note_array_view_target(exp);
