@@ -176,7 +176,13 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
 /// is held for the call (`velt_syntax::CALL_HOLDS`): `const <held> = __holdLease(p)` (in the
 /// statements returned, before the call is made), and the call's closure, which owns the hold,
 /// passes `<held>.lease`. With each hold and the method that gives it back.
-fn held_args(params: &[ast::Param]) -> (Vec<ast::Stmt>, Vec<ast::Expr>, Vec<(ast::Ident, &'static str)>) {
+fn held_args(
+    params: &[ast::Param],
+) -> (
+    Vec<ast::Stmt>,
+    Vec<ast::Expr>,
+    Vec<(ast::Ident, &'static str)>,
+) {
     let ident = |name: &str, span: Span| ast::Ident {
         name: name.to_string(),
         span,
