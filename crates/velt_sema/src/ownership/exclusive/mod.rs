@@ -18,8 +18,8 @@
 //!   argument lends the callee to change shares it, as a `const` bound to it first would
 //!   (`topic.subscribe((d) => handler(d, topic.name))`, #379; [`changed`]): the object is
 //!   counted, so no param of the call is `noalias` for it, and the closure sees what the callee
-//!   changed by the time it runs; not a closure that changes its own params, assigns the
-//!   variable or hands the object on;
+//!   changed by the time it runs; not a closure that assigns the variable or hands the object
+//!   on;
 //! - a place passed `Borrow` must not overlap a place another argument moves;
 //! - no argument may mutate or move (while being evaluated) a place another argument passes by
 //!   reference, except change the inside of a class instance or an array passed so (the callee
@@ -414,8 +414,7 @@ impl Checker<'_, '_> {
                 by_reference(l) || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..))
             };
             let mut tried = uses.clone();
-            let keeps = |c: DefId| changed::keeps_params(self.cx, c);
-            if let Some(caps) = changed::share_changed_captures(&mut tried, object, keeps) {
+            if let Some(caps) = changed::share_changed_captures(&mut tried, object) {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
                         changed_shares.push((c, outer, Some(d.clone()), false));

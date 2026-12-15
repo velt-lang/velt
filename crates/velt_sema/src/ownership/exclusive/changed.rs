@@ -8,28 +8,15 @@
 //! capture is made that share itself ([`share_changed_captures`]).
 //!
 //! Only for a conflict the call would report otherwise, only a closure's capture of a whole
-//! variable holding a class instance, an array or an interface value, only for a closure that
-//! leaves its own params as they are ([`keeps_params`]), and only when no argument moves the
-//! object or changes it while being evaluated. A closure that assigns the variable or
-//! takes the object over keeps the conflict (`modifies_capture`, after the call is checked).
+//! variable holding a class instance, an array or an interface value, and only when no argument
+//! moves the object or changes it while being evaluated. A closure that assigns the variable or
+//! takes the object over keeps the conflict (`modifies_capture`, after the call is checked). A
+//! closure that changes its own param may change the object through it too (`grid.forEach((row)
+//! => row.push(grid.length))`): that is what the `const` form does as well.
 
 use super::uses::{Access, Use};
 use super::ArgUses;
-use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, LocalId};
-
-/// Does closure `c` leave its declared params as they are (no assignment, no change inside)?
-/// A closure that changes one may be changing the object it reads through a capture
-/// (`grid.forEach((row) => row.push(grid.length))`, `apply(ys, (v) => v.push(ys.length))`):
-/// that keeps the conflict.
-pub(super) fn keeps_params(cx: &Ctx, c: DefId) -> bool {
-    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
-        return false;
-    };
-    let first = f.captures.len() + usize::from(f.self_ty.is_some());
-    (f.params.get(first..).unwrap_or(&[]).iter())
-        .all(|p| !f.body.locals[p.local.0 as usize].mutable)
-}
+use crate::hir::{DefId, LocalId};
 
 /// The captures of whole variables holding an object (`by_reference`) that another argument
 /// passes the callee mutably borrowed or borrowed, taken out of `uses` to be shared: the
@@ -39,12 +26,11 @@ pub(super) fn keeps_params(cx: &Ctx, c: DefId) -> bool {
 pub(super) fn share_changed_captures(
     uses: &mut ArgUses,
     by_reference: impl Fn(LocalId) -> bool,
-    keeps_params: impl Fn(DefId) -> bool,
 ) -> Option<Vec<(DefId, LocalId)>> {
     let capture = |u: &Use| -> Option<(DefId, LocalId)> {
         let (c, outer) = u.capture?;
         let whole = u.place.proj.is_empty() && u.access != Access::Unique;
-        (whole && by_reference(outer) && keeps_params(c)).then_some((c, outer))
+        (whole && by_reference(outer)).then_some((c, outer))
     };
     let mut taken = vec![];
     for i in 0..uses.len() {
