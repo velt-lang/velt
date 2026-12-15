@@ -1,0 +1,103 @@
+// velt/lang/hooks (internal): stdout's output a busy worker holds back (#4988). Stdout's buffers
+// reach the OS when they fill, on a flush, at the exit and when a worker goes idle
+// (stdout_buffer.velt); a worker that never goes idle (every thread busy with tasks that yield or
+// poll on without end) would hold a line it printed until 64 KiB piled up, where Node writes each
+// `console.log` to a pipe as it comes. So a worker whose thread printed and stays busy writes what
+// stdout holds once `STALE_NS` have passed since: at most `STALE_NS` and a poll late, or
+// `MAX_SKIP` polls when polls turn slow just after fast ones.
+//
+// It looks at its I/O tick (sched_tick.velt `ioDue`), so a poll pays nothing more. The thread's
+// first write after a publish marks its worker's `E_HELD` and brings its I/O tick to the end of
+// that poll (process.velt `firstWrite`). While output is held the clock is read about once every
+// `LOOK_NS`: the I/O ticks come as often (`due`'s result), at the pace of the polls since the last
+// read, and a round of yields, whose tick comes every poll, counts its polls down in `E_HELD`.
+// The write is the flush's (`flushOutput`): this thread's buffer, then the shared one, in their
+// order, as an idle worker's. A worker that goes idle writes everything anyway (`idle`). A poll
+// that prints and then computes on holds its lines until it ends.
+
+import { monotonicNsAt } from "#clock";
+import { inline, noInline } from "velt/lang/intrinsics";
+import { clearStdoutWritten, heldWord } from "./process";
+import { flushOutput } from "./stdout";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+
+/** How long a busy worker holds output back before it writes it (Node writes at once). */
+const STALE_NS: u64 = 10000000;
+/** The time between two reads of the clock while output is held. */
+const LOOK_NS: u64 = 1000000;
+/** The most polls between two reads. */
+const MAX_SKIP: u64 = 64;
+
+/** When (the monotonic clock) the output this thread holds back was first seen held. 0: none. */
+const HELD_SINCE = new ThreadLocal<u64>(0);
+/** The polls counted between the last two reads of the clock, and the last read's time. */
+const SPAN = new ThreadLocal<u64>(0);
+const LAST_AT = new ThreadLocal<u64>(0);
+
+/**
+ * This thread's worker goes idle and writes everything stdout holds (sched_wake.velt): nothing is
+ * held, and the next write marks the output held again (`firstWrite`).
+ */
+@inline("always")
+export function idle(): void {
+  const a = heldWord();
+  if (a !== 0) {
+    m.st(a, 0);
+    HELD_SINCE.set(0);
+    clearStdoutWritten();
+  }
+}
+
+/**
+ * The I/O tick of worker `e` (this thread's): output held back for `STALE_NS` is written. The
+ * polls until the next look (0: nothing held). `round`: in a round of yields, whose tick comes
+ * every poll: the polls are counted down to the look.
+ */
+@inline("always")
+export function due(e: usize, round: bool): usize {
+  const n = m.ld(e + t.E_HELD);
+  if (n === 0) {
+    return 0;
+  }
+  if (round && n > 1) {
+    m.st(e + t.E_HELD, n - 1);
+    return n - 1;
+  }
+  return look(e);
+}
+
+/** `due` with a look due: the clock read, and what is held written once `STALE_NS` passed. */
+@noInline
+function look(e: usize): usize {
+  const now = monotonicNsAt(e + t.E_CLOCK);
+  const since = HELD_SINCE.get();
+  if (since === 0) {
+    HELD_SINCE.set(now);
+  } else if (now - since >= STALE_NS) {
+    HELD_SINCE.set(0);
+    m.st(e + t.E_HELD, 0);
+    // The flush takes this thread's buffer too: the mark goes, as a publish's, and the next
+    // write marks the output held again.
+    clearStdoutWritten();
+    flushOutput();
+    return 0;
+  }
+  // The next read about `LOOK_NS` from now, at the pace of the polls since the last read.
+  const last = LAST_AT.get();
+  const span = SPAN.get();
+  let next: u64 = 1;
+  if (last !== 0 && now > last && span > 0) {
+    const per = (now - last) / span;
+    next = per === 0 ? MAX_SKIP : LOOK_NS / per;
+    if (next > MAX_SKIP) {
+      next = MAX_SKIP;
+    } else if (next < 1) {
+      next = 1;
+    }
+  }
+  LAST_AT.set(now);
+  SPAN.set(next);
+  m.st(e + t.E_HELD, next as usize);
+  return next as usize;
+}

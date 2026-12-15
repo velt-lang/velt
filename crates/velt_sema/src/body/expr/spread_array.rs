@@ -468,6 +468,8 @@ impl FnCx<'_, '_> {
             // A value of a type parameter bounded by the element type's primitive, converted
             // as one (`Math.max(...xs)` with `xs: T[]`, `T extends number`; #4025).
             || self.primitive_bound(et) == Some(elem)
+            // A function converted through a wrapper, which allows what it throws (#4907).
+            || self.cx.fn_throws_differ(et, elem) == Some(true)
     }
 
     /// Promises and generators spread into an array of a wider error type convert one by one

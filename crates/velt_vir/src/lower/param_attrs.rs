@@ -157,7 +157,18 @@ impl Cx<'_> {
     /// behind pointers (arrays, other objects, `shared`) don't count: writes to them are not
     /// writes through the param. `atomic` false: only a `Mutex` or `RwLock` counts. `depth`
     /// guards against pathological nesting.
+    /// Answers are kept by type, depth and `atomic` (`Cx::mutex_memo`): a type made of the same
+    /// part many times (`[X, X, X]` of `[X, X, X]`…) would ask again per path (#4906).
     pub(super) fn holds_mutex(&mut self, ty: TyId, depth: u32, atomic: bool) -> bool {
+        if let Some(&held) = self.mutex_memo.get(&(ty, depth, atomic)) {
+            return held;
+        }
+        let held = self.holds_mutex_walk(ty, depth, atomic);
+        self.mutex_memo.insert((ty, depth, atomic), held);
+        held
+    }
+
+    fn holds_mutex_walk(&mut self, ty: TyId, depth: u32, atomic: bool) -> bool {
         if depth > 32 {
             return true;
         }

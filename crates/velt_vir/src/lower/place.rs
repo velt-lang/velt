@@ -480,6 +480,7 @@ impl FnLower<'_, '_> {
 
     /// `place = value`: evaluate the target's indices, then the new value; drop the old, store.
     pub(super) fn assign_expr(&mut self, place: &hir::Expr, value: &hir::Expr) -> Operand {
+        self.note_object_write(place);
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
         }

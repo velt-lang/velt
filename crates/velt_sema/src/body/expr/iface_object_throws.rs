@@ -35,9 +35,8 @@ impl FnCx<'_, '_> {
     fn trial_throws(&mut self, e: &ast::Expr, exp: TyId) -> Option<TyId> {
         let mark = crate::body::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
-        let diags = self.cx.diags.len();
         let h = self.expr(e, Some(exp), Want::Move);
-        let ok = self.cx.diags.len() == diags;
+        let ok = !mark.own_failed(self.cx);
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         let t = self.fn_throws(h.ty).filter(|_| ok)?;

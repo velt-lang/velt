@@ -1,0 +1,39 @@
+// An object literal with getters cast to a union with a view (#4850) whose state moves after a
+// test selected a member: the narrowed read is checked, a TypeError, never another member's value
+// (`reset()` makes `value` null, which `Ready` cannot hold; Node would print `null + 1`, 1).
+interface Base {
+  reset(): void;
+}
+
+interface Ready extends Base {
+  readonly state: "ready";
+  readonly value: number;
+}
+
+interface Idle extends Base {
+  readonly state: "idle";
+  readonly value: null;
+}
+
+type State = Ready | Idle;
+
+let st: "ready" | "idle" = "ready";
+let v: number | null = 4;
+const s = {
+  get state() {
+    return st;
+  },
+  get value() {
+    return v;
+  },
+  reset(): void {
+    st = "idle";
+    v = null;
+  },
+} as State;
+console.log(s.state);
+if (s.state === "ready") {
+  console.log("narrowed", s.value + 1);
+  s.reset();
+  console.log(s.value + 1);
+}

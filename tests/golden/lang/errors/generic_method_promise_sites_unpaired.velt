@@ -1,0 +1,14 @@
+// An object literal's generic method whose parameter type is written with another shape than
+// the interface's, with promise sites of its own: what the interface's callers store into the
+// interface's type can't reach it, so the literal is refused (lang/generic_method_promise_sites
+// has the types that pair: the same type, an alias of it, `any`).
+class UrlError extends Error {}
+
+interface Scope {
+  run<T>(source: unknown, fn: () => T | Promise<T>): Promise<T>;
+}
+
+const scope: Scope = {
+  run: async <T>(s: unknown, f: (() => T | Promise<T>) | (() => Promise<T>)): Promise<T> => await f(),
+};
+console.log("made");

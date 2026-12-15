@@ -1,0 +1,50 @@
+// check: no leaks
+// An object of a class extending `NativeHandle<T>` (#2187 step 6) passes for a C function's
+// `Ptr<T>` as the handle it is: entered for the call, and refused with `HandleClosed` once
+// disposed. A binding's class wraps its C object this way.
+import { HandleClosed, NativeHandle, Ptr } from "velt/ffi";
+
+declare c("c") function malloc(n: usize): Ptr<u8> | null;
+declare c("c") function free(p: Ptr<u8>): void;
+declare c("c") function memset(p: Ptr<u8>, c: i32, n: usize): Ptr<u8>;
+declare c("c") function strlen(p: Ptr<u8>): usize;
+
+/** A text buffer of C's allocator, freed when its handle releases it. */
+class Text extends NativeHandle<u8> {
+  readonly size: usize;
+
+  constructor(size: usize) {
+    // SAFETY: a fresh block, whose only owner is this handle.
+    const p = unsafe { malloc(size) }!;
+    super(p, (q) => {
+      // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
+      unsafe {
+        free(q);
+      }
+      console.log("released");
+    });
+    this.size = size;
+  }
+
+  /** `n` letters (and a NUL): their length, as C measures it. */
+  fill(n: usize): usize throws HandleClosed {
+    // SAFETY: the block has room for `n` letters and the NUL.
+    unsafe {
+      memset(this, 0, this.size);
+      memset(this, 65, n);
+      return strlen(this);
+    }
+  }
+}
+
+function main() {
+  const t = new Text(8);
+  console.log(t.fill(5));
+  t.dispose();
+  try {
+    t.fill(2);
+  } catch (e) {
+    console.log(e instanceof HandleClosed);
+  }
+  console.log("end");
+}
