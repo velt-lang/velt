@@ -131,6 +131,10 @@ fn a_literal_made_as_the_interface_in_any_module_keeps_the_error_by_units() {
         );
         assert_eq!(errors(&whole), errors(&units));
         // One more round, which marks `Labelled` made, whichever is checked first.
-        assert_eq!((made_rounds(&whole), made_rounds(&units)), (1, 1), "{units}");
+        assert_eq!(
+            (made_rounds(&whole), made_rounds(&units)),
+            (1, 1),
+            "{units}"
+        );
     }
 }

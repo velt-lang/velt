@@ -190,6 +190,17 @@ fn late_views_round(taken: bool) -> bool {
     true
 }
 
+/// [`crate::never_made::grown`] with the rounds' record of it.
+fn never_made_grown(cx: &mut Ctx, a: &mut Assumed) -> bool {
+    let Assumed {
+        made_ifaces,
+        made_rounds,
+        made_off,
+        ..
+    } = a;
+    crate::never_made::grown(cx, made_ifaces, made_rounds, made_off)
+}
+
 #[cfg(test)]
 mod tests {
     use super::late_views_round;
@@ -204,15 +215,4 @@ mod tests {
     fn a_second_late_views_round_is_an_internal_error() {
         late_views_round(true);
     }
-}
-
-/// [`crate::never_made::grown`] with the rounds' record of it.
-fn never_made_grown(cx: &mut Ctx, a: &mut Assumed) -> bool {
-    let Assumed {
-        made_ifaces,
-        made_rounds,
-        made_off,
-        ..
-    } = a;
-    crate::never_made::grown(cx, made_ifaces, made_rounds, made_off)
 }
