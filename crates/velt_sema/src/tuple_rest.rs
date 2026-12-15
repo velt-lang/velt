@@ -13,6 +13,9 @@
 //! - A tuple with two spreads of type parameters can't be split between them; it is refused
 //!   where it is written (`variadic_tuples`).
 
+#[cfg(test)]
+mod memo_tests;
+
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;

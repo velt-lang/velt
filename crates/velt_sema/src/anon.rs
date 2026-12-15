@@ -190,7 +190,7 @@ impl Ctx<'_> {
             let p = self.ty.void_plain(t);
             let p = c(self, p);
             let out = self.ty.void_union(p);
-            self.canon_memo.insert(t, out);
+            self.memo_canon(t, out);
             return out;
         }
         let k = match self.ty.kind(t).clone() {
