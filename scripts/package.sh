@@ -92,7 +92,7 @@ mkdir -p "$out/bin" "$out/lib" "$out/std" "$out/share/velt/lldb" "$out/share/vel
 
 cp "$release/velt" "$release/velt-launcher" "$out/bin/"
 cp "$release/libvelt_support.a" "$out/lib/"
-# The archive's compiler_builtins includes LLVM's compiler-rt (NOTICE): its license beside it.
+# The archive's compiler helpers are LLVM's compiler-rt (NOTICE): its license beside it.
 cp "$repo/crates/velt_link/kit/licenses/LLVM-LICENSE.txt" "$out/lib/LICENSE-LLVM.txt"
 cp "$repo/crates/velt_support/NATIVE_LIBS.md" "$out/lib/"
 # Where `velt` looks for it beside the toolchain (crates/velt_link: find_runtime_lib_for).
