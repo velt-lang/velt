@@ -155,12 +155,25 @@ fn describe_as(shape: &Shape, recorded: bool) -> String {
     }
 }
 
-/// C's typedefs of pointer-sized integers, which `isize` and `usize` require.
+/// C's typedefs of pointer-sized integers, which `isize` and `usize` require: the C library's,
+/// and the Windows SDK's (`SIZE_T`, `ULONG_PTR`, `UINT_PTR` under `SOCKET`, …).
 fn is_pointer_sized(names: &[String]) -> bool {
     names.iter().any(|n| {
         matches!(
             n.trim_start_matches('_'),
-            "size_t" | "ssize_t" | "ptrdiff_t" | "intptr_t" | "uintptr_t" | "SIZE_TYPE__"
+            "size_t"
+                | "ssize_t"
+                | "ptrdiff_t"
+                | "intptr_t"
+                | "uintptr_t"
+                | "SIZE_TYPE__"
+                | "SIZE_T"
+                | "SSIZE_T"
+                | "ULONG_PTR"
+                | "LONG_PTR"
+                | "UINT_PTR"
+                | "INT_PTR"
+                | "DWORD_PTR"
         )
     })
 }
@@ -496,6 +509,41 @@ mod tests {
             "declare `usize`"
         );
         assert!(compare(&usize, &int(64, false)).is_err());
+    }
+
+    /// The Windows SDK's pointer-sized typedefs: a `SOCKET` is a `UINT_PTR`, a `SIZE_T` a
+    /// `ULONG_PTR`, both `usize`; `DWORD`, 32 bits, is not.
+    #[test]
+    fn windows_pointer_sized_typedefs_need_usize() {
+        let usize = Shape::Scalar(Scalar::Int {
+            bits: 64,
+            signed: false,
+            pointer_sized: true,
+        });
+        for names in [
+            &["SOCKET", "UINT_PTR"][..],
+            &["SIZE_T", "ULONG_PTR"],
+            &["DWORD_PTR"],
+        ] {
+            let c = CType::Int {
+                bits: 64,
+                signed: false,
+                names: names.iter().map(|n| n.to_string()).collect(),
+                plain_char: false,
+            };
+            assert!(compare(&usize, &c).is_ok(), "{names:?}");
+            assert_eq!(
+                compare(&velt_int(64, false), &c).unwrap_err(),
+                "declare `usize`"
+            );
+        }
+        let dword = CType::Int {
+            bits: 32,
+            signed: false,
+            names: vec!["DWORD".into()],
+            plain_char: false,
+        };
+        assert!(compare(&usize, &dword).is_err());
     }
 
     #[test]
