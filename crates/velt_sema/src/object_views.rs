@@ -430,6 +430,17 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
     out
 }
 
+/// `f` with an `Object.freeze` result where a union is expected seen as the union's member of
+/// the frozen object's own type, when it has one (`object_copies::related`): the union holds that
+/// object itself, so it is written, and keeps its frozen mark, as that member. Without one, `f`.
+fn union_member(cx: &mut Ctx, f: &Frozen) -> Frozen {
+    let held = (cx.union_members(f.to).into_iter().flatten()).find(|&m| related(cx, m, f.from));
+    Frozen {
+        to: held.unwrap_or(f.to),
+        ..f.clone()
+    }
+}
+
 /// Is local `l` of function `d` assigned after its declaration (or not known)?
 fn local_assigned(cx: &Ctx, d: DefId, l: LocalId) -> bool {
     match &cx.defs[d.0 as usize] {
@@ -462,6 +473,7 @@ pub(crate) fn check_frozen(
     let mut reach = Reach::default();
     let frozen = implementations(cx, frozen);
     for f in &frozen {
+        let f = &union_member(cx, f);
         // The brands defined on the frozen local before the freeze, in its function, while the
         // local is never assigned: they define the property of the object before Node freezes
         // it (`const cell = { … }; Object.defineProperty(cell, KEY, …); Object.freeze(cell)`).

@@ -1,0 +1,63 @@
+// A frozen object literal where a union is expected (sigx's `serverUseAsync`, #379): a function
+// returns a frozen state or an object of getters, so its result is a union of the two. The union
+// holds the frozen object itself as its member of the same shape, which keeps the frozen mark, so
+// a write through `any`, by a literal name or by one known only at run time, throws Node's
+// `TypeError`, while the program also writes a record by run-time names.
+const INERT = Object.freeze({
+  state: "pending" as const,
+  value: null,
+  loading: true,
+  match: (arms: { pending?: () => string }) => arms.pending?.(),
+});
+
+function use(key: string | null) {
+  if (key === null) {
+    return INERT;
+  }
+  const st = { s: "ready", d: key };
+  return {
+    get state() {
+      return st.s;
+    },
+    get value() {
+      return st.d;
+    },
+    get loading() {
+      return false;
+    },
+    match(arms: { pending?: () => string }) {
+      return arms.pending?.();
+    },
+  };
+}
+
+function write(o: any, k: string, v: unknown): void {
+  try {
+    o[k] = v;
+    console.log("wrote", k);
+  } catch (e) {
+    console.log("threw", k, e instanceof TypeError);
+  }
+}
+
+const props: Record<string, number> = {};
+const src: Record<string, number> = { a: 1, b: 2 };
+for (const k in src) {
+  props[k] = src[k] * 10;
+}
+console.log(props.a, props.b);
+
+const frozen: any = use(null);
+const live: any = use("x");
+console.log(frozen.state, frozen.value, frozen.loading, frozen.match({ pending: () => "p" }));
+console.log(live.state, live.value, live.loading, live.match({ pending: () => "q" }));
+write(frozen, "state", "ready");
+write(frozen, "loading", false);
+try {
+  frozen.state = "errored";
+  console.log("wrote state");
+} catch (e) {
+  console.log("threw state", e instanceof TypeError);
+}
+console.log(frozen.state, frozen.loading, live.state);
+console.log(use(null) === INERT);
