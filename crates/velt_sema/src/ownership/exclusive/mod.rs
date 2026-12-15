@@ -408,7 +408,8 @@ impl Checker<'_, '_> {
                 by_reference(l) || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..))
             };
             let mut tried = uses.clone();
-            if let Some(caps) = changed::share_changed_captures(&mut tried, object) {
+            let keeps = |c: DefId| changed::keeps_params(self.cx, c);
+            if let Some(caps) = changed::share_changed_captures(&mut tried, object, keeps) {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
                         changed_shares.push((c, outer, Some(d.clone()), false));
