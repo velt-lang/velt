@@ -141,6 +141,7 @@ impl<'h> Cx<'h> {
             own_clones: None,
             honoured_clones: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
+            mutex_memo: FxHashMap::default(),
             anon: Default::default(),
             generated_canon: None,
             cur_def: None,
