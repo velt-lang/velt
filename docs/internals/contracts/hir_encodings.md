@@ -1400,9 +1400,10 @@ instantiation to the tuple with the part's elements in its place (`A = [P, Q]` g
 In a generic body a value of the type is read and written with `Field` at an index before the
 spread, which is the same in every instantiation, and its `length` read through an `any`
 (`Intrinsic::AnyTo`). At a union instantiation lowering reaches the field through the member the
-value holds (a switch over the members sets a pointer to that member's field, velt_vir
-lower/tuple_rest_union.rs), and the `any` holds that member. Nothing else reads it there (sema refuses iteration, spreads, array
-methods, destructuring and an array type expected, #943). A part that is itself a tuple or a
+value holds (a switch over the members copies the field out for a read, or sets a pointer to it
+for a write, velt_vir lower/tuple_rest_union.rs), and the `any` holds that member. Nothing else
+reads it there (sema refuses iteration, spreads, array methods, destructuring and an array type
+expected, #943). A part that is itself a tuple or a
 `TupleRest` is flattened when sema makes the type (`[X, ...[P, ...B]]` is `[X, P, ...B]`), so
 lowering never sees one `TupleRest` inside another as its part.
 

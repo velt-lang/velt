@@ -2,8 +2,8 @@
 // tuples distributes, as in TypeScript: `[string, ...([number] | [number, number])]` is
 // `[string, number] | [string, number, number]`. The generic body reads, writes and passes on
 // the elements before the spread, and reads the length, of whichever member the value is: one
-// of two, or of three tuples of different lengths. (TypeScript gives such an `A` as a type
-// argument; it doesn't infer one from a union of tuples.)
+// of two, or of three tuples of different lengths. (Such an `A` is passed as a type argument:
+// it is inferred from a union of tuples only when every member gives the same tuple, as tsc.)
 class Box {
   v: number;
   constructor(v: number) {
@@ -113,6 +113,17 @@ const ow: [string[], number] = [["o", "w"], 1];
 console.log(own<[] | [number]>(ow).join("+"), ow[0].length);
 const h = new Holder<[] | [number]>(s2);
 console.log(h.head(), h.head());
+
+// Inferred from a union whose members all give the same tuple for the spread: `A = [number]`.
+function tagged<A extends unknown[]>(t: [string | boolean, ...A]): number {
+  return (t[0] === true ? 10 : 20) + t.length;
+}
+function same(u: [string, number] | [boolean, number]): number {
+  return tagged(u);
+}
+const ts1: [string, number] = ["s", 1];
+const tb2: [boolean, number] = [true, 2];
+console.log(same(ts1), same(tb2));
 
 async function main(): Promise<void> {
   const pr: [Promise<number>, string] = [Promise.resolve(40), "p"];

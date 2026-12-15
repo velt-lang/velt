@@ -101,6 +101,16 @@ console.log(own(ow).join("+"), ow[0].length);
 const h = new Holder(s2);
 console.log(h.head(), h.head());
 
+function tagged(t) {
+  return (t[0] === true ? 10 : 20) + t.length;
+}
+function same(u) {
+  return tagged(u);
+}
+const ts1 = ["s", 1];
+const tb2 = [true, 2];
+console.log(same(ts1), same(tb2));
+
 async function main() {
   const pr = [Promise.resolve(40), "p"];
   console.log(await later(pr));
