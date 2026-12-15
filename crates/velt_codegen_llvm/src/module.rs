@@ -77,12 +77,23 @@ pub(crate) fn emit_module(
     target: &Target,
     optimized: bool,
 ) -> CodegenResult<String> {
+    emit_module_as(program, target, optimized, false)
+}
+
+/// [`emit_module`]; `served`: [`Unit::served`].
+pub(crate) fn emit_module_as(
+    program: &vir::Program,
+    target: &Target,
+    optimized: bool,
+    served: bool,
+) -> CodegenResult<String> {
     validate_aggregates(program)?;
     let imported = |i: &usize| program.funcs[*i].linkage == Linkage::Import;
     let unit = Unit {
         defines: (0..program.funcs.len()).filter(|i| !imported(i)).collect(),
         declares: (0..program.funcs.len()).filter(imported).collect(),
         statics: (0..program.statics.len()).collect(),
+        served,
         ..Unit::default()
     };
     emit_unit(program, target, optimized, &unit, &Shared::default())
@@ -151,7 +162,7 @@ pub(crate) fn emit_unit_capped(
         program,
         unit_defines_main(program, unit),
     ));
-    let eh_definitions = crate::eh::definitions(program, target);
+    let eh_definitions = crate::eh::definitions(program, target, personality_of(program, unit));
     out.push_str(&eh_definitions);
     for i in by_symbol(program, unit.declares.iter().copied()) {
         out.push_str(&function_declaration(program, i)?);
@@ -321,6 +332,24 @@ fn unit_defines_main(program: &vir::Program, unit: &Unit) -> bool {
         .position(|f| f.symbol == "velt_main")
         .unwrap_or(0);
     unit.defines.contains(&main) || program.funcs.is_empty()
+}
+
+/// Where `unit` gets the exceptions' personality ([`crate::eh::Personality`]): the unit that
+/// defines `velt_main` defines it, the others declare it; an object that only imports
+/// `velt_main` has a copy, unless the std cache serves it to release builds ([`Unit::served`]).
+fn personality_of(program: &vir::Program, unit: &Unit) -> crate::eh::Personality {
+    use crate::eh::Personality;
+    let imported =
+        (program.funcs.iter()).any(|f| f.symbol == "velt_main" && f.linkage == Linkage::Import);
+    if imported && unit.served {
+        Personality::Declare
+    } else if imported {
+        Personality::Copy
+    } else if unit_defines_main(program, unit) {
+        Personality::Define
+    } else {
+        Personality::Declare
+    }
 }
 
 /// Does `unit` write the custom section of the host functions ([`host_manifest`])? The unit that

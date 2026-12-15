@@ -98,7 +98,7 @@ pub(in crate::driver) fn serve(
         let missing = (missing.into_iter())
             .map(|(i, key)| (i, key, PROGRAM))
             .collect();
-        let stored = compile_missing(program, &names, &optimized, cache, missing, DEPTH);
+        let stored = compile_missing(program, &names, &optimized, cache, missing, DEPTH, false);
         compiled = stored.len();
         found.extend(stored);
     }
@@ -134,7 +134,8 @@ pub(in crate::driver) fn serve(
 
 /// Compile `missing` on their own for `cg`, with what `depth` compiles into them and the
 /// parameter attributes each key says they assume, and store them: where each stored one is. One
-/// that can't be compiled alone stays in the program.
+/// that can't be compiled alone stays in the program. `release`: for release builds
+/// ([`compile::each`]).
 pub(super) fn compile_missing(
     program: &vir::Program,
     names: &statics::Names,
@@ -142,11 +143,12 @@ pub(super) fn compile_missing(
     cache: &Cache,
     missing: Vec<(usize, Key, key::Assumed)>,
     depth: select::Depth,
+    release: bool,
 ) -> Vec<(usize, PathBuf)> {
     let programs = (missing.iter())
         .map(|&(i, _, assumed)| compile::program_of(program, i, names, depth, assumed))
         .collect();
-    let objects = compile::each(programs, cg);
+    let objects = compile::each(programs, cg, release);
     (missing.into_iter().zip(objects))
         .filter_map(|((i, key, _), object)| {
             let path = compile::store(cache, &key, &object.ok()?)?;
