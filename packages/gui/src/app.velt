@@ -1,0 +1,118 @@
+// gui (internal): `App`, the application: GLFW's event loop hosting the executor on the first
+// thread (`ForeignLoop.run`) while the program's body runs.
+
+import { readCString } from "velt/ffi";
+import { channel } from "velt/sync";
+import { ForeignLoop, ForeignLoopWake, firstThread } from "velt/task";
+import * as c from "./glfw";
+import { eventLoop } from "./event_loop";
+import { Hosted, Route } from "./route";
+import { AppHandle } from "./app_handle";
+import { onFirst, Window, WindowOptions } from "./window";
+
+/**
+ * The application (`App.run(body)`): while it runs, GLFW's loop owns the process's first thread
+ * and runs the executor's work there between waits, so timers, sockets, spawned tasks and the
+ * body's awaits all go on while windows are open.
+ */
+export class App {
+  #state: shared<Hosted>;
+
+  private constructor(state: shared<Hosted>) {
+    this.#state = state;
+  }
+
+  /**
+   * Runs `body` on the first thread with the app, from any task: GLFW starts, its loop hosts the
+   * executor until the body's promise settles or `quit()` is called, then every window closes,
+   * GLFW ends, and `run` resolves with the body's result (or rethrows its error). The body runs
+   * in a task of its own, so it gives its results back by returning them. It may await; work for
+   * the UI from other tasks goes through `spawn(work(), { on: firstThread })`. One app runs at a
+   * time: `run` throws while another runs (GLFW is one per process, and ending an app ends it).
+   */
+  static async run<T>(body: (app: App) => Promise<T>): Promise<T> {
+    return await spawn(host<T>(body), { on: firstThread });
+  }
+
+  /** Opens a window. Refused once the app is ending (`quit()`, or the body returned). */
+  openWindow(options: WindowOptions = {}): Window {
+    onFirst("App.openWindow");
+    if (this.#state.quit.load()) {
+      throw new Error("App.openWindow: the app is ending");
+    }
+    return new Window(this.#state, options);
+  }
+
+  /**
+   * Ends the app: its loop returns at its next turn, and `App.run` resolves once the body did.
+   * From any thread, as `AppHandle.quit()`.
+   */
+  quit(): void {
+    new AppHandle(this.#state).quit();
+  }
+
+  /** A handle other tasks may hold, on any thread, to end the app. */
+  handle(): AppHandle {
+    return new AppHandle(this.#state);
+  }
+
+  /** Events dropped so far because a window's queue was full (the program didn't read them). */
+  get dropped(): i64 {
+    return this.#state.dropped.load();
+  }
+
+  static create(state: shared<Hosted>): App {
+    return new App(state);
+  }
+}
+
+async function host<T>(body: (app: App) => Promise<T>): Promise<T> {
+  // SAFETY: on the first thread (spawned there), which the flag belongs to.
+  if (unsafe { c.gui_begin() } !== 0) {
+    throw new Error("App.run: an app is already running");
+  }
+  // SAFETY: on the first thread, no app running: before any other GLFW call.
+  unsafe {
+    c.glfwInitHint(c.GLFW_PLATFORM, c.GLFW_PLATFORM_X11);
+  }
+  // SAFETY: as above.
+  if (unsafe { c.glfwInit() } === 0) {
+    // SAFETY: GLFW's own text, valid until its next call on this thread.
+    const why = unsafe { readCString(c.gui_last_error()) };
+    // SAFETY: on the first thread; this app never started.
+    unsafe {
+      c.gui_end();
+    }
+    throw new Error(`gui: cannot start: ${why}`);
+  }
+  // SAFETY: after glfwInit: no window hint survives it.
+  unsafe {
+    c.glfwWindowHint(c.GLFW_CLIENT_API, c.GLFW_NO_API);
+  }
+  const state = shared(new Hosted(channel<Route>()));
+  const app = App.create(state);
+  const finished = spawn(
+    async () => {
+      try {
+        return await body(app);
+      } finally {
+        state.quit.store(true);
+      }
+    },
+    { on: firstThread },
+  );
+  // SAFETY: GLFW's empty event is safe to post from any thread (glfwPostEmptyEvent).
+  const wake = ForeignLoopWake.callback(unsafe { c.gui_wake_fn() }, null);
+  await ForeignLoop.run(() => eventLoop(state), wake);
+  // The loop closed every window when it returned; the body may still run (a window's `next()`
+  // now gives null), and GLFW ends after it.
+  try {
+    return await finished;
+  } finally {
+    // SAFETY: every window is destroyed, the body is done; on the first thread.
+    unsafe {
+      c.glfwTerminate();
+      c.gui_end();
+    }
+  }
+}
