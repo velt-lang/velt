@@ -161,8 +161,8 @@ runtime:
 1. **Every prebuilt module goes into the library**, not only the 9 that keep no state of the
    program's. The dynamic loader cannot see symbols defined in JIT memory, so neither the program
    nor `velt` can leave a process static to the JIT. On `main`, `velt` defines the process statics
-   the library shares (veltc `dev/process_statics.rs`, `velt_process_*`), the JIT session takes
-   them for the program's words, and the library imports them from `velt`; `dev/calls_out.rs`
+   the library shares (in C, veltc `dev/host.c`, `velt_process_*`), the JIT session takes
+   them for the program's words, and the library imports them from `velt`; `dev/host.c`
    does the same for the hooks std's objects call out to. That keeps one word per process static
    across reloads, which load a new library, so M4 keeps it: the words of each module it moves
    into the library join veltc's list. A module's thread-locals are defined by the library, in
