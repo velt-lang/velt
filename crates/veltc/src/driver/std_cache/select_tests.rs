@@ -536,6 +536,46 @@ fn a_release_objects_program_has_its_own_copies_and_the_programs_addresses() {
     );
 }
 
+/// The call-site inlining hints (`Function::inline_calls`) of a function's program of its own
+/// name its functions by its own ids: a hint whose callee it has follows that callee, one whose
+/// callee it lacks goes, and a declaration has none (#4956: the program's ids were kept, and
+/// `dead_funcs` indexed past its table).
+#[test]
+fn an_objects_program_renumbers_its_inlining_hints() {
+    let hinted = |mut f: Function, hints: &[u32]| {
+        f.inline_calls = hints.iter().map(|&h| FuncId(h)).collect();
+        f
+    };
+    let p = program(
+        vec![
+            hinted(never("entry", 50, &[1], None), &[1, 5]),
+            hinted(func("large", 200, &[2, 3], None), &[2]),
+            func("small", 3, &[], None),
+            hinted(never("other_entry", 50, &[], None), &[2]),
+            func("pad", 3, &[], None),
+            func("unrelated", 3, &[], None),
+        ],
+        vec![],
+    );
+    let alone =
+        super::super::compile::program_of(&p, 0, &names(&p), Depth::Whole, Assumed::Program);
+    let name = |id: FuncId| {
+        let f = (alone.funcs.get(id.0 as usize))
+            .unwrap_or_else(|| panic!("hint {id:?} past the {} functions", alone.funcs.len()));
+        let d = velt_vir::mangle::demangle(&f.symbol);
+        d.rsplit("::").next().unwrap_or(&d).to_string()
+    };
+    let hints_of = |of: &str| -> Vec<String> {
+        let f = (alone.funcs.iter())
+            .find(|f| velt_vir::mangle::demangle(&f.symbol).ends_with(&format!("::{of}")))
+            .unwrap_or_else(|| panic!("no {of}"));
+        f.inline_calls.iter().map(|&c| name(c)).collect()
+    };
+    assert_eq!(hints_of("entry"), ["large"], "`unrelated` is not in it");
+    assert_eq!(hints_of("large"), ["small"]);
+    assert!(hints_of("other_entry").is_empty(), "a declaration");
+}
+
 /// The sets `take_out` exports by are those keyed, before `statics::export` made a function named
 /// by a static `Export`: what the object reaches through that function stays visible to it.
 #[test]
