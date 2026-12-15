@@ -1,6 +1,6 @@
 // check: no leaks
 // `RwLock<T>`: `read` callbacks run on many threads at once while `write` runs alone (#708).
-// Readers count nothing they share (velt_rt read mode): what they keep (a sorted listing, a
+// Readers count nothing they share (std's read mode): what they keep (a sorted listing, a
 // value they return) reaches the store's objects without copies, and a result leaves the lock
 // as a copy of what it shares.
 class Item {

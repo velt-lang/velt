@@ -2,7 +2,7 @@
 //! repositories of their own, docs/internals/design/std-layout.md §3): `velt test` in each, as
 //! their users run it, one test per package ([`package_tests`]; packages/sqlite's files are split
 //! over eight, each running `velt test <file>` for its share in turn) in a debug build with the checking
-//! allocator (`VELT_RT_DEBUG_ALLOC=1`: a use after free or a double free aborts, and the block
+//! allocator (`VELT_DEBUG_ALLOC=1`: a use after free or a double free aborts, and the block
 //! counters on: `VELT_RC_STATS=1`, so a test file that leaves a block unfreed fails). The release
 //! builds, most of the time, are ignored tests (`-- --ignored`), which the nightly run has, as is
 //! the debug build of packages/sqlite outside Linux (its flake run on Windows and macOS). A run
@@ -158,8 +158,8 @@ fn run_tests(
             command.arg("--release").env_remove("VELT_RC_STATS");
         } else {
             command.env("VELT_RC_STATS", "1");
-            if std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
-                command.env("VELT_RT_DEBUG_ALLOC", "1");
+            if std::env::var_os("VELT_DEBUG_ALLOC").is_none() {
+                command.env("VELT_DEBUG_ALLOC", "1");
             }
         }
         if let Some(display) = display {

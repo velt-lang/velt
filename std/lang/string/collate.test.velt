@@ -1,7 +1,7 @@
 // velt/lang/string (internal): white-box tests of collate.velt, run by `velt test std/`.
 //
-// A lone surrogate weighs as U+FFFD (std/lang/string/collate.velt), as it did in the Rust that
-// velt_rt had, whose lossy view of a string held one U+FFFD per lone surrogate. Node orders lone
+// A lone surrogate weighs as U+FFFD (std/lang/string/collate.velt), as it did in the Rust runtime
+// Velt had, whose lossy view of a string held one U+FFFD per lone surrogate. Node orders lone
 // surrogates by code unit instead (U+D800 before U+DBFF), so these expected values are the old
 // Rust's, which the port follows.
 //

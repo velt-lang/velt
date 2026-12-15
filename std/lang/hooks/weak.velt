@@ -1,7 +1,7 @@
 // velt/lang/hooks (internal): weak references without a collector (#823, #11, #3145): the core
 // under `WeakMap`, `WeakSet` and `WeakRef`, and the cold path of the release sequence of every
 // weak-capable type. Design: docs/internals/design/weak-refs.md; ABI: rt_abi.md "Weak
-// references". This was velt_rt's weak core (#2196).
+// references" (#2196).
 //
 // A counted object that is weakly held has `RC_WEAK` set in its count word and a record in the
 // process's table (weak_records.velt), behind one lock taken only on these cold paths. Retain

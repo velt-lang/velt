@@ -167,14 +167,6 @@ impl Ctx<'_> {
         self.canon_depth(t, 0)
     }
 
-    /// Remembers `out` as `t`'s canonical form, except while open tuple shapes are kept
-    /// (`type_level.open_rest`), whose forms differ from the usual ones.
-    fn memo_canon(&mut self, t: TyId, out: TyId) {
-        if !self.type_level.open_rest {
-            self.canon_memo.insert(t, out);
-        }
-    }
-
     fn canon_depth(&mut self, t: TyId, depth: u32) -> TyId {
         if let Some(&c) = (self.canon_memo.get(&t)).filter(|_| !self.type_level.open_rest) {
             return c;
@@ -191,6 +183,14 @@ impl Ctx<'_> {
             let e = c(self, e);
             let out = self.ty.readonly_array(e);
             self.memo_canon(t, out);
+            return out;
+        }
+        // So does a `T | void` (its kind is `T | undefined`'s: `Types::void_union`).
+        if self.ty.is_void_union(t) {
+            let p = self.ty.void_plain(t);
+            let p = c(self, p);
+            let out = self.ty.void_union(p);
+            self.canon_memo.insert(t, out);
             return out;
         }
         let k = match self.ty.kind(t).clone() {

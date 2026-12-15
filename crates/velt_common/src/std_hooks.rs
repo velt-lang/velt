@@ -338,7 +338,7 @@ with_fault_variant_hooks! {
     /// `size` zero bytes from mimalloc's zeroed allocation. Lowering calls it itself.
     heap_alloc_zeroed => lang_hooks_heap, "heapAllocZeroed", sig((u64, u64) -> u64), lowered;
     /// `velt_main`'s first call in a build with std's checking allocator (`debug-runtime`,
-    /// `velt_vir::LowerOptions::heap_checks`): it reads `VELT_RT_DEBUG_ALLOC` and `VELT_RC_STATS`.
+    /// `velt_vir::LowerOptions::heap_checks`): it reads `VELT_DEBUG_ALLOC` and `VELT_RC_STATS`.
     heap_start => lang_hooks_heap, "heapStart", sig(() -> void), lowered;
     /// The end of `velt_main` in a build with std's checking allocator (`debug-runtime`,
     /// `velt_vir::LowerOptions::heap_checks`): `(code, statics table)`, after stdout's flush. With

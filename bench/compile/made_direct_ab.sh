@@ -48,7 +48,7 @@ function main() {
 }
 V
 [ -f "$OUT/src/app10k/main.velt" ] || python3 "$ROOT/bench/compile/scale/app.py" 10000 "$OUT/src/app10k" >/dev/null
-export VELT_THREADS=1 VELT_BUILD_CACHE=off VELT_BUILD_STAMP=off VELT_STD="$STD" VELT_RT_LIB="$RT"
+export VELT_THREADS=1 VELT_BUILD_CACHE=off VELT_BUILD_STAMP=off VELT_STD="$STD" VELT_SUPPORT_LIB="$RT"
 instr() { # file with cachegrind's summary
   grep -E "I +refs" "$1" | awk '{gsub(",","",$NF); print $NF}'
 }

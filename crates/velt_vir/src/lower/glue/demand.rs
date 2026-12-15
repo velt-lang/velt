@@ -22,7 +22,7 @@
 //! less (an adapter to `I<B>` has tables of its own, and its glue dispatches on the interface
 //! value it wraps). Left as they were:
 //! - `any` tables (the implementation of the `any` interface), but for their format entry: the
-//!   runtime reads their share, transfer and drop entries (`velt_rt::fn_props`), and `any`
+//!   runtime reads their share, transfer and drop entries (std/lang/hooks/fn_props.velt), and `any`
 //!   values reach every operation through dynamic code. Formatting one is the dispatch above on
 //!   `any`, `unknown`, `object` or `Function` (they share the tables), so a program that never
 //!   formats a dynamic value (one that only reads a proxy, say) compiles no format glue for what

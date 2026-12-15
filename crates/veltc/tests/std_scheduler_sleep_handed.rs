@@ -52,10 +52,10 @@ fn run_as(exe: &Path, threads: &str, counted: bool) -> (Option<i32>, String) {
     let mut c = command(exe);
     c.env_remove("VELT_RESCUE")
         .env_remove("VELT_RC_STATS")
-        .env_remove("VELT_RT_DEBUG_ALLOC")
+        .env_remove("VELT_DEBUG_ALLOC")
         .env("VELT_THREADS", threads);
     if counted {
-        c.env("VELT_RC_STATS", "1").env("VELT_RT_DEBUG_ALLOC", "1");
+        c.env("VELT_RC_STATS", "1").env("VELT_DEBUG_ALLOC", "1");
     }
     let mut child = c
         .stdout(Stdio::piped())

@@ -25,10 +25,13 @@ use super::statics::{self, Names};
 use super::{key, select, KIND};
 
 /// Compile each of `programs` (a function's program of its own, [`program_of`]) in parallel:
-/// its object, or why it could not be.
+/// its object, or why it could not be. `release`: the objects go into release builds, which
+/// define the exceptions' personality for them (`velt_codegen_llvm::emit_served_object`); a
+/// debug build's objects keep a copy each.
 pub(super) fn each(
     programs: Vec<vir::Program>,
     cg: &velt_codegen_cl::CodegenOptions,
+    release: bool,
 ) -> Vec<Result<Vec<u8>, String>> {
     let next = AtomicUsize::new(0);
     let results = Mutex::new(vec![Err(String::new()); programs.len()]);
@@ -47,7 +50,7 @@ pub(super) fn each(
                 let Some(program) = program else {
                     continue;
                 };
-                let object = alone(program, cg);
+                let object = alone(program, cg, release);
                 results.lock().unwrap_or_else(PoisonError::into_inner)[n] = object;
             });
         }
@@ -249,8 +252,14 @@ fn remap(
     }
 }
 
-/// A function's program of its own, optimized with unknown callers and compiled to an object.
-fn alone(mut alone: vir::Program, cg: &velt_codegen_cl::CodegenOptions) -> Result<Vec<u8>, String> {
+/// A function's program of its own, optimized with unknown callers and compiled to an object
+/// (`release`: [`each`]).
+fn alone(
+    mut alone: vir::Program,
+    cg: &velt_codegen_cl::CodegenOptions,
+    release: bool,
+) -> Result<Vec<u8>, String> {
+    as_if_catching(&mut alone, &cg.target);
     velt_opt::optimize(&mut alone, velt_opt::OptLevel::Speed);
     // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
     if !alone.funcs.iter().any(|f| f.symbol == "velt_main") {
@@ -259,10 +268,38 @@ fn alone(mut alone: vir::Program, cg: &velt_codegen_cl::CodegenOptions) -> Resul
     }
     velt_vir::verify(&alone).map_err(|errs| errs.join("; "))?;
     // Not through the unit cache: the object is stored once, as the `stdfn` entry.
+    if release {
+        return velt_codegen_llvm::emit_served_object(&alone, cg);
+    }
     let mut steps = vec![];
     let (objects, _) =
         velt_codegen_llvm::emit_objects_cached(&alone, cg, Some(1), &mut steps, None)?;
     objects.into_iter().next().ok_or_else(|| "no object".into())
+}
+
+/// Make `alone` a program that catches, on a target whose calls get cleanup pads: it declares
+/// `velt_eh_resume`, from which velt_opt knows that the program has pads, and then keeps promoted
+/// memory current on unwind edges (`promote_memory`, `borrowed_copies`). The key doesn't hold
+/// whether the program that compiled an object catches, so every object is compiled as for one
+/// that does, which is right in both kinds of program (#4951). The pads it adds run only when a
+/// panic unwinds; a program that doesn't catch links them as well, and its unit of `velt_main`
+/// defines their personality (`velt_codegen_llvm::emit_served_object`).
+fn as_if_catching(alone: &mut vir::Program, target: &str) {
+    let catches = velt_vir::eh::Catching::of_triple(target) == velt_vir::eh::Catching::Itanium;
+    if !catches || (alone.externs.iter()).any(|e| velt_vir::eh::is_resume(&e.symbol)) {
+        return;
+    }
+    let (params, ret) = velt_vir::eh::resume_signature();
+    alone.externs.push(vir::ExternFn {
+        symbol: velt_vir::eh::RESUME.into(),
+        params,
+        ret,
+        noreturn: true,
+        host: None,
+        c_decl: None,
+        variadic: false,
+        c_abi: None,
+    });
 }
 
 /// Store `object` under `key`: the path of the cached file, which the link reads. Two builds
@@ -461,3 +498,7 @@ mod tests {
             .all(|a| a.nonnull && a.dereferenceable == 8));
     }
 }
+
+#[cfg(test)]
+#[path = "compile_eh_tests.rs"]
+mod eh_tests;

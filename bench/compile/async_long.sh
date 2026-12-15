@@ -13,7 +13,7 @@
 # build (lowering an async function must stay linear in its size, like a sync one).
 # Counted with cachegrind / callgrind (VELT_THREADS=1), so the numbers do not depend on machine
 # load. Linux only. A velt binary copied out of its target directory needs VELT_STD and
-# VELT_RT_LIB.
+# VELT_SUPPORT_LIB.
 #
 #   bench/compile/async_long.sh [--shape calls|awaits] [--spill] [--check FACTOR] VELT WORKDIR [N...]
 #

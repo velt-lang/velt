@@ -1,5 +1,5 @@
 // A task or promise started inside a `read` callback stops the program: what it holds would
-// outlive the callback, which shares the store without counting it (velt_rt read_mode.rs). One
+// outlive the callback, which shares the store without counting it (std's read mode). One
 // started outside runs as usual.
 class Item {
   v: number = 1;

@@ -59,7 +59,7 @@ fn runs_in_order(program: &str, wakes: usize, threads: &str) {
     let src = format!("{program}{UNTIL}").replace("$WAKES", &wakes.to_string());
     let woken: Vec<String> = (0..wakes).map(|i| format!("woke {i}")).collect();
     // Built (and run once); the checked runs below.
-    let env = [("VELT_RESCUE", "1"), ("VELT_RT_DEBUG_ALLOC", "1")];
+    let env = [("VELT_RESCUE", "1"), ("VELT_DEBUG_ALLOC", "1")];
     build_and_run_with(dir.path(), "woken", &src, threads, &env);
     let exe = if cfg!(windows) {
         "woken_std.exe"

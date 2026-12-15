@@ -256,8 +256,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let payload = self.cx.payload_ty(ty);
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
         let done = self.new_block();
-        // Set when the parts are kept under an object the reader still references (velt_rt
-        // `xferKeepShared`).
+        // Set when the parts are kept under an object the reader still references (std's
+        // `xferKeepShared`, std/lang/hooks/read_mode.velt).
         let entered = self.temp(Ty::U8);
         self.assign(Place::local(entered), Rvalue::Use(cint(0, Ty::U8)));
         let nn = self.non_null(p.clone());

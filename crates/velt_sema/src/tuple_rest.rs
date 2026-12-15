@@ -84,6 +84,14 @@ impl Ctx<'_> {
         }
     }
 
+    /// Remembers `out` as `t`'s canonical form, except while open tuple shapes are kept
+    /// (`type_level.open_rest`), whose forms differ from the usual ones.
+    pub(crate) fn memo_canon(&mut self, t: TyId, out: TyId) {
+        if !self.type_level.open_rest {
+            self.canon_memo.insert(t, out);
+        }
+    }
+
     /// Does deferred type `op` (made by `o`) keep its shape where `canon` would reduce it: a
     /// tuple whose spread part is still unknown (`[X, ...?]` while a call infers it), where
     /// an array literal or an arrow is checked against it (`type_level.open_rest`), so the

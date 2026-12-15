@@ -167,7 +167,7 @@ fn module_state_is_freed_at_a_counted_normal_exit() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
+    let counted = [("VELT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     let (code, out) = build_and_run_with(dir.path(), "module_freed", MODULE_FREED, "4", &counted);
     // Blocks and heap strings together (`rc_stats::balance`).
     let blocks = rc_stats::balance(&out);
@@ -870,7 +870,7 @@ fn an_uncaught_rejection_on_another_worker_gives_back_mains_root() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
+    let counted = [("VELT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     for run in 0..3 {
         let (code, out) = build_and_run_with(dir.path(), "far", FAR_REJECTION, "4", &counted);
         // Blocks and heap strings together (`rc_stats::balance`).

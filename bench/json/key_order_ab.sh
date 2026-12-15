@@ -5,7 +5,7 @@
 # parse_stringify_in_order (every object in declaration order), parse_object and stringify;
 # compile row: the compiler process of `velt build --release` for parse_stringify. Linux:
 # cachegrind (one run); macOS: instructions retired (`/usr/bin/time -l`), median of RUNS runs,
-# base and head interleaved, VELT_THREADS=1. Set VELT_RT_LIB to a release runtime.
+# base and head interleaved, VELT_THREADS=1. Set VELT_SUPPORT_LIB to a release runtime.
 #
 #   bench/json/key_order_ab.sh VELT BASE_TREE WORKDIR [RUNS]
 set -euo pipefail

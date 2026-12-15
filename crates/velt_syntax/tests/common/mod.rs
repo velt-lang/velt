@@ -539,7 +539,7 @@ type Id = u64;
 type Handler<T> = (req: T, res: [i32, string]) => void;
 export const MAX: i64 = 1_000_000;
 let counter = 0;
-declare function velt_rt_print(s: string, n: i64): void;
+declare function velt_test_print(s: string, n: i64): void;
 function main(): i32 {
   const { a, b: [c, d], ...rest } = obj;
   let [x, , y] = pair;

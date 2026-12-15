@@ -3,7 +3,7 @@
 //! reference to the task until it was freed, so the park's count had one reference too many and
 //! the task, with what it holds, stayed to the end of the program. A finished promise now gives
 //! that reference back as it finishes, when nothing but its owner (or its hub) can reach it. Each
-//! program runs counted with the checking allocator (`VELT_RC_STATS=1`, `VELT_RT_DEBUG_ALLOC=1`)
+//! program runs counted with the checking allocator (`VELT_RC_STATS=1`, `VELT_DEBUG_ALLOC=1`)
 //! at 4 and 8 workers: exit 0, its output, and every block freed.
 
 use std::path::{Path, PathBuf};
@@ -86,7 +86,7 @@ fn run_command(
 ) -> (Option<i32>, String, String) {
     let mut child = cmd
         .env("VELT_THREADS", threads)
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env_remove("VELT_RESCUE")
         .envs(env.iter().copied())

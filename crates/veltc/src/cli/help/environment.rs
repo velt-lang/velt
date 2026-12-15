@@ -22,7 +22,7 @@ pub(super) const ENVIRONMENT: &[(&str, &str)] = &[
          PATH, then /usr/bin/clang; elsewhere: PATH, then the standard LLVM install)",
     ),
     (
-        "VELT_RT_LIB",
+        "VELT_SUPPORT_LIB",
         "the library programs link, velt_support (default: next to velt, or <prefix>/lib when \
          installed)",
     ),
