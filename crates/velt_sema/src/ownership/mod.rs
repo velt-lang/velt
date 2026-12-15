@@ -24,6 +24,7 @@ mod fn_values;
 mod hidden_entries;
 mod infer;
 mod kept_fns;
+mod leases;
 mod local_async;
 pub(crate) mod local_closures;
 mod locked;
@@ -44,6 +45,7 @@ pub(crate) use exclusive::check_exclusive;
 pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
 pub(crate) use kept_fns::KeptFns;
+pub(crate) use leases::check_leases;
 pub(crate) use local_async::{
     check_crossing_changes, infer_local_async, record_changed_captures, subclasses_from, Crossing,
 };
