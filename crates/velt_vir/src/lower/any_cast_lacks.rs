@@ -34,6 +34,10 @@
 //! checked at run time, as every cast in a program with proxies (where a value may be a view of
 //! an object with more members).
 //!
+//! In a program that adds properties to objects with `Object.defineProperty` (#2554), with
+//! member slots, a member the value's type lacks may be such a property, which the run-time
+//! conversion reads from std's table (any_added_props.rs): the cast is left to run time.
+//!
 //! This is found while lowering an instantiation, so `velt check`, which stops before lowering,
 //! doesn't report it; `velt build` and `velt run` do.
 
@@ -215,6 +219,11 @@ impl FnLower<'_, '_> {
             .map(|m| (m.name.clone(), m.optional || m.cell))
             .collect();
         if missing.is_empty() {
+            return CastLack::Runtime;
+        }
+        if self.added_props() && self.cx.hir.dyn_members.is_some() {
+            // The object may have the member as a property `Object.defineProperty` added, which
+            // the run-time conversion reads from std's table (any_added_props.rs).
             return CastLack::Runtime;
         }
         if class {
