@@ -392,7 +392,13 @@ export const E_YTICK: usize = 1160;
  * `struct timespec` on Linux and macOS, with no thread-local buffer to find.
  */
 export const E_CLOCK: usize = 1168;
-export const E_SIZE: usize = 1216;
+/**
+ * Output this worker's thread holds back (sched_output.velt): 0 none; else the polls left until
+ * the end of one looks at how long (1: the next), set to 1 by the thread's first write after a
+ * publish (process.velt `firstWrite`).
+ */
+export const E_HELD: usize = 1216;
+export const E_SIZE: usize = 1224;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

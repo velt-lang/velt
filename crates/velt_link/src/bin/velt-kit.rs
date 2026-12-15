@@ -2,7 +2,7 @@
 //! (docs/internals/linking.md).
 //!
 //! ```text
-//! velt-kit build --target <triple> --out <dir> [--lld <path>] [--runtime <libvelt_support.a>]
+//! velt-kit build --target <triple> --out <dir> [--lld <path>] [--cc <clang|zig>] [--runtime <libvelt_support.a>]
 //! velt-kit lists linux   [--out <file>] [--root <dir>] [--arch <arch>]
 //!                                                from glibc 2.31 (Debian 11): this system's,
 //!                                                or the libraries of an image unpacked in <dir>
@@ -19,7 +19,7 @@ use std::process::{Command, ExitCode};
 use velt_link::kit::{self, Arch};
 
 const USAGE: &str = "usage:
-  velt-kit build --target <triple> --out <dir> [--lld <path>] [--runtime <file>]
+  velt-kit build --target <triple> --out <dir> [--lld <path>] [--cc <clang|zig>] [--runtime <file>]
   velt-kit lists linux [--out <file>] [--root <dir>] [--arch x86_64|aarch64]
   velt-kit lists windows [--out <dir>]
   velt-kit lists macos [--out <file>]";
@@ -40,6 +40,7 @@ struct Flags {
     out: Option<PathBuf>,
     lld: Option<PathBuf>,
     runtime: Option<PathBuf>,
+    cc: Option<PathBuf>,
     root: Option<PathBuf>,
     arch: Option<String>,
 }
@@ -54,6 +55,7 @@ fn flags(args: &[String]) -> Result<Flags, String> {
             "--out" => f.out = Some(value()?.into()),
             "--lld" => f.lld = Some(value()?.into()),
             "--runtime" => f.runtime = Some(value()?.into()),
+            "--cc" => f.cc = Some(value()?.into()),
             "--root" => f.root = Some(value()?.into()),
             "--arch" => f.arch = Some(value()?),
             other => return Err(format!("unknown option `{other}`\n{USAGE}")),
@@ -79,6 +81,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 out: &out,
                 lld: &lld,
                 runtime: f.runtime.as_deref(),
+                cc: match &f.cc {
+                    Some(p) => kit::build::CCompiler::at(p),
+                    None => kit::build::c_compiler(),
+                },
             })?;
             println!("kit for {target} in {}", out.display());
             Ok(())

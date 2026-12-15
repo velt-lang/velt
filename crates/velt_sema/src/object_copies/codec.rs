@@ -7,7 +7,7 @@ crate::units::codec::structs! {
     Copies {
         copies, writes, seen, in_keys, in_optional, null_literals, record_writes, view_casts,
         view_pairs, proxies, dyn_sources, dyn_looks, makes_proxies, trap_proxies, dynamic_records, frozen,
-        spread_after,
+        spread_after, defines,
         type_spreads,
     }
     Copy {
@@ -17,7 +17,7 @@ crate::units::codec::structs! {
         ty, name, span, dynamic, checkable, view, iface,
     }
     Frozen {
-        from, to, span, existing,
+        from, to, span, existing, place,
     }
 }
 crate::units::codec::enums! {

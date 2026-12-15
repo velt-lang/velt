@@ -1,5 +1,5 @@
-// velt/lang/hooks (internal): converted promises of the executor in Velt (`velt_rt_fut_alias`'s
-// and `velt_rt_fut_views`' jobs, #1682, #2854; natively the runtime keeps no converted promises).
+// velt/lang/hooks (internal): converted promises of the executor in Velt (`schedFutAlias` and
+// `schedFutViews`, #1682, #2854).
 //
 // A converted promise (a `Promise<T>` used as a `Promise<unknown>` or with a wider error type) is
 // a new node wrapping a holder of the promise it converts (sched_share.velt). It is the same
@@ -28,9 +28,8 @@ import * as t from "./sched_task";
 export const ALIASED: u32 = 8192;
 
 /**
- * `velt_rt_fut_alias` (the hook lowering calls under `VELT_SCHEDULER=std`): converted promise `w`
- * wraps `inner` and stands for the promise `inner` holds, when anyone else can hold that one;
- * `quiet` drops `w`'s result without reporting a rejection (0: nothing to drop).
+ * Converted promise `w` wraps `inner` and stands for the promise `inner` holds, when anyone else
+ * can hold that one; `quiet` drops `w`'s result without reporting a rejection (0: nothing to drop).
  */
 export function schedFutAlias(w: usize, inner: usize, quiet: usize): void {
   if (w === 0 || inner === 0) {
@@ -86,7 +85,7 @@ export function standsFor(n: usize, h: usize): void {
   nd.setFlags(n, ALIASED);
 }
 
-/** `velt_rt_fut_views`: the holders made from now on are views (`on` 1), or holders again (0). */
+/** The holders made from now on are views (`on` 1), or holders again (0). */
 export function schedFutViews(on: u8): void {
   const e = t.exec();
   if (e !== 0) {
@@ -265,9 +264,9 @@ export function freed(b: usize): void {
 }
 
 /**
- * `velt_rt_futs_handled` from the wrapper of a converted promise (velt_vir `async_fn/widen.rs`),
- * on the promise `f` it wraps: its rejection is dropped with `qdrop`, quietly, as a combinator's
- * input's is (sched.velt `schedHandled`), but a shared promise is not claimed, nor the one a
+ * The wrapper of a converted promise (velt_vir `async_fn/widen.rs`) takes the promise `f` it
+ * wraps: its rejection is dropped with `qdrop`, quietly, as a combinator's input's is (sched.velt
+ * `schedHandled`), but a shared promise is not claimed, nor the one a
  * converted `f` stands for: the wrapper holds a holder of its own, and the promise stays its other
  * holders' to handle or report.
  */

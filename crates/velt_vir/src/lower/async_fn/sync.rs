@@ -403,7 +403,7 @@ impl FnLower<'_, '_> {
             }
             _ => false,
         };
-        let module_took = (self.cx.boxing.fn_props && !lock_free && self.std_sched()).then(|| {
+        let module_took = (self.cx.boxing.fn_props && !lock_free).then(|| {
             let took = Place::local(self.temp(Ty::U8));
             self.module_lock(Access::With, vec![], Some(took.clone()));
             took
@@ -496,7 +496,7 @@ impl FnLower<'_, '_> {
     /// one). Code swapped in there can reach module state from the callback, which sema
     /// refuses elsewhere: other builds count nothing and lower no call.
     fn count_held(&mut self, locked: bool) {
-        if !self.cx.jit || !self.std_sched() {
+        if !self.cx.jit {
             return;
         }
         match locked {

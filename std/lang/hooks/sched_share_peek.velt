@@ -1,4 +1,4 @@
-// velt/lang/hooks (internal): `velt_rt_fut_peek` of a holder of a shared promise (sched_share.velt):
+// velt/lang/hooks (internal): the peek at a holder of a shared promise (sched_share.velt):
 // what `console.log` prints of it (sched_peek.velt), and what a shared leaf's holder shows
 // (sched_share_leaf.velt).
 
@@ -10,7 +10,7 @@ import * as ss from "./sched_share_settle";
 import * as t from "./sched_task";
 
 /**
- * `velt_rt_fut_peek` of holder `f` (what `console.log` prints): its settled result, copied into
+ * The peek (`schedPeek`) at holder `f` (what `console.log` prints): its settled result, copied into
  * its slot for the formatter to read, claiming nothing; false while pending or panicked.
  */
 export function peek(f: usize): bool {

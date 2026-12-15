@@ -308,7 +308,7 @@ impl FnCx<'_, '_> {
             inferred,
             |t| self.cx.holds_promise(t),
         );
-        let clean = self.cx.diags.len() == diags;
+        let clean = !mark.own_failed(self.cx);
         let t = Trial {
             fits: clean && fits,
             clean,

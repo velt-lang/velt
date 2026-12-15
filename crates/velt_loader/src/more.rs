@@ -48,7 +48,7 @@ pub struct LoadState {
 
 impl LoadState {
     /// The conditions the load selected each `#name`'s variant by (the target's, and the
-    /// build's: `VELT_SCHEDULER`, a debug runtime): which of std's files the load may have.
+    /// build's: the executor's reactor, a debug runtime): which of std's files the load may have.
     pub fn conditions(&self) -> &[String] {
         &self.conditions
     }
@@ -90,6 +90,14 @@ impl LoadState {
             }
         }
         vpm::probe::read_to_string(path)
+    }
+
+    /// What reads the text of std file `path` for a stub of its module on its first use
+    /// ([`velt_common::SourceMap::add_deferred`]), when std's snapshot holds the file as it is on
+    /// disk: noted as read for the build stamp now, as [`Self::read_std_unparsed`] notes it, and
+    /// failing when the file changed meanwhile. `None`: read it now ([`Self::read_std_unparsed`]).
+    pub fn deferred_std_unparsed(&self, path: &Path) -> Option<velt_common::DeferredRead> {
+        self.snapshot.as_ref()?.deferred_unparsed(path)
     }
 }
 

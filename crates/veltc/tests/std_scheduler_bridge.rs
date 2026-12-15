@@ -1,4 +1,4 @@
-//! What the runtime's tokio bridge carried, in Velt under `VELT_SCHEDULER=std` (#2649 step 4):
+//! What the runtime's tokio bridge carried, in Velt (#2649 step 4):
 //! the blocking pool (std/lang/hooks/sched_blocking.velt) runs velt/fs's whole-file operations,
 //! standard-input reads and name lookups; UDP sockets are non-blocking sockets on the executor's
 //! reactor; child processes start with `posix_spawn`, with their exit and pipes on the reactor
@@ -33,7 +33,7 @@ fn posix() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
-/// `src` built as `name` with `VELT_SCHEDULER=std`: the executable.
+/// `src` built as `name`: the executable.
 fn build(dir: &Path, name: &str, src: &str) -> std::path::PathBuf {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -47,7 +47,6 @@ fn build(dir: &Path, name: &str, src: &str) -> std::path::PathBuf {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -63,7 +62,6 @@ fn run(dir: &Path, exe: &Path) -> (i32, String) {
     let o = command(exe)
         .current_dir(dir)
         .env("VELT_THREADS", "4")
-        .env_remove("VELT_SCHEDULER")
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -129,7 +127,6 @@ fn run_with_input(
     let mut child = command(exe)
         .current_dir(dir)
         .env("VELT_THREADS", "4")
-        .env_remove("VELT_SCHEDULER")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -437,14 +434,12 @@ async function main() {
         .arg(&exe)
         .current_dir(dir.path())
         .env("VELT_STD", &std_copy)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let mut child = command(&exe)
         .current_dir(dir.path())
         .env("VELT_THREADS", "4")
-        .env_remove("VELT_SCHEDULER")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
@@ -692,7 +687,7 @@ fn a_raised_signal_comes_through_the_self_pipe() {
     }
     // Signals have no std API yet (only the `velt dev` host watches them), so this is a
     // white-box test of std/lang/hooks/sched_signal.velt, in a copy of std (a test file that
-    // imports the executor builds only under `VELT_SCHEDULER=std`, and `velt test std/` runs
+    // imports the executor's internals isn't for `velt test std/`, which runs
     // every test file in the default build).
     let dir = test_dir::TestDir::new();
     let std_copy = dir.path().join("std");
@@ -727,7 +722,6 @@ describe("signals", () => {
         .arg(&test)
         .current_dir(dir.path())
         .env("VELT_STD", &std_copy)
-        .env("VELT_SCHEDULER", "std")
         .env("VELT_THREADS", "4")
         .output()
         .unwrap();
@@ -796,7 +790,6 @@ async function main() {
         .arg(&exe)
         .current_dir(dir.path())
         .env("VELT_STD", &std_copy)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -804,7 +797,6 @@ async function main() {
         let o = command(&exe)
             .current_dir(dir.path())
             .env("VELT_THREADS", threads)
-            .env_remove("VELT_SCHEDULER")
             .stdin(Stdio::null())
             .output()
             .unwrap();

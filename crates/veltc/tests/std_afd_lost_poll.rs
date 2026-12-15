@@ -127,7 +127,6 @@ fn a_listener_whose_poll_request_was_lost_keeps_accepting() {
         .env("VELT_THREADS", "1")
         // A hang (the bug) fails in 30 s instead of the runner's 10 minutes.
         .env("VELT_TEST_TIMEOUT", "30000")
-        .env_remove("VELT_SCHEDULER")
         .output()
         .unwrap();
     let out = format!(

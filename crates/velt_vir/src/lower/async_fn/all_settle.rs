@@ -1,10 +1,11 @@
 //! `Promise.all(ps)` as a value when the promises can reject (`Promise<T, E>[]`): each child
 //! leaves a `Result<T, E>` in the results buffer, and the joined promise's slot is a
 //! `Result<T[], E>`. The wrapper state is `{ result: Result<T[], E> @0, inner: VeltFut*,
-//! buf: Result<T, E>[] }`. `velt_rt_all_or_reject` completes as soon as a child rejects, like
-//! JS, and moves that child's result to slot 0; the wrapper's poll then *settles* the buffer: an
-//! `Err` in slot 0 becomes the joined `Err` (the runtime already dropped every other result, and
-//! the other promises keep running), else the `Ok` payloads move into a fresh `T[]`.
+//! buf: Result<T, E>[] }`. The rejecting join (`schedAll` with `reject`) completes as soon as a
+//! child rejects, like JS, and moves that child's result to slot 0; the wrapper's poll then
+//! *settles* the buffer: an `Err` in slot 0 becomes the joined `Err` (the join already dropped
+//! every other result, and the other promises keep running), else the `Ok` payloads move into a
+//! fresh `T[]`.
 
 use velt_sema::hir::{TyId, TyKind};
 
@@ -37,7 +38,7 @@ impl Cx<'_> {
 }
 
 impl<'c, 'h> FnLower<'c, 'h> {
-    /// The settling wrapper's state around `inner` (the `velt_rt_all` future) and its results
+    /// The settling wrapper's state around `inner` (the join's heap future) and its results
     /// buffer `(buf, n)`, a local (`all_join`).
     pub(super) fn settling_state(
         &mut self,
@@ -99,7 +100,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// Turn the results buffer (state field 2) into the joined result (state field 0). A
-    /// rejection is an `Err` in slot 0, where `velt_rt_all_or_reject` moves it (`n > 0`).
+    /// rejection is an `Err` in slot 0, where the rejecting join moves it (`n > 0`).
     fn settle(&mut self, base: &Place, slot: TyId) {
         let buf = proj(base, Proj::Field(2));
         let n = Operand::Copy(proj(&buf, Proj::Field(1)));

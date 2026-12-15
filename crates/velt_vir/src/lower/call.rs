@@ -245,7 +245,7 @@ impl FnLower<'_, '_> {
         };
         // Only the runtime's declarations: the executor's own `declare c` of one of these symbols
         // (sched_end.velt's probe) calls the runtime.
-        if super::sched::EXTERNS.contains(&x.symbol.as_str()) && x.c.is_none() && self.std_sched() {
+        if super::sched::EXTERNS.contains(&x.symbol.as_str()) && x.c.is_none() {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
             return self.sched_extern(&symbol, args, ret);
         }

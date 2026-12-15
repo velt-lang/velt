@@ -6,8 +6,8 @@
 //!
 //! Class objects in a hierarchy with a vtable and interface values transfer through their
 //! vtable (`SLOT_TRANSFER`), closures through their environment's transfer entry
-//! (`build_env_transfer`, transfer_env.rs), and a promise asks the runtime to transfer its result on the task
-//! that produces it (`velt_rt_fut_transfer`, #160).
+//! (`build_env_transfer`, transfer_env.rs), and a promise asks the executor to transfer its result
+//! on the task that produces it (`schedTransfer`, #160).
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 

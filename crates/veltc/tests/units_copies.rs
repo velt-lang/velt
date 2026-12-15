@@ -113,3 +113,16 @@ fn std_s_copies_and_writes_in_code_the_program_does_not_reach_are_not_the_progra
         assert_eq!(whole, check_golden(path, true), "{path}");
     }
 }
+
+/// Whether a check looks at values (velt_sema `json`: generic code's looks, carried to its
+/// callers' type arguments) is whether the program makes an object copy or freezes an object.
+/// By units, std's copy in a body no program reaches (`CustomEvent`'s options) turned the looks
+/// on for every program: a getter literal cast to `Box<T>` was then carried to `T = void`, and
+/// the check reported `Box<void>` as having a `void` field (#4888).
+#[test]
+fn std_s_copies_the_program_does_not_reach_do_not_turn_looks_on() {
+    let path = "lang/literal_view_record_fill.velt";
+    let whole = check_golden(path, false);
+    assert!(whole.0, "{path}: {}", whole.1);
+    assert_eq!(whole, check_golden(path, true), "{path}");
+}

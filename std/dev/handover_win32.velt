@@ -25,7 +25,7 @@ declare c("c") function WSASocketW(
   af: i32,
   kind: i32,
   protocol: i32,
-  info: Ptr<u8> | null,
+  info: Ptr<void> | null,
   group: u32,
   flags: u32,
 ): usize;
@@ -163,7 +163,7 @@ function finish(b: usize): IoResult<u64> {
     const what = `velt dev: malformed listener record (${hex.length} chars)`;
     return fs.failed<u64>({ code: 99, message: what }, 0);
   }
-  const record = m.ptrTo<u8>(b + B_RECORD);
+  const record = m.ptrTo<void>(b + B_RECORD);
   const from = FROM_PROTOCOL_INFO;
   // SAFETY: the record `WSADuplicateSocketW` made for this process, in the block.
   const s = unsafe { WSASocketW(from, from, from, record, 0, FLAGS) };

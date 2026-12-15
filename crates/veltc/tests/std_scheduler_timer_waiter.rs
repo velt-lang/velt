@@ -146,7 +146,6 @@ fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .env("VELT_STD", &std_dir)
         .env("VELT_HOME", dir.path().join("home"))
         .output()
@@ -155,7 +154,6 @@ fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
     for run in 0..5 {
         let mut child = command(&exe)
             .env("VELT_THREADS", "2")
-            .env_remove("VELT_SCHEDULER")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
