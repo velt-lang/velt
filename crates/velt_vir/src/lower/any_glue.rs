@@ -698,6 +698,8 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
+        // A property `defineProperty` added, before `Object.prototype`'s (any_added_props.rs).
+        self.added_call((data, key, argv, argc, out), ty);
         for name in OBJECT_PROTO {
             if !self.cx.any_called(name) {
                 continue;

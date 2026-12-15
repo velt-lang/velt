@@ -107,6 +107,10 @@ macro_rules! with_weak_hooks {
             /// not writable.
             added_put => lang_hooks_added_props, "addedPut", sig((usize, i64, move any) -> bool),
                 lowered, constructs(AddedProps);
+            /// `(obj, index)`: that property deleted through `any`; false when it is not
+            /// configurable.
+            added_delete => lang_hooks_added_props, "addedDelete", sig((usize, i64) -> bool),
+                lowered, constructs(AddedProps);
             /// `(obj)`: whether properties were added to the object at `obj` (a transfer that
             /// would copy it refuses it).
             added_any => lang_hooks_added_props, "addedAny", sig((usize) -> bool), lowered,

@@ -1,1 +1,1 @@
-panic: TypeError: Cannot redefine property: id at define_property_any_redefine_refused.velt:7:1
+panic: TypeError: Cannot redefine property: id

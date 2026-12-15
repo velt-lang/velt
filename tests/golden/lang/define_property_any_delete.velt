@@ -1,0 +1,22 @@
+// `delete` through `any` of a property `Object.defineProperty` added (#2554): a configurable one
+// goes (read, `in` and a call find nothing after), a missing one is `true`, and the object's
+// other added properties stay. One that is not configurable: define_property_any_delete_refused.
+const a = { n: 1 };
+const ha: any = a;
+Object.defineProperty(a as object, "hid", { value: 9, configurable: true });
+Object.defineProperty(a as object, "keep", { value: 4, configurable: true });
+console.log(ha.hid, "hid" in ha);
+console.log(delete ha.hid, ha.hid, "hid" in ha, ha.keep);
+console.log(delete ha.hid, delete ha.missing);
+// Defined again after the delete: a new property.
+Object.defineProperty(a as object, "hid", { value: 10 });
+console.log(ha.hid, "hid" in ha);
+
+class Holder {
+  x = 0;
+}
+const h = new Holder();
+const hh: any = h;
+Object.defineProperty(h as object, "fn", { value: () => 3, configurable: true });
+console.log(hh.fn());
+console.log(delete hh.fn, "fn" in hh);

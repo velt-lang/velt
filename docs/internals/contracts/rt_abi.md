@@ -1172,15 +1172,18 @@ configurable takes a descriptor that changes nothing (`Object.is` for the value)
 writable one another value or `writable: false`; anything else stops with Node's
 `TypeError: Cannot redefine property`. An attribute a later descriptor leaves out is kept.
 Lowering calls `addedIndex(obj, key)`, the index or -1, and `addedAt(obj, i)`, a share of the
-value owned by the caller, both by the object's data pointer (`usize`), from the `AnyGet` and
-`AnyHas` slots of an object type after its members, and `addedPut(obj, i, value)` from its
-`AnySet` slot: false for a property that is not writable, where the slot stops with Node's
-`TypeError: Cannot assign to read only property` (`Construct::AddedProps`: only in a program
-with such a call). The map's handle is a static atomic, not module state, made by the first
-property of the process; the properties belong to their object and are read and written where
-the object is. A transfer that would copy an object to another thread (one other code still
-references) asks `addedAny(obj)` and stops when it has added properties, which the copy would
-not have. `Object.defineProperty` of an enumerable property, or with a key known only at
+value owned by the caller, both by the object's data pointer (`usize`), from the `AnyGet`,
+`AnyHas` and `AnyCall` slots of an object type after its members (a call goes through the
+value's own `AnyApply` slot), `addedPut(obj, i, value)` from its `AnySet` slot: false for a
+property that is not writable, where the slot stops with Node's `TypeError: Cannot assign to
+read only property`, and `addedDelete(obj, i)` from its `AnyDelete` slot: the property removed
+when it is configurable, else false, where the slot stops with Node's `TypeError: Cannot delete
+property` (`Construct::AddedProps`: only in a program with such a call). The map's handle is a
+static atomic, not module state, made by the first property of the process; the properties
+belong to their object and are read and written where the object is. A transfer that would
+copy an object to another thread (the sender still references it: a local a task's closure
+captures, an argument of the task's call) asks `addedAny(obj)` and stops when it has added
+properties, which the copy would not have. `Object.defineProperty` of an enumerable property, or with a key known only at
 run time, is refused by sema; so is printing, serializing, listing the keys of or spreading a
 value whose type declares a field named as a key the program adds non-enumerable
 (velt_sema `object_copies/added_hidden.rs`).

@@ -185,6 +185,28 @@ export function addedPut(obj: usize, i: i64, value: any): bool {
 }
 
 /**
+ * `delete x.k` through `any` of property `i` (`addedIndex`) of the object at `obj`: removed when
+ * it is configurable; false, with nothing removed, when it is not (the delete site throws Node's
+ * `TypeError`).
+ */
+export function addedDelete(obj: usize, i: i64): bool {
+  const a = addedOf(obj);
+  if (a === undefined) {
+    panic("ICE: an added property is missing");
+  }
+  const at = i as usize;
+  if (!a.configurable[at]) {
+    return false;
+  }
+  a.names.splice(i, 1);
+  a.values.splice(i, 1);
+  a.enumerable.splice(i, 1);
+  a.writable.splice(i, 1);
+  a.configurable.splice(i, 1);
+  return true;
+}
+
+/**
  * Whether properties were added to the object at `obj`: a transfer that copies the object to
  * another thread refuses it (velt_vir glue/transfer.rs), since the copy would not have them.
  */
