@@ -154,6 +154,7 @@ mod iface_object;
 mod iface_object_setters;
 mod iface_object_throws;
 mod iface_overload_impls;
+mod iface_param_links;
 mod iface_slot;
 mod iface_write;
 mod in_keys;
