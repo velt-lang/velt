@@ -12,7 +12,13 @@ import {
   notASource,
   systemProblem,
 } from "./c_checks";
-import { CPlatform, decodeDefines, decodeIncludes, decodePlatforms, decodeSources } from "./c_platform";
+import {
+  CPlatform,
+  decodeDefines,
+  decodeIncludes,
+  decodePlatforms,
+  decodeSources,
+} from "./c_platform";
 import { Data, DataKind } from "./data";
 import { Problems } from "./problems";
 
