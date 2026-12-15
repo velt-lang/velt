@@ -141,6 +141,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         key_orders,
         literal_orders,
         fn_wrappers,
+        added_keys,
     } = p;
     let n = types.len() as u32;
     let kinds: Vec<_> = (0..n).map(|t| types.kind(hir::TyId(t))).collect();
@@ -197,6 +198,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("key_orders", one(key_orders)),
         ("literal_orders", one(literal_orders)),
         ("fn_wrappers", set(fn_wrappers)),
+        ("added_keys", one(added_keys)),
     ]
 }
 
@@ -326,6 +328,11 @@ fn build(
             let mut k = std::mem::take(&mut cx.key_orders);
             k.sort_unstable();
             k.dedup();
+            k
+        },
+        added_keys: {
+            let mut k = cx.added_hidden.clone();
+            k.sort_unstable();
             k
         },
         literal_orders: {

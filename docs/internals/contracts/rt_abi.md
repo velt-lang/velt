@@ -1185,7 +1185,10 @@ captures, an argument of the task's call) asks `addedAny(obj)` and stops when it
 properties, which the copy would not have. `Object.defineProperty` of an enumerable property, or with a key known only at
 run time, is refused by sema; so is printing, serializing, listing the keys of or spreading a
 value whose type declares a field named as a key the program adds non-enumerable
-(velt_sema `object_copies/added_hidden.rs`).
+(velt_sema `object_copies/added_hidden.rs`). The keys the program adds are
+`hir::Program::added_keys`: a generic cast whose value's type lacks a member of the target
+(velt_vir `any_cast_lacks.rs`, #4957) counts one of them as possibly there, as an optional
+member, and leaves the cast to the run-time conversion, which reads it through `AnyGet`.
 
 ## Output
 Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls
