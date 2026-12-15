@@ -86,16 +86,24 @@ function inDirectory(dir: string | null): string[] {
   return dir == null ? [] : ["-C", dir];
 }
 
+// Git for Windows writes no path past 260 characters without it, and a fetch into the cache's
+// scratch repository writes its objects there (`<cache>/git/<url>/.fetch-<commit>-<pid>/repo/objects/…`).
+const LONG_PATHS = ["-c", "core.longpaths=true"];
+
 /**
  * Runs git (in `dir`, when given) with the user's configuration: credential helpers, `insteadOf`,
- * SSH commands, which talking to a repository needs. `input` is its standard input.
+ * SSH commands, which talking to a repository needs; and long paths on Windows. `input` is its
+ * standard input.
  */
 export function git(
   dir: string | null,
   args: string[],
   input: string = "",
 ): string throws VpmError {
-  return run([...inDirectory(dir), ...args], options(new Map<string, string>(), input));
+  return run(
+    [...LONG_PATHS, ...inDirectory(dir), ...args],
+    options(new Map<string, string>(), input),
+  );
 }
 
 /**
@@ -118,8 +126,7 @@ export function gitOwn(dir: string, args: string[]): string throws VpmError {
     "core.eol=lf",
     "-c",
     `core.symlinks=${!windows}`,
-    "-c",
-    "core.longpaths=true",
+    ...LONG_PATHS,
   ];
   return run([...own, ...inDirectory(dir), ...args], options(env, ""));
 }

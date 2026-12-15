@@ -8,6 +8,7 @@ import { execSync } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
 import { checkout, checkoutDir, checkoutLinks, linkWarnings } from "../../src/git/checkout";
 import { checkLinks, treeChecksum, treeFiles } from "../../src/git/tree";
+import { Locations } from "../../src/registry/locations";
 import { tempDir } from "../extract/_archives";
 import { Upstream, write } from "./_upstream";
 
@@ -72,8 +73,13 @@ describe("a whole checkout", () => {
     setEnv("GIT_CONFIG_GLOBAL", config);
     // As inside a hook of another repository.
     setEnv("GIT_DIR", join(up.root, "elsewhere"));
-    const dir = checkout(up.loc, up.url, commit, null);
-    removeEnv("GIT_DIR");
+    let dir = "";
+    try {
+      dir = checkout(up.loc, up.url, commit, null);
+    } finally {
+      // Left set, it would make every later test's git calls fail.
+      removeEnv("GIT_DIR");
+    }
     expect(readFileSync(join(dir, "a.txt"))).toBe("one\ntwo\n");
     expect(readFileSync(join(dir, "b.mine"))).toBe("one\n");
     expect(readFileSync(join(dir, "c.template"))).toBe("one\n");
@@ -93,6 +99,19 @@ describe("a whole checkout", () => {
       );
       expect(existsSync(checkoutDir(up.loc, up.url, commit, null))).toBe(false);
     }
+  });
+
+  it("works in a cache whose paths pass 260 characters", () => {
+    // The fetch writes the commit's objects under `<cache>/git/<url>/.fetch-<commit>-<pid>/repo`,
+    // 91 characters after the home and 50 more to an object: a home that puts the repository at
+    // about 230 characters puts its objects past 260, which Windows refuses without long paths.
+    const up = new Upstream();
+    const commit = up.monorepo(false);
+    const pad = 230 - up.root.length - 92;
+    up.loc = new Locations(join(up.root, "h".repeat(pad > 1 ? pad : 1)));
+    const dir = checkout(up.loc, up.url, commit, null);
+    expect(treeFiles(dir).length).toBe(5);
+    expect(readFileSync(join(dir, "docs/big.txt")).startsWith("threethree")).toBe(true);
   });
 });
 
