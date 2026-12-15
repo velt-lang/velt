@@ -15,6 +15,7 @@ impl FnLower<'_, '_> {
         place: &hir::Expr,
         value: &hir::Expr,
     ) -> Operand {
+        self.note_object_write(place);
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_compound(d, &c, (op, place.ty), value);
         }
