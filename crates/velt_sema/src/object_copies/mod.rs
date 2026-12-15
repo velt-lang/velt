@@ -597,7 +597,7 @@ fn sees(
         }
         // An `Object.assign` result (`Ctx::reduce_assign`) has fields its source lacks, which
         // Node's source has too: the source seen through a dynamic type shows them missing.
-        Seen::Dynamic(_) if adds_fields(cx, c) => looks.holds(cx, t, c.from),
+        Seen::Dynamic(_) if crate::generic_spread::adds_fields(cx, c) => looks.holds(cx, t, c.from),
         Seen::Dynamic(_) | Seen::FromDynamic => false,
         // A copy of an object type's value (which has exactly its type's fields) with every
         // field in order shows what the original would, as one of a fresh source does.
@@ -620,12 +620,6 @@ fn sees(
                 || (looks.holds_dynamic(cx, t) && dynamic_holds(cx, c, ci, looks))
         }
     }
-}
-
-/// Does copy `c` have fields its source lacks (`Ctx::reduce_assign`'s; every other copy takes
-/// some or all of its source's fields)?
-fn adds_fields(cx: &mut Ctx, c: &Copy) -> bool {
-    (cx.public_fields(c.to).iter()).any(|f| !c.fields.contains(&f.name))
 }
 
 /// The dynamic conversions of a program and where their values come from.

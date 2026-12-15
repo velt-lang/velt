@@ -55,10 +55,17 @@ impl FnCx<'_, '_> {
         span: velt_common::Span,
     ) -> Option<hir::Expr> {
         let target = args.first()?;
-        if args.len() < 2 || args.iter().any(|a| matches!(a.kind, ast::ExprKind::Spread(_))) {
+        if args.len() < 2
+            || args
+                .iter()
+                .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)))
+        {
             return None;
         }
-        if !self.peek_ty(target).is_some_and(|t| self.deferred_object(t)) {
+        if !self
+            .peek_ty(target)
+            .is_some_and(|t| self.deferred_object(t))
+        {
             return None;
         }
         let props: Vec<ast::ObjectProp> = (args.iter())

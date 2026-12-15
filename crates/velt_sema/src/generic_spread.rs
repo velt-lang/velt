@@ -146,9 +146,12 @@ impl Ctx<'_> {
         };
         // A source's field the target has: JavaScript writes it into the target, which the new
         // object would leave as it was.
-        let own: Vec<String> = (self.spread_part_fields(target).unwrap_or_default().into_iter())
-            .map(|f| f.name)
-            .collect();
+        let own: Vec<String> = (self
+            .spread_part_fields(target)
+            .unwrap_or_default()
+            .into_iter())
+        .map(|f| f.name)
+        .collect();
         for &source in &args[1..] {
             let fields = self.spread_part_fields(source).unwrap_or_default();
             if let Some(f) = fields.iter().find(|f| own.contains(&f.name)) {
@@ -320,4 +323,10 @@ impl Ctx<'_> {
         );
         self.ty.error
     }
+}
+
+/// Does copy `c` have fields its source lacks (`Ctx::reduce_assign`'s; every other copy takes
+/// some or all of its source's fields)?
+pub(crate) fn adds_fields(cx: &mut Ctx, c: &crate::object_copies::Copy) -> bool {
+    (cx.public_fields(c.to).iter()).any(|f| !c.fields.contains(&f.name))
 }
