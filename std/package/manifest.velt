@@ -217,4 +217,8 @@ export type CLibrary = {
   /// What its `sources` and headers are compiled with: `{ SQLITE_THREADSAFE: "2" }` is
   /// `-DSQLITE_THREADSAFE=2`.
   defines?: Record<string, string>;
+  /// Directories under `native/` its `sources` and headers find `#include <...>` files in,
+  /// after the package root: `["native/glfw/include"]` is `-Inative/glfw/include`, for bundled
+  /// sources written for an include path.
+  includes?: string[];
 };
