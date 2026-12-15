@@ -330,7 +330,8 @@ impl Ctx<'_> {
 }
 
 /// Does copy `c` have fields its source lacks (`Ctx::reduce_assign`'s; every other copy takes
-/// some or all of its source's fields)?
+/// some or all of its source's fields, and leaves the target's other optional ones absent)?
 pub(crate) fn adds_fields(cx: &mut Ctx, c: &crate::object_copies::Copy) -> bool {
-    (cx.public_fields(c.to).iter()).any(|f| !c.fields.contains(&f.name))
+    (cx.public_fields(c.to).iter())
+        .any(|f| !c.fields.contains(&f.name) && !c.absent.contains(&f.name))
 }
