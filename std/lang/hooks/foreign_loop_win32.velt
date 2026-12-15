@@ -39,18 +39,18 @@ import * as os from "./wait_win32";
 export const SUPPORTED: bool = true;
 
 declare c("c") function GetQueuedCompletionStatusEx(
-  port: usize,
-  entries: Ptr<u8> | null,
+  port: Ptr<void> | null,
+  entries: Ptr<void> | null,
   count: u32,
-  removed: Ptr<u8> | null,
+  removed: Ptr<u32> | null,
   ms: u32,
   alertable: i32,
 ): i32;
 declare c("c") function PostQueuedCompletionStatus(
-  port: usize,
+  port: Ptr<void> | null,
   bytes: u32,
   key: usize,
-  overlapped: Ptr<u8> | null,
+  overlapped: Ptr<void> | null,
 ): i32;
 declare c("c") function SetEvent(event: Ptr<void> | null): i32;
 
@@ -151,7 +151,7 @@ export function arm(ms: i64): void {
   if (m.load32(r + R_WAITING) !== 0) {
     // SAFETY: a completion with the relay's key and no overlapped structure.
     unsafe {
-      PostQueuedCompletionStatus(m.ld(r + R_PORT), 0, KICK, null);
+      PostQueuedCompletionStatus(m.ptrTo<void>(m.ld(r + R_PORT)), 0, KICK, null);
     }
   }
 }
@@ -205,7 +205,14 @@ function takeOne(r: usize, port: usize): bool {
   let ok: i32 = 0;
   // SAFETY: room for one `OVERLAPPED_ENTRY` and the count in the block.
   unsafe {
-    ok = GetQueuedCompletionStatusEx(port, m.ptr(e), 1, m.ptr(r + R_TAKEN), ms, 0);
+    ok = GetQueuedCompletionStatusEx(
+      m.ptrTo<void>(port),
+      m.ptrTo<void>(e),
+      1,
+      m.ptrTo<u32>(r + R_TAKEN),
+      ms,
+      0,
+    );
   }
   m.store32(r + R_WAITING, 0);
   if (ok === 0 || m.ld32(r + R_TAKEN) === 0) {
@@ -219,7 +226,7 @@ function takeOne(r: usize, port: usize): bool {
   // SAFETY: the completion just taken, as it was: its overlapped structure (a poll request of
   // worker 0's reactor, or none for a wake) is the reactor's, untouched here.
   unsafe {
-    PostQueuedCompletionStatus(port, m.ld32(e + 24), key, m.ptr(overlapped));
+    PostQueuedCompletionStatus(m.ptrTo<void>(port), m.ld32(e + 24), key, m.ptrTo<void>(overlapped));
   }
   return true;
 }
