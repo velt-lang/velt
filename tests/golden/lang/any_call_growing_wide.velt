@@ -1,0 +1,25 @@
+// A generic class whose method returns the class at a pair of its argument (`T<X>`'s `grow`
+// returns a `T<[X, X]>`), called through `any` (issue #4906): each step doubles the type written
+// out, though interned it grows by two types. One call was enough to keep the build from
+// finishing: the search for functions that may throw through `any` followed the results 64
+// levels deep, and a walk over a type's parts takes time in its written-out size. A type past a
+// size bound now counts as the search's other bounds do. any_call_growing_turns.velt grows by
+// depth. Node twin: any_call_growing_wide.mjs.
+class T<X> {
+  v: X;
+  constructor(v: X) {
+    this.v = v;
+  }
+  grow(): T<[X, X]> {
+    return new T<[X, X]>([this.v, this.v]);
+  }
+}
+
+let t: any = new T(1);
+t = t.grow();
+console.log(JSON.stringify(t.v));
+for (let i = 2; i <= 5; i++) {
+  t = t.grow();
+  console.log(i, JSON.stringify(t.v).length);
+}
+console.log(JSON.stringify(new T(1).grow().grow().v));
