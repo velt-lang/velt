@@ -7,7 +7,7 @@
 #   bench/wasm_exec_rows.sh <base velt> <base std> <head velt> <head std> [program.velt ...]
 #
 # A `velt` links the runtime library of its own profile (a debug `velt`, a debug one): BASE_RT_LIB
-# and HEAD_RT_LIB name each side's `libvelt_support.a` instead (`$VELT_RT_LIB`; a release one,
+# and HEAD_RT_LIB name each side's `libvelt_support.a` instead (`$VELT_SUPPORT_LIB`; a release one,
 # cargo's `wasm32-wasip1/release/`). Needs wasmtime and valgrind on PATH, and the wasm32-wasip1
 # Rust target. Prints a Markdown table. A run is stopped after `VELT_ROWS_LIMIT` seconds (default
 # 900; its row says "> 900 s").
@@ -33,7 +33,7 @@ work=$(mktemp -d)
 build() {
   local out="$4/$(basename "$3" .velt).wasm"
   mkdir -p "$4"
-  (cd "$root" && VELT_RT_LIB="$5" VELT_STD="$2" "$1" build --release --target wasm32-wasip1 "$3" -o "$out" >/dev/null)
+  (cd "$root" && VELT_SUPPORT_LIB="$5" VELT_STD="$2" "$1" build --release --target wasm32-wasip1 "$3" -o "$out" >/dev/null)
   echo "$out"
 }
 

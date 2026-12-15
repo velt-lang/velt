@@ -6,7 +6,7 @@
 #   bench/map_keys_ab.sh <base velt> <head velt> [<rows>]
 #
 # <rows>: space-separated `mode:n` (default: every mode at 256, 1000, 30000, 262144, 1000000 keys,
-# k-mers at k = 1, 4, 9, 12). VELT_STD and VELT_RT_LIB are passed through.
+# k-mers at k = 1, 4, 9, 12). VELT_STD and VELT_SUPPORT_LIB are passed through.
 set -eu
 base=$1
 head=$2

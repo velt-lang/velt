@@ -258,12 +258,12 @@ fn names_the_current_rules_refuse_keep_the_server_from_starting() {
     index("fine");
     check_dir(&root).unwrap();
     // Published before the rules changed: an invalid name and a `-`/`_` pair.
-    index("rt-utils");
+    index("old--utils");
     index("my-pkg");
     index("my_pkg");
     let e = check_dir(&root).unwrap_err();
     assert!(
-        e.contains("`rt-utils` is no longer a valid package name"),
+        e.contains("`old--utils` is no longer a valid package name"),
         "{e}"
     );
     assert!(
@@ -275,7 +275,7 @@ fn names_the_current_rules_refuse_keep_the_server_from_starting() {
         "{e}"
     );
     // A directory without an index is not a package.
-    std::fs::remove_dir_all(root.join("rt-utils")).unwrap();
+    std::fs::remove_dir_all(root.join("old--utils")).unwrap();
     std::fs::remove_file(root.join("my_pkg").join("index.json")).unwrap();
     check_dir(&root).unwrap();
 }

@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$work" && cd "$work"
 node "$here/gen.js"
 node matrix.ts > node.out
-VELT_RT_DEBUG_ALLOC=1 "$velt" run matrix.velt > debug.out
+VELT_DEBUG_ALLOC=1 "$velt" run matrix.velt > debug.out
 "$velt" run --release matrix.velt 2> /dev/null > release.out
 for m in debug release; do
   rows=$(grep -c ': ' node.out)

@@ -33,7 +33,7 @@ pub fn check_dir(root: &Path) -> Result<(), String> {
     let names = vpm::registry::name_problems(root);
     if !names.is_empty() {
         return Err(format!(
-            "`{}` has packages whose names this version refuses (package names are lowercase words joined by single `-` or `_`, `-` and `_` count as the same, and names starting with `rt`, `sig` or `native` are reserved):\n  {}\nrename or remove those package directories, then start the server again",
+            "`{}` has packages whose names this version refuses (package names are lowercase words joined by single `-` or `_`, `-` and `_` count as the same, and `std`, `velt` and Windows device names are reserved):\n  {}\nrename or remove those package directories, then start the server again",
             root.display(),
             names.join("\n  ")
         ));

@@ -17,7 +17,7 @@
 #   --categories   a subset of: startup cpu core benchmarks-game regex async json tsx sqlite
 #                  compile http websocket
 #   --only         run only the benchmarks whose name contains one of these strings
-#   --velt PATH    use this release velt instead of building one (set VELT_STD and VELT_RT_LIB to match)
+#   --velt PATH    use this release velt instead of building one (set VELT_STD and VELT_SUPPORT_LIB to match)
 #
 # Needs: cargo, rustc, clang (or cc, for the measure helper), python3, node + npm, bun
 # (~/.bun/bin is searched too), oha (for http), taskset, curl (the JSON corpora are downloaded

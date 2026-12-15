@@ -5,8 +5,8 @@
 // JavaScript defines them on code units. Here random strings of ASCII, other BMP characters,
 // surrogate pairs and lone surrogates go through both: each result must be the model's code
 // units, and the very text those units make when appended one by one (so two halves that meet
-// are their pair's one character). These are the checks velt_rt's property tests made of the
-// Rust the methods replaced (crates/velt_rt/tests/abi/utf16_props.rs).
+// are their pair's one character). These are the checks the property tests made of the
+// Rust the methods replaced.
 import "velt/prelude/int_arith_wide";
 import { describe, expect, it } from "velt/test";
 

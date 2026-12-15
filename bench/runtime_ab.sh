@@ -9,7 +9,7 @@
 #
 # Exports REF with `git archive` to WORK/base-src and builds its runtime (release) there, builds
 # this checkout's velt and runtime (release), then for every benchmark whose name matches the
-# regular expression FILTER builds it twice (LLVM, --release, `VELT_RT_LIB` naming each runtime)
+# regular expression FILTER builds it twice (LLVM, --release, `VELT_SUPPORT_LIB` naming each runtime)
 # and runs each under cachegrind with VELT_THREADS=1. Writes WORK/counts.tsv (name, A
 # instructions, B instructions, whether the two outputs are the same) and the raw output of every
 # run to WORK/runs/, and prints a Markdown table. WORK defaults to $CARGO_TARGET_DIR/runtime-ab.
@@ -76,7 +76,7 @@ one() {
   res=$name
   for v in a b; do
     exe=$WORK/runs/$key-$v
-    if ! VELT_STD=$ROOT/std VELT_RT_LIB=$WORK/rt-$v.a "$VELT" build --release --backend llvm "$src" -o "$exe" > "$exe.build" 2>&1; then
+    if ! VELT_STD=$ROOT/std VELT_SUPPORT_LIB=$WORK/rt-$v.a "$VELT" build --release --backend llvm "$src" -o "$exe" > "$exe.build" 2>&1; then
       echo "$name: build against runtime $v failed, see $exe.build" >&2
       return 1
     fi

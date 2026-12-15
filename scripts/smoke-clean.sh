@@ -63,7 +63,7 @@ grep -q 'linker .*bundled' "$work/doctor" || { echo "velt doctor does not report
 # The toolchain's own objects of the prebuilt std hook modules (lib/hooks/<target>/), with the
 # build cache off so nothing else could hold them: a debug build links them, also where no clang
 # could have compiled them. On arm64 Linux their atomics call the outline-atomics helpers, which
-# the link takes from the static runtime (#3315).
+# the link takes from velt_support's archive (#3315).
 step "prebuilt hook modules (shipped objects)"
 VELT_BUILD_CACHE=off VELT_STD_OBJECT_STATS=1 "$velt" build "$repo/scripts/smoke-prebuilt.velt" \
     -o "$work/prebuilt" 2>"$work/prebuilt.stats" || { cat "$work/prebuilt.stats" >&2; exit 1; }

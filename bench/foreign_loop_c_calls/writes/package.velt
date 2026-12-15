@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "foreign-loop-c-writes",
+  version: "0.1.0",
+  // The C library's `getpid`, unchecked so the benchmark needs no zig for the headers.
+  native: { c: { c: { unchecked: true } } },
+};

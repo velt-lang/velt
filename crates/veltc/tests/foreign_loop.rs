@@ -230,7 +230,7 @@ fn a_foreign_loop_hosts_the_executor_on_the_first_thread() {
                     let mut cmd = executor_env_cleared(Command::new(&exe));
                     cmd.args([wake, scenario]);
                     if !release {
-                        cmd.env("VELT_RT_DEBUG_ALLOC", "1");
+                        cmd.env("VELT_DEBUG_ALLOC", "1");
                     }
                     cmd.envs(workers.iter().copied());
                     let (code, out, err) = run(cmd, Duration::from_secs(60));

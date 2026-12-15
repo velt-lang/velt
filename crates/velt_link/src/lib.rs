@@ -350,16 +350,16 @@ pub(crate) fn run_linker(mut cmd: Command) -> Result<(), String> {
     Err(msg)
 }
 
-/// CONTRACT: locate the runtime library. Order: `$VELT_RT_LIB`, then next to the current
+/// CONTRACT: locate the runtime library. Order: `$VELT_SUPPORT_LIB`, then next to the current
 /// executable (cargo puts `velt_support.lib`/`libvelt_support.a` in `target/<profile>/`), then the
 /// installed layout (`<prefix>/bin/velt` + `<prefix>/lib/<runtime lib>`).
 pub fn find_runtime_lib(target: &str) -> Result<PathBuf, String> {
-    let env = std::env::var_os("VELT_RT_LIB").filter(|s| !s.is_empty());
+    let env = std::env::var_os("VELT_SUPPORT_LIB").filter(|s| !s.is_empty());
     let exe = std::env::current_exe().ok();
     find_runtime_lib_in(target, env.map(PathBuf::from), exe.as_deref())
 }
 
-/// Testable core of [`find_runtime_lib`]: `env` is `$VELT_RT_LIB`, `exe` the current executable.
+/// Testable core of [`find_runtime_lib`]: `env` is `$VELT_SUPPORT_LIB`, `exe` the current executable.
 /// Searches the exe's directory, then its parent (cargo test binaries live in `target/<profile>/deps/`),
 /// then `<exe dir>/../lib` (installed toolchain).
 pub fn find_runtime_lib_in(
@@ -384,7 +384,7 @@ fn find_runtime_lib_for(
             Ok(p)
         } else {
             Err(format!(
-                "$VELT_RT_LIB points to `{}`, which does not exist",
+                "$VELT_SUPPORT_LIB points to `{}`, which does not exist",
                 p.display()
             ))
         };
@@ -435,7 +435,7 @@ fn find_runtime_lib_for(
         None => "cargo build -p velt_support".into(),
     };
     Err(format!(
-        "could not find the Velt runtime library `{name}`; searched:\n{}\nbuild it with `{build}` or set $VELT_RT_LIB",
+        "could not find the Velt runtime library `{name}`; searched:\n{}\nbuild it with `{build}` or set $VELT_SUPPORT_LIB",
         list.join("\n")
     ))
 }
@@ -569,7 +569,7 @@ mod tests {
             beside
         );
 
-        // $VELT_RT_LIB wins over everything; must exist.
+        // $VELT_SUPPORT_LIB wins over everything; must exist.
         let custom = tmp.join("custom.a");
         std::fs::write(&custom, b"").unwrap();
         assert_eq!(

@@ -177,7 +177,7 @@ impl FnLower<'_, '_> {
     /// The address of the object `key` (borrowed), whose type becomes counted and weak-capable;
     /// `None` in a pass where it is not counted yet. A typed proxy's is its `Proxy` object's,
     /// with the tag cleared when `untag` (a map key: the identity is the proxy's, as for an
-    /// `any` holding it); a `WeakRef` keeps the tag (velt_rt gives it back from `deref`).
+    /// `any` holding it); a `WeakRef` keeps the tag (std/lang/hooks/weak_refs.velt gives it back from `deref`).
     fn weak_key(&mut self, key: &hir::Expr, untag: bool) -> Option<Operand> {
         let kt = self.sub(key.ty);
         self.cx.note_identity(kt);
@@ -255,7 +255,7 @@ impl FnLower<'_, '_> {
         self.branch(none, new_bb, join);
         self.switch_to(new_bb);
         // A key that may be a `Proxy` object is not a `kt` (and an `object` key brings its
-        // own): none for the map (at worst a leak; velt_rt uses each key's record).
+        // own): none for the map (at worst a leak; std/lang/hooks/weak_maps.velt uses each key's record).
         let key_trace = match dyn_key.is_some() || self.cx.proxiable(kt) {
             true => cint(0, Ty::Ptr),
             false => self.trace_fn(kt),

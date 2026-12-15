@@ -18,13 +18,16 @@ use crate::vir::{Operand, Place, Rvalue, Ty};
 
 impl Cx<'_> {
     /// May a type the program converts an `any` to be a view type: did sema demand the table of
-    /// views, and is the hook `new` that makes the view loaded? With std read up front (a build by
-    /// units) every hook is loaded, and the glue of std code the program never calls may convert
-    /// an `any` too; where sema demanded no table, no view is made, as where std is loaded on
-    /// demand and the hook isn't there.
+    /// views, and did it check the hook `new` that makes the view? With std read up front (a build
+    /// by units, `VELT_EAGER_STD`) every hook is loaded, and the glue of std code the program never
+    /// calls may convert an `any` too; where sema demanded no table, or left the view's hooks
+    /// unchecked (velt_sema `lazy_std` `RECORD_HOOKS`, which a program whose own code converts
+    /// nothing to a record doesn't check), no view is made, as where std is loaded on demand and
+    /// the hook isn't there. A view made of unchecked hooks would call their stubs, whose
+    /// parameters keep the modes they were declared with (#5000).
     pub(in crate::lower) fn views_demanded(&self, new: &str) -> bool {
         (self.hir.hooks_demanded).contains(hook_index::view_get)
-            && self.std_hook_if_loaded(new).is_some()
+            && self.std_hook_live(new).is_some()
     }
 }
 

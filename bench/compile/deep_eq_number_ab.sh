@@ -10,7 +10,7 @@
 #
 #   bench/compile/deep_eq_number_ab.sh BASE_VELT BASE_STD HEAD_VELT HEAD_STD WORK [only-row]
 #
-# Set VELT_RT_LIB when the toolchains' target dirs have no runtime of their profile. Prints one
+# Set VELT_SUPPORT_LIB when the toolchains' target dirs have no runtime of their profile. Prints one
 # line per row: name, base, head, delta. Needs: valgrind, python3.
 set -euo pipefail
 BV=$1 BS=$2 HV=$3 HS=$4 OUT=$5 ONLY=${6:-}

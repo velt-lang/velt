@@ -101,7 +101,7 @@ export const imports: Imports = {
   /**
    * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
    * `malloc` under WASI, mimalloc elsewhere, checked and counted when the program runs with
-   * `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
+   * `VELT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
    */
   "#heap-c": {
     wasi: "./lang/hooks/heap_wasm.velt",

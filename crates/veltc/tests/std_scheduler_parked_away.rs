@@ -4,7 +4,7 @@
 //! gives the promise up (or frees it, finished) and then finds itself parked for ever, as #3274
 //! (`sched_task_lost.velt`) frees a task whose promises it drives itself. Without that, the
 //! promise and its task stayed to the end of the program. Each program runs counted with the
-//! checking allocator (`VELT_RC_STATS=1`, `VELT_RT_DEBUG_ALLOC=1`) at 4 and 8 workers: exit 0, its
+//! checking allocator (`VELT_RC_STATS=1`, `VELT_DEBUG_ALLOC=1`) at 4 and 8 workers: exit 0, its
 //! output, and every block freed. The programs pin tasks to workers 1 to 3, so not at one worker.
 
 use std::path::{Path, PathBuf};
@@ -68,7 +68,7 @@ fn check_at(name: &str, src: &str, want: &str, runs: usize, workers: &[&str]) {
         for i in 0..runs {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
                 .env_remove("VELT_RESCUE")
                 .output()
