@@ -746,7 +746,9 @@ block's holders (the buffer, each `PinnedView` and each owned lease), the last o
 and the leases out; and the block's home thread. A buffer or view is an ordinary object a task
 may move to another thread while the block stays shared, so Velt code touching the elements on
 another thread than the home stops the program, unless the buffer is the block's only holder
-with no lease out (it moved there alone), and then that thread becomes the home. A view keeps
+with no lease out (it moved there alone), and then that thread becomes the home. A view a caught
+panic unwound past on Windows stays counted (no cleanup pads there, [unwinding](unwinding.md),
+#2979), so its buffer keeps that home. A view keeps
 the elements alive after its buffer is disposed. Velt reads and writes the elements through `view` (`view[i]`,
 `view[i] = x`, `fill`, `toArray`, `for...of`); C gets their address only through a lease:
 
