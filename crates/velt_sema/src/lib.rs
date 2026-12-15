@@ -96,6 +96,7 @@ mod holds_promise;
 mod hook_calls;
 mod hooks;
 pub mod key_order;
+mod lock_copies;
 mod shown_accessors;
 pub mod transfer_starts;
 mod unshared_locks;
