@@ -160,6 +160,9 @@ impl FnCx<'_, '_> {
         if let Some(note) = self.narrowing_note(found.ty) {
             d = d.with_note(note);
         }
+        if let Some(note) = self.signature_part_note(expected, found.ty) {
+            d = d.with_note(note);
+        }
         if let Some(note) = self.packs_absent_note(expected, found.ty) {
             d = d.with_note(note);
         }

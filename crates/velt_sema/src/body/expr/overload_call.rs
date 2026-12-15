@@ -342,10 +342,25 @@ impl FnCx<'_, '_> {
     }
 
     fn signature_value(&mut self, e: &ast::Expr, ret: TyId, site: Option<Span>) -> hir::Expr {
+        // The implementation's call takes it before its arguments are checked, so no call
+        // among them sees it (`signature_slots`).
+        self.signature_result_hint = Some(ret);
+        self.signature_unfixed.clear();
         let h = self.expr(e, None, Want::Move);
+        self.signature_result_hint = None;
+        let unfixed = std::mem::take(&mut self.signature_unfixed);
         if self.cx.ty.has_error(h.ty) {
             return h;
         }
+        let before = self.cx.diags.len();
+        let span = h.span;
+        let h = self.signature_conversion(h, ret, site);
+        self.signature_misfit(before, &unfixed, span);
+        h
+    }
+
+    /// The implementation's result `h` converted to the signature's `ret`.
+    fn signature_conversion(&mut self, h: hir::Expr, ret: TyId, site: Option<Span>) -> hir::Expr {
         // Before the conversion, which needs the error types to match (`stored_into`).
         self.flow_into(&h, site);
         if self.cx.dynamic(h.ty).is_some() && self.cx.dynamic(ret).is_none() {

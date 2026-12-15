@@ -434,6 +434,13 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The explicit type arguments of the call about to be checked (at the first span): the
     /// slot each fills and its span, where a type bound it breaks is reported (`tsc` TS2344).
     pub explicit_type_spans: Option<(Span, Vec<(usize, Span)>)>,
+    /// The result type of the overload signature whose body is checking its call of the
+    /// implementation (`overload_call::signature_value`), taken by that call
+    /// (`signature_slots`): it fixes the implementation's type parameters nothing else fixes.
+    pub signature_result_hint: Option<TyId>,
+    /// The implementation's type parameters that call left unfixed although its result
+    /// mentions them (`signature_slots`).
+    pub signature_unfixed: Vec<String>,
     /// Where a value is given for an optional parameter (or one with a default) or an optional
     /// field: an `undefined` there is a limit of this phase of #930, not a type error
     /// (`expr/lit.rs` `optional_slot_error`).
@@ -660,6 +667,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             typed_proxy_branch: false,
             unsafe_depth: 0,
             explicit_type_spans: None,
+            signature_result_hint: None,
+            signature_unfixed: vec![],
             optional_slots: vec![],
             refused_reads: vec![],
             raw_read: None,

@@ -1,0 +1,3 @@
+overload_impl_type_uninferred.velt:11:10: error: this overload signature is not compatible with its implementation signature
+  = note: cannot infer the implementation's type parameter `T`
+  = note: give this signature a result type that fixes `T`, or type parameters of the same names

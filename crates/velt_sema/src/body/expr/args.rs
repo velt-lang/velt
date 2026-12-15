@@ -95,6 +95,7 @@ impl FnCx<'_, '_> {
         let weak_key = std::mem::take(&mut self.weak_key_args);
         let system = std::mem::take(&mut self.system_args);
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
+        let signature_result = self.signature_result_hint.take();
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
             .map_or_else(Vec::new, |(_, s)| s);
@@ -195,6 +196,9 @@ impl FnCx<'_, '_> {
             || (reported
                 && slots.iter().any(Option::is_none)
                 && checked.iter().any(|h| self.cx.ty.has_error(h.ty)));
+        if let Some(hint) = signature_result.filter(|_| !quiet) {
+            self.slots_from_signature_result(c, &mut slots, hint);
+        }
         self.default_slots(c, &mut slots);
         // An explicit type argument is where its slot's bound is checked; then the arguments.
         let typed = explicit.iter().filter_map(|&(k, s)| {

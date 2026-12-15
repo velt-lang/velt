@@ -265,6 +265,8 @@ mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
 mod setters;
+mod signature_part;
+mod signature_slots;
 mod simd_call;
 mod slot_results;
 pub(crate) mod spawn_options;

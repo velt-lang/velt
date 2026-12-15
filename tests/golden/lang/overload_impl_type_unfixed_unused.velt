@@ -1,0 +1,13 @@
+// An implementation's type parameter that neither the signature's arguments nor its result fix
+// (`T`, in the implementation's result `Cell<T>` but nowhere in `string`): TypeScript accepts
+// the signature (it compares the two with their type parameters as `any`); Velt calls a copy of
+// the implementation, whose `T` must be a type, so it names `T` instead of guessing one.
+class Cell<T> {
+  value: T | undefined = undefined;
+}
+
+function make(key: string): string;
+function make<T>(key: string, init?: T): Cell<T> | string {
+  return init === undefined ? key : new Cell<T>();
+}
+console.log(make("k"));
