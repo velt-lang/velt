@@ -1,9 +1,10 @@
 // velt/lang/hooks (internal): waits on a source of the executor's reactor (sched_io.velt, #2649
 // step 2): heap futures (rt_abi_async.md §1: poll, drop) that complete once their source is ready
-// for what they wait for, or their deadline passed. The result (`promiseAt<bool>`; ignored by
-// `promiseAt<void>`) is whether a wait for bytes to go out (`K_WRITTEN`, `K_DRAINED`) saw them out
-// before its stream closed (sched_io_waiter.velt `W_MET`). The waiters' layout and their wakes
-// are in sched_io_waiter.velt. A pending wait is linked into
+// for what they wait for, or their deadline passed. The result (`promiseAt<i64>`; ignored by
+// `promiseAt<void>`) is how a wait for bytes to go out (`K_WRITTEN`, `K_DRAINED`) ended
+// (sched_io_waiter.velt `W_OUTCOME`): such a wait of a stream closed while its bytes are still to
+// send stays linked to the source, which still sends them, and ends with them. The waiters' layout
+// and their wakes are in sched_io_waiter.velt. A pending wait is linked into
 // its source (any number per source; dropped, it leaves in constant time) and, with a deadline,
 // into the I/O block's timer list, sorted by deadline, which the worker's wait looks at. The
 // block counts the linked waits: pending I/O keeps the process alive (sched_end.velt), but for an
@@ -26,7 +27,11 @@ import * as tb from "./sched_io_table";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import {
-  met,
+  keepWaker,
+  link,
+  NOT_OUT,
+  outcome,
+  stillLinked,
   W_ALSO,
   W_ARG,
   W_DEADLINE,
@@ -34,8 +39,8 @@ import {
   W_IDLE,
   W_KIND,
   W_LINKED,
-  W_MET,
   W_NEXT,
+  W_OUTCOME,
   W_PREV,
   W_RESULT,
   W_SIZE,
@@ -50,10 +55,10 @@ import {
 
 /**
  * A wait on the source of `handle` for `kind` with `arg`, until `deadline` (monotonic
- * nanoseconds, `now()`; 0: none): a heap future, for `promiseAt<void>`, or `promiseAt<bool>` for
- * whether the bytes a `K_WRITTEN` or `K_DRAINED` wait is for went out. It finds the source again
- * by its handle on each poll, so a closed one completes it (with whether they were out when the
- * wait was woken last).
+ * nanoseconds, `now()`; 0: none): a heap future, for `promiseAt<void>`, or `promiseAt<i64>` for
+ * how the bytes a `K_WRITTEN` or `K_DRAINED` wait is for stood when it ended (`W_OUTCOME`). It
+ * finds the source again by its handle on each poll, so a closed one completes it, but for a wait
+ * for bytes to go out still linked (`waitLinked`).
  */
 export function waitFor(handle: u64, kind: u32, arg: u64, deadline: u64): usize {
   const b = io.io();
@@ -77,7 +82,18 @@ export function waitFor(handle: u64, kind: u32, arg: u64, deadline: u64): usize 
   m.st(f + W_SRC, 0);
   m.st(f + W_ALSO, 0);
   m.st(f + W_IDLE, 0);
-  m.st(f + W_MET, 0);
+  m.st(f + W_OUTCOME, NOT_OUT as usize);
+  return f;
+}
+
+/**
+ * `waitFor` of a wait for bytes to go out of source `s` (locked, of `handle`), linked at once: a
+ * close by another task before its first poll finds it on the source, so it waits for its bytes,
+ * which the close still sends (sched_io_waiter.velt `wakeReady`).
+ */
+export function waitLinked(s: usize, handle: u64, kind: u32, arg: u64): usize {
+  const f = waitFor(handle, kind, arg, 0);
+  link(f, s);
   return f;
 }
 
@@ -174,16 +190,19 @@ export function satisfied(s: usize, kind: u32, arg: usize): bool {
 export function waitPoll(f: usize, cx: usize): u32 {
   const s = tb.enter(m.ld(f + W_SOURCE) as u64);
   if (s === 0) {
+    if (m.ld32(f + W_KIND) >= io.K_WRITTEN && stillLinked(f, cx)) {
+      return 0;
+    }
     unlink(f);
     untime(f);
     dropAlso(f);
-    // Closed: the bytes were out if they were when it was woken (`wakeSome`).
-    m.st(f + W_RESULT, m.ld(f + W_MET));
+    // Closed: how its bytes stood when it was woken (`wakeSome`).
+    m.st(f + W_RESULT, m.ld(f + W_OUTCOME));
     return 1;
   }
   const kind = m.ld32(f + W_KIND);
   if (satisfied(s, kind, m.ld(f + W_ARG)) || expired(f)) {
-    const out = kind >= io.K_WRITTEN && met(s, kind, m.ld(f + W_ARG));
+    const out = kind >= io.K_WRITTEN ? outcome(s, kind, m.ld(f + W_ARG)) : NOT_OUT;
     unlinkLocked(f);
     tb.leave(s);
     if (kind === io.K_READ && bd.spent()) {
@@ -194,30 +213,12 @@ export function waitPoll(f: usize, cx: usize): u32 {
     }
     untime(f);
     dropAlso(f);
-    m.st(f + W_RESULT, out ? 1 : 0);
+    m.st(f + W_RESULT, out as usize);
     return 1;
   }
-  const w = m.ld(cx + 8);
-  const old = m.ld(f + W_WAKER);
-  if (old !== w) {
-    m.st(f + W_WAKER, m.wakerClone(w));
-    if (old !== 0) {
-      m.wakerDrop(old);
-    }
-  }
+  keepWaker(f, cx);
   if (m.ld(f + W_LINKED) === 0) {
-    const head = m.ld(s + io.S_WAITERS);
-    m.st(f + W_NEXT, head);
-    m.st(f + W_PREV, 0);
-    if (head !== 0) {
-      m.st(head + W_PREV, f);
-    }
-    m.st(s + io.S_WAITERS, f);
-    m.st(f + W_LINKED, s);
-    m.st(f + W_SRC, s);
-    if (m.ld(f + W_IDLE) === 0) {
-      waiting(1);
-    }
+    link(f, s);
   }
   tb.leave(s);
   const also = m.ld(f + W_ALSO);
@@ -227,7 +228,7 @@ export function waitPoll(f: usize, cx: usize): u32 {
     unlink(f);
     untime(f);
     dropAlso(f);
-    m.st(f + W_RESULT, 0);
+    m.st(f + W_RESULT, NOT_OUT as usize);
     return 1;
   }
   if (m.ld(f + W_DEADLINE) !== 0 && m.ld(f + W_TIMED) === 0) {

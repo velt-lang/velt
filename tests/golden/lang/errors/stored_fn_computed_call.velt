@@ -1,0 +1,27 @@
+// A call of a property whose name isn't written (`r[k]()` of a record) may call any property
+// as a method, so a function from a variable stored in an object literal, of the type of a
+// method that reads `this`, stays refused even where its own name is never called.
+class Label {
+  name = "k";
+  text(): string {
+    return "label " + this.name;
+  }
+}
+
+type Made = { n: number; custom: () => string };
+
+function make(g: () => string): Made {
+  const custom = g;
+  return { n: 1, custom };
+}
+
+function main(k: string): void {
+  console.log(new Label().text());
+  const { custom } = make(() => "x");
+  console.log(custom());
+  const g = (): string => "r";
+  const r: Record<string, () => string> = { [k]: g };
+  console.log(r[k]());
+}
+
+main("go");

@@ -34,7 +34,8 @@ export class ForeignLoopWake {
 
   /**
    * An 8-byte write of 1 to descriptor `fd`, which the loop polls (an eventfd, or the write end
-   * of a non-blocking pipe whose reader drains what is there at each wake). Linux and macOS.
+   * of a non-blocking pipe whose reader drains what is there at each wake). On Windows `fd` is an
+   * event's `HANDLE` (from `CreateEventW`), which the loop waits on: a wake sets it.
    */
   static descriptor(fd: i32): ForeignLoopWake {
     return new ForeignLoopWake(fl.WAKE_DESCRIPTOR, fd as u64, 0);
@@ -43,7 +44,7 @@ export class ForeignLoopWake {
   /**
    * None: the loop itself polls `ForeignLoop.fd()` (readable when the first thread has something
    * to run) and wakes at the timeout `ForeignLoop.runReady()` returned. No thread of this std's
-   * watches for it. Linux and macOS.
+   * watches for it. Linux and macOS (Windows has no `ForeignLoop.fd()`: `run` refuses it there).
    */
   static none(): ForeignLoopWake {
     return new ForeignLoopWake(fl.WAKE_NONE, 0, 0);

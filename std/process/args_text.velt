@@ -76,13 +76,11 @@ export unsafe function textAt(at: usize, n: usize): string {
       unsafe {
         push(buf, at + run, i - run, ascii);
       }
-      ;
     }
     // SAFETY: REPLACEMENT's three bytes, only read.
     unsafe {
       push(buf, arrayReadAddress(REPLACEMENT), 3, false);
     }
-    ;
     i += (-step) as usize;
     run = i;
     ascii = true;
@@ -92,7 +90,6 @@ export unsafe function textAt(at: usize, n: usize): string {
     unsafe {
       push(buf, at + run, n - run, ascii);
     }
-    ;
   }
   let s: string = hookCall("strbuf_finish", buf);
   return s;

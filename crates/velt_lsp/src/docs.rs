@@ -69,7 +69,7 @@ pub fn doc_for(analysis: &Analysis, def: &DefRef) -> Option<DocComment> {
 /// The doc comment of the declaration whose name is at `name`.
 pub fn doc_at(analysis: &Analysis, name: Span) -> Option<DocComment> {
     let docs = file_docs(analysis, name.file)?;
-    let src = &analysis.sm.get(name.file).src;
+    let src = analysis.sm.get(name.file).text();
     let doc = match docs.decls.get(&(name.lo, name.hi))? {
         Decl::At(lo) => comment::doc_before_in(src, &docs.comments, *lo)?,
         Decl::Param { decl_lo, name } => {
@@ -137,7 +137,7 @@ fn file_docs(analysis: &Analysis, file: FileId) -> Option<Arc<FileDocs>> {
 
 fn build(analysis: &Analysis, file: FileId) -> Option<Arc<FileDocs>> {
     let module = analysis.modules.iter().find(|m| m.file == file)?;
-    let src = &analysis.sm.get(file).src;
+    let src = analysis.sm.get(file).text();
     let mut hasher = DefaultHasher::new();
     src.hash(&mut hasher);
     let key = hasher.finish();

@@ -130,7 +130,7 @@ impl Loader<'_, '_> {
             let map = match self.read(&path) {
                 Ok(src) => {
                     let file = self.sm.add(&path, src);
-                    match vpm::manifest::read::read_std_imports(file, &self.sm.get(file).src) {
+                    match vpm::manifest::read::read_std_imports(file, self.sm.get(file).text()) {
                         Ok(map) => map,
                         Err(diags) => {
                             self.diags.extend(diags);

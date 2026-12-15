@@ -25,6 +25,12 @@ use crate::vir::{self, BlockId};
 pub(super) struct Pads {
     /// The first block of the pad for each chain of entries (by key, outermost first).
     cache: FxHashMap<String, BlockId>,
+    /// The patterns of the `Rest` entries the keys in `cache` name by address (`entry_key`),
+    /// kept alive while the function is lowered: a pattern made later (a `switch` makes one per
+    /// case and drops it after the case) can't be allocated at one of their addresses and take
+    /// a pad that drops what another pattern leaves. Without them, which pads were shared
+    /// depended on the allocator, and the VIR on the threads of the check.
+    keyed_pats: Vec<std::rc::Rc<velt_sema::hir::Pat>>,
     /// The block calling `velt_eh_resume`, once built.
     resume: Option<BlockId>,
     /// In a poll or resume function: the block marking the state machine finished before the
@@ -109,6 +115,9 @@ impl FnLower<'_, '_> {
             self.switch_to(start);
             self.drop_entry(d);
             self.goto(next);
+            if let DropEntry::Rest(_, _, pat) = d {
+                self.pads.keyed_pats.push(pat.clone());
+            }
             self.pads.cache.insert(key.clone(), start);
             next = start;
         }

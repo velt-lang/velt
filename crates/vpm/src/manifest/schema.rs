@@ -516,6 +516,15 @@ pub const C_LIBRARY: &[Field] = &[
         doc: "What its `sources` and headers are compiled with: `{ SQLITE_THREADSAFE: \"2\" }` \
               is `-DSQLITE_THREADSAFE=2`.",
     },
+    Field {
+        key: "includes",
+        kind: Kind::StrArray { values: &[] },
+        ty: "string[]",
+        required: false,
+        doc: "Directories under `native/` its `sources` and headers find `#include <...>` files \
+              in, after the package root (`[\"native/glfw/include\"]` is \
+              `-Inative/glfw/include`): for bundled sources written for an include path.",
+    },
 ];
 
 /// The field `key` of `fields`.

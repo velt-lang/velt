@@ -250,7 +250,10 @@ impl FnCx<'_, '_> {
         }
         let mut all = vec![f];
         for (a, p) in args.iter().zip(&params) {
+            let outer =
+                (self.c_handle_arg).replace((a.span, super::native_handle_args::CCall::Pointer));
             all.push(self.expr_coerce(a, *p, crate::body::Want::Move));
+            self.c_handle_arg = outer;
         }
         let kind = H::Call {
             callee: Callee::Intrinsic(Intrinsic::CFunctionCall),

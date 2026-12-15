@@ -294,7 +294,7 @@ impl FnCx<'_, '_> {
                             continue;
                         }
                         let g = self.method_generic_type(&raw, n_iface, &iargs, key.span);
-                        let h = self.prop_value(&key, v, Some(g));
+                        let h = self.prop_value(&key, v, Some(g), false);
                         let h = self.coerce(h, g);
                         values.push((key.name.clone(), h));
                         slots[slot] = Some(Slot::GenericCall(index));
@@ -314,7 +314,7 @@ impl FnCx<'_, '_> {
                         None => (self.slot_shorthand(&key, exp, (iface, slot)), false),
                     };
                     // A function not written here, stored as a method (`literal_this.rs`).
-                    self.stored_value(&key, v, &h);
+                    self.stored_value(&key, v, &h, false);
                     let h = self.overload_impl_results(&methods, &m.name, (h, v), key.span);
                     let h = self.fit_fn(h, m, this.then_some(dyn_ty));
                     values.push((key.name.clone(), h));
@@ -324,14 +324,14 @@ impl FnCx<'_, '_> {
                     // A plain value for a getter (`size: 5` for `get size()`): the slot reads
                     // the stored value, as TypeScript allows.
                     let ret = methods[slot].ret;
-                    let h = self.prop_value(&key, v, Some(ret));
+                    let h = self.prop_value(&key, v, Some(ret), false);
                     let h = self.coerce(h, ret);
                     values.push((key.name.clone(), h));
                     slots[slot] = Some(Slot::Value(index));
                 }
                 (Written::Value(v), None, Some(fi)) => {
                     let fty = fields[fi].1;
-                    let h = self.prop_value(&key, v, Some(fty));
+                    let h = self.prop_value(&key, v, Some(fty), false);
                     let h = self.coerce(h, fty);
                     values.push((key.name.clone(), h));
                     slots[n_methods + fi] = Some(Slot::Value(index));

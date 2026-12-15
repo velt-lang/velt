@@ -189,6 +189,12 @@ pub(super) fn declare_item<'m>(
         }
         return;
     }
+    if let ast::ItemKind::ExternFn(s) = &item.kind {
+        if s.c.is_some() && s.is_async {
+            super::c_async::declare(cx, m, item, s, items);
+            return;
+        }
+    }
     let Some(name) = item_ident(item) else { return };
     let qual = cx.qualify(m, &name.name);
     let Some((name, it)) = new_def(cx, m, item, qual) else {
@@ -309,6 +315,11 @@ pub(super) fn new_def<'m>(
         super::constants::declare_statics(cx, m, id, t);
     }
     Some((name, Item::Def(id)))
+}
+
+/// Binds `it` in module `m` under `name`, one no source can spell (so nothing else binds it).
+pub(super) fn bind_hidden(cx: &mut Ctx, m: usize, name: &ast::Ident, it: Item) {
+    cx.scopes[m].items.insert(name.name.clone(), it);
 }
 
 fn bind(cx: &mut Ctx, m: usize, item: &ast::Item, name: &ast::Ident, it: Item) {
