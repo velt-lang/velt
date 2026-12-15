@@ -156,16 +156,16 @@ impl Ctx<'_> {
         )
     }
 
-    /// `u as T` in `cast<T>`, `u as Box<T>`, `a as A & B`: the object types such a target
-    /// becomes where its function is instantiated.
+    /// `u as T` in `cast<T>`, `u as Box<T>`: the object types such a target becomes where its
+    /// function is instantiated. A typed value's cast to an intersection (`a as A & B`) is paired
+    /// with its target by its instantiations instead (`Ctx::generic_cast_views`).
     pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
-        // Its sources include the values of type parameters it converts (`view_sources`).
-        if !self.object_impls.views.generic {
+        if !self.object_impls.views.generic || self.object_impls.sources.is_empty() {
             return vec![];
         }
         let mut keep = |cx: &mut Ctx, t: TyId| {
             let t = cx.ty.opt_payload(t).unwrap_or(t);
-            cx.deferred_object(t) || cx.is_object_type(t)
+            matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
         };
         let mut out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
         for t in &mut out {
@@ -201,7 +201,7 @@ impl FnCx<'_, '_> {
         }
         self.cx.note_view_target(h.ty);
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
-        // is where the function is instantiated (`view_sources`, #4984).
+        // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).
         if let H::ToDyn { expr, .. } = &value.kind {
             if self.cx.has_type_params(expr.ty) {
                 self.cx.object_impls.views.generic = true;

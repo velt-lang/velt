@@ -10,25 +10,17 @@ use crate::hir::{DefId, TyId, TyKind};
 impl Ctx<'_> {
     /// The types of the objects converted to `any`: those noted, a literal with accessors as
     /// the type of its object ([`Self::literal_object`]), also where its function is
-    /// instantiated. Where a cast's target is known only per instantiation (`a as A & B`,
-    /// #4984), also the object types and classes a generic function's values of type
-    /// parameters are where it is instantiated: such a cast converts them through `any`.
+    /// instantiated.
     pub(crate) fn view_sources(&mut self) -> Vec<TyId> {
         let mut sources = self.object_impls.sources.clone();
         sources.extend(self.object_impls.views.classes.iter().copied());
         let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Dyn(..));
-        let generic_literal =
-            (sources.iter()).any(|&t| literal(self, t) && self.has_type_params(t));
-        let generic_cast = self.object_impls.views.generic;
-        if generic_literal || generic_cast {
+        if sources
+            .iter()
+            .any(|&t| literal(self, t) && self.has_type_params(t))
+        {
             let held = crate::any_iface_sites::held_types(self);
-            let object = |cx: &Self, t: TyId| {
-                matches!(cx.ty.kind(t), TyKind::Adt(_, a) if a.is_empty())
-                    && (cx.is_object_type(t) || cx.view_class(t))
-            };
-            let held = held.into_iter().filter(|&t| {
-                generic_literal && literal(self, t) || generic_cast && object(self, t)
-            });
+            let held = held.into_iter().filter(|&t| literal(self, t));
             sources.extend(held.filter(|t| !sources.contains(t)).collect::<Vec<_>>());
         }
         (sources.into_iter())
