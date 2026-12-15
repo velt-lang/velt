@@ -1,0 +1,14 @@
+// A plain object cast in generic code to an object type with an optional member it lacks
+// (#4947), in a program that reads a member of an `any`, so its `any` tables have member slots:
+// the run-time conversion builds the target from them, as before. Another object of the same
+// shape is written, which doesn't make the cast an error.
+function view<T extends object>(v: T): { n: number; tag?: string } {
+  return v as { n: number; tag?: string };
+}
+
+const other = { n: 2 };
+other.n = 3;
+const a = view({ n: 1 });
+console.log(a.n, a.tag, other.n);
+const d: any = { k: 4 };
+console.log(d.k);
