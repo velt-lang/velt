@@ -14,7 +14,8 @@
 //! which the loader matches to the module loaded under that name. The words of the process
 //! statics are data, which a DLL reaches only through its import address table: the objects
 //! declare them `dllimport` (velt_codegen_llvm `statics.rs`). The DLL exports each object's
-//! `velt_hook_*` entry point ([`hook_entries`]), which the loader's `GetProcAddress` finds.
+//! `velt_hook_*` entry point ([`hook_entries`]), which the loader's `GetProcAddress` finds, and
+//! each accessor of a thread-local value the library defines (`velt_tls_get_*`, `velt_tls_set_*`).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -238,7 +239,8 @@ fn dll_args(
     args
 }
 
-/// The `velt_hook_*` entry points `objects` define, which a Windows DLL exports by name. A file
+/// The `velt_hook_*` entry points `objects` define, and the accessors of thread-local values
+/// (`velt_tls_get_*`, `velt_tls_set_*`), which a Windows DLL exports by name. A file
 /// that isn't an object is left to the linker, which says what is wrong with it.
 fn hook_entries(objects: &[PathBuf]) -> Result<Vec<String>, String> {
     use object::{Object, ObjectSymbol};
@@ -250,7 +252,11 @@ fn hook_entries(objects: &[PathBuf]) -> Result<Vec<String>, String> {
         };
         for symbol in file.symbols() {
             let Ok(name) = symbol.name() else { continue };
-            if name.starts_with("velt_hook_") && symbol.is_definition() && symbol.is_global() {
+            let exported = ["velt_hook_", "velt_tls_get_", "velt_tls_set_"];
+            if exported.iter().any(|p| name.starts_with(p))
+                && symbol.is_definition()
+                && symbol.is_global()
+            {
                 entries.push(name.to_string());
             }
         }
