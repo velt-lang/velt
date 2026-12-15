@@ -252,6 +252,10 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
+        // A property `defineProperty` added (any_added_props.rs).
+        if self.added_props() {
+            self.added_set(data, key, v, ty);
+        }
         for name in OBJECT_PROTO {
             let next = self.on_key(key, name);
             self.any_set_refuse(v, ST_UNSUPPORTED);

@@ -521,6 +521,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // (`Construct::AddedProps`).
             "added_index",
             "added_at",
+            "added_put",
+            "added_any",
         ]
     );
 }

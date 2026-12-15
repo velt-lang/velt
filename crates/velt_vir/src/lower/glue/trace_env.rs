@@ -127,7 +127,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The function value of type `t` at `place`: visit its environment with the trace glue of
     /// the closure whose drop entry it has (module docs).
-    pub(super) fn trace_fn_value(&mut self, place: &Place, t: TyId, tv: (vir::Local, vir::Local)) {
+    pub(in crate::lower) fn trace_fn_value(
+        &mut self,
+        place: &Place,
+        t: TyId,
+        tv: (vir::Local, vir::Local),
+    ) {
         let closures = self.cx.traced_closures(None, t);
         let closures: Vec<(DefId, Vec<TyId>)> = (closures.into_iter())
             .filter(|(d, targs)| self.cx.env_refers(*d, targs))

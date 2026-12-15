@@ -1,11 +1,11 @@
 //! `Object.defineProperty(x, key, { value, … })` of a value held as `object` or `any` (#2554;
 //! sigx's `Object.defineProperty(result as object, "dispose", { value, enumerable: false })`):
 //! JavaScript adds the property to the object, whose Velt type may not declare it. The call is
-//! std's `addedDefine(x, key, value, enumerable, writable, configurable)`
+//! std's `addedDefine(x, key, value, enumerable, writable, configurable, given)`
 //! (std/lang/hooks/added_props.velt, rt_abi.md "Added properties"), with `x` as its result. A
 //! field the object's type declares gets the value; another key is kept in std's table of added
 //! properties, which the `any` slots of object types read (velt_vir `any_added_props.rs`), so
-//! `x.key`, `key in x` and a conversion to a type with a field `key` find it.
+//! `x.key`, `x.key = v`, `key in x` and a conversion to a type with a field `key` find it.
 
 use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::Span;
@@ -88,10 +88,19 @@ impl FnCx<'_, '_> {
         let v = self.coerce(v, any);
         let held = self.share_if_place(x.clone());
         let held = self.coerce(held, any);
-        let flags = [d.enumerable, d.writable, d.configurable]
-            .map(|b| self.bool_lit_at(b.unwrap_or(false), desc.span));
+        let attrs = [d.enumerable, d.writable, d.configurable];
+        // Which attributes the descriptor names (the hook's `given`): one defined again keeps
+        // those it leaves out, and Node compares only those it names.
+        let given = attrs
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.is_some())
+            .fold(0u128, |m, (i, _)| m | (1 << i));
+        let flags = attrs.map(|b| self.bool_lit_at(b.unwrap_or(false), desc.span));
         let mut call_args = vec![held, k, v];
         call_args.extend(flags);
+        let i64_ = self.cx.ty.i64;
+        call_args.push(self.mk(H::Lit(hir::Lit::Int(given)), i64_, desc.span));
         let call = H::Call {
             callee: hir::Callee::Def(f, vec![]),
             args: call_args,

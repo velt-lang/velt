@@ -14,7 +14,8 @@
 //! The weak key is the data pointer, so a key keeps its identity through `any`, `unknown` and
 //! `object`. A map whose key type is `object` has no key trace of its own: each `set` passes
 //! the key's (std's `weakMapSetTraced` hook). The trace glue looks into dynamic values through
-//! the same word, so a `WeakMap<object, object>` whose values refer back to their keys (sigx's
+//! the same word, and into a function value the conversion boxed by its table (`trace_dyn_fn`),
+//! so a `WeakMap<object, object>` whose values refer back to their keys (sigx's
 //! raw → proxy cache) frees both once nothing else refers to either. A `WeakRef<object>` keeps
 //! the target's descriptor with its slot (std's `weakRefNewWith` hook), from which `deref()`
 //! rebuilds the `object`. Programs that never make `object` weak compile as before.
@@ -302,14 +303,59 @@ impl FnLower<'_, '_> {
             );
             self.when(has, done);
         }
-        let word = self.dispatch(desc, SLOT_WEAK);
+        let word = self.dispatch(desc.clone(), SLOT_WEAK);
         let held = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, word.clone(), cint(0, Ty::Ptr)),
         );
-        self.when(held, done);
+        let (visit, boxed) = (self.new_block(), self.new_block());
+        self.branch(held, visit, boxed);
+        self.switch_to(visit);
         let tf = self.weak_word_trace(word);
-        self.call_visit(tv, data, tf);
+        self.call_visit(tv, data.clone(), tf);
+        self.goto(done);
+        self.switch_to(boxed);
+        self.trace_dyn_fn(desc, data, tv);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// `trace_dyn` of a value whose weak word is 0: a function value the conversion boxed
+    /// (`desc` the `any` table of a function type) is traced as a part of the dynamic value, as
+    /// a field of a function type is (glue/trace_env.rs): the box is that value's alone (a share
+    /// boxes a share of the function, share.rs `dyn_share_body`), so its environment's counted
+    /// references are reported once for each value holding one. So a weak map entry whose value
+    /// is a closure over its key, held as `any` (std's added properties: sigx's `dispose`), is
+    /// an ephemeron cycle like any other.
+    fn trace_dyn_fn(
+        &mut self,
+        desc: Operand,
+        data: Operand,
+        tv: (crate::vir::Local, crate::vir::Local),
+    ) {
+        let mut fns: Vec<TyId> = (self.cx.boxing.dyn_types.iter().copied())
+            .filter(|&t| matches!(self.cx.kind(t), TyKind::FnPtr { .. }))
+            .collect();
+        fns.retain(|&t| {
+            !self.cx.boxed(t)
+                && !self.cx.shared_dyn_box(t)
+                && !self.cx.weak_refs_inline(None, t).is_empty()
+        });
+        fns.sort_by_key(|t| t.0);
+        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let done = self.new_block();
+        for c in fns {
+            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, c));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(is, yes, no);
+            self.switch_to(yes);
+            let vt = self.cx.ty(c);
+            let dp = self.operand_place(data.clone(), Ty::Ptr);
+            self.trace_fn_value(&proj(&dp, Proj::Deref(vt)), c, tv);
+            self.goto(done);
+            self.switch_to(no);
+        }
         self.goto(done);
         self.switch_to(done);
     }
