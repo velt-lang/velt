@@ -51,6 +51,7 @@ use velt_common::Span;
 
 use crate::copy_flow::{CopyFlow, Store};
 use crate::ctx::Ctx;
+pub(crate) use crate::fresh_returns::Holder;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
@@ -111,6 +112,10 @@ pub(crate) struct Write {
     /// `I`): it reaches only objects of types converted to `I`, to an interface extending it or
     /// to one converted to it (`object_views::iface_reaches`); read by the freeze checks only.
     pub iface: Option<DefId>,
+    /// A `view` write through a local of the function it is written in or a module constant. One
+    /// only ever given new records (`{}`, `null`) holds no view, so the write reaches no other
+    /// object (`crate::fresh_returns::fresh_record_holder`).
+    pub holder: Option<Holder>,
 }
 
 /// How a program looks at a value (other than reading its fields).
@@ -316,6 +321,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         .filter(|w| !w.view || dynamic_records)
         .cloned()
         .collect();
+    let frozen_writes = crate::fresh_returns::reaching_writes(cx, frozen_writes);
     let writes: Vec<Write> = writes.into_iter().filter(|w| !w.view).collect();
     let mut copies = copies;
     let mut seen = seen;
