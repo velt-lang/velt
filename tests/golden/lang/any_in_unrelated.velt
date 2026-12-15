@@ -1,0 +1,15 @@
+// An `any` holding an `A` made by copying a `B`'s fields, read through, beside an `any` that
+// never holds the copy: tests and key listings of the other `any` show nothing of the copy.
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+const other: any = { q: 1 };
+const n = x.x as number;
+console.log("y" in other, Reflect.has(other, "q"), Object.keys(other).length, n);
+console.log(Object.values(other).length, Object.entries(other).length);
