@@ -491,8 +491,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
   Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
-  entries), `stdhook` (prebuilt hook modules, below), `stdhooklib` (their library for `velt
-  dev`, below), `llvm`
+  entries), `stdeh` (the exceptions' personality's object, for a release build that links std
+  objects naming it while its own code has no pads), `stdhook` (prebuilt hook modules, below),
+  `stdhooklib` (their library for `velt dev`, below), `llvm`
   (unit objects, keyed by clang's path, size, time, reported version (for zig's clang, zig's
   version with it) and arguments, whether it is zig's, the host triple and the IR),
   `std-ast` (std files' parses, `velt_syntax::encode_module`, keyed by the compiler identity,

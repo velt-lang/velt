@@ -3,16 +3,20 @@
 //! the program's unit of `velt_main` defines it only where the program's own code has pads. One
 //! that has none, but whose link takes an object that names the personality, gets it from an
 //! object of its own (`velt_codegen_llvm::emit_personality_object`), compiled once per target
-//! and kept in the build cache with the std functions' objects. A program that needs none
-//! carries none, and doesn't compile it.
+//! and kept in the build cache as an entry of its own kind ([`KIND`]), apart from the std
+//! functions' objects (`stdfn`), whose entries are one per std function a build finds or
+//! compiles. A program that needs none carries none, and doesn't compile it.
 
 use std::path::PathBuf;
 
 use velt_vir::eh::{self, Catching};
 use velt_vir::vir;
 
-use super::{compile, key, Place, KIND};
+use super::{compile, key, Place};
 use crate::driver::BuildOptions;
+
+/// The build cache's kind for the personality's object.
+const KIND: &str = "stdeh";
 
 /// Add the personality's object to `objects` (the std objects this build links, from `place`)
 /// where one of them names the personality and `program` (as compiled) doesn't define it.
@@ -75,7 +79,7 @@ fn object(
     };
     if let Some(stored) = cache
         .as_ref()
-        .and_then(|c| compile::store(c, &key, &object))
+        .and_then(|c| compile::store_kind(c, KIND, &key, &object))
     {
         return place.put_named(name, &stored).map(Some);
     }
