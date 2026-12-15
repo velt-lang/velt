@@ -39,14 +39,13 @@ impl FnCx<'_, '_> {
         let plain = self.unbranded_fn(target);
         let mark = crate::body::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
-        let diags = self.cx.diags.len();
         let h = self.expr(x, Some(plain), want);
-        let fits = self.cx.diags.len() == diags
+        let fits = !mark.own_failed(self.cx)
             && h.ty != target
             && matches!(self.cx.ty.kind(h.ty), TyKind::FnPtr { .. });
         if fits {
             if let Ok(mut w) = self.try_coerce(h, plain) {
-                if self.cx.diags.len() == diags && w.ty == plain {
+                if !mark.own_failed(self.cx) && w.ty == plain {
                     w.ty = target;
                     return Some(w);
                 }
@@ -207,7 +206,7 @@ impl FnCx<'_, '_> {
         });
         let h = self.expr(&arrow, Some(target), Want::Move);
         self.pop_scope();
-        if self.cx.diags.len() == diags {
+        if !mark.own_failed(self.cx) {
             let mut value = self.coerce(h, target);
             self.mark_fresh(&mut value, target);
             let Some((l, init)) = held else {
