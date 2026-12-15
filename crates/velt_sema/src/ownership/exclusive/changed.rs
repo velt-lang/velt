@@ -27,7 +27,8 @@ pub(super) fn keeps_params(cx: &Ctx, c: DefId) -> bool {
         return false;
     };
     let first = f.captures.len() + usize::from(f.self_ty.is_some());
-    (f.params.get(first..).unwrap_or(&[]).iter()).all(|p| !f.body.locals[p.local.0 as usize].mutable)
+    (f.params.get(first..).unwrap_or(&[]).iter())
+        .all(|p| !f.body.locals[p.local.0 as usize].mutable)
 }
 
 /// The captures of whole variables holding an object (`by_reference`) that another argument
