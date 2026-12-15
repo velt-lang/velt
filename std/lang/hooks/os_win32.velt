@@ -10,8 +10,10 @@ import * as m from "./mem_raw";
 declare c("c") function SwitchToThread(): i32;
 /** The C library's `abort`. */
 declare c("c") function abort(): void;
-declare c("c") function QueryPerformanceCounter(count: Ptr<u8> | null): i32;
-declare c("c") function QueryPerformanceFrequency(freq: Ptr<u8> | null): i32;
+/** Win32's `LARGE_INTEGER` (8 bytes), which the performance counter writes. */
+declare c type LARGE_INTEGER;
+declare c("c") function QueryPerformanceCounter(count: Ptr<LARGE_INTEGER> | null): i32;
+declare c("c") function QueryPerformanceFrequency(freq: Ptr<LARGE_INTEGER> | null): i32;
 declare c("c") function _write(fd: i32, buf: Ptr<u8> | null, n: u32): i32;
 
 /** Gives the core to another thread that is ready to run, if any. */
@@ -31,9 +33,9 @@ export function monotonicNs(clock: i32): u64 {
   let f = FREQUENCY.load("relaxed");
   // SAFETY: two 64-bit words at `w`; both calls succeed on every Windows since XP.
   unsafe {
-    QueryPerformanceCounter(m.ptr(w));
+    QueryPerformanceCounter(m.ptrTo<LARGE_INTEGER>(w));
     if (f === 0) {
-      QueryPerformanceFrequency(m.ptr(w + 8));
+      QueryPerformanceFrequency(m.ptrTo<LARGE_INTEGER>(w + 8));
     }
   }
   const c = m.ld(w) as u64;

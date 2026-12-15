@@ -88,6 +88,12 @@ fn check_std() -> Result<(), String> {
             });
         }
     }
+    // A file the check lists that no target loaded would check nothing without a word.
+    for file in crate::native::std_c_files_never_met() {
+        failed.push(format!(
+            "std/{file}: listed as checked (native/headers/std_check.rs), but no target's build loads its C functions: take it out of the list, or load it"
+        ));
+    }
     if !failed.is_empty() {
         return Err(failed.join("\n"));
     }

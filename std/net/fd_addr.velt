@@ -26,8 +26,8 @@ const AI_NEXT: usize = 40;
 declare c("c") function getaddrinfo(
   host: CString,
   port: CString,
-  hints: Ptr<u8> | null,
-  res: Ptr<u8> | null,
+  hints: Ptr<void> | null,
+  res: Ptr<void> | null,
 ): i32;
 
 /** The NUL-terminated text at `p` (a message of the C library, an address inet_ntop wrote). */
@@ -128,7 +128,7 @@ function lookup(host: string, port: string, passive: bool, numeric: bool): IoRes
   }
   const res = m.zeroed(16);
   // SAFETY: NUL-terminated host and port, hints and a result word in raw memory.
-  const e = unsafe { getaddrinfo(hostC, portC, m.ptr(hints), m.ptr(res)) };
+  const e = unsafe { getaddrinfo(hostC, portC, m.ptrTo<void>(hints), m.ptrTo<void>(res)) };
   const list = m.ld(res);
   m.release(hints, 64);
   m.release(res, 16);
