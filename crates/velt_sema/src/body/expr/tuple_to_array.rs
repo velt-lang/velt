@@ -112,7 +112,36 @@ impl FnCx<'_, '_> {
         if self.cx.enum_in(u) || xs.iter().any(|&x| self.cx.enum_in(x)) {
             return Some("with elements of an enum type");
         }
-        xs.into_iter().find_map(|x| self.unread_elements(x, core))
+        // Inside a union (`readonly (readonly Level[] | string)[]`) too, where the tuple is not
+        // a member itself.
+        let arrays = self.readonly_members(core);
+        let members = self.cx.union_members(core).unwrap_or_default();
+        xs.into_iter()
+            .filter(|x| !members.contains(x))
+            .flat_map(|x| arrays.iter().map(move |&a| (x, a)))
+            .find_map(|(x, a)| self.unread_elements(x, a))
+    }
+
+    /// The read-only array types among `t`'s members (`t` itself when it is no union).
+    fn readonly_members(&mut self, t: TyId) -> Vec<TyId> {
+        let mut members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        members.retain(|&m| self.cx.ty.is_readonly_array(m));
+        members
+    }
+
+    /// [`Self::tuple_fits_array`], or it would if a tuple inside `from` converted to a read-only
+    /// array that is a member of a union, as TypeScript has it: what the report calls a limit.
+    fn tuple_fits_in_union(&mut self, from: TyId, to: TyId) -> bool {
+        let (TyKind::Tuple(xs), &TyKind::Array(u)) =
+            (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to))
+        else {
+            return false;
+        };
+        let core = self.cx.ty.core(u).unwrap_or(u);
+        let arrays = self.readonly_members(core);
+        xs.into_iter().all(|x| {
+            self.tuple_element_fits(x, u) || arrays.iter().any(|&a| self.tuple_fits_in_union(x, a))
+        })
     }
 
     /// A view is of the one tuple Node evaluates: the module constants in `h` are kept in the
@@ -157,7 +186,8 @@ impl FnCx<'_, '_> {
         if matches!(self.cx.ty.kind(found.ty), TyKind::Tuple(_)) && self.cx.ty.has_error(found.ty) {
             return true;
         }
-        if !self.tuple_fits_array(found.ty, arr) {
+        let in_union = !self.tuple_fits_array(found.ty, arr);
+        if in_union && !self.tuple_fits_in_union(found.ty, arr) {
             return false;
         }
         let TyKind::Array(elem) = *self.cx.ty.kind(arr) else {
@@ -169,6 +199,7 @@ impl FnCx<'_, '_> {
             true => "in generic code",
             false => match self.unread_elements(found.ty, arr) {
                 Some(why) => why,
+                None if in_union => "with a tuple inside it where a union is expected",
                 None if to_readonly => return false,
                 None => "",
             },
@@ -182,7 +213,9 @@ impl FnCx<'_, '_> {
         );
         let core = self.cx.ty.core(elem).unwrap_or(elem);
         let copy = match self.place_text(found) {
-            _ if !why.is_empty() && matches!(self.cx.ty.kind(core), TyKind::Array(_)) => {
+            _ if in_union
+                || (!why.is_empty() && matches!(self.cx.ty.kind(core), TyKind::Array(_))) =>
+            {
                 "copy it, and the tuples inside it, into new arrays".into()
             }
             Some(name) => format!("copy it: `[...{name}]`"),

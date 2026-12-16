@@ -77,3 +77,16 @@ const levels: [Level, Level] = [Level.High, Level.Low];
 const l2: readonly Level[] = levels;
 const inside: [[Level, Level], [Level, Level]] = [[Level.Low, Level.High], [Level.High, Level.Low]];
 const l3: readonly (readonly Level[])[] = inside;
+
+// The same inside a union, and a tuple inside another one that a union takes as an array, which
+// is not supported for any element type (TypeScript accepts them); the last is TS2322.
+const mixed: [[Level, Level], string] = [[Level.Low, Level.High], "x"];
+const l4: readonly (readonly Level[] | string)[] = mixed;
+const found: [[200 | 404, 200], string] = [[404, 200], "x"];
+const l5: readonly (readonly (200 | 404)[] | string)[] = found;
+const deep: [[[Level, Level], string], number] = [[[Level.Low, Level.High], "x"], 1];
+const l6: readonly (readonly (readonly Level[] | string)[] | number)[] = deep;
+const numbers: [[number, number], string] = [[1, 2], "x"];
+const l7: readonly (readonly number[] | string)[] = numbers;
+const texts: [[string, string], string] = [["p", "q"], "x"];
+const e5: readonly (readonly Level[] | string)[] = texts;

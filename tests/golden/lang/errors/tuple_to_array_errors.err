@@ -17,6 +17,11 @@ tuple_to_array_errors.velt:64:27: error: using `pair` (the tuple `[T, T]`) as `r
 tuple_to_array_errors.velt:71:45: error: using `codes` (the tuple `[200 | 404, string]`) as `readonly (string | 200 | 404)[]` is not supported yet with elements of a number literal type
 tuple_to_array_errors.velt:77:30: error: using `levels` (the tuple `[Level, Level]`) as `readonly Level[]` is not supported yet with elements of an enum type
 tuple_to_array_errors.velt:79:43: error: using `inside` (the tuple `[[Level, Level], [Level, Level]]`) as `readonly (readonly Level[])[]` is not supported yet with elements of an enum type
+tuple_to_array_errors.velt:84:52: error: using `mixed` (the tuple `[[Level, Level], string]`) as `readonly (string | readonly Level[])[]` is not supported yet with elements of an enum type
+tuple_to_array_errors.velt:86:58: error: using `found` (the tuple `[[200 | 404, 200], string]`) as `readonly (string | readonly (200 | 404)[])[]` is not supported yet with elements of a number literal type
+tuple_to_array_errors.velt:88:74: error: using `deep` (the tuple `[[[Level, Level], string], f64]`) as `readonly (f64 | readonly (string | readonly Level[])[])[]` is not supported yet with elements of an enum type
+tuple_to_array_errors.velt:90:53: error: using `numbers` (the tuple `[[f64, f64], string]`) as `readonly (string | readonly f64[])[]` is not supported yet with a tuple inside it where a union is expected
+tuple_to_array_errors.velt:92:52: error: mismatched types
   = note: copy it: `[...pair]`
   = note: the array would be the same value as the tuple, as in JavaScript, and a tuple's length is fixed: a `push` or `pop` through the array could not change it
   = note: copy it: `[...t]`, or take a `readonly (string | f64)[]`, which the tuple converts to
@@ -33,3 +38,4 @@ tuple_to_array_errors.velt:79:43: error: using `inside` (the tuple `[[Level, Lev
   = note: copy it, and the tuples inside it, into new arrays
   = note: TypeScript allows this, but `get` may return a value that other code still references as `[f64, f64]` (a field, a parameter, a stored value); Velt would convert a copy, so writes through the `f64[]` would not reach it
   = note: convert a copy instead: `[...(…)]` (a new `f64[]`)
+  = note: expected readonly (string | readonly Level[])[], found [[string, string], string]
