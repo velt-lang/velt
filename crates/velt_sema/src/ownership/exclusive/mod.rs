@@ -171,18 +171,18 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         // A closure that modifies or takes over what it captured keeps its conflict: the call
         // would see it change under the borrow.
         let (mut kept, mut conflicts) = (vec![], vec![]);
-        for (c, outer, err, inside) in shares {
+        for (c, outer, err, inside, counted) in shares {
             match err {
                 Some(err) if modifies_capture(cx, c, outer, 0, inside) => conflicts.push(err),
-                _ => kept.push((c, outer)),
+                _ => kept.push((c, outer, counted)),
             }
         }
         errors.extend(conflicts);
         let shares = kept;
         cx.diags.extend(errors);
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
-        for (c, outer) in shares {
-            share_capture(cx, c, outer);
+        for (c, outer, counted) in shares {
+            share_capture(cx, c, outer, counted);
         }
     }
 }
@@ -198,14 +198,22 @@ fn iter_is_shared(e: &Expr) -> bool {
     )
 }
 
-/// Closure `c` shares enclosing variable `outer` instead of taking it over.
-fn share_capture(cx: &mut Ctx, c: DefId, outer: LocalId) {
+/// Closure `c` shares enclosing variable `outer` instead of taking it over. `counted`: a
+/// capture by reference (a closure the callee only runs) becomes one that shares the value too
+/// (`changed`), as the capture of a `const` bound to it would be: the object is then counted,
+/// so no param of its type is `noalias` while the closure reads it (semantics.md, "`noalias`,
+/// `readonly` and exclusivity").
+fn share_capture(cx: &mut Ctx, c: DefId, outer: LocalId, counted: bool) {
     if let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] {
-        // Only a capture that takes the value over shares it; one by reference has the variable.
-        for cap in
-            (f.captures.iter_mut()).filter(|cap| cap.outer == outer && cap.mode == PassMode::Owned)
-        {
-            cap.share = true;
+        for cap in f.captures.iter_mut().filter(|cap| cap.outer == outer) {
+            match cap.mode {
+                PassMode::Owned => cap.share = true,
+                PassMode::Borrow if counted => {
+                    cap.mode = PassMode::Owned;
+                    cap.share = true;
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -254,8 +262,9 @@ struct Checker<'a, 'm> {
     /// Captures that may share their variable ([`share_borrowed_captures`]), with the error
     /// to report if the closure modifies it (`None`: shared whatever it does, `method_setter`),
     /// and whether a change inside the object it holds is allowed ([`share_object_captures`]:
-    /// the closures are the call's only users of it).
-    shares: Vec<(DefId, LocalId, Option<Diagnostic>, bool)>,
+    /// the closures are the call's only users of it), and whether a capture by reference
+    /// becomes a counted share too ([`changed`]).
+    shares:Vec<(DefId, LocalId, Option<Diagnostic>, bool, bool)>,
 }
 
 /// The argument uses of one call: `(direct, nested)` per argument.
@@ -417,7 +426,7 @@ impl Checker<'_, '_> {
             if let Some(caps) = changed::share_changed_captures(&mut tried, object) {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
-                        changed_shares.push((c, outer, Some(d.clone()), false));
+                        changed_shares.push((c, outer, Some(d.clone()), false, true));
                     }
                     uses = tried;
                     conflict = None;
@@ -456,13 +465,13 @@ impl Checker<'_, '_> {
             if let Some(err) = first_conflict(&uses, &skip) {
                 let caps = shared.into_iter().map(|(_, _, c, outer)| (c, outer));
                 for (c, outer) in caps.chain(taken) {
-                    self.shares.push((c, outer, Some(err.clone()), false));
+                    self.shares.push((c, outer, Some(err.clone()), false, false));
                 }
             }
         }
         if let Some(err) = object_err {
             for (c, outer) in objects {
-                self.shares.push((c, outer, Some(err.clone()), true));
+                self.shares.push((c, outer, Some(err.clone()), true, false));
             }
         }
         self.shares.extend(changed_shares);
