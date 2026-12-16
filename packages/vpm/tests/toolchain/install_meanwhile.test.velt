@@ -1,0 +1,49 @@
+// A toolchain version that another process finishes installing while this one unpacks it.
+
+import { utf8Encode } from "velt/encoding";
+import { existsSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { installDir } from "../../src/toolchain/install_dir";
+import { tgz } from "./_releases";
+import { failure, names, temp } from "./_world";
+
+function archive(text: string): u8[] {
+  return tgz([{ path: "top/bin/velt", data: utf8Encode(text), mode: 0o755 }]);
+}
+
+function install(
+  text: string,
+  dest: string,
+  unpacked: (dir: string) => string | null = (dir: string): string | null => null,
+): string {
+  return failure((): void => {
+    installDir({
+      archive: archive(text),
+      top: "top",
+      dest,
+      what: "toolchain",
+      existing: "keep",
+      problem: (dir: string): string | null => unpacked(dir),
+    });
+  });
+}
+
+describe("installDir", () => {
+  it("keeps the version that was put in place first, and leaves nothing beside it", () => {
+    const tmp = temp();
+    const dest = join(tmp, "0.1.0");
+    // The other one starts when this one is unpacked and not in place yet.
+    let other = "";
+    let there = true;
+    const said = install("second", dest, (dir: string): string | null => {
+      there = existsSync(dest);
+      other = install("first", dest);
+      return null;
+    });
+    expect([said, other]).toEqual(["no error", "no error"]);
+    expect(there).toBe(false);
+    expect(readFileSync(join(dest, "bin/velt"))).toBe("first");
+    expect(names(tmp)).toEqual(["0.1.0"]);
+  });
+});

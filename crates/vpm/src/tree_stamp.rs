@@ -17,41 +17,24 @@
 //! every file's costs one per file (+39% on a no-op build with a Vue-sized dependency, against a
 //! ±3% budget). An edit in place is then caught whenever the program is loaded again, by a build
 //! that is no longer a no-op and by `velt check`, before anything is read
-//! ([`crate::PackageGraph::verify_fetched`], every file), and by `velt install`,
-//! `update` and `add`, which look at every file; `velt install --locked` reads every byte
-//! ([`TreeCheck::Bytes`]). An edit to a file the program never reads leaves a no-op build a
-//! no-op. Stamps live outside the trees (`<cache>/stamps/`), so they are never part of what they
+//! ([`crate::PackageGraph::verify_fetched`], every file). `velt install` (and `update`, `add`)
+//! reads every byte, whatever a stamp says. An edit to a file the program never reads leaves a
+//! no-op build a no-op. Stamps live outside the trees (`<cache>/stamps/`), so they are never part of what they
 //! describe.
 
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::locations::Locations;
-
 /// How much of a stamped tree is looked at to decide that it is unchanged.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TreeCheck {
-    /// Every file's metadata: any edit is caught (`velt install`, `update`, `add`).
-    #[default]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TreeCheck {
+    /// Every file's metadata: any edit is caught.
     Files,
-    /// Every byte, whatever a stamp says (`velt install --locked`, the check CI can rely on:
-    /// a stamp is a file anything running as the user could have written).
-    Bytes,
     /// Only the directories': a file added, removed or renamed is caught, an edit in place
     /// only by the next [`TreeCheck::Files`]. What a build uses, so that a fetched dependency
     /// costs a no-op build a few `stat` calls rather than one per file.
     Directories,
-}
-
-/// How much of each fetched tree an install looks at: every byte for `velt install --locked`,
-/// the check CI relies on (a stamp is a file anything running as the user could have written);
-/// otherwise what `opts` asks (a build keeps its directories-only check, `--locked` or not).
-pub(crate) fn for_install(opts: &crate::install::InstallOptions) -> TreeCheck {
-    match (opts.locked, opts.tree_check) {
-        (true, TreeCheck::Files) => TreeCheck::Bytes,
-        (_, check) => check,
-    }
 }
 
 /// What a stamp records.
@@ -90,34 +73,20 @@ impl Stamp {
     }
 }
 
-/// The [`crate::git::tree_checksum`] of `dir`, from its stamp while the tree is unchanged, as
-/// far as `depth` looks. With `expected` (the lock's), a different checksum is an error that
-/// `mismatch` words. `check` (what else a tree must pass, such as its links staying inside) runs
-/// whenever the tree is read in full: a stamped tree passed it when it was stamped, and a change
-/// that could make it fail changes the fingerprint.
-pub(crate) fn checksum(
-    loc: &Locations,
-    dir: &Path,
-    expected: (Option<&str>, TreeCheck),
-    mismatch: impl FnOnce(&str, &str) -> String,
-    check: impl FnOnce() -> Result<(), String>,
-) -> Result<String, String> {
-    checksum_in(&loc.cache, dir, expected, mismatch, check)
-}
-
-/// [`checksum`] with stamps under `cache` (`Locations::cache`).
-fn checksum_in(
+/// The [`crate::git::tree_checksum`] of `dir`, from its stamp under `cache` while the tree is
+/// unchanged, as far as `depth` looks. With `expected` (the lock's), a different checksum is an
+/// error that `mismatch` words. `check` (what else a tree must pass, such as its links staying
+/// inside) runs whenever the tree is read in full: a stamped tree passed it when it was stamped,
+/// and a change that could make it fail changes the fingerprint.
+fn checksum(
     cache: &Path,
     dir: &Path,
     (expected, depth): (Option<&str>, TreeCheck),
     mismatch: impl FnOnce(&str, &str) -> String,
     check: impl FnOnce() -> Result<(), String>,
 ) -> Result<String, String> {
-    let path = stamp_path_in(cache, dir);
-    let stamp = match depth {
-        TreeCheck::Bytes => None,
-        _ => Stamp::read(&path),
-    };
+    let path = stamp_path(cache, dir);
+    let stamp = Stamp::read(&path);
     if let (TreeCheck::Directories, Some(stamp)) = (depth, &stamp) {
         if dirs_fingerprint(dir, &stamp.dir_list).as_deref() == Ok(stamp.dirs.as_str()) {
             return compare(stamp.checksum.clone(), expected, mismatch);
@@ -182,23 +151,32 @@ fn compare(
 }
 
 /// `<cache>/stamps/<sha256 of the tree's path>`.
-#[cfg(test)]
-fn stamp_path(loc: &Locations, dir: &Path) -> PathBuf {
-    stamp_path_in(&loc.cache, dir)
-}
-
-fn stamp_path_in(cache: &Path, dir: &Path) -> PathBuf {
+fn stamp_path(cache: &Path, dir: &Path) -> PathBuf {
     let hash = Sha256::digest(dir.to_string_lossy().as_bytes());
     let name: String = hash.iter().map(|b| format!("{b:02x}")).collect();
     cache.join("stamps").join(name)
 }
 
-/// A fetched tree (a git checkout, an archive's package directory) with the checksum its lock
-/// holds, checked file by file whenever the program is loaded again ([`Fetched::verify`]): that
-/// reads files anyway, and an edit in place must not reach it. A no-op build looks only at
-/// directories ([`TreeCheck::Directories`]).
+/// What a fetched directory is, which says how its checksum is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TreeKind {
+    /// A git checkout or an archive's package directory: every entry, with stamps.
+    Tree,
+    /// A registry package: the files a package publishes ([`crate::contents::checksum`]).
+    Package,
+    /// A prebuilt native bundle ([`crate::native::bundle::checksum`]).
+    Native,
+}
+
+/// A fetched directory with the checksum its lock holds. A tree is checked file by file whenever
+/// the program is loaded again ([`Fetched::verify`]): that reads files anyway, and an edit in
+/// place must not reach it. A no-op build looks only at its directories
+/// ([`TreeCheck::Directories`]). The small packages and bundles of a registry are read in full
+/// each time the project is opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetched {
+    pub kind: TreeKind,
     pub dir: PathBuf,
     pub checksum: String,
     /// What to delete to fetch the tree again: the git checkout, or the archive's raw tree
@@ -208,54 +186,19 @@ pub struct Fetched {
     pub cache: PathBuf,
 }
 
-/// The fetched trees of `packages`: each git checkout (its checksum covers the whole checkout:
-/// a commit's tree whichever package of it is used, or one package's sparse checkout) and each
-/// archive's package directory.
-pub(crate) fn fetched<'r>(
-    loc: &Locations,
-    packages: impl Iterator<Item = &'r crate::resolve::ResolvedPackage>,
-) -> Vec<Fetched> {
-    use crate::resolve::Source;
-    let mut out: Vec<Fetched> = packages
-        .filter_map(|p| match &p.source {
-            Source::Git {
-                spec,
-                commit,
-                checksum,
-                sparse,
-                ..
-            } => {
-                let only = spec.subdir.as_deref().filter(|_| *sparse);
-                let dir = crate::git::checkout_dir(loc, &spec.url, commit, only);
-                Some((dir.clone(), dir, checksum))
-            }
-            Source::Url {
-                spec,
-                dir,
-                checksum,
-            } => Some((
-                dir.clone(),
-                crate::url_source::raw_dir(loc, &spec.sha256),
-                checksum,
-            )),
-            Source::Registry { .. } | Source::Path { .. } => None,
-        })
-        .map(|(dir, fetched_at, checksum)| Fetched {
-            dir,
-            checksum: checksum.clone(),
-            fetched_at,
-            cache: loc.cache.clone(),
-        })
-        .collect();
-    out.sort_by(|a, b| a.dir.cmp(&b.dir));
-    out.dedup();
-    out
-}
-
 impl Fetched {
     /// `Err` unless the tree still has its locked checksum, every file's metadata compared
-    /// with the stamp (and the bytes read when it differs).
+    /// with the stamp (and the bytes read when it differs). A registry's package or bundle was
+    /// read when the project was opened.
     pub fn verify(&self) -> Result<(), String> {
+        match self.kind {
+            TreeKind::Tree => self.check(TreeCheck::Files),
+            TreeKind::Package | TreeKind::Native => Ok(()),
+        }
+    }
+
+    /// `Err` unless the directory has its locked checksum, as far as `depth` looks at a tree.
+    pub(crate) fn check(&self, depth: TreeCheck) -> Result<(), String> {
         let mismatch = |expected: &str, actual: &str| {
             format!(
                 "`{}` changed since it was fetched: velt.lock.json has {expected}, it hashes to {actual} (delete `{}` to fetch it again)",
@@ -263,9 +206,17 @@ impl Fetched {
                 self.fetched_at.display()
             )
         };
-        let links = || crate::git::check_links(&self.dir);
-        let expected = (Some(self.checksum.as_str()), TreeCheck::Files);
-        checksum_in(&self.cache, &self.dir, expected, mismatch, links).map(drop)
+        let expected = Some(self.checksum.as_str());
+        let actual = match self.kind {
+            TreeKind::Tree => {
+                let links = || crate::git::check_links(&self.dir);
+                let expected = (expected, depth);
+                return checksum(&self.cache, &self.dir, expected, mismatch, links).map(drop);
+            }
+            TreeKind::Package => crate::contents::checksum(&self.dir)?,
+            TreeKind::Native => crate::native::bundle::checksum(&self.dir)?,
+        };
+        compare(actual, expected, mismatch).map(drop)
     }
 }
 
@@ -273,7 +224,7 @@ impl Fetched {
 /// that order is stable while a directory is unchanged, and if it does change, the fingerprint
 /// differs and the tree is read in full once, which is only slower. Bytes are hashed as they
 /// are, with no text formatting or sorting: this runs on every build.
-pub(crate) fn fingerprint(dir: &Path) -> Result<(String, Vec<String>, u128), String> {
+fn fingerprint(dir: &Path) -> Result<(String, Vec<String>, u128), String> {
     let mut hasher = Meta::default();
     let mut dirs = vec![".".to_string()];
     let mut newest = 0;

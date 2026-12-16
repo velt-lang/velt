@@ -1,0 +1,156 @@
+// Packages from git repositories in a resolution: the locked commit, paths inside the repository, and
+// npm packages.
+
+import { mkdirSync, rmSync, symlinkSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { treeChecksum } from "../../src/git/tree";
+import { LockedPackage } from "../../src/lock/locked_package";
+import { Lockfile } from "../../src/lock/lockfile";
+import { manifestAt } from "../../src/manifest/manifest_at";
+import { GitSource, Resolution } from "../../src/resolve/resolution";
+import { resolve } from "../../src/resolve/resolve";
+import { manifestOf, Upstream, write } from "../git/_upstream";
+import { fails } from "../registry/_packages";
+
+async function resolved(
+  up: Upstream,
+  deps: string,
+  lock: Lockfile | null = null,
+): Promise<Resolution, Error> {
+  const app = join(up.root, "app");
+  write(app, "package.velt", manifestOf("app", deps));
+  return await resolve(app, manifestAt(app), up.loc, lock, null);
+}
+
+function gitSource(r: Resolution, name: string): GitSource {
+  const source = r.packages.get(name)?.source ?? null;
+  if (source == null || source.kind != "git") {
+    throw new Error(`${name} is not from git`);
+  }
+  return source;
+}
+
+/** The lock of package `name` as `source` has it. */
+function lockOf(name: string, source: GitSource): Lockfile {
+  const p = new LockedPackage(
+    name,
+    "0.1.0",
+    source.spec.lockedSource(source.commit, source.sparse),
+  );
+  p.checksum = source.checksum;
+  return new Lockfile([p]);
+}
+
+describe("a git dependency", () => {
+  it("stays at the locked commit, with the locked contents", async () => {
+    const up = new Upstream();
+    write(up.dir, "package.velt", manifestOf("lib"));
+    const first = up.commit("c");
+    const deps = `lib: { git: "${up.url}" }`;
+    const source = gitSource(await resolved(up, deps), "lib");
+    expect(source.commit).toBe(first);
+    expect(source.checksum).toBe(treeChecksum(source.dir));
+    const lock = lockOf("lib", source);
+    write(up.dir, "more.velt", "");
+    const second = up.commit("c");
+    expect(gitSource(await resolved(up, deps, lock), "lib").commit).toBe(first);
+    expect(gitSource(await resolved(up, deps), "lib").commit).toBe(second);
+    // Another reference isn't what is locked.
+    const branch = `lib: { git: "${up.url}", branch: "main" }`;
+    expect(gitSource(await resolved(up, branch, lock), "lib").commit).toBe(second);
+    write(source.dir, "evil.velt", "");
+    expect(await fails(() => resolved(up, deps, lock))).toContain(
+      `git dependency \`lib\`: checksum mismatch for commit ${first} of ${up.url}: velt.lock.json has ${source.checksum}`,
+    );
+  });
+
+  it("takes its local packages from the same commit", async () => {
+    const up = new Upstream();
+    write(up.dir, "a/package.velt", manifestOf("a", `b: { path: "../b" }, top: { path: ".." }`));
+    write(up.dir, "b/package.velt", manifestOf("b"));
+    write(up.dir, "package.velt", manifestOf("top"));
+    const commit = up.commit("c");
+    const r = await resolved(up, `a: { git: "${up.url}", path: "a" }`);
+    expect([...r.packages.keys()]).toEqual(["a", "b", "top"]);
+    const b = gitSource(r, "b");
+    expect(b.spec.describe()).toBe(`${up.url} (commit ${commit.slice(0, 12)}), path b`);
+    expect(gitSource(r, "top").spec.subdir).toBe(null);
+  });
+
+  it("can't reach outside the repository", async () => {
+    const up = new Upstream();
+    write(up.root, "outside/package.velt", manifestOf("outside"));
+    write(up.dir, "package.velt", manifestOf("lib", `outside: { path: "../outside" }`));
+    up.commit("c");
+    expect(await fails(() => resolved(up, `lib: { git: "${up.url}" }`))).toBe(
+      "git dependency `lib`: its dependency `outside` has a `path` that leads out of the repository",
+    );
+  });
+
+  it("must hold the package asked for", async () => {
+    const up = new Upstream();
+    write(up.dir, "package.velt", manifestOf("lib"));
+    up.commit("c");
+    expect(await fails(() => resolved(up, `other: { git: "${up.url}" }`))).toBe(
+      `git dependency \`other\`: the package at \`.\` of ${up.url} is \`lib\``,
+    );
+    expect(await fails(() => resolved(up, `lib: { git: "${up.url}", branch: "gone" }`))).toBe(
+      `git dependency \`lib\`: ${up.url} has no branch \`gone\``,
+    );
+    expect(await fails(() => resolved(up, `lib: { git: "${up.url}", version: "^2" }`))).toContain(
+      "does not match `lib ^2` from",
+    );
+  });
+
+  it("may not name plain http in its own dependencies", async () => {
+    const up = new Upstream();
+    const url = `x: { url: "http://127.0.0.1:1/x.tar.gz", sha256: "${"0".repeat(64)}" }`;
+    write(up.dir, "package.velt", manifestOf("lib", url));
+    up.commit("c");
+    expect(await fails(() => resolved(up, `lib: { git: "${up.url}" }`))).toContain(
+      "plain http (http://127.0.0.1:1/x.tar.gz) is allowed only in a manifest this package controls",
+    );
+    // The root's own may: it fails only because nothing listens there.
+    expect(await fails(() => resolved(up, url))).toContain("url dependency `x`: cannot download");
+  });
+
+  it("without a package.velt gives its npm packages", async () => {
+    const up = new Upstream();
+    write(
+      up.dir,
+      "package.json",
+      `{"name": "root", "version": "2.1.0", "workspaces": ["packages/*"]}`,
+    );
+    write(up.dir, "packages/one/package.json", `{"name": "@s/one"}`);
+    up.commit("c");
+    const r = await resolved(up, `root: { git: "${up.url}" }`);
+    expect(r.packages.get("root")?.version.toString()).toBe("2.1.0");
+    const source = gitSource(r, "root");
+    expect([...source.npm.keys()]).toEqual(["@s/one", "root"]);
+    expect(source.npm.get("@s/one")).toBe(join(source.dir, "packages/one"));
+    expect(await fails(() => resolved(up, `nope: { git: "${up.url}" }`))).toBe(
+      `git dependency \`nope\`: \`.\` of ${up.url} provides no npm package named \`nope\` (it has @s/one, root)`,
+    );
+  });
+
+  it("doesn't follow a link out of the cached checkout", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const up = new Upstream();
+    write(up.dir, "a/package.velt", manifestOf("a"));
+    up.commit("c");
+    const deps = `a: { git: "${up.url}", path: "a" }`;
+    const source = gitSource(await resolved(up, deps), "a");
+    const outside = join(up.root, "outside");
+    mkdirSync(outside);
+    write(outside, "package.velt", manifestOf("a"));
+    rmSync(source.dir, { recursive: true });
+    symlinkSync(outside, source.dir);
+    expect(await fails(() => resolved(up, deps))).toBe(
+      "git dependency `a`: `a` leads out of the repository (through a symbolic link)",
+    );
+  });
+});

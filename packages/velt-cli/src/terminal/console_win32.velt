@@ -1,0 +1,112 @@
+// velt-cli (internal): the `#console` variant of Windows (package.velt `imports`).
+
+import { Ptr } from "velt/ffi";
+import { exit } from "velt/process";
+
+declare c("c") function GetStdHandle(which: u32): usize;
+declare c("c") function GetConsoleMode(console: usize, mode: u32[]): i32;
+declare c("c") function SetConsoleMode(console: usize, mode: u32): i32;
+declare c("c") function GetConsoleScreenBufferInfo(console: usize, info: u16[]): i32;
+declare c("c") function ReadConsoleW(
+  console: usize,
+  units: u16[],
+  count: u32,
+  read: u32[],
+  control: Ptr<void> | null,
+): i32;
+
+const STD_INPUT: u32 = 0xfffffff6;
+const STD_OUTPUT: u32 = 0xfffffff5;
+const STD_ERROR: u32 = 0xfffffff4;
+const PROCESSED_INPUT: u32 = 1;
+const LINE_INPUT: u32 = 2;
+const ECHO_INPUT: u32 = 4;
+const VIRTUAL_TERMINAL: u32 = 4;
+const CTRL_C: i64 = 3;
+const BACKSPACE: i64 = 8;
+
+/** The console's mode, or null when `handle` is no console. */
+function modeOf(handle: usize): u32 | null {
+  const mode: u32[] = [0];
+  // SAFETY: `mode` has room for the one `DWORD` written.
+  return unsafe { GetConsoleMode(handle, mode) } == 0 ? null : mode[0];
+}
+
+/** Turns on colors for the console behind `fd`. False for a Windows without them. */
+export function enableColors(fd: i32): bool {
+  // SAFETY: no precondition.
+  const handle = unsafe { GetStdHandle(fd == 1 ? STD_OUTPUT : STD_ERROR) };
+  const mode = modeOf(handle);
+  // No console, such as a mintty pipe that is a terminal still: it shows them.
+  if (mode == null || (mode & VIRTUAL_TERMINAL) != 0) {
+    return true;
+  }
+  // SAFETY: this process's own standard handle.
+  return unsafe { SetConsoleMode(handle, mode | VIRTUAL_TERMINAL) } != 0;
+}
+
+/** The columns of the console behind stdout, or null when there is none. */
+export function terminalColumns(): i64 | null {
+  // `CONSOLE_SCREEN_BUFFER_INFO`: size, cursor, attributes, then the window's left, top, right and
+  // bottom, and the largest window. Eleven 16-bit fields.
+  const info: u16[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  // SAFETY: the call writes one structure of 22 bytes into `info`.
+  if (unsafe { GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT), info) } == 0) {
+    return null;
+  }
+  const columns = (info[7] as i64) - (info[5] as i64) + 1;
+  return columns > 0 ? columns : null;
+}
+
+/**
+ * A line typed at the console without showing it, or null when the console can't hide it. Keys are
+ * read one at a time, Ctrl-C too, so that the console's mode is put back before this process ends.
+ */
+export async function readHidden(): Promise<string | null> {
+  // SAFETY: no precondition.
+  const input = unsafe { GetStdHandle(STD_INPUT) };
+  const mode = modeOf(input);
+  if (mode == null) {
+    return null;
+  }
+  const raw = mode & ~(PROCESSED_INPUT | LINE_INPUT | ECHO_INPUT);
+  // SAFETY: this process's own stdin.
+  if (unsafe { SetConsoleMode(input, raw) } == 0) {
+    return null;
+  }
+  const typed: i64[] = [];
+  const key: u16[] = [0];
+  const count: u32[] = [0];
+  let stopped = false;
+  while (true) {
+    // SAFETY: `key` has room for the one unit asked for, `count` for the `DWORD`.
+    if (unsafe { ReadConsoleW(input, key, 1, count, null) } == 0 || count[0] == 0) {
+      break;
+    }
+    const unit = key[0] as i64;
+    if (unit == CTRL_C) {
+      stopped = true;
+      break;
+    }
+    if (unit == 13 || unit == 10) {
+      break;
+    }
+    if (unit == BACKSPACE) {
+      typed.pop();
+    } else {
+      typed.push(unit);
+    }
+  }
+  // SAFETY: this process's own stdin, with the mode it had.
+  unsafe {
+    SetConsoleMode(input, mode);
+  }
+  if (stopped) {
+    exit(130);
+  }
+  let line = "";
+  for (const unit of typed) {
+    line += String.fromCharCode(unit as number);
+  }
+  return line;
+}

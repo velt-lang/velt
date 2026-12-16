@@ -1,0 +1,73 @@
+// velt-launcher: `velt toolchain remove` and `prune`.
+
+import { directorySize, prunable, Toolchain, VpmError } from "vpm";
+import { Context } from "../context";
+import { selectedHere } from "../select";
+
+export function remove(ctx: Context, text: string, force: bool): void throws VpmError {
+  const toolchain = Toolchain.parse(text);
+  if (toolchain.equals(ctx.root.default()) && !force) {
+    throw new VpmError(
+      `${toolchain} is the default; choose another (\`velt toolchain default <toolchain>\`) or pass ` +
+        "--force",
+    );
+  }
+  ctx.root.remove(toolchain);
+  console.log(
+    toolchain.version == null
+      ? `unlinked ${toolchain}`
+      : `removed velt ${toolchain}; debug executables it built no longer run (rebuild them)`,
+  );
+}
+
+function megabytes(bytes: i64): string {
+  return `${(bytes + 500_000) / 1_000_000} MB`;
+}
+
+/**
+ * Removes the versions `prunable` names, saying how much each frees. One in use (Windows) is reported and
+ * kept, and the others are still removed.
+ */
+export function prune(ctx: Context, dryRun: bool): void throws VpmError {
+  const root = ctx.root;
+  // Kept besides the newest of each minor: the default, the version the current directory selects (a
+  // package's pin or lock), and versions a link points into.
+  const keep = root.linkedVersions();
+  for (const toolchain of [root.default(), selectedHere(ctx)]) {
+    const version = toolchain?.version ?? null;
+    if (version != null) {
+      keep.push(version);
+    }
+  }
+  const old = prunable(root.versions(), keep);
+  if (old.length == 0) {
+    console.log(
+      "nothing to prune: each installed version is the default, the newest of its minor, the one this " +
+        "directory selects, or one a link points into",
+    );
+    return;
+  }
+  let freed: i64 = 0;
+  const failed: string[] = [];
+  for (const version of old) {
+    const size = directorySize(root.versionDir(version));
+    try {
+      if (!dryRun) {
+        root.remove(Toolchain.ofVersion(version));
+      }
+      console.log(`${dryRun ? "would remove" : "removed"} velt ${version} (${megabytes(size)})`);
+      freed += size;
+    } catch (e) {
+      failed.push(e.message);
+    }
+  }
+  console.log(
+    dryRun
+      ? `would free ${megabytes(freed)}; nothing was removed (debug executables those versions built ` +
+        "would stop running)"
+      : `freed ${megabytes(freed)}; debug executables those versions built no longer run (rebuild them)`,
+  );
+  if (failed.length > 0) {
+    throw new VpmError(failed.join("\n"));
+  }
+}

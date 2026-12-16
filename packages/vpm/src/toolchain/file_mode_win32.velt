@@ -1,0 +1,45 @@
+// vpm (internal): the `#file-mode` variant of Windows (package.velt `imports`). A file has a read-only
+// attribute, which directories ignore, and any `.exe` may be run.
+
+import { VpmError } from "../vpm_error";
+
+declare c("c") function GetFileAttributesW(name: readonly u16[]): u32;
+declare c("c") function SetFileAttributesW(name: readonly u16[], attributes: u32): i32;
+declare c("c") function GetLastError(): u32;
+
+const NO_ATTRIBUTES: u32 = 0xffffffff;
+const READ_ONLY: u32 = 1;
+
+function wide(path: string): u16[] {
+  const out: u16[] = [];
+  // `\\?\` takes paths longer than 260 characters.
+  const full = path.slice(1, 3) == ":/" ? `\\\\?\\${path}` : path;
+  for (const unit of full.replaceAll("/", "\\").split("")) {
+    out.push(unit.charCodeAt(0) as u16);
+  }
+  out.push(0);
+  return out;
+}
+
+/** Makes the file `path` read-only, or (`on` false) writable again; nothing for a directory. */
+export function setReadOnly(path: string, directory: bool, on: bool): void throws VpmError {
+  if (directory) {
+    return;
+  }
+  const name = wide(path);
+  let code: u32 = 0;
+  // SAFETY: `name` is NUL-terminated and outlives the calls.
+  unsafe {
+    const now = GetFileAttributesW(name);
+    const wanted = on ? now | READ_ONLY : now & ~READ_ONLY;
+    if (now == NO_ATTRIBUTES || SetFileAttributesW(name, wanted) == 0) {
+      code = GetLastError();
+    }
+  }
+  if (code != 0) {
+    throw new VpmError(`cannot change the attributes of ${path} (os error ${code})`);
+  }
+}
+
+/** Nothing: Windows has no executable bit. */
+export function makeExecutable(path: string): void throws VpmError {}

@@ -10,6 +10,7 @@ mod no_window;
 // The `velt dev` session only: its HTTP and signal helpers serve tests/reload.rs.
 mod reload_support;
 mod test_dir;
+mod velt_cli;
 mod zig_env;
 
 const ALLOW: &str = "allowNative: [\"bind\"], ";
@@ -43,7 +44,7 @@ fn project(dir: &Path, native: &str, lib: &str, files: &[(&str, &str)], main: &s
 }
 
 fn velt_in(dir: &Path, home: &Path, args: &[&str]) -> Output {
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
+    velt_cli::command()
         .args(args)
         .current_dir(dir)
         .env("NO_COLOR", "1")
@@ -412,7 +413,7 @@ fn commit_and_depend_by_git(dir: &Path) {
 /// `VELT_ZIG` names none, so clang can't run.
 fn fetched(dir: &Path, home: &Path, args: &[&str]) -> Output {
     let _ = std::fs::remove_file(dir.join("app/velt.lock.json"));
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
+    velt_cli::command()
         .args(args)
         .current_dir(dir.join("app"))
         .env("NO_COLOR", "1")

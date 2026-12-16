@@ -109,6 +109,6 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   record per package (versions, owners, revision), a search entry, and each scope's owners; reads of an index never
   reach it.
 
-`crates/veltc/tests/registry_core.rs` checks every rule against the Rust it must agree with
-(vpm, the `semver` crate) over some 5,000 listed and generated cases, among them manifests
-mutated token by token.
+The compiler reads manifests itself (`crates/vpm`): `packages/velt-cli/tests/readers` checks that both
+readers agree over some 10,000 listed and generated manifests, among them ones mutated token by
+token.

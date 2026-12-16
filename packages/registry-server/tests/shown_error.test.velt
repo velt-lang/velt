@@ -1,0 +1,37 @@
+// What a client hears of a failure on the server's disk.
+
+import { describe, expect, it } from "velt/test";
+import { shownError } from "../src/shown_error";
+
+/** Expects a client of the registry in `root` to see `want` of the error `message`. */
+function expectShown(root: string, message: string, want: string): void {
+  expect(shownError(root, new Error(message)).message).toBe(want);
+}
+
+describe("the error a client sees", () => {
+  it("has paths relative to the registry", () => {
+    expectShown(
+      "/srv/reg",
+      "cannot read `/srv/reg/a/index.json`: EIO",
+      "cannot read `a/index.json`: EIO",
+    );
+    expectShown("/srv/reg", "EACCES: no, open '/srv/reg'", "EACCES: no, open 'the registry'");
+    expectShown("/srv/reg", "cannot open /srv/reg: EIO", "cannot open the registry: EIO");
+    expectShown("/srv/reg", "/srv/reg/a -> /srv/reg/b", "a -> b");
+    // Beside the registry: not where either.
+    expectShown("/srv/reg", "no `/srv/reg.lock`", "no `the registry.lock`");
+    expectShown("C:/reg", "cannot open `C:/reg/a`", "cannot open `a`");
+    expectShown("C:/", "cannot open `C:/a/b`", "cannot open `a/b`");
+    expectShown("/", "cannot open `/a/b`", "cannot open `a/b`");
+  });
+
+  it("keeps the names that the registry's is in", () => {
+    expectShown("/data", "cannot read `/data/a/data.json`", "cannot read `a/data.json`");
+    expectShown(
+      "/data",
+      "cannot read `/data/@s/data/index.json`",
+      "cannot read `@s/data/index.json`",
+    );
+    expectShown("/data", "cannot read `/data/data/index.json`", "cannot read `data/index.json`");
+  });
+});

@@ -1,0 +1,123 @@
+// Which registry packages come from, and a registry's directory.
+
+import { mkdirSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { removeEnv, setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { DEFAULT_REGISTRY, Locations, veltHome } from "../../src/registry/locations";
+import { packageNames, readIndexFile } from "../../src/registry/registry_dir";
+import { tempDir } from "../extract/_archives";
+
+/** The message `f` throws, or "". */
+function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function put(root: string, path: string, text: string): void {
+  const slash = path.lastIndexOf("/");
+  mkdirSync(join(root, path.slice(0, slash)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+describe("the registry", () => {
+  it("is the public one when nothing names another", () => {
+    const loc = Locations.fromValues("/h", null);
+    expect(DEFAULT_REGISTRY).toBe("https://registry.veltpm.com");
+    expect(loc.describe()).toBe(DEFAULT_REGISTRY);
+    // `velt registry serve` still has a directory to serve.
+    expect(loc.registry).toBe("/h/registry");
+    expect(loc.withRegistry(null).remote).toBe(DEFAULT_REGISTRY);
+    expect(loc.local().remote).toBe(null);
+  });
+
+  it("is the package's over the default and over a directory", () => {
+    const named = Locations.fromValues("/h", null).withRegistry("https://r.example");
+    expect(named.remote).toBe("https://r.example");
+    expect(named.remoteIsDefault).toBe(false);
+    const dir = Locations.fromValues("/h", "/shared/registry");
+    expect(dir.remote).toBe(null);
+    expect(dir.describe()).toBe("/shared/registry");
+    expect(dir.withRegistry("https://r.example").describe()).toBe("https://r.example");
+  });
+
+  it("is the URL in $VELT_REGISTRY over everything", () => {
+    const loc = Locations.fromValues("/h", "https://staging.example");
+    expect(loc.withRegistry("https://r.example").describe()).toBe("https://staging.example");
+  });
+
+  it("is read from the environment", () => {
+    setEnv("VELT_HOME", "/somewhere");
+    setEnv("VELT_REGISTRY", "/a/directory");
+    const loc = Locations.fromEnv();
+    removeEnv("VELT_REGISTRY");
+    expect(loc.cache).toBe("/somewhere/cache");
+    expect(loc.registry).toBe("/a/directory");
+    setEnv("VELT_HOME", "");
+    const home = process.env["HOME"] ?? "";
+    setEnv("HOME", "/h");
+    expect(veltHome()).toBe("/h/.velt");
+    setEnv("HOME", home);
+    removeEnv("VELT_HOME");
+  });
+});
+
+describe("a registry's directory", () => {
+  it("lists its packages, those of a scope too", () => {
+    const root = tempDir();
+    put(root, "greet/index.json", "{}");
+    put(root, "@acme/tool/index.json", "{}");
+    put(root, "no-index/readme", "");
+    put(root, "@acme/none/readme", "");
+    const names = packageNames(root);
+    names.sort();
+    expect(names).toEqual(["@acme/tool", "greet"]);
+    expect(packageNames(join(root, "missing"))).toEqual([]);
+  });
+
+  it("is reported when it was the default and holds packages that are no longer used", () => {
+    const home = tempDir();
+    expect(Locations.fromValues(home, null).unusedLocalRegistry()).toBe(null);
+    put(home, "registry/greet/index.json", "{}");
+    const said = Locations.fromValues(home, null).unusedLocalRegistry() ?? "";
+    expect(said).toContain("is no longer the default registry");
+    expect(said).toContain(`VELT_REGISTRY=${home}/registry`);
+    expect(Locations.fromValues(home, `${home}/registry`).unusedLocalRegistry()).toBe(null);
+    const named = Locations.fromValues(home, null).withRegistry("https://r.example");
+    expect(named.unusedLocalRegistry()).toBe(null);
+  });
+
+  it("gives a package's index, without entries that have no version", () => {
+    const root = tempDir();
+    expect(readIndexFile(root, "p")).toBe(null);
+    const text = `{"versions": [
+      {"version": "1.0.0", "checksum": "sha256:1", "dependencies": {"b": "^1", "a": "*"},
+       "native_abi": 0, "native": {"t": "sha256:2"}, "yanked": true, "later": 1},
+      {"version": "one", "checksum": "sha256:3"}
+    ]}`;
+    put(root, "p/index.json", text);
+    const index = readIndexFile(root, "p")!;
+    expect(index.versions.length).toBe(1);
+    const entry = index.versions[0];
+    expect(entry.dependencies.get("a")).toBe("*");
+    expect(entry.nativeAbi).toBe(0);
+    expect(entry.native.get("t")).toBe("sha256:2");
+    expect(entry.yanked).toBe(true);
+    put(root, "p/index.json", "nonsense");
+    expect(thrown(() => readIndexFile(root, "p"))).toContain(
+      `invalid registry index \`${root}/p/index.json\``,
+    );
+  });
+
+  it("is refused when an older velt wrote it", () => {
+    const root = tempDir();
+    put(root, "p/index.toml", "");
+    const said = thrown(() => readIndexFile(root, "p"));
+    expect(said).toContain("`p/index.toml` is no longer read (the file is now `index.json`)");
+    expect(said).toContain("publish the package again");
+  });
+});

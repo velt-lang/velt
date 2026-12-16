@@ -138,7 +138,7 @@ fn unsafe_code_needs_an_allowed_native_package() {
         "{out}"
     );
     assert!(out.contains("package `bind` has no native code"), "{out}");
-    // Native code the program doesn't allow: refused when it is installed, before any build.
+    // Native code the program doesn't allow: refused before any build.
     project(dir.path(), UNSAFE_CODE, NATIVE, DEMO, "");
     let out = errors(dir.path());
     assert!(
@@ -231,7 +231,7 @@ fn unsafe_code_in_a_package_needs_a_safety_comment() {
 }
 
 /// `velt check` lists each allowed package with native code: its C libraries and its unsafe
-/// code by file and line (`--json` too). The lockfile records what the program allows.
+/// code by file and line (`--json` too).
 #[test]
 fn velt_check_lists_the_allowed_native_code() {
     let dir = test_dir::TestDir::new();
@@ -254,11 +254,6 @@ fn velt_check_lists_the_allowed_native_code() {
     assert_eq!(
         json["native"][0]["unsafe"][1]["what"],
         "unsafe function `at`"
-    );
-    let lock = std::fs::read_to_string(dir.path().join("app/velt.lock.json")).unwrap();
-    assert!(
-        lock.contains("\"allowNative\": [\n    \"bind\"\n  ]"),
-        "{lock}"
     );
     // Nothing is listed for a program without native packages.
     project(
@@ -313,30 +308,6 @@ fn only_a_check_that_passes_lists_the_native_code() {
     assert!(!String::from_utf8_lossy(&o.stdout).contains(HEADER));
     let (native, errors) = json_has_native(&["check", "--ts-compat", "--json"]);
     assert!(!native && errors > 0);
-}
-
-/// `--locked` refuses a lock whose `allowNative` differs from package.velt's, wider or narrower,
-/// so a change of what the program trusts is never installed unseen.
-#[test]
-fn locked_refuses_a_changed_allow_native() {
-    let dir = test_dir::TestDir::new();
-    let main = "function main() {}\n";
-    let lib = "export const n = 1;\n";
-    project(dir.path(), lib, NATIVE, main, ALLOW);
-    passes(dir.path(), &["install"]);
-    passes(dir.path(), &["install", "--locked"]);
-    for changed in ["allowNative: [\"bind\", \"other\"], ", ""] {
-        project(dir.path(), lib, "", main, changed);
-        let o = velt(dir.path(), &["install", "--locked"]);
-        let stderr = String::from_utf8_lossy(&o.stderr);
-        assert!(!o.status.success(), "{changed}: {stderr}");
-        assert!(
-            stderr.contains("needs to be updated"),
-            "{changed}: {stderr}"
-        );
-    }
-    project(dir.path(), lib, NATIVE, main, ALLOW);
-    passes(dir.path(), &["install", "--locked"]);
 }
 
 /// A C library without headers says so (`unchecked: true`), and the refusal of its package

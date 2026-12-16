@@ -1,0 +1,68 @@
+// vpm (internal): what a request must look like before anything of it is sent.
+
+import { hostName, urlHost, UrlHost } from "registry-core";
+import { HttpError } from "./http_error";
+
+/** Whether `text` has a control character (a line break would end a header or the request line). */
+function hasControl(text: string): bool {
+  for (const c of text) {
+    const code = c.codePointAt(0) ?? 0;
+    if (code < 0x20 || (code >= 0x7f && code < 0xa0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether `name` is a header name (RFC 9110 §5.1). */
+function isHeaderName(name: string): bool {
+  if (name == "") {
+    return false;
+  }
+  for (const c of name) {
+    const word = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9");
+    if (!word && !"!#$%&'*+-.^_`|~".includes(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Where a request leads, once its URL and headers passed. A header's value is never repeated in an
+ * error: it may be a token. The host is read by the one parser the rules about tokens use
+ * (`urlHost`), which refuses a URL that another parser would read another host in.
+ */
+export function checkRequest(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+): UrlHost throws HttpError {
+  if (hasControl(url) || url.includes(" ")) {
+    throw new HttpError(
+      `${method} ${JSON.stringify(url)}: a line break, another control character or a space in the URL`,
+    );
+  }
+  let host: UrlHost;
+  try {
+    host = urlHost(url);
+  } catch (e) {
+    throw new HttpError(`${method} ${url}: ${e.message}`);
+  }
+  if (hostName(host.authority) == "") {
+    throw new HttpError(`${method} ${url}: the URL has no host`);
+  }
+  for (const [name, value] of Object.entries(headers)) {
+    if (!isHeaderName(name)) {
+      throw new HttpError(
+        `${method} ${url}: invalid HTTP header name ${JSON.stringify(name)} (it contains a line break or another character a header name can't have)`,
+      );
+    }
+    if (hasControl(value)) {
+      throw new HttpError(
+        `${method} ${url}: the \`${name}\` header contains a line break or another control character`,
+      );
+    }
+  }
+  return host;
+}

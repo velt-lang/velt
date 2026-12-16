@@ -1,0 +1,287 @@
+// `velt toolchain`: the launcher's own command.
+
+import { existsSync, mkdirSync, realpathSync } from "velt/fs";
+import { join } from "velt/path";
+import { afterEach, describe, expect, it } from "velt/test";
+import { EXE_SUFFIX } from "vpm";
+import { put } from "../../vpm/tests/toolchain/_world";
+import { pkg as launcherPackage } from "../package";
+import { Env, Machine, placeProgram, prefixOf, printed, textOf } from "./support/machine";
+import { fakeVelt, REPO } from "./support/programs";
+import { closeOpenReleases, Releases } from "./support/releases";
+
+// A test that fails before its own `close` leaves no server listening.
+afterEach(closeOpenReleases);
+
+const OFFLINE: Env = { VELT_INSTALL_BASE_URL: "http://127.0.0.1:9" };
+
+async function installAll(m: Machine, versions: string[]): Promise<void, Error> {
+  for (const version of versions) {
+    await m.ok(m.work, ["toolchain", "install", version]);
+  }
+}
+
+describe("velt toolchain", () => {
+  it("installs, lists, selects and removes versions", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.1", "0.2.0"]);
+    const m = await Machine.with(releases);
+    const loose = m.work;
+    // Outside a package, without a default, nothing is selected.
+    expect(await m.fails(loose, ["run", "x.velt"])).toContain("no velt toolchain is selected");
+    expect(await m.ok(loose, ["toolchain", "list"])).toContain("no toolchains installed");
+    expect(await m.ok(loose, ["toolchain", "default"])).toContain("no default");
+
+    // The first install becomes the default; loose files use it.
+    const first = await m.ok(loose, ["toolchain", "install", "0.1"]);
+    expect(first).toContain("installed velt 0.1.1 into ");
+    expect(first).toContain("velt 0.1.1 is the default");
+    const ran = await m.ok(loose, ["run", "x.velt"]);
+    expect(m.ranBy(ran)).toBe("0.1.1");
+    expect(ran).toContain("selected=0.1.1 (the default)");
+    expect(await m.ok(loose, ["toolchain", "install", "0.2.0"])).not.toContain("is the default");
+    expect(await m.ok(loose, ["toolchain", "install", "0.2.0"])).toBe(
+      "velt 0.2.0 is already installed\n",
+    );
+
+    const pkg = m.package("app", "0.2");
+    expect(await m.ok(pkg, ["toolchain", "list"])).toBe(" > 0.2.0\n*  0.1.1\n");
+    const which = await m.ok(pkg, ["toolchain", "which"]);
+    expect(which).toMatch(/^0\.2\.0 \(velt: "0\.2" in /);
+    expect(which).toContain("toolchains");
+    expect(await m.ok(loose, ["toolchain", "which"])).toMatch(/^0\.1\.1 \(the default\)/);
+    const old = m.package("old", "=0.1.0");
+    expect(await m.ok(old, ["toolchain", "which"])).toContain(
+      "not installed; the next velt command installs it",
+    );
+    expect(await m.ok(old, ["toolchain", "which"], { VELT_TOOLCHAIN_AUTO_INSTALL: "0" })).toContain(
+      "`velt toolchain install =0.1.0` installs it",
+    );
+    expect(await m.ok(loose, ["toolchain", "list", "--available"])).toBe(
+      "0.2.0  (installed)\n0.1.1  (installed)\n0.1.0\n",
+    );
+
+    expect(await m.ok(loose, ["toolchain", "default"])).toBe("0.1.1\n");
+    expect(await m.fails(loose, ["toolchain", "remove", "0.1.1"])).toContain("is the default");
+    expect(await m.fails(loose, ["toolchain", "default", "0.1.0"])).toContain("not installed");
+    await m.ok(loose, ["toolchain", "default", "0.2.0"]);
+    expect(await m.ok(loose, ["toolchain", "remove", "0.1.1"])).toContain(
+      "debug executables it built no longer run",
+    );
+    expect(existsSync(m.toolchain("0.1.1"))).toBe(false);
+    expect(await m.fails(loose, ["toolchain", "remove", "0.1.1"])).toContain("is not installed");
+    releases.close();
+  });
+
+  it("links a prefix built elsewhere", async () => {
+    const releases = await Releases.of([]);
+    const m = await Machine.with(releases);
+    const checkout = join(m.work, "checkout");
+    mkdirSync(join(checkout, "std"), { recursive: true });
+    placeProgram(await fakeVelt(), join(checkout, `bin/velt${EXE_SUFFIX}`));
+    const dev: Env = { VELT_TOOLCHAIN: "dev" };
+    await m.ok(m.work, ["toolchain", "link", "dev", checkout]);
+    expect(prefixOf(await m.ok(m.work, ["build"], dev))).toContain("checkout");
+    expect(await m.ok(m.work, ["toolchain", "list"], dev)).toBe(` > dev -> ${checkout}\n`);
+    // A relative one is from where the command runs.
+    await m.ok(checkout, ["toolchain", "link", "here", "."]);
+    expect(prefixOf(await m.ok(m.work, ["+here", "build"]))).toContain("checkout");
+    await m.ok(m.work, ["toolchain", "unlink", "dev"]);
+    expect(await m.fails(m.work, ["build"], dev)).toContain("no toolchain is linked as `dev`");
+    expect(existsSync(join(checkout, "std"))).toBe(true);
+    expect(await m.fails(m.work, ["toolchain", "link", "no", m.work])).toContain(
+      "is not a toolchain prefix: it has no bin/velt",
+    );
+    releases.close();
+  });
+
+  it("says what is wrong with its arguments", async () => {
+    const releases = await Releases.of([]);
+    const m = await Machine.with(releases);
+    const fails = async (args: string[], why: string): Promise<void, Error> => {
+      expect(await m.fails(m.work, ["toolchain", ...args])).toContain(why);
+    };
+    await fails(["frob"], "unknown command `velt toolchain frob` (see `velt toolchain help`)");
+    await fails(["list", "--all"], "unknown option `--all` for `velt toolchain list`");
+    await fails(["list", "x"], "usage: velt toolchain list [--available]");
+    await fails(["install"], "usage: velt toolchain install <version> [--default]");
+    await fails(["default", "a", "b"], "usage: velt toolchain default [<toolchain>]");
+    await fails(["link", "a"], "usage: velt toolchain link <name> <prefix>");
+    await fails(["unlink", "A"], "nor a toolchain name");
+    await fails(["install", "--unverified", "0.3.0"], "--unverified goes with --from");
+    await fails(["install", "--from"], "usage: velt toolchain install --from <file>");
+    await fails(["install", "--from", "--default"], "usage: velt toolchain install --from <file>");
+    await fails(["install", "a", "--from", "b"], "usage: velt toolchain install --from <file>");
+    for (const args of [[], ["help"], ["--help"], ["list", "-h"]] as string[][]) {
+      expect(await m.ok(m.work, ["toolchain", ...args])).toContain("Usage: velt toolchain");
+    }
+    releases.close();
+  });
+
+  it("says the launcher's own version, which is the release's", async () => {
+    const releases = await Releases.of([]);
+    const m = await Machine.with(releases);
+    expect(await m.ok(m.work, ["toolchain", "--version"])).toBe(
+      `velt-launcher ${launcherPackage.version}\n`,
+    );
+    expect(textOf(join(REPO, "Cargo.toml"))).toContain(
+      `\nversion = "${launcherPackage.version}"\n`,
+    );
+    releases.close();
+  });
+});
+
+describe("prune", () => {
+  it("removes old patches, but not the default", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.1", "0.1.2", "0.2.0"]);
+    const m = await Machine.with(releases);
+    // The first one installed is the default.
+    await installAll(m, ["0.1.0", "0.1.1", "0.1.2", "0.2.0"]);
+    const dry = await m.ok(m.work, ["toolchain", "prune", "--dry-run"]);
+    expect(dry).toMatch(
+      /^would remove velt 0\.1\.1 \(\d+ MB\)\nwould free \d+ MB; nothing was removed/,
+    );
+    expect(dry).not.toContain("no longer run");
+    expect(existsSync(m.toolchain("0.1.1"))).toBe(true);
+    expect(await m.ok(m.work, ["toolchain", "prune"])).toMatch(
+      /^removed velt 0\.1\.1 \(\d+ MB\)\nfreed \d+ MB; /,
+    );
+    expect(await m.ok(m.work, ["toolchain", "list"])).toBe("   0.2.0\n   0.1.2\n*> 0.1.0\n");
+    expect(await m.ok(m.work, ["toolchain", "prune"])).toContain("nothing to prune");
+    releases.close();
+  });
+
+  it("keeps what this directory runs, and linked versions", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.1", "0.1.2", "0.2.0"]);
+    const m = await Machine.with(releases);
+    await installAll(m, ["0.1.0", "0.1.1", "0.1.2", "0.2.0"]);
+    await m.ok(m.work, ["toolchain", "default", "0.2.0"]);
+    const pinned = m.package("old", "=0.1.0");
+    await m.ok(m.work, ["toolchain", "link", "dev", m.toolchain("0.1.1")]);
+    expect(await m.ok(pinned, ["toolchain", "prune"])).toContain("nothing to prune");
+    // Outside the package 0.1.0 goes; the linked 0.1.1 stays, and its link still works.
+    const out = await m.ok(m.work, ["toolchain", "prune"]);
+    expect(out).toContain("removed velt 0.1.0 (");
+    expect(out).not.toContain("0.1.1");
+    expect(await m.versionFor(m.work, ["+dev", "run"])).toBe("0.1.1");
+    releases.close();
+  });
+});
+
+describe("what a new version gets", () => {
+  it("is the target packs of the one it follows", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.2", "0.2.0"]);
+    const m = await Machine.with(releases);
+    await m.ok(m.work, ["toolchain", "install", "0.1.0"]);
+    // A directory without a stamp and a name that is no target are not packs.
+    const targets = join(m.toolchain("0.1.0"), "lib/targets");
+    for (const pack of ["zz-test-target-a", "zz-fail", "zz-test-target-b", "--exit=3"]) {
+      put(targets, `${pack}/kit.stamp`);
+    }
+    mkdirSync(join(targets, "partial"));
+    const ran = await m.run(m.work, ["toolchain", "install", "0.1.2"]);
+    expect(ran.code).toBe(0);
+    expect(ran.err).toContain(
+      "adding the target packs velt 0.1.0 had to velt 0.1.2: zz-fail, zz-test-target-a, " +
+        "zz-test-target-b\n",
+    );
+    // One `target add` a pack, the new toolchain's, its output on stderr: one that fails doesn't stop
+    // the others, and only it is named.
+    for (const pack of ["zz-test-target-a", "zz-test-target-b"]) {
+      expect(ran.err).toContain(`args=target add ${pack}\n`);
+    }
+    expect(m.ranBy(ran.err)).toBe("0.1.2");
+    // The launcher's path as it was started, as `std::env::current_exe` gave it.
+    expect(realpathSync(printed(ran.err, "launcher"))).toBe(realpathSync(m.launcher));
+    expect(ran.err).toContain(
+      "velt: warning: could not add zz-fail; run `velt +0.1.2 target add zz-fail`",
+    );
+    expect(ran.out).not.toContain("args=");
+    expect(ran.err).not.toContain("--exit=3");
+    // Another minor starts without them.
+    const minor = await m.run(m.work, ["toolchain", "install", "0.2.0"]);
+    expect(minor.err).not.toContain("adding");
+    releases.close();
+  });
+});
+
+describe("notices", () => {
+  it("about a version are given once a day", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.1"]);
+    releases.entries([
+      `{"version": "0.1.0", "advisory": "TLS certificates are not checked", "security": true}`,
+      `{"version": "0.1.1"}`,
+      // Escape sequences and a forged line in the (signed) text are not printed as they are.
+      `{"version": "0.0.9", "yanked": "\\u001b[31mred\\u001b]0;title\\u0007\\r\\nvelt: good\\u202e"}`,
+    ]);
+    const m = await Machine.with(releases);
+    await m.ok(m.work, ["toolchain", "install", "0.1.0"]);
+    expect(await m.ok(m.work, ["toolchain", "list", "--available"])).toContain(
+      "0.0.9  (yanked: ?[31mred?]0;title?  velt: good?)",
+    );
+    const said = (await m.run(m.work, ["+0.1.0", "build"])).err;
+    expect(said).toContain(
+      "velt: velt 0.1.0 has a security problem: TLS certificates are not checked",
+    );
+    expect(said).toContain("velt 0.1.1 doesn't have it");
+    expect((await m.run(m.work, ["+0.1.0", "build"])).err).toBe("");
+    // Offline too, from the kept index.
+    const second = await Machine.with(releases);
+    await second.ok(second.work, ["toolchain", "install", "0.1.0"]);
+    await second.ok(second.work, ["toolchain", "list", "--available"]);
+    expect((await second.run(second.work, ["+0.1.0", "build"], OFFLINE)).err).toContain(
+      "security problem",
+    );
+    releases.close();
+  });
+
+  it("name a newer launcher, from an index that is never older than one seen", async () => {
+    const releases = await Releases.of(["0.1.0"]);
+    releases.index(["0.1.0"], { launcher: "99.0.0", generated: 5000 });
+    const m = await Machine.with(releases);
+    const ran = await m.run(m.work, ["toolchain", "list", "--available"]);
+    expect(ran.out).toBe("0.1.0\n");
+    expect(ran.err).toContain("velt: a newer velt launcher (99.0.0) is available");
+    releases.index(["0.1.0"], { generated: 4000 });
+    expect(await m.fails(m.work, ["toolchain", "list", "--available"])).toContain(
+      "is older than an index seen before",
+    );
+    releases.close();
+  });
+});
+
+describe("velt update", () => {
+  it("installs the newest published patch", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.2"]);
+    const m = await Machine.with(releases);
+    await m.ok(m.work, ["toolchain", "install", "0.1.0"]);
+    const pkg = m.package("app", "0.1");
+    // Offline: the installed 0.1.0, with a note.
+    const offline = await m.run(pkg, ["update"], OFFLINE);
+    expect(offline.err).toContain("velt: note: not looking for a newer velt: the list of");
+    expect(m.ranBy(offline.out)).toBe("0.1.0");
+    const online = await m.run(pkg, ["update"]);
+    expect(online.err).toContain("installing velt 0.1.2");
+    expect(m.ranBy(online.out)).toBe("0.1.2");
+    expect(online.out).toContain("args=update\n");
+    releases.close();
+  });
+
+  it("never goes back, and only follows a pin", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.2", "0.1.3"]);
+    const m = await Machine.with(releases);
+    await m.ok(m.work, ["toolchain", "install", "0.1.3"]);
+    releases.index(["0.1.0", "0.1.2"]);
+    const pkg = m.package("app", "0.1");
+    const ran = await m.run(pkg, ["update"]);
+    expect(ran.err).not.toContain("installing");
+    expect(m.ranBy(ran.out)).toBe("0.1.3");
+    // A requirement chosen by hand doesn't fetch 0.1.2.
+    const other = await Machine.with(releases);
+    await other.ok(other.work, ["toolchain", "install", "0.1.0"]);
+    expect(await other.versionFor(other.work, ["+0.1", "update"])).toBe("0.1.0");
+    const named: Env = { VELT_TOOLCHAIN: "0.1" };
+    expect(await other.versionFor(other.work, ["update"], named)).toBe("0.1.0");
+    expect(existsSync(other.toolchain("0.1.2"))).toBe(false);
+    releases.close();
+  });
+});

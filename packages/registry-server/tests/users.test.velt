@@ -1,0 +1,215 @@
+// The registry's users, their tokens, and who a request is from.
+
+import { existsSync, mkdirSync, readDirSync, readFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { setOwnerByAdmin } from "../src/admin";
+import { callerNow, FolderAuth } from "../src/folder_auth";
+import { addUser, isOpen, removeUser, rotateToken, USERS_FILE, userNames } from "../src/users";
+import { fails, put, tempDir, TestRegistry, thrown } from "./_registry";
+import { lockRegistry } from "vpm";
+
+/** Who the header `authorization` is from: a name, "anyone" or "nobody". */
+function who(root: string, authorization: string | null): string {
+  const caller = callerNow(root, authorization);
+  return caller.isAnyone() ? "anyone" : (caller.user ?? "nobody");
+}
+
+describe("users and tokens", () => {
+  it("name who sends a request", async () => {
+    const root = tempDir();
+    expect(who(root, null)).toBe("anyone");
+    expect(isOpen(root)).toBe(true);
+
+    const alice = await addUser(root, "alice");
+    expect(alice).toMatch(/^[0-9a-f]{64}$/);
+    expect(isOpen(root)).toBe(false);
+    const bob = await addUser(root, "bob");
+    expect(bob == alice).toBe(false);
+    expect(readFileSync(join(root, USERS_FILE)).includes(alice)).toBe(false);
+    expect(await fails(() => addUser(root, "alice"))).toBe(
+      "user `alice` already exists (`velt registry user token alice` makes a new token)",
+    );
+    expect(await fails(() => addUser(root, "Bad Name"))).toContain("invalid user name `Bad Name`");
+
+    expect(who(root, `Bearer ${alice}`)).toBe("alice");
+    // The scheme's case doesn't matter (RFC 7235).
+    expect(who(root, `bearer ${alice}`)).toBe("alice");
+    for (const bad of [null, "", "Bearer ", "Bearer nope", alice, `Basic ${alice}`]) {
+      expect(who(root, bad)).toBe("nobody");
+    }
+
+    const second = await rotateToken(root, "alice");
+    expect(who(root, `Bearer ${alice}`)).toBe("nobody");
+    expect(who(root, `Bearer ${second}`)).toBe("alice");
+    expect(await fails(() => rotateToken(root, "carol"))).toBe("no user `carol`");
+
+    await removeUser(root, "bob", false);
+    expect(who(root, `Bearer ${bob}`)).toBe("nobody");
+    expect(userNames(root)).toEqual(["alice"]);
+    expect(
+      await fails(async () => {
+        await removeUser(root, "bob", false);
+      }),
+    ).toBe("no user `bob`");
+  });
+
+  it("a hash from the users' file is no token", async () => {
+    const root = tempDir();
+    await addUser(root, "alice");
+    const text = readFileSync(join(root, USERS_FILE));
+    const at = text.indexOf("sha256:");
+    const hash = text.slice(at, at + 71);
+    expect(who(root, `Bearer ${hash}`)).toBe("nobody");
+    expect(who(root, `Bearer ${hash.slice(7)}`)).toBe("nobody");
+  });
+
+  it("the last one is removed only when asked to open the registry", async () => {
+    const root = tempDir();
+    await addUser(root, "alice");
+    expect(
+      await fails(async () => {
+        await removeUser(root, "alice", false);
+      }),
+    ).toBe(
+      "`alice` is the last user: without users anyone who can reach the registry may publish (pass `--open` to remove it anyway)",
+    );
+    expect(isOpen(root)).toBe(false);
+    await removeUser(root, "alice", true);
+    expect(isOpen(root)).toBe(true);
+    expect(who(root, null)).toBe("anyone");
+    expect(userNames(root)).toEqual([]);
+  });
+
+  it("have names by rules of their own", async () => {
+    const root = tempDir();
+    for (const ok of ["rt", "native", "john_", "a--b", "sig-x", "constructor"]) {
+      await addUser(root, ok);
+    }
+    expect(userNames(root)).toEqual(["a--b", "constructor", "john_", "native", "rt", "sig-x"]);
+    for (const bad of ["Rt", "1a", "a b", "", "../x", "@acme"]) {
+      expect(await fails(() => addUser(root, bad))).toContain("invalid user name");
+    }
+    for (const device of ["con", "nul", "com1"]) {
+      expect(await fails(() => addUser(root, device))).toContain("device name on Windows");
+    }
+  });
+});
+
+describe("the users' file", () => {
+  it("refuses every write when it is empty or damaged", async () => {
+    const registry = await TestRegistry.start();
+    put(registry.root, USERS_FILE, `{ "users": {} }`);
+    expect((await registry.publish("lib", "1.0.0")).status).toBe(401);
+    for (const damaged of [
+      "",
+      `{"users": [`,
+      `{"users": 5}`,
+      `{"users": {"a": 1}}`,
+      "[]",
+      "null",
+    ]) {
+      put(registry.root, USERS_FILE, damaged);
+      const answer = await registry.publish("lib", "1.0.0");
+      expect(`${damaged}: ${answer.status}`).toBe(`${damaged}: 500`);
+      expect(answer.text).toContain("corrupt `.auth/users.json`");
+      expect(answer.text.includes(registry.root)).toBe(false);
+      expect(
+        thrown(() => {
+          isOpen(registry.root);
+        }),
+      ).toContain(`corrupt \`${registry.root}/.auth/users.json\``);
+      expect(await fails(() => addUser(registry.root, "alice"))).toContain("corrupt");
+    }
+    expect(registry.has("lib")).toBe(false);
+    registry.close();
+  });
+
+  it("that can't be read never opens the registry", async () => {
+    const registry = await TestRegistry.start();
+    mkdirSync(join(registry.root, USERS_FILE), { recursive: true });
+    const answer = await registry.publish("lib", "1.0.0");
+    expect(answer.status).toBe(500);
+    expect(answer.text).toContain("cannot read `.auth/users.json`");
+    expect(registry.has("lib")).toBe(false);
+    registry.close();
+  });
+
+  it("is the JSON an older velt reads, for its owner only, and replaced whole", async () => {
+    const root = tempDir();
+    await addUser(root, "bob");
+    await addUser(root, "alice");
+    const text = readFileSync(join(root, USERS_FILE));
+    expect(text).toMatch(
+      /^\{\n  "users": \{\n    "alice": "sha256:[0-9a-f]{64}",\n    "bob": "sha256:[0-9a-f]{64}"\n  \}\n\}\n$/,
+    );
+    expect(readDirSync(join(root, ".auth"))).toEqual(["users.json"]);
+    if (platform() != "win32") {
+      const listed = execSync("ls", ["-l", join(root, USERS_FILE)]).stdout;
+      expect(listed.slice(0, 10)).toBe("-rw-------");
+    }
+  });
+});
+
+describe("revoking a token", () => {
+  it("stops that one and keeps its user", async () => {
+    const root = tempDir();
+    const alice = await addUser(root, "alice");
+    const bob = await addUser(root, "bob");
+    const auth = new FolderAuth(root);
+    await auth.revoke("Bearer nope");
+    await auth.revoke(`Bearer ${alice}`);
+    expect(who(root, `Bearer ${alice}`)).toBe("nobody");
+    expect(who(root, "Bearer ")).toBe("nobody");
+    expect(who(root, `Bearer ${bob}`)).toBe("bob");
+    expect(await auth.isUser("alice")).toBe(true);
+    expect(await auth.isUser("carol")).toBe(false);
+  });
+});
+
+describe("the registry's lock", () => {
+  it("makes an administrator's change wait for whoever has it", async () => {
+    const root = join(tempDir(), "registry");
+    const change = async (what: string): Promise<void, Error> => {
+      switch (what) {
+        case "add":
+          await addUser(root, "alice");
+          break;
+        case "token":
+          await rotateToken(root, "alice");
+          break;
+        case "owner":
+          await setOwnerByAdmin(root, "@acme", "alice", true);
+          break;
+        default:
+          await removeUser(root, "alice", true);
+      }
+    };
+    for (const what of ["add", "token", "owner", "remove"]) {
+      if (what == "owner") {
+        mkdirSync(join(root, "@acme"));
+      }
+      const held = await lockRegistry(root);
+      let done = shared(new Atomic(false));
+      const changing = (async (): Promise<void, Error> => {
+        await change(what);
+        done.store(true);
+      })();
+      // timing: long enough for several tries of the lock, which must all fail.
+      await sleep(150);
+      expect(`${what} ${done.load()}`).toBe(`${what} false`);
+      expect(existsSync(join(root, USERS_FILE))).toBe(what != "add");
+      held.release();
+      await changing;
+    }
+    expect(userNames(root)).toEqual([]);
+  });
+
+  it("says when it can't be taken", async () => {
+    const root = join(tempDir(), "registry");
+    mkdirSync(join(root, ".lock"), { recursive: true });
+    expect(await fails(() => addUser(root, "alice"))).toContain(`cannot lock \`${root}/.lock\``);
+  });
+});

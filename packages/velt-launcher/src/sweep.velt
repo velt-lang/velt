@@ -1,0 +1,40 @@
+// velt-launcher: deleting what a `self-update` left in `<root>/bin`.
+
+import { readDirSync, rmSync, statSync } from "velt/fs";
+import { join } from "velt/path";
+import { Root } from "vpm";
+
+/** What a staged launcher's name starts with. */
+export const STAGED: string = ".velt-new-";
+
+const HOUR: f64 = 60 * 60 * 1000;
+
+/**
+ * Deletes the launchers it moved aside on Windows (`.velt.exe.old-*`), which couldn't be deleted while they
+ * ran, and those it staged (`.velt-new-*`) but didn't put in place, once an hour old: a fresh one may be
+ * one that a running `self-update` is checking. Best effort.
+ */
+export function sweep(root: Root): void {
+  const bin = join(root.dir, "bin");
+  let names: string[] = [];
+  try {
+    names = readDirSync(bin);
+  } catch (e) {
+    return;
+  }
+  for (const name of names) {
+    const path = join(bin, name);
+    const movedAside = name.startsWith(".velt") && name.includes(".old-");
+    try {
+      if (movedAside || (name.startsWith(STAGED) && isStale(path))) {
+        rmSync(path);
+      }
+    } catch (e) {
+      // A later run deletes it.
+    }
+  }
+}
+
+function isStale(path: string): bool {
+  return Date.now() - statSync(path).mtimeMs > HOUR;
+}

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "allowNative": [
+    "vpm"
+  ],
+  "packages": [
+    {
+      "name": "registry-core",
+      "version": "0.1.0",
+      "source": "path+../registry-core"
+    },
+    {
+      "name": "vpm",
+      "version": "0.1.0",
+      "source": "path+../vpm",
+      "dependencies": [
+        "registry-core"
+      ]
+    }
+  ]
+}

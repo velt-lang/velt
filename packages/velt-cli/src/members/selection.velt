@@ -1,0 +1,57 @@
+// velt-cli (internal): which members of a workspace a command line selects.
+
+import { UsageError } from "../args/usage_error";
+
+/** The selection of a command line. `affected` is null without `--affected`. */
+export type Selection = {
+  workspace: bool;
+  /** Globs over the members' names. */
+  packages: string[];
+  affected: { base: string | null } | null;
+  failFast: bool;
+};
+
+/** Whether nothing is selected. */
+export function selectsNothing(s: Selection): bool {
+  return !s.workspace && s.packages.length == 0 && s.affected == null;
+}
+
+/** Takes the selection out of a command's arguments. What follows `--` is the program's. */
+export function takeSelection(args: string[]): {
+  selection: Selection;
+  rest: string[];
+} throws UsageError {
+  const selection: Selection = { workspace: false, packages: [], affected: null, failFast: false };
+  const rest: string[] = [];
+  let i: usize = 0;
+  while (i < args.length) {
+    const text = args[i];
+    i += 1;
+    const next = i < args.length && !args[i].startsWith("-") ? args[i] : null;
+    const equals = text.indexOf("=");
+    const name = equals < 0 ? text : text.slice(0, equals as i64);
+    const inline = equals < 0 ? null : text.slice((equals as i64) + 1);
+    if (text == "--") {
+      rest.push(text, ...args.slice(i as i64));
+      break;
+    } else if (text == "--workspace") {
+      selection.workspace = true;
+    } else if (text == "--fail-fast") {
+      selection.failFast = true;
+    } else if (name == "-p" || name == "--package") {
+      const glob = inline ?? next;
+      if (glob == null) {
+        throw new UsageError(`\`${name}\` needs a member name or glob`);
+      }
+      selection.packages.push(glob);
+      i += inline == null ? 1 : 0;
+    } else if (name == "--affected") {
+      // No file goes with a selection, so a word after it is the base.
+      selection.affected = { base: inline ?? next };
+      i += inline == null && next != null ? 1 : 0;
+    } else {
+      rest.push(text);
+    }
+  }
+  return { selection, rest };
+}

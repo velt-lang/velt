@@ -1,0 +1,137 @@
+// vpm: `velt add`: a dependency written into the manifest and installed. The manifest is as it was when
+// anything fails.
+
+import { Dependency, IndexEntry, Manifest, MANIFEST_FILE, PackageIndex } from "registry-core";
+import { readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { writeAtomic } from "../files/atomic";
+import { GitSpec } from "../git/git_spec";
+import { NO_FIELDS, requirementOf } from "../manifest/dependencies";
+import { withDependency } from "../manifest/edit";
+import { manifestAt } from "../manifest/manifest_at";
+import { readIndex } from "../registry/client";
+import { Locations } from "../registry/locations";
+import { entryFor } from "../url/url_checkout";
+import { UrlSpec } from "../url/url_spec";
+import { VpmError } from "../vpm_error";
+import { Installed, InstallOptions } from "./installed";
+import { install } from "./install";
+
+/** Lays out the manifest at a path after an edit (`velt fmt`). */
+export type Format = (path: string) => void throws VpmError;
+
+/**
+ * The version `velt add` picks for `name`: the newest stable one that isn't yanked, else the newest
+ * pre-release that isn't.
+ */
+export async function latestVersion(loc: Locations, name: string): Promise<string> throws VpmError {
+  const index: PackageIndex | null = await readIndex(loc, name);
+  if (index == null) {
+    throw new VpmError(`package \`${name}\` is not in the registry \`${loc.describe()}\``);
+  }
+  let newest: IndexEntry | null = null;
+  try {
+    newest = index.newest();
+  } catch (e) {
+    throw new VpmError(`registry index of \`${name}\`: ${e.message}`);
+  }
+  if (newest == null) {
+    throw new VpmError(`every version of package \`${name}\` is yanked`);
+  }
+  return newest.version;
+}
+
+/** Writes `dep` as the dependency `name` of the package in `root`, and installs. */
+export async function addDependency(
+  root: string,
+  name: string,
+  dep: Dependency,
+  registry: Locations,
+  options: InstallOptions,
+  format: Format,
+): Promise<Installed> throws VpmError {
+  const path = join(root, MANIFEST_FILE);
+  let original = "";
+  try {
+    original = readFileSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+  const edited = withDependency(original, name, dep);
+  try {
+    writeAtomic(path, edited);
+    format(path);
+    return await install(root, registry, options);
+  } catch (e) {
+    try {
+      writeAtomic(path, original);
+    } catch (again) {
+      throw new VpmError(
+        `${(e as Error).message}\n\`${path}\` still has the new dependency: ${(again as Error).message}`,
+      );
+    }
+    throw e;
+  }
+}
+
+/** What a manifest's entry `dep` asks for, for messages. */
+export function describeDependency(dep: Dependency): string {
+  const url = UrlSpec.of(dep);
+  if (url != null) {
+    return `url ${url.describe()}`;
+  }
+  const git = GitSpec.of(dep);
+  if (git != null) {
+    return `git ${git.describe()}`;
+  }
+  if (dep.path != null) {
+    return `path ${dep.path}`;
+  }
+  const version = requirementOf(dep) ?? dep.simple;
+  return version == null ? "no source" : `version ${version}`;
+}
+
+/**
+ * Throws unless `manifest` has no dependency `name`, or the same one as `found`. The name comes from the
+ * archive and not from the user, so an entry for anything else is never replaced unseen.
+ */
+function checkReplace(manifest: Manifest, name: string, found: UrlSpec): void throws VpmError {
+  const existing = manifest.dependencies.get(name);
+  if (existing == null) {
+    return;
+  }
+  const spec = UrlSpec.of(existing);
+  if (spec == null || spec.lockedSource() != found.lockedSource()) {
+    throw new VpmError(
+      `package.velt already has a dependency \`${name}\` (${describeDependency(existing)}), and the archive at ${found.url} is a package named \`${name}\` with sha256 ${found.sha256}: remove that entry first to replace it`,
+    );
+  }
+}
+
+/** What `velt add <url>` added: the package's own name, and how the archive is pinned. */
+export type AddedUrl = { name: string; spec: UrlSpec; installed: Installed };
+
+/**
+ * Downloads the archive at `url` once, and adds the package it holds (at `path`, or found in it) with
+ * the archive's SHA-256.
+ */
+export async function addUrl(
+  root: string,
+  url: string,
+  path: string | null,
+  registry: Locations,
+  options: InstallOptions,
+  format: Format,
+): Promise<AddedUrl> throws VpmError {
+  const { name, spec } = await entryFor(registry, url, path);
+  checkReplace(manifestAt(root), name, spec);
+  const dep: Dependency = {
+    ...NO_FIELDS,
+    url: spec.url,
+    sha256: spec.sha256,
+    strip: spec.strip > 0 ? spec.strip : null,
+    path: spec.subdir,
+  };
+  const installed = await addDependency(root, name, dep, registry, options, format);
+  return { name, spec, installed };
+}

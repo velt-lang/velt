@@ -1,0 +1,12 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "velt-launcher",
+  // The release's version, as Cargo.toml has it: `velt toolchain self-update` compares it with the
+  // index of releases (src/own_version.velt).
+  version: "0.6.0",
+  description:
+    "The `velt` on PATH: picks the toolchain a directory uses, installs it when missing, and runs it",
+  dependencies: { "registry-core": { path: "../registry-core" }, vpm: { path: "../vpm" } },
+  allowNative: ["vpm"],
+};

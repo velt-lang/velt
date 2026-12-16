@@ -1,0 +1,151 @@
+//! Views made by casts in generic code of typed values (`a as A & B` of an `a: A`, `v as Holder`
+//! of a `v: T`, #4984). At an instantiation whose value's type lacks an optional member of the
+//! target, such a cast without a view builds a new object (velt_vir `any_cast_lacks.rs`), where
+//! TypeScript has one object. Each cast's pairs are what its instantiations give it
+//! (`any_iface_sites::instantiated_casts`): the value's type and the target's, and only those are
+//! checked as views (`crate::view_refusal`).
+//!
+//! A pair is asked for only where the program could tell the copy from the value
+//! ([`Ctx::copy_told`]): it writes a field of an object of either type, or one through a type
+//! parameter or an interface, or compares objects of either type by identity (also as a key of a
+//! `Map`, a `Set` or a weak operation), or holds an object of either type as a dynamic value
+//! other than by such a cast, which a write through `any` may reach and an identity test of
+//! dynamic values (`objs.includes(r)` of an `objs: object[]`, `==`, a `switch`) may compare.
+//! Elsewhere the copy is kept: a view's field access goes through the proxy, which a program
+//! that only reads would pay for nothing.
+
+use rustc_hash::FxHashSet;
+use velt_common::Span;
+
+use crate::ctx::Ctx;
+use crate::hir::{TyId, TyKind};
+use crate::object_copies::{holds_by, Seen};
+
+impl Ctx<'_> {
+    /// The pairs (value's type, target) of the generic casts of typed values the program could
+    /// tell a copy at (module docs).
+    pub(crate) fn generic_cast_views(&mut self) -> Vec<(TyId, TyId)> {
+        if !self.object_impls.views.generic {
+            return vec![];
+        }
+        let sites: FxHashSet<Span> = self.object_impls.views.casts.iter().copied().collect();
+        let pairs = crate::any_iface_sites::instantiated_casts(self, &sites);
+        let mut out = vec![];
+        let mut reach = None;
+        for (from, to) in pairs {
+            let (from, to) = (self.core_of(from), self.core_of(to));
+            if from == to || !self.view_object(to) || self.declared_by_std(to) {
+                continue;
+            }
+            // Only a value lacking a member of the target is copied (velt_vir
+            // `any_cast_lacks.rs`).
+            if !self.lacks_member(from, to) {
+                continue;
+            }
+            if self.copy_told(from, to) || self.held_as_dynamic(from, to, &mut reach) {
+                out.push((from, to));
+            }
+        }
+        out
+    }
+
+    /// Does object type `to` have a field object type `from` doesn't?
+    fn lacks_member(&self, from: TyId, to: TyId) -> bool {
+        match self.ty.kind(to) {
+            TyKind::Adt(d, _) => (self.adt(*d))
+                .is_some_and(|a| a.fields.iter().any(|f| !self.has_field(from, &f.name))),
+            _ => false,
+        }
+    }
+
+    /// May an object of type `from` or `to` be held as `any`, `unknown`, `object` or `Function`
+    /// other than by these casts, where a write through `any` or an identity test of dynamic
+    /// values (`===`, `==`, `includes`, a `switch`, a key) tells a copy from it? `reach`: the
+    /// object types such values may hold, once asked.
+    fn held_as_dynamic(&mut self, from: TyId, to: TyId, reach: &mut Option<Vec<TyId>>) -> bool {
+        if reach.is_none() {
+            let held = crate::any_iface_sites::held_outside_casts(self);
+            let mut seen = FxHashSet::default();
+            for x in held {
+                holds_by(self, x, &mut |_: &mut Ctx, _: TyId| false, &mut seen);
+            }
+            let objects = seen.into_iter().map(|t| self.core_of(t));
+            let mut objects: Vec<TyId> = objects
+                .filter(|&t| matches!(self.ty.kind(t), TyKind::Adt(..)))
+                .collect();
+            objects.sort_unstable_by_key(|t| t.0);
+            objects.dedup();
+            *reach = Some(objects);
+        }
+        let objects = reach.clone().unwrap_or_default();
+        objects.into_iter().any(|t| self.either(t, from, to))
+    }
+
+    /// Could the program tell a copy of an object of type `from` at type `to` from the object
+    /// by a typed write or identity test (module docs)? One through `any` reaches only what is
+    /// held as a dynamic value ([`Self::held_as_dynamic`]).
+    fn copy_told(&mut self, from: TyId, to: TyId) -> bool {
+        let writes = self.object_impls.views.writes.clone();
+        for (at, name, _) in writes.into_iter().filter(|w| !w.2) {
+            let told = match at {
+                // Through a type parameter or an interface: whatever has the field.
+                None => name.is_empty() || self.has_field(from, &name) || self.has_field(to, &name),
+                Some(t) => self.either(t, from, to),
+            };
+            if told {
+                return true;
+            }
+        }
+        let seen = self.object_copies.seen.clone();
+        for (t, _, how) in seen {
+            if !matches!(how, Seen::Identity | Seen::Key) {
+                continue;
+            }
+            for m in self.compared_parts(t, &mut FxHashSet::default()) {
+                if self.has_type_params(m) || self.either(m, from, to) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Is `t` the type `from` or `to`, once lowered?
+    fn either(&mut self, t: TyId, from: TyId, to: TyId) -> bool {
+        let t = self.core_of(t);
+        t == from || t == to || self.one_type(t, from) || self.one_type(t, to)
+    }
+
+    /// Does object type `t` have a field `name`?
+    fn has_field(&self, t: TyId, name: &str) -> bool {
+        match self.ty.kind(t) {
+            TyKind::Adt(d, _) => {
+                (self.adt(*d)).is_some_and(|a| a.fields.iter().any(|f| f.name == name))
+            }
+            _ => false,
+        }
+    }
+
+    /// `t` out of its option.
+    fn core_of(&self, t: TyId) -> TyId {
+        self.ty.opt_payload(t).unwrap_or(t)
+    }
+
+    /// The types an identity test of a `t` compares: `t` out of its option, or its union's
+    /// members.
+    fn compared_parts(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> Vec<TyId> {
+        if !seen.insert(t) {
+            return vec![];
+        }
+        let parts = match self.ty.opt_payload(t) {
+            Some(p) => vec![p],
+            None => match self.union_members(t) {
+                Some(members) => members,
+                None => return vec![t],
+            },
+        };
+        (parts.into_iter())
+            .flat_map(|p| self.compared_parts(p, seen))
+            .collect()
+    }
+}

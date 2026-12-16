@@ -1,0 +1,30 @@
+// vpm (internal): how long a request may take and how large its answer may be.
+
+/** The bounds on one request. */
+export type HttpLimits = {
+  /** Milliseconds the server may be silent: before its answer, and between two pieces of it. */
+  idle: i64;
+  /**
+   * Milliseconds for the whole exchange: a server that sends a byte now and then can't hold a
+   * download forever.
+   */
+  total: i64;
+  /** The largest body (bytes) read; a larger `Content-Length` is refused before any of it is. */
+  maxBody: i64;
+};
+
+/** A minute of silence, 10 minutes in all, 256 MiB. Connecting takes at most `fetch`'s 10 s. */
+export const DEFAULT_LIMITS: HttpLimits = {
+  idle: 60_000,
+  total: 600_000,
+  maxBody: 256 * 1024 * 1024,
+};
+
+/** The slowest upload (bytes per millisecond) that isn't taken for a silent server. */
+const SLOWEST_UPLOAD: i64 = 16;
+
+/** Milliseconds to wait for the answer to a request that sends `bytes`. */
+export function answerWait(limits: HttpLimits, bytes: usize): i64 {
+  const wait = limits.idle + (bytes as i64) / SLOWEST_UPLOAD;
+  return wait < limits.total ? wait : limits.total;
+}
