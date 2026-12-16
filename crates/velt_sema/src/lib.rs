@@ -31,7 +31,6 @@ pub mod hir;
 pub mod js_protos;
 
 mod absent_fields;
-mod added_define_fns;
 mod analysis;
 mod ctx_lookup;
 mod lib_dom_names;

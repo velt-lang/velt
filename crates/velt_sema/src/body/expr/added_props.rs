@@ -46,8 +46,12 @@ impl FnCx<'_, '_> {
         };
         // A key written as a string literal: one a field of that name may stand for.
         let ast::ExprKind::Lit(ast::Lit::Str(k)) = &strip_parens(key).kind else {
+            let what = match fun {
+                true => "a function value",
+                false => "an `object` or `any` value",
+            };
             self.cx.err(
-                "`Object.defineProperty` of an `object`, `any` or function value with a key known only at run time is not supported yet: write the key as a string literal",
+                format!("`Object.defineProperty` of {what} with a key known only at run time is not supported yet: write the key as a string literal"),
                 key.span,
             );
             self.check_args_loose(args);
@@ -152,10 +156,11 @@ impl FnCx<'_, '_> {
     /// or another dynamic value, else reported at `at`.
     fn added_attrs_ok(&mut self, d: &Descriptor, key: &str, fun: bool, at: Span) -> bool {
         if d.value.is_none() && d.get.is_none() {
-            self.cx.err(
-                "`Object.defineProperty` of an `object`, `any` or function value without a `value` (or a function's `get`) is not supported yet",
-                at,
-            );
+            let msg = match fun {
+                true => "`Object.defineProperty` of a function value without a `value` or a `get` is not supported yet",
+                false => "`Object.defineProperty` of an `object` or `any` value without a `value` is not supported yet",
+            };
+            self.cx.err(msg, at);
             return false;
         }
         if d.value.is_some() && d.get.is_some() {

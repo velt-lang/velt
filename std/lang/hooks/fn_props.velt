@@ -138,8 +138,10 @@ function entryFor(env: u64): usize {
  * the lock is given back.
  */
 export function fnPropSet(env: u64, key: string, value: any): i64 {
+  // Narrowed, not cast: a conversion of an `any` to a class here would give every program that
+  // loads this module the member slots of its `any` tables.
   if (value instanceof FnPropDefine) {
-    return define(env, key, value as FnPropDefine);
+    return define(env, key, value);
   }
   lock();
   const e = entryFor(env);

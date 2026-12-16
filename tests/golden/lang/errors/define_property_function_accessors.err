@@ -1,0 +1,4 @@
+define_property_function_accessors.velt:20:1: error: `Object.defineProperty` of an accessor `d` on `o`, whose object literal has no getter `d`, is not supported yet
+define_property_function_accessors.velt:9:3: error: a setter defined with `Object.defineProperty` on a function is not supported yet
+define_property_function_accessors.velt:15:19: error: `this` in an object-literal method is supported only where the literal implements an interface or has no expected type
+define_property_function_accessors.velt:18:31: error: a property descriptor can't have both a `get` and a `value`
