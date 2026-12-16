@@ -76,6 +76,17 @@ function noCast() {
   console.log(k.m);
 }
 
+function bumpE(o) {
+  o.e += 10;
+}
+
+function passed() {
+  const p = [{ e: 1 }, "x"];
+  p[0].e = 8;
+  bumpE(p[0]);
+  console.log(p[0].e);
+}
+
 async function later(p) {
   p[0].a = 70;
   bump(p[0]);
@@ -87,4 +98,5 @@ three();
 fields();
 returned();
 noCast();
+passed();
 later([{ a: 0 }]).then((n) => console.log("async", n));

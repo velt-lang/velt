@@ -40,7 +40,6 @@ impl FnCx<'_, '_> {
         if self.cx.ty.has_error(h.ty) {
             return Err(h);
         }
-        let h = self.borrow_unowned(h);
         let mut h = match self.tuple_assertion(h, target, span) {
             Ok(h) => return Ok(h),
             Err(h) => h,

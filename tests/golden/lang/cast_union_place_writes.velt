@@ -10,6 +10,7 @@
 
 type A = { a: number };
 type B = { b: string };
+type E = { e: number };
 interface K {
   k: "a";
   n: number;
@@ -95,6 +96,19 @@ function noCast(): void {
   console.log(k.m);
 }
 
+// Only here: a call that writes the asserted element, with no other case's object type
+// to share it.
+function bumpE(o: E): void {
+  o.e += 10;
+}
+
+function passed(): void {
+  const p: (E | string)[] = [{ e: 1 }, "x"];
+  (p[0] as E).e = 8;
+  bumpE(p[0] as E);
+  console.log((p[0] as E).e);
+}
+
 async function later(p: (A | string)[]): Promise<number> {
   (p[0] as A).a = 70;
   bump(p[0] as A);
@@ -106,4 +120,5 @@ three();
 fields();
 returned();
 noCast();
+passed();
 later([{ a: 0 }]).then((n) => console.log("async", n));
