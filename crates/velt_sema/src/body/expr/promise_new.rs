@@ -153,6 +153,14 @@ impl FnCx<'_, '_> {
             Some(&TyKind::Promise(t, _)) => Some(t),
             _ => None,
         });
+        // Expected while a call infers it (`Promise<T | false>`): a literal that is a member of
+        // its own is that member (`partial_context.rs`).
+        let value = match value {
+            Some(t) if targ.is_none() && self.cx.ty.has_error(t) => {
+                self.literal_member(t, arg).or(Some(t))
+            }
+            v => v,
+        };
         // The hint: `T` for an expression that is never a promise (a literal, an array, …),
         // else `Promise<T>`, so that `Promise.resolve(Promise.resolve(4))` checks its inner call
         // at the expected type.

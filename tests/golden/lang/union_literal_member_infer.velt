@@ -1,0 +1,43 @@
+// A literal given where a type parameter is still being inferred, whose expected type has that
+// literal as a member next to the parameter (`(T | false)[]`, `Promise<T | false>`): the member
+// takes it, so it fixes no type parameter and the other arguments do, as TypeScript infers
+// (#5053). Before, the literal widened (`false` to `boolean`) and fixed `T`.
+function count<T>(xs: (T | false)[], t: T): string {
+  return `${xs.length} ${typeof t}`;
+}
+console.log(count([false], 1));
+console.log(count([false, false], "a"));
+console.log(count([false, 2], 1));
+console.log(count([3, false], 1));
+
+function present<T>(xs: (T | "none")[]): T[] {
+  const out: T[] = [];
+  for (const x of xs) {
+    if (x !== "none") {
+      out.push(x);
+    }
+  }
+  return out;
+}
+console.log(present(["none", 4, 5]));
+console.log(present([true, "none"]));
+console.log(present(["none", true]));
+console.log(present(["none"]).length);
+
+function zeros<T>(xs: (T | 0)[], t: T): number {
+  return xs.length;
+}
+console.log(zeros([0], "a"));
+
+// Through a generic call whose result is expected so: `U` is the literal.
+function wrap<U>(u: U): U[] {
+  return [u];
+}
+console.log(count(wrap(false), 1));
+
+async function settled<T>(p: Promise<T | false>, t: T): Promise<string> {
+  const v = await p;
+  return `${v} ${typeof t}`;
+}
+console.log(await settled(Promise.resolve(false), 1));
+console.log(await settled(Promise.resolve(7), 1));

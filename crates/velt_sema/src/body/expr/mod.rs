@@ -238,6 +238,7 @@ mod ordering;
 mod overload_arg;
 mod overload_call;
 mod param_member;
+mod partial_context;
 mod per_use;
 mod primitive_statics;
 mod printable;
