@@ -144,11 +144,26 @@ impl FnCx<'_, '_> {
         Ok(self.mk(H::Upcast(Box::new(h)), exp, span))
     }
 
+    /// `h` about to be boxed as dynamic type `exp`: a view made right here is boxed as its source,
+    /// another value holding a never-call type is refused (`false`), and a program's generic
+    /// value records the requirement checked at each instantiation. Not in std's generic
+    /// bodies: std never turns a dynamic value back into a program's function type of other
+    /// parameters, the only way a view's box could be called.
+    pub(super) fn never_call_boxing(&mut self, h: &mut hir::Expr, exp: TyId) -> bool {
+        if self.never_call_to_dynamic(h) == Some(false) {
+            return false;
+        }
+        if !self.cx.scopes[self.module].is_std && self.cx.has_type_params(h.ty) {
+            self.never_call_requirement(h.ty, exp, h.span);
+        }
+        true
+    }
+
     /// A value of type `from`, which mentions the body's type parameters, converted to dynamic
     /// type `to` at `span`: the requirement `TyOp::Convert` over `[from, to]`, which
     /// `type_level::instances` reduces at every instantiation (`Ctx::reduce_convert`), so a
     /// view whose call can't be made reaching it is refused there.
-    pub(super) fn never_call_requirement(&mut self, from: TyId, to: TyId, span: Span) {
+    fn never_call_requirement(&mut self, from: TyId, to: TyId, span: Span) {
         let site = self.cx.type_level.converts.len() as u32;
         let op = self
             .cx
@@ -166,7 +181,7 @@ impl FnCx<'_, '_> {
     /// `h` converted to a dynamic type when its type holds a callable object type whose call
     /// can't be made: a view made right here is boxed as its source; anything else is an error
     /// (module docs). `None` when `h`'s type holds none.
-    pub(super) fn never_call_to_dynamic(&mut self, h: &mut hir::Expr) -> Option<bool> {
+    fn never_call_to_dynamic(&mut self, h: &mut hir::Expr) -> Option<bool> {
         if !self.cx.holds_never_call(h.ty) {
             return None;
         }

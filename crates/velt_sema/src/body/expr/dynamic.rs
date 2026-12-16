@@ -42,18 +42,8 @@ impl FnCx<'_, '_> {
         let from = self.cx.dynamic(h.ty);
         // A value seen through a callable object type whose call can't be made (`never_call`).
         let mut h = h;
-        if to.is_some() && from.is_none() && self.never_call_to_dynamic(&mut h) == Some(false) {
+        if to.is_some() && from.is_none() && !self.never_call_boxing(&mut h, exp) {
             return Ok(self.error_expr(h.span));
-        }
-        // In a generic body, checked again at every instantiation (`never_call_requirement`).
-        // Not in std's: std never turns a dynamic value back into a program's function type
-        // of other parameters, the only way a view's box could be called.
-        if to.is_some()
-            && from.is_none()
-            && !self.cx.scopes[self.module].is_std
-            && self.cx.has_type_params(h.ty)
-        {
-            self.never_call_requirement(h.ty, exp, h.span);
         }
         // A C pointer has no dynamic form (#3094): none converts to one, and none comes from one.
         if to.is_some() && from.is_none() && self.reject_ptr_dynamic(&h, exp) {
