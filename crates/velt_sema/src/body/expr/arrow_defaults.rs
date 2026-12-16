@@ -68,13 +68,13 @@ impl FnCx<'_, '_> {
         // the member holds nothing then (`[Ref<never, never>, ...never]` is `never`, as in
         // TypeScript), where the constraint TypeScript infers (`A = KeyTuple`) would make a
         // tuple with an array rest, which is not supported yet (#943).
-        for k in 0..slots.len() {
-            if slots[k].is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
+        let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
+        for (k, slot) in slots.iter_mut().enumerate() {
+            if slot.is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
                 continue;
             }
-            let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
             let mut inside = false;
-            for t in tys {
+            for &t in &tys {
                 match nested_member_only(self.cx, t, k as u32) {
                     Some(b) => inside |= b,
                     None => {
@@ -84,7 +84,7 @@ impl FnCx<'_, '_> {
                 }
             }
             if inside {
-                slots[k] = Some(self.cx.ty.never);
+                *slot = Some(self.cx.ty.never);
             }
         }
         // An overload signature calling its implementation: a type parameter of the
