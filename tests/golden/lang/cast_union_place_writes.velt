@@ -1,0 +1,87 @@
+// check: no leaks
+// A type assertion converts nothing, so `(p[0] as A)` of a union element is the object the
+// element holds: a write through it (`=`, `+=`, `++`), a call that writes its parameter, and
+// a cast returned from a function (also as `A | null`, `A | null | undefined`) reach that one
+// object, not a copy of its fields (#5039). Elements, parameters, fields and arrays of three
+// member types.
+
+type A = { a: number };
+type B = { b: string };
+interface K {
+  k: "a";
+  n: number;
+}
+
+function bump(o: A): void {
+  o.a += 10;
+}
+
+function elements(): void {
+  const p: ({ a: number } | string)[] = [{ a: 1 }, "x"];
+  (p[0] as { a: number }).a = 8;
+  console.log((p[0] as { a: number }).a);
+  bump(p[0] as { a: number });
+  console.log((p[0] as { a: number }).a);
+  (p[0] as A).a += 5;
+  (p[0] as A).a++;
+  ((p[0] as A)).a--;
+  console.log((p[0] as A).a);
+  let i = 0;
+  (p[i] as A).a *= 2;
+  console.log((p[0] as A).a);
+}
+
+function three(): void {
+  const q: (A | B | string)[] = ["s", { b: "x" }, { a: 2 }];
+  (q[2] as A).a = 20;
+  (q[1] as B).b = "y";
+  console.log((q[2] as A).a, (q[1] as B).b);
+}
+
+function param(u: A | string): void {
+  (u as A).a = 30;
+  bump(u as A);
+  console.log((u as A).a);
+}
+
+function fields(): void {
+  const holder: { v: A | string } = { v: { a: 4 } };
+  (holder.v as A).a = 40;
+  bump(holder.v as A);
+  console.log((holder.v as A).a);
+  const u: A | string = { a: 3 };
+  param(u);
+  console.log((u as A).a);
+}
+
+function asK(u: K | string): K {
+  return u as K;
+}
+function asKOrNull(u: K | string | null): K | null {
+  return u as K | null;
+}
+function asKOrNothing(u: K | string | null): K | null | undefined {
+  return u as K | null | undefined;
+}
+
+function returned(): void {
+  const k: K = { k: "a", n: 1 };
+  asK(k).n++;
+  const r = asKOrNull(k);
+  if (r) r.n++;
+  const r2 = asKOrNothing(k);
+  if (r2) r2.n++;
+  console.log(k.n, asKOrNull(null), asKOrNothing(null));
+}
+
+async function later(p: (A | string)[]): Promise<number> {
+  (p[0] as A).a = 70;
+  bump(p[0] as A);
+  return (p[0] as A).a;
+}
+
+elements();
+three();
+fields();
+returned();
+later([{ a: 0 }]).then((n) => console.log("async", n));

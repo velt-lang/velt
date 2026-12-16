@@ -1,0 +1,121 @@
+// check: no leaks
+// A union with literal members and their own type (`string | "a" | "b"`, `boolean | true`;
+// TypeScript reduces it to `string`, `boolean`): a value equal to a literal is that literal,
+// however it got into the union (a string, an `any` cast, a nullable string, an array
+// element, a view of an array), so `===`, `switch`, narrowing and `includes` find it (#5045).
+// An `any` of an integer as a union's `number` member is that number (a view of
+// `(2 | string)[]` as `readonly (number | string)[]`).
+
+function pick(b: any): void {
+  const v = b as string | undefined | "a" | "b";
+  console.log(v, v === "b", v === "a");
+}
+pick("b");
+pick("zz");
+pick(undefined);
+
+const q: ("a" | "b")[] = ["b"];
+const qa: any = q;
+const g = qa as (string | undefined | "a" | "b")[];
+const h = g[0];
+console.log(h, h === "b");
+
+function viaString(s: string): void {
+  const v: string | "a" | "b" = s;
+  console.log(v, v === "b", v === "a", v !== "b");
+}
+viaString("b");
+viaString("q");
+
+function viaNullable(s: string | undefined): void {
+  const v: string | undefined | "a" | "b" = s;
+  console.log(v, v === "b");
+}
+viaNullable("b");
+viaNullable(undefined);
+
+function param(v: string | "a" | "b"): string {
+  switch (v) {
+    case "b":
+      return "B";
+    case "a":
+      return "A";
+    default:
+      return "other";
+  }
+}
+const s: string = ["b", "a", "c"][0];
+const s2: string = ["b", "a", "c"][1];
+console.log(param(s), param(s2), param("c"));
+
+function narrowed(v: string | "a" | "b"): string {
+  if (v === "b") {
+    const w: "b" = v;
+    return "is " + w;
+  }
+  return "not b: " + v;
+}
+console.log(narrowed(s), narrowed("x"));
+
+const arr: (string | "a" | "b")[] = [s, "a", "z"];
+console.log(arr[0] === "b", arr.includes("b"), arr.indexOf("b"), arr.indexOf("z"));
+
+function pickNoUndef(b: any): void {
+  const v = b as string | "a" | "b";
+  console.log(v, v === "b", v === "a");
+}
+pickNoUndef("b");
+pickNoUndef("zz");
+
+function pickNum(b: any): void {
+  const v = b as (number | 1 | 2);
+  console.log(v, v === 2, v === 1);
+}
+pickNum(2);
+pickNum(7);
+
+function pickNull(b: any): void {
+  const v = b as string | null | "a" | "b";
+  console.log(v, v === "b", v === null);
+}
+pickNull("b");
+pickNull(null);
+
+function pickBool(b: any): void {
+  const v = b as boolean | true | "x";
+  console.log(v, v === true, v === "x");
+}
+pickBool(true);
+pickBool(false);
+pickBool("x");
+
+function viaBool(t: boolean): void {
+  const v: boolean | true | "x" = t;
+  console.log(v, v === true, v === false);
+}
+viaBool(true);
+viaBool(false);
+
+function pickMixed(b: any): void {
+  const v = b as (string | number | "a" | 3);
+  console.log(v, v === "a", v === 3);
+}
+pickMixed("a");
+pickMixed(3);
+pickMixed(4);
+
+const t: (2 | string)[] = ["x", 2];
+const r: readonly (number | string)[] = t;
+for (const e of r) console.log(e, typeof e);
+
+function wrap<T>(x: T): T[] {
+  return [x];
+}
+const ws = wrap<string | "a">(s2);
+console.log(ws[0] === "a");
+
+async function later(x: string): Promise<boolean> {
+  const v: string | "a" | "b" = x;
+  return v === "b";
+}
+later(s).then((b) => console.log("async", b));
