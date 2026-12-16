@@ -1,7 +1,7 @@
 //! `Object.isFrozen(x)` (`crate::freezable`, #2623): `true` for a primitive, as in Node, and for
 //! a value of a type `Object.freeze` made of a literal (readonly fields); the value's frozen
-//! mark for an object type (`Intrinsic::IsFrozen`, which makes the types frozen values of reach
-//! it freezable); `false` for other values, which Velt can't freeze. `Object.isSealed` answers
+//! mark for an object type or an interface value's object (`Intrinsic::IsFrozen`, which makes
+//! the types frozen values of reach it freezable); `false` for other values, which Velt can't freeze. `Object.isSealed` answers
 //! the same, and `Object.isExtensible` the opposite: `Object.freeze` is the only way a Velt
 //! program seals an object or stops it being extended (`seal` and `preventExtensions` are not
 //! supported yet).
@@ -38,6 +38,9 @@ impl FnCx<'_, '_> {
         let answer = match () {
             _ if frozen_literal => Some(true),
             _ if object => None,
+            // An interface value: the mark of its object, when that object's type keeps one
+            // (a literal frozen as its interface value, `object_views::check_frozen`; #5060).
+            _ if matches!(self.cx.ty.kind(t), TyKind::Dyn(..)) => None,
             _ if self.cx.ty.opt_payload(t).is_some() || self.cx.union_members(t).is_some() => {
                 let shown = self.cx.display(t);
                 self.cx.error(
@@ -51,14 +54,7 @@ impl FnCx<'_, '_> {
                 );
                 return self.error_expr(span);
             }
-            _ => {
-                // An interface value: never frozen, unless the program freezes one, which
-                // `object_views::check_frozen` then refuses (it can't be told here).
-                if matches!(self.cx.ty.kind(t), TyKind::Dyn(..)) {
-                    self.cx.objects.is_frozen_types.push(t);
-                }
-                Some(!self.may_hold_object(t))
-            }
+            _ => Some(!self.may_hold_object(t)),
         };
         match answer {
             Some(b) => {
