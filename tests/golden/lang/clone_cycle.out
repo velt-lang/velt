@@ -3,4 +3,6 @@ two 1 3 true true
 array 2 true true true
 shared kid root
 subclass true true 7
+interface true true q
+interface self true true 4
 list 1 9 true

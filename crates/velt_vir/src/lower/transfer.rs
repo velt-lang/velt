@@ -101,9 +101,10 @@ impl Cx<'_> {
     /// itself through fields, elements, map entries and the fields of every subclass of a class it
     /// reaches? An explicit `clone()` of such a value copies it as a transfer does
     /// (`clone_keeping_identity`), so a cycle is copied as a cycle instead of recursing forever
-    /// (#508). Function, interface and `any` values are not followed: a value that may hold one
-    /// pays nothing for it (a scope per `clone()` cost a small object holding a function 29%), and
-    /// a cycle only through one is not kept (#508's follow-up).
+    /// (#508). An interface value is followed into each type that implements it, and `any`,
+    /// `unknown` and `object` may hold anything. Function values are not followed: a value that
+    /// may hold one pays nothing for it (a scope per `clone()` cost a small object holding a
+    /// function 29%), and a cycle only through a closure's captures is not kept (#5090).
     pub(super) fn may_cycle(&mut self, t: TyId) -> bool {
         self.may_cycle_in(t, &mut Vec::new(), &mut FxHashSet::default())
     }
@@ -117,7 +118,17 @@ impl Cx<'_> {
             return false;
         }
         let parts = match self.kind(t) {
-            TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => vec![],
+            TyKind::Dyn(d, _) if self.hir.function == Some(d) => vec![],
+            TyKind::Closure(_) | TyKind::FnPtr { .. } => vec![],
+            // `any`, `unknown` and `object` may hold any value.
+            _ if self.is_dynamic(t) => return true,
+            TyKind::Dyn(d, _) => {
+                let Some(imps) = self.implementor_tys(d) else {
+                    // A generic impl: what its implementor holds depends on its arguments.
+                    return true;
+                };
+                imps
+            }
             TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => {
                 let Some(subs) = self.subclass_tys(d) else {
                     // A generic subclass: what it holds depends on its arguments.
@@ -140,6 +151,20 @@ impl Cx<'_> {
             done.insert(t);
         }
         found
+    }
+
+    /// The types that implement interface `d`, or `None` when an impl is generic.
+    fn implementor_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+        let impls = self.impls_of(d);
+        let mut tys = vec![];
+        for &i in impls.iter() {
+            let imp = &self.hir.impls[i as usize];
+            if imp.generics != 0 {
+                return None;
+            }
+            tys.push(imp.ty);
+        }
+        Some(tys)
     }
 
     /// The types of the classes that extend class `d` directly, or `None` when one is generic.

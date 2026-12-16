@@ -506,11 +506,14 @@ map: lowering copies it as a transfer does (`clone_keeping_identity`), so an obj
 copied once and a cycle stays a cycle. Whether a type may (`Cx::may_cycle`,
 crates/velt_vir/src/lower/transfer.rs) is decided from its type alone, before the cycle-capable set
 exists: its fields, elements, map entries and the fields of every subclass of a class it reaches
-lead back to it (a generic subclass counts as one that may). Function, interface and `any` values
-are not followed, so a small value holding a function is cloned without a map, at no cost; a cycle
-only through such a value is not kept and still recurses (a follow-up of #508). A copy of a `Map`
-or `Set` keyed by objects hashes its keys again (glue/clone.rs `map_copy_rehash`), since the
-copies of its keys are other objects. Mapping `weak` fields as transfers do is still to come: a
+lead back to it (a generic subclass counts as one that may), an interface value leads to each type
+that implements it (a generic implementation counts as one that may), and `any`, `unknown` and
+`object` may hold anything. Function values are not followed, so a small value holding a function
+is cloned without a map, at no cost; a cycle only through a closure's captures is not kept (#5090).
+A copy of a `Map` or `Set` keyed by objects hashes its keys again (glue/clone.rs
+`map_copy_rehash`, std/lang/map/table.velt `mapRehash`), since the copies of its keys are other
+objects; so does one moved to another thread (glue/transfer.rs `obj_transfer_body`), which keeps
+its own slots but may be given copies of its keys. Mapping `weak` fields as transfers do is still to come: a
 `clone()` that reaches one is refused or panics.
 
 ### Runtime cost

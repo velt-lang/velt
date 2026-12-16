@@ -339,8 +339,10 @@ impl FnLower<'_, '_> {
     /// A copy of std's `Map` (and so of a `Set`, which keeps one) whose keys may hash by identity:
     /// its slot words still hold the hashes of the original's keys, and its keys are copies at
     /// other addresses, so they are hashed again (`Map.rehashCopied`). Without it, a cloned set of
-    /// objects, or one a task was given, did not find its own elements.
-    fn map_copy_rehash(&mut self, new: Operand, ty: TyId) {
+    /// objects, or one a task was given, did not find its own elements. A map moved to another
+    /// thread keeps its own slots but may get copies of its keys (glue/transfer.rs
+    /// `obj_transfer_body`), so it is hashed again too.
+    pub(super) fn map_copy_rehash(&mut self, new: Operand, ty: TyId) {
         const MAP: &str = velt_common::std_item!(prelude_map, "Map");
         let TyKind::Adt(d, args) = self.cx.kind(ty) else {
             return;

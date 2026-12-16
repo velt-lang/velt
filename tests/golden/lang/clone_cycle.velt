@@ -16,6 +16,32 @@ class T {
   }
 }
 
+interface Linked {
+  name(): string;
+}
+class P implements Linked {
+  q: Q | null = null;
+  name(): string {
+    return "p";
+  }
+}
+class Q implements Linked {
+  p: Linked | null = null;
+  name(): string {
+    return "q";
+  }
+}
+
+interface L {
+  tag(): number;
+}
+class Ring implements L {
+  l: L | null = null;
+  tag(): number {
+    return 4;
+  }
+}
+
 class Base {
   peer: Base | null = null;
 }
@@ -71,6 +97,26 @@ function throughSubclass() {
   c.peer = null;
 }
 
+// The way back is through interface values: followed into the classes that implement them.
+function throughInterface() {
+  const p = new P();
+  const q = new Q();
+  p.q = q;
+  q.p = p;
+  const holder: { l: Linked } = { l: p };
+  const hc = holder.clone();
+  const pc = hc.l as P;
+  console.log("interface", pc !== p, (pc.q!.p as P) === pc, pc.q!.name());
+  q.p = null;
+  pc.q!.p = null;
+  const r = new Ring();
+  r.l = r;
+  const rc = r.clone();
+  console.log("interface self", rc.l === rc, rc !== r, rc.tag());
+  r.l = null;
+  rc.l = null;
+}
+
 function acyclic() {
   const a = new G();
   const c = new G();
@@ -84,4 +130,5 @@ selfCycle();
 twoNodes();
 throughArray();
 throughSubclass();
+throughInterface();
 acyclic();
