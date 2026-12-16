@@ -92,8 +92,11 @@ async function claimed(): Promise<number> {
   const p = one(later());
   await sleep(1);
   const q = p;
-  void spawn(take(q));
-  return await p;
+  const taker = spawn(take(q));
+  const v = await p;
+  // The copy's task took its share too: `main` prints the sum once these tasks are done.
+  await taker;
+  return v;
 }
 
 async function giver(q: Promise<number>): Promise<number> {
@@ -137,19 +140,20 @@ async function timerFirst(): Promise<number> {
 }
 
 async function main(): Promise<void> {
+  const settled: Promise<number>[] = [];
   for (let i = 0; i < 5; i++) {
     void spawn(awaits());
     void spawn(twoKept());
     void spawn(nested());
     void spawn(lateWait());
     void spawn(holds());
-    void spawn(claimed());
+    settled.push(spawn(claimed()));
     void spawn(viaGiver());
     void spawn(listLate());
     void spawn(timerFirst());
   }
-  // timing: main waits until every task got as far as it can.
-  await sleep(200);
+  // The tasks that wait for good are found parked for ever once `main` returns.
+  await Promise.all(settled);
   console.log("got", got);
 }
 

@@ -84,8 +84,10 @@ async function claimed() {
   const p = one(later());
   await sleep(1);
   const q = p;
-  void (take(q));
-  return await p;
+  const taker = take(q);
+  const v = await p;
+  await taker;
+  return v;
 }
 
 async function giver(q) {
@@ -119,19 +121,19 @@ async function timerFirst() {
   return await p;
 }
 async function main() {
+  const settled = [];
   for (let i = 0; i < 5; i++) {
     void (awaits());
     void (twoKept());
     void (nested());
     void (lateWait());
     void (holds());
-    void (claimed());
+    settled.push(claimed());
     void (viaGiver());
     void (listLate());
     void (timerFirst());
   }
-  // timing: main waits until every task got as far as it can.
-  await sleep(200);
+  await Promise.all(settled);
   console.log("got", got);
 }
 
