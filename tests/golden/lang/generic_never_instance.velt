@@ -55,3 +55,19 @@ async function later<A extends unknown[]>(
   return k[0].k;
 }
 console.log(await later(() => undefined));
+
+// A method and a field of a class bound, through the value narrowed to `never`.
+class Base {
+  n = 1;
+  get(): number {
+    return this.n;
+  }
+}
+function call<T extends Base>(x: T | undefined): number {
+  if (x !== undefined) {
+    return x.get() + x.n;
+  }
+  return -1;
+}
+console.log(call<never>(undefined));
+console.log(call(new Base()));

@@ -67,8 +67,17 @@ impl FnCx<'_, '_> {
         // (`() => false`): no candidate reached it. It is `never`, as for a member itself above:
         // the member holds nothing then (`[Ref<never, never>, ...never]` is `never`, as in
         // TypeScript), where the constraint TypeScript infers (`A = KeyTuple`) would make a
-        // tuple with an array rest, which is not supported yet (#943).
+        // tuple with an array rest, which is not supported yet (#943). Only where the result
+        // doesn't have it: `never` there would let any use of the result through (`R |
+        // undefined` would be `undefined`). An unconstrained one in the result is `unknown`, as
+        // TypeScript infers it; a constrained one stays unknown ("cannot infer").
         let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
+        let mut in_result = vec![];
+        crate::types::collect_params(&self.cx.ty, c.ret, &mut in_result);
+        let unknown = self
+            .cx
+            .any
+            .map(|d| self.cx.ty.intern(TyKind::Dyn(d.unknown, vec![])));
         for (k, slot) in slots.iter_mut().enumerate() {
             if slot.is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
                 continue;
@@ -83,9 +92,15 @@ impl FnCx<'_, '_> {
                     }
                 }
             }
-            if inside {
-                *slot = Some(self.cx.ty.never);
+            if !inside {
+                continue;
             }
+            let constrained = c.constraints.get(k).copied().flatten().is_some();
+            *slot = match in_result.contains(&(k as u32)) {
+                false => Some(self.cx.ty.never),
+                true if !constrained => unknown,
+                true => None,
+            };
         }
         // An overload signature calling its implementation: a type parameter of the
         // implementation that the signature's parameters leave open is `void` (TypeScript
@@ -164,6 +179,8 @@ impl FnCx<'_, '_> {
             at += 1;
         }
         fix.sort_unstable();
+        let mut in_result = vec![];
+        crate::types::collect_params(&self.cx.ty, c.ret, &mut in_result);
         for k in fix {
             let k = k as usize;
             if k >= known.len() || known[k].is_some() || open.keep.contains(&(k as u32)) {
@@ -174,8 +191,11 @@ impl FnCx<'_, '_> {
             };
             // The spread part of a tuple (`t: [string, ...A] | null` given `null`): its
             // constraint is an array (`unknown[]`), which would make a tuple with an array rest
-            // (#943). Nothing fixed it, so the tuple holds nothing: `never`, as in `default_slots`.
+            // (#943). Nothing fixed it, so the tuple holds nothing: `never`, as in `default_slots`,
+            // and only where the result doesn't have it (`tail(null).push(3)` of an `A` result
+            // would push into a `never`).
             if bare
+                && !in_result.contains(&(k as u32))
                 && self.rest_part_slot(pty, k as u32)
                 && !matches!(self.cx.ty.kind(t), TyKind::Tuple(_))
             {

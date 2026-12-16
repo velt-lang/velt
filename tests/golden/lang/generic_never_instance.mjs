@@ -47,3 +47,20 @@ async function later(key) {
   return k[0].k;
 }
 console.log(await later(() => undefined));
+
+class Base {
+  constructor() {
+    this.n = 1;
+  }
+  get() {
+    return this.n;
+  }
+}
+function call(x) {
+  if (x !== undefined) {
+    return x.get() + x.n;
+  }
+  return -1;
+}
+console.log(call(undefined));
+console.log(call(new Base()));

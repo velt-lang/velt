@@ -1,9 +1,10 @@
 //! A read or a write through a value of type `never`: a field or an element of it, or a method
-//! of a type parameter it instantiates (`k[0]` where `k` narrowed to `never`, `x.a` or `x.a =
-//! 1` in a body of `f<never>`). Such a value has no layout to read from or write to. The code is reached only when a value
-//! the types rule out comes there anyway (TypeScript lets one hold a value at run time, see
-//! never_operand.rs): the base is evaluated for its effects, the program stops with a
-//! `TypeError`, and the position after it is dead.
+//! called on it (of a type parameter's bound, an interface or a class: `k[0]` where `k` narrowed
+//! to `never`, `x.a`, `x.a = 1` or `x.get()` in a body of `f<never>`). Such a value has no
+//! layout to read from or write to. Only a value the types rule out reaches this code (one from
+//! `any`, which a conversion to `T | null` at `T = never` takes as TypeScript's erased one does).
+//! The base is evaluated for its effects, the program stops with a `TypeError`, and the
+//! position after it is dead, as a read of a `never` local does (`local_expr`).
 
 use super::FnLower;
 use crate::vir::{Operand, Terminator};
@@ -19,9 +20,17 @@ impl FnLower<'_, '_> {
             E::Field { base, .. } => (&**base, vec![]),
             E::Index { base, index, .. } => (&**base, vec![&**index]),
             E::Call {
-                callee: Callee::ParamMethod { .. },
+                callee: Callee::ParamMethod { .. } | Callee::Virtual { .. },
                 args,
             } => (args.first()?, vec![]),
+            // A method of a class bound (`x.get()` for `T extends Base`): its receiver. A plain
+            // function given a `never` (`assertNever(x)`) is called as it is.
+            E::Call {
+                callee: Callee::Def(d, _),
+                args,
+            } if matches!(self.cx.hir.def(*d), hir::Def::Fn(f) if f.self_ty.is_some()) => {
+                (args.first()?, vec![])
+            }
             E::Assign { place, value } => match &place.kind {
                 E::Field { base, .. } => (&**base, vec![&**value]),
                 E::Index { base, index, .. } => (&**base, vec![&**index, &**value]),
@@ -35,6 +44,12 @@ impl FnLower<'_, '_> {
             },
             _ => return None,
         };
+        // A receiver converted to its bound (`x` of a `T extends Base` as the `Base` its method
+        // takes): the value converted.
+        let mut base = base;
+        while let E::Upcast(x) | E::ToDyn { expr: x, .. } = &base.kind {
+            base = x;
+        }
         let t = self.sub(base.ty);
         if !self.cx.is_never(t) {
             return None;

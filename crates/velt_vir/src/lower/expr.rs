@@ -294,10 +294,13 @@ impl FnLower<'_, '_> {
     fn local_expr(&mut self, id: LocalId, mode: UseMode) -> Operand {
         if self.info[id.0 as usize].vir.is_none() {
             // A `never` local (a callback's parameter for the reason of a promise that never
-            // rejects, #3924): no value reaches it, so code reading one is unreachable, also
-            // where sema typed the read as what it is converted to (`e as Error`).
+            // rejects, #3924): no value the types allow reaches it, also where sema typed the
+            // read as what it is converted to (`e as Error`). One from `any` may (`T | null` at
+            // `T = never` holding an object, whose truthiness reads it): it stops, as a read
+            // through one does (never_receiver.rs).
             let ty = self.info[id.0 as usize].ty;
             if matches!(self.cx.kind(ty), velt_sema::hir::TyKind::Never) {
+                self.panic_msg("TypeError: a value of type `never` was read");
                 self.terminate(vir::Terminator::Unreachable);
             }
             return unit();
