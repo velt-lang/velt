@@ -6,7 +6,10 @@ use velt_sema::hir::{self, TyId, TyKind};
 use super::any::{TAG_NUMBER, TAG_STRING};
 use super::any_member::{NullKey, ST_OK};
 use super::any_proxy::ProxyKey;
-use super::any_set::{SLOT_SET, SLOT_SET_INDEX, ST_FROZEN, ST_MISSING};
+use super::any_set::{
+    SLOT_SET, SLOT_SET_INDEX, ST_FN_GETTER_ONLY, ST_FN_READ_ONLY, ST_FN_REDEFINE, ST_FROZEN,
+    ST_MISSING,
+};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -180,6 +183,10 @@ impl FnLower<'_, '_> {
             self.frozen_key_fault(k);
             self.switch_to(rest);
         }
+        // A function's property `Object.defineProperty` made refused the write (any_fn_props.rs).
+        if let (Some(k), true) = (k, self.added_props()) {
+            self.fn_prop_refused(&st, k);
+        }
         let missing = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, st, cint(ST_MISSING, Ty::U8)),
@@ -207,6 +214,37 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Unreachable);
         self.switch_to(good);
         self.proxy_join(done);
+    }
+
+    /// Node's `TypeError` for status `st` of a write of key `k` (a string's address) when it is one
+    /// of a function's property that refused it (`ST_FN_READ_ONLY` and the two after it); on in
+    /// a new block otherwise. Node's messages name the function by its source text, which Velt
+    /// doesn't keep: these say `function`.
+    fn fn_prop_refused(&mut self, st: &Operand, k: &Operand) {
+        let refusals = [
+            (
+                ST_FN_READ_ONLY,
+                "Cannot assign to read only property '",
+                "' of function",
+            ),
+            (
+                ST_FN_GETTER_ONLY,
+                "Cannot set property ",
+                " of function which has only a getter",
+            ),
+            (ST_FN_REDEFINE, "Cannot redefine property: ", ""),
+        ];
+        for (status, before, after) in refusals {
+            let is = self.rvalue_temp(
+                Ty::Bool,
+                Rvalue::Binary(BinOp::Eq, st.clone(), cint(status, Ty::U8)),
+            );
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(is, yes, no);
+            self.switch_to(yes);
+            self.type_error_key_fault(before, k, after);
+            self.switch_to(no);
+        }
     }
 
     /// Is `t` TypeScript's `object` (issue #926)?
