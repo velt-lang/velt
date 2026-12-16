@@ -1,0 +1,17 @@
+// `Object.assign(t, s)` in a generic function used for its effect on the target (review of #5024):
+// Node adds `s`'s fields to `t` itself, while Velt's result would be a new object, so the call
+// keeps the "not supported yet" error where its value isn't used as a type
+// (lang/object_assign_generic_callable). Node prints `{"a":1,"b":2}` both times.
+function addTo<T extends object, S extends object>(t: T, s: S): void {
+  Object.assign(t, s);
+}
+
+function addBack<T extends object, S extends object>(t: T, s: S): T {
+  Object.assign(t, s);
+  return t;
+}
+
+const o = { a: 1 };
+addTo(o, { b: 2 });
+console.log(JSON.stringify(o));
+console.log(JSON.stringify(addBack({ a: 1 }, { b: 2 })));

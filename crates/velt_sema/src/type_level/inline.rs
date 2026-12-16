@@ -118,6 +118,17 @@ impl Ctx<'_> {
         found
     }
 
+    /// Does `t` hold a type that other types decide (a `TyKind::Op` other than an error-set
+    /// variable, which no type argument fixes)? A check with error-set variables orders a call's
+    /// arguments by it as one without them does (`arg_order`).
+    pub(crate) fn mentions_deferred(&self, t: TyId) -> bool {
+        let mut found = false;
+        self.ty.visit(t, &mut |k| {
+            found |= matches!(k, TyKind::Op(op, _) if !matches!(op, TyOp::ErrSite(_)))
+        });
+        found
+    }
+
     /// Can a form written in `env` be deferred: in a generic definition, outside an alias and
     /// any form being evaluated?
     pub(crate) fn inline_deferrable(&self, env: &TyEnv) -> bool {

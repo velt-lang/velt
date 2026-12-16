@@ -20,6 +20,7 @@ mod adapters;
 mod address_thunk;
 mod adt;
 mod any;
+mod any_added_props;
 mod any_args;
 mod any_array_proto;
 mod any_await;
@@ -235,6 +236,7 @@ mod track_caller;
 mod transfer;
 mod transfer_map;
 mod truthy;
+mod tuple_rest_union;
 mod tuple_view;
 mod type_kinds;
 #[cfg(test)]

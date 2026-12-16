@@ -1,0 +1,30 @@
+// An object with a property `Object.defineProperty` added, captured by a task on another worker
+// while this task still refers to it (#2554): the task would get a copy, which would not have the
+// property (Node's task shares the one object), so the transfer stops the program.
+import { workerCount } from "velt/task";
+
+class Box {
+  n = 1;
+}
+
+async function main() {
+  const plain = new Box();
+  const w = 1 % workerCount();
+  // Without added properties the copy is the object's.
+  const seen = await spawn(
+    async () => {
+      return plain.n;
+    },
+    { worker: w },
+  );
+  console.log("plain", seen);
+  const b = new Box();
+  Object.defineProperty(b as object, "tag", { value: "t1" });
+  const got = await spawn(
+    async () => {
+      return `${(b as any).tag} ${b.n}`;
+    },
+    { worker: w },
+  );
+  console.log(got, b.n);
+}

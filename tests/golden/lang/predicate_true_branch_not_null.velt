@@ -1,0 +1,70 @@
+// A type predicate whose type is an object type no member of the union is: where the call is
+// `true` the value is no `null` or `undefined`, also when the predicate rules no member out
+// (each member has the fields it requires), as TypeScript narrows it.
+type A = { kind: string; a: number };
+type B = { kind: string; b: number };
+type Tagged = { kind: string; tag?: string };
+
+function isTagged(v: A | B | null): v is Tagged {
+  return v !== null && typeof v.kind === "string";
+}
+
+function kindOf(x: A | B | null): string {
+  if (!isTagged(x)) {
+    return "null";
+  }
+  return x.kind;
+}
+
+function kindIf(x: A | B | undefined): string {
+  if (isTagged2(x)) {
+    return x.kind + "!";
+  }
+  return "none";
+}
+
+function isTagged2(v: A | B | undefined): v is Tagged {
+  return v !== undefined;
+}
+
+class Box {
+  kind = "box";
+}
+
+function isKinded(v: Box | A | null): v is { kind: string } {
+  return v !== null;
+}
+
+function boxKind(x: Box | A | null): string {
+  if (isKinded(x)) {
+    return x.kind;
+  }
+  return "null";
+}
+
+// Members the predicate type covers and one it doesn't: the `false` branch is the uncovered
+// member or `null`, the `true` branch an object.
+type K = { kind: string };
+type N = { kind: number; n: number };
+
+function isKindTagged(v: unknown): v is Tagged {
+  return typeof v === "object" && v !== null && typeof (v as any).kind === "string";
+}
+
+function describe(x: K | N | null): string {
+  if (!isKindTagged(x)) {
+    return x === null ? "null" : "N " + x.n;
+  }
+  return "K " + x.kind;
+}
+
+function main() {
+  console.log(describe({ kind: "k" }), describe({ kind: 1, n: 2 }), describe(null));
+  const a: A = { kind: "A", a: 1 };
+  const b: B = { kind: "k", b: 2 };
+  console.log(kindOf(a), kindOf(b), kindOf(null));
+  console.log(kindIf(a), kindIf(undefined));
+  console.log(boxKind(new Box()), boxKind(a), boxKind(null));
+}
+
+main();

@@ -25,10 +25,6 @@ use std::sync::Mutex;
 /// first diagnostic message that differs (nothing that depends on the OS).
 const KNOWN: &[(&str, Kind)] = &[
     (
-        "golden/lang/any_fn_members.velt",
-        Kind::Vir("_V4read_T16bool_20_7c_20f64"),
-    ),
-    (
         "golden/lang/ctor_value_identity.velt",
         Kind::Vir(" new (f64) => A }"),
     ),
@@ -93,10 +89,6 @@ const KNOWN: &[(&str, Kind)] = &[
     (
         "golden/lang/fewer_param_hiding_generic_cast.velt",
         Kind::Vir("_V4read_T3f64"),
-    ),
-    (
-        "golden/lang/generator_default_throws_typed_value.velt",
-        Kind::Builds(true),
     ),
     (
         "golden/lang/generator_default_typed_value.velt",
@@ -190,7 +182,7 @@ fn programs(dir: &Path, all: bool, out: &mut Vec<PathBuf>) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if p.is_dir() {
             programs(&p, all, out);
-        } else if name.ends_with(".velt") && !name.starts_with('_') {
+        } else if name.ends_with(".velt") && !name.starts_with('_') && name != "package.velt" {
             let src = std::fs::read_to_string(&p).unwrap_or_default();
             if all || src.contains("Promise") || src.contains("async") || reports(&p, &name) {
                 out.push(p);

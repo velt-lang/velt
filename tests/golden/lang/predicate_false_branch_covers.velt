@@ -1,0 +1,55 @@
+// A type predicate whose type is no member of the tested union (sigx's `isServerFnDataRef(keyArg)`
+// on `string | (() => KeyValue) | ServerFnDataRef<[], unknown>`, #379): where it is `false`, the
+// members every value of which its type holds are out, as TypeScript narrows. `Ref<[], unknown>`
+// is a `Ref` (`Ref<KeyTuple, unknown>`: a function taking no arguments fits one taking any), and
+// `Box` is a `{ kind: string }`, so the `else` side has the other members only.
+type KeyTuple = readonly (string | number)[];
+
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R;
+  __key: string;
+}
+
+function isRef(v: unknown): v is Ref {
+  return typeof v === "function" && "__key" in (v as object);
+}
+
+function describe(x: string | (() => number) | Ref<[], unknown>): string {
+  if (isRef(x)) {
+    return "ref " + x.__key;
+  }
+  if (typeof x === "string") {
+    return "str " + x;
+  }
+  return "fn " + x();
+}
+
+function run(x: (() => number) | Ref<[], unknown> | null): string {
+  if (isRef(x)) {
+    return "ref " + String(x());
+  }
+  return x === null ? "none" : "fn " + x();
+}
+
+type Box = { kind: string; size: number };
+
+function isKinded(v: unknown): v is { kind: string } {
+  return typeof v === "object" && v !== null && "kind" in v;
+}
+
+function measure(v: Box | number[]): number {
+  if (isKinded(v)) {
+    return v.kind.length;
+  }
+  return v.length;
+}
+
+function main() {
+  const r = (() => 1) as Ref<[], unknown>;
+  r.__key = "k";
+  console.log(describe(r), describe("s"), describe(() => 2));
+  console.log(run(r), run(() => 3), run(null));
+  console.log(measure({ kind: "crate", size: 2 }), measure([1, 2, 3]));
+}
+
+main();

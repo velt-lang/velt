@@ -34,6 +34,11 @@
 //! checked at run time, as every cast in a program with proxies (where a value may be a view of
 //! an object with more members).
 //!
+//! A member the value's type lacks whose name the program adds to objects with
+//! `Object.defineProperty` (`Program::added_keys`, #2554) may be there as such a property: in a
+//! program with member slots it counts as optional, and the run-time conversion reads it from
+//! std's table (any_added_props.rs).
+//!
 //! This is found while lowering an instantiation, so `velt check`, which stops before lowering,
 //! doesn't report it; `velt build` and `velt run` do.
 
@@ -213,10 +218,16 @@ impl FnLower<'_, '_> {
         }
         // The target's members (not the hidden `#call` / `#new` ones, which a function's own
         // conversion checks) the value's type lacks, and whether each is optional.
+        // A key the program adds with `Object.defineProperty` may be there, as an optional
+        // member may: the run-time conversion, through the member slots, reads it from std's
+        // table of added properties (any_added_props.rs).
+        let added = |n: &String| {
+            self.cx.hir.dyn_members.is_some() && self.cx.hir.added_keys.binary_search(n).is_ok()
+        };
         let missing: Vec<(String, bool)> = (t.fields.iter())
             .filter(|m| !m.name.starts_with('#'))
             .filter(|m| !f.fields.iter().any(|g| g.name == m.name))
-            .map(|m| (m.name.clone(), m.optional || m.cell))
+            .map(|m| (m.name.clone(), m.optional || m.cell || added(&m.name)))
             .collect();
         if missing.is_empty() {
             return CastLack::Runtime;

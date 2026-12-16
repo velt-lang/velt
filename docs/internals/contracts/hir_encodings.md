@@ -1395,11 +1395,15 @@ instantiation the program reaches. A missing entry is an `ICE:`.
 `TyOp::TupleRest(k)` is a tuple type with a spread of a type parameter (`[X, ...A, Y]`, #943): its
 arguments are the elements in written order, argument `k` the spread part. Sema reduces it per
 instantiation to the tuple with the part's elements in its place (`A = [P, Q]` gives
-`[X, P, Q, Y]`; a union part is an error, so the result is always one tuple), and lowering replaces it through
-`Program::type_ops` like every `Op`. In a generic body a value of the type is read with `Field` at
-an index before the spread, which is the same in every instantiation, and its `length` through an
-`any` (`Intrinsic::AnyTo`); nothing else reads it there (sema refuses iteration, spreads, array
-methods, destructuring and an array type expected, #943). A part that is itself a tuple or a
+`[X, P, Q, Y]`; a union part distributes, as in TypeScript: `A = [P] | [P, Q]` gives the union
+`[X, P, Y] | [X, P, Q, Y]`), and lowering replaces it through `Program::type_ops` like every `Op`.
+In a generic body a value of the type is read and written with `Field` at an index before the
+spread, which is the same in every instantiation, and its `length` read through an `any`
+(`Intrinsic::AnyTo`). At a union instantiation lowering reaches the field through the member the
+value holds (a switch over the members copies the field out for a read, or sets a pointer to it
+for a write, velt_vir lower/tuple_rest_union.rs), and the `any` holds that member. Nothing else
+reads it there (sema refuses iteration, spreads, array methods, destructuring and an array type
+expected, #943). A part that is itself a tuple or a
 `TupleRest` is flattened when sema makes the type (`[X, ...[P, ...B]]` is `[X, P, ...B]`), so
 lowering never sees one `TupleRest` inside another as its part.
 
@@ -1435,6 +1439,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type instead of an `Upcast` around it, with the requirement `TyOp::Convert` (reduced to the
   target when the spread's fields are the target's, each of its type or that type with
   `undefined`): lowering builds the target type from the parts.
+- `Object.assign(x, ...sources)` with `x` of a type known only per instantiation (#379, owner
+  decision q374) is the same `Intrinsic::SpreadObject` over `x` and the sources, whose type is
+  `TyOp::Assign` over the parts' types (additive). Sema reduces it as `TyOp::Spread` but keeps
+  the first part's function (`#call`) first when that part is a callable object, so the result is
+  a callable object; lowering finds `#call` in that part by name like any other field.
+  JavaScript writes the sources' fields into `x` itself: here the result is a new object, so the
+  reduction records the copy of `x` with `crate::object_copies` (which also refuses a dynamic
+  conversion of a value that may be `x`, since the copy has fields `x` lacks), and a source field
+  `x` has is an error at that instantiation.
 - A value of a generic body used as another type of that body, where TypeScript accepts it and
   the fields are known only per instantiation (`s: T & { tag }` as `T` or as `{ tag }`, `{ ...t }`
   as `T`, `{ ...t, tag }` as `T & { tag }`), is an `Upcast` of it: the same value. Sema records

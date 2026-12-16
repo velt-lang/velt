@@ -1,1 +1,1 @@
-object_freeze_view_record_captured.velt:17:10: error: `Object.freeze` of a `Cell`, in a program that assigns a field whose name it knows only at run time, is not supported yet
+object_freeze_view_record_captured.velt:19:10: error: `Object.freeze` of a `Cell`, in a program that assigns a field whose name it knows only at run time, is not supported yet
