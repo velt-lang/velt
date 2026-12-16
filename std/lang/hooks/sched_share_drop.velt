@@ -141,17 +141,25 @@ export function release(h: usize, f: usize): void {
  * node's `N_HUB` (`HUB_HERE`), as with an original out before #4153: the list it left was the
  * other way (`sweep`, `checkHub`, `unlisted`), and nothing lists the node again, since that takes
  * a holder's wait (a role) or `relist`, which `dropped` calls only while roles are left.
- * While the node is listed (unfinished) the original's proxy holds a role, which A gives up on its
- * own thread after B1, so the last role is released here on A and the node leaves the list (a role
- * in module state, released off A's thread, is never the last then). Were it left listed (`leave`
- * off A's thread), the counters' check stops the program: B must not free it.
+ * The last role may also go off A's thread, between B1 and B2: A gives the original's proxy up
+ * after B1 while a copy in module state is left, and another task drops that copy before B2 (a
+ * release off the hub's task is only allowed through module state, so A and that task both use
+ * it and each holds the module lock through its polls and its park). Then `leave` keeps the node
+ * on A's list, and B2 may free the hub and drop the node on B:
+ * - with the block counters on, the node is linked, and `leave` takes it off A's list there,
+ *   under the module lock that A's park reads its list under too (sched_node_lost.velt
+ *   `unlistAway`), so B never meets a linked node;
+ * - without them, A's list is a count and the node's flag, with no link to follow, and A reads no
+ *   hub of a listed node at its park: B's `free` clears `HUB_HERE` before its `nodeDrop` hands
+ *   the node back to A, whose `giveUp` takes it off the count, its hub no longer read.
+ * The counters' check below stops the program if a node is ever left linked here.
  */
 @noInline
 function origStillOut(h: usize): void {
   ls.handedOver(h);
   const fl = m.load32(m.ld(h + sh.H_NODE) + nd.N_FLAGS);
-  if (wk.counting() && (fl & (lt.LISTED | nd.FINISHED)) === lt.LISTED) {
-    panic("ICE: a shared promise's last role went with its node listed and its original out");
+  if (wk.counting() && (fl & (lt.NLINKED | nd.FINISHED)) === lt.NLINKED) {
+    panic("ICE: a shared promise's last role went with its node linked and its original out");
   }
 }
 
