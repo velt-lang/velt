@@ -4,14 +4,15 @@
 //! `body::expr::added_props`) keys its entries by objects, so a function there would stop the
 //! program at run time. Such a call is refused at compile time, as one on any dynamic value was
 //! before the table: at each instantiation that makes the value a function, and for a value
-//! already dynamic where the program holds a function as one other than as a descriptor's
-//! `value`.
+//! already dynamic where a function may be read out of what the program holds as one (itself,
+//! a field, an element, a descriptor's `value`).
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
+use crate::object_copies::holds_by;
 
 /// Refuses each `Object.defineProperty` of a dynamic value that may be a function (module docs).
 pub(crate) fn check(cx: &mut Ctx) {
@@ -26,14 +27,15 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut reported: FxHashSet<Span> = FxHashSet::default();
     for (t, span) in values {
         let fn_value = match dynamic(cx, t) {
-            // What a dynamic value holds is any value the program converts to one, but for the
-            // descriptors' values (`{ value: () => … }`), which go to std's table, not to the
-            // program's dynamic values.
+            // What a dynamic value holds is any value the program converts to one, and what
+            // those hold (a field, an element, …), which a read through `any` gives back; also
+            // the descriptors' values, which a read of their keys gives back.
             true => *held_fn.get_or_insert_with(|| {
-                let held = crate::any_iface_sites::held_types(cx);
-                (held.into_iter())
-                    .filter(|h| !given.contains(h))
-                    .any(|h| may_be_function(cx, h, 0))
+                let mut held = crate::any_iface_sites::held_types(cx);
+                held.extend(given.iter().copied());
+                let mut seen = FxHashSet::default();
+                let is = &mut |cx: &mut Ctx, x: TyId| may_be_function(cx, x, 0);
+                (held.into_iter()).any(|h| holds_by(cx, h, is, &mut seen))
             }),
             false => may_be_function(cx, t, 0),
         };

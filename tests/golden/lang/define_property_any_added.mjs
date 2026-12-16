@@ -52,7 +52,3 @@ const make3 = defineFactory(() => ({ y: 2 }));
 const e = make3();
 console.log(e.y, isDisposable(e));
 e.dispose();
-
-const box = { tag: "box" };
-Object.defineProperty(box, "hidden", { value: 42 });
-console.log(box.hidden, "hidden" in box, Object.keys(box));

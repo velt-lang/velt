@@ -1,0 +1,4 @@
+define_property_any_function_nested.velt:6:25: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
+define_property_any_function_nested.velt:12:23: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
+define_property_any_function_nested.velt:16:23: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
+define_property_any_function_nested.velt:23:23: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)

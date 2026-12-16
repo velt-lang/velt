@@ -2,8 +2,7 @@
 // added properties keys its entries by objects, so such a call is refused at compile time: in a
 // generic function at an instantiation that makes the value a function (sigx's `attach` of a
 // function result), of a function cast to `object`, and of an `any` where the program holds a
-// function as one. The descriptor's own function value doesn't count, and `attach` of an object
-// stays accepted.
+// function as one. `attach` of an object stays accepted.
 function attach<R>(result: R, dispose: () => void): R {
   Object.defineProperty(result as object, "dispose", {
     value: dispose,

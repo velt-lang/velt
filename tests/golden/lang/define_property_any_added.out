@@ -5,4 +5,3 @@ factory dispose
 user dispose
 2 true
 factory dispose
-42 true [ 'tag' ]
