@@ -216,6 +216,16 @@ impl<'a> Parser<'a> {
         let is_async = self.eat_kw(Kw::Async);
         self.c_async |= is_async;
         let mut sig = self.parse_fn_sig(lo, is_async)?;
+        if is_async {
+            for p in &sig.params {
+                if let Some(k) = crate::CALL_HOLDS
+                    .iter()
+                    .position(|h| crate::call_hold(&p.ty).is_some_and(|c| c.ty == h.ty))
+                {
+                    self.c_async_holds |= 1 << k;
+                }
+            }
+        }
         sig.c = Some(c);
         if sig.is_generator {
             self.error("a C function cannot be a generator", sig.name.span);

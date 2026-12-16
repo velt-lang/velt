@@ -1,0 +1,43 @@
+// check: no leaks
+// A module constant that is a tuple of primitives is one tuple, as Node evaluates it once (#5033):
+// a write through a variable bound to it, a field holding it or a parameter it was passed to is
+// seen through the constant and through a function returning it. A tuple constant that is only
+// read stays a value evaluated where it is used. Also through a namespace import (`ns.K`, `ns.K!`).
+import * as lib from "./_tuple_module_const_lib.velt";
+
+const nn: [number, number] = [1, 2];
+const tt: [string, boolean] = ["a", true];
+const ro: readonly [number, number] = [3, 4];
+
+function get(): [number, number] {
+  return nn;
+}
+
+function setFirst(t: [number, number], v: number): void {
+  t[0] = v;
+}
+
+const c = nn;
+c[0] = 9;
+console.log(nn[0], get()[0]);
+
+const o = { p: nn };
+o.p[1] = 5;
+console.log(nn[1], get()[1], c[1]);
+
+setFirst(nn, 8);
+console.log(nn[0], o.p[0], c[0]);
+
+const t2 = tt;
+t2[1] = false;
+console.log(tt[0], tt[1]);
+
+const back = get();
+back[1] = 6;
+console.log(nn.join(","), back.length, ro[0] + ro[1]);
+
+const v = lib.pair;
+v[0] = 9;
+const w = lib.pair!;
+w[1] = 7;
+console.log(lib.pair.join(","));

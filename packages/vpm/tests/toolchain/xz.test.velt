@@ -1,0 +1,244 @@
+// The xz decoder, on files the `xz` tool made, and on the same files cut, damaged and made hostile.
+
+import { deflateRaw } from "velt/compress";
+import { hexDecode, hexEncode, utf8Encode } from "velt/encoding";
+import { describe, expect, it } from "velt/test";
+import { Crc32 } from "../../src/extract/crc32";
+import { CRC32, CRC64, Crc } from "../../src/toolchain/xz/crc";
+import { Sha256Pieces } from "../../src/toolchain/xz/sha256_pieces";
+import { Window } from "../../src/toolchain/xz/window";
+import { XzDecoder } from "../../src/toolchain/xz/xz_decoder";
+import { XzError } from "../../src/toolchain/xz/xz_error";
+import { sha256Of } from "../../src/toolchain/release_file";
+import { le } from "../extract/_archives";
+import {
+  EMPTY,
+  FILTERED,
+  LINES,
+  LINES_BLOCKS,
+  LINES_CODED,
+  LINES_CRC32,
+  LINES_SHA256,
+  LINES_UNCHECKED,
+  NOISE,
+} from "./_xz_samples";
+import { failure } from "./_world";
+
+function lines(n: i64): string {
+  let out = "";
+  for (let i: i64 = 0; i < n; i++) {
+    out += `line ${i}: ${(i * i) % 977}\n`;
+  }
+  return out;
+}
+
+function noise(n: i64): u8[] {
+  const out: u8[] = [];
+  let x: u64 = 1;
+  for (let i: i64 = 0; i < n; i++) {
+    x = (x * 1_103_515_245 + 12_345) & 0xffff_ffff;
+    out.push((x >> 24) as u8);
+  }
+  return out;
+}
+
+/** The whole of `file`, decompressed. */
+function unpacked(file: u8[]): u8[] throws XzError {
+  const decoder = new XzDecoder(file);
+  const out: u8[] = [];
+  while (true) {
+    const bytes = decoder.next();
+    if (bytes == null) {
+      return out;
+    }
+    out.push(...bytes);
+  }
+}
+
+/** How reading `file` ends: the `XzError`'s message, or "read". */
+function ending(file: u8[]): string {
+  try {
+    unpacked(file);
+    return "read";
+  } catch (e) {
+    return e instanceof XzError ? e.message : `not an XzError: ${(e as Error).message}`;
+  }
+}
+
+function expectText(file: string, text: string): void {
+  expect(hexEncode(unpacked(hexDecode(file)))).toBe(hexEncode(utf8Encode(text)));
+}
+
+/** `file` with its bytes from `at` replaced. */
+function changed(file: u8[], at: usize, by: u8[]): u8[] {
+  const out = [...file];
+  for (let i: usize = 0; i < by.length; i++) {
+    out[at + i] = by[i];
+  }
+  return out;
+}
+
+/**
+ * `LINES` with byte `at` of its block header changed, and the header's checksum right. The header is 16
+ * bytes from 12: its size, flags (0xc0), two sizes of two bytes, the filter (0x21), the length of its
+ * properties (1), the dictionary (0x16), and zeros; the checksum follows.
+ */
+function withHeader(at: usize, byte: u8): u8[] {
+  const out = changed(hexDecode(LINES), 12 + at, [byte]);
+  return changed(out, 28, le(new Crc32().of(out.slice(12, 28)) as i64, 4));
+}
+
+describe("the xz decoder", () => {
+  it("reads what the xz tool wrote, with every check", () => {
+    expectText(EMPTY, "");
+    for (const file of [LINES, LINES_CRC32, LINES_SHA256, LINES_UNCHECKED]) {
+      expectText(file, lines(150));
+    }
+  });
+
+  it("reads several blocks, other literal bits, and stored data", () => {
+    expectText(LINES_BLOCKS, lines(150));
+    expectText(LINES_CODED, lines(150));
+    expect(hexEncode(unpacked(hexDecode(NOISE)))).toBe(hexEncode(noise(300)));
+  });
+
+  it("reads streams one after another, with zeros between and after them", () => {
+    const two = `${LINES}0000000000000000${EMPTY}${LINES_SHA256}00000000`;
+    expectText(two, lines(150) + lines(150));
+  });
+
+  it("refuses a file cut anywhere", () => {
+    for (const file of [LINES, LINES_BLOCKS, NOISE]) {
+      const bytes = hexDecode(file);
+      for (let n: i64 = 0; n < (bytes.length as i64); n++) {
+        expect(ending(bytes.slice(0, n))).not.toBe("read");
+      }
+    }
+  });
+
+  it("refuses a file with any bit changed", () => {
+    for (const file of [LINES, LINES_SHA256, LINES_CRC32, LINES_BLOCKS, NOISE]) {
+      const bytes = hexDecode(file);
+      for (let i: usize = 0; i < bytes.length; i++) {
+        const bit = (1 << ((i % 8) as u32)) as u8;
+        const said = ending(changed(bytes, i, [bytes[i] ^ bit]));
+        if (said == "read" || said.startsWith("not an")) {
+          throw new Error(`byte ${i} changed: ${said}`);
+        }
+      }
+    }
+  });
+
+  it("ends with an error or an answer on damage that no check catches", () => {
+    // Without a check, changed data may decode to something else: it must end all the same.
+    const bytes = hexDecode(LINES_UNCHECKED);
+    for (let i: usize = 24; i < bytes.length; i++) {
+      for (const by of [0, 0xff, 0x80] as u8[]) {
+        expect(ending(changed(bytes, i, [by])).startsWith("not an")).toBe(false);
+      }
+    }
+  });
+
+  it("says what is wrong", () => {
+    const file = hexDecode(LINES);
+    expect(ending(utf8Encode("not xz"))).toBe("it is not an .xz file");
+    expect(ending(deflateRaw(noise(100)))).toBe("it is not an .xz file");
+    expect(ending([])).toBe("it is not an .xz file");
+    expect(ending([...file, 1, 2, 3, 4])).toBe("it is not an .xz file");
+    expect(ending([...file, 0])).toBe("the file ends too early");
+    expect(ending(changed(file, 8, [0]))).toContain("the checksum of its header is wrong");
+    expect(ending(changed(file, 20, [0]))).toContain("the checksum of its block header is wrong");
+    expect(ending(file.slice(0, 100))).toBe("the file ends too early");
+    expect(ending(hexDecode(FILTERED))).toContain("a filter that this decoder doesn't have");
+    // The check is the last thing before the index.
+    const index = (file.length as usize) - 12 - 12;
+    expect(ending(changed(file, index - 1, [file[index - 1] ^ 1]))).toContain(
+      "the check of its data is wrong",
+    );
+  });
+
+  it("refuses a header that claims what isn't so", () => {
+    // Unchanged, then two filters, a reserved flag, and a filter that isn't LZMA2.
+    expect(ending(withHeader(1, 0xc0))).toBe("read");
+    expect(ending(withHeader(1, 0xc1))).toContain("a filter that this decoder doesn't have");
+    expect(ending(withHeader(1, 0xc4))).toContain("an unknown version of the format");
+    expect(ending(withHeader(6, 0x22))).toContain("a filter that this decoder doesn't have");
+    expect(ending(withHeader(7, 2))).toBe("its block header is malformed");
+    expect(ending(withHeader(8, 41))).toBe("its block header is malformed");
+    // 4 GiB of memory.
+    expect(ending(withHeader(8, 40))).toContain("more than allowed");
+    expect(ending(withHeader(9, 1))).toBe("its padding is not zeros");
+    // Sizes that are one off.
+    expect(ending(withHeader(2, 0x9e))).toBe("the sizes in a block header are wrong");
+    expect(ending(withHeader(4, 0xab))).toBe("the sizes in a block header are wrong");
+  });
+
+  it("refuses chunks in an order that uses what isn't there", () => {
+    // The first chunk's control byte, at 32: without a new dictionary, or without properties.
+    const file = hexDecode(LINES);
+    for (const control of [2, 0x80, 0xa0, 0xc0, 3, 0x7f] as u8[]) {
+      expect(ending(changed(file, 32, [control]))).toBe("its compressed data is damaged");
+    }
+    // Properties out of range (the byte after the two sizes).
+    expect(ending(changed(file, 37, [225]))).toBe("its compressed data is damaged");
+    expect(ending(changed(file, 37, [8 + 9]))).toBe("its compressed data is damaged");
+  });
+});
+
+describe("the window", () => {
+  it("keeps what a match can reach, and no more memory than that needs", () => {
+    const window = new Window(4096);
+    let written: i64 = 0;
+    for (let n = 0; n < 40; n++) {
+      window.reserve(1 << 20);
+      for (let i = 0; i < 1 << 20; i += 4096) {
+        window.data[window.pos as usize] = (written & 0xff) as u8;
+        window.pos += 4096;
+        written++;
+      }
+      expect(window.reach).toBe(4096);
+      expect(window.pos - window.origin).toBe(written * 4096);
+      expect(window.data[(window.pos - 4096) as usize]).toBe(((written - 1) & 0xff) as u8);
+    }
+    expect((window.data.length as i64) <= 4096 + (4 << 20)).toBe(true);
+  });
+
+  it("is refused when it is too large", () => {
+    expect(
+      failure((): void => {
+        new Window(257 << 20);
+      }),
+    ).toBe("it needs 257 MiB of memory, more than allowed");
+  });
+});
+
+describe("the checks", () => {
+  it("give the standard's answers, however the data is cut", () => {
+    const text = utf8Encode("123456789");
+    for (let cut: i64 = 0; cut <= 9; cut++) {
+      const crc32 = new Crc(CRC32, 4);
+      const crc64 = new Crc(CRC64, 8);
+      const sha = new Sha256Pieces();
+      for (const part of [text.slice(0, cut), text.slice(cut)]) {
+        crc32.update(part);
+        crc64.update(part);
+        sha.update(part);
+      }
+      expect(hexEncode(crc32.finish())).toBe("2639f4cb");
+      expect(hexEncode(crc64.finish())).toBe("fa3919dfbbc95d99");
+      expect(hexEncode(sha.finish())).toBe(
+        "15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225",
+      );
+    }
+  });
+
+  it("hash data of every length as velt/crypto does", () => {
+    const sha = new Sha256Pieces();
+    for (let n: i64 = 0; n < 200; n += 7) {
+      const data = noise(n);
+      sha.update(data.slice(0, n / 3));
+      sha.update(data.slice(n / 3));
+      expect(hexEncode(sha.finish())).toBe(sha256Of(data));
+    }
+  });
+});

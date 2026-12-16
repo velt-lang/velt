@@ -61,8 +61,11 @@ impl FnCx<'_, '_> {
         let mark = crate::body::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
         let diags = self.cx.diags.len();
+        let span = h.span;
         let g = self.exact_or_forwarding(h.clone(), exp, n);
         if !mark.own_failed(self.cx) {
+            self.report_dynamic_throws(exp, span);
+            self.cx.seed_dynamic_rejection(exp);
             // It may hold a function taking more parameters (`crate::fn_hiding`).
             self.cx.note_dynamic_fn(exp, h.span);
             return Ok(g);
@@ -110,8 +113,14 @@ impl FnCx<'_, '_> {
         let b = self.new_local("<exact>", exp, false, span, crate::body::LocalKind::Bind);
         let rest = matches!(self.cx.ty.kind(exp), TyKind::FnPtr { rest: true, .. });
         let adapter = self.forwarding(held, exp, (n, rest), |s, arrow, exp| {
-            s.closure(arrow, Some(exp), true)
+            let outer = std::mem::replace(&mut s.dyn_fn.forwarding, true);
+            let c = s.closure(arrow, Some(exp), true);
+            s.dyn_fn.forwarding = outer;
+            c
         });
+        if let Some(d) = super::dynamic_fn_throws::closure_def(&adapter) {
+            self.cx.dynamic_fn_closures.insert(d);
+        }
         let pat = |kind| hir::Pat {
             kind,
             ty: opt,

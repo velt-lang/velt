@@ -1,0 +1,1 @@
+any_read_param_copy.velt:10:14: error: a value of type `B` converts to `A` by copying its fields, and this program reads "y" of an `any`: the copy lacks the original's other fields, whose values Node would read

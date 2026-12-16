@@ -1,5 +1,5 @@
 // velt/net/udp (internal): the UDP functions, in a build compiled with the executor in Velt
-// (`VELT_SCHEDULER=std`, #2649 step 4): the `std-scheduler` variant of `#net-udp`
+// (#2649 step 4): the `std-scheduler` variant of `#net-udp`
 // (std/imports.velt), with the names and signatures of the default variant's
 // (std/net/udp/rt.velt).
 //

@@ -283,6 +283,8 @@ fn std_package_types_match_the_schema() {
         ("AllowNativeSource", schema::ALLOW_NATIVE),
         ("Jsx", schema::JSX),
         ("Native", schema::NATIVE),
+        ("CLibrary", schema::C_LIBRARY),
+        ("CPlatform", schema::C_PLATFORM),
         ("Build", schema::BUILD),
         ("Lint", schema::LINT),
         ("Workspace", schema::WORKSPACE),
@@ -396,7 +398,6 @@ fn separators_are_single_and_inside_the_name() {
     for name in ["my-pkg", "my_pkg", "a-b_c", "a1-2"] {
         assert!(is_valid_package_name(name), "{name}");
     }
-    assert_eq!(normalized_name("my-pkg"), normalized_name("my_pkg"));
 }
 
 #[test]
@@ -481,7 +482,7 @@ fn a_manifest_with_the_old_name_is_found_and_told_to_rename() {
     let err = Manifest::from_dir(tmp.path()).unwrap_err();
     assert!(err.contains("rename it to `package.velt`"), "{err}");
     assert_eq!(find_package_root(tmp.path()).as_deref(), Some(tmp.path()));
-    let renamed = crate::scaffold::manifest_text("p");
+    let renamed = "export const pkg: Package = { name: \"p\", version: \"0.1.0\" };";
     std::fs::write(tmp.path().join(MANIFEST_FILE), renamed).unwrap();
     let read = Manifest::from_dir(tmp.path());
     assert!(read.is_ok(), "{read:?}");

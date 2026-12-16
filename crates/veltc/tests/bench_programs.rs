@@ -2,9 +2,8 @@
 //! lowering and VIR verification (no codegen or linking, so the set checks in seconds).
 //!
 //! A program inside a package (a directory with `package.velt`: the server and database benchmarks
-//! depend on the repository's packages by path) is compiled with that package's dependencies
-//! installed as `velt check` installs them (`--locked`, so the committed lockfile must be current),
-//! which builds a native package's library with cargo the first time.
+//! depend on the repository's packages by path) is compiled with that package's
+//! dependencies, which builds a native package's library the first time.
 //!
 //! Nothing else builds `bench/`, so a change to the standard library or the checker that breaks
 //! a benchmark (a driver function gaining an error type, say) would otherwise go unnoticed until
@@ -66,19 +65,13 @@ fn other_os_only(path: &Path) -> bool {
     (wants("unix") && cfg!(windows)) || (wants("windows") && !cfg!(windows))
 }
 
-/// The dependencies of the package `path` is in (none outside a package), installed for this
-/// machine as `velt check --locked` installs them.
+/// The dependencies of the package `path` is in (none outside a package), for this machine: all
+/// are directories of this repository.
 fn package_graph(path: &Path) -> Result<Option<vpm::PackageGraph>, String> {
     let Some(root) = path.parent().and_then(vpm::manifest::find_package_root) else {
         return Ok(None);
     };
-    let opts = vpm::InstallOptions {
-        locked: true,
-        update: false,
-        target: Some(velt_codegen_cl::host_triple().to_string()),
-        ..Default::default()
-    };
-    vpm::install(&root, &vpm::Locations::from_env()?, opts).map(|i| Some(i.graph))
+    vpm::local::graph(&root, Some(&velt_codegen_cl::host_triple())).map(Some)
 }
 
 /// Compiles one program to verified VIR; `Some(message)` when it fails.

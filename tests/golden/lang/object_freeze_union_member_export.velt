@@ -1,0 +1,46 @@
+// A frozen object held as a union member in an exported module constant (review of #5019): each
+// write through `any` throws Node's `TypeError` and the object stays as it was. Converting the
+// constant to `any` shares it, so the object keeps its count and its frozen mark across the
+// conversions (lang/union_export_to_any is the same without the freeze).
+const INERT = Object.freeze({ state: "pending" as const, value: null });
+
+function use(key: string | null) {
+  if (key === null) {
+    return INERT;
+  }
+  return {
+    get state() {
+      return "ready";
+    },
+    get value() {
+      return key;
+    },
+  };
+}
+
+const props: Record<string, number> = {};
+const src: Record<string, number> = { a: 1 };
+for (const k in src) {
+  props[k] = src[k];
+}
+
+export const U = (() => {
+  const u = use(null);
+  return u;
+})();
+export const V = use(null);
+
+function poke(o: any, n: number): void {
+  try {
+    o.value = n;
+    console.log("wrote", n);
+  } catch (e) {
+    console.log("threw", n, e instanceof TypeError);
+  }
+}
+
+poke(U, 1);
+poke(U, 2);
+poke(V, 3);
+poke(V, 4);
+console.log((U as any).value, (V as any).value, props.a);

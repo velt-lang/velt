@@ -1,0 +1,29 @@
+// `velt playground`'s page, and the methods its paths take. Nothing is built here.
+
+import { describe, expect, it } from "velt/test";
+import { Sandbox } from "../support/sandbox";
+import { Server } from "../support/server";
+
+describe("the playground's server", () => {
+  it("has a page, and compiles only what is posted", async () => {
+    const s = await Sandbox.make();
+    const server = await Server.start(s, ["playground", "--port", "0"]);
+    const url = server.url.replace(/\/$/, "");
+    try {
+      for (const path of ["/", "/index.html"]) {
+        const page = await fetch(`${url}${path}`);
+        expect(page.status).toBe(200);
+        expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(await page.text()).toContain("<title>Velt Playground</title>");
+      }
+      const got = await fetch(`${url}/api/compile`);
+      expect(got.status).toBe(405);
+      expect(await got.text()).toBe("use POST");
+      const posted = await fetch(`${url}/`, { method: "POST", body: "x" });
+      expect(posted.status).toBe(404);
+      await posted.text();
+    } finally {
+      await server.stop();
+    }
+  });
+});

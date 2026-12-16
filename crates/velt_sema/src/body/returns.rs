@@ -436,7 +436,8 @@ impl FnCx<'_, '_> {
                     .map(|v| v.ty)
                     .find(|t| *t != never)
             })
-            .flatten();
+            .flatten()
+            .or(self.f.ret_shape);
         // `return log.push(s)` gives nothing here.
         self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);

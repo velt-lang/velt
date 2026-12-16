@@ -1,0 +1,26 @@
+// check: no leaks
+// A method called on a union-typed exported module constant, again and again (#5025, found by
+// cloud-82d8): each call sees the constant through the interface its members share, and that
+// view shares the constant's object, so the view dropped after each call leaves it alive.
+interface Idle {
+  readonly state: "idle";
+  refresh(): string;
+}
+
+interface Ready {
+  readonly state: "ready";
+  refresh(): string;
+}
+
+export const IDLE: Idle | Ready = (() => {
+  const cell: Idle = { state: "idle", refresh: () => "refreshed" };
+  return cell;
+})();
+export const READY: Idle | Ready = { state: "ready", refresh: () => "again" };
+
+console.log(IDLE.refresh());
+console.log(IDLE.refresh());
+for (let i = 0; i < 3; i++) {
+  console.log(i, READY.refresh(), IDLE.refresh());
+}
+console.log(IDLE.state, READY.state);

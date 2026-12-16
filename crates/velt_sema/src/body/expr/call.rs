@@ -639,6 +639,7 @@ impl FnCx<'_, '_> {
             self.throw_src(crate::defs::ThrowSrc::Call(d, args, span));
         } else if !self.cx.scopes[self.module].is_std && !self.std_fn_value(&f) {
             let site = self.site_of_value(&f);
+            self.cx.note_value_call(span, f.ty, site);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));
         }
         let mut f = f;

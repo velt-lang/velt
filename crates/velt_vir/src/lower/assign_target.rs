@@ -156,7 +156,9 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::Field { base, index, .. } = &e.kind else {
             return (self.place_expr_with(e, pre), Vec::new());
         };
-        if self.proxy_field_root(e) {
+        // An element of a `[X, ...A]` at a union of tuples is reached through a pointer to the
+        // member's field (tuple_rest_union.rs): a root, like a view's field.
+        if self.proxy_field_root(e) || self.tuple_rest_union(base).is_some() {
             return (self.place_expr_with(e, pre), Vec::new());
         }
         let bty = self.sub(base.ty);

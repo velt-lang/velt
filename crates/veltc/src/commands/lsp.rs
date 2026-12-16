@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use velt_common::{Diagnostics, SourceMap};
 use velt_lsp::{LoadedProgram, ModuleEntry, ProgramLoader, SlowJob};
 use velt_sema::SourceModule;
-use vpm::{InstallOptions, PackageGraph};
+use vpm::{OpenOptions, PackageGraph};
 
 use velt_loader as loader;
 
@@ -64,11 +64,10 @@ impl CliLoader {
         let mut packages = self.packages.lock().unwrap_or_else(|e| e.into_inner());
         let fresh = packages.get(&root).is_some_and(|p| p.stamp == stamp);
         if !fresh {
-            let opts = InstallOptions {
+            let host = velt_codegen_cl::host_triple();
+            let opts = OpenOptions {
                 locked: false,
-                update: false,
-                target: Some(velt_codegen_cl::host_triple()),
-                ..Default::default()
+                target: Some(&host),
             };
             let graph = super::project::Project::open(&root, opts)
                 .map_err(|e| eprintln!("velt-lsp: cannot install `{}`: {e}", root.display()))
@@ -269,18 +268,23 @@ mod tests {
         conn.sender.send(n.into()).unwrap();
     }
 
+    /// The manifest of package `name` in `dir`, with these `dependencies`.
+    fn write_package(dir: &Path, name: &str, dependencies: &str) {
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let manifest = format!(
+            "export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\", dependencies: {{ {dependencies} }} }};"
+        );
+        std::fs::write(dir.join(vpm::manifest::MANIFEST_FILE), manifest).unwrap();
+    }
+
     /// Saving a changed `package.velt` reinstalls the package's graph: a new dependency resolves
     /// without restarting the server.
     #[test]
     fn a_saved_manifest_change_reinstalls_the_graph() {
         let dir = tempfile::tempdir().unwrap();
         let (app, util) = (dir.path().join("app"), dir.path().join("util"));
-        for (root, name) in [(&app, "app"), (&util, "util")] {
-            std::fs::create_dir_all(root.join("src")).unwrap();
-            let manifest =
-                format!("export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\" }};");
-            std::fs::write(root.join(vpm::manifest::MANIFEST_FILE), manifest).unwrap();
-        }
+        write_package(&app, "app", "");
+        write_package(&util, "util", "");
         std::fs::write(util.join("src/lib.velt"), "export const X: i64 = 1;\n").unwrap();
         let main = app.join("src/main.velt");
         std::fs::write(&main, "function main() {}\n").unwrap();
@@ -295,16 +299,7 @@ mod tests {
             .dependency_root(&main, "util")
             .is_err());
 
-        vpm::edit::add_dependency(
-            &app,
-            "util",
-            &vpm::edit::DependencySpec {
-                version: None,
-                path: Some("../util".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        write_package(&app, "app", "util: { path: \"../util\" }");
         let graph = loader.graph(&main).expect("the app installs again");
         assert!(graph.dependency_root(&main, "util").is_ok());
     }
@@ -315,20 +310,10 @@ mod tests {
     fn module_index_lists_std_and_dependencies() {
         let dir = tempfile::tempdir().unwrap();
         let (app, util) = (dir.path().join("app"), dir.path().join("util"));
-        for (root, name) in [(&app, "app"), (&util, "util")] {
-            std::fs::create_dir_all(root.join("src")).unwrap();
-            let manifest =
-                format!("export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\" }};");
-            std::fs::write(root.join(vpm::manifest::MANIFEST_FILE), manifest).unwrap();
-        }
+        write_package(&app, "app", "util: { path: \"../util\" }");
+        write_package(&util, "util", "");
         std::fs::write(util.join("src/lib.velt"), "export const X: i64 = 1;\n").unwrap();
         std::fs::write(util.join("src/extra.velt"), "export const Y: i64 = 1;\n").unwrap();
-        let spec = vpm::edit::DependencySpec {
-            version: None,
-            path: Some("../util".into()),
-            ..Default::default()
-        };
-        vpm::edit::add_dependency(&app, "util", &spec).unwrap();
         let main = app.join("src/main.velt");
         std::fs::write(&main, "function main() {}\n").unwrap();
 
@@ -416,29 +401,18 @@ mod tests {
 
     /// Auto-import follows a dependency's re-export of another package (`export * from "dep2"`)
     /// through the document's installed graph: dep2's names are offered, and the dependency is
-    /// never installed as a project of its own (no lock file appears in it, and the loader
-    /// installed the document's package only).
+    /// never opened as a project of its own (the loader opened the document's package only).
     #[test]
     fn re_exports_of_dependencies_resolve_without_installing_them() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let (app, dep, dep2) = (root.join("app"), root.join("dep"), root.join("dep2"));
-        for (pkg, name) in [(&app, "app"), (&dep, "dep"), (&dep2, "dep2")] {
-            std::fs::create_dir_all(pkg.join("src")).unwrap();
-            let manifest =
-                format!("export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\" }};");
-            std::fs::write(pkg.join(vpm::manifest::MANIFEST_FILE), manifest).unwrap();
-        }
+        write_package(&app, "app", "dep: { path: \"../dep\" }");
+        write_package(&dep, "dep", "dep2: { path: \"../dep2\" }");
+        write_package(&dep2, "dep2", "");
         std::fs::write(dep.join("src/lib.velt"), "export * from \"dep2\";\n").unwrap();
         let lib2 = "export function fromDepTwo(): i64 {\n  return 2;\n}\n";
         std::fs::write(dep2.join("src/lib.velt"), lib2).unwrap();
-        let path_dep = |path: &str| vpm::edit::DependencySpec {
-            version: None,
-            path: Some(path.into()),
-            ..Default::default()
-        };
-        vpm::edit::add_dependency(&app, "dep", &path_dep("../dep")).unwrap();
-        vpm::edit::add_dependency(&dep, "dep2", &path_dep("../dep2")).unwrap();
         let main = app.join("src/main.velt");
         let text = "function main() {\n  fromDep\n}\n";
         std::fs::write(&main, text).unwrap();
@@ -463,13 +437,6 @@ mod tests {
             i["label"] == json!("fromDepTwo") && i["labelDetails"]["description"] == json!("dep")
         });
         assert!(offered, "{items:#}");
-        for pkg in [&dep, &dep2] {
-            assert!(
-                !pkg.join(vpm::lockfile::LOCK_FILE).exists(),
-                "{}",
-                pkg.display()
-            );
-        }
         request(&conn, 3, "shutdown", Value::Null);
         notify(&conn, "exit", Value::Null);
         server.join().unwrap().unwrap();

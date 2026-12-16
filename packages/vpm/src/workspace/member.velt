@@ -1,0 +1,48 @@
+// vpm: one package of a workspace.
+
+import { Data, Manifest, MANIFEST_FILE, parseManifest, readManifest } from "registry-core";
+import { readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { ManifestRefused, manifestAt } from "../manifest/manifest_at";
+import { VpmError } from "../vpm_error";
+
+/** A member package: its directory, and its manifest as it is written. */
+export class Member {
+  readonly dir: string;
+  readonly manifest: Manifest;
+  /** The manifest's text and data, for messages that point into it. */
+  readonly text: string;
+  readonly data: Data;
+
+  private constructor(dir: string, manifest: Manifest, text: string, data: Data) {
+    this.dir = dir;
+    this.manifest = manifest;
+    this.text = text;
+    this.data = data;
+  }
+
+  /** The member at `dir`. */
+  static at(dir: string): Member throws VpmError {
+    const manifest = manifestAt(dir);
+    const path = join(dir, MANIFEST_FILE);
+    try {
+      const text = readFileSync(path);
+      return new Member(dir, manifest, text, parseManifest(text));
+    } catch (e) {
+      throw new ManifestRefused(path, (e as Error).message);
+    }
+  }
+
+  get name(): string {
+    return this.manifest.name;
+  }
+
+  /** A copy of its manifest, to change. */
+  copyManifest(): Manifest throws VpmError {
+    try {
+      return readManifest(this.text);
+    } catch (e) {
+      throw new ManifestRefused(join(this.dir, MANIFEST_FILE), (e as Error).message);
+    }
+  }
+}

@@ -88,8 +88,16 @@ pub fn find_root(start: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// The directories of the members `file` lists in the workspace at `root`, sorted.
+pub(crate) fn member_dirs(root: &Path, file: &WorkspaceFile) -> Vec<PathBuf> {
+    let listed = dirs_with(root, &file.members, MEMBER_WALK, MAX_DIRS).dirs;
+    let mut dirs: Vec<PathBuf> = listed.iter().map(|d| relpath::normalize(d)).collect();
+    dirs.sort();
+    dirs
+}
+
 /// The file of the workspace that lists the package rooted at `root` as a member (by its globs
-/// alone, as [`crate::install`] decides membership), or `None` for a package on its own.
+/// alone, as an install decides membership), or `None` for a package on its own.
 pub fn listing(root: &Path) -> Result<Option<WorkspaceFile>, String> {
     let root = relpath::normalize(&relpath::absolute(root));
     let Some(ws_root) = find_root(&root) else {
@@ -149,8 +157,7 @@ impl Workspace {
         let mut report = check::Report::default();
         check::globs(&root, &file, &src, &mut report);
         let mut members = vec![];
-        for dir in dirs_with(&root, &file.members, MEMBER_WALK, MAX_DIRS).dirs {
-            let dir = relpath::normalize(&dir);
+        for dir in member_dirs(&root, &file) {
             let text = crate::probe::read_to_string(&dir.join(MANIFEST_FILE)).unwrap_or_default();
             match Manifest::from_dir(&dir) {
                 Ok(manifest) => members.push(Member {
@@ -161,7 +168,6 @@ impl Workspace {
                 Err(e) => report.push(e),
             }
         }
-        members.sort_by(|a, b| a.dir.cmp(&b.dir));
         let ws = Workspace {
             root,
             file,
@@ -224,13 +230,5 @@ impl Workspace {
             };
         }
         manifest
-    }
-
-    /// Every member's [`Workspace::effective_manifest`], by member directory.
-    pub fn effective_manifests(&self) -> BTreeMap<PathBuf, Manifest> {
-        self.members
-            .iter()
-            .map(|m| (m.dir.clone(), self.effective_manifest(m)))
-            .collect()
     }
 }

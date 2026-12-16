@@ -53,8 +53,9 @@ fn lent_elsewhere(uses: &ArgUses, i: usize, u: &Use) -> bool {
 /// ([`runs_given_code`]) cannot use before it returns, taken out of `uses`. The closure is only
 /// kept, so a whole variable another argument lends the callee may be captured too: as a share
 /// (the closure holds another reference to it, as in JavaScript), unless the closure modifies it.
-/// A call that may run code keeps the conflict: a record's set may run a proxy's trap with the
-/// closure, a method of an interface any code of its implementations.
+/// A call that may run code (a record's set may run a proxy's trap with the closure, a method of
+/// an interface any code of its implementations) is left to `super::changed`, which shares an
+/// object the closure only reads.
 pub(super) fn take_stored_captures(uses: &mut ArgUses) -> Vec<(usize, Use)> {
     let mut out = vec![];
     for i in 0..uses.len() {

@@ -22,7 +22,7 @@ use velt_syntax::ast;
 use super::object_assign::{is_place, reads_place};
 use super::object_builtins::strip_parens;
 use super::setters::synth;
-use crate::body::{FnCx, Want};
+use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, TyId};
 use crate::symbols::Presence;
 
@@ -165,8 +165,12 @@ impl FnCx<'_, '_> {
         // A brand defined on a local: not a write to the object once the local is frozen after it
         // (`Copies::defines`).
         if let (Key::Index(_), ast::ExprKind::Ident(x)) = (&key_place, &strip_parens(o).kind) {
-            if let (Some(l), Some(f)) = (self.declared_local(&x.name), self.body_def) {
-                self.cx.object_copies.defines.push((key.span, f, l));
+            if let Some(l) = self.declared_local(&x.name) {
+                let decl = self.f.locals[l.0 as usize].span;
+                let at = (self.body_def)
+                    .filter(|_| matches!(self.f.kinds[l.0 as usize], LocalKind::Const))
+                    .map(|d| (d, l));
+                self.cx.object_copies.defines.push((key.span, decl, at));
             }
         }
         // A std class's `@own()` accessor with a setter is the instance's own data property in

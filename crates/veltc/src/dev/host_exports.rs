@@ -2,9 +2,9 @@
 // file to write `velt.exe`'s export list; velt_link `hook_library.rs` writes the library's import
 // library from the same names). Linux and macOS export these by pattern instead. The tests of
 // `process_statics.rs` and `calls_out.rs` check the lists against the words, mimalloc's functions
-// and the forwards `velt` defines.
+// and the forwards `velt` defines (src/dev/host.c).
 
-/// The words of std's process statics (src/dev/process_statics.rs): data, which a library
+/// The words of std's process statics (src/dev/host.c): data, which a library
 /// reaches through its import address table (the objects declare them `dllimport` on Windows).
 pub const HOST_DATA: &[&str] = &[
     "velt_process_str_epoch",
@@ -13,7 +13,7 @@ pub const HOST_DATA: &[&str] = &[
 ];
 
 /// Mimalloc's functions std's heap hooks call (src/dev/process_statics.rs `mimalloc`) and the
-/// forwards of the hooks std's objects call out to (src/dev/calls_out.rs).
+/// forwards of the hooks std's objects call out to (src/dev/host.c).
 pub const HOST_FUNCTIONS: &[&str] = &[
     "mi_malloc",
     "mi_malloc_aligned",

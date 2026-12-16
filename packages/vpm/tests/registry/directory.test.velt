@@ -1,0 +1,211 @@
+// A registry in a directory: publishing to it, yanking, searching, and what it refuses.
+
+import { SearchEntry } from "registry-core";
+import { existsSync, readFileSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { readIndex, search, searchDirectory, yank } from "../../src/registry/client";
+import { Locations } from "../../src/registry/locations";
+import { publish } from "../../src/registry/publish";
+import { lockRegistry } from "../../src/registry/registry_lock";
+import { tempDir } from "../extract/_archives";
+import { fails, makePackage, manifest, put, thrown } from "./_packages";
+
+describe("publishing to a directory", () => {
+  it("copies the package and lists its version", async () => {
+    const loc = new Locations(tempDir());
+    const dir = makePackage(
+      "lib",
+      "1.0.0",
+      `dependencies: { u: { version: "0.2", path: "../u" } }`,
+    );
+    put(dir, "notes.md", "not distributed");
+    const entry = await publish(dir, loc);
+    expect(entry.dependencies.get("u")).toBe("0.2");
+    expect(existsSync(join(loc.registry, "lib/1.0.0/src/lib.velt"))).toBe(true);
+    expect(existsSync(join(loc.registry, "lib/1.0.0/notes.md"))).toBe(false);
+    expect(readFileSync(join(loc.registry, "lib/index.json"))).toBe(
+      `{\n  "versions": [\n    {\n      "version": "1.0.0",\n      "checksum": "${entry.checksum}",\n      "dependencies": {\n        "u": "0.2"\n      }\n    }\n  ]\n}\n`,
+    );
+    expect(await fails(async () => await publish(dir, loc))).toContain(
+      "`lib` 1.0.0 is already published",
+    );
+    put(dir, "package.velt", manifest("lib", "1.1.0"));
+    await publish(dir, loc);
+    expect((await readIndex(loc, "lib"))?.versions.length).toBe(2);
+    expect(await readIndex(loc, "nope")).toBe(null);
+  });
+
+  it("needs a requirement for every dependency", async () => {
+    const loc = new Locations(tempDir());
+    const refusal = async (dep: string): Promise<string> => await fails(
+      async () => await publish(makePackage("lib", "1.0.0", `dependencies: { u: ${dep} }`), loc),
+    );
+    expect(await refusal(`{ path: "../u" }`)).toContain("dependency `u` has only a `path`");
+    expect(await refusal(`{ git: "https://example.com/u" }`)).toContain(
+      "has only a `git` repository",
+    );
+    const sha = "0".repeat(64);
+    expect(await refusal(`{ url: "https://example.com/u.zip", sha256: "${sha}" }`)).toContain(
+      "has only a `url`",
+    );
+    expect(await refusal(`"workspace"`)).toContain("dependency `u` is `\"workspace\"`");
+    expect(await readIndex(loc, "lib")).toBe(null);
+    expect(existsSync(join(loc.registry, "lib"))).toBe(false);
+  });
+
+  it("takes names that differ only in - and _ for one", async () => {
+    const loc = new Locations(tempDir());
+    await publish(makePackage("my-pkg", "1.0.0"), loc);
+    const other = makePackage("my_pkg", "1.0.0");
+    expect(await fails(async () => await publish(other, loc))).toContain(
+      "the registry has `my-pkg`",
+    );
+    // A pair from before this rule keeps publishing both.
+    put(loc.registry, "my_pkg/index.json", `{"versions": []}`);
+    await publish(other, loc);
+    await publish(makePackage("my-pkg", "1.0.1"), loc);
+  });
+
+  it("goes to the registry the package or its workspace names", async () => {
+    const root = tempDir();
+    put(
+      root,
+      "velt.workspace.velt",
+      `export const workspace: Workspace = { members: ["a"], registry: "https://ws.example" };`,
+    );
+    makePackage("a", "1.0.0", "", join(root, "a"));
+    const own = makePackage("b", "1.0.0", `registry: "https://own.example"`, join(root, "b"));
+    const loc = Locations.fromValues(tempDir(), null);
+    expect(loc.forDir(join(root, "a/src")).remote).toBe("https://ws.example");
+    expect(loc.forDir(own).remote).toBe("https://own.example");
+    expect(loc.forDir(root).remote).toBe("https://ws.example");
+    expect(loc.forDir(tempDir()).remote).toBe(loc.remote);
+    expect(Locations.fromValues("/h", "https://env.example").forDir(own).remote).toBe(
+      "https://env.example",
+    );
+  });
+});
+
+describe("yanking in a directory", () => {
+  it("sets and clears the version's flag", async () => {
+    const loc = new Locations(tempDir());
+    await publish(makePackage("lib", "1.0.0"), loc);
+    const index = join(loc.registry, "lib/index.json");
+    await yank(loc, "lib", "1.0.0", true);
+    expect(readFileSync(index)).toContain(`"yanked": true`);
+    await yank(loc, "lib", "1.0.0", false);
+    expect(readFileSync(index).includes("yanked")).toBe(false);
+    expect(await fails(() => yank(loc, "lib", "2.0.0", true))).toBe("`lib` 2.0.0 is not published");
+    expect(await fails(() => yank(loc, "nope", "1.0.0", true))).toBe(
+      "`nope` is not in the registry",
+    );
+    expect(await fails(() => yank(loc, "lib", "one", true))).toContain("`one` is not a version");
+    expect(await fails(() => yank(loc, "../lib", "1.0.0", true))).toBe(
+      "invalid package name `../lib`",
+    );
+  });
+});
+
+/** One package with the versions `versions` (`!` in front: yanked), and `fields` for each. */
+function listed(root: string, name: string, versions: string[], fields: string = ""): void {
+  const entries = versions.map((v: string): string => {
+    const yanked = v.startsWith("!");
+    return `{"version": "${yanked ? v.slice(1) : v}", "checksum": "sha256:0", "yanked": ${yanked}${fields}}`;
+  });
+  put(root, `${name}/index.json`, `{"versions": [${entries.join(", ")}]}`);
+}
+
+describe("the registry's lock", () => {
+  it("is waited for by every change", async () => {
+    const loc = new Locations(tempDir());
+    await publish(makePackage("lib", "1.0.0"), loc);
+    const lock = await lockRegistry(loc.registry);
+    const done: string[] = [];
+    const published = publish(makePackage("lib", "1.1.0"), loc).then((): void => {
+      done.push("publish");
+    });
+    const yanked = yank(loc, "lib", "1.0.0", true).then((): void => {
+      done.push("yank");
+    });
+    await sleep(30); // timing: a change that doesn't wait is done long before
+    expect(done).toEqual([]);
+    lock.release();
+    await published;
+    await yanked;
+    const versions = (await readIndex(loc, "lib"))?.versions ?? [];
+    expect(versions.map((v): string => `${v.version} ${v.yanked}`)).toEqual([
+      "1.0.0 true",
+      "1.1.0 false",
+    ]);
+  });
+});
+
+describe("searching a directory", () => {
+  it("shows the version velt add picks, names first", async () => {
+    const loc = new Locations(tempDir());
+    const root = loc.registry;
+    listed(root, "json", ["1.0.0", "1.2.0", "!2.0.0"]);
+    listed(root, "json-schema", ["0.1.0"]);
+    listed(root, "json-next", ["1.0.0", "2.0.0-beta.1"]);
+    listed(root, "json-pre", ["0.1.0-alpha.1"]);
+    listed(root, "fastjson", ["3.0.0"]);
+    listed(root, "@acme/json", ["1.0.0"]);
+    listed(root, "gone-json", ["!1.0.0"]);
+    listed(root, "Bad-json", ["1.0.0"]);
+    listed(root, "http", ["1.0.0"]);
+    put(root, "broken-json/index.json", "[[version");
+    const found = (await search(loc, "JSON")).map(
+      (h: SearchEntry): string => `${h.name} ${h.entry.version}`,
+    );
+    expect(found).toEqual([
+      "json 1.2.0",
+      "json-next 1.0.0",
+      "json-pre 0.1.0-alpha.1",
+      "json-schema 0.1.0",
+      "@acme/json 1.0.0",
+      "fastjson 3.0.0",
+    ]);
+    expect(searchDirectory(join(root, "missing"), "x")).toEqual([]);
+  });
+
+  it("finds keywords and descriptions too, every term somewhere", () => {
+    const root = tempDir();
+    listed(root, "json", ["1.0.0"]);
+    listed(root, "json-schema", ["1.0.0"]);
+    listed(
+      root,
+      "fastparse",
+      ["1.0.0"],
+      `, "description": "A fast parser", "keywords": ["json", "parser"]`,
+    );
+    listed(root, "fastjson", ["1.0.0"]);
+    listed(root, "yaml", ["1.0.0"], `, "keywords": ["jsonish"]`);
+    listed(root, "config", ["1.0.0"], `, "description": "Reads JSON and TOML files"`);
+    listed(root, "http", ["1.0.0"], `, "description": "HTTP client", "keywords": ["net"]`);
+    const names = (q: string): string[] => searchDirectory(root, q).map(
+      (h: SearchEntry): string => h.name,
+    );
+    expect(names("json")).toEqual([
+      "json",
+      "json-schema",
+      "fastparse",
+      "fastjson",
+      "yaml",
+      "config",
+    ]);
+    expect(names("json parser")).toEqual(["fastparse"]);
+    expect(names("TOML  reads")).toEqual(["config"]);
+    expect(names("json net")).toEqual([]);
+  });
+});
+
+describe("a package published by an older velt", () => {
+  it("is refused with what to do", async () => {
+    const loc = new Locations(tempDir());
+    put(loc.registry, "lib/index.toml", "[[version]]\n");
+    expect(await fails(() => readIndex(loc, "lib"))).toContain(
+      "`lib/index.toml` is no longer read (the file is now `index.json`)",
+    );
+  });
+});

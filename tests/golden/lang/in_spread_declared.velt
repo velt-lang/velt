@@ -1,0 +1,16 @@
+// A copy of a `B` as an `A`, spread into an object whose type declares "y" and sets it after the
+// spread: `in` tests the literal's own "y", the same as Node's.
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+interface R {
+  x: number;
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const r: R = { ...a, y: 5 };
+console.log("y" in r, "z" in r, r.x, r.y);

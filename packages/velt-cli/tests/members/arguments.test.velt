@@ -1,0 +1,66 @@
+// A command's arguments when it is for members: which one is a file, which options can't serve several
+// members, and an output path that keeps meaning the same file.
+
+import { describe, expect, it } from "velt/test";
+import { firstFile } from "../../src/compile/own_arguments";
+import { absoluteOutput, oneMemberOnly } from "../../src/members/run_on_members";
+import { absolute, below } from "vpm";
+
+describe("a file among the arguments", () => {
+  it("is not an option's value", () => {
+    expect(firstFile("build", ["--target", "x86_64-unknown-linux-gnu", "-v"])).toBeNull();
+    expect(firstFile("build", ["--host", "host-edge", "--release"])).toBeNull();
+    expect(firstFile("build", ["-o", "out", "--cpu", "native", "--emit", "vir"])).toBeNull();
+    expect(firstFile("build", ["--backend", "llvm", "--report", "numbers"])).toBeNull();
+    expect(firstFile("test", ["-j", "3", "--jobs", "4"])).toBeNull();
+    expect(firstFile("test", ["--filter", "parses", "src/a.velt"])).toBe("src/a.velt");
+    expect(firstFile("test", ["--filter=parses", "src/a.velt"])).toBe("src/a.velt");
+    expect(firstFile("build", ["--release", "a.velt", "b.velt"])).toBe("a.velt");
+  });
+
+  it("is none after --", () => {
+    expect(firstFile("build", ["--", "file"])).toBeNull();
+    expect(firstFile("run", ["--release", "--", "file"])).toBeNull();
+  });
+});
+
+describe("several members", () => {
+  it("can't share --watch, an output file or one JSON document", () => {
+    expect(oneMemberOnly(["--watch"])).toBe("`--watch` runs until it is stopped, so it can't run");
+    const output = "`-o` would have every member write the same file";
+    expect(oneMemberOnly(["-o", "x"])).toBe(output);
+    expect(oneMemberOnly(["--output", "x"])).toBe(output);
+    expect(oneMemberOnly(["--output=x"])).toBe(output);
+    expect(oneMemberOnly(["--release", "--json"])).toBe(
+      "`--json` prints one document, not one per member, so it can't run",
+    );
+    expect(oneMemberOnly(["--release", "-v"])).toBeNull();
+  });
+});
+
+describe("a relative output path", () => {
+  it("is from where velt started, but not after --", () => {
+    const cwd = absolute("repo");
+    const args = ["-o", "dist/a", "--release", "--output=x", "--", "-o", "y", "--output=z"];
+    expect(absoluteOutput(args, cwd)).toEqual([
+      "-o",
+      `${cwd}/dist/a`,
+      "--release",
+      `--output=${cwd}/x`,
+      "--",
+      "-o",
+      "y",
+      "--output=z",
+    ]);
+    expect(absoluteOutput(["--output", "../a"], cwd)).toEqual(["--output", below(cwd, "../a")]);
+  });
+
+  it("stays as it is when it is absolute", () => {
+    const path = absolute("out/a");
+    expect(absoluteOutput(["-o", path, `--output=${path}`], absolute("repo"))).toEqual([
+      "-o",
+      path,
+      `--output=${path}`,
+    ]);
+  });
+});

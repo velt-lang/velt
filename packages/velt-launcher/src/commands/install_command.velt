@@ -1,0 +1,59 @@
+// velt-launcher: `velt toolchain install`.
+
+import { Version } from "registry-core";
+import { Toolchain, ToolchainRequirement, VpmError } from "vpm";
+import { Context } from "../context";
+import { install, installArchive } from "../install";
+import { newestPublished } from "../published";
+
+/** Makes `toolchain` the default when asked to, or when there is none. */
+function defaultTo(ctx: Context, toolchain: Toolchain, asked: bool): void throws VpmError {
+  if (asked || ctx.root.default() == null) {
+    ctx.root.setDefault(toolchain);
+    console.log(`velt ${toolchain} is the default`);
+  }
+}
+
+/** `0.1.3` is that version; anything else is a requirement whose newest published match is installed. */
+async function versionOf(ctx: Context, spec: string): Promise<Version> throws VpmError {
+  try {
+    return Version.parse(spec.trim());
+  } catch (e) {
+    // A requirement, then.
+  }
+  const requirement = ToolchainRequirement.parse(spec);
+  return requirement.exactVersion() ?? await newestPublished(ctx, requirement);
+}
+
+export async function installCommand(
+  ctx: Context,
+  spec: string,
+  makeDefault: bool,
+): Promise<void> throws VpmError {
+  const version = await versionOf(ctx, spec);
+  const toolchain = Toolchain.ofVersion(version);
+  if (ctx.root.isInstalled(toolchain)) {
+    console.log(`velt ${version} is already installed`);
+  } else {
+    console.error(`installing velt ${version} from ${ctx.base}...`);
+    const prefix = await install(ctx, version);
+    console.log(`installed velt ${version} into ${prefix}`);
+  }
+  defaultTo(ctx, toolchain, makeDefault);
+}
+
+/** `install --from <file>`: a toolchain archive downloaded before (no network needed). */
+export async function installFromCommand(
+  ctx: Context,
+  file: string,
+  unverified: bool,
+  makeDefault: bool,
+): Promise<void> throws VpmError {
+  const { version, prefix, installed } = await installArchive(ctx, file, unverified);
+  console.log(
+    installed
+      ? `installed velt ${version} from ${file} into ${prefix}`
+      : `velt ${version} is already installed; kept it (did not install ${file})`,
+  );
+  defaultTo(ctx, Toolchain.ofVersion(version), makeDefault);
+}

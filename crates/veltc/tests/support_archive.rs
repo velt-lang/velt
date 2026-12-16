@@ -47,8 +47,21 @@ fn the_archive_has_the_allocator_and_the_compiler_helpers() {
         wanted.extend(["__muloti4", "__divti3", "__modti3"]);
     }
     if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        // arm64's `long double`.
+        // arm64's `long double`, and the outline-atomics helpers LLVM's code calls (one object of
+        // `aarch64/lse.S` each: every size and ordering) with the flag their constructor sets.
         wanted.extend(["__addtf3", "__multf3", "__divtf3"]);
+        wanted.extend([
+            "__aarch64_cas1_relax",
+            "__aarch64_cas8_acq_rel",
+            "__aarch64_cas16_sync",
+            "__aarch64_swp2_acq",
+            "__aarch64_ldadd4_rel",
+            "__aarch64_ldadd8_relax",
+            "__aarch64_ldclr8_acq_rel",
+            "__aarch64_ldeor1_sync",
+            "__aarch64_ldset4_acq",
+            "__aarch64_have_lse_atomics",
+        ]);
     }
     for name in wanted {
         assert!(defined.contains(name), "no {name} in the archive");

@@ -1,5 +1,4 @@
-// registry-core (internal): the package archive a registry receives and serves
-// (crates/vpm/src/archive.rs): the package's files in one byte stream,
+// registry-core (internal): the package archive a registry receives and serves: the package's files in one byte stream,
 //
 //     VELTPKG1\n
 //     <relative path>\n<byte length>\n<bytes>      (repeated, paths sorted)
@@ -20,6 +19,10 @@ const MAGIC = "VELTPKG1\n";
 export const MANIFEST_FILE = "package.velt";
 /** The manifest file of packages written by an older velt, refused. */
 export const LEGACY_MANIFEST_FILE = "velt.toml";
+/** The manifest's old name (from before Velt's files were `.velt`), refused. */
+export const OLD_MANIFEST_FILE = "package.vlt"; // velt-ext: keep
+/** The record of a package's C declarations checked against their headers. */
+export const C_HEADERS_FILE = "c-headers.json";
 /** The directory of a package's sources. */
 export const SRC_DIR = "src";
 
@@ -159,8 +162,14 @@ export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | n
         "cannot use this package archive: it was published with a `velt.toml`, which this velt no longer reads (the manifest is `package.velt`); its author must publish a new version",
       );
     }
+    if (e.path == OLD_MANIFEST_FILE) {
+      throw new ArchiveError(
+        `cannot use this package archive: it has a \`${OLD_MANIFEST_FILE}\`, the manifest's old name, which this velt no longer reads (the manifest is \`${MANIFEST_FILE}\`); its author must publish a new version`,
+      );
+    }
     const allowed =
       e.path == MANIFEST_FILE ||
+      e.path == C_HEADERS_FILE ||
       e.path.startsWith(`${SRC_DIR}/`) ||
       (nativeDir != null && e.path.startsWith(`${nativeDir}/`));
     if (!allowed) {

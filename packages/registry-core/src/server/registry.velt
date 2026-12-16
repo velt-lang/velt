@@ -1,5 +1,4 @@
-// registry-core: the registry's HTTP API, `/api/v1/…` as `velt` speaks it
-// (crates/vpm/src/remote.rs), over a host's stores. A web-standard handler: natively under
+// registry-core: the registry's HTTP API, `/api/v1/…` as `velt` speaks it, over a host's stores. A web-standard handler: natively under
 // http-server's `serve`, on Cloudflare under the Worker's.
 
 import { listOwners, changeOwners } from "./owners";

@@ -1,0 +1,224 @@
+// velt-cli (internal): a command on several members, one compiler for each, in its directory. At most
+// half the cores run one at a time, since each uses every core, and a member waits for the selected
+// ones it depends on, whose compiled code it then finds in the build cache. What a member prints is
+// shown in one piece when it ends. One that fails doesn't stop the others, except with `--fail-fast`.
+
+import { UsageError } from "../args/usage_error";
+import { CLI_VAR } from "../compile/cli_var";
+import { checkOptions } from "../compile/own_arguments";
+import { colored, error, line, paint, status } from "../terminal/style";
+import { compilerPath, toolchainInfo } from "../toolchain/compiler";
+import { ownPath } from "../toolchain/own_path";
+import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
+import { availableParallelism } from "velt/os";
+import { stdout } from "velt/process";
+import { spawn } from "velt/process/child";
+import { installWorkspace, Locations, Member, VpmError, Workspace } from "vpm";
+import { memberDependencies } from "./select";
+import { unchangedTests } from "./unchanged_tests";
+
+type State = "waiting" | "running" | "passed" | "failed";
+
+/** What a member's command printed, in order, and how it ended. */
+type Outcome = { code: i32; printed: { toStdout: bool; bytes: u8[] }[] };
+
+/** Runs `velt <command> <args>` on `members`; the exit code of the first that failed, else 0. */
+export async function runMembers(
+  command: string,
+  args: string[],
+  workspace: Workspace,
+  members: Member[],
+  failFast: bool,
+): Promise<i32> throws UsageError | VpmError {
+  checkOptions(command, args);
+  if (members.length == 0) {
+    status("Finished", `no selected member to ${command}`);
+    return 0;
+  }
+  // Once for all of them, so that none writes the lockfile. `fmt` needs no packages.
+  if (command != "fmt") {
+    await installWorkspace(workspace, null, Locations.fromEnv(), {
+      locked: args.includes("--locked"),
+      update: false,
+      target: null,
+      toolchain: toolchainInfo().version,
+    });
+  }
+  const run = new Runs(workspace, members);
+  if (command == "test") {
+    const unchanged = unchangedTests(members, args);
+    for (let i: usize = 0; i < members.length; i++) {
+      if (unchanged[i] != null) {
+        status("Unchanged", `${run.name(i)}: ${unchanged[i]} passed`);
+        run.states[i] = "passed";
+      }
+    }
+  }
+  const workers: Promise<void>[] = [];
+  for (let i: i64 = 0; i < halfTheCores(); i++) {
+    workers.push(run.work([command, ...args], failFast));
+  }
+  await Promise.all(workers);
+  run.summary(command);
+  return run.code;
+}
+
+/** Half the cores this process may use, at least one; one when the system can't say. */
+function halfTheCores(): i64 {
+  try {
+    const cores = availableParallelism();
+    return cores < 2 ? 1 : cores / 2;
+  } catch (e) {
+    return 1;
+  }
+}
+
+/** The members of one command and how far each is. */
+class Runs {
+  states: State[];
+  /** The exit code of the first member that failed, else 0. */
+  code: i32 = 0;
+  #workspace: Workspace;
+  #members: Member[];
+  /** For each member, the selected ones it waits for. */
+  #needs: usize[][];
+  /** Wakes the workers that found nothing to start. */
+  #ended: PromiseWithResolvers<void, never> = Promise.withResolvers<void, never>();
+
+  constructor(workspace: Workspace, members: Member[]) {
+    this.#workspace = workspace;
+    this.#members = members;
+    this.states = members.map((_): State => "waiting");
+    this.#needs = members.map((m) => {
+      const names = memberDependencies(workspace, m).map((d) => d.name);
+      const at: usize[] = [];
+      for (let i: usize = 0; i < members.length; i++) {
+        if (names.includes(members[i].name)) {
+          at.push(i);
+        }
+      }
+      return at;
+    });
+  }
+
+  name(i: usize): string {
+    const member = this.#members[i];
+    return `${member.name} (${this.#workspace.shown(member.dir)})`;
+  }
+
+  /** Runs one member after the other until none is left to start. */
+  async work(args: string[], failFast: bool): Promise<void> {
+    while (this.states.includes("waiting") && !(failFast && this.code != 0)) {
+      const next = this.#ready();
+      if (next == null) {
+        await this.#ended.promise;
+        continue;
+      }
+      this.states[next] = "running";
+      const outcome = await runMember(args, this.#members[next].dir);
+      this.#report(next, outcome);
+      this.states[next] = outcome.code == 0 ? "passed" : "failed";
+      if (this.code == 0) {
+        this.code = outcome.code;
+      }
+      const ended = this.#ended;
+      this.#ended = Promise.withResolvers<void, never>();
+      ended.resolve();
+    }
+  }
+
+  /** The first member whose dependencies have all ended. */
+  #ready(): usize | null {
+    for (let i: usize = 0; i < this.states.length; i++) {
+      const free = this.#needs[i].every(
+        (d) => this.states[d] == "passed" || this.states[d] == "failed",
+      );
+      if (this.states[i] == "waiting" && free) {
+        return i;
+      }
+    }
+    return null;
+  }
+
+  #report(i: usize, outcome: Outcome): void {
+    if (outcome.code == 0) {
+      status("Member", this.name(i));
+    } else {
+      line(`${paint("stderr", "error", "Failed".padStart(12))} ${this.name(i)}`);
+    }
+    for (const { toStdout, bytes } of outcome.printed) {
+      if (toStdout) {
+        stdout.write(bytes);
+      } else {
+        writeStderr(bytes);
+      }
+    }
+  }
+
+  /** The last line: how many passed, and the names of those that failed or never ran. */
+  summary(command: string): void {
+    const named = (state: State): string[] => this.#members
+      .filter((_, i) => this.states[i] == state)
+      .map((m) => m.name);
+    const failed = named("failed");
+    const skipped = named("waiting");
+    let text = `\`velt ${command}\` on ${this.#members.length} members: ${named("passed").length} passed`;
+    if (failed.length > 0) {
+      text += `, ${failed.length} failed (${failed.join(", ")})`;
+    }
+    if (skipped.length > 0) {
+      text += `, ${skipped.length} skipped after a failure (${skipped.join(", ")})`;
+    }
+    if (failed.length == 0) {
+      status("Finished", text);
+    } else {
+      error(text);
+    }
+  }
+}
+
+/** One member's command, with what it prints in the order it arrives. */
+async function runMember(args: string[], dir: string): Promise<Outcome> {
+  const outcome: Outcome = { code: 1, printed: [] };
+  const env = new Map<string, string>([[CLI_VAR, ownPath()]]);
+  if (colored("stderr")) {
+    env.set("CLICOLOR_FORCE", "1");
+  }
+  try {
+    const child = spawn(compilerPath(), args, {
+      cwd: dir,
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const read = async (toStdout: bool): Promise<void> => {
+      while (true) {
+        const bytes = toStdout ? await child.readStdoutBytes() : await child.readStderrBytes();
+        if (bytes.length == 0) {
+          return;
+        }
+        // Joined with what the same stream printed last, so that no character is split in two.
+        const last = outcome.printed.length;
+        if (last > 0 && outcome.printed[last - 1].toStdout == toStdout) {
+          outcome.printed[last - 1].bytes.push(...bytes);
+        } else {
+          outcome.printed.push({ toStdout, bytes });
+        }
+      }
+    };
+    await Promise.all([read(true), read(false)]);
+    outcome.code = (await child.wait()) as i32;
+    child.close();
+  } catch (e) {
+    outcome.printed.push({
+      toStdout: false,
+      bytes: utf8Encode(`cannot start velt: ${(e as Error).message}\n`),
+    });
+  }
+  return outcome;
+}
+
+function writeStderr(bytes: u8[]): void {
+  process.stderr.write(utf8DecodeLossy(bytes));
+}

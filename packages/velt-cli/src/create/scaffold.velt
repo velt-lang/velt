@@ -1,0 +1,83 @@
+// velt-cli (internal): writing a new package's files without losing what is there.
+
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { VpmError } from "vpm";
+
+/**
+ * What to do with a file that is there already: `refuse` writes nothing at all, `keep` leaves it,
+ * `append` adds the lines it lacks (`.gitignore`).
+ */
+export type IfExists = "refuse" | "keep" | "append";
+
+/** One file of a new package; `path` is below its root. */
+export type ScaffoldFile = { path: string; text: string; ifExists: IfExists };
+
+/** The files written, and the ones left as they were. */
+export type Written = { created: string[]; kept: string[] };
+
+/**
+ * Writes `files` below `root`. A file that must not exist and does is an error that names all of them,
+ * with nothing written; `force` replaces those.
+ */
+export function writeFiles(
+  root: string,
+  files: ScaffoldFile[],
+  force: bool,
+): Written throws VpmError {
+  const taken = files.filter(
+    (f) => !force && f.ifExists == "refuse" && existsSync(join(root, f.path)),
+  );
+  if (taken.length > 0) {
+    throw new VpmError(
+      `refusing to overwrite existing files in \`${root}\`: ${taken.map((f) => f.path).join(", ")} (pass \`--force\` to overwrite them)`,
+    );
+  }
+  const written: Written = { created: [], kept: [] };
+  for (const file of files) {
+    const path = join(root, file.path);
+    if (!existsSync(path) || file.ifExists == "refuse") {
+      write(path, file.text);
+      written.created.push(file.path);
+    } else if (file.ifExists == "keep" || !appendMissing(path, file.text)) {
+      written.kept.push(file.path);
+    }
+  }
+  return written;
+}
+
+/** Adds the lines of `wanted` the file lacks; false when it has them all. */
+function appendMissing(path: string, wanted: string): bool throws VpmError {
+  let text = "";
+  try {
+    text = readFileSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+  const have = text.split("\n").map((line) => line.trim());
+  const missing = wanted.split("\n").filter((line) => line != "" && !have.includes(line.trim()));
+  if (missing.length == 0) {
+    return false;
+  }
+  const start = text == "" || text.endsWith("\n") ? "" : "\n";
+  try {
+    appendFileSync(path, `${start}${missing.join("\n")}\n`);
+  } catch (e) {
+    throw new VpmError(`cannot write \`${path}\`: ${(e as Error).message}`);
+  }
+  return true;
+}
+
+function write(path: string, text: string): void throws VpmError {
+  const dir = dirname(path);
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot create \`${dir}\`: ${(e as Error).message}`);
+  }
+  try {
+    writeFileSync(path, text);
+  } catch (e) {
+    throw new VpmError(`cannot write \`${path}\`: ${(e as Error).message}`);
+  }
+}

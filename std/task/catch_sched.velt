@@ -1,5 +1,5 @@
 // velt/task (internal): `catchPanic`'s catch (std/task/panic.velt) under the executor in Velt
-// (`VELT_SCHEDULER=std`, the `std-scheduler` variant of `#task-catch`;
+// (the `std-scheduler` variant of `#task-catch`;
 // docs/internals/design/unwinding.md "The executor in Velt"). No runtime catch: generated code
 // catches Velt's exception with `catchUnwind`.
 //

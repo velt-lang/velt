@@ -1,0 +1,13 @@
+// `Reflect.getOwnPropertyDescriptor(x, k)` of an `any` holding an `A` made by copying a `B`'s
+// fields, at a key known only at run time: the copy has no "y" (Node finds its descriptor).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+const k: string[] = ["y"];
+console.log(Reflect.getOwnPropertyDescriptor(x, k[0]) !== undefined);

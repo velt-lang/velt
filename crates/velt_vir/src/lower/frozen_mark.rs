@@ -62,6 +62,9 @@ impl FnLower<'_, '_> {
     /// `Object.freeze(v)` of a freezable type's value (`Intrinsic::Freeze`): `v`, its mark set.
     pub(super) fn freeze_object(&mut self, a: &hir::Expr) -> Operand {
         let t = self.sub(a.ty);
+        if let TyKind::Dyn(i, _) = self.cx.kind(t) {
+            return self.freeze_iface_value(a, i, t);
+        }
         // An array type: counted from the next pass on, with its mark (#3513).
         if matches!(self.cx.raw_kind(t), TyKind::Array(_)) {
             let r = self.cx.ph_rep(t);
@@ -88,6 +91,40 @@ impl FnLower<'_, '_> {
         );
         self.assign(c, Rvalue::Use(n));
         self.own_value(v, t)
+    }
+
+    /// `Object.freeze(v)` of a value of interface `i` (type `t`) every implementation of which
+    /// is a freezable counted type (sema's `iface_marked`): `v`, the mark of the object it holds
+    /// (the one its adapters wrap) set.
+    fn freeze_iface_value(&mut self, a: &hir::Expr, i: hir::DefId, t: TyId) -> Operand {
+        let v = self.consume(a);
+        if self.dead() {
+            return self.own_value(v, t);
+        }
+        let impls: Vec<TyId> = (self.cx.hir.impls.iter())
+            .filter(|m| m.iface == i && !matches!(self.cx.kind(m.ty), TyKind::Dyn(..)))
+            .map(|m| m.ty)
+            .collect();
+        for m in impls {
+            if !self.cx.freezable(m) || !self.cx.counted(m) {
+                ice("`Object.freeze` of an interface value with an implementation that keeps no frozen mark");
+            }
+        }
+        let p = self.place_of(v, t);
+        let inner = self.through_adapters(&p, t);
+        let data = Operand::Copy(proj(&inner, Proj::Field(0)));
+        let data = self.proxy_untag(data);
+        let c = self.count_place(data);
+        let n = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(
+                BinOp::BitOr,
+                Operand::Copy(c.clone()),
+                cint(FROZEN, Ty::U64),
+            ),
+        );
+        self.assign(c, Rvalue::Use(n));
+        self.own_value(Operand::Copy(p), t)
     }
 
     /// `Object.isFrozen(v)` of an object type's value (`Intrinsic::IsFrozen`): its mark, or

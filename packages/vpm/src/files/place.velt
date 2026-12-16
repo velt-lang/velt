@@ -1,0 +1,31 @@
+// vpm (internal): putting a directory in its place whole, or not at all.
+
+import { ArchiveEntry } from "registry-core";
+import { mkdirSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { makeStaging, removeTree } from "../extract/staging";
+import { moveInto, writeNew } from "../extract/write";
+import { VpmError } from "../vpm_error";
+
+/**
+ * Writes `entries`, whose paths are checked, as the directory `dest`, which is replaced when it is
+ * there. They are written to a directory beside it and renamed, so nobody sees half of them. Each
+ * file is made new: two paths that are one file here (`A` and `a` on macOS) are an error.
+ */
+export function placeFiles(entries: ArchiveEntry[], dest: string): void throws VpmError {
+  let staging = "";
+  try {
+    staging = makeStaging(dest);
+    for (const entry of entries) {
+      const path = join(staging, entry.path);
+      mkdirSync(dirname(path), { recursive: true });
+      writeNew(path, entry.bytes);
+    }
+    moveInto(staging, dest);
+  } catch (e) {
+    if (staging != "") {
+      removeTree(staging);
+    }
+    throw new VpmError(`cannot write \`${dest}\`: ${(e as Error).message}`);
+  }
+}

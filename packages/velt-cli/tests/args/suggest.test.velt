@@ -1,0 +1,62 @@
+// "Did you mean": which candidate is near enough to a mistyped word, and which words ask for help.
+
+import { describe, expect, it } from "velt/test";
+import { closest, distance, hint } from "../../src/args/suggest";
+import { wantsHelp } from "../../src/args/wants_help";
+import { COMMAND_NAMES } from "../../src/help/commands";
+
+const COMMANDS = ["build", "run", "dev", "test", "fmt", "new", "init", "clean"];
+const FLAGS = ["--release", "--locked", "--target", "--cpu", "--backend"];
+
+describe("the nearest candidate", () => {
+  it("is found for a mistyped command", () => {
+    for (const [typo, meant] of [
+      ["biuld", "build"],
+      ["buidl", "build"],
+      ["rn", "run"],
+      ["tset", "test"],
+      ["cleen", "clean"],
+    ]) {
+      expect(closest(typo, COMMANDS)).toBe(meant);
+    }
+    expect(closest("fsh", ["bash", "zsh", "fish"])).toBe("fish");
+  });
+
+  it("is found for a mistyped or cut option", () => {
+    expect(closest("--relase", FLAGS)).toBe("--release");
+    expect(closest("--lock", FLAGS)).toBe("--locked");
+    expect(closest("--rel", FLAGS)).toBe("--release");
+    expect(hint("--taget", FLAGS)).toBe("; did you mean `--target`?");
+  });
+
+  it("is none for another word", () => {
+    expect(closest("frobnicate", COMMANDS)).toBeNull();
+    expect(closest("xyz", COMMANDS)).toBeNull();
+    expect(hint("xyz", COMMANDS)).toBe("");
+  });
+
+  it("is told by the edits between two words", () => {
+    expect(distance("", "abc")).toBe(3);
+    expect(distance("abc", "abc")).toBe(0);
+    expect(distance("ab", "ba")).toBe(1);
+    expect(distance("kitten", "sitting")).toBe(3);
+  });
+});
+
+describe("--help", () => {
+  it("is every command's", () => {
+    for (const name of COMMAND_NAMES) {
+      expect(wantsHelp(name, ["--help"])).toBe(true);
+      expect(wantsHelp(name, ["-h"])).toBe(true);
+      expect(wantsHelp(name, [])).toBe(false);
+    }
+    expect(wantsHelp("build", ["a.velt", "-h"])).toBe(true);
+    expect(wantsHelp("run", ["-h", "a.velt"])).toBe(true);
+  });
+
+  it("is the program's after -- or the file of velt run", () => {
+    expect(wantsHelp("run", ["a.velt", "--", "--help"])).toBe(false);
+    expect(wantsHelp("run", ["--", "--help"])).toBe(false);
+    expect(wantsHelp("run", ["a.velt", "--help"])).toBe(false);
+  });
+});

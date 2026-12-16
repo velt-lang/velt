@@ -28,10 +28,17 @@
 // module's thread-local state; the relay reads `WAKE` and the request a wake names, counted in
 // `CALLS`, so that a run's end frees its request only after them.
 
-import { addressCall, addressCallWord, atomicSpinHint, stdUsed } from "velt/lang/intrinsics";
+import {
+  addressCall,
+  addressCallWord,
+  atomicSpinHint,
+  noInline,
+  stdUsed,
+} from "velt/lang/intrinsics";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as m from "./sched_mem";
+import * as mod from "./sched_module";
 import * as q from "./sched_queue";
 import * as rt from "./sched_root";
 import * as t from "./sched_task";
@@ -108,6 +115,35 @@ export function lent(): bool {
  */
 export function away(w: usize): bool {
   return stdUsed("foreignLoop") && AWAY.load("relaxed") !== 0 && w === t.main();
+}
+
+/**
+ * `beforeC`: a call of a C function the program declares (or calls through a `CFunction`) is
+ * about to start, in a program with a foreign loop (velt_vir c_call.rs). The foreign loop's code,
+ * out between `runReady()`s, may wait in it (`poll`, a toolkit's iteration), which Velt can't
+ * tell from a call that returns at once: the module lock it holds goes now, as at a
+ * `runReady()`, and its next access of module state takes it again. Kept, a task on another
+ * worker that waits for the lock waits for the loop's next turn, which may wait for that task
+ * (#4942). A task's own poll keeps the lock it holds (`handOver` lets go only of code outside a
+ * task's). It goes whenever it is held, not only when another thread waits for it: a waiter that
+ * marks it contended just after such a look would find the loop waiting in C with it, the hang
+ * again. Held and uncontended, it costs one store, and the next access takes it with one CAS.
+ */
+export function beforeC(): void {
+  if (AWAY.load("relaxed") !== 0) {
+    letGo();
+  }
+}
+
+/**
+ * `beforeC`'s hand-over, while worker 0 is out in the loop. Never inlined, so a C call away from
+ * the loop costs one relaxed load: velt_opt's module_state.rs finds the functions that may hand
+ * the lock over by their calls of it (and of `runReady`), and caches no lookup of module state
+ * across one.
+ */
+@noInline
+export function letGo(): void {
+  mod.handOver();
 }
 
 /** Is this the first thread, worker 0? */
@@ -211,6 +247,8 @@ export function enter(ms: i64): void {
   unsafe {
     addressCall(m.ld(q + Q_JOB), m.ld(q + Q_JOB_ARG));
   }
+  // The loop's code after its last `runReady()` ran outside a task: the module lock it took goes.
+  mod.handOver();
   // Back in the step that entered the run (the outer run's `runReady()`, or the park).
   AWAY.store(0, "relaxed");
   disarm();

@@ -108,7 +108,7 @@ impl Ctx<'_> {
         flat.retain(|t| *t != never);
         let mut members: Vec<TyId> = vec![];
         for t in flat {
-            if !members.contains(&t) {
+            if !members.contains(&t) && !self.err_var_twin(t, &members) {
                 members.push(t);
             }
         }
@@ -141,6 +141,21 @@ impl Ctx<'_> {
             Some(n) => self.ty.option_of(core, n),
             None => core,
         }
+    }
+
+    /// Is `t` one of `members` but for the error-set variables both hold (`(() => void) | (() =>
+    /// void)`, each written function type with a variable of its own)? Then the variables are
+    /// one set and `t` is that member: as two members, they would become one type once the sets
+    /// are solved, after values were made as one or the other, and a value of the function type
+    /// would be taken for the union itself, which is that type but for its variables (#5041).
+    /// Variables themselves stay apart: an error union `V | W` is the errors of two sites, which
+    /// are solved each on its own.
+    fn err_var_twin(&mut self, t: TyId, members: &[TyId]) -> bool {
+        if !self.fn_sites.use_vars || self.is_err_var(t) || !self.mentions_err_var(t) {
+            return false;
+        }
+        (members.iter())
+            .any(|&m| !self.is_err_var(m) && self.mentions_err_var(m) && self.unify_err_vars(t, m))
     }
 
     fn flatten_member(&mut self, t: TyId, out: &mut Vec<TyId>, nothing: &mut Option<Nothing>) {

@@ -1,0 +1,100 @@
+// registry-core (internal): the fields of a `url` dependency, a release archive pinned by its hash
+// (#2367; crates/vpm/src/url_source.rs `check_fields`).
+
+import { allChars, isLowerHex } from "./chars";
+import { Dependency } from "./dependency";
+import { ManifestError } from "./manifest_error";
+import { checkDownloadable } from "./source_url";
+import { isTlsOrLoopback } from "./url_host";
+
+/** Whether `s` is a SHA-256 in lowercase hex. */
+export function isSha256(s: string): bool {
+  return s.length == 64 && allChars(s, isLowerHex);
+}
+
+/** Why velt doesn't download from `url`, or null: `https`, or `http` to this machine. */
+export function downloadUrlProblem(url: string): string | null {
+  if (isTlsOrLoopback(url)) {
+    return null;
+  }
+  const sep = url.indexOf("://");
+  const scheme = sep >= 0 ? url.slice(0, sep) : "";
+  let what = `a ${scheme}:// URL`;
+  if (sep < 0) {
+    what = "not a URL";
+  } else if (scheme == "http") {
+    what = "plain http:// to another machine";
+  }
+  return `refusing to download ${url}: ${what} (only https://, or http:// to this machine)`;
+}
+
+/**
+ * Why `url` may not be a dependency's, or null: downloadable, no credentials, and nothing
+ * ./source_url.velt refuses when it compares a URL with an `allowNative` prefix.
+ */
+export function archiveUrlProblem(url: string): string | null {
+  const sep = url.indexOf("://");
+  const scheme = sep >= 0 ? url.slice(0, sep) : "";
+  // One spelling of the scheme: a check that matched only one case would let `HTTPS://…` past
+  // the comparison's checks.
+  if (scheme != scheme.toLowerCase()) {
+    return `\`${url}\`: write the scheme in lowercase`;
+  }
+  // The comparison's checks first: they say what is wrong where the download's would only say the
+  // URL can't be fetched. `http` is checked as `https`, and messages name the URL as written.
+  const https = scheme == "http" ? `https${url.slice(4)}` : url;
+  if (https.startsWith("https://")) {
+    try {
+      checkDownloadable(https);
+    } catch (e) {
+      if (!(e instanceof ManifestError)) {
+        throw e;
+      }
+      return e.message.replaceAll(https, url);
+    }
+  }
+  return downloadUrlProblem(url);
+}
+
+/** A plain relative directory on every OS: no root, drive, `.`, `..` or backslash. */
+export function isInnerPath(path: string): bool {
+  return path
+    .split("/")
+    .every(
+      (s: string): bool =>
+        s != "" && s != "." && s != ".." && !s.includes("\\") && !s.includes(":"),
+    );
+}
+
+/** Why `d`'s `url`, `sha256` and `strip` don't go together, or null. */
+export function urlFieldsProblem(d: Dependency): string | null {
+  const url = d.url;
+  if (url == null) {
+    if (d.sha256 != null) {
+      return "`sha256` needs a `url`";
+    }
+    return d.strip != null ? "`strip` needs a `url`" : null;
+  }
+  if (d.git != null) {
+    return "`url` and `git` both name where it comes from; keep one";
+  }
+  if (d.branch != null || d.tag != null || d.rev != null) {
+    return "`branch`, `tag` and `rev` are for `git`, not `url`";
+  }
+  const bad = archiveUrlProblem(url);
+  if (bad != null) {
+    return bad;
+  }
+  const hash = d.sha256;
+  if (hash == null) {
+    return `a \`url\` needs its \`sha256\`, so the archive can't change under the lock (\`velt add ${url}\` writes it)`;
+  }
+  if (!isSha256(hash)) {
+    return `\`sha256\` must be 64 lowercase hex digits, not \`${hash}\``;
+  }
+  const path = d.path;
+  if (path != null && !isInnerPath(path)) {
+    return `with \`url\`, \`path\` is a \`/\`-separated directory inside the archive, not \`${path}\``;
+  }
+  return null;
+}
