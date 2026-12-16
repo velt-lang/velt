@@ -112,6 +112,7 @@ impl Ctx<'_> {
                 members.push(t);
             }
         }
+        let written = members.clone();
         // By a spelling that is the same in every program (`canon_key`), so a union's variants
         // don't depend on what the program interned first (#2943). A member with an error-set
         // variable sorts as the type it stands for (`VarSets::order_key`).
@@ -135,7 +136,11 @@ impl Ctx<'_> {
             }
             0 => return never,
             1 => members[0],
-            _ => self.union_enum(&members),
+            _ => {
+                let u = self.union_enum(&members);
+                self.note_union_written(u, &members, written, span);
+                u
+            }
         };
         match nothing {
             Some(n) => self.ty.option_of(core, n),
@@ -156,6 +161,31 @@ impl Ctx<'_> {
         }
         (members.iter())
             .any(|&m| !self.is_err_var(m) && self.mentions_err_var(m) && self.unify_err_vars(t, m))
+    }
+
+    /// Union `u` (of the canonical `members`) was written at `span` with its members in the
+    /// order of `written`. Kept for a union without type parameters whose written order isn't
+    /// its variants', from the program's own spelling first in source order (module path, then
+    /// offset), so it doesn't depend on which spelling is checked first, nor on std's unit: what
+    /// a message listing its values shows (`ModelType::arm_order`; std's JSON
+    /// `choicesExpected`, #5081). The variants keep their order, the same in every program.
+    fn note_union_written(&mut self, u: TyId, members: &[TyId], written: Vec<TyId>, span: Span) {
+        let TyKind::Adt(d, args) = self.ty.kind(u) else {
+            return;
+        };
+        if !args.is_empty() || written == members || span == Span::DUMMY {
+            return;
+        }
+        let d = *d;
+        let Some(m) = (self.modules.iter()).find(|m| m.file == span.file && !m.is_std) else {
+            return;
+        };
+        let key = (m.path.as_str(), span.lo);
+        if (self.union_written.get(&d)).is_some_and(|(p, lo, _)| (p.as_str(), *lo) <= key) {
+            return;
+        }
+        let path = m.path.clone();
+        self.union_written.insert(d, (path, span.lo, written));
     }
 
     fn flatten_member(&mut self, t: TyId, out: &mut Vec<TyId>, nothing: &mut Option<Nothing>) {

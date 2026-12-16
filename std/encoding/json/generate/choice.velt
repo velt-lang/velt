@@ -14,8 +14,8 @@ export class Choice {
 }
 
 /**
- * The values of a literal type, an enum or a union of literal types, in member order; empty
- * for any other type.
+ * The values of a literal type, an enum or a union of literal types, in member order (a union's
+ * as the program wrote it, `Type.armOrder`); empty for any other type.
  */
 export function choices(model: Model, t: Type): Choice[] {
   const out: Choice[] = [];
@@ -28,7 +28,12 @@ export function choices(model: Model, t: Type): Choice[] {
       out.push(c);
     }
   } else if (t.kind == "union") {
-    for (const a of t.arms) {
+    // As the program wrote the union (`armOrder`), not in the order of its arms (#5081).
+    const arms: i64[] = [];
+    for (const i of t.armOrder) {
+      arms.push(t.arms[i]);
+    }
+    for (const a of arms.length > 0 ? arms : t.arms) {
       const at = model.type(a);
       if (at.kind != "literal") {
         return [];

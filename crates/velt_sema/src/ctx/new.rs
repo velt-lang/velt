@@ -132,6 +132,7 @@ impl<'m> Ctx<'m> {
             thread_local_uses: Vec::new(),
             typing_globals: Vec::new(),
             unions: FxHashMap::default(),
+            union_written: FxHashMap::default(),
             canon_keys: FxHashMap::default(),
             recursive_unions: FxHashMap::default(),
             generic_recursive: FxHashMap::default(),

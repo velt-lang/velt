@@ -29,6 +29,12 @@ export class Type {
   args: i64[] = [];
   /** The members of a union, in order. */
   arms: i64[] = [];
+  /**
+   * The indices of a union's `arms` in the order the program's first spelling of it in source
+   * order writes its members, when that is not the order of `arms` (which is the same in every
+   * program). Empty: the order of `arms`.
+   */
+  armOrder: i64[] = [];
   /** Fields of objects, classes and structs, inherited ones first. */
   fields: Field[] = [];
   /**

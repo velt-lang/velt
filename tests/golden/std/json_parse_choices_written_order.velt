@@ -1,0 +1,36 @@
+// `JSON.parse<T>`'s error for a value outside a union of literals lists the allowed values as the
+// program's first spelling of the union in source order writes them (#5081): strings, then
+// numbers, then booleans, each in the order written, whatever order the union's members are kept
+// in. `pick` spells `Kind` in another order, after it, and is checked first: `Kind`'s order
+// stays. A union of an alias and more members (`More`) lists the alias's members in their kept
+// order.
+type Kind = "zebra" | "apple" | "mango";
+type More = Kind | "kiwi";
+type Mixed = 3 | "b" | true | 1 | "a";
+
+interface Msg {
+  kind: Kind;
+  more: More;
+  mixed: Mixed;
+}
+
+function pick(): "mango" | "apple" | "zebra" {
+  return Math.random() < 2 ? "mango" : "apple";
+}
+
+function main() {
+  console.log(pick());
+  for (const text of [
+    `{"kind":"dance","more":"kiwi","mixed":1}`,
+    `{"kind":"apple","more":"x","mixed":1}`,
+    `{"kind":"apple","more":"kiwi","mixed":2}`,
+    `{"kind":"mango","more":"zebra","mixed":"a"}`,
+  ]) {
+    try {
+      const m = JSON.parse<Msg>(text);
+      console.log(m.kind, m.more, m.mixed);
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+}
