@@ -259,8 +259,9 @@ impl FnCx<'_, '_> {
 
     /// The union of a tuple's element types `xs`: the element type of the array it is.
     fn elements_union(&mut self, xs: &[TyId]) -> TyId {
+        let xs = self.cx.one_error_set(xs);
         let mut types: Vec<TyId> = vec![];
-        for &x in xs {
+        for &x in &xs {
             // A literal type next to its base is that base (`["a", string]`).
             let base = match self.number_literal_type(x) {
                 true => self.cx.ty.f64,
@@ -324,6 +325,37 @@ impl crate::visit_ref::Visit for Constants {
 }
 
 impl Ctx<'_> {
+    /// `xs` with the types in them, members of unions too, that are one type but for the
+    /// error-set variables of the function types inside made one, whose set has the errors of
+    /// all: two members of a union written `() => void` would become one type when the sets are
+    /// solved, after values were made as one or the other.
+    pub(crate) fn one_error_set(&mut self, xs: &[TyId]) -> Vec<TyId> {
+        if !xs.iter().any(|&x| self.mentions_err_var(x)) {
+            return xs.to_vec();
+        }
+        let mut kept: Vec<TyId> = vec![];
+        xs.iter()
+            .map(|&x| {
+                let nothing = self.ty.nothing_of(x);
+                let core = self.ty.core(x).unwrap_or(x);
+                let members = self.union_members(core).unwrap_or_else(|| vec![core]);
+                let one: Vec<TyId> = (members.iter())
+                    .map(|&m| match kept.iter().find(|&&k| self.same_ty(m, k)) {
+                        Some(&k) => k,
+                        None => {
+                            kept.push(m);
+                            m
+                        }
+                    })
+                    .collect();
+                match one == members {
+                    true => x,
+                    false => self.union_with(&one, nothing, Span::DUMMY),
+                }
+            })
+            .collect()
+    }
+
     /// Does a freshness check recorded after the first `from` rebuild a tuple as an array?
     pub(crate) fn rebuilds_tuple(&self, from: usize) -> bool {
         (self.fresh_checks.iter().skip(from)).any(|c| {
