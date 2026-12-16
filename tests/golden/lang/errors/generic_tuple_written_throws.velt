@@ -1,0 +1,17 @@
+// A tuple variable whose function type is written `throws RangeError`, passed to a generic
+// function whose callback type, written without `throws`, also takes a `TypeError` from a
+// literal: the variable's written type can't take it, so it is refused, and the note says
+// what each side's function throws, which the types as printed don't show (#4941).
+function pair<T>(p: [() => T, number]): string {
+  try {
+    return `value ${p[0]()}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+
+console.log(pair([() => {
+  throw new TypeError("lit");
+}, 1]));
+const narrow: [() => number throws RangeError, number] = [() => 7, 3];
+console.log(pair(narrow));

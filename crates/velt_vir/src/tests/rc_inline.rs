@@ -84,7 +84,7 @@ fn shared_counts_change_inline_with_arc_orders() {
     assert_eq!(out.stdout, "[ '1x' ]\n[ '1x' ]\n");
 }
 
-/// The overflow panic says what Rust's `Arc` (and velt_rt before #2196) said, and its limit is
+/// The overflow panic says what Rust's `Arc` (and the Rust runtime before #2196) said, and its limit is
 /// `isize::MAX`: the compare against the old count.
 #[test]
 fn a_count_past_isize_max_panics() {

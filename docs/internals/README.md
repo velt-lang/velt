@@ -158,7 +158,7 @@ written in Velt (`std/net/http`), and the database drivers are packages (`packag
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
 call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
 own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one
-thread, and link velt_support's archive (Rust's compiler_builtins) and wasi-libc.
+thread, and link velt_support's archive (LLVM's compiler-rt helpers) and wasi-libc.
 
 ## Crates
 
@@ -180,12 +180,22 @@ thread, and link velt_support's archive (Rust's compiler_builtins) and wasi-libc
 | `velt_doc` | API docs (`velt doc`: HTML pages and JSON) |
 | `velt_tscompat` | `velt check --ts-compat`: the lint for code shared with TypeScript |
 | `velt_lint` | lint profiles, levels, `velt-allow` comments and fixes; the `perf/…` rules of `velt check --perf` |
-| `vpm`, `velt_registry` | package manager, registry server |
-| `velt_http` | a minimal HTTP/1.1 server and client for the developer tools |
-| `velt_toolchain` | side-by-side toolchain versions: the `velt` pin of `package.velt`, installed versions, downloading a release |
-| `velt_launcher` | the `velt` on `PATH`: picks the toolchain version and runs its `velt` |
-| `veltc` | the `velt` CLI: driver, dev supervisor and host, test runner, playground |
+| `vpm` | what the compiler reads of packages: manifests, the lockfile, npm packages, C libraries, the graph an install recorded |
+| `velt_toolchain` | what it shares with `velt`: the pinned zig, the `velt` requirement, asking `velt` for an install |
+| `veltc` | the compiler's program: driver, dev supervisor and host, test runner |
 | `xtask` | repository tooling: the quality gate and its check selection (`cargo xtask`) |
+
+The rest of the toolchain is written in Velt:
+
+| Package | Role |
+|---|---|
+| `packages/velt-cli` | the `velt` command: arguments, help, completions and every command that isn't the compiler's, which it hands to `veltc` |
+| `packages/vpm` | package manager (resolving, git and url sources, registries, sign-in, installing) and toolchain installer |
+| `packages/velt-launcher` | the `velt` on `PATH`: picks the toolchain version and runs its `velt` |
+| `packages/registry-core` | what a registry and its clients share: manifests, versions, names, archives, the protocol |
+| `packages/registry-server` | `velt registry serve`: `registry-core` over a directory |
+
+How `velt` and `veltc` work together is [contracts/install-record.md](contracts/install-record.md).
 
 ## Contracts
 

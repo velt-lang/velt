@@ -1,7 +1,6 @@
 // velt/lang/string (internal): the bits of a string's value that std reads and writes, as
 // docs/internals/contracts/rt_abi.md "Strings" lays them out (the 24-byte `{w0, w1, w2}`): the
-// inline form's tags and the slice form's fields of `w2`. The one copy of them: the runtime only
-// reads an inline string's length (velt_rt `str/mod.rs`).
+// inline form's tags and the slice form's fields of `w2`. The one copy of them.
 
 /** Bit 63 of `w2`: an inline string. */
 export const INLINE: u64 = 0x8000000000000000;

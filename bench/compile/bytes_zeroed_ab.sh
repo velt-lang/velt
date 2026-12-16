@@ -61,13 +61,13 @@ compile() { # velt std runtime mode program tag
   local args=(check "$5")
   [ "$4" = debug ] && args=(build "$5" -o "$OUT/bin-$6")
   [ "$4" = release ] && args=(build --release "$5" -o "$OUT/bin-$6")
-  VELT_HOME="$home" VELT_STD="$2" VELT_RT_LIB="$3" valgrind --tool=cachegrind --cache-sim=no \
+  VELT_HOME="$home" VELT_STD="$2" VELT_SUPPORT_LIB="$3" valgrind --tool=cachegrind --cache-sim=no \
     --cachegrind-out-file=/dev/null "$1" "${args[@]}" 2> "$OUT/cg-$6.txt" >/dev/null
   instr "$OUT/cg-$6.txt"
 }
 run() { # velt std runtime program tag: builds it (release), runs it under cachegrind
   local exe="$OUT/run-$5"
-  VELT_STD="$2" VELT_RT_LIB="$3" "$1" build --release "$4" -o "$exe" > /dev/null 2>&1
+  VELT_STD="$2" VELT_SUPPORT_LIB="$3" "$1" build --release "$4" -o "$exe" > /dev/null 2>&1
   VELT_THREADS=1 valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
     "$exe" > "$OUT/out-$5.txt" 2> "$OUT/cg-$5.txt"
   instr "$OUT/cg-$5.txt"

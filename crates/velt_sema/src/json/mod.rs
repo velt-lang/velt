@@ -335,10 +335,9 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         })
         .collect();
     // Looks at values matter only for object copies and frozen objects (`object_copies`); most
-    // programs have neither.
-    let looks = !cx.object_copies.copies.is_empty()
-        || !cx.objects.frozen_defs.is_empty()
-        || !cx.object_copies.frozen.is_empty();
+    // programs have neither. By units, std's count only where the program reaches them.
+    let looks = crate::object_copies::units_reached::copies_or_freezes(cx)
+        || !cx.objects.frozen_defs.is_empty();
     let copies: Vec<(Span, TyId)> = cx
         .object_copies
         .copies
@@ -354,6 +353,11 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         f: DefId(0),
         first: cx.object_copies.dyn_sources.len(),
         sources: vec![],
+        keyed: crate::copy_flow::key_readers(cx),
+        in_keys: cx.object_copies.in_keys.clone(),
+        key_at: FxHashMap::default(),
+        listers: identity::listers(cx),
+        dyn_looks: vec![],
     };
     let mut walk = Walk {
         ids,
@@ -417,7 +421,11 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     });
     let sources = std::mem::take(&mut walk.ids.sources);
     let converted = std::mem::take(&mut walk.converted);
+    let in_keys = std::mem::take(&mut walk.ids.in_keys);
     cx.object_copies.dyn_sources.extend(sources);
+    let dyn_looks = std::mem::take(&mut walk.ids.dyn_looks);
+    cx.object_copies.dyn_looks.extend(dyn_looks);
+    cx.object_copies.in_keys = in_keys;
     let mut inits: Vec<_> = inits.into_iter().collect();
     inits.sort_by_key(|(d, _)| *d);
     bodies.extend(inits.into_iter().map(|(d, (u, news, _))| (d, u, news)));

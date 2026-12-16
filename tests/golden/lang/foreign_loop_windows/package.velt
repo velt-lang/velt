@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "foreign-loop-windows",
+  version: "0.1.0",
+  // kernel32's functions, unchecked so the goldens need no zig for the headers.
+  native: { c: { c: { unchecked: true } } },
+};

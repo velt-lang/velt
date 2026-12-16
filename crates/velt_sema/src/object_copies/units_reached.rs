@@ -5,7 +5,8 @@
 //! name that write instead of the program's own. So the app's check drops the copies and record
 //! writes std's check recorded inside the bodies the units walk doesn't reach
 //! ([`drop_unreached`]); what std recorded outside a body (an initializer, a default value)
-//! stays.
+//! stays. Whether `json`'s check looks at values is asked of the same copies
+//! ([`copies_or_freezes`]).
 
 use rustc_hash::FxHashMap;
 use velt_common::{FileId, Span};
@@ -60,20 +61,10 @@ pub(crate) fn lens(c: &Copies) -> Vec<u32> {
 /// In the app's stage of a check by units: drop from `c` what std's check recorded in the bodies
 /// of std functions the program doesn't reach (module docs).
 pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
-    if !cx.units || cx.units_stage != crate::units::Stage::App {
+    let Some(r) = reached(cx) else {
         return;
-    }
-    if cx.unit_sums.body_spans.is_empty() || cx.unit_sums.copies_lens.len() != 9 {
-        return;
-    }
-    let live = crate::body::lazy_std::units_live_set(cx);
-    let all = Merged::new(cx.unit_sums.body_spans.iter().map(|&(_, s)| s));
-    let reached = Merged::new(
-        (cx.unit_sums.body_spans.iter())
-            .filter(|(d, _)| live.contains(d))
-            .map(|&(_, s)| s),
-    );
-    let keep = |s: Span| s == Span::DUMMY || !all.holds(s) || reached.holds(s);
+    };
+    let keep = |s: Span| r.keeps(s);
     let n = |k: usize| cx.unit_sums.copies_lens[k] as usize;
     // The copies (each an error at std's code) and the record writes (each named as the write a
     // copy misses). Not the looks and field writes: the walk doesn't follow every hook a
@@ -85,6 +76,58 @@ pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
     retain_reached(&mut c.copies, n(0), |x| keep(x.span));
     renumber_copies(c, &kept);
     retain_reached(&mut c.record_writes, n(5), |x| keep(x.1));
+}
+
+/// Does the program make an object copy or freeze an object (whether `json`'s check looks at
+/// values)? In the app's stage of a check by units, std's count where the program reaches them,
+/// as [`drop_unreached`] keeps them: the copy in a std body no program code reaches (`EventInit`
+/// in `CustomEvent`'s options) had every program's generic code looked at, and a getter literal
+/// cast to `Box<T>` at `T = void` reported as a `void` field the whole-program check never makes.
+pub(crate) fn copies_or_freezes(cx: &mut Ctx) -> bool {
+    let r = reached(cx);
+    let c = &cx.object_copies;
+    let Some(r) = r else {
+        return !c.copies.is_empty() || !c.frozen.is_empty();
+    };
+    let n = |k: usize| cx.unit_sums.copies_lens[k] as usize;
+    (c.copies.iter().enumerate()).any(|(i, x)| i >= n(0) || r.keeps(x.span))
+        || (c.frozen.iter().enumerate()).any(|(i, x)| i >= n(7) || r.keeps(x.span))
+}
+
+/// In the app's stage of a check by units, which of std's spans are in code the program has:
+/// outside std's function bodies, or in those the units walk reaches. `None` otherwise (all are).
+fn reached(cx: &mut Ctx) -> Option<Reached> {
+    if !cx.units || cx.units_stage != crate::units::Stage::App {
+        return None;
+    }
+    // Lengths of another layout of the lists (a unit summary of an older compiler) are not
+    // read; the count follows [`lens`], so a list added to `Copies::mark` keeps this working.
+    if cx.unit_sums.body_spans.is_empty()
+        || cx.unit_sums.copies_lens.len() != lens(&Copies::default()).len()
+    {
+        return None;
+    }
+    let live = crate::body::lazy_std::units_live_set(cx);
+    let all = Merged::new(cx.unit_sums.body_spans.iter().map(|&(_, s)| s));
+    let reached = Merged::new(
+        (cx.unit_sums.body_spans.iter())
+            .filter(|(d, _)| live.contains(d))
+            .map(|&(_, s)| s),
+    );
+    Some(Reached { all, reached })
+}
+
+/// The bodies of std's functions ([`body_spans`]), and those the program reaches.
+struct Reached {
+    all: Merged,
+    reached: Merged,
+}
+
+impl Reached {
+    /// Is what std recorded at `s` the program's?
+    fn keeps(&self, s: Span) -> bool {
+        s == Span::DUMMY || !self.all.holds(s) || self.reached.holds(s)
+    }
 }
 
 /// The dynamic conversions' sources name copies by their index (`Store::Copy`): after the copies

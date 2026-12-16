@@ -68,9 +68,15 @@ fn closure_arguments_count_as_uses_of_their_captures() {
     let r = err_main("const xs: i64[] = [1]; xs.forEach((x) => { xs.push(x); });");
     assert!(r.contains(MSG), "{r}");
     assert!(r.contains("`xs` is modified by this closure"), "{r}");
-    let r = err_src(
+    // Closures that are the call's only users of an array share it, the push included (#4967);
+    // one that assigns the variable keeps the conflict.
+    ok_src(
         "function both(f: () => void, g: () => i64): void { f(); console.log(g()); }
          function main() { const xs: i64[] = []; both(() => { xs.push(1); }, () => xs.length as i64); }",
+    );
+    let r = err_src(
+        "function both(f: () => void, g: () => i64): void { f(); console.log(g()); }
+         function main() { let xs: i64[] = []; both(() => { xs = [1]; }, () => xs.length as i64); }",
     );
     assert!(r.contains(MSG), "{r}");
     // A Copy variable read by a closure is copied into it: no alias.

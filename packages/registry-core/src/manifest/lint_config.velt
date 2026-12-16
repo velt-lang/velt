@@ -1,0 +1,51 @@
+// registry-core (internal): `lint` of `package.velt`: how loud the lint rules are in the package's
+// own modules (docs/internals/design/lint-profiles.md). The rule codes are checked by the tools
+// that run the rules.
+
+import { Data, DataKind } from "./data";
+import { Problems } from "./problems";
+
+/** `lint`: `perf` is the level of every `perf/…` rule, `rules` those of single rules. */
+export type LintConfig = { perf: string | null; rules: Map<string, string> };
+
+const LEVELS = ["off", "hint", "warn", "deny"];
+
+function level(p: Problems, v: Data, what: string): string | null {
+  if (v.kind != DataKind.Str) {
+    p.problems.push(`${what} must be a string, not ${v.describe()}`);
+    return null;
+  }
+  if (!LEVELS.includes(v.str)) {
+    p.problems.push(`${what} must be "off", "hint", "warn" or "deny", not "${v.str}"`);
+    return null;
+  }
+  return v.str;
+}
+
+export function decodeLint(p: Problems, v: Data): LintConfig | null {
+  if (!p.object(v, "`lint`")) {
+    return null;
+  }
+  const config: LintConfig = { perf: null, rules: new Map<string, string>() };
+  for (let i = 0; i < v.keys.length; i++) {
+    const key = v.keys[i];
+    const value = v.items[i];
+    if (key == "perf") {
+      config.perf = level(p, value, "`lint.perf`");
+    } else if (key == "rules") {
+      if (!p.object(value, "`lint.rules`")) {
+        continue;
+      }
+      for (let k = 0; k < value.keys.length; k++) {
+        const code = value.keys[k];
+        const one = level(p, value.items[k], `the level of \`${code}\``);
+        if (one != null) {
+          config.rules.set(code, one);
+        }
+      }
+    } else {
+      p.unknown(key);
+    }
+  }
+  return config;
+}

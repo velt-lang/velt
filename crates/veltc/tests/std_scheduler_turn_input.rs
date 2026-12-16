@@ -15,7 +15,7 @@ fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.
+/// `src` built in `dir`: the executable.
 fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -29,7 +29,6 @@ fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -182,8 +181,7 @@ fn order_runs(
             c.env("VELT_THREADS", threads)
                 .env("VELT_RC_STATS", "1")
                 .env_remove("VELT_RESCUE")
-                .env("TMPDIR", dir)
-                .env_remove("VELT_SCHEDULER");
+                .env("TMPDIR", dir);
             match window {
                 Some(w) => c.env("VELT_SCHED_HANDLE_PAUSE", w),
                 None => c.env_remove("VELT_SCHED_HANDLE_PAUSE"),
@@ -376,8 +374,7 @@ fn input_queued_runs(exe: &Path, window: Option<&str>, bad: &mut Vec<String>) {
             let mut c = command(exe);
             c.env("VELT_THREADS", threads)
                 .env("VELT_RC_STATS", "1")
-                .env_remove("VELT_RESCUE")
-                .env_remove("VELT_SCHEDULER");
+                .env_remove("VELT_RESCUE");
             match window {
                 Some(w) => c.env("VELT_SCHED_HANDLE_PAUSE", w),
                 None => c.env_remove("VELT_SCHED_HANDLE_PAUSE"),

@@ -1,0 +1,114 @@
+// Signing in from a browser on another machine: how often and how long it polls, whatever the registry
+// asks for, and answers that are refused.
+
+import { describe, expect, it } from "velt/test";
+import { signInWithDevice } from "../../src/login/device";
+import { fails, plainEnv } from "../registry/_packages";
+import { SignInRegistry, User } from "./_sign_in_registry";
+
+/** `count` times `word`. */
+function repeated(word: string, count: i64): string[] {
+  const out: string[] = [];
+  for (let i: i64 = 0; i < count; i++) {
+    out.push(word);
+  }
+  return out;
+}
+
+/** The seconds waited by a sign-in that expires, and its message. */
+async function waits(registry: SignInRegistry, word: string): Promise<i64[], Error> {
+  registry.polls = repeated(word, 1000);
+  const user = new User(false);
+  expect(await fails(() => signInWithDevice(registry.url, user))).toBe(
+    `the device code expired before the sign-in was done: run \`velt login ${registry.url} --device\` again`,
+  );
+  return user.waited;
+}
+
+describe("a device sign-in", () => {
+  it("shows the code and polls until the user is done", async () => {
+    plainEnv();
+    const registry = await SignInRegistry.start();
+    registry.polls = ["authorization_pending", "slow_down", "token"];
+    const user = new User(false);
+    const signedIn = await signInWithDevice(registry.url, user);
+    expect(`${signedIn.user} ${signedIn.token}`).toBe("someone velt_s3cret");
+    expect(user.waited).toEqual([5, 5, 10]);
+    expect(user.said).toEqual([`Open ${registry.url}/device and enter the code WDJB-MJHT`]);
+    expect(user.opened).toEqual([`${registry.url}/device?code=WDJB-MJHT`]);
+    expect(registry.polled).toBe(3);
+    registry.close();
+  });
+
+  it("doesn't start over plain http to another machine", async () => {
+    const user = new User(false);
+    expect(await fails(() => signInWithDevice("http://example.com", user))).toContain(
+      "refusing to send the sign-in to http://example.com",
+    );
+  });
+
+  it("ends when it is declined, or when the code expires", async () => {
+    const registry = await SignInRegistry.start();
+    const error = async (word: string): Promise<string, Error> => {
+      registry.polls = [word];
+      return await fails(() => signInWithDevice(registry.url, new User(false)));
+    };
+    expect(await error("authorization_pending")).toContain("the device code expired");
+    expect(await error("access_denied")).toContain("the sign-in was declined");
+    expect(await error("odd_word")).toContain("ended the device sign-in (odd_word)");
+    expect(await error("\\u001b[2J")).toContain("ended the device sign-in (an unknown error)");
+    let total: i64 = 0;
+    for (const seconds of await waits(registry, "authorization_pending")) {
+      total += seconds;
+    }
+    expect(total).toBe(600);
+    // The last wait ends with the code: 85 of 7 seconds, and one of 5.
+    registry.interval = "7";
+    const waited = await waits(registry, "authorization_pending");
+    expect(waited.length).toBe(86);
+    expect(waited[85]).toBe(5);
+    registry.close();
+  });
+
+  it("waits a second to a minute, whatever the registry asks for", async () => {
+    const registry = await SignInRegistry.start();
+    registry.interval = "86400";
+    expect(await waits(registry, "authorization_pending")).toEqual(new Array<i64>(10).fill(60));
+    registry.interval = "18446744073709551614";
+    registry.expiresIn = "18446744073709551615";
+    expect(await waits(registry, "slow_down")).toEqual(new Array<i64>(60).fill(60));
+    registry.expiresIn = "3";
+    for (const interval of ["0", "-5", "0.2"]) {
+      registry.interval = interval;
+      expect(await waits(registry, "authorization_pending")).toEqual([1, 1, 1]);
+    }
+    registry.close();
+  });
+
+  it("stores no token that can't be one, and doesn't quote it", async () => {
+    const registry = await SignInRegistry.start();
+    for (const token of [
+      "velt_s3cret\r\nX-Evil: 1",
+      "",
+      "velt s3cret",
+      "s3cret\u{a0}",
+      "s3cret".repeat(1000),
+    ]) {
+      registry.token = token;
+      registry.polls = ["token"];
+      const error = await fails(() => signInWithDevice(registry.url, new User(false)));
+      expect(error).toContain("answered the sign-in with a token that is empty, too long");
+      expect(error.includes("s3cret")).toBe(false);
+    }
+    registry.token = "velt_s3cret";
+    registry.user = "\u{1b}[2J";
+    registry.polls = ["token"];
+    expect(await fails(() => signInWithDevice(registry.url, new User(false)))).toBe(
+      `registry ${registry.url} answered the sign-in with an invalid user name or date`,
+    );
+    registry.close();
+    expect(await fails(() => signInWithDevice("http://example.com", new User(false)))).toContain(
+      "http",
+    );
+  });
+});

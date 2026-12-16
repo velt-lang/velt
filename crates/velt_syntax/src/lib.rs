@@ -7,6 +7,7 @@
 
 pub mod ast;
 mod ast_names;
+pub use ast_names::{call_hold, CallHold, CALL_HOLDS};
 mod codec;
 mod js_number;
 mod lexer;
@@ -91,6 +92,8 @@ use velt_common::{Diagnostics, FileId};
 pub fn is_synthesized_import(import: &ast::Import) -> bool {
     let meta = hidden_import(import, ast::IMPORT_META_MODULE, ast::IMPORT_META_CLASS);
     meta || is_suppressed_error_import(import)
+        || hidden_import(import, ast::NATIVE_CALL_MODULE, ast::NATIVE_CALL_FN)
+        || (CALL_HOLDS.iter()).any(|h| hidden_import(import, h.module, h.local))
         || (import.namespace.as_ref()).is_some_and(|n| n.name.starts_with("import("))
 }
 

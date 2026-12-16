@@ -7,23 +7,6 @@
 
 use velt_vir::vir::Program;
 
-/// The groups (`velt_rt_<group>_…`) of lowering's async markers (velt_vir `lower/rt.rs`), which
-/// the executor's hooks replace: futures, tasks, `Promise.all` and `race`, `await`, sleeps and
-/// yields, none of which touches anything outside the program. No runtime defines a function any
-/// more (#2196), so any other `velt_rt_` name counts as outside.
-const PURE_RUNTIME: &[&str] = &[
-    "all",
-    "await",
-    "block",
-    "fut",
-    "futs",
-    "race",
-    "sleep",
-    "spawn",
-    "unhandled",
-    "yield",
-];
-
 /// C library functions std calls that touch only the program's memory or this thread's error
 /// slot: allocation, the memory and string helpers, and `errno` (macOS's `__error`, glibc's
 /// `__errno_location`, the CRT's `_errno`; Win32's `GetLastError` and `SetLastError`, Winsock's),
@@ -54,8 +37,7 @@ const PURE_C: &[&str] = &[
 ];
 
 /// The C library's and Win32's calls that only the file system makes: each takes a path (std/fs/fd,
-/// std/fs/whole, std/fs/tree; #2196 moved them out of the runtime's `velt_rt_fs_*`), named as the runtime's
-/// were. On Windows a spawn makes some of them too (the PATH search through `GetFileAttributesW`,
+/// std/fs/whole, std/fs/tree). On Windows a spawn makes some of them too (the PATH search through `GetFileAttributesW`,
 /// the NUL device through `CreateFileW`), and does touch the file system there.
 const FILE_SYSTEM_C: &[&str] = &[
     "open",
@@ -238,8 +220,8 @@ pub(crate) fn of_file(record: &str, index: usize) -> Option<String> {
 /// from standard input) is left out: what counts is what the generators it registers reach.
 pub(crate) fn generator_reaches(program: &Program) -> String {
     // `std/generate::…` and `std/generate/<file>::…`; and the C functions the executor in Velt
-    // exports under `VELT_SCHEDULER=std` (`std_sched_…`: its waker tables and worker threads),
-    // live in every program built then, which a generator's request never reaches.
+    // exports (`std_sched_…`: its waker tables and worker threads), live in every program that
+    // loads it, which a generator's request never reaches.
     describe(program, &|symbol| {
         symbol.starts_with("_V3stdP8generateN")
             || symbol.starts_with("_V3stdP8generateP")
@@ -317,8 +299,8 @@ fn is_heap_check(symbol: &str) -> bool {
 
 /// A lock's waits (std/lang/hooks/mutex_slow.velt, park_table.velt and the `#word-wait` file
 /// they sleep through: `WaitOnAddress`, a futex, `__ulock_wait`, and the clock its fairness
-/// reads): when a thread waits for another, never what any thread computes, so they don't count,
-/// as the runtime's mutex (`velt_rt_mutex_*`) didn't. A generator or a test that takes a `Mutex`
+/// reads): when a thread waits for another, never what any thread computes, so they don't count.
+/// A generator or a test that takes a `Mutex`
 /// reaches nothing by it.
 fn is_lock_wait(symbol: &str) -> bool {
     let Some(module) = symbol.strip_prefix("_V3stdP4langP5hooks") else {
@@ -376,13 +358,6 @@ fn reason(symbol: &str) -> Option<String> {
         }
         return Some(format!("a C function `{symbol}`"));
     };
-    if let Some(runtime) = rest.strip_prefix("rt_") {
-        let group = runtime.split('_').next().unwrap_or("");
-        if PURE_RUNTIME.contains(&group) {
-            return None;
-        }
-        return Some(format!("a runtime function `{symbol}`"));
-    }
     // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which grows.
     if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
         return Some("the environment".into());
@@ -653,23 +628,18 @@ mod tests {
             outside("velt_atomic_ops__cas"),
             "a C function `velt_atomic_ops__cas`"
         );
-        // The deleted runtime's functions, and any other name with its prefix.
-        for gone in [
-            "velt_rt_fs_open_read",
-            "velt_rt_json_parse",
-            "velt_rt_newthing_x",
-        ] {
-            assert_eq!(outside(gone), format!("a runtime function `{gone}`"));
+        // A `velt_` name not known to be pure is outside, whatever follows the prefix (the
+        // deleted runtime's old names included), and a package's export is a C function.
+        for unknown in ["velt_fs_open_read", "velt_newthing_x", "velt_rt_spawn"] {
+            assert_eq!(outside(unknown), format!("a runtime function `{unknown}`"));
         }
+        assert_eq!(outside("velt_rt__open"), "a C function `velt_rt__open`");
         assert_eq!(
             outside("velt_std_sqlite_open"),
             "a runtime function `velt_std_sqlite_open`"
         );
         for inside in [
             "velt_sched_timer_new",
-            "velt_rt_fut_start",
-            "velt_rt_spawn",
-            "velt_rt_await_tick",
             "velt_heap_alloc",
             "velt_heap_realloc",
             "velt_heap_free",

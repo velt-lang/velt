@@ -1,8 +1,9 @@
 //! Which test runs build a package's C `sources`, which takes the pinned zig (#2385): only the CI
 //! jobs that run them get it from the Actions cache (.github/actions/zig, which sets `VELT_ZIG`),
 //! so no other pull request or queue job restores it, and none downloads it from ziglang.org on
-//! first use either. A rule that misses a test costs a download, not a failure: without
-//! `VELT_ZIG`, velt downloads the pinned zig itself.
+//! first use either. Cargo's compiler doesn't download it (`velt` does that, packages/velt-cli), so
+//! a rule that misses a test fails it on a machine without one; on a developer's,
+//! [`provide`] gets it.
 //!
 //! A `--full` plan selects every such test, so the merge queue's checks and goldens, the checks
 //! after merging on Windows and macOS, the nightly gate and the release gate get zig whenever
@@ -16,13 +17,25 @@ use crate::check::{exe, target_dir};
 use crate::plan::{Goldens, Plan, Veltc};
 
 /// The repository's packages with C `sources` (`packages/<name>/`).
-pub const PACKAGES: &[&str] = &["sqlite"];
+pub const PACKAGES: &[&str] = &["gui", "sqlite"];
+
+/// Those of [`PACKAGES`] whose C sources build only for Linux (packages/gui: GLFW's X11 backend,
+/// until its macOS and Windows backends come), whose bundle the goldens' step builds on Linux
+/// hosts only. No golden depends on them.
+pub const LINUX_ONLY: &[&str] = &["gui"];
+
+/// The packages whose bundle the goldens' step builds on a host running `os` (`std::env::consts::OS`).
+pub fn bundled_on(os: &str) -> Vec<&'static str> {
+    (PACKAGES.iter().copied())
+        .filter(|p| os == "linux" || !LINUX_ONLY.contains(p))
+        .collect()
+}
 
 /// The programs outside `packages/` that depend on one of [`PACKAGES`] by path and are tests
 /// themselves, by directory: an example app's `velt test` (`example_apps`) and its goldens
 /// (`demo*.velt` with an `.out`). The benchmarks that do (bench/chat, bench/db, bench/feed,
 /// bench/sqlite) are compiled by `bench_programs` and are no test file of their own.
-pub const DEPENDENTS: &[&str] = &["examples/apps/todo-api/"];
+pub const DEPENDENTS: &[&str] = &["examples/apps/counter-window/", "examples/apps/todo-api/"];
 
 /// The `veltc` test binaries that build them: each package's `velt test` (`packages`), the
 /// example apps' (`example_apps`) and the benchmarks (`bench_programs`).
@@ -51,6 +64,40 @@ pub fn goldens(plan: &Plan) -> bool {
     }
 }
 
+/// Sets `VELT_ZIG` for what this run starts, when the `tests` or `goldens` it runs build C
+/// `sources` and it names none: the pinned zig in `$VELT_HOME` (`~/.velt`), where `velt` keeps it
+/// too, downloaded on first use. Where that fails the run goes on, and the tests that need it say so.
+pub fn provide(root: &Path, plan: &Plan, run_tests: bool, run_goldens: bool) {
+    let needed = (run_tests && tests(plan)) || (run_goldens && goldens(plan));
+    if !needed || std::env::var_os("VELT_ZIG").is_some_and(|z| !z.is_empty()) {
+        return;
+    }
+    let Some(home) = velt_home() else { return };
+    let script = Command::new("bash")
+        .arg("scripts/fetch-zig.sh")
+        .arg(home)
+        .current_dir(root)
+        .stderr(std::process::Stdio::inherit())
+        .output();
+    match script {
+        Ok(o) if o.status.success() => {
+            std::env::set_var("VELT_ZIG", String::from_utf8_lossy(&o.stdout).trim());
+        }
+        _ => println!(
+            "note: scripts/fetch-zig.sh failed, so tests that build C sources need VELT_ZIG."
+        ),
+    }
+}
+
+/// `$VELT_HOME`, else `~/.velt`.
+fn velt_home() -> Option<std::path::PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    var("VELT_HOME").map(Into::into).or_else(|| {
+        let home = var("HOME").or_else(|| var("USERPROFILE"))?;
+        Some(Path::new(&home).join(".velt"))
+    })
+}
+
 /// The steps that build the C bundles the plan's goldens link, before the goldens start: in each
 /// of [`PACKAGES`], `velt native build` writes `target/velt-native/<host>`, where a dependent's
 /// build looks for it and finds it current. Its key covers neither the package's path nor the
@@ -63,7 +110,7 @@ pub fn bundle_builds(root: &Path, plan: &Plan) -> Vec<(String, Command)> {
         return vec![];
     }
     let velt = target_dir(root).join("debug").join(exe("velt"));
-    (PACKAGES.iter())
+    (bundled_on(std::env::consts::OS).into_iter())
         .map(|p| {
             let mut build = Command::new(&velt);
             build
@@ -106,6 +153,20 @@ mod tests {
                 let rel = path.strip_prefix(root).expect("under the root");
                 out.push(rel.to_string_lossy().replace('\\', "/"));
             }
+        }
+    }
+
+    /// packages/gui's X11 sources don't build for Windows or macOS: the step leaves it out there.
+    #[test]
+    fn the_goldens_build_linux_only_bundles_on_linux_only() {
+        assert_eq!(bundled_on("linux"), PACKAGES);
+        for os in ["windows", "macos"] {
+            let bundled = bundled_on(os);
+            assert!(!bundled.contains(&"gui"), "{os}: {bundled:?}");
+            assert!(bundled.contains(&"sqlite"), "{os}: {bundled:?}");
+        }
+        for p in LINUX_ONLY {
+            assert!(PACKAGES.contains(p), "{p} is not in PACKAGES");
         }
     }
 

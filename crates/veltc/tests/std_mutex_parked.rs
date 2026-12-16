@@ -1,8 +1,8 @@
 //! A `Mutex` that threads wait for (#2196, std/lang/hooks/mutex.velt): std's inline lock takes
 //! an uncontended lock with one compare-and-swap and calls the runtime's slow path when the lock
-//! is held (it spins, then parks the thread: velt_rt `mutex.rs`), and its unlock calls the
+//! is held (it spins, then parks the thread: std/lang/hooks/mutex_slow.velt), and its unlock calls the
 //! runtime when threads are parked on it, which wakes one. Each program runs counted
-//! (`VELT_RC_STATS=1`, `VELT_RT_DEBUG_ALLOC=1`) at 4 and 8 workers: exit 0, its output, every
+//! (`VELT_RC_STATS=1`, `VELT_DEBUG_ALLOC=1`) at 4 and 8 workers: exit 0, its output, every
 //! block freed. The programs pin tasks to workers 1 and 2, so not at one worker.
 
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.
+/// `src` built in `dir`: the executable.
 fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -32,7 +32,6 @@ fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -62,10 +61,9 @@ fn check(name: &str, src: &str, want: &str, runs: usize) {
         for i in 0..runs {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
                 .env_remove("VELT_RESCUE")
-                .env_remove("VELT_SCHEDULER")
                 .output()
                 .unwrap();
             let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
@@ -102,7 +100,7 @@ fn a_thread_parked_on_a_mutex_is_woken_by_its_unlock() {
 /// The program of [`a_thread_parked_on_a_mutex_is_woken_by_its_unlock`].
 const MUTEX_PARKED: &str = r#"// A `Mutex` a thread parks on: a task on worker 1 takes the lock and keeps it until a task on
 // worker 2 says it is about to lock, then a while longer, so that the second spins, parks (the
-// runtime's slow path: velt_rt `mutex.rs`) and is woken by the unlock. Then both add under the
+// slow path: std/lang/hooks/mutex_slow.velt) and is woken by the unlock. Then both add under the
 // lock, many times, from four tasks: the total counts every one.
 const READY = new Atomic<i64>(0);
 const WAITING = new Atomic<i64>(0);

@@ -15,7 +15,7 @@ is refused with an error saying to use `declare c`.
 ## Bundles
 
 A bundle is one target's C libraries of one package version, a directory exchanged as a
-`VELTPKG1` archive (`vpm::archive`) restricted to these paths:
+`VELTPKG1` archive (`packages/registry-core/src/archive.velt`) restricted to these paths:
 
 ```text
 native.json                        # package, version, target, abi (0), exports ({}), c
@@ -56,6 +56,10 @@ For the build target (`InstallOptions::target`):
   `tiny 0.1.0` has no prebuilt native library for <triple> (published: <targets>).
   Set VELT_NATIVE_FROM_SOURCE=1 to build its C sources here with the pinned zig, or ask the package author to publish this target.
   ```
+
+  and for a package whose library is a Rust crate, whose build runs the crate's build scripts,
+  `Set VELT_NATIVE_FROM_SOURCE=1 to build its Rust crate here with cargo (running the crate's
+  build scripts), or ask the package author to publish this target.`
 - A **path** package (or the root package) builds its sources into
   `<package>/target/velt-native/<triple>/`; a git or url package only with
   `VELT_NATIVE_FROM_SOURCE=1`.

@@ -7,11 +7,7 @@ const HEAD: &str = "export const pkg: Package = ";
 fn entry(version: &str, yanked: bool) -> IndexEntry {
     IndexEntry {
         version: version.into(),
-        checksum: "sha256:00".into(),
         description: None,
-        keywords: vec![],
-        dependencies: BTreeMap::new(),
-        native_abi: None,
         native: BTreeMap::new(),
         yanked,
     }
@@ -155,7 +151,6 @@ fn names_write_the_whole_entry() {
         name: "sqlite".into(),
         version: "0.2.5".into(),
         description: Some("SQLite for Velt".into()),
-        ..Default::default()
     };
     let items = name_completions(&cursor(&src, offset).unwrap(), &[described]);
     assert!(

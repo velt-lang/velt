@@ -1,0 +1,17 @@
+// A throwing closure assigned to an object literal's field, whose type (`() => number`, from
+// its value) is no function type written without `throws`: the closure is refused, and what
+// it throws goes to every function type of its shape written without `throws`, `Pair`'s too.
+// The error at `useB`'s `throws` clause names the closure as one of that shape, not as stored
+// into `Pair` (#4975).
+type Pair = [() => number, number];
+const b: Pair = [() => 5, 2];
+
+function useB(): number throws RangeError {
+  return b[0]();
+}
+
+const o = { f: (): number => 1 };
+o.f = () => {
+  throw new SyntaxError("o");
+};
+console.log(useB(), o.f());

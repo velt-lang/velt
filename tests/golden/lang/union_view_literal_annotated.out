@@ -1,0 +1,12 @@
+const ready 1
+const idle null
+let ready 2
+let idle null
+local ready 4
+local idle null
+default ready 5
+default idle null
+result ready 6
+result idle null
+field ready 7
+field idle null

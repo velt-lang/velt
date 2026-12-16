@@ -1,7 +1,7 @@
 //! Shared promises that aren't async calls (a `sleep`, a race, a spawned task's handle) under the
 //! executor in Velt (std/lang/hooks/sched_share_leaf.velt, #2196): the leaf's address stays their
 //! identity, and the leaf stays allocated while any holder lives; a shared handle whose task
-//! panics under `catchPanic` stays shared. Each program is built with `VELT_SCHEDULER=std` and
+//! panics under `catchPanic` stays shared. Each program is built and
 //! run with 1, 4 and 8 workers.
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ mod no_window;
 mod rc_stats;
 mod test_dir;
 
-/// `src` built with `VELT_SCHEDULER=std` into `dir`: the executable.
+/// `src` built into `dir`: the executable.
 fn build(dir: &Path, name: &str, src: &str) -> PathBuf {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -23,7 +23,6 @@ fn build(dir: &Path, name: &str, src: &str) -> PathBuf {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -39,13 +38,11 @@ fn build(dir: &Path, name: &str, src: &str) -> PathBuf {
 /// block counts must balance.
 fn runs_even(exe: &Path, name: &str, want: &str, threads: &str, checked: bool) {
     let mut c = command(exe);
-    c.env("VELT_THREADS", threads)
-        .env("VELT_RC_STATS", "1")
-        .env_remove("VELT_SCHEDULER");
+    c.env("VELT_THREADS", threads).env("VELT_RC_STATS", "1");
     if checked {
-        c.env("VELT_RT_DEBUG_ALLOC", "1");
+        c.env("VELT_DEBUG_ALLOC", "1");
     } else {
-        c.env_remove("VELT_RT_DEBUG_ALLOC");
+        c.env_remove("VELT_DEBUG_ALLOC");
     }
     let o = c.output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);

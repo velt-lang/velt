@@ -434,7 +434,7 @@ fn velt_counted(dir: &test_dir::TestDir, main: &str, args: &[&str]) -> Output {
         .args(&all)
         .env("VELT_STD", &std)
         .env("VELT_RC_STATS", "1")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .current_dir(dir.path())
         .output()
         .unwrap()
@@ -939,7 +939,7 @@ fn only_a_program_that_catches_gets_cleanup_pads() {
 
 /// A debug (Cranelift) object with more functions with landing pads than Mach-O has section
 /// numbers (255): each function's LSDA had a section of its own, so ld64 crashed reading the
-/// object (http-server under `VELT_SCHEDULER=std`, whose catch reaches hundreds of functions with
+/// object (http-server, whose catch reaches hundreds of functions with
 /// cleanup pads). The LSDAs now share one section; the program links and catches.
 #[cfg(not(windows))]
 #[test]

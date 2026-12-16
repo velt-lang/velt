@@ -9,6 +9,7 @@ use std::process::Output;
 
 mod no_window;
 mod test_dir;
+mod velt_cli;
 mod zig_env;
 
 #[path = "c_headers/fn_pointers.rs"]
@@ -45,7 +46,7 @@ fn project(dir: &Path, native: &str, lib: &str, files: &[(&str, &str)], allow: &
 }
 
 fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
+    velt_cli::command()
         .args(args)
         .current_dir(dir.join("app"))
         .env("NO_COLOR", "1")
@@ -217,7 +218,7 @@ fn a_check_that_passed_is_remembered() {
 /// `velt check` in `app` for `target`, with a zig that doesn't exist: passing shows that clang
 /// wasn't needed.
 fn check_without_zig(dir: &Path, home: &Path, target: &str) -> Output {
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
+    velt_cli::command()
         .args(["check", "--target", target])
         .current_dir(dir.join("app"))
         .env("NO_COLOR", "1")
@@ -489,7 +490,7 @@ fn an_unchanged_build_with_a_registry_package_is_not_compiled_again() {
     project(dir.path(), native, &lib, &files, ALLOW);
     let bind = dir.path().join("bind");
     for args in [&["native", "headers"][..], &["publish"][..]] {
-        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        let o = velt_cli::command()
             .args(args)
             .current_dir(&bind)
             .env("NO_COLOR", "1")
@@ -617,7 +618,7 @@ fn git(dir: &Path, args: &[&str]) {
 /// declarations are compared with its record, and clang never runs.
 fn check_from_git(dir: &Path, home: &Path) -> Output {
     let _ = std::fs::remove_file(dir.join("app/velt.lock.json"));
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
+    velt_cli::command()
         .args(["check", "--target", "x86_64-unknown-linux-gnu"])
         .current_dir(dir.join("app"))
         .env("NO_COLOR", "1")
@@ -640,7 +641,7 @@ fn a_fetched_package_s_declarations_are_compared_with_its_record() {
     let decls = DECLS.replace("declare c(\"c\") function labs(x: i64): i64;\n", "");
     project(dir.path(), NATIVE, &format!("{decls}{LEN}"), &files, ALLOW);
     let bind = dir.path().join("bind");
-    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+    let o = velt_cli::command()
         .args(["native", "headers"])
         .current_dir(&bind)
         .env("NO_COLOR", "1")
@@ -709,7 +710,7 @@ fn depend_by_git(dir: &Path) {
 /// `velt native headers` in `bind`, and its first commit.
 fn record_and_commit(dir: &Path, home: &Path) {
     let bind = dir.join("bind");
-    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+    let o = velt_cli::command()
         .args(["native", "headers"])
         .current_dir(&bind)
         .env("NO_COLOR", "1")
@@ -869,7 +870,7 @@ fn a_package_without_c_functions_has_no_record() {
     project(dir.path(), "", lib, &[], "");
     let bind = dir.path().join("bind");
     std::fs::write(bind.join(vpm::c_headers::FILE), "{ \"checked\": {} }").unwrap();
-    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+    let o = velt_cli::command()
         .args(["native", "headers"])
         .current_dir(&bind)
         .env("NO_COLOR", "1")
@@ -900,7 +901,7 @@ fn std_s_c_declarations_match_every_target_s_headers() {
         &std,
     );
     let run = || {
-        no_window::command(env!("CARGO_BIN_EXE_velt"))
+        velt_cli::command()
             .args(["native", "headers", "--std"])
             .current_dir(dir.path())
             .env("NO_COLOR", "1")
@@ -925,21 +926,57 @@ fn std_s_c_declarations_match_every_target_s_headers() {
         "{}",
         output(&o)
     );
-    // The runtime's exports are skipped by membership, not by their prefix: one it doesn't export
-    // is checked like any other C function, and no header declares it (#3022).
+    // A name with Velt's prefix is checked like any other C function's, and no header declares
+    // it (#3022).
     std::fs::write(&posix, std::fs::read_to_string(&posix).unwrap().replace(
         "\ndeclare c(\"c\") function pread$wrong(fd: i32, buf: u8[], nbyte: usize, offset: i32): isize;\n",
-        "\ndeclare c(\"c\") function velt_rt_not_exported$x(a: i64): i64;\n",
+        "\ndeclare c(\"c\") function velt_not_exported$x(a: i64): i64;\n",
     ))
     .unwrap();
     let o = run();
     assert!(!o.status.success(), "{}", output(&o));
     assert!(
-        output(&o).contains("`velt_rt_not_exported` is not declared"),
+        output(&o).contains("`velt_not_exported` is not declared"),
         "{}",
         output(&o)
     );
     assert!(!output(&o).contains("pread"), "{}", output(&o));
+    std::fs::write(
+        &posix,
+        std::fs::read_to_string(&posix).unwrap().replace(
+            "\ndeclare c(\"c\") function velt_rt_not_exported$x(a: i64): i64;\n",
+            "\n",
+        ),
+    )
+    .unwrap();
+    // A listed file no target loads checks nothing: `#localtime` reads a copy of
+    // time/localtime_posix.velt under another name, which the list doesn't name.
+    std::fs::copy(
+        std.join("time/localtime_posix.velt"),
+        std.join("time/localtime_copy.velt"),
+    )
+    .unwrap();
+    let imports = std.join("imports.velt");
+    let text = std::fs::read_to_string(&imports).unwrap();
+    assert!(
+        text.contains("\"./time/localtime_posix.velt\""),
+        "#localtime moved"
+    );
+    std::fs::write(
+        &imports,
+        text.replace(
+            "\"./time/localtime_posix.velt\"",
+            "\"./time/localtime_copy.velt\"",
+        ),
+    )
+    .unwrap();
+    let o = run();
+    assert!(!o.status.success(), "{}", output(&o));
+    assert!(
+        output(&o).contains("std/time/localtime_posix.velt: listed as checked"),
+        "{}",
+        output(&o)
+    );
 }
 
 fn copy_tree(from: &Path, to: &Path) {

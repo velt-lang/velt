@@ -1,0 +1,112 @@
+// Where `velt playground` and `velt registry serve` listen, and the arguments of `velt target`.
+
+import { describe, expect, it } from "velt/test";
+import { failure } from "../../../vpm/tests/toolchain/_world";
+import { parseServer, ServerArgs } from "../../src/args/server_address";
+import { parseRegistry, RegistryArgs } from "../../src/registry/registry_command";
+import { parseTarget } from "../../src/target_packs/target_args";
+import { PLAYGROUND_PORT } from "../../src/tools/playground_command";
+
+function shown(at: ServerArgs): string {
+  return `${at.host}:${at.port} ${at.dir ?? "-"}`;
+}
+
+function playground(args: string[]): string {
+  return shown(parseServer("playground", args, PLAYGROUND_PORT, false));
+}
+
+function registry(args: string[]): string {
+  const found: RegistryArgs = parseRegistry(["serve", ...args]);
+  return found.kind == "serve" ? shown(found.at) : found.kind;
+}
+
+describe("the address of a server", () => {
+  it("is this machine's alone, with a port of each command's own", () => {
+    expect(playground([])).toBe("127.0.0.1:8090 -");
+    expect(registry([])).toBe("127.0.0.1:8091 -");
+  });
+
+  it("is the one given", () => {
+    expect(playground(["--port=0", "--host", "0.0.0.0"])).toBe("0.0.0.0:0 -");
+    expect(playground(["--port", "65535"])).toBe("127.0.0.1:65535 -");
+    expect(registry(["--dir", "r", "--port=0"])).toBe("127.0.0.1:0 r");
+  });
+
+  it("has a port from 0 to 65535", () => {
+    for (const bad of ["x", "", "-1", "80x", "65536", "100000", "1e3"]) {
+      expect(failure(() => parseServer("playground", ["--port", bad], 1, false))).toBe(
+        `invalid port \`${bad}\``,
+      );
+    }
+    expect(failure(() => parseServer("playground", ["--port"], 1, false))).toBe(
+      "`--port` expects a value",
+    );
+  });
+
+  it("is all a server takes, and only the registry a directory", () => {
+    expect(failure(() => parseServer("playground", ["extra"], 1, false))).toBe(
+      "unexpected argument `extra` for `velt playground`",
+    );
+    expect(failure(() => parseServer("playground", ["--dir", "x"], 1, false))).toContain(
+      "unknown option `--dir` for `velt playground`",
+    );
+    expect(failure(() => parseRegistry(["serve", "extra"]))).toBe(
+      "unexpected argument `extra` for `velt registry serve`",
+    );
+  });
+});
+
+describe("velt target", () => {
+  it("lists, adds and removes", () => {
+    expect(parseTarget(["list"]).action).toBe("list");
+    const two = parseTarget(["add", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]);
+    expect(two.targets).toEqual(["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]);
+    expect(two.from).toBeNull();
+    expect(two.unverified).toBe(false);
+    const file = parseTarget([
+      "add",
+      "x86_64-unknown-linux-musl",
+      "--from",
+      "pack.tar.gz",
+      "--unverified",
+    ]);
+    expect(file.action).toBe("add");
+    expect(file.targets).toEqual(["x86_64-unknown-linux-musl"]);
+    expect(file.from).toBe("pack.tar.gz");
+    expect(file.unverified).toBe(true);
+    const gone = parseTarget(["remove", "x86_64-apple-darwin"]);
+    expect(gone.action).toBe("remove");
+    expect(gone.targets).toEqual(["x86_64-apple-darwin"]);
+  });
+
+  it("--from goes with add and one target, and --unverified with --from", () => {
+    expect(failure(() => parseTarget(["add", "a", "b", "--from", "f"]))).toBe(
+      "`--from` installs one target pack: give one triple",
+    );
+    expect(failure(() => parseTarget(["add", "x", "--unverified"]))).toBe(
+      "`--unverified` goes with `--from <file>` (downloads are always checked)",
+    );
+    for (const flag of ["--from", "--unverified"]) {
+      expect(failure(() => parseTarget(["remove", "x", flag]))).toContain(
+        `unknown option \`${flag}\` for \`velt target remove\``,
+      );
+    }
+  });
+
+  it("refuses a missing or unknown action, and a missing target", () => {
+    expect(failure(() => parseTarget([]))).toBe(
+      "missing action: `velt target list`, `add <triple>` or `remove <triple>`",
+    );
+    expect(failure(() => parseTarget(["install", "x"]))).toBe(
+      "unknown action `install` for `velt target` (list, add, remove)",
+    );
+    for (const action of ["add", "remove"]) {
+      expect(failure(() => parseTarget([action]))).toBe(
+        `missing target triple for \`velt target ${action}\` (\`velt target list\` shows them)`,
+      );
+    }
+    expect(failure(() => parseTarget(["list", "x"]))).toBe(
+      "unexpected argument `x` for `velt target list`",
+    );
+  });
+});

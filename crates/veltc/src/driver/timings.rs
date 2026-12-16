@@ -57,12 +57,12 @@ impl Session {
         // Nothing loaded (a stamp said the build is unchanged): nothing to say about it.
         if !self.std_files.is_empty() {
             let std_lines: usize = (self.std_files.iter())
-                .map(|f| self.sm.get(*f).src.lines().count())
+                .map(|f| lines(self.sm.get(*f)))
                 .sum();
             s.push_str(&format!("velt: {std_lines} std lines loaded\n"));
             // The rest: the program's own modules, its packages' and generated code, so a report
             // shows how much of what a build checks is std (#2943).
-            let all: usize = (self.sm.files()).map(|(_, f)| f.src.lines().count()).sum();
+            let all: usize = (self.sm.files()).map(|(_, f)| lines(f)).sum();
             s.push_str(&format!(
                 "velt: {} other lines loaded\n",
                 all.saturating_sub(std_lines)
@@ -73,5 +73,14 @@ impl Session {
             ));
         }
         s
+    }
+}
+
+/// The lines of `file`, none for a file whose text is read on its first use and wasn't (std's
+/// files a check by units has stubs of: not loaded).
+fn lines(file: &velt_common::SourceFile) -> usize {
+    match file.is_unread() {
+        true => 0,
+        false => file.text().lines().count(),
     }
 }

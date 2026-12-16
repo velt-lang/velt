@@ -160,7 +160,7 @@ fn code_that_can_differ_on_macos_checks_it() {
         "crates/velt_support/build.rs",
         "crates/velt_support/build.rs",
         "crates/velt_link/src/system.rs",
-        "crates/velt_toolchain/src/release.rs",
+        "crates/velt_toolchain/src/zig.rs",
         "crates/velt_codegen_cl/src/isa.rs",
         "crates/velt_codegen_llvm/src/target.rs",
         "crates/velt_vir/src/c_abi.rs",

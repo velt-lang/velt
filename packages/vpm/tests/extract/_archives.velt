@@ -1,0 +1,303 @@
+// Archives built byte by byte, so each refusal can be given exactly the input it is about.
+
+import { deflateRaw, gzip } from "velt/compress";
+import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
+import { mkdirSync, rmSync } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { join } from "velt/path";
+import { afterAll, expect } from "velt/test";
+import { Crc32 } from "../../src/extract/crc32";
+import { readTree } from "../../src/extract/extract";
+import { ExtractError } from "../../src/extract/extract_error";
+import { fromHost } from "../../src/files/paths";
+import { Limits } from "../../src/extract/limits";
+import { discardTree } from "../../src/toolchain/read_only";
+
+export function b(text: string): u8[] {
+  return utf8Encode(text);
+}
+
+/** `s` at `at` of `out`. */
+export function put(out: u8[], at: usize, s: u8[]): void {
+  for (let i: usize = 0; i < s.length; i++) {
+    out[at + i] = s[i];
+  }
+}
+
+/** `n` as `size` little-endian bytes. */
+export function le(n: i64, size: i64): u8[] {
+  const out: u8[] = [];
+  for (let i: i64 = 0; i < size; i++) {
+    out.push(((n >> (8 * i)) & 255) as u8);
+  }
+  return out;
+}
+
+export function zeros(n: i64): u8[] {
+  const out: u8[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    out.push(0);
+  }
+  return out;
+}
+
+function octal(n: i64, digits: i64): string {
+  return n.toString(8).padStart(digits, "0");
+}
+
+export function setChecksum(h: u8[]): void {
+  put(h, 148, b("        "));
+  let sum: i64 = 0;
+  for (const x of h) {
+    sum += x as i64;
+  }
+  put(h, 148, b(`${octal(sum, 6)}\0 `));
+}
+
+/** A ustar header. */
+export function header(kind: string, name: string, size: i64, link: string): u8[] {
+  const h = zeros(512);
+  put(h, 0, b(name));
+  put(h, 100, b("0000644\0"));
+  put(h, 108, b("0000000\0"));
+  put(h, 116, b("0000000\0"));
+  put(h, 124, b(`${octal(size, 11)}\0`));
+  put(h, 136, b("00000000000\0"));
+  put(h, 156, b(kind));
+  put(h, 157, b(link));
+  put(h, 257, b("ustar\0"));
+  put(h, 263, b("00"));
+  setChecksum(h);
+  return h;
+}
+
+/** A tar archive, one header at a time. */
+export class TarBuilder {
+  #parts: u8[][] = [];
+
+  file(name: string, text: string = ""): TarBuilder {
+    return this.raw("0", name, b(text));
+  }
+
+  dir(name: string): TarBuilder {
+    return this.raw("5", name, []);
+  }
+
+  symlink(name: string, target: string): TarBuilder {
+    return this.raw("2", name, [], target);
+  }
+
+  hardlink(name: string, target: string): TarBuilder {
+    return this.raw("1", name, [], target);
+  }
+
+  /** A pax header with one record (`x`, or `g` for a global one). */
+  pax(key: string, value: string, kind: string = "x"): TarBuilder {
+    const body = b(` ${key}=${value}\n`);
+    // The length counts its own digits.
+    let length = body.length + 1;
+    while (`${length}`.length + body.length != length) {
+      length++;
+    }
+    return this.raw(kind, "pax", b(`${length}`).concat(body));
+  }
+
+  /** A file at a path longer than a header's name field holds. */
+  at(path: string, text: string = ""): TarBuilder {
+    return this.pax("path", path).file("x", text);
+  }
+
+  /** An entry of any type with this data. */
+  raw(kind: string, name: string, data: u8[], link: string = ""): TarBuilder {
+    const n = data.length as i64;
+    this.#parts.push(header(kind, name, n, link));
+    this.#parts.push(data);
+    this.#parts.push(zeros((512 - (n % 512)) % 512));
+    return this;
+  }
+
+  /** The entries without an end marker. */
+  entries(): u8[] {
+    return join2(this.#parts);
+  }
+
+  /** The archive with its end marker. */
+  tar(): u8[] {
+    return this.entries().concat(zeros(1024));
+  }
+
+  gz(): u8[] {
+    return gzip(this.tar());
+  }
+}
+
+/** The bytes of `parts`, in order. */
+export function join2(parts: u8[][]): u8[] {
+  let out: u8[] = [];
+  for (const p of parts) {
+    for (const x of p) {
+      out.push(x);
+    }
+  }
+  return out;
+}
+
+/** One zip entry; `method` 0 (stored) or 8 (deflate); `mode` a Unix mode, or -1. */
+export class ZipEntry {
+  name: u8[];
+  data: u8[];
+  method: i64 = 8;
+  flags: i64 = 0;
+  mode: i64 = -1;
+
+  constructor(name: string, data: u8[] = []) {
+    this.name = b(name);
+    this.data = data;
+  }
+
+  static symlink(name: string, target: string): ZipEntry {
+    const e = new ZipEntry(name, b(target));
+    e.mode = 0o120777;
+    e.method = 0;
+    return e;
+  }
+}
+
+/** A zip's parts: the local headers and data, and the central directory's entries. */
+export struct ZipParts {
+  local: u8[];
+  central: u8[];
+  count: i64;
+}
+
+/** The parts of a zip of `entries`; with `descriptor`, sizes and CRC follow each entry's data. */
+export function zipParts(entries: ZipEntry[], descriptor: bool = false): ZipParts {
+  const crcs = new Crc32();
+  const local: u8[][] = [];
+  const central: u8[][] = [];
+  let offset: i64 = 0;
+  for (const e of entries) {
+    const packed = e.method == 8 ? deflateRaw(e.data) : e.data;
+    const sizes = le(crcs.of(e.data) as i64, 4)
+      .concat(le(packed.length as i64, 4))
+      .concat(le(e.data.length as i64, 4));
+    const flags = e.flags | (descriptor ? 8 : 0);
+    const one = join2([
+      le(0x0403_4b50, 4),
+      le(20, 2),
+      le(flags, 2),
+      le(e.method, 2),
+      zeros(4),
+      descriptor ? zeros(12) : sizes,
+      le(e.name.length as i64, 2),
+      zeros(2),
+      e.name,
+      packed,
+      descriptor ? le(0x0807_4b50, 4).concat(sizes) : [],
+    ]);
+    local.push(one);
+    central.push(
+      join2([
+        le(0x0201_4b50, 4),
+        le(e.mode >= 0 ? 0x031e : 0x0014, 2),
+        le(20, 2),
+        le(flags, 2),
+        le(e.method, 2),
+        zeros(4),
+        sizes,
+        le(e.name.length as i64, 2),
+        zeros(8),
+        le(e.mode >= 0 ? e.mode << 16 : 0, 4),
+        le(offset, 4),
+        e.name,
+      ]),
+    );
+    offset += one.length as i64;
+  }
+  return { local: join2(local), central: join2(central), count: entries.length as i64 };
+}
+
+/** A zip of `local`, then `central`, then an end record counting `count` entries. */
+export function assemble(local: u8[], central: u8[], count: i64): u8[] {
+  return join2([
+    local,
+    central,
+    le(0x0605_4b50, 4),
+    zeros(4),
+    le(count, 2),
+    le(count, 2),
+    le(central.length as i64, 4),
+    le(local.length as i64, 4),
+    zeros(2),
+  ]);
+}
+
+export function zip(entries: ZipEntry[], descriptor: bool = false): u8[] {
+  const p = zipParts(entries, descriptor);
+  return assemble(p.local, p.central, p.count);
+}
+
+/** `bytes` with those from `at` replaced by `by`. */
+export function patched(bytes: u8[], at: usize, by: u8[]): u8[] {
+  const out = [...bytes];
+  put(out, at, by);
+  return out;
+}
+
+/** What the tree in `archive` holds: `path/` for a directory, `path=text`, `path->target`. */
+export function nodes(archive: u8[], limits: Limits = new Limits()): string[] {
+  const tree = readTree(archive, limits);
+  return tree.paths().map((path: string): string => {
+    const node = tree.node(path);
+    if (node == null || node.kind == "dir") {
+      return `${path}/`;
+    }
+    return node.kind == "link"
+      ? `${path}->${node.target}`
+      : `${path}=${utf8DecodeLossy(node.bytes)}`;
+  });
+}
+
+/** The refusal of `archive`, or what was accepted. */
+export function refusal(archive: u8[], limits: Limits = new Limits()): string {
+  try {
+    return `accepted: ${nodes(archive, limits).join(", ").slice(0, 300)}`;
+  } catch (e) {
+    return e instanceof ExtractError ? e.message : `not an ExtractError: ${(e as Error).message}`;
+  }
+}
+
+/** `archive` is refused with a message containing `part`. */
+export function refused(archive: u8[], part: string, limits: Limits = new Limits()): void {
+  expect(refusal(archive, limits)).toContain(part);
+}
+
+/** Limits that leave the check a test is about as the one that refuses. */
+export function loose(entries: i64 = 100_000, names: i64 = 64 << 20): Limits {
+  return new Limits(4 << 20, entries, 100_000, names);
+}
+
+/** The directories `tempDir` made. */
+const made: string[] = [];
+
+// A test file runs as a program of its own: what its tests made goes when they are done. A directory that
+// is still in use (a program that runs, on Windows) is left to the system.
+afterAll(() => {
+  for (const dir of made) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // An installed toolchain's std is read-only.
+      discardTree(dir);
+    }
+  }
+});
+
+/** A new, empty directory, removed after the file's last test. */
+export function tempDir(): string {
+  // With `/` on Windows too, as every path the package manager is given (src/files/paths.velt).
+  const dir = join(fromHost(tmpdir()), `velt-vpm-${process.pid}-${Date.now()}-${made.length}`);
+  mkdirSync(dir, { recursive: true });
+  made.push(dir);
+  return dir;
+}

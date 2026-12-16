@@ -1,0 +1,12 @@
+// A cast in generic code of a plain object to an intersection with an optional member it lacks
+// (#4947), where the program writes through the result: the result is a view of the value
+// (#4984), so the write `r.n = 5` reaches `o`, as in Node. (Without the write the cast makes a
+// copy, which nothing can tell from the value: generic_cast_optional_fill.velt.)
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+const o = { n: 1 };
+const r = both(o, {} as { tag?: string });
+r.n = 5;
+console.log(o.n, r.n, r.tag);

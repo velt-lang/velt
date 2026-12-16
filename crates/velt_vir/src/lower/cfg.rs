@@ -2,6 +2,7 @@
 //! code after `return`/`break`/noreturn calls never materializes; unreachable blocks are pruned
 //! and the rest renumbered when the function is finished.
 
+use super::job::Job;
 use super::rt::Rt;
 use super::{ice, FnLower};
 use crate::vir::{
@@ -191,11 +192,8 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Calls the allocator or math extern `r` (the executor's jobs are sched.rs `sched_job`).
     pub(super) fn call_rt(&mut self, r: Rt, args: Vec<Operand>, dest: Option<Place>) {
-        // The executor in Velt does some of their jobs (sched.rs).
-        let Err((args, dest)) = self.sched_rt(r, args, dest) else {
-            return;
-        };
         let id = self.cx.rt(r);
         self.call(vir::Callee::Extern(id), args, dest, r.sig().3);
     }
@@ -232,10 +230,10 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Unreachable);
     }
 
-    /// Calls the runtime function `r`, whose `u8` result is a flag: whether it is not 0.
-    pub(in crate::lower) fn rt_u8(&mut self, r: Rt, args: Vec<Operand>) -> Operand {
+    /// The executor's job `r`, whose `u8` result is a flag: whether it is not 0.
+    pub(in crate::lower) fn job_u8(&mut self, r: Job, args: Vec<Operand>) -> Operand {
         let d = self.temp(Ty::U8);
-        self.call_rt(r, args, Some(Place::local(d)));
+        self.sched_job(r, args, Some(Place::local(d)));
         let zero = super::cint(0, Ty::U8);
         self.rvalue_temp(
             Ty::Bool,

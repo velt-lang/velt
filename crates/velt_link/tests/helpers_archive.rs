@@ -2,8 +2,8 @@
 //! objects call and no shared library defines comes from it, and nothing else does (#3315). Real
 //! links on the host, with stand-ins compiled here with `rustc`: a package's shared library
 //! exporting one function, an archive with two members (one defines the other function the program
-//! calls, one defines the shared library's function again, as compiler_builtins defines some of
-//! the C library's), and a Cranelift-built object whose `main` calls both functions. The program
+//! calls, one defines the shared library's function again, as a helpers archive may define some
+//! of the C library's), and a Cranelift-built object whose `main` calls both functions. The program
 //! must call the shared library's function: an archive named before it would serve its own.
 #![cfg(unix)]
 
@@ -169,6 +169,7 @@ fn the_archive_serves_what_no_shared_library_defines() {
                     target: &triple,
                     out: &kit_dir,
                     lld: &lld,
+                    cc: velt_link::kit::build::c_compiler(),
                     runtime: None,
                 })
                 .unwrap_or_else(|e| panic!("kit build failed:\n{e}"));

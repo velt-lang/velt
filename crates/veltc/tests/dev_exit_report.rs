@@ -39,7 +39,7 @@ fn counts(out: &str) -> Vec<&str> {
 
 #[test]
 fn dev_reports_the_counts_at_process_exit() {
-    // The counters exist in a debug `velt` only (velt_rt `str/stats.rs`).
+    // The counters exist in a debug `velt` only (std/lang/hooks/heap_check_state.velt).
     if !cfg!(debug_assertions) {
         return;
     }

@@ -334,7 +334,7 @@ impl FnCx<'_, '_> {
         if self.is_consumable(ty) {
             return self.consumable(h);
         }
-        if !self.cx.ty.is_bottom(ty) {
+        if !self.cx.ty.is_bottom(ty) && !self.refuse_tuple_rest(ty, "spreading", inner.span) {
             let tn = self.cx.display(ty);
             self.cx.error(
                 Diagnostic::error(
@@ -468,6 +468,8 @@ impl FnCx<'_, '_> {
             // A value of a type parameter bounded by the element type's primitive, converted
             // as one (`Math.max(...xs)` with `xs: T[]`, `T extends number`; #4025).
             || self.primitive_bound(et) == Some(elem)
+            // A function converted through a wrapper, which allows what it throws (#4907).
+            || self.cx.fn_throws_differ(et, elem) == Some(true)
     }
 
     /// Promises and generators spread into an array of a wider error type convert one by one

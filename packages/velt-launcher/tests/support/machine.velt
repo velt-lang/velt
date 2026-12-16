@@ -1,0 +1,159 @@
+// A machine with the launcher: a root with it in `bin/`, and a work directory. Their paths have a space and
+// a letter outside ASCII.
+
+import {
+  existsSync,
+  mkdirSync,
+  readDirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+} from "velt/fs";
+import { dirname, join } from "velt/path";
+import { exec } from "velt/process/child";
+import { EXE_SUFFIX, makeExecutable } from "vpm";
+import { put, putBytes, temp } from "../../../vpm/tests/toolchain/_world";
+import { bytesOf, launcher } from "./programs";
+import { Releases } from "./releases";
+
+/** Variables for one command. */
+export type Env = Record<string, string>;
+
+/** What a command printed, and its exit code. */
+export type Ran = { code: i64; out: string; err: string };
+
+export class Machine {
+  readonly root: string;
+  readonly work: string;
+  readonly releases: Releases;
+
+  private constructor(dir: string, releases: Releases) {
+    this.root = join(dir, "my röot");
+    this.work = join(dir, "wörk dir");
+    this.releases = releases;
+  }
+
+  static async with(releases: Releases): Promise<Machine> {
+    const machine = new Machine(temp(), releases);
+    put(machine.work, "README", "");
+    placeProgram(await launcher(), machine.launcher);
+    return machine;
+  }
+
+  /** `<root>/bin/velt`. */
+  get launcher(): string {
+    return join(this.root, `bin/velt${EXE_SUFFIX}`);
+  }
+
+  /** Where `version` is installed. */
+  toolchain(version: string): string {
+    return join(this.root, `toolchains/${version}`);
+  }
+
+  /** A package `name` in the work directory pinned to `velt` (no field when null). */
+  package(name: string, velt: string | null): string {
+    const pin = velt == null ? "" : `, velt: "${velt}"`;
+    const dir = join(this.work, name);
+    put(
+      dir,
+      "package.velt",
+      `import type { Package } from "velt/package";\n\nexport const pkg: Package = ` +
+        `{ name: "${name}", version: "0.1.0"${pin} };\n`,
+    );
+    put(dir, "src/main.velt", "");
+    return dir;
+  }
+
+  /** Runs the program `exe` (the launcher) with `args` in `dir`. */
+  async start(exe: string, dir: string, args: string[], env: Env = {}): Promise<Ran> {
+    const all = new Map<string, string>([
+      ["VELT_INSTALL_BASE_URL", this.releases.url],
+      ["VELT_INSTALL_PUBLIC_KEY", this.releases.signer.key],
+      // Empty is as unset.
+      ["VELT_TOOLCHAIN", ""],
+      ["VELT_TOOLCHAIN_AUTO_INSTALL", ""],
+      ["VELT_LAUNCHER_HOPS", ""],
+      ["FAKE_VELT_LAUNCHER_VERSION", ""],
+      // A debug build would print its counts.
+      ["VELT_RC_STATS", ""],
+      ["VELT_HOME", join(this.work, "home")],
+    ]);
+    for (const [name, value] of Object.entries(env)) {
+      all.set(name, value);
+    }
+    const ran = await exec(exe, args, { cwd: dir, env: all });
+    return { code: ran.code as i64, out: ran.stdout, err: ran.stderr };
+  }
+
+  /** Runs `velt <args>` in `dir`. */
+  async run(dir: string, args: string[], env: Env = {}): Promise<Ran> {
+    return await this.start(this.launcher, dir, args, env);
+  }
+
+  /** `run`, which must succeed; what it printed. */
+  async ok(dir: string, args: string[], env: Env = {}): Promise<string> {
+    const ran = await this.run(dir, args, env);
+    if (ran.code != 0) {
+      throw new Error(`velt ${args.join(" ")} failed (${ran.code}):\n${ran.out}\n${ran.err}`);
+    }
+    return ran.out;
+  }
+
+  /** `run`, which must fail; its errors. */
+  async fails(dir: string, args: string[], env: Env = {}): Promise<string> {
+    const ran = await this.run(dir, args, env);
+    if (ran.code == 0) {
+      throw new Error(`velt ${args.join(" ")} succeeded:\n${ran.out}\n${ran.err}`);
+    }
+    return ran.err;
+  }
+
+  /** The version of the toolchain that `velt <args>` runs, which must succeed. */
+  async versionFor(dir: string, args: string[], env: Env = {}): Promise<string> {
+    const out = await this.ok(dir, args, env);
+    return this.ranBy(out);
+  }
+
+  /** The version of this machine's toolchain that printed `out`. */
+  ranBy(out: string): string {
+    const prefix = prefixOf(out);
+    for (const name of readDirSync(join(this.root, "toolchains"))) {
+      if (realpathSync(this.toolchain(name)) == realpathSync(prefix)) {
+        return name;
+      }
+    }
+    return `another: ${prefix}`;
+  }
+}
+
+/** Copies the program `from` to `to`, with the directories above it. */
+export function placeProgram(from: string, to: string): void {
+  mkdirSync(dirname(to), { recursive: true });
+  // Renamed into place: Linux doesn't write to a program that runs.
+  putBytes(`${to}.new`, bytesOf(from));
+  makeExecutable(`${to}.new`);
+  renameSync(`${to}.new`, to);
+}
+
+/** The `prefix=` line the stand-in toolchain prints. */
+export function prefixOf(out: string): string {
+  return printed(out, "prefix");
+}
+
+/**
+ * The `<key>=` line the stand-in toolchain prints. A path in it is as the launcher was started
+ * (on Windows maybe with 8.3 short names, as `TEMP` often has): compare its `realpathSync`.
+ */
+export function printed(out: string, key: string): string {
+  for (const line of out.split("\n")) {
+    if (line.startsWith(`${key}=`)) {
+      return line.slice(key.length + 1).trim();
+    }
+  }
+  throw new Error(`not run by a toolchain:\n${out}`);
+}
+
+/** The text of the file `path`, or "" when there is none. */
+export function textOf(path: string): string {
+  return existsSync(path) ? readFileSync(path) : "";
+}

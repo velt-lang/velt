@@ -1,0 +1,4 @@
+fn_type_alias_store_origin.velt:21:10: error: `useB` throws `TypeError`, which its `throws` clause does not allow
+fn_type_alias_store_origin.velt:20:32: declared here
+fn_type_alias_store_origin.velt:14:14: the function type called, written without `throws`: it throws what is stored into any value of it, which includes `TypeError`
+fn_type_alias_store_origin.velt:27:18: `TypeError` was added to it here

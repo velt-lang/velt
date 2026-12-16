@@ -7,7 +7,7 @@
 #
 #   bench/compile/units_catch_ab.sh BASE_VELT BASE_STD HEAD_VELT HEAD_STD WORK
 #
-# Set VELT_RT_LIB when the toolchains' target dirs have no runtime of their profile. Prints one
+# Set VELT_SUPPORT_LIB when the toolchains' target dirs have no runtime of their profile. Prints one
 # line per program, mode and units: name, mode, units, base, head, delta. Needs: valgrind,
 # python3.
 set -euo pipefail

@@ -1,5 +1,6 @@
 //! `await Promise.all([a, b, …])` of an array literal, compiled inline in the poll function
-//! (rt_abi_async.md §1): no `velt_rt_all`, and no boxing of direct calls.
+//! (rt_abi_async.md §1): no call of the executor's join (`schedAll`), and no boxing of direct
+//! calls.
 //!
 //! - The elements are evaluated in order, and each child runs its first poll right after its
 //!   own element, before the next element is evaluated: Node runs an async call's synchronous
@@ -40,13 +41,13 @@
 //!   polled with a copy of the poll's `cx` (the same two words at another address), so a child's
 //!   `await yieldNow()` is not its task root's own: the root's own yield takes one test, and the
 //!   children's, which may come several in a poll, take their turns in order (rt_abi_async.md
-//!   `velt_rt_yield_now`, #3687).
+//!   `yieldNow()`, the executor's `schedYield`, #3687).
 //! - Promises that can reject: the first pass runs every child up to its first suspension (the
 //!   calls of the literal, in JS), then the first `Err` in array order rejects the join. After
 //!   that, a child that finishes with an `Err` rejects right after its poll, before the rest of
 //!   the pass polls its siblings (in JS the rejection handler runs before the next woken
 //!   promise). The other finished results are dropped, and the pending children are handed to
-//!   the task (`velt_rt_fut_detach`), handled, so they run to completion quietly after the
+//!   the task (`schedDetach`), handled, so they run to completion quietly after the
 //!   handler (rt_abi_async.md §1.1).
 //! - Once all are done, the results move into a fresh `T[]` (heap futures are freed).
 //! - Its cancel block drops the pending children, the results of the finished ones, and
@@ -60,8 +61,8 @@ use super::all_early::{Elem, Started};
 use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
 use crate::lower::flags::FlagScan;
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, FnLower};
 use crate::vir::{BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
 
@@ -118,7 +119,7 @@ impl FnLower<'_, '_> {
             .collect();
         let later_yields = suspends.iter().skip(1).any(|s| s.1);
         let later_awaits = suspends.iter().skip(1).any(|s| s.0);
-        let start = self.std_sched() && !later_yields;
+        let start = !later_yields;
         if start && later_awaits && !self.in_std() {
             self.cx
                 .sched_observers
@@ -423,8 +424,8 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(h), Rvalue::Use(fp.clone()));
         let at = self.addr(Place::local(h));
         let one = vec![at, cint(1, Ty::U64), quiet.clone()];
-        self.call_rt(Rt::FutsHandled, one, None);
-        self.call_rt(Rt::FutDetach, vec![fp, quiet], None);
+        self.sched_job(Job::FutsHandled, one, None);
+        self.sched_job(Job::FutDetach, vec![fp, quiet], None);
         self.goto(next);
         self.switch_to(next);
     }

@@ -1,25 +1,17 @@
-//! The executor in Velt (std/lang/hooks/sched.velt, #2649 step 3.1): with `VELT_SCHEDULER=std`
-//! when the compiler starts (velt_common `std_hooks::std_scheduler`), lowering calls its hooks
-//! where it would call the runtime's executor: `velt_main`'s root (`velt_rt_block_on`), a spawn
-//! from an initial state (`velt_rt_spawn`, `velt_rt_spawn_transfer`) or of a heap future
-//! (`velt_rt_spawn_fut`), the pin of the next spawn to a worker (`velt_rt_spawn_target`),
-//! `await yieldNow()` (`velt_rt_yield_now`) and a stored `yieldNow()` (`velt_rt_yield_now_fut`),
-//! boxed and started promises (`velt_rt_fut_box`, `velt_rt_fut_start`, `_start_rejecting`), what
-//! `console.log` peeks at (`velt_rt_fut_peek`), the hand-over of a promise to another task
-//! (`velt_rt_fut_transfer`), the microtask step of `await`
-//! (`velt_rt_await_tick`, `_ready`), the
-//! prelude's microtasks (`velt_sched_microtask`), the process lifetime (keep-alive references,
-//! a due `unref()`'d timer's question),
-//! `sleep` (`velt_rt_sleep`) and the prelude's Node timer order (`velt_sched_timer_new`, `_turn`,
-//! `_again`, `_clear`, `_free`), and at the end of `velt_main` the tasks still alive. A pinned
-//! spawn (`spawn(p, { worker })`) is a task of the executor's worker it names. The choice is made
-//! here, at compile time: a program pays no branch for it when it runs. Everything else
-//! (combinators, shared promises) still goes to the runtime, whose leaves wake the Velt
-//! executor's tasks through their C waker.
+//! The executor in Velt (std/lang/hooks/sched.velt, #2649), which runs every program's tasks,
+//! natively and on WebAssembly (#3905). Lowering calls its hooks for `velt_main`'s root, a spawn
+//! from an initial state or of a heap future, the pin of the next spawn to a worker,
+//! `await yieldNow()` and a stored `yieldNow()`, boxed and started promises, what `console.log`
+//! peeks at, the hand-over of a promise to another task, the microtask step of `await`, the
+//! prelude's microtasks (`velt_sched_microtask`), the process lifetime (keep-alive references, a
+//! due `unref()`'d timer's question), `sleep` and the prelude's Node timer order
+//! (`velt_sched_timer_new`, `_turn`, `_again`, `_clear`, `_free`), and at the end of `velt_main`
+//! the tasks still alive. A pinned spawn (`spawn(p, { worker })`) is a task of the executor's
+//! worker it names.
 
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
-use super::rt::Rt;
+use super::job::Job;
 use super::FnLower;
 use crate::vir::{Const, Operand, Place, Rvalue, Ty};
 
@@ -29,20 +21,13 @@ pub(super) use velt_common::std_hooks::SCHED_EXTERNS as EXTERNS;
 pub(super) use velt_common::std_hooks::SCHED_UNREF_DUE as UNREF_DUE;
 
 impl FnLower<'_, '_> {
-    /// Does this program run on the executor in Velt? On every target (#3905): WASI runs it on its
-    /// one thread, and a JS host in the turns the host drives (entry.rs, sched_host.velt).
-    pub(super) fn std_sched(&self) -> bool {
-        velt_common::std_hooks::std_scheduler() && self.cx.runs_std_executor()
-    }
-
     /// Are cells checked (the executor in Velt's table, sched_cells.velt)? Only where it runs the
     /// program and sema loaded the table or declared its hooks from the executor's object: a
     /// program without tasks doesn't load the executor (velt_sema `lazy_std` `sched_hooks`,
     /// #2649 P3(a)), and with no task to tell apart it has nothing to check.
     pub(super) fn std_cells(&self) -> bool {
         let name = velt_common::std_hook!(sched_cell_new);
-        self.std_sched()
-            && (self.cx.std_hook_if_loaded(name).is_some() || self.cx.std_hook_callable(name))
+        self.cx.std_hook_if_loaded(name).is_some() || self.cx.std_hook_callable(name)
     }
 
     /// Did sema check the executor's hook `name` (the program runs something on the executor)?
@@ -51,7 +36,7 @@ impl FnLower<'_, '_> {
     /// (program_thread.velt, #3085), the only one the executor's worker 0 starts on. Nothing for a
     /// program that runs nothing on the executor.
     pub(super) fn mark_program_thread(&mut self) {
-        if self.std_sched() && self.sched_hook_live(velt_common::std_hook!(program_thread)) {
+        if self.sched_hook_live(velt_common::std_hook!(program_thread)) {
             hooks::program_thread(self).emit(self);
             // A function C calls may share a promise on a C library's own thread, where no task
             // is: the executor's share goes to the off-task hub there (share_off.velt, #2196 J),
@@ -71,7 +56,7 @@ impl FnLower<'_, '_> {
         } else {
             velt_common::std_hook!(sched_export_exit)
         };
-        if !self.std_sched() || !self.sched_hook_live(hook) {
+        if !self.sched_hook_live(hook) {
             return;
         }
         if enter {
@@ -100,9 +85,7 @@ impl FnLower<'_, '_> {
     /// module state (velt_sema `lazy_std` `module_hooks`, #2196 9c) and without the executor (which
     /// has its own, `module_sched`)? Else the runtime's entries (a wasm target's).
     pub(super) fn module_hooks(&self) -> bool {
-        self.std_sched()
-            && !self.cx.module_sched()
-            && self.module_hook_live(velt_common::std_hook!(module_state))
+        !self.cx.module_sched() && self.module_hook_live(velt_common::std_hook!(module_state))
     }
 
     /// Can lowering call module_blocks.velt's hook `name`: sema declared the hooks in the
@@ -122,7 +105,7 @@ impl FnLower<'_, '_> {
     /// own hooks or the executor's (sched_module.velt), and without tasks no `schedFinish` drops
     /// them.
     pub(super) fn module_exit_live(&self) -> bool {
-        self.std_sched() && self.module_hook_live(velt_common::std_hook!(module_exit))
+        self.module_hook_live(velt_common::std_hook!(module_exit))
     }
 
     /// The exit with 1 after an uncaught error's report: under the executor in Velt its hook
@@ -131,7 +114,7 @@ impl FnLower<'_, '_> {
     /// executor blocks to give back, and its hooks are neither loaded nor checked (velt_sema
     /// `lazy_std` `sched_hooks`, #2880): it calls `endProcess` too, in either std mode.
     pub(super) fn exit_uncaught(&mut self) {
-        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_exit)) {
+        if !self.sched_hook_live(velt_common::std_hook!(sched_exit)) {
             return self.exit_process(cint(1, Ty::I32));
         }
         if self.dead() {
@@ -145,8 +128,7 @@ impl FnLower<'_, '_> {
     /// error, the rejections that wait for a turn's end, which came first, are reported first
     /// (#4271). Nothing where the executor in Velt isn't loaded.
     pub(super) fn uncaught_first(&mut self) {
-        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_uncaught_first))
-        {
+        if !self.sched_hook_live(velt_common::std_hook!(sched_uncaught_first)) {
             return;
         }
         if self.dead() {
@@ -158,18 +140,18 @@ impl FnLower<'_, '_> {
     /// `schedQuiet()` (sched_node_report.velt): whether the unclaimed rejection being dropped goes
     /// quietly, as a `bool` temporary; `None` where the executor in Velt isn't loaded.
     pub(super) fn sched_quiet(&mut self) -> Option<Operand> {
-        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_quiet)) {
+        if !self.sched_hook_live(velt_common::std_hook!(sched_quiet)) {
             return None;
         }
         let q = hooks::sched_quiet(self).emit(self).op();
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Use(q)))
     }
 
-    /// Does `velt_rt_fut_share` go to the executor's hub (sched_share.velt, #2854)? Only where the
-    /// executor is loaded: a program that runs nothing on it has none of its nodes, and every
-    /// promise it shares is the runtime's, for the runtime's hub.
+    /// Does the share of a promise go to the executor's hub (sched_share.velt, #2854)? Only where
+    /// the executor is loaded: a program that runs nothing on it has none of its nodes, and every
+    /// promise it shares goes to the off-task hub (share_off.velt).
     pub(super) fn sched_share_live(&self) -> bool {
-        self.std_sched() && self.sched_hook_live(velt_common::std_hook!(sched_share))
+        self.sched_hook_live(velt_common::std_hook!(sched_share))
     }
 
     /// The off-task hub's hooks are live where lowering calls them: sema loads them for every
@@ -200,14 +182,13 @@ impl FnLower<'_, '_> {
         hooks::sched_block_on(self, poll, state, stay).emit(self);
     }
 
-    /// `spawn(f(...))` from an initial state: `velt_rt_spawn`'s arguments, then the result's
-    /// transfer glue when it has one (`velt_rt_spawn_transfer`'s eighth argument; the task may
-    /// finish on another worker than its joiner's, with promises it started still using the
-    /// result's objects there); its join handle, of promise type `ty`, owned by this expression
-    /// like the runtime's (`rt_value`): a use moves it and an unused one is dropped, where a
-    /// plain temporary would be shared at its use and never dropped itself. `rejects`: the
-    /// task's result is a `Result`, whose error keeps where it was thrown for the join, as a
-    /// started promise's (`_start_rejecting`).
+    /// `spawn(f(...))` from an initial state: seven arguments, then the result's transfer glue
+    /// when it has one (an eighth argument, else null; the task may finish on another worker than
+    /// its joiner's, with promises it started still using the result's objects there); its join
+    /// handle, of promise type `ty`, owned by this expression like a job's (`job_value`): a
+    /// use moves it and an unused one is dropped, where a plain temporary would be shared at its
+    /// use and never dropped itself. `rejects`: the task's result is a `Result`, whose error keeps
+    /// where it was thrown for the join, as a started promise's (`schedStart` with `rejecting`).
     pub(super) fn sched_spawn(
         &mut self,
         args: Vec<Operand>,
@@ -244,7 +225,7 @@ impl FnLower<'_, '_> {
         self.owned_result(Some(d), ty)
     }
 
-    /// `spawn(p)` of a heap future `fut` (`velt_rt_spawn_fut`'s arguments): a task on this
+    /// `spawn(p)` of a heap future `fut` (`schedSpawnFut`'s arguments): a task on this
     /// thread polling it; its join handle, of promise type `ty`. `rejects`: as
     /// [`FnLower::sched_spawn`]'s.
     pub(super) fn sched_spawn_fut(
@@ -298,13 +279,13 @@ impl FnLower<'_, '_> {
     /// completion.
     pub(super) fn sched_finish(&mut self, code: &Operand) {
         // A JS host's turns end the program themselves (sched_host.velt).
-        if self.std_sched() && !super::host::js_host(&self.cx.target) {
+        if !super::host::js_host(&self.cx.target) {
             let code = self.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
             hooks::sched_finish(self, ty::I32::arg(code)).emit(self);
         }
     }
 
-    /// `velt_rt_fut_share`'s job (another holder of promise `f`, into `out`): the executor in
+    /// The share of a promise (another holder of promise `f`, into `out`): the executor in
     /// Velt's hub (sched_share.velt, #2854), or in a program that runs nothing on the executor the
     /// off-task hub (share_off.velt, #2196 J), with the result's size, `share` (a `SharePoll` glue
     /// or null) and `drop` (its drop glue or null).
@@ -333,52 +314,18 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(out))
     }
 
-    /// Runtime call `r` with `args` (result into `dest`) as the executor in Velt's hook, when it
-    /// has one; else `args` and `dest` back.
-    pub(super) fn sched_rt(
-        &mut self,
-        r: Rt,
-        args: Vec<Operand>,
-        dest: Option<Place>,
-    ) -> Result<(), (Vec<Operand>, Option<Place>)> {
-        if !matches!(
-            r,
-            Rt::FutBox
-                | Rt::FutStart
-                | Rt::FutStartRejecting
-                | Rt::FutDetach
-                | Rt::All
-                | Rt::AllWithDrop
-                | Rt::AllOrReject
-                | Rt::Race
-                | Rt::RaceOk
-                | Rt::FutTransfer
-                | Rt::FutId
-                | Rt::FutAlias
-                | Rt::FutViews
-                | Rt::FutsHandled
-                | Rt::FutPeek
-                | Rt::AwaitTick
-                | Rt::AwaitReady
-                | Rt::SpawnTarget
-                | Rt::Sleep
-                | Rt::YieldNowFut
-                | Rt::HostMain
-                | Rt::HostPromise
-        ) || !self.std_sched()
-        {
-            return Err((args, dest));
-        }
+    /// The executor's job `r` with `args` (result into `dest`), through its hook.
+    pub(super) fn sched_job(&mut self, r: Job, args: Vec<Operand>, dest: Option<Place>) {
         // A program that runs nothing on the executor has no node of it to peek at, and its hooks
         // are neither loaded nor checked (#2880). Every promise there prints as pending: only a
         // holder awaited until it settled shows its result, and nothing is awaited without the
         // executor (an `await` makes its tasks live), so the peek is 0 with no call (#2196 9f:
         // the runtime has no peek).
-        if r == Rt::FutPeek && !self.sched_hook_live(velt_common::std_hook!(sched_peek)) {
+        if r == Job::FutPeek && !self.sched_hook_live(velt_common::std_hook!(sched_peek)) {
             if let Some(d) = dest {
                 self.assign(d, Rvalue::Use(cint(0, Ty::U8)));
             }
-            return Ok(());
+            return;
         }
         // Likewise a promise's identity and its aliases: without the executor no holder of its
         // hub exists. A holder of the off-task hub has its original's identity (share_off.velt,
@@ -386,32 +333,32 @@ impl FnLower<'_, '_> {
         // is nothing to alias (#2196 9e).
         if !self.sched_share_live() {
             match (r, args.as_slice()) {
-                (Rt::FutId, [f]) => {
+                (Job::FutId, [f]) => {
                     self.share_off_live();
                     let f = self.as_usize(f.clone());
                     let v = hooks::share_off_id(self, ty::USize::arg(f)).emit(self).op();
                     if let Some(d) = dest {
                         self.assign(d, Rvalue::Use(v));
                     }
-                    return Ok(());
+                    return;
                 }
-                (Rt::FutAlias | Rt::FutViews, _) => return Ok(()),
+                (Job::FutAlias | Job::FutViews, _) => return,
                 _ => {}
             }
         }
-        let ret = r.sig().2;
-        if matches!(r, Rt::FutStart | Rt::FutStartRejecting | Rt::FutDetach) {
+        let ret = r.ret();
+        if matches!(r, Job::FutStart | Job::FutStartRejecting | Job::FutDetach) {
             self.cx.sched_tasks = true;
         }
-        // What the runtime's function would have told await_order.rs by being declared (#3081).
+        // A job that observes `await` steps (await_order.rs, #3081).
         if let Some(s) = observer_of(r) {
             self.cx.sched_observers.insert(s);
         }
-        if r == Rt::AwaitTick {
+        if r == Job::AwaitTick {
             self.cx.sched_steps = true;
         }
         let v = match (r, <[Operand; 5]>::try_from(args.clone())) {
-            (Rt::FutBox, Ok([poll, drop, state, size, align])) => {
+            (Job::FutBox, Ok([poll, drop, state, size, align])) => {
                 let [poll, drop, state] = [poll, drop, state].map(|o| self.as_usize(o));
                 let c = hooks::sched_box(
                     self,
@@ -424,10 +371,10 @@ impl FnLower<'_, '_> {
                 Some(c.emit(self).op())
             }
             _ => match (r, args.as_slice()) {
-                (Rt::FutStart | Rt::FutStartRejecting, [f, rdrop]) => {
+                (Job::FutStart | Job::FutStartRejecting, [f, rdrop]) => {
                     let (f, rdrop) = (self.as_usize(f.clone()), self.as_usize(rdrop.clone()));
                     let rejecting =
-                        Operand::Const(Const::Bool(r == Rt::FutStartRejecting), Ty::Bool);
+                        Operand::Const(Const::Bool(r == Job::FutStartRejecting), Ty::Bool);
                     hooks::sched_start(
                         self,
                         ty::USize::arg(f),
@@ -437,17 +384,17 @@ impl FnLower<'_, '_> {
                     .emit(self);
                     None
                 }
-                (Rt::FutDetach, [f, qdrop]) => {
+                (Job::FutDetach, [f, qdrop]) => {
                     let (f, qdrop) = (self.as_usize(f.clone()), self.as_usize(qdrop.clone()));
                     hooks::sched_detach(self, ty::USize::arg(f), ty::USize::arg(qdrop)).emit(self);
                     None
                 }
-                (Rt::FutTransfer, [f, glue]) => {
+                (Job::FutTransfer, [f, glue]) => {
                     let (f, glue) = (self.as_usize(f.clone()), self.as_usize(glue.clone()));
                     hooks::sched_transfer(self, ty::USize::arg(f), ty::USize::arg(glue)).emit(self);
                     None
                 }
-                (Rt::FutAlias, [w, inner, quiet]) => {
+                (Job::FutAlias, [w, inner, quiet]) => {
                     let (w, inner) = (self.as_usize(w.clone()), self.as_usize(inner.clone()));
                     let quiet = self.as_usize(quiet.clone());
                     let (w, inner, quiet) = (
@@ -458,15 +405,15 @@ impl FnLower<'_, '_> {
                     hooks::sched_fut_alias(self, w, inner, quiet).emit(self);
                     None
                 }
-                (Rt::FutViews, [on]) => {
+                (Job::FutViews, [on]) => {
                     hooks::sched_fut_views(self, ty::U8::arg(on.clone())).emit(self);
                     None
                 }
-                (Rt::FutId, [f]) => {
+                (Job::FutId, [f]) => {
                     let f = self.as_usize(f.clone());
                     Some(hooks::sched_fut_id(self, ty::USize::arg(f)).emit(self).op())
                 }
-                (Rt::FutsHandled, [futs, n, qdrop]) => {
+                (Job::FutsHandled, [futs, n, qdrop]) => {
                     let (futs, qdrop) = (self.as_usize(futs.clone()), self.as_usize(qdrop.clone()));
                     let n = n.clone();
                     let c = hooks::sched_handled(
@@ -478,23 +425,23 @@ impl FnLower<'_, '_> {
                     c.emit(self);
                     None
                 }
-                (Rt::FutPeek, [f]) => {
+                (Job::FutPeek, [f]) => {
                     let f = self.as_usize(f.clone());
                     Some(hooks::sched_peek(self, ty::USize::arg(f)).emit(self).op())
                 }
-                (Rt::SpawnTarget, [w]) => {
+                (Job::SpawnTarget, [w]) => {
                     hooks::sched_pinned(self, ty::I64::arg(w.clone())).emit(self);
                     None
                 }
                 // A stored `yieldNow()` (sched_yield.velt `schedYieldFut`): a leaf ready on its
                 // second poll.
-                (Rt::YieldNowFut, []) => Some(hooks::sched_yield_fut(self).emit(self).op()),
-                (Rt::Sleep, [ms]) => Some(
+                (Job::YieldNowFut, []) => Some(hooks::sched_yield_fut(self).emit(self).op()),
+                (Job::Sleep, [ms]) => Some(
                     hooks::sched_sleep(self, ty::I64::arg(ms.clone()))
                         .emit(self)
                         .op(),
                 ),
-                (Rt::AwaitTick, [cx]) => {
+                (Job::AwaitTick, [cx]) => {
                     let cx = self.as_usize(cx.clone());
                     Some(
                         hooks::sched_await_tick(self, ty::USize::arg(cx))
@@ -502,10 +449,10 @@ impl FnLower<'_, '_> {
                             .op(),
                     )
                 }
-                // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `velt_rt_all` has
-                // no result drop.
+                // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `Job::All` has no
+                // result drop.
                 (
-                    Rt::All | Rt::AllWithDrop | Rt::AllOrReject,
+                    Job::All | Job::AllWithDrop | Job::AllOrReject,
                     [futs, n, size, results, rest @ ..],
                 ) => {
                     let rdrop = match rest {
@@ -514,7 +461,7 @@ impl FnLower<'_, '_> {
                     };
                     let (futs, results) =
                         (self.as_usize(futs.clone()), self.as_usize(results.clone()));
-                    let reject = Operand::Const(Const::Bool(r == Rt::AllOrReject), Ty::Bool);
+                    let reject = Operand::Const(Const::Bool(r == Job::AllOrReject), Ty::Bool);
                     let c = hooks::sched_all(
                         self,
                         ty::USize::arg(futs),
@@ -527,14 +474,14 @@ impl FnLower<'_, '_> {
                     Some(c.emit(self).op())
                 }
                 // `Promise.race` and `Promise.any` over an array (sched_race.velt `schedRace`),
-                // with the result's drop when lowering gave one (`velt_rt_race`'s has none).
-                (Rt::Race | Rt::RaceOk, [futs, n, size, rest @ ..]) => {
+                // with the result's drop when lowering gave one (`Job::Race`'s has none).
+                (Job::Race | Job::RaceOk, [futs, n, size, rest @ ..]) => {
                     let rdrop = match rest {
                         [d] => self.as_usize(d.clone()),
                         _ => self.as_usize(cint(0, Ty::Ptr)),
                     };
                     let futs = self.as_usize(futs.clone());
-                    let first_ok = Operand::Const(Const::Bool(r == Rt::RaceOk), Ty::Bool);
+                    let first_ok = Operand::Const(Const::Bool(r == Job::RaceOk), Ty::Bool);
                     let c = hooks::sched_race(
                         self,
                         ty::USize::arg(futs),
@@ -546,7 +493,7 @@ impl FnLower<'_, '_> {
                     Some(c.emit(self).op())
                 }
                 // A JS host's turns and host promises on the executor in Velt (sched_host.velt).
-                (Rt::HostMain, [poll, state, size, _align, finish]) => {
+                (Job::HostMain, [poll, state, size, _align, finish]) => {
                     let [poll, state, finish] =
                         [poll, state, finish].map(|o| self.as_usize(o.clone()));
                     let stay = cint(i128::from(self.cx.boxing.fn_props), Ty::U64);
@@ -561,24 +508,23 @@ impl FnLower<'_, '_> {
                     .emit(self);
                     None
                 }
-                (Rt::HostPromise, [id]) => Some(
+                (Job::HostPromise, [id]) => Some(
                     hooks::sched_host_promise(self, ty::U32::arg(id.clone()))
                         .emit(self)
                         .op(),
                 ),
-                (Rt::AwaitReady, [ticket, cx]) => {
+                (Job::AwaitReady, [ticket, cx]) => {
                     let (ticket, cx) = (ticket.clone(), self.as_usize(cx.clone()));
                     let c =
                         hooks::sched_await_ready(self, ty::U64::arg(ticket), ty::USize::arg(cx));
                     Some(c.emit(self).op())
                 }
-                _ => super::ice("a runtime call of the executor with other arguments"),
+                _ => super::ice("an executor job with other arguments"),
             },
         };
         if let (Some(v), Some(d)) = (v, dest) {
             self.assign(d, Rvalue::Cast(v, ret));
         }
-        Ok(())
     }
 
     /// A call of extern `symbol` (one of [`EXTERNS`]) with `args`, of result type `ret`, as the
@@ -661,16 +607,17 @@ impl FnLower<'_, '_> {
     }
 }
 
-/// The runtime function (await_order.rs `OBSERVERS`) whose job the executor in Velt's hook for
-/// `r` does, when `r` is one that can make a task's await word non-0.
-fn observer_of(r: Rt) -> Option<&'static str> {
+/// The job of await_order.rs `OBSERVERS` that `r` is, when it can make a task's await word
+/// non-0.
+fn observer_of(r: Job) -> Option<&'static str> {
+    use super::async_fn::await_order as order;
     Some(match r {
-        Rt::FutStart => "velt_rt_fut_start",
-        Rt::FutStartRejecting => "velt_rt_fut_start_rejecting",
-        Rt::FutDetach => "velt_rt_fut_detach",
-        Rt::Race => "velt_rt_race",
-        Rt::RaceOk => "velt_rt_race_ok",
-        Rt::AllOrReject => "velt_rt_all_or_reject",
+        Job::FutStart => order::START,
+        Job::FutStartRejecting => order::START_REJECTING,
+        Job::FutDetach => order::DETACH,
+        Job::Race => order::RACE,
+        Job::RaceOk => order::RACE_OK,
+        Job::AllOrReject => order::ALL_OR_REJECT,
         _ => return None,
     })
 }

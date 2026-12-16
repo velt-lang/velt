@@ -92,6 +92,13 @@ pub(super) fn written_readonly(t: &ast::TypeExpr) -> bool {
 }
 
 pub(crate) fn extern_sig<'m>(cx: &Ctx<'m>, d: DefId, module: usize) -> &'m ast::FnSig {
+    // Its own when it has one: an async C function's import is declared by sema
+    // (`super::c_async`), not by an item of the module.
+    if let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] {
+        if let Some(s) = f.extern_sig {
+            return s;
+        }
+    }
     let span = cx.def_spans[d.0 as usize];
     cx.modules[module]
         .ast
@@ -606,13 +613,10 @@ fn iface_methods(cx: &mut Ctx, d: DefId) {
                 gp.name.span,
             );
         }
-        // No promise sites in a generic interface method's parameters: what a call stores there
-        // would not reach the implementations' own parameter types, which a generic method of
-        // an object literal does not compare (`throws::promise_sites`).
-        let off = !m.sig.generics.is_empty() || cx.fn_sites.async_ret;
-        let outer = std::mem::replace(&mut cx.fn_sites.async_ret, off);
+        // A generic method's parameters have promise sites too: an object literal's generic
+        // method that writes its own parameter types takes what is stored into these
+        // (`throws::written_params`).
         let ps = params(cx, &m.sig.params, &env);
-        cx.fn_sites.async_ret = outer;
         // Where its result is written, for the site there (`throws::promise_sites`).
         if let Some(t) = &m.sig.ret {
             cx.note_written_type(name.span, t.span);

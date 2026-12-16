@@ -69,11 +69,10 @@ fn a_pending_read_line_keeps_the_program_alive() {
     for threads in ["2", "4", "8"] {
         let mut child = command(&exe)
             .env("VELT_THREADS", threads)
-            .env("VELT_RT_DEBUG_ALLOC", "1")
+            .env("VELT_DEBUG_ALLOC", "1")
             .env("VELT_RC_STATS", "1")
             .env("VELT_SCHED_HANDLE_PAUSE", "end")
             .env_remove("VELT_RESCUE")
-            .env_remove("VELT_SCHEDULER")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

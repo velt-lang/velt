@@ -86,11 +86,10 @@ lib/targets/; docs/internals/linking.md):
 
   The archive every program links, lib/libvelt_support.a (lib/velt_support.lib on Windows, and
   the copies in the target packs, lib/wasm32-unknown-unknown/ and lib/targets/wasm32-wasip1/
-  included; crates/velt_support in the repository), holds the compiler helpers of Rust's
-  compiler_builtins (https://github.com/rust-lang/compiler-builtins), as shipped with the Rust
-  toolchain, which include code from LLVM's compiler-rt. Licensed MIT AND Apache-2.0 WITH
-  LLVM-exception AND (MIT OR Apache-2.0); the texts are LICENSE-MIT, LICENSE-APACHE and
-  LICENSE-LLVM.txt beside each archive (crates/velt_link/kit/licenses/LLVM-LICENSE.txt in the
-  repository). The native archives also hold mimalloc (https://github.com/microsoft/mimalloc),
+  included; crates/velt_support in the repository), holds compiler helpers: files of LLVM's
+  compiler-rt builtins (https://github.com/llvm/llvm-project, compiler-rt/lib/builtins, vendored
+  unchanged in crates/velt_support/compiler-rt), licensed Apache-2.0 WITH LLVM-exception, whose
+  text is LICENSE-LLVM.txt beside each archive (crates/velt_link/kit/licenses/LLVM-LICENSE.txt in
+  the repository). The native archives also hold mimalloc (https://github.com/microsoft/mimalloc),
   Copyright (c) 2018-2021 Microsoft Corporation, Daan Leijen, licensed under the MIT license,
   whose text is in LICENSE-MIT with them as the copyright holders.

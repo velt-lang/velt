@@ -109,7 +109,7 @@ fn an_installed_toolchain_builds_webassembly_without_rust() {
         cmd.args(args)
             .current_dir(&work)
             .env("VELT_STD", root.join("std"))
-            .env_remove("VELT_RT_LIB")
+            .env_remove("VELT_SUPPORT_LIB")
             .env_remove("VELT_WASI_SYSROOT")
             .env_remove("VELT_LINKER")
             .output()

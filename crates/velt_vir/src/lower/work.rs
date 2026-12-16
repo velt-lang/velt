@@ -42,7 +42,7 @@ pub(super) enum Work {
     UndefinedIndex(bool, bool),
     /// A caller-tracking function instance (track_caller.rs) for one call site.
     Tracked(DefId, Vec<TyId>, SrcLoc),
-    /// `Work` compiled to run in velt_rt's read mode as well (boxing/locks.rs): its counts and
+    /// `Work` compiled to run in std's read mode (read_mode.velt) as well (boxing/locks.rs): its counts and
     /// writes of lock-set objects ask the thread's mode (rc.rs). Every function whose address is
     /// taken, every callback and every poll is one; a plain `Work` is code only ever called
     /// directly from code outside read mode, which counts lock-set objects inline.
@@ -114,7 +114,7 @@ pub(super) enum Work {
     /// Poll / drop of the promise-value wrapper of a throwing async function (async_fn/value.rs).
     ValuePoll(DefId, Vec<TyId>),
     ValueDrop(DefId, Vec<TyId>),
-    /// Poll / drop of the heap future wrapping `velt_rt_all` for `Promise.all` with element `T`.
+    /// Poll / drop of the heap future around `schedAll`'s join for `Promise.all` with element `T`.
     AllPoll(TyId),
     AllDrop(TyId),
     /// Poll / drop of the wrapper that boxes a kept `Promise.race` over results of type `T`

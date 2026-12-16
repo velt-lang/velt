@@ -22,7 +22,7 @@ fn reports_after_mains_lines(name: &str, src: &str) {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
+    let counted = [("VELT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     for run in 0..3 {
         let env: &[(&str, &str)] = if run == 0 { &[] } else { &counted };
         let (code, out) = build_and_run_with(dir.path(), name, src, "4", env);
@@ -203,7 +203,7 @@ const TIMER_THROWS: &str = r#"async function main() {
 }
 "#;
 
-/// `src` built with `VELT_SCHEDULER=std` and run at 4 workers with `env`, killed if it still runs
+/// `src` built and run at 4 workers with `env`, killed if it still runs
 /// after a minute: its exit code (`None`: killed) and output (stdout, then stderr).
 fn build_and_run_bounded(
     dir: &Path,
@@ -220,7 +220,6 @@ fn build_and_run_bounded(
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -231,7 +230,6 @@ fn build_and_run_bounded(
     let mut child = no_window::command(&exe)
         .env("VELT_THREADS", "4")
         .envs(env.iter().copied())
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

@@ -18,7 +18,7 @@
 // waiter goes on, and the others are woken in the order they started waiting. Each holder that
 // goes on gets a share of the result in its own slot (the same object for an object result), as
 // a JS promise settles once and every awaiter sees the same value. Once a holder is handed to a
-// task (`shareOffTransfer`, the executor's `velt_rt_fut_transfer`), holders may await on several
+// task (`shareOffTransfer`, through the executor's `schedTransfer`), holders may await on several
 // threads: from then on each gets the share made its own by the result's transfer glue (a copy of
 // a counted object), under the lock, as the executor's hand-over does for its holders (#160). Dropping a holder never
 // cancels the promise; a waiting holder that is dropped wakes the others, so none waits for a
@@ -72,8 +72,8 @@ const DONE: u32 = 1;
 const FRONT: usize = 16;
 
 /**
- * Another holder of promise `p` (0: none), a handle of its own: `velt_rt_fut_share`'s job where
- * no task is current. `size` is the result's size, `share` its `SharePoll` glue (`(src, dst)`,
+ * Another holder of promise `p` (0: none), a handle of its own: the share of a promise where no
+ * task is current. `size` is the result's size, `share` its `SharePoll` glue (`(src, dst)`,
  * 0: copied as it is), `rdrop` its drop glue (0: nothing to drop).
  */
 export function shareOff(p: usize, size: u64, share: usize, rdrop: usize): usize {
@@ -125,7 +125,7 @@ function shareAt(a: usize): usize {
 }
 
 /**
- * Holder `f` of this hub is handed to a task (`velt_rt_fut_transfer`): `glue`, the result's
+ * Holder `f` of this hub is handed to a task (`schedTransfer`): `glue`, the result's
  * transfer glue (0: the result holds nothing counted), makes every holder's share its own from
  * now on (`deliver`). Holders that got the result before were on the thread the promise was
  * shared on, where it stays theirs.
@@ -146,7 +146,7 @@ function transferAt(a: usize): usize {
   return 0;
 }
 
-/** `velt_rt_fut_id` of a holder of this hub, or of any other promise (its own address). */
+/** The identity of a holder of this hub, or of any other promise (its own address). */
 export function shareOffId(f: usize): u64 {
   if (f !== 0 && m.ld(f) === fnAddress(handlePoll)) {
     return m.ld(m.ld(f - FRONT) + O_ORIG) as u64;

@@ -55,6 +55,7 @@ mod driver;
 mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
+mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
 mod for_helpers;
@@ -78,11 +79,15 @@ mod late_consts;
 pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
+mod lock_copy;
 mod type_guards;
 mod weak_copy;
 mod weak_globals;
 mod weak_locals;
 pub(crate) use generators::GenCopy;
+pub(crate) use lock_copy::{
+    captured_fn_lock_copy_error, copies_for_task, fn_lock_copy_error, lock_copy_error,
+};
 pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_as, Held};
 mod chain_facts;
 mod literal_patterns;
@@ -103,6 +108,8 @@ pub(crate) mod places;
 mod predicate_unrelated;
 mod predicates;
 mod property_pattern;
+pub(crate) mod pure_hooks;
+pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
 pub(crate) mod recheck;
@@ -128,11 +135,11 @@ mod yield_infer;
 use self::expr::trial_memo::NamedLocal;
 use rustc_hash::FxHashMap;
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::{Bound, FnKind, ThrowSrc};
-use crate::hir::{self, DefId, LocalDef, LocalId, TyId, UseMode};
+use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
@@ -295,6 +302,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The functions with a `this` parameter whose value (a `ThisFn` forwarding to them,
     /// `expr::this_param`) is being checked: a read of one inside is no value again.
     pub this_fn_forwarding: Vec<DefId>,
+    pub program_valued_ifaces: expr::ProgramValued,
     pub f: Frame,
     /// Enclosing frames of the closure being checked (innermost last).
     pub outer: Vec<Frame>,
@@ -417,17 +425,18 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is of a host or C function: its buffer parameters take
     /// views too (`system_args.rs`).
     pub system_args: bool,
-    /// ...and it is a C function's (`declare c`), for the messages.
-    pub c_args: bool,
+    /// ...and which C function it calls, if one (`expr::native_handle_args`: handles).
+    pub c_args: expr::CCall,
+    /// A C function's `Ptr<T>` argument being checked, and the C function it is for (handles).
+    pub c_handle_arg: Option<(Span, expr::CCall)>,
     /// Checking the `Object.keys(x)` of a plain value inside the typed proxy hooks (`proxy.rs`).
     pub proxy_keys_inner: bool,
     /// Checking the branch of the typed proxy hooks taken when `x` is one (`proxy.rs`
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
-    /// How many `unsafe { … }` blocks and expressions enclose the code being
-    /// checked, lexically: closures inside one are unsafe code too, a nested function
-    /// declaration is not (`unsafe_code.rs`).
+    /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
+    /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
     /// The explicit type arguments of the call about to be checked (at the first span): the
     /// slot each fills and its span, where a type bound it breaks is reported (`tsc` TS2344).
@@ -592,6 +601,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             enclosing_locals: vec![],
             generic_arrow: false,
             this_fn_forwarding: vec![],
+            program_valued_ifaces: vec![],
             asserted_fn: None,
             asserted_lit: None,
             early_reads: vec![],
@@ -653,7 +663,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             species_ctor: false,
             asserted_target: false,
             system_args: false,
-            c_args: false,
+            c_args: expr::CCall::No,
+            c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
             unsafe_depth: 0,
@@ -715,82 +726,5 @@ impl<'a, 'm> FnCx<'a, 'm> {
 
     pub fn local_kind(&self, l: LocalId) -> LocalKind {
         self.f.kinds[l.0 as usize]
-    }
-
-    /// Use mode of a value of type `ty` for the given consumer (places written or mutably
-    /// borrowed are `BorrowMut` even for Copy types).
-    pub fn use_mode(&mut self, ty: TyId, want: Want) -> UseMode {
-        if want == Want::BorrowMut {
-            UseMode::BorrowMut
-        } else if self.cx.is_copy(ty) {
-            UseMode::Copy
-        } else {
-            match want {
-                Want::Move => UseMode::Move,
-                Want::Borrow => UseMode::Borrow,
-                Want::BorrowMut => UseMode::BorrowMut,
-            }
-        }
-    }
-
-    /// The loop / `switch` entry a `break` or `continue` targets (unlabeled: the innermost
-    /// entry for `break`, the innermost loop for `continue`).
-    pub fn loop_target(
-        &mut self,
-        label: Option<&velt_syntax::ast::Ident>,
-        what: &str,
-        span: Span,
-    ) -> Option<usize> {
-        let is_continue = what == "continue";
-        let found = match label {
-            None => self
-                .f
-                .loops
-                .iter()
-                .rposition(|lp| !(is_continue && lp.is_switch)),
-            Some(l) => {
-                let found = self
-                    .f
-                    .loops
-                    .iter()
-                    .rposition(|lp| lp.label.as_deref() == Some(l.name.as_str()));
-                if found.is_none() {
-                    self.cx
-                        .err(format!("use of undeclared label `{}`", l.name), l.span);
-                    return None;
-                }
-                found
-            }
-        };
-        let Some(i) = found else {
-            let msg = if is_continue || self.f.loops.is_empty() {
-                format!("`{what}` outside of a loop")
-            } else {
-                format!("`{what}` outside of a loop or `switch`")
-            };
-            self.cx.err(msg, span);
-            return None;
-        };
-        if is_continue && self.f.loops[i].is_switch {
-            self.cx.err("`continue` cannot target a `switch`", span);
-            return None;
-        }
-        if self.f.finally_loops.is_some_and(|n| i < n) {
-            self.cx.error(
-                Diagnostic::error(format!("`{what}` cannot leave a `finally` block in a generator"), span)
-                    .with_note("TypeScript allows this; Velt doesn't because the `finally` block also runs when the generator is closed early (`return()`, or dropping it), where the generator must finish; write the loop inside the `finally` block, or move the `finally` code out of the loop"),
-            );
-            return None;
-        }
-        Some(i)
-    }
-
-    /// Record something that may throw at this point (caught by the innermost `try`, else
-    /// propagated by the function).
-    pub fn throw_src(&mut self, s: ThrowSrc) {
-        match self.f.tries.last_mut() {
-            Some(t) => t.push(s),
-            None => self.f.uncaught.push(s),
-        }
     }
 }

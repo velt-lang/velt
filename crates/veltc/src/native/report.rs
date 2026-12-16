@@ -93,7 +93,11 @@ pub(super) fn native_packages(
                         name.clone(),
                         lib.system_for(target).map(str::to_string),
                         Checked::of(lib),
-                        lib.crate_dir.iter().chain(&lib.sources).cloned().collect(),
+                        lib.crate_dir
+                            .iter()
+                            .chain(&lib.for_target(target).sources)
+                            .cloned()
+                            .collect(),
                     )
                 })
                 .collect(),

@@ -223,7 +223,7 @@ impl FnCx<'_, '_> {
         let diags = self.cx.diags.len();
         let temps = self.call_temps.len();
         f(self);
-        let ok = !self.cx.diags[diags..].iter().any(|d| d.is_error());
+        let ok = !mark.own_errors(self.cx);
         mark.rollback(self.cx);
         self.cx.diags.truncate(diags);
         self.call_temps.truncate(temps);

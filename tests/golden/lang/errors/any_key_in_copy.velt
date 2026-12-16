@@ -1,0 +1,13 @@
+// `k in x` with a key known only at run time, on an `any` holding a copy of a `B`: the copy
+// lacks "y", which Node finds (Node prints true).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+const ks = ["y"];
+console.log(ks[0] in x);

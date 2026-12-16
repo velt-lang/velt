@@ -126,10 +126,9 @@ async function main() {
 /// Runs `exe` with `env`, killed after a minute: its exit code (`None` when killed) and output.
 fn run(exe: &Path, env: &[(&str, &str)]) -> (Option<i32>, String) {
     let mut child = command(exe)
-        .env_remove("VELT_SCHEDULER")
         .env_remove("VELT_RESCUE")
         .env("VELT_RC_STATS", "1")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .envs(env.iter().copied())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -183,7 +182,6 @@ fn actors_a_burst_spread_come_back_to_worker_0() {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));

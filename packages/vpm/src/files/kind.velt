@@ -1,0 +1,22 @@
+// vpm (internal): what is at a path, links followed. Nothing is there when it can't be looked at,
+// which whoever opens it then reports.
+
+import { statSync } from "velt/fs";
+
+/** Whether `path` is a file. */
+export function isFile(path: string): bool {
+  try {
+    return statSync(path).isFile();
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Whether `path` is a directory. */
+export function isDirectory(path: string): bool {
+  try {
+    return statSync(path).isDirectory();
+  } catch (e) {
+    return false;
+  }
+}

@@ -3,7 +3,7 @@
 //! `std/<module>/<name>.test.velt` files (docs/internals/design/std-layout.md §9). They run by
 //! directory ([`Unit`]), with `velt test <dir>`, in a debug build that also checks that each test
 //! file's process frees every block it allocates (`VELT_RC_STATS=1`, as the goldens' `// check: no leaks`) and uses the checking
-//! allocator (`VELT_RT_DEBUG_ALLOC=1`, as the goldens' debug runs), and in a release build, with
+//! allocator (`VELT_DEBUG_ALLOC=1`, as the goldens' debug runs), and in a release build, with
 //! `--no-cache` (every test runs). The runs of one shard in one mode share a temporary directory
 //! for their build output (see [`Work`]). A file where no test ran fails too. The directories are
 //! split into [`SHARDS`] tests (`std_modules_pass_their_tests_shard_<k>`).
@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 mod no_window;
 mod process_tree;
 mod test_dir;
+mod test_jobs;
 mod timed_output;
 
 fn root() -> PathBuf {
@@ -132,15 +133,16 @@ fn run_tests(
     }
     let mut command = no_window::command(env!("CARGO_BIN_EXE_velt"));
     command.arg("test").arg(dir).arg("--no-cache");
+    test_jobs::cap(&mut command);
     if release {
         // No block counters there: an exported `VELT_RC_STATS=1` would fail every file.
         command.arg("--release").env_remove("VELT_RC_STATS");
     } else {
         command.env("VELT_RC_STATS", "1");
         // As the goldens' debug runs: the checking allocator (a use after free aborts), unless
-        // the caller chose otherwise (`VELT_RT_DEBUG_ALLOC=0`).
-        if std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
-            command.env("VELT_RT_DEBUG_ALLOC", "1");
+        // the caller chose otherwise (`VELT_DEBUG_ALLOC=0`).
+        if std::env::var_os("VELT_DEBUG_ALLOC").is_none() {
+            command.env("VELT_DEBUG_ALLOC", "1");
         }
     }
     command

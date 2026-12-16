@@ -84,9 +84,9 @@ libraries.
 generated import libraries and `ucrtbase.dll` imported, a link with lld-link leaves the symbols
 below undefined (`_fltused` only when `velt.exe` itself is linked); Rust's MSVC panics need
 nothing more, since `ucrtbase.dll` exports `__CxxFrameHandler3` and `_CxxThrowException`. They
-are what Visual Studio's CRT startup objects provide, and `kit/crt/windows_x86_64.rs` provides them
-(`rustc --emit obj` of a `no_std` file; `velt_crt.obj` for executables, `velt_crt_dll.obj` for
-DLLs):
+are what Visual Studio's CRT startup objects provide, and `kit/crt/windows_x86_64.c` provides them
+(a freestanding C file that includes no header, compiled by clang; `velt_crt.obj` for
+executables, `velt_crt_dll.obj` for DLLs with `-DVELT_CRT_DLL`):
 
 | Symbols | Needed by | What the startup object does |
 |---|---|---|
@@ -104,8 +104,8 @@ The runtime does not use the static CRT (`/MT`, `crt-static`): it would need Vis
 static CRT libraries at every link. The `*-windows-gnullvm` target (mingw ABI) is not used
 either: it would change the runtime's triple, debug info format and native package ABI.
 
-**velt.exe and velt-launcher.exe** are built with Visual Studio (`/MD`) like any Rust
-program, which makes them import `vcruntime140.dll`. `scripts/package.ps1` links both again with
+**veltc.exe** is built with Visual Studio (`/MD`) like any Rust
+program, which makes it import `vcruntime140.dll`. `scripts/package.ps1` links it again with
 the bundled lld-link and the kit (`cargo rustc -- -C linker=lld-link -C link-arg=/NODEFAULTLIB
 …`), so the toolchain runs on a machine without the Visual C++ redistributable.
 
@@ -121,11 +121,10 @@ glibc 2.31 or newer (the release toolchains' baseline, Debian 11).
   build` writes an ELF object defining them (`object` crate) and links it into a shared library
   with lld (`-soname`, a version script): the executable records the same `NEEDED` entries and
   symbol versions a real link records.
-- **`crt1.o`** (`kit/crt/linux_gnu.rs`): what `Scrt1.o`, `crti.o`/`crtn.o`, gcc's
-  `crtbeginS.o` and `libc_nonshared.a` provide:
+- **`crt1.o`** (`kit/crt/linux_gnu.c`, compiled by clang with `-fPIC`): what `Scrt1.o`,
+  `crti.o`/`crtn.o`, gcc's `crtbeginS.o` and `libc_nonshared.a` provide:
   - `_start`, which calls `__libc_start_main` with an `init` function running
-    `.preinit_array` and `.init_array`. glibc before 2.34 does not run them itself, and Rust's
-    `std` reads `argv` from an `.init_array` entry.
+    `.preinit_array` and `.init_array`. glibc before 2.34 does not run them itself.
   - `__dso_handle` (hidden), for `__cxa_atexit` and thread-local destructors.
   - The `libc_nonshared.a` wrappers glibc 2.31 links statically: `stat64`/`fstat64`/
     `lstat64`/`fstatat64` and the non-64 names (→ `__xstat64` …), `mknod`/`mknodat`, `atexit`,
@@ -134,8 +133,8 @@ glibc 2.31 or newer (the release toolchains' baseline, Debian 11).
   --hash-style=gnu --build-id`, the stubs `--as-needed`. `--allow-shlib-undefined`, because a
   package's shared library may bind newer versions.
 - **Outline-atomics helpers (arm64).** LLVM's code for arm64 Linux calls `__aarch64_cas4_acq`
-  and its like (`-moutline-atomics`). velt_support's archive has them (Rust's
-  compiler builtins); the kit has `libgcc_s.so`'s stubs, not `libgcc.a`. A link names the archive
+  and its like (`-moutline-atomics`). velt_support's archive has them (compiler-rt's
+  `aarch64/lse.S`, one object per helper); the kit has `libgcc_s.so`'s stubs, not `libgcc.a`. A link names the archive
   last, after the C libraries (`cc` links too): the linker takes only the members defining a
   symbol still undefined. Before libm, a program's `fmod` would come from the archive.
 
@@ -193,7 +192,7 @@ lld links every format on every host, and the kits are plain files built from th
 lists, so nothing in them depends on the build machine. A **target pack** is a kit plus the
 target's runtime library (`velt-<version>-target-<triple>.tar.gz`, a release asset made by
 `scripts/package.*` on each host, and for musl on Linux); `velt target add` installs it into
-`lib/targets/<triple>/` (`crates/veltc/src/commands/target.rs`). For a target other than the
+`lib/targets/<triple>/` (`packages/velt-cli/src/target_packs/`). For a target other than the
 host's, `velt_link` takes the archive from there only (`host.rs`: same architecture, OS and C
 library as the host, the vendor field ignored). Code generation needs nothing more: both backends take the target triple, and
 the standard library picks its per-platform and per-processor code at compile time from the

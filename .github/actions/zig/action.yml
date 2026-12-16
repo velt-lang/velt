@@ -1,13 +1,13 @@
 name: zig
 description: >-
-  The pinned zig (crates/velt_toolchain/src/zig.rs), checked against its SHA-256, as VELT_ZIG for
+  The pinned zig (packages/vpm/src/toolchain/zig.velt), checked against its SHA-256, as VELT_ZIG for
   the later steps, from the Actions cache. Two kinds of job use it: the `c-headers` job, whose
   tests check C headers through it (with VELT_ZIG_TESTS=1, crates/xtask/src/c_headers.rs), and
   the jobs whose tests build a package's C `sources`, selected by the plan
   (crates/xtask/src/zig.rs: `zig_tests`, `zig_goldens`, and every `--full` run).
-  VELT_ZIG alone runs none of the header tests. A job without it that builds C sources still
-  works: velt downloads the pinned zig from ziglang.org on first use. It also restores the C
-  bundles of the repository's packages with C sources (packages/sqlite/target/velt-native,
+  VELT_ZIG alone runs none of the header tests. A job without it can't build C sources with
+  cargo's compiler, which doesn't download zig. It also restores the C
+  bundles of the repository's packages with C sources (packages/*/target/velt-native,
   zig.rs's PACKAGES), so a job builds SQLite only when what the bundle is built from changed.
 inputs:
   working-directory:
@@ -27,9 +27,9 @@ runs:
       id: cache
       with:
         path: ~/.velt-zig
-        key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/velt_toolchain/src/zig.rs') }}
-    # From the cache (its key is zig.rs, which pins the version) without building anything, as
-    # the golden shards build nothing else; otherwise downloaded and checked by velt_toolchain.
+        key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/vpm/src/toolchain/zig.velt') }}
+    # From the cache (its key is zig.velt, which pins the version) without building anything, as
+    # the golden shards build nothing else; otherwise downloaded and checked by scripts/fetch-zig.sh.
     - name: the pinned zig
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -44,7 +44,7 @@ runs:
           if [ -n "$zig" ] && [ "$RUNNER_OS" = Windows ]; then zig=$(cygpath -m "$zig"); fi
         fi
         if [ -z "$zig" ]; then
-          zig=$(cargo run --quiet -p velt_toolchain --example zig -- "$HOME/.velt-zig")
+          zig=$(scripts/fetch-zig.sh "$HOME/.velt-zig")
         fi
         "$zig" version
         echo "VELT_ZIG=$zig" >> "$GITHUB_ENV"
@@ -55,9 +55,12 @@ runs:
     # by the prefix only costs its download (about 5 MB).
     - uses: actions/cache@v4
       with:
-        path: ${{ inputs.working-directory }}/packages/sqlite/target/velt-native
+        path: |
+          ${{ inputs.working-directory }}/packages/gui/target/velt-native
+          ${{ inputs.working-directory }}/packages/sqlite/target/velt-native
         key: >-
-          c-bundles-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/sqlite/package.velt',
+          c-bundles-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/gui/package.velt',
+          'packages/gui/native/**', 'packages/sqlite/package.velt',
           'packages/sqlite/native/**', 'crates/velt_toolchain/src/zig.rs',
           'crates/vpm/src/native/c_build.rs') }}
         restore-keys: c-bundles-${{ runner.os }}-${{ runner.arch }}-

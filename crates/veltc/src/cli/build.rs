@@ -106,22 +106,6 @@ fn take_program_args(
     prog_args.extend(it);
 }
 
-/// The arguments of `velt run` that are Velt's: those before the file (or before `--`).
-pub(crate) fn run_options(args: &[OsString]) -> &[OsString] {
-    let mut i = 0;
-    while let Some(arg) = args.get(i) {
-        match arg.to_str() {
-            Some("--") => break,
-            // An option that takes its value from the next argument.
-            // `-p <member>` is read before parsing (`commands::members`).
-            Some("--target" | "--cpu" | "--backend" | "--report" | "-p" | "--package") => i += 2,
-            Some(s) if s.starts_with('-') && s.len() > 1 => i += 1,
-            _ => break,
-        }
-    }
-    &args[..i.min(args.len())]
-}
-
 fn parse_emit(kind: &str) -> Result<Emit, String> {
     match kind {
         "vir" => Ok(Emit::Vir),
@@ -329,10 +313,6 @@ mod tests {
         // Without a file (a package), program arguments still need `--`.
         let (b, args) = run(&["run", "--", "a.velt"]);
         assert_eq!((b.input, args), (None, vec![OsString::from("a.velt")]));
-        assert_eq!(
-            run_options(&["--backend", "llvm", "-h", "a.velt", "--help"].map(OsString::from)),
-            ["--backend", "llvm", "-h"].map(OsString::from)
-        );
     }
 
     #[test]

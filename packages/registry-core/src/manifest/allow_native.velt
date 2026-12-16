@@ -1,0 +1,96 @@
+// registry-core (internal): `allowNative` (#2367): the packages with native code a program allows,
+// and the source each is allowed from. A registry name is the registry's, but a git repository or
+// an archive names its package whatever it likes, so trust in those binds to where they come from
+// (./source_url.velt compares them):
+//
+//   allowNative: [
+//     "sqlite",                                              // the registry, or a path
+//     { name: "llama", git: "https://github.com/o/llama" },  // that repository, any commit
+//     { name: "duck", url: "https://github.com/o/duck/releases/download/" },  // under that prefix
+//   ]
+
+import { Data, DataKind } from "./data";
+import { ManifestError } from "./manifest_error";
+import { Problems } from "./problems";
+import { checkPrefix, gitIdentity } from "./source_url";
+
+/**
+ * One `allowNative` entry: `git` is a repository, `url` a URL prefix, both as written. With neither,
+ * the package is allowed from the registry, or from a `path` a manifest of the root's wrote.
+ */
+export type AllowNative = { name: string; git: string | null; url: string | null };
+
+/** Records the problem `check` throws. */
+function checked(p: Problems, check: () => void): void {
+  try {
+    check();
+  } catch (e) {
+    if (!(e instanceof ManifestError)) {
+      throw e;
+    }
+    p.problems.push(e.message);
+  }
+}
+
+function entry(p: Problems, v: Data): AllowNative | null {
+  let name: string | null = null;
+  let git: string | null = null;
+  let url: string | null = null;
+  for (let i = 0; i < v.keys.length; i++) {
+    const key = v.keys[i];
+    if (key != "name" && key != "git" && key != "url") {
+      p.unknown(key);
+      continue;
+    }
+    const text = p.string(v.items[i], key);
+    if (text == null) {
+      continue;
+    }
+    if (key == "name") {
+      name = text;
+    } else if (key == "git") {
+      git = text;
+      checked(p, (): void => {
+        gitIdentity(text);
+      });
+    } else {
+      url = text;
+      checked(p, (): void => checkPrefix(text));
+    }
+  }
+  if (name == null) {
+    p.problems.push("an `allowNative` entry needs a `name`");
+    return null;
+  }
+  if ((git == null) == (url == null)) {
+    p.problems.push(
+      `the \`allowNative\` entry for \`${name}\` needs exactly one of \`git\` (a repository) and \`url\` (a URL prefix); a bare "${name}" allows it from the registry`,
+    );
+    return null;
+  }
+  return { name, git, url };
+}
+
+/** `allowNative`: package names and `{ name, git }` / `{ name, url }` entries, in order. */
+export function decodeAllowNative(p: Problems, v: Data): AllowNative[] {
+  const out: AllowNative[] = [];
+  if (v.kind != DataKind.Array) {
+    p.problems.push(`\`allowNative\` must be an array, not ${v.describe()}`);
+    return out;
+  }
+  for (const e of v.items) {
+    if (e.kind == DataKind.Str) {
+      out.push({ name: e.str, git: null, url: null });
+    } else if (e.kind == DataKind.Object) {
+      const one = entry(p, e);
+      if (one != null) {
+        out.push(one);
+      }
+    } else {
+      p.problems.push(
+        `\`allowNative\` entries must be package names or \`{ name, git }\` / \`{ name, url }\` objects, not ${e.describe()}`,
+      );
+    }
+  }
+  return out;
+}

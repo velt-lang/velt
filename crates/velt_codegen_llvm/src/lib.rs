@@ -58,6 +58,7 @@ mod string_compare;
 mod strings;
 mod target;
 mod tbaa;
+mod tls_library;
 mod types;
 mod units;
 
@@ -72,6 +73,7 @@ pub use clang_search::{
 pub use clang_zig::{set_installed_zig, set_pinned_llvm, InstalledZig};
 pub use llc::{find_wasm_tools, set_zig, LlvmTools, ZigSource};
 pub use target::{calls_outline_atomics, is_wasm};
+pub use tls_library::thread_locals_object;
 /// Options for [`emit_object`]: the same struct as the Cranelift backend's, so the driver can
 /// pass one value to either backend.
 pub use velt_codegen_cl::CodegenOptions;
@@ -94,19 +96,50 @@ pub fn emit_object_timed(
     opts: &CodegenOptions,
     timings: &mut Vec<(&'static str, Duration)>,
 ) -> Result<Vec<u8>, String> {
-    emit_object_cached(program, opts, timings, None).map(|(obj, _)| obj)
+    emit_object_cached(program, opts, timings, None, false).map(|(obj, _)| obj)
 }
 
-/// [`emit_object_timed`], taking the object from `cache` when clang compiled the same IR before.
+/// [`emit_object`] for an object of std code that the std cache serves to release builds
+/// (`program` imports `velt_main`; veltc `std_cache`): it declares the exceptions' personality,
+/// which the unit of the program that defines `velt_main` defines where the program has pads,
+/// else [`emit_personality_object`]'s object, where [`emit_object`] gives such an object a copy
+/// of its own (`linkonce_odr`). Each copy a compact-unwind entry names is a personality to
+/// Apple's lld, which takes three (#4905). An object for a debug build keeps its
+/// copy: that program's personality is Cranelift's, for LSDAs of another form.
+pub fn emit_served_object(
+    program: &vir::Program,
+    opts: &CodegenOptions,
+) -> Result<Vec<u8>, String> {
+    emit_object_cached(program, opts, &mut vec![], None, true).map(|(obj, _)| obj)
+}
+
+/// An object that defines the exceptions' personality alone, for a release build whose own code
+/// has no pads but whose link takes std cache objects that name it ([`emit_served_object`]'s,
+/// which declare it; veltc `std_cache::personality`). `Ok(None)` on targets without it (Windows
+/// and WebAssembly).
+pub fn emit_personality_object(opts: &CodegenOptions) -> Result<Option<Vec<u8>>, String> {
+    let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    let Some(ir) = eh::personality_module(&triple) else {
+        return Ok(None);
+    };
+    clang::compile_cached(ir, &triple, true, None).map(|(obj, _)| Some(obj))
+}
+
+/// [`emit_object_timed`], taking the object from `cache` when clang compiled the same IR before;
+/// `served`: [`emit_served_object`]'s.
 fn emit_object_cached(
     program: &vir::Program,
     opts: &CodegenOptions,
     timings: &mut Vec<(&'static str, Duration)>,
     cache: Option<&dyn CodeCache>,
+    served: bool,
 ) -> Result<(Vec<u8>, bool), String> {
     let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
     let start = Instant::now();
-    let ir = checked_ir(program, &triple, opts.optimize)?;
+    if let Err(errs) = velt_vir::verify(program) {
+        return Err(format!("invalid VIR:\n  {}", errs.join("\n  ")));
+    }
+    let ir = module::emit_module_as(program, &triple, opts.optimize, served)?;
     timings.push(("ir", start.elapsed()));
     let start = Instant::now();
     let (step, obj) = if triple.is_wasm() {
@@ -170,7 +203,7 @@ pub fn emit_objects_cached(
         units::unit_count(program, units)
     };
     if count == 1 {
-        let (obj, hit) = emit_object_cached(program, opts, timings, cache)?;
+        let (obj, hit) = emit_object_cached(program, opts, timings, cache, false)?;
         return Ok((vec![obj], CacheStats::of(&[hit])));
     }
     if let Err(errs) = velt_vir::verify(program) {

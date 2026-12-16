@@ -1,0 +1,281 @@
+// Downloading and installing releases, and installing an archive downloaded before.
+
+import { utf8Encode } from "velt/encoding";
+import { existsSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { EXE_SUFFIX, hostTriple, veltExe } from "../../src/toolchain/host";
+import {
+  archiveStem,
+  installFromFile,
+  installToolchain,
+  releaseUrl,
+} from "../../src/toolchain/release";
+import {
+  checkDownloadUrl,
+  checkSha256,
+  downloadFile,
+  downloadLimits,
+  releaseRedirect,
+  sha256Of,
+} from "../../src/toolchain/release_file";
+import { Root } from "../../src/toolchain/root";
+import { Trust, trustIn } from "../../src/toolchain/trust";
+import { Signer } from "./_ed25519";
+import { FileServer, tgz } from "./_releases";
+import { failure, failureOf, names, putBytes, shown, temp, v } from "./_world";
+
+const LIMITS = downloadLimits(1 << 20);
+
+/** The stem of release `version`'s archive here, and that archive with a `bin/velt` saying `says`. */
+function made(version: string, says: string = "exe"): [string, u8[]] {
+  const stem = archiveStem(v(version), hostTriple());
+  const path = `${stem}/bin/velt${EXE_SUFFIX}`;
+  const std = { path: `${stem}/std/prelude.velt` };
+  return [stem, tgz([{ path, data: utf8Encode(says), mode: 0o755 }, std])];
+}
+
+function trusting(signer: Signer, root: Root): Trust {
+  return trustIn([signer.key], signer.key, root);
+}
+
+describe("a download", () => {
+  it("is over https, or from this machine", async () => {
+    for (const ok of ["https://x.example/a", "http://127.0.0.1:8080/a", "http://localhost/a"]) {
+      expect(failure((): void => checkDownloadUrl(ok))).toBe("no error");
+    }
+    const refused = (url: string): string => failure((): void => checkDownloadUrl(url));
+    expect(refused("http://x.example/a")).toContain("plain http:// to another machine");
+    expect(refused("http://127.0.0.1.x.example/a")).toContain("plain http:// to another machine");
+    expect(refused("http://127.0.0.1@x.example/a")).toContain("plain http:// to another machine");
+    expect(refused("file:///etc/passwd")).toContain("a file:// URL");
+    expect(refused("ftp://x.example/a")).toContain("a ftp:// URL");
+    expect(refused("/tmp/a")).toContain("not a URL");
+    expect(
+      await failureOf(async (): Promise<void, Error> => {
+        await downloadFile("file:///etc/passwd", LIMITS);
+      }),
+    ).toMatch(/^refusing to download file:/);
+    expect(
+      await failureOf(async (): Promise<void, Error> => {
+        await installToolchain(new Root(temp()), v("0.1.0"), "http://releases.example");
+      }),
+    ).toContain("plain http:// to another machine");
+  });
+
+  it("follows redirects, each checked", async () => {
+    const server = await FileServer.start();
+    const got = async (path: string): Promise<string> => await failureOf(
+      async (): Promise<void, Error> => {
+        const body = await downloadFile(`${server.url}${path}`, LIMITS);
+        expect(body).toEqual([1, 2, 3]);
+      },
+    );
+    server.files.set("/a", [1, 2, 3]);
+    server.moved.set("/b", "/a");
+    server.moved.set("/away", "http://releases.example/a");
+    server.moved.set("/file", "file:///etc/passwd");
+    server.moved.set("/round", "/round");
+    expect(await got("/b")).toBe("no error");
+    expect(await got("/away")).toContain("refusing to download http://releases.example/a");
+    expect(await got("/file")).toContain("refusing to download file:///etc/passwd");
+    expect(await got("/round")).toContain("too many redirects");
+    server.close();
+  });
+
+  it("is never led from https to plain http, also not to this machine", () => {
+    const at = "https://releases.example/v1/a";
+    for (const location of ["http://127.0.0.1/a", "HTTP://127.0.0.1/a", "http://h.example/a"]) {
+      expect(() => releaseRedirect(at, location)).toThrow("redirects to plain http://");
+    }
+    expect(releaseRedirect(at, "https://h.example/a")).toBe("https://h.example/a");
+    expect(releaseRedirect(at, "b")).toBe("https://releases.example/v1/b");
+    expect(releaseRedirect("http://127.0.0.1/a", "http://127.0.0.1:2/b")).toBe(
+      "http://127.0.0.1:2/b",
+    );
+  });
+
+  it("stops at its limit, and has no bytes where there is nothing", async () => {
+    const server = await FileServer.start();
+    server.files.set("/a", new Array<u8>(1000).fill(7));
+    expect(
+      await failureOf(async (): Promise<void, Error> => {
+        await downloadFile(`${server.url}/a`, downloadLimits(999));
+      }),
+    ).toContain("cannot download");
+    expect(await downloadFile(`${server.url}/none`, LIMITS)).toBeNull();
+    server.close();
+  });
+
+  it("is compared with its line in SHA256SUMS", () => {
+    const data = utf8Encode("pack");
+    const name = "velt-1-target-x.tar.gz";
+    const hash = sha256Of(data);
+    const sums = `0000  other.tar.gz\n${hash}  ${name}\n`;
+    const checked = (bytes: u8[], text: string, of: string): string => failure((): void => {
+      checkSha256(bytes, text, of);
+    });
+    expect(checked(data, sums, name)).toBe("no error");
+    // `sha256sum -b` writes `*<name>`.
+    expect(checked(data, `${hash} *${name}\r\n`, name)).toBe("no error");
+    expect(checked(utf8Encode("tampered"), sums, name)).toContain("expected");
+    expect(checked(data, sums, "missing.tar.gz")).toContain("no entry");
+  });
+});
+
+describe("installToolchain", () => {
+  it("names a release's files", () => {
+    expect(releaseUrl("https://x.example", v("0.1.0"))).toBe(
+      "https://x.example/releases/download/v0.1.0",
+    );
+    expect(archiveStem(v("0.1.0"), "x86_64-apple-darwin")).toBe("velt-0.1.0-x86_64-apple-darwin");
+  });
+
+  it("installs a signed release, and refuses an unsigned or forged one", async () => {
+    const server = await FileServer.start();
+    const root = new Root(temp());
+    const signer = new Signer();
+    const trust = trusting(signer, root);
+    const install = async (version: string): Promise<string> => await failureOf(
+      async (): Promise<void, Error> => {
+        await installToolchain(root, v(version), server.url, trust);
+      },
+    );
+    const [stem, archive] = made("0.3.0");
+    const name = `${stem}.tar.gz`;
+    server.release("0.3.0", name, archive, null);
+    expect(await install("0.3.0")).toContain("SHA256SUMS has no signature");
+    server.release("0.3.0", name, archive, new Signer());
+    expect(await install("0.3.0")).toContain("does not match the release key");
+    // Signed sums, and an archive that isn't theirs.
+    server.release("0.3.0", name, archive, signer);
+    server.files.set(`/releases/download/v0.3.0/${name}`, made("0.3.0", "evil")[1]);
+    expect(await install("0.3.0")).toContain("but the expected one is");
+    expect(shown(root.versions())).toEqual([]);
+
+    server.release("0.3.0", name, archive, signer);
+    expect(await install("0.3.0")).toBe("no error");
+    expect(shown(root.versions())).toEqual(["0.3.0"]);
+    expect(existsSync(veltExe(root.versionDir(v("0.3.0"))))).toBe(true);
+    expect(await install("0.4.0")).toContain("is 0.4.0 a published release?");
+    server.release("0.5.0", "velt-0.5.0-another-machine.tar.gz", archive, signer);
+    expect(await install("0.5.0")).toContain(`velt 0.5.0 has no toolchain for ${hostTriple()}`);
+    const [other, empty] = ["velt-0.6.0-x", tgz([{ path: `${made("0.6.0")[0]}/README` }])];
+    expect(other).not.toBe(made("0.6.0")[0]);
+    server.release("0.6.0", `${made("0.6.0")[0]}.tar.gz`, empty, signer);
+    expect(await install("0.6.0")).toContain(`it has no bin/velt${EXE_SUFFIX}`);
+    expect(shown(root.versions())).toEqual(["0.3.0"]);
+    server.close();
+  });
+
+  it("installs nothing from a download that is cut off", async () => {
+    const server = await FileServer.start();
+    const root = new Root(temp());
+    const signer = new Signer();
+    const [stem, archive] = made("0.3.0");
+    const path = `/releases/download/v0.3.0/${stem}.tar.gz`;
+    server.release("0.3.0", `${stem}.tar.gz`, archive, signer);
+    server.cut.push(path);
+    const install = async (): Promise<string> => await failureOf(async (): Promise<void, Error> => {
+      await installToolchain(root, v("0.3.0"), server.url, trusting(signer, root));
+    });
+    expect(await install()).toContain(`cannot download ${server.url}${path}`);
+    expect(names(root.toolchainsDir)).toEqual([".0.3.0.lock"]);
+    // The next try isn't held up by the one that failed.
+    server.cut.pop();
+    expect(await install()).toBe("no error");
+    server.close();
+  });
+
+  it("downloads once for two that ask at the same time", async () => {
+    const server = await FileServer.start();
+    const root = new Root(temp());
+    const signer = new Signer();
+    const [stem, archive] = made("0.3.0");
+    server.release("0.3.0", `${stem}.tar.gz`, archive, signer);
+    const trust = trusting(signer, root);
+    const all = await Promise.all(
+      [1, 2, 3, 4].map(
+        async (n): Promise<string, Error> => await installToolchain(
+          root,
+          v("0.3.0"),
+          server.url,
+          trust,
+        ),
+      ),
+    );
+    expect(all.every((p: string): bool => p == root.versionDir(v("0.3.0")))).toBe(true);
+    expect(server.log.filter((p: string): bool => p.endsWith(".tar.gz")).length).toBe(1);
+    expect(names(root.toolchainsDir)).toEqual([".0.3.0.lock", "0.3.0"]);
+    server.close();
+  });
+});
+
+describe("installFromFile", () => {
+  it("checks the archive against the signed sums beside it", async () => {
+    const dir = temp();
+    const root = new Root(join(temp(), "my velt"));
+    const signer = new Signer();
+    const [stem, archive] = made("0.3.0");
+    const file = join(dir, `${stem}.tar.gz`);
+    const said: string[] = [];
+    const install = async (path: string, unverified: bool): Promise<string> => await failureOf(
+      async (): Promise<void, Error> => {
+        await installFromFile(
+          root,
+          path,
+          unverified,
+          (n: string): void => {
+            said.push(n);
+          },
+          trusting(signer, root),
+        );
+      },
+    );
+    putBytes(file, archive);
+    expect(await install(file, false)).toContain("put its release's SHA256SUMS and SHA256SUMS.sig");
+    const sums = `${sha256Of(archive)}  ${stem}.tar.gz\n`;
+    writeFileSync(join(dir, "SHA256SUMS"), sums);
+    putBytes(join(dir, "SHA256SUMS.sig"), new Signer().sign(utf8Encode(sums)));
+    expect(await install(file, false)).toContain("does not match the release key");
+    const zeros = `${"0".repeat(64)}  ${stem}.tar.gz\n`;
+    writeFileSync(join(dir, "SHA256SUMS"), zeros);
+    putBytes(join(dir, "SHA256SUMS.sig"), signer.sign(utf8Encode(zeros)));
+    expect(await install(file, false)).toContain("but the expected one is");
+    expect(shown(root.versions())).toEqual([]);
+
+    writeFileSync(join(dir, "SHA256SUMS"), sums);
+    putBytes(join(dir, "SHA256SUMS.sig"), signer.sign(utf8Encode(sums)));
+    expect(await install(file, false)).toBe("no error");
+    expect(shown(root.versions())).toEqual(["0.3.0"]);
+    expect(said).toEqual([]);
+    const again = await installFromFile(root, file, false, (n: string): void => {});
+    expect(again.installed).toBe(false);
+  });
+
+  it("takes an unchecked one only when told to, with a warning", async () => {
+    const dir = temp();
+    const root = new Root(temp());
+    const [stem, archive] = made("0.4.0");
+    const file = join(dir, `${stem}.tar.gz`);
+    putBytes(file, archive);
+    const said: string[] = [];
+    const done = await installFromFile(root, file, true, (n: string): void => {
+      said.push(n);
+    });
+    expect(done.installed).toBe(true);
+    expect(done.version.toString()).toBe("0.4.0");
+    expect(said).toEqual([`velt: warning: installing ${file} without checking it (--unverified)`]);
+  });
+
+  it("is for this machine's archives", async () => {
+    const root = new Root(temp());
+    for (const name of ["x.tar.gz", "velt-0.1.0-vax.tar.gz", `velt-x-${hostTriple()}.tar.gz`]) {
+      expect(
+        await failureOf(async (): Promise<void, Error> => {
+          await installFromFile(root, name, true, (n: string): void => {});
+        }),
+      ).toContain("is not a toolchain archive for this machine");
+    }
+  });
+});

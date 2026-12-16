@@ -130,6 +130,8 @@ const IGNORED_ENV: &[&str] = &[
     "VELT_CACHE_STATS",
     "VELT_BUILD_STAMP",
     "VELT_TEST_PLAN",
+    // Who installs packages; what it installed is recorded.
+    "VELT_CLI",
     // The number of threads: debug builds make the same object on any number.
     "VELT_JOBS",
 ];
@@ -231,7 +233,7 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
             .entry(vpm::relpath::absolute(&file.path).into_os_string())
             .or_insert_with(|| probe::Read {
                 stat: None,
-                hash: probe::content_hash(file.src.as_bytes()),
+                hash: probe::content_hash(file.text().as_bytes()),
             });
     }
     // What the build's generators read (entries of their hosts' stamps): files, and what

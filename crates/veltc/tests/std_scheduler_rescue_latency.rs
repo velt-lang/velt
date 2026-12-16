@@ -18,7 +18,7 @@ fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.
+/// `src` built in `dir`: the executable.
 fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -32,7 +32,6 @@ fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -55,11 +54,10 @@ struct Run {
 fn run(exe: &Path, threads: &str) -> Run {
     let o = command(exe)
         .env("VELT_THREADS", threads)
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env("VELT_RESCUE_STATS", "1")
         .env("VELT_RESCUE", "1")
-        .env_remove("VELT_SCHEDULER")
         .output()
         .unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");

@@ -1,0 +1,11 @@
+// A cast in generic code to an intersection with an optional member the value lacks (#4947),
+// where the program writes to the value after the cast: the result is a view of the value
+// (#4984), so it reads the write, as in Node.
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+const o = { n: 1 };
+const r = both(o, {} as { tag?: string });
+o.n = 5;
+console.log(o.n, r.n);

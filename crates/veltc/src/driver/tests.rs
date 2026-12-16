@@ -219,3 +219,35 @@ fn a_module_the_check_demands_is_recorded_with_its_size_and_time() {
     let read = read.unwrap_or_else(|| panic!("not recorded: {:?}", seen.read.keys()));
     assert!(read.stat.is_some(), "{read:?}");
 }
+
+/// A std file whose text is read on its first use (a stub's, `all_std::add_stubs`) and whose read
+/// fails (std edited during the build) is an error at that file, once, when a diagnostic points
+/// into it or lowering read it; one never read is no error.
+#[test]
+fn a_failed_deferred_read_is_an_error() {
+    use velt_common::{Diagnostic, Span};
+    let mut sess = Session::new();
+    let main = sess.sm.add("main.velt", "function main() {}\n");
+    let failing = || -> velt_common::DeferredRead { Box::new(|| Err("it changed".to_string())) };
+    let shown = sess.sm.add_deferred("std/a.velt", failing());
+    let unshown = sess.sm.add_deferred("std/b.velt", failing());
+    let fine = sess
+        .sm
+        .add_deferred("std/c.velt", Box::new(|| Ok("x\ny\n".to_string())));
+    sess.diagnostics.push(
+        Diagnostic::warning("w", Span::new(main, 0, 1)).with_label(Span::new(shown, 2, 3), "here"),
+    );
+    sess.diagnostics
+        .push(Diagnostic::warning("v", Span::new(fine, 2, 3)));
+    assert!(all_std::settled(&mut sess).is_err());
+    assert!(all_std::settled(&mut sess).is_err());
+    let errors: Vec<String> = (sess.diagnostics.iter())
+        .filter(|d| d.is_error())
+        .map(|d| d.render(&sess.sm))
+        .collect();
+    assert_eq!(errors, ["std/a.velt:1:1: error: it changed"]);
+    assert!(sess.sm.get(unshown).is_unread());
+    assert!(sess
+        .render_diagnostics()
+        .contains("std/c.velt:2:1: warning: v"));
+}

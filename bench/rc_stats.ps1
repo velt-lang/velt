@@ -24,4 +24,4 @@ foreach ($src in $srcs | Sort-Object Name) {
     $n = [regex]::Matches($line, "=(\d+)") | ForEach-Object { $_.Groups[1].Value }
     Write-Output ("| {0} | {1} | {2} | {3} | {4} |" -f $src.BaseName, $n[0], $n[1], $n[2], $n[3])
 }
-Remove-Item Env:VELT_RT_LIB
+Remove-Item Env:VELT_SUPPORT_LIB

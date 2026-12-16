@@ -1,5 +1,5 @@
 //! std's checking allocator (std/lang/hooks/heap_check.velt): what a build that links a debug
-//! runtime allocates with. Run with `VELT_RT_DEBUG_ALLOC=1`, a misused block aborts with its
+//! runtime allocates with. Run with `VELT_DEBUG_ALLOC=1`, a misused block aborts with its
 //! report, byte for byte as the runtime's `DebugAlloc` wrote it; with `VELT_RC_STATS=1`, the
 //! program's end reports the block counts. The hooks are std-only, so a golden can't misuse a
 //! block: std is copied with a probe module added that exports them, and `velt` uses it through
@@ -25,11 +25,14 @@ export function free(p: u64, size: u64, align: u64): void {
   heapFree(p, size, align);
 }
 
-/** Writes byte `v` at `p`. */
-export function poke(p: u64, v: u8): void {
+/**
+ * Changes the byte at `p`, whatever it holds: a freed block is filled with a random address, so
+ * a fixed value written there is now and then the one it had, which no check can find.
+ */
+export function poke(p: u64): void {
   // SAFETY: none: the tests write where they must not.
   unsafe {
-    addressStore<u8>(p as usize, v);
+    addressStore<u8>(p as usize, addressLoad<u8>(p as usize) ^ 1);
   }
 }
 
@@ -89,7 +92,7 @@ fn run(dir: &test_dir::TestDir, name: &str, body: &str, args: &[&str], vars: &[&
         .env("VELT_STD", dir.path().join("std"))
         .env("VELT_BUILD_CACHE", "off")
         .env_remove("VELT_RC_STATS")
-        .env_remove("VELT_RT_DEBUG_ALLOC")
+        .env_remove("VELT_DEBUG_ALLOC")
         .current_dir(dir.path());
     for v in vars {
         cmd.env(v, "1");
@@ -112,10 +115,10 @@ fn hex(text: &str) -> bool {
     })
 }
 
-/// `body` aborts under `VELT_RT_DEBUG_ALLOC=1` (built with `args`) with the report
+/// `body` aborts under `VELT_DEBUG_ALLOC=1` (built with `args`) with the report
 /// `velt debug-alloc: <what> (block 0x…, size <size>)`, before the line after it.
 fn aborts(dir: &test_dir::TestDir, name: &str, args: &[&str], body: &str, what: &str, size: u64) {
-    let out = run(dir, name, body, args, &["VELT_RT_DEBUG_ALLOC"]);
+    let out = run(dir, name, body, args, &["VELT_DEBUG_ALLOC"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{name}: {stderr}");
     assert!(
@@ -163,20 +166,20 @@ fn each_misuse_aborts_with_its_report() {
             (
                 // Over 16-aligned, the canaries before the header.
                 "underflow",
-                "const p = alloc(24, 32);\n  poke(p - 20, 1);\n  free(p, 24, 32);",
+                "const p = alloc(24, 32);\n  poke(p - 20);\n  free(p, 24, 32);",
                 "buffer underflow: the bytes before the block were overwritten",
                 24,
             ),
             (
                 "overflow",
-                "const p = alloc(24, 8);\n  poke(p + 24, 1);\n  free(p, 24, 8);",
+                "const p = alloc(24, 8);\n  poke(p + 24);\n  free(p, 24, 8);",
                 "buffer overflow: the bytes after the block were overwritten",
                 24,
             ),
             (
                 // Found when the block leaves the quarantine (16,384 blocks later).
                 "evicted",
-                "const p = alloc(24, 8);\n  free(p, 24, 8);\n  poke(p + 3, 1);\n  \
+                "const p = alloc(24, 8);\n  free(p, 24, 8);\n  poke(p + 3);\n  \
                  for (let i = 0; i < 16400; i++) {\n    free(alloc(24, 8), 24, 8);\n  }",
                 "write after free: a freed block was modified",
                 24,
@@ -195,10 +198,10 @@ fn a_write_after_free_is_found_at_the_end() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
     let modified = "write after free: a freed block was modified";
-    let body = "const p = alloc(40, 8);\n  free(p, 40, 8);\n  poke(p + 3, 1);";
+    let body = "const p = alloc(40, 8);\n  free(p, 40, 8);\n  poke(p + 3);";
     for (name, tail) in [("at_end", ""), ("at_exit", "\n  process.exit(3);")] {
         let body = format!("{body}{tail}");
-        let out = run(&dir, name, &body, &[], &["VELT_RT_DEBUG_ALLOC"]);
+        let out = run(&dir, name, &body, &[], &["VELT_DEBUG_ALLOC"]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{name}: {stderr}");
         let line = report(&stderr).unwrap_or_else(|| panic!("{name}: no report in\n{stderr}"));
@@ -217,7 +220,7 @@ fn following_a_pointer_from_a_freed_block_is_reported() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
     let body = "const p = alloc(8, 8);\n  free(p, 8, 8);\n  console.log(peek(peek(p) + 16));";
-    let out = run(&dir, "followed", body, &[], &["VELT_RT_DEBUG_ALLOC"]);
+    let out = run(&dir, "followed", body, &[], &["VELT_DEBUG_ALLOC"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     let line = report(&stderr).unwrap_or_else(|| panic!("no report in\n{stderr}"));
@@ -230,7 +233,7 @@ fn following_a_pointer_from_a_freed_block_is_reported() {
 }
 
 /// A copy of a string whose buffer was freed reads the poison as its count: the retain reports it
-/// (velt_rt's `freed.rs` did for the runtime's strings).
+/// (std/lang/hooks/heap_check.velt).
 #[test]
 fn a_string_whose_buffer_was_freed_is_reported() {
     let dir = test_dir::TestDir::new();
@@ -238,7 +241,7 @@ fn a_string_whose_buffer_was_freed_is_reported() {
     let body = "const s = \"ab\".repeat(50);\n  freeBufferOf(s);\n  const a = [s, s];\n  \
                 console.log(a.length, s.length);";
     for args in [&[][..], &["--release"][..]] {
-        let out = run(&dir, "freed_string", body, args, &["VELT_RT_DEBUG_ALLOC"]);
+        let out = run(&dir, "freed_string", body, args, &["VELT_DEBUG_ALLOC"]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{args:?}: {stderr}");
         let line = report(&stderr).unwrap_or_else(|| panic!("{args:?}: no report in\n{stderr}"));
@@ -286,10 +289,10 @@ fn the_counters_report_the_blocks() {
         (a.parse::<u64>().unwrap(), f.parse::<u64>().unwrap())
     };
     let leaky = "for (let i = 0; i < 10; i++) {\n    free(alloc(24, 8), 24, 8);\n  }\n  \
-                 poke(alloc(24, 8), 1);";
+                 poke(alloc(24, 8));";
     for vars in [
         &["VELT_RC_STATS"][..],
-        &["VELT_RC_STATS", "VELT_RT_DEBUG_ALLOC"][..],
+        &["VELT_RC_STATS", "VELT_DEBUG_ALLOC"][..],
     ] {
         for args in [&[][..], &["--release"][..]] {
             let out = run(&dir, "leaky", leaky, args, vars);
@@ -334,7 +337,7 @@ fn served_std_functions_allocate_from_the_programs_heap() {
             .env("VELT_BUILD_CACHE", dir.path().join("cache"))
             .env("VELT_STD_OBJECT_FILL", "1")
             .env_remove("VELT_RC_STATS")
-            .env_remove("VELT_RT_DEBUG_ALLOC")
+            .env_remove("VELT_DEBUG_ALLOC")
             .current_dir(dir.path());
         for (k, v) in vars {
             cmd.env(k, v);
@@ -361,7 +364,7 @@ fn served_std_functions_allocate_from_the_programs_heap() {
         "no std function served:\n{said}"
     );
     let ran = no_window::command(&exe)
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .output()
         .unwrap();

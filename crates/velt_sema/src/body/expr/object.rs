@@ -47,11 +47,23 @@ impl FnCx<'_, '_> {
         if let Some(TyKind::Tuple(ts)) = exp.map(|t| self.cx.ty.kind(t).clone()) {
             return self.tuple_lit(elems, &ts, exp.expect("ICE: tuple"), span);
         }
+        match exp.and_then(|t| self.tuple_rest_elems(t, elems, span)) {
+            Some(Ok(ts)) => {
+                let ty = self.cx.ty.intern(TyKind::Tuple(ts.clone()));
+                return self.tuple_lit(elems, &ts, ty, span);
+            }
+            Some(Err(h)) => return h,
+            None => {}
+        }
         let raw_elem = exp.and_then(|t| self.literal_elem(t, elems));
         let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and
-        // `V`) still says the elements are tuples: the first one is checked against it.
-        let tuple_shape = raw_elem.filter(|t| matches!(self.cx.ty.kind(*t), TyKind::Tuple(_)));
+        // `V`) still says the elements are tuples: the first one is checked against it. So does a
+        // tuple with a spread still being inferred (`[string, ...A][]`, `type_level.open_rest`).
+        let tuple_shape = raw_elem.filter(|t| {
+            matches!(self.cx.ty.kind(*t), TyKind::Tuple(_))
+                || self.cx.tuple_rest_parts(*t).is_some()
+        });
         // A function type unknown only in what it throws (from a generic callee's expected
         // result) still types the parameters of an arrow element.
         let first_hint = tuple_shape.or_else(|| raw_elem.and_then(|t| self.error_types_unknown(t)));
@@ -115,6 +127,8 @@ impl FnCx<'_, '_> {
             None if self.cx.class_of(elem).is_some() => self.common_base(elems, &mut out, elem),
             None if self.promise_fn(elem) => self.common_fn_rejection(elems, &mut out, elem),
             None if self.never_result_fn(elem) => self.never_fn_elem(elems, &mut out, elem),
+            None if self.is_fn_elem(elem) => self.common_fn_rejection(elems, &mut out, elem),
+            None if self.fn_container(elem) => self.common_fn_container(elems, &mut out, elem),
             _ => elem,
         };
         if exp_elem.is_none() && !self.is_fn_elem(elem) {
@@ -231,6 +245,10 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.instance_spreads(props);
+        // A literal with getters where a union with a view is expected: the view (union_view.rs).
+        if let Some(h) = self.union_view_literal(props, exp, span) {
+            return h;
+        }
         if props
             .iter()
             .any(|p| matches!(p, ast::ObjectProp::Method(_)))
@@ -421,7 +439,7 @@ impl FnCx<'_, '_> {
         // `struct_name` reported why the name is no struct: the literal form is not the problem.
         let Some((d, slots)) = found else {
             self.props(props).iter().for_each(|(n, v)| {
-                self.prop_value(n, *v, None);
+                self.prop_value(n, *v, None, true);
             });
             return self.error_expr(span);
         };
@@ -625,7 +643,7 @@ impl FnCx<'_, '_> {
                 }
                 if crate::collect::exports::def_member_maybe_dropped(self.cx, d, &pname.name) {
                     // The parser may have dropped its declaration (`Ctx::recovered`).
-                    self.prop_value(pname, *value, None);
+                    self.prop_value(pname, *value, None, true);
                     continue;
                 }
                 self.cx.error(
@@ -640,7 +658,7 @@ impl FnCx<'_, '_> {
                         "objects have a fixed shape; use a `Map<string, V>` for dynamic keys",
                     ),
                 );
-                self.prop_value(pname, *value, None);
+                self.prop_value(pname, *value, None, true);
                 continue;
             };
             self.check_private(fields[i].private_to, &pname.name, pname.span);

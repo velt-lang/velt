@@ -9,7 +9,9 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::native_handle_args::CCall;
 use super::ops::untyped;
+use super::tuple_rest_lit::{holds_literal, tuple_shaped};
 use super::widen_fresh::is_fresh;
 use crate::body::{FnCx, Want};
 use crate::defs::{Bound, ParamSig};
@@ -94,6 +96,9 @@ impl FnCx<'_, '_> {
         let collect = std::mem::take(&mut self.collect_iterable_args);
         let weak_key = std::mem::take(&mut self.weak_key_args);
         let system = std::mem::take(&mut self.system_args);
+        // Read now: a call among the arguments sets it for its own. Taken: a later call (a
+        // method's) never sees this one's.
+        let c_fn = std::mem::take(&mut self.c_args);
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
@@ -171,7 +176,9 @@ impl FnCx<'_, '_> {
             }
         }
         let args_before = self.cx.diags.len();
-        let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system));
+        self.cx.type_level.tuple_rest_miss = None;
+        let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system, c_fn));
+        self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
         // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the
         // expected result does, as in TS (`const q: Promise<unknown> = first(rejected)`, #4362).
@@ -240,6 +247,9 @@ impl FnCx<'_, '_> {
             let site = self.arg_site(p, h.span);
             self.flow_into(&h, site);
             let outer_target = self.set_target(site);
+            // A `NativeHandle<T>` for a C function's `Ptr<T>` (`native_handle_args.rs`).
+            let handle_at = (c_fn != CCall::No && self.is_c_ptr(target)).then_some((h.span, c_fn));
+            let outer_handle = std::mem::replace(&mut self.c_handle_arg, handle_at);
             // A view for a C or host function's byte buffer (`system_args.rs`), as it is.
             let mut h = if system && self.is_byte_array(target) && self.is_byte_view(h.ty) {
                 h
@@ -262,6 +272,7 @@ impl FnCx<'_, '_> {
                     Err(h) => self.coerce(h, target),
                 }
             };
+            self.c_handle_arg = outer_handle;
             self.set_target(outer_target);
             h = self.routed_param_arg(h);
             if let Some(d) = &p.default {
@@ -425,7 +436,7 @@ impl FnCx<'_, '_> {
         slots: &mut [Option<TyId>],
         context: &[Option<TyId>],
         args: &[ast::Expr],
-        (collect, system): (bool, bool),
+        (collect, system, c_fn): (bool, bool, CCall),
     ) -> Vec<hir::Expr> {
         let order = self.arg_order(c, args, slots);
         // Slots fixed before any argument (explicit type arguments, the receiver's).
@@ -471,7 +482,10 @@ impl FnCx<'_, '_> {
             // `(rq, a: number) => …` for `(rq, ...args: A) => R`: `A = [number]` (`rest_tuple`).
             self.rest_tuple_slot(&args[i], p.ty, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
+            let open = self.cx.has_tuple_rest_field(p.ty) && tuple_shaped(&args[i]);
+            let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
             let expected = self.cx.subst_known(p.ty, &known);
+            self.cx.type_level.open_rest = shut;
             let expected = self.rest_form_target(c, i, expected, &args[i]);
             self.cx.type_level.use_site = outer;
             let expected = match keys {
@@ -519,6 +533,15 @@ impl FnCx<'_, '_> {
             let site = self.param_site(p);
             let outer_target = self.set_target(site);
             let want = want_of(p.mode);
+            // An object or array literal holding a tuple for a spread still being inferred
+            // (`{ t: ["a", 1] }`): its members' expected types are made as it is checked.
+            let lit = open && holds_literal(&args[i]);
+            let shut = std::mem::replace(&mut self.cx.type_level.open_rest, lit || shut);
+            let handle_at =
+                (c_fn != CCall::No && self.is_c_ptr(p.ty)).then_some((args[i].span, c_fn));
+            let outer_handle = std::mem::replace(&mut self.c_handle_arg, handle_at);
+            // This call's again, after an earlier argument's calls (read by `system_args.rs`).
+            self.c_args = c_fn;
             let view = system.then(|| self.system_view_arg(&args[i], p.ty, want));
             let h = match (view.flatten(), adapted, bound, arrow) {
                 (Some(h), ..) => h,
@@ -540,6 +563,8 @@ impl FnCx<'_, '_> {
                     }
                 },
             };
+            self.c_handle_arg = outer_handle;
+            self.cx.type_level.open_rest = shut;
             self.set_target(outer_target);
             self.std_callback = None;
             let h = match collect {
@@ -700,10 +725,12 @@ impl FnCx<'_, '_> {
             [one] => format!("type parameter {one}"),
             [init @ .., last] => format!("type parameters {} and {last}", init.join(", ")),
         };
-        let note = uninferred_note(c);
-        self.cx.error(
-            Diagnostic::error(format!("cannot infer {list} of {}", c.what), span).with_note(note),
-        );
+        let mut d = Diagnostic::error(format!("cannot infer {list} of {}", c.what), span);
+        // Why a tuple didn't match a tuple type with a spread (`crate::tuple_rest`).
+        if let Some(why) = self.cx.type_level.tuple_rest_miss.take() {
+            d = d.with_note(why);
+        }
+        self.cx.error(d.with_note(uninferred_note(c)));
     }
 
     /// An arrow function passed directly as an argument: non-escaping, unless the parameter

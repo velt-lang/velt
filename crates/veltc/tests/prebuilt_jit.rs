@@ -18,9 +18,9 @@ mod wasm_tools;
 
 /// Strings made by the trim, case, replace and fill modules' objects and dropped by the program
 /// (and the other way round: the program's strings are what the objects read and copy), and
-/// `charCodeAt` of non-ASCII ones, which the positions module translates (compiled in: its cache
-/// of translations is thread-local values of its own, which a library can't share with the
-/// program; keyed by std's process static `STR_EPOCH`, whose word is `velt`'s).
+/// `charCodeAt` of non-ASCII ones, which the positions module translates (its cache of
+/// translations is thread-local values of its own, which the library defines; keyed by std's
+/// process static `STR_EPOCH`, whose word is `velt`'s).
 const PROGRAM: &str = r#"function main() {
   const n = process.argv.length + 99;
   const base = "  a string long enough to live on the heap, " + n.toString() + "  ";
@@ -44,9 +44,9 @@ const MODULES: [&str; 4] = [
     "string/fill",
 ];
 
-/// A module whose object keeps thread-local values (`tls` lines in its manifest), compiled in
-/// (#4401).
-const POSITIONS: &str = "prebuilt hooks: std/lang/string/positions: no object";
+/// A module whose object keeps thread-local values (`tls` lines in its manifest), in the library
+/// too, which defines them (#2196 M4).
+const POSITIONS: &str = "prebuilt hooks: std/lang/string/positions: object found";
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -137,7 +137,7 @@ fn dev(
         .current_dir(dir)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_STD_OBJECT_STATS", "1")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env_remove("VELT_PREBUILT_HOOKS")
         .stdout(std::process::Stdio::piped())
@@ -395,10 +395,12 @@ const WATCHED: &str = r#"function main() {
 "#;
 
 /// [`WATCHED`] that also prints whether freeing a
-/// non-ASCII string whose positions it translated (positions.velt, compiled in) bumped
+/// non-ASCII string whose positions it translated (positions.velt, in the library) bumped
 /// `STR_EPOCH` as the prebuilt test hook reads it (std/lang/hooks/prebuilt_probe.velt's object,
-/// in the library) and as the program reads it (`true`: one word), and the code unit it read.
-const EPOCH_WATCHED: &str = r#"import { epoch, ownEpoch } from "velt/zz_prebuilt";
+/// in the library) and as the program reads it (`true`: one word), the code unit it read, and
+/// `PROBE_MARK` as the hook reads it after the program set it to 7 (one value per thread: the
+/// library defines it, the program calls its accessors there).
+const EPOCH_WATCHED: &str = r#"import { epoch, ownEpoch, mark, setMark } from "velt/zz_prebuilt";
 
 function codeAt(n: i64): i64 {
   let w = "";
@@ -415,18 +417,20 @@ function main() {
     const c = codeAt(100);
     const after = epoch();
     const one = after > before && after == ownEpoch();
-    console.log(`[${s.trim()}]v1 ${one} ${c}`);
+    setMark(7);
+    console.log(`[${s.trim()}]v1 ${one} ${c} ${mark()}`);
   }, 100);
 }
 "#;
 
 /// The end of each line of [`EPOCH_WATCHED`].
-const ONE_WORD: &str = " true 26085";
+const ONE_WORD: &str = " true 26085 7";
 
 /// The test hooks of std/lang/hooks/prebuilt_probe.velt by role, as the module `velt/zz_prebuilt`
 /// of a copied std (no program can name them).
 const PROBE: &str = r#"import { hookCall } from "velt/lang/intrinsics";
 import { STR_EPOCH } from "velt/lang/hooks/process_statics";
+import { PROBE_MARK } from "velt/lang/hooks/prebuilt_probe_mark";
 
 /** `probeEpoch` by role: `STR_EPOCH` as the hook reads it. */
 export function epoch(): u64 {
@@ -436,6 +440,16 @@ export function epoch(): u64 {
 /** `STR_EPOCH` as the program reads it. */
 export function ownEpoch(): u64 {
   return STR_EPOCH.load();
+}
+
+/** `probeMark` by role: `PROBE_MARK` on this thread as the hook reads it. */
+export function mark(): u64 {
+  return hookCall("prebuilt_probe_mark");
+}
+
+/** `PROBE_MARK` on this thread becomes `v`, as the program writes it. */
+export function setMark(v: u64): void {
+  PROBE_MARK.set(v);
 }
 "#;
 
@@ -461,7 +475,7 @@ fn fill(dir: &Path, std: &Path) {
 /// the program as an edit of a loaded std file does (its files are watched though the module is
 /// never loaded). Then, with the edited module's object stored, a reload links a second library
 /// and the program calls the edited `trim` in it, not the first library's. Throughout, the
-/// program (positions.velt compiled in) and the test hook's object in each library use one
+/// program (positions.velt in each library) and the test hook's object in each library use one
 /// `STR_EPOCH` (`velt`'s word), which a string freed before and after each reload bumps.
 #[test]
 fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
@@ -495,7 +509,7 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     };
     let line = |text: &str| format!("{text}{ONE_WORD}");
     // Each module of the library that the program calls (the test hook's object imports
-    // `STR_EPOCH`: `velt`'s word); positions keeps thread-local values, compiled in.
+    // `STR_EPOCH`: `velt`'s word), and positions, whose thread-local values the library defines.
     let found = |mark| {
         for m in ["string/trim", "hooks/prebuilt_probe"] {
             let said = format!("std/lang/{m}: object found");
@@ -530,7 +544,8 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     dev.wait_stdout(mark, &line("[  x]v3333")).unwrap();
     found(mark);
     // Each reload kept the program, also the ones that moved modules between it and a library:
-    // a module a live value of the program holds a function of stays in it (`COMPILED_IN`).
+    // std's writer, whose start registers its exit flush, stays in the program (its manifest's
+    // `held` lines).
     let said = dev.stderr_since(Default::default());
     let restarts: Vec<&String> = said.iter().filter(|l| l.contains("restarted")).collect();
     assert!(restarts.is_empty(), "{restarts:?}");

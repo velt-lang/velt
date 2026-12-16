@@ -1,5 +1,5 @@
-//! The executor in Velt's workers (std/lang/hooks/sched.velt, #2649 step 3): a program compiled
-//! with `VELT_SCHEDULER=std` starts `VELT_THREADS` workers (threads started through `@export`
+//! The executor in Velt's workers (std/lang/hooks/sched.velt, #2649 step 3): a program
+//! starts `VELT_THREADS` workers (threads started through `@export`
 //! and `pthread_create`), a pinned spawn runs on the worker it names, wakes cross workers through
 //! the home worker's inbox and reactor, module state keeps one lock across them, and the program
 //! ends once every worker is idle. Each program is built with the variable, runs with
@@ -167,7 +167,7 @@ fn module_state_is_freed_at_a_counted_normal_exit() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
+    let counted = [("VELT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     let (code, out) = build_and_run_with(dir.path(), "module_freed", MODULE_FREED, "4", &counted);
     // Blocks and heap strings together (`rc_stats::balance`).
     let blocks = rc_stats::balance(&out);
@@ -495,11 +495,7 @@ fn process_exit_on_another_worker_keeps_the_lines_a_task_printed() {
         if cfg!(windows) { ".exe" } else { "" }
     ));
     for _ in 0..4 {
-        let o = command(&exe)
-            .env("VELT_THREADS", "4")
-            .env_remove("VELT_SCHEDULER")
-            .output()
-            .unwrap();
+        let o = command(&exe).env("VELT_THREADS", "4").output().unwrap();
         assert_eq!(o.status.code(), Some(0));
         check_exit_count(&String::from_utf8_lossy(&o.stdout));
     }
@@ -652,11 +648,7 @@ fn the_end_waits_for_tasks_woken_during_the_scan() {
         if cfg!(windows) { ".exe" } else { "" }
     ));
     for run in 0..30 {
-        let o = command(&exe)
-            .env("VELT_THREADS", "8")
-            .env_remove("VELT_SCHEDULER")
-            .output()
-            .unwrap();
+        let o = command(&exe).env("VELT_THREADS", "8").output().unwrap();
         let out = String::from_utf8_lossy(&o.stdout);
         assert_eq!(
             (o.status.code(), out.as_ref()),
@@ -738,7 +730,6 @@ fn the_rescue_of_the_only_worker_is_taken_back_once_the_spares_are_idle() {
             .env("VELT_THREADS", "1")
             .env("VELT_RESCUE", "1")
             .env("RELAX_MS", ms)
-            .env_remove("VELT_SCHEDULER")
             .output()
             .unwrap();
         let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
@@ -829,7 +820,6 @@ fn tasks_put_back_while_worker_0_leaves_its_lazy_mode_still_run() {
     for run in 1..5 {
         let o = command(&exe)
             .env("VELT_THREADS", "1")
-            .env_remove("VELT_SCHEDULER")
             .env("VELT_RESCUE", "1")
             .output()
             .unwrap();
@@ -880,7 +870,7 @@ fn an_uncaught_rejection_on_another_worker_gives_back_mains_root() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
+    let counted = [("VELT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     for run in 0..3 {
         let (code, out) = build_and_run_with(dir.path(), "far", FAR_REJECTION, "4", &counted);
         // Blocks and heap strings together (`rc_stats::balance`).

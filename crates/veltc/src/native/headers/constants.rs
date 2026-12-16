@@ -266,16 +266,27 @@ fn from_headers(
         diags.push(Diagnostic::error(e, decls[0].span));
         return Default::default();
     }
-    type Checked<'a> = (&'a String, Vec<String>, &'a [(String, String)]);
-    let checked: Vec<Checked> = package
-        .c_libraries
-        .iter()
-        .map(|(name, lib)| (name, lib.checked_headers(name), lib.defines.as_slice()))
-        .filter(|(_, headers, _)| !headers.is_empty())
+    // Each as the target's build compiles it, with its `platforms` entries' defines and includes,
+    // and a crate's generated header where it lists none.
+    type Checked<'a> = (&'a String, vpm::manifest::CLibraryConfig, Vec<String>);
+    let checked: Vec<Checked> = (package.c_libraries.iter())
+        .map(|(name, lib)| {
+            let lib = lib.for_target(target);
+            let headers = lib.checked_headers(name);
+            (name, lib, headers)
+        })
+        .filter(|(_, _, headers)| !headers.is_empty())
         .collect();
     let libraries: Vec<(&String, LibraryHeaders)> = checked
         .iter()
-        .map(|(name, headers, defines)| (*name, LibraryHeaders { headers, defines }))
+        .map(|(name, lib, headers)| {
+            let read = LibraryHeaders {
+                headers,
+                defines: lib.defines.as_slice(),
+                includes: lib.includes.as_slice(),
+            };
+            (*name, read)
+        })
         .collect();
     if libraries.is_empty() {
         diags.push(
@@ -472,6 +483,9 @@ fn probes_of(
     let mut h = Sha256::new();
     for (name, value) in read_with.defines {
         h.update(format!("{name}={value}\0"));
+    }
+    for dir in read_with.includes {
+        h.update(format!("-I{dir}\0"));
     }
     h.update(velt_toolchain::zig::VERSION);
     h.update([0]);

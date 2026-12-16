@@ -1,5 +1,5 @@
 //! The executor in Velt with more than one worker, or against a copy of std with a module added:
-//! each program is built with `VELT_SCHEDULER=std` only and checks one thing of that build (the
+//! each program checks one thing of its build (the
 //! worker count's bound, a latch's buffer of wakers, a wake delivered while worker 0 decides the
 //! program's end). Split from std_scheduler.rs by size.
 
@@ -20,8 +20,8 @@ fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` (against the std in `std_dir`, or the repository's) and
-/// run with each `(VELT_THREADS, VELT_RT_DEBUG_ALLOC)` of `runs`: exit code and output of each.
+/// `src` built (against the std in `std_dir`, or the repository's) and
+/// run with each `(VELT_THREADS, VELT_DEBUG_ALLOC)` of `runs`: exit code and output of each.
 fn std_runs(name: &str, src: &str, std_dir: Option<&Path>, runs: &[(&str, &str)]) -> Vec<String> {
     std_runs_with(name, src, std_dir, runs, &[])
 }
@@ -46,8 +46,7 @@ fn std_runs_with(
         .arg(&file)
         .arg("-o")
         .arg(&exe)
-        .current_dir(dir.path())
-        .env("VELT_SCHEDULER", "std");
+        .current_dir(dir.path());
     if let Some(std_dir) = std_dir {
         build.env("VELT_STD", std_dir);
     }
@@ -61,8 +60,7 @@ fn std_runs_with(
         .map(|(threads, debug_alloc)| {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", debug_alloc)
-                .env_remove("VELT_SCHEDULER")
+                .env("VELT_DEBUG_ALLOC", debug_alloc)
                 .env_remove("VELT_RESCUE")
                 .envs(env.iter().copied())
                 .output()
@@ -116,7 +114,7 @@ async function main() {
 /// A latch opened with many waiters of other tasks while several workers run (sched_latch.velt
 /// `openAs`): their wakers go to a buffer grown 4, 8, 16, 32, 64 and freed after each growth and
 /// at the end, each free with the size the block was made with, which the debug runtime's
-/// allocator checks (`VELT_RT_DEBUG_ALLOC=1` aborts on a wrong size). No std caller has two
+/// allocator checks (`VELT_DEBUG_ALLOC=1` aborts on a wrong size). No std caller has two
 /// waiters on one latch (a promise's settlement waits once), so the program reaches the latch
 /// through a module added to a copy of std.
 #[test]

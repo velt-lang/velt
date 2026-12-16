@@ -74,7 +74,7 @@ pub fn parse_file(path: &Path) -> Option<(SourceMap, FileId, ast::Module)> {
     let src = std::fs::read_to_string(path).ok()?;
     let mut sm = SourceMap::new();
     let file = sm.add(path, src);
-    let text = &sm.get(file).src;
+    let text = sm.get(file).text();
     let parsed = std::panic::catch_unwind(|| {
         if vpm::sources::is_plain_ts(path) {
             velt_syntax::parse_ts_file(file, text).0

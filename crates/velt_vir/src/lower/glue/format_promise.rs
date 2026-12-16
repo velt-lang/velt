@@ -1,12 +1,12 @@
 //! What `console.log` prints for a promise, as Node does: `Promise { <pending> }`,
 //! `Promise { value }` or `Promise { <rejected> reason }`. The promise's state is peeked at
-//! (`velt_rt_fut_peek`), never awaited, and its result stays where it is: printing neither
+//! (`schedPeek`), never awaited, and its result stays where it is: printing neither
 //! claims nor moves it.
 
 use velt_sema::hir::{TyId, TyKind};
 
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -21,7 +21,7 @@ impl FnLower<'_, '_> {
         child: &Operand,
     ) {
         let f = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
-        let settled = self.rt_u8(Rt::FutPeek, vec![f.clone()]);
+        let settled = self.job_u8(Job::FutPeek, vec![f.clone()]);
         let (done_bb, pending_bb, end) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(settled, done_bb, pending_bb);
         self.switch_to(pending_bb);

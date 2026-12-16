@@ -40,7 +40,7 @@ impl Cx<'_> {
 
     /// Has a value of `t` anything to transfer: a counted part ([`holds_counted`](Self::holds_counted))
     /// or a promise of any result? A promise of a plain value has nothing to copy, but a holder
-    /// of a shared one is handed over to the other task (velt_rt task/shared.rs `hand_over`),
+    /// of a shared one is handed over to the other task (std/lang/hooks/sched_share_hand.velt),
     /// so the runtime must hear of it (#212).
     pub(super) fn transfers(&mut self, t: TyId) -> bool {
         self.holds_counted_in(t, true, &mut FxHashSet::default())
@@ -84,7 +84,7 @@ impl Cx<'_> {
             // Its env is counted (the transfer glue moves a unique one).
             TyKind::Closure(_) | TyKind::FnPtr { .. } => return true,
             TyKind::Array(e) | TyKind::Shared(e) => vec![e],
-            // Its result reaches the awaiter on another task (`velt_rt_fut_transfer`, #160).
+            // Its result reaches the awaiter on another task (`schedTransfer`, #160).
             TyKind::Promise(..) if promises => return true,
             TyKind::Promise(r, e) => vec![r, e],
             // The object behind it may be of any subclass, with fields of its own.

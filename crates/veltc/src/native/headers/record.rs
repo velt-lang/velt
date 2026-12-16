@@ -79,16 +79,16 @@ pub(super) fn compare_record(
             );
         }
     }
-    if recorded.defines != vpm::c_headers::defines_digest(read.defines) {
+    if recorded.defines != vpm::c_headers::compile_digest(read.defines, read.includes) {
         diags.push(
             Diagnostic::error(
                 format!(
-                    "C library `{library}` in package `{name}` has other `defines` than its author checked its headers with for {zig_target}"
+                    "C library `{library}` in package `{name}` has other `defines` or `includes` than its author checked its headers with for {zig_target}"
                 ),
                 at,
             )
             .with_note(format!(
-                "{RECORD} records other `defines`: the package changed after the check"
+                "{RECORD} records other `defines` or `includes`: the package changed after the check"
             )),
         );
     }
@@ -196,13 +196,13 @@ fn declaration_digest(d: &Decl) -> String {
 pub(super) fn library_record(
     root: &Path,
     decls: &[Decl],
-    defines: &[(String, String)],
+    (defines, includes): (&[(String, String)], &[String]),
     read: &[(PathBuf, String)],
 ) -> LibraryRecord {
     LibraryRecord {
         declarations: decls.iter().map(declaration_digest).collect(),
         headers: package_headers(root, read),
-        defines: vpm::c_headers::defines_digest(defines),
+        defines: vpm::c_headers::compile_digest(defines, includes),
     }
 }
 
@@ -332,6 +332,7 @@ mod tests {
         let read = LibraryHeaders {
             headers: &listed,
             defines: &[],
+            includes: &[],
         };
         let record = compare_record(package, "own", decls, read, TARGET, &mut diags);
         let messages = diags.iter().map(|d| d.message.clone()).collect();
@@ -382,6 +383,7 @@ mod tests {
             LibraryHeaders {
                 headers: &[],
                 defines: &[],
+                includes: &[],
             },
             "aarch64-macos",
             &mut diags,
@@ -408,7 +410,7 @@ mod tests {
             library_record(
                 root,
                 std::slice::from_ref(&g),
-                &[],
+                (&[], &[]),
                 &[(header.clone(), file_digest(&header).unwrap())],
             ),
         );
@@ -532,7 +534,7 @@ mod tests {
         let g = decl("g", vec![]);
         let answer = [("ANSWER".to_string(), "40".to_string())];
         let mut record = CHeaders::default();
-        let checked = library_record(tmp.path(), std::slice::from_ref(&g), &answer, &[]);
+        let checked = library_record(tmp.path(), std::slice::from_ref(&g), (&answer, &[]), &[]);
         record
             .checked
             .entry(TARGET.into())
@@ -545,6 +547,7 @@ mod tests {
             let read = LibraryHeaders {
                 headers: &[],
                 defines,
+                includes: &[],
             };
             let passed = compare_record(
                 package,
@@ -559,10 +562,47 @@ mod tests {
                 assert!(
                     diags.iter().any(|d| d
                         .message
-                        .contains("has other `defines` than its author checked")),
+                        .contains("has other `defines` or `includes` than its author checked")),
                     "{defines:?}"
                 );
             }
+        }
+    }
+
+    /// So do `includes`: a record made with some refuses a package read with others or none.
+    #[test]
+    fn a_fetched_package_s_includes_are_compared() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut graph = PackageGraph::default();
+        graph.add("bind", tmp.path(), BTreeMap::new()).fetched = true;
+        let package = &graph.packages()[0];
+        let g = decl("g", vec![]);
+        let inc = ["native/inc".to_string()];
+        let mut record = CHeaders::default();
+        let checked = library_record(tmp.path(), std::slice::from_ref(&g), (&[], &inc), &[]);
+        record
+            .checked
+            .entry(TARGET.into())
+            .or_default()
+            .insert("own".into(), checked);
+        record.write(tmp.path()).unwrap();
+        let other = ["native/other".to_string()];
+        for (includes, refused) in [(&inc[..], false), (&other[..], true), (&[][..], true)] {
+            let mut diags = Diagnostics::default();
+            let read = LibraryHeaders {
+                headers: &[],
+                defines: &[],
+                includes,
+            };
+            let passed = compare_record(
+                package,
+                "own",
+                std::slice::from_ref(&g),
+                read,
+                TARGET,
+                &mut diags,
+            );
+            assert_eq!(passed.is_none(), refused, "{includes:?}");
         }
     }
 }

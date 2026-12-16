@@ -1,0 +1,256 @@
+// vpm (internal): where the C libraries that packages build from `sources` come from
+// (docs/internals/design/c-ffi.md "Where libraries come from"): the published bundle for the target, else
+// a directory they build into when a program links them. Nothing is built here.
+
+import { hasSources, isBuilt, Manifest, normalizedName, Version } from "registry-core";
+import { realpathSync } from "velt/fs";
+import { join } from "velt/path";
+import { fetchNative } from "../cache/fetch";
+import { readFiles } from "../cache/contents";
+import { Lockfile } from "../lock/lockfile";
+import { fromHost } from "../files/paths";
+import { manifestAt } from "../manifest/manifest_at";
+import { bundleFiles, checkBundle, checkHasLibraries, metaOf } from "../native/bundle";
+import { META_FILE, NATIVE_ABI } from "../native/native_meta";
+import { Locations } from "../registry/locations";
+import { ResolvedPackage, Source } from "../resolve/resolution";
+import { VpmError } from "../vpm_error";
+import { RootPackage } from "./installed";
+
+/** The variable that allows building the C sources of fetched packages here. */
+export const FROM_SOURCE_VAR: string = "VELT_NATIVE_FROM_SOURCE";
+
+/** A package's libraries: a verified bundle, or where its sources build. */
+export type NativeLibrary = { prebuilt: string | null; fromSource: string | null };
+
+/** The triples C sources can be built for; WebAssembly has no C library. */
+function isBuildable(target: string): bool {
+  return (
+    target.startsWith("x86_64-pc-windows") ||
+    target.startsWith("aarch64-pc-windows") ||
+    [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "aarch64-unknown-linux-musl",
+    ].includes(target)
+  );
+}
+
+/** Whether one of the libraries `manifest` builds is a Rust crate. */
+function hasCrate(manifest: Manifest): bool {
+  const native = manifest.native;
+  if (native == null) {
+    return false;
+  }
+  for (const [_, library] of native.libraries) {
+    if (library.crate != null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether `manifest` has C sources or a Rust crate that can be built for `target`. */
+function builds(manifest: Manifest, target: string): bool {
+  const native = manifest.native;
+  return native != null && hasSources(native) && isBuildable(target);
+}
+
+/** Whether the user allows building fetched packages' sources. */
+export function fromSourceAllowed(): bool {
+  return process.env[FROM_SOURCE_VAR] == "1";
+}
+
+/** The libraries of a package in `dir` on this machine. */
+function localLibrary(dir: string, manifest: Manifest, target: string): NativeLibrary | null {
+  return builds(manifest, target)
+    ? { prebuilt: null, fromSource: join(dir, `target/velt-native/${target}`) }
+    : null;
+}
+
+/**
+ * The libraries of the package `name` in `dir`, from a repository or an archive (`from` is how its
+ * source reads), which build below `work`: only when the user allows it, since it downloads zig and
+ * takes a build this machine alone made.
+ */
+function remoteLibrary(
+  name: string,
+  dir: string,
+  from: string,
+  work: string,
+  target: string,
+): NativeLibrary | null throws VpmError {
+  const manifest = manifestAt(dir);
+  if (!builds(manifest, target)) {
+    return null;
+  }
+  if (!fromSourceAllowed()) {
+    // Compiling C runs none of the package's code; building a Rust crate runs its build scripts.
+    const what =
+      hasCrate(manifest)
+        ? `a Rust crate, which it builds here with ${CARGO_BUILD}`
+        : "C sources, which it builds here with the pinned zig";
+    throw new VpmError(
+      `\`${name}\` from ${from} has ${what}: set ${FROM_SOURCE_VAR}=1 to allow it`,
+    );
+  }
+  return { prebuilt: null, fromSource: join(work, target) };
+}
+
+/** How a crate is built from source: what the user agrees to. */
+const CARGO_BUILD = "cargo (running the crate's build scripts)";
+
+/**
+ * The message for `name` `version` without a library for `target` (`crate`: it builds a Rust
+ * crate, whose build runs the crate's build scripts).
+ */
+function missingTarget(
+  name: string,
+  version: string,
+  target: string,
+  published: Map<string, string>,
+  crate: bool,
+): string {
+  const list = published.size == 0 ? "none" : [...published.keys()].join(", ");
+  const build =
+    crate ? `its Rust crate here with ${CARGO_BUILD}` : "its C sources here with the pinned zig";
+  return `\`${name} ${version}\` has no prebuilt native library for ${target} (published: ${list}).\nSet ${FROM_SOURCE_VAR}=1 to build ${build}, or ask the package author to publish this target.`;
+}
+
+/**
+ * The libraries of registry package `name` `version` in `dir`: the bundle `published` pins for `target`,
+ * fetched and verified, else its sources when the user allows building them.
+ */
+async function registryLibrary(
+  loc: Locations,
+  name: string,
+  version: Version,
+  dir: string,
+  published: Map<string, string>,
+  nativeAbi: i64 | null,
+  target: string,
+): Promise<NativeLibrary | null> throws VpmError {
+  const manifest = manifestAt(dir);
+  const shown = `\`${name} ${version.toString()}\``;
+  if (nativeAbi != null && nativeAbi > NATIVE_ABI && published.size > 0) {
+    throw new VpmError(
+      `${shown} has a Rust crate's native library (native ABI ${nativeAbi}), which velt no longer supports: it needs a version that declares its C functions with \`declare c\``,
+    );
+  }
+  if (!builds(manifest, target)) {
+    return null;
+  }
+  const checksum = published.get(target);
+  if (checksum == null) {
+    if (!fromSourceAllowed()) {
+      throw new VpmError(
+        missingTarget(name, version.toString(), target, published, hasCrate(manifest)),
+      );
+    }
+    const root = loc.cachedNativeRoot(name, version);
+    return { prebuilt: null, fromSource: join(root, `${target}-source`) };
+  }
+  const bundle = await fetchNative(loc, name, version, target, checksum);
+  // The checksum says it is what was published; this, that it names only its own files and has every
+  // library of the manifest.
+  const meta = metaOf(readFiles(bundle, [META_FILE]), `\`${bundle}\``);
+  const id = { name, version: version.toString(), target };
+  checkBundle(meta, id, bundleFiles(bundle), `\`${bundle}\``);
+  checkHasLibraries(manifest, meta, shown);
+  return { prebuilt: bundle, fromSource: null };
+}
+
+/** The real directory of `dir`: a link to a package builds where the package is. */
+function realDirectory(dir: string): string {
+  try {
+    return fromHost(realpathSync(dir));
+  } catch (e) {
+    return dir;
+  }
+}
+
+async function libraryOf(
+  loc: Locations,
+  pkg: ResolvedPackage,
+  source: Source,
+  dir: string,
+  lock: Lockfile,
+  target: string,
+): Promise<NativeLibrary | null> throws VpmError {
+  switch (source.kind) {
+    case "registry": {
+      const published = lock.get(pkg.name)?.native ?? new Map<string, string>();
+      return await registryLibrary(
+        loc,
+        pkg.name,
+        pkg.version,
+        dir,
+        published,
+        source.nativeAbi,
+        target,
+      );
+    }
+    case "path": {
+      const real = realDirectory(dir);
+      return localLibrary(real, manifestAt(real), target);
+    }
+    case "git": {
+      // npm packages have no native code.
+      if (source.npm.size > 0) {
+        return null;
+      }
+      const from = `${source.spec.describe()} (a git dependency)`;
+      const work = join(loc.cache, `git-native/${pkg.name}/${source.commit}`);
+      return remoteLibrary(pkg.name, dir, from, work, target);
+    }
+    case "url": {
+      const from = `${source.spec.describe()} (a url dependency)`;
+      const sub = source.spec.subdir;
+      const part = sub == null ? "" : `-${sub.replaceAll("/", "_")}`;
+      const key = `${source.spec.sha256}-${source.spec.strip}${part}`;
+      const work = join(loc.cache, `url-native/${pkg.name}/${key}`);
+      return remoteLibrary(pkg.name, dir, from, work, target);
+    }
+  }
+}
+
+/**
+ * The C libraries for `target` of the `root` package and of `packages`, in `dirs`, as `lock` pins them,
+ * by package.
+ */
+export async function nativeLibraries(
+  loc: Locations,
+  root: RootPackage | null,
+  packages: ResolvedPackage[],
+  dirs: Map<string, string>,
+  lock: Lockfile,
+  target: string,
+): Promise<Map<string, NativeLibrary>> throws VpmError {
+  const libraries = new Map<string, NativeLibrary>();
+  const own = root == null ? null : localLibrary(root.dir, root.manifest, target);
+  if (root != null && own != null) {
+    libraries.set(root.manifest.name, own);
+  }
+  for (const pkg of packages) {
+    const library = await libraryOf(loc, pkg, pkg.source, dirs.get(pkg.name) ?? "", lock, target);
+    if (library != null) {
+      libraries.set(pkg.name, library);
+    }
+  }
+  // Two names that differ only in `-` and `_` would share library and symbol names.
+  const seen = new Map<string, string>();
+  for (const name of libraries.keys()) {
+    const same = normalizedName(name);
+    const other = seen.get(same);
+    if (other != null) {
+      throw new VpmError(
+        `packages \`${other}\` and \`${name}\` both have native code, and their names differ only in \`-\` and \`_\`, so their native functions would share names (\`velt_${same}__…\`); depend on only one of them`,
+      );
+    }
+    seen.set(same, name);
+  }
+  return libraries;
+}

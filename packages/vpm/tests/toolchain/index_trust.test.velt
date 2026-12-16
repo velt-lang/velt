@@ -1,0 +1,181 @@
+// Which indexes of releases are trusted: signed, not older than one seen, not from the future; and which
+// revocations count.
+
+import { existsSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import {
+  applyRevocations,
+  fetchIndex,
+  LEGACY_SERIES,
+  MAX_INDEX_AHEAD,
+  rememberIndex,
+  unixNow,
+} from "../../src/toolchain/index_trust";
+import { cachedIndex } from "../../src/toolchain/notices";
+import { Root } from "../../src/toolchain/root";
+import { OFFICIAL_SERIES, revokedKeys, trustIn } from "../../src/toolchain/trust";
+import { Signer } from "./_ed25519";
+import { FileServer } from "./_releases";
+import { failure, failureOf, put, temp } from "./_world";
+
+function text(generated: i64, revoked: string[] = []): string {
+  const keys = JSON.stringify(revoked);
+  return `{"format": 1, "generated": ${generated}, "revoked_keys": ${keys},
+    "releases": [{"version": "0.3.0"}]}`;
+}
+
+/** A root that fetches indexes trusting `signers`, in a series. */
+class World {
+  readonly root: Root = new Root(temp());
+  readonly server: FileServer;
+  readonly keys: string[];
+  readonly series: string;
+  /** What the user was told. */
+  notes: string[] = [];
+
+  constructor(server: FileServer, signers: Signer[], series: string = OFFICIAL_SERIES) {
+    this.server = server;
+    this.keys = signers.map((s: Signer): string => s.key);
+    this.series = series;
+  }
+
+  /** Fetches the index the server has: the error, or "no error". */
+  async fetch(): Promise<string> {
+    const notes = this.notes;
+    return await failureOf(async (): Promise<void, Error> => {
+      const trust = trustIn(this.keys, this.series, this.root);
+      await fetchIndex(
+        this.root,
+        this.server.url,
+        (n: string): void => {
+          notes.push(n);
+        },
+        trust,
+      );
+    });
+  }
+
+  /** Fetches an index written at `generated`, revoking `revoked`, signed by `by`. */
+  async take(by: Signer | null, generated: i64, revoked: string[] = []): Promise<string> {
+    this.server.index(text(generated, revoked), by);
+    return await this.fetch();
+  }
+
+  /** The newest time seen. */
+  seen(): string {
+    const file = join(this.root.dir, `index-seen/${this.series}`);
+    return existsSync(file) ? readFileSync(file) : "nothing";
+  }
+}
+
+describe("an index", () => {
+  it("must be signed, and not older than one seen before", async () => {
+    const server = await FileServer.start();
+    const signer = new Signer();
+    const world = new World(server, [signer], signer.key);
+    expect(await world.fetch()).toContain("does not exist (HTTP 404)");
+    expect(await world.take(signer, 10)).toBe("no error");
+    expect(cachedIndex(world.root)?.releases.length ?? 0).toBe(1);
+    expect(await world.take(null, 11)).toContain("releases.json has no signature");
+    expect(await world.take(new Signer(), 12)).toContain("does not match the release key");
+    // Neither was remembered: the same time again is fine, an older one is not.
+    expect(await world.take(signer, 10)).toBe("no error");
+    const old = await world.take(signer, 9);
+    expect(old).toContain("is older than an index seen before");
+    expect(old).toContain("index-seen");
+    expect(await world.take(signer, 20)).toBe("no error");
+    expect(world.seen()).toBe("20\n");
+    server.close();
+  });
+
+  it("of another key's releases has times of its own", async () => {
+    const root = new Root(temp());
+    rememberIndex(root, 20, "u", "abcd", 1000);
+    rememberIndex(root, 3, "u", "ef01", 1000);
+    expect(
+      failure((): void => {
+        rememberIndex(root, 3, "u", "abcd", 1000);
+      }),
+    ).toContain("older");
+  });
+
+  it("starts from the time 0.2.0 kept, and stops a day after the clock", () => {
+    const root = new Root(temp());
+    put(root.dir, `index-seen/${LEGACY_SERIES}`, "100\n");
+    const take = (generated: i64, series: string): string => failure((): void => {
+      rememberIndex(root, generated, "u", series, 1000);
+    });
+    expect(take(50, OFFICIAL_SERIES)).toContain("older than an index seen before");
+    expect(take(150, OFFICIAL_SERIES)).toBe("no error");
+    expect(readFileSync(join(root.dir, "index-seen/official"))).toBe("150\n");
+    expect(take(5, "abcd")).toBe("no error");
+    expect(take(1000 + MAX_INDEX_AHEAD + 1, "abcd")).toContain("written in the future");
+    expect(take(1000 + MAX_INDEX_AHEAD, "abcd")).toBe("no error");
+  });
+});
+
+describe("a revocation", () => {
+  it("by the backup key withdraws the signing key for good", async () => {
+    const server = await FileServer.start();
+    const [signing, backup] = [new Signer(), new Signer()];
+    const world = new World(server, [signing, backup]);
+    // The signing key can't revoke the backup.
+    expect(await world.take(signing, 11, [backup.key])).toBe("no error");
+    expect(revokedKeys(world.root)).toEqual([]);
+    // The backup revokes the signing key; kept even when a later index leaves it out.
+    expect(await world.take(backup, 12, [signing.key])).toBe("no error");
+    expect(revokedKeys(world.root)).toEqual([signing.key]);
+    expect(await world.take(backup, 13)).toBe("no error");
+    expect(revokedKeys(world.root)).toEqual([signing.key]);
+    expect(await world.take(signing, 14)).toContain("does not match the release key");
+    // A key nobody trusts here is not this launcher's concern.
+    expect(await world.take(backup, 15, [new Signer().key])).toBe("no error");
+    expect(revokedKeys(world.root).length).toBe(1);
+    server.close();
+  });
+
+  it("is not blocked by an index a leaked key dated ahead", async () => {
+    const server = await FileServer.start();
+    const [signing, backup] = [new Signer(), new Signer()];
+    const world = new World(server, [signing, backup]);
+    expect(await world.take(signing, 100)).toBe("no error");
+    expect(await world.take(signing, 99_999_999_999)).toContain("written in the future");
+    expect(world.seen()).toBe("100\n");
+    // A day ahead is within a wrong clock's reach, so it is taken and remembered.
+    const ahead = unixNow() + MAX_INDEX_AHEAD - 60;
+    expect(await world.take(signing, ahead)).toBe("no error");
+    // The backup's index is stale beside that, but its revocation counts all the same.
+    expect(await world.take(backup, 200, [signing.key])).toContain("older than an index seen");
+    expect(revokedKeys(world.root)).toEqual([signing.key]);
+    expect(await world.take(signing, ahead + 1)).toContain("does not match the release key");
+    server.close();
+  });
+
+  it("counts only among the official keys", async () => {
+    const server = await FileServer.start();
+    const [signing, other] = [new Signer(), new Signer()];
+    // Honouring it would keep the official key refused after $VELT_INSTALL_PUBLIC_KEY is unset.
+    const world = new World(server, [signing, other], signing.key);
+    expect(await world.take(other, 10, [signing.key])).toBe("no error");
+    expect(revokedKeys(world.root)).toEqual([]);
+    server.close();
+  });
+
+  it("is reported, also one that doesn't count", () => {
+    const root = new Root(temp());
+    const [first, second] = ["11".repeat(32), "22".repeat(32)];
+    const trust = trustIn([first, second], OFFICIAL_SERIES, root);
+    const ignored = applyRevocations(root, trust, first, [second]);
+    expect(ignored.length).toBe(1);
+    expect(ignored[0]).toMatch(/^warning:/);
+    expect(ignored[0]).toContain("only a later key may revoke");
+    expect(ignored[0]).toContain("report");
+    expect(revokedKeys(root)).toEqual([]);
+    // A key revoking itself does nothing.
+    expect(applyRevocations(root, trust, first, [first]).length).toBe(0);
+    const done = applyRevocations(root, trust, second, [first]);
+    expect(done[0]).toContain("is revoked");
+    expect(done[0]).toContain("signed with a later key");
+  });
+});

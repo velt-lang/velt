@@ -1,0 +1,171 @@
+// registry-server: the registry's users and their tokens. `<registry>/.auth/users.json` has each
+// user's name and the SHA-256 of the user's token; the token itself is shown once, when it is made,
+// and never stored.
+//
+//   { "users": { "alice": "sha256:…" } }
+//
+// A registry is open (anyone who can reach it may publish: a laptop, a trusted network) only while
+// there is no such file. Once there is one, every write needs a token, also when the file lists no
+// users, so a damaged or emptied file never opens the registry. Removing the last user deletes the
+// file, and only when asked to.
+
+import {
+  checkUserName,
+  jsonField,
+  jsonObject,
+  jsonStringMap,
+  sortedKeys,
+  tokenHash,
+} from "registry-core";
+import { randomBytes } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { mkdirSync, readFileSync, rmSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { dirname, join } from "velt/path";
+import { lockRegistry, VpmError, writePrivate } from "vpm";
+import { dropUser, Removed } from "./owners";
+
+/** The users' file in the registry directory. */
+export const USERS_FILE: string = ".auth/users.json";
+
+const TOKEN_BYTES: usize = 32;
+
+type UsersJson = { users?: Record<string, string> };
+
+/** The hash of each user's token by the user's name, or null when the registry is open. */
+export function loadUsers(root: string): Map<string, string> | null throws VpmError {
+  const path = join(root, USERS_FILE);
+  let text = "";
+  try {
+    text = readFileSync(path);
+  } catch (e) {
+    if (e instanceof IoError && e.code == "ENOENT") {
+      return null;
+    }
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+  try {
+    const json = JSON.parse<UsersJson>(text);
+    return new Map(Object.entries(json.users ?? {}));
+  } catch (e) {
+    throw new VpmError(`corrupt \`${path}\`: ${(e as Error).message}`);
+  }
+}
+
+/** Writes the users; only the server's own user may read the file. Call it under the lock. */
+export function saveUsers(root: string, users: Map<string, string>): void throws VpmError {
+  const path = join(root, USERS_FILE);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot create \`${dirname(path)}\`: ${(e as Error).message}`);
+  }
+  writePrivate(path, `${jsonObject([jsonField("users", jsonStringMap(users, 1))], 0)}\n`);
+}
+
+function newToken(): string throws VpmError {
+  try {
+    return hexEncode(randomBytes(TOKEN_BYTES));
+  } catch (e) {
+    throw new VpmError(`cannot make a random token: ${(e as Error).message}`);
+  }
+}
+
+/** Whether the registry at `root` is open: it has no users, so anyone may write. */
+export function isOpen(root: string): bool throws VpmError {
+  return loadUsers(root) == null;
+}
+
+/** Every user's name, sorted. */
+export function userNames(root: string): string[] throws VpmError {
+  return sortedKeys(loadUsers(root) ?? new Map<string, string>());
+}
+
+/**
+ * Adds user `name` and returns the user's token, which can't be read again. The first user closes an
+ * open registry.
+ */
+export async function addUser(root: string, name: string): Promise<string> throws VpmError {
+  const problem = checkUserName(name);
+  if (problem != null) {
+    throw new VpmError(problem);
+  }
+  const lock = await lockRegistry(root);
+  try {
+    const users = loadUsers(root) ?? new Map<string, string>();
+    if (users.has(name)) {
+      throw new VpmError(
+        `user \`${name}\` already exists (\`velt registry user token ${name}\` makes a new token)`,
+      );
+    }
+    return giveToken(root, users, name);
+  } finally {
+    lock.release();
+  }
+}
+
+/** Gives user `name` a new token and returns it; the old one stops working. */
+export async function rotateToken(root: string, name: string): Promise<string> throws VpmError {
+  const lock = await lockRegistry(root);
+  try {
+    const users = loadUsers(root) ?? new Map<string, string>();
+    if (!users.has(name)) {
+      throw new VpmError(`no user \`${name}\``);
+    }
+    return giveToken(root, users, name);
+  } finally {
+    lock.release();
+  }
+}
+
+function giveToken(root: string, users: Map<string, string>, name: string): string throws VpmError {
+  const token = newToken();
+  users.set(name, tokenHash(token));
+  saveUsers(root, users);
+  return token;
+}
+
+/**
+ * Removes user `name`, also from the owners of every package and scope (which keep their other
+ * owners), so a new user of that name owns nothing. Removing the last user opens the registry, so it
+ * needs `open`.
+ */
+export async function removeUser(
+  root: string,
+  name: string,
+  open: bool,
+): Promise<Removed> throws VpmError {
+  const lock = await lockRegistry(root);
+  try {
+    const users = loadUsers(root) ?? new Map<string, string>();
+    if (!users.delete(name)) {
+      throw new VpmError(`no user \`${name}\``);
+    }
+    const last = users.size == 0;
+    if (last && !open) {
+      throw new VpmError(
+        `\`${name}\` is the last user: without users anyone who can reach the registry may publish (pass \`--open\` to remove it anyway)`,
+      );
+    }
+    // The owners first: when this stops halfway the user is still there and owns less, never gone
+    // and still an owner.
+    const removed = dropUser(root, name);
+    if (last) {
+      removeUsersFile(root);
+    } else {
+      saveUsers(root, users);
+    }
+    return removed;
+  } finally {
+    lock.release();
+  }
+}
+
+function removeUsersFile(root: string): void throws VpmError {
+  const path = join(root, USERS_FILE);
+  try {
+    rmSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot remove \`${path}\`: ${(e as Error).message}`);
+  }
+}

@@ -29,7 +29,6 @@ pub const CORPUS: &[&str] = &[
     "crates/veltc/tests/std_tests.rs",
     "crates/veltc/tests/bench_programs.rs",
     "crates/veltc/tests/docs.rs",
-    "crates/veltc/tests/templates.rs",
     "crates/veltc/tests/std_scheduler_goldens.rs",
     "crates/velt_syntax/tests/golden.rs",
     "crates/velt_syntax/tests/robustness.rs",

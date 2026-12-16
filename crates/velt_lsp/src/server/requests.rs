@@ -273,7 +273,7 @@ impl Server<'_> {
     fn location(&self, analysis: &crate::analysis::Analysis, span: Span) -> Option<Location> {
         let file = analysis.sm.get(span.file);
         let uri = self.uri_of(&file.path)?;
-        let range = LineIndex::new(&file.src).range(span.lo, span.hi);
+        let range = LineIndex::new(file.text()).range(span.lo, span.hi);
         Some(Location::new(uri, range))
     }
 

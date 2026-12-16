@@ -6,14 +6,14 @@
 //!
 //! Class objects in a hierarchy with a vtable and interface values transfer through their
 //! vtable (`SLOT_TRANSFER`), closures through their environment's transfer entry
-//! (`build_env_transfer`, transfer_env.rs), and a promise asks the runtime to transfer its result on the task
-//! that produces it (`velt_rt_fut_transfer`, #160).
+//! (`build_env_transfer`, transfer_env.rs), and a promise asks the executor to transfer its result
+//! on the task that produces it (`schedTransfer`, #160).
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::{Glue, SLOT_TRANSFER};
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::rw_calls::LockCall;
 use crate::lower::{cfunc, cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -256,8 +256,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let payload = self.cx.payload_ty(ty);
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
         let done = self.new_block();
-        // Set when the parts are kept under an object the reader still references (velt_rt
-        // `xferKeepShared`).
+        // Set when the parts are kept under an object the reader still references (std's
+        // `xferKeepShared`, std/lang/hooks/read_mode.velt).
         let entered = self.temp(Ty::U8);
         self.assign(Place::local(entered), Rvalue::Use(cint(0, Ty::U8)));
         let nn = self.non_null(p.clone());
@@ -753,12 +753,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let nn = self.non_null(f.clone());
         self.when(nn, done);
         let unclaimed = self.unclaimed_drop_fn(ty);
-        self.call_rt(Rt::FutStart, vec![f.clone(), unclaimed], None);
+        self.sched_job(Job::FutStart, vec![f.clone(), unclaimed], None);
         let g = match self.cx.root_holds_counted(slot) {
             true => cfunc(self.cx.func(Work::Glue(Glue::TransferRoot, slot))),
             false => cint(0, Ty::Ptr),
         };
-        self.call_rt(Rt::FutTransfer, vec![f, g], None);
+        self.sched_job(Job::FutTransfer, vec![f, g], None);
         self.goto(done);
         self.switch_to(done);
     }

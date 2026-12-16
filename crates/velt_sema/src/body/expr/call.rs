@@ -23,6 +23,24 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        // A property called as a method gets the object as `this` in Node
+        // (`crate::iface_method_values`); a class's own method is no literal's property.
+        let names = self.method_call_names(callee);
+        let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
+        self.note_method_call(names, &h);
+        h
+    }
+
+    #[allow(clippy::too_many_arguments)] // as `call`
+    fn call_unnoted(
+        &mut self,
+        callee: &ast::Expr,
+        type_args: &[ast::TypeExpr],
+        args: &[ast::Expr],
+        optional: bool,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         if optional {
             if let Some(h) = self.promise_member_optional_call(callee, args, span) {
                 return h;
@@ -156,6 +174,7 @@ impl FnCx<'_, '_> {
                     _ => self.receiver_expr(callee),
                 };
                 let f = self.record_present_callee(f, callee);
+                self.note_computed_call(callee, &f);
                 self.call_value_with(f, type_args, args, exp, span)
             }
         }
@@ -408,7 +427,7 @@ impl FnCx<'_, '_> {
         self.explicit_type_args(&mut slots, n, type_args, (&c.defaults, &c.params), span);
         self.std_callback_arg(d, args);
         self.system_args = self.cx.fn_info(d).has_buffer_params();
-        self.c_args = self.cx.fn_info(d).c.is_some();
+        self.c_args = self.c_call_of(d);
         self.guard_async_defaults = self.async_fn(d);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.void_task = None;
@@ -620,6 +639,7 @@ impl FnCx<'_, '_> {
             self.throw_src(crate::defs::ThrowSrc::Call(d, args, span));
         } else if !self.cx.scopes[self.module].is_std && !self.std_fn_value(&f) {
             let site = self.site_of_value(&f);
+            self.cx.note_value_call(span, f.ty, site);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));
         }
         let mut f = f;

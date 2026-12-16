@@ -1,0 +1,114 @@
+// velt-launcher: from a selection to a toolchain that is there, installing it when it is missing.
+
+import { Version } from "registry-core";
+import { Toolchain, ToolchainRequirement, veltExe, VpmError } from "vpm";
+import { AUTO_INSTALL_VAR, Context } from "./context";
+import { install } from "./install";
+import { newestPublished } from "./published";
+import { installed, Selection, Wanted, wantedText } from "./select";
+
+/** A toolchain ready to run. */
+export type Resolved = { toolchain: Toolchain; prefix: string; reason: string };
+
+/** `0.1.4 (velt: "0.1" in /p/package.velt:4)`, for `$VELT_TOOLCHAIN_SELECTED`. */
+export function describe(resolved: Resolved): string {
+  return `${resolved.toolchain} (${resolved.reason})`;
+}
+
+/** The toolchain `selection` runs with, installing it first when it is missing (and that is allowed). */
+export async function resolve(
+  ctx: Context,
+  selection: Selection,
+): Promise<Resolved> throws VpmError {
+  const { wanted, reason } = selection;
+  const newer = await newerForUpdate(ctx, selection);
+  const toolchain =
+    newer ?? installed(ctx.root, wanted) ?? await installWanted(ctx, wanted, reason);
+  return { toolchain, prefix: ctx.root.prefix(toolchain), reason };
+}
+
+/**
+ * For `velt update` in a pinned package: the newest published version the pin accepts, installed, when it
+ * is newer than each installed one (there may be one the index doesn't list: a mirror, an archive
+ * install). Null to go on with what is there, also without the network.
+ */
+async function newerForUpdate(
+  ctx: Context,
+  selection: Selection,
+): Promise<Toolchain | null> throws VpmError {
+  const { wanted, reason } = selection;
+  if (!ctx.ignoreLock || !ctx.autoInstall || !selection.byPin || wanted.kind != "requirement") {
+    return null;
+  }
+  let newest: Version;
+  try {
+    newest = await newestPublished(ctx, wanted.requirement);
+  } catch (e) {
+    console.error(`velt: note: not looking for a newer velt: ${e.message}`);
+    return null;
+  }
+  const have = wanted.requirement.best(ctx.root.versions());
+  if (have != null && have.compare(newest) >= 0) {
+    return null;
+  }
+  return await installNow(ctx, newest, reason);
+}
+
+/** Installs what `wanted` asks for, which isn't there. */
+async function installWanted(
+  ctx: Context,
+  wanted: Wanted,
+  reason: string,
+): Promise<Toolchain> throws VpmError {
+  if (wanted.kind == "toolchain" && wanted.toolchain.version == null) {
+    const exe = veltExe(ctx.root.prefix(wanted.toolchain));
+    throw new VpmError(`the toolchain linked as \`${wanted.toolchain}\` (${reason}) has no ${exe}`);
+  }
+  if (!ctx.autoInstall) {
+    const what =
+      wanted.kind == "toolchain"
+        ? `velt ${wanted.toolchain} is not installed`
+        : `no installed velt matches \`${wanted.requirement.text}\``;
+    throw new VpmError(
+      `${what} (${reason}); run \`velt toolchain install ${wantedText(wanted)}\` (installing on first ` +
+        `use is off: $${AUTO_INSTALL_VAR}=0)`,
+    );
+  }
+  const version =
+    wanted.kind == "requirement"
+      ? await versionFor(ctx, wanted.requirement, reason)
+      : wanted.toolchain.version;
+  if (version == null) {
+    throw new VpmError("ICE: a link has no version");
+  }
+  return await installNow(ctx, version, reason);
+}
+
+/** The version to install for `requirement`: the one it names, or the newest published. */
+async function versionFor(
+  ctx: Context,
+  requirement: ToolchainRequirement,
+  reason: string,
+): Promise<Version> throws VpmError {
+  const exact = requirement.exactVersion();
+  if (exact != null) {
+    return exact;
+  }
+  try {
+    return await newestPublished(ctx, requirement);
+  } catch (e) {
+    throw new VpmError(
+      `no installed velt matches \`${requirement.text}\` (${reason}), and ${e.message}`,
+    );
+  }
+}
+
+async function installNow(
+  ctx: Context,
+  version: Version,
+  reason: string,
+): Promise<Toolchain> throws VpmError {
+  console.error(`velt: installing velt ${version} (${reason}) from ${ctx.base}`);
+  await install(ctx, version);
+  return Toolchain.ofVersion(version);
+}

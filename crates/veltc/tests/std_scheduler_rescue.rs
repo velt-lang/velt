@@ -4,7 +4,7 @@
 //! `kind`), until the monitor finds one of its polls stalled, turns the locks on (`locksOn`, which
 //! waits for the operation under way) and starts a spare. These programs make that hand-over land
 //! in the middle of many such operations, and check the result, that every block is freed
-//! (`VELT_RC_STATS=1` with the checking allocator, `VELT_RT_DEBUG_ALLOC=1`) and, through
+//! (`VELT_RC_STATS=1` with the checking allocator, `VELT_DEBUG_ALLOC=1`) and, through
 //! `VELT_RESCUE_STATS=1`, that a rescue happened at all.
 
 use std::io::Read;
@@ -27,7 +27,7 @@ fn has_threads() -> bool {
 /// The runs of each program and worker count: the hand-over races worker 0's operations.
 const RUNS: usize = 20;
 
-/// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.
+/// `src` built in `dir`: the executable.
 fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
     build_std_with(dir, name, src, None)
 }
@@ -58,7 +58,6 @@ fn build_std_with(dir: &Path, name: &str, src: &str, std: Option<&Path>) -> Path
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -96,7 +95,7 @@ fn run_with(exe: &Path, threads: &str, env: &[(&str, &str)]) -> Run {
     let mut c = command(exe);
     c.envs(env.iter().copied())
         .env("VELT_THREADS", threads)
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env("VELT_RESCUE_STATS", "1")
         .env_remove("VELT_RESCUE");
@@ -104,7 +103,6 @@ fn run_with(exe: &Path, threads: &str, env: &[(&str, &str)]) -> Run {
         c.env("VELT_RESCUE", r);
     }
     let mut child = c
-        .env_remove("VELT_SCHEDULER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

@@ -2,7 +2,8 @@
 # Build a release Velt toolchain and assemble dist/velt-<version>-<host triple>/ (+ .tar.gz).
 #
 # Layout (see https://veltlang.com/docs/tooling/platforms/):
-#   bin/velt  bin/velt-launcher (installed as <root>/bin/velt, #948)
+#   bin/velt (packages/velt-cli)  bin/veltc (the compiler: cargo's `velt`)
+#   bin/velt-launcher (packages/velt-launcher; installed as <root>/bin/velt, #948)
 #   lib/libvelt_support.a  lib/NATIVE_LIBS.md
 #   lib/velt/lld  lib/targets/<host>/ (the link kit)
 #   lib/hooks/<host>/*.{o,manifest} (the prebuilt hook modules' objects)
@@ -10,12 +11,13 @@
 # and the target packs dist/velt-<version>-target-<triple>.tar.gz (`velt target add`): this host's
 # runtime and kit, on Linux <arch>-unknown-linux-musl's, and on x86_64 Linux wasm32-wasip1's (its
 # runtime and wasi-libc, so a toolchain builds for WASI without Rust).
-#   std/** (without its *.test.velt files)  share/velt/lldb/velt_lldb.py  share/velt/warm/*.velt  README.md  LICENSE-MIT  LICENSE-APACHE  NOTICE
+#   std/** (without its *.test.velt files)  share/velt/lldb/velt_lldb.py  share/velt/{warm,templates,playground}/
+#   README.md  LICENSE-MIT  LICENSE-APACHE  NOTICE
 #
 # Usage: scripts/package.sh [--std-dir <dir>] [--skip-build] [--no-archive] [--lld <path>]
 #                           [--no-bundled-linker] [--no-musl]
 #   --std-dir            std sources to ship (default: <repo>/std)
-#   --skip-build         reuse the existing release build
+#   --skip-build         reuse the existing cargo build (`velt` and the launcher are always built)
 #   --no-archive         only assemble the directory
 #   --lld                the lld to bundle (scripts/build-lld.sh builds one; default: build it
 #                        once into $VELT_LLD_CACHE, ~/.cache/velt/lld-<LLVM version>)
@@ -57,8 +59,8 @@ wasi=0
 [ "$host" = x86_64-unknown-linux-gnu ] && wasi=1
 
 if [ "$build" = 1 ]; then
-    echo "building release velt + velt-launcher + velt_support + velt-kit..."
-    cargo build --release -p veltc -p velt_launcher -p velt_support -p velt_link --manifest-path "$repo/Cargo.toml"
+    echo "building release veltc + velt_support + velt-kit..."
+    cargo build --release -p veltc -p velt_support -p velt_link --manifest-path "$repo/Cargo.toml"
     echo "building the WebAssembly runtime..."
     cargo build --release -p velt_support --target wasm32-unknown-unknown --manifest-path "$repo/Cargo.toml"
     if [ "$bundled" = 1 ] && [ "$musl" = 1 ]; then
@@ -80,7 +82,7 @@ fi
 
 release="$target_dir/release"
 wasm_rt="$target_dir/wasm32-unknown-unknown/release/libvelt_support.a"
-for f in "$release/velt" "$release/velt-launcher" "$release/libvelt_support.a" "$wasm_rt"; do
+for f in "$release/velt" "$release/libvelt_support.a" "$wasm_rt"; do
     [ -f "$f" ] || { echo "error: missing build output: $f" >&2; exit 1; }
 done
 
@@ -90,9 +92,9 @@ out="$dist/$name"
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/lib" "$out/std" "$out/share/velt/lldb" "$out/share/velt/warm"
 
-cp "$release/velt" "$release/velt-launcher" "$out/bin/"
+cp "$release/velt" "$out/bin/veltc"
 cp "$release/libvelt_support.a" "$out/lib/"
-# The archive's compiler_builtins includes LLVM's compiler-rt (NOTICE): its license beside it.
+# The archive's compiler helpers are LLVM's compiler-rt (NOTICE): its license beside it.
 cp "$repo/crates/velt_link/kit/licenses/LLVM-LICENSE.txt" "$out/lib/LICENSE-LLVM.txt"
 cp "$repo/crates/velt_support/NATIVE_LIBS.md" "$out/lib/"
 # Where `velt` looks for it beside the toolchain (crates/velt_link: find_runtime_lib_for).
@@ -107,6 +109,8 @@ cp "$licenses/wasi-libc-LICENSE.txt" "$out/lib/wasm32-unknown-unknown/LICENSE-wa
 cp "$licenses/musl-COPYRIGHT.txt" "$out/lib/wasm32-unknown-unknown/COPYRIGHT"
 cp "$licenses/LLVM-LICENSE.txt" "$out/lib/wasm32-unknown-unknown/LICENSE-LLVM.txt"
 cp "$repo/editors/lldb/velt_lldb.py" "$out/share/velt/lldb/"
+# What `velt new` writes, and the page `velt playground` serves.
+cp -R "$repo/share/velt/templates" "$repo/share/velt/playground" "$out/share/velt/"
 # The programs `velt cache warm` compiles std into the build cache with.
 # (A loop over the list, not a pipe, so a missing program fails the script under `set -e`.)
 for p in $(grep -v '^#' "$repo/share/velt/warm/programs.txt"); do
@@ -118,17 +122,18 @@ if [ -d "$std_dir" ]; then
     # part of the toolchain.
     find "$out/std" -name '*.test.velt' -type f -exec rm -f {} +
     # The prebuilt hook modules' objects (docs/internals/design/std-object.md "Prebuilt hook
-    # modules"): compiled by the velt just built from the std just placed, into
+    # modules"): compiled by the compiler just built from the std just placed, into
     # lib/hooks/<target>, so that a first build links them without `velt cache warm`. It needs
     # clang, as that does, and a module that does not compile fails the packaging.
-    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/velt" cache hooks --out "$out/lib/hooks"
+    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache hooks --out "$out/lib/hooks"
     # The host of std's JSON generators (veltc generate/shipped.rs), so that a first build using
     # JSON does not compile and link one.
-    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/velt" cache generator-host --out "$out/lib/generate-host"
+    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache generator-host --out "$out/lib/generate-host"
     # std's parsed files (velt_loader std_snapshot.rs), so that a first build does not parse std.
-    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/velt" cache std-snapshot --out "$out/lib/std-snapshot"
+    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-snapshot --out "$out/lib/std-snapshot"
 else
-    echo "warning: no std sources at $std_dir; shipping an empty std/ (pass --std-dir)" >&2
+    echo "error: no std sources at $std_dir (pass --std-dir)" >&2
+    exit 1
 fi
 
 cat > "$out/README.md" <<EOF
@@ -144,7 +149,7 @@ Then add \`~/.velt/bin\` to PATH and run \`velt doctor\`.
     velt run hello.velt
     velt new app && cd app && velt run
 
-Layout: bin/ (the velt CLI, and the launcher), lib/ (runtime library linked into every program),
+Layout: bin/ (the velt command, its compiler veltc, and the launcher), lib/ (runtime library linked into every program),
 std/ (standard library sources), share/ (debugger scripts). Full guide:
 https://veltlang.com/docs/tooling/platforms/.
 EOF
@@ -207,6 +212,22 @@ if [ "$bundled" = 1 ]; then
     done
     rm -rf "$packs"
 fi
+
+# `velt` and the launcher, built by the toolchain they ship with: its std, its runtime and, where it has
+# one, its bundled linker, as any program of a user's. On macOS the system's linker: lld takes no more than
+# three copies of the unwind personality, which every codegen unit has (#4905).
+linker=${VELT_LINKER:-}
+case "$host" in *apple-darwin) linker=system ;; esac
+velt_program() {
+    echo "building $1..."
+    (cd "$repo/packages/$1" && env -u VELT_STD -u VELT_CLI VELT_LINKER="$linker" \
+        "$out/bin/veltc" build --release -o "$dist/programs/$2")
+    cp "$dist/programs/$2" "$out/bin/$2"
+}
+mkdir -p "$dist/programs"
+# The launcher first: once `velt` is there, the compiler asks it about packages.
+velt_program velt-launcher velt-launcher
+velt_program velt-cli velt
 
 if [ "$archive" = 1 ]; then
     COPYFILE_DISABLE=1 tar -czf "$dist/$name.tar.gz" -C "$dist" "$name"

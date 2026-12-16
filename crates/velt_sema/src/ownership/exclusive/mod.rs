@@ -9,6 +9,11 @@
 //!   moves or captures, except a whole variable a closure argument captures when the call runs
 //!   no code it is given (`hs.push(() => hs.length)`): the closure is only kept, and holds a
 //!   share ([`stored`]);
+//! - closure arguments that are the call's only users of a class instance or an array they
+//!   capture whole share it, even when one changes its inside (`mount(() => view(count), () =>
+//!   title(count))` with a signal whose `get()` records the read, #4967;
+//!   [`share_object_captures`]): each sees the one object, as in JS, and the object is counted;
+//!   one that assigns the variable keeps the conflict ([`modifies_capture`]);
 //! - a place passed `Borrow` must not overlap a place another argument moves;
 //! - no argument may mutate or move (while being evaluated) a place another argument passes by
 //!   reference, except change the inside of a class instance or an array passed so (the callee
@@ -29,6 +34,7 @@
 //! captures of a closure argument), and `Borrow` parameters may alias each other but never a
 //! `BorrowMut` or `Owned` one.
 
+mod captures;
 mod conflict;
 mod groups;
 mod intrinsic_code;
@@ -57,8 +63,12 @@ use crate::hir::{
 use crate::ownership::validate::place_text;
 use crate::visit::{self, VisitMut};
 
+use captures::{alias_root, modifies_capture};
 use conflict::first_conflict;
-use stored::{has_lent_capture, runs_given_code, share_borrowed_captures, take_stored_captures};
+use stored::{
+    has_lent_capture, runs_given_code, share_borrowed_captures, share_object_captures,
+    take_stored_captures,
+};
 
 /// The note of a conflict at a call of a function that lends a function value its other
 /// arguments only as it takes them (`FnInfo::lent_fn_params`).
@@ -154,9 +164,9 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         // A closure that modifies or takes over what it captured keeps its conflict: the call
         // would see it change under the borrow.
         let (mut kept, mut conflicts) = (vec![], vec![]);
-        for (c, outer, err) in shares {
+        for (c, outer, err, inside) in shares {
             match err {
-                Some(err) if modifies_capture(cx, c, outer, 0) => conflicts.push(err),
+                Some(err) if modifies_capture(cx, c, outer, 0, inside) => conflicts.push(err),
                 _ => kept.push((c, outer)),
             }
         }
@@ -181,205 +191,13 @@ fn iter_is_shared(e: &Expr) -> bool {
     )
 }
 
-/// Does closure `c` modify or take over what it captured of enclosing variable `outer`? Through
-/// the captured name or any name for (a part of) it: a binding initialized from it (`const a =
-/// cap`, `const row = cap[0]`, destructuring), the elements of a loop or the bindings of a
-/// `match` over it (unless each is an object of its own: a class instance, an interface or
-/// `any` value), a share of it passed anywhere, or a closure it creates. Unknown cases count as
-/// modifying.
-fn modifies_capture(cx: &Ctx, c: DefId, outer: LocalId, depth: u32) -> bool {
-    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
-        return true;
-    };
-    let Some(cap) = f.captures.iter().find(|k| k.outer == outer) else {
-        return false;
-    };
-    if depth > 8 {
-        return true;
-    }
-    let mut block = f.body.block.clone();
-    // The names for the capture, until no binding adds one.
-    let mut aliases = Aliasing {
-        cx,
-        f,
-        names: FxHashSet::from_iter([cap.inner]),
-        inits: FxHashSet::default(),
-        grew: false,
-    };
-    loop {
-        aliases.grew = false;
-        visit::block(&mut block, &mut aliases);
-        if !aliases.grew {
-            break;
-        }
-    }
-    if aliases
-        .names
-        .iter()
-        .any(|l| f.body.locals[l.0 as usize].mutable)
-    {
-        return true;
-    }
-    let mut scan = Changes {
-        cx,
-        names: &aliases.names,
-        inits: &aliases.inits,
-        depth,
-        hit: false,
-    };
-    visit::block(&mut block, &mut scan);
-    scan.hit
-}
-
-/// The local at the root of place `e`, through shares and conversions (`None` for a value that
-/// is not a place, or a copy: `clone()`).
-fn alias_root(e: &Expr) -> Option<LocalId> {
-    let mut x = e;
-    loop {
-        match &x.kind {
-            E::Call {
-                callee: Callee::Intrinsic(Intrinsic::Share),
-                args,
-            } if args.len() == 1 => x = &args[0],
-            E::Upcast(inner) | E::Downcast(inner) | E::WrapSome(inner) | E::Cast(inner) => {
-                x = inner
-            }
-            E::Field { base, .. }
-            | E::Index { base, .. }
-            | E::UnwrapSome(base, _)
-            | E::UnwrapVariant { expr: base, .. } => x = base,
-            E::Local(l, _) => return Some(*l),
-            _ => return None,
-        }
-    }
-}
-
-/// Collects the names for a capture (`modifies_capture`).
-struct Aliasing<'a, 'm> {
-    cx: &'a Ctx<'m>,
-    f: &'a FnDef,
-    names: FxHashSet<LocalId>,
-    /// Spans of the initializers that bind a name (a share there is that name's).
-    inits: FxHashSet<Span>,
-    grew: bool,
-}
-
-impl Aliasing<'_, '_> {
-    fn from(&mut self, init: &Expr) -> bool {
-        alias_root(init).is_some_and(|l| self.names.contains(&l))
-    }
-
-    fn bind(&mut self, l: LocalId) {
-        let ty = self.f.body.locals[l.0 as usize].ty;
-        let own = self.cx.class_of(ty).is_some() || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..));
-        if !own && self.names.insert(l) {
-            self.grew = true;
-        }
-    }
-
-    fn bind_pat(&mut self, p: &Pat) {
-        let mut ls = vec![];
-        pat_locals(p, &mut ls);
-        for l in ls {
-            self.bind(l);
-        }
-    }
-}
-
-impl VisitMut for Aliasing<'_, '_> {
-    fn stmt(&mut self, s: &mut Stmt) {
-        match &s.kind {
-            S::Let {
-                local,
-                init: Some(init),
-            } if self.from(init) => {
-                self.inits.insert(init.span);
-                self.bind(*local);
-            }
-            S::LetPat { pat, init } if self.from(init) => {
-                self.inits.insert(init.span);
-                self.bind_pat(pat);
-            }
-            S::ForOf { binding, iter, .. } if self.from(iter) => self.bind_pat(binding),
-            _ => {}
-        }
-    }
-
-    fn expr(&mut self, e: &mut Expr) {
-        if let E::Match { scrutinee, arms } = &e.kind {
-            if self.from(scrutinee) {
-                for a in arms {
-                    self.bind_pat(&a.pat);
-                }
-            }
-        }
-    }
-}
-
-/// Finds a change through one of the names (`modifies_capture`).
-struct Changes<'a, 'm> {
-    cx: &'a Ctx<'m>,
-    names: &'a FxHashSet<LocalId>,
-    inits: &'a FxHashSet<Span>,
-    depth: u32,
-    hit: bool,
-}
-
-impl VisitMut for Changes<'_, '_> {
-    fn expr(&mut self, e: &mut Expr) {
-        let named = |x: &Expr| alias_root(x).is_some_and(|l| self.names.contains(&l));
-        match &e.kind {
-            E::Local(l, UseMode::BorrowMut | UseMode::Move) if self.names.contains(l) => {
-                self.hit = true
-            }
-            E::Field {
-                mode: UseMode::BorrowMut | UseMode::Move,
-                ..
-            }
-            | E::Index {
-                mode: UseMode::BorrowMut | UseMode::Move,
-                ..
-            }
-            | E::UnwrapSome(_, UseMode::BorrowMut | UseMode::Move)
-            | E::UnwrapVariant {
-                mode: UseMode::BorrowMut | UseMode::Move,
-                ..
-            } if named(e) => self.hit = true,
-            // Another reference to it, kept anywhere but a name the scan follows.
-            E::Call {
-                callee: Callee::Intrinsic(Intrinsic::Share),
-                ..
-            } if named(e) && !self.inits.contains(&e.span) => self.hit = true,
-            E::Closure(nc) => {
-                for &l in self.names.iter() {
-                    if modifies_capture(self.cx, *nc, l, self.depth + 1) {
-                        self.hit = true;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The variables pattern `p` binds.
-fn pat_locals(p: &Pat, out: &mut Vec<LocalId>) {
-    match &p.kind {
-        PatKind::Binding(l, _) => out.push(*l),
-        PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) | PatKind::Or(ps) => {
-            ps.iter().for_each(|p| pat_locals(p, out))
-        }
-        PatKind::Array { elems, .. } => elems.iter().for_each(|p| pat_locals(p, out)),
-        PatKind::Adt { fields } => fields.iter().for_each(|(_, p)| pat_locals(p, out)),
-        PatKind::Some(p) => pat_locals(p, out),
-        _ => {}
-    }
-}
-
 /// Closure `c` shares enclosing variable `outer` instead of taking it over.
 fn share_capture(cx: &mut Ctx, c: DefId, outer: LocalId) {
     if let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] {
-        for cap in f.captures.iter_mut().filter(|cap| cap.outer == outer) {
+        // Only a capture that takes the value over shares it; one by reference has the variable.
+        for cap in
+            (f.captures.iter_mut()).filter(|cap| cap.outer == outer && cap.mode == PassMode::Owned)
+        {
             cap.share = true;
         }
     }
@@ -427,8 +245,10 @@ struct Checker<'a, 'm> {
     soft: &'a FxHashSet<Span>,
     errors: Vec<Diagnostic>,
     /// Captures that may share their variable ([`share_borrowed_captures`]), with the error
-    /// to report if the closure modifies it (`None`: shared whatever it does, `method_setter`).
-    shares: Vec<(DefId, LocalId, Option<Diagnostic>)>,
+    /// to report if the closure modifies it (`None`: shared whatever it does, `method_setter`),
+    /// and whether a change inside the object it holds is allowed ([`share_object_captures`]:
+    /// the closures are the call's only users of it).
+    shares: Vec<(DefId, LocalId, Option<Diagnostic>, bool)>,
 }
 
 /// The argument uses of one call: `(direct, nested)` per argument.
@@ -545,6 +365,12 @@ impl Checker<'_, '_> {
         if self.method_setter_call(&mut uses, usize::from(held.is_some()), args, callee) {
             return;
         }
+        let before = uses.clone();
+        let by_reference = |l: LocalId| {
+            let ty = self.locals[l.0 as usize].ty;
+            self.cx.class_of(ty).is_some() || matches!(self.cx.ty.kind(ty), TyKind::Array(_))
+        };
+        let objects = share_object_captures(&mut uses, by_reference);
         let shared = share_borrowed_captures(&mut uses);
         let stored = match callee {
             Some(c)
@@ -580,7 +406,15 @@ impl Checker<'_, '_> {
                 }
             }
             self.errors.push(d);
-        } else if !shared.is_empty() || !stored.is_empty() {
+            return;
+        }
+        // The conflict the object shares resolve, for a closure that turns out to reassign or
+        // take over the variable.
+        let object_err = match objects.is_empty() {
+            true => None,
+            false => first_conflict(&before, &skip),
+        };
+        if !shared.is_empty() || !stored.is_empty() {
             // The conflict the shares resolve, for a closure that turns out to modify.
             for &(i, k, ..) in &shared {
                 uses[i].0[k].access = Access::Move;
@@ -595,8 +429,13 @@ impl Checker<'_, '_> {
             if let Some(err) = first_conflict(&uses, &skip) {
                 let caps = shared.into_iter().map(|(_, _, c, outer)| (c, outer));
                 for (c, outer) in caps.chain(taken) {
-                    self.shares.push((c, outer, Some(err.clone())));
+                    self.shares.push((c, outer, Some(err.clone()), false));
                 }
+            }
+        }
+        if let Some(err) = object_err {
+            for (c, outer) in objects {
+                self.shares.push((c, outer, Some(err.clone()), true));
             }
         }
     }

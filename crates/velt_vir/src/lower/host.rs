@@ -7,7 +7,7 @@
 //! (extern_args.rs `unavailable_diagnostics`).
 //!
 //! The call of an async host function is the import, which calls the JS function and returns the
-//! id of its promise, then the promise leaf of that id (`velt_rt_host_promise`), which yields
+//! id of its promise, then the promise leaf of that id (`schedHostPromise`), which yields
 //! std's `HostSettled<W>` (std/host/promise.velt), and the promise of std's hook awaiting it: it
 //! throws an `IoError` for a rejection and makes the value (a `HostRef` of a slot).
 
@@ -15,7 +15,7 @@ use velt_sema::hir::{self, DefId, HostTy, IntTy, TyId};
 
 use super::extern_args::Arg;
 use super::hook_calls::{self as hooks, ty, HookTy};
-use super::rt::Rt;
+use super::job::Job;
 use super::{ice, unit, Cx, FnLower};
 use crate::vir::{self, HostImport, HostValue, Operand, Place, Rvalue, Ty};
 
@@ -144,7 +144,7 @@ impl FnLower<'_, '_> {
         );
         let leaf = self.temp(Ty::Ptr);
         let args = vec![Operand::Copy(Place::local(id))];
-        self.call_rt(Rt::HostPromise, args, Some(Place::local(leaf)));
+        self.sched_job(Job::HostPromise, args, Some(Place::local(leaf)));
         let ret = self.sub(ret);
         let hook = match t {
             HostTy::Void => Await::Void,

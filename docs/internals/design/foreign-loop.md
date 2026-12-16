@@ -109,6 +109,15 @@ Rules:
   executor thread, so a callback can return a result to C. What one makes ready on the first
   thread (a task it spawns or wakes, its output) wakes the loop as it returns to C, so the loop
   calls `runReady()` only when woken, as toolkits do.
+- **Module state.** The loop's own code runs outside any task, as `main`'s synchronous code does:
+  its first access of module state takes the module lock (sched_module.velt), and it runs alone
+  with respect to every task that uses module state until it calls into C or calls
+  `runReady()`. Either one hands the lock over: Velt can't tell the C call the loop waits in
+  (`poll`, a toolkit's iteration) from one that returns at once, so every call of a C function
+  the program declares (or calls through a `CFunction`) on the lent first thread lets go of it,
+  as Python's `ctypes` lets go of the GIL. The next access takes it again. A task on another
+  worker then never waits for a loop that waits in C (#4942); the loop's writes before the call
+  are seen in their order.
 - **The callback wake** runs on a thread of std's while the first thread may wait for it (a run's
   end waits for wakes in flight before it frees the run): it must not wait for anything the first
   thread holds.
@@ -117,7 +126,7 @@ Rules:
 
 - **Sema** (crates/velt_sema/src/body/expr/spawn_options.rs `spawn_worker`): `on` must have
   the type velt/task's `FirstThread` and name it; it lowers to the worker index 0 that
-  `{ worker }` passes to `velt_rt_spawn_target` (std/lang/hooks/sched.velt `schedPinned`). On a
+  `{ worker }` passes to std/lang/hooks/sched.velt's `schedPinned`. On a
   C library's thread the pin stays with that thread, and its spawn, made for worker 0's block,
   takes it (std/lang/hooks/sched_foreign.velt `homeOf`, #4677).
 - **Hosting** (std/lang/hooks/sched_foreign_loop.velt): `ForeignLoop.run` puts its job (a closure
@@ -146,8 +155,34 @@ Rules:
   its own on an `EVFILT_READ` of worker 0's, enabled only while armed. A binding's callback there
   is typically `CFRunLoopSourceSignal` and `CFRunLoopWakeUp` on a source in the common modes, which
   also run during live resize and in modal panels.
+  On Windows (std/lang/hooks/foreign_loop_win32.velt) worker 0's reactor is an I/O completion
+  port, which can't be waited on with other handles, so `fd()` is -1 and a `none` wake is
+  refused. The relay waits on the armed word while not armed (so worker 0 takes its own
+  completions in `runReady()`) and, while armed, dequeues one completion from worker 0's port
+  with the deadline as its timeout, posts it back as it was (key, overlapped structure, bytes: a
+  socket's poll result stays in its request) and calls the wake. Armed again while it waits on
+  the port, it is kicked by a completion of its own key, which it doesn't post back; worker 0,
+  taking that one instead, reads it as a wake. A `descriptor` wake is an event's `HANDLE`, which
+  the relay sets; a binding's callback typically posts a message to a window, which modal loops
+  still dispatch, unlike a thread message.
+- **The stall monitor** leaves worker 0 alone while it is out in the foreign loop, between
+  `runReady()`s (sched_foreign_loop.velt `away`, read by sched_monitor.velt `stalled`): a wake
+  takes its park word down before the loop gets to `runReady()`, which may take the loop's own
+  work first. A rescue then took the events of worker 0's reactor, which the relay or the loop
+  waits for, and moved the tasks they woke, and the loop was never woken for them (#4922).
 - **Ending a run**: worker 0 restores the outer run's wake, waits until no wake in flight reads
   the run's request, and frees it.
+- **The module lock** (#4942): `runReady()` hands over the module lock that the loop's code
+  holds outside a task (sched_module.velt `handOver`), as does the end of the run's job, and so
+  does sched_foreign_loop.velt `beforeC`, which lowering calls before every call of a C function
+  the program declares, or calls through a `CFunction`, in a program that notes the fact
+  (velt_vir c_call.rs, c_thunk.rs). `beforeC` acts only while worker 0 is out in the loop
+  (`away`) and only on the code outside a task there: a task's poll keeps its lock. Since the
+  lock may be gone after a call of `runReady()` or of `letGo` (`beforeC`'s hand-over; both never
+  inlined), velt_opt's module_state.rs keeps no lookup of module state across one in a program
+  with a foreign loop: after a call of one of them, of `schedBlockOn`, of a function that calls
+  one (directly or not), or an indirect call, the next lookup asks again. A program without a
+  foreign loop is optimized as before.
 - **A handler's work** (sched_foreign_loop.velt `calledBack`, which lowering calls after an
   exported function's call in a program that notes the fact): as an exported function returns to
   C on the first thread between `runReady()`s, its output is handed off, and a task it queued
@@ -167,7 +202,12 @@ Every path is behind `stdUsed("foreignLoop")`, which only the foreign loop's nat
 VIR as without this design (`bench/vir_identical.sh`), WebAssembly's prebuilt executor leaves the
 paths out, and `on: firstThread` is the existing pin. A program that hosts the executor pays a
 thread (the relay, for `callback` and `descriptor` wakes), a `poll` and a write per wait of the
-foreign loop, and one thread hop for a wake from another thread.
+foreign loop, and one thread hop for a wake from another thread. A C call the program makes pays a
+relaxed load (whether worker 0 is out in the loop), and on the loop's thread a call (`letGo`), a
+thread-local read and, with the module lock held, its release. The first access of module state
+after such a call, or after `runReady()`, looks its block up again instead of using the one the
+function looked up before (about 19 instructions in a release build on x86-64): the module lock
+may have gone in the call.
 
 ## Diagnostics
 
@@ -201,14 +241,8 @@ foreign loop, and one thread hop for a wake from another thread.
 
 ## Limitations
 
-- On Linux and macOS only (Windows below).
+- On Linux, macOS and Windows (on Windows without `fd()`, so without a `none` wake).
 - `ForeignLoopWake.callback` takes a raw function pointer (`Ptr<void>`), so only packages allowed
   native code (`allowNative`) build one; `CFunction` will type it.
 - A blocking call on the first thread blocks the foreign loop too: blocking C calls belong in
   `declare c async` or on another worker.
-
-## Not yet implemented
-
-- **Windows**: an I/O completion port can't be waited on with other handles, so `fd()` is -1; the
-  relay dequeues one completion from worker 0's port and posts it back, then calls the wake (a
-  binding posts a message to a window, which modal loops still dispatch, unlike a thread message).

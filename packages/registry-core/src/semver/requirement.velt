@@ -1,8 +1,14 @@
-// registry-core (internal): which strings are semver version requirements, as the Rust `semver`
-// crate's `VersionReq::parse` decides for vpm (`dependencies`' requirements, and with a `~` in
-// front of a bare version the `velt` field's): comma-separated comparators (`>=1.2, <2`), each an
-// optional operator, a version that may stop after its major or minor number or end in a
-// wildcard, and a pre-release and build only after a patch number; at most 32; or `*` alone.
+// registry-core (internal): semver version requirements, parsed and matched as the Rust `semver`
+// crate's `VersionReq` does for vpm (`dependencies`' requirements, and with a `~` in front of a
+// bare version the `velt` field's): comma-separated comparators (`>=1.2, <2`), each an optional
+// operator, a version that may stop after its major or minor number or end in a wildcard, and a
+// pre-release and build only after a patch number; at most 32; or `*` alone.
+
+import { SemverError } from "./semver_error";
+import { comparePre, Version } from "./version";
+
+/** One comparator: `op` is `=`, `>`, `>=`, `<`, `<=`, `~`, `^`, or `*` for `1.*`. */
+type Comparator = { op: string; major: u64; minor: u64 | null; patch: u64 | null; pre: string };
 
 /** The largest version number (`u64`). */
 const U64_MAX = "18446744073709551615";
@@ -51,6 +57,9 @@ class Reader {
     return false;
   }
 
+  /** The value of the number just read. */
+  value: u64 = 0;
+
   /** A version number: digits, no leading zero, at most `u64`'s largest. */
   number(): bool {
     const start = this.at;
@@ -64,7 +73,15 @@ class Reader {
     if (digits.length == 0) {
       return false;
     }
-    return digits.length < U64_MAX.length || (digits.length == U64_MAX.length && digits <= U64_MAX);
+    if (digits.length > U64_MAX.length || (digits.length == U64_MAX.length && digits > U64_MAX)) {
+      return false;
+    }
+    let n: u64 = 0;
+    for (const c of digits) {
+      n = n * 10 + (c.charCodeAt(0) as u64 - 48);
+    }
+    this.value = n;
+    return true;
   }
 
   /** Identifiers after `-` or `+` (none empty; a pre-release's numbers without leading zeros). */
@@ -99,76 +116,206 @@ class Reader {
     }
   }
 
-  /** One comparator (`crates.io/semver`'s `comparator`), followed by spaces. */
-  comparator(): bool {
-    const c = this.peek();
-    if (c == "=" || c == "~" || c == "^") {
+  /** One comparator (`crates.io/semver`'s `comparator`), followed by spaces; null if malformed. */
+  comparator(): Comparator | null {
+    let op = this.peek();
+    if (op == "=" || op == "~" || op == "^") {
       this.at++;
-    } else if (c == ">" || c == "<") {
+    } else if (op == ">" || op == "<") {
       this.at++;
-      this.eat("=");
+      op = this.eat("=") ? `${op}=` : op;
+    } else {
+      op = "";
     }
     this.spaces();
     if (!this.number()) {
-      return false;
+      return null;
     }
+    const c: Comparator = { op, major: this.value, minor: null, patch: null, pre: "" };
     let wildcard = false;
-    let patch = false;
     if (this.eat(".")) {
       if (this.wildcard()) {
         wildcard = true;
-      } else if (!this.number()) {
-        return false;
+      } else if (this.number()) {
+        c.minor = this.value;
+      } else {
+        return null;
       }
       if (this.eat(".")) {
         if (this.wildcard()) {
           // A wildcard patch: no pre-release or build may follow.
-        } else if (wildcard) {
-          return false;
-        } else if (!this.number()) {
-          return false;
+          wildcard = true;
+        } else if (wildcard || !this.number()) {
+          return null;
         } else {
-          patch = true;
+          c.patch = this.value;
         }
       }
     }
-    if (patch && this.eat("-") && !this.identifiers(true)) {
-      return false;
+    if (op == "") {
+      c.op = wildcard ? "*" : "^";
     }
-    if (patch && this.eat("+") && !this.identifiers(false)) {
-      return false;
+    if (c.patch != null && this.eat("-")) {
+      const start = this.at;
+      if (!this.identifiers(true)) {
+        return null;
+      }
+      c.pre = this.text.slice(start, this.at);
+    }
+    if (c.patch != null && this.eat("+") && !this.identifiers(false)) {
+      return null;
     }
     this.spaces();
-    return true;
+    return c;
+  }
+}
+
+/** The comparators of `text`, none for `*`; null when the `semver` crate refuses it. */
+function comparators(text: string): Comparator[] | null {
+  const r = new Reader(text);
+  r.spaces();
+  const out: Comparator[] = [];
+  if (r.wildcard()) {
+    r.spaces();
+    return r.done() ? out : null;
+  }
+  for (;;) {
+    const c = r.comparator();
+    if (c == null || out.length == 32) {
+      return null;
+    }
+    out.push(c);
+    if (r.done()) {
+      return out;
+    }
+    if (!r.eat(",")) {
+      return null;
+    }
+    r.spaces();
   }
 }
 
 /** Whether `text` is a version requirement the `semver` crate accepts. */
 export function isValidRequirement(text: string): bool {
-  const r = new Reader(text);
-  r.spaces();
-  const save = r.at;
-  if (r.wildcard()) {
-    r.spaces();
-    if (r.done()) {
-      return true;
-    }
+  return comparators(text) != null;
+}
+
+/**
+ * The order of `v` and `c`, comparing only the numbers `c` gives; `null` when they are equal as far
+ * as those go and `c` gives no patch number.
+ */
+function order(c: Comparator, v: Version): i32 | null {
+  if (v.major != c.major) {
+    return v.major < c.major ? -1 : 1;
+  }
+  const minor = c.minor;
+  if (minor == null) {
+    return null;
+  }
+  if (v.minor != minor) {
+    return v.minor < minor ? -1 : 1;
+  }
+  const patch = c.patch;
+  if (patch == null) {
+    return null;
+  }
+  if (v.patch != patch) {
+    return v.patch < patch ? -1 : 1;
+  }
+  return comparePre(v.pre, c.pre);
+}
+
+/** `^`: compatible by semver, where a `0.x` version's minor number breaks, and a `0.0.x`'s patch. */
+function caret(c: Comparator, v: Version): bool {
+  if (v.major != c.major) {
     return false;
   }
-  r.at = save;
-  for (let count = 1;; count++) {
-    if (!r.comparator()) {
+  const at = order(c, v);
+  const minor = c.minor;
+  if (minor == null) {
+    return true;
+  }
+  const patch = c.patch;
+  if (c.major == 0 && v.minor != minor) {
+    return false;
+  }
+  if (c.major == 0 && minor == 0 && patch != null && v.patch != patch) {
+    return false;
+  }
+  return at == null || at >= 0;
+}
+
+function comparatorMatches(c: Comparator, v: Version): bool {
+  const at = order(c, v);
+  // Equal as far as `c` goes: `1.2` is every `1.2.x`, releases only.
+  const equal = at == null ? v.pre == c.pre : at == 0;
+  switch (c.op) {
+    case ">":
+      return at != null && at > 0;
+    case ">=":
+      return equal || (at != null && at > 0);
+    case "<":
+      return at != null && at < 0;
+    case "<=":
+      return equal || (at != null && at < 0);
+    case "~":
+      const minor = c.minor;
+      return v.major == c.major && (minor == null || v.minor == minor) && (at == null || at >= 0);
+    case "^":
+      return caret(c, v);
+    default:
+      return equal;
+  }
+}
+
+function comparatorText(c: Comparator): string {
+  const wildcard = c.op == "*";
+  let text = `${wildcard ? "" : c.op}${c.major}`;
+  const minor = c.minor;
+  const patch = c.patch;
+  if (minor != null) {
+    text += `.${minor}`;
+    if (patch != null) {
+      text += `.${patch}${c.pre == "" ? "" : `-${c.pre}`}`;
+    }
+  }
+  return wildcard ? `${text}.*` : text;
+}
+
+/** A parsed version requirement. */
+export class Requirement {
+  #comparators: Comparator[];
+
+  private constructor(list: Comparator[]) {
+    this.#comparators = list;
+  }
+
+  /** `text` as a requirement; throws `SemverError` when it isn't one. */
+  static parse(text: string): Requirement {
+    const list = comparators(text);
+    if (list == null) {
+      throw new SemverError(`\`${text}\` is not a version requirement`);
+    }
+    return new Requirement(list);
+  }
+
+  /**
+   * Whether `v` meets every comparator. A pre-release only does when one of them names a
+   * pre-release of the same version: `^1.2` never picks `1.3.0-rc.1`.
+   */
+  matches(v: Version): bool {
+    if (!this.#comparators.every((c: Comparator): bool => comparatorMatches(c, v))) {
       return false;
     }
-    if (r.done()) {
-      return true;
-    }
-    if (!r.eat(",")) {
-      return false;
-    }
-    r.spaces();
-    if (count + 1 > 32) {
-      return false;
-    }
+    return !v.isPrerelease() ||
+      this.#comparators.some(
+        (c: Comparator): bool =>
+          c.pre != "" && c.major == v.major && c.minor == v.minor && c.patch == v.patch,
+      );
+  }
+
+  /** The requirement as the `semver` crate writes it: `1.2` is `^1.2`. */
+  toString(): string {
+    return this.#comparators.length == 0 ? "*" : this.#comparators.map(comparatorText).join(", ");
   }
 }

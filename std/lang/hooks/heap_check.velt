@@ -1,9 +1,9 @@
 // velt/lang/hooks (internal): the checking allocator under std's heap hooks (heap.velt), the
 // `debug-runtime` variant of `#heap-c` (std/imports.velt): what a native build that links a debug
-// runtime allocates with, as velt_rt's `debug_alloc.rs` and `str/stats.rs` did for it before.
+// runtime allocates with.
 // Mimalloc as heap_mimalloc.velt calls it, and when the program runs with:
 //
-// - `VELT_RT_DEBUG_ALLOC=1`, every block is checked: a header (`LIVE` and the size) and canary
+// - `VELT_DEBUG_ALLOC=1`, every block is checked: a header (`LIVE` and the size) and canary
 //   bytes before it and after it (heap_check_bytes.velt), its bytes `0xCD` when made. A free
 //   checks the header (a double free, a block not made here, a different size) and the canaries
 //   (an underflow, an overflow), fills the block with the guard's poison word
@@ -17,8 +17,7 @@
 // load and a branch away from mimalloc's. Behind that branch an allocation is a call that stays,
 // so a release build that links a debug runtime keeps the objects that don't escape, which with
 // a release runtime it doesn't allocate at all: its counts are of every block the code makes. Its end and every exit report and check (`blockEnd`,
-// heap.velt's `heapEnd` and `heapExit`). The layout is velt_rt's `DebugAlloc`'s, the global
-// allocator of the debug runtime's own Rust, whose blocks stay its own.
+// heap.velt's `heapEnd` and `heapExit`). The layout is heap_check_bytes.velt's.
 
 import {
   addressCopy,
@@ -54,7 +53,7 @@ export function blockStart(): void {
     return;
   }
   let bits: u64 = 0;
-  const checks = "VELT_RT_DEBUG_ALLOC\0";
+  const checks = "VELT_DEBUG_ALLOC\0";
   if (envIsOne(strDataAddress(checks))) {
     bits = bits | q.CHECKS;
   }
@@ -221,9 +220,8 @@ function checkedFree(s: usize, user: usize, size: usize, align: usize): void {
 /**
  * A string's count at `at`, which a retain or a release reads (std/lang/string/buffer_count.velt):
  * with the checks on, the poison of a freed block there is a string whose buffer was freed,
- * reported (velt_rt's `freed.rs` did it for the runtime's strings). Out of line: one call in
- * std's string counting, which a build that links a debug runtime compiles where a release
- * runtime's has nothing (heap_mimalloc.velt), so its functions stay as small and as inlined.
+ * reported. Out of line: one call in std's string counting, which a build that links a debug
+ * runtime compiles where a release runtime's has nothing (heap_mimalloc.velt), so its functions stay as small and as inlined.
  */
 @noInline
 export function countRead(at: usize): void {

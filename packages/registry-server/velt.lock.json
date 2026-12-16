@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "allowNative": [
+    "vpm"
+  ],
+  "packages": [
+    {
+      "name": "http-server",
+      "version": "0.1.0",
+      "source": "path+../http-server"
+    },
+    {
+      "name": "registry-conformance",
+      "version": "0.1.0",
+      "source": "path+../registry-conformance",
+      "dependencies": [
+        "registry-core"
+      ]
+    },
+    {
+      "name": "registry-core",
+      "version": "0.1.0",
+      "source": "path+../registry-core"
+    },
+    {
+      "name": "vpm",
+      "version": "0.1.0",
+      "source": "path+../vpm",
+      "dependencies": [
+        "registry-core"
+      ]
+    }
+  ]
+}

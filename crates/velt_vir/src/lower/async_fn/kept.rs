@@ -5,16 +5,16 @@
 //! combinator nobody awaits would hide its inputs' rejections and report nothing. An awaited or
 //! spawned combinator (`await Promise.race(…)`) stays lazy and costs nothing extra.
 //!
-//! `velt_rt_fut_start` only starts compiled heap futures. A `Promise.all` value already is one
-//! (tasks.rs); the `velt_rt_race` future is boxed in a small compiled wrapper first, whose state
-//! is `{ result: slot @0, inner: VeltFut* }` (`{ inner }` for a `void` result, #3240): its poll
-//! polls `inner` and, once it is ready, moves the race's result slot (+16) into its own and frees
-//! `inner`.
+//! The start (`schedStart`) only starts compiled heap futures. A `Promise.all` value already is
+//! one (tasks.rs); the race's future (`schedRace`) is boxed in a small compiled wrapper first,
+//! whose state is `{ result: slot @0, inner: VeltFut* }` (`{ inner }` for a `void` result,
+//! #3240): its poll polls `inner` and, once it is ready, moves the race's result slot (+16) into
+//! its own and frees `inner`.
 
 use velt_sema::hir::{self, Intrinsic, TyId};
 
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -52,7 +52,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // boxed all the same: handed to another task, its result is transferred by the box, a
         // node its own task drives, as the race's children (that executor's nodes) are not the
         // runtime's to mark (sched.velt `schedTransfer`, #2854).
-        if self.cx.promise_error(t).is_none() && !(race && self.std_sched()) {
+        if self.cx.promise_error(t).is_none() && !race {
             return None;
         }
         Some(if race { self.box_race(v, t) } else { v })
@@ -60,7 +60,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// On the executor in Velt, `spawn(Promise.race(ps))`: the race future `fut` (promise type
     /// `t`) is boxed and started here, so this task drives it and the transfer of its result
-    /// (`velt_rt_fut_transfer`, set next) runs here as it finishes, before the spawned task sees
+    /// (`schedTransfer`, set next) runs here as it finishes, before the spawned task sees
     /// it (#160, #2854). The runtime's executor hands the transfer to the race's children instead,
     /// which it can do with its own nodes only. Anything else is `fut` as it is.
     pub(super) fn spawned_race(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
@@ -71,16 +71,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 ..
             }
         );
-        if !race || !self.std_sched() || self.dead() {
+        if !race || self.dead() {
             return fut;
         }
         let v = Operand::Copy(Place::local(self.box_race_future(fut, t)));
         let drop = self.unclaimed_drop_fn(t);
         let start = match self.cx.promise_error(t) {
-            Some(_) => Rt::FutStartRejecting,
-            None => Rt::FutStart,
+            Some(_) => Job::FutStartRejecting,
+            None => Job::FutStart,
         };
-        self.call_rt(start, vec![v.clone(), drop], None);
+        self.sched_job(start, vec![v.clone(), drop], None);
         v
     }
 
@@ -109,7 +109,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cint(align as i128, Ty::U64),
         ];
         let d = self.temp(Ty::Ptr);
-        self.call_rt(Rt::FutBox, args, Some(Place::local(d)));
+        self.sched_job(Job::FutBox, args, Some(Place::local(d)));
         d
     }
 

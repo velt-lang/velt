@@ -38,12 +38,11 @@ impl FnCx<'_, '_> {
         for &m in members {
             let mark = crate::body::recheck::Mark::here(self.cx);
             let frames = self.trial_frames();
-            let diags = self.cx.diags.len();
             let saved = self.dropped_promise.replace((e.span, false));
             let h = self.closure(e, Some(m), escaping);
             let dropped = matches!(self.dropped_promise, Some((_, true)));
             self.dropped_promise = saved;
-            let ok = self.cx.diags.len() == diags && h.ty == m && !(dropped && promising);
+            let ok = !mark.own_failed(self.cx) && h.ty == m && !(dropped && promising);
             mark.rollback(self.cx);
             self.restore_trial_frames(frames);
             if ok {

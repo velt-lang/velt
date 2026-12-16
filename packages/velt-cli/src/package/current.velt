@@ -1,0 +1,94 @@
+// velt-cli (internal): the package and the registry a command is about.
+
+import { warning } from "../terminal/style";
+import { MANIFEST_FILE, WORKSPACE_FILE } from "registry-core";
+import { readDirSync } from "velt/fs";
+import { join } from "velt/path";
+import { cwd } from "velt/process";
+import {
+  findPackageRoot,
+  findWorkspaceRoot,
+  fromHost,
+  isFile,
+  Locations,
+  manifestAt,
+  VpmError,
+} from "vpm";
+
+const SOURCE_ENDINGS: string[] = [".velt", ".ts", ".tsx"];
+
+/** The directory `velt` was started in. */
+export function currentDirectory(): string throws VpmError {
+  try {
+    return fromHost(cwd());
+  } catch (e) {
+    throw new VpmError(`cannot read the current directory: ${(e as Error).message}`);
+  }
+}
+
+/** The root of the package around the current directory. */
+export function currentPackage(): string throws VpmError {
+  const dir = currentDirectory();
+  const root = findPackageRoot(dir);
+  if (root == null) {
+    throw new VpmError(noPackage(dir));
+  }
+  return root;
+}
+
+/** Why there is no package in `dir`, and the two ways on: run a file of it, or make a package. */
+function noPackage(dir: string): string {
+  const workspace = findWorkspaceRoot(dir);
+  if (workspace != null) {
+    return `no \`${MANIFEST_FILE}\` in \`${dir}\`, which is in the workspace of \`${join(workspace, WORKSPACE_FILE)}\`\n  hint: run the command in a member's directory`;
+  }
+  let message = `no \`${MANIFEST_FILE}\` in \`${dir}\` or any parent directory, so there is no package here`;
+  const files = sourceFiles(dir);
+  if (files.length > 0) {
+    message += `\n  hint: to build or run a single file, name it: \`velt run ${files[0]}\``;
+    if (files.length > 1) {
+      message += ` (files here: ${files.join(", ")})`;
+    }
+  }
+  return `${message}\n  hint: to make this directory a package, run \`velt init\` (or \`velt new <name>\` for a new directory)`;
+}
+
+/** At most five source files of `dir` that aren't tests, in order. */
+function sourceFiles(dir: string): string[] {
+  let names: string[] = [];
+  try {
+    names = readDirSync(dir);
+  } catch (e) {
+    return [];
+  }
+  const found = names.filter(
+    (name) =>
+      SOURCE_ENDINGS.some((end) => name.endsWith(end) && !name.endsWith(`.test${end}`)) &&
+      isFile(join(dir, name)),
+  );
+  found.sort();
+  return found.slice(0, 5);
+}
+
+/** The registry of the package in `root`: its workspace's when it is a member. */
+export function registryOf(root: string): Locations throws VpmError {
+  const loc = Locations.fromEnv().forPackage(root, manifestAt(root));
+  warnUnusedRegistry(loc);
+  return loc;
+}
+
+/**
+ * The registry of the package or workspace around the current directory, else the one
+ * `$VELT_REGISTRY` names, else the public one.
+ */
+export function currentRegistry(): Locations throws VpmError {
+  return Locations.fromEnv().forDir(currentDirectory());
+}
+
+/** Warns when `~/.velt/registry` holds packages but is no longer what is used. */
+export function warnUnusedRegistry(loc: Locations): void {
+  const unused = loc.unusedLocalRegistry();
+  if (unused != null) {
+    warning(unused);
+  }
+}

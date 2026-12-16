@@ -1,0 +1,28 @@
+// A function type written without `throws` in a type alias is one site for every value of
+// the alias: `pair(a)` after a call of `pair` whose callback throws `TypeError` adds
+// `TypeError` to it, so the call through `b`, never passed anywhere, throws it too. The error
+// at `useB`'s `throws` clause names the function type and the store that added the error
+// (#4975).
+function pair<T>(p: [() => T, number]): string {
+  try {
+    return `value ${p[0]()}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+
+type Pair = [() => number, number];
+const a: Pair = [() => {
+  throw new RangeError("a");
+}, 1];
+const b: Pair = [() => 5, 2];
+
+function useB(): number throws RangeError {
+  return b[0]();
+}
+
+console.log(pair([() => {
+  throw new TypeError("lit");
+}, 0]));
+console.log(pair(a));
+console.log(useB());

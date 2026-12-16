@@ -1,0 +1,133 @@
+// A server that answers one connection after another with bytes written out in full, so a test says
+// exactly what is on the wire.
+
+import { listen, listenTls, TcpListener, TcpStream } from "velt/net";
+
+/** A throwaway CA and the certificate it signed for localhost, 127.0.0.1 and ::1 (until 2126). */
+export const TEST_CA: string = `-----BEGIN CERTIFICATE-----
+MIIBtDCCAVmgAwIBAgIUAdKl7damW41yHgg5amYgxZD1tWcwCgYIKoZIzj0EAwIw
+JjEkMCIGA1UEAwwbVmFpcyBUZXN0IENBIChkbyBub3QgdHJ1c3QpMCAXDTI2MDkz
+MDEzNTcxMloYDzIxMjYwOTA2MTM1NzEyWjAmMSQwIgYDVQQDDBtWYWlzIFRlc3Qg
+Q0EgKGRvIG5vdCB0cnVzdCkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASk+j0T
+PdqEZlzKfKYbGiuDdqn5w1BnL2cBv2JUf/NorWzJipuXvAu/LVXoj419DalaZ+4D
+RpiTuT5d5eSRDcndo2MwYTAdBgNVHQ4EFgQU+XUq6wKttKjp0aSG6Tn4kyHKKDow
+HwYDVR0jBBgwFoAU+XUq6wKttKjp0aSG6Tn4kyHKKDowDwYDVR0TAQH/BAUwAwEB
+/zAOBgNVHQ8BAf8EBAMCAQYwCgYIKoZIzj0EAwIDSQAwRgIhALAhEgBiBw5QVGfL
+cr2a+XdMgKEZ6Lgmw/PEFAOL8IZaAiEA7Ba9rrnHO96Vrn8cfkSA6YJbfP4Y8zD5
+RADTuyZ4C9w=
+-----END CERTIFICATE-----
+`;
+const TEST_CERT: string = `-----BEGIN CERTIFICATE-----
+MIIB4zCCAYmgAwIBAgIUUWjjR76EmcvpdwD5yyBeoGEC+oIwCgYIKoZIzj0EAwIw
+JjEkMCIGA1UEAwwbVmFpcyBUZXN0IENBIChkbyBub3QgdHJ1c3QpMCAXDTI2MDkz
+MDEzNTcxMloYDzIxMjYwOTA2MTM1NzEyWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3Qw
+WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS34JkOS/SCH/jEnDTsuUiNpPFqqmgg
+nHmhm9FVPrvW3dzk0y1gwh63NeHjxyHL+KFcX6OAtu2BoAXhCOUH33wxo4GkMIGh
+MCwGA1UdEQQlMCOCCWxvY2FsaG9zdIcEfwAAAYcQAAAAAAAAAAAAAAAAAAAAATAM
+BgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcD
+ATAdBgNVHQ4EFgQUBbUl3Qdv7aCuWcSog8ViJH1NEb4wHwYDVR0jBBgwFoAU+XUq
+6wKttKjp0aSG6Tn4kyHKKDowCgYIKoZIzj0EAwIDSAAwRQIhAPnCnjJTXQEYZS2z
+ydBhuGIPfgwpZ9Mect34i62AYGYyAiB31JwL5JCmjtIueBktaY+6sJ8hbf1v2xW3
+2KQT7T6l1w==
+-----END CERTIFICATE-----
+`;
+const TEST_KEY: string = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNMWysN/lz+uQWJ6b
+ICqIzZwmPk6pOdOeO30P+ITXNCChRANCAAS34JkOS/SCH/jEnDTsuUiNpPFqqmgg
+nHmhm9FVPrvW3dzk0y1gwh63NeHjxyHL+KFcX6OAtu2BoAXhCOUH33wx
+-----END PRIVATE KEY-----
+`;
+
+/** What a `WireServer` got, one request (head and body) per connection. */
+export class Got {
+  requests: string[] = [];
+}
+
+/** A listening server; `close` it when the test is done. */
+export class WireServer {
+  readonly port: number;
+  readonly got: Got = new Got();
+  #listener: TcpListener;
+
+  constructor(listener: TcpListener) {
+    this.#listener = listener;
+    this.port = listener.port;
+  }
+
+  /** `127.0.0.1:<port>`. */
+  get authority(): string {
+    return `127.0.0.1:${this.port}`;
+  }
+
+  close(): void {
+    this.#listener.close();
+  }
+}
+
+/** What to do with a connection once its request came. */
+export type Answer = (conn: TcpStream) => Promise<void, Error>;
+
+/** An answer of `text`, then the end of the connection. */
+export function says(text: string): Answer {
+  return async (conn: TcpStream): Promise<void, Error> => {
+    await conn.write(text);
+  };
+}
+
+/** A 200 with `body`. */
+export function ok(body: string): Answer {
+  return says(
+    `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`,
+  );
+}
+
+/** Serves `answers`, one connection each, then closes; over TLS for `localhost` with `tls`. */
+export async function wire(answers: Answer[], tls: bool = false): Promise<WireServer> {
+  const listener =
+    tls
+      ? await listenTls("127.0.0.1:0", { cert: TEST_CERT, key: TEST_KEY })
+      : await listen("127.0.0.1:0");
+  const server = new WireServer(listener);
+  serveAll(listener, answers, server.got).catch((e) => {});
+  return server;
+}
+
+async function serveAll(listener: TcpListener, answers: Answer[], got: Got): Promise<void, Error> {
+  for (const answer of answers) {
+    const conn = await listener.accept();
+    try {
+      got.requests.push(await readRequest(conn));
+      await answer(conn);
+    } catch (e) {
+      // The client went away: what it got before that is the test's to check.
+    }
+    conn.close();
+  }
+}
+
+/** One request: its head, and as much body as its `content-length` says. */
+async function readRequest(conn: TcpStream): Promise<string> {
+  let text = "";
+  while (!text.includes("\r\n\r\n")) {
+    const piece = await conn.readString();
+    if (piece == "") {
+      return text;
+    }
+    text += piece;
+  }
+  const head = text.slice(0, text.indexOf("\r\n\r\n"));
+  let length = 0;
+  for (const line of head.split("\r\n")) {
+    if (line.toLowerCase().startsWith("content-length:")) {
+      length = Number(line.slice(15));
+    }
+  }
+  while (text.length < head.length + 4 + length) {
+    const piece = await conn.readString();
+    if (piece == "") {
+      break;
+    }
+    text += piece;
+  }
+  return text;
+}

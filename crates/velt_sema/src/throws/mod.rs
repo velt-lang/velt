@@ -33,8 +33,10 @@ mod proxy_field_fns;
 mod proxy_fields;
 mod recheck;
 mod sets;
+mod source_sites;
 mod std_callers;
 mod std_values;
+mod store_origins;
 mod tdz_stops;
 mod traps;
 mod union_names;
@@ -43,6 +45,7 @@ mod vars;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
+mod written_params;
 
 use rustc_hash::FxHashSet;
 

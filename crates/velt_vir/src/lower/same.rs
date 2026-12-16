@@ -10,8 +10,8 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::job::Job;
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, FnLower, Glue};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
@@ -358,7 +358,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Identity of the promises at `a` and `b`: each holder of a shared promise is a pointer
-    /// of its own, so the runtime names the promise they hold (`velt_rt_fut_id`, #1682).
+    /// of its own, so the executor names the promise they hold (`schedFutId`, #1682).
     pub(super) fn promise_identity(&mut self, a: &Place, b: &Place) -> Operand {
         let (x, y) = (self.promise_id(a), self.promise_id(b));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x, y))
@@ -368,7 +368,7 @@ impl FnLower<'_, '_> {
     pub(super) fn promise_id(&mut self, p: &Place) -> Operand {
         let r = self.temp(Ty::U64);
         let f = Operand::Copy(p.clone());
-        self.call_rt(Rt::FutId, vec![f], Some(Place::local(r)));
+        self.sched_job(Job::FutId, vec![f], Some(Place::local(r)));
         Operand::Copy(Place::local(r))
     }
 

@@ -31,8 +31,8 @@ pub(super) struct Resolved {
 
 /// The conditions of a build for `target` (`None`: this machine) and, with `--host`, its host
 /// package's condition `host`.
-/// A native build compiled with the executor in Velt (`VELT_SCHEDULER=std`) also has
-/// [`imports::STD_SCHEDULER`], which only std's map names, and a build that links a debug runtime
+/// A native build also has [`imports::STD_SCHEDULER`] (its sockets on the executor in Velt's
+/// reactor), which only std's map names, and a build that links a debug runtime
 /// ([`LoadOptions::debug_runtime`](super::LoadOptions)) has [`imports::DEBUG_RUNTIME`].
 pub(super) fn build_conditions(
     target: Option<&str>,
@@ -41,9 +41,9 @@ pub(super) fn build_conditions(
 ) -> Vec<String> {
     let base = match target {
         Some(triple) => imports::conditions(triple, host),
-        None => imports::conditions(&velt_toolchain::release::host_triple(), host),
+        None => imports::conditions(&velt_toolchain::host_triple(), host),
     };
-    let base = imports::with_std_scheduler(base, velt_common::std_hooks::std_scheduler());
+    let base = imports::with_std_scheduler(base);
     imports::with_debug_runtime(base, debug_runtime)
 }
 
@@ -130,7 +130,7 @@ impl Loader<'_, '_> {
             let map = match self.read(&path) {
                 Ok(src) => {
                     let file = self.sm.add(&path, src);
-                    match vpm::manifest::read::read_std_imports(file, &self.sm.get(file).src) {
+                    match vpm::manifest::read::read_std_imports(file, self.sm.get(file).text()) {
                         Ok(map) => map,
                         Err(diags) => {
                             self.diags.extend(diags);

@@ -1,0 +1,62 @@
+// Url dependencies: installed from a local server, then a file of one edited in place in the cache. A build
+// with nothing to do looks only at the tree's directories; whatever loads the program again (`velt check`,
+// a build that compiles) checks every file first.
+
+import { readDirSync } from "velt/fs";
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { describe, expect, it } from "velt/test";
+import { TarBuilder } from "../../vpm/tests/extract/_archives";
+import { FileServer } from "../../vpm/tests/url/_files";
+import { Sandbox } from "./support/sandbox";
+
+/** The package `lib`, in the directory `lib/` of an archive. */
+function archive(): u8[] {
+  return new TarBuilder()
+    .file("lib/package.velt", `export const pkg: Package = { name: "lib", version: "1.0.0" };\n`)
+    .file("lib/src/lib.velt", "export const v = 1;\n")
+    .gz();
+}
+
+describe("a url dependency", () => {
+  it("with a credential in its url gets a warning when it is added, not later", async () => {
+    const s = await Sandbox.make();
+    const server = await FileServer.start();
+    const url = server.put("/lib.tar.gz", { body: archive() });
+    await s.ok("", ["new", "app"]);
+    expect(await s.ok("app", ["add", `${url}?token=abc`])).toContain("looks like a credential");
+    for (const command of ["check", "install"]) {
+      expect(await s.ok("app", [command])).not.toContain("looks like a credential");
+    }
+    server.close();
+  });
+
+  it("is refused once a fetched file was edited in place", async () => {
+    const s = await Sandbox.make();
+    const server = await FileServer.start();
+    const bytes = archive();
+    const url = server.put("/lib.tar.gz", { body: bytes });
+    const sum = hexEncode(sha256(bytes));
+    s.write(
+      "app/package.velt",
+      `export const pkg: Package = { name: "app", version: "0.1.0", dependencies: { lib: { url: "${url}", sha256: "${sum}", strip: 1 } } };\n`,
+    );
+    s.write("app/src/main.velt", `import { v } from "lib";\n\nconsole.log(v);\n`);
+    await s.ok("app", ["install"]);
+    expect(await s.out("app", ["run"])).toBe("1\n");
+    // A tree's stamp is written only once the tree is 3 s old (times too close to now can't be told
+    // apart), and only a stamp lets opening the project skip the files, which is the case this is about.
+    const until = Date.now() + 120_000;
+    while (!s.has("home/cache/stamps") || readDirSync(s.path("home/cache/stamps")).length == 0) {
+      if (Date.now() > until) {
+        throw new Error("no tree stamp was written");
+      }
+      await s.ok("app", ["check"]);
+    }
+    // With the file's size kept, its directory's time doesn't change: opening the project trusts the
+    // stamp, and `velt check`'s own look must see the file.
+    s.write(`home/cache/url/${sum}/lib/src/lib.velt`, "export const v = 7;\n");
+    expect(await s.fails("app", ["check"])).toContain("changed since it was fetched");
+    server.close();
+  });
+});

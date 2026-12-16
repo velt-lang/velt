@@ -1,0 +1,105 @@
+// vpm (internal): an open file, read or written in blocks: std's file descriptors on macOS and Linux,
+// Win32's handles on Windows (`#file-handle`), where std has no file descriptors.
+
+import { closeFile, openFile, readSome, sizeOf, syncFile, writeSome } from "#file-handle";
+import { IoError } from "velt/io";
+import { OpenFor } from "./open_for";
+
+/** An open file; `close` it. */
+export class FileHandle {
+  #handle: usize | null;
+  #path: string;
+
+  private constructor(handle: usize, path: string) {
+    this.#handle = handle;
+    this.#path = path;
+  }
+
+  /**
+   * Opens `path`: to read, to write a new file (`"new"` refuses one that is there, a link too), or to
+   * write over one (`"replace"`). With `owner` a file it creates is its owner's alone from the moment
+   * it exists.
+   */
+  static open(path: string, how: OpenFor, owner: bool = false): FileHandle {
+    return new FileHandle(openFile(path, how, owner), path);
+  }
+
+  /** Writes all of `bytes`. */
+  writeAll(bytes: u8[]): void {
+    const handle = this.#open();
+    let at: usize = 0;
+    try {
+      while (at < bytes.length) {
+        at += writeSome(handle, bytes, at);
+      }
+    } catch (e) {
+      throw this.#named(e as Error, "write");
+    }
+  }
+
+  /** Reads into `into` from `at` on; how many bytes were read, 0 at the end of the file. */
+  readInto(into: u8[], at: usize): usize {
+    const handle = this.#open();
+    try {
+      return readSome(handle, into, at);
+    } catch (e) {
+      throw this.#named(e as Error, "read");
+    }
+  }
+
+  /** The file's size now. */
+  size(): i64 {
+    const handle = this.#open();
+    try {
+      return sizeOf(handle);
+    } catch (e) {
+      throw this.#named(e as Error, "stat");
+    }
+  }
+
+  /** Waits until what was written is on the disk. */
+  sync(): void {
+    const handle = this.#open();
+    try {
+      syncFile(handle);
+    } catch (e) {
+      throw this.#named(e as Error, "sync");
+    }
+  }
+
+  /** Closes the file; nothing the second time. */
+  close(): void {
+    const handle = this.#handle;
+    this.#handle = null;
+    if (handle != null) {
+      closeFile(handle);
+    }
+  }
+
+  #open(): usize {
+    const handle = this.#handle;
+    if (handle == null) {
+      throw new IoError("EBADF", `\`${this.#path}\` is closed`);
+    }
+    return handle;
+  }
+
+  /** `e` with the file's path in its message. */
+  #named(e: Error, what: string): IoError {
+    const code = e instanceof IoError ? e.code : "EIO";
+    return new IoError(code, `cannot ${what} \`${this.#path}\`: ${e.message}`);
+  }
+}
+
+/** Creates `path`, which must not exist, writes `bytes` to it, and (`sync`) waits for the disk. */
+export function writeNewFile(path: string, bytes: u8[], owner: bool, sync: bool): void {
+  const file = FileHandle.open(path, "new", owner);
+  try {
+    file.writeAll(bytes);
+    if (sync) {
+      file.sync();
+    }
+  } finally {
+    file.close();
+  }
+}

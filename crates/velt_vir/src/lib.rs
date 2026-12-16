@@ -105,7 +105,7 @@
 //! * `f$drop(state: ptr)`: sets the cancel bit and runs the poll function, whose cancel blocks
 //!   drop the pending child and every live value (never `finally` code, never the result).
 //! * `f(args…) -> ptr` with the ordinary calling convention: the promise *value*, i.e. the
-//!   initial state boxed with `velt_rt_fut_box` (for async closures: the closure's `code`). A
+//!   initial state boxed by the executor's `schedBox` (for async closures: the closure's `code`). A
 //!   throwing `f`'s value is wrapped so `+16` holds `T`; an `Err` there is an uncaught error.
 //!
 //! The state struct is `[result @0] tag: u32 @field 0, then the VIR locals that survive a
@@ -114,12 +114,12 @@
 //! fit). `await` of a direct call to a compiled async function embeds the child's state in
 //! the parent's (no allocation); other promises (rt leaf futures, join handles, boxed
 //! promises) are polled through their header (`f->poll(f, cx)`, inline). `spawn` of a direct
-//! call or an async closure literal copies its initial state into the task (`velt_rt_spawn`).
+//! call or an async closure literal copies its initial state into the task (`schedSpawn`).
 //! `await Promise.all([…])` of an array literal polls its children in place (done flags in the
-//! state); any other `Promise.all(ps)` wraps `velt_rt_all[_with_drop]` in a small compiled
+//! state); any other `Promise.all(ps)` wraps the executor's join (`schedAll`) in a small compiled
 //! future whose result is the `T[]`. Each call of an async closure clones its owned captures
 //! into the new state.
-//! `async main`: `velt_main` builds the state on its stack and calls `velt_rt_block_on`.
+//! `async main`: `velt_main` builds the state on its stack and calls `schedBlockOn`.
 //!
 //! # Source locations (`lower_with`)
 //! With a source map, every VIR statement and terminator records the location of the HIR
@@ -153,8 +153,8 @@ pub const ARRAY_APPEND_PREFIX: &str = "_Garray_append_";
 /// The most elements an array holds, and the most bytes its buffer holds: 2^52 - 1 (JS allows
 /// 2^32 - 1 elements; Velt goes further, rt_abi.md "Array length limit"). Generated code checks
 /// it where it chooses a length (`lower/array`), `velt_heap_realloc` where an array grows, and the
-/// runtime where it hands a Rust `Vec` over (`velt_rt` `bytes::MAX_ARRAY_LEN`), so `numrep` can
-/// rely on it: an index that runs to `len` inclusive stays below 2^53. Far beyond any memory:
+/// allocator, whose largest buffer is std's `MAX_ARRAY_BYTES` (std/lang/hooks/heap.velt), so
+/// `numrep` can rely on it: an index that runs to `len` inclusive stays below 2^53. Far beyond any memory:
 /// 2^52 bytes are 4 PiB.
 pub const MAX_ARRAY_LEN: u64 = (1 << 52) - 1;
 

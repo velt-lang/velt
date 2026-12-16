@@ -2,7 +2,7 @@
 //! owner-only (#3487, std/lang/hooks/sched_share_listed.velt `waiting`): the hub holds its waker
 //! without a reference too and it is listed, so its task is found parked for ever; it leaves the
 //! list when the shared promise does, or when its owner hands it over. Each program runs counted
-//! with the checking allocator (`VELT_RC_STATS=1`, `VELT_RT_DEBUG_ALLOC=1`) at 4 and 8 workers:
+//! with the checking allocator (`VELT_RC_STATS=1`, `VELT_DEBUG_ALLOC=1`) at 4 and 8 workers:
 //! exit 0, its output, and every block freed unless the test says otherwise. The programs pin
 //! tasks to workers 1 to 3, so not at one worker.
 
@@ -19,7 +19,7 @@ fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
 }
 
-/// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.
+/// `src` built in `dir`: the executable.
 fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -33,7 +33,6 @@ fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -69,10 +68,9 @@ fn check_at(name: &str, src: &str, want: &str, runs: usize, workers: &[&str], fr
         for i in 0..runs {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
                 .env_remove("VELT_RESCUE")
-                .env_remove("VELT_SCHEDULER")
                 .output()
                 .unwrap();
             let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");

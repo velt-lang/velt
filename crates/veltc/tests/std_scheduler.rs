@@ -1,5 +1,5 @@
-//! The executor in Velt (std/lang/hooks/sched.velt, #2649 step 3.1): a program compiled with
-//! `VELT_SCHEDULER=std` runs its root, its spawned tasks and `yieldNow` there, and the runtime's
+//! The executor in Velt (std/lang/hooks/sched.velt, #2649 step 3.1): a program
+//! runs its root, its spawned tasks and `yieldNow` there, and the runtime's
 //! leaves (channels) wake its tasks through their C
 //! waker. Each program is built, run with `VELT_THREADS=1`, and must print what Node prints, with
 //! the executor's code in its binary. A few programs run with more workers, or against a copy of
@@ -14,7 +14,7 @@ mod no_window;
 mod rc_stats;
 mod test_dir;
 
-/// `src` built with `VELT_SCHEDULER=std` and run, which must exit with `code`: its stdout, and
+/// `src` built and run, which must exit with `code`: its stdout, and
 /// its binary.
 fn build_and_run(dir: &Path, name: &str, src: &str, code: i32) -> (String, Vec<u8>) {
     let file = dir.join(format!("{name}.velt"));
@@ -29,7 +29,6 @@ fn build_and_run(dir: &Path, name: &str, src: &str, code: i32) -> (String, Vec<u
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -37,11 +36,7 @@ fn build_and_run(dir: &Path, name: &str, src: &str, code: i32) -> (String, Vec<u
         "{name}: {}",
         String::from_utf8_lossy(&o.stderr)
     );
-    let o = command(&exe)
-        .env("VELT_THREADS", "1")
-        .env_remove("VELT_SCHEDULER")
-        .output()
-        .unwrap();
+    let o = command(&exe).env("VELT_THREADS", "1").output().unwrap();
     assert_eq!(
         o.status.code(),
         Some(code),
@@ -68,7 +63,7 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Whether a `VELT_SCHEDULER=std` program builds here: the executor in Velt waits in an epoll,
+/// Whether a program builds here: the executor in Velt waits in an epoll,
 /// kqueue or (Windows) AFD reactor; other OSes have none.
 fn std_builds_here() -> bool {
     cfg!(any(unix, windows))
@@ -89,7 +84,7 @@ fn prints_exiting(name: &str, src: &str, want: &str, code: i32) {
 }
 
 /// [`prints`], then the std build run again with the debug runtime's block counters
-/// (`VELT_RT_DEBUG_ALLOC=1 VELT_RC_STATS=1`): every block allocated through the runtime must be
+/// (`VELT_DEBUG_ALLOC=1 VELT_RC_STATS=1`): every block allocated through the runtime must be
 /// freed by the end. The programs return objects from their tasks, which the counters see
 /// wherever the executor takes its task blocks from: a join handle never dropped keeps its
 /// task's result (an unclaimed one in the task's slot, a claimed one as the share the handle's
@@ -124,9 +119,8 @@ fn prints_freeing_all_runs(name: &str, src: &str, want: &str, runs: usize) {
         for run in 0..runs {
             let mut cmd = command(&exe);
             cmd.env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
-                .env_remove("VELT_SCHEDULER")
                 .env_remove("VELT_RESCUE");
             if let Some(r) = rescue {
                 cmd.env("VELT_RESCUE", r);
@@ -638,7 +632,6 @@ fn a_rejection_finishing_while_woken_keeps_the_woken_stack_whole() {
     for run in 0..20 {
         let mut child = command(&exe)
             .env("VELT_THREADS", "1")
-            .env_remove("VELT_SCHEDULER")
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
@@ -708,25 +701,25 @@ fn webassembly_runs_the_executor_in_velt() {
         "async function main() {\n  await yieldNow();\n  console.log(\"ok\");\n}\n",
     )
     .unwrap();
-    let ir = |std: bool, target: &str| {
-        let mut c = command(env!("CARGO_BIN_EXE_velt"));
-        c.args(["build", "main.velt", "--emit", "llvm", "--target", target])
+    let ir = |target: &str| {
+        let o = command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", "main.velt", "--emit", "llvm", "--target", target])
             .current_dir(dir.path())
-            .env_remove("VELT_SCHEDULER");
-        if std {
-            c.env("VELT_SCHEDULER", "std");
-        }
-        let o = c.output().unwrap();
+            .output()
+            .unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
-    assert!(ir(true, "wasm32-wasip1").contains("schedBlockOn"));
-    let js = ir(true, "wasm32-unknown-unknown");
+    assert!(ir("wasm32-wasip1").contains("schedBlockOn"));
+    // WASI's full triple, which codegen and the linker take, is WASI to the check and lowering
+    // too: it once demanded none of the executor's hooks and lowering stopped with an ICE.
+    assert!(ir("wasm32-unknown-wasip1").contains("schedBlockOn"));
+    let js = ir("wasm32-unknown-unknown");
     assert!(js.contains("schedHostMain") && !js.contains("schedBlockOn"));
-    assert!(ir(true, "aarch64-unknown-linux-gnu").contains("schedBlockOn"));
+    assert!(ir("aarch64-unknown-linux-gnu").contains("schedBlockOn"));
 }
 
-/// A program that imports nothing builds under `VELT_SCHEDULER=std` for each OS's reactor, debug
+/// A program that imports nothing builds for each OS's reactor, debug
 /// and release: sema demands std/lang/hooks/sched during the check, and every module it reaches
 /// for the target is served then, so none may subclass another module's class (the Linux
 /// reactor importing velt/ffi/c_string reached velt/encoding's errors and velt/io's `IoError`:
@@ -749,8 +742,7 @@ fn a_program_without_imports_builds_for_every_reactor() {
         for release in [false, true] {
             let mut c = command(env!("CARGO_BIN_EXE_velt"));
             c.args(["build", "main.velt", "--emit", "llvm", "--target", target])
-                .current_dir(dir.path())
-                .env("VELT_SCHEDULER", "std");
+                .current_dir(dir.path());
             if release {
                 c.arg("--release");
             }
@@ -825,7 +817,6 @@ fn a_long_poll_on_the_only_worker_starts_no_spare() {
         let o = command(&exe)
             .env("VELT_THREADS", "1")
             .env("VELT_RESCUE", "1")
-            .env_remove("VELT_SCHEDULER")
             .output()
             .unwrap();
         let out = String::from_utf8_lossy(&o.stdout).into_owned();

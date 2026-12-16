@@ -2,12 +2,12 @@
 //! `yieldNow()` as a value, `Promise.all`, `performance.now()`, `Date.now()`. Shared-state
 //! intrinsics are in sync.rs.
 //!
-//! `Promise.all(ps)` as a value hands the futures to `velt_rt_all` (`velt_rt_all_with_drop`
-//! with `T`'s drop glue when `T` needs dropping), which moves child `i`'s result to
+//! `Promise.all(ps)` as a value hands the futures to the executor's join (`schedAll`, with `T`'s
+//! drop glue when `T` needs dropping), which moves child `i`'s result to
 //! `results + i * size(T)`, and wraps it in a small compiled future whose result is the `T[]`
 //! over that buffer (`AllPoll`/`AllDrop`): the wrapper state is
 //! `{ result: T[] @0, inner: VeltFut* }`, boxed like any promise value. Promises that can
-//! reject go to `velt_rt_all_or_reject` instead, which settles at the first rejection
+//! reject go to its rejecting form (`reject` set) instead, which settles at the first rejection
 //! (all_settle.rs). `await Promise.all([…])` of an array literal of promises that cannot reject
 //! is compiled inline instead (all.rs).
 
@@ -16,6 +16,7 @@ use velt_sema::hir::{self, Intrinsic, TyId, TyKind};
 use velt_common::std_hooks::Construct;
 
 use crate::lower::hook_calls as hooks;
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, ice, unit, Cx, FnLower, Glue, Work};
@@ -90,9 +91,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let v = self.expr(ms);
                 let from = self.vty(ms.ty);
                 let v = self.cast_to(v, from, Ty::I64);
-                self.rt_value(Rt::Sleep, vec![v], ty)
+                self.job_value(Job::Sleep, vec![v], ty)
             }
-            (I::YieldNow, []) => self.rt_value(Rt::YieldNowFut, vec![], ty),
+            (I::YieldNow, []) => self.job_value(Job::YieldNowFut, vec![], ty),
             (I::PromiseAll, [ps]) => self.promise_all(ps, ty),
             (I::PromiseRace, [ps]) => self.promise_race(ps, ty, false),
             (I::PromiseAny, [ps]) => self.promise_race(ps, ty, true),
@@ -105,10 +106,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
     }
 
-    /// Call an rt function returning a scalar; the result is an owned value of type `ty`.
-    pub(super) fn rt_value(&mut self, r: Rt, args: Vec<Operand>, ty: TyId) -> Operand {
-        let d = self.temp(r.sig().2);
-        self.call_rt(r, args, Some(Place::local(d)));
+    /// The executor's job `r`, whose result is a scalar: an owned value of type `ty`.
+    pub(super) fn job_value(&mut self, r: Job, args: Vec<Operand>, ty: TyId) -> Operand {
+        let d = self.temp(r.ret());
+        self.sched_job(r, args, Some(Place::local(d)));
         let ty = self.sub(ty);
         self.owned_result(Some(d), ty)
     }
@@ -130,10 +131,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cint(size as i128, Ty::U64),
             cint(align as i128, Ty::U64),
         ];
-        self.rt_value(Rt::FutBox, args, ty)
+        self.job_value(Job::FutBox, args, ty)
     }
 
-    /// The join of `Promise.all(ps)` (`velt_rt_all*`) in its wrapper state, a local of the
+    /// The join of `Promise.all(ps)` (`schedAll`) in its wrapper state, a local of the
     /// aggregate `all_state_agg(slot)` that `Work::AllPoll(slot)` polls and `Work::AllDrop(slot)`
     /// drops, and `slot`, what each child leaves in its slot (`Result<T, E>` when it can reject;
     /// `None` when evaluating `ps` diverges).
@@ -159,18 +160,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Some(d) => {
                 args.push(d);
                 if can_reject {
-                    Rt::AllOrReject
+                    Job::AllOrReject
                 } else {
-                    Rt::AllWithDrop
+                    Job::AllWithDrop
                 }
             }
             None if can_reject => {
                 args.push(cint(0, Ty::Ptr));
-                Rt::AllOrReject
+                Job::AllOrReject
             }
-            None => Rt::All,
+            None => Job::All,
         };
-        self.call_rt(rt, args, Some(Place::local(inner)));
+        self.sched_job(rt, args, Some(Place::local(inner)));
         // The runtime owns the futures now; only the pointer array is ours to free.
         self.free_buffer(&ap, pel);
         let inner = Operand::Copy(Place::local(inner));
@@ -207,9 +208,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         Some(arr)
     }
 
-    /// `Promise.race(ps)`: `velt_rt_race` takes the futures and moves the winner's result slot
-    /// (`Result<T, E>` when they can reject: awaiting the race rethrows) into its own; only the
-    /// pointer array is freed here. `first_ok` (`Promise.any`): `velt_rt_race_ok`, which skips
+    /// `Promise.race(ps)`: the executor's race (`schedRace`) takes the futures and moves the
+    /// winner's result slot (`Result<T, E>` when they can reject: awaiting the race rethrows) into
+    /// its own; only the pointer array is freed here. `first_ok` (`Promise.any`): the race skips
     /// rejections while other promises are running.
     fn promise_race(&mut self, ps: &hir::Expr, ty: TyId, first_ok: bool) -> Operand {
         let aty = self.sub(ps.ty);
@@ -231,17 +232,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 .result_drop_fn(elem)
                 .unwrap_or_else(|| cint(0, Ty::Ptr));
             let args = vec![futs, n, size, drop];
-            self.call_rt(Rt::RaceOk, args, Some(Place::local(d)));
+            self.sched_job(Job::RaceOk, args, Some(Place::local(d)));
         } else {
             let mut args = vec![futs, n, size];
-            // The executor in Velt's race drops the winner it holds when it is dropped in its
-            // reaction step (sched_race.velt `raceDrop`, #4229); the runtime's takes no drop.
-            if self.std_sched() {
-                if let Some(drop) = self.result_drop_fn(elem) {
-                    args.push(drop);
-                }
+            // The race drops the winner it holds when it is dropped in its reaction step
+            // (sched_race.velt `raceDrop`, #4229).
+            if let Some(drop) = self.result_drop_fn(elem) {
+                args.push(drop);
             }
-            self.call_rt(Rt::Race, args, Some(Place::local(d)));
+            self.sched_job(Job::Race, args, Some(Place::local(d)));
         }
         self.free_buffer(&ap, pel);
         let ty = self.sub(ty);
@@ -258,7 +257,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let drop = self
             .result_drop_fn(slot)
             .unwrap_or_else(|| cint(0, Ty::Ptr));
-        self.call_rt(Rt::FutsHandled, vec![futs, n, drop], None);
+        self.sched_job(Job::FutsHandled, vec![futs, n, drop], None);
     }
 
     /// Address of a `(slot: ptr)` function dropping a `T` in place, if `T` needs dropping (the
@@ -340,7 +339,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// `(state)` of the `Promise.all` wrapper: cancel the children and free the result buffer
-    /// (the runtime drops the results that already arrived, via `velt_rt_all_with_drop`).
+    /// (the join drops the results that already arrived, with the drop glue `schedAll` got).
     pub(in crate::lower) fn build_all_drop(cx: &'c mut Cx<'h>, elem: TyId) -> Function {
         if matches!(cx.kind(elem), TyKind::Result(..)) {
             return Self::build_settle_drop(cx, elem);

@@ -25,7 +25,6 @@ fn graph() -> Graph {
         krate("velt_fmt", &["velt_syntax"]),
         krate("velt_lsp", &["velt_sema", "velt_fmt"]),
         krate("velt_toolchain", &["velt_syntax"]),
-        krate("velt_launcher", &["velt_toolchain"]),
         krate("vpm", &["velt_fmt", "velt_toolchain"]),
         krate("velt_support", &[]),
         krate("veltc", &["velt_sema", "velt_lsp", "vpm"]),
@@ -72,9 +71,7 @@ fn the_header_check_runs_only_when_a_change_touches_what_it_checks() {
         "crates/veltc/tests/zig_env/mod.rs",
         "crates/velt_toolchain/src/zig.rs",
         "crates/vpm/src/native/c_build.rs",
-        "crates/vpm/src/install/c_sources.rs",
         "crates/vpm/src/manifest/read/native.rs",
-        "crates/vpm/src/install/allow_native.rs",
         "crates/vpm/src/manifest/allow_native.rs",
         "std/ffi/out.velt",
         ".github/actions/zig/action.yml",
@@ -197,26 +194,36 @@ fn a_tooling_crate_runs_veltc_unit_tests_and_its_binaries_only() {
         panic!("{:?}", fmt.veltc);
     };
     assert!(
-        binaries.contains("templates") && binaries.contains("cli_package"),
+        binaries.contains("packages") && binaries.contains("package_builds"),
         "{binaries:?}"
     );
 }
 
 #[test]
 fn the_toolchain_crate_runs_with_vpm_on_every_os() {
-    let p = plan(&["crates/velt_toolchain/src/release.rs"]);
-    assert_eq!(p.packages, set(&["velt_launcher", "velt_toolchain", "vpm"]));
+    let p = plan(&["crates/velt_toolchain/src/cli.rs"]);
+    assert_eq!(p.packages, set(&["velt_toolchain", "vpm"]));
     let Veltc::Some(binaries) = &p.veltc else {
         panic!("{:?}", p.veltc)
     };
-    assert!(binaries.contains("cli_package") && binaries.contains("install_layout"));
-    // It unpacks files and renames directories, which differ by OS.
+    assert!(binaries.contains("package_builds") && binaries.contains("install_layout"));
+    // It runs processes, which differ by OS.
     assert!(p.other_os.is_some());
-    // The launcher depends on it but has no veltc tests of its own.
-    let launcher = plan(&["crates/velt_launcher/src/select.rs"]);
-    assert_eq!(launcher.veltc, Veltc::Some(set(&[])));
-    assert_eq!(launcher.goldens, Goldens::None);
-    assert!(launcher.other_os.is_some(), "exec and Ctrl-C differ by OS");
+    // `velt`, its package manager and the launcher are packages, with tests of their own.
+    for path in [
+        "packages/velt-cli/src/main.velt",
+        "packages/velt-launcher/src/select.velt",
+        "packages/vpm/src/install/install.velt",
+    ] {
+        let p = plan(&[path]);
+        let Veltc::Some(binaries) = &p.veltc else {
+            panic!("{:?}", p.veltc)
+        };
+        assert!(binaries.contains("packages"), "{path}");
+        assert_eq!(p.goldens, Goldens::None, "{path}");
+        assert!(p.other_os.is_some(), "exec and Ctrl-C differ by OS");
+        assert!(p.macos.is_some(), "{path}");
+    }
 }
 
 #[test]
@@ -229,7 +236,7 @@ fn the_formatter_reaches_its_dependents_and_the_velt_format_check() {
     let Veltc::Some(binaries) = &p.veltc else {
         panic!("{:?}", p.veltc)
     };
-    assert!(binaries.contains("templates") && binaries.contains("registry_cli"));
+    assert!(binaries.contains("packages") && binaries.contains("package_builds"));
 }
 
 /// A change in packages/ runs `velt test` in the packages, the registry flow of packages/sqlite,
@@ -267,7 +274,6 @@ fn a_changed_http_server_runs_what_depends_on_it() {
         "bench_programs",
         "docs",
         "reload",
-        "templates",
     ] {
         assert!(binaries.contains(b), "{b}: {binaries:?}");
     }
@@ -562,7 +568,7 @@ fn crates_reading_other_crates_sources_run_with_them() {
 fn example_apps_run_their_velt_tests() {
     // An app's tests or sources: its tests (`velt test`) and its goldens (`demo.velt`).
     let p = plan(&["examples/apps/chat/tests/room.test.velt"]);
-    assert_eq!(p.veltc, Veltc::Some(set(&["templates", "example_apps"])));
+    assert_eq!(p.veltc, Veltc::Some(set(&["packages", "example_apps"])));
     assert_eq!(p.goldens, Goldens::Matching(set(&["examples/apps/"])));
     assert!(p.filterset().unwrap().contains("binary(example_apps)"));
     // The compiler, the runtime and the standard library run every `veltc` test binary,
@@ -724,8 +730,10 @@ fn the_c_bundles_are_built_before_the_goldens_that_link_them() {
         plan(&["examples/apps/todo-api/demo_sqlite.velt"]),
     ] {
         let builds = crate::zig::bundle_builds(root, &plan);
-        assert_eq!(builds.len(), crate::zig::PACKAGES.len());
-        for ((_, build), p) in builds.iter().zip(crate::zig::PACKAGES) {
+        // Those that build on this host (packages/gui's only on Linux).
+        let bundled = crate::zig::bundled_on(std::env::consts::OS);
+        assert_eq!(builds.len(), bundled.len());
+        for ((_, build), p) in builds.iter().zip(&bundled) {
             assert_eq!(build.get_program(), velt.as_os_str());
             let args: Vec<_> = build.get_args().collect();
             assert_eq!(args, ["native", "build"]);
@@ -766,11 +774,4 @@ fn skipping_the_webassembly_goldens_leaves_them_out_of_the_tests_only() {
         .filterset()
         .unwrap()
         .contains("- binary_id(veltc::wasm_goldens)"));
-}
-
-/// std's TLS trust anchors are compared with velt_http's by velt_http's tests.
-#[test]
-fn the_tls_roots_table_runs_velt_http_s_tests() {
-    let p = plan(&["std/net/tls/x509/roots_table.velt"]);
-    assert!(p.packages.contains("velt_http"), "{:?}", p.packages);
 }

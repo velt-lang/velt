@@ -1,0 +1,80 @@
+// vpm (internal): the CRCs of an `.xz` block, fed piece by piece, eight bytes at a time.
+
+/** The polynomials, bit-reversed. */
+export const CRC32: u64 = 0xedb8_8320;
+export const CRC64: u64 = 0xc96c_5795_d787_0f42;
+
+/** Eight tables of 256: the CRC of a byte followed by 0 to 7 zero bytes. */
+function makeTables(polynomial: u64): u64[] {
+  const t: u64[] = [];
+  for (let n: u64 = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) == 1 ? (c >> 1) ^ polynomial : c >> 1;
+    }
+    t.push(c);
+  }
+  for (let i: usize = 256; i < 2048; i++) {
+    const before = t[i - 256];
+    t.push((before >> 8) ^ t[(before & 255) as usize]);
+  }
+  return t;
+}
+
+/** A CRC of 32 or 64 bits (`bytes` 4 or 8), reflected, starting from all ones and inverted at the end. */
+export class Crc {
+  #t: u64[];
+  #ones: u64;
+  #c: u64;
+  #bytes: i32;
+
+  constructor(polynomial: u64, bytes: i32) {
+    this.#t = makeTables(polynomial);
+    this.#ones = bytes == 8 ? 0xffff_ffff_ffff_ffff : 0xffff_ffff;
+    this.#c = this.#ones;
+    this.#bytes = bytes;
+  }
+
+  /** Adds `data`. */
+  update(data: u8[]): void {
+    const t = this.#t;
+    const n = data.length;
+    let c = this.#c;
+    let i: usize = 0;
+    for (; i + 8 <= n; i += 8) {
+      c ^=
+        (data[i] as u64) |
+        ((data[i + 1] as u64) << 8) |
+        ((data[i + 2] as u64) << 16) |
+        ((data[i + 3] as u64) << 24) |
+        ((data[i + 4] as u64) << 32) |
+        ((data[i + 5] as u64) << 40) |
+        ((data[i + 6] as u64) << 48) |
+        ((data[i + 7] as u64) << 56);
+      c =
+        t[(1792 + (c & 255)) as usize] ^
+        t[(1536 + ((c >> 8) & 255)) as usize] ^
+        t[(1280 + ((c >> 16) & 255)) as usize] ^
+        t[(1024 + ((c >> 24) & 255)) as usize] ^
+        t[(768 + ((c >> 32) & 255)) as usize] ^
+        t[(512 + ((c >> 40) & 255)) as usize] ^
+        t[(256 + ((c >> 48) & 255)) as usize] ^
+        t[(c >> 56) as usize];
+    }
+    for (; i < n; i++) {
+      c = (c >> 8) ^ t[((c ^ (data[i] as u64)) & 255) as usize];
+    }
+    this.#c = c;
+  }
+
+  /** The CRC of everything added, as `.xz` stores it (little-endian); the next one starts anew. */
+  finish(): u8[] {
+    const value = this.#c ^ this.#ones;
+    this.#c = this.#ones;
+    const out: u8[] = [];
+    for (let i: i32 = 0; i < this.#bytes; i++) {
+      out.push(((value >> (8 * (i as u64))) & 255) as u8);
+    }
+    return out;
+  }
+}

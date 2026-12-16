@@ -1,0 +1,89 @@
+// velt-cli (internal): the compiler, `veltc`, which is beside `velt` in a toolchain's `bin/`.
+
+import { platform } from "velt/os";
+import { basename, dirname, join } from "velt/path";
+import { execSync, spawn } from "velt/process/child";
+import { fromHost, isFile, VpmError } from "vpm";
+import { AlreadySaid } from "./already_said";
+import { ownPath } from "./own_path";
+
+/** Names another compiler to run (a checkout's, whose file isn't called `veltc`). */
+export const COMPILER_VAR: string = "VELT_COMPILER";
+
+/** What `veltc toolchain-info` prints. */
+export type ToolchainInfo = {
+  version: string;
+  /** The release this toolchain was built for (`v0.6.0`), or "" for any other commit. */
+  releaseTag: string;
+  /** The machine's target triple. */
+  host: string;
+};
+
+/** The compiler's path. */
+export function compilerPath(): string throws VpmError {
+  const named = process.env[COMPILER_VAR] ?? "";
+  if (named != "") {
+    return fromHost(named);
+  }
+  const self = ownPath();
+  const path = join(dirname(self), platform() == "win32" ? "veltc.exe" : "veltc");
+  if (!isFile(path)) {
+    throw new VpmError(
+      `the compiler is not beside \`${basename(self)}\`: ${path} is missing (reinstall this toolchain, or set $${COMPILER_VAR})`,
+    );
+  }
+  return path;
+}
+
+const known: ToolchainInfo[] = [];
+
+/** This toolchain's version and machine. The compiler is asked once. */
+export function toolchainInfo(): ToolchainInfo throws VpmError {
+  if (known.length > 0) {
+    return known[0];
+  }
+  const path = compilerPath();
+  const ran = runCompiler(path, ["toolchain-info"]);
+  let info: ToolchainInfo;
+  try {
+    info = JSON.parse<ToolchainInfo>(ran);
+  } catch (e) {
+    throw new VpmError(
+      `\`${path}\` is not this velt's compiler: it does not say its version (reinstall this toolchain)`,
+    );
+  }
+  known.push(info);
+  return info;
+}
+
+/** What `veltc <args>` prints on stdout. */
+export function compilerAnswer(args: string[]): string throws VpmError {
+  return runCompiler(compilerPath(), args);
+}
+
+function runCompiler(path: string, args: string[]): string throws VpmError {
+  try {
+    return execSync(path, args).stdout;
+  } catch (e) {
+    throw new VpmError(`cannot run \`${path}\`: ${(e as Error).message}`);
+  }
+}
+
+/**
+ * Runs `veltc <args>` in `dir` with this process's terminal, and waits for it. Throws unless it
+ * succeeds; it has said why by then.
+ */
+export async function compilerDoes(args: string[], dir: string): Promise<void> throws VpmError {
+  const path = compilerPath();
+  let ok = false;
+  try {
+    const child = spawn(path, args, { cwd: dir });
+    ok = (await child.wait()) == 0;
+    child.close();
+  } catch (e) {
+    throw new VpmError(`cannot run \`${path}\`: ${(e as Error).message}`);
+  }
+  if (!ok) {
+    throw new AlreadySaid(`\`velt ${args.join(" ")}\` failed`);
+  }
+}

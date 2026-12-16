@@ -3,7 +3,7 @@
 //! task it is passed to awaits or drops it, maybe on another worker while the first task finishes
 //! it. The finish and the await meet only in the node's flags and awaiter word, which must be
 //! claimed atomically, or the awaiting task is never woken. Each program runs several times at 2
-//! workers with the checking allocator and the block count (`VELT_RT_DEBUG_ALLOC=1`,
+//! workers with the checking allocator and the block count (`VELT_DEBUG_ALLOC=1`,
 //! `VELT_RC_STATS=1`): the result printed, every block freed.
 
 use std::path::{Path, PathBuf};
@@ -36,7 +36,7 @@ fn the_turns_work_white_box_tests_pass() {
     );
 }
 
-/// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.
+/// `src` built in `dir`: the executable.
 fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -50,7 +50,6 @@ fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
-        .env("VELT_SCHEDULER", "std")
         .output()
         .unwrap();
     assert!(
@@ -66,10 +65,9 @@ fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
 fn run(exe: &Path, threads: &str) -> (i32, String, String) {
     let o = command(exe)
         .env("VELT_THREADS", threads)
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env_remove("VELT_RESCUE")
-        .env_remove("VELT_SCHEDULER")
         .output()
         .unwrap();
     (

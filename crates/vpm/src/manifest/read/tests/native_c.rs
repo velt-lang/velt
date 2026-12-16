@@ -258,7 +258,7 @@ fn c_sources_are_decoded() {
     ));
     // `targets` with `sources` is what they publish.
     assert!(m.has_bundles() && m.has_native_code());
-    assert_eq!(m.bundle_targets(), ["aarch64-apple-darwin"]);
+    assert_eq!(m.c_targets, ["aarch64-apple-darwin"]);
     let lib = &m.c_libraries.as_ref().unwrap()["tiny"];
     assert_eq!(lib.sources, ["native/a.c", "native/sub/b.c"]);
     assert_eq!(
@@ -303,7 +303,7 @@ fn c_sources_that_are_not_are_errors() {
     ));
     assert_eq!(
         message,
-        "`native/a.cc` is not a C file: `sources` builds `.c` files for now"
+        "`native/a.cc` is not a C file: `sources` builds `.c` files for now (and `.m` under `platforms.darwin`)"
     );
     let (message, _) = error(&with("native: { c: { x: { sources: [] } } }"));
     assert_eq!(message, "`sources` is empty; remove the field instead");
@@ -432,11 +432,73 @@ fn c_crates_that_are_not_are_errors() {
         message.contains("has `defines` but no `sources`"),
         "{message}"
     );
+    // `platforms` add to C sources; a crate's library has none.
+    let (message, _) = error(&with(
+        "native: { c: { x: { crate: \"native/md\", platforms: { linux: { links: [\"X11\"] } } } } }",
+    ));
+    assert!(
+        message.contains("has `platforms` but no `sources`"),
+        "{message}"
+    );
     let (message, _) = error(&with(
         "native: { targets: [\"x86_64-unknown-linux-gnu\"], c: { x: { unchecked: true } } }",
     ));
     assert!(
         message.contains("no library here has `sources` or `crate`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn c_includes_are_decoded_and_written_back() {
+    let m = read(&with(
+        "native: { c: { g: { sources: [\"native/g/src/a.c\"], includes: [\"native/g/include\", \"native/x11\"] } } }",
+    ));
+    let lib = &m.c_libraries.as_ref().unwrap()["g"];
+    assert_eq!(lib.includes, ["native/g/include", "native/x11"]);
+    let again = Manifest::parse(&m.to_velt()).unwrap();
+    assert_eq!(again.c_libraries, m.c_libraries);
+    assert_eq!(m.to_json()["native"]["c"]["g"]["includes"][1], "native/x11");
+    // With headers alone, for the header check.
+    let m = read(&with(
+        "native: { c: { h: { headers: [\"native/h.h\"], includes: [\"native/inc\"] } } }",
+    ));
+    assert_eq!(
+        m.c_libraries.as_ref().unwrap()["h"].includes,
+        ["native/inc"]
+    );
+}
+
+#[test]
+fn c_includes_outside_native_are_errors() {
+    for bad in [
+        "native",
+        "include",
+        "/native/inc",
+        "native/../inc",
+        "native/./inc",
+        "native//inc",
+        "native/inc/",
+        "native\\inc",
+        "C:/native/inc",
+    ] {
+        let (message, _) = error(&with(&format!(
+            "native: {{ c: {{ x: {{ sources: [\"native/a.c\"], includes: [{bad:?}] }} }} }}"
+        )));
+        assert!(
+            message.contains("is not an include directory of the package"),
+            "{bad}: {message}"
+        );
+    }
+    let (message, _) = error(&with(
+        "native: { c: { x: { sources: [\"native/a.c\"], includes: \"native/inc\" } } }",
+    ));
+    assert_eq!(message, "`includes` must be an array, not a string");
+    let (message, _) = error(&with(
+        "native: { c: { x: { system: { default: \"x\" }, includes: [\"native/inc\"] } } }",
+    ));
+    assert!(
+        message.contains("has `includes` but no `sources` or `headers`"),
         "{message}"
     );
 }
