@@ -3,7 +3,7 @@
 // element holds: a write through it (`=`, `+=`, `++`), a call that writes its parameter, and
 // a cast returned from a function (also as `A | null`, `A | null | undefined`) reach that one
 // object, not a copy of its fields (#5039). Elements, parameters, fields and arrays of three
-// member types.
+// member types. Without a cast too: an object passed as a union and returned is the object.
 
 type A = { a: number };
 type B = { b: string };
@@ -74,6 +74,19 @@ function returned(): void {
   console.log(k.n, asKOrNull(null), asKOrNothing(null));
 }
 
+function through(u: K | string): K | string {
+  return u;
+}
+
+function noCast(): void {
+  const k: K = { k: "a", n: 1 };
+  const r = through(k);
+  if (typeof r !== "string") r.n++;
+  const q = through(k) as K;
+  q.n += 10;
+  console.log(k.n);
+}
+
 async function later(p: (A | string)[]): Promise<number> {
   (p[0] as A).a = 70;
   bump(p[0] as A);
@@ -84,4 +97,5 @@ elements();
 three();
 fields();
 returned();
+noCast();
 later([{ a: 0 }]).then((n) => console.log("async", n));

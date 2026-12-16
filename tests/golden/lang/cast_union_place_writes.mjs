@@ -62,6 +62,19 @@ function returned() {
   console.log(k.n, asKOrNull(null), asKOrNothing(null));
 }
 
+function through(u) {
+  return u;
+}
+
+function noCast() {
+  const k = { k: "a", n: 1 };
+  const r = through(k);
+  if (typeof r !== "string") r.n++;
+  const q = through(k);
+  q.n += 10;
+  console.log(k.n);
+}
+
 async function later(p) {
   p[0].a = 70;
   bump(p[0]);
@@ -72,4 +85,5 @@ elements();
 three();
 fields();
 returned();
+noCast();
 later([{ a: 0 }]).then((n) => console.log("async", n));
