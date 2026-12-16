@@ -208,6 +208,7 @@ mod rt;
 mod rw_calls;
 mod same;
 mod sequence;
+mod set_identity;
 mod shape;
 mod share;
 mod simd;

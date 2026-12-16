@@ -25,3 +25,17 @@ function same(maybe: Two | null, other: Two | null): boolean {
   return maybe === other;
 }
 console.log(same(a, null));
+// Searches and keys compare as `===` does.
+console.log([a].includes(b), [a].indexOf(b), [a].lastIndexOf(b));
+const s = new Set<Two>([a, b]);
+const m = new Map<Two, number>([[a, 1]]);
+const inferred = new Set([a, b]);
+const weak = new WeakMap<Two, number>();
+// A `case` compares as `===` does.
+switch (a) {
+  case b:
+    console.log("b");
+    break;
+  default:
+    console.log("default");
+}

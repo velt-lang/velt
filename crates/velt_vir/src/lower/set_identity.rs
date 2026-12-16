@@ -1,0 +1,48 @@
+//! `===`, `Object.is`, `includes` and `Map` / `Set` keys (`Intrinsic::Same`, `SameValue`,
+//! `IncludesEq`, `KeyEq`) in a generic function instantiated at an overload set's type (sema's
+//! `typeof_generic.rs`: an object of one field `#0`, `#1`, … per call signature, made from the
+//! function at each conversion). Sema refuses the comparison where it sees the set's type
+//! (`overload_sets.rs`); in a generic body it sees a type parameter, so the instantiation is
+//! refused here: the set objects would compare where JavaScript compares the function.
+
+use velt_common::{Diagnostic, Span};
+use velt_sema::hir::{self, TyId, TyKind};
+
+use super::any_cast_lacks::same_error;
+use super::FnLower;
+
+impl FnLower<'_, '_> {
+    /// An identity comparison of operands of type `ty` as written at `span`: an instance
+    /// error when `ty` is a type parameter's and this instantiation makes it a set.
+    pub(super) fn check_set_identity(&mut self, ty: TyId, span: Span) {
+        let at = self.sub(ty);
+        if at == ty || !self.is_overload_set(at) {
+            return;
+        }
+        let shown = self.any_target_name(at);
+        let d = Diagnostic::error(format!("cannot compare a `{shown}` by identity"), span);
+        let d = self.at_instance(d, &shown, span)
+            .with_note("at this instantiation the values are of a type of several call signatures, an object Velt makes from the function, not the function itself, so comparing them would differ from JavaScript");
+        // One error per call that made the instance: std's generic code may compare at several
+        // places (`includes` of a `T`), each with the same labels.
+        let site = |o: &Diagnostic| o.labels.get(1).map(|l| l.span);
+        let seen = (self.cx.instance_errors.iter())
+            .any(|o| o.message == d.message && d.labels.len() > 1 && site(o) == site(&d));
+        if !seen && !same_error(&self.cx.instance_errors, &d) {
+            self.cx.instance_errors.push(d);
+        }
+    }
+
+    /// Is `t` an overload set's object type: anonymous, with fields `#0`, `#1`, …?
+    fn is_overload_set(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return false;
+        };
+        let hir::Def::Adt(a) = self.cx.hir.def(d) else {
+            return false;
+        };
+        a.kind == hir::AdtKind::Anon
+            && !a.fields.is_empty()
+            && (a.fields.iter().enumerate()).all(|(k, f)| f.name == format!("#{k}"))
+    }
+}

@@ -12,7 +12,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
-use crate::hir::{self, TyId};
+use crate::hir::{self, TyId, TyKind};
 use crate::overloads::sig_name;
 use crate::typeof_generic::set_field;
 
@@ -213,26 +213,69 @@ impl FnCx<'_, '_> {
     /// where JavaScript compares the function itself.
     /// An object holding a set is itself, so only the operand's own type counts: a set, or a
     /// union (`T | null` included) with a set member.
-    pub(super) fn reject_set_identity(&mut self, l: &hir::Expr, r: &hir::Expr) -> bool {
-        let is_set = |s: &mut Self, t: TyId| {
-            let t = s.cx.ty.core(t).unwrap_or(t);
-            let members = match s.cx.ty.opt_payload(t) {
-                Some(p) => vec![p],
-                None => s.cx.union_members(t).unwrap_or_default(),
-            };
-            s.cx.is_overload_set(t) || members.into_iter().any(|m| s.cx.is_overload_set(m))
-        };
-        let Some(h) = [l, r].into_iter().find(|h| is_set(self, h.ty)) else {
+    pub(crate) fn reject_set_identity(&mut self, l: &hir::Expr, r: &hir::Expr) -> bool {
+        let Some(h) = [l, r].into_iter().find(|h| self.holds_set(h.ty)) else {
             return false;
         };
         let shown = self.cx.display(h.ty);
-        self.cx.error(
-            velt_common::Diagnostic::error(
-                format!("cannot compare a `{shown}` by identity"),
-                h.span,
-            )
-            .with_note(SET_NOTE),
-        );
+        self.set_identity_error(format!("cannot compare a `{shown}` by identity"), h.span);
+        true
+    }
+
+    /// Is `t` an overload set's type, or a union (`T | null` included) with one as a member?
+    fn holds_set(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        let members = match self.cx.ty.opt_payload(t) {
+            Some(p) => vec![p],
+            None => self.cx.union_members(t).unwrap_or_default(),
+        };
+        self.cx.is_overload_set(t) || members.into_iter().any(|m| self.cx.is_overload_set(m))
+    }
+
+    fn set_identity_error(&mut self, message: String, span: Span) {
+        let d = velt_common::Diagnostic::error(message, span).with_note(SET_NOTE);
+        self.cx.error(d);
+    }
+
+    /// `xs.includes(v)`, `indexOf`, `lastIndexOf` on an array whose elements hold an overload
+    /// set: they compare the elements by identity, as `===` does (`reject_set_identity`), so
+    /// they are refused (`true`).
+    pub(super) fn reject_set_search(&mut self, recv: TyId, method: &str, span: Span) -> bool {
+        if !matches!(method, "includes" | "indexOf" | "lastIndexOf") {
+            return false;
+        }
+        let Some(elem) = self.cx.ty.array_elem(recv) else {
+            return false;
+        };
+        if !self.holds_set(elem) {
+            return false;
+        }
+        let shown = self.cx.display(elem);
+        let message =
+            format!("cannot search for a `{shown}` with `{method}`: it compares by identity");
+        self.set_identity_error(message, span);
+        true
+    }
+
+    /// `new Set<T>()`, `new Map<K, V>()` (and their weak forms) whose keys hold an overload set:
+    /// keys are compared by identity, as `===` does (`reject_set_identity`), so they are refused
+    /// (`true`).
+    pub(super) fn reject_set_keys(&mut self, made: TyId, span: Span) -> bool {
+        let TyKind::Adt(d, args) = self.cx.ty.kind(made).clone() else {
+            return false;
+        };
+        let keyed = ["Set", "Map", "WeakSet", "WeakMap"]
+            .into_iter()
+            .find(|n| self.cx.prelude_adt(n) == Some(d));
+        let (Some(name), Some(&key)) = (keyed, args.first()) else {
+            return false;
+        };
+        if !self.holds_set(key) {
+            return false;
+        }
+        let shown = self.cx.display(key);
+        let message = format!("cannot use a `{shown}` as a `{name}` key: keys compare by identity");
+        self.set_identity_error(message, span);
         true
     }
 }
