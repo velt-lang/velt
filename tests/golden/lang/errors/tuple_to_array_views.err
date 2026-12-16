@@ -28,6 +28,7 @@ tuple_to_array_views.velt:132:61: error: using `more` (the tuple `[readonly (Jso
 tuple_to_array_views.velt:133:7: error: using `loud` (the tuple `[Loud, Json]`) as `readonly (boolean | string | f64 | readonly (Json)[] | Loud | Record<string, Json> | null)[]` is not supported yet with elements that fit two members of the union
 tuple_to_array_views.velt:137:47: error: using `crates` (the tuple `[Crate, string]`) as `readonly (string | Box<f64>)[]` is not supported yet with elements of a subclass of a generic class
 tuple_to_array_views.velt:139:36: error: using `boxes` (the tuple `[Crate, Crate]`) as `readonly Box<f64>[]` is not supported yet with elements of a subclass of a generic class
+tuple_to_array_views.velt:143:80: error: using `nested` (the tuple `[[f64, string], Record<string, f64>]`) as `readonly (readonly (string | f64)[] | Record<string, f64>)[]` is not supported yet with a tuple inside it where a union is expected
   = note: copy it: `[...size]`
   = note: copy it: `[...only]`
   = note: copy it: `[...gap]`

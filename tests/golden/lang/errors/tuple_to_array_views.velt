@@ -137,3 +137,7 @@ const crates: [Crate, string] = [new Crate(1), "s"];
 const g1: readonly (Box<number> | string)[] = crates;
 const boxes: [Crate, Crate] = [new Crate(1), new Crate(2)];
 const g2: readonly Box<number>[] = boxes;
+
+// A tuple inside, which a record member never takes: the union is the reason.
+const nested: [[number, string], Record<string, number>] = [[1, "t"], { n: 1 }];
+const n1: readonly (readonly (number | string)[] | Record<string, number>)[] = nested;

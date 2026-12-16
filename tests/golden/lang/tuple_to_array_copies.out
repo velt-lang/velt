@@ -25,3 +25,5 @@ mew shape 1
 f 5 0
 3 b
 shape g {"k":1}
+b! 1
+0 1 true

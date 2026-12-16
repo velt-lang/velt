@@ -168,3 +168,9 @@ console.log((fills[0] as Box<number>).value, fills[1]);
 const keyed: [Shape, Make, Json] = [new Circle(), () => "g", { k: 1 }];
 const keys: readonly (Shape | Make | Json)[] = keyed;
 console.log((keys[0] as Shape).name, (keys[1] as Make)(), JSON.stringify(keys[2] as Json));
+// A string literal as `string`, next to a record, which takes no string.
+const label: ["a" | "b", Record<string, number>] = ["a", { n: 1 }];
+const labels: readonly (string | Record<string, number>)[] = label;
+label[0] = "b";
+console.log((labels[0] as string) + "!", (labels[1] as Record<string, number>).n);
+console.log(labels.indexOf("b"), labels.indexOf(label[1]), labels[1] === label[1]);
