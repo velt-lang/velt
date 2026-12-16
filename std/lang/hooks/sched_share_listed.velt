@@ -208,6 +208,8 @@ function handedWaiting(task: usize, h: usize, at: usize, w: usize, fl: u32): voi
   m.st(at + 8, w | UNCOUNTED);
   // Not the last: its owner's and its task's are left.
   m.dec(w + nd.N_REFS);
+  // The other task may wait on it already, its waker stored before the decrement: given back now.
+  lost.awayIdle(task, w);
 }
 
 /**

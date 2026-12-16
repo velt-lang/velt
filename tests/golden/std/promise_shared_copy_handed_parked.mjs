@@ -108,6 +108,16 @@ async function listLate() {
   await sleep(2);
   return await p;
 }
+async function napThenNever() {
+  await sleep(1);
+  return await never();
+}
+async function timerFirst() {
+  const p = one(napThenNever());
+  const q = p;
+  void (one(q));
+  return await p;
+}
 async function main() {
   for (let i = 0; i < 5; i++) {
     void (awaits());
@@ -118,6 +128,7 @@ async function main() {
     void (claimed());
     void (viaGiver());
     void (listLate());
+    void (timerFirst());
   }
   // timing: main waits until every task got as far as it can.
   await sleep(200);

@@ -121,6 +121,21 @@ async function listLate(): Promise<number> {
   return await p;
 }
 
+async function napThenNever(): Promise<number> {
+  // timing: the promise waits on a timer first, so it is listed only after its next run.
+  await sleep(1);
+  return await never();
+}
+
+async function timerFirst(): Promise<number> {
+  // The copy's task awaits it before the hub's node can be listed: its proxy gives the waker back
+  // when the listing comes (sched_share_listed.velt `handedWaiting`).
+  const p = one(napThenNever());
+  const q = p;
+  void spawn(one(q));
+  return await p;
+}
+
 async function main(): Promise<void> {
   for (let i = 0; i < 5; i++) {
     void spawn(awaits());
@@ -131,6 +146,7 @@ async function main(): Promise<void> {
     void spawn(claimed());
     void spawn(viaGiver());
     void spawn(listLate());
+    void spawn(timerFirst());
   }
   // timing: main waits until every task got as far as it can.
   await sleep(200);
