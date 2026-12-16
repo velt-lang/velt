@@ -1,0 +1,9 @@
+// `delete` through `any` of a property `Object.defineProperty` added that is not configurable
+// (#2554): Node throws `TypeError: Cannot delete property 'x' of #<Object>` in strict code (a
+// module); Velt stops the program with it.
+const ao = { n: 2 };
+const hao: any = ao;
+Object.defineProperty(ao as object, "x", { value: 1 });
+console.log("before", hao.x);
+delete hao.x;
+console.log("after", hao.x);

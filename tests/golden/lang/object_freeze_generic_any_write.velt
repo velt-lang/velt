@@ -1,0 +1,38 @@
+// `Object.freeze` of an object literal made in a generic function, written through `any` (#5021):
+// the instances of the literal's type keep a frozen mark, so the write throws Node's `TypeError`
+// and the object keeps its value. Velt used to compile it and write the frozen object.
+interface Cell<T> {
+  value: T;
+  ready: boolean;
+}
+
+function make<T>(v: T): Cell<T> {
+  const cell = { value: v, ready: true };
+  return Object.freeze(cell);
+}
+
+function write(o: any, v: unknown): void {
+  try {
+    o.value = v;
+    console.log("wrote");
+  } catch (e) {
+    console.log("threw", e instanceof TypeError);
+  }
+}
+
+function writeKey(o: any, k: string, v: unknown): void {
+  try {
+    o[k] = v;
+    console.log("wrote", k);
+  } catch (e) {
+    console.log("threw", k, e instanceof TypeError);
+  }
+}
+
+const c = make<number>(3);
+write(c as any, 4);
+writeKey(c as any, "ready", false);
+console.log(c.value, c.ready);
+const s = make<string>("x");
+write(s as any, "y");
+console.log(s.value);

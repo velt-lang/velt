@@ -45,6 +45,10 @@ pub(crate) struct Brands {
     pub sites: Vec<Brand>,
     /// The module and key of each `{ [KEY]: v }` and `o[KEY] = v` with a name as the key.
     pub direct: Vec<(usize, ast::Ident)>,
+    /// The string keys `Object.defineProperty` is given as literals (`"dispose"`): a value may
+    /// have such a property added while the program runs (`body::expr::added_props`), so
+    /// `"k" in o` of one its type doesn't declare is tested then.
+    pub added: Vec<String>,
 }
 
 impl Brands {
@@ -88,6 +92,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
         let i = *i;
         brands.sites.extend(found.sites);
         brands.direct.extend(found.direct);
+        brands.added.extend(found.added);
         adds.extend(added);
         // A string constant's key names a string field, which the type declares or not; a key
         // that is not a module constant is reported where the literal is.
@@ -460,6 +465,10 @@ impl Scan<'_> {
         {
             return;
         }
+        if let E::Lit(ast::Lit::Str(s)) = &key.kind {
+            self.brands.added.push(s.clone());
+            return;
+        }
         let (E::Ident(k), E::Object(props)) = (&key.kind, &desc.kind) else {
             return;
         };
@@ -662,7 +671,7 @@ fn computed_key(k: &ast::Ident) -> ast::Ident {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Brands {
-        sites, direct,
+        sites, direct, added,
     }
     Brand {
         module, key, enumerable, writable, configurable,

@@ -1,0 +1,51 @@
+// check: no leaks
+// Writes through `any` to union-typed exported module constants, seen by the next conversion
+// (review of #5026): each constant is one object, kept in the module state where it is converted,
+// as Node evaluates it once. A literal and a call initializer, a union without a literal tag, the
+// calls made inside a function, `U | null`, a nested union and a field of a constant.
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; m: number };
+type U = A | B;
+type C = { s: string };
+
+function poke(o: any, n: number): void {
+  o.n = n;
+}
+
+function peek(what: string, o: any): void {
+  console.log(what, o.n);
+}
+
+function mk(): U {
+  return { kind: "a", n: 1 };
+}
+
+export const LIT: U = { kind: "a", n: 1 };
+export const CALL: U = mk();
+export const NOTAG: { s: string; n: number } | { m: number } = { s: "x", n: 1 };
+export const NULLABLE: U | null = { kind: "a", n: 1 };
+export const NESTED: U | C = { kind: "a", n: 1 };
+export const HOLDER: { u: U } = { u: { kind: "a", n: 1 } };
+
+poke(LIT, 2);
+peek("lit", LIT);
+poke(LIT, 3);
+peek("lit", LIT);
+poke(CALL, 4);
+peek("call", CALL);
+poke(NOTAG, 5);
+peek("notag", NOTAG);
+poke(NULLABLE, 6);
+peek("nullable", NULLABLE);
+poke(NESTED, 7);
+peek("nested", NESTED);
+poke(HOLDER.u, 8);
+peek("field", HOLDER.u);
+
+function inside(): void {
+  poke(LIT, 9);
+  peek("inside", LIT);
+}
+
+inside();
+console.log((LIT as any).n, (CALL as any).n, (HOLDER.u as any).n);

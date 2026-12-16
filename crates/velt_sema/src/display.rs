@@ -119,8 +119,12 @@ impl Ctx<'_> {
                 let promise_var =
                     matches!(self.ty.kind(*ret), TyKind::Promise(_, e) if self.only_err_vars(*e));
                 if self.ty.inferred_fns.contains(&t) || self.only_err_vars(*throws) || promise_var {
+                    // A promise's written error type stays (`() => Promise<T, E>` has a call
+                    // site whose variable is its `throws`).
                     let ret = match self.ty.kind(*ret) {
-                        TyKind::Promise(v, _) => {
+                        TyKind::Promise(v, _)
+                            if promise_var || self.ty.inferred_fns.contains(&t) =>
+                        {
                             format!("Promise<{}>", self.display_in(*v, names))
                         }
                         _ => self.display_in(*ret, names),

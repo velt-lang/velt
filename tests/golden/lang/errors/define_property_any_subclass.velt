@@ -1,0 +1,16 @@
+// `Object.defineProperty` of a dynamic value in a program that holds a class without methods as
+// one, where a subclass has methods (#2554): the `Box` held as `any` is a `Sub`, whose method a
+// call through `any` gives a function from, which std's table of added properties can't key.
+// A class is plain data only when nothing extends it, so the call is refused at compile time.
+class Box {
+  n = 1;
+}
+class Sub extends Box {
+  make(): () => number {
+    return () => this.n;
+  }
+}
+const b: Box = new Sub();
+const a: any = b;
+const f: any = a.make();
+Object.defineProperty(f, "tag", { value: "x" });

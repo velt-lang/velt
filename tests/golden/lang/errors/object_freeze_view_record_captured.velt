@@ -2,6 +2,8 @@
 // at run time, through a local a closure assigns (#379): the closure may give `props` a view of
 // the frozen object, which the function's own initializer doesn't show, so the freeze stays
 // refused. lang/object_freeze_fresh_record_write accepts a local only ever given new records.
+// The cell's method uses `this`, so its object keeps no frozen mark a write could test
+// (lang/object_freeze_iface_literal_mark has one that does).
 interface Cell {
   readonly state: string;
   match(arm: string): string;
@@ -11,7 +13,7 @@ const CELL: Cell = (() => {
   const cell: Cell = {
     state: "idle",
     match(arm: string): string {
-      return arm;
+      return arm + this.state;
     },
   };
   return Object.freeze(cell);

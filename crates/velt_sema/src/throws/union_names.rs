@@ -190,8 +190,11 @@ impl Ctx<'_> {
         let TyKind::FnPtr { ret, throws, .. } = self.ty.kind(t) else {
             return false;
         };
+        // The variable of a call site (a function type returning a promise or a generator,
+        // `fn_types::call_site`) is no error type written: such a type is shown as its promise
+        // or generator is.
         self.ty.inferred_fns.contains(&t)
-            || self.only_err_vars(*throws)
+            || (self.only_err_vars(*throws) && self.call_var_site(t).is_none())
             || matches!(self.ty.kind(*ret), TyKind::Promise(_, e) if self.only_err_vars(*e))
     }
 

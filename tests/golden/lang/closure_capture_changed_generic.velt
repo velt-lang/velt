@@ -1,0 +1,18 @@
+// A generic callee that changes its array and runs a closure reading it, twice: each
+// instantiation shares the captured array, so the callee's param is not `noalias` for it in a
+// release build (closure_capture_changed_runs_twice.velt).
+function addRun<T>(xs: T[], v: T, f: () => number): number {
+  xs.push(v);
+  const a = f();
+  xs.push(v);
+  return a * 10 + f();
+}
+
+function main() {
+  const xs: string[] = [];
+  console.log(addRun(xs, "a", () => xs.length), addRun(xs, "b", () => xs.length + 1));
+  const ns: number[] = [5];
+  console.log(addRun(ns, 7, () => ns[ns.length - 1] * ns.length), addRun(ns, 1, () => ns.length));
+}
+
+main();

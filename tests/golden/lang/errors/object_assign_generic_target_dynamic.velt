@@ -1,0 +1,22 @@
+// `Object.assign(main, sub) as TMain & TSub` in a generic function makes a new object (#379,
+// lang/object_assign_generic_callable); the target seen through `any` would lack the fields Node
+// added to it: refused.
+type Factory = { (props: { label: string }): string; __name: string };
+
+function make(name: string): Factory {
+  const f = ((props: { label: string }) => `<${name}>${props.label}</${name}>`) as Factory;
+  f.__name = name;
+  return f;
+}
+
+function compound<TMain extends Factory, TSub extends Record<string, Factory>>(
+  main: TMain,
+  sub: TSub,
+): TMain & TSub {
+  return Object.assign(main, sub) as (TMain & TSub);
+}
+
+const A = make("a");
+const M = compound(A, { Item: make("i") });
+const x: any = A;
+console.log(x.Item === undefined, M.Item.__name);

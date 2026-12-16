@@ -1,0 +1,55 @@
+// for...of over a new Map or Set whose values are read-only arrays (#5040): the iterator's
+// `next()` and the loop must agree on which member of its result union is `{ value, done:
+// false }`. The object type holding a read-only array is erased to its twin with a mutable one,
+// and every substituted object type of that shape resolves to the twin, so both sides lay out
+// one union.
+for (const [k, a] of new Map<string, readonly string[]>([["k", ["a"]]])) console.log("entries", k, a.length);
+for (const a of new Map<string, readonly string[]>([["k", ["a"]]]).values()) console.log("values", a.length);
+for (const a of new Set<readonly string[]>([["a"]])) console.log("set", a.length);
+
+const it = new Map<string, readonly string[]>([["k", ["a", "b"]]]).values();
+const n = it.next();
+console.log("next", n.done, n.done ? 0 : n.value.length, it.next().done);
+
+function inFunction(): string {
+  const out: string[] = [];
+  const m = new Map<number, readonly number[]>([
+    [1, [10, 11]],
+    [2, [20]],
+  ]);
+  for (const [k, v] of m.entries()) out.push(`${k}:${v.join("+")}`);
+  for (const k of m.keys()) out.push(`k${k}`);
+  for (const v of new Set<readonly number[]>([[1, 2, 3], []]).values()) out.push(`n${v.length}`);
+  for (const [a, b] of new Set<readonly number[]>([[7]]).entries()) out.push(`same ${a === b}`);
+  return out.join(" ");
+}
+console.log(inFunction());
+
+function tuples(): string {
+  const out: string[] = [];
+  for (const [k, [x, y]] of new Map<string, readonly [number, number]>([["p", [1, 2]]])) out.push(`${k}=${x + y}`);
+  for (const t of new Set<readonly [string, boolean]>([["t", true]])) out.push(`${t[0]}${t[1]}`);
+  return out.join(" ");
+}
+console.log(tuples());
+
+type Row = { readonly name: string; readonly cells: readonly number[] };
+
+function rows(): number {
+  let total = 0;
+  for (const r of new Map<string, Row>([["a", { name: "a", cells: [1, 2] }]]).values()) total += r.cells.length;
+  for (const r of new Set<Row>([{ name: "b", cells: [3] }])) total += r.cells[0];
+  return total;
+}
+console.log(rows());
+
+function firstLengths<T>(m: Map<string, readonly T[]>): number[] {
+  const out: number[] = [];
+  for (const v of m.values()) out.push(v.length);
+  return out;
+}
+console.log(firstLengths(new Map<string, readonly boolean[]>([["x", [true]], ["y", []]])).join(","));
+
+const spread = [...new Map<string, readonly string[]>([["s", ["1", "2"]]])];
+console.log(spread.length, spread[0][1].length);
+console.log("end");

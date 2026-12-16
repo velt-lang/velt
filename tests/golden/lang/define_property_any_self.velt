@@ -1,0 +1,102 @@
+// Values `Object.defineProperty` adds that refer back to their own object, as sigx's factory's
+// `dispose` does (#2554): std's table holds the object weakly, so the object and the value go once
+// nothing else refers to either, also when that value comes with a later property, a redefine or
+// a write through `any` (the table's entry is stored again after each change, so the weak core
+// traces it again), and when it is a closure over the object (an `any` holding a function value
+// is traced through its environment). Velt only: the count of live objects is what their drop
+// hook sees.
+let live = 0;
+
+class Node {
+  id = 0;
+  constructor() {
+    live++;
+  }
+  [Symbol.dispose]() {
+    live--;
+  }
+}
+
+function first(i: number): number {
+  const n = new Node();
+  n.id = i;
+  Object.defineProperty(n as object, "self", { value: n });
+  return n.id;
+}
+
+function later(i: number): number {
+  const n = new Node();
+  n.id = i;
+  const payload: number[] = [1, 2, 3];
+  Object.defineProperty(n as object, "payload", { value: payload });
+  Object.defineProperty(n as object, "self", { value: n });
+  return ((n as any).payload as number[]).length;
+}
+
+function redefined(i: number): number {
+  const n = new Node();
+  n.id = i;
+  Object.defineProperty(n as object, "me", { value: 0, configurable: true });
+  Object.defineProperty(n as object, "me", { value: n, configurable: true });
+  return n.id;
+}
+
+function written(i: number): number {
+  const n = new Node();
+  n.id = i;
+  Object.defineProperty(n as object, "slot", { value: 0, writable: true });
+  (n as any).slot = n;
+  return n.id;
+}
+
+function closure(i: number): number {
+  const n = new Node();
+  n.id = i;
+  Object.defineProperty(n as object, "size", { value: 1 });
+  Object.defineProperty(n as object, "dispose", { value: () => n.id, configurable: true });
+  return ((n as any).dispose as () => number)();
+}
+
+let sum = 0;
+for (let i = 0; i < 100; i++) {
+  sum += first(i);
+}
+console.log("first", sum, live);
+sum = 0;
+for (let i = 0; i < 100; i++) {
+  sum += later(i);
+}
+console.log("later", sum, live);
+sum = 0;
+for (let i = 0; i < 100; i++) {
+  sum += redefined(i);
+}
+console.log("redefined", sum, live);
+sum = 0;
+for (let i = 0; i < 100; i++) {
+  sum += written(i);
+}
+console.log("written", sum, live);
+sum = 0;
+for (let i = 0; i < 100; i++) {
+  sum += closure(i);
+}
+console.log("closure", sum, live);
+
+// The same cycle in a `WeakMap` whose values are `any`: a closure over its key, held as `any`, is
+// traced through its environment.
+const handlers = new WeakMap<object, any>();
+
+function mapped(i: number): number {
+  const n = new Node();
+  n.id = i;
+  const f: any = () => n.id;
+  handlers.set(n as object, f);
+  return n.id;
+}
+
+sum = 0;
+for (let i = 0; i < 100; i++) {
+  sum += mapped(i);
+}
+console.log("mapped", sum, live);

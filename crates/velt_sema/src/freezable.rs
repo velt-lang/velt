@@ -22,9 +22,12 @@
 //!
 //! Arrays (#3513) are keyed by their element type (`frozen_array.rs`); lowering finds their types.
 //!
-//! A type is freezable when it is an object type without type parameters (not a class, nor an
-//! interface with methods, whose objects' own writes aren't followed, nor a generic object
-//! type: those keep the "not supported yet" error).
+//! A type is freezable when it is an object type without type parameters (not a class, nor a
+//! generic object type: those keep the "not supported yet" error), or the hidden type of an
+//! object literal with methods without type parameters (`Ctx::marked_literal`) frozen as its
+//! interface value, whose objects only the interface and `any` write
+//! (`object_views::check_frozen`): `Object.freeze` sets the mark through the interface value
+//! (velt_vir `frozen_mark.rs`).
 
 use rustc_hash::FxHashSet;
 
@@ -39,7 +42,12 @@ impl Ctx<'_> {
         let n = self.adt(d)?.generics.names.len();
         let args: Vec<TyId> = (0..n as u32).map(|i| self.ty.param(i)).collect();
         let t = self.ty.intern(TyKind::Adt(d, args));
-        Some(self.display(t))
+        // Over the def's own parameters, shown without the names a function being checked gives
+        // its own (`display_params`): the same key in a generic body and after it.
+        let names = std::mem::take(&mut self.display_params);
+        let key = self.display(t);
+        self.display_params = names;
+        Some(key)
     }
 
     /// Is `t` (an object type, or the payload of `T | null` of one) one this round tests the
@@ -52,7 +60,7 @@ impl Ctx<'_> {
         let TyKind::Adt(d, _) = *self.ty.kind(t) else {
             return false;
         };
-        if !self.is_object_type(t) {
+        if !self.is_object_type(t) && !self.marked_literal(t) {
             return false;
         }
         let Some(key) = self.frozen_key(d) else {
@@ -61,10 +69,19 @@ impl Ctx<'_> {
         self.objects.frozen_keys.contains(&key)
     }
 
+    /// Is `t` the hidden struct of an object literal with methods, without type parameters
+    /// (`Ctx::literal_struct`), that stays a struct (no method uses `this`, which makes it a
+    /// class): its objects can keep a mark when its interface value is frozen (module docs).
+    pub(crate) fn marked_literal(&self, t: TyId) -> bool {
+        self.literal_struct(t)
+            && matches!(self.ty.kind(t), TyKind::Adt(d, _)
+                if self.adt(*d).is_some_and(|a| a.kind == crate::hir::AdtKind::Struct))
+    }
+
     /// Can values of `t` carry a frozen mark: an object type (module docs)?
     pub(crate) fn may_be_freezable(&mut self, t: TyId) -> bool {
         let t = self.ty.opt_payload(t).unwrap_or(t);
-        matches!(self.ty.kind(t), TyKind::Adt(_, args) if args.is_empty()) && self.is_object_type(t)
+        matches!(self.ty.kind(t), TyKind::Adt(..)) && self.is_object_type(t)
     }
 
     /// Record object type `t` (with the types sharing its storage) as freezable, for the next
@@ -89,11 +106,15 @@ pub(crate) fn close_over_views(cx: &mut Ctx, found: &[TyId]) {
     let defs: Vec<DefId> = (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT)
         .into_iter())
     .map(|i| DefId(i as u32))
-    .filter(|&d| cx.adt(d).is_some_and(|a| a.generics.names.is_empty()))
     .collect();
     let mut objects = vec![];
     for d in defs {
-        let t = cx.ty.intern(TyKind::Adt(d, vec![]));
+        // A generic one over its own type parameters: the key covers every instance.
+        let Some(n) = cx.adt(d).map(|a| a.generics.names.len()) else {
+            continue;
+        };
+        let args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
+        let t = cx.ty.intern(TyKind::Adt(d, args));
         if cx.is_object_type(t) {
             objects.push(t);
         }
@@ -114,6 +135,7 @@ pub(crate) fn finish(cx: &mut Ctx) {
     if cx.objects.frozen_keys.is_empty() {
         return;
     }
+    let mut generic_fields: Vec<Vec<String>> = vec![];
     for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let d = DefId(i as u32);
         let Some(n) = cx.adt(d).map(|a| a.generics.names.len()) else {
@@ -121,17 +143,51 @@ pub(crate) fn finish(cx: &mut Ctx) {
         };
         let args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
         let t = cx.ty.intern(TyKind::Adt(d, args));
-        if n == 0
-            && cx.is_object_type(t)
+        if (cx.is_object_type(t) || cx.marked_literal(t))
             && cx
                 .frozen_key(d)
                 .is_some_and(|k| cx.objects.frozen_keys.contains(&k))
         {
             cx.objects.freezable.insert(d);
-            // Each value has a count word for the mark (hir_encodings.md "Sharing").
+            // Each value has a count word for the mark (hir_encodings.md "Sharing"); of a
+            // generic object type, each instance's (velt_vir `Boxing::initial`).
             if !cx.counted_objects.contains(&t) {
                 cx.counted_objects.push(t);
             }
+            if n > 0 {
+                let mut names: Vec<String> = (cx.adt(d).into_iter())
+                    .flat_map(|a| a.fields.iter().map(|f| f.name.clone()))
+                    .collect();
+                names.sort();
+                generic_fields.push(names);
+            }
+        }
+    }
+    if generic_fields.is_empty() {
+        return;
+    }
+    // Lowering lays out an instance of a generic object type as the object type of its shape
+    // when the program has one (velt_vir `Cx::canon`): those with the same fields keep the mark
+    // too (sharing a key with an instance only tests more writes).
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
+        let Some(a) = cx.adt(d) else {
+            continue;
+        };
+        if !a.generics.names.is_empty() || cx.objects.freezable.contains(&d) {
+            continue;
+        }
+        let mut names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
+        names.sort();
+        let t = cx.ty.intern(TyKind::Adt(d, vec![]));
+        if cx.is_object_type(t) && generic_fields.contains(&names) {
+            cx.objects.freezable.insert(d);
+            if !cx.counted_objects.contains(&t) {
+                cx.counted_objects.push(t);
+            }
+            // Its writes test the mark from the next round on (`Ctx::frozen_checked`), as those
+            // of an object type a frozen one is related to (`close_over_views`).
+            cx.found_freezable(t);
         }
     }
 }

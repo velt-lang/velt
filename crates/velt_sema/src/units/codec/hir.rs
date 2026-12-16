@@ -304,6 +304,7 @@ enums! {
         4 => Inline(a),
         5 => ErrSite(a),
         6 => TupleRest(a),
+        7 => Assign,
     }
     // The program's tables.
     CpuTarget {

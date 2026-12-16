@@ -39,6 +39,9 @@ const CFLAGS: &[&str] = &[
     "-I.",
 ];
 
+/// The toolchain's header for native code that completes a `Completion<R>` (#2187 step 6).
+pub const VELT_H: &str = "velt.h";
+
 /// The most sources compiled at once, for one library, under the machine's core count.
 const MAX_JOBS: usize = 16;
 
@@ -55,6 +58,9 @@ pub struct CBuildRequest<'a> {
     pub out: &'a Path,
     /// How the result is recorded in the library's [`NativeLib`].
     pub origin: NativeOrigin,
+    /// The toolchain's directory of `velt.h` (std/ffi/include), which sources include as
+    /// `<velt.h>` to complete a `Completion<R>` (#2187 step 6); `None` where there is none.
+    pub velt_h: Option<&'a Path>,
 }
 
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
@@ -88,6 +94,7 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
                 zig: &zig,
                 cache: &cache,
                 target: zig_target,
+                velt_h: req.velt_h,
             };
             let files = match &config.crate_dir {
                 Some(dir) => super::crate_build::build_library(&req, lib, dir, &tool, &tmp),
@@ -180,6 +187,14 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
             add(apple_sdk::version(&sdk).as_bytes());
         }
     }
+    // velt.h's functions are inline: a library built against one copy of it has its table's
+    // layout compiled in.
+    if let Some(dir) = req.velt_h {
+        let path = dir.join(VELT_H);
+        let bytes =
+            std::fs::read(&path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+        add(&bytes);
+    }
     for file in native_files(req.root)? {
         add(file.as_bytes());
         let path = req.root.join(&file);
@@ -204,6 +219,8 @@ pub(super) struct Tool<'a> {
     zig: &'a Path,
     cache: &'a Path,
     target: &'a str,
+    /// velt.h's directory, searched for `<velt.h>` ([`CBuildRequest::velt_h`]).
+    velt_h: Option<&'a Path>,
 }
 
 impl Tool<'_> {
@@ -319,7 +336,10 @@ fn compile_all(
                         let deps = objects.join(format!("{n}.d"));
                         let deps_arg = absolute(&deps)?;
                         let lib = (config, sdk_arg);
-                        let args = compile_args(tool.target, lib, source, &object, &deps_arg);
+                        let mut args = compile_args(tool.target, lib, source, &object, &deps_arg);
+                        if let Some(dir) = tool.velt_h {
+                            args.push(format!("-isystem{}", crate::relpath::plain(dir).display()));
+                        }
                         tool.run(root, &args)
                             .map_err(|e| format!("compiling `{source}`: {e}"))?;
                         let list = std::fs::read_to_string(&deps).map_err(|e| {
@@ -327,7 +347,7 @@ fn compile_all(
                                 "compiling `{source}`: zig wrote no list of the files it read: {e}"
                             )
                         })?;
-                        check_reads(root, (tool.zig, sdk), source, &list)
+                        check_reads(root, (tool.zig, sdk, tool.velt_h), source, &list)
                     })
                 })
                 .collect();
@@ -372,10 +392,11 @@ fn compile_args(
 /// package's `native/` and zig's own headers: the build's key covers only `native/`, and only
 /// `native/` is published, so a file elsewhere (`#include "../inc/x.h"`, `-I.`'s package root)
 /// would neither rebuild the library when it changes nor reach those who rebuild it. The macOS
-/// SDK's headers (`sdk`, [`apple_sdk`]) are the system's, as zig's are.
+/// SDK's headers (`sdk`, [`apple_sdk`]) are the system's, as zig's are. velt.h (in `velt_h`, the
+/// toolchain's) is read too: the build's key covers it.
 fn check_reads(
     root: &Path,
-    (zig, sdk): (&Path, Option<&Path>),
+    (zig, sdk, velt_h): (&Path, Option<&Path>, Option<&Path>),
     source: &str,
     list: &str,
 ) -> Result<(), String> {
@@ -383,11 +404,13 @@ fn check_reads(
     let native = canonical(&root.join(C_SOURCES_DIR));
     let toolchain = canonical(zig).parent().map(Path::to_path_buf);
     let sdk = sdk.map(canonical);
+    let velt_h = velt_h.map(|d| canonical(&d.join(VELT_H)));
     for file in dependency_paths(list) {
         let path = canonical(&root.join(&file));
         let inside = path.starts_with(&native)
             || toolchain.as_ref().is_some_and(|t| path.starts_with(t))
-            || sdk.as_ref().is_some_and(|s| path.starts_with(s));
+            || sdk.as_ref().is_some_and(|s| path.starts_with(s))
+            || velt_h.as_ref() == Some(&path);
         if !inside {
             return Err(format!(
                 "`{source}` includes `{file}`, which is outside `{C_SOURCES_DIR}/`: a library's C files are all under `{C_SOURCES_DIR}/`, which is what the package ships and what its build is keyed on"

@@ -1,0 +1,26 @@
+// `Object.defineProperty` of a value held as `object` or `any` (#2554): Node leaves a
+// non-enumerable property out of `Object.keys`, printing, JSON and spreads. Where the object's
+// type declares a field of that name, Velt would list it, so showing such a value is refused:
+// a conversion from `any` that fills the field from the property (`Instance`), and a value
+// whose own field was defined over. An enumerable property, and a key known only at run time,
+// are refused at the call.
+function defineFactory<R>(setup: () => R) {
+  type Instance = R & { dispose: () => void };
+  return (): Instance => {
+    const result = setup();
+    Object.defineProperty(result as object, "dispose", { value: () => {}, writable: true });
+    return result as Instance;
+  };
+}
+
+const e = defineFactory(() => ({ y: 2 }))();
+console.log(Object.keys(e));
+const copy = { ...e };
+console.log(copy.y);
+const d = defineFactory(() => ({ x: 1, dispose: () => {} }))();
+console.log(Object.keys(d));
+
+const box: any = { tag: "box" };
+Object.defineProperty(box, "shown", { value: 1, enumerable: true });
+const key = String(Math.random() > 2);
+Object.defineProperty(box, key, { value: 2 });
