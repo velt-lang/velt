@@ -561,6 +561,12 @@ pub(crate) struct Ctx<'m> {
     pub std_missed: bool,
     /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
     pub missing_hooks: Vec<&'static str>,
+    /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
+    /// `Construct::AddedProps`.
+    pub added_props: bool,
+    /// The keys it gives such a call that makes the property non-enumerable: a value whose type
+    /// declares one may show it where Node wouldn't (`object_copies::added_hidden`).
+    pub added_hidden: Vec<String>,
     /// A kept check's generated-code demand when it was kept (`crate::kept::stash`), which a
     /// reload's must equal.
     pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,

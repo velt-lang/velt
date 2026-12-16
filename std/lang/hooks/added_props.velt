@@ -1,0 +1,216 @@
+// velt/lang/hooks (internal): properties `Object.defineProperty` adds to an object whose type
+// doesn't declare them (#2554; rt_abi.md "Added properties"). JavaScript objects take new
+// properties; a Velt object has the fields its type declares, so a property a program adds to a
+// value it holds as `object` or `any` lives here, in a weak map keyed by the object (the weak core,
+// weak.velt): the map doesn't keep the object alive, and an entry goes with its object, also when
+// its value refers back to the object (weak-refs.md "The ephemeron rule"). Sema calls
+// `addedDefine` for such a `defineProperty` (velt_sema `body/expr/added_props.rs`); the `any`
+// slots of an object type read the table when the shape has no member of that name (velt_vir
+// `lower/any_added_props.rs`), so `x.k`, `k in x`, `x.k = v` and a conversion to a type with a
+// field `k` find it. A program without such a call loads none of this.
+//
+// The map's handle is a static atomic, not module state, so that a program that never adds a
+// property has no state of this module. A property belongs to its object, and is read and
+// written where the object is.
+
+import { weakMapGet as rawGet, weakMapSet as rawSet } from "./weak";
+import { weakMapDrop, weakMapGet, weakMapSet, weakMapValue } from "velt/lang/intrinsics";
+
+/** The properties added to one object, in the order they were added. */
+class Added {
+  names: string[] = [];
+  values: any[] = [];
+  enumerable: bool[] = [];
+  writable: bool[] = [];
+  configurable: bool[] = [];
+
+  /** The index of property `key`, or -1. */
+  find(key: string): i64 {
+    for (let i = 0; i < this.names.length; i++) {
+      if (this.names[i] === key) {
+        return i as i64;
+      }
+    }
+    return -1;
+  }
+}
+
+/** The weak map of each object's `Added` (0 until a property is added). */
+const MAP = new Atomic<u32>(0);
+
+/** `addedDefine`'s `given`: the descriptor has `enumerable`. */
+const GIVEN_ENUMERABLE: i64 = 1;
+/** `addedDefine`'s `given`: the descriptor has `writable`. */
+const GIVEN_WRITABLE: i64 = 2;
+/** `addedDefine`'s `given`: the descriptor has `configurable`. */
+const GIVEN_CONFIGURABLE: i64 = 4;
+
+/** The properties added to the object at address `obj`, or `undefined`. */
+function addedOf(obj: usize): Added | undefined {
+  const map = MAP.load("acquire");
+  if (map === 0) {
+    return undefined;
+  }
+  const w = rawGet(map, obj);
+  if (w === 0) {
+    return undefined;
+  }
+  return weakMapValue<Added>(w);
+}
+
+/**
+ * Stores `a` as the properties of `x` in `map` (0: the process's first, made here). Each change
+ * stores the entry again: the weak core traces an entry's value for a path back to its key on
+ * the key's first decrements after a store only, so a value added later that refers back to its
+ * object would otherwise keep the object alive.
+ */
+function publish(map: u32, x: any, a: Added): void {
+  if (map !== 0) {
+    weakMapSet(map, x, a);
+    return;
+  }
+  // The first property of the process makes the map; a thread that loses the race to publish
+  // its map drops it and stores the entry in the one that won.
+  const made = weakMapSet(0, x, a);
+  if (MAP.compareExchange(0, made, "acqrel", "acquire") !== 0) {
+    weakMapDrop(made);
+    weakMapSet(MAP.load("acquire"), x, a);
+  }
+}
+
+/**
+ * `Object.defineProperty(x, key, { value, enumerable, writable, configurable })` where `x`'s type
+ * doesn't declare `key`: the property added to `x`, or defined again as Node's
+ * ValidateAndApplyPropertyDescriptor does for a data property. `given` has a `GIVEN_*` bit for
+ * each attribute the descriptor names; an attribute it leaves out is `false` for a new property
+ * and kept for one defined again.
+ */
+export function addedDefine(
+  x: any,
+  key: string,
+  value: any,
+  enumerable: bool,
+  writable: bool,
+  configurable: bool,
+  given: i64,
+): void {
+  let a: Added | undefined = undefined;
+  const map = MAP.load("acquire");
+  if (map !== 0) {
+    const w = weakMapGet(map, x);
+    if (w !== 0) {
+      a = weakMapValue<Added>(w);
+    }
+  }
+  const i = a === undefined ? -1 : a.find(key);
+  if (i < 0) {
+    // A field the object's type declares: its value replaced, as an assignment through `any`
+    // writes it (the field keeps its own attributes).
+    if (Object.hasOwn(x, key)) {
+      x[key] = value;
+      return;
+    }
+    const next = a === undefined ? new Added() : a;
+    next.names.push(key);
+    next.values.push(value);
+    next.enumerable.push(enumerable);
+    next.writable.push(writable);
+    next.configurable.push(configurable);
+    publish(map, x, next);
+    return;
+  }
+  const at = i as usize;
+  const has = a!;
+  // A property that is not configurable takes a descriptor that changes nothing, and a
+  // writable one may get another value or become read-only.
+  if (!has.configurable[at]) {
+    const refused =
+      ((given & GIVEN_CONFIGURABLE) !== 0 && configurable) ||
+      ((given & GIVEN_ENUMERABLE) !== 0 && enumerable !== has.enumerable[at]) ||
+      (
+        !has.writable[at] &&
+        (((given & GIVEN_WRITABLE) !== 0 && writable) || !Object.is(value, has.values[at]))
+      );
+    if (refused) {
+      panic(`TypeError: Cannot redefine property: ${key}`);
+    }
+  }
+  has.values[at] = value;
+  if ((given & GIVEN_ENUMERABLE) !== 0) {
+    has.enumerable[at] = enumerable;
+  }
+  if ((given & GIVEN_WRITABLE) !== 0) {
+    has.writable[at] = writable;
+  }
+  if ((given & GIVEN_CONFIGURABLE) !== 0) {
+    has.configurable[at] = configurable;
+  }
+  publish(map, x, has);
+}
+
+/** The index of property `key` added to the object at `obj`, or -1. */
+export function addedIndex(obj: usize, key: string): i64 {
+  const a = addedOf(obj);
+  return a === undefined ? -1 : a.find(key);
+}
+
+/** A share of the value of property `i` (`addedIndex`) of the object at `obj`. */
+export function addedAt(obj: usize, i: i64): any {
+  const a = addedOf(obj);
+  if (a === undefined) {
+    panic("ICE: an added property is missing");
+  }
+  return a.values[i as usize];
+}
+
+/**
+ * `x.k = value` through `any` of property `i` (`addedIndex`) of the object at `obj`: false, with
+ * nothing written, when the property is not writable (the write site throws Node's `TypeError`).
+ */
+export function addedPut(obj: usize, i: i64, value: any): bool {
+  const a = addedOf(obj);
+  if (a === undefined) {
+    panic("ICE: an added property is missing");
+  }
+  const at = i as usize;
+  if (!a.writable[at]) {
+    return false;
+  }
+  a.values[at] = value;
+  // Stored again, as `publish` does, since the value may refer back to the object: the map
+  // takes over the reference `rawGet` gives.
+  const map = MAP.load("acquire");
+  rawSet(map, obj, rawGet(map, obj));
+  return true;
+}
+
+/**
+ * `delete x.k` through `any` of property `i` (`addedIndex`) of the object at `obj`: removed when
+ * it is configurable; false, with nothing removed, when it is not (the delete site throws Node's
+ * `TypeError`).
+ */
+export function addedDelete(obj: usize, i: i64): bool {
+  const a = addedOf(obj);
+  if (a === undefined) {
+    panic("ICE: an added property is missing");
+  }
+  const at = i as usize;
+  if (!a.configurable[at]) {
+    return false;
+  }
+  a.names.splice(i, 1);
+  a.values.splice(i, 1);
+  a.enumerable.splice(i, 1);
+  a.writable.splice(i, 1);
+  a.configurable.splice(i, 1);
+  return true;
+}
+
+/**
+ * Whether properties were added to the object at `obj`: a transfer that copies the object to
+ * another thread refuses it (velt_vir glue/transfer.rs), since the copy would not have them.
+ */
+export function addedAny(obj: usize): bool {
+  const a = addedOf(obj);
+  return a !== undefined && a.names.length > 0;
+}

@@ -175,8 +175,14 @@ impl Cx<'_> {
                             Some(b) => self.counted_in(b, d),
                             None => self.counted(d),
                         };
-                        if counted && !out.contains(&d) {
-                            out.push(d);
+                        if counted {
+                            if !out.contains(&d) {
+                                out.push(d);
+                            }
+                        } else if matches!(self.kind(d), TyKind::FnPtr { .. }) {
+                            // A function value in its box, which the `any` owns alone: what
+                            // its environment owns (weak_object.rs `trace_dyn`).
+                            self.refs_inline(b, d, out, seen);
                         }
                     }
                 }
