@@ -502,7 +502,7 @@ mod tests {
             library_record(
                 root,
                 std::slice::from_ref(&g),
-                &[],
+                (&[], &[]),
                 &[(header.clone(), file_digest(&header).unwrap())],
             ),
         );
