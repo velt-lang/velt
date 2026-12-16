@@ -128,6 +128,8 @@ impl FnLower<'_, '_> {
                 _ => 0,
             };
             self.union_array_view(p, desc.clone(), ty, n, out, done);
+            // A proxy as a member that may hold one, the same object (proxy_union.rs).
+            self.union_proxy(p, desc.clone(), ty, n, out, done);
             // An object of another type whose literal fields name a member
             // (union_literal_fields.rs), before one taken as a record member, which any object is.
             self.union_literal_fields(p, from, ty, n, out, done);

@@ -1,0 +1,39 @@
+// check: no leaks
+// Proxied values converted to a union through `any` (#5062): a read-only view of `Pt[]` as
+// `readonly (string | Pt)[]` reads the proxy itself, so `===`, `indexOf` and `includes` find
+// it, as in Node; a proxied class too. `instanceof` of an `any` holding a proxy asks its
+// target, so an `any` converts to `string | C` by its class.
+
+interface Pt {
+  n: number;
+}
+
+class C {
+  n = 2;
+}
+
+const pt: Pt = new Proxy<Pt>({ n: 1 }, {});
+const m: Pt[] = [pt];
+const v1: readonly (string | Pt)[] = m;
+const v2: readonly Pt[] = m;
+const v3: readonly (Pt | null)[] = m;
+const v4: readonly (number | Pt)[] = m;
+console.log(v1[0] === pt, v2[0] === pt, v3[0] === pt, v4[0] === pt, (v1[0] as Pt).n);
+console.log(v1.indexOf(pt), v1.includes(pt));
+
+const c: C = new Proxy<C>(new C(), {});
+const cs: C[] = [c];
+const w1: readonly (string | C)[] = cs;
+console.log(w1[0] === c, w1.indexOf(c), (w1[0] as C).n);
+
+const plain: Pt = { n: 3 };
+const pm: Pt[] = [plain];
+const pv: readonly (string | Pt)[] = pm;
+console.log(pv[0] === plain);
+
+const a: any = c;
+console.log(a instanceof C);
+const u: string | C = a;
+console.log(u === c, typeof u === "string" ? 0 : u.n);
+const x: number | C = a;
+console.log(x === c);

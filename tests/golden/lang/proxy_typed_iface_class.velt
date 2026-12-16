@@ -1,0 +1,50 @@
+// check: no leaks
+// A proxied class instance stored as an interface it implements (#5062): the interface's
+// methods run with `this` the proxy, so the `set` trap sees the method's writes, as in Node.
+// Two classes behind one interface, a proxy typed as the interface itself, and identity.
+
+interface Loud {
+  cry(): string;
+  bump(): number;
+}
+
+class Cat implements Loud {
+  s = 1;
+  cry(): string {
+    return "mew" + this.s;
+  }
+  bump(): number {
+    this.s = this.s + 1;
+    return this.s;
+  }
+}
+
+class Dog implements Loud {
+  n = 10;
+  cry(): string {
+    return "woof" + this.n;
+  }
+  bump(): number {
+    this.n += 5;
+    return this.n;
+  }
+}
+
+const log: string[] = [];
+const cat = new Cat();
+const p = new Proxy<Cat>(cat, {
+  set(t: Cat, k: string | symbol, v: any, r: any): boolean {
+    log.push("set " + String(k));
+    return Reflect.set(t, k, v, r);
+  },
+});
+const loud: Loud = p;
+console.log(loud.cry(), loud.bump(), loud.cry(), cat.s, log.join(","));
+const plain: Loud = new Proxy<Cat>(new Cat(), {});
+console.log(plain.cry());
+const dog: Loud = new Proxy<Loud>(new Dog(), {});
+console.log(dog.cry(), dog.bump(), dog.cry());
+const all: Loud[] = [loud, dog, new Cat()];
+console.log(all.map((x) => x.cry()).join(" "));
+const again: Loud = p;
+console.log(again === loud, all[0] === loud, all.indexOf(dog));
