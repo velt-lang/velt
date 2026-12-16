@@ -1,0 +1,18 @@
+// The `else` side of a type predicate keeps a member its type does not cover: a `Ref<[string]>`
+// takes only a string, so it is no `Ref` (`Ref<KeyTuple>`, called with any keys), and TypeScript
+// keeps it there too (TS2339 on `toFixed`).
+type KeyTuple = readonly (string | number)[];
+interface Ref<A extends KeyTuple = KeyTuple> {
+  (...args: A): number;
+  __key: string;
+}
+function isRef(v: unknown): v is Ref {
+  return typeof v === "function";
+}
+function show(x: Ref<[string]> | number): string {
+  if (isRef(x)) {
+    return "ref";
+  }
+  return x.toFixed(1);
+}
+console.log(show(2));

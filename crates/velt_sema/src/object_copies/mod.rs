@@ -41,6 +41,7 @@
 //! (velt_vir lower/record_view.rs, #4809), and a write through one counts as one through `any`
 //! for the freeze checks (`Write::view`).
 
+mod assign;
 mod codec;
 
 use std::cell::RefCell;
@@ -60,6 +61,7 @@ mod sees;
 mod verdict;
 use sees::sees;
 use verdict::Verdict;
+mod added_hidden;
 mod derived;
 mod record_widen;
 mod report;
@@ -90,6 +92,9 @@ pub(crate) struct Copy {
     /// `x as Record<K, V>` of an object with fields: the record holds a copy of the fields, and
     /// has no view (`FnCx::comparable_cast`).
     pub record: bool,
+    /// Made by a generic `Object.assign` (`Ctx::reduce_assign`): the copy has the sources'
+    /// fields too, which Node's target has as well (`assign::source_seen`).
+    pub assign: bool,
 }
 
 /// An assignment to field `name` of a value of type `ty` (`None`: a type parameter's, which may
@@ -195,9 +200,11 @@ pub(crate) struct Copies {
     /// Frozen objects seen as a type whose fields can be written (`object_views::check_frozen`).
     pub frozen: Vec<Frozen>,
     /// `Object.defineProperty(x, KEY, …)` of a symbol brand on a local `x`: the key's span (the
-    /// write's), the function and the local. A brand defined before the same local is frozen
-    /// (`Frozen::place`) is not a write to the frozen object (`object_views::check_frozen`).
-    pub defines: Vec<(Span, DefId, LocalId)>,
+    /// write's), where `x` is declared, and its function and local when `x` is a `const` of a
+    /// function with a body def. A brand defined before the same local is frozen (`Frozen::place`) is not a write to
+    /// the frozen object, nor is one on a `const` local holding a new object, which is that
+    /// object's only (`object_views::check_frozen`).
+    pub defines: Vec<Define>,
     /// Spreads in generic code as their instantiations reduce them (`Ctx::reduce_spread`): a part's
     /// type, where the spread is written and the object type it makes. Reductions are kept once
     /// made, so these are never rolled back; [`check`] adds them as `Seen::Spread(Some(_))`.
@@ -206,6 +213,10 @@ pub(crate) struct Copies {
     /// (`FnCx::spread_object`). Keyed by span, so a recheck writes the same entry again.
     pub spread_after: FxHashMap<Span, Vec<String>>,
 }
+
+/// A symbol brand defined on a local (`Copies::defines`): the key's span, where the local is
+/// declared, and its function and local when it is a `const` of a function with a body def.
+pub(crate) type Define = (Span, Span, Option<(DefId, LocalId)>);
 
 /// An object `Object.freeze` froze, seen as type `to` whose fields can be written: an error once
 /// the program writes one of them (`object_views::check_frozen`), as Node throws there.
@@ -218,8 +229,9 @@ pub(crate) struct Frozen {
     pub span: Span,
     /// `Object.freeze(x)` of a value made before (not an object literal): it keeps its type.
     pub existing: bool,
-    /// `x` a local: the function and the local (`Copies::defines`).
-    pub place: Option<(DefId, LocalId)>,
+    /// `x` a `const` local of the function the freeze is in: where it is declared
+    /// (`Copies::defines`).
+    pub place: Option<Span>,
 }
 
 impl Copies {
@@ -338,6 +350,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     seen.extend(
         (type_spreads.iter()).map(|&(part, at, into, _)| (part, at, Seen::Spread(Some(into)))),
     );
+    added_hidden::check(cx, &seen);
     // The spreads into a literal of a known type, with what each literal writes after them.
     let mut spreads: Vec<derived::SpreadInto> = (seen.iter())
         .filter_map(|&(part, at, how)| match how {

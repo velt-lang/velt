@@ -6,7 +6,8 @@
 //! on the callee with one arm per member, each calling it with the checked arguments: only one
 //! arm runs, so the arguments are evaluated once, after the callee, as in JS. The result is the
 //! union of the members' results; `void` cannot be a union member, so a `void` member makes the
-//! result nullable (`Promise<void> | null`; `await` on it gives `void`).
+//! result nullable (`Promise<void> | null`; `await` on it gives `void`). A member that is a
+//! function with properties (`crate::callables`) is called through its function.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -37,6 +38,8 @@ impl FnCx<'_, '_> {
         };
         let mut sigs = vec![];
         for m in &members {
+            // A function with properties (`crate::callables`) is called through its function.
+            let m = &self.cx.call_type(*m).unwrap_or(*m);
             match self.cx.ty.kind(*m).clone() {
                 TyKind::FnPtr {
                     params,
@@ -149,8 +152,18 @@ impl FnCx<'_, '_> {
                 f.ty,
                 span,
             );
-            let callee = self.mk(H::Local(b, UseMode::Borrow), *m, span);
-            let n = match self.cx.ty.kind(*m) {
+            let mut callee = self.mk(H::Local(b, UseMode::Borrow), *m, span);
+            if self.cx.is_callable_object(*m) {
+                let key = ast::Ident {
+                    name: crate::callables::CALL_FIELD.into(),
+                    span,
+                };
+                callee = match self.field_access(callee, &key, crate::body::Want::Borrow, span) {
+                    Some(f) => f,
+                    None => return Ok(self.error_expr(span)),
+                };
+            }
+            let n = match self.cx.ty.kind(callee.ty) {
                 TyKind::FnPtr { params, .. } => params.len(),
                 _ => ck.args.len(),
             };

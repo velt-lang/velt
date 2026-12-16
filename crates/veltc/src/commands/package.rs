@@ -53,6 +53,7 @@ pub fn native_build(target: Option<String>) -> Result<(), String> {
         target: &target,
         out: &out,
         origin: NativeOrigin::BuiltFromSource,
+        velt_h: crate::native::velt_h_dir().as_deref(),
     })?;
     let meta = NativeMeta::read(&out)?;
     let count = meta.c.len();

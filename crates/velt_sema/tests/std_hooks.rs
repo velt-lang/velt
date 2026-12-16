@@ -517,6 +517,13 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "weak_ref_drop",
             "weak_slot",
             "weak_slot_drop",
+            // Added properties: `Object.defineProperty` of a value held as `object` or `any`
+            // (`Construct::AddedProps`).
+            "added_index",
+            "added_at",
+            "added_put",
+            "added_delete",
+            "added_any",
         ]
     );
 }

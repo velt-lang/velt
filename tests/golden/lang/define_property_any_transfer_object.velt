@@ -1,0 +1,20 @@
+// An object literal with a property `Object.defineProperty` added, passed to a task on another
+// worker (#2554): the task would get a copy without the property, so the transfer stops the
+// program, naming the value as an object (its type's text would tell the reader nothing).
+import { workerCount } from "velt/task";
+
+function make(): { n: number } {
+  const o = { n: 1 };
+  Object.defineProperty(o as object, "tag", { value: "t1" });
+  return o;
+}
+
+async function use(o: { n: number }): Promise<string> {
+  return `${(o as any).tag} ${o.n}`;
+}
+
+async function main() {
+  const w = 1 % workerCount();
+  console.log("before");
+  console.log(await spawn(use(make()), { worker: w }));
+}

@@ -182,7 +182,7 @@ fn programs(dir: &Path, all: bool, out: &mut Vec<PathBuf>) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if p.is_dir() {
             programs(&p, all, out);
-        } else if name.ends_with(".velt") && !name.starts_with('_') {
+        } else if name.ends_with(".velt") && !name.starts_with('_') && name != "package.velt" {
             let src = std::fs::read_to_string(&p).unwrap_or_default();
             if all || src.contains("Promise") || src.contains("async") || reports(&p, &name) {
                 out.push(p);

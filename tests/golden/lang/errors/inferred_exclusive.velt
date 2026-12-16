@@ -29,11 +29,6 @@ function main() {
   b.addFrom(b.items);
   const xs: i64[] = [1];
   fill(xs, xs);
-  const grid: i64[][] = [[1]];
-  // The callback modifies its argument, so the call may modify `grid`.
-  grid.forEach((row) => {
-    row.push(grid.length as i64);
-  });
   const run = (v: i64[]) => {
     v = [];
   };

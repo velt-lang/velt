@@ -490,7 +490,19 @@ impl FnCx<'_, '_> {
                 return self.call_value(view, args, span);
             }
         }
-        // A function with properties (#921): a call of the function it holds.
+        // A function with properties (#921): a call of the function it holds. One whose call
+        // takes only `never` (`never_call`) can't be called without an argument (a rest of
+        // `never` takes none); with arguments, each must be `never`, which the call's own check
+        // tests (a call of `never` values type-checks, as in tsc).
+        if args.is_empty() && self.cx.never_call(f.ty) {
+            let shown = self.cx.display(f.ty);
+            self.cx.err(
+                format!("a value of type `{shown}` can't be called: its call signature takes only `never`"),
+                span,
+            );
+            self.check_args_loose(args);
+            return self.error_expr(span);
+        }
         if self.cx.is_callable_object(f.ty) {
             return match self.call_of_callable(f, span) {
                 Some(f) => self.call_value(f, args, span),

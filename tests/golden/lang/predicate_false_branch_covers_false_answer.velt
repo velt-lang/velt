@@ -1,0 +1,26 @@
+// A type predicate that answers `false` for a member its type covers
+// (predicate_false_branch_covers.velt): the `else` side would read the `Ref` as the plain
+// function it is not, so the call checks the value and throws a TypeError, as for any predicate
+// that answers wrongly (type_predicates_false_answer.velt). Node calls the function and prints
+// `fn 1`.
+interface Ref {
+  (): number;
+  __key: string;
+}
+
+function isRef(v: unknown): v is Ref {
+  return false;
+}
+
+type Keyed = { (): number; __key: string; extra: number };
+
+function run(x: (() => number) | Keyed): string {
+  if (isRef(x)) {
+    return "ref " + x.__key;
+  }
+  return "fn " + x();
+}
+
+const r: Keyed = Object.assign(() => 1, { __key: "k", extra: 2 });
+console.log(run(() => 3));
+console.log(run(r));
