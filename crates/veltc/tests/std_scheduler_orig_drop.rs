@@ -113,8 +113,7 @@ async function main() {
   for (let i = 0; i < 4; i++) {
     void spawn(origOnly());
   }
-  // timing: every task is found parked for ever, each drop held 50 ms meanwhile.
-  await sleep(300);
+  // Every task is found parked for ever once `main` returns, each drop held 50 ms meanwhile.
   console.log("ok");
 }
 "#;

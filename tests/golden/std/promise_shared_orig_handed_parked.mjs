@@ -54,21 +54,22 @@ async function settles() {
   const p = one(later());
   await sleep(1);
   const q = p;
-  void (take(p));
+  const taker = take(p);
   const v = await q;
   got += v;
+  await taker;
   return 0;
 }
 async function main() {
+  const settled = [];
   for (let i = 0; i < 5; i++) {
     void (both());
     void (origOnly());
     void (keepsCopy());
     void (dropsEarly());
-    void (settles());
+    settled.push(settles());
   }
-  // timing: main waits until every task got as far as it can.
-  await sleep(200);
+  await Promise.all(settled);
   console.log("got", got);
 }
 await main();

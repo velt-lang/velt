@@ -74,22 +74,25 @@ async function settles(): Promise<number> {
   const p = one(later());
   await sleep(1);
   const q = p;
-  void spawn(take(p));
+  const taker = spawn(take(p));
   const v = await q;
   got += v;
+  // The original's task took its share too: `main` prints the sum once these tasks are done.
+  await taker;
   return 0;
 }
 
 async function main(): Promise<void> {
+  const settled: Promise<number>[] = [];
   for (let i = 0; i < 5; i++) {
     void spawn(both());
     void spawn(origOnly());
     void spawn(keepsCopy());
     void spawn(dropsEarly());
-    void spawn(settles());
+    settled.push(spawn(settles()));
   }
-  // timing: main waits until every task got as far as it can.
-  await sleep(200);
+  // The tasks that wait for good are found parked for ever once `main` returns.
+  await Promise.all(settled);
   console.log("got", got);
 }
 
