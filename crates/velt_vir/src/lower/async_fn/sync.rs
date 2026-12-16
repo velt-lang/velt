@@ -456,6 +456,20 @@ impl FnLower<'_, '_> {
             self.own_run(key, unlock.clone(), unlock);
             key
         });
+        // The environment of a callback that took variables along is released under the lock on
+        // an unwind too: its run is registered inside the unlock's, so a pad runs it first, and it
+        // leaves the scopes, which would drop it after the unlock (#5077's review).
+        let env_key = (unlock_key.is_some() && !moved.is_empty()).then(|| {
+            let p = match &fv {
+                Operand::Copy(p) if self.take_temp(p) => p.clone(),
+                _ => panic!("ICE: a `with` callback that takes variables along is not a temporary"),
+            };
+            let key = self.temp(Ty::U8);
+            let at = p.clone();
+            let drop: Awaited = Rc::new(move |lw| lw.drop_glue(at.clone(), fty));
+            self.own_run(key, drop.clone(), drop);
+            (key, p)
+        });
         let (arg, pt) = match self.cx.ty(vty) {
             Ty::Agg(_) => (self.addr(value.clone()), Ty::Ptr),
             _ if by_ref => (self.addr(value.clone()), Ty::Ptr),
@@ -474,7 +488,10 @@ impl FnLower<'_, '_> {
         let r = self.finish_call(callee, vec![env, arg], ret, None);
         // The callback's environment, holding what it took along, is released under the lock;
         // released after it, it would race the next holder.
-        if !moved.is_empty() {
+        if let Some((key, p)) = env_key {
+            self.take_run(key);
+            self.drop_glue(p, fty);
+        } else if !moved.is_empty() {
             match &fv {
                 Operand::Copy(p) if self.take_temp(p) => self.drop_glue(p.clone(), fty),
                 _ => panic!("ICE: a `with` callback that takes variables along is not a temporary"),
