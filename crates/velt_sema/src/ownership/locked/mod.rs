@@ -434,7 +434,9 @@ fn check_callback(
     }
     // A resource stored as itself is taken along into the lock, or an error (`resources`).
     let refused = resources::into_lock(cx, res, c, direct && at_mutex, &found.inward, reported);
-    let inward = (found.inward.into_iter()).filter(|(l, ..)| !refused.contains(l)).collect();
+    let inward = (found.inward.into_iter())
+        .filter(|(l, ..)| !refused.contains(l))
+        .collect();
     later_uses(cx, res, c, inward, reported);
     wrapped::made_copied(cx, found.made_stored, reported);
     wrapped::wrapped_changers(cx, &found.kept, reported);

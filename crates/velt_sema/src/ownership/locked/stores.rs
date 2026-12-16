@@ -494,7 +494,12 @@ impl Stores<'_, '_, '_, '_> {
             return Err(Cross::Resource);
         }
         let x = unshared(e);
-        if is_place(x) && !matches!(x.kind, E::Local(..)) {
+        // A narrowed variable (`r` of `R | null` after `r != null`) is the variable itself.
+        let mut root = x;
+        while let E::UnwrapSome(inner, _) | E::Downcast(inner) = &root.kind {
+            root = inner;
+        }
+        if is_place(x) && !matches!(root.kind, E::Local(..)) {
             return Err(Cross::ResourceInPlace(e.ty));
         }
         self.note_inward(e, dest, true);
