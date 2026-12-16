@@ -17,10 +17,19 @@ class Gate {
   short: Atomic<i64> = new Atomic<i64>(0);
 }
 
-/** Holds its worker in this poll until `main` opens the gate. */
+/** The longest a holder holds its worker (ms). */
+const HOLD_MS: i64 = 100;
+
+/**
+ * Holds its worker in this poll until `main` opens the gate, or `HOLD_MS` passed. A task resumes
+ * on the worker that woke it, so `main` itself may be queued on a worker it holds: without
+ * the stall monitor (VELT_RESCUE=0) nothing moves it, and a holder that waited for `main` alone
+ * would hold that worker forever.
+ */
 async function hold(gate: shared<Gate>): Promise<void> {
   gate.spinning.add(1);
-  while (gate.released.load() == 0) {}
+  const end = Date.now() + HOLD_MS;
+  while (gate.released.load() == 0 && Date.now() < end) {}
 }
 
 async function even(mine: Promise<i64>, next: (v: i64) => void): Promise<i64> {
