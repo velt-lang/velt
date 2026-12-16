@@ -125,6 +125,13 @@ impl FnCx<'_, '_> {
         if parts.iter().any(|&p| self.taken_twice(p, &members)) {
             return Some("with elements that fit two members of the union");
         }
+        // Read as its generic base class, whose test takes no subclass (`own_test_takes`).
+        let untaken = parts.iter().any(|&p| {
+            self.cx.class_of(p).is_some() && !members.iter().any(|&m| self.own_test_takes(p, m))
+        });
+        if untaken {
+            return Some("with elements of a subclass of a generic class");
+        }
         let core = self.cx.ty.core(u).unwrap_or(u);
         // Inside a union (`readonly (readonly Level[] | string)[]`) too, where the tuple is not
         // a member itself.
@@ -136,26 +143,68 @@ impl FnCx<'_, '_> {
             .find_map(|(x, a)| self.unread_elements(x, a))
     }
 
-    /// May a value of type `x` be one of two of the union's `members`: a class and its base
-    /// class, a class and an interface it or a subclass implements, or a string literal and
-    /// `string`? A view tests the value, not its type in the tuple: an element of type `B` may
-    /// become the member `A` (`v[i] as B` fails), and one of type `A` that holds a `B` the
-    /// member `B`, whichever comes first.
+    /// May the read of an element of type `x` take it as two of the union's `members`? A view
+    /// tests the value, not its type in the tuple, so the element would become whichever member
+    /// comes first (`v[i] as X` fails, `v.indexOf(t[i])` finds nothing). These are the tests of
+    /// velt_vir: the members' own (lower/any_set.rs `any_unbox_union`), then, for a value that
+    /// is none of them, the later ones (lower/any_unbox_slow.rs).
     fn taken_twice(&mut self, x: TyId, members: &[TyId]) -> bool {
+        // An interface value is in the `any` as the object it holds, whose type is no member. Any
+        // other value is there as its type, so only one converted to a member comes to them.
+        let later = matches!(self.cx.ty.kind(x), TyKind::Dyn(..)) || !members.contains(&x);
+        let taking = members
+            .iter()
+            .filter(|&&m| self.own_test_takes(x, m) || (later && self.later_test_takes(x, m)));
+        taking.count() > 1
+    }
+
+    /// May a value of type `x` be one of the type `m` itself: an instance of the class or of a
+    /// subclass (`x` may be its base class, or an interface one of them implements), or the
+    /// string of a string literal type? A generic class (`Box<number>`) takes only its own type,
+    /// not a subclass.
+    fn own_test_takes(&mut self, x: TyId, m: TyId) -> bool {
+        if m == x {
+            return true;
+        }
         let iface = match *self.cx.ty.kind(x) {
             TyKind::Dyn(iface, _) => Some(iface),
             TyKind::Adt(..) | TyKind::Literal(LitValue::Str(_)) => None,
             _ => return false,
         };
-        let taking = members.iter().filter(|&&m| {
-            self.converts_to(x, m)
-                || self.converts_to(m, x)
-                || iface.is_some_and(|i| {
-                    let subclasses = self.class_subclasses(m).unwrap_or_default();
-                    subclasses.into_iter().any(|s| self.implements(s, i))
-                })
-        });
-        taking.count() > 1
+        let class = self.cx.class_of(m);
+        if iface.is_none() && class.as_ref().is_some_and(|(_, args)| !args.is_empty()) {
+            return false;
+        }
+        if self.converts_to(x, m) || self.converts_to(m, x) {
+            return true;
+        }
+        match (iface, class) {
+            (Some(iface), Some((class, _))) => self.holds_class(class, iface),
+            _ => false,
+        }
+    }
+
+    /// May a value of type `x` that is of none of the members' own types be taken as `m`: any
+    /// array as an array, any other object as a record, and one implementing an interface as that
+    /// interface (an object type or a class may implement any two)? The test by literal fields
+    /// takes none wrongly: it runs only where each object and interface member has its own.
+    fn later_test_takes(&mut self, x: TyId, m: TyId) -> bool {
+        let iface = match *self.cx.ty.kind(x) {
+            TyKind::Dyn(iface, _) => Some(iface),
+            _ => None,
+        };
+        let array = matches!(self.cx.ty.kind(x), TyKind::Array(_) | TyKind::Tuple(_));
+        match *self.cx.ty.kind(m) {
+            TyKind::Array(elem) => match iface {
+                Some(iface) => {
+                    let any_array = self.cx.ty.array(elem);
+                    self.cx.find_impl(any_array, iface).is_some()
+                }
+                None => array,
+            },
+            TyKind::Dyn(..) => iface.is_some(),
+            _ => !array && self.cx.is_object_ty(x) && self.record_args(m).is_some(),
+        }
     }
 
     /// The members of the union `t` (or of its payload), or the type itself.

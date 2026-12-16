@@ -32,6 +32,32 @@ class Tagged extends Circle implements Named {
   }
 }
 
+type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+
+interface Loud {
+  cry(): string;
+}
+
+class Cat implements Loud, Named {
+  cry(): string {
+    return "mew";
+  }
+  title(): string {
+    return "cat";
+  }
+}
+
+class Box<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+}
+
+class Crate extends Box<number> {
+  tag = "crate";
+}
+
 function all<T>(xs: readonly T[]): T[] {
   const out: T[] = [];
   for (const x of xs) {
@@ -86,6 +112,29 @@ const some: [Circle | null, Shape | string] = [new Circle(), "none"];
 const somes: readonly (Circle | Shape | string | null)[] = [...some];
 console.log((somes[0] as Circle).r, somes[1]);
 
+const loud: [Loud, Json] = [new Cat(), { k: ["j"] }];
+const louds: readonly (Loud | Json)[] = [...loud];
+console.log((louds[0] as Loud).cry(), louds[0] === loud[0], JSON.stringify(louds[1] as Json));
+const counts: [Record<string, number>, Loud | null] = [{ a: 1 }, new Cat()];
+const counted: readonly (Record<string, number> | Loud | null)[] = [...counts];
+console.log((counted[0] as Record<string, number>).a, (counted[1] as Loud).cry());
+const cat: [Cat, Json] = [new Cat(), "j"];
+const cats: readonly (Loud | Json)[] = [...cat];
+console.log((cats[0] as Loud).cry(), cats[1]);
+const two: [Loud, Named] = [new Cat(), new Cat()];
+const twos: readonly (Loud | Named)[] = [...two];
+console.log((twos[0] as Loud).cry(), (twos[1] as Named).title(), twos.indexOf(two[1]));
+const lists: [Iterable<number>, string[]] = [[7, 8], ["s"]];
+const listed: readonly (Iterable<number> | string[])[] = [...lists];
+console.log([...(listed[0] as Iterable<number>)].join(), (listed[1] as string[])[0]);
+
+const crates: [Crate, string] = [new Crate(1), "s"];
+const crated: readonly (Box<number> | string)[] = [...crates];
+console.log((crated[0] as Box<number>).value, crated[0] === crates[0], crated[1]);
+const boxes: [Crate, Crate] = [new Crate(1), new Crate(2)];
+const boxed: readonly Box<number>[] = [...boxes];
+console.log(boxed[1].value, boxed[1] === boxes[1], boxed[0] instanceof Crate);
+
 const inside: [[number, 2 | string], [string, number]] = [
   [1, 2],
   ["s", 3],
@@ -100,3 +149,22 @@ const other: readonly (Shape | string)[] = mixed;
 pair[0] = new Ring();
 mixed[1] = "y";
 console.log(view[0] instanceof Ring, view[1] === pair[1], other[0] === mixed[0], other[1]);
+// An interface next to a class that is none, an object type, a function and an array, and a
+// class, an object and functions next to a record: one member takes each.
+type Make = () => string;
+const beside: [Loud, Shape, { n: number }, Make, number[]] = [
+  new Cat(),
+  new Ring(),
+  { n: 1 },
+  () => "f",
+  [5],
+];
+const besides: readonly (Loud | Shape | { n: number } | Make | number[])[] = beside;
+console.log((besides[0] as Loud).cry(), (besides[1] as Shape).name, (besides[2] as { n: number }).n);
+console.log((besides[3] as Make)(), (besides[4] as number[])[0], besides.indexOf(beside[0]));
+const filled: [Box<number>, Crate, string] = [new Crate(3), new Crate(4), "b"];
+const fills: readonly (Box<number> | string)[] = [filled[0], filled[2]];
+console.log((fills[0] as Box<number>).value, fills[1]);
+const keyed: [Shape, Make, Json] = [new Circle(), () => "g", { k: 1 }];
+const keys: readonly (Shape | Make | Json)[] = keyed;
+console.log((keys[0] as Shape).name, (keys[1] as Make)(), JSON.stringify(keys[2] as Json));

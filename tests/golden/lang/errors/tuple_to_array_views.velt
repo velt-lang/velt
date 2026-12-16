@@ -1,6 +1,8 @@
 // A tuple that has no view as a read-only array yet (#4885, TypeScript accepts each): a number
 // or boolean literal can't be read, and a class, an interface or a string literal next to a type
-// that takes its values too could be read as another member of the union than the tuple's.
+// that takes its values too could be read as another member of the union than the tuple's. An
+// interface value is read as the object it holds, which a record, another interface and, for an
+// iterable, any array type takes.
 // lang/tuple_to_array_copies.velt copies them.
 class Shape {
   name = "shape";
@@ -29,6 +31,32 @@ class Tagged extends Circle implements Named {
   title(): string {
     return "tag";
   }
+}
+
+type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+
+interface Loud {
+  cry(): string;
+}
+
+class Cat implements Loud, Named {
+  cry(): string {
+    return "mew";
+  }
+  title(): string {
+    return "cat";
+  }
+}
+
+class Box<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+}
+
+class Crate extends Box<number> {
+  tag = "crate";
 }
 
 function first<T>(xs: readonly T[]): T {
@@ -88,3 +116,24 @@ function make(): [Shape, Circle] {
 }
 
 const c7: readonly (Shape | Circle)[] = make();
+
+// An interface value next to a type that takes any object, or any array.
+const loud: [Loud, Json] = [new Cat(), "j"];
+const i1: readonly (Loud | Json)[] = loud;
+const counts: [Record<string, number>, Loud | null] = [{ a: 1 }, new Cat()];
+const i2: readonly (Record<string, number> | Loud | null)[] = counts;
+const cat: [Cat, Json] = [new Cat(), "j"];
+const i3: readonly (Loud | Json)[] = cat;
+const two: [Loud, Named] = [new Cat(), new Cat()];
+const i4: readonly (Loud | Named)[] = two;
+const lists: [Iterable<number>, string[]] = [[7, 8], ["s"]];
+const i5: readonly (Iterable<number> | string[])[] = lists;
+const more: [readonly Json[], Iterable<number>] = [["s"], [7, 8]];
+const i6: readonly (readonly Json[] | Iterable<number>)[] = more;
+first(loud);
+
+// An instance of a generic class's subclass as that class.
+const crates: [Crate, string] = [new Crate(1), "s"];
+const g1: readonly (Box<number> | string)[] = crates;
+const boxes: [Crate, Crate] = [new Crate(1), new Crate(2)];
+const g2: readonly Box<number>[] = boxes;

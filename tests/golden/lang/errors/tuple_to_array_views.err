@@ -1,24 +1,33 @@
-tuple_to_array_views.velt:40:42: error: using `size` (the tuple `[f64, string | 2]`) as `readonly (string | f64)[]` is not supported yet with elements of a number literal type
-tuple_to_array_views.velt:42:42: error: using `only` (the tuple `[2, string]`) as `readonly (string | f64)[]` is not supported yet with elements of a number literal type
-tuple_to_array_views.velt:44:49: error: using `gap` (the tuple `[1 | null, string]`) as `readonly (string | f64 | null)[]` is not supported yet with elements of a number literal type
-tuple_to_array_views.velt:45:7: error: using `size` (the tuple `[f64, string | 2]`) as `readonly (string | f64 | 2)[]` is not supported yet with elements of a number literal type
-tuple_to_array_views.velt:50:55: error: using `inside` (the tuple `[[f64, string | 2], [string, f64]]`) as `readonly (readonly (string | f64)[])[]` is not supported yet with elements of a number literal type
-tuple_to_array_views.velt:54:40: error: using `flag` (the tuple `[true, string]`) as `readonly (string | true)[]` is not supported yet with elements of a boolean literal type
-tuple_to_array_views.velt:56:39: error: using `both` (the tuple `[true, false]`) as `readonly (false | true)[]` is not supported yet with elements of a boolean literal type
-tuple_to_array_views.velt:58:47: error: using `perhaps` (the tuple `[true | null, f64]`) as `readonly (f64 | true | null)[]` is not supported yet with elements of a boolean literal type
-tuple_to_array_views.velt:59:7: error: using `flag` (the tuple `[true, string]`) as `readonly (string | true)[]` is not supported yet with elements of a boolean literal type
-tuple_to_array_views.velt:63:52: error: using `word` (the tuple `["a" | "b", string | null]`) as `readonly (string | "a" | "b" | null)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:67:41: error: using this value (the tuple `[Shape, Circle]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:69:41: error: using `turned` (the tuple `[Circle, Shape]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:71:39: error: using `three` (the tuple `[Ring, Shape]`) as `readonly (Ring | Shape)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:73:38: error: using `named` (the tuple `[Named, Dog]`) as `readonly (Dog | Named)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:75:40: error: using `tagged` (the tuple `[Named, Shape]`) as `readonly (Named | Shape)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:77:47: error: using `pets` (the tuple `[Named, string]`) as `readonly (string | Dog | Named)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:79:51: error: using `held` (the tuple `[Shape, string]`) as `readonly (string | Circle | Shape)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:81:57: error: using `some` (the tuple `[Circle | null, string | Shape]`) as `readonly (string | Circle | Shape | null)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:83:41: error: using `rings` (the tuple `[Ring, Ring]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:84:7: error: using this value (the tuple `[Shape, Circle]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
-tuple_to_array_views.velt:90:41: error: using this value (the tuple `[Shape, Circle]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:68:42: error: using `size` (the tuple `[f64, string | 2]`) as `readonly (string | f64)[]` is not supported yet with elements of a number literal type
+tuple_to_array_views.velt:70:42: error: using `only` (the tuple `[2, string]`) as `readonly (string | f64)[]` is not supported yet with elements of a number literal type
+tuple_to_array_views.velt:72:49: error: using `gap` (the tuple `[1 | null, string]`) as `readonly (string | f64 | null)[]` is not supported yet with elements of a number literal type
+tuple_to_array_views.velt:73:7: error: using `size` (the tuple `[f64, string | 2]`) as `readonly (string | f64 | 2)[]` is not supported yet with elements of a number literal type
+tuple_to_array_views.velt:78:55: error: using `inside` (the tuple `[[f64, string | 2], [string, f64]]`) as `readonly (readonly (string | f64)[])[]` is not supported yet with elements of a number literal type
+tuple_to_array_views.velt:82:40: error: using `flag` (the tuple `[true, string]`) as `readonly (string | true)[]` is not supported yet with elements of a boolean literal type
+tuple_to_array_views.velt:84:39: error: using `both` (the tuple `[true, false]`) as `readonly (false | true)[]` is not supported yet with elements of a boolean literal type
+tuple_to_array_views.velt:86:47: error: using `perhaps` (the tuple `[true | null, f64]`) as `readonly (f64 | true | null)[]` is not supported yet with elements of a boolean literal type
+tuple_to_array_views.velt:87:7: error: using `flag` (the tuple `[true, string]`) as `readonly (string | true)[]` is not supported yet with elements of a boolean literal type
+tuple_to_array_views.velt:91:52: error: using `word` (the tuple `["a" | "b", string | null]`) as `readonly (string | "a" | "b" | null)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:95:41: error: using this value (the tuple `[Shape, Circle]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:97:41: error: using `turned` (the tuple `[Circle, Shape]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:99:39: error: using `three` (the tuple `[Ring, Shape]`) as `readonly (Ring | Shape)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:101:38: error: using `named` (the tuple `[Named, Dog]`) as `readonly (Dog | Named)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:103:40: error: using `tagged` (the tuple `[Named, Shape]`) as `readonly (Named | Shape)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:105:47: error: using `pets` (the tuple `[Named, string]`) as `readonly (string | Dog | Named)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:107:51: error: using `held` (the tuple `[Shape, string]`) as `readonly (string | Circle | Shape)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:109:57: error: using `some` (the tuple `[Circle | null, string | Shape]`) as `readonly (string | Circle | Shape | null)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:111:41: error: using `rings` (the tuple `[Ring, Ring]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:112:7: error: using this value (the tuple `[Shape, Circle]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:118:41: error: using this value (the tuple `[Shape, Circle]`) as `readonly (Circle | Shape)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:122:38: error: using `loud` (the tuple `[Loud, Json]`) as `readonly (boolean | string | f64 | readonly (Json)[] | Loud | Record<string, Json> | null)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:124:63: error: using `counts` (the tuple `[Record<string, f64>, Loud | null]`) as `readonly (Loud | Record<string, f64> | null)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:126:38: error: using `cat` (the tuple `[Cat, Json]`) as `readonly (boolean | string | f64 | readonly (Json)[] | Loud | Record<string, Json> | null)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:128:39: error: using `two` (the tuple `[Loud, Named]`) as `readonly (Loud | Named)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:130:54: error: using `lists` (the tuple `[Iterable<f64, never>, string[]]`) as `readonly (string[] | Iterable<f64, never>)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:132:61: error: using `more` (the tuple `[readonly (Json)[], Iterable<f64, never>]`) as `readonly (readonly (Json)[] | Iterable<f64, never>)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:133:7: error: using `loud` (the tuple `[Loud, Json]`) as `readonly (boolean | string | f64 | readonly (Json)[] | Loud | Record<string, Json> | null)[]` is not supported yet with elements that fit two members of the union
+tuple_to_array_views.velt:137:47: error: using `crates` (the tuple `[Crate, string]`) as `readonly (string | Box<f64>)[]` is not supported yet with elements of a subclass of a generic class
+tuple_to_array_views.velt:139:36: error: using `boxes` (the tuple `[Crate, Crate]`) as `readonly Box<f64>[]` is not supported yet with elements of a subclass of a generic class
   = note: copy it: `[...size]`
   = note: copy it: `[...only]`
   = note: copy it: `[...gap]`
@@ -36,3 +45,11 @@ tuple_to_array_views.velt:90:41: error: using this value (the tuple `[Shape, Cir
   = note: copy it: `[...held]`
   = note: copy it: `[...some]`
   = note: copy it: `[...rings]`
+  = note: copy it: `[...loud]`
+  = note: copy it: `[...counts]`
+  = note: copy it: `[...cat]`
+  = note: copy it: `[...two]`
+  = note: copy it: `[...lists]`
+  = note: copy it: `[...more]`
+  = note: copy it: `[...crates]`
+  = note: copy it: `[...boxes]`
