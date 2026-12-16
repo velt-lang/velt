@@ -305,7 +305,6 @@ impl FnLower<'_, '_> {
         let env = ty::U64::arg(self.fn_props_word(env));
         let k = ty::Str::arg(Operand::Copy(Place::local(key)));
         self.fn_props_touch();
-        let k2 = Operand::Copy(Place::local(key));
         let gone = self.fn_props_scoped(|lw| {
             hooks::fn_prop_delete(lw, Construct::FnProps, env, k)
                 .emit(lw)
@@ -314,10 +313,10 @@ impl FnLower<'_, '_> {
         let gone = self.rvalue_temp(Ty::Bool, Rvalue::Use(gone));
         let (removed, kept) = (self.new_block(), self.new_block());
         self.branch(gone, removed, kept);
-        // Not configurable (`Object.defineProperty`'s): strict code throws.
+        // Not configurable (`Object.defineProperty`'s): the delete answers false, and the
+        // program's delete site throws Node's `TypeError` (velt_sema `proxy.rs`).
         self.switch_to(kept);
-        self.panic_with_key("TypeError: Cannot delete property '", &k2, "' of function");
-        self.terminate(Terminator::Unreachable);
+        self.ret_status(super::any_delete::DEL_FALSE);
         self.switch_to(removed);
         self.ret_status(done);
         self.switch_to(no);

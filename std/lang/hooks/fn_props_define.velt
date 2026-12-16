@@ -23,6 +23,8 @@ export class FnPropDefine {
   writable: bool;
   configurable: bool;
   given: i64;
+  /** What the definition answered (`fnPropSet`'s status: 0, or 3 refused). */
+  status: i64 = 0;
 
   constructor(
     value: any,

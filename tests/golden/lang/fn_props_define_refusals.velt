@@ -1,0 +1,64 @@
+// What Node refuses on a function's properties, caught as Node's TypeError where the program
+// writes the call: a definition a property that is not configurable refuses (also on an `any`
+// holding a function, and on an object), a delete of one, and `for in` skipping a key deleted
+// during the loop.
+const f = (): number => 1;
+Object.defineProperty(f, "k", { value: 1 });
+try {
+  Object.defineProperty(f, "k", { value: 2 });
+  console.log("redefined");
+} catch (e) {
+  console.log("threw", e instanceof TypeError);
+}
+console.log((f as any).k);
+const h: any = (): number => 2;
+Object.defineProperty(h, "k", { value: 1 });
+try {
+  Object.defineProperty(h, "k", { value: 3 });
+  console.log("redefined");
+} catch (e) {
+  console.log("threw", e instanceof TypeError);
+}
+const o: any = { a: 1 };
+Object.defineProperty(o, "k", { value: 1 });
+try {
+  Object.defineProperty(o, "k", { value: 4 });
+  console.log("redefined");
+} catch (e) {
+  console.log("threw", e instanceof TypeError);
+}
+console.log(h.k, o.k);
+const f2 = (): number => 1;
+Object.defineProperty(f2, "k", { value: 1 });
+Object.defineProperty(f2, "c", { value: 2, configurable: true });
+try {
+  delete (f2 as any).k;
+  console.log("deleted");
+} catch (e) {
+  console.log("threw", e instanceof TypeError);
+}
+try {
+  delete (f2 as any).c;
+  console.log("deleted c");
+} catch (e) {
+  console.log("threw", e instanceof TypeError);
+}
+console.log((f2 as any).k, (f2 as any).c, "c" in (f2 as object));
+const f3 = (): number => 1;
+const g = f3 as any;
+g.a = 1;
+g.b = 2;
+g.c = 3;
+Object.defineProperty(f3, "h", { value: 9 });
+for (const k in g) {
+  console.log("key", k);
+  if (k === "a") {
+    delete g.c;
+    delete g.b;
+  }
+}
+console.log(Object.keys(g).join(","));
+const plain: any = { x: 1, y: 2, z: 3 };
+for (const k in plain) {
+  console.log("okey", k);
+}

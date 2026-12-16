@@ -80,7 +80,8 @@ macro_rules! with_weak_hooks {
             /// an accessor, 3 a definition the property refuses.
             fn_prop_set => lang_hooks_fn_props, "fnPropSet", sig((u64, &string, move any) -> i64),
                 lowered, constructs(FnProps);
-            /// `(env, key)`: the property removed; false when it is not configurable.
+            /// `(env, key)`: the property removed; false when it is not configurable (the delete
+            /// answers false, and the program's delete site throws).
             fn_prop_delete => lang_hooks_fn_props, "fnPropDelete", sig((u64, &string) -> bool),
                 lowered, constructs(FnProps);
             /// `(env)`: how many enumerable properties; `(env, i)`: the name of the `i`th.
@@ -100,7 +101,7 @@ macro_rules! with_weak_hooks {
             /// `configurable`, 8 `value`, 16 `get`). A function's goes to its table
             /// (`fn_prop_set`).
             added_define => lang_hooks_added_props, "addedDefine",
-                sig((move any, move string, move any, move any, bool, bool, bool, i64) -> void);
+                sig((move any, move string, move any, move any, bool, bool, bool, i64) -> i64);
             /// `(obj, key)`: the index of the property added to the object at `obj`, or -1.
             added_index => lang_hooks_added_props, "addedIndex", sig((usize, &string) -> i64),
                 lowered, constructs(AddedProps);

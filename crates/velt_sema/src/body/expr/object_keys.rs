@@ -42,10 +42,11 @@ pub(super) struct Key {
 }
 
 impl FnCx<'_, '_> {
-    /// `for (const k in r) body` over an open record (`Record<string, V>`, the only kind of
-    /// object `delete` removes keys from), written with an object expression that is safe to
-    /// evaluate again: the body starting with `if (!r[RECORD_HAS](k)) continue;`, so that a key
-    /// deleted during the loop is not visited, as in JavaScript. `None` for any other loop.
+    /// `for (const k in r) body` over an open record (`Record<string, V>`) or an `any` (a delete
+    /// through it removes a property), written with an object expression that is safe to
+    /// evaluate again: the body starting with `if (!r[RECORD_HAS](k)) continue;` (`k in r` for
+    /// an `any`), so that a key deleted during the loop is not visited, as in JavaScript. `None`
+    /// for any other loop.
     pub(crate) fn for_in_presence_test(
         &mut self,
         pattern: &ast::Pattern,
@@ -73,29 +74,38 @@ impl FnCx<'_, '_> {
         self.cx.diags.truncate(diags);
         self.call_temps.truncate(temps);
         self.restore_trial_frames(frames);
-        let (key, _) = self.record_args(ty)?;
-        if key != self.cx.ty.str_ {
-            return None;
-        }
         let empty = velt_common::Span::new(iter.span.file, iter.span.lo, iter.span.lo);
         let e = |kind| ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind,
             span: empty,
         };
-        let has = e(ast::ExprKind::Call {
-            callee: Box::new(e(ast::ExprKind::Member {
-                object: Box::new(obj.clone()),
-                prop: ast::Ident {
-                    name: velt_common::std_key!(record_has).to_string(),
-                    span: empty,
-                },
+        let has = match self.record_args(ty) {
+            Some((key, _)) if key != self.cx.ty.str_ => return None,
+            Some(_) => e(ast::ExprKind::Call {
+                callee: Box::new(e(ast::ExprKind::Member {
+                    object: Box::new(obj.clone()),
+                    prop: ast::Ident {
+                        name: velt_common::std_key!(record_has).to_string(),
+                        span: empty,
+                    },
+                    optional: false,
+                })),
+                type_args: vec![],
+                args: vec![e(ast::ExprKind::Ident(k.clone()))],
                 optional: false,
-            })),
-            type_args: vec![],
-            args: vec![e(ast::ExprKind::Ident(k.clone()))],
-            optional: false,
-        });
+            }),
+            // An `any`, whose properties a `delete` through it may remove (a function's, an
+            // object's optional field): `if (!(k in o)) continue;`.
+            None if self.cx.dynamic(ty) == Some(crate::any::Dynamic::Any) => {
+                e(ast::ExprKind::Binary {
+                    op: ast::BinaryOp::In,
+                    lhs: Box::new(e(ast::ExprKind::Ident(k.clone()))),
+                    rhs: Box::new(obj.clone()),
+                })
+            }
+            None => return None,
+        };
         let test = ast::Stmt {
             kind: ast::StmtKind::If {
                 cond: e(ast::ExprKind::Unary {

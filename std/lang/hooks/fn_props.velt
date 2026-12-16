@@ -142,7 +142,9 @@ export function fnPropSet(env: u64, key: string, value: any): i64 {
   // Narrowed, not cast: a conversion of an `any` to a class here would give every program that
   // loads this module the member slots of its `any` tables.
   if (value instanceof FnPropDefine) {
-    return define(env, key, value);
+    // `addedDefine` reads the answer on the descriptor, as the write has none it can catch.
+    value.status = define(env, key, value);
+    return SET_OK;
   }
   lock();
   const e = entryFor(env);
@@ -311,8 +313,13 @@ export function fnPropKey(env: u64, i: u64): string {
   lock();
   const e = entryOf(env as usize);
   // While every property is enumerable, the `i`th is the `i`th item.
-  const at = hiddenCount(e) === 0 ? i as usize : enumerableAt(e, i) as usize;
-  const name = itemName(itemAt(e, at));
+  const at = e === 0 ? -1 : hiddenCount(e) === 0 ? (i as i64) : enumerableAt(e, i);
+  // One gone since `fnPropLen` answered (deleted by another thread): no key.
+  if (at < 0 || (at as usize) >= itemCount(e)) {
+    unlock();
+    return "";
+  }
+  const name = itemName(itemAt(e, at as usize));
   unlock();
   return name;
 }

@@ -20,6 +20,7 @@ use velt_syntax::ast;
 use super::in_keys::InKey;
 use super::object_builtins::strip_parens;
 use super::object_define::Descriptor;
+use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 
@@ -70,11 +71,7 @@ impl FnCx<'_, '_> {
         let ke = self.expr(key, Some(str_), Want::Borrow);
         let ke = self.coerce(ke, str_);
         let ke = self.temp("<define key>", ke, &mut lets);
-        let call = self.added_define_call(x.clone(), ke, &d, any, desc.span, span)?;
-        lets.push(hir::Stmt {
-            span,
-            kind: hir::StmtKind::Expr(call),
-        });
+        self.added_define_call((x.clone(), ke, &k), &d, any, (desc.span, span), &mut lets)?;
         Some(self.with_lets(lets, x))
     }
 
@@ -125,11 +122,7 @@ impl FnCx<'_, '_> {
         let x = self.temp("<define>", x, &mut lets);
         for (name, d, at) in defs {
             let ke = self.str_lit(&name.name, name.span);
-            let call = self.added_define_call(x.clone(), ke, &d, any, at, span)?;
-            lets.push(hir::Stmt {
-                span,
-                kind: hir::StmtKind::Expr(call),
-            });
+            self.added_define_call((x.clone(), ke, &name.name), &d, any, (at, span), &mut lets)?;
         }
         Some(self.with_lets(lets, x))
     }
@@ -201,28 +194,38 @@ impl FnCx<'_, '_> {
     }
 
     /// The call `addedDefine(x, key, value, getter, enumerable, writable, configurable, given)`
-    /// of descriptor `d` (its value evaluated here, after `x` and `key`), or `None` without the
-    /// hook (reported).
+    /// of descriptor `d` (its value evaluated here, after `x` and `key` named `name`), then
+    /// Node's `TypeError: Cannot redefine property` when it answers that the property refused
+    /// it, thrown here, where the program's `catch` takes it: both appended to `lets`. `None`
+    /// without the hook (reported).
     fn added_define_call(
         &mut self,
-        x: hir::Expr,
-        key: hir::Expr,
+        (x, key, name): (hir::Expr, hir::Expr, &str),
         d: &Descriptor,
         any: TyId,
-        at: Span,
-        span: Span,
-    ) -> Option<hir::Expr> {
+        (at, span): (Span, Span),
+        lets: &mut Vec<hir::Stmt>,
+    ) -> Option<()> {
         let f = self.cx.hook_fn(&HOOKS[ix::added_define], span)?;
         self.cx.added_props = true;
-        let slot = |fx: &mut Self, e: Option<&ast::Expr>| match e {
+        let v = match d.value {
             Some(e) => {
-                let v = fx.expr(e, Some(any), Want::Move);
-                fx.coerce(v, any)
+                let v = self.expr(e, Some(any), Want::Move);
+                self.coerce(v, any)
             }
-            None => fx.dynamic_nothing(Nothing::Undefined, any, at),
+            None => self.dynamic_nothing(Nothing::Undefined, any, at),
         };
-        let v = slot(self, d.value);
-        let g = slot(self, d.get);
+        // A getter is called where a read through `any` finds it, which has no route for its
+        // error: one that may throw is refused, as a function stored where no error is allowed.
+        let g = match d.get {
+            Some(e) => {
+                let ft = self.cx.ty.fn_ptr(vec![], any);
+                let g = self.expr(e, Some(ft), Want::Move);
+                let g = self.coerce(g, ft);
+                self.coerce(g, any)
+            }
+            None => self.dynamic_nothing(Nothing::Undefined, any, at),
+        };
         let held = self.share_if_place(x);
         let held = self.coerce(held, any);
         let attrs = [d.enumerable, d.writable, d.configurable];
@@ -243,7 +246,122 @@ impl FnCx<'_, '_> {
             callee: hir::Callee::Def(f, vec![]),
             args: call_args,
         };
-        Some(self.mk(call, self.cx.ty.unit, span))
+        let call = self.mk(call, i64_, span);
+        let status = format!("<define@{}:{}:status>", span.lo, at.lo);
+        self.named_temp(&status, call, lets);
+        // `if (status !== 0) throw new TypeError("Cannot redefine property: <name>")`.
+        let id = |n: &str| {
+            synth(
+                ast::ExprKind::Ident(ast::Ident {
+                    name: n.to_string(),
+                    span,
+                }),
+                span,
+            )
+        };
+        let cond = synth(
+            ast::ExprKind::Binary {
+                op: ast::BinaryOp::StrictNotEq,
+                lhs: Box::new(id(&status)),
+                rhs: Box::new(synth(
+                    ast::ExprKind::Lit(ast::Lit::Int {
+                        value: 0,
+                        suffix: None,
+                    }),
+                    span,
+                )),
+            },
+            span,
+        );
+        let msg = format!("Cannot redefine property: {name}");
+        let error = synth(
+            ast::ExprKind::New {
+                class: ast::TypeExpr {
+                    kind: ast::TypeExprKind::Named {
+                        path: vec![ast::Ident {
+                            name: "TypeError".to_string(),
+                            span,
+                        }],
+                        args: vec![],
+                    },
+                    span,
+                },
+                args: vec![synth(ast::ExprKind::Lit(ast::Lit::Str(msg)), span)],
+            },
+            span,
+        );
+        let stmt = ast::Stmt {
+            kind: ast::StmtKind::If {
+                cond,
+                then: ast::Block {
+                    stmts: vec![ast::Stmt {
+                        kind: ast::StmtKind::Throw(error),
+                        span,
+                    }],
+                    span,
+                },
+                els: None,
+            },
+            span,
+        };
+        self.stmt(&stmt, lets);
+        Some(())
+    }
+
+    /// `h` (a `bool`), after `if (!h) throw new TypeError(msg)`.
+    pub(super) fn throw_if_false(&mut self, h: hir::Expr, msg: &str, span: Span) -> hir::Expr {
+        let mut lets = vec![];
+        let name = format!("<checked@{}>", span.lo);
+        let read = self.named_temp(&name, h, &mut lets);
+        let id = synth(
+            ast::ExprKind::Ident(ast::Ident {
+                name: name.clone(),
+                span,
+            }),
+            span,
+        );
+        let cond = synth(
+            ast::ExprKind::Unary {
+                op: ast::UnaryOp::Not,
+                expr: Box::new(id),
+            },
+            span,
+        );
+        let error = synth(
+            ast::ExprKind::New {
+                class: ast::TypeExpr {
+                    kind: ast::TypeExprKind::Named {
+                        path: vec![ast::Ident {
+                            name: "TypeError".to_string(),
+                            span,
+                        }],
+                        args: vec![],
+                    },
+                    span,
+                },
+                args: vec![synth(
+                    ast::ExprKind::Lit(ast::Lit::Str(msg.to_string())),
+                    span,
+                )],
+            },
+            span,
+        );
+        let stmt = ast::Stmt {
+            kind: ast::StmtKind::If {
+                cond,
+                then: ast::Block {
+                    stmts: vec![ast::Stmt {
+                        kind: ast::StmtKind::Throw(error),
+                        span,
+                    }],
+                    span,
+                },
+                els: None,
+            },
+            span,
+        };
+        self.stmt(&stmt, &mut lets);
+        self.with_lets(lets, read)
     }
 
     /// May a value of the program's object type or class `t` have the property `key` added

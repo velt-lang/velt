@@ -42,6 +42,9 @@ class Added {
 /** The weak map of each object's `Added` (0 until a property is added). */
 const MAP = new Atomic<u32>(0);
 
+/** `addedDefine`'s answer for a descriptor a property that is not configurable refuses. */
+const REFUSED: i64 = 3;
+
 /** `addedDefine`'s `given`: the descriptor has `enumerable`. */
 const GIVEN_ENUMERABLE: i64 = 1;
 /** `addedDefine`'s `given`: the descriptor has `writable`. */
@@ -91,7 +94,11 @@ function publish(map: u32, x: any, a: Added): void {
  *
  * A function's properties are its table's (fn_props.velt), which also keeps accessors: the
  * descriptor is written to the function through `any`, and its `AnySet` slot defines the
- * property with it (Node's `TypeError` at that write when the property refuses it).
+ * property with it, leaving on the descriptor whether the property refused it.
+ *
+ * Answers 0, or 3 when a property that is not configurable refuses the descriptor: sema's call
+ * site throws Node's `TypeError: Cannot redefine property` there, where the program's `catch`
+ * takes it (velt_sema `body/expr/added_props.rs`).
  */
 export function addedDefine(
   x: any,
@@ -102,10 +109,11 @@ export function addedDefine(
   writable: bool,
   configurable: bool,
   given: i64,
-): void {
+): i64 {
   if (typeof x === "function") {
-    x[key] = new FnPropDefine(value, getter, enumerable, writable, configurable, given);
-    return;
+    const d = new FnPropDefine(value, getter, enumerable, writable, configurable, given);
+    x[key] = d;
+    return d.status;
   }
   let a: Added | undefined = undefined;
   const map = MAP.load("acquire");
@@ -121,7 +129,7 @@ export function addedDefine(
     // writes it (the field keeps its own attributes).
     if (Object.hasOwn(x, key)) {
       x[key] = value;
-      return;
+      return 0;
     }
     const next = a === undefined ? new Added() : a;
     next.names.push(key);
@@ -130,7 +138,7 @@ export function addedDefine(
     next.writable.push(writable);
     next.configurable.push(configurable);
     publish(map, x, next);
-    return;
+    return 0;
   }
   const at = i as usize;
   const has = a!;
@@ -145,7 +153,7 @@ export function addedDefine(
         (((given & GIVEN_WRITABLE) !== 0 && writable) || !Object.is(value, has.values[at]))
       );
     if (refused) {
-      panic(`TypeError: Cannot redefine property: ${key}`);
+      return REFUSED;
     }
   }
   has.values[at] = value;
@@ -159,6 +167,7 @@ export function addedDefine(
     has.configurable[at] = configurable;
   }
   publish(map, x, has);
+  return 0;
 }
 
 /** The index of property `key` added to the object at `obj`, or -1. */

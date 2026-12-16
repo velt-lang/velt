@@ -22,7 +22,7 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 pub(super) const SLOT_DELETE: i128 = 15;
 
-const DEL_FALSE: i128 = 0;
+pub(super) const DEL_FALSE: i128 = 0;
 const DEL_TRUE: i128 = 1;
 const DEL_UNSUPPORTED: i128 = 2;
 
