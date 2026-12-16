@@ -192,6 +192,10 @@ impl FnLower<'_, '_> {
         {
             return CastLack::Runtime;
         }
+        if self.cx.view_site(a.span) && self.cx.proxiable(ty) {
+            // The cast makes a view of the object (any_view.rs): one object, as in Node.
+            return CastLack::Runtime;
+        }
         let from = self.sub(expr.ty);
         let (Some((fd, _)), Some((td, _))) = (self.plain_adt(from), self.plain_adt(ty)) else {
             return CastLack::Runtime;

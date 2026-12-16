@@ -1,0 +1,91 @@
+// Writing a new package's files where some are there already: nothing is lost, and a refusal writes
+// nothing. And the package name a directory's gives.
+
+import { existsSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { failure, put, temp } from "../../../vpm/tests/toolchain/_world";
+import { initPackage, nameFromText } from "../../src/create/create";
+import { ScaffoldFile, writeFiles } from "../../src/create/scaffold";
+import { templateNamed } from "../../src/templates/templates";
+
+const PROGRAM = "function main() {}\n";
+
+function skeleton(): ScaffoldFile[] {
+  return [
+    { path: "package.velt", text: "// p\n", ifExists: "refuse" },
+    { path: "src/main.velt", text: PROGRAM, ifExists: "refuse" },
+    { path: "README.md", text: "# p\n", ifExists: "keep" },
+    { path: ".gitignore", text: "target/\n", ifExists: "append" },
+  ];
+}
+
+describe("the files of a new package", () => {
+  it("overwrite one that is there only with force", () => {
+    const root = temp();
+    put(root, "src/main.velt", "mine");
+    expect(
+      failure(() => {
+        writeFiles(root, skeleton(), false);
+      }),
+    ).toBe(
+      `refusing to overwrite existing files in \`${root}\`: src/main.velt (pass \`--force\` to overwrite them)`,
+    );
+    for (const file of ["package.velt", "README.md", ".gitignore"]) {
+      expect(existsSync(join(root, file))).toBe(false);
+    }
+    expect(readFileSync(join(root, "src/main.velt"))).toBe("mine");
+    const { created, kept } = writeFiles(root, skeleton(), true);
+    expect(created).toEqual(["package.velt", "src/main.velt", "README.md", ".gitignore"]);
+    expect(kept).toEqual([]);
+    expect(readFileSync(join(root, "src/main.velt"))).toBe(PROGRAM);
+  });
+
+  it("keep a README, and add to a .gitignore whose last line has no end", () => {
+    const root = temp();
+    put(root, "README.md", "mine");
+    put(root, ".gitignore", "node_modules/");
+    const { created, kept } = writeFiles(root, skeleton(), false);
+    expect(created).toEqual(["package.velt", "src/main.velt"]);
+    expect(kept).toEqual(["README.md"]);
+    expect(readFileSync(join(root, "README.md"))).toBe("mine");
+    expect(readFileSync(join(root, ".gitignore"))).toBe("node_modules/\ntarget/\n");
+    // A second run finds the line there.
+    const again = writeFiles(root, skeleton(), true);
+    expect(again.kept).toEqual(["README.md", ".gitignore"]);
+    expect(readFileSync(join(root, ".gitignore"))).toBe("node_modules/\ntarget/\n");
+  });
+
+  it("find the .gitignore's line between others, with a Windows line end too", () => {
+    const root = temp();
+    put(root, ".gitignore", "*.log\r\ntarget/\r\n.env\r\n");
+    expect(writeFiles(root, skeleton(), false).kept).toEqual([".gitignore"]);
+    expect(readFileSync(join(root, ".gitignore"))).toBe("*.log\r\ntarget/\r\n.env\r\n");
+  });
+});
+
+describe("a package name from a directory's", () => {
+  it("has one - for each run of other characters, and none at an end", () => {
+    for (const [dir, name] of [
+      ["my-app", "my-app"],
+      ["My App", "my-app"],
+      ["tool_2", "tool_2"],
+      ["my project (2)", "my-project-2"],
+      ["foo_ bar", "foo-bar"],
+      ["_a--b__c-", "a-b-c"],
+    ]) {
+      expect(nameFromText(dir)).toBe(name);
+    }
+  });
+
+  it("is asked for when it would start with a digit", () => {
+    const dir = join(temp(), "2fast");
+    const template = templateNamed("app");
+    expect(
+      failure(() => initPackage({ kind: "package", name: null, template, force: false }, dir)),
+    ).toBe(
+      "cannot derive a package name from the directory `2fast`; pass one with `--name <name>`",
+    );
+    expect(existsSync(dir)).toBe(false);
+  });
+});

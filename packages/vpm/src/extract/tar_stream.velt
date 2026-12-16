@@ -1,0 +1,109 @@
+// vpm (internal): a decompressed `.tar.gz`, read block by block within the limits.
+
+import { InflateDecoder } from "velt/compress";
+import { ExtractError } from "./extract_error";
+import { checkMembers } from "./gzip_members";
+import { Limits } from "./limits";
+
+const BLOCK: i64 = 512;
+/** The most a pax header or a GNU long name may be. */
+const MAX_META: i64 = 1_048_576;
+/** The most decompressed at once. */
+const CHUNK: i64 = 65_536;
+
+/** The tar archive in a gzip stream. */
+export class TarStream {
+  #gz: InflateDecoder = new InflateDecoder("gzip");
+  #limits: Limits;
+  #packed: i64;
+  /** Decompressed bytes asked for so far. */
+  #read: i64 = 0;
+  /** Decompressed bytes not handed out yet: `#chunk[#at..]`. */
+  #chunk: u8[] = [];
+  #at: i64 = 0;
+
+  constructor(archive: u8[], limits: Limits) throws ExtractError {
+    checkMembers(archive);
+    this.#limits = limits;
+    this.#packed = archive.length as i64;
+    this.#gz.feed(archive);
+    this.#gz.finish();
+  }
+
+  /** The next block, or `null` at the end of the stream. */
+  block(): u8[] | null throws ExtractError {
+    const bytes = this.take(BLOCK);
+    if (bytes.length == 0) {
+      return null;
+    }
+    if ((bytes.length as i64) < BLOCK) {
+      throw new ExtractError("the tar archive ends inside a block");
+    }
+    this.count(BLOCK);
+    return bytes;
+  }
+
+  /** A file's `size` bytes; its padding is read too. */
+  file(size: i64): u8[] throws ExtractError {
+    return this.data(size, this.#limits.total);
+  }
+
+  /** The `size` bytes of a header that describes another entry (or data to skip). */
+  meta(size: i64): u8[] throws ExtractError {
+    return this.data(size, MAX_META);
+  }
+
+  private data(size: i64, max: i64): u8[] throws ExtractError {
+    if (size > max) {
+      throw new ExtractError(`an entry of ${size} bytes, more than allowed`);
+    }
+    const padded = ((size + BLOCK - 1) / BLOCK) * BLOCK;
+    this.count(padded);
+    const bytes = this.take(padded);
+    if ((bytes.length as i64) != padded) {
+      throw new ExtractError("the tar archive ends inside an entry");
+    }
+    bytes.truncate(size);
+    return bytes;
+  }
+
+  /**
+   * Counts `n` more decompressed bytes against the limits: the stream as a whole is capped,
+   * headers and padding too, not only the files.
+   */
+  private count(n: i64): void throws ExtractError {
+    this.#read += n;
+    this.#limits.checkSize(this.#read, this.#packed, this.#limits.entries * 3 * BLOCK);
+  }
+
+  /** The next `n` decompressed bytes, fewer at the end of the stream. */
+  private take(n: i64): u8[] throws ExtractError {
+    const out: u8[] = Buffer.allocUnsafe(n as usize);
+    let filled: i64 = 0;
+    while (filled < n) {
+      if (this.#at == (this.#chunk.length as i64) && !this.refill()) {
+        out.truncate(filled);
+        return out;
+      }
+      const left = (this.#chunk.length as i64) - this.#at;
+      const k = left < n - filled ? left : n - filled;
+      for (let i: i64 = 0; i < k; i++) {
+        out[(filled + i) as usize] = this.#chunk[(this.#at + i) as usize];
+      }
+      this.#at += k;
+      filled += k;
+    }
+    return out;
+  }
+
+  /** Decompresses the next chunk; `false` at the end of the stream. */
+  private refill(): bool throws ExtractError {
+    try {
+      this.#chunk = this.#gz.read(CHUNK);
+    } catch (e) {
+      throw new ExtractError(`it is not a valid .tar.gz: ${(e as Error).message}`);
+    }
+    this.#at = 0;
+    return this.#chunk.length > 0;
+  }
+}

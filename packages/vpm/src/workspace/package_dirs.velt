@@ -1,0 +1,149 @@
+// vpm: the package directories a workspace's globs select.
+
+import { compareUtf8 } from "registry-core";
+import { readDirEntriesSync } from "velt/fs";
+import { join } from "velt/path";
+import { isDirectory, isFile } from "../files/kind";
+import { relative } from "../files/paths";
+import { globMatches, segmentMatches, splitGlob } from "./globs";
+
+/**
+ * The most directories one walk lists: a glob over a huge tree stops there instead of taking
+ * minutes, and `PackageDirs.cut` says so.
+ */
+export const MAX_DIRS: i32 = 10_000;
+
+/**
+ * The directories found, and the pattern whose walk stopped at the limit, if one did: packages
+ * past it are missing.
+ */
+export type PackageDirs = { dirs: string[]; cut: string | null };
+
+/** Which file makes a directory a package, and directories never entered. */
+export type PackageMarker = { file: string; skip: string[] };
+
+/** An npm workspace's packages. */
+export const NPM_PACKAGE: PackageMarker = { file: "package.json", skip: [] };
+
+/** A Velt workspace's members. */
+export const VELT_PACKAGE: PackageMarker = { file: "package.velt", skip: ["target"] };
+
+class Walk {
+  #skip: string[];
+  #maxDirs: i32;
+  #listed: i32 = 0;
+  #seen: Set<string> = new Set();
+  found: string[] = [];
+  /** Whether a directory was left unlisted for the limit. */
+  cut: bool = false;
+
+  constructor(skip: string[], maxDirs: i32) {
+    this.#skip = skip;
+    this.#maxDirs = maxDirs;
+  }
+
+  expand(dir: string, glob: string[], at: usize): void {
+    if (at == glob.length) {
+      if (!this.#seen.has(dir)) {
+        this.#seen.add(dir);
+        this.found.push(dir);
+      }
+      return;
+    }
+    const segment = glob[at];
+    if (segment == "**") {
+      this.expand(dir, glob, at + 1);
+      for (const name of this.#children(dir, false)) {
+        this.expand(join(dir, name), glob, at);
+      }
+    } else if (segment.includes("*")) {
+      for (const name of this.#children(dir, true)) {
+        if (segmentMatches(segment, name)) {
+          this.expand(join(dir, name), glob, at + 1);
+        }
+      }
+    } else if (segment != "..") {
+      const child = join(dir, segment);
+      // Found by name among the entries, so `Apps` never is `apps` where case is ignored.
+      if (isDirectory(child) && hasEntry(dir, segment)) {
+        this.expand(child, glob, at + 1);
+      }
+    }
+  }
+
+  // The directories in `dir` a glob may enter, sorted; those behind links only with `links`.
+  #children(dir: string, links: bool): string[] {
+    if (this.#listed >= this.#maxDirs) {
+      this.cut = true;
+      return [];
+    }
+    this.#listed++;
+    const names: string[] = [];
+    try {
+      for (const entry of readDirEntriesSync(dir)) {
+        const name = entry.name;
+        if (name == "node_modules" || name.startsWith(".") || this.#skip.includes(name)) {
+          continue;
+        }
+        const linked = links && entry.isSymbolicLink() && isDirectory(join(dir, name));
+        if (entry.isDirectory() || linked) {
+          names.push(name);
+        }
+      }
+    } catch (e) {
+      // A directory that can't be read has no packages to offer.
+      return [];
+    }
+    names.sort(compareUtf8);
+    return names;
+  }
+}
+
+function hasEntry(dir: string, name: string): bool {
+  try {
+    for (const entry of readDirEntriesSync(dir)) {
+      if (entry.name == name) {
+        return true;
+      }
+    }
+  } catch (e) {
+    // As one without entries.
+  }
+  return false;
+}
+
+/**
+ * The directories below `root` that `patterns` select and that hold `marker`'s file. Hidden
+ * directories and `node_modules` are never entered, `**` enters no linked directory (a link back
+ * up would never end), and at most `maxDirs` directories are listed.
+ */
+export function packageDirs(
+  root: string,
+  patterns: string[],
+  marker: PackageMarker,
+  maxDirs: i32 = MAX_DIRS,
+): PackageDirs {
+  const walk = new Walk(marker.skip, maxDirs);
+  let cut: string | null = null;
+  const excluded: string[][] = [];
+  for (const pattern of patterns) {
+    if (pattern.startsWith("!")) {
+      excluded.push(splitGlob(pattern.slice(1)));
+      continue;
+    }
+    walk.expand(root, splitGlob(pattern), 0);
+    if (walk.cut && cut == null) {
+      cut = pattern;
+    }
+  }
+  const dirs = walk.found.filter((dir: string): bool => {
+    const path = splitGlob(relative(dir, root));
+    for (const glob of excluded) {
+      if (globMatches(glob, path)) {
+        return false;
+      }
+    }
+    return isFile(join(dir, marker.file));
+  });
+  return { dirs, cut };
+}

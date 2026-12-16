@@ -1,0 +1,43 @@
+// `velt add` leaves the manifest laid out as `velt fmt` does.
+
+import { describe, expect, it } from "velt/test";
+import { Sandbox } from "../support/sandbox";
+
+async function addPath(s: Sandbox, name: string): Promise<void> {
+  s.write(
+    `${name}/package.velt`,
+    `export const pkg: Package = { name: "${name}", version: "0.1.0" };\n`,
+  );
+  s.write(`${name}/src/lib.velt`, "export const v = 1;\n");
+  await s.ok("app", ["add", name, "--path", `../${name}`]);
+  await s.ok("app", ["fmt", "--check", "package.velt"]);
+}
+
+describe("the manifest after velt add", () => {
+  it("is formatted, with each dependency on a line of its own once they need it", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "app"]);
+    const names = ["first-library", "second-library", "third-library"];
+    for (const name of names) {
+      await addPath(s, name);
+    }
+    const manifest = s.read("app/package.velt");
+    for (const name of names) {
+      expect(manifest).toContain(`\n    "${name}": { path: "../${name}" },\n`);
+    }
+  });
+
+  it("is formatted where it wasn't before, and keeps its comments", async () => {
+    const s = await Sandbox.make();
+    s.write("app/src/main.velt", "function main() {}\n");
+    s.write(
+      "app/package.velt",
+      `// Mine.\nexport   const pkg: Package = {name:'app',\n version:"0.1.0", // the first\n};\n`,
+    );
+    await addPath(s, "util");
+    const manifest = s.read("app/package.velt");
+    expect(manifest).toContain("// Mine.\nexport const pkg: Package = {\n");
+    expect(manifest).toContain("// the first\n");
+    expect(manifest).toContain(`dependencies: { util: { path: "../util" } }`);
+  });
+});

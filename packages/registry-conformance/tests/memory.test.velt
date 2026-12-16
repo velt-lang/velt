@@ -1,5 +1,5 @@
 // The suite against registry-core's handler over its in-memory stores, called directly. The same
-// cases run over HTTP against `velt registry serve` (crates/veltc/tests/registry_conformance.rs).
+// cases run over HTTP against `velt registry serve` (packages/registry-server/tests/conformance.test.velt).
 import { describe, expect, it } from "velt/test";
 import {
   MemoryBlobStore,

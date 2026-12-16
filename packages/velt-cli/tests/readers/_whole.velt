@@ -1,0 +1,153 @@
+// Manifests as written: every form a `package.velt` may and may not have.
+
+/** The opening every case starts from unless it replaces it. */
+export const HEAD: string =
+  "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = ";
+
+/** A manifest using every field once. */
+export const FULL: string = `{
+  name: "hello",
+  version: "0.1.0-rc.1+b5",
+  velt: "0.5",
+  description: "Says hello, in Ünïcode",
+  keywords: ["greeting", "demo-2"],
+  entry: "src/lib.velt",
+  registry: "https://registry.example",
+  dependencies: {
+    json: "^1.2",
+    util: { path: "../util" },
+    both: { path: "../both", version: ">=1, <2" },
+    "@x/y": { path: "../y" },
+    remote: { git: "https://github.com/a/b.git", tag: "v1.0", path: "pkgs/r" },
+    pinned: { git: "git@github.com:a/b.git", rev: "0123456789abcdef0123456789abcdef01234567" },
+    ws: "workspace",
+  },
+  paths: { "@app/*": "src/*", "~lib": "./src/lib.velt" },
+  imports: {
+    "#io": { js: "./src/io/js.velt", darwin: "./src/io/mac.ts", default: "./src/io/native.velt" },
+    "#one/two": "./src/two.tsx",
+  },
+  hostModules: { kv: "./src/kv.mjs", "my mod": "./src/m.js" },
+  host: {
+    target: "wasm32-unknown-unknown",
+    condition: "edge-2",
+    entry: "./src/entry.mjs",
+    scaffold: { "wrangler.toml": "./src/wrangler.toml", "conf/a.json": "./src/a.json" },
+  },
+  jsx: { importSource: "sigx" },
+  define: { __DEV__: "false", \$V: "\\"1.0\\"", N: "12.5e3", S: "'prod'", Z: " null " },
+  tsCompat: ["src/models", "src/Shared"],
+  build: { cpu: "x86-64-v3" },
+}`;
+
+/** Whole files. The import is optional, its forms vary, and the statement ends in `;` or a line break. */
+export const WHOLE: string[] = [
+  HEAD + FULL + ";\n",
+  HEAD + "{ name: \"a\", version: \"1.0.0\" }",
+  HEAD +
+    "{ name: \"a\", version: \"1.0.0\", native: { path: \"crate\", targets: [\"aarch64-apple-darwin\"] } }",
+  "export const pkg: Package = { name: \"a\", version: \"1.0.0\" }",
+  "import { type Package } from 'velt/package'\nexport const pkg: Package = {name:'a',version:'1.0.0'}",
+  "import type { Package as P, Dependency } from \"velt/package\";export const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type { Package } from \"velt/package\" export const pkg: Package = { name: \"a\", version: \"1.0.0\" }",
+  "import { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type { Package } from \"velt/package\";\nimport type { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type {} from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type { export as Package } from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type { export } from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type { export as default } from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import { type export as P } from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import { export as P } from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type { Package as export } from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type Package from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type { Package } from \"velt/pkg\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "import type { type Package } from \"velt/package\";\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "export const pkg: Package = { name: \"a\", version: \"1.0.0\" };\nimport type { Package } from \"velt/package\";",
+  "export const pkg: Package = { name: \"a\", version: \"1.0.0\" };;",
+  "export const pkg: Package = { name: \"a\", version: \"1.0.0\" }; export const pkg: Package = { name: \"b\", version: \"1.0.0\" };",
+  "export const pkg = { name: \"a\", version: \"1.0.0\" };",
+  "export let pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "export const pkg: velt.Package = { name: \"a\", version: \"1.0.0\" };",
+  "export const pkg: Package<string> = { name: \"a\", version: \"1.0.0\" };",
+  "export const manifest: Package = { name: \"a\", version: \"1.0.0\" };",
+  "\u{feff}export const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "#!/usr/bin/env velt\nexport const pkg: Package = { name: \"a\", version: \"1.0.0\" };",
+  "export const pkg: Package = { name: \"a\", version: \"1.0.0\" }\n// the end",
+  "export const pkg: Package = { name: \"a\", version: \"1.0.0\" } /* unterminated",
+  "export const pkg: Package = { name: \"a\", version: \"1.0.0\" }\nas const;",
+  "export const pkg: Package = {\n  name: \"a\"\n  version: \"1.0.0\"\n};",
+  "",
+  "export const pkg: Package = \"a\";",
+  "export const pkg: Package = [];",
+  HEAD + "{ name: \"a\", version: \"1.0.0\", x: 1 };",
+];
+
+/** What is in the braces: computed values, spreads, calls, comments in odd places, Unicode names. */
+export const BODIES: string[] = [
+  "name: \"a\", version: \"1.0.0\", ...{ description: \"x\" }",
+  "name: \"a\", version: \"1.0.0\", keywords: [...[\"k\"]]",
+  "name: \"a\", version: String(1)",
+  "name: \"a\", version: \"1.0.0\", description: `x`",
+  "name: \"a\", version: \"1.0.\" + \"0\"",
+  "name: \"a\", version: \"1.0.0\", [\"desc\" + \"ription\"]: \"x\"",
+  "name: \"a\", version: \"1.0.0\", description: (\"x\")",
+  "name: \"a\", version: \"1.0.0\", description: \"x\" as string",
+  "name: \"a\", version: \"1.0.0\", description: <string>\"x\"",
+  "name: \"a\", version: \"1.0.0\", description: \"x\".trim()",
+  "name: \"a\", version: \"1.0.0\", description: \"x\"[0]",
+  "name: \"a\", version: \"1.0.0\", keywords: [\"k\",,]",
+  "name: \"a\", version: \"1.0.0\", keywords: [,\"k\"]",
+  "name: \"a\", version: \"1.0.0\", get description() { return \"x\" }",
+  "name: \"a\", version: \"1.0.0\", description: /x/",
+  "name: \"a\", version: \"1.0.0\", ñame: \"x\"",
+  "name: \"ñ\", version: \"1.0.0\"",
+  "name /* in */ : /* odd */ \"a\" /* places */ , version : \"1.0.0\" // end",
+  "name: \"a\", version: \"1.0.0\", host: { target: \"a-b\", condition: \"edge\", entry: \"./src/e.mjs\", scaffold: { \"ñ.toml\": \"./src/ñ\" } }",
+  "name: \"a\", version: \"1.0.0\", hostModules: { \"ключ\": \"./src/a.mjs\" }",
+  "name: \"a\", version: \"1.0.0\", dependencies: { \"ñ\": \"1\" }",
+];
+
+/** Type annotations of `pkg`. */
+export const ANNOTATIONS: string[] = [
+  "(Package)",
+  "((Package))",
+  "| Package",
+  "& Package",
+  "| & Package",
+  "& | Package",
+  "(| Package)",
+  "| (Package)",
+  "Package<>",
+  "Package<\n>",
+  "Package</*c*/>",
+  "(Package)<>",
+  "Package\n<>",
+  "Package<x>",
+  "Package[]",
+  "Package | Package",
+  "(Package",
+  "Package)",
+];
+
+/** What an import of `velt/package` names. */
+export const IMPORTS: string[] = [
+  "type { type }",
+  "type { type, Package }",
+  "type { if }",
+  "type { Package as class }",
+  "{ type null }",
+  "type { eval }",
+  "type { Package as arguments }",
+  "type { default }",
+  "type { in }",
+  "{ type from }",
+  "{ type as }",
+  "{ type as as as }",
+  "{ type Package as P }",
+  "type { Package, }",
+  "type { Package, Package }",
+  "{ type }",
+  "{ type, Package }",
+  "type { Package as }",
+];

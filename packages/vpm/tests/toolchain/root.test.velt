@@ -1,0 +1,216 @@
+// The toolchain root: which versions and links it has, its default, and removing them.
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { EXE_SUFFIX, hostTriple } from "../../src/toolchain/host";
+import {
+  directorySize,
+  installedTargetPacks,
+  predecessor,
+  prunable,
+} from "../../src/toolchain/installed";
+import { Root } from "../../src/toolchain/root";
+import { Toolchain } from "../../src/toolchain/toolchain";
+import { failure, fakePrefix, names, put, shown, temp, v } from "./_world";
+
+describe("Root", () => {
+  it("is found from the launcher and from an installed toolchain", () => {
+    const root = Root.ofLauncher("/h/.velt/bin/velt")!;
+    expect(root.dir).toBe("/h/.velt");
+    expect(root.versionDir(v("0.1.0"))).toBe("/h/.velt/toolchains/0.1.0");
+    expect(Root.ofLauncher("/h/.velt/velt")).toBeNull();
+    expect(Root.ofToolchainExe("/h/.velt/toolchains/0.2.1/bin/velt")?.dir).toBe("/h/.velt");
+    expect(Root.ofToolchainExe("/src/velt/target/debug/velt")).toBeNull();
+    expect(Root.ofToolchainExe("/h/.velt/toolchains/dev/bin/velt")).toBeNull();
+    expect(Root.ofToolchainExe("velt")).toBeNull();
+  });
+
+  it("lists the installed versions, oldest first", () => {
+    const root = new Root(temp());
+    expect(root.versions().length).toBe(0);
+    expect(root.links().length).toBe(0);
+    for (const version of ["0.2.0", "0.1.0", "0.10.0"]) {
+      fakePrefix(root.versionDir(v(version)));
+    }
+    // Staging directories, other names and prefixes without a compiler are not versions.
+    mkdirSync(join(root.toolchainsDir, ".0.3.0.42/bin"), { recursive: true });
+    mkdirSync(join(root.toolchainsDir, "0.4.0"));
+    mkdirSync(join(root.toolchainsDir, "notes"));
+    expect(shown(root.versions())).toEqual(["0.1.0", "0.2.0", "0.10.0"]);
+  });
+
+  it("links a prefix under a name", () => {
+    const dir = temp();
+    const root = new Root(join(dir, "root"));
+    const dev = join(dir, "check out é/prefix");
+    expect(failure(() => root.link("dev", dev))).toContain("not a toolchain prefix");
+    fakePrefix(dev);
+    root.link("dev", dev);
+    const linked = Toolchain.parse("dev");
+    expect(root.prefix(linked)).toBe(dev);
+    expect(readFileSync(join(root.dir, "links/dev"))).toBe(`${dev}\n`);
+    expect(root.isInstalled(linked)).toBe(true);
+    expect(failure(() => root.link("0.1.0", dev))).toContain("is neither a version");
+    expect(failure(() => root.link("../x", dev))).toContain("is neither a version");
+    expect(
+      failure((): void => {
+        root.prefix(Toolchain.parse("other"));
+      }),
+    ).toBe("no toolchain is linked as `other` (`velt toolchain link other <prefix>`)");
+    const noStd = join(dir, "no-std");
+    put(noStd, `bin/velt${EXE_SUFFIX}`);
+    expect(failure(() => root.link("x", noStd))).toContain("it has no std");
+  });
+
+  it("doesn't link a launcher's root, which would run the launcher again", () => {
+    const root = new Root(temp());
+    fakePrefix(root.versionDir(v("0.1.0")));
+    put(root.dir, `bin/velt${EXE_SUFFIX}`);
+    const message = failure(() => root.link("loop", root.dir));
+    expect(message).toContain("is the root of a velt launcher");
+    // Another launcher's, too.
+    const other = temp();
+    fakePrefix(other);
+    mkdirSync(join(other, "toolchains"));
+    expect(failure(() => root.link("loop", other))).toContain("is the root of a velt launcher");
+  });
+
+  it("keeps the default", () => {
+    const root = new Root(temp());
+    expect(root.default()).toBeNull();
+    root.setDefault(Toolchain.parse("0.2.0"));
+    expect(root.default()?.toString()).toBe("0.2.0");
+    root.setDefault(Toolchain.parse("dev"));
+    expect(root.default()?.link).toBe("dev");
+    writeFileSync(join(root.dir, "default"), " \n");
+    expect(root.default()).toBeNull();
+    writeFileSync(join(root.dir, "default"), "No\n");
+    expect(
+      failure((): void => {
+        root.default();
+      }),
+    ).toContain(`${root.dir}/default: \`No\` is neither a version`);
+    expect(names(root.dir)).toEqual(["default"]);
+  });
+
+  it("removes a version and a link, whose prefix stays", () => {
+    const dir = temp();
+    const root = new Root(join(dir, "root"));
+    for (const version of ["0.1.0", "0.2.0"]) {
+      fakePrefix(root.versionDir(v(version)));
+    }
+    const dev = join(dir, "dev");
+    fakePrefix(dev);
+    root.link("dev", dev);
+    root.remove(Toolchain.parse("dev"));
+    expect(existsSync(join(dev, "bin"))).toBe(true);
+    expect(root.isInstalled(Toolchain.parse("dev"))).toBe(false);
+    expect(failure(() => root.remove(Toolchain.parse("dev")))).toBe(
+      "toolchain dev is not installed",
+    );
+    root.remove(Toolchain.parse("0.1.0"));
+    // Nothing renamed aside is left.
+    expect(names(root.toolchainsDir)).toEqual(["0.2.0"]);
+    expect(failure(() => root.remove(Toolchain.parse("0.1.0")))).toBe(
+      "toolchain 0.1.0 is not installed",
+    );
+  });
+
+  it("knows the versions a link points into", () => {
+    const dir = temp();
+    const root = new Root(join(dir, "root"));
+    for (const version of ["0.1.0", "0.1.1", "0.1.10", "0.2.0"]) {
+      fakePrefix(root.versionDir(v(version)));
+    }
+    expect(root.linkedVersions().length).toBe(0);
+    root.link("dev", root.versionDir(v("0.1.10")));
+    // A prefix inside a version's directory counts too.
+    const inner = join(root.versionDir(v("0.2.0")), "inner");
+    fakePrefix(inner);
+    root.link("inner", inner);
+    const elsewhere = join(dir, "checkout");
+    fakePrefix(elsewhere);
+    root.link("checkout", elsewhere);
+    // `0.1.1` is not above `0.1.10`.
+    expect(shown(root.linkedVersions())).toEqual(["0.1.10", "0.2.0"]);
+  });
+});
+
+describe("Toolchain.parse", () => {
+  it("reads a version or a link's name", () => {
+    expect(Toolchain.parse("0.1.0").version?.toString()).toBe("0.1.0");
+    expect(Toolchain.parse("dev\n").link).toBe("dev");
+    for (const bad of ["0.1", "Dev", "", "a/b", "..", "1x", "é", "-x"]) {
+      expect(
+        failure((): void => {
+          Toolchain.parse(bad);
+        }),
+      ).toContain("is neither a version");
+    }
+    for (const device of ["con", "nul", "nul.txt", "com1", "lpt9", "aux"]) {
+      expect(
+        failure((): void => {
+          Toolchain.parse(device);
+        }),
+      ).toContain("device name on Windows");
+    }
+    expect(Toolchain.parse("console").link).toBe("console");
+    expect(Toolchain.parse("com").link).toBe("com");
+  });
+});
+
+describe("the installed versions", () => {
+  const versions = (texts: string[]) => texts.map(v);
+
+  it("prune to the default and the newest of each minor", () => {
+    const all = versions(["0.1.0", "0.1.2", "0.1.3", "0.2.0-rc.1", "0.2.0", "1.0.0"]);
+    expect(shown(prunable(all, []))).toEqual(["0.1.0", "0.1.2", "0.2.0-rc.1"]);
+    expect(shown(prunable(all, versions(["0.1.0", "0.2.0-rc.1"])))).toEqual(["0.1.2"]);
+    // A newer pre-release doesn't displace the release a pin runs; a minor with only pre-releases
+    // keeps its newest.
+    const withRc = versions(["0.1.3", "0.1.4-rc.1", "0.3.0-rc.1", "0.3.0-rc.2"]);
+    expect(shown(prunable(withRc, []))).toEqual(["0.1.4-rc.1", "0.3.0-rc.1"]);
+    expect(prunable(versions(["0.1.0"]), []).length).toBe(0);
+  });
+
+  it("know the one a new version follows", () => {
+    const all = versions(["0.1.0", "0.1.2", "0.2.0", "0.1.5"]);
+    const before = (text: string) => predecessor(all, v(text))?.toString() ?? "none";
+    expect(before("0.1.3")).toBe("0.1.2");
+    expect(before("0.1.6")).toBe("0.1.5");
+    expect(before("0.2.1")).toBe("0.2.0");
+    expect(before("0.3.0")).toBe("none");
+    expect(before("0.1.0")).toBe("none");
+  });
+
+  it("have a size", () => {
+    const dir = temp();
+    put(dir, "a/b/f", "x".repeat(1000));
+    put(dir, "g", "x".repeat(24));
+    expect(directorySize(dir)).toBe(1024);
+    expect(directorySize(join(dir, "none"))).toBe(0);
+  });
+
+  it("have target packs", () => {
+    const dir = temp();
+    const targets = join(dir, "lib/targets");
+    // This machine's own kit isn't a pack, and the last ones aren't target names: they never reach a
+    // command line.
+    for (const name of [
+      hostTriple(),
+      "wasm32-wasip1",
+      "riscv64gc-unknown-linux-gnu",
+      ".x86_64-unknown-linux-gnu.42-0",
+      "--exit=3",
+      "a b",
+      "x;y",
+      "Upper",
+    ]) {
+      put(targets, `${name}/kit.stamp`);
+    }
+    mkdirSync(join(targets, "broken-target"));
+    expect(installedTargetPacks(dir)).toEqual(["riscv64gc-unknown-linux-gnu", "wasm32-wasip1"]);
+    expect(installedTargetPacks(join(dir, "none")).length).toBe(0);
+  });
+});

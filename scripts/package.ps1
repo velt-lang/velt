@@ -2,21 +2,23 @@
 # .tar.gz).
 #
 # Layout (see https://veltlang.com/docs/tooling/platforms/):
-#   bin/velt.exe  bin/velt-launcher.exe (installed as <root>\bin\velt.exe, #948)
+#   bin/velt.exe (packages/velt-cli)  bin/veltc.exe (the compiler: cargo's `velt`)
+#   bin/velt-launcher.exe (packages/velt-launcher; installed as <root>\bin\velt.exe, #948)
 #   lib/velt_support.lib  lib/NATIVE_LIBS.md
 #   lib/velt/lld.exe  lib/targets/<triple>/ (link kit)
 #   lib/wasm32-unknown-unknown/{libvelt_support.a,libc.a} (what WebAssembly programs and Workers link)
 #   lib/hooks/<host>/*.{o,manifest} (the prebuilt hook modules' objects)
 # and the target pack dist/velt-<version>-target-<triple>.tar.gz (`velt target add`).
-#   std/** (without its *.test.velt files)  share/velt/lldb/velt_lldb.py  share/velt/warm/*.velt  README.md  LICENSE-MIT  LICENSE-APACHE  NOTICE
+#   std/** (without its *.test.velt files)  share/velt/lldb/velt_lldb.py  share/velt/{warm,templates,playground}/
+#   README.md  LICENSE-MIT  LICENSE-APACHE  NOTICE
 #
-# With the bundled linker, velt.exe and velt-launcher.exe are linked with it
+# With the bundled linker, the three programs are linked with it
 # too (lld-link, the kit's startup object and the Universal CRT), so none needs the Visual C++ runtime
 # (vcruntime140.dll) on the machine they run on.
 #
 # Usage: pwsh scripts/package.ps1 [-StdDir <dir>] [-SkipBuild] [-NoArchive] [-Lld <path>] [-NoBundledLinker]
 #   -StdDir           std sources to ship (default: <repo>/std)
-#   -SkipBuild        reuse the existing release build
+#   -SkipBuild        reuse the existing cargo build (velt.exe and the launcher are always built)
 #   -NoArchive        only assemble the directory
 #   -Lld              the lld.exe to bundle (scripts/build-lld.ps1 builds one; default: build it
 #                     once into $env:VELT_LLD_CACHE, %LOCALAPPDATA%\velt\lld-<LLVM version>)
@@ -48,8 +50,8 @@ if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 foreach ($d in @("bin", "lib", "std", "share\velt\lldb", "share\velt\warm")) { New-Item -ItemType Directory -Force (Join-Path $Out $d) | Out-Null }
 
 if (-not $SkipBuild) {
-    Write-Host "building release velt + velt_support + velt-kit..."
-    cargo build --release -p veltc -p velt_launcher -p velt_support -p velt_link --manifest-path $Manifest
+    Write-Host "building release veltc + velt_support + velt-kit..."
+    cargo build --release -p veltc -p velt_support -p velt_link --manifest-path $Manifest
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     Write-Host "building the WebAssembly runtime..."
     cargo build --release -p velt_support --target wasm32-unknown-unknown --manifest-path $Manifest
@@ -76,31 +78,27 @@ if (-not $NoBundledLinker) {
     if ($LASTEXITCODE -ne 0) { throw "building the link kit failed" }
 
     if (-not $SkipBuild) {
-        # Relink velt.exe and the launcher with lld-link (lld picks the flavor from its
+        # Relink the compiler with lld-link (lld picks the flavor from its
         # file name) against the kit instead of the MSVC libraries.
         $LinkDir = Join-Path $TargetDir "lld-link"
         New-Item -ItemType Directory -Force $LinkDir | Out-Null
         Copy-Item $Lld (Join-Path $LinkDir "lld-link.exe")
         $KitLibs = Get-ChildItem (Join-Path $Kit "*.lib") | ForEach-Object { "-Clink-arg=$($_.Name)" }
         $Common = @("-Clinker=$(Join-Path $LinkDir 'lld-link.exe')", "-Clink-arg=/NODEFAULTLIB", "-Clink-arg=/LIBPATH:$Kit") + $KitLibs
-        Write-Host "linking velt.exe with lld-link..."
+        Write-Host "linking veltc.exe with lld-link..."
         cargo rustc --release -p veltc --bin velt --manifest-path $Manifest -- @Common "-Clink-arg=$(Join-Path $Kit 'velt_crt.obj')"
-        if ($LASTEXITCODE -ne 0) { throw "linking velt.exe with lld-link failed" }
-        Write-Host "linking velt-launcher.exe with lld-link..."
-        cargo rustc --release -p velt_launcher --bin velt-launcher --manifest-path $Manifest -- @Common "-Clink-arg=$(Join-Path $Kit 'velt_crt.obj')"
-        if ($LASTEXITCODE -ne 0) { throw "linking velt-launcher.exe with lld-link failed" }
+        if ($LASTEXITCODE -ne 0) { throw "linking veltc.exe with lld-link failed" }
     }
 }
 
 $Exe = Join-Path $Release "velt.exe"
-$Launcher = Join-Path $Release "velt-launcher.exe"
 $RtLib = Join-Path $Release "velt_support.lib"
 $WasmRt = Join-Path $TargetDir "wasm32-unknown-unknown/release/libvelt_support.a"
-foreach ($f in @($Exe, $Launcher, $RtLib, $WasmRt)) {
+foreach ($f in @($Exe, $RtLib, $WasmRt)) {
     if (-not (Test-Path $f -PathType Leaf)) { throw "missing build output: $f" }
 }
 
-Copy-Item $Exe, $Launcher (Join-Path $Out "bin")
+Copy-Item $Exe (Join-Path $Out "bin\veltc.exe")
 Copy-Item $RtLib (Join-Path $Out "lib")
 Copy-Item (Join-Path $Repo "crates/velt_support/NATIVE_LIBS.md") (Join-Path $Out "lib")
 # Where `velt` looks for it beside the toolchain (crates/velt_link: find_runtime_lib_for).
@@ -118,6 +116,10 @@ Copy-Item (Join-Path $Licenses "musl-COPYRIGHT.txt") (Join-Path $WasmDir "COPYRI
 Copy-Item (Join-Path $Licenses "LLVM-LICENSE.txt") (Join-Path $WasmDir "LICENSE-LLVM.txt")
 Copy-Item (Join-Path $Licenses "LLVM-LICENSE.txt") (Join-Path $Out "lib\LICENSE-LLVM.txt")
 Copy-Item (Join-Path $Repo "editors/lldb/velt_lldb.py") (Join-Path $Out "share\velt\lldb")
+# What `velt new` writes, and the page `velt playground` serves.
+foreach ($d in @("templates", "playground")) {
+    Copy-Item -Recurse (Join-Path $Repo "share/velt/$d") (Join-Path $Out "share\velt\$d")
+}
 # The programs `velt cache warm` compiles std into the build cache with.
 $WarmDir = Join-Path $Repo "share/velt/warm"
 foreach ($p in Get-Content (Join-Path $WarmDir "programs.txt")) {
@@ -131,30 +133,30 @@ if (Test-Path $StdDir -PathType Container) {
     # part of the toolchain.
     Get-ChildItem -Path (Join-Path $Out "std") -Recurse -File -Filter "*.test.velt" | Remove-Item -Force
     # The prebuilt hook modules' objects (docs/internals/design/std-object.md "Prebuilt hook
-    # modules"): compiled by the velt just built from the std just placed, into
+    # modules"): compiled by the compiler just built from the std just placed, into
     # lib\hooks\<target>, so that a first build links them without `velt cache warm`. It needs
     # clang, as that does, and a module that does not compile fails the packaging.
     $SavedStd = $env:VELT_STD; $SavedCache = $env:VELT_BUILD_CACHE
     Remove-Item Env:VELT_STD -ErrorAction SilentlyContinue
     $env:VELT_BUILD_CACHE = "off"
-    & (Join-Path $Out "bin\velt.exe") cache hooks --out (Join-Path $Out "lib\hooks")
+    & (Join-Path $Out "bin\veltc.exe") cache hooks --out (Join-Path $Out "lib\hooks")
     $HooksExit = $LASTEXITCODE
     # The host of std's JSON generators (veltc generate/shipped.rs), so that a first build using
     # JSON does not compile and link one.
     if ($HooksExit -eq 0) {
-        & (Join-Path $Out "bin\velt.exe") cache generator-host --out (Join-Path $Out "lib\generate-host")
+        & (Join-Path $Out "bin\veltc.exe") cache generator-host --out (Join-Path $Out "lib\generate-host")
         if ($LASTEXITCODE -ne 0) { $HooksExit = $LASTEXITCODE; Write-Warning "velt cache generator-host failed" }
     }
     # std's parsed files (velt_loader std_snapshot.rs), so that a first build does not parse std.
     if ($HooksExit -eq 0) {
-        & (Join-Path $Out "bin\velt.exe") cache std-snapshot --out (Join-Path $Out "lib\std-snapshot")
+        & (Join-Path $Out "bin\veltc.exe") cache std-snapshot --out (Join-Path $Out "lib\std-snapshot")
         if ($LASTEXITCODE -ne 0) { $HooksExit = $LASTEXITCODE; Write-Warning "velt cache std-snapshot failed" }
     }
     if ($null -ne $SavedStd) { $env:VELT_STD = $SavedStd }
     if ($null -ne $SavedCache) { $env:VELT_BUILD_CACHE = $SavedCache } else { Remove-Item Env:VELT_BUILD_CACHE -ErrorAction SilentlyContinue }
     if ($HooksExit -ne 0) { throw "velt cache hooks failed (exit $HooksExit)" }
 } else {
-    Write-Warning "no std sources at $StdDir; shipping an empty std/ (pass -StdDir)"
+    throw "no std sources at $StdDir (pass -StdDir)"
 }
 
 @"
@@ -170,7 +172,7 @@ Then add ``%LOCALAPPDATA%\velt\bin`` to PATH and run ``velt doctor``.
     velt run hello.velt
     velt new app; cd app; velt run
 
-Layout: bin/ (the velt CLI, and the launcher), lib/ (runtime library linked into every program),
+Layout: bin/ (the velt command, its compiler veltc, and the launcher), lib/ (runtime library linked into every program),
 std/ (standard library sources). Full guide: https://veltlang.com/docs/tooling/platforms/.
 "@ | Set-Content -Encoding utf8 (Join-Path $Out "README.md")
 
@@ -205,12 +207,36 @@ if (-not $NoBundledLinker) {
     [IO.File]::WriteAllText((Join-Path $Out "lib\targets\PACKS.sha256"), "$Hash  $PackName`n")
 }
 
+# velt.exe and the launcher, built by the toolchain they ship with: its std, its runtime and, where
+# it has one, its bundled linker, as any program of a user's. The launcher first: once velt.exe is
+# there, the compiler asks it about packages.
+$Programs = Join-Path $Dist "programs"
+New-Item -ItemType Directory -Force $Programs | Out-Null
+$Saved = @{}
+foreach ($v in @("VELT_STD", "VELT_CLI")) {
+    $Saved[$v] = [Environment]::GetEnvironmentVariable($v)
+    Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+}
+try {
+    foreach ($p in @(@("velt-launcher", "velt-launcher.exe"), @("velt-cli", "velt.exe"))) {
+        Write-Host "building $($p[0])..."
+        Push-Location (Join-Path $Repo "packages\$($p[0])")
+        try {
+            & (Join-Path $Out "bin\veltc.exe") build --release -o (Join-Path $Programs $p[1])
+            if ($LASTEXITCODE -ne 0) { throw "building $($p[0]) failed" }
+        } finally { Pop-Location }
+        Copy-Item (Join-Path $Programs $p[1]) (Join-Path $Out "bin")
+    }
+} finally {
+    foreach ($v in $Saved.Keys) { if ($null -ne $Saved[$v]) { Set-Item "Env:$v" $Saved[$v] } }
+}
+
 if (-not $NoArchive) {
     $Zip = Join-Path $Dist "$Name.zip"
     if (Test-Path $Zip) { Remove-Item -Force $Zip }
     Compress-Archive -Path $Out -DestinationPath $Zip
     Write-Host "archive: $Zip"
-    # The launcher installs toolchains from .tar.gz archives on every OS (velt_toolchain unpacks
+    # The launcher installs toolchains from .tar.gz archives on every OS (packages/vpm unpacks
     # one format); the installer keeps the .zip.
     $Tgz = Join-Path $Dist "$Name.tar.gz"
     if (Test-Path $Tgz) { Remove-Item -Force $Tgz }

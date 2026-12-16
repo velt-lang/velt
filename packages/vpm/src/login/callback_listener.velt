@@ -1,0 +1,220 @@
+// vpm (internal): what the browser comes back to. It listens on 127.0.0.1 on a free port and answers
+// `GET /callback?…&state=<its state>` once; everything else gets a 404 and is ignored, so a stray tab
+// or another page can't end the sign-in. The callback's tab gets its page only once the code has been
+// exchanged, so it shows the real outcome.
+
+import { timingSafeEqual } from "velt/crypto";
+import { hexDecode, utf8Decode, utf8Encode } from "velt/encoding";
+import { listen, TcpListener, TcpStream } from "velt/net";
+import { timeout, TimeoutError } from "velt/task";
+import { VpmError } from "../vpm_error";
+
+/** What the browser brought back: a code to exchange, or why there is none (an `error` word). */
+export type Callback = { kind: "code"; code: string } | { kind: "refused"; word: string };
+
+/** The longest `code` taken. */
+const MAX_CODE: i64 = 512;
+/** The longest request head read (bytes). */
+const MAX_HEAD: i64 = 16 * 1024;
+/** Milliseconds a connection may take to send its request. */
+const READ_MS: i64 = 10_000;
+/** Milliseconds the callback's tab waits for the outcome; the exchange takes at most a minute. */
+const OUTCOME_MS: i64 = 120_000;
+/** Milliseconds `finish` waits for the tab's page to be sent. */
+const WRITE_MS: i64 = 5_000;
+/** Connections served at once; more are closed unanswered. Only this machine can connect. */
+export const MAX_CONNECTIONS: i64 = 32;
+
+function hexByte(digits: string): u8 | null {
+  try {
+    return digits.length == 2 ? hexDecode(digits)[0] : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** The first value of `name` in a query, decoded; null without one or when it isn't UTF-8. */
+export function queryValue(query: string, name: string): string | null {
+  const pair = query.split("&").find((p: string): bool => p.startsWith(`${name}=`));
+  if (pair == null) {
+    return null;
+  }
+  const raw = utf8Encode(pair.slice((name.length + 1) as i64));
+  const out: u8[] = [];
+  for (let i: usize = 0; i < raw.length; i++) {
+    if (raw[i] == 0x25) {
+      const digits = raw.slice(i as i64 + 1, i as i64 + 3);
+      const byte = hexByte(String.fromCharCode(...digits.map((d: u8): number => d as number)));
+      if (byte == null) {
+        return null;
+      }
+      out.push(byte);
+      i += 2;
+    } else {
+      out.push(raw[i] == 0x2b ? 0x20 : raw[i]);
+    }
+  }
+  try {
+    return utf8Decode(out);
+  } catch (e) {
+    return null;
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\"", "&quot;");
+}
+
+function response(status: string, type: string, body: string): string {
+  return `HTTP/1.1 ${status}\r\nContent-Type: ${type}\r\nContent-Length: ${utf8Encode(body).length}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n${body}`;
+}
+
+/** The page of the callback's tab: signed in as `user`, or failed without one. */
+function page(user: string | null, registry: string): string {
+  const text =
+    user == null
+      ? "Signing in failed: see the terminal."
+      : `Signed in to ${escapeHtml(registry)} as ${escapeHtml(user)}. You can close this tab and return to the terminal.`;
+  return response(
+    "200 OK",
+    "text/html; charset=utf-8",
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>velt login</title></head><body style="font-family:system-ui,sans-serif;margin:3em"><p>${text}</p></body></html>`,
+  );
+}
+
+/** A listener for one callback. */
+export class CallbackListener {
+  /** The port the browser is sent back to. */
+  readonly port: number;
+  #listener: TcpListener;
+  #state: string;
+  #registry: string;
+  #open: i64 = 0;
+  /** Whether the callback has come: later ones get a 404. */
+  #came: bool = false;
+  #arrived: PromiseWithResolvers<Callback, never> = Promise.withResolvers<Callback, never>();
+  /** Who signed in; null when it failed. */
+  #outcome: PromiseWithResolvers<string | null, never> = Promise.withResolvers<string | null, never>();
+  #written: PromiseWithResolvers<void, never> = Promise.withResolvers<void, never>();
+
+  private constructor(listener: TcpListener, state: string, registry: string) {
+    this.#listener = listener;
+    this.port = listener.port;
+    this.#state = state;
+    this.#registry = registry;
+  }
+
+  /** Listens for the callback with `state`; `registry` is named on the page the browser shows. */
+  static async start(state: string, registry: string): Promise<CallbackListener> throws VpmError {
+    let listener: TcpListener;
+    try {
+      listener = await listen("127.0.0.1:0");
+    } catch (e) {
+      throw new VpmError(`cannot listen on 127.0.0.1 for the browser: ${(e as Error).message}`);
+    }
+    const callbacks = new CallbackListener(listener, state, registry);
+    callbacks.#accept().catch((e) => {
+      // Closed: the sign-in is over.
+    });
+    return callbacks;
+  }
+
+  /** The callback, waiting at most `ms`. Its tab then waits for `finish`. */
+  async wait(ms: i64): Promise<Callback> throws VpmError {
+    try {
+      return await timeout(this.#arrived.promise, ms);
+    } catch (e) {
+      throw new VpmError(
+        `the browser did not come back within ${Math.ceil((ms as number) / 60_000)} minutes: run \`velt login ${this.#registry} --device\` to sign in without a browser on this machine`,
+      );
+    }
+  }
+
+  /** Shows the callback's tab the outcome (who signed in, null for nobody), and stops listening. */
+  async finish(user: string | null): Promise<void> {
+    if (this.#came) {
+      this.#outcome.resolve(user);
+      try {
+        await timeout(this.#written.promise, WRITE_MS);
+      } catch (e) {
+        // The tab doesn't read its page: the terminal says the same.
+      }
+    }
+    this.#listener.close();
+  }
+
+  async #accept(): Promise<void, Error> {
+    while (true) {
+      const conn = await this.#listener.accept();
+      if (this.#open >= MAX_CONNECTIONS) {
+        conn.close();
+        continue;
+      }
+      this.#open++;
+      this.#serve(conn).catch((e) => {}).finally(() => {
+        conn.close();
+        this.#open--;
+      });
+    }
+  }
+
+  /** Answers one request: the callback once the outcome is known. */
+  async #serve(conn: TcpStream): Promise<void, Error> {
+    const head = await timeout(this.#readHead(conn), READ_MS);
+    if (head == "") {
+      return;
+    }
+    const callback = this.#came ? null : this.#callback(head);
+    if (callback == null) {
+      await conn.write(response("404 Not Found", "text/plain", "not found"));
+      return;
+    }
+    this.#came = true;
+    this.#arrived.resolve(callback);
+    let user: string | null = null;
+    try {
+      user = await timeout(this.#outcome.promise, OUTCOME_MS);
+    } catch (e) {
+      // The exchange never ended: the sign-in failed as far as this tab can tell.
+    }
+    await conn.write(page(user, this.#registry));
+    conn.shutdown();
+    this.#written.resolve();
+  }
+
+  /** A request up to the end of its head, or "" when it doesn't send one. */
+  async #readHead(conn: TcpStream): Promise<string, Error> {
+    let head = "";
+    while (!head.includes("\r\n\r\n")) {
+      const piece = await conn.readString();
+      if (piece == "" || head.length + piece.length > MAX_HEAD) {
+        return "";
+      }
+      head += piece;
+    }
+    return head;
+  }
+
+  /** The callback that the request `head` is, or null for any other request. */
+  #callback(head: string): Callback | null {
+    const [method, target] = [...head.split("\r\n")[0].split(" "), "", ""];
+    const [path, query] = [...target.split("?"), ""];
+    if (method != "GET" || path != "/callback") {
+      return null;
+    }
+    const state = queryValue(query, "state") ?? "";
+    if (!timingSafeEqual(utf8Encode(state), utf8Encode(this.#state))) {
+      return null;
+    }
+    const code = queryValue(query, "code") ?? "";
+    if (code != "" && code.length <= MAX_CODE) {
+      return { kind: "code", code };
+    }
+    const word = queryValue(query, "error");
+    return word == null ? null : { kind: "refused", word };
+  }
+}

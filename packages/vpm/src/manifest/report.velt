@@ -1,0 +1,60 @@
+// vpm (internal): problems of a manifest or a workspace file, each with the place it is written at:
+// `apps/b/package.velt:6:11: error: …`, as the compiler's diagnostics are.
+
+import { Data, DataKind } from "registry-core";
+import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
+import { VpmError } from "../vpm_error";
+
+/**
+ * The byte where `key` of the object at `path` (keys from the top object down) is written: the start
+ * of its value's text when that is a string, else of the key. Null without one.
+ */
+export function locate(data: Data, path: string[], key: string): i64 | null {
+  let object = data;
+  for (const step of path) {
+    const next = object.get(step);
+    if (next == null) {
+      return null;
+    }
+    object = next;
+  }
+  const value = object.get(key);
+  if (value != null && value.kind == DataKind.Str) {
+    // After the opening quote.
+    return value.span.lo + 1;
+  }
+  return object.keySpan(key)?.lo ?? null;
+}
+
+/** The line, from 1, that the byte `at` of `text` is on. */
+export function lineOf(text: string, at: i64): i64 {
+  return utf8DecodeLossy(utf8Encode(text).slice(0, at)).split("\n").length as i64;
+}
+
+/** Problems found, in order. */
+export class Report {
+  #problems: string[] = [];
+
+  /** A problem whose message already says where it is. */
+  push(message: string): void {
+    this.#problems.push(message);
+  }
+
+  /** `message` at the byte `at` of the file `shown`, whose text is `text`; null: of the file. */
+  at(shown: string, text: string, at: i64 | null, message: string): void {
+    if (at == null) {
+      this.#problems.push(`${shown}: error: ${message}`);
+      return;
+    }
+    const before = utf8Encode(text).slice(0, at);
+    const column = (before.length as i64) - (before.lastIndexOf(10) as i64);
+    this.#problems.push(`${shown}:${lineOf(text, at)}:${column}: error: ${message}`);
+  }
+
+  /** Throws the problems, if there are any. */
+  finish(): void throws VpmError {
+    if (this.#problems.length > 0) {
+      throw new VpmError(this.#problems.join("\n"));
+    }
+  }
+}

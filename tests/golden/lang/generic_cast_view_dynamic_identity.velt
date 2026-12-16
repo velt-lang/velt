@@ -1,0 +1,23 @@
+// A generic cast of a value lacking an optional member of the target (#4984), where the program
+// compares only values held as `object` by identity (`includes`, `indexOf`, `==`, a `switch`):
+// the result is a view of the value, one object with it, as in Node.
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+type Tagged = { tag?: string };
+
+function main(): void {
+  const o = { n: 1 };
+  const r = both(o, {} as Tagged);
+  const xs: object[] = [o];
+  console.log(xs.includes(r), xs.indexOf(r), r.n);
+  console.log((r as object) == (o as object));
+  const x: object = r;
+  switch (x) {
+    case o:
+      console.log("same");
+      break;
+    default:
+      console.log("other");
+  }
+}

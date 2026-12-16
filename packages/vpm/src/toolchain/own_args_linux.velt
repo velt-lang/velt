@@ -1,0 +1,34 @@
+// vpm (internal): the `#own-args` variant of Linux (package.velt `imports`): the kernel's copy, since
+// glibc and musl give a program no way to C's `argv` after its start.
+
+import { readFileBytesSync } from "velt/fs";
+import { VpmError } from "../vpm_error";
+
+const CMDLINE: string = "/proc/self/cmdline";
+
+/** `SIG_SETMASK`. */
+export const SIG_SETMASK: i32 = 2;
+
+/** This process's arguments, its program's name first, each with a NUL at its end. */
+export function ownArgs(): u8[][] throws VpmError {
+  let bytes: u8[] = [];
+  try {
+    bytes = readFileBytesSync(CMDLINE);
+  } catch (e) {
+    throw new VpmError(
+      `cannot read this program's arguments (${CMDLINE}): ${(e as Error).message}`,
+    );
+  }
+  const out: u8[][] = [];
+  let start: i64 = 0;
+  while (start < (bytes.length as i64)) {
+    const end: i64 = bytes.indexOf(0, start);
+    if (end < 0) {
+      out.push([...bytes.slice(start), 0]);
+      break;
+    }
+    out.push(bytes.slice(start, end + 1));
+    start = end + 1;
+  }
+  return out;
+}

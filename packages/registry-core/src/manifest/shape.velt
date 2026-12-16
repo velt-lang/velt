@@ -1,0 +1,32 @@
+// registry-core (internal): the one declaration each kind of data file has.
+
+/** What a data file declares. */
+export type Shape = {
+  file: string;
+  binding: string;
+  typeName: string;
+  /** The message for a file of another shape. */
+  message: string;
+};
+
+/** `package.velt`: `export const pkg: Package = { … }`. */
+export function packageShape(): Shape {
+  // A function, as a constant the parser keeps stops a debug compiler when a program doesn't read
+  // manifests (#4901).
+  return {
+    file: "package.velt",
+    binding: "pkg",
+    typeName: "Package",
+    message: "the manifest must be one `export const pkg: Package = { … }`",
+  };
+}
+
+/** `velt.workspace.velt`: `export const workspace: Workspace = { … }`. */
+export function workspaceShape(): Shape {
+  return {
+    file: "velt.workspace.velt",
+    binding: "workspace",
+    typeName: "Workspace",
+    message: "the workspace file must be one `export const workspace: Workspace = { … }`",
+  };
+}

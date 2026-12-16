@@ -1,0 +1,35 @@
+// vpm (internal): the `#file-handle` variant of macOS and Linux (package.velt `imports`): std's file
+// descriptors.
+
+import { closeSync, fstatSync, fsyncSync, openSync, readSync, writeSync } from "velt/fs";
+import { OpenFor } from "./open_for";
+
+/** Opens `path` (`FileHandle.open`); with `owner` a file it creates is its owner's alone. */
+export function openFile(path: string, how: OpenFor, owner: bool): usize {
+  const flags = how == "read" ? "r" : how == "new" ? "wx" : "w";
+  return openSync(path, flags, owner ? 0o600 : 0o666) as usize;
+}
+
+/** Writes from `bytes[at]` on; how many were written, at least one. */
+export function writeSome(handle: usize, bytes: u8[], at: usize): usize {
+  return writeSync(handle as number, bytes, at as number) as usize;
+}
+
+/** Reads into `into[at]` on; how many were read, 0 at the end of the file. */
+export function readSome(handle: usize, into: u8[], at: usize): usize {
+  return readSync(handle as number, into, at as number) as usize;
+}
+
+/** The size of the open file. */
+export function sizeOf(handle: usize): i64 {
+  return fstatSync(handle as number).size as i64;
+}
+
+/** Waits until what was written is on the disk. */
+export function syncFile(handle: usize): void {
+  fsyncSync(handle as number);
+}
+
+export function closeFile(handle: usize): void {
+  closeSync(handle as number);
+}

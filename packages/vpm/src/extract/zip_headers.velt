@@ -1,0 +1,238 @@
+// vpm (internal): a zip's headers: the end record, the central directory's entries, and each
+// entry's local header checked against its central one.
+
+import { isAscii, utf8Decode, utf8DecodeLossy } from "velt/encoding";
+import { ExtractError } from "./extract_error";
+import { shown } from "./names";
+import { Central } from "./zip_central";
+import { DataRange } from "./zip_data_range";
+import { EndRecord } from "./zip_end_record";
+
+const END_RECORD: i64 = 0x0605_4b50;
+const ZIP64_LOCATOR: i64 = 0x0706_4b50;
+const CENTRAL: i64 = 0x0201_4b50;
+const LOCAL: i64 = 0x0403_4b50;
+const DESCRIPTOR: i64 = 0x0807_4b50;
+
+const FLAG_DESCRIPTOR: i64 = 8;
+const FLAG_UTF8: i64 = 2048;
+
+const MAX16: i64 = 0xffff;
+const MAX32: i64 = 0xffff_ffff;
+/** The end record's size, without its comment. */
+const END_SIZE: i64 = 22;
+
+/** Reads the headers of one zip. */
+export class ZipHeaders {
+  #b: u8[];
+  #n: i64;
+
+  constructor(archive: u8[]) {
+    this.#b = archive;
+    this.#n = archive.length as i64;
+  }
+
+  /** `bytes` as text, or `null` when they aren't UTF-8. */
+  static utf8(bytes: u8[]): string | null {
+    try {
+      return utf8Decode(bytes);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** The `size` little-endian bytes at `at`, or -1 past the end. */
+  private peek(at: i64, size: i64): i64 {
+    if (at < 0 || at + size > this.#n) {
+      return -1;
+    }
+    let n: i64 = 0;
+    for (let i = size - 1; i >= 0; i--) {
+      n = (n << 8) | (this.#b[(at + i) as usize] as i64);
+    }
+    return n;
+  }
+
+  private number(at: i64, size: i64): i64 throws ExtractError {
+    const n = this.peek(at, size);
+    if (n < 0) {
+      throw short();
+    }
+    return n;
+  }
+
+  private bytes(at: i64, length: i64): u8[] throws ExtractError {
+    if (at + length > this.#n) {
+      throw short();
+    }
+    return this.#b.slice(at, at + length);
+  }
+
+  /**
+   * The end record. It is 22 bytes and its comment ends the file: searched backwards, past at
+   * most a 64 KiB comment, for the one whose comment length reaches exactly the end.
+   */
+  endRecord(): EndRecord throws ExtractError {
+    const lowest = this.#n - END_SIZE - MAX16;
+    let at = this.#n - END_SIZE;
+    while (
+      at >= 0 &&
+      at >= lowest &&
+      (this.peek(at, 4) != END_RECORD || at + END_SIZE + this.peek(at + 20, 2) != this.#n)
+    ) {
+      at--;
+    }
+    if (at < 0 || at < lowest) {
+      throw new ExtractError("the zip has no end of central directory record (truncated?)");
+    }
+    const count = this.number(at + 10, 2);
+    const size = this.number(at + 12, 4);
+    const start = this.number(at + 16, 4);
+    const locator = at >= 20 && this.peek(at - 20, 4) == ZIP64_LOCATOR;
+    if (locator || count == MAX16 || size == MAX32 || start == MAX32) {
+      throw new ExtractError("a zip64 archive (not supported)");
+    }
+    const disks = this.number(at + 4, 2) + this.number(at + 6, 2);
+    if (disks != 0 || this.number(at + 8, 2) != count) {
+      throw new ExtractError("a zip split over several disks (not supported)");
+    }
+    if (start + size != at) {
+      throw new ExtractError(
+        "the zip's central directory doesn't end where its end record starts (data prepended or " +
+          "inserted)",
+      );
+    }
+    return { count, start, end: at };
+  }
+
+  /** The central directory entry at `at`. */
+  central(at: i64): Central throws ExtractError {
+    if (this.number(at, 4) != CENTRAL) {
+      throw new ExtractError("a damaged zip central directory");
+    }
+    const nameLength = this.number(at + 28, 2);
+    const extraLength = this.number(at + 30, 2);
+    const commentLength = this.number(at + 32, 2);
+    const unix = this.number(at + 4, 2) >> 8 == 3;
+    const external = this.number(at + 38, 4);
+    const c: Central = {
+      flags: this.number(at + 8, 2),
+      method: this.number(at + 10, 2),
+      crc: this.number(at + 16, 4),
+      packed: this.number(at + 20, 4),
+      size: this.number(at + 24, 4),
+      offset: this.number(at + 42, 4),
+      name: this.bytes(at + 46, nameLength),
+      unixType: unix ? (external >> 16) & 0o170000 : -1,
+      next: at + 46 + nameLength + extraLength + commentLength,
+    };
+    const extra = at + 46 + nameLength;
+    this.bytes(extra, extraLength);
+    if (this.number(at + 34, 2) != 0) {
+      throw new ExtractError("a zip split over several disks (not supported)");
+    }
+    const huge = c.packed == MAX32 || c.size == MAX32 || c.offset == MAX32;
+    if (huge || this.hasZip64(extra, extra + extraLength)) {
+      throw new ExtractError("a zip64 entry (not supported)");
+    }
+    return c;
+  }
+
+  /** Whether the extra field from `at` to `end` holds a zip64 record (header ID 1). */
+  private hasZip64(at: i64, end: i64): bool {
+    let i = at;
+    while (i + 4 <= end) {
+      if (this.peek(i, 2) == 1) {
+        return true;
+      }
+      i += 4 + this.peek(i + 2, 2);
+    }
+    return false;
+  }
+
+  /** `c`'s name. */
+  name(c: Central): string throws ExtractError {
+    const name = ZipHeaders.utf8(c.name);
+    if (name != null && ((c.flags & FLAG_UTF8) != 0 || isAscii(name))) {
+      return name;
+    }
+    const readable = utf8DecodeLossy(c.name);
+    throw new ExtractError(
+      `\`${shown(readable)}\`: a name that is not flagged UTF-8 and is not ASCII (its encoding ` +
+        "is ambiguous)",
+    );
+  }
+
+  /** Where `c`'s data is, its local header checked against `c`; the data ends by `directory`. */
+  local(c: Central, directory: i64): DataRange throws ExtractError {
+    const at = c.offset;
+    if (this.number(at, 4) != LOCAL) {
+      throw new ExtractError("its local header is missing");
+    }
+    if (this.number(at + 6, 2) != c.flags) {
+      throw disagrees("flags");
+    }
+    if (this.number(at + 8, 2) != c.method) {
+      throw disagrees("compression method");
+    }
+    const nameLength = this.number(at + 26, 2);
+    const extraLength = this.number(at + 28, 2);
+    if (!sameBytes(this.bytes(at + 30, nameLength), c.name)) {
+      throw disagrees("name");
+    }
+    const crc = this.number(at + 14, 4);
+    const packed = this.number(at + 18, 4);
+    const size = this.number(at + 22, 4);
+    const described = (c.flags & FLAG_DESCRIPTOR) != 0;
+    const zeros = described && crc == 0 && packed == 0 && size == 0;
+    if (!zeros && (crc != c.crc || packed != c.packed || size != c.size)) {
+      throw disagrees("CRC or sizes");
+    }
+    const start = at + 30 + nameLength + extraLength;
+    let end = start + c.packed;
+    if (described) {
+      // An optional signature, then CRC and sizes. The CRC may equal the signature, so both
+      // readings are tried.
+      if (this.peek(end, 4) == DESCRIPTOR && this.describes(end + 4, c)) {
+        end += 16;
+      } else if (this.describes(end, c)) {
+        end += 12;
+      } else {
+        throw new ExtractError("its data descriptor disagrees with the central directory");
+      }
+    }
+    if (end > directory) {
+      throw new ExtractError("its data runs into the central directory");
+    }
+    return { start, end };
+  }
+
+  /** Whether the CRC and sizes at `at` are `c`'s. */
+  private describes(at: i64, c: Central): bool {
+    return (
+      this.peek(at, 4) == c.crc &&
+      this.peek(at + 4, 4) == c.packed &&
+      this.peek(at + 8, 4) == c.size
+    );
+  }
+}
+
+function short(): ExtractError {
+  return new ExtractError("the zip ends inside a header (a truncated archive?)");
+}
+
+function disagrees(what: string): ExtractError {
+  return new ExtractError(`its local header disagrees with the central directory (${what})`);
+}
+
+function sameBytes(a: u8[], b: u8[]): bool {
+  if (a.length != b.length) {
+    return false;
+  }
+  for (let i: usize = 0; i < a.length; i++) {
+    if (a[i] != b[i]) {
+      return false;
+    }
+  }
+  return true;
+}

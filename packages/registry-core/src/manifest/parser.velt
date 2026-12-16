@@ -9,6 +9,8 @@ import { Data, DataKind } from "./data";
 import { ManifestError } from "./manifest_error";
 import { tokens } from "./lexer";
 import { numberKey } from "./number_key";
+import { packageShape, Shape } from "./shape";
+import { Span } from "./span";
 import { KEYWORDS, SOFT_KEYWORDS, WELL_KNOWN_SYMBOLS } from "./symbol_names";
 import { Token, TokenKind } from "./token";
 
@@ -27,12 +29,14 @@ function isIdentLike(t: Token): bool {
 /** Walks the tokens of one manifest. */
 class Parser {
   private toks: Token[];
+  private shape: Shape;
   private at = 0;
   private values = 0;
   private depth = 0;
 
-  constructor(toks: Token[]) {
+  constructor(toks: Token[], shape: Shape) {
     this.toks = toks;
+    this.shape = shape;
   }
 
   private peek(k: number = 0): Token {
@@ -89,7 +93,7 @@ class Parser {
       }
       if (this.peek().is(TokenKind.Word, "import")) {
         if (seenImport) {
-          this.fail("`package.velt` may have at most one import");
+          this.fail(`\`${this.shape.file}\` may have at most one import`);
         }
         seenImport = true;
         this.importTypes();
@@ -103,10 +107,10 @@ class Parser {
         init = this.declaration();
         continue;
       }
-      this.fail("the manifest must be one `export const pkg: Package = { … }`");
+      this.fail(this.shape.message);
     }
     if (init == null) {
-      this.fail("the manifest must be one `export const pkg: Package = { … }`");
+      this.fail(this.shape.message);
     }
     return init;
   }
@@ -130,7 +134,7 @@ class Parser {
       // `export` is a keyword, but an import may bind it under another name (`export as P`).
       const keyword = this.peek().is(TokenKind.Word, "export");
       if (!(modifier || allTypes) || !(keyword || isIdentLike(this.peek()))) {
-        this.fail("`package.velt` may only import types from `velt/package`");
+        this.fail(`\`${this.shape.file}\` may only import types from \`velt/package\``);
       }
       let bound = this.peek().text;
       this.at++;
@@ -162,7 +166,7 @@ class Parser {
       this.peek().text != "velt/package" ||
       names == 0
     ) {
-      this.fail("`package.velt` may only import types from `velt/package`");
+      this.fail(`\`${this.shape.file}\` may only import types from \`velt/package\``);
     }
     this.at++;
     this.statementEnd();
@@ -172,12 +176,12 @@ class Parser {
   private declaration(): Data {
     this.at += 2;
     // `pkg!:` (a definite assignment assertion) is the same declaration.
-    const named = this.word("pkg");
+    const named = this.word(this.shape.binding);
     if (named && this.peek().is(TokenKind.Other, "!")) {
       this.at++;
     }
     if (!named || !this.punct(":") || !this.packageType() || !this.punct("=")) {
-      this.fail("the manifest must be one `export const pkg: Package = { … }`");
+      this.fail(this.shape.message);
     }
     const value = this.value();
     this.statementEnd();
@@ -198,7 +202,7 @@ class Parser {
     if (this.punct("(")) {
       return this.packageType() && this.punct(")");
     }
-    if (!this.word("Package")) {
+    if (!this.word(this.shape.typeName)) {
       return false;
     }
     const lt = this.peek();
@@ -237,6 +241,7 @@ class Parser {
     } else {
       this.fail("the manifest is data only");
     }
+    data.span = this.since(t.lo);
     const after = this.peek();
     const ends =
       after.kind == TokenKind.End ||
@@ -252,17 +257,26 @@ class Parser {
     return data;
   }
 
+  /** From the byte `lo` to the end of the token just read. */
+  private since(lo: i64): Span {
+    return { lo, hi: this.toks[this.at - 1].hi };
+  }
+
   private array(): Data {
     this.at++;
     const items: Data[] = [];
+    let comma = false;
     while (!this.punct("]")) {
       items.push(this.value());
-      if (!this.punct(",")) {
+      comma = this.punct(",");
+      if (!comma) {
         this.expectPunct("]");
         break;
       }
     }
-    return new Data(DataKind.Array, "", false, items, []);
+    const data = new Data(DataKind.Array, "", false, items, []);
+    data.trailingComma = comma;
+    return data;
   }
 
   private object(): Data {
@@ -270,8 +284,12 @@ class Parser {
     const keys: string[] = [];
     const seen: Set<string> = new Set();
     const items: Data[] = [];
+    const spans: Span[] = [];
+    let comma = false;
     while (!this.punct("}")) {
+      const lo = this.peek().lo;
       const key = this.key();
+      spans.push(this.since(lo));
       if (seen.has(key)) {
         this.fail(`duplicate key \`${key}\``);
       }
@@ -279,12 +297,16 @@ class Parser {
       seen.add(key);
       keys.push(key);
       items.push(this.value());
-      if (!this.punct(",")) {
+      comma = this.punct(",");
+      if (!comma) {
         this.expectPunct("}");
         break;
       }
     }
-    return new Data(DataKind.Object, "", false, items, keys);
+    const data = new Data(DataKind.Object, "", false, items, keys);
+    data.keySpans = spans;
+    data.trailingComma = comma;
+    return data;
   }
 
   /** A property's key: a name, a string, a number, or `[` a string or (negative) number `]`. */
@@ -365,6 +387,11 @@ class Parser {
 
 /** `pkg`'s data in the manifest text `src`; throws `ManifestError` for anything else. */
 export function parseManifest(src: string): Data {
+  return parseData(src, packageShape());
+}
+
+/** The data a file of `shape` declares. */
+export function parseData(src: string, shape: Shape): Data {
   const bytes = utf8Encode(src);
   if (bytes.length > MAX_BYTES) {
     throw new ManifestError(`the manifest is larger than ${MAX_BYTES / 1024} KiB`);
@@ -373,5 +400,5 @@ export function parseManifest(src: string): Data {
   if (toks == null) {
     throw new ManifestError("the manifest is not valid Velt");
   }
-  return new Parser(toks).file();
+  return new Parser(toks, shape).file();
 }

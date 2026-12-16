@@ -1,0 +1,199 @@
+// vpm: the index of releases, `releases.json`: one file that the release workflow rewrites on every
+// release and whenever a version is yanked, signed (`releases.json.sig`), on a permanent release tagged
+// `index`. A mirror copies it like any other release file.
+//
+//   { "format": 1,
+//     "generated": 1760100000,
+//     "launcher": "0.2.0",
+//     "revoked_keys": ["<hex>"],
+//     "releases": [ { "version": "0.1.0" },
+//                   { "version": "0.1.1", "yanked": "miscompiles closures; use 0.1.2" },
+//                   { "version": "0.1.2", "advisory": "…", "security": true } ] }
+//
+// `generated` is when it was written (Unix seconds), `launcher` the newest launcher's version (optional).
+// Fields this launcher doesn't know are ignored, so later ones can be added without breaking it; a higher
+// `format` is a change it must not misread, and is refused.
+
+import { Version } from "registry-core";
+import { VpmError } from "../vpm_error";
+import { keyOf } from "./signature";
+import { ToolchainRequirement } from "./toolchain_requirement";
+
+const FORMAT: f64 = 1;
+
+/** The largest whole number a JSON number holds exactly. */
+const MAX_WHOLE: f64 = 9007199254740991;
+
+/** A version in the index. */
+export type Published = {
+  version: Version;
+  /** Why it was withdrawn: a requirement no longer selects it (an exact one still does). */
+  yanked: string | null;
+  /** A problem in this version, which the launcher tells its users about. */
+  advisory: string | null;
+  /** Whether that problem is a security one. */
+  security: bool;
+};
+
+/** The index of releases. */
+export class ReleaseIndex {
+  /** When it was written (Unix seconds). */
+  generated: i64 = 0;
+  /** The newest launcher's version. */
+  launcher: Version | null = null;
+  /**
+   * Release keys withdrawn because they leaked (hex). One counts only when a key after it in the trust
+   * list signed the index (index_trust.velt), and stays revoked for good.
+   */
+  revokedKeys: string[] = [];
+  /** Oldest first. */
+  releases: Published[] = [];
+
+  /** Reads the text of a `releases.json`. */
+  static parse(text: string): ReleaseIndex throws VpmError {
+    let json: JsonValue | null = null;
+    try {
+      json = JSON.parseValue(text);
+    } catch (e) {
+      throw bad((e as Error).message);
+    }
+    const format = whole(json?.get("format") ?? null);
+    if (format == null) {
+      throw bad("no `format` number");
+    }
+    if (format != FORMAT) {
+      throw new VpmError(
+        `releases.json has format ${format}, newer than this velt launcher reads (${FORMAT}); ` +
+          "update the launcher (run the installer again)",
+      );
+    }
+    const index = new ReleaseIndex();
+    const generated = whole(json?.get("generated") ?? null);
+    if (generated == null) {
+      throw bad("no `generated` time");
+    }
+    index.generated = generated as i64;
+    index.launcher = launcherOf(present(json, "launcher"));
+    index.revokedKeys = revokedOf(present(json, "revoked_keys"));
+    const list = present(json, "releases");
+    if (list == null || !list.isArray()) {
+      throw bad("no `releases` array");
+    }
+    for (let i: i64 = 0; i < list.len(); i++) {
+      const entry = published(list.at(i));
+      if (!index.releases.some((r: Published): bool => r.version.compare(entry.version) == 0)) {
+        index.releases.push(entry);
+      }
+    }
+    index.releases.sort((a: Published, b: Published): i32 => a.version.compare(b.version));
+    return index;
+  }
+
+  /** The newest launcher, when it is newer than `own`. */
+  newerLauncher(own: Version): Version | null {
+    const launcher = this.launcher;
+    return launcher != null && launcher.compare(own) > 0 ? launcher : null;
+  }
+
+  /**
+   * The newest release `requirement` accepts that is not yanked, or null. An exact requirement may name a
+   * yanked one: the user chose it.
+   */
+  newestMatch(requirement: ToolchainRequirement): Version | null {
+    const exact = requirement.exactVersion();
+    let best: Version | null = null;
+    for (const r of this.releases) {
+      const allowed = r.yanked == null || (exact != null && exact.compare(r.version) == 0);
+      if (allowed && requirement.matches(r.version)) {
+        best = r.version;
+      }
+    }
+    return best;
+  }
+}
+
+function bad(why: string): VpmError {
+  return new VpmError(`releases.json is not an index of releases: ${why}`);
+}
+
+/** The field `name` of `json`, or null when it is missing or null. */
+function present(json: JsonValue | null, name: string): JsonValue | null {
+  const value = json?.get(name) ?? null;
+  return value == null || value.isNull() ? null : value;
+}
+
+/** A whole number from 0, or null. */
+function whole(value: JsonValue | null): f64 | null {
+  const n = value?.asNumber() ?? null;
+  return n != null && Number.isInteger(n) && n >= 0 && n <= MAX_WHOLE ? n : null;
+}
+
+function launcherOf(value: JsonValue | null): Version | null throws VpmError {
+  if (value == null) {
+    return null;
+  }
+  const text = value.asString();
+  if (text == null) {
+    throw bad(`\`launcher\` is ${value}, not a version`);
+  }
+  try {
+    return Version.parse(text);
+  } catch (e) {
+    throw bad(`\`launcher\` \`${text}\`: ${(e as Error).message}`);
+  }
+}
+
+function revokedOf(value: JsonValue | null): string[] throws VpmError {
+  const keys: string[] = [];
+  if (value == null) {
+    return keys;
+  }
+  if (!value.isArray()) {
+    throw bad(`\`revoked_keys\` is ${value}, not an array`);
+  }
+  for (let i: i64 = 0; i < value.len(); i++) {
+    const entry = value.at(i);
+    const key = keyOf(entry?.asString() ?? "");
+    if (key == null) {
+      throw bad(`\`revoked_keys\` holds ${entry}, not a key (64 hex digits)`);
+    }
+    keys.push(key);
+  }
+  return keys;
+}
+
+/** The text of field `name` of a release, or null without one. */
+function textOf(entry: JsonValue, name: string, version: Version): string | null throws VpmError {
+  const value = present(entry, name);
+  if (value == null) {
+    return null;
+  }
+  const text = value.asString();
+  if (text == null) {
+    throw bad(`\`${name}\` of ${version} is ${value}, not a string`);
+  }
+  return text;
+}
+
+function published(entry: JsonValue | null): Published throws VpmError {
+  const text = entry?.get("version")?.asString() ?? null;
+  if (entry == null || text == null) {
+    throw bad(`${entry} has no \`version\` string`);
+  }
+  let version: Version;
+  try {
+    version = Version.parse(text);
+  } catch (e) {
+    throw bad(`\`${text}\`: ${(e as Error).message}`);
+  }
+  const security = present(entry, "security");
+  if (security != null && !security.isBool()) {
+    throw bad(`\`security\` of ${version} is ${security}, not a boolean`);
+  }
+  return {
+    version,
+    yanked: textOf(entry, "yanked", version),
+    advisory: textOf(entry, "advisory", version),
+    security: security?.asBool() ?? false,
+  };
+}
