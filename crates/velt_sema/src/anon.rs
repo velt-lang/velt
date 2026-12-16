@@ -696,7 +696,8 @@ impl Ctx<'_> {
 }
 
 /// `hir::Program::anon_shapes`: every concrete anonymous def lowering sees, by its (erased)
-/// fields. Defs replaced by a twin before lowering (`crate::readonly`, also the defs of shapes
+/// fields. Defs replaced by a twin before lowering (`crate::readonly`, the object types holding
+/// read-only arrays, also the defs of shapes
 /// with error-set variables, `throws::vars`) are left out: lowering
 /// never sees them, and a shape must not resolve to one of them.
 pub(crate) fn concrete_shapes(cx: &Ctx) -> FxHashMap<Vec<(String, TyId, bool, bool)>, DefId> {
@@ -704,8 +705,12 @@ pub(crate) fn concrete_shapes(cx: &Ctx) -> FxHashMap<Vec<(String, TyId, bool, bo
     for (i, d) in cx.defs.iter().enumerate() {
         let id = DefId(i as u32);
         if let Some(crate::hir::Def::Adt(a)) = d {
-            let replaced =
-                cx.readonly_twins.contains_key(&id) || cx.fn_sites.solved_anons.contains(&id);
+            // An object type holding read-only arrays is replaced by its twin with mutable ones
+            // (`Ctx::array_twins`); erasure gives both the same fields, and the shape must
+            // resolve to the twin, the def the program's unions hold (#5040).
+            let replaced = cx.readonly_twins.contains_key(&id)
+                || cx.array_twins.contains_key(&id)
+                || cx.fn_sites.solved_anons.contains(&id);
             if a.kind == AdtKind::Anon && a.generics == 0 && !replaced {
                 let key = a
                     .fields
