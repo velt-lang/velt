@@ -83,9 +83,8 @@ impl Checker<'_, '_> {
         }
         match first_conflict(uses, &|_, _| false) {
             Some(d) => self.errors.push(d),
-            None => {
-                (caps.into_iter()).for_each(|(c, outer)| self.shares.push((c, outer, None, false)))
-            }
+            None => (caps.into_iter())
+                .for_each(|(c, outer)| self.shares.push((c, outer, None, false, false))),
         }
         true
     }
