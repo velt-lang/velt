@@ -187,18 +187,23 @@ impl FnLower<'_, '_> {
     /// `catch` of this function that takes it, else Node's `Uncaught TypeError: …` report. Ends the
     /// block.
     pub(super) fn frozen_key_fault(&mut self, key: &Operand) {
-        const BEFORE: &str = "Cannot assign to read only property '";
-        const AFTER: &str = "' of object '#<Object>'";
-        if self.dead() || self.throw_type_error_key(BEFORE, key, AFTER) {
+        let before = "Cannot assign to read only property '";
+        self.type_error_key_fault(before, key, "' of object '#<Object>'");
+    }
+
+    /// Node's `TypeError: <before><key><after>`, the key the string at address `key`, as a
+    /// runtime fault as `frozen_key_fault`'s. Ends the block.
+    pub(super) fn type_error_key_fault(&mut self, before: &str, key: &Operand, after: &str) {
+        if self.dead() || self.throw_type_error_key(before, key, after) {
             return;
         }
         self.record_throw_loc();
         let key = key.clone();
         self.report_uncaught_with(|lw, buf| {
             lw.push_text(buf, "TypeError: ");
-            lw.push_text(buf, BEFORE);
+            lw.push_text(buf, before);
             lw.push_str(buf, key);
-            lw.push_text(buf, AFTER);
+            lw.push_text(buf, after);
         });
         self.exit_uncaught();
         if !self.dead() {
