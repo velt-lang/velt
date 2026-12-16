@@ -15,7 +15,12 @@ impl FnCx<'_, '_> {
     /// What the expected result `exp` gives `c`'s `n` type parameters where it is only partly
     /// known: its result's type parameters against the parts of `exp` in the same places (arrays, options,
     /// promises, tuples and generic types' arguments), unknowns included.
-    pub(super) fn partial_context(&mut self, c: &Callable, n: usize, exp: Option<TyId>) -> Vec<Option<TyId>> {
+    pub(super) fn partial_context(
+        &mut self,
+        c: &Callable,
+        n: usize,
+        exp: Option<TyId>,
+    ) -> Vec<Option<TyId>> {
         let mut out = vec![None; n];
         if let Some(e) = exp {
             self.partial_parts(c.ret, e, &mut out, 0);
@@ -27,7 +32,10 @@ impl FnCx<'_, '_> {
         if depth > 16 {
             return;
         }
-        let pairs: Vec<(TyId, TyId)> = match (self.cx.ty.kind(pat).clone(), self.cx.ty.kind(actual).clone()) {
+        let pairs: Vec<(TyId, TyId)> = match (
+            self.cx.ty.kind(pat).clone(),
+            self.cx.ty.kind(actual).clone(),
+        ) {
             (TyKind::Param(k), _) => {
                 if let Some(slot @ None) = out.get_mut(k as usize) {
                     *slot = Some(actual);

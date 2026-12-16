@@ -172,8 +172,9 @@ impl FnCx<'_, '_> {
     pub(super) fn literal_member(&mut self, u: TyId, e: &ast::Expr) -> Option<TyId> {
         let lit = crate::body::narrow::literal_of(e)?;
         let members = self.cx.union_members(u)?;
-        (members.into_iter())
-            .find(|m| (self.cx.lit_value(*m)).is_some_and(|v| crate::literals::lit_matches(&v, &lit)))
+        (members.into_iter()).find(|m| {
+            (self.cx.lit_value(*m)).is_some_and(|v| crate::literals::lit_matches(&v, &lit))
+        })
     }
 
     fn tuple_lit(&mut self, elems: &[ast::Expr], ts: &[TyId], ty: TyId, span: Span) -> hir::Expr {
