@@ -1,5 +1,5 @@
 // A program that freezes object literals made in generic functions and writes other objects
-// with fields of the same names (review of #5029): through `any`, through the interface the
+// with fields of the same names: through `any`, through the interface the
 // frozen one is returned as, and through a literal of the same shape. Those objects aren't
 // frozen: their writes go through, as in Node, and the frozen ones keep their values.
 interface Cell<T> {

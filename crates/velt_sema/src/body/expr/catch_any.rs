@@ -100,7 +100,16 @@ impl FnCx<'_, '_> {
     pub(crate) fn shares_in_catch(&self, ty: TyId) -> bool {
         self.f.catch_depth > 0
             && !self.cx.scopes[self.module].is_std
-            && self.cx.dynamic(ty).is_some()
+            && (self.cx.dynamic(ty).is_some() || self.param_in_frozen_program(ty))
+    }
+
+    /// Is `ty` a type parameter, in a program whose frozen objects keep a mark
+    /// (`crate::freezable`)? A value of one written into a field of a frozen object is moved into
+    /// the temporary its frozen test reads (`frozen_after_value`), which would keep the `catch`
+    /// from taking the write's `TypeError`; shared instead, the `try` stays plain (#5021).
+    fn param_in_frozen_program(&self, ty: TyId) -> bool {
+        !self.cx.objects.frozen_keys.is_empty()
+            && matches!(self.cx.ty.kind(ty), crate::hir::TyKind::Param(_))
     }
 
     /// A write of a frozen value's type was made here (`hook_calls::Call::emit_fault`): counted

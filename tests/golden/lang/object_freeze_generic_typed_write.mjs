@@ -5,6 +5,14 @@ function make(v) {
   return Object.freeze(cell);
 }
 
+function set(c, v) {
+  try {
+    c.value = v;
+  } catch (e) {
+    console.log("threw in set", e instanceof TypeError);
+  }
+}
+
 const c = make(3);
 try {
   c.value = 4;
@@ -31,4 +39,5 @@ try {
 } catch (e) {
   console.log("threw alias", e instanceof TypeError);
 }
+set(c, 6);
 console.log(c.value, c.ready, d.value);

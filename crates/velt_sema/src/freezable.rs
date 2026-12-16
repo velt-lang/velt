@@ -173,6 +173,9 @@ pub(crate) fn finish(cx: &mut Ctx) {
             if !cx.counted_objects.contains(&t) {
                 cx.counted_objects.push(t);
             }
+            // Its writes test the mark from the next round on (`Ctx::frozen_checked`), as those
+            // of an object type a frozen one is related to (`close_over_views`).
+            cx.found_freezable(t);
         }
     }
 }
