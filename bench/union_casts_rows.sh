@@ -12,7 +12,7 @@ base=$1
 head=$2
 : "${WORK:?set WORK to a work directory}"
 here=$(cd "$(dirname "$0")" && pwd)
-"$here/program_instr.sh" "$base" "$head" \
+bash "$here/program_instr.sh" "$base" "$head" \
   bench/union_view/discriminant_reads.velt \
   bench/shapes.velt \
   bench/json/parse_object.velt \
