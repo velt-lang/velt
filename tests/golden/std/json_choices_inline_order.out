@@ -1,0 +1,3 @@
+expected one of "zebra", "apple", "mango" at $.type
+expected one of "mid", "high", "low" at $
+mid
