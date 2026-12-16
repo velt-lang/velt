@@ -15,4 +15,3 @@ libmimalloc-sys = { version = "0.1.49", default-features = false }
 
 [build-dependencies]
 cc = "1.5.1"
-object = { version = "0.39", default-features = false, features = ["archive", "read", "std"] }

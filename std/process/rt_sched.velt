@@ -1,5 +1,5 @@
 // velt/process (internal): the runtime functions velt/process calls, in a build compiled with the
-// executor in Velt (`VELT_SCHEDULER=std`, #2649 step 4): the `std-scheduler` variant of
+// executor in Velt (#2649 step 4): the `std-scheduler` variant of
 // `#process-rt` (std/imports.velt), with the names and signatures of the default variant
 // (std/process/rt.velt). Reading standard input runs std's synchronous read
 // (std/process/stdin_buffer.velt) on the executor's blocking pool

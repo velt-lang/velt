@@ -111,21 +111,18 @@ pub(super) fn to_velt(m: &Manifest) -> String {
                 if lib.unchecked {
                     fields.push("unchecked: true".into());
                 }
-                if !lib.sources.is_empty() {
-                    let sources: Vec<String> = lib.sources.iter().map(|s| string_lit(s)).collect();
-                    fields.push(format!("sources: [{}]", sources.join(", ")));
-                }
-                if !lib.defines.is_empty() {
-                    let defines = lib
-                        .defines
-                        .iter()
-                        .map(|(name, value)| format!("{}: {}", key(name), string_lit(value)));
-                    fields.push(format!("defines: {}", inline_object(defines)));
-                }
-                if !lib.includes.is_empty() {
-                    let includes: Vec<String> =
-                        lib.includes.iter().map(|s| string_lit(s)).collect();
-                    fields.push(format!("includes: [{}]", includes.join(", ")));
+                fields.extend(build_lists_velt(&lib.sources, &lib.defines, &lib.includes));
+                if !lib.platforms.is_empty() {
+                    let platforms = lib.platforms.iter().map(|(cond, p)| {
+                        let mut fields = build_lists_velt(&p.sources, &p.defines, &p.includes);
+                        if !p.links.is_empty() {
+                            let links: Vec<String> =
+                                p.links.iter().map(|s| string_lit(s)).collect();
+                            fields.push(format!("links: [{}]", links.join(", ")));
+                        }
+                        format!("{}: {}", key(cond), inline_object(fields.into_iter()))
+                    });
+                    fields.push(format!("platforms: {}", inline_object(platforms)));
                 }
                 format!("{}: {}", key(name), inline_object(fields.into_iter()))
             });
@@ -271,19 +268,19 @@ pub(super) fn to_json(m: &Manifest) -> Value {
                     if lib.unchecked {
                         entry["unchecked"] = json!(true);
                     }
-                    if !lib.sources.is_empty() {
-                        entry["sources"] = json!(lib.sources);
-                    }
-                    if !lib.defines.is_empty() {
-                        let defines: Map<String, Value> = lib
-                            .defines
-                            .iter()
-                            .map(|(name, value)| (name.clone(), json!(value)))
+                    build_lists_json(&mut entry, &lib.sources, &lib.defines, &lib.includes);
+                    if !lib.platforms.is_empty() {
+                        let platforms: Map<String, Value> = (lib.platforms.iter())
+                            .map(|(cond, p)| {
+                                let mut entry = json!({});
+                                build_lists_json(&mut entry, &p.sources, &p.defines, &p.includes);
+                                if !p.links.is_empty() {
+                                    entry["links"] = json!(p.links);
+                                }
+                                (cond.clone(), entry)
+                            })
                             .collect();
-                        entry["defines"] = json!(defines);
-                    }
-                    if !lib.includes.is_empty() {
-                        entry["includes"] = json!(lib.includes);
+                        entry["platforms"] = Value::Object(platforms);
                     }
                     (name.clone(), entry)
                 })
@@ -328,6 +325,50 @@ pub(super) fn to_json(m: &Manifest) -> Value {
 fn multiline_object(props: impl Iterator<Item = String>) -> String {
     let body: String = props.map(|p| format!("  {p},\n")).collect();
     format!("{{\n{body}}}")
+}
+
+/// The `sources`, `defines` and `includes` fields a C library (or one of its `platforms`) has.
+fn build_lists_velt(
+    sources: &[String],
+    defines: &[(String, String)],
+    includes: &[String],
+) -> Vec<String> {
+    let mut fields = Vec::new();
+    if !sources.is_empty() {
+        let sources: Vec<String> = sources.iter().map(|s| string_lit(s)).collect();
+        fields.push(format!("sources: [{}]", sources.join(", ")));
+    }
+    if !defines.is_empty() {
+        let defines =
+            (defines.iter()).map(|(name, value)| format!("{}: {}", key(name), string_lit(value)));
+        fields.push(format!("defines: {}", inline_object(defines)));
+    }
+    if !includes.is_empty() {
+        let includes: Vec<String> = includes.iter().map(|s| string_lit(s)).collect();
+        fields.push(format!("includes: [{}]", includes.join(", ")));
+    }
+    fields
+}
+
+/// [`build_lists_velt`]'s fields, into the JSON object `entry`.
+fn build_lists_json(
+    entry: &mut Value,
+    sources: &[String],
+    defines: &[(String, String)],
+    includes: &[String],
+) {
+    if !sources.is_empty() {
+        entry["sources"] = json!(sources);
+    }
+    if !defines.is_empty() {
+        let defines: Map<String, Value> = (defines.iter())
+            .map(|(name, value)| (name.clone(), json!(value)))
+            .collect();
+        entry["defines"] = json!(defines);
+    }
+    if !includes.is_empty() {
+        entry["includes"] = json!(includes);
+    }
 }
 
 /// `{ a: x, b: y }` on one line (`velt fmt` breaks it when it is too long).

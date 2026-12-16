@@ -1,0 +1,54 @@
+// requires: windows
+// A foreign loop's code that writes module state, on Windows (#2187 step 9, #4942): its access
+// takes the module lock outside a task, and its `runReady()` hands it over to the tasks, as
+// `main`'s code does. A task on another worker that writes module state then runs during the
+// loop, and the program ends after it. The lock was kept: that task waited for it for good, and
+// the program never ended.
+import { CString, Ptr } from "velt/ffi";
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+declare c type _SECURITY_ATTRIBUTES;
+declare c("c") function CreateEventW(
+  security: Ptr<_SECURITY_ATTRIBUTES> | null,
+  manual: i32,
+  initial: i32,
+  name: Ptr<u16> | null,
+): Ptr<void> | null;
+declare c("c") function GetModuleHandleA(name: CString): Ptr<void> | null;
+declare c("c") function GetProcAddress(module: Ptr<void> | null, name: CString): Ptr<void> | null;
+
+let ticks = 0;
+
+/** Twenty timers in turn, each a write of module state. */
+async function ticker(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    // timing: a timer only gives the task polls of its own; the loop waits for all 20.
+    await new Promise<void>((r) => setTimeout(r, 10));
+    ticks++;
+  }
+}
+
+/** Turns, each 20 ms of the loop's own work without module state, until the ticker is done. */
+function runLoop(): string {
+  let turns = 0;
+  while (ticks < 20) {
+    ForeignLoop.runReady();
+    turns++;
+    const p = performance.now();
+    while (performance.now() - p < 20) {}
+  }
+  return `ticks during the loop: ${ticks}, more than one turn: ${turns > 1}`;
+}
+
+async function main() {
+  const h = spawn(ticker(), { worker: 1 });
+  // SAFETY: no security attributes and no name; the event stays open for the program's life.
+  const ev = unsafe { CreateEventW(null, 0, 0, null) }!;
+  // SAFETY: a NUL-terminated name; kernel32 is loaded in every process.
+  const kernel32 = unsafe { GetModuleHandleA(new CString("kernel32.dll")) };
+  // SAFETY: as above.
+  const setEvent = unsafe { GetProcAddress(kernel32, new CString("SetEvent")) }!;
+  console.log(await ForeignLoop.run(() => runLoop(), ForeignLoopWake.callback(setEvent, ev)));
+  await h;
+  console.log(`ticks at the end: ${ticks}`);
+}

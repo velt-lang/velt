@@ -170,7 +170,7 @@ impl Ctx<'_> {
     }
 
     fn canon_depth(&mut self, t: TyId, depth: u32) -> TyId {
-        if let Some(&c) = self.canon_memo.get(&t) {
+        if let Some(&c) = (self.canon_memo.get(&t)).filter(|_| !self.type_level.open_rest) {
             return c;
         }
         // Instances of object types that reach themselves are left as they are
@@ -184,7 +184,7 @@ impl Ctx<'_> {
         if let (true, &TyKind::Array(e)) = (self.ty.is_readonly_array(t), self.ty.kind(t)) {
             let e = c(self, e);
             let out = self.ty.readonly_array(e);
-            self.canon_memo.insert(t, out);
+            self.memo_canon(t, out);
             return out;
         }
         // So does a `T | void` (its kind is `T | undefined`'s: `Types::void_union`).
@@ -192,7 +192,7 @@ impl Ctx<'_> {
             let p = self.ty.void_plain(t);
             let p = c(self, p);
             let out = self.ty.void_union(p);
-            self.canon_memo.insert(t, out);
+            self.memo_canon(t, out);
             return out;
         }
         let k = match self.ty.kind(t).clone() {
@@ -202,6 +202,12 @@ impl Ctx<'_> {
             TyKind::Op(o, args) => {
                 // A deferred type whose arguments are all known now is evaluated (#934).
                 let args: Vec<TyId> = args.iter().map(|a| c(self, *a)).collect();
+                // `[X, ...[P, ...B]]` (a substituted spread) is `[X, P, ...B]`.
+                if let Some(flat) = self.flatten_tuple_rest(o, &args) {
+                    let out = c(self, flat);
+                    self.memo_canon(t, out);
+                    return out;
+                }
                 let op = self.ty.intern(TyKind::Op(o, args));
                 let mut ps = vec![];
                 crate::types::collect_params(&self.ty, op, &mut ps);
@@ -216,12 +222,13 @@ impl Ctx<'_> {
                         self.type_level.op_modules.entry(op).or_insert(m);
                     }
                 }
-                let out = if ps.is_empty() || self.reducible_now(op) {
+                let open_rest = self.keeps_open_rest(o, op);
+                let out = if !open_rest && (ps.is_empty() || self.reducible_now(op)) {
                     self.reduce_op(op)
                 } else {
                     op
                 };
-                self.canon_memo.insert(t, out);
+                self.memo_canon(t, out);
                 return out;
             }
             TyKind::Array(e) => TyKind::Array(c(self, e)),
@@ -244,7 +251,7 @@ impl Ctx<'_> {
                 rest,
             },
             _ => {
-                self.canon_memo.insert(t, t);
+                self.memo_canon(t, t);
                 return t;
             }
         };
@@ -257,7 +264,7 @@ impl Ctx<'_> {
                 out = r;
             }
         }
-        self.canon_memo.insert(t, out);
+        self.memo_canon(t, out);
         out
     }
 

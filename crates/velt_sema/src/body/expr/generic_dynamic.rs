@@ -17,7 +17,10 @@ impl FnCx<'_, '_> {
                     parts.iter().any(|&p| open(cx, p, depth + 1))
                 }
                 // A deferred form over type parameters (`Partial<T>`, `Pick<T, K>`).
-                TyKind::Op(hir::TyOp::Inline(_) | hir::TyOp::Alias(_), _) => cx.has_type_params(m),
+                TyKind::Op(
+                    hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
+                    _,
+                ) => cx.has_type_params(m),
                 _ => false,
             }
         }

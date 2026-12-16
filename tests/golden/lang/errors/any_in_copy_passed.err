@@ -1,0 +1,1 @@
+any_in_copy_passed.velt:14:14: error: a value of type `B` converts to `A` by copying its fields, and this program tests an `any` for key "y": the copy lacks the original's other fields, which Node would find

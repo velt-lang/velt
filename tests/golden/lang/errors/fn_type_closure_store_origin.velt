@@ -1,0 +1,13 @@
+// A closure assigned to a variable of a function type written without `throws` (`g`), after
+// the function calling through it: the error at `useG`'s `throws` clause is at the call, and
+// names the function type and the closure (#4975).
+let g: () => number = () => 1;
+
+function useG(): number throws RangeError {
+  return g();
+}
+
+g = () => {
+  throw new SyntaxError("g");
+};
+console.log(useG());

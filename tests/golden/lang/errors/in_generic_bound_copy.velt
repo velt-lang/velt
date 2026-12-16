@@ -1,0 +1,13 @@
+// A generic body tests its `T extends A` for a key with `in`, and is called at `A` with a `B`:
+// the `A` copy made of the `B` lacks "y", which Node finds (Node prints true).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+function hasY<T extends A>(a: T): boolean {
+  return "y" in a;
+}
+const b: B = { x: 1, y: 2 };
+console.log(hasY<A>(b));

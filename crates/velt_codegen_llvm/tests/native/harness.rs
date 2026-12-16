@@ -351,6 +351,12 @@ pub fn link_and_run(rustc: &str, dir: &Path, harness: &Path, objects: &[PathBuf]
         // Link args come after rustc's libraries, so libm must follow the objects for `fmod`
         // (glibc on aarch64 has it only in libm; static musl has it in libc, already scanned).
         args.push_str("-Clink-arg=-lm\n");
+        if cfg!(target_arch = "aarch64") {
+            // The objects' read-modify-writes call the outline-atomics helpers (`__aarch64_*`),
+            // which a program has from velt_support's archive, named last as velt_link does;
+            // rustc's own libraries come before the objects.
+            let _ = writeln!(args, "-Clink-arg={}", support_archive().display());
+        }
         if cfg!(target_env = "musl") {
             args.push_str("-Clink-arg=-lc\n");
         }
@@ -378,6 +384,16 @@ pub fn link_and_run(rustc: &str, dir: &Path, harness: &Path, objects: &[PathBuf]
         String::from_utf8_lossy(&run.stdout)
     );
     String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n")
+}
+
+/// velt_support's archive (a dev-dependency, so built with the tests): `target/<profile>/`, the
+/// parent of the test binary's `deps/`.
+fn support_archive() -> PathBuf {
+    let exe = std::env::current_exe().expect("test binary path");
+    let profile = (exe.parent().and_then(Path::parent)).expect("target/<profile>/deps");
+    let archive = profile.join("libvelt_support.a");
+    assert!(archive.is_file(), "no {}", archive.display());
+    archive
 }
 
 fn compare(expected: &[Expected], output: &str) {

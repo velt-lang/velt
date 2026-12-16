@@ -1,0 +1,340 @@
+//! The bundle's key, the compile's arguments and what a compile may read, without zig.
+
+use super::*;
+
+const MANIFEST: &str = "import type { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"p\", version: \"1.0.0\", native: { c: { tiny: { sources: [\"native/a.c\"], defines: { X: \"1\" } } } } };\n";
+
+/// What makes a bundle stale, and what doesn't; no zig runs for it.
+#[test]
+fn the_key_covers_what_a_library_is_built_from() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("native/target")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("package.velt"), MANIFEST).unwrap();
+    std::fs::write(root.join("native/a.c"), "int a;\n").unwrap();
+    std::fs::write(root.join("native/a.inc"), "int b;\n").unwrap();
+    let key_of = |text: &str, target: &str| {
+        let manifest = Manifest::parse(text).unwrap();
+        key(&CBuildRequest {
+            root,
+            manifest: &manifest,
+            target,
+            out: Path::new("unused"),
+            origin: NativeOrigin::BuiltFromSource,
+        })
+        .unwrap()
+    };
+    let linux = "x86_64-unknown-linux-gnu";
+    let base = key_of(MANIFEST, linux);
+    assert_eq!(base, key_of(MANIFEST, linux));
+    assert_ne!(base, key_of(MANIFEST, "aarch64-apple-darwin"));
+    let changed = |text: &str| key_of(&MANIFEST.replace("X: \"1\"", text), linux);
+    assert_ne!(base, changed("X: \"2\""));
+    assert_ne!(base, changed("Y: \"1\""));
+    assert_ne!(base, key_of(&MANIFEST.replace("1.0.0", "1.0.1"), linux));
+    let with_includes = |dirs: &str| {
+        let text = MANIFEST.replace("defines:", &format!("includes: [{dirs}], defines:"));
+        key_of(&text, linux)
+    };
+    let one = with_includes("\"native/inc\"");
+    assert_ne!(base, one);
+    assert_ne!(one, with_includes("\"native/inc2\""));
+    assert_ne!(one, with_includes("\"native/inc\", \"native/x\""));
+
+    // Not built from these.
+    std::fs::write(root.join("native/target/a.o"), "built").unwrap();
+    std::fs::write(root.join("src/lib.velt"), "changed").unwrap();
+    assert_eq!(base, key_of(MANIFEST, linux));
+
+    // Any file under `native/`, which a source can include, by its bytes.
+    std::fs::write(root.join("native/a.inc"), "int c;\n").unwrap();
+    let included = key_of(MANIFEST, linux);
+    assert_ne!(base, included);
+    std::fs::write(root.join("native/a.c"), "int z;\n").unwrap();
+    let source = key_of(MANIFEST, linux);
+    assert_ne!(included, source);
+    std::fs::write(root.join("native/new.h"), "").unwrap();
+    assert_ne!(source, key_of(MANIFEST, linux));
+}
+
+/// The key as it was before `includes` and `platforms`, which a library without them keeps,
+/// so the bundles already built and published stay current.
+fn key_without_platforms(root: &Path, manifest: &Manifest, target: &str) -> String {
+    let mut h = Sha256::new();
+    let mut add = |bytes: &[u8]| {
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    };
+    add(zig::VERSION.as_bytes());
+    add(CFLAGS.join(" ").as_bytes());
+    add(target.as_bytes());
+    add(manifest.package.name.as_bytes());
+    add(manifest.package.version.as_bytes());
+    for (lib, config) in manifest.c_source_libraries() {
+        add(lib.as_bytes());
+        config.sources.iter().for_each(|s| add(s.as_bytes()));
+        for (name, value) in &config.defines {
+            add(name.as_bytes());
+            add(value.as_bytes());
+        }
+    }
+    for file in native_files(root).unwrap() {
+        add(file.as_bytes());
+        add(&std::fs::read(root.join(&file)).unwrap());
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A target's key covers what its `platforms` entries add, and only those.
+#[test]
+fn the_key_covers_the_target_s_platforms() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("native")).unwrap();
+    std::fs::write(root.join("package.velt"), MANIFEST).unwrap();
+    std::fs::write(root.join("native/a.c"), "int a;\n").unwrap();
+    let key_of = |text: &str, target: &str| {
+        let manifest = Manifest::parse(text).unwrap();
+        let req = CBuildRequest {
+            root,
+            manifest: &manifest,
+            target,
+            out: Path::new("unused"),
+            origin: NativeOrigin::BuiltFromSource,
+        };
+        key(&req).unwrap()
+    };
+    let (linux, windows) = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc");
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    for target in [linux, windows] {
+        let old = key_without_platforms(root, &manifest, target);
+        assert_eq!(key_of(MANIFEST, target), old, "{target}");
+    }
+    let with = |platforms: &str| {
+        MANIFEST.replace(
+            "defines:",
+            &format!("platforms: {{ {platforms} }}, defines:"),
+        )
+    };
+    // Windows' entry is not Linux's build.
+    let win32 = with("win32: { sources: [\"native/w.c\"], links: [\"gdi32\"] }");
+    assert_eq!(key_of(&win32, linux), key_of(MANIFEST, linux));
+    assert_ne!(key_of(&win32, windows), key_of(MANIFEST, windows));
+    let links = with("win32: { links: [\"gdi32\"] }");
+    assert_ne!(key_of(&links, windows), key_of(MANIFEST, windows));
+    assert_ne!(key_of(&links, windows), key_of(&win32, windows));
+    // Each of the Linux entry's lists.
+    let base = key_of(MANIFEST, linux);
+    for entry in [
+        "linux: { sources: [\"native/l.c\"] }",
+        "linux: { defines: { L: \"1\" } }",
+        "linux: { includes: [\"native/inc\"] }",
+        "native: { links: [\"m\"] }",
+    ] {
+        assert_ne!(key_of(&with(entry), linux), base, "{entry}");
+    }
+}
+
+/// A compile for a target has the defines and include directories of its `platforms` entries.
+#[test]
+fn a_compile_has_the_target_s_platform_defines_and_includes() {
+    let text = MANIFEST.replace(
+        "defines:",
+        "platforms: { linux: { defines: { L: \"1\" }, includes: [\"native/x11\"] }, win32: { defines: { W: \"1\" } } }, defines:",
+    );
+    let manifest = Manifest::parse(&text).unwrap();
+    let lib = &manifest.c_libraries.as_ref().unwrap()["tiny"];
+    let args = |target: &str| {
+        let config = lib.for_target(target);
+        compile_args("t", (&config, None), "native/a.c", "/o/0.o", "/o/0.d").join(" ")
+    };
+    let linux = args("x86_64-unknown-linux-gnu");
+    assert!(
+        linux.contains("-I. -DX=1 -DL=1 -Inative/x11 -c native/a.c"),
+        "{linux}"
+    );
+    assert!(!linux.contains("-DW=1"), "{linux}");
+    let windows = args("x86_64-pc-windows-msvc");
+    assert!(windows.contains("-I. -DX=1 -DW=1 -c"), "{windows}");
+}
+
+#[test]
+fn a_bundle_has_every_library_the_manifest_builds() {
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    let mut meta = NativeMeta {
+        package: "p".into(),
+        version: "1.0.0".into(),
+        target: "x86_64-unknown-linux-gnu".into(),
+        abi: 0,
+        exports: Default::default(),
+        c: Default::default(),
+    };
+    let e = check_has_libraries(&manifest, &meta, "`b`").unwrap_err();
+    assert!(e.contains("no C library `tiny`"), "{e}");
+    let files = c_library_files("p", "tiny", &meta.target);
+    meta.c.insert("tiny".into(), files);
+    check_has_libraries(&manifest, &meta, "`b`").unwrap();
+}
+
+#[test]
+fn a_compile_has_fixed_flags_and_a_relative_source() {
+    let config = CLibraryConfig {
+        defines: vec![("X".into(), "a b".into())],
+        ..CLibraryConfig::default()
+    };
+    let args = compile_args(
+        "x86_64-linux-gnu",
+        (&config, None),
+        "native/a.c",
+        "/o/0.o",
+        "/o/0.d",
+    );
+    let all = args.join(" ");
+    assert!(
+        all.starts_with("cc -target x86_64-linux-gnu -O2 -g0"),
+        "{all}"
+    );
+    assert!(
+        all.ends_with("-c native/a.c -o /o/0.o -MD -MT deps -MF /o/0.d"),
+        "{all}"
+    );
+    // One argument, whatever the value holds.
+    assert!(args.contains(&"-DX=a b".to_string()), "{args:?}");
+    // `includes` after the package root's `-I.`, in order.
+    let config = CLibraryConfig {
+        includes: vec!["native/g/include".into(), "native/x11".into()],
+        ..CLibraryConfig::default()
+    };
+    let args = compile_args(
+        "x86_64-linux-gnu",
+        (&config, None),
+        "native/a.c",
+        "/o/0.o",
+        "/o/0.d",
+    );
+    let all = args.join(" ");
+    assert!(
+        all.contains("-I. -Inative/g/include -Inative/x11 -c native/a.c"),
+        "{all}"
+    );
+}
+
+#[test]
+fn clang_s_dependency_list_gives_the_files_read() {
+    assert_eq!(
+        dependency_paths("deps: headers.c /p/a\\ b.h \\\n  /p/c\\#d.h \\\r\n C:\\z\\e$$.h\n"),
+        ["headers.c", "/p/a b.h", "/p/c#d.h", "C:\\z\\e$.h"]
+    );
+}
+
+/// A compile may read the package's `native/` and zig's headers, nothing else of the package
+/// or the machine.
+#[test]
+fn a_compile_reads_only_native_and_zig_s_headers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("p");
+    let zig_dir = tmp.path().join("zig");
+    for dir in ["native/inc", "inc", "src"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::create_dir_all(zig_dir.join("lib")).unwrap();
+    for file in ["native/a.c", "native/inc/a.h", "inc/more.h", "src/x.h"] {
+        std::fs::write(root.join(file), "").unwrap();
+    }
+    std::fs::write(tmp.path().join("outside.h"), "").unwrap();
+    std::fs::write(zig_dir.join("lib/string.h"), "").unwrap();
+    let zig = zig_dir.join("zig");
+    std::fs::write(&zig, "").unwrap();
+    let string_h = zig_dir.join("lib/string.h");
+    let ok = format!(
+        "deps: native/a.c native/inc/a.h ./native/inc/a.h {}\n",
+        string_h.display()
+    );
+    check_reads(&root, (&zig, None), "native/a.c", &ok).unwrap();
+    for read in [
+        "inc/more.h",
+        "native/../inc/more.h",
+        "src/x.h",
+        "../outside.h",
+    ] {
+        let e = check_reads(
+            &root,
+            (&zig, None),
+            "native/a.c",
+            &format!("deps: native/a.c {read}\n"),
+        )
+        .unwrap_err();
+        assert!(
+            e.contains(&format!("includes `{read}`, which is outside `native/`")),
+            "{e}"
+        );
+    }
+    let absolute = tmp.path().join("outside.h");
+    let list = format!("deps: native/a.c {}\n", absolute.display());
+    assert!(check_reads(&root, (&zig, None), "native/a.c", &list).is_err());
+    // The macOS SDK's headers, where the library compiles against it.
+    let sdk = tmp.path().join("MacOSX.sdk");
+    std::fs::create_dir_all(sdk.join("usr/include")).unwrap();
+    std::fs::write(sdk.join("usr/include/objc.h"), "").unwrap();
+    let list = format!(
+        "deps: native/a.c {}\n",
+        sdk.join("usr/include/objc.h").display()
+    );
+    assert!(check_reads(&root, (&zig, None), "native/a.c", &list).is_err());
+    check_reads(&root, (&zig, Some(&sdk)), "native/a.c", &list).unwrap();
+}
+
+/// Only an Apple target's library with Objective-C or a framework compiles against the SDK,
+/// whose headers come before zig's.
+#[test]
+fn objective_c_and_frameworks_compile_against_the_macos_sdk() {
+    let mac = "aarch64-apple-darwin";
+    let with = |sources: &[&str]| CLibraryConfig {
+        sources: sources.iter().map(|s| s.to_string()).collect(),
+        ..CLibraryConfig::default()
+    };
+    let framework = ["framework:Cocoa".to_string()];
+    assert!(apple_sdk::needed(
+        mac,
+        &with(&["native/a.c", "native/w.m"]),
+        &[]
+    ));
+    assert!(apple_sdk::needed(mac, &with(&["native/a.c"]), &framework));
+    assert!(!apple_sdk::needed(
+        mac,
+        &with(&["native/a.c"]),
+        &["z".into()]
+    ));
+    let linux = "x86_64-unknown-linux-gnu";
+    assert!(!apple_sdk::needed(
+        linux,
+        &with(&["native/w.m"]),
+        &framework
+    ));
+    let config = with(&["native/w.m"]);
+    let args = compile_args(
+        "aarch64-macos",
+        (&config, Some("/sdk")),
+        "native/w.m",
+        "/o/0.o",
+        "/o/0.d",
+    );
+    let all = args.join(" ");
+    assert!(
+        all.contains("-I. -isysroot /sdk -isystem /sdk/usr/include -iframework /sdk/System/Library/Frameworks -c native/w.m"),
+        "{all}"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = "{\"DisplayName\":\"macOS 27.0\",\"Version\":\"27.0\",\"x\":1}";
+    std::fs::write(tmp.path().join("SDKSettings.json"), settings).unwrap();
+    assert_eq!(apple_sdk::version(tmp.path()), "27.0");
+    // Written as Xcode writes it, with spaces and lines: the same version.
+    let pretty = "{\n  \"DisplayName\" : \"macOS 26.1\",\n  \"Version\" : \"26.1\"\n}\n";
+    std::fs::write(tmp.path().join("SDKSettings.json"), pretty).unwrap();
+    assert_eq!(apple_sdk::version(tmp.path()), "26.1");
+    // A version only inside another field's text is not the SDK's.
+    let nested = "{\"Note\":\"\\\"Version\\\":\\\"9\\\"\"}";
+    std::fs::write(tmp.path().join("SDKSettings.json"), nested).unwrap();
+    assert_eq!(apple_sdk::version(tmp.path()), "");
+}
