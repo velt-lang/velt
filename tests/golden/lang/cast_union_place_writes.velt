@@ -3,7 +3,8 @@
 // element holds: a write through it (`=`, `+=`, `++`), a call that writes its parameter, and
 // a cast returned from a function (also as `K | null`, `K | null | undefined`, from a union
 // that may be neither or both) reach that one object, not a copy of its fields (#5039).
-// Elements, parameters, fields and arrays of three member types. Without a cast too: an object passed as a union and returned is the object.
+// Elements, parameters, fields and arrays of three member types. Without a cast too: an
+// object passed as a union and returned is the object.
 // Each case has an object type of its own (with its own field names, as object types with the
 // same fields are one type): a type shared anywhere is one object everywhere, which would hide
 // the other cases.
@@ -11,6 +12,8 @@
 type A = { a: number };
 type B = { b: string };
 type E = { e: number };
+type C = { c: number };
+type D = { d: string };
 interface K {
   k: "a";
   n: number;
@@ -88,6 +91,9 @@ function returned(): void {
 function asKMaybe(u: K | string): K | null | undefined {
   return u as K | null | undefined;
 }
+function asCD(u: C | D | string): C | D | null | undefined {
+  return u as C | D | null | undefined;
+}
 function asText(x: number | string | null | undefined): string | null | undefined {
   return x as string | null | undefined;
 }
@@ -97,6 +103,10 @@ function nothings(): void {
   const r = asKMaybe(ks[0]);
   if (r) r.n++;
   console.log((ks[0] as K).n, asText("s"), asText(null), asText(undefined));
+  const cs: (C | D | string)[] = [{ c: 1 }];
+  const cd = asCD(cs[0]);
+  if (cd && "c" in cd) cd.c++;
+  console.log((cs[0] as C).c, asCD({ d: "x" }));
 }
 
 function through(u: N | string): N | string {

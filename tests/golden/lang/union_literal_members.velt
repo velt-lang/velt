@@ -108,6 +108,11 @@ const t: (2 | string)[] = ["x", 2];
 const r: readonly (number | string)[] = t;
 for (const e of r) console.log(e, typeof e);
 
+// A `string[]` viewed as `readonly ("a" | string)[]`: its `"a"` is the literal member.
+const b: string[] = ["a", "s"];
+const view: readonly ("a" | string)[] = b;
+console.log(view[0] as "a", view[1]);
+
 function wrap<T>(x: T): T[] {
   return [x];
 }

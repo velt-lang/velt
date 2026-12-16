@@ -66,6 +66,9 @@ function returned() {
 function asKMaybe(u) {
   return u;
 }
+function asCD(u) {
+  return u;
+}
 function asText(x) {
   return x;
 }
@@ -75,6 +78,10 @@ function nothings() {
   const r = asKMaybe(ks[0]);
   if (r) r.n++;
   console.log(ks[0].n, asText("s"), asText(null), asText(undefined));
+  const cs = [{ c: 1 }];
+  const cd = asCD(cs[0]);
+  if (cd && "c" in cd) cd.c++;
+  console.log(cs[0].c, asCD({ d: "x" }));
 }
 
 function through(u) {

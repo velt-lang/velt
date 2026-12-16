@@ -102,6 +102,10 @@ const t = ["x", 2];
 const r = t;
 for (const e of r) console.log(e, typeof e);
 
+const b = ["a", "s"];
+const view = b;
+console.log(view[0], view[1]);
+
 function wrap(x) {
   return [x];
 }
