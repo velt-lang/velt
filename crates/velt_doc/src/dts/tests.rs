@@ -321,7 +321,9 @@ fn a_type_parameter_key_of_a_record_is_a_property_key() {
     let files: BTreeMap<String, String> = type_package(&inputs, "1.0.0").into_iter().collect();
     let g = &files["globals.d.ts"];
     assert!(
-        g.contains("copyInto<K, V>(into: Record<K & PropertyKey, V>, from: Record<K & PropertyKey, V>)"),
+        g.contains(
+            "copyInto<K, V>(into: Record<K & PropertyKey, V>, from: Record<K & PropertyKey, V>)"
+        ),
         "{g}"
     );
     assert!(g.contains("named<V>(r: Record<string, V>)"), "{g}");
@@ -340,6 +342,9 @@ fn a_class_does_not_claim_typescripts_iterator_object() {
     )];
     let files: BTreeMap<String, String> = type_package(&inputs, "1.0.0").into_iter().collect();
     let g = &files["globals.d.ts"];
-    assert!(g.contains("class Steps<T> implements IterableIterator<T> {"), "{g}");
+    assert!(
+        g.contains("class Steps<T> implements IterableIterator<T> {"),
+        "{g}"
+    );
     assert!(!g.contains("IteratorObject"), "{g}");
 }
