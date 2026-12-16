@@ -1,5 +1,5 @@
 // velt/process/child (internal): the child-process functions, in a build compiled with the
-// executor in Velt (`VELT_SCHEDULER=std`, #2649 step 4): the `std-scheduler` variant of
+// executor in Velt (#2649 step 4): the `std-scheduler` variant of
 // `#child-rt` (std/imports.velt), with the names and signatures of the default variant's
 // (std/process/child/rt.velt). Each calls its twin of the executor's (child_reactor.velt, which
 // passes to its OS's) by role (`hookCall`, velt_common `std_hooks.rs`): a program loads the

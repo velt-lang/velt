@@ -22,8 +22,8 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::glue::SLOT_NAME;
 use super::hook_calls::{self as hooks, ty, HookTy};
+use super::job::Job;
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, FnLower, ScopeKind, Work};
 use crate::vir::{self, BinOp, Function, Linkage, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -211,7 +211,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let finish = super::cfunc(self.cx.func(Work::MainFinish));
         let size = cint(size as i128, Ty::U64);
         let args = vec![poll, a, size, cint(align as i128, Ty::U64), finish];
-        self.call_rt(Rt::HostMain, args, None);
+        self.sched_job(Job::HostMain, args, None);
         None
     }
 

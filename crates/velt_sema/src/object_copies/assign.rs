@@ -20,7 +20,7 @@ pub(super) fn source_seen(
         return false;
     }
     let shows = match how {
-        Seen::In(i) => (cx.public_fields(c.to).iter())
+        Seen::In(i) | Seen::Read(i) => (cx.public_fields(c.to).iter())
             .any(|f| f.name == in_keys[i as usize] && !c.fields.contains(&f.name)),
         Seen::Identity | Seen::Key | Seen::FromDynamic => false,
         _ => true,

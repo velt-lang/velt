@@ -29,4 +29,8 @@ pub enum TyOp {
     Inline(u32),
     /// Sema's error-set variable of site #n (hir_encodings.md); never reaches lowering.
     ErrSite(u32),
+    /// A tuple type with a spread of a type parameter (`[X, ...A, Y]`, #943): the `Op`'s
+    /// arguments are the elements in written order, argument #n the spread part. It reduces to
+    /// the tuple with the part's elements in its place (`crate::tuple_rest`).
+    TupleRest(u32),
 }

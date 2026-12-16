@@ -455,6 +455,9 @@ impl FnCx<'_, '_> {
     }
 
     fn not_iterable(&mut self, t: TyId, span: Span, is_await: bool) {
+        if self.refuse_tuple_rest(t, "`for...of`", span) {
+            return;
+        }
         let tn = self.cx.display(t);
         let mut d = Diagnostic::error(format!("cannot iterate over a value of type `{tn}`"), span);
         d = match is_await {

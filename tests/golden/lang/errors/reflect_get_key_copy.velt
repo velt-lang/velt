@@ -1,0 +1,14 @@
+// `Reflect.get(x, k)` with a key known only at run time, of an `any` holding an `A` made by
+// copying a `B`'s fields: the copy lacks "y" (Node reads 2).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+const k = ["y"];
+const v = Reflect.get(x, k[0]) as number | undefined;
+console.log(v);

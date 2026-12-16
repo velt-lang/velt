@@ -573,6 +573,12 @@ impl FnCx<'_, '_> {
         let Some((_, t)) = self.field_of(core, name) else {
             return;
         };
+        // A literal for a tuple with a spread (`{ t: ["a", 1] }` for `{ t: [string, ...A] }`):
+        // on its own it is an array, which a spread can't take; the argument's check types it as
+        // the tuple (`args`, `type_level.open_rest`) and infers the spread from that.
+        if self.cx.has_tuple_rest(t) && super::tuple_rest_lit::holds_literal(value) {
+            return;
+        }
         if open.keep_named(self.cx, t) {
             if let Some(found) = self.remembered_type(value) {
                 self.cx.match_ty(t, found, known);

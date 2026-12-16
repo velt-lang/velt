@@ -1,0 +1,19 @@
+// Two errors outside `useB`'s `throws` clause reach the function type it calls through:
+// `TypeError` from a closure stored into a value of `Pair` (`c`), `SyntaxError` only from a
+// closure of the same shape assigned to `g`. The error names the one stored into `Pair` and
+// that store, whatever order the error types were built in (#4975).
+type Pair = [() => number, number];
+const c: Pair = [() => {
+  throw new TypeError("c");
+}, 1];
+const b: Pair = [() => 5, 2];
+
+function useB(): number throws RangeError {
+  return b[0]();
+}
+
+let g: () => number = () => 1;
+g = () => {
+  throw new SyntaxError("g");
+};
+console.log(c[1], useB(), g());

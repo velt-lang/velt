@@ -56,7 +56,9 @@ use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
 mod call_local;
+mod sees;
 mod verdict;
+use sees::sees;
 use verdict::Verdict;
 mod derived;
 mod record_widen;
@@ -135,6 +137,10 @@ pub(crate) enum Seen {
     In(u32),
     /// `k in x` with a key known only at run time: it may be any name the value has.
     InAny,
+    /// `x.k` / `x["k"]` of a dynamic value (`Copies::in_keys[i]`); `ReadAny`: `x[k]`, `k` known
+    /// only at run time. A copy that lacks the key reads `undefined`, Node the original's field.
+    Read(u32),
+    ReadAny,
     /// A dynamic value converted to this type (`AnyTo`): it may be any object a write through
     /// `any` reaches.
     FromDynamic,
@@ -173,6 +179,9 @@ pub(crate) struct Copies {
     pub proxies: bool,
     /// Where the value of each `Seen::Dynamic` conversion may come from.
     pub dyn_sources: Vec<Vec<Store>>,
+    /// The looks at a dynamic value itself (`k in x`, `Object.keys(x)`, `x.k` of an `any` `x`) by
+    /// span, with the `dyn_sources` index of where it may come from: it shows only such copies.
+    pub dyn_looks: Vec<(Span, u32)>,
     /// Whether the program's own code has a `new Proxy(...)` (`FnCx::constructs_proxies`),
     /// once asked.
     pub makes_proxies: Option<bool>,
@@ -289,6 +298,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         in_keys,
         proxies,
         dyn_sources,
+        dyn_looks,
         record_writes,
         mut view_casts,
         writes,
@@ -358,6 +368,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         seen: &seen,
         derived,
         sources: &dyn_sources,
+        at: &dyn_looks,
         flow: &flow,
         held: Default::default(),
         dynamic: Default::default(),
@@ -491,10 +502,10 @@ fn moved_copies(
             continue;
         }
         c.fresh = true;
-        let shown = looks.seen.iter().any(|&(t, _, how)| match how {
+        let shown = looks.seen.iter().any(|&(t, span, how)| match how {
             Seen::Identity | Seen::Key => false,
             Seen::Spread(_) => looks.holds(cx, t, c.to) || cx.dynamic(t).is_some(),
-            _ => sees(cx, (c, ci), t, how, in_keys, looks),
+            _ => sees(cx, (c, ci), (t, span, how), in_keys, looks),
         });
         c.fresh = !shown;
     }
@@ -572,60 +583,6 @@ fn assigned<'w>(
     found
 }
 
-/// Does looking at a `t` (`how`) show that `c` made a copy?
-fn sees(
-    cx: &mut Ctx,
-    (c, ci): (&Copy, usize),
-    t: TyId,
-    how: Seen,
-    in_keys: &[String],
-    looks: &Dynamic,
-) -> bool {
-    if assign::source_seen(cx, c, t, how, in_keys, looks) {
-        return true;
-    }
-    match how {
-        Seen::In(i) => {
-            let k = &in_keys[i as usize];
-            related(cx, t, c.to)
-                && cx
-                    .declared_presence(c.from, k)
-                    .is_some_and(|p| p != crate::symbols::Presence::No)
-        }
-        Seen::Identity | Seen::Key => {
-            if c.fresh {
-                return false;
-            }
-            let members = compared(cx, t, &mut FxHashSet::default());
-            if members.iter().any(|&m| cx.dynamic(m).is_some()) && dynamic_holds(cx, c, ci, looks) {
-                return true;
-            }
-            members.into_iter().any(|m| related(cx, m, c.to))
-        }
-        Seen::Dynamic(_) | Seen::FromDynamic => false,
-        // A copy of an object type's value (which has exactly its type's fields) with every
-        // field in order shows what the original would, as one of a fresh source does.
-        // Unless the source may itself be a spread result of a copy (`derived`), which lacks
-        // fields Node's object has.
-        Seen::Spread(_) | Seen::Printed | Seen::Serialized | Seen::Keys | Seen::InAny
-            if derived::exempt(cx, c, &looks.derived) =>
-        {
-            false
-        }
-        // Into an object literal of a known type: shown only when that object is looked at
-        // ([`derived_targets`], checked after the copies).
-        Seen::Spread(Some(_)) if cx.dynamic(t).is_none() => false,
-        Seen::Spread(_) => {
-            derived::spreads(cx, t, c.to)
-                || (cx.dynamic(t).is_some() && dynamic_holds(cx, c, ci, looks))
-        }
-        _ => {
-            looks.holds(cx, t, c.to)
-                || (looks.holds_dynamic(cx, t) && dynamic_holds(cx, c, ci, looks))
-        }
-    }
-}
-
 /// The dynamic conversions of a program and where their values come from.
 struct Dynamic<'a> {
     seen: &'a [(TyId, Span, Seen)],
@@ -633,6 +590,8 @@ struct Dynamic<'a> {
     /// one may lack fields Node's object has.
     derived: Vec<TyId>,
     sources: &'a [Vec<Store>],
+    /// `Copies::dyn_looks`.
+    at: &'a [(Span, u32)],
     flow: &'a CopyFlow,
     /// What the type walks below found, as each copy asks them of each look at a type:
     /// [`holds`] of a type and a copy's type, whether a type can hold a dynamic value, and
@@ -643,6 +602,13 @@ struct Dynamic<'a> {
 }
 
 impl Dynamic<'_> {
+    /// May the look at `span` see copy `ci`? Only when the dynamic value it looks at may be the
+    /// copy, if it is such a look (`Copies::dyn_looks`).
+    fn may_see(&self, ci: usize, span: Span) -> bool {
+        let mut at = (self.at.iter()).filter(|(s, _)| *s == span).peekable();
+        at.peek().is_none() || at.any(|&(_, i)| self.flow.carries(ci, &self.sources[i as usize]))
+    }
+
     /// [`holds`], remembered.
     fn holds(&self, cx: &mut Ctx, t: TyId, target: TyId) -> bool {
         if let Some(&h) = self.held.borrow().get(&(t, target)) {

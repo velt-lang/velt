@@ -136,6 +136,7 @@ impl Ctx<'_> {
             (TyKind::Op(TyOp::Intersect, parts), _) => {
                 self.match_intersection(&parts, actual, slots)
             }
+            (TyKind::Op(TyOp::TupleRest(_), _), _) => self.match_tuple_rest(pat, actual, slots),
             (TyKind::FnPtr { rest: true, .. }, TyKind::FnPtr { rest: false, .. })
                 if self.rest_tuple_matches(pat, actual) =>
             {

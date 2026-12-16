@@ -1,12 +1,11 @@
 //! The hooks std's prebuilt objects call out to (velt_common `prebuilt::calls_out`: the writer of
 //! stdout and stderr, whose buffers are the program's, and the end of a panic) in a `velt dev`
-//! host. A program that links
-//! the objects defines and exports them; the hook library `velt dev` loads them from
-//! (`std_cache/prebuilt_jit.rs`) can't reach the program's, which are in the JIT's memory, and
-//! the loader resolves nothing there. So `velt` defines each under the hook's symbol, exported as
-//! mimalloc's functions are (veltc `build.rs`), as a forward to the running program's function,
-//! whose entry [`point_at`] takes after each load and swap (a swappable function's entry is its
-//! trampoline, which a swap keeps).
+//! host. A program that links the objects defines and exports them; the hook library `velt dev`
+//! loads them from (`std_cache/prebuilt_jit.rs`) can't reach the program's, which are in the JIT's
+//! memory, and the loader resolves nothing there. So `velt` defines each under the hook's symbol
+//! in C (src/dev/host.c), exported as mimalloc's functions are (veltc `build.rs`), as a forward
+//! to the running program's function through its slot, which [`point_at`] fills after each load
+//! and swap (a swappable function's entry is its trampoline, which a swap keeps).
 //!
 //! The objects call them as C functions under those symbols (`prebuilt_object.rs`
 //! `declare_calls_out`): the hooks cross as a prebuilt hook's entry does, numbers and `&string`
@@ -18,27 +17,20 @@ use std::time::Duration;
 use velt_codegen_cl::{DevSession, JitProgram, Reload};
 use velt_vir::vir;
 
-/// `writeStr(stream, text)`'s entry in the running program; 0 before the first load.
-static WRITE_STR: AtomicUsize = AtomicUsize::new(0);
-/// `writeByte(stream, byte)`'s.
-static WRITE_BYTE: AtomicUsize = AtomicUsize::new(0);
-/// `flushForExit()`'s.
-static FLUSH_FOR_EXIT: AtomicUsize = AtomicUsize::new(0);
-/// `initOutput()`'s.
-static INIT_OUTPUT: AtomicUsize = AtomicUsize::new(0);
-/// `panicExit(message, flush)`'s.
-static PANIC_EXIT: AtomicUsize = AtomicUsize::new(0);
+extern "C" {
+    /// host.c's slots: the running program's entry of each hook of [`HOOKS`], by index; 0 before
+    /// the first load.
+    static velt_dev_calls_out: [AtomicUsize; 5];
+}
 
-/// Each hook's symbol (velt_vir `mangle` of its qualified name) and the word of its entry.
-const HOOKS: [(&str, &AtomicUsize); 5] = [
-    ("_V3stdP4langP5hooksP6stdoutN8writeStr", &WRITE_STR),
-    ("_V3stdP4langP5hooksP6stdoutN9writeByte", &WRITE_BYTE),
-    (
-        "_V3stdP4langP5hooksP6stdoutN12flushForExit",
-        &FLUSH_FOR_EXIT,
-    ),
-    ("_V3stdP4langP5hooksP5panicN9panicExit", &PANIC_EXIT),
-    ("_V3stdP4langP5hooksP6stdoutN10initOutput", &INIT_OUTPUT),
+/// Each hook's symbol (velt_vir `mangle` of its qualified name), in the order of its slot in
+/// host.c's `velt_dev_calls_out`.
+const HOOKS: [&str; 5] = [
+    "_V3stdP4langP5hooksP6stdoutN8writeStr",
+    "_V3stdP4langP5hooksP6stdoutN9writeByte",
+    "_V3stdP4langP5hooksP6stdoutN12flushForExit",
+    "_V3stdP4langP5hooksP5panicN9panicExit",
+    "_V3stdP4langP5hooksP6stdoutN10initOutput",
 ];
 
 /// `session.load_timed(program, timings)` (the host's load), then the forwards point at the
@@ -65,64 +57,13 @@ pub(crate) fn reloaded(session: &DevSession, outcome: &Result<Reload, String>) {
 /// Take the running version's entries of the hooks (after a load or a swap of `session`). A hook
 /// the version doesn't compile keeps its last entry.
 fn point_at(session: &DevSession) {
-    for (symbol, word) in HOOKS {
+    // SAFETY: host.c's slots, which only this host writes, before the program's code runs.
+    let slots = unsafe { &velt_dev_calls_out };
+    for (symbol, slot) in HOOKS.iter().zip(slots) {
         if let Some(entry) = session.entry(symbol) {
-            word.store(entry, Ordering::Release);
+            slot.store(entry, Ordering::Release);
         }
     }
-}
-
-/// The entry in `word`; a call before any program is loaded is an internal error.
-fn entry(word: &AtomicUsize, symbol: &str) -> usize {
-    match word.load(Ordering::Acquire) {
-        0 => {
-            eprintln!("velt: ICE: std's hook library called `{symbol}` before a program loaded");
-            std::process::abort()
-        }
-        entry => entry,
-    }
-}
-
-#[export_name = "_V3stdP4langP5hooksP6stdoutN8writeStr"]
-extern "C" fn write_str(stream: u32, text: *const u8) {
-    let entry = entry(&WRITE_STR, HOOKS[0].0);
-    // SAFETY: the program's `writeStr`, compiled with the C convention as `(u32, &string)`
-    // (the hook's signature, which `declare_calls_out` checked).
-    let f: extern "C" fn(u32, *const u8) = unsafe { std::mem::transmute(entry) };
-    f(stream, text)
-}
-
-#[export_name = "_V3stdP4langP5hooksP6stdoutN9writeByte"]
-extern "C" fn write_byte(stream: u32, byte: u8) {
-    let entry = entry(&WRITE_BYTE, HOOKS[1].0);
-    // SAFETY: the program's `writeByte`, `(u32, u8)`, as above.
-    let f: extern "C" fn(u32, u8) = unsafe { std::mem::transmute(entry) };
-    f(stream, byte)
-}
-
-#[export_name = "_V3stdP4langP5hooksP6stdoutN12flushForExit"]
-extern "C" fn flush_for_exit() {
-    let entry = entry(&FLUSH_FOR_EXIT, HOOKS[2].0);
-    // SAFETY: the program's `flushForExit`, `()`, as above.
-    let f: extern "C" fn() = unsafe { std::mem::transmute(entry) };
-    f()
-}
-
-#[export_name = "_V3stdP4langP5hooksP6stdoutN10initOutput"]
-extern "C" fn init_output() {
-    let entry = entry(&INIT_OUTPUT, HOOKS[4].0);
-    // SAFETY: the program's `initOutput`, `()`, as above.
-    let f: extern "C" fn() = unsafe { std::mem::transmute(entry) };
-    f()
-}
-
-#[export_name = "_V3stdP4langP5hooksP5panicN9panicExit"]
-extern "C" fn panic_exit(message: *const u8, flush: bool) -> ! {
-    let entry = entry(&PANIC_EXIT, HOOKS[3].0);
-    // SAFETY: the program's `panicExit`, `(&string, bool) -> never`, as above; it ends the
-    // process.
-    let f: extern "C" fn(*const u8, bool) -> ! = unsafe { std::mem::transmute(entry) };
-    f(message, flush)
 }
 
 #[cfg(test)]
@@ -136,7 +77,7 @@ mod tests {
         let mut std: Vec<String> = (prebuilt::calls_out())
             .map(|h| velt_vir::mangle::mangle(&h.qualified()))
             .collect();
-        let mut host: Vec<String> = HOOKS.iter().map(|(s, _)| s.to_string()).collect();
+        let mut host: Vec<String> = HOOKS.iter().map(|s| s.to_string()).collect();
         std.sort_unstable();
         host.sort_unstable();
         assert_eq!(host, std);
@@ -150,61 +91,118 @@ mod tests {
             .copied()
             .filter(|f| !f.starts_with("mi_"))
             .collect();
-        let mut host: Vec<&str> = HOOKS.iter().map(|(s, _)| *s).collect();
+        let mut host: Vec<&str> = HOOKS.to_vec();
         exported.sort_unstable();
         host.sort_unstable();
         assert_eq!(exported, host);
     }
 
-    /// The byte the first version's `writeByte` was called with (`velt_test_seen_1`).
-    static SEEN_1: AtomicUsize = AtomicUsize::new(0);
-    /// The byte the swapped-in version's was called with (`velt_test_seen_2`).
-    static SEEN_2: AtomicUsize = AtomicUsize::new(0);
-
-    extern "C" fn seen_1(byte: u8) {
-        SEEN_1.store(byte as usize, Ordering::SeqCst);
+    // host.c's forwards, as the hook library calls them.
+    extern "C" {
+        #[link_name = "_V3stdP4langP5hooksP6stdoutN8writeStr"]
+        fn write_str(stream: u32, text: *const u8);
+        #[link_name = "_V3stdP4langP5hooksP6stdoutN9writeByte"]
+        fn write_byte(stream: u32, byte: u8);
+        #[link_name = "_V3stdP4langP5hooksP6stdoutN12flushForExit"]
+        fn flush_for_exit();
+        #[link_name = "_V3stdP4langP5hooksP5panicN9panicExit"]
+        fn panic_exit(message: *const u8, flush: bool);
+        #[link_name = "_V3stdP4langP5hooksP6stdoutN10initOutput"]
+        fn init_output();
     }
 
-    extern "C" fn seen_2(byte: u8) {
-        SEEN_2.store(byte as usize, Ordering::SeqCst);
+    // What the program's hooks were called with: `writeStr`'s stream and text, the byte of the
+    // first and of the swapped-in version's `writeByte`, the calls of `flushForExit`,
+    // `panicExit`'s message and flag (plus one), the calls of `initOutput`.
+    static STR_STREAM: AtomicUsize = AtomicUsize::new(0);
+    static STR_TEXT: AtomicUsize = AtomicUsize::new(0);
+    static BYTE_1: AtomicUsize = AtomicUsize::new(0);
+    static BYTE_2: AtomicUsize = AtomicUsize::new(0);
+    static FLUSHES: AtomicUsize = AtomicUsize::new(0);
+    static PANIC_MESSAGE: AtomicUsize = AtomicUsize::new(0);
+    static PANIC_FLUSH: AtomicUsize = AtomicUsize::new(0);
+    static INITS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn seen_str(stream: u32, text: *const u8) {
+        STR_STREAM.store(stream as usize, Ordering::SeqCst);
+        STR_TEXT.store(text as usize, Ordering::SeqCst);
+    }
+    extern "C" fn seen_byte_1(byte: u8) {
+        BYTE_1.store(byte as usize, Ordering::SeqCst);
+    }
+    extern "C" fn seen_byte_2(byte: u8) {
+        BYTE_2.store(byte as usize, Ordering::SeqCst);
+    }
+    extern "C" fn seen_flush() {
+        FLUSHES.fetch_add(1, Ordering::SeqCst);
+    }
+    extern "C" fn seen_panic(message: *const u8, flush: bool) {
+        PANIC_MESSAGE.store(message as usize, Ordering::SeqCst);
+        PANIC_FLUSH.store(flush as usize + 1, Ordering::SeqCst);
+    }
+    extern "C" fn seen_init() {
+        INITS.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// A program whose `writeByte` hands its byte to `velt_test_seen_<version>`, and a
-    /// `velt_main` that returns 0.
-    fn program(version: u32) -> vir::Program {
+    /// The recorders, the program's externs in [`program`]'s order.
+    fn symbols() -> [(&'static str, *const u8); 6] {
+        [
+            ("velt_test_seen_str", seen_str as *const u8),
+            ("velt_test_seen_byte_1", seen_byte_1 as *const u8),
+            ("velt_test_seen_byte_2", seen_byte_2 as *const u8),
+            ("velt_test_seen_flush", seen_flush as *const u8),
+            ("velt_test_seen_panic", seen_panic as *const u8),
+            ("velt_test_seen_init", seen_init as *const u8),
+        ]
+    }
+
+    /// The hook `symbol`, of parameters `params`, handing those from the `skip`-th on (the
+    /// parameters are the first locals) to the program's extern `to`.
+    fn forward(symbol: &str, params: Vec<vir::Ty>, skip: u32, to: u32) -> vir::Function {
         use vir::{BasicBlock, BlockId, Callee, Const, ExternId, Linkage, Operand, Place, Ty};
-        let block = |term| BasicBlock {
-            stmts: vec![],
-            term,
-        };
-        let mut write = vir::Function::new(
-            HOOKS[1].0.into(),
-            vec![Ty::U32, Ty::U8],
-            Ty::Unit,
-            Linkage::Internal,
-        );
-        let byte = Operand::Copy(Place::local(vir::Local(1)));
-        write.blocks = vec![
-            block(vir::Terminator::Call {
-                callee: Callee::Extern(ExternId(version - 1)),
-                args: vec![byte],
-                dest: None,
-                next: BlockId(1),
-                unwind: None,
-            }),
-            block(vir::Terminator::Return(Operand::Const(
-                Const::Unit,
-                Ty::Unit,
-            ))),
+        let args = (skip..params.len() as u32)
+            .map(|i| Operand::Copy(Place::local(vir::Local(i))))
+            .collect();
+        let mut f = vir::Function::new(symbol.into(), params, Ty::Unit, Linkage::Internal);
+        f.blocks = vec![
+            BasicBlock {
+                stmts: vec![],
+                term: vir::Terminator::Call {
+                    callee: Callee::Extern(ExternId(to)),
+                    args,
+                    dest: None,
+                    next: BlockId(1),
+                    unwind: None,
+                },
+            },
+            BasicBlock {
+                stmts: vec![],
+                term: vir::Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)),
+            },
         ];
+        f
+    }
+
+    /// A program defining every hook of [`HOOKS`], each handing its arguments to its recorder
+    /// (`writeByte` to `velt_test_seen_byte_<version>`), and a `velt_main` that returns 0.
+    fn program(version: u32) -> vir::Program {
+        use vir::{BasicBlock, Const, Linkage, Operand, Ty};
         let mut main = vir::Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Export);
-        main.blocks = vec![block(vir::Terminator::Return(Operand::Const(
-            Const::Int(0),
-            Ty::I32,
-        )))];
-        let seen = |symbol: &str| vir::ExternFn {
+        main.blocks = vec![BasicBlock {
+            stmts: vec![],
+            term: vir::Terminator::Return(Operand::Const(Const::Int(0), Ty::I32)),
+        }];
+        let funcs = vec![
+            forward(HOOKS[0], vec![Ty::U32, Ty::Ptr], 0, 0),
+            forward(HOOKS[1], vec![Ty::U32, Ty::U8], 1, version),
+            forward(HOOKS[2], vec![], 0, 3),
+            forward(HOOKS[3], vec![Ty::Ptr, Ty::Bool], 0, 4),
+            forward(HOOKS[4], vec![], 0, 5),
+            main,
+        ];
+        let ext = |symbol: &str, params: Vec<Ty>| vir::ExternFn {
             symbol: symbol.into(),
-            params: vec![Ty::U8],
+            params,
             ret: Ty::Unit,
             noreturn: false,
             host: None,
@@ -219,29 +217,50 @@ mod tests {
                 align: 8,
                 fields: vec![(Ty::U64, 0), (Ty::U64, 8), (Ty::U64, 16)],
             }],
-            externs: vec![seen("velt_test_seen_1"), seen("velt_test_seen_2")],
-            funcs: vec![write, main],
+            externs: vec![
+                ext("velt_test_seen_str", vec![Ty::U32, Ty::Ptr]),
+                ext("velt_test_seen_byte_1", vec![Ty::U8]),
+                ext("velt_test_seen_byte_2", vec![Ty::U8]),
+                ext("velt_test_seen_flush", vec![]),
+                ext("velt_test_seen_panic", vec![Ty::Ptr, Ty::Bool]),
+                ext("velt_test_seen_init", vec![]),
+            ],
+            funcs,
             ..Default::default()
         }
     }
 
-    /// The forward of `writeByte` calls the loaded program's `writeByte` (the host's load points
-    /// it there), and after a swap the swapped-in one.
+    /// Each of host.c's forwards calls the loaded program's hook of its own symbol with the
+    /// arguments it was given (the host's load points it there), and after a swap the
+    /// swapped-in version's.
     #[test]
-    fn a_forward_calls_the_loaded_version_and_then_the_swapped_one() {
-        let symbols = [
-            ("velt_test_seen_1", seen_1 as *const u8),
-            ("velt_test_seen_2", seen_2 as *const u8),
-        ];
-        let mut session = DevSession::new(&symbols);
+    fn each_forward_calls_the_loaded_version_and_then_the_swapped_one() {
+        let mut session = DevSession::new(&symbols());
         load(&mut session, &program(1), &mut vec![]).expect("load");
-        write_byte(1, b'a');
-        assert_eq!(SEEN_1.load(Ordering::SeqCst), b'a' as usize);
+        let text = 0x5170usize as *const u8;
+        let message = 0x3a90usize as *const u8;
+        // SAFETY: the forwards call the loaded program's hooks, which only record their
+        // arguments (the pointers are not read).
+        unsafe {
+            write_str(2, text);
+            write_byte(1, b'a');
+            flush_for_exit();
+            panic_exit(message, true);
+            init_output();
+        }
+        assert_eq!(STR_STREAM.load(Ordering::SeqCst), 2);
+        assert_eq!(STR_TEXT.load(Ordering::SeqCst), text as usize);
+        assert_eq!(BYTE_1.load(Ordering::SeqCst), b'a' as usize);
+        assert_eq!(FLUSHES.load(Ordering::SeqCst), 1);
+        assert_eq!(PANIC_MESSAGE.load(Ordering::SeqCst), message as usize);
+        assert_eq!(PANIC_FLUSH.load(Ordering::SeqCst), 2);
+        assert_eq!(INITS.load(Ordering::SeqCst), 1);
         let outcome = session.reload(&program(2));
         assert!(matches!(outcome, Ok(Reload::Swapped { .. })), "{outcome:?}");
         reloaded(&session, &outcome);
-        write_byte(1, b'b');
-        assert_eq!(SEEN_2.load(Ordering::SeqCst), b'b' as usize);
-        assert_eq!(SEEN_1.load(Ordering::SeqCst), b'a' as usize);
+        // SAFETY: as above.
+        unsafe { write_byte(1, b'b') };
+        assert_eq!(BYTE_2.load(Ordering::SeqCst), b'b' as usize);
+        assert_eq!(BYTE_1.load(Ordering::SeqCst), b'a' as usize);
     }
 }
