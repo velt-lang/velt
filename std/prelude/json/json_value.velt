@@ -432,11 +432,17 @@ export class JsonValue {
     return t != null && u != null && t === u && this.#node == other.#node;
   }
 
-  /** Another reference to the same value: O(1) (edits copy on write, so they stay apart). */
+  /**
+   * Another reference to the same value: O(1) (edits copy on write, so they stay apart). A parsed
+   * value's copy has a `TapeRef` of its own, which takes one more reference to the tape (atomic):
+   * `clone()` may run on one value from several threads at once (a handler's capture copied per
+   * request), so it must not change a count the value's other references share (#2447). The
+   * `TapeRef` is read in place, never into a local, which would count a reference to it.
+   */
   clone(): JsonValue {
-    const t = this.#tape;
-    if (t != null) {
-      return JsonValue.onTape(t, this.#node);
+    if (this.#tape != null) {
+      const tape = this.#tape!.tape;
+      return JsonValue.onTape(new TapeRef(tape), this.#node);
     }
     return new JsonValue(this.#tree);
   }
