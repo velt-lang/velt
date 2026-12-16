@@ -1,0 +1,8 @@
+frozen a true true false
+open m false false true
+plain p false false true
+threw frozen true
+wrote open
+wrote plain
+true,false,false
+a open! plain! t
