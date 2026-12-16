@@ -1,0 +1,57 @@
+// A generic body instantiated with `never` where a value of the type parameter narrows to
+// `never` (`f<never>(null)`, a tuple union member whose spread inferred `never`): the reads and
+// writes through it are in code no value reaches, and the program runs as Node does. When a
+// value the types rule out does reach one, it stops (generic_never_instance_read.velt).
+interface HasA {
+  a: number;
+  m(): string;
+}
+
+function read<T extends HasA>(x: T | null): string {
+  if (x) {
+    return x.m() + x.a;
+  }
+  return "none";
+}
+console.log(read<never>(null));
+
+function write<T extends HasA>(x: T | null): number {
+  if (x) {
+    x.a = 5;
+    x.a += 1;
+    return x.a;
+  }
+  return 0;
+}
+console.log(write<never>(null));
+
+function element<A extends unknown[]>(t: [string, ...A] | false, i: number): string {
+  if (t) {
+    t[0] = "z";
+    return t[0] + String(i);
+  }
+  return "none";
+}
+console.log(element(false, 0));
+console.log(element(["a", 1], 2));
+
+class Box<T extends { a: number }> {
+  constructor(public v: T | null) {}
+  get(): number {
+    return this.v ? this.v.a : -1;
+  }
+}
+console.log(new Box<never>(null).get());
+console.log(new Box({ a: 3 }).get());
+
+async function later<A extends unknown[]>(
+  key: () => readonly [{ k: string }, ...A] | undefined,
+): Promise<string> {
+  const k = key();
+  if (k === undefined) {
+    return "off";
+  }
+  await Promise.resolve();
+  return k[0].k;
+}
+console.log(await later(() => undefined));

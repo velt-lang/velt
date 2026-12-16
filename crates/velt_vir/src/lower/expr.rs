@@ -160,6 +160,9 @@ impl FnLower<'_, '_> {
         let clean = self.never_clean_added.len();
         let v = if self.never_operand_or_clean(e) {
             unit()
+        } else if let Some(v) = self.never_receiver(e) {
+            // A read through a value of type `never` (never_receiver.rs).
+            v
         } else {
             self.expr_at(e)
         };
