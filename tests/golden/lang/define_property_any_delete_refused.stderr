@@ -1,1 +1,1 @@
-panic: TypeError: Cannot delete property 'x' of #<Object>
+Uncaught TypeError: Cannot delete property 'x'

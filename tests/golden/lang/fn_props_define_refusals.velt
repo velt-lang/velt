@@ -1,7 +1,8 @@
 // What Node refuses on a function's properties, caught as Node's TypeError where the program
 // writes the call: a definition a property that is not configurable refuses (also on an `any`
-// holding a function, and on an object), a delete of one, and `for in` skipping a key deleted
-// during the loop.
+// holding a function, and on an object), a delete of one (on a function and on an object held as
+// `any`), and `for in` skipping a key deleted during the loop (over an `any` variable, a cast in
+// the loop head, a call's result).
 const f = (): number => 1;
 Object.defineProperty(f, "k", { value: 1 });
 try {
@@ -62,3 +63,82 @@ const plain: any = { x: 1, y: 2, z: 3 };
 for (const k in plain) {
   console.log("okey", k);
 }
+// `for in` over a cast written in the loop head, and over a call's result.
+const f4 = (): number => 1;
+const g4 = f4 as any;
+g4.a = 1;
+g4.b = 2;
+g4.c = 3;
+const seen: string[] = [];
+for (const k in (f4 as any)) {
+  seen.push(k);
+  if (k === "a") delete g4.b;
+}
+console.log(seen.join(","), Object.keys(f4).join(","));
+const f5 = (): number => 2;
+Object.defineProperty(f5, "a", { value: 1, enumerable: true, configurable: true });
+Object.defineProperty(f5, "b", { value: 2, enumerable: true, configurable: true });
+Object.defineProperty(f5, "c", { value: 3, enumerable: true, configurable: true });
+const seen5: string[] = [];
+for (const k in (f5 as any)) {
+  seen5.push(k);
+  if (k === "a") delete (f5 as any).c;
+}
+console.log(seen5.join(","), Object.keys(f5).join(","), "c" in (f5 as any));
+function pick(): any {
+  return g4;
+}
+g4.b = 4;
+g4.d = 5;
+const seen6: string[] = [];
+for (const k in pick()) {
+  seen6.push(k);
+  if (k === "a") delete g4.d;
+}
+console.log(seen6.join(","));
+const opt: { x: number; y?: number; z: number } = { x: 1, y: 2, z: 3 };
+const seen7: string[] = [];
+for (const k in (opt as any)) {
+  seen7.push(k);
+  if (k === "x") delete (opt as any).y;
+}
+console.log(seen7.join(","), Object.keys(opt).join(","), JSON.stringify(opt), "y" in opt);
+// A delete of a property `Object.defineProperty` made on an object held as `any`.
+const o2: any = { x: 1 };
+Object.defineProperty(o2, "k", { value: 1 });
+try {
+  delete o2.k;
+  console.log("deleted");
+} catch (e) {
+  console.log("threw", e instanceof TypeError);
+}
+try {
+  delete o2["k"];
+  console.log("deleted");
+} catch (e) {
+  console.log("threw keyed", e instanceof TypeError);
+}
+console.log(o2.k, "k" in o2, JSON.stringify(o2), Object.keys(o2).join(","));
+Object.defineProperty(o2, "c", { value: 2, configurable: true });
+console.log(o2.c, "c" in o2, delete o2.c, "c" in o2, o2.c);
+function remove(x: any): string {
+  try {
+    delete x.k;
+    return "deleted";
+  } catch (e) {
+    return "threw in a function " + (e instanceof TypeError);
+  }
+}
+console.log(remove(o2));
+class P {
+  x = 1;
+}
+const p: any = new P();
+Object.defineProperty(p, "k", { value: 1 });
+try {
+  delete p.k;
+  console.log("deleted");
+} catch (e) {
+  console.log("threw class", e instanceof TypeError);
+}
+console.log(p.k, "k" in p, JSON.stringify(p));

@@ -11,7 +11,8 @@
 //!   remove, are not supported;
 //! - arrays: `length` is `false` (not configurable, as in Node); other keys come later;
 //! - a property `Object.defineProperty` added to an object (any_added_props.rs): a configurable
-//!   one is removed, `true`; one that is not throws Node's `TypeError` (strict code).
+//!   one is removed, `true`; one that is not is `false`, and the delete site throws Node's
+//!   `TypeError` (strict code, velt_sema `proxy.rs`).
 
 use velt_sema::hir::{DynMemberKind, TyId, TyKind};
 
@@ -143,7 +144,7 @@ impl FnLower<'_, '_> {
             }
             // A property `defineProperty` added (any_added_props.rs).
             if self.added_props() {
-                self.added_delete(data, key, ty, DEL_TRUE);
+                self.added_delete(data, key, DEL_TRUE);
             }
             return self.ret_status(DEL_TRUE);
         }

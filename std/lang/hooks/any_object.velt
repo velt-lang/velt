@@ -242,13 +242,14 @@ export function anyDeleteMember(o: any, k: any): boolean {
     return true;
   }
   if (!anyDeletePlain(o, k)) {
-    // A function's property that is not configurable: the delete site throws Node's
-    // `TypeError` (velt_sema `proxy.rs` `dynamic_delete`), where the program's `catch` takes it.
-    if (typeof o === "function") {
-      return false;
-    }
     // Strict code: an array's `length` refuses.
-    panic(`TypeError: Cannot delete property '${String(k)}' of [object Array]`);
+    if (Array.isArray(o)) {
+      panic(`TypeError: Cannot delete property '${String(k)}' of [object Array]`);
+    }
+    // A property `Object.defineProperty` made not configurable, on a function or an object:
+    // the delete site throws Node's `TypeError` (velt_sema `proxy.rs` `dynamic_delete`), where
+    // the program's `catch` takes it.
+    return false;
   }
   return true;
 }
