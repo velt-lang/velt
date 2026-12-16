@@ -1,0 +1,32 @@
+// `Object.freeze(x)` of an interface value in a program that writes a record by a key known only
+// at run time, where the record may be a view of the frozen object (#379): `props` is given a
+// record converted from an `any` that holds the cell, so `props[k] = v` writes the cell, and Node
+// throws a `TypeError` there. The freeze stays refused. lang/object_freeze_fresh_record_write
+// accepts a local only ever given new records.
+interface Cell {
+  readonly state: string;
+  match(arm: string): string;
+}
+
+const CELL: Cell = (() => {
+  const cell: Cell = {
+    state: "idle",
+    match(arm: string): string {
+      return arm;
+    },
+  };
+  return Object.freeze(cell);
+})();
+
+function asProps(src: any): Record<string, any> {
+  return src;
+}
+
+function set(k: string, v: string): void {
+  let props: Record<string, any> = {};
+  if (k.length > 1) props = asProps(CELL);
+  props[k] = v;
+}
+
+set("state", "busy");
+console.log(CELL.state);

@@ -1,0 +1,59 @@
+// velt-launcher: running the selected toolchain's `bin/velt` in the launcher's place.
+
+import { realpathSync } from "velt/fs";
+import { setEnv } from "velt/process";
+import { becomeProgram, veltExe, VpmError } from "vpm";
+import { Context, LAUNCHER_VAR } from "./context";
+import { describe, Resolved } from "./resolve";
+
+/**
+ * How many launchers may run one another for one command before it stops: a link or default whose
+ * `bin/velt` is a launcher (another root's) would otherwise start launchers forever.
+ */
+const MAX_HOPS: i64 = 3;
+/** How many launchers ran before this one, for this command. */
+const HOPS_VAR = "VELT_LAUNCHER_HOPS";
+const SELECTED_VAR = "VELT_TOOLCHAIN_SELECTED";
+
+/** Whether `a` and `b` are one file. */
+function same(a: string, b: string): bool {
+  try {
+    return realpathSync(a) == realpathSync(b);
+  } catch (e) {
+    return false;
+  }
+}
+
+function hopsSoFar(): i64 {
+  const hops = Number((process.env[HOPS_VAR] ?? "").trim());
+  return Number.isInteger(hops) && hops >= 0 && hops <= 1e9 ? (hops as i64) : 0;
+}
+
+/**
+ * Runs `resolved`'s `bin/velt` with this process's own arguments from `ownFrom` on, as they were given. On
+ * Unix it doesn't return; on Windows it returns the exit code (see `becomeProgram`).
+ */
+export function runToolchain(
+  ctx: Context,
+  resolved: Resolved,
+  ownFrom: usize,
+): i32 throws VpmError {
+  const velt = veltExe(resolved.prefix);
+  if (same(velt, ctx.exe)) {
+    throw new VpmError(
+      `toolchain ${describe(resolved)} is this launcher: ${velt} runs the launcher again`,
+    );
+  }
+  const hops = hopsSoFar();
+  if (hops >= MAX_HOPS) {
+    throw new VpmError(
+      `velt launchers started one another ${hops} times for this command; toolchain ` +
+        `${describe(resolved)} at ${resolved.prefix} is a launcher, not a toolchain: link or select a ` +
+        "toolchain prefix",
+    );
+  }
+  setEnv(LAUNCHER_VAR, ctx.exe);
+  setEnv(SELECTED_VAR, describe(resolved));
+  setEnv(HOPS_VAR, `${hops + 1}`);
+  return becomeProgram(velt, [], ownFrom);
+}

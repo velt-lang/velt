@@ -1,0 +1,145 @@
+// The `velt` field, read without the rest of the manifest.
+
+import { mkdirSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { findPin, lockedVersion } from "../../src/toolchain/pin";
+import { failure, put, temp } from "./_world";
+
+const HEADER = "import type { Package } from \"velt/package\";\n\n";
+
+/** The pin of a package whose manifest is `text`: `<requirement> @<line>`, or "none". */
+function pinOf(text: string): string {
+  const dir = temp();
+  put(dir, "package.velt", text);
+  const pin = findPin(dir);
+  return pin == null ? "none" : `${pin.requirement.text} @${pin.line}`;
+}
+
+function pin(body: string): string {
+  return pinOf(`${HEADER}export const pkg: Package = ${body};\n`);
+}
+
+describe("the velt field", () => {
+  it("is read with its line", () => {
+    expect(pin("{ name: \"a\", version: \"0.1.0\", velt: \"0.1\" }")).toBe("0.1 @3");
+    expect(pin("{\n  name: \"a\",\n  velt: \"=0.1.3\",\n}")).toBe("=0.1.3 @5");
+    expect(pin("{\n  \"velt\": '0.1'\n}")).toBe("0.1 @4");
+    expect(pin("{ name: \"a\", version: \"0.1.0\" }")).toBe("none");
+  });
+
+  it("is only the package's own, not one inside another field or text", () => {
+    expect(pin("{ dependencies: { velt: \"0.9\" }, scripts: [{ velt: 1 }] }")).toBe("none");
+    expect(pin("{ name: \"velt: 1\", /* velt: \"0.8\" */ velt: \"0.1\" }")).toBe("0.1 @3");
+    expect(pinOf(`const x = { velt: "0.9" };\nexport const pkg = { velt: "0.1" };`)).toBe("0.1 @2");
+    expect(pinOf("export const other = { velt: \"0.9\" };")).toBe("none");
+    expect(pinOf("export const pkg = make({ velt: \"0.9\" });")).toBe("none");
+  });
+
+  it("that is bad is an error naming its place", () => {
+    expect(
+      failure((): void => {
+        pin("{ velt: \"latest\" }");
+      }),
+    ).toContain("package.velt:3: `velt`: `latest` is not");
+    for (const bad of ["1", "[\"0.1\"]", "\"0\" + \"1\"", "{ a: 1 }"]) {
+      expect(
+        failure((): void => {
+          pin(`{ velt: ${bad} }`);
+        }),
+      ).toContain("package.velt:3: `velt` must be a string");
+    }
+  });
+
+  it("is not looked for in a file that isn't Velt, which the toolchain reports", () => {
+    for (const text of [
+      "export const pkg: Package = {",
+      "export const pkg: Package = { velt: \"0.1\"",
+      "export const pkg: Package = { velt: \"0.1",
+      "export const pkg: Package = { a: ], velt: \"0.1\" }",
+      "export const pkg",
+      "",
+    ]) {
+      expect(pinOf(text)).toBe("none");
+    }
+  });
+
+  it("is found below the package", () => {
+    const dir = temp();
+    const app = join(dir, "my app é");
+    mkdirSync(join(app, "src/deep"), { recursive: true });
+    expect(findPin(join(app, "src/deep"))).toBeNull();
+    put(app, "package.velt", `${HEADER}export const pkg: Package = { velt: "0.2" };\n`);
+    const found = findPin(join(app, "src/deep"));
+    expect(found?.requirement.text).toBe("0.2");
+    expect(found?.manifest).toBe(join(app, "package.velt"));
+  });
+});
+
+describe("a workspace's velt field", () => {
+  /** A workspace pinning 0.3 with a member, and a package it doesn't list. */
+  function workspace(): string {
+    const ws = join(temp(), "repo");
+    put(ws, "packages/core/package.velt", `${HEADER}export const pkg: Package = { name: "core" };`);
+    put(ws, "tools/other/package.velt", `${HEADER}export const pkg: Package = { name: "o" };`);
+    put(
+      ws,
+      "velt.workspace.velt",
+      "export const workspace: Workspace = { members: [\"packages/*\"], velt: \"0.3\" };\n",
+    );
+    mkdirSync(join(ws, "packages/core/src"));
+    return ws;
+  }
+
+  it("is its members'", () => {
+    const ws = workspace();
+    for (const dir of ["packages/core/src", "packages", ""]) {
+      const found = findPin(dir == "" ? ws : join(ws, dir));
+      expect(found?.requirement.text).toBe("0.3");
+      expect(found?.manifest).toBe(join(ws, "velt.workspace.velt"));
+    }
+  });
+
+  it("is not that of a package it doesn't list", () => {
+    expect(findPin(join(workspace(), "tools/other"))).toBeNull();
+  });
+
+  it("gives way to a member's own, and to nothing above the workspace", () => {
+    const ws = workspace();
+    put(ws, "packages/core/package.velt", "export const pkg = { velt: \"0.4\" };");
+    expect(findPin(join(ws, "packages/core"))?.requirement.text).toBe("0.4");
+    const outer = join(ws, "..");
+    writeFileSync(join(outer, "package.velt"), "export const pkg = { velt: \"0.9\" };");
+    expect(findPin(join(ws, "packages"))?.requirement.text).toBe("0.3");
+  });
+
+  it("counts when the members can't be read", () => {
+    const ws = workspace();
+    put(ws, "velt.workspace.velt", "export const workspace = { members: all, velt: \"0.3\" };");
+    expect(findPin(join(ws, "tools/other"))?.requirement.text).toBe("0.3");
+  });
+
+  it("has its lock beside it", () => {
+    const ws = workspace();
+    put(ws, "velt.lock.json", "{\"version\": 1, \"velt\": \"0.3.1\"}");
+    const found = findPin(join(ws, "packages/core"))!;
+    expect(lockedVersion(found.manifest)?.toString()).toBe("0.3.1");
+  });
+});
+
+describe("the lock's toolchain", () => {
+  it("is the version it records, or null", () => {
+    const dir = temp();
+    const manifest = join(dir, "package.velt");
+    const locked = (text: string): string => {
+      put(dir, "velt.lock.json", text);
+      return lockedVersion(manifest)?.toString() ?? "none";
+    };
+    expect(lockedVersion(manifest)).toBeNull();
+    expect(locked("{\"version\": 1, \"packages\": []}")).toBe("none");
+    expect(locked("{\"version\": 1, \"velt\": \"0.2.1\", \"packages\": []}")).toBe("0.2.1");
+    expect(locked("{\"version\": 1, \"velt\": \"latest\"}")).toBe("none");
+    expect(locked("{\"version\": 1, \"velt\": 2}")).toBe("none");
+    expect(locked("not json")).toBe("none");
+  });
+});

@@ -135,7 +135,7 @@ mod tests {
         assert!(p(&["check", "a.velt", "b.velt"])
             .unwrap_err()
             .contains("unexpected argument `b.velt`"));
-        assert!(p(&["check", "--jsn"]).unwrap_err().contains("`--json`"));
+        assert!(p(&["check", "--jsn"]).unwrap_err().contains("`--jsn`"));
         for args in [
             &["check", "--target", "wasm32-unknown-unknown"][..],
             &["check", "--target=wasm32-unknown-unknown"],

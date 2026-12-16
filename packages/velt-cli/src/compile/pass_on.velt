@@ -1,0 +1,27 @@
+// velt-cli (internal): the commands the compiler does. `velt` finds the workspace's members they are
+// for, checks the options' names, and becomes `veltc` with the same arguments.
+
+import { runOnMembers } from "../members/run_on_members";
+import { compilerPath } from "../toolchain/compiler";
+import { ownPath } from "../toolchain/own_path";
+import { setEnv } from "velt/process";
+import { becomeProgram } from "vpm";
+import { CLI_VAR } from "./cli_var";
+import { checkOptions } from "./own_arguments";
+
+/** Runs `velt <command> <args>` in the compiler. Its exit code is the answer, where it returns. */
+export async function runCompilerCommand(command: string, args: string[]): Promise<i32> {
+  const plan = await runOnMembers(command, args);
+  if (plan.kind == "done") {
+    return plan.code;
+  }
+  // The actions of `velt cache` have options of their own, some of them for velt's own use.
+  if (command != "cache") {
+    checkOptions(command, plan.args);
+  }
+  setEnv(CLI_VAR, ownPath());
+  // Unchanged arguments are passed on byte for byte: a program's need not be UTF-8.
+  return plan.changed
+    ? becomeProgram(compilerPath(), [command, ...plan.args])
+    : becomeProgram(compilerPath(), [], 1);
+}

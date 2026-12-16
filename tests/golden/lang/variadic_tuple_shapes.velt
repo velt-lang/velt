@@ -1,0 +1,51 @@
+// Tuple types with a spread of a type parameter (`[X, ...A]`, #943, #4885), past a direct
+// argument: a value of the shape passed on from one generic function to another (`A = B`, or
+// `[number, ...C]` for a longer fixed start), the shape written through a type alias, and array
+// literals typed as tuples inside an object literal, an interface's field, an array of tuples
+// and an `as const` argument.
+function head<A extends unknown[]>(t: [string, ...A]): string {
+  return t[0] + "#" + t.length;
+}
+
+function fwd<B extends unknown[]>(t: [string, ...B]): string {
+  return head(t);
+}
+
+function fwdLonger<C extends unknown[]>(t: [string, number, ...C]): string {
+  return head(t) + "+" + (t[1] * 10);
+}
+
+type Pre<A extends unknown[]> = [string, ...A];
+
+function len<A extends unknown[]>(t: Pre<A>): string {
+  return t[0] + "=" + t.length;
+}
+
+function inObj<A extends unknown[]>(o: { t: [string, ...A] }): string {
+  return o.t[0] + "~" + o.t.length;
+}
+
+interface Holder<A extends unknown[]> {
+  t: [string, ...A];
+}
+
+function hold<A extends unknown[]>(h: Holder<A>): string {
+  return h.t[0] + "^" + h.t.length;
+}
+
+function many<A extends unknown[]>(ts: [string, ...A][]): string {
+  return ts.map((t) => t[0] + t.length).join(",");
+}
+
+function ro<A extends readonly unknown[]>(t: readonly [string, ...A]): string {
+  return t[0] + "!" + t.length;
+}
+
+console.log(fwd(["a", 1, true]), fwd(["b"]));
+console.log(fwdLonger(["c", 2, "x", false]), fwdLonger(["d", 3]));
+console.log(len(["e", 1, 2]), len(["f"]));
+const p: Pre<[number]> = ["g", 5];
+console.log(len(p), p[1] + 1);
+console.log(inObj({ t: ["o", 1, true] }), hold({ t: ["h", 1] }));
+console.log(many([["m", 1], ["n", 2]]));
+console.log(ro(["r", 1, 2] as const));

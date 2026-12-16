@@ -1,0 +1,216 @@
+// The tar reader: headers, pax and GNU names, entry types, damage, and the limits.
+
+import { gzip } from "velt/compress";
+import { describe, expect, it } from "velt/test";
+import { readTree } from "../../src/extract/extract";
+import { Limits } from "../../src/extract/limits";
+import {
+  b,
+  header,
+  join2,
+  loose,
+  nodes,
+  patched,
+  put,
+  refused,
+  setChecksum,
+  TarBuilder,
+  zeros,
+} from "./_archives";
+
+/** `tar` compressed as one gzip member per `size` bytes. */
+function members(tar: u8[], size: i64): u8[] {
+  const parts: u8[][] = [];
+  for (let at: i64 = 0; at < (tar.length as i64); at += size) {
+    parts.push(gzip(tar.slice(at, at + size)));
+  }
+  return join2(parts);
+}
+
+/** `n` bytes that vary, so they don't compress past the ratio limit. */
+function noise(n: i64): u8[] {
+  const out: u8[] = [];
+  let x: u64 = 1;
+  for (let i: i64 = 0; i < n; i++) {
+    x = (x * 1_103_515_245 + 12_345) & 0xffff_ffff;
+    out.push((x >> 24) as u8);
+  }
+  return out;
+}
+
+describe("tar", () => {
+  it("takes the format from the first bytes", () => {
+    expect(nodes(new TarBuilder().file("a.txt", "hi").gz())).toEqual(["a.txt=hi"]);
+    refused(b("not an archive"), "neither a .tar.gz nor a .zip");
+    refused([], "neither");
+    // A plain tar is not accepted: the format is gzip-compressed tar.
+    refused(new TarBuilder().file("a").tar(), "neither");
+  });
+
+  it("reads long names from pax, GNU and ustar headers", () => {
+    const long = `${"d".repeat(150)}/file.c`;
+    const pax = new TarBuilder().raw("x", "pax", b("15 mtime=1.500\n")).pax("path", long);
+    expect(nodes(pax.file("short", "x").gz())[1]).toBe(`${long}=x`);
+    const gnu = new TarBuilder().raw("L", "././@LongLink", b(`${long}\0`)).file("short", "x");
+    expect(nodes(gnu.gz())[1]).toBe(`${long}=x`);
+    const target = `${"t".repeat(120)}/x`;
+    const k = new TarBuilder().raw("K", "././@LongLink", b(target)).symlink("l", "short");
+    expect(nodes(k.gz())).toEqual([`l->${target}`]);
+    const h = header("0", "name.c", 0, "");
+    put(h, 345, b("pre"));
+    setChecksum(h);
+    expect(nodes(gzip(h.concat(zeros(1024))))).toEqual(["pre/", "pre/name.c="]);
+    // GNU tar keeps other fields where ustar's prefix is.
+    put(h, 257, b("ustar  \0"));
+    setChecksum(h);
+    expect(nodes(gzip(h.concat(zeros(1024))))).toEqual(["name.c="]);
+  });
+
+  it("ignores global pax headers and refuses sizes, sparse maps and malformed records", () => {
+    const git = new TarBuilder().pax("comment", "0123abcd", "g").pax("path", "other", "g");
+    expect(nodes(git.file("a").gz())).toEqual(["a="]);
+    const record = (key: string, value: string): u8[] => new TarBuilder()
+      .pax(key, value)
+      .file("a")
+      .gz();
+    refused(record("size", "99999999999"), "a size in a pax header");
+    refused(record("GNU.sparse.map", "0,1"), "a sparse file");
+    for (const bad of ["99 path=x\n", "path=x\n", "9 path=xy\n", "8 pathx\n", " 8 path=x\n"]) {
+      refused(new TarBuilder().raw("x", "pax", b(bad)).file("a").gz(), "a malformed pax header");
+    }
+  });
+
+  const kinds: [string, string][] = [
+    ["3", "a device file"],
+    ["4", "a device file"],
+    ["6", "a FIFO"],
+    ["S", "a sparse file"],
+    ["V", "an entry of unknown type 'V'"],
+  ];
+  for (const [kind, why] of kinds) {
+    it(`refuses an entry of type ${kind}`, () => {
+      refused(new TarBuilder().raw(kind, "dev", []).gz(), why);
+    });
+  }
+
+  it("takes a contiguous file for a file", () => {
+    expect(nodes(new TarBuilder().raw("7", "c", b("data")).gz())).toEqual(["c=data"]);
+  });
+
+  it("refuses damaged archives", () => {
+    const good = new TarBuilder().file("a.txt", "hello").tar();
+    refused(gzip(patched(good, 0, b("b"))), "checksum is wrong");
+    refused(gzip(good.slice(0, 600)), "ends inside an entry");
+    refused(gzip(good.slice(0, 100)), "ends inside a block");
+    refused(gzip(good.slice(0, 1024)), "ends without its end marker");
+    const packed = gzip(good);
+    refused(packed.slice(0, (packed.length as i64) - 10), "not a valid .tar.gz");
+    const hidden = good.concat(header("0", "hidden", 0, ""));
+    refused(gzip(hidden), "data after the end of the tar archive");
+    refused(new TarBuilder().pax("path", "a").gz(), "a header that names no entry");
+    const huge = header("0", "big", 0, "");
+    huge[124] = 0x80;
+    setChecksum(huge);
+    refused(gzip(huge), "base-256");
+    const size = header("0", "big", 0, "");
+    put(size, 124, b("0000000009z"));
+    setChecksum(size);
+    refused(gzip(size), "a malformed size");
+    const name = header("0", "x", 0, "");
+    name[0] = 0xff;
+    setChecksum(name);
+    refused(gzip(name), "a name that is not UTF-8");
+  });
+});
+
+describe("gzip members", () => {
+  it("reads several as one stream", () => {
+    const tar = new TarBuilder().file("a", "1").file("b", "2").tar();
+    expect(nodes(members(tar, 1024))).toEqual(["a=1", "b=2"]);
+  });
+
+  it("refuses a flood of small ones", () => {
+    const why = "gzip members, holding less than 4096 bytes each";
+    const parts: u8[][] = [new TarBuilder().file("a", "1").gz()];
+    const empty = gzip([]);
+    for (let i = 0; i < 3000; i++) {
+      parts.push(empty);
+    }
+    refused(join2(parts), why);
+    // A member per 512-byte block, past the free count: too little each.
+    const blocks = new TarBuilder().raw("0", "big", zeros(1100 * 512)).tar();
+    refused(members(blocks, 512), why);
+  });
+
+  it("reads many that hold enough", () => {
+    // `bgzip`'s 64 KiB each, and exactly the 4 KiB each that is allowed.
+    const big = new TarBuilder().raw("0", "big", noise(1100 * 65_536)).tar();
+    expect(readTree(members(big, 65_536)).bytes).toBe(1100 * 65_536);
+    const least = new TarBuilder().raw("0", "big", noise(1100 * 4096)).tar();
+    expect(readTree(members(least, 4096)).bytes).toBe(1100 * 4096);
+  });
+});
+
+describe("limits of a tar", () => {
+  const MIB3: i64 = 3 << 20;
+
+  it("caps the unpacked size, hard links' copies too", () => {
+    const x = zeros(MIB3);
+    expect(readTree(new TarBuilder().raw("0", "a", x).gz(), loose(10)).bytes).toBe(MIB3);
+    refused(new TarBuilder().raw("0", "a", x).raw("0", "b", x).gz(), "more than", loose(10));
+    const linked = new TarBuilder().raw("0", "a", x).hardlink("b", "a").gz();
+    refused(linked, "more than 4 MiB", loose(10));
+  });
+
+  it("refuses an announced size before reading it", () => {
+    refused(gzip(header("0", "huge", 1 << 30, "")), "more than allowed", loose(10));
+    // A second file of 3 MiB that the archive doesn't hold: the budget refuses it, not its end.
+    const first = new TarBuilder().raw("0", "a", zeros(MIB3)).entries();
+    const tar = first.concat(header("0", "b", MIB3, ""));
+    refused(gzip(tar), "it unpacks to more than", loose(10));
+  });
+
+  it("caps the entries", () => {
+    const tar = new TarBuilder();
+    for (let i = 0; i < 11; i++) {
+      tar.file(`f${i}`);
+    }
+    refused(tar.gz(), "more than 10 entries", loose(10));
+  });
+
+  it("caps the compression ratio, past the first MiB", () => {
+    const small = new Limits(4 << 20, 10, 200, 1 << 20);
+    refused(new TarBuilder().raw("0", "z", zeros(MIB3)).gz(), "times its size", small);
+    const free = new TarBuilder().raw("0", "z", zeros(500 << 10)).gz();
+    expect(readTree(free, small).bytes).toBe(500 << 10);
+    // Zeros after the end marker count too.
+    const bomb = gzip(
+      new TarBuilder()
+        .file("a", "x")
+        .tar()
+        .concat(zeros(8 << 20)),
+    );
+    refused(bomb, "it unpacks to more than", small);
+  });
+
+  it("caps the bytes of all names", () => {
+    const tar = new TarBuilder();
+    const deep = Array.from({ length: 120 }, () => "segment-of-thirty-bytes-long-x").join("/");
+    for (let i = 0; i < 40; i++) {
+      tar.at(`p${i}/${deep}/f`);
+    }
+    refused(tar.gz(), "its paths add up to more than 1024 KiB", loose(100_000, 1 << 20));
+  });
+
+  it("places entries under one deep directory in linear work", () => {
+    const deep = Array.from({ length: 127 }, () => "d").join("/");
+    const files = new TarBuilder();
+    const again = new TarBuilder();
+    for (let i = 0; i < 300; i++) {
+      files.at(`${deep}/f${i}`);
+      again.pax("path", deep).dir("x");
+    }
+    expect(readTree(files.gz(), loose()).work).toBeLessThan(2 * (127 + 300) + 10);
+    expect(readTree(again.gz(), loose()).work).toBeLessThan(2 * 127 + 300 + 10);
+  });
+});

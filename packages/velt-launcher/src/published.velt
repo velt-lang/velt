@@ -1,0 +1,52 @@
+// velt-launcher: the published releases, from their signed index.
+
+import { Version } from "registry-core";
+import { fetchIndex, Published, ReleaseIndex, ToolchainRequirement, VpmError } from "vpm";
+import { Context } from "./context";
+import { ownVersion } from "./own_version";
+
+/** The signed index of releases, without a word about a newer launcher. */
+export async function quietIndex(ctx: Context): Promise<ReleaseIndex> throws VpmError {
+  return await fetchIndex(ctx.root, ctx.base, (note: string): void => {
+    console.error(`velt: ${note}`);
+  });
+}
+
+/** The signed index of releases; says so when it names a newer launcher than this one. */
+export async function releaseIndex(ctx: Context): Promise<ReleaseIndex> throws VpmError {
+  const index = await quietIndex(ctx);
+  const own = ownVersion();
+  const newer = index.newerLauncher(own);
+  if (newer != null) {
+    console.error(
+      `velt: a newer velt launcher (${newer}) is available (this one is ${own}): run ` +
+        "`velt toolchain self-update`",
+    );
+  }
+  return index;
+}
+
+/** The newest published version `requirement` accepts (a yanked one only when it names exactly it). */
+export async function newestPublished(
+  ctx: Context,
+  requirement: ToolchainRequirement,
+): Promise<Version> throws VpmError {
+  let index: ReleaseIndex;
+  try {
+    index = await releaseIndex(ctx);
+  } catch (e) {
+    throw new VpmError(`the list of published versions is unavailable: ${e.message}`);
+  }
+  const newest = index.newestMatch(requirement);
+  if (newest != null) {
+    return newest;
+  }
+  const shown = index.releases
+    .filter((r: Published): bool => r.yanked == null)
+    .map((r: Published): string => r.version.toString())
+    .join(", ");
+  throw new VpmError(
+    `no published velt matches \`${requirement.text}\`; the published versions are ` +
+      (shown == "" ? "none" : shown),
+  );
+}

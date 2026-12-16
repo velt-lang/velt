@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # Sign release files with a velt release key (#948): each <file> gets <file>.sig, the 64-byte
-# Ed25519 signature of its bytes, which velt_toolchain::signature and get-velt.sh check. Each
+# Ed25519 signature of its bytes, which packages/vpm/src/toolchain/signature.velt and get-velt.sh check. Each
 # signature is then checked with the public keys velt is built with
-# (velt_toolchain::signature::RELEASE_PUBLIC_KEYS: the signing key and the backup), so a signing
+# (its RELEASE_PUBLIC_KEYS: the signing key and the backup), so a signing
 # key that is neither fails here, before anything is published.
 #
 # Usage: VELT_RELEASE_SIGNING_KEY=<PEM private key> scripts/release-sign.sh [--backup] <file>...
@@ -16,9 +16,9 @@
 set -eu
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-keys=$(sed -n 's/^ *"\([0-9a-f]\{64\}\)",$/\1/p' "$repo/crates/velt_toolchain/src/signature.rs")
+keys=$(sed -n 's/^ *"\([0-9a-f]\{64\}\)",$/\1/p' "$repo/packages/vpm/src/toolchain/signature.velt")
 if [ -z "$keys" ]; then
-    echo "error: cannot read RELEASE_PUBLIC_KEYS from crates/velt_toolchain/src/signature.rs" >&2
+    echo "error: cannot read RELEASE_PUBLIC_KEYS from packages/vpm/src/toolchain/signature.velt" >&2
     exit 1
 fi
 # An Ed25519 public key's DER is a fixed 12-byte header and the 32-byte key.

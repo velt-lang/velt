@@ -1,6 +1,8 @@
 // registry-core (internal): a data value of `package.velt` (vpm's `Value`): a string, a number, a
 // boolean, an array, or an object whose keys keep the order they were written in.
 
+import { Span } from "./span";
+
 /** What a data value is. */
 export enum DataKind {
   Str,
@@ -21,6 +23,12 @@ export class Data {
   readonly items: Data[];
   /** An object's keys, one per value in `items`. */
   readonly keys: string[];
+  /** Where the value is written. */
+  span: Span = { lo: 0, hi: 0 };
+  /** Where each key is written. */
+  keySpans: Span[] = [];
+  /** Whether a `,` follows the last element or property. */
+  trailingComma: bool = false;
 
   constructor(kind: DataKind, str: string, bool: bool, items: Data[], keys: string[]) {
     this.kind = kind;
@@ -28,6 +36,18 @@ export class Data {
     this.bool = bool;
     this.items = items;
     this.keys = keys;
+  }
+
+  /** The value of the property `key` of an object, or null. */
+  get(key: string): Data | null {
+    const at = this.keys.indexOf(key);
+    return at < 0 ? null : this.items[at];
+  }
+
+  /** Where the property `key` of an object is written, or null without one. */
+  keySpan(key: string): Span | null {
+    const at = this.keys.indexOf(key);
+    return at < 0 ? null : this.keySpans[at];
   }
 
   /** What it is, as vpm's messages say: "a string", "an object", ... */

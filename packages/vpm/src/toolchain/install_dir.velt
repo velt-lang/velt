@@ -1,0 +1,114 @@
+// vpm: putting an unpacked archive in its place whole or not at all: toolchains (release.velt) and target
+// packs (`velt target add`). It is unpacked beside its place and renamed, so a cut-off install (a kill, a
+// full disk) leaves a hidden directory behind and never half a toolchain.
+
+import { existsSync, mkdirSync, renameSync } from "velt/fs";
+import { basename, dirname, join } from "velt/path";
+import { VpmError } from "../vpm_error";
+import { discardTree } from "./read_only";
+import { unique } from "./root_file";
+import { unpack } from "./unpack";
+
+/**
+ * What to do when the destination is already there. `"replace"`: swap it for the new one (a target pack
+ * added again). `"keep"`: keep it and drop the new one: it is the same thing, installed by another
+ * process meanwhile (a toolchain version never changes), and may be in use.
+ */
+export type Existing = "replace" | "keep";
+
+/** What to install. */
+export type InstallDirOptions = {
+  /** The `.tar.gz`, already checked. */
+  archive: u8[];
+  /** The one directory in it, whose content becomes `dest`. */
+  top: string;
+  dest: string;
+  /** What it is, for errors ("target pack"). */
+  what: string;
+  existing: Existing;
+  /** Looks at the unpacked directory before it is put in place: why it can't be used, or null. */
+  problem?: (dir: string) => string | null;
+};
+
+/** Unpacks `options.archive` as the directory `options.dest`. */
+export function installDir(options: InstallDirOptions): void throws VpmError {
+  const { top, dest, what } = options;
+  const parent = dirname(dest);
+  try {
+    mkdirSync(parent, { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot create ${parent}: ${(e as Error).message}`);
+  }
+  const staging = join(parent, `.${basename(dest)}.${unique()}`);
+  discardTree(staging);
+  try {
+    unpack(options.archive, top, staging, what);
+    const why = options.problem?.(staging) ?? null;
+    if (why != null) {
+      throw new VpmError(`the ${what} cannot be used: ${why}`);
+    }
+  } catch (e) {
+    discardTree(staging);
+    throw e;
+  }
+  if (options.existing == "replace") {
+    swapIntoPlace(staging, dest);
+  } else {
+    keepOrMove(staging, dest);
+  }
+}
+
+/**
+ * Renames `staging` to `dest` unless that is there. A rename onto a directory that isn't empty fails, so
+ * the process that renames first wins and the others keep its copy.
+ */
+function keepOrMove(staging: string, dest: string): void throws VpmError {
+  let why: string | null = null;
+  if (!existsSync(dest)) {
+    try {
+      renameSync(staging, dest);
+    } catch (e) {
+      why = (e as Error).message;
+    }
+  }
+  discardTree(staging);
+  if (why != null && !existsSync(dest)) {
+    throw new VpmError(`cannot install into ${dest}: ${why}`);
+  }
+}
+
+/**
+ * Moves the complete directory `staging` to `dest`. One already there is renamed aside first and deleted
+ * only once the new one is in place, and put back when the move fails, so `dest` is never half deleted: a
+ * file of the old one still open, which Windows doesn't delete, only leaves the renamed copy behind.
+ */
+export function swapIntoPlace(staging: string, dest: string): void throws VpmError {
+  const old = join(dirname(dest), `.${basename(dest)}.old.${unique()}`);
+  const hadOld = existsSync(dest);
+  if (hadOld) {
+    try {
+      renameSync(dest, old);
+    } catch (e) {
+      discardTree(staging);
+      throw new VpmError(`cannot replace ${dest} (in use?): ${(e as Error).message}`);
+    }
+  }
+  try {
+    renameSync(staging, dest);
+  } catch (e) {
+    const why = (e as Error).message;
+    if (hadOld) {
+      try {
+        renameSync(old, dest);
+      } catch (e2) {
+        discardTree(staging);
+        throw new VpmError(`cannot install into ${dest}: ${why}; the old one is now ${old}`);
+      }
+    }
+    discardTree(staging);
+    throw new VpmError(`cannot install into ${dest}: ${why}`);
+  }
+  if (hadOld) {
+    discardTree(old);
+  }
+}

@@ -3,7 +3,7 @@
 //! and an npm package under a package's directory isn't that package.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 mod no_window;
 mod test_dir;
@@ -83,41 +83,24 @@ fn named_like_the_root(root: &Path, evil_fields: &str) {
     write(root, "evil/src/lib.velt", C_CALL);
 }
 
-/// With and without native code, install and compile both stop at the name, before any of the
-/// other package is built.
+/// With and without native code, the compiler stops at the name, before any of the other package is
+/// built: its C sources would be compiled for the program.
 #[test]
 fn a_dependency_can_t_take_the_root_s_name() {
     let dir = test_dir::TestDir::new();
     let root = dir.path();
-    named_like_the_root(root, "native: { c: {} },");
-    let app = root.join("app");
-    for args in [&["install"][..], &["check"], &["run"]] {
-        let out = refused(&app, args);
-        assert!(
-            out.contains("`mid` depends on a package named `app`"),
-            "{out}"
-        );
-        assert!(out.contains("is the name of this package"), "{out}");
-    }
-    named_like_the_root(root, "");
-    let out = refused(&app, &["check"]);
-    assert!(out.contains("is the name of this package"), "{out}");
-    assert!(!app.join("velt.lock.json").exists());
-}
-
-/// The impostor's C sources would be compiled for the program; it must not get that far.
-#[test]
-fn a_dependency_named_like_the_root_builds_nothing() {
-    let dir = test_dir::TestDir::new();
-    let root = dir.path();
-    named_like_the_root(
-        root,
+    for fields in [
         "native: { c: { evil: { sources: [\"native/evil.c\"], unchecked: true } } },",
-    );
-    write(root, "evil/native/evil.c", "int evil(void) { return 1; }\n");
-    let out = refused(&root.join("app"), &["run"]);
-    assert!(out.contains("is the name of this package"), "{out}");
-    assert!(!root.join("evil/target").exists(), "it was built: {out}");
+        "",
+    ] {
+        named_like_the_root(root, fields);
+        write(root, "evil/native/evil.c", "int evil(void) { return 1; }\n");
+        for command in ["check", "run"] {
+            let out = refused(&root.join("app"), &[command]);
+            assert!(out.contains("two packages are called `app`"), "{out}");
+        }
+        assert!(!root.join("evil/target").exists(), "it was built");
+    }
 }
 
 /// A package may depend back on the root itself: that's the root, and its native code is its own.
@@ -209,108 +192,4 @@ fn an_npm_package_in_the_root_is_not_the_root() {
         out.contains("this file is in an npm package under `app`"),
         "{out}"
     );
-}
-
-fn git(dir: &Path, args: &[&str]) {
-    let o = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", dir.join("no-global-config"))
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "git {args:?}: {}", text(&o));
-}
-
-/// `good` (allowed) at a repository's root and an npm package at its `js/`, both git
-/// dependencies: the npm package is exempt from the install's check, as it has no manifest, so
-/// the compiler's check has to hold.
-#[test]
-fn an_npm_package_in_an_allowed_git_package_is_not_that_package() {
-    let dir = test_dir::TestDir::new();
-    let root = dir.path();
-    let repo = root.join("repo");
-    manifest(root, "repo", "good", "native: { c: {} },");
-    write(root, "repo/src/lib.velt", "export const v = 1;\n");
-    write(
-        root,
-        "repo/js/package.json",
-        "{ \"name\": \"jsx\", \"version\": \"1.0.0\", \"main\": \"src/index.ts\" }",
-    );
-    write(root, "repo/js/src/index.ts", NPM_C_CALL);
-    git(&repo, &["init", "-q", "."]);
-    git(&repo, &["add", "-A"]);
-    git(
-        &repo,
-        &[
-            "-c",
-            "user.email=a@b",
-            "-c",
-            "user.name=a",
-            "commit",
-            "-q",
-            "-m",
-            "x",
-        ],
-    );
-    let path = repo.canonicalize().unwrap();
-    // On Windows, `canonicalize` gives a verbatim `//?/C:/...` path, whose `?` a URL can't hold.
-    let path = path.to_string_lossy().replace('\\', "/");
-    let path = path.strip_prefix("//?/").unwrap_or(&path);
-    let url = match path.starts_with('/') {
-        true => format!("file://{path}"),
-        false => format!("file:///{path}"),
-    };
-    manifest(
-        root,
-        "app",
-        "app",
-        &format!(
-            "allowNative: [{{ name: \"good\", git: \"{url}\" }}],\n  dependencies: {{ good: {{ git: \"{url}\" }}, jsx: {{ git: \"{url}\", path: \"js\" }} }},"
-        ),
-    );
-    write(
-        root,
-        "app/src/main.velt",
-        "import { pid } from \"jsx\";\n\nfunction main() {\n  console.log(pid() > 0);\n}\n",
-    );
-    let out = refused(&root.join("app"), &["check"]);
-    assert!(
-        out.contains("`declare c function getpid` is only allowed in a package"),
-        "{out}"
-    );
-}
-
-/// `velt install` at a workspace's root builds what the members use: nothing a member's list
-/// doesn't allow, though the workspace has no root package.
-#[test]
-fn a_whole_workspace_install_checks_each_member_s_list() {
-    let dir = test_dir::TestDir::new();
-    let root = dir.path();
-    write(
-        root,
-        "velt.workspace.velt",
-        "import type { Workspace } from \"velt/package\";\n\nexport const workspace: Workspace = { members: [\"app\"] };\n",
-    );
-    manifest(
-        root,
-        "app",
-        "app",
-        "dependencies: { evil: { path: \"../evil\" } },",
-    );
-    write(root, "app/src/main.velt", "function main() {}\n");
-    manifest(
-        root,
-        "evil",
-        "evil",
-        "native: { c: { evil: { sources: [\"native/evil.c\"], unchecked: true } } },",
-    );
-    write(root, "evil/src/lib.velt", "export const x = 1;\n");
-    write(root, "evil/native/evil.c", "int evil(void) { return 1; }\n");
-    let out = refused(root, &["install"]);
-    assert!(
-        out.contains("workspace member `app`: package `evil` has native code"),
-        "{out}"
-    );
-    assert!(!root.join("evil/target").exists(), "it was built: {out}");
 }

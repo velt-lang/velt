@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Write the index of releases the velt launcher reads (velt_toolchain::release, format 1):
+# Write the index of releases the velt launcher reads (packages/vpm/src/toolchain/release_index.velt, format 1):
 #
 #   { "format": 1, "generated": <unix seconds>, "launcher": "<newest stable version>",
 #     "revoked_keys": [ "<hex>" ],

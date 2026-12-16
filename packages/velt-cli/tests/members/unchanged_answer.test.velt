@@ -1,0 +1,101 @@
+// What `velt test` does in a workspace with the compiler's answer about the members whose tests can't
+// have changed. A script gives the answer in the compiler's place, and passes every other command on.
+
+import { platform } from "velt/os";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { Sandbox } from "../support/sandbox";
+
+/** Members `a`, `b`, which uses it, and `c`, each with a test that passes. */
+async function repo(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  s.write(
+    "velt.workspace.velt",
+    `export const workspace: Workspace = { members: ["a", "b", "c"] };\n`,
+  );
+  for (const [name, deps] of [
+    ["a", ""],
+    ["b", `a: "workspace"`],
+    ["c", ""],
+  ]) {
+    s.write(
+      `${name}/package.velt`,
+      `export const pkg: Package = { name: "${name}", version: "0.1.0", dependencies: { ${deps} } };\n`,
+    );
+    s.write(`${name}/src/lib.velt`, "export const v = 1;\n");
+    s.write(
+      `${name}/tests/${name}.test.velt`,
+      `import { expect } from "velt/test";\n\nexport function test_${name}() {\n  expect(1).toBe(1);\n}\n`,
+    );
+  }
+  // What it is asked goes to `asked`, one argument a line; the answer is in `answer`.
+  s.write("compiler", `#!/bin/sh
+if [ "$1" = unchanged-tests ]; then
+  printf '%s\\n' "$@" > '${s.path("asked")}'
+  cat '${s.path("answer")}'
+else
+  exec '${s.env["VELT_COMPILER"] ?? ""}' "$@"
+fi
+`);
+  execSync("chmod", ["+x", s.path("compiler")]);
+  s.env["VELT_COMPILER"] = s.path("compiler");
+  return s;
+}
+
+/** The lines of `said` that start with one of `words`, trimmed. */
+function linesOf(said: string, words: string[]): string[] {
+  return said
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => words.some((word) => line.startsWith(`${word} `)));
+}
+
+describe("the members the compiler finds unchanged", () => {
+  it("are said to have passed, and not started", async () => {
+    if (platform() == "win32") {
+      return; // No scripts of this kind there.
+    }
+    const s = await repo();
+    s.write("answer", "3\n-\n1\n");
+    const said = await s.ok("", ["test"]);
+    expect(linesOf(said, ["Unchanged"])).toEqual([
+      "Unchanged a (a): 3 passed",
+      "Unchanged c (c): 1 passed",
+    ]);
+    // It doesn't wait for the one it uses, which is not started.
+    expect(linesOf(said, ["Member", "Failed"])).toEqual(["Member b (b)"]);
+    expect(said).toContain("test_b");
+    expect(said).not.toContain("test_a");
+    expect(said).toContain("`velt test` on 3 members: 3 passed");
+    const [command, count, ...asked] = s.read("asked").trim().split("\n");
+    expect([command, count]).toEqual(["unchanged-tests", "3"]);
+    expect(asked.map((x) => x.slice(x.lastIndexOf("/") + 1))).toEqual(["a", "b", "c", "test"]);
+  });
+
+  it("may be the one -p selects, and the options are part of the question", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const s = await repo();
+    s.write("answer", "1\n");
+    const said = await s.ok("", ["test", "-p", "a", "--locked"]);
+    expect(linesOf(said, ["Unchanged", "Member"])).toEqual(["Unchanged a (a): 1 passed"]);
+    expect(said).not.toContain("test_a");
+    expect(s.read("asked").trim().split("\n").slice(3)).toEqual(["test", "--locked"]);
+  });
+
+  it("are none without an answer, and nobody asks for another command", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const s = await repo();
+    s.write("answer", "");
+    const said = await s.ok("", ["test"]);
+    expect(linesOf(said, ["Unchanged"])).toEqual([]);
+    expect(linesOf(said, ["Member"]).length).toBe(3);
+    s.write("asked", "nothing");
+    s.write("answer", "1\n1\n1\n");
+    expect(linesOf(await s.ok("", ["check"]), ["Member"]).length).toBe(3);
+    expect(s.read("asked")).toBe("nothing");
+  });
+});

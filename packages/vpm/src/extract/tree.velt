@@ -1,0 +1,223 @@
+// vpm (internal): the tree an archive holds, checked entry by entry as the readers add them
+// (`add`) and as a whole once they are done (`finish`): names, clashes, duplicates, paths under
+// links, hard links, and where each symbolic link leads.
+
+import { utf8Length } from "velt/encoding";
+import { clashKey } from "./clash_key";
+import { ExtractError } from "./extract_error";
+import { Limits } from "./limits";
+import { LinkWalk } from "./link_walk";
+import { checkLinkTarget, checkNoRepository, cleanPath, shown } from "./names";
+
+/** One entry, as an archive gives it: a link's `target` is as written. */
+export type Entry =
+  | { kind: "file"; bytes: u8[] }
+  | { kind: "dir" }
+  | { kind: "symlink"; target: string }
+  | { kind: "hardlink"; target: string };
+
+/** What is written at one path: a link's target is relative and inside the tree. */
+export type Node =
+  | { kind: "file"; bytes: u8[] }
+  | { kind: "dir" }
+  | { kind: "link"; target: string };
+
+/** The checked tree: `/`-separated relative paths to what is written there. */
+export class Tree {
+  #nodes: Map<string, Node> = new Map<string, Node>();
+  /** `clashKey` of each path (and of each directory above one) to that path. */
+  #keys: Map<string, string> = new Map<string, string>();
+  #limits: Limits;
+  #entries: i64 = 0;
+  #bytes: i64 = 0;
+  /** The bytes of every path (and directory above one) recorded. */
+  #names: i64 = 0;
+  /** One per path claimed, one more per clash key computed. */
+  #work: i64 = 0;
+
+  constructor(limits: Limits) {
+    this.#limits = limits;
+  }
+
+  /** The bytes of every file together. */
+  get bytes(): i64 {
+    return this.#bytes;
+  }
+
+  /** What placing the entries cost: paths claimed and clash keys computed (the tests bound it). */
+  get work(): i64 {
+    return this.#work;
+  }
+
+  /** The paths, sorted: a directory comes before what is in it. */
+  paths(): string[] {
+    const all = [...this.#nodes.keys()];
+    all.sort((a: string, b: string): i32 => (a < b ? -1 : a > b ? 1 : 0));
+    return all;
+  }
+
+  /** What is written at `path`. */
+  node(path: string): Node | undefined {
+    return this.#nodes.get(path);
+  }
+
+  /** One more entry of an archive of `packed` bytes; throws, naming it, when it is refused. */
+  add(raw: string, entry: Entry, packed: i64): void throws ExtractError {
+    this.#entries++;
+    if (this.#entries > this.#limits.entries) {
+      throw new ExtractError(`it holds more than ${this.#limits.entries} entries`);
+    }
+    const at = `\`${shown(raw)}\``;
+    let path: string | null = null;
+    let node: Node = { kind: "dir" };
+    try {
+      path = cleanPath(raw);
+      if (path == null && entry.kind != "dir") {
+        throw new ExtractError("the archive's root must be a directory");
+      }
+      node = this.nodeOf(entry);
+    } catch (e) {
+      throw new ExtractError(`${at}: ${(e as Error).message}`);
+    }
+    if (path == null) {
+      // The archive's root itself (`./`).
+      return;
+    }
+    if (node.kind == "file") {
+      this.#bytes += node.bytes.length as i64;
+      this.#limits.checkSize(this.#bytes, packed);
+    }
+    try {
+      this.place(path, node);
+    } catch (e) {
+      throw new ExtractError(`${at}: ${(e as Error).message}`);
+    }
+  }
+
+  private nodeOf(entry: Entry): Node throws ExtractError {
+    switch (entry.kind) {
+      case "file":
+        return { kind: "file", bytes: entry.bytes };
+      case "dir":
+        return { kind: "dir" };
+      case "symlink":
+        checkLinkTarget(entry.target);
+        return { kind: "link", target: entry.target };
+      case "hardlink":
+        return { kind: "file", bytes: this.hardLink(entry.target) };
+    }
+  }
+
+  /** The bytes of the earlier file `target` names. */
+  private hardLink(target: string): u8[] throws ExtractError {
+    let path: string | null = null;
+    try {
+      path = cleanPath(target);
+    } catch (e) {
+      throw new ExtractError(`its hard link target: ${(e as Error).message}`);
+    }
+    const node = this.#nodes.get(path ?? "");
+    if (node == null || node.kind != "file") {
+      throw new ExtractError(
+        `a hard link to \`${shown(target)}\`, which is not a file earlier in the archive`,
+      );
+    }
+    return node.bytes;
+  }
+
+  private isDir(path: string): bool {
+    return this.#nodes.get(path)?.kind == "dir";
+  }
+
+  /** Puts `node` at `path`, with every directory above it. */
+  private place(path: string, node: Node): void throws ExtractError {
+    // A parent already placed as a directory had its own parents placed then: walking them again
+    // for every entry under one deep directory would cost time quadratic in its depth.
+    const last = path.lastIndexOf("/");
+    if (last >= 0 && !this.isDir(path.slice(0, last))) {
+      let slash = path.indexOf("/");
+      while (slash >= 0) {
+        this.claim(path.slice(0, slash), { kind: "dir" });
+        slash = path.indexOf("/", slash + 1);
+      }
+    }
+    this.claim(path, node);
+    this.#nodes.set(path, node);
+  }
+
+  /** Records that `path` is `node`'s kind, refusing a clash with a path already there. */
+  private claim(path: string, node: Node): void throws ExtractError {
+    this.#work++;
+    const dir = node.kind == "dir";
+    // A directory listed again (or above another entry) is settled without its key.
+    if (dir && this.isDir(path)) {
+      return;
+    }
+    this.#work++;
+    const key = clashKey(path);
+    const other = this.#keys.get(key);
+    if (other != null) {
+      if (other != path) {
+        throw new ExtractError(
+          `\`${shown(other)}\` and \`${shown(path)}\` differ only by case, Unicode ` +
+            "normalisation or code points macOS ignores, so they are one file on macOS or Windows",
+        );
+      }
+      this.refuseSecond(path, dir);
+    }
+    // Every directory above a path is recorded too: deep paths with new prefixes would cost
+    // memory quadratic in their length, which no file size counts.
+    this.#names += utf8Length(path) as i64;
+    if (this.#names > this.#limits.names) {
+      throw new ExtractError(`its paths add up to more than ${this.#limits.names / 1024} KiB`);
+    }
+    this.#keys.set(key, path);
+    if (dir) {
+      this.#nodes.set(path, node);
+    }
+  }
+
+  /** Throws for a `path` already there: as what it was, and now a directory or not (`dir`). */
+  private refuseSecond(path: string, dir: bool): never throws ExtractError {
+    const was = this.#nodes.get(path)?.kind ?? "dir";
+    if (dir) {
+      const what = was == "link" ? "link" : "file";
+      throw new ExtractError(`\`${shown(path)}\` is a ${what}, so nothing can be under it`);
+    }
+    if (was == "dir") {
+      throw new ExtractError(`\`${shown(path)}\` is a directory and also a file or link`);
+    }
+    throw new ExtractError("the archive holds this path twice");
+  }
+
+  /**
+   * Checks what is known only once every entry is in: no directory that git would take for a
+   * repository, and where each link leads.
+   */
+  finish(): void throws ExtractError {
+    const paths = this.paths();
+    checkNoRepository(paths);
+    // By clash key: on macOS and Windows `d/UP` is the link `d/up`.
+    const links = new Map<string, string>();
+    for (const path of paths) {
+      const node = this.#nodes.get(path);
+      if (node != null && node.kind == "link") {
+        links.set(clashKey(path), node.target);
+      }
+    }
+    const walk = new LinkWalk(links);
+    for (const path of paths) {
+      const node = this.#nodes.get(path);
+      if (node == null || node.kind != "link") {
+        continue;
+      }
+      try {
+        walk.follow(path, node.target);
+      } catch (e) {
+        throw new ExtractError(
+          `\`${shown(path)}\`: a link to \`${shown(node.target)}\`, which ${(e as Error).message}`,
+        );
+      }
+    }
+  }
+}

@@ -1,0 +1,1 @@
+any_values_copy.velt:10:14: error: a value of type `B` converts to `A` by copying its fields, and this program lists the keys of an `any`: Node would show the original object's fields, in its order

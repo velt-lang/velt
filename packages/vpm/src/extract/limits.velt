@@ -1,0 +1,50 @@
+// vpm (internal): what an archive fetched from a URL may unpack to.
+
+import { ExtractError } from "./extract_error";
+
+const MIB: i64 = 1_048_576;
+
+/** What an archive may unpack to. The defaults are what `velt install` allows. */
+export class Limits {
+  /** The bytes of every file together. */
+  total: i64;
+  /** Entries of any kind (directories and links too). */
+  entries: i64;
+  /**
+   * Unpacked bytes per archive byte, past the first MiB: deflate reaches about 1000, real source
+   * archives 5 to 20.
+   */
+  ratio: i64;
+  /**
+   * The bytes of every path, and of every directory above one, together: deep paths with new
+   * prefixes cost memory and time no file size counts.
+   */
+  names: i64;
+
+  constructor(
+    total: i64 = 512 * MIB,
+    entries: i64 = 100_000,
+    ratio: i64 = 200,
+    names: i64 = 64 * MIB,
+  ) {
+    this.total = total;
+    this.entries = entries;
+    this.ratio = ratio;
+    this.names = names;
+  }
+
+  /**
+   * Throws when `unpacked` bytes from an archive of `packed` bytes are more than allowed;
+   * `extra` bytes are allowed beyond `total` (a tar's own headers).
+   */
+  checkSize(unpacked: i64, packed: i64, extra: i64 = 0): void throws ExtractError {
+    if (unpacked > this.total + extra) {
+      throw new ExtractError(`it unpacks to more than ${(this.total + extra) / MIB} MiB`);
+    }
+    if (unpacked > packed * this.ratio + MIB) {
+      throw new ExtractError(
+        `it unpacks to more than ${this.ratio} times its size (a damaged or hostile archive)`,
+      );
+    }
+  }
+}

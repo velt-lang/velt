@@ -1,9 +1,11 @@
 //! The package a build happens in: found by searching upward for `package.velt`, with its
-//! dependencies installed (lockfile honored/updated) so the loader can resolve package imports.
+//! dependencies installed so the loader can resolve package imports. `velt` installs them and
+//! leaves a record, which is used while nothing it was made from changed ([`vpm::record`]).
 
 use std::path::{Path, PathBuf};
 
-use vpm::{InstallOptions, Locations, Manifest, PackageGraph};
+use velt_toolchain::cli::Cli;
+use vpm::{Manifest, OpenOptions, PackageGraph};
 
 /// An installed package.
 pub struct Project {
@@ -22,11 +24,9 @@ impl Project {
         match vpm::manifest::find_package_root(start) {
             Some(root) => Project::open(
                 &root,
-                InstallOptions {
+                OpenOptions {
                     locked,
-                    update: false,
-                    target: Some(target.to_string()),
-                    ..Default::default()
+                    target: Some(target),
                 },
             )
             .map(Some),
@@ -35,7 +35,7 @@ impl Project {
     }
 
     /// The package enclosing the current directory, or an actionable error.
-    pub fn current(opts: InstallOptions) -> Result<Project, String> {
+    pub fn current(opts: OpenOptions) -> Result<Project, String> {
         Project::open(&Project::current_root()?, opts)
     }
 
@@ -46,14 +46,10 @@ impl Project {
         vpm::manifest::find_package_root(&cwd).ok_or_else(|| no_package_message(&cwd))
     }
 
-    /// Install the package rooted at `root`. Fetched trees (git, url) are checked against their
-    /// stamps by their directories only, as a build needs (`vpm::tree_stamp::TreeCheck`): `velt
-    /// install`, `update` and `add` look at every file.
-    pub fn open(root: &Path, opts: InstallOptions) -> Result<Project, String> {
-        let opts = InstallOptions {
-            tree_check: vpm::tree_stamp::TreeCheck::Directories,
-            ..opts
-        };
+    /// The package rooted at `root`, installed first if it has to be. A compiler with no `velt` to
+    /// do that (cargo's own build, which compiles `velt` itself) opens packages whose dependencies
+    /// are all directories.
+    pub fn open(root: &Path, opts: OpenOptions) -> Result<Project, String> {
         let root = vpm::relpath::absolute(root);
         let manifest = Manifest::from_dir(&root)?;
         // A member's `velt` is its workspace's; a broken workspace is reported by the install.
@@ -62,9 +58,17 @@ impl Project {
             .flatten()
             .and_then(|ws| ws.member_at(&root).map(|m| ws.effective_manifest(m)));
         warn_toolchain_mismatch(member.as_ref().unwrap_or(&manifest));
-        let installed = vpm::install(&root, &Locations::from_env()?, opts)?;
-        super::package::warn_yanked(&installed);
-        for c in vpm::host::unreachable_conditions(&installed.graph) {
+        let opened = match Cli::find() {
+            Some(cli) => vpm::record::open(&root, opts, &cli)?,
+            None => vpm::record::Opened {
+                graph: vpm::local::graph(&root, opts.target)?,
+                warnings: vec![],
+            },
+        };
+        for warning in &opened.warnings {
+            crate::style::warning(warning);
+        }
+        for c in vpm::host::unreachable_conditions(&opened.graph) {
             crate::style::warning(&format!(
                 "`imports` in {}/package.velt names the condition `{c}`, which is not a built-in one \
                  ({}) nor any dependency's host condition: its variants are never chosen",
@@ -75,7 +79,7 @@ impl Project {
         Ok(Project {
             root,
             manifest,
-            graph: installed.graph,
+            graph: opened.graph,
         })
     }
 

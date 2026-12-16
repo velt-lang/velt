@@ -1,0 +1,3 @@
+fn_type_shape_store_origin.velt:9:10: error: `useB` throws `SyntaxError`, which its `throws` clause does not allow
+fn_type_shape_store_origin.velt:5:14: the function type called, written without `throws`: it throws what is stored into any value of it, which includes `SyntaxError`
+fn_type_shape_store_origin.velt:16:28: this function throws `SyntaxError`, which every function type of its shape written without `throws` takes

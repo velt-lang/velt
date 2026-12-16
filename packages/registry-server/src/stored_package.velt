@@ -1,0 +1,56 @@
+// registry-server (internal): a package as the registry directory has it, and which state of it that is.
+
+import { isValidDependencyName, PackageIndex, PackageRecord } from "registry-core";
+import { sha256 } from "velt/crypto";
+import { utf8Encode } from "velt/encoding";
+import { readFileSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { join } from "velt/path";
+import { INDEX_FILE, parseIndex, VpmError } from "vpm";
+import { ownersText, parseOwners } from "./owners";
+
+/**
+ * The revision of what is in `texts`: a number of their contents, never 0. The files say nothing
+ * about how often they changed (another velt writes them too), and a write only has to know whether
+ * they are still what it read.
+ */
+export function revisionOf(texts: string[]): i64 {
+  const hash = sha256(utf8Encode(texts.map((t: string): string => `${t.length}:${t}`).join("")));
+  let n: i64 = 0;
+  for (let i: i64 = 0; i < 7; i++) {
+    n = n * 256 + (hash[i] as i64);
+  }
+  return n + 1;
+}
+
+/** The text of package `name`'s index, or null when it was never published. */
+export function indexText(root: string, name: string): string | null throws VpmError {
+  // A name is a path here: only a valid one is looked up, so none leads out of the registry.
+  if (!isValidDependencyName(name)) {
+    return null;
+  }
+  const path = join(join(root, name), INDEX_FILE);
+  try {
+    return readFileSync(path);
+  } catch (e) {
+    if (e instanceof IoError && (e.code == "ENOENT" || e.code == "ENOTDIR")) {
+      return null;
+    }
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+}
+
+/** Package `name`, or null when it was never published. */
+export function storedPackage(root: string, name: string): PackageRecord | null throws VpmError {
+  // The index first: a first publish writes it last, so its owners are there by then.
+  const text = indexText(root, name);
+  if (text == null) {
+    return null;
+  }
+  const owners = ownersText(root, name);
+  return new PackageRecord(
+    parseIndex(text, name, join(join(root, name), INDEX_FILE)),
+    owners == null ? [] : parseOwners(root, name, owners),
+    revisionOf([text, owners ?? ""]),
+  );
+}

@@ -1,0 +1,99 @@
+// A git source as the lockfile writes it, and a reference resolved to its commit.
+
+import { describe, expect, it } from "velt/test";
+import { GitRefKind, GitSpec, isCommit } from "../../src/git/git_spec";
+import { resolveRef } from "../../src/git/checkout";
+import { Upstream } from "./_upstream";
+
+const COMMIT: string = "0123456789abcdef0123456789abcdef01234567";
+
+/** The message `f` throws, or "". */
+function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+describe("a git source", () => {
+  it("round-trips through the lockfile", () => {
+    const cases: [GitRefKind, string, string | null, string][] = [
+      ["default", "", null, ""],
+      ["branch", "main", "packages/x", "?branch=main&path=packages/x"],
+      ["tag", "v1&b=2", null, "?tag=v1%26b%3D2"],
+      ["branch", "a#b%?", "å/x", "?branch=a%23b%25%3F&path=å/x"],
+      ["rev", COMMIT, null, `?rev=${COMMIT}`],
+    ];
+    for (const [kind, ref, dir, query] of cases) {
+      const spec = new GitSpec("https://h/r", kind, ref, dir);
+      const source = spec.lockedSource(COMMIT, false);
+      expect(source).toBe(`git+https://h/r${query}#${COMMIT}`);
+      const back = GitSpec.parseLocked(source)!;
+      expect(back.spec.equals(spec)).toBe(true);
+      expect(back.commit).toBe(COMMIT);
+      expect(back.sparse).toBe(false);
+    }
+  });
+
+  it("says when only its path is checked out", () => {
+    const spec = new GitSpec("https://h/r", "tag", "v1", "a/b");
+    const source = spec.lockedSource(COMMIT, true);
+    expect(source).toBe(`git+https://h/r?tag=v1&path=a/b&sparse=1#${COMMIT}`);
+    expect(GitSpec.parseLocked(source)?.sparse).toBe(true);
+  });
+
+  it("is nothing else", () => {
+    for (const bad of [
+      "registry",
+      "git+https://h/r#main",
+      `git+https://h/r?later=1#${COMMIT}`,
+      `git+https://h/r?branch#${COMMIT}`,
+      `git+https://h/r?branch=%zz#${COMMIT}`,
+      `git+https://h/r?branch=%2#${COMMIT}`,
+      `git+https://h/r?branch=%ff#${COMMIT}`,
+      `git+https://h/r?sparse=1#${COMMIT}`,
+      `git+https://h/r?path=a&sparse=2#${COMMIT}`,
+      `git+https://h/r?path=a&sparse=#${COMMIT}`,
+    ]) {
+      expect(GitSpec.parseLocked(bad)).toBe(null);
+    }
+    expect(isCommit(COMMIT)).toBe(true);
+    expect(isCommit("0123456")).toBe(false);
+    expect(isCommit(COMMIT.toUpperCase())).toBe(false);
+  });
+
+  it("reads well in a message", () => {
+    expect(new GitSpec("https://h/r", "branch", "main", "x").describe()).toBe(
+      "https://h/r (branch main), path x",
+    );
+    expect(new GitSpec("https://h/r", "rev", COMMIT, null).describe()).toBe(
+      "https://h/r (commit 0123456789ab)",
+    );
+  });
+});
+
+describe("a reference", () => {
+  it("is the commit it names now", () => {
+    const up = new Upstream();
+    const first = up.monorepo(false);
+    up.git(["tag", "-a", "v1", "-m", "v1"]);
+    up.git(["tag", "plain"]);
+    up.write("later", "x");
+    const second = up.commit("later");
+    const at = (kind: GitRefKind, ref: string): string => resolveRef(
+      new GitSpec(up.url, kind, ref, null),
+    );
+    expect(at("default", "")).toBe(second);
+    expect(at("branch", "main")).toBe(second);
+    // The commit an annotated tag points to, not the tag's own object.
+    expect(at("tag", "v1")).toBe(first);
+    expect(at("tag", "plain")).toBe(first);
+    expect(at("rev", first)).toBe(first);
+    expect(thrown(() => at("branch", "nope"))).toBe(`${up.url} has no branch \`nope\``);
+    expect(thrown(() => at("tag", "main"))).toBe(`${up.url} has no tag \`main\``);
+    const gone = new GitSpec(`${up.url}-gone`, "default", "", null);
+    expect(thrown(() => resolveRef(gone))).toContain(`cannot reach ${up.url}-gone: fatal: `);
+  });
+});

@@ -1,0 +1,51 @@
+// vpm (internal): a lock between processes, held through a file: installs that write the same part
+// of the cache take turns.
+
+import { closeLock, openLock } from "#lock-handle";
+import { mkdirSync } from "velt/fs";
+import { dirname } from "velt/path";
+import { VpmError } from "../vpm_error";
+
+/** The longest pause between two tries, in milliseconds. */
+const LONGEST_PAUSE: i64 = 50;
+
+/** An exclusive lock; `release` it. The end of the process, however it ends, gives it back too. */
+export class FileLock {
+  #handle: usize | null;
+
+  private constructor(handle: usize) {
+    this.#handle = handle;
+  }
+
+  /** Takes the lock of the file `path`, made when missing, once no one else has it. */
+  static async take(path: string): Promise<FileLock> throws VpmError {
+    let pause: i64 = 1;
+    while (true) {
+      let handle: usize | null = null;
+      try {
+        mkdirSync(dirname(path), { recursive: true });
+        handle = openLock(path);
+      } catch (e) {
+        throw new VpmError(`cannot open \`${path}\`: ${(e as Error).message}`);
+      }
+      if (handle != null) {
+        return new FileLock(handle);
+      }
+      await sleep(pause);
+      pause = pause * 2 < LONGEST_PAUSE ? pause * 2 : LONGEST_PAUSE;
+    }
+  }
+
+  /** Gives the lock back; nothing the second time. */
+  release(): void {
+    const handle = this.#handle;
+    this.#handle = null;
+    if (handle != null) {
+      try {
+        closeLock(handle);
+      } catch (e) {
+        // Closed either way.
+      }
+    }
+  }
+}

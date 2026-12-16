@@ -1,0 +1,93 @@
+// velt-cli: `velt yank` and `velt owner`, on the registry of the current package.
+
+import { ArgReader, unknownOption } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+import { currentRegistry } from "../package/current";
+import { status } from "../terminal/style";
+import { RemoteRegistry, VpmError, yank } from "vpm";
+
+export type YankArgs = { name: string; version: string; undo: bool };
+
+export function parseYank(args: string[]): YankArgs throws UsageError {
+  const read = new ArgReader("yank", args);
+  let undo = false;
+  let spec: string | null = null;
+  while (read.next()) {
+    if (read.flag == "--undo") {
+      read.plain();
+      undo = true;
+    } else if (read.flag == "" && spec == null) {
+      spec = read.text;
+    } else {
+      throw read.unexpected();
+    }
+  }
+  if (spec == null) {
+    throw new UsageError("missing package version (e.g. `velt yank json@1.2.0`)");
+  }
+  // A scoped name starts with an `@` of its own.
+  const at = spec.indexOf("@", 1);
+  const name = at < 0 ? "" : spec.slice(0, at as i64);
+  const version = at < 0 ? "" : spec.slice((at as i64) + 1);
+  if (name == "" || version == "") {
+    throw new UsageError(
+      `\`${spec}\` is not \`<package>@<version>\` (e.g. \`velt yank json@1.2.0\`)`,
+    );
+  }
+  return { name, version, undo };
+}
+
+export async function yankCommand(args: YankArgs): Promise<void> throws VpmError {
+  const loc = currentRegistry();
+  await yank(loc, args.name, args.version, !args.undo);
+  status(args.undo ? "Unyanked" : "Yanked", `\`${args.name}\` ${args.version} (${loc.describe()})`);
+}
+
+/** `velt owner`: `user` is null for `list`. */
+export type OwnerArgs = { action: "list" | "add" | "remove"; pkg: string; user: string | null };
+
+export function parseOwner(args: string[]): OwnerArgs throws UsageError {
+  const flag = args.find((a) => a.startsWith("-"));
+  if (flag != null) {
+    throw unknownOption("owner", flag);
+  }
+  const action = args.length > 0 ? args[0] : "";
+  if (action == "list" && args.length == 2) {
+    return { action: "list", pkg: args[1], user: null };
+  }
+  if ((action == "add" || action == "remove") && args.length == 3) {
+    return { action: action == "add" ? "add" : "remove", pkg: args[1], user: args[2] };
+  }
+  throw new UsageError(
+    "usage: velt owner list <pkg|@scope> | velt owner add <pkg|@scope> <user> | velt owner remove <pkg|@scope> <user>",
+  );
+}
+
+export async function ownerCommand(args: OwnerArgs): Promise<void> throws VpmError {
+  const loc = currentRegistry();
+  if (loc.remote == null) {
+    throw new VpmError(
+      `packages have owners only on a registry server; \`${loc.describe()}\` is a local registry (set \`registry\` in package.velt or $VELT_REGISTRY to a URL)`,
+    );
+  }
+  const registry = new RemoteRegistry(loc.remote);
+  const { pkg, user } = args;
+  // `@scope` without `/name` is a scope.
+  const scope = pkg.startsWith("@") && !pkg.includes("/") ? pkg.slice(1) : null;
+  if (user == null) {
+    const owners = scope != null ? await registry.scopeOwners(scope) : await registry.owners(pkg);
+    for (const owner of owners) {
+      console.log(owner);
+    }
+    return;
+  }
+  const add = args.action == "add";
+  const verb = add ? "Added" : "Removed";
+  if (scope != null) {
+    await registry.setScopeOwner(scope, user, add);
+    status(verb, `\`${user}\` as an owner of the scope \`@${scope}\``);
+  } else {
+    await registry.setOwner(pkg, user, add);
+    status(verb, `\`${user}\` as an owner of \`${pkg}\``);
+  }
+}

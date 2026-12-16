@@ -1,0 +1,270 @@
+// vpm (internal): which paths and link targets an archive may hold. A path has to mean the same
+// file on every OS, so what Windows can't hold or would read differently is refused everywhere:
+// `:` (a drive or an alternate stream), `CON` and the other device names, a trailing dot or space
+// (Windows drops them), `\` (a separator there). Paths that differ only by case or Unicode
+// normalisation are one file on macOS and Windows (clash_key.velt).
+
+import { utf8Length } from "velt/encoding";
+import { clashKey, withoutIgnorable } from "./clash_key";
+import { ExtractError } from "./extract_error";
+
+/** The longest path or link target accepted, in bytes. */
+const MAX_PATH: usize = 4096;
+/** The most segments a path may have. */
+const MAX_DEPTH: usize = 128;
+/**
+ * The longest name (one segment) accepted, in bytes: what ext4 and APFS hold, and within NTFS's
+ * 255 UTF-16 units. A longer one would fail only when written.
+ */
+const MAX_NAME: usize = 255;
+
+/** `s` as an error shows it: control and invisible characters escaped. */
+export function shown(s: string): string {
+  let out = "";
+  for (const c of s) {
+    const p = c.codePointAt(0) ?? 0;
+    if (c == "\n") {
+      out += "\\n";
+    } else if (c == "\r") {
+      out += "\\r";
+    } else if (c == "\t") {
+      out += "\\t";
+    } else if (c == "\\") {
+      out += "\\\\";
+    } else if (isControl(c) || withoutIgnorable(c) == "" || (p >= 0x200b && p <= 0x206f)) {
+      out += `\\u{${p.toString(16)}}`;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+/** Whether `c` is a control character (C0, DEL or C1). */
+function isControl(c: string): bool {
+  const p = c.codePointAt(0) ?? 0;
+  return p < 0x20 || (p >= 0x7f && p < 0xa0);
+}
+
+/**
+ * `raw` as a `/`-separated relative path, or `null` for the archive's root (`./`); throws with
+ * the reason it is refused. `.` segments and a trailing `/` (a directory) are dropped.
+ */
+export function cleanPath(raw: string): string | null throws ExtractError {
+  if (utf8Length(raw) > MAX_PATH) {
+    throw new ExtractError(`a path longer than ${MAX_PATH} bytes`);
+  }
+  if (raw.startsWith("/")) {
+    throw new ExtractError("an absolute path");
+  }
+  const body = raw.endsWith("/") ? raw.slice(0, -1) : raw;
+  const segments: string[] = [];
+  if (body != "") {
+    for (const segment of body.split("/")) {
+      if (segment == ".") {
+        continue;
+      }
+      if (segment == "") {
+        throw new ExtractError("an empty path segment (`//`)");
+      }
+      if (segment == "..") {
+        throw new ExtractError("a `..` segment");
+      }
+      checkSegment(segment);
+      segments.push(segment);
+    }
+  }
+  if (segments.length > MAX_DEPTH) {
+    throw new ExtractError(`a path more than ${MAX_DEPTH} directories deep`);
+  }
+  return segments.length == 0 ? null : segments.join("/");
+}
+
+/** Throws unless `name` is a file name every OS holds the same way. */
+function checkSegment(name: string): void throws ExtractError {
+  if (utf8Length(name) > MAX_NAME) {
+    throw new ExtractError(`a name longer than ${MAX_NAME} bytes (no common filesystem holds one)`);
+  }
+  for (const c of name) {
+    if (c == "\0") {
+      throw new ExtractError("a NUL in a name");
+    }
+    if (isControl(c)) {
+      throw new ExtractError(`a control character ('${shown(c)}') in a name`);
+    }
+  }
+  for (const c of name) {
+    if ('\\:<>"|?*'.includes(c)) {
+      const read =
+        c == "\\"
+          ? ", and reads it as a separator"
+          : c == ":" ? ", and reads it as a drive or an alternate stream" : "";
+      throw new ExtractError(`\`${c}\` in a name (Windows can't hold it${read})`);
+    }
+  }
+  if (name.endsWith(".") || name.endsWith(" ")) {
+    throw new ExtractError(
+      "a name ending in a dot or a space (Windows drops them, so it is another file there)",
+    );
+  }
+  const kept = withoutIgnorable(name);
+  if (kept == "" || kept == "." || kept == "..") {
+    throw new ExtractError(
+      "a name that is empty, `.` or `..` once the code points macOS ignores are removed",
+    );
+  }
+  // `.git` as any filesystem might take it: in any case or normalisation, and with the code
+  // points HFS+ ignores removed, as git itself checks a tree's names.
+  if (clashKey(name) == ".git") {
+    throw new ExtractError(
+      "a `.git` directory or file (a git command run in the tree would read it: its config can " +
+        "name commands to run)",
+    );
+  }
+  if (isShortName(name)) {
+    throw new ExtractError(
+      `\`${name}\`, a Windows short (8.3) name, which can be another file's second name there`,
+    );
+  }
+  if (isDeviceName(name)) {
+    throw new ExtractError(
+      `\`${name}\`, a device name on Windows (CON, NUL, COM1, …, with any extension)`,
+    );
+  }
+}
+
+/** How many characters (not UTF-16 units) `s` has, counting at most `limit + 1`. */
+function charsUpTo(s: string, limit: i32): i32 {
+  let n: i32 = 0;
+  for (const _ of s) {
+    n++;
+    if (n > limit) {
+      break;
+    }
+  }
+  return n;
+}
+
+/**
+ * A name in the form Windows gives long names as their second, short name: up to six characters
+ * (which may hold `~` themselves), `~`, digits, and an extension of up to three (`PROGRA~1`,
+ * `ABCDEF~1.TXT`).
+ */
+function isShortName(name: string): bool {
+  const dot = name.indexOf(".");
+  const base = dot < 0 ? name : name.slice(0, dot);
+  const extension = dot < 0 ? "" : name.slice(dot + 1);
+  const tilde = base.lastIndexOf("~");
+  if (tilde < 0) {
+    return false;
+  }
+  const stem = charsUpTo(base.slice(0, tilde), 6);
+  const digits = base.slice(tilde + 1);
+  if (stem < 1 || stem > 6 || digits == "") {
+    return false;
+  }
+  for (const c of digits) {
+    if (c < "0" || c > "9") {
+      return false;
+    }
+  }
+  return charsUpTo(extension, 3) <= 3 && !extension.includes(".");
+}
+
+/** Windows' reserved device names, alone or before an extension, in any case. */
+function isDeviceName(name: string): bool {
+  const dot = name.indexOf(".");
+  let stem = dot < 0 ? name : name.slice(0, dot);
+  while (stem.endsWith(" ")) {
+    stem = stem.slice(0, -1);
+  }
+  const lower = stem.toLowerCase();
+  if (["con", "prn", "aux", "nul", "conin$", "conout$", "clock$"].includes(lower)) {
+    return true;
+  }
+  const digit = lower.slice(3);
+  return (
+    (lower.startsWith("com") || lower.startsWith("lpt")) &&
+    digit.length == 1 &&
+    "0123456789¹²³".includes(digit)
+  );
+}
+
+/**
+ * Throws unless `target` is a link target that can stay inside the tree: relative, with no NUL,
+ * backslash or drive. Where it leads is checked once every link is known (tree.velt).
+ */
+export function checkLinkTarget(target: string): void throws ExtractError {
+  if (target == "") {
+    throw new ExtractError("a link with an empty target");
+  }
+  if (utf8Length(target) > MAX_PATH) {
+    throw new ExtractError("a link target longer than 4096 bytes");
+  }
+  if (target.startsWith("/")) {
+    throw new ExtractError("a link to an absolute path");
+  }
+  for (const c of target) {
+    if (isControl(c)) {
+      throw new ExtractError("a NUL or another control character in a link target");
+    }
+  }
+  if (target.includes("\\") || target.includes(":")) {
+    throw new ExtractError("a `\\` or `:` in a link target (a Windows path or drive)");
+  }
+}
+
+const HEAD: i32 = 1;
+const OBJECTS: i32 = 2;
+const REFS: i32 = 4;
+const COMMONDIR: i32 = 8;
+
+/** The bit of a name git looks for in a repository, or 0. */
+function repositoryBit(name: string): i32 {
+  switch (clashKey(name)) {
+    case "head":
+      return HEAD;
+    case "objects":
+      return OBJECTS;
+    case "refs":
+      return REFS;
+    case "commondir":
+      return COMMONDIR;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Throws if a directory among `paths` (or the archive's root) would be a git repository by its
+ * contents, whatever its name: git takes a directory holding `HEAD` with `objects` and `refs`, or
+ * `HEAD` with `commondir`, for one, and a `git` command run there runs what its `config` says
+ * (`core.fsmonitor`). Names compare by `clashKey`.
+ */
+export function checkNoRepository(paths: string[]): void throws ExtractError {
+  const found = new Map<string, i32>();
+  const spelled = new Map<string, string>();
+  for (const path of paths) {
+    const slash = path.lastIndexOf("/");
+    const bit = repositoryBit(path.slice(slash + 1));
+    if (bit == 0) {
+      continue;
+    }
+    const dir = slash < 0 ? "" : path.slice(0, slash);
+    const key = clashKey(dir);
+    const bits = (found.get(key) ?? 0) | bit;
+    found.set(key, bits);
+    if (!spelled.has(key)) {
+      spelled.set(key, dir);
+    }
+    const whole = OBJECTS | REFS;
+    if ((bits & HEAD) != 0 && ((bits & whole) == whole || (bits & COMMONDIR) != 0)) {
+      const first = spelled.get(key) ?? dir;
+      const at = first == "" ? "the archive's root" : `\`${shown(first)}\``;
+      throw new ExtractError(
+        `${at} holds \`HEAD\` with \`objects\` and \`refs\` (or \`commondir\`): git would take ` +
+          "it for a repository and run what its `config` says",
+      );
+    }
+  }
+}

@@ -1,0 +1,16 @@
+// vpm (internal): an entry of a zip's central directory.
+
+/** One central directory entry. */
+export struct Central {
+  flags: i64;
+  method: i64;
+  crc: i64;
+  packed: i64;
+  size: i64;
+  name: u8[];
+  offset: i64;
+  /** The Unix file type in the external attributes, or -1 when no Unix tool wrote them. */
+  unixType: i64;
+  /** Where the next entry starts. */
+  next: i64;
+}

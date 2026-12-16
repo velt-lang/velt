@@ -62,23 +62,6 @@ pub struct CBuildRequest<'a> {
     pub velt_h: Option<&'a Path>,
 }
 
-/// Every `sources` library of `manifest` is in the bundle `meta` describes: a package's manifest
-/// and its bundle come from one publish, but neither is taken on trust at link time.
-pub fn check_has_libraries(
-    manifest: &Manifest,
-    meta: &NativeMeta,
-    what: &str,
-) -> Result<(), String> {
-    for (lib, _) in manifest.c_source_libraries() {
-        if !meta.c.contains_key(lib) {
-            return Err(format!(
-                "{what}: the bundle has no C library `{lib}`, which package.velt builds from `sources`"
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
 /// a time checks and writes it.
 pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
