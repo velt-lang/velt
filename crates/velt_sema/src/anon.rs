@@ -773,9 +773,8 @@ pub(crate) fn shape_field(f: &FieldInfo) -> ShapeField {
 /// object type or struct, so that an absent key and one holding `undefined` stay apart, as in
 /// JavaScript (`"a" in o`, printing, spread; issue #930). That includes `a?: any` (and
 /// `unknown`), whose absent value is the dynamic `undefined` with the flag clear (#1319). A
-/// class's optional field is an own property holding `undefined` until set; one the class only
-/// declares (`FieldInfo::declared_only`) has the flag too: absent until the program assigns it,
-/// `undefined` or not.
+/// class's optional field is an own property holding `undefined` until set; one it only declares
+/// (`FieldInfo::declared_only`) has the flag: absent until assigned, `undefined` or not.
 pub(crate) fn has_presence(ty: &crate::types::Types, kind: AdtKind, f: &FieldInfo) -> bool {
     f.optional
         && (kind != AdtKind::Class || f.declared_only)
