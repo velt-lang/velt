@@ -36,7 +36,19 @@ function boxKind(x) {
   return "null";
 }
 
+function isKindTagged(v) {
+  return typeof v === "object" && v !== null && typeof v.kind === "string";
+}
+
+function describe(x) {
+  if (!isKindTagged(x)) {
+    return x === null ? "null" : "N " + x.n;
+  }
+  return "K " + x.kind;
+}
+
 function main() {
+  console.log(describe({ kind: "k" }), describe({ kind: 1, n: 2 }), describe(null));
   const a = { kind: "A", a: 1 };
   const b = { kind: "k", b: 2 };
   console.log(kindOf(a), kindOf(b), kindOf(null));

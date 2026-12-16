@@ -42,7 +42,24 @@ function boxKind(x: Box | A | null): string {
   return "null";
 }
 
+// Members the predicate type covers and one it doesn't: the `false` branch is the uncovered
+// member or `null`, the `true` branch an object.
+type K = { kind: string };
+type N = { kind: number; n: number };
+
+function isKindTagged(v: unknown): v is Tagged {
+  return typeof v === "object" && v !== null && typeof (v as any).kind === "string";
+}
+
+function describe(x: K | N | null): string {
+  if (!isKindTagged(x)) {
+    return x === null ? "null" : "N " + x.n;
+  }
+  return "K " + x.kind;
+}
+
 function main() {
+  console.log(describe({ kind: "k" }), describe({ kind: 1, n: 2 }), describe(null));
   const a: A = { kind: "A", a: 1 };
   const b: B = { kind: "k", b: 2 };
   console.log(kindOf(a), kindOf(b), kindOf(null));
