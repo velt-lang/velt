@@ -257,9 +257,10 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: "false"
-      - name: build velt
+      # `velt build` links the support archive from beside `velt` (velt_link `find_runtime_lib`).
+      - name: build velt and its support archive
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        run: cargo build -p veltc --bin velt
+        run: cargo build -p veltc -p velt_support
       - name: tests/stress/run.sh
         if: runner.os != 'Windows'
         shell: bash

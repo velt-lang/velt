@@ -9,12 +9,15 @@ the checking allocator (`VELT_DEBUG_ALLOC=1`, debug builds) and the leak count
 - it exits non-zero, or a check fails (`FAIL <program>: …`, exit 1);
 - it does not end with its `ok <program>` line;
 - it prints a `velt debug-alloc:` report (use after free, a damaged block);
-- the leak count does not balance (`blocks A + alloc S == freed F + free T`);
+- the leak count does not balance (`blocks A + alloc S == freed F + free T`). There is no leak
+  verdict after a caught panic where its frames have no cleanup pads (Windows): std prints
+  `rc stats: std caught a panic`, and std's test runner skips the verdict too;
 - it does not end within `STRESS_RUN_LIMIT` seconds (a hang, a lost wake-up).
 
 | Program | What it loads |
 |---|---|
-| `tasks.velt` | spawned tasks on every worker; `Promise.all` / `allSettled` / `any` / `race` with members that throw; `catchPanic`; cancellation through `AbortSignal` and `taskScope`; abandoned promises; deep await chains |
+| `tasks.velt` | spawned tasks on every worker; `Promise.all` / `allSettled` / `any` / `race` with members that throw; cancellation through `AbortSignal` and `taskScope`; abandoned promises; deep await chains |
+| `panics.velt` | `catchPanic`, also nested, around tasks on every worker that panic after a yield |
 | `sync.velt` | channels between workers (also closed while senders wait), `Mutex`, `RwLock` and `Atomic` under contention |
 | `timers.velt` | thousands of `setTimeout` / `setInterval` cleared at random, intervals clearing themselves, timers set from timer callbacks, sleeps racing |
 | `tcp.velt` | an echo server under storms of clients: payloads in random pieces, half-closed clients, clients that abort mid-request or leave at once |

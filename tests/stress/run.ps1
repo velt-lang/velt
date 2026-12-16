@@ -24,7 +24,8 @@ if (-not $velt) {
   $velt = Join-Path $root "target/debug/velt.exe"
   if (-not (Test-Path $velt)) {
     Push-Location $root
-    cargo build -q -p veltc --bin velt
+    # `velt build` links the support archive next to it (velt_link `find_runtime_lib`).
+    cargo build -q -p veltc -p velt_support
     if ($LASTEXITCODE -ne 0) { exit 1 }
     Pop-Location
   }
@@ -58,9 +59,12 @@ foreach ($mode in $modes) {
   }
 }
 
-# The leak verdict of `VELT_RC_STATS=1`'s line (`blocks A + alloc S == freed F + free T`).
+# The leak verdict of `VELT_RC_STATS=1`'s line (`blocks A + alloc S == freed F + free T`). None
+# after a caught panic: on Windows its frames have no cleanup pads, and std says so with
+# `rc stats: std caught a panic`, as std's test runner skips it (std/test/plan.velt).
 function Test-Balanced([string]$errFile) {
-  $line = Select-String -Path $errFile -Pattern "^rc stats: " | Select-Object -Last 1
+  if (Select-String -Path $errFile -Pattern "^rc stats: std caught a panic$" -Quiet) { return $true }
+  $line = Select-String -Path $errFile -Pattern "^rc stats: retain=" | Select-Object -Last 1
   if (-not $line) { return $false }
   $m = [regex]::Match($line.Line, "alloc=(\d+) free=(\d+) blocks=(\d+)/(\d+)")
   if (-not $m.Success) { return $false }

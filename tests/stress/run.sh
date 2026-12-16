@@ -29,7 +29,8 @@ velt="${VELT:-}"
 if [ -z "$velt" ]; then
   velt="$root/target/debug/velt"
   if [ ! -x "$velt" ]; then
-    (cd "$root" && cargo build -q -p veltc --bin velt) || exit 1
+    # `velt build` links the support archive next to it (velt_link `find_runtime_lib`).
+    (cd "$root" && cargo build -q -p veltc -p velt_support) || exit 1
   fi
 fi
 export VELT_STD="${VELT_STD:-$root/std}"
@@ -64,10 +65,13 @@ for mode in $modes; do
 done
 
 # The leak verdict of `VELT_RC_STATS=1`'s line: blocks and heap strings allocated, all freed
-# (`blocks A + alloc S == freed F + free T`, as the goldens' runner reads it).
+# (`blocks A + alloc S == freed F + free T`, as the goldens' runner reads it). None after a
+# caught panic where its frames have no cleanup pads (Windows), which std reports with
+# `rc stats: std caught a panic`, as std's test runner skips it (std/test/plan.velt).
 balanced() {
   local line a f s t
-  line="$(grep -E '^rc stats: ' "$1" | tail -n 1)"
+  grep -qx 'rc stats: std caught a panic' "$1" && return 0
+  line="$(grep -E '^rc stats: retain=' "$1" | tail -n 1)"
   [ -n "$line" ] || return 1
   a="$(sed -E 's/.*blocks=([0-9]+)\/([0-9]+).*/\1/' <<<"$line")"
   f="$(sed -E 's/.*blocks=([0-9]+)\/([0-9]+).*/\2/' <<<"$line")"
