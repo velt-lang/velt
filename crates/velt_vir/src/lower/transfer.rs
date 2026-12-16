@@ -121,10 +121,12 @@ impl Cx<'_> {
         parts.into_iter().any(|p| self.reaches_fn_in(p, seen))
     }
 
-    /// The field types of what a reference of class type `t` may hold: its own fields and those
-    /// of every class of the program that extends it (#4154: a walk that took any class with a
-    /// subclass for one reaching a function followed a cycle back through it). `None` when a
-    /// subclass is generic: its fields depend on type arguments `t` doesn't give.
+    /// What a reference of class type `t` may hold, as the parts the walks' questions follow: its
+    /// own fields, and each class of the program that extends it, as a type, so that what is asked
+    /// of a class itself is asked of each subclass too (its own `clone()`, a resource without one)
+    /// and its fields are followed in turn (#4154: a walk that took any class with a subclass for
+    /// one reaching a function followed a cycle back through it). `None` when a subclass is
+    /// generic: its fields depend on type arguments `t` doesn't give.
     fn class_family_fields(&mut self, t: TyId) -> Option<Vec<TyId>> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return Some(self.part_types(t));
@@ -140,8 +142,7 @@ impl Cx<'_> {
             if a.generics != 0 {
                 return None;
             }
-            let st = self.intern(TyKind::Adt(s, vec![]));
-            parts.extend(self.adt_field_tys(st));
+            parts.push(self.intern(TyKind::Adt(s, vec![])));
         }
         Some(parts)
     }
