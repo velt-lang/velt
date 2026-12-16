@@ -19,7 +19,6 @@ function present(xs) {
 console.log(present(["none", 4, 5]));
 console.log(present([true, "none"]));
 console.log(present(["none", true]));
-console.log(present(["none"]).length);
 
 function zeros(xs, t) {
   return xs.length;

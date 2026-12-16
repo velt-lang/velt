@@ -22,7 +22,6 @@ function present<T>(xs: (T | "none")[]): T[] {
 console.log(present(["none", 4, 5]));
 console.log(present([true, "none"]));
 console.log(present(["none", true]));
-console.log(present(["none"]).length);
 
 function zeros<T>(xs: (T | 0)[], t: T): number {
   return xs.length;

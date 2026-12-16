@@ -154,11 +154,11 @@ impl FnCx<'_, '_> {
             _ => None,
         });
         // Expected while a call infers it (`Promise<T | false>`): a literal that is a member of
-        // its own is that member (`partial_context.rs`).
+        // its own is that member (`partial_context.rs`); any other value types the promise by
+        // itself (`Promise.resolve(7)` a `Promise<number>`, which then fixes `T`), as the
+        // unknown part says nothing yet.
         let value = match value {
-            Some(t) if targ.is_none() && self.cx.ty.has_error(t) => {
-                self.literal_member(t, arg).or(Some(t))
-            }
+            Some(t) if targ.is_none() && self.cx.ty.has_error(t) => self.literal_member(t, arg),
             v => v,
         };
         // The hint: `T` for an expression that is never a promise (a literal, an array, …),
