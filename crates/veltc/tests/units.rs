@@ -581,6 +581,32 @@ function main() {
     assert_eq!(errors, error_lines(&check_files(Some("2"), &files)));
 }
 
+/// Whether an integer a std method returns is a `number` in the program (the JS API's integers,
+/// velt_sema `js_api.rs`) follows the program's own load, as in a whole-program check: a check by
+/// units holds every global of std, also `BigInt`'s, which a program importing velt/math's
+/// `BigInt` doesn't load, so its `toI64()` and `compareTo` stay `i64` there too.
+#[test]
+fn std_integer_results_are_numbers_as_the_program_s_own_load_says() {
+    let src = "import { BigInt } from \"velt/math\";\nconst a = new BigInt(5);\n\
+               const s: string = a.toI64();\nconst t: string = a.compareTo(a);\n";
+    let found = |o: &std::process::Output| {
+        (String::from_utf8_lossy(&o.stderr).lines())
+            .filter(|l| l.contains("found"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let whole = found(&check_in(None, src));
+    assert_eq!(whole.len(), 2, "{whole:?}");
+    assert!(whole.iter().all(|l| l.ends_with("found i64")), "{whole:?}");
+    for mode in ["1", "2"] {
+        assert_eq!(
+            found(&check_in(Some(mode), src)),
+            whole,
+            "VELT_UNITS={mode}"
+        );
+    }
+}
+
 /// The error lines of a check's output.
 fn error_lines(o: &std::process::Output) -> Vec<String> {
     (String::from_utf8_lossy(&o.stderr).lines())
