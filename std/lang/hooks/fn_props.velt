@@ -21,6 +21,7 @@ import {
   F_PLAIN,
   F_WRITABLE,
   findItem,
+  hiddenCount,
   idsField,
   itemAt,
   itemCount,
@@ -153,13 +154,9 @@ export function fnPropSet(env: u64, key: string, value: any): i64 {
   }
   const item = itemAt(e, i as usize);
   const flags = itemFlags(item);
-  if ((flags & F_ACCESSOR) !== 0) {
+  if ((flags & (F_ACCESSOR | F_WRITABLE)) !== F_WRITABLE) {
     unlock();
-    return SET_GETTER_ONLY;
-  }
-  if ((flags & F_WRITABLE) === 0) {
-    unlock();
-    return SET_READ_ONLY;
+    return (flags & F_ACCESSOR) !== 0 ? SET_GETTER_ONLY : SET_READ_ONLY;
   }
   const _old = swapValue(item, value);
   unlock();
@@ -243,7 +240,7 @@ function define(env: u64, key: string, d: FnPropDefine): i64 {
     // A property changing kind keeps `enumerable` and `configurable`; `writable` starts `false`.
     flags = accessor ? (flags & ~F_WRITABLE) | F_ACCESSOR : flags & ~(F_ACCESSOR | F_WRITABLE);
   }
-  setItemFlags(item, definedFlags(flags, d));
+  setItemFlags(e, item, definedFlags(flags, d));
   if (!(accessor || d.has(GIVEN_VALUE))) {
     unlock();
     return SET_OK;
@@ -301,17 +298,9 @@ export function fnPropLen(env: u64): u64 {
   }
   lock();
   const e = entryOf(env as usize);
-  let n: u64 = 0;
-  if (e !== 0) {
-    const count = itemCount(e);
-    for (let i: usize = 0; i < count; i++) {
-      if ((itemFlags(itemAt(e, i)) & F_ENUMERABLE) !== 0) {
-        n++;
-      }
-    }
-  }
+  const n = e === 0 ? 0 : itemCount(e) - hiddenCount(e);
   unlock();
-  return n;
+  return n as u64;
 }
 
 /**
@@ -321,7 +310,9 @@ export function fnPropLen(env: u64): u64 {
 export function fnPropKey(env: u64, i: u64): string {
   lock();
   const e = entryOf(env as usize);
-  const name = itemName(itemAt(e, enumerableAt(e, i) as usize));
+  // While every property is enumerable, the `i`th is the `i`th item.
+  const at = hiddenCount(e) === 0 ? i as usize : enumerableAt(e, i) as usize;
+  const name = itemName(itemAt(e, at));
   unlock();
   return name;
 }

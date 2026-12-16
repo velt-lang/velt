@@ -49,13 +49,17 @@ export function idsField(): usize {
   return atomicAddress(IDS);
 }
 
-/** An entry: the environment's own drop and transfer entries (words), then its item vector. */
+/**
+ * An entry: the environment's own drop and transfer entries (words), then its item vector, then
+ * how many of its items are not enumerable (while none is, the keys are the items, in order).
+ */
 export const E_DROP: usize = 0;
 export const E_TRANSFER: usize = 8;
 const E_LEN: usize = 16;
 const E_CAP: usize = 24;
 const E_ITEMS: usize = 32;
-const ENTRY: usize = 40;
+const E_HIDDEN: usize = 40;
+const ENTRY: usize = 48;
 
 /**
  * Takes the table's lock. It is held for a lookup or a change of one entry, so a thread that
@@ -126,8 +130,22 @@ export function itemAt(e: usize, i: usize): usize {
   return ld(ld(e + E_ITEMS) + i * 8);
 }
 
+/** How many items of entry `e` are not enumerable. */
+@inline("always")
+export function hiddenCount(e: usize): usize {
+  return ld(e + E_HIDDEN);
+}
+
+/** Entry `e`'s count of items that are not enumerable, changed by `by` (1 or -1). */
+function countHidden(e: usize, flags: u64, by: i64): void {
+  if ((flags & F_ENUMERABLE) === 0) {
+    st(e + E_HIDDEN, ((ld(e + E_HIDDEN) as i64) + by) as usize);
+  }
+}
+
 /** Appends item `item` to entry `e`. */
 export function pushItem(e: usize, item: usize): void {
+  countHidden(e, itemFlags(item), 1);
   const n = ld(e + E_LEN);
   if (n === ld(e + E_CAP)) {
     const cap = n === 0 ? 4 : n * 2;
@@ -153,6 +171,7 @@ export function removeItem(e: usize, i: usize): usize {
     st(items + k * 8, ld(items + (k + 1) * 8));
   }
   st(e + E_LEN, n);
+  countHidden(e, itemFlags(item), -1);
   return item;
 }
 
@@ -206,8 +225,10 @@ export function itemFlags(item: usize): u64 {
   return ld64(item + flagsAt());
 }
 
-/** Item `item`'s attributes set to `flags`. */
-export function setItemFlags(item: usize, flags: u64): void {
+/** The attributes of item `item` of entry `e` set to `flags`. */
+export function setItemFlags(e: usize, item: usize, flags: u64): void {
+  countHidden(e, itemFlags(item), -1);
+  countHidden(e, flags, 1);
   st64(item + flagsAt(), flags);
 }
 
