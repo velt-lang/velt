@@ -1,0 +1,14 @@
+// velt-launcher: the launcher's own version.
+
+import { Version } from "registry-core";
+import { VpmError } from "vpm";
+import { pkg } from "../package";
+
+/** This launcher's version, which is its release's. */
+export function ownVersion(): Version throws VpmError {
+  try {
+    return Version.parse(pkg.version);
+  } catch (e) {
+    throw new VpmError(`ICE: the launcher's version: ${(e as Error).message}`);
+  }
+}

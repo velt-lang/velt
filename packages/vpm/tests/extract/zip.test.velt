@@ -1,0 +1,192 @@
+// The zip reader: the central directory against local headers, overlaps, entry types, damage.
+
+import { describe, expect, it } from "velt/test";
+import { Limits } from "../../src/extract/limits";
+import {
+  assemble,
+  b,
+  join2,
+  le,
+  loose,
+  nodes,
+  patched,
+  refused,
+  ZipEntry,
+  zeros,
+  zip,
+  zipParts,
+} from "./_archives";
+
+/** Where `n` (4 little-endian bytes) first is in `bytes`. */
+function find(bytes: u8[], n: i64): usize {
+  const want = le(n, 4);
+  for (let i: usize = 0; i + 4 <= bytes.length; i++) {
+    if (want.every((x, k) => bytes[i + (k as usize)] == x)) {
+      return i;
+    }
+  }
+  throw new Error("not found");
+}
+
+const CENTRAL: i64 = 0x0201_4b50;
+const LOCAL: i64 = 0x0403_4b50;
+const DESCRIPTOR: i64 = 0x0807_4b50;
+const END: i64 = 0x0605_4b50;
+
+/** `bytes` with the one at `at` xor `mask`. */
+function flipped(bytes: u8[], at: usize, mask: u8): u8[] {
+  const out = [...bytes];
+  out[at] = out[at] ^ mask;
+  return out;
+}
+
+function stored(name: string, data: u8[]): ZipEntry {
+  const e = new ZipEntry(name, data);
+  e.method = 0;
+  return e;
+}
+
+describe("zip", () => {
+  for (const descriptor of [false, true]) {
+    it(`reads stored and deflated entries (data descriptors: ${descriptor})`, () => {
+      const entries = [
+        stored("dir/s.txt", b("stored bytes")),
+        new ZipEntry("dir/d.txt", b("deflated ".repeat(100))),
+        new ZipEntry("empty/"),
+      ];
+      expect(nodes(zip(entries, descriptor))).toEqual([
+        "dir/",
+        `dir/d.txt=${"deflated ".repeat(100)}`,
+        "dir/s.txt=stored bytes",
+        "empty/",
+      ]);
+    });
+  }
+
+  it("reads an empty zip as an empty tree", () => {
+    expect(nodes(zip([]))).toEqual([]);
+  });
+
+  it("refuses a local header that disagrees", () => {
+    const good = zip([new ZipEntry("a.txt", b("hello"))]);
+    refused(patched(good, 30, b("b")), "disagrees with the central directory (name)");
+    refused(patched(good, 8, [0]), "(compression method)");
+    refused(patched(good, 6, [2]), "(flags)");
+    refused(flipped(good, 22, 1), "(CRC or sizes)");
+    refused(patched(good, 0, b("PK\x05\x06")), "its local header is missing");
+    const described = zip([new ZipEntry("a.txt", b("hello"))], true);
+    const at = find(described, DESCRIPTOR);
+    refused(flipped(described, at + 8, 1), "its data descriptor disagrees");
+  });
+
+  it("refuses entries that share data, before decompressing any", () => {
+    // `b`'s local header and data sit inside `a`'s stored data: each is valid alone. `b`'s data
+    // is damaged, which nothing finds out.
+    const inner = zipParts([new ZipEntry("b", b("payload"))]);
+    const outer = zipParts([stored("a", flipped(inner.local, 14, 1))]);
+    const moved = flipped(patched(inner.central, 42, le(31, 4)), 16, 1);
+    refused(assemble(outer.local, moved.concat(outer.central), 2), "entries of the zip share data");
+    expect(nodes(assemble(outer.local, outer.central, 1)).length).toBe(1);
+  });
+
+  it("accounts for every byte", () => {
+    const p = zipParts([new ZipEntry("a", b("x"))]);
+    const gap = b("PK\x03\x04hidden").concat(p.local);
+    const moved = patched(p.central, 42, le(10, 4));
+    refused(assemble(gap, moved, 1), "10 bytes before or between its entries");
+    const tail = p.local.concat(b("junk"));
+    refused(assemble(tail, p.central, 1), "4 bytes between its last entry and its central");
+    const extra = p.central.concat(b("junk"));
+    refused(assemble(p.local, extra, 1), "data after its last entry");
+  });
+
+  it("refuses encrypted, zip64 and unknown entries", () => {
+    for (const flags of [1, 64, 8192]) {
+      const e = new ZipEntry("a", b("x"));
+      e.flags = flags as i64;
+      refused(zip([e]), "an encrypted entry");
+    }
+    const lzma = new ZipEntry("a", b("x"));
+    lzma.method = 14;
+    refused(zip([lzma]), "compression method 14");
+    const p = zipParts([new ZipEntry("a", b("x"))]);
+    const good = assemble(p.local, p.central, 1);
+    const end = find(good, END) as i64;
+    const locator = le(0x0706_4b50, 4).concat(zeros(16));
+    refused(join2([good.slice(0, end), locator, good.slice(end)]), "a zip64 archive");
+    const extra = patched(p.central, 30, le(4, 2)).concat([1, 0, 0, 0]);
+    refused(assemble(p.local, extra, 1), "a zip64 entry");
+  });
+
+  const types: [i64, string][] = [
+    [0o010644, "a FIFO"],
+    [0o020644, "a device file"],
+    [0o060644, "a device file"],
+    [0o140644, "a socket"],
+    [0o040755, "a directory whose name doesn't end in `/`"],
+  ];
+  for (const [mode, why] of types) {
+    it(`refuses a Unix entry of mode ${mode.toString(8)}`, () => {
+      const e = new ZipEntry("x");
+      e.mode = mode;
+      refused(zip([e]), why);
+    });
+  }
+
+  it("ignores other modes, and refuses a directory with data", () => {
+    const run = new ZipEntry("run.sh", b("#!/bin/sh"));
+    run.mode = 0o100755;
+    expect(nodes(zip([run]))).toEqual(["run.sh=#!/bin/sh"]);
+    refused(zip([new ZipEntry("d/", b("data"))]), "a directory with data");
+  });
+
+  it("refuses damaged zips", () => {
+    const good = zip([new ZipEntry("a.txt", b("hello ".repeat(50)))]);
+    const n = good.length as i64;
+    refused(good.slice(0, n - 5), "no end of central directory record");
+    refused(b("PK\x03\x04stub").concat(good), "data prepended or inserted");
+    refused(patched(good, (n - 2) as usize, [9]), "no end of central directory record");
+    refused(flipped(good, 35, 0xff), "`a.txt`: its ");
+    const p = zipParts([new ZipEntry("a", b("x"))]);
+    refused(assemble(p.local, patched(p.central, 28, [10]), 1), "runs past its end");
+    const crc = assemble(flipped(p.local, 14, 1), flipped(p.central, 16, 1), 1);
+    refused(crc, "its CRC is wrong");
+  });
+
+  it("refuses data larger or smaller than its recorded size", () => {
+    const p = zipParts([new ZipEntry("a", b("hello"))]);
+    const sized = (size: i64): u8[] => assemble(
+      patched(p.local, 22, le(size, 4)),
+      patched(p.central, 24, le(size, 4)),
+      1,
+    );
+    refused(sized(4), "its data is larger than its recorded size");
+    refused(sized(6), "its data is smaller than its recorded size");
+  });
+
+  it("refuses names whose encoding is ambiguous", () => {
+    const named = (name: u8[], flags: i64): u8[] => {
+      const e = new ZipEntry("");
+      e.name = name;
+      e.flags = flags;
+      return zip([e]);
+    };
+    const cp437: u8[] = [0x6e, 0x82, 0x65];
+    refused(named(cp437, 0), "not flagged UTF-8");
+    refused(named(cp437, 2048), "not flagged UTF-8");
+    refused(named(b("na\u{ef}ve"), 0), "not flagged UTF-8");
+    expect(nodes(named(b("na\u{ef}ve"), 2048))).toEqual(["na\u{ef}ve="]);
+    refused(named(b("a\0b"), 0), "a NUL in a name");
+  });
+
+  it("caps sizes, before decompressing, and entries and ratio", () => {
+    const x = zeros(3 << 20);
+    const two = zip([new ZipEntry("a", x), new ZipEntry("b", x)]);
+    // Damaged data, and still it's the declared size that refuses it.
+    refused(flipped(two, 40, 0xff), "more than 4 MiB", loose(10));
+    const many = Array.from({ length: 11 }, (_: undefined, i) => new ZipEntry(`f${i}`));
+    refused(zip(many), "more than 10 entries", loose(10));
+    const small = new Limits(4 << 20, 10, 200, 1 << 20);
+    refused(zip([new ZipEntry("z", x)]), "times its size", small);
+  });
+});

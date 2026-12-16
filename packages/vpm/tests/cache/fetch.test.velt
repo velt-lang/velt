@@ -1,0 +1,190 @@
+// Packages and their prebuilt libraries fetched into the cache, from a directory and from a server:
+// nothing is there that doesn't hash to the checksum asked for.
+
+import { ArchiveEntry, contentChecksum, packArchive, Version } from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { existsSync, readDirSync, readFileSync, renameSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { fetchNative, fetchPackage } from "../../src/cache/fetch";
+import { packageChecksum } from "../../src/cache/contents";
+import { placeFiles } from "../../src/files/place";
+import { Locations } from "../../src/registry/locations";
+import { publish } from "../../src/registry/publish";
+import { bundle, LINUX } from "../native/_bundles";
+import { tempDir } from "../extract/_archives";
+import { fails, makePackage, plainEnv, put } from "../registry/_packages";
+import { RegistryServer } from "../registry/_server";
+
+const ONE: Version = Version.parse("1.0.0");
+
+/** The names in the cache of `loc`, without staging directories, which none may leave behind. */
+function cached(loc: Locations): string[] {
+  return existsSync(loc.cache) ? readDirSync(loc.cache) : [];
+}
+
+describe("fetching from a directory", () => {
+  it("copies, verifies and repairs", async () => {
+    const loc = new Locations(tempDir());
+    const { checksum } = await publish(makePackage("p", "1.0.0"), loc);
+    const dir = await fetchPackage(loc, "p", ONE, checksum);
+    expect(dir).toBe(join(loc.cache, "p-1.0.0"));
+    const file = join(dir, "src/lib.velt");
+    const text = readFileSync(file);
+    writeFileSync(file, "tampered");
+    await fetchPackage(loc, "p", ONE, checksum);
+    expect(readFileSync(file)).toBe(text);
+    // A file added beside the package's own is gone too.
+    put(dir, "src/extra.velt", "");
+    await fetchPackage(loc, "p", ONE, checksum);
+    expect(existsSync(join(dir, "src/extra.velt"))).toBe(false);
+    expect(
+      await fails(async () => await fetchPackage(loc, "p", Version.parse("9.0.0"), "x")),
+    ).toContain("`p` 9.0.0: it is missing from the registry");
+    expect(cached(loc)).toEqual(["p-1.0.0"]);
+  });
+
+  it("puts nothing in the cache that has another checksum", async () => {
+    const loc = new Locations(tempDir());
+    const { checksum } = await publish(makePackage("p", "1.0.0"), loc);
+    writeFileSync(join(loc.registry, "p/1.0.0/src/lib.velt"), "evil");
+    const message = await fails(async () => await fetchPackage(loc, "p", ONE, checksum));
+    expect(message).toContain(
+      `checksum mismatch for \`p\` 1.0.0: expected ${checksum}, registry contents hash to sha256:`,
+    );
+    expect(cached(loc)).toEqual([]);
+  });
+
+  it("takes a prebuilt library only with its checksum", async () => {
+    const loc = new Locations(tempDir());
+    const files = bundle(LINUX, "v1");
+    const sum = contentChecksum(files);
+    expect(await fails(async () => await fetchNative(loc, "db", ONE, LINUX, sum))).toContain(
+      `the ${LINUX} native library of \`db\` 1.0.0 is missing from the registry`,
+    );
+    const published = loc.registryNative("db", ONE, LINUX);
+    placeFiles(files, published);
+    const library = "shared/libvelt_c_db__db.so";
+    writeFileSync(join(published, library), "evil");
+    expect(await fails(async () => await fetchNative(loc, "db", ONE, LINUX, sum))).toContain(
+      `checksum mismatch for the ${LINUX} native library of \`db\` 1.0.0: expected ${sum}`,
+    );
+    expect(existsSync(loc.cachedNative("db", ONE, LINUX))).toBe(false);
+    writeFileSync(join(published, library), "v1");
+    const dir = await fetchNative(loc, "db", ONE, LINUX, sum);
+    expect(readFileSync(join(dir, library))).toBe("v1");
+  });
+
+  it("never leaves the cache for a name that leads out of it", async () => {
+    const loc = new Locations(tempDir());
+    expect(await fails(async () => await fetchPackage(loc, "../p", ONE, "x"))).toBe(
+      "`../p` is not a valid package name",
+    );
+    expect(await fails(async () => await fetchNative(loc, "../p", ONE, LINUX, "x"))).toBe(
+      "`../p` is not a valid package name",
+    );
+  });
+
+  it("says why a version with an old manifest can't be used", async () => {
+    const loc = new Locations(tempDir());
+    const { checksum } = await publish(makePackage("p", "1.0.0"), loc);
+    const published = join(loc.registry, "p/1.0.0");
+    renameSync(join(published, "package.velt"), join(published, "velt.toml"));
+    const toml = await fails(async () => await fetchPackage(loc, "p", ONE, checksum));
+    expect(toml.startsWith("`p` 1.0.0: ")).toBe(true);
+    expect(toml).toContain("`velt.toml`");
+    expect(toml).toContain("must publish a new version");
+  });
+});
+
+describe("fetching from a server", () => {
+  it("downloads and verifies a package", async () => {
+    plainEnv();
+    const server = await RegistryServer.start();
+    const loc = Locations.fromValues(tempDir(), server.url);
+    setEnv("VELT_HOME", tempDir());
+    const { checksum } = await publish(makePackage("p", "1.0.0"), loc);
+    server.log = [];
+    const dir = await fetchPackage(loc, "p", ONE, checksum);
+    expect(packageChecksum(dir)).toBe(checksum);
+    await fetchPackage(loc, "p", ONE, checksum);
+    // The second time it is in the cache.
+    expect(server.log).toEqual(["GET /api/v1/p/1.0.0"]);
+    const other = Locations.fromValues(tempDir(), server.url);
+    const wrong = await fails(async () => await fetchPackage(other, "p", ONE, "sha256:bad"));
+    expect(wrong).toBe(
+      `checksum mismatch for \`p\` 1.0.0 from ${server.url}: expected sha256:bad, got ${checksum}`,
+    );
+    expect(cached(other)).toEqual([]);
+    expect(
+      await fails(async () => await fetchPackage(other, "p", Version.parse("2.0.0"), "x")),
+    ).toContain(`\`p\` 2.0.0: registry ${server.url}: 404 downloading \`p\` 2.0.0: `);
+    server.close();
+  });
+
+  it("refuses an archive with a path outside the package", async () => {
+    plainEnv();
+    const server = await RegistryServer.start();
+    const loc = Locations.fromValues(tempDir(), server.url);
+    const files: ArchiveEntry[] = [
+      {
+        path: "package.velt",
+        bytes: utf8Encode(`export const pkg: Package = { name: "p", version: "1.0.0" };`),
+      },
+      { path: "bin/evil", bytes: utf8Encode("x") },
+    ];
+    server.canned.set("GET /api/v1/p/1.0.0", { status: 200, type: "", body: packArchive(files) });
+    const message = await fails(
+      async () => await fetchPackage(loc, "p", ONE, contentChecksum(files)),
+    );
+    expect(message).toContain("bin/evil");
+    expect(cached(loc)).toEqual([]);
+    server.close();
+  });
+
+  it("downloads and verifies a prebuilt library", async () => {
+    plainEnv();
+    const server = await RegistryServer.start();
+    const loc = Locations.fromValues(tempDir(), server.url);
+    const path = `GET /api/v1/db/1.0.0/native/${LINUX}`;
+    const good = bundle(LINUX, "v1");
+    const sum = contentChecksum(good);
+    const serve = (files: ArchiveEntry[]): void => {
+      server.canned.set(path, { status: 200, type: "", body: packArchive(files) });
+    };
+    serve(bundle(LINUX, "evil"));
+    expect(await fails(async () => await fetchNative(loc, "db", ONE, LINUX, sum))).toContain(
+      `checksum mismatch for the ${LINUX} native library of \`db\` 1.0.0 from ${server.url}: expected ${sum}`,
+    );
+    expect(existsSync(loc.cachedNative("db", ONE, LINUX))).toBe(false);
+    serve(good);
+    const dir = await fetchNative(loc, "db", ONE, LINUX, sum);
+    expect(dir).toBe(loc.cachedNative("db", ONE, LINUX));
+    const library = join(dir, "shared/libvelt_c_db__db.so");
+    expect(readFileSync(library)).toBe("v1");
+    // A changed one is replaced.
+    writeFileSync(library, "evil");
+    await fetchNative(loc, "db", ONE, LINUX, sum);
+    expect(readFileSync(library)).toBe("v1");
+    // A bundle that is another package's, whatever its checksum.
+    const theirs = bundle(LINUX, "v1", "other");
+    server.canned.set(`GET /api/v1/db/1.1.0/native/${LINUX}`, {
+      status: 200,
+      type: "",
+      body: packArchive(theirs),
+    });
+    expect(
+      await fails(
+        async () => await fetchNative(
+          loc,
+          "db",
+          Version.parse("1.1.0"),
+          LINUX,
+          contentChecksum(theirs),
+        ),
+      ),
+    ).toContain("is the native library of `other 1.0.0`");
+    server.close();
+  });
+});

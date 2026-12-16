@@ -1,0 +1,85 @@
+// The README `velt publish` sends to a registry server: which file it is, what is not sent, and that it
+// arrives.
+
+import { mkdirSync, readDirSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { ok, wire } from "../../../vpm/tests/http/_server";
+import { put, putBytes, temp } from "../../../vpm/tests/toolchain/_world";
+import { readmeOf, sendReadme } from "../../src/package/readme";
+import { Sandbox } from "../support/sandbox";
+import { Server } from "../support/server";
+
+describe("a package's README", () => {
+  it("is README.md in any case", () => {
+    const root = temp();
+    expect(readmeOf(root)).toBeNull();
+    put(root, "README.txt", "no\n");
+    expect(readmeOf(root)).toBeNull();
+    put(root, "Readme.md", "# lib\n");
+    expect(readmeOf(root)).toBe("Readme.md");
+    // Two of them where names differ by case; elsewhere this is the same file.
+    put(root, "README.md", "# lib\n");
+    const both = readDirSync(root).includes("README.md");
+    expect(readmeOf(root)).toBe(both ? "README.md" : "Readme.md");
+  });
+
+  it("is no directory", () => {
+    const root = temp();
+    mkdirSync(join(root, "README.md"));
+    expect(readmeOf(root)).toBeNull();
+    expect(readmeOf(join(root, "missing"))).toBeNull();
+  });
+
+  it("is sent as text, and not at all when there is none or it isn't UTF-8", async () => {
+    const root = temp();
+    const server = await wire([ok("stored"), ok("stored"), ok("stored")]);
+    const url = `http://${server.authority}`;
+    const none = join(root, "other");
+    mkdirSync(join(none, "README.md"), { recursive: true });
+    await sendReadme(none, url, "lib", "1.0.0");
+    putBytes(join(root, "Readme.md"), [0xff, 0xfe]);
+    await sendReadme(root, url, "lib", "1.0.0");
+    expect(server.got.requests).toEqual([]);
+    put(root, "Readme.md", "# lib\n");
+    await sendReadme(root, url, "lib", "1.0.0");
+    server.close();
+    const [request, ...more] = server.got.requests;
+    expect(more).toEqual([]);
+    expect(request.startsWith("PUT /api/v1/lib/1.0.0/readme HTTP/1.1\r\n")).toBe(true);
+    expect(request.endsWith("\r\n\r\n# lib\n")).toBe(true);
+  });
+});
+
+describe("velt publish", () => {
+  it("sends it, and warns of one that isn't UTF-8", async () => {
+    const s = await Sandbox.make();
+    const server = await Server.start(s, ["registry", "serve", "--port", "0", "--dir", "served"]);
+    const url = server.url.replace(/\/$/, "");
+    try {
+      await s.ok("", ["new", "greet", "--lib"]);
+      s.edit("greet/package.velt", `version: "0.1.0",`, `version: "0.1.0",\n  registry: "${url}",`);
+      const text = "# greet\n\nSays *grüezi*.\n";
+      s.write("greet/README.md", text);
+      const said = await s.ok("greet", ["publish"]);
+      expect(said).toContain("Published `greet` 0.1.0");
+      expect(said).toContain("README `README.md` for the registry's page");
+      const page = await fetch(`${url}/api/v1/greet/0.1.0/readme`);
+      expect(page.status).toBe(200);
+      expect(await page.text()).toBe(text);
+
+      s.edit("greet/package.velt", `version: "0.1.0"`, `version: "0.2.0"`);
+      s.writeBytes("greet/README.md", [0xff, 0xfe]);
+      const warned = await s.ok("greet", ["publish"]);
+      expect(warned).toContain("Published `greet` 0.2.0");
+      expect(warned).toContain(
+        "warning: `README.md` is not UTF-8 text; the registry shows no README for `greet` 0.2.0",
+      );
+      const missing = await fetch(`${url}/api/v1/greet/0.2.0/readme`);
+      expect(missing.status).toBe(404);
+      expect(await missing.text()).toContain("has no README");
+    } finally {
+      await server.stop();
+    }
+  });
+});

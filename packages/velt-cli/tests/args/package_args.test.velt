@@ -1,0 +1,139 @@
+// The arguments of `velt new`, `init`, `add`, `install` and `publish`.
+
+import { describe, expect, it } from "velt/test";
+import { failure } from "../../../vpm/tests/toolchain/_world";
+import { InitArgs, parseInit, parseNew } from "../../src/create/create";
+import { AddArgs, parseAdd, parseInstall } from "../../src/package/install_command";
+import { parsePublish } from "../../src/package/publish_command";
+
+/** `name`, `version` and `path` of an `add` by name, "-" for none; or the URL and `path`. */
+function added(args: string[]): string[] {
+  const found: AddArgs = parseAdd(args);
+  return found.kind == "name"
+    ? [found.name, found.version ?? "-", found.path ?? "-"]
+    : [found.url, found.path ?? "-"];
+}
+
+/** The directory of an `init --editor`, "-" without one; or what the package would be. */
+function initialized(args: string[]): string[] {
+  const found: InitArgs = parseInit(args);
+  return found.kind == "editor"
+    ? ["editor", found.dir ?? "-"]
+    : [found.name ?? "-", found.template.name, `${found.force}`];
+}
+
+function made(args: string[]): string[] {
+  const found = parseNew(args);
+  return [found.name, found.template.name];
+}
+
+describe("velt add", () => {
+  it("takes a name, and a version after an @", () => {
+    expect(added(["json@^1.2"])).toEqual(["json", "^1.2", "-"]);
+    expect(added(["json@1.2"])).toEqual(["json", "1.2", "-"]);
+    expect(added(["util", "--path", "../util"])).toEqual(["util", "-", "../util"]);
+    expect(added(["util", "--path=../u"])).toEqual(["util", "-", "../u"]);
+  });
+
+  it("takes a scoped name, whose first @ starts no version", () => {
+    expect(added(["@sigx/core@^1.2"])).toEqual(["@sigx/core", "^1.2", "-"]);
+    expect(added(["@sigx/core"])).toEqual(["@sigx/core", "-", "-"]);
+  });
+
+  it("takes an http URL in any case, which may hold an @", () => {
+    const url = "https://h.example/o/v@1/x.tar.gz";
+    expect(added([url, "--path", "pkg"])).toEqual([url, "pkg"]);
+    // The check that it is written in lower case comes with the download.
+    expect(added(["HTTPS://h.example/x.tar.gz"])).toEqual(["HTTPS://h.example/x.tar.gz", "-"]);
+  });
+
+  it("refuses a URL of another scheme", () => {
+    for (const [scheme, url] of [
+      ["ftp", "ftp://h.example/x.tar.gz"],
+      ["git+ssh", "git+ssh://h.example/x"],
+      ["file", "file:///x.tgz"],
+    ]) {
+      expect(failure(() => parseAdd([url]))).toBe(
+        `\`velt add\` takes the https URL of a release archive, not a \`${scheme}://\` one (a git repository is a \`git\` dependency in package.velt)`,
+      );
+    }
+  });
+
+  it("refuses an @ without a version, and a missing package or path", () => {
+    expect(failure(() => parseAdd(["json@"]))).toBe(
+      "missing version requirement after `@` in `json@`",
+    );
+    expect(failure(() => parseAdd(["@sigx/core@"]))).toBe(
+      "missing version requirement after `@` in `@sigx/core@`",
+    );
+    expect(failure(() => parseAdd([]))).toContain("missing package (e.g. `velt add json@1.2`");
+    expect(failure(() => parseAdd(["x", "--path"]))).toBe("`--path` expects a value");
+  });
+});
+
+describe("velt new", () => {
+  it("takes a name and a template", () => {
+    expect(made(["app"])).toEqual(["app", "app"]);
+    expect(made(["--lib", "x"])).toEqual(["x", "lib"]);
+    expect(made(["x", "--template=websocket"])).toEqual(["x", "websocket"]);
+  });
+
+  it("refuses a missing name and what is no option of it", () => {
+    expect(failure(() => parseNew([]))).toContain("missing package name (e.g. `velt new app`;");
+    expect(failure(() => parseNew(["a", "--path", "x"]))).toContain(
+      "unknown option `--path` for `velt new`",
+    );
+    expect(failure(() => parseNew(["a", "--force"]))).toContain(
+      "unknown option `--force` for `velt new`",
+    );
+    expect(failure(() => parseNew(["a", "b"]))).toBe("unexpected argument `b` for `velt new`");
+    expect(failure(() => parseNew(["a", "--template", "web"]))).toContain(
+      "unknown template `web` (expected app, cli, api, websocket, lib)",
+    );
+  });
+});
+
+describe("velt init", () => {
+  it("takes a template, a name and --force", () => {
+    expect(initialized([])).toEqual(["-", "app", "false"]);
+    expect(initialized(["--template", "cli", "--name", "tool", "--force"])).toEqual([
+      "tool",
+      "cli",
+      "true",
+    ]);
+    expect(failure(() => parseInit(["name"]))).toBe("unexpected argument `name` for `velt init`");
+  });
+
+  it("--editor takes an editor and a directory", () => {
+    expect(initialized(["--editor", "vscode"])).toEqual(["editor", "-"]);
+    expect(initialized(["--editor=code", "--dir", "w"])).toEqual(["editor", "w"]);
+  });
+
+  it("--editor goes with no option of a package", () => {
+    const refusal =
+      "`velt init --editor` only adds the editor's files; it takes no --template, --name or --force";
+    for (const more of [["--force"], ["--name", "x"], ["--template", "app"]]) {
+      expect(failure(() => parseInit(["--editor", "vscode", ...more]))).toBe(refusal);
+    }
+    expect(failure(() => parseInit(["--dir", "w"]))).toBe(
+      "`--dir` goes with `--editor` (`velt init --editor vscode --dir <dir>`)",
+    );
+    expect(failure(() => parseInit(["--editor", "emacs"]))).toBe(
+      "unknown editor `emacs` (expected vscode)",
+    );
+  });
+});
+
+describe("velt install and velt publish", () => {
+  it("take their options and no word", () => {
+    expect(parseInstall([])).toBe(false);
+    expect(parseInstall(["--locked"])).toBe(true);
+    expect(failure(() => parseInstall(["x"]))).toBe("unexpected argument `x` for `velt install`");
+    const plain = parsePublish([]);
+    expect(plain.artifacts).toBeNull();
+    expect(plain.nativeOnly).toBe(false);
+    const native = parsePublish(["--native-artifacts", "dist", "--native-only"]);
+    expect(native.artifacts).toBe("dist");
+    expect(native.nativeOnly).toBe(true);
+  });
+});

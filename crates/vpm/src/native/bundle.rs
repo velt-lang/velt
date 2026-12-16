@@ -1,20 +1,9 @@
-//! Native bundles as files: listing, the content checksum `velt.lock.json` pins, and the archive
-//! form exchanged with a registry. Unpacking verifies the checksum before anything is written, so
-//! an unverified library is never on disk where the compiler would load or link it.
+//! Native bundles as files: listing, the content checksum `velt.lock.json` pins, and what a
+//! bundle's metadata may say. `packages/vpm/src/native/` packs, exchanges and unpacks them.
 
 use std::path::Path;
 
-use crate::archive;
 use crate::native::{c_library_files, NativeMeta, LEGACY_META_FILE, META_FILE, NATIVE_ABI};
-
-/// Whether `path` (relative, `/`-separated) may be part of a bundle.
-fn allowed(path: &str) -> bool {
-    path == META_FILE
-        || ["shared/", "static/"].iter().any(|d| {
-            path.strip_prefix(d)
-                .is_some_and(|f| !f.is_empty() && !f.contains('/'))
-        })
-}
 
 /// The bundle's files relative to `dir`, sorted.
 pub fn list_files(dir: &Path) -> Result<Vec<String>, String> {
@@ -47,78 +36,9 @@ pub fn list_files(dir: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-fn entries(dir: &Path) -> Result<Vec<archive::Entry>, String> {
-    list_files(dir)?
-        .into_iter()
-        .map(|rel| {
-            let path = dir.join(&rel);
-            let bytes = std::fs::read(&path)
-                .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
-            Ok(archive::Entry { path: rel, bytes })
-        })
-        .collect()
-}
-
 /// `sha256:<hex>` of the bundle at `dir` (the hash of [`crate::contents::checksum`]).
 pub fn checksum(dir: &Path) -> Result<String, String> {
-    archive::checksum_of(entries(dir)?)
-}
-
-/// The archive of the bundle at `dir`.
-pub fn pack(dir: &Path) -> Result<Vec<u8>, String> {
-    archive::pack_files(dir, &list_files(dir)?)
-}
-
-/// The checksum of a bundle archive.
-pub fn archive_checksum(bytes: &[u8]) -> Result<String, String> {
-    archive::checksum_of(archive::entries_with(bytes, allowed)?)
-}
-
-/// Check that a bundle archive hashes to `expected` and describes `name` `version` for `target`,
-/// then write it to `dest` (replacing what was there). `what` names the source in errors.
-pub fn unpack_verified(
-    bytes: &[u8],
-    expected: &str,
-    (name, version, target): (&str, &str, &str),
-    dest: &Path,
-    what: &str,
-) -> Result<(), String> {
-    let entries = archive::entries_with(bytes, allowed).map_err(|e| {
-        if e.contains(&format!("`{LEGACY_META_FILE}`")) {
-            format!(
-                "the {target} native library of `{name}` {version} from {what} was built by an older velt (it has a `{LEGACY_META_FILE}`; the metadata is now `{META_FILE}`): its author must publish it again"
-            )
-        } else {
-            e
-        }
-    })?;
-    let actual = archive::checksum_of(entries.clone())?;
-    if actual != expected {
-        return Err(format!(
-            "checksum mismatch for the {target} native library of `{name}` {version} from {what}: \
-             expected {expected}, got {actual}"
-        ));
-    }
-    let meta = entries
-        .iter()
-        .find(|e| e.path == META_FILE)
-        .ok_or_else(|| format!("native library of `{name}` from {what} has no {META_FILE}"))?;
-    let meta = NativeMeta::parse(&String::from_utf8_lossy(&meta.bytes), what)?;
-    let files: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
-    check_meta(&meta, (name, version, target), &files, what)?;
-    if dest.exists() {
-        std::fs::remove_dir_all(dest)
-            .map_err(|e| format!("cannot clean `{}`: {e}", dest.display()))?;
-    }
-    archive::write_entries(entries, dest)
-}
-
-/// Copy the bundle at `from` to `to` (replaced).
-pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
-    if to.exists() {
-        std::fs::remove_dir_all(to).map_err(|e| format!("cannot clean `{}`: {e}", to.display()))?;
-    }
-    archive::write_entries(entries(from)?, to)
+    crate::contents::checksum_of(dir, &list_files(dir)?)
 }
 
 /// A bundle's metadata must describe what it is used as, and name only its own (checksummed)
@@ -178,8 +98,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// A Rust crate's bundle, as velt wrote them for the old native ABI: refused where it is
-    /// opened and where it is unpacked, before anything is written.
+    /// A Rust crate's bundle, as velt wrote them for the old native ABI, is refused.
     #[test]
     fn a_rust_crates_bundle_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
@@ -204,49 +123,6 @@ mod tests {
         let open = crate::native::NativeLib::open(&b, crate::native::NativeOrigin::Prebuilt);
         let e = open.map(drop).unwrap_err();
         assert!(e.contains("a Rust crate's native library"), "{e}");
-        let id = ("p", "1.0.0", "x86_64-unknown-linux-gnu");
-        let (bytes, sum) = (pack(&b).unwrap(), checksum(&b).unwrap());
-        let out = tmp.path().join("out");
-        let e = unpack_verified(&bytes, &sum, id, &out, "t").unwrap_err();
-        assert!(e.contains("a Rust crate's native library"), "{e}");
-        assert!(!out.exists());
-    }
-
-    #[test]
-    fn pack_verify_unpack() {
-        let tmp = tempfile::tempdir().unwrap();
-        let b = tmp.path().join("b");
-        c_bundle(&b, "x86_64-unknown-linux-gnu");
-        std::fs::write(b.join("stray.txt"), "not part of the bundle").unwrap();
-        let sum = checksum(&b).unwrap();
-        let bytes = pack(&b).unwrap();
-        assert_eq!(archive_checksum(&bytes).unwrap(), sum);
-
-        let id = ("p", "1.0.0", "x86_64-unknown-linux-gnu");
-        let out = tmp.path().join("out");
-        unpack_verified(&bytes, &sum, id, &out, "test").unwrap();
-        assert_eq!(checksum(&out).unwrap(), sum);
-        assert!(!out.join("stray.txt").exists());
-
-        // Wrong checksum: nothing is written.
-        let other = tmp.path().join("other");
-        let e = unpack_verified(&bytes, "sha256:00", id, &other, "test").unwrap_err();
-        assert!(e.contains("checksum mismatch"), "{e}");
-        assert!(!other.exists());
-
-        // Metadata for another target is refused.
-        let e = unpack_verified(
-            &bytes,
-            &sum,
-            ("p", "1.0.0", "aarch64-apple-darwin"),
-            &other,
-            "t",
-        )
-        .unwrap_err();
-        assert!(
-            e.contains("not of `p 1.0.0` for aarch64-apple-darwin"),
-            "{e}"
-        );
     }
 
     #[test]
@@ -258,24 +134,6 @@ mod tests {
         let e = list_files(&b).unwrap_err();
         assert!(e.contains("(the file is now `native.json`)"), "{e}");
         assert!(e.contains("velt native build"), "{e}");
-
-        let files = [
-            LEGACY_META_FILE.to_string(),
-            "static/libvelt_c_p__tiny.a".to_string(),
-        ];
-        let bytes = archive::pack_files(&b, &files).unwrap();
-        let id = ("p", "1.0.0", "x86_64-unknown-linux-gnu");
-        let out = tmp.path().join("out");
-        let e = unpack_verified(&bytes, "sha256:00", id, &out, "test").unwrap_err();
-        assert!(e.contains("built by an older velt"), "{e}");
-        assert!(e.contains("now `native.json`"), "{e}");
-        assert!(!out.exists());
-    }
-
-    #[test]
-    fn rejects_paths_outside_the_layout() {
-        assert!(allowed("shared/libx.so") && allowed("static/x.o") && allowed(META_FILE));
-        assert!(!allowed("shared/") && !allowed("shared/a/b") && !allowed("src/x.velt"));
     }
 
     /// A bundle of C libraries for `target`, as `c_build` writes it.
@@ -304,10 +162,9 @@ mod tests {
     }
 
     #[test]
-    fn a_bundle_of_c_libraries_round_trips() {
+    fn a_bundle_of_c_libraries_is_read_and_hashed() {
         let tmp = tempfile::tempdir().unwrap();
         for target in ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"] {
-            let id = ("p", "1.0.0", target);
             let b = tmp.path().join(target);
             let meta = c_bundle(&b, target);
             let lib =
@@ -315,9 +172,10 @@ mod tests {
             assert_eq!(lib.meta, meta);
             assert_eq!(NativeMeta::read(&b).unwrap(), meta);
             let sum = checksum(&b).unwrap();
-            let dest = tmp.path().join("unpacked").join(target);
-            unpack_verified(&pack(&b).unwrap(), &sum, id, &dest, "test").unwrap();
-            assert_eq!(checksum(&dest).unwrap(), sum);
+            std::fs::write(b.join("stray.txt"), "not part of the bundle").unwrap();
+            assert_eq!(checksum(&b).unwrap(), sum);
+            std::fs::write(b.join(&meta.c["tiny"].shared), "another").unwrap();
+            assert_ne!(checksum(&b).unwrap(), sum);
         }
     }
 

@@ -1,0 +1,221 @@
+// vpm (internal): the `#file-handle` variant of Windows (package.velt `imports`): Win32's handles, as
+// std's file descriptors are for macOS and Linux only.
+
+import { Ptr } from "velt/ffi";
+import { IoError } from "velt/io";
+import { cwd } from "velt/process";
+import { OpenFor } from "./open_for";
+import { absolute, fromHost } from "./paths";
+
+declare c("c") function ConvertStringSecurityDescriptorToSecurityDescriptorW(
+  text: readonly u16[],
+  revision: u32,
+  descriptor: usize[],
+  size: Ptr<u32> | null,
+): i32;
+declare c("c") function LocalFree(memory: usize): usize;
+declare c("c") function CreateFileW(
+  name: readonly u16[],
+  access: u32,
+  share: u32,
+  security: readonly usize[],
+  disposition: u32,
+  flags: u32,
+  template: Ptr<void> | null,
+): usize;
+declare c("c") function WriteFile(
+  file: usize,
+  bytes: readonly u8[],
+  count: u32,
+  written: u32[],
+  overlapped: Ptr<void> | null,
+): i32;
+declare c("c") function ReadFile(
+  file: usize,
+  bytes: u8[],
+  count: u32,
+  read: u32[],
+  overlapped: Ptr<void> | null,
+): i32;
+declare c("c") function GetFileSizeEx(file: usize, size: i64[]): i32;
+declare c("c") function FlushFileBuffers(file: usize): i32;
+declare c("c") function CloseHandle(handle: usize): i32;
+declare c("c") function GetLastError(): u32;
+
+const INVALID_HANDLE: usize = 0xffffffffffffffff;
+const GENERIC_READ: u32 = 0x80000000;
+const GENERIC_WRITE: u32 = 0x40000000;
+const FILE_SHARE_READ: u32 = 1;
+const FILE_SHARE_DELETE: u32 = 4;
+const CREATE_NEW: u32 = 1;
+const CREATE_ALWAYS: u32 = 2;
+const OPEN_EXISTING: u32 = 3;
+const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+const OPEN_REPARSE_POINT: u32 = 0x00200000;
+const SDDL_REVISION_1: u32 = 1;
+/**
+ * An access list that takes nothing from the directory (`P`) and gives everything to the file's
+ * owner (`OW`) and nothing to anyone else.
+ */
+const OWNER_ONLY: string = "D:P(A;;FA;;;OW)";
+/** The most read or written with one call. */
+const PIECE: usize = 1 << 20;
+
+/** `text` in UTF-16, with a 0 at its end. */
+function wide(text: string): u16[] {
+  const out: u16[] = [];
+  for (let i: usize = 0; i < (text.length as usize); i++) {
+    out.push(text.charCodeAt(i as i64) as u16);
+  }
+  out.push(0);
+  return out;
+}
+
+/**
+ * `path` as Win32 takes it: absolute, with `\`, and with the prefix (`\\?\`) that lifts the limit
+ * of 260 characters, which also turns off the rewriting of names `.` and `..` already did.
+ */
+function win32Path(path: string): string {
+  if (path.startsWith("\\\\?\\")) {
+    return path;
+  }
+  let full = "";
+  try {
+    full = absolute(fromHost(path));
+    if (full.startsWith("/") && !full.startsWith("//")) {
+      // `/x` is on the working directory's drive.
+      full = `${fromHost(cwd()).slice(0, 2)}${full}`;
+    }
+  } catch (e) {
+    throw new IoError("EIO", `cannot resolve \`${path}\`: ${(e as Error).message}`);
+  }
+  const back = full.replaceAll("/", "\\");
+  return back.startsWith("\\\\") ? `\\\\?\\UNC\\${back.slice(2)}` : `\\\\?\\${back}`;
+}
+
+/** The error of the Win32 call that failed just before, as std names them. */
+function failed(what: string): IoError {
+  // SAFETY: no precondition.
+  const code = unsafe { GetLastError() };
+  const name =
+    code == 2 || code == 3
+      ? "ENOENT"
+      : code == 5
+        ? "EACCES"
+        : code == 80 || code == 183 ? "EEXIST" : code == 32 || code == 33 ? "EBUSY" : "EIO";
+  return new IoError(name, `${what}: Windows error ${code}`);
+}
+
+/**
+ * Opens `path` (`FileHandle.open`); with `owner` a file it creates is its owner's alone, from the
+ * moment it exists. Others may read it meanwhile, and rename or delete it, as on Unix.
+ */
+export function openFile(path: string, how: OpenFor, owner: bool): usize {
+  const descriptor: usize[] = [0];
+  if (owner && how != "read") {
+    const made =
+      // SAFETY: the text is NUL-terminated and `descriptor` holds the pointer the call writes, freed
+      // below.
+      unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        wide(OWNER_ONLY),
+        SDDL_REVISION_1,
+        descriptor,
+        null,
+      ) };
+    if (made == 0) {
+      throw failed(`cannot protect \`${path}\``);
+    }
+  }
+  // SECURITY_ATTRIBUTES: its size, the descriptor (0: the directory's access list), and 0 (no
+  // inheriting).
+  const security: usize[] = [24, descriptor[0], 0];
+  const access = how == "read" ? GENERIC_READ : GENERIC_WRITE;
+  const disposition = how == "read" ? OPEN_EXISTING : how == "new" ? CREATE_NEW : CREATE_ALWAYS;
+  // CREATE_NEW alone follows a link that leads nowhere and creates what it names: with the link
+  // itself opened instead, any link with the name is a file that exists.
+  const flags = how == "new" ? FILE_ATTRIBUTE_NORMAL | OPEN_REPARSE_POINT : FILE_ATTRIBUTE_NORMAL;
+  const handle =
+    // SAFETY: the name is NUL-terminated; `security` is laid out as SECURITY_ATTRIBUTES on 64-bit
+    // Windows (a u32 and its padding, a pointer, an i32) and outlives the call.
+    unsafe { CreateFileW(
+      wide(win32Path(path)),
+      access,
+      FILE_SHARE_READ | FILE_SHARE_DELETE,
+      security,
+      disposition,
+      flags,
+      null,
+    ) };
+  const verb = how == "read" ? "cannot open" : "cannot create";
+  const error = handle == INVALID_HANDLE ? failed(`${verb} \`${path}\``) : null;
+  if (descriptor[0] != 0) {
+    // SAFETY: the descriptor made above, freed once.
+    unsafe {
+      LocalFree(descriptor[0]);
+    }
+  }
+  if (error != null) {
+    throw error;
+  }
+  return handle;
+}
+
+/** Writes from `bytes[at]` on, at most a piece; how many were written, at least one. */
+export function writeSome(handle: usize, bytes: u8[], at: usize): usize {
+  const end = at + PIECE < bytes.length ? at + PIECE : bytes.length;
+  // The whole array when it is one piece, else a copy of the piece: a pointer can't start inside it.
+  const piece = at == 0 && end == bytes.length ? bytes : bytes.slice(at as i64, end as i64);
+  const written: u32[] = [0];
+  // SAFETY: `piece` holds the bytes counted, and `written` the count the call writes.
+  const ok = unsafe { WriteFile(handle, piece, piece.length as u32, written, null) };
+  if (ok == 0 || written[0] == 0) {
+    throw failed("cannot write");
+  }
+  return written[0] as usize;
+}
+
+/** Reads into `into[at]` on, at most a piece; how many were read, 0 at the end of the file. */
+export function readSome(handle: usize, into: u8[], at: usize): usize {
+  const room = into.length - at < PIECE ? into.length - at : PIECE;
+  if (room == 0) {
+    return 0;
+  }
+  const piece: u8[] = at == 0 && room == into.length ? into : new Array<u8>(room).fill(0);
+  const read: u32[] = [0];
+  // SAFETY: `piece` has room for the bytes counted, and `read` for the count the call writes.
+  if (unsafe { ReadFile(handle, piece, room as u32, read, null) } == 0) {
+    throw failed("cannot read");
+  }
+  const n = read[0] as usize;
+  if (!(at == 0 && room == into.length)) {
+    for (let i: usize = 0; i < n; i++) {
+      into[at + i] = piece[i];
+    }
+  }
+  return n;
+}
+
+/** The size of the open file. */
+export function sizeOf(handle: usize): i64 {
+  const size: i64[] = [0];
+  // SAFETY: `size` has room for the LARGE_INTEGER written.
+  if (unsafe { GetFileSizeEx(handle, size) } == 0) {
+    throw failed("cannot look at");
+  }
+  return size[0];
+}
+
+/** Waits until what was written is on the disk. */
+export function syncFile(handle: usize): void {
+  // SAFETY: an open handle.
+  if (unsafe { FlushFileBuffers(handle) } == 0) {
+    throw failed("cannot flush");
+  }
+}
+
+export function closeFile(handle: usize): void {
+  // SAFETY: a handle `openFile` returned, closed once (`FileHandle.close`).
+  unsafe {
+    CloseHandle(handle);
+  }
+}

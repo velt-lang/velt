@@ -160,6 +160,7 @@ impl FnCx<'_, '_> {
                 checkable: false,
                 view: false,
                 iface: (!f.part).then_some(f.iface),
+                holder: None,
             });
     }
 

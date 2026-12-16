@@ -128,57 +128,9 @@ fn git_urls_that_cant_be_compared_safely_are_refused() {
     }
 }
 
-#[test]
-fn prefixes_match_on_a_segment_boundary() {
-    let prefix = "https://github.com/o/duck/releases/download/";
-    let cases = [
-        (
-            "https://github.com/o/duck/releases/download/v1/duck.tar.gz",
-            true,
-        ),
-        (
-            "https://GITHUB.com/o/duck/releases/download/v1/duck.tar.gz",
-            true,
-        ),
-        (
-            "https://github.com:443/o/duck/releases/download/v1/x.zip",
-            true,
-        ),
-        (
-            "https://github.com/o/duck/releases/download/v1/x.zip?raw=1",
-            true,
-        ),
-        (
-            "https://github.com/o/duck/releases/download-evil/x.zip",
-            false,
-        ),
-        ("https://github.com/o/duck/releases/x.zip", false),
-        (
-            "https://github.com/o/duck-evil/releases/download/v1/x.zip",
-            false,
-        ),
-        (
-            "https://github.com.evil/o/duck/releases/download/v1/x.zip",
-            false,
-        ),
-        (
-            "https://github.com:8443/o/duck/releases/download/v1/x.zip",
-            false,
-        ),
-    ];
-    for (url, matches) in cases {
-        assert_eq!(prefix_matches(prefix, url).unwrap(), matches, "{url}");
-    }
-    // Without a trailing `/`, the last segment still has to end.
-    let bare = "https://github.com/o/duck";
-    assert!(prefix_matches(bare, "https://github.com/o/duck").unwrap());
-    assert!(prefix_matches(bare, "https://github.com/o/duck/x.zip").unwrap());
-    assert!(!prefix_matches(bare, "https://github.com/o/duck-evil/x.zip").unwrap());
-}
-
+/// A URL to download from that could leave the path it seems to be under.
 #[test]
 fn urls_that_escape_a_prefix_are_refused() {
-    let prefix = "https://github.com/o/duck/releases/download/";
     for url in [
         "https://github.com/o/duck/releases/download/../../../evil/x.zip",
         "https://github.com/o/duck/releases/download/%2e%2e/%2e%2e/evil/x.zip",
@@ -195,7 +147,7 @@ fn urls_that_escape_a_prefix_are_refused() {
         "https://u:p@github.com/o/duck/releases/download/v1/x.zip",
         "http://github.com/o/duck/releases/download/v1/x.zip",
     ] {
-        assert!(prefix_matches(prefix, url).is_err(), "{url}");
+        assert!(check_downloadable(url).is_err(), "{url}");
     }
 }
 
@@ -225,19 +177,6 @@ fn prefixes_must_name_a_path_under_an_https_host() {
         "ftp://github.com/o/duck/",
     ] {
         assert!(check_prefix(bad).is_err(), "{bad}");
-    }
-}
-
-/// A prefix [`check_prefix`] refuses is an error in [`prefix_matches`] too, not a match.
-#[test]
-fn matching_checks_the_prefix() {
-    let url = "https://github.com/o/duck/x.zip";
-    for bad in [
-        "https://github.com/",
-        "https://github.com//o/",
-        "http://github.com/o/",
-    ] {
-        assert!(prefix_matches(bad, url).is_err(), "{bad}");
     }
 }
 
@@ -271,8 +210,8 @@ fn unsafe_path_forms_are_refused_everywhere() {
         let git = format!("https://github.com/a/{form}/b");
         assert!(git_identity(&git).is_err(), "git_identity {git:?}");
         assert!(
-            prefix_matches("https://github.com/a/", &git).is_err(),
-            "prefix_matches {git:?}"
+            check_downloadable(&git).is_err(),
+            "check_downloadable {git:?}"
         );
         let prefix = format!("https://github.com/a/{form}/");
         assert!(check_prefix(&prefix).is_err(), "check_prefix {prefix:?}");
@@ -288,7 +227,7 @@ fn unsafe_path_forms_are_refused_everywhere() {
     // A space stays: real repository names have one, and it can't change where a path goes.
     let azure = "https://dev.azure.com/org/My%20Project/_git/repo";
     git_identity(azure).unwrap();
-    assert!(prefix_matches("https://dev.azure.com/org/My%20Project/", azure).unwrap());
+    check_downloadable(azure).unwrap();
 }
 
 /// Hosts with a `%` or a `:` outside `[…]` are refused: `:8443:443` compared as `:8443`.
@@ -305,8 +244,8 @@ fn hosts_must_be_plain() {
         let git = format!("https://{host}/a/b");
         assert!(git_identity(&git).is_err(), "git_identity {git:?}");
         assert!(
-            prefix_matches("https://github.com:8443/a/", &git).is_err(),
-            "prefix_matches {git:?}"
+            check_downloadable(&git).is_err(),
+            "check_downloadable {git:?}"
         );
         let prefix = format!("https://{host}/a/");
         assert!(check_prefix(&prefix).is_err(), "check_prefix {prefix:?}");

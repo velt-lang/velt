@@ -1,0 +1,42 @@
+// velt-cli (internal): the files `velt init --editor` adds, which every template has too.
+
+import { UsageError } from "../args/usage_error";
+import { ScaffoldFile } from "../create/scaffold";
+
+/** The editors there are files for. */
+export const EDITORS: string[] = ["vscode"];
+
+/** Visual Studio Code: F5 builds the package with the Velt extension and starts its debugger. */
+const LAUNCH: string = `{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "velt",
+      "request": "launch",
+      "name": "Debug"
+    }
+  ]
+}
+`;
+
+/** Recommends the Velt extension and CodeLLDB, the debugger it prefers. */
+const EXTENSIONS: string = `{
+  "recommendations": ["andtii.velt", "vadimcn.vscode-lldb"]
+}
+`;
+
+/** Checks an editor's name (`code` is VS Code). */
+export function editorNamed(name: string): string throws UsageError {
+  if (name == "vscode" || name == "code") {
+    return "vscode";
+  }
+  throw new UsageError(`unknown editor \`${name}\` (expected ${EDITORS.join(", ")})`);
+}
+
+/** VS Code's files. Existing ones are kept. */
+export function editorFiles(): ScaffoldFile[] {
+  return [
+    { path: ".vscode/launch.json", text: LAUNCH, ifExists: "keep" },
+    { path: ".vscode/extensions.json", text: EXTENSIONS, ifExists: "keep" },
+  ];
+}

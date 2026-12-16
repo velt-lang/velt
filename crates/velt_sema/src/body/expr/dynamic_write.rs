@@ -485,6 +485,7 @@ impl FnCx<'_, '_> {
                 checkable: false,
                 view: false,
                 iface: None,
+                holder: None,
             });
     }
 

@@ -1,0 +1,195 @@
+// velt-cli (internal): the compiler's commands in a workspace. `check`, `test`, `build`, `fmt` and
+// `doc` take `--workspace`, `-p <glob>` and `--affected [<base>]`, and at a workspace's root, outside
+// its packages, they are for every member. `run` and `dev` take `-p <member>`.
+
+import { UsageError } from "../args/usage_error";
+import { firstFile, ownArguments } from "../compile/own_arguments";
+import { currentDirectory } from "../package/current";
+import { status } from "../terminal/style";
+import { WORKSPACE_FILE } from "registry-core";
+import { join } from "velt/path";
+import { chdir } from "velt/process";
+import {
+  below,
+  findPackageRoot,
+  findWorkspaceRoot,
+  isFile,
+  Member,
+  VpmError,
+  Workspace,
+} from "vpm";
+import { runMembers } from "./run_members";
+import { selectMembers } from "./select";
+import { selectsNothing, takeSelection } from "./selection";
+import { unchangedTests } from "./unchanged_tests";
+
+/** Commands that run on every selected member. */
+const MULTI: string[] = ["check", "test", "build", "fmt", "doc"];
+/** Commands that run one member's program. */
+const SINGLE: string[] = ["run", "dev"];
+
+/**
+ * What is left to do: nothing, with the exit code; or the command with these arguments in the current
+ * directory, which is the selected member's now. `changed` tells whether they are not the ones given.
+ */
+export type Plan = { kind: "done"; code: i32 } | { kind: "go"; args: string[]; changed: bool };
+
+/** Runs `velt <command> <args>` on the members it is for, when it is for members. */
+export async function runOnMembers(
+  command: string,
+  args: string[],
+): Promise<Plan> throws UsageError | VpmError {
+  const asGiven: Plan = { kind: "go", args, changed: false };
+  const single = SINGLE.includes(command);
+  if (!single && !MULTI.includes(command)) {
+    return asGiven;
+  }
+  const own = ownArguments(command, args);
+  const { selection, rest } = takeSelection(own);
+  const program = args.slice(own.length as i64);
+  const cwd = currentDirectory();
+  const root = findWorkspaceRoot(cwd);
+  const file = firstFile(command, rest) ?? (command == "run" ? programFile(program) : null);
+  if (selectsNothing(selection)) {
+    const pkg = findPackageRoot(cwd);
+    const inPackage = pkg != null && (root == null || pkg == root || pkg.startsWith(`${root}/`));
+    if (root == null || inPackage || file != null) {
+      return asGiven;
+    }
+    if (single) {
+      throw new UsageError(
+        needsOne(
+          command,
+          Workspace.load(root),
+          `this is a workspace's root (\`${WORKSPACE_FILE}\`)`,
+        ),
+      );
+    }
+    selection.workspace = true;
+  }
+  if (root == null) {
+    throw new UsageError(
+      `\`--workspace\`, \`-p\` and \`--affected\` select members of a workspace, and there is no ${WORKSPACE_FILE} in \`${cwd}\` or above it`,
+    );
+  }
+  if (file != null) {
+    throw new UsageError(
+      `with \`--workspace\`, \`-p\` or \`--affected\`, \`velt ${command}\` runs on each selected member's package; leave out \`${file}\``,
+    );
+  }
+  const workspace = Workspace.load(root);
+  let members = selectMembers(workspace, selection);
+  if (command == "build" && members.length > 1) {
+    members = withoutLibraries(members);
+  }
+  if (single && members.length != 1) {
+    const what =
+      members.length == 0
+        ? "the selection names no member"
+        : `the selection names ${members.length} members`;
+    throw new UsageError(needsOne(command, workspace, what));
+  }
+  if (members.length == 1) {
+    return enter(command, workspace, members[0], [...rest, ...program], cwd);
+  }
+  const why = oneMemberOnly(rest);
+  if (why != null) {
+    throw new UsageError(
+      `${why} with several members (${members.length} selected); select one with \`-p <member>\``,
+    );
+  }
+  const code = await runMembers(command, rest, workspace, members, selection.failFast);
+  return { kind: "done", code };
+}
+
+/** The file `velt run` was given, the first argument that isn't velt's; null after `--`. */
+function programFile(program: string[]): string | null {
+  return program.length == 0 || program[0] == "--" ? null : program[0];
+}
+
+/** Goes to the one selected member's directory. */
+function enter(
+  command: string,
+  workspace: Workspace,
+  member: Member,
+  given: string[],
+  cwd: string,
+): Plan throws VpmError {
+  const args = absoluteOutput(given, cwd);
+  try {
+    chdir(member.dir);
+  } catch (e) {
+    throw new VpmError(`cannot enter \`${member.dir}\`: ${(e as Error).message}`);
+  }
+  if (MULTI.includes(command)) {
+    const name = `${member.name} (${workspace.shown(member.dir)})`;
+    const passed = command == "test" ? unchangedTests([member], args)[0] : null;
+    if (passed != null) {
+      status("Unchanged", `${name}: ${passed} passed`);
+      return { kind: "done", code: 0 };
+    }
+    status("Member", name);
+  }
+  return { kind: "go", args, changed: true };
+}
+
+/** `members` that have a program; the others are named, and built by the members that use them. */
+function withoutLibraries(members: Member[]): Member[] {
+  const libraries = members.filter((m) => !runnable(m));
+  if (libraries.length > 0) {
+    status(
+      "Skipping",
+      `${libraries.map((m) => m.name).join(", ")} (libraries: the members that use them build them, \`velt check\` checks them)`,
+    );
+  }
+  return members.filter(runnable);
+}
+
+/** Whether the member's entry file is there. The default one may be TypeScript. */
+function runnable(member: Member): bool {
+  const entry = member.manifest.entry;
+  const files = entry == "src/main.velt" ? [entry, "src/main.ts", "src/main.tsx"] : [entry];
+  return files.some((file) => isFile(join(member.dir, file)));
+}
+
+function needsOne(command: string, workspace: Workspace, what: string): string {
+  const names = workspace.members.filter(runnable).map((m) => m.name);
+  const list = names.length == 0 ? "none" : names.join(", ");
+  return `\`velt ${command}\` runs one member's program, and ${what}; name one with \`-p <member>\` (runnable members: ${list})`;
+}
+
+/** Why an option of `args` can't go with several members, if one can't. */
+export function oneMemberOnly(args: string[]): string | null {
+  for (const arg of args) {
+    if (arg == "--watch") {
+      return "`--watch` runs until it is stopped, so it can't run";
+    }
+    if (arg == "-o" || arg == "--output" || arg.startsWith("--output=")) {
+      return "`-o` would have every member write the same file";
+    }
+    if (arg == "--json") {
+      return "`--json` prints one document, not one per member, so it can't run";
+    }
+  }
+  return null;
+}
+
+/** `args` with `-o`'s path still meaning the one from `cwd`, in another directory. */
+export function absoluteOutput(args: string[], cwd: string): string[] {
+  const out: string[] = [];
+  for (let i: usize = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg == "--") {
+      out.push(...args.slice(i as i64));
+      break;
+    }
+    if (i > 0 && (args[i - 1] == "-o" || args[i - 1] == "--output")) {
+      out.push(below(cwd, arg));
+    } else if (arg.startsWith("--output=")) {
+      out.push(`--output=${below(cwd, arg.slice(9))}`);
+    } else {
+      out.push(arg);
+    }
+  }
+  return out;
+}

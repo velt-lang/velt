@@ -1,0 +1,36 @@
+// registry-core (internal): which URLs name a git repository (crates/vpm/src/git.rs `check_url`).
+
+import { anyChar, isControl, isWhitespace } from "./chars";
+
+const SCHEMES = ["https://", "http://", "ssh://", "git://", "file://"];
+
+/**
+ * Why `url` is not a repository URL handed to git, or null when it is one: `https://`, `http://`,
+ * `ssh://`, `git://`, `file://`, or scp-like `git@host:path`; nothing git could take for an option
+ * or for another transport (`ext::`), and no credentials.
+ */
+export function gitUrlProblem(url: string): string | null {
+  const colon = url.indexOf(":");
+  const host = colon >= 0 ? url.slice(0, colon) : "";
+  const scp = host.includes("@") && !host.includes("/") && colon + 1 < url.length;
+  const ok =
+    (SCHEMES.some((s: string): bool => url.startsWith(s)) || scp) &&
+    !url.startsWith("-") &&
+    !anyChar(url, (c: number): bool => isWhitespace(c) || isControl(c) || c == 35 || c == 63);
+  if (!ok) {
+    return `\`${url}\` is not a git repository URL (https://…, ssh://…, git@host:path or file://…, without \`?\` or \`#\`)`;
+  }
+  // A token in the URL would be printed in messages and written to velt.lock.json, which is
+  // committed. `ssh://git@host/…` names a user, not a secret.
+  const sep = url.indexOf("://");
+  if (sep >= 0) {
+    const rest = url.slice(sep + 3);
+    const slash = rest.indexOf("/");
+    const authority = slash >= 0 ? rest.slice(0, slash) : rest;
+    const at = authority.lastIndexOf("@");
+    if (at >= 0 && (authority.slice(0, at).includes(":") || url.startsWith("http"))) {
+      return "a git URL can't hold credentials (they would be printed and written to velt.lock.json); let git supply them with a credential helper (`git config credential.helper`) or use an SSH URL";
+    }
+  }
+  return null;
+}

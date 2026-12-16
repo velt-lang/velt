@@ -1,0 +1,113 @@
+// vpm (internal): the npm packages a directory provides to a git dependency whose target has a
+// `package.json` and no `package.velt`: the one in its own `package.json`, as `npm install git+…`
+// installs it, and every package of the workspace when it is a workspace's root.
+
+import { compareUtf8, OLD_MANIFEST_FILE, Version } from "registry-core";
+import { readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { isFile } from "../files/kind";
+import { relative } from "../files/paths";
+import { REPUBLISH_OLD_NAME } from "../manifest/manifest_at";
+import { VpmError } from "../vpm_error";
+import { MAX_DIRS, NPM_PACKAGE, packageDirs } from "../workspace/package_dirs";
+import { parseNpmJson, workspacePatterns } from "./workspace_patterns";
+
+/** An npm package's directory, and its version when it has a valid one. */
+export type NpmPackage = { dir: string; version: Version | null };
+
+/** The packages by name, sorted, and the workspace's glob whose walk stopped at the limit. */
+export type Provided = { byName: Map<string, NpmPackage>; cut: string | null };
+
+/** What a `package.json` says. */
+type NameAndVersion = { name: string | null; version: Version | null };
+
+/** The `package.json` in `dir`, or null without one; `root` is what messages name it from. */
+function read(root: string, dir: string): NameAndVersion | null throws VpmError {
+  const file = join(dir, "package.json");
+  if (!isFile(file)) {
+    return null;
+  }
+  const shown = `\`${relative(dir, root)}/package.json\``;
+  let text = "";
+  try {
+    text = readFileSync(file);
+  } catch (e) {
+    throw new VpmError(
+      `has a \`package.json\` that can't be read: ${shown}: ${(e as Error).message}`,
+    );
+  }
+  try {
+    const json = parseNpmJson(text);
+    // An empty name is none, as npm takes it.
+    const name = json.get("name")?.asString() ?? "";
+    const version = json.get("version")?.asString() ?? "";
+    return {
+      name: name == "" ? null : name,
+      version: Version.isValid(version) ? Version.parse(version) : null,
+    };
+  } catch (e) {
+    throw new VpmError(
+      `has a \`package.json\` that doesn't parse: ${shown}: ${(e as Error).message}`,
+    );
+  }
+}
+
+/** The name npm gives a workspace's package without one: its directory's, under its scope's. */
+function nameOfDir(dir: string): string {
+  const names = dir.split("/");
+  const name = names[names.length - 1];
+  const parent = names.length > 1 ? names[names.length - 2] : "";
+  return parent.startsWith("@") ? `${parent}/${name}` : name;
+}
+
+/** What a message adds when a workspace's walk stopped at `maxDirs` directories. */
+export function cutNote(pattern: string | null, maxDirs: i32 = MAX_DIRS): string {
+  return pattern == null
+    ? ""
+    : `; the walk of its workspace pattern \`${pattern}\` stopped at ${maxDirs} directories, so packages past it are missing`;
+}
+
+/**
+ * The npm packages the directory `dir` provides. An error when there are none, when a `package.json`
+ * can't be read, and when two packages share a name, as npm and pnpm refuse it.
+ */
+export function npmPackagesAt(dir: string, maxDirs: i32 = MAX_DIRS): Provided throws VpmError {
+  const found = new Map<string, NpmPackage>();
+  const add = (name: string, at: string, version: Version | null): void throws VpmError => {
+    const first = found.get(name);
+    if (first != null) {
+      throw new VpmError(
+        `has two packages named \`${name}\`: \`${relative(first.dir, dir)}\` and \`${relative(at, dir)}\``,
+      );
+    }
+    found.set(name, { dir: at, version });
+  };
+  const own = read(dir, dir);
+  const ownName = own?.name ?? null;
+  if (ownName != null) {
+    add(ownName, dir, own?.version ?? null);
+  }
+  let cut: string | null = null;
+  const patterns = workspacePatterns(dir);
+  if (patterns != null) {
+    const listing = packageDirs(dir, patterns, NPM_PACKAGE, maxDirs);
+    cut = listing.cut;
+    for (const at of listing.dirs) {
+      const json = at == dir ? null : read(dir, at);
+      if (json != null) {
+        add(json.name ?? nameOfDir(at), at, json.version);
+      }
+    }
+  }
+  if (found.size == 0) {
+    if (isFile(join(dir, OLD_MANIFEST_FILE))) {
+      throw new VpmError(REPUBLISH_OLD_NAME);
+    }
+    throw new VpmError(
+      `has neither a package.velt nor an npm package (a package.json with a \`name\`, or a workspace of them)${cutNote(cut, maxDirs)}`,
+    );
+  }
+  const entries = [...found.entries()];
+  entries.sort((a, b) => compareUtf8(a[0], b[0]));
+  return { byName: new Map(entries), cut };
+}

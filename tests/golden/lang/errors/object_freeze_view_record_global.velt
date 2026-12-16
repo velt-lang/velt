@@ -1,0 +1,36 @@
+// `Object.freeze(x)` of an interface value in a program that writes a record by a key known only
+// at run time, through a module-level `let` (#379): another function may give `props` a view of
+// the frozen object, so the freeze stays refused. A module constant given a new record is
+// accepted (lang/object_freeze_fresh_record_write).
+interface Cell {
+  readonly state: string;
+  match(arm: string): string;
+}
+
+const CELL: Cell = (() => {
+  const cell: Cell = {
+    state: "idle",
+    match(arm: string): string {
+      return arm;
+    },
+  };
+  return Object.freeze(cell);
+})();
+
+function asProps(src: any): Record<string, any> {
+  return src;
+}
+
+let props: Record<string, any> = {};
+
+function view(): void {
+  props = asProps(CELL);
+}
+
+function set(k: string, v: string): void {
+  props[k] = v;
+}
+
+view();
+set("state", "busy");
+console.log(CELL.state);

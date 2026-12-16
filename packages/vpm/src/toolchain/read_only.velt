@@ -1,0 +1,72 @@
+// vpm: an installed release's std is left read-only (#2943): a release never changes, so nothing should
+// edit it, and a check by compilation units can trust it as installed. Everything that removes or
+// replaces an installed toolchain makes it writable first (`removeToolchainTree`, and `chmod -R u+w` in
+// the install scripts): on Unix a read-only directory can't lose its entries. On Windows, NTFS deletes
+// read-only files anyway; FAT volumes and network shares may not, so it is done there too.
+
+import { setReadOnly } from "#file-mode";
+import { lstatSync, readDirSync, rmSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { join } from "velt/path";
+
+/**
+ * Makes `path` and everything below it read-only (`on`) or writable again. Links are left alone.
+ * Writable again goes top down, so each directory can be changed below; read-only goes bottom up, so
+ * it can still be listed while it is walked.
+ */
+export function setTreeReadOnly(path: string, on: bool): void throws Error {
+  const stats = lstatSync(path);
+  if (stats.isSymbolicLink()) {
+    return;
+  }
+  const directory = stats.isDirectory();
+  if (directory) {
+    if (!on) {
+      setReadOnly(path, true, false);
+    }
+    for (const name of readDirSync(path)) {
+      setTreeReadOnly(join(path, name), on);
+    }
+  }
+  if (!directory || on) {
+    setReadOnly(path, directory, on);
+  }
+}
+
+/** `setTreeReadOnly` for the std directory of the toolchain at `prefix`. */
+export function setStdReadOnly(prefix: string, on: bool): void throws Error {
+  setTreeReadOnly(join(prefix, "std"), on);
+}
+
+/** Whether nothing is at `path`. */
+function isMissing(path: string): bool {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (e) {
+    return e instanceof IoError && e.code == "ENOENT";
+  }
+}
+
+/** Removes the directory `dir` and everything below it, read-only or not. */
+export function removeToolchainTree(dir: string): void throws Error {
+  try {
+    setTreeReadOnly(dir, false);
+  } catch (e) {
+    // Only the tree itself missing ends it: an entry gone meanwhile (another remover) still leaves
+    // the rest to remove, and removing reports what is in the way.
+    if (isMissing(dir)) {
+      throw e;
+    }
+  }
+  rmSync(dir, { recursive: true });
+}
+
+/** `removeToolchainTree`, best effort: what can't be removed stays. */
+export function discardTree(dir: string): void {
+  try {
+    removeToolchainTree(dir);
+  } catch (e) {
+    // Nothing there, or it stays.
+  }
+}

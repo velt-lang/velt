@@ -1,0 +1,152 @@
+// registry-core (internal): the build lists of a C library built from `sources` (`sources`,
+// `defines`, `includes`) and its `platforms`, what the targets with a build condition compile and
+// link besides them (crates/vpm/src/manifest/read/native.rs, c_platforms.rs).
+
+import {
+  conditionProblem,
+  includeProblem,
+  isArray,
+  isMacroName,
+  sourceProblem,
+  systemProblem,
+} from "./c_checks";
+import { Data } from "./data";
+import { Problems } from "./problems";
+
+/**
+ * `platforms.<condition>` of a C library built from `sources`: what a target with that condition
+ * compiles and links besides the library's own lists.
+ */
+export class CPlatform {
+  /** More C files under `native/` (and `.m` Objective-C ones under `darwin`). */
+  sources: string[] = [];
+  /** More preprocessor definitions, after the library's. */
+  defines: [string, string][] = [];
+  /** More include directories under `native/`, after the library's. */
+  includes: string[] = [];
+  /** The system libraries the bundled library itself needs (`gdi32`, `framework:Cocoa`). */
+  links: string[] = [];
+}
+
+/** `sources` (a library's, or under `platforms`' `condition`): an array of the package's C files. */
+export function decodeSources(p: Problems, v: Data, condition: string | null): string[] {
+  const out: string[] = [];
+  if (!isArray(p, v, "sources")) {
+    return out;
+  }
+  if (v.items.length == 0) {
+    p.problems.push("`sources` is empty; remove the field instead");
+  }
+  for (const e of v.items) {
+    const text = p.string(e, "a source file");
+    if (text == null) {
+      continue;
+    }
+    const problem = sourceProblem(text, condition);
+    p.check(problem);
+    if (problem == null) {
+      out.push(text);
+    }
+  }
+  return out;
+}
+
+/** `includes`: an array of directories under `native/`. */
+export function decodeIncludes(p: Problems, v: Data): string[] {
+  const out: string[] = [];
+  if (!isArray(p, v, "includes")) {
+    return out;
+  }
+  for (const e of v.items) {
+    const text = p.string(e, "an include directory");
+    if (text == null) {
+      continue;
+    }
+    const problem = includeProblem(text);
+    p.check(problem);
+    if (problem == null) {
+      out.push(text);
+    }
+  }
+  return out;
+}
+
+/** `defines`: an object of C macro names to their values. */
+export function decodeDefines(p: Problems, v: Data): [string, string][] {
+  const out: [string, string][] = [];
+  if (!p.object(v, "`defines`")) {
+    return out;
+  }
+  for (let i = 0; i < v.keys.length; i++) {
+    const name = v.keys[i];
+    p.check(isMacroName(name) ? null : `\`${name}\` is not a C macro name`);
+    const text = p.string(v.items[i], "a definition's value");
+    if (text != null) {
+      out.push([name, text]);
+    }
+  }
+  return out;
+}
+
+/**
+ * `links` under `condition`: system libraries, as `system` names them (`framework:` only under
+ * `darwin`). Only names that pass are kept, so none reaches a link as a flag.
+ */
+function links(p: Problems, v: Data, condition: string): string[] {
+  const out: string[] = [];
+  if (!isArray(p, v, "links")) {
+    return out;
+  }
+  for (const e of v.items) {
+    const text = p.string(e, "a system library");
+    if (text == null) {
+      continue;
+    }
+    const problem = systemProblem(condition, text);
+    p.check(problem);
+    if (problem == null) {
+      out.push(text);
+    }
+  }
+  return out;
+}
+
+/**
+ * `platforms: { <condition>: { sources?, defines?, includes?, links? } }`, in the order written.
+ * Only an entry whose condition a native target can have is kept.
+ */
+export function decodePlatforms(p: Problems, v: Data): [string, CPlatform][] {
+  const out: [string, CPlatform][] = [];
+  if (!p.object(v, "`platforms`")) {
+    return out;
+  }
+  for (let i = 0; i < v.keys.length; i++) {
+    const condition = v.keys[i];
+    const unknown = conditionProblem(condition);
+    p.check(unknown);
+    const entry = v.items[i];
+    if (!p.object(entry, "a `platforms` entry")) {
+      continue;
+    }
+    const platform = new CPlatform();
+    for (let j = 0; j < entry.keys.length; j++) {
+      const key = entry.keys[j];
+      const value = entry.items[j];
+      if (key == "sources") {
+        platform.sources = decodeSources(p, value, condition);
+      } else if (key == "defines") {
+        platform.defines = decodeDefines(p, value);
+      } else if (key == "includes") {
+        platform.includes = decodeIncludes(p, value);
+      } else if (key == "links") {
+        platform.links = links(p, value, condition);
+      } else {
+        p.unknown(key);
+      }
+    }
+    if (unknown == null) {
+      out.push([condition, platform]);
+    }
+  }
+  return out;
+}

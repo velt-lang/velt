@@ -13,7 +13,7 @@ velt run src/main.velt <url> --open                          # a registry withou
 A run publishes packages named `conf-<id>-…` and leaves them there, so it needs no empty registry.
 It exits 1 and lists every failed check when a case fails.
 
-`crates/veltc/tests/registry_conformance.rs` runs the suite over HTTP against `velt registry serve`,
+`packages/registry-server/tests/conformance.test.velt` runs the suite over HTTP against `velt registry serve`,
 and `tests/memory.test.velt` runs it against registry-core's `Registry.handle` over in-memory stores.
 
 **Not covered:**

@@ -32,7 +32,7 @@ The design is layered in phases; each is useful on its own, and the next builds 
 Terminals listed under System Settings → Privacy & Security → Developer Tools skip the
 first-launch check for programs they start. This is documented in
 [Platforms](https://veltlang.com/docs/tooling/platforms/#macos-notes), and `velt doctor` reports
-how long a new executable takes to start (`crates/veltc/src/commands/doctor/smoke.rs`).
+how long a new executable takes to start (`packages/velt-cli/src/tools/hello.velt`).
 
 ### Phase 1: watch, rebuild, restart, keep sockets open
 

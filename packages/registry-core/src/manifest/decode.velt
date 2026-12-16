@@ -3,7 +3,10 @@
 // problem is collected; `readManifest` throws them together.
 
 import { Data, DataKind } from "./data";
-import { Dependency } from "./dependency";
+import { decodeAllowNative } from "./allow_native";
+import { decodeDependencies } from "./dependencies";
+import { decodeLint } from "./lint_config";
+import { hasSources } from "./native_config";
 import { Manifest } from "./manifest";
 import { Problems } from "./problems";
 import { ManifestError } from "./manifest_error";
@@ -22,9 +25,9 @@ import {
   isDefineName,
   MAX_KEYWORDS,
 } from "./checks";
-import { checkDependency, isDefineLiteral } from "./fields";
+import { isDefineLiteral } from "./fields";
 import { TsCompatFolders } from "./ts_compat";
-import { checkDependencyName, checkName, splitScoped } from "../names";
+import { checkName, splitScoped } from "../names";
 
 /** Decodes one manifest's data, collecting problems. */
 class Decoder {
@@ -82,7 +85,7 @@ class Decoder {
           m.registry = s;
         }
       } else if (key == "dependencies") {
-        m.dependencies = this.dependencies(v);
+        m.dependencies = decodeDependencies(this.p, v);
       } else if (key == "paths") {
         m.paths = this.paths(v);
       } else if (key == "imports") {
@@ -97,6 +100,10 @@ class Decoder {
         m.define = this.define(v);
       } else if (key == "native") {
         m.native = decodeNative(this.p, v);
+      } else if (key == "allowNative") {
+        m.allowNative = decodeAllowNative(this.p, v);
+      } else if (key == "lint") {
+        m.lint = decodeLint(this.p, v);
       } else if (key == "tsCompat") {
         m.tsCompat = this.tsCompat(v);
       } else if (key == "build") {
@@ -111,7 +118,8 @@ class Decoder {
     if (!version) {
       this.p.problems.push("the manifest is missing `version`");
     }
-    if (m.native != null && splitScoped(m.name) != null) {
+    const native = m.native;
+    if (native != null && hasSources(native) && splitScoped(m.name) != null) {
       this.p.problems.push(
         "a package with a scoped name (`@scope/name`) cannot have `native` code yet",
       );
@@ -147,60 +155,6 @@ class Decoder {
       seen.add(e.str);
     }
     return words;
-  }
-
-  private dependencies(v: Data): Map<string, Dependency> {
-    const out: Map<string, Dependency> = new Map();
-    if (!this.p.object(v, "`dependencies`")) {
-      return out;
-    }
-    for (let i = 0; i < v.keys.length; i++) {
-      const name = v.keys[i];
-      const value = v.items[i];
-      this.p.check(checkDependencyName(name));
-      const dep: Dependency = {
-        simple: null,
-        version: null,
-        path: null,
-        git: null,
-        branch: null,
-        tag: null,
-        rev: null,
-      };
-      if (value.kind == DataKind.Str) {
-        dep.simple = value.str;
-      } else if (value.kind == DataKind.Object) {
-        for (let k = 0; k < value.keys.length; k++) {
-          const field = value.keys[k];
-          if (!["version", "path", "git", "branch", "tag", "rev"].includes(field)) {
-            this.p.unknown(field);
-            continue;
-          }
-          const s = this.p.string(value.items[k], field);
-          if (field == "version") {
-            dep.version = s;
-          } else if (field == "path") {
-            dep.path = s;
-          } else if (field == "git") {
-            dep.git = s;
-          } else if (field == "branch") {
-            dep.branch = s;
-          } else if (field == "tag") {
-            dep.tag = s;
-          } else {
-            dep.rev = s;
-          }
-        }
-      } else {
-        this.p.problems.push(
-          `dependency \`${name}\` must be a version requirement or an object, not ${value.describe()}`,
-        );
-        continue;
-      }
-      this.p.check(checkDependency(name, dep));
-      out.set(name, dep);
-    }
-    return out;
   }
 
   private paths(v: Data): Map<string, string> {

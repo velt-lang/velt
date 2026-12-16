@@ -1,0 +1,17 @@
+// vpm (internal): the `#sync-dir` variant of macOS and Linux (package.velt `imports`).
+
+import { closeSync, fsyncSync, openSync } from "velt/fs";
+
+/** Makes a rename in the directory `dir` durable. Best effort: the rename itself is done. */
+export function syncDir(dir: string): void {
+  try {
+    const fd = openSync(dir, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (e) {
+    // Some file systems have no directory sync.
+  }
+}

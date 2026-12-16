@@ -1,0 +1,103 @@
+// What `velt` answers to a command line with a mistake, and that the program's own `--help` reaches it.
+
+import { describe, expect, it } from "velt/test";
+import { Sandbox } from "../support/sandbox";
+
+/** Runs `velt <args>`, which must be refused as a command line (2) with `message`. */
+async function refused(s: Sandbox, args: string[], message: string): Promise<void> {
+  const ran = await s.run("", args);
+  expect(ran.err).toContain(message);
+  expect(ran.code).toBe(2);
+  expect(ran.out).toBe("");
+}
+
+describe("a mistyped command", () => {
+  it("is answered with the one meant", async () => {
+    const s = await Sandbox.make();
+    await refused(s, ["biuld"], "error: unknown command `biuld`; did you mean `velt build`?");
+    await refused(s, ["tset"], "error: unknown command `tset`; did you mean `velt test`?");
+    await refused(s, ["help", "biuld"], "unknown command `biuld`; did you mean `velt build`?");
+    await refused(s, ["--versoin"], "error: unknown option `--versoin`");
+  });
+
+  it("that is like none points to the list, and a file to velt run", async () => {
+    const s = await Sandbox.make();
+    const none = await s.run("", ["frobnicate"]);
+    expect(none.err).toBe(
+      "error: unknown command `frobnicate`\n\nRun `velt --help` for the list of commands.\n",
+    );
+    await refused(
+      s,
+      ["hello.velt"],
+      "unknown command `hello.velt` (to run a file: `velt run hello.velt`)",
+    );
+  });
+
+  it("that picks a toolchain is the launcher's", async () => {
+    const s = await Sandbox.make();
+    await refused(
+      s,
+      ["+0.2", "build"],
+      "`velt +0.2 …` picks a toolchain, which the velt launcher does",
+    );
+  });
+});
+
+describe("a mistyped option", () => {
+  it("is answered with the one meant, and the command's help", async () => {
+    const s = await Sandbox.make();
+    const build = await s.run("", ["build", "--relase"]);
+    expect(build.code).toBe(2);
+    expect(build.err).toBe(
+      "error: unknown option `--relase` for `velt build`; did you mean `--release`?\n\nFor more information, try `velt build --help`.\n",
+    );
+    for (const [command, typo, meant] of [
+      ["test", "--wach", "--watch"],
+      ["fmt", "--chek", "--check"],
+      ["doc", "--sdt", "--std"],
+      ["clean", "--cash", "--cache"],
+      ["manifest", "--jsn", "--json"],
+    ]) {
+      await refused(
+        s,
+        [command, typo],
+        `unknown option \`${typo}\` for \`velt ${command}\`; did you mean \`${meant}\`?`,
+      );
+    }
+    await refused(
+      s,
+      ["new", "x", "--templat", "api"],
+      "unknown option `--templat` for `velt new`; did you mean `--template`?",
+    );
+    expect(s.has("x")).toBe(false);
+  });
+
+  it("is refused also where another command has it", async () => {
+    const s = await Sandbox.make();
+    await refused(s, ["run", "--emit=vir"], "unknown option `--emit=vir` for `velt run`");
+  });
+});
+
+describe("a word too many or too few", () => {
+  it("is refused", async () => {
+    const s = await Sandbox.make();
+    await refused(s, ["clean", "all"], "unexpected argument `all` for `velt clean`");
+    await refused(s, ["doctor", "now"], "unexpected argument `now` for `velt doctor`");
+    await refused(s, ["update", "json"], "unexpected argument `json` for `velt update`");
+    await refused(
+      s,
+      ["completions"],
+      "missing shell (e.g. `velt completions bash`; also zsh, fish, powershell)",
+    );
+  });
+});
+
+describe("--help after --", () => {
+  it("is the program's", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "app"]);
+    s.write("app/src/main.velt", `console.log(process.argv.slice(2).join(","));\n`);
+    expect(await s.out("app", ["run", "--", "--help", "-h"])).toBe("--help,-h\n");
+    expect(await s.out("app", ["run", "--help", "--", "x"])).toContain("velt run hello.velt");
+  });
+});
