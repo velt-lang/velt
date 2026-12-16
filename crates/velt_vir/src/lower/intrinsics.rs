@@ -119,6 +119,7 @@ impl FnLower<'_, '_> {
             (I::SlotPut, [at, v]) => self.slot_put(at, v),
             (I::SlotTransfer, [v]) => self.slot_transfer(v),
             (I::SlotStore, [at, v]) => self.slot_store(at, v),
+            (I::SlotForget, [v]) => self.slot_forget(v),
             (I::SlotTake, [at]) => self.slot_take(at, ty),
             (I::PromiseAt, [f]) => self.promise_at(f, ty),
             (I::RawAlloc, [n]) => self.raw_alloc(n, ty),
