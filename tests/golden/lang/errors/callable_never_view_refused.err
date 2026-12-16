@@ -1,0 +1,5 @@
+callable_never_view_refused.velt:15:10: error: a value of type `{ (never): unknown | Promise<unknown>; __key: string }`, whose call can't be made, converted to a dynamic type here is not supported yet
+callable_never_view_refused.velt:22:1: error: a value of type `{ (never): unknown | Promise<unknown>; __key: string }` can't be called: its call signature takes only `never`
+callable_never_view_refused.velt:23:1: error: a value of type `{ (never): unknown | Promise<unknown>; __key: string }` can't be called: its call signature takes only `never`
+callable_never_view_refused.velt:24:20: error: a value of type `{ (never): unknown | Promise<unknown>; __key: string }`, whose call can't be made, converted to a dynamic type here is not supported yet
+callable_never_view_refused.velt:25:20: error: a value of type `{ (never): unknown | Promise<unknown>; __key: string }`, whose call can't be made, converted to a dynamic type here is not supported yet
