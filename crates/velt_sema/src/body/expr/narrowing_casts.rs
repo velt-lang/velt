@@ -40,6 +40,7 @@ impl FnCx<'_, '_> {
         if self.cx.ty.has_error(h.ty) {
             return Err(h);
         }
+        let h = self.borrow_unowned(h);
         let mut h = match self.tuple_assertion(h, target, span) {
             Ok(h) => return Ok(h),
             Err(h) => h,
@@ -238,7 +239,8 @@ impl FnCx<'_, '_> {
                 ty: target,
                 span,
             };
-            (bind, self.mk(H::Local(b, mode), target, span))
+            let value = self.mk(H::Local(b, mode), target, span);
+            (bind, self.share_borrowed(value))
         };
         let shown = self.cx.display(target);
         let msg = self.str_lit(
@@ -512,7 +514,10 @@ impl FnCx<'_, '_> {
         let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
         let never = self.cx.ty.never;
         self.map_members(h, to, &mut |s, value| match want.contains(&value.ty) {
-            true => s.try_coerce(value, to).ok(),
+            true => {
+                let value = s.share_borrowed(value);
+                s.try_coerce(value, to).ok()
+            }
             false => {
                 let m = s.str_lit(&msg, span);
                 Some(s.intrinsic(Intrinsic::Panic, vec![m], never, span))

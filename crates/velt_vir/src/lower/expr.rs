@@ -56,19 +56,6 @@ impl FnLower<'_, '_> {
             self.cx.note_tuple_copy(ty);
         }
         if self.dead() || !self.needs_drop(e.ty) {
-            // Read out of a place that keeps it: an object type whose fields are assigned (or a
-            // value holding one) is one object in both, so the next pass counts it. Uncounted,
-            // it is copied bit by bit here: `g(a)` for an `A | string` parameter that returns
-            // it gave the caller a second `A` (#5039).
-            if named && !self.dead() {
-                let ty = self.sub(e.ty);
-                if matches!(
-                    self.cx.share_kind(ty),
-                    super::boxing::ShareKind::Object | super::boxing::ShareKind::Value
-                ) {
-                    self.cx.note_share(ty);
-                }
-            }
             return v;
         }
         match &e.kind {
@@ -120,7 +107,7 @@ impl FnLower<'_, '_> {
     /// Is `e` read out of a place that keeps its value, so that consuming it copies the value
     /// (a tuple in it becomes a second tuple: boxing/tuples.rs)? A variable it moves out of
     /// gives its value away.
-    fn copies_place(&self, e: &hir::Expr) -> bool {
+    pub(super) fn copies_place(&self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, UseMode::Move) => !self.info[id.0 as usize].droppable,
@@ -137,7 +124,7 @@ impl FnLower<'_, '_> {
 
     /// Is the moved part `e` (`x.f`, `x!`, a narrowed member of `x`) rooted at a variable that
     /// does not own its value (a binding by reference, or a borrowed parameter)?
-    pub(super) fn borrowed_root(&self, e: &hir::Expr) -> bool {
+    fn borrowed_root(&self, e: &hir::Expr) -> bool {
         super::place::part_root(e).is_some_and(|id| {
             let info = &self.info[id.0 as usize];
             !info.droppable && info.vir.is_some()
