@@ -43,7 +43,7 @@ mod lint;
 pub mod read;
 pub mod schema;
 pub use allow_native::{AllowNative, AllowedFrom};
-pub use c_library::{CLibraryConfig, C_SOURCES_DIR};
+pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR};
 
 pub use lint::{LintConfig, LintLevel};
 pub(crate) mod write;
@@ -600,16 +600,6 @@ fn device_name(name: &str) -> String {
     format!("the package name `{name}` is a device name on Windows (`con`, `nul`, `com1`, …)")
 }
 
-/// Whether `name` is a valid registry user name: `[a-z][a-z0-9_-]*` and not a Windows device
-/// name. User names don't name native functions, so the package rules about separators and
-/// reserved words don't apply.
-pub fn is_valid_user_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    !is_windows_device_name(name)
-        && matches!(chars.next(), Some('a'..='z'))
-        && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
-}
-
 /// `-` and `_` separate words, one at a time and never at the end: `my--pkg`, `my__pkg`, `my-_pkg`
 /// and `pkg-` are refused, so that a name's export prefix (`velt_<name>__`) is never the start of
 /// another's. `-` and `_` count as the same character where names must be unique.
@@ -620,12 +610,6 @@ fn name_separators_ok(name: &str) -> bool {
             .as_bytes()
             .windows(2)
             .any(|w| sep(w[0] as char) && sep(w[1] as char))
-}
-
-/// `name` with `-` turned into `_`: two packages whose names normalise the same would share an
-/// export prefix, an init function and library file names.
-pub fn normalized_name(name: &str) -> String {
-    name.replace('-', "_")
 }
 
 fn reserved(name: &str) -> String {

@@ -1,0 +1,142 @@
+// (The positions in messages are those velt 0.6 printed for the same files.)
+// A workspace's file and members: the checks across them, where each problem is reported, and what a
+// member's manifest means in it.
+
+import { WORKSPACE_FILE } from "registry-core";
+import { writeFileSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { requirementOf } from "../../src/manifest/dependencies";
+import { findPackageRoot, findWorkspaceRoot, workspaceListing } from "../../src/workspace/find";
+import { Member } from "../../src/workspace/member";
+import { Workspace } from "../../src/workspace/workspace";
+import { tempDir } from "../extract/_archives";
+import { makePackage, put, thrown } from "../registry/_packages";
+
+/** A workspace of `fields`, whose members are added after. */
+function workspace(fields: string): string {
+  const root = join(tempDir(), "repo");
+  put(root, WORKSPACE_FILE, `export const workspace: Workspace = ${fields};\n`);
+  return root;
+}
+
+function member(root: string, dir: string, name: string, deps: string = ""): string {
+  return makePackage(name, "0.1.0", `dependencies: { ${deps} }`, join(root, dir));
+}
+
+function problems(root: string): string[] {
+  return thrown(() => {
+    Workspace.load(root);
+  }).split("\n");
+}
+
+describe("a workspace", () => {
+  it("has the members its globs list, by directory", () => {
+    const root = workspace(`{ members: [".", "packages/*", "!packages/old"] }`);
+    makePackage("root", "0.1.0", "", root);
+    member(root, "packages/new", "new");
+    member(root, "packages/new-er", "er");
+    member(root, "packages/old", "old");
+    const ws = Workspace.load(root);
+    expect(ws.members.map((m: Member): string => m.name)).toEqual(["root", "new", "er"]);
+    expect(ws.memberAt(join(root, "packages/new"))?.name).toBe("new");
+    expect(ws.member("old")).toBe(null);
+    expect(ws.shown(join(root, "packages/new"))).toBe("packages/new");
+  });
+
+  it("is found from below, by the nearest file", () => {
+    const root = workspace(`{ members: ["a"] }`);
+    const a = member(root, "a", "a");
+    const other = member(root, "tools/x", "x");
+    expect(findWorkspaceRoot(join(a, "src"))).toBe(root);
+    expect(findWorkspaceRoot(dirname(root))).toBe(null);
+    expect(Workspace.find(dirname(root))).toBe(null);
+    expect(findPackageRoot(join(a, "src"))).toBe(a);
+    expect(findPackageRoot(root)).toBe(null);
+    expect(workspaceListing(a)?.members ?? []).toEqual(["a"]);
+    // A broken member doesn't stop a package the workspace doesn't list.
+    writeFileSync(join(a, "package.velt"), "broken");
+    expect(workspaceListing(other)).toBe(null);
+  });
+
+  it("gives its members what `\"workspace\"` stands for", () => {
+    const root = workspace(
+      `{ members: ["*"], velt: "0.2", registry: "https://r.example.com", dependencies: { json: "1.2", util: { path: "vendor/util" }, lib: { git: "https://example.com/lib", path: "sub" } } }`,
+    );
+    member(root, "a", "a");
+    member(
+      root,
+      "b",
+      "b",
+      `a: "workspace", json: "workspace", util: "workspace", lib: "workspace", log: "0.3"`,
+    );
+    const ws = Workspace.load(root);
+    const b = ws.member("b");
+    if (b == null) {
+      throw new Error("no member b");
+    }
+    const m = ws.effectiveManifest(b);
+    expect(m.toolchain).toBe("0.2");
+    expect(m.registry).toBe("https://r.example.com");
+    const dep = (name: string) => m.dependencies.get(name);
+    expect(dep("a")?.path).toBe(join(root, "a"));
+    expect(dep("util")?.path).toBe(join(root, "vendor/util"));
+    // Beside `git`, `path` is inside the repository.
+    expect(dep("lib")?.path).toBe("sub");
+    const json = dep("json");
+    expect(json == null ? null : requirementOf(json)).toBe("1.2");
+    expect(dep("log")?.simple).toBe("0.3");
+    // The member's own manifest is as it was.
+    expect(b.manifest.dependencies.get("a")?.simple).toBe("workspace");
+    expect(b.manifest.registry).toBe(null);
+  });
+});
+
+describe("a workspace's problems", () => {
+  it("are globs that list nothing", () => {
+    const root = workspace(`{ members: ["a", "Apps/*", "none/*"] }`);
+    member(root, "a", "a");
+    member(root, "apps/x", "x");
+    expect(problems(root)).toEqual([
+      "velt.workspace.velt:1:54: error: `Apps/*` matches no package (no directory it names has a package.velt)",
+      "velt.workspace.velt:1:64: error: `none/*` matches no package (no directory it names has a package.velt)",
+    ]);
+  });
+
+  it("are names and fields at odds", () => {
+    const root = workspace(`{ members: ["*"], velt: "0.2", dependencies: { json: "1", a: "1" } }`);
+    makePackage("a", "0.1.0", `velt: "0.2"`, join(root, "a"));
+    makePackage("a", "0.1.0", `registry: "https://r.example.com"`, join(root, "b"));
+    member(root, "c", "c", `a: "1", jsom: "workspace", nope: "workspace"`);
+    expect(problems(root)).toEqual([
+      "b/package.velt:1:38: error: two members are named `a`: a and this one",
+      "velt.workspace.velt:1:99: error: `a` is a member of this workspace; members depend on it with `a: \"workspace\"`",
+      "a/package.velt:1:67: error: `velt` is set by the workspace (velt.workspace.velt:1); remove it here",
+      "b/package.velt:1:71: error: `registry` of a member is the workspace's: move it to velt.workspace.velt",
+      "c/package.velt:1:80: error: `a` is a member of this workspace; write `a: \"workspace\"`",
+      "c/package.velt:1:91: error: `jsom: \"workspace\"`, but no member and no workspace dependency is named `jsom` (did you mean `json`?)",
+      "c/package.velt:1:110: error: `nope: \"workspace\"`, but no member and no workspace dependency is named `nope`",
+    ]);
+  });
+
+  it("are members that depend on each other in a circle", () => {
+    const root = workspace(`{ members: ["*"] }`);
+    member(root, "a", "a", `core: "workspace"`);
+    member(root, "core", "core", `b: "workspace"`);
+    member(root, "b", "b", `a: "workspace"`);
+    member(root, "leaf", "leaf", `a: "workspace"`);
+    expect(problems(root)).toEqual([
+      "a/package.velt:1:83: error: members depend on each other in a cycle: a → core → b → a",
+    ]);
+  });
+
+  it("are members that don't read, all of them", () => {
+    const root = workspace(`{ members: ["*"] }`);
+    put(root, "a/package.velt", "broken");
+    put(root, "b/package.velt", `export const pkg: Package = { name: "b" };`);
+    const found = problems(root);
+    expect(found.length).toBe(2);
+    expect(found[0]).toContain("a/package.velt: ");
+    expect(found[1]).toContain("version");
+  });
+});

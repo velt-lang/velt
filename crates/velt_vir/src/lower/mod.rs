@@ -160,6 +160,7 @@ mod host;
 mod impl_lookup;
 mod index_order;
 mod intrinsics;
+mod job;
 mod js_string;
 mod json;
 mod key_any;
@@ -235,6 +236,7 @@ mod track_caller;
 mod transfer;
 mod transfer_map;
 mod truthy;
+mod tuple_rest_union;
 mod tuple_view;
 mod type_kinds;
 #[cfg(test)]

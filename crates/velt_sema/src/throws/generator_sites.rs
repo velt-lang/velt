@@ -69,7 +69,7 @@ impl Ctx<'_> {
 
     /// The error type of a promise or generator type (`Promise<T, E>`, `AsyncGenerator<T, E>`,
     /// `Generator<T, E, N>`): what awaiting it or its `next()` throws.
-    pub(super) fn rejection_error(&self, t: TyId) -> Option<TyId> {
+    pub(in crate::throws) fn rejection_error(&self, t: TyId) -> Option<TyId> {
         match self.ty.kind(t) {
             TyKind::Promise(_, e) => Some(*e),
             TyKind::Adt(d, args) if args.len() >= 2 && self.is_generator_class(*d) => Some(args[1]),

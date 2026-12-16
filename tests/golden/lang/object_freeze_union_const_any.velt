@@ -1,0 +1,32 @@
+// A frozen object held in a union-typed exported module constant, written through `any` (#5025):
+// each write throws Node's `TypeError`, and the constant keeps its object (each conversion to
+// `any` shares it, so the `any` dropped after each call doesn't free it).
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; m: number };
+type U = A | B;
+
+export const X: U = (() => {
+  const a: A = { kind: "a", n: 1 };
+  Object.freeze(a);
+  return a;
+})();
+export const Y: A = (() => {
+  const a: A = { kind: "a", n: 1 };
+  Object.freeze(a);
+  return a;
+})();
+
+function poke(o: any, n: number): void {
+  try {
+    o.n = n;
+    console.log("wrote", n);
+  } catch (e) {
+    console.log("threw", n, e instanceof TypeError);
+  }
+}
+
+poke(X, 1);
+poke(X, 2);
+poke(Y, 3);
+poke(Y, 4);
+console.log((X as any).n, Y.n, X.kind);

@@ -1,0 +1,118 @@
+// vpm (internal): a package's files as it is distributed: `package.velt`, everything under `src/`,
+// the record of its C declarations' header check (`c-headers.json`), and for a package whose manifest
+// lists C `sources` their directory, without `target/` and `.git/`. Listing, packing and
+// hashing use this one list, so the checksum of a source tree is the checksum of its copy in a
+// registry or the cache.
+
+import {
+  ArchiveEntry,
+  C_HEADERS_FILE,
+  C_SOURCES_DIR,
+  compareUtf8,
+  contentChecksum,
+  hasSources,
+  LEGACY_MANIFEST_FILE,
+  MANIFEST_FILE,
+  OLD_MANIFEST_FILE,
+  packArchive,
+  readManifest,
+  SRC_DIR,
+} from "registry-core";
+import { readDirSync, readFileBytesSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { isDirectory, isFile } from "../files/kind";
+import { VpmError } from "../vpm_error";
+
+/** Directories never distributed. */
+const SKIPPED: string[] = ["target", ".git"];
+
+/** Whether the manifest at `root` lists C sources (one that doesn't read is reported elsewhere). */
+function hasCSources(root: string): bool {
+  try {
+    const native = readManifest(readFileSync(join(root, MANIFEST_FILE))).native;
+    return native != null && hasSources(native);
+  } catch (e) {
+    return false;
+  }
+}
+
+function collect(dir: string, rel: string, out: string[]): void {
+  for (const name of readDirSync(dir)) {
+    const path = join(dir, name);
+    const child = `${rel}/${name}`;
+    if (!isDirectory(path)) {
+      out.push(child);
+    } else if (!SKIPPED.includes(name)) {
+      collect(path, child, out);
+    }
+  }
+}
+
+/** The files of the package at `root`, `/`-separated and relative to it, in byte order. */
+export function listFiles(root: string): string[] throws VpmError {
+  if (!isFile(join(root, MANIFEST_FILE))) {
+    if (isFile(join(root, LEGACY_MANIFEST_FILE))) {
+      throw new VpmError(
+        `\`${root}\`: it was published with a \`${LEGACY_MANIFEST_FILE}\`, which this velt no longer reads (the manifest is \`${MANIFEST_FILE}\`); its author must publish a new version`,
+      );
+    }
+    if (isFile(join(root, OLD_MANIFEST_FILE))) {
+      throw new VpmError(
+        `\`${root}\`: it has a \`${OLD_MANIFEST_FILE}\`, the manifest's old name, which this velt no longer reads (the manifest is \`${MANIFEST_FILE}\`); its author must publish a new version`,
+      );
+    }
+    throw new VpmError(`\`${root}\` has no ${MANIFEST_FILE}`);
+  }
+  const files = [MANIFEST_FILE];
+  try {
+    if (isFile(join(root, C_HEADERS_FILE))) {
+      files.push(C_HEADERS_FILE);
+    }
+    if (isDirectory(join(root, SRC_DIR))) {
+      collect(join(root, SRC_DIR), SRC_DIR, files);
+    }
+    if (hasCSources(root) && isDirectory(join(root, C_SOURCES_DIR))) {
+      collect(join(root, C_SOURCES_DIR), C_SOURCES_DIR, files);
+    }
+  } catch (e) {
+    throw new VpmError(`cannot read \`${root}\`: ${(e as Error).message}`);
+  }
+  files.sort(compareUtf8);
+  return files;
+}
+
+/** `files` of `root`, read. */
+export function readFiles(root: string, files: string[]): ArchiveEntry[] throws VpmError {
+  const entries: ArchiveEntry[] = [];
+  for (const path of files) {
+    try {
+      entries.push({ path, bytes: readFileBytesSync(join(root, path)) });
+    } catch (e) {
+      throw new VpmError(`cannot read \`${join(root, path)}\`: ${(e as Error).message}`);
+    }
+  }
+  return entries;
+}
+
+/** The content checksum (`sha256:<hex>`) of `entries`. */
+export function checksumOf(entries: ArchiveEntry[]): string throws VpmError {
+  try {
+    return contentChecksum(entries);
+  } catch (e) {
+    throw new VpmError(e.message);
+  }
+}
+
+/** The archive of `entries`. */
+export function pack(entries: ArchiveEntry[]): u8[] throws VpmError {
+  try {
+    return packArchive(entries);
+  } catch (e) {
+    throw new VpmError(e.message);
+  }
+}
+
+/** The content checksum (`sha256:<hex>`) of the package at `root`. */
+export function packageChecksum(root: string): string throws VpmError {
+  return checksumOf(readFiles(root, listFiles(root)));
+}

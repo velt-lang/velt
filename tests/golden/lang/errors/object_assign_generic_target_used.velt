@@ -1,0 +1,10 @@
+// `Object.assign(t, s) as T & S` in a generic function makes a new object (#379); a use of `t`
+// elsewhere in the function would see Node's changed object, which Velt's `t` isn't: refused.
+// Node prints `{ a: 1, b: 2 }` twice.
+function put<T extends object, S extends object>(t: T, s: S): T & S {
+  const r = Object.assign(t, s) as (T & S);
+  console.log(t);
+  return r;
+}
+
+console.log(put({ a: 1 }, { b: 2 }));

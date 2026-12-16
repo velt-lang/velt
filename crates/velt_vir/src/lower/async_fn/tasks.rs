@@ -16,6 +16,7 @@ use velt_sema::hir::{self, Intrinsic, TyId, TyKind};
 use velt_common::std_hooks::Construct;
 
 use crate::lower::hook_calls as hooks;
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, ice, unit, Cx, FnLower, Glue, Work};
@@ -90,9 +91,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let v = self.expr(ms);
                 let from = self.vty(ms.ty);
                 let v = self.cast_to(v, from, Ty::I64);
-                self.rt_value(Rt::Sleep, vec![v], ty)
+                self.job_value(Job::Sleep, vec![v], ty)
             }
-            (I::YieldNow, []) => self.rt_value(Rt::YieldNowFut, vec![], ty),
+            (I::YieldNow, []) => self.job_value(Job::YieldNowFut, vec![], ty),
             (I::PromiseAll, [ps]) => self.promise_all(ps, ty),
             (I::PromiseRace, [ps]) => self.promise_race(ps, ty, false),
             (I::PromiseAny, [ps]) => self.promise_race(ps, ty, true),
@@ -105,10 +106,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
     }
 
-    /// Call an rt function returning a scalar; the result is an owned value of type `ty`.
-    pub(super) fn rt_value(&mut self, r: Rt, args: Vec<Operand>, ty: TyId) -> Operand {
+    /// The executor's job `r`, whose result is a scalar: an owned value of type `ty`.
+    pub(super) fn job_value(&mut self, r: Job, args: Vec<Operand>, ty: TyId) -> Operand {
         let d = self.temp(r.ret());
-        self.call_rt(r, args, Some(Place::local(d)));
+        self.sched_job(r, args, Some(Place::local(d)));
         let ty = self.sub(ty);
         self.owned_result(Some(d), ty)
     }
@@ -130,7 +131,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cint(size as i128, Ty::U64),
             cint(align as i128, Ty::U64),
         ];
-        self.rt_value(Rt::FutBox, args, ty)
+        self.job_value(Job::FutBox, args, ty)
     }
 
     /// The join of `Promise.all(ps)` (`schedAll`) in its wrapper state, a local of the
@@ -159,18 +160,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Some(d) => {
                 args.push(d);
                 if can_reject {
-                    Rt::AllOrReject
+                    Job::AllOrReject
                 } else {
-                    Rt::AllWithDrop
+                    Job::AllWithDrop
                 }
             }
             None if can_reject => {
                 args.push(cint(0, Ty::Ptr));
-                Rt::AllOrReject
+                Job::AllOrReject
             }
-            None => Rt::All,
+            None => Job::All,
         };
-        self.call_rt(rt, args, Some(Place::local(inner)));
+        self.sched_job(rt, args, Some(Place::local(inner)));
         // The runtime owns the futures now; only the pointer array is ours to free.
         self.free_buffer(&ap, pel);
         let inner = Operand::Copy(Place::local(inner));
@@ -231,7 +232,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 .result_drop_fn(elem)
                 .unwrap_or_else(|| cint(0, Ty::Ptr));
             let args = vec![futs, n, size, drop];
-            self.call_rt(Rt::RaceOk, args, Some(Place::local(d)));
+            self.sched_job(Job::RaceOk, args, Some(Place::local(d)));
         } else {
             let mut args = vec![futs, n, size];
             // The race drops the winner it holds when it is dropped in its reaction step
@@ -239,7 +240,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if let Some(drop) = self.result_drop_fn(elem) {
                 args.push(drop);
             }
-            self.call_rt(Rt::Race, args, Some(Place::local(d)));
+            self.sched_job(Job::Race, args, Some(Place::local(d)));
         }
         self.free_buffer(&ap, pel);
         let ty = self.sub(ty);
@@ -256,7 +257,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let drop = self
             .result_drop_fn(slot)
             .unwrap_or_else(|| cint(0, Ty::Ptr));
-        self.call_rt(Rt::FutsHandled, vec![futs, n, drop], None);
+        self.sched_job(Job::FutsHandled, vec![futs, n, drop], None);
     }
 
     /// Address of a `(slot: ptr)` function dropping a `T` in place, if `T` needs dropping (the

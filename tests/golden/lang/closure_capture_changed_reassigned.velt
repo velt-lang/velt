@@ -1,0 +1,27 @@
+// A closure argument that assigns the variable holding the object the call changes keeps the
+// conflict: the call would see the variable change under its borrow (closure_capture_changed_receiver.velt
+// has a closure that only reads it).
+interface Topic {
+  readonly name: string;
+  subscribe(h: () => void): number;
+}
+function makeTopic(name: string): Topic {
+  const subs: (() => void)[] = [];
+  return {
+    get name() {
+      return name;
+    },
+    subscribe(h: () => void): number {
+      subs.push(h);
+      h();
+      return subs.length;
+    },
+  };
+}
+function main() {
+  let topic = makeTopic("a");
+  console.log(topic.subscribe(() => {
+    topic = makeTopic("b");
+  }));
+  console.log(topic.name);
+}

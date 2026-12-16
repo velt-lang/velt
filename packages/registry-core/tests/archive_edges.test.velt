@@ -1,0 +1,85 @@
+// Package archives at their edges: every cut-off, odd lengths, paths in no order or twice, and the order
+// of paths that the checksum goes by.
+
+import { utf8Encode } from "velt/encoding";
+import { describe, expect, it } from "velt/test";
+import { ArchiveEntry, contentChecksum, packArchive, readArchive } from "../src/archive";
+import { ArchiveError } from "../src/archive_error";
+
+function entry(path: string, text: string): ArchiveEntry {
+  return { path, bytes: utf8Encode(text) };
+}
+
+/** `path=length` of each entry, or the refusal. */
+function read(archive: u8[]): string {
+  try {
+    return readArchive(archive, (p: string): bool => true)
+      .map((e: ArchiveEntry): string => `${e.path}=${e.bytes.length}`)
+      .join(" ");
+  } catch (e) {
+    return e instanceof ArchiveError
+      ? `refused: ${e.message}`
+      : `not an ArchiveError: ${e.message}`;
+  }
+}
+
+describe("an archive", () => {
+  it("cut off anywhere is refused, or ends with a whole file", () => {
+    const entries = [
+      entry("package.velt", "manifest"),
+      entry("src/é.velt", ""),
+      entry("src/\u{1f600}", "x"),
+    ];
+    const whole = packArchive(entries);
+    const complete: i64[] = [];
+    for (let end: i64 = 0; end < (whole.length as i64); end++) {
+      if (!read(whole.slice(0, end)).startsWith("refused: ")) {
+        complete.push(end);
+      }
+    }
+    // After the first line, and after each file but the last.
+    const ends = [0, 1, 2].map((n: number): i64 => packArchive(entries.slice(0, n)).length as i64);
+    expect(complete).toEqual(ends);
+    expect(read(whole)).toBe("package.velt=8 src/é.velt=0 src/\u{1f600}=1");
+  });
+
+  it("has lengths of digits alone, with a plus and zeros before them", () => {
+    const at = (length: string, data: string): string => read(
+      utf8Encode(`VELTPKG1\npackage.velt\n${length}\n${data}`),
+    );
+    for (const length of ["+3", "003", "0000000000000000000000003"]) {
+      expect(at(length, "abc")).toBe("package.velt=3");
+    }
+    expect(at("+0", "")).toBe("package.velt=0");
+    for (const length of ["-3", "-0", " 3", "3 ", "0x3", "", "+", "99999999999999999999999"]) {
+      expect(`${length}: ${at(length, "abc")}`).toBe(
+        `${length}: refused: corrupt archive: bad length`,
+      );
+    }
+    const bytes = [...utf8Encode("VELTPKG1\nsrc/a\n"), 255, 10];
+    expect(read(bytes)).toContain("refused: corrupt archive");
+  });
+
+  it("is read as it comes, with a path twice or out of order", () => {
+    const entries = [entry("src/a", "1"), entry("src/a", "22"), entry("package.velt", "")];
+    expect(read(packArchive(entries))).toBe("src/a=1 src/a=2 package.velt=0");
+    expect(read(utf8Encode("VELTPKG2\n"))).toBe("refused: not a Velt package archive");
+    expect(read(utf8Encode("VELTPKG1"))).toBe("refused: not a Velt package archive");
+  });
+});
+
+describe("the checksum", () => {
+  it("goes by the bytes of the paths, not by UTF-16", () => {
+    const files = [
+      entry("package.velt", "m"),
+      entry("src/\u{1f600}.velt", "a"),
+      entry("src/\u{ff61}.velt", "b"),
+      entry("src/\u{e000}", "c"),
+      entry("src/z", ""),
+    ];
+    // Computed apart from this code, with Python's hashlib.
+    expect(contentChecksum(files)).toBe(
+      "sha256:ca4c4e36651df8772e8352c68eb6d7e578d54094861eddd120bf7f0c84e889b5",
+    );
+  });
+});

@@ -1,0 +1,60 @@
+// velt-launcher: what the launcher works with: its root, the directory it runs in, and its environment.
+
+import { cwd } from "velt/process";
+import { baseUrl, fromHost, Root, VpmError } from "vpm";
+
+export const TOOLCHAIN_VAR: string = "VELT_TOOLCHAIN";
+export const AUTO_INSTALL_VAR: string = "VELT_TOOLCHAIN_AUTO_INSTALL";
+/** Set for the toolchain it runs: the launcher's path (`velt doctor` shows it). */
+export const LAUNCHER_VAR: string = "VELT_LAUNCHER";
+
+export type Context = {
+  root: Root;
+  /** The launcher's own path. */
+  exe: string;
+  cwd: string;
+  /** `velt +<toolchain> …`. */
+  plus: string | null;
+  /**
+   * Pick the newest toolchain the pin accepts, not the one `velt.lock.json` records: for `velt update`,
+   * which moves the lock to it.
+   */
+  ignoreLock: bool;
+  /** `$VELT_TOOLCHAIN`. */
+  chosen: string | null;
+  /** Unless `$VELT_TOOLCHAIN_AUTO_INSTALL` is `0` (or `false`, `no`, `off`). */
+  autoInstall: bool;
+  /** Where releases come from. */
+  base: string;
+};
+
+/** The environment variable `name`, or null when it is unset or blank. */
+function variable(name: string): string | null {
+  const value = process.env[name] ?? "";
+  return value.trim() == "" ? null : value;
+}
+
+export function contextOf(
+  root: Root,
+  exe: string,
+  plus: string | null,
+  ignoreLock: bool,
+): Context throws VpmError {
+  let dir = "";
+  try {
+    dir = fromHost(cwd());
+  } catch (e) {
+    throw new VpmError(`cannot read the current directory: ${(e as Error).message}`);
+  }
+  const auto = (variable(AUTO_INSTALL_VAR) ?? "").trim().toLowerCase();
+  return {
+    root,
+    exe,
+    cwd: dir,
+    plus,
+    ignoreLock,
+    chosen: variable(TOOLCHAIN_VAR),
+    autoInstall: !["0", "false", "no", "off"].includes(auto),
+    base: baseUrl(),
+  };
+}

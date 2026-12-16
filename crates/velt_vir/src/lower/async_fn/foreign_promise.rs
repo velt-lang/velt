@@ -9,8 +9,8 @@
 
 use velt_sema::hir::TyId;
 
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -53,7 +53,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cint(align as i128, Ty::U64),
         ];
         let d = self.temp(Ty::Ptr);
-        self.call_rt(Rt::FutBox, args, Some(Place::local(d)));
+        self.sched_job(Job::FutBox, args, Some(Place::local(d)));
         self.owned_result(Some(d), p)
     }
 

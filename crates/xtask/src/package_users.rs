@@ -32,8 +32,8 @@ pub(crate) const USERS: &[Users] = &[
         // tests/std (the `fetch` and WebSocket clients' tests talk to it), the server benchmarks
         // (`bench_programs` compiles them), the documentation (`docs` compiles its snippets
         // against the packages without native code, and reads packages/http-server's README and
-        // docs), and tests that write manifests depending on it: hot reload's servers (`reload`)
-        // and the `api` and `websocket` templates' projects (`templates`), the `--host` builds
+        // docs), and tests that write manifests depending on it: hot reload's servers (`reload`),
+        // the `--host` builds
         // of `serve` (`workers`), a kept-alive connection served under the executor in Velt
         // (`std_scheduler_net`), a plain `serve` that must build no TLS server
         // (`std_scheduler_tls`), and the server a client's `fetch` must not wait for
@@ -43,7 +43,6 @@ pub(crate) const USERS: &[Users] = &[
             "bench_programs",
             "docs",
             "reload",
-            "templates",
             // `serve` on a `--host` build (`workers` and `workerd` copy its sources beside their
             // fixtures).
             "workers",
@@ -67,19 +66,17 @@ pub(crate) const USERS: &[Users] = &[
         goldens: &[],
         binaries: &["cloudflare", "workerd", "docs"],
     },
-    // Its rules against vpm's (`registry_core` copies it beside its driver) and the
-    // documentation (`docs` compiles snippets against every package without native code).
+    // The documentation (`docs` compiles snippets against every package without native code).
     Users {
         package: "registry-core",
         goldens: &[],
-        binaries: &["registry_core", "registry_conformance", "docs"],
+        binaries: &["docs"],
     },
-    // The suite against `velt registry serve` (`registry_conformance` copies it into a work
-    // directory) and the documentation.
+    // The documentation.
     Users {
         package: "registry-conformance",
         goldens: &[],
-        binaries: &["registry_conformance", "docs"],
+        binaries: &["docs"],
     },
     // The database benchmarks (bench/db, bench/sqlite, bench/web, ...).
     Users {
@@ -294,8 +291,11 @@ mod tests {
         for entry in entries.flatten() {
             let dir = entry.path();
             let manifest = std::fs::read_to_string(dir.join("package.velt")).unwrap_or_default();
-            // A crate, or C libraries (`native.c`): `docs` leaves such a package out.
-            if manifest.is_empty() || manifest.contains("native: {") {
+            // C libraries (`native.c`), or dependencies with some: `docs` leaves such a package out.
+            if manifest.is_empty()
+                || manifest.contains("native: {")
+                || manifest.contains("allowNative:")
+            {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();

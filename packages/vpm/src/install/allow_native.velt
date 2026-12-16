@@ -1,0 +1,233 @@
+// vpm (internal): `allowNative` (docs/internals/design/c-ffi.md "The trust boundary"). Native code runs
+// with no safety net, so a package that has some is installed only when the root's manifest lists it. A
+// dependency with native code, or one that gains it in a patch release, is then a change of that list.
+//
+// An entry binds to a source, and is compared with the one the resolution chose: a bare name accepts the
+// registry and local paths, `git` that repository, `url` the archives under that prefix. A repository
+// names its packages whatever it likes, so a bare `"sqlite"` never allows a `sqlite` from git. Every path
+// source was written by a manifest of the root's, so a bare name covers them.
+
+import {
+  AllowNative,
+  checkPrefix,
+  escaped,
+  gitIdentity,
+  Manifest,
+  prefixMatches,
+} from "registry-core";
+import { manifestAt } from "../manifest/manifest_at";
+import { stringLiteral } from "../manifest/edit";
+import { ResolvedPackage, Source } from "../resolve/resolution";
+import { sameDirectory } from "../resolve/resolve";
+import { VpmError } from "../vpm_error";
+import { RootPackage } from "./installed";
+
+/** Where `source` is, for messages. */
+function shownSource(source: Source): string {
+  switch (source.kind) {
+    case "registry":
+      return "the registry";
+    case "path":
+      return `the local path ${source.dir}`;
+    case "git":
+      return `the git repository ${escaped(source.spec.url)}`;
+    case "url":
+      return `the archive ${escaped(source.spec.url)}`;
+  }
+}
+
+/** Where `entry` allows its package from, for messages. */
+function shownEntry(entry: AllowNative): string {
+  if (entry.git != null) {
+    return `the git repository ${entry.git}`;
+  }
+  return entry.url != null ? `URLs under ${entry.url}` : "the registry or a local path";
+}
+
+/** `entry` as a manifest writes it. */
+export function allowNativeLiteral(entry: AllowNative): string {
+  const name = stringLiteral(entry.name);
+  if (entry.git != null) {
+    return `{ name: ${name}, git: ${stringLiteral(entry.git)} }`;
+  }
+  return entry.url != null ? `{ name: ${name}, url: ${stringLiteral(entry.url)} }` : name;
+}
+
+/** Whether `entry` allows a package from `source`; an error for a URL that can't be compared safely. */
+export function allows(entry: AllowNative, source: Source): bool throws VpmError {
+  try {
+    switch (source.kind) {
+      case "registry":
+      case "path":
+        return entry.git == null && entry.url == null;
+      case "git":
+        return entry.git != null && gitIdentity(entry.git) == gitIdentity(source.spec.url);
+      case "url":
+        return entry.url != null && prefixMatches(entry.url, source.spec.url);
+    }
+  } catch (e) {
+    throw new VpmError((e as Error).message);
+  }
+}
+
+/**
+ * The directory an archive's URL is in, as an `allowNative` prefix. Narrower than a project's whole
+ * release tree on purpose: the user widens it if they trust more.
+ */
+export function urlDirectory(url: string): string {
+  const path = url.split("?")[0].split("#")[0];
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? path : path.slice(0, slash + 1);
+}
+
+/** The entry that would allow `name` from `source`. */
+function entryFor(name: string, source: Source): AllowNative {
+  switch (source.kind) {
+    case "registry":
+    case "path":
+      return { name, git: null, url: null };
+    case "git":
+      return { name, git: source.spec.url, url: null };
+    case "url":
+      return { name, git: null, url: urlDirectory(source.spec.url) };
+  }
+}
+
+/** Why no entry can name the source of `pkg`, or null when one can. */
+function unnameable(pkg: ResolvedPackage): string | null {
+  const source = pkg.source;
+  const what = `package \`${pkg.name}\` has native code and comes from`;
+  try {
+    if (source.kind == "git") {
+      gitIdentity(source.spec.url);
+    } else if (source.kind == "url") {
+      checkPrefix(urlDirectory(source.spec.url));
+    }
+    return null;
+  } catch (e) {
+    const why = (e as Error).message;
+    return source.kind == "git"
+      ? `${what} a git repository that allowNative can't name: ${why}`
+      : `${what} an archive whose URL allowNative can't name: ${why}`;
+  }
+}
+
+/** What a refusal adds for the C libraries of `manifest` that aren't checked against headers. */
+function uncheckedNote(manifest: Manifest): string {
+  const names: string[] = [];
+  for (const [name, library] of manifest.native?.libraries ?? new Map()) {
+    if (library.unchecked) {
+      names.push(`\`${name}\``);
+    }
+  }
+  if (names.length == 0) {
+    return "";
+  }
+  return names.length == 1
+    ? `; its C library ${names[0]} is not checked against headers (\`unchecked: true\`)`
+    : `; its C libraries ${names.join(", ")} are not checked against headers (\`unchecked: true\`)`;
+}
+
+/** The packages from one of `direct` to `target`, the shortest way. */
+function chain(direct: string[], packages: ResolvedPackage[], target: string): string[] {
+  const queue = direct.map((d: string): string[] => [d]);
+  const seen = new Set<string>(direct);
+  for (let i: usize = 0; i < queue.length; i++) {
+    const path = [...queue[i]];
+    const last = path[path.length - 1];
+    if (last == target) {
+      return path;
+    }
+    const pkg = packages.find((p: ResolvedPackage): bool => p.name == last);
+    for (const next of pkg?.dependencies ?? []) {
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push([...path, next]);
+      }
+    }
+  }
+  return [];
+}
+
+/**
+ * The names of the `packages` (in `dirs`) with native code, each of which the manifest of `root` allows
+ * from where it comes. The error names every one it doesn't allow, with the packages that bring it in
+ * and the line to add. A package in the root's directory is the root; one only named like it isn't.
+ */
+export function checkNative(
+  root: RootPackage,
+  packages: ResolvedPackage[],
+  dirs: Map<string, string>,
+): string[] throws VpmError {
+  const native: string[] = [];
+  const refused: string[] = [];
+  const missing: AllowNative[] = [];
+  const elsewhere: string[] = [];
+  for (const pkg of packages) {
+    // A git target without a `package.velt` is npm packages: JavaScript.
+    if (pkg.source.kind == "git" && pkg.source.npm.size > 0) {
+      continue;
+    }
+    // A package that can't be read is refused, not passed: this doesn't rely on another check.
+    const dir = dirs.get(pkg.name);
+    if (dir == null) {
+      throw new VpmError(
+        `package \`${pkg.name}\` isn't installed, so it can't be checked for native code`,
+      );
+    }
+    if (sameDirectory(dir, root.dir)) {
+      continue;
+    }
+    let manifest: Manifest;
+    try {
+      manifest = manifestAt(dir);
+    } catch (e) {
+      throw new VpmError(`package \`${pkg.name}\` can't be checked for native code: ${e.message}`);
+    }
+    if (manifest.native == null) {
+      continue;
+    }
+    native.push(pkg.name);
+    const why = unnameable(pkg);
+    if (why != null) {
+      elsewhere.push(why);
+      continue;
+    }
+    const entries = root.manifest.allowNative.filter((a: AllowNative): bool => a.name == pkg.name);
+    const wanted = entryFor(pkg.name, pkg.source);
+    const note = uncheckedNote(manifest);
+    if (entries.length == 0) {
+      const path = chain(root.dependencies, packages, pkg.name);
+      const through = path.map((n: string): string => `\`${n}\``).join(" → ");
+      refused.push(
+        `package \`${pkg.name}\`${path.length > 1 ? ` (through ${through})` : ""} has native code, which runs with no safety net${note}`,
+      );
+      missing.push(wanted);
+      continue;
+    }
+    let allowed = false;
+    for (const entry of entries) {
+      try {
+        allowed = allows(entry, pkg.source) || allowed;
+      } catch (e) {
+        throw new VpmError(
+          `package \`${pkg.name}\` can't be checked against allowNative: ${e.message}`,
+        );
+      }
+    }
+    if (!allowed) {
+      elsewhere.push(
+        `package \`${pkg.name}\` has native code and comes from ${shownSource(pkg.source)}, but allowNative allows it only from ${entries.map(shownEntry).join(" or ")}: if you trust this source, add ${allowNativeLiteral(wanted)}${note}`,
+      );
+    }
+  }
+  const lines = [...refused, ...elsewhere];
+  if (refused.length > 0) {
+    const list = [...root.manifest.allowNative, ...missing].map(allowNativeLiteral).join(", ");
+    lines.push(`allow it in package.velt, if you trust it: allowNative: [${list}]`);
+  }
+  if (lines.length > 0) {
+    throw new VpmError(lines.join("\n"));
+  }
+  return native;
+}

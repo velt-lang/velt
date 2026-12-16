@@ -1,0 +1,220 @@
+// The registry directory's lock and revisions: writes at the same time, from here and from another
+// server, and a write whose user or package changed since it was checked.
+
+import {
+  ArchiveEntry,
+  archiveKey,
+  contentChecksum,
+  IndexEntry,
+  indexKey,
+  PackageChange,
+  PackageIndex,
+  packArchive,
+  ScopeChange,
+} from "registry-core";
+import { describe, expect, it } from "velt/test";
+import { libraryFiles, lockRegistry, NativeMeta } from "vpm";
+import { FolderAuth } from "../src/folder_auth";
+import { FolderStore } from "../src/folder_store";
+import { removeUser, rotateToken } from "../src/users";
+import { Answer, file, packageFiles, rawArchive, registryWithLib, TestRegistry } from "./_registry";
+
+const LINUX: string = "x86_64-unknown-linux-gnu";
+
+/** The versions of `name` in the index, sorted. */
+async function versions(registry: TestRegistry, name: string): Promise<string[], Error> {
+  const record = await new FolderStore(registry.root, null).record(name);
+  return (record?.index.versions ?? []).map((e: IndexEntry): string => e.version).sort();
+}
+
+/** The first publish of `name` 1.0.0 by `user`, its archive stored in `store`. */
+async function firstPublish(
+  store: FolderStore,
+  name: string,
+  user: string,
+): Promise<PackageChange, Error> {
+  const files = packageFiles(name, "1.0.0");
+  const sum = contentChecksum(files);
+  await store.putIfAbsent(archiveKey(sum), packArchive(files));
+  const index = new PackageIndex(name);
+  const entry = new IndexEntry("1.0.0", sum);
+  index.versions.push(entry);
+  const change = new PackageChange(name, 0, index);
+  change.changed = [entry];
+  change.owners = [user];
+  return change;
+}
+
+/** The bundle of `lib` 1.0.0's library `z` for Linux. */
+function library(): ArchiveEntry[] {
+  const files = libraryFiles("lib", "z", LINUX);
+  const meta = new NativeMeta("lib", "1.0.0", LINUX);
+  meta.libraries.set("z", files);
+  return [
+    file("native.json", meta.toJson()),
+    file(files.shared, "v"),
+    file(files.staticLib ?? "", "v"),
+  ];
+}
+
+async function addLibrary(registry: TestRegistry, token: string): Promise<Answer, Error> {
+  const bundle = library();
+  const sum = contentChecksum(bundle);
+  return await registry.upload(`lib/1.0.0/native/${LINUX}`, rawArchive(bundle), sum, token);
+}
+
+describe("writes at the same time", () => {
+  it("to two servers of one directory all count", async () => {
+    const { registry, alice } = await registryWithLib();
+    const second = await TestRegistry.start(registry.root);
+    const wanted = ["1.0.0"];
+    const answers: Promise<Answer, Error>[] = [];
+    for (let i: i64 = 1; i <= 8; i++) {
+      wanted.push(`1.${i}.0`);
+      answers.push((i % 2 == 0 ? registry : second).publish("lib", `1.${i}.0`, alice));
+    }
+    answers.push(addLibrary(registry, alice));
+    answers.push(second.call("PUT", "lib/1.0.0/yank", alice));
+    for (const answer of answers) {
+      const { status, text } = await answer;
+      expect(status == 200 || status == 201 ? "" : text).toBe("");
+    }
+    expect(await versions(registry, "lib")).toEqual(wanted.sort());
+    const index = registry.read("lib/index.json");
+    expect(index).toContain(contentChecksum(library()));
+    expect(index).toContain(`"yanked": true`);
+    registry.close();
+    second.close();
+  });
+
+  it("wait for whoever has the registry's lock", async () => {
+    const { registry, alice } = await registryWithLib();
+    const held = await lockRegistry(registry.root);
+    const answers = [
+      registry.publish("lib", "1.1.0", alice),
+      registry.call("PUT", "lib/1.0.0/yank", alice),
+      addLibrary(registry, alice),
+    ];
+    const before = registry.read("lib/index.json");
+    // timing: long enough for each request to get to the lock, which none may pass.
+    await sleep(300);
+    expect(registry.read("lib/index.json")).toBe(before);
+    held.release();
+    for (const answer of answers) {
+      expect((await answer).status < 300).toBe(true);
+    }
+    expect(await versions(registry, "lib")).toEqual(["1.0.0", "1.1.0"]);
+    registry.close();
+  });
+});
+
+describe("a commit", () => {
+  it("counts only when its package is as it was read", async () => {
+    const { registry, alice } = await registryWithLib();
+    const store = new FolderStore(registry.root, `Bearer ${alice}`);
+    const before = await store.record("lib");
+    expect(await store.revision("lib")).toBe(before?.revision ?? 0);
+    expect(await store.revision("nope")).toBe(0);
+    expect((before?.revision ?? 0) > 0).toBe(true);
+    const index = before?.index ?? new PackageIndex("lib");
+    const yanked = index.versions[0].copy();
+    yanked.yanked = true;
+    const change = new PackageChange("lib", before?.revision ?? 0, index);
+    change.changed = [yanked];
+    expect(await store.commit(change)).toBe(true);
+    expect((await store.revision("lib")) == before?.revision).toBe(false);
+    expect(await store.commit(change)).toBe(false);
+    // A change of owners is one too.
+    const now = await store.revision("lib");
+    await registry.call("PUT", "lib/owners/bob", alice);
+    expect((await store.revision("lib")) == now).toBe(false);
+    registry.close();
+  });
+
+  it("of a user removed since doesn't count", async () => {
+    const { registry, alice } = await registryWithLib();
+    const store = new FolderStore(registry.root, `Bearer ${alice}`);
+    const change = await firstPublish(store, "fresh", "alice");
+    const claim = new ScopeChange("acme", 0, ["alice"]);
+    expect((await new FolderAuth(registry.root).caller(`Bearer ${alice}`)).user).toBe("alice");
+    await removeUser(registry.root, "alice", false);
+    expect(await store.commit(change)).toBe(false);
+    expect(await store.commitScope(claim)).toBe(false);
+    expect(registry.has("fresh")).toBe(false);
+    expect(registry.has("@acme")).toBe(false);
+    registry.close();
+  });
+
+  it("with a token replaced since doesn't count", async () => {
+    const { registry, alice } = await registryWithLib();
+    const store = new FolderStore(registry.root, `Bearer ${alice}`);
+    const before = await store.record("lib");
+    const index = before?.index ?? new PackageIndex("lib");
+    const yanked = index.versions[0].copy();
+    yanked.yanked = true;
+    const change = new PackageChange("lib", before?.revision ?? 0, index);
+    change.changed = [yanked];
+    const fresh = await rotateToken(registry.root, "alice");
+    expect(await store.commit(change)).toBe(false);
+    expect(registry.read("lib/index.json").includes("yanked")).toBe(false);
+    expect(await new FolderStore(registry.root, `Bearer ${fresh}`).commit(change)).toBe(true);
+    registry.close();
+  });
+
+  it("makes nobody an owner who isn't a user", async () => {
+    const { registry, alice } = await registryWithLib();
+    const store = new FolderStore(registry.root, `Bearer ${alice}`);
+    expect(await store.commit(await firstPublish(store, "fresh", "carol"))).toBe(false);
+    expect(await store.commitScope(new ScopeChange("acme", 0, ["alice", "carol"]))).toBe(false);
+    expect(await store.commit(await firstPublish(store, "fresh", "alice"))).toBe(true);
+    registry.close();
+  });
+
+  it("of a new name needs it free, and its scope as it was", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    const store = new FolderStore(registry.root, `Bearer ${alice}`);
+    const twin = await firstPublish(store, "my-pkg", "alice");
+    const acme = await firstPublish(store, "acme", "alice");
+    acme.scopeRevision = 0;
+    await registry.publish("my_pkg", "1.0.0", bob);
+    expect(await store.commit(twin)).toBe(false);
+    await registry.publish("@acme/x", "1.0.0", bob);
+    expect(await store.commit(acme)).toBe(false);
+    // And a claim needs the package of its name as it was.
+    expect(await store.commitScope(new ScopeChange("lib", 0, ["alice"], 0))).toBe(false);
+    const lib = await store.revision("lib");
+    expect(await store.commitScope(new ScopeChange("lib", 0, ["alice"], lib))).toBe(true);
+    expect(await store.commitScope(new ScopeChange("lib", 0, ["bob"], lib))).toBe(false);
+    registry.close();
+  });
+
+  it("of an archive that wasn't stored fails whole", async () => {
+    const { registry, alice } = await registryWithLib();
+    const other = new FolderStore(registry.root, null);
+    const change = await firstPublish(other, "fresh", "alice");
+    const store = new FolderStore(registry.root, `Bearer ${alice}`);
+    let message = "";
+    try {
+      await store.commit(change);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toBe("the archive of `fresh` 1.0.0 wasn't stored");
+    expect(registry.has("fresh")).toBe(false);
+    registry.close();
+  });
+});
+
+describe("the index file", () => {
+  it("is never behind its package, so only a commit writes it", async () => {
+    const { registry, alice } = await registryWithLib();
+    const store = new FolderStore(registry.root, `Bearer ${alice}`);
+    const revision = await store.revision("lib");
+    expect(((await store.head(indexKey("lib")))?.revision ?? 0) >= revision).toBe(true);
+    expect(await store.head(indexKey("nope"))).toBe(null);
+    expect(await store.get(indexKey("../other"))).toBe(null);
+    expect(await store.get("blobs/sha256/00")).toBe(null);
+    expect(await store.putIfTag(indexKey("lib"), [], 1, null)).toBe(false);
+    registry.close();
+  });
+});

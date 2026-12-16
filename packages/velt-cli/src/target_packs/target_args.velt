@@ -1,0 +1,66 @@
+// velt-cli (internal): the arguments of `velt target`.
+
+import { ArgReader } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+
+/** What `velt target` does. */
+export type TargetAction = {
+  action: "list" | "add" | "remove";
+  /** The triples of `add` and `remove`. */
+  targets: string[];
+  /** `add --from <file>`: a pack downloaded or built before. */
+  from: string | null;
+  /** `--unverified`: install `from` also when nothing can check it. */
+  unverified: bool;
+};
+
+/**
+ * Reads `list`, `add <triple>... [--from <file> [--unverified]]` and `remove <triple>...`.
+ */
+export function parseTarget(args: string[]): TargetAction throws UsageError {
+  if (args.length == 0) {
+    throw new UsageError("missing action: `velt target list`, `add <triple>` or `remove <triple>`");
+  }
+  const action = actionOf(args[0]);
+  const read = new ArgReader(`target ${action}`, args.slice(1));
+  const targets: string[] = [];
+  let from: string | null = null;
+  let unverified = false;
+  while (read.next()) {
+    if (read.flag == "" && action != "list") {
+      targets.push(read.text);
+    } else if (read.flag == "--from" && action == "add") {
+      from = read.value();
+    } else if (read.flag == "--unverified" && action == "add") {
+      read.plain();
+      unverified = true;
+    } else {
+      throw read.unexpected();
+    }
+  }
+  if (action != "list" && targets.length == 0) {
+    throw new UsageError(
+      `missing target triple for \`velt target ${action}\` (\`velt target list\` shows them)`,
+    );
+  }
+  if (from != null && targets.length > 1) {
+    throw new UsageError("`--from` installs one target pack: give one triple");
+  }
+  if (unverified && from == null) {
+    throw new UsageError("`--unverified` goes with `--from <file>` (downloads are always checked)");
+  }
+  return { action, targets, from, unverified };
+}
+
+function actionOf(word: string): "list" | "add" | "remove" throws UsageError {
+  switch (word) {
+    case "list":
+      return "list";
+    case "add":
+      return "add";
+    case "remove":
+      return "remove";
+    default:
+      throw new UsageError(`unknown action \`${word}\` for \`velt target\` (list, add, remove)`);
+  }
+}

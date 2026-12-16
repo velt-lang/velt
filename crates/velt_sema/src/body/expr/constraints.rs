@@ -511,6 +511,15 @@ impl FnCx<'_, '_> {
                 None => {}
             }
         }
+        // A tuple with a spread passed on from a generic body (`[number, ...C]`, #943): its
+        // fixed elements as a tuple, and its part as itself (a type parameter through its own
+        // bound), each satisfy the bound.
+        if let Some((before, part, after)) = self.cx.tuple_rest_parts(inner) {
+            let fixed: Vec<TyId> = before.into_iter().chain(after).collect();
+            let fixed = self.cx.ty.intern(TyKind::Tuple(fixed));
+            return self.cx.satisfies_constraint(fixed, bound)
+                && self.constraint_holds(part, bound);
+        }
         self.cx.satisfies_constraint(t, bound)
     }
 

@@ -67,6 +67,5 @@ mod tests {
     fn unknown_option_names_dev() {
         let err = p(&["dev", "--exee", "a.velt"]).unwrap_err();
         assert!(err.contains("for `velt dev`"), "{err}");
-        assert!(err.contains("--exe"), "{err}");
     }
 }

@@ -1,0 +1,144 @@
+// `velt test` in a workspace doesn't start a member whose tests passed and can't have changed since:
+// nothing they depend on did, and no test file is new. While the compiler keeps no test file's result
+// (#2922), every member is started, and these tests return early, saying so.
+
+import { describe, expect, it } from "velt/test";
+import { Sandbox } from "../support/sandbox";
+
+function manifest(name: string, deps: string): string {
+  return `export const pkg: Package = { name: "${name}", version: "0.1.0", dependencies: { ${deps} } };\n`;
+}
+
+/** A test file whose only test expects `actual` to be `expected`. */
+function test(actual: string, expected: string, imports: string = ""): string {
+  return `${imports}import { expect } from "velt/test";\n\nexport function test_it() {\n  expect(${actual}).toBe(${expected});\n}\n`;
+}
+
+/** `packages/core`, `apps/a`, which uses it, and `apps/b`, whose test reads the clock. */
+async function repo(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  s.write(
+    "velt.workspace.velt",
+    `export const workspace: Workspace = { members: ["packages/*", "apps/*"] };\n`,
+  );
+  s.write("packages/core/package.velt", manifest("core", ""));
+  s.write(
+    "packages/core/src/lib.velt",
+    "export function greet(who: string): string {\n  return `hello ${who}`;\n}\n",
+  );
+  s.write(
+    "packages/core/tests/add.test.velt",
+    test(`greet("x")`, `"hello x"`, `import { greet } from "../src/lib";\n`),
+  );
+  s.write("packages/core/tests/fixtures/README.md", "data\n");
+  for (const app of ["a", "b"]) {
+    s.write(`apps/${app}/package.velt`, manifest(app, `core: "workspace"`));
+    s.write(
+      `apps/${app}/src/main.velt`,
+      `import { greet } from "core";\n\nconsole.log(greet("${app}"));\n`,
+    );
+  }
+  s.write(
+    "apps/a/tests/a.test.velt",
+    test(`greet("a")`, `"hello a"`, `import { greet } from "core";\n`),
+  );
+  s.write("apps/b/tests/b.test.velt", test("Date.now() > 0", "true"));
+  return s;
+}
+
+/** The members on the lines that start with one of `words`, sorted. */
+function membersOn(said: string, words: string[]): string {
+  const found: string[] = [];
+  for (const line of said.split("\n")) {
+    const parts = line.trim().split(" ");
+    if (parts.length > 1 && words.includes(parts[0])) {
+      found.push(parts[1].replace(":", ""));
+    }
+  }
+  return found.sort().join(" ");
+}
+
+/** The members `velt test <args>` started, then those it found unchanged. */
+async function tested(s: Sandbox, args: string[] = []): Promise<string> {
+  const said = await s.ok("", ["test", ...args]);
+  return `ran ${membersOn(said, ["Member", "Failed"])}; unchanged ${membersOn(said, ["Unchanged"])}`;
+}
+
+/**
+ * The workspace after two runs: the first makes each `target/`, which is a change itself. Null while a
+ * test that uses nothing but its program has no result the compiler keeps.
+ */
+async function testedRepo(): Promise<Sandbox | null> {
+  const s = await repo();
+  for (let i = 0; i < 2; i++) {
+    const said = await s.ok("", ["test"]);
+    expect(membersOn(said, ["Member", "Failed"])).toBe("a b core");
+    expect(membersOn(said, ["Unchanged"])).toBe("");
+    if (/add\.test\.velt \(ran: not cacheable/.test(said)) {
+      console.error("note: skipped, no test file's result is kept (#2922)");
+      return null;
+    }
+  }
+  return s;
+}
+
+describe("a member whose tests passed", () => {
+  it("is not started again, unless they read the clock", async () => {
+    const s = await testedRepo();
+    if (s == null) {
+      return;
+    }
+    expect(await tested(s)).toBe("ran b; unchanged a core");
+    const said = await s.ok("", ["test"]);
+    expect(said).toContain("Unchanged core (packages/core): 1 passed");
+    expect(said).toContain("`velt test` on 3 members: 3 passed");
+  });
+
+  it("is started when a member it uses changed", async () => {
+    const s = await testedRepo();
+    if (s == null) {
+      return;
+    }
+    s.write(
+      "packages/core/src/lib.velt",
+      `export function greet(who: string): string {\n  return "hello " + who;\n}\n`,
+    );
+    expect(await tested(s)).toBe("ran a b core; unchanged ");
+  });
+
+  it("is started for a new test file", async () => {
+    const s = await testedRepo();
+    if (s == null) {
+      return;
+    }
+    s.write("apps/a/tests/more.test.velt", test("1", "1"));
+    expect(await tested(s)).toBe("ran a b; unchanged core");
+    // Also in a directory that had no test file.
+    s.write("packages/core/tests/fixtures/deep.test.velt", test("1", "1"));
+    expect(await tested(s)).toBe("ran b core; unchanged a");
+  });
+
+  it("is known by -p too, and what -p ran by the whole workspace", async () => {
+    const s = await testedRepo();
+    if (s == null) {
+      return;
+    }
+    s.write("packages/core/tests/add.test.velt", test("2", "2"));
+    expect(await tested(s, ["-p", "core"])).toBe("ran core; unchanged ");
+    expect(await tested(s, ["-p", "core"])).toBe("ran ; unchanged core");
+    expect(await tested(s)).toBe("ran b; unchanged a core");
+  });
+
+  it("is started every time once one fails", async () => {
+    const s = await testedRepo();
+    if (s == null) {
+      return;
+    }
+    s.write("apps/a/tests/more.test.velt", test("1", "2"));
+    for (let i = 0; i < 2; i++) {
+      const said = await s.fails("", ["test"]);
+      expect(membersOn(said, ["Failed"])).toBe("a");
+      expect(membersOn(said, ["Unchanged"])).toBe("core");
+    }
+  });
+});

@@ -109,6 +109,7 @@ mod predicate_unrelated;
 mod predicates;
 mod property_pattern;
 pub(crate) mod pure_hooks;
+pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
 pub(crate) mod recheck;
@@ -521,6 +522,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub logical_lhs_tys: rustc_hash::FxHashMap<Span, TyId>,
     /// The fixed parameters at a rest position the next `forwarding` passes (`fn_value_as_generic`).
     pub forwarding_items: std::cell::Cell<usize>,
+    /// Calls of values held as `any` as function types (`expr::dynamic_fn_throws`).
+    pub dyn_fn: expr::DynFnState,
     /// The next generic function value's call is `generic_as_generic`'s forwarding one.
     pub forward_unbounded: std::cell::Cell<bool>,
     /// The operand of a type assertion: a narrowed `any` / `unknown` there reads as it is.
@@ -614,6 +617,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             logical_lhs: vec![],
             logical_lhs_tys: Default::default(),
             forwarding_items: Default::default(),
+            dyn_fn: Default::default(),
             forward_unbounded: Default::default(),
             dynamic_raw: None,
             forward: Default::default(),

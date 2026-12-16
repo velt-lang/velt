@@ -1,0 +1,58 @@
+// vpm (internal): a Windows command line, which is one text that each program splits by itself.
+
+const BACKSLASH: u16 = 0x5c;
+const QUOTE: u16 = 0x22;
+
+function isBlank(unit: u16): bool {
+  return unit == 0x20 || unit == 0x09;
+}
+
+/**
+ * What is left of the command line `units` (UTF-16, no NUL) after its first `count` arguments, the
+ * program's name being the first, as it is written: passed on so, the next program reads the same
+ * arguments. It is split where the C runtime splits it: at blanks outside quotes, with a quote after
+ * an odd number of backslashes taken literally (but not in the program's name).
+ */
+export function skipArguments(units: u16[], count: usize): u16[] {
+  let i: usize = 0;
+  for (let n: usize = 0; n < count && i < units.length; n++) {
+    let inQuotes = false;
+    let slashes: usize = 0;
+    while (i < units.length && (inQuotes || !isBlank(units[i]))) {
+      const unit = units[i];
+      if (unit == QUOTE && (n == 0 || slashes % 2 == 0)) {
+        // Two quotes inside quotes are one literal quote, which leaves them open.
+        if (n > 0 && inQuotes && i + 1 < units.length && units[i + 1] == QUOTE) {
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      }
+      slashes = unit == BACKSLASH ? slashes + 1 : 0;
+      i++;
+    }
+    while (i < units.length && isBlank(units[i])) {
+      i++;
+    }
+  }
+  return units.slice(i as i64);
+}
+
+/** `arg` quoted so that the C runtime of the program that gets it reads exactly it back. */
+export function quoted(arg: string): string {
+  if (arg != "" && !arg.includes(" ") && !arg.includes("\t") && !arg.includes("\"")) {
+    return arg;
+  }
+  let out = "\"";
+  let slashes: number = 0;
+  for (const c of arg) {
+    if (c == "\\") {
+      slashes++;
+      continue;
+    }
+    // Backslashes before a quote are doubled, and the quote escaped.
+    out += "\\".repeat(c == "\"" ? 2 * slashes + 1 : slashes) + c;
+    slashes = 0;
+  }
+  return `${out}${"\\".repeat(2 * slashes)}"`;
+}

@@ -69,6 +69,11 @@ impl<'a> Parser<'a> {
         if self.c_async {
             items.push(self.native_call_import());
         }
+        for (k, hold) in crate::CALL_HOLDS.iter().enumerate() {
+            if self.c_async_holds & (1 << k) != 0 {
+                items.push(self.call_hold_import(hold));
+            }
+        }
         items.extend(self.import_type_items());
         let mut fn_names = std::mem::take(&mut self.fn_names);
         // By span; the literal's own name, noted first, goes before what surrounds it.

@@ -1,0 +1,168 @@
+// Generated manifests: what no one thinks of writing down. Every run makes the same ones.
+
+import { FOLDERS, INSERTS, SNIPPETS } from "./_edits";
+import { FULL, HEAD } from "./_whole";
+
+const PLAIN = `${HEAD}{ name: "a", version: "1.0.0"`;
+
+/** The manifest of package `a` with more `fields`. */
+export function withFields(fields: string): string {
+  return `${PLAIN}, ${fields} };`;
+}
+
+/**
+ * Each of the Velt lexer's `words` as a bracketed key, a plain key, a `Symbol.` member, and an import's
+ * name or alias.
+ */
+export function keywordCases(words: string[]): string[] {
+  const manifest = `export const pkg: Package = { name: "a", version: "1.0.0" };`;
+  const cases: string[] = [];
+  for (const word of words) {
+    for (const key of [`[${word}]`, word, `[Symbol.${word}]`]) {
+      cases.push(withFields(`hostModules: { ${key}: "./src/k.mjs" }`));
+    }
+    for (const named of [word, `Package as ${word}`, `${word} as Package`]) {
+      cases.push(`import type { ${named} } from "velt/package";\n${manifest}`);
+    }
+    cases.push(`export const ${word}: Package = { name: "a", version: "1.0.0" };`);
+  }
+  return cases;
+}
+
+/**
+ * `tsCompat` lists: every pair and triple of `FOLDERS`, and lists whose last folder clashes with two
+ * accepted ones in the same way.
+ */
+export function folderCases(): string[] {
+  const lists: string[][] = [
+    ["a/b/c", "a/d", "a"],
+    ["a/d", "a/b/c", "a"],
+    ["x", "a/b/c", "A/B"],
+    ["a/b/c", "a/b/d", "a/b"],
+    ["a", "b", "a/b/c"],
+    ["b", "a", "a/b/c"],
+    ["a/b", "a/c", "A/b"],
+  ];
+  for (const a of FOLDERS) {
+    for (const b of FOLDERS) {
+      lists.push([a, b]);
+      for (const c of FOLDERS) {
+        lists.push([a, b, c]);
+      }
+    }
+  }
+  return lists.map(
+    (dirs): string => withFields(`tsCompat: [${dirs.map((d): string => `"${d}"`).join(", ")}]`),
+  );
+}
+
+/** A manifest of one field holding `entry(i)` for i = 0, 1, … until about 63 KiB. */
+function big(field: string, open: string, close: string, entry: (i: number) => string): string {
+  const entries: string[] = [];
+  let size = PLAIN.length + field.length + 12;
+  for (let i = 0; size < 63 * 1024; i++) {
+    const next = entry(i);
+    entries.push(next);
+    size += next.length + 1;
+  }
+  return withFields(`${field}: ${open}${entries.join(",")}${close}`);
+}
+
+/** Manifests of 64 KiB with one long field: checks over all of its entries must not be quadratic. */
+export function bigCases(): string[] {
+  return [
+    big("tsCompat", "[", "]", (i) => `"d${i}"`),
+    big("tsCompat", "[", "]", (i) => `"p/q/d${i % 4000}"`),
+    big("keywords", "[", "]", (i) => `"k${i}"`),
+    big("keywords", "[", "]", (i) => `"k${i % 3000}"`),
+    big("define", "{", "}", (i) => `D${i}:"${i}.5e3"`),
+    big("define", "{", "}", (i) => `D${i}:"${i}.5x"`),
+    big("hostModules", "{", "}", (i) => `m${i}:"./src/m.mjs"`),
+    big("dependencies", "{", "}", (i) => `d${i}:"^1"`),
+  ];
+}
+
+/** `text` cut where the Velt lexer sees a new token, roughly. */
+function tokensOf(text: string): string[] {
+  return [...text.matchAll(/\s*(?:"[^"]*"|[A-Za-z0-9_]+|\S)/g)].map((m): string => m[0] ?? "");
+}
+
+/** Small valid manifests with each token deleted, doubled, and followed by each of `SNIPPETS`. */
+export function tokenCases(): string[] {
+  const cases: string[] = [];
+  for (const text of [
+    `import type { Package } from "velt/package";\nexport const pkg: Package = { name: "a", version: "1.0.0", keywords: ["k"], native: { c: {} } };`,
+    `export const pkg: Package = { name: "a", version: "1.0.0", host: { target: "a-b", condition: "edge", entry: "./src/e.mjs", scaffold: { 7: "./src/x", [y]: "./src/y" } } }`,
+  ]) {
+    const tokens = tokensOf(text);
+    for (let i: i64 = 0; i < (tokens.length as i64); i++) {
+      const token = tokens[i as usize];
+      const before = tokens.slice(0, i).join("");
+      const after = tokens.slice(i + 1).join("");
+      cases.push(before + after, before + token + token + after);
+      for (const snippet of SNIPPETS) {
+        cases.push(before + token + snippet + after);
+      }
+    }
+  }
+  return cases;
+}
+
+/** A small generator of numbers that look random: the same ones on every run. */
+class Rng {
+  #state: u64 = 0x9e37_79b9_7f4a_7c15;
+
+  below(count: usize): i64 {
+    this.#state ^= this.#state >> 12;
+    this.#state ^= this.#state << 25;
+    this.#state ^= this.#state >> 27;
+    return ((this.#state >> 11) % (count as u64)) as i64;
+  }
+}
+
+/**
+ * `count` manifests, each with one to four random edits of a valid one: a range deleted, doubled or put in
+ * from another manifest, the text cut short, or one of `INSERTS` put in.
+ */
+export function randomCases(count: i64): string[] {
+  const seeds: string[][] = [
+    `${HEAD}${FULL};\n`,
+    withFields(`keywords: ["k"], native: { c: {} }`),
+    withFields(
+      `host: { target: "a-b", condition: "edge", entry: "./src/e.mjs", scaffold: { 7: "./src/x" } }`,
+    ),
+    `${HEAD}{ name: "@s/a", version: "0.0.1", tsCompat: ["src/a", "lib"], define: { A: "1" } };`,
+  ].map((text: string): string[] => [...text]);
+  const rng = new Rng();
+  const cases: string[] = [];
+  for (let n: i64 = 0; n < count; n++) {
+    let text: string[] = [...seeds[rng.below(seeds.length) as usize]];
+    const edits = 1 + rng.below(4);
+    for (let e: i64 = 0; e < edits; e++) {
+      const at = rng.below(text.length + 1);
+      const end = at + 1 + rng.below(12);
+      const before = text.slice(0, at);
+      const after = text.slice(at);
+      switch (rng.below(5)) {
+        case 0:
+          text = [...before, ...text.slice(end)];
+          break;
+        case 1:
+          text = [...before, ...text.slice(at, end), ...after];
+          break;
+        case 2:
+          text = before;
+          break;
+        case 3:
+          const other = seeds[rng.below(seeds.length) as usize];
+          const from = rng.below(other.length);
+          text = [...before, ...other.slice(from, from + 1 + rng.below(40)), ...after];
+          break;
+        default:
+          text = [...before, INSERTS[rng.below(INSERTS.length) as usize], ...after];
+      }
+    }
+    cases.push(text.join(""));
+  }
+  return cases;
+}

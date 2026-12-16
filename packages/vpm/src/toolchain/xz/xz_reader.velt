@@ -1,0 +1,64 @@
+// vpm (internal): bytes of an `.xz` file, read in order and never past the end of the file.
+
+import { XzError } from "./xz_error";
+
+const CUT = "the file ends too early";
+
+/** Reads from the whole file, which is in memory. */
+export class XzReader {
+  readonly input: u8[];
+  at: usize = 0;
+
+  constructor(input: u8[]) {
+    this.input = input;
+  }
+
+  /** The bytes not read yet. */
+  get left(): usize {
+    return this.input.length - this.at;
+  }
+
+  /** Throws unless `n` bytes are left. */
+  need(n: usize): void throws XzError {
+    if (this.left < n) {
+      throw new XzError(CUT);
+    }
+  }
+
+  byte(): u8 throws XzError {
+    this.need(1);
+    this.at++;
+    return this.input[this.at - 1];
+  }
+
+  take(n: usize): u8[] throws XzError {
+    this.need(n);
+    this.at += n;
+    return this.input.slice((this.at - n) as i64, this.at as i64);
+  }
+
+  /** A number in 1 to 9 groups of seven bits, the lowest first, as short as it can be. */
+  number(): u64 throws XzError {
+    let value: u64 = 0;
+    for (let i: u64 = 0; i < 9; i++) {
+      const b = this.byte() as u64;
+      value |= (b & 0x7f) << (7 * i);
+      if ((b & 0x80) == 0) {
+        if (b == 0 && i > 0) {
+          break;
+        }
+        return value;
+      }
+    }
+    throw new XzError("it holds a malformed number");
+  }
+
+  /** Zeros up to a multiple of four bytes from `from`. */
+  padding(from: usize): void throws XzError {
+    while ((this.at - from) % 4 != 0) {
+      if (this.byte() != 0) {
+        throw new XzError("its padding is not zeros");
+      }
+    }
+  }
+}

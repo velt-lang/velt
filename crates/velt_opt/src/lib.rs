@@ -458,7 +458,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             );
             let aggs = &program.aggs;
             each_function(served.bodies(&mut program.funcs), t, |t, func| {
-                if t.time("module_state", || module_state::run(lookups, func)) {
+                if t.time("module_state", || module_state::run(&lookups, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
                 if t.time("map_probe", || map_probe::run(aggs, &probes, func)) {

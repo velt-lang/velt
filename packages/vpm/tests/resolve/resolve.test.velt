@@ -1,0 +1,270 @@
+// Dependency resolution against a directory registry, local packages and a lockfile.
+
+import { Version } from "registry-core";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { LockedPackage, REGISTRY_SOURCE } from "../../src/lock/locked_package";
+import { Lockfile } from "../../src/lock/lockfile";
+import { manifestAt } from "../../src/manifest/manifest_at";
+import { yank } from "../../src/registry/client";
+import { Locations } from "../../src/registry/locations";
+import { publish } from "../../src/registry/publish";
+import { Resolution, ResolvedPackage, Source, Yanked } from "../../src/resolve/resolution";
+import { resolve, resolveMembers } from "../../src/resolve/resolve";
+import { tempDir } from "../extract/_archives";
+import { fails, makePackage, plainEnv } from "../registry/_packages";
+
+/** A machine with a registry and the package `app`. */
+class World {
+  readonly root: string = tempDir();
+  readonly loc: Locations;
+
+  constructor() {
+    this.loc = new Locations(join(this.root, "home"));
+  }
+
+  async publish(name: string, version: string, deps: string = ""): Promise<void, Error> {
+    const dir = join(this.root, `src/${name}-${version}`);
+    await publish(makePackage(name, version, `dependencies: { ${deps} }`, dir), this.loc);
+  }
+
+  local(name: string, version: string, deps: string = ""): string {
+    return makePackage(name, version, `dependencies: { ${deps} }`, join(this.root, name));
+  }
+
+  async resolve(deps: string, lock: Lockfile | null = null): Promise<Resolution, Error> {
+    const app = this.local("app", "0.1.0", deps);
+    return await resolve(app, manifestAt(app), this.loc, lock, null);
+  }
+
+  async error(deps: string, lock: Lockfile | null = null): Promise<string> {
+    return await fails(() => this.resolve(deps, lock));
+  }
+}
+
+function versions(r: Resolution): string[] {
+  return [...r.packages.values()].map(
+    (p: ResolvedPackage): string => `${p.name} ${p.version.toString()}`,
+  );
+}
+
+/** Where `name` comes from, as `<kind> <directory>`. */
+function from(r: Resolution, name: string): string {
+  const source: Source | null = r.packages.get(name)?.source ?? null;
+  return source == null ? "" : source.kind == "path" ? `path ${source.dir}` : source.kind;
+}
+
+function locked(name: string, version: string): Lockfile {
+  return new Lockfile([new LockedPackage(name, version, REGISTRY_SOURCE)]);
+}
+
+describe("resolution", () => {
+  it("picks the highest version that fits, and what it needs", async () => {
+    const w = new World();
+    await w.publish("lib", "1.0.0");
+    await w.publish("lib", "1.4.2", `util: "0.2"`);
+    await w.publish("lib", "1.10.0-rc.1");
+    await w.publish("lib", "2.0.0");
+    await w.publish("util", "0.2.1");
+    await w.publish("util", "0.3.0");
+    const r = await w.resolve(`lib: "^1.0"`);
+    expect(versions(r)).toEqual(["lib 1.4.2", "util 0.2.1"]);
+    expect(r.rootDependencies).toEqual(["lib"]);
+    expect(r.packages.get("lib")?.dependencies ?? []).toEqual(["util"]);
+    expect(from(r, "lib")).toBe("registry");
+    expect(r.overrides.size).toBe(0);
+  });
+
+  it("goes back to an older version when the newest can't work", async () => {
+    const w = new World();
+    await w.publish("util", "1.0.0");
+    await w.publish("util", "2.0.0");
+    await w.publish("lib", "1.0.0", `util: "^1"`);
+    await w.publish("lib", "1.1.0", `util: "^2"`);
+    expect(versions(await w.resolve(`util: "^1", lib: "^1"`))).toEqual(["lib 1.0.0", "util 1.0.0"]);
+    // Two levels down too: `top` fits only with the older `lib`.
+    await w.publish("top", "1.0.0", `lib: "1", zutil: "1"`);
+    await w.publish("zutil", "1.0.0", `util: "^1"`);
+    expect(versions(await w.resolve(`top: "1"`))).toEqual([
+      "lib 1.0.0",
+      "top 1.0.0",
+      "util 1.0.0",
+      "zutil 1.0.0",
+    ]);
+  });
+
+  it("shows who asks for what when nothing fits", async () => {
+    const w = new World();
+    await w.publish("b", "1.0.0");
+    await w.publish("b", "2.0.0");
+    await w.publish("c", "1.0.0", `b: "^2.0"`);
+    expect(await w.error(`b: "^1.0", c: "1"`)).toBe(
+      "cannot resolve dependencies: conflicting requirements for `b` (selected 1.0.0)\n  app 0.1.0 requires `b ^1.0`\n  app 0.1.0 → c 1.0.0 requires `b ^2.0`",
+    );
+    expect(await w.error(`nope: "1"`)).toBe(
+      `package \`nope\` is not in the registry \`${w.loc.registry}\` (required by app 0.1.0)`,
+    );
+    expect(await w.error(`b: "^3"`)).toBe(
+      "no version of `b` matches `b ^3` (required by app 0.1.0); available: 1.0.0, 2.0.0",
+    );
+    expect(await w.error(`b: "workspace"`)).toContain(
+      "`app` is not a member of a workspace (no velt.workspace.velt above it lists it)",
+    );
+  });
+
+  it("keeps the locked version while it fits", async () => {
+    const w = new World();
+    await w.publish("lib", "1.0.0");
+    await w.publish("lib", "1.1.0");
+    expect(versions(await w.resolve(`lib: "^1.0"`, locked("lib", "1.0.0")))).toEqual(["lib 1.0.0"]);
+    expect(versions(await w.resolve(`lib: "^1.1"`, locked("lib", "1.0.0")))).toEqual(["lib 1.1.0"]);
+    expect(await w.error(`lib: "^1.0"`, locked("lib", "1.0.5"))).toContain(
+      `\`lib\` 1.0.5 in velt.lock.json is not in the registry \`${w.loc.registry}\`; was it locked from another registry?`,
+    );
+  });
+
+  it("uses a yanked version only where it is locked", async () => {
+    const w = new World();
+    await w.publish("lib", "1.0.0");
+    await w.publish("lib", "1.1.0");
+    await yank(w.loc, "lib", "1.1.0", true);
+    const free = await w.resolve(`lib: "^1.0"`);
+    expect(versions(free)).toEqual(["lib 1.0.0"]);
+    expect(free.yanked.length).toBe(0);
+    const kept = await w.resolve(`lib: "^1.0"`, locked("lib", "1.1.0"));
+    expect(versions(kept)).toEqual(["lib 1.1.0"]);
+    expect(kept.yanked.map((y: Yanked): string => `${y.name} ${y.version.toString()}`)).toEqual([
+      "lib 1.1.0",
+    ]);
+    await yank(w.loc, "lib", "1.0.0", true);
+    expect(await w.error(`lib: "^1.0"`)).toContain("available: 1.0.0 (yanked), 1.1.0 (yanked)");
+  });
+
+  it("follows local packages and what they need", async () => {
+    const w = new World();
+    await w.publish("util", "0.1.0");
+    const dir = w.local("mylib", "0.5.0", `util: "0.1"`);
+    const r = await w.resolve(`mylib: { path: "../mylib" }`);
+    expect(versions(r)).toEqual(["mylib 0.5.0", "util 0.1.0"]);
+    expect(from(r, "mylib")).toBe(`path ${dir}`);
+    expect(await w.error(`mylib: { path: "../mylib", version: "^1" }`)).toBe(
+      `the package there does not match \`mylib ^1\` at path \`${dir}\` (required by app 0.1.0)`,
+    );
+    expect(await w.error(`other: { path: "../mylib" }`)).toBe(
+      `path dependency \`other\` at \`${dir}\` is the package \`mylib\``,
+    );
+    expect(await w.error(`gone: { path: "../gone" }`)).toContain(
+      "path dependency `gone` at `../gone`: ",
+    );
+  });
+
+  it("takes scoped packages", async () => {
+    const w = new World();
+    await w.publish("@sigx/reactivity", "1.2.0");
+    await w.publish("@sigx/core", "1.0.0", `"@sigx/reactivity": "^1"`);
+    const r = await w.resolve(`"@sigx/core": "1"`);
+    expect(versions(r)).toEqual(["@sigx/core 1.0.0", "@sigx/reactivity 1.2.0"]);
+  });
+
+  it("refuses a dependency with the root's name, but not the root itself", async () => {
+    const w = new World();
+    await w.publish("app", "3.0.0");
+    await w.publish("lib", "1.0.0", `app: "3"`);
+    const message = await w.error(`lib: "1"`);
+    expect(message).toBe(
+      "`lib` depends on a package named `app` from the registry, but `app` is the name of this package: a dependency can't take the name of the package that installs it",
+    );
+    w.local("back", "0.1.0", `app: { path: "../app" }`);
+    expect(versions(await w.resolve(`back: { path: "../back" }`))).toEqual([
+      "app 0.1.0",
+      "back 0.1.0",
+    ]);
+  });
+});
+
+describe("a package from two sources", () => {
+  it("comes from the root's entry, which breaks no version", async () => {
+    const w = new World();
+    await w.publish("util", "0.2.1");
+    await w.publish("lib", "1.0.0", `util: "^0.2"`);
+    const dir = w.local("util", "0.2.5");
+    const deps = `lib: "1", util: { path: "../util" }`;
+    const r = await w.resolve(deps);
+    expect(from(r, "util")).toBe(`path ${dir}`);
+    const replaced = r.overrides.get("util") ?? [];
+    expect(replaced.map((o) => `${o.by}: ${o.wanted}`)).toEqual(["lib: `util ^0.2`"]);
+    expect((await w.resolve(`lib: "1"`)).overrides.size).toBe(0);
+    w.local("util", "0.3.0");
+    expect(await w.error(deps)).toBe(
+      `cannot resolve dependencies: this package's entry for \`util\` gives 0.3.0 at path \`${dir}\`, which lib 1.0.0 does not accept\n  app 0.1.0 requires \`util\` at path \`${dir}\`\n  app 0.1.0 → lib 1.0.0 requires \`util ^0.2\``,
+    );
+  });
+
+  it("is an error when two of the root's manifests disagree", async () => {
+    const w = new World();
+    await w.publish("util", "0.2.1");
+    w.local("util", "0.2.5");
+    w.local("mid", "0.1.0", `util: "^0.2"`);
+    w.local("zmid", "0.1.0", `util: "^0.2"`);
+    for (const mid of ["mid", "zmid"]) {
+      expect(await w.error(`${mid}: { path: "../${mid}" }, util: { path: "../util" }`)).toContain(
+        "`util` is asked for from two sources (make them name the same source)",
+      );
+    }
+  });
+
+  it("comes from a local package's entry before a fetched one's", async () => {
+    const w = new World();
+    await w.publish("util", "0.2.1");
+    await w.publish("lib", "1.0.0", `util: "^0.2"`);
+    const dir = w.local("util", "0.2.5");
+    w.local("mid", "0.1.0", `util: { path: "../util" }`);
+    const r = await w.resolve(`lib: "1", mid: { path: "../mid" }`);
+    expect(from(r, "util")).toBe(`path ${dir}`);
+    expect(r.overrides.get("util")?.[0].by).toBe("lib");
+  });
+});
+
+describe("a workspace's resolution", () => {
+  it("holds one version per name across the members", async () => {
+    const w = new World();
+    await w.publish("lib", "1.0.0");
+    await w.publish("lib", "2.0.0");
+    const a = w.local("a", "0.1.0", `lib: "1"`);
+    const b = w.local("b", "0.1.0", `lib: "2"`);
+    const members = new Map([[a, manifestAt(a)]]);
+    const one = await resolveMembers(w.root, members, w.loc, null, null);
+    expect(versions(one)).toEqual(["a 0.1.0", "lib 1.0.0"]);
+    expect(one.rootDependencies).toEqual(["a"]);
+    members.set(b, manifestAt(b));
+    expect(
+      await fails(async () => await resolveMembers(w.root, members, w.loc, null, null)),
+    ).toContain("  the workspace → b 0.1.0 requires `lib ^2`");
+  });
+});
+
+describe("a registry that can't be reached", () => {
+  it("is named with why it was needed", async () => {
+    plainEnv();
+    const w = new World();
+    // Nothing listens on port 1.
+    const loc = Locations.fromValues(join(w.root, "home"), "http://127.0.0.1:1");
+    const app = w.local("app", "0.1.0", `lib: "1"`);
+    const ask = async (lock: Lockfile | null): Promise<string> => await fails(
+      async () => await resolve(app, manifestAt(app), loc, lock, null),
+    );
+    const none = await ask(null);
+    expect(none).toContain("cannot reach the registry http://127.0.0.1:1");
+    expect(none).toContain(
+      "`lib` needs the registry: there is no velt.lock.json to use (or `velt update` ignores it).",
+    );
+    expect(await ask(locked("other", "1.0.0"))).toContain("velt.lock.json doesn't pin it yet");
+    expect(await ask(locked("lib", "1.0.0"))).toContain(
+      `velt.lock.json pins 1.0.0, which package.velt no longer accepts or which isn't in the cache (\`${loc.cache}\`)`,
+    );
+    makePackage("lib", "1.0.0", "", loc.cachedPackage("lib", Version.parse("1.0.0")));
+    const changed = locked("lib", "1.0.0");
+    changed.packages[0].checksum = "sha256:0";
+    expect(await ask(changed)).toContain("doesn't match its locked checksum");
+  });
+});

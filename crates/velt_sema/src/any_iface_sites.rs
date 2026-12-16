@@ -39,6 +39,9 @@ type IfaceCall = (usize, DefId, u32, Vec<TyId>, Vec<TyId>, Span);
 #[derive(Default)]
 struct Unit {
     convs: Vec<(TyId, Span)>,
+    /// The conversions of a typed value through `any` (`v as X`, `a as A & B`): the value's
+    /// type, the target and where the value is ([`instantiated_casts`]).
+    casts: Vec<(TyId, TyId, Span)>,
     /// The types of the values converted to `any`: a function in one (also in its fields,
     /// elements and options) converts the arguments of a call through `any` to its parameter
     /// types ([`instantiated_conversions`]).
@@ -274,6 +277,75 @@ fn unwrap_to_dyn(mut e: &Expr) -> &Expr {
     e
 }
 
+/// The program's conversions of typed values through `any` written with type parameters at the
+/// places `sites` (the spans of the values cast: `a as A & B` of an `a: A`, `v as Holder` of a
+/// `v: T`), as each site instantiating their definitions makes them: the value's type and the
+/// target, with no type parameters left. Each pair is carried as one, so only the values a cast
+/// is given meet its target (#4984).
+pub(crate) fn instantiated_casts(cx: &mut Ctx, sites: &FxHashSet<Span>) -> Vec<(TyId, TyId)> {
+    // Reported later, as in `instantiated_conversions`.
+    if sites.is_empty() || crate::instantiation_cycles::has_growing_cycle(cx) {
+        return vec![];
+    }
+    let units = collect(cx);
+    let mut start = vec![];
+    for (d, u) in &units {
+        if std_def(cx, *d) {
+            continue;
+        }
+        for &(from, to, at) in &u.casts {
+            let generic = cx.has_type_params(from) || cx.has_type_params(to);
+            if generic && sites.contains(&at) {
+                let pair = cx.ty.intern(TyKind::Tuple(vec![from, to]));
+                start.push((*d, pair, 0, Span::DUMMY));
+            }
+        }
+    }
+    if start.is_empty() {
+        return vec![];
+    }
+    let callers = callers_of(&units);
+    let mut out = vec![];
+    carry(cx, &callers, start, &mut |cx, t, _, _| {
+        if let TyKind::Tuple(p) = cx.ty.kind(t) {
+            if let [from, to] = p[..] {
+                out.push((from, to));
+            }
+        }
+    });
+    out.sort_unstable_by_key(|(a, b)| (a.0, b.0));
+    out.dedup();
+    out
+}
+
+/// The types of the values the program converts to `any` other than by a cast through it (`a as
+/// A & B`): [`held_types`] without the casts' own values.
+pub(crate) fn held_outside_casts(cx: &mut Ctx) -> Vec<TyId> {
+    let units = collect(cx);
+    let callers = callers_of(&units);
+    // Each cast's value is one of its unit's `held`: the others are held as `any` elsewhere.
+    let mut start = vec![];
+    for (d, u) in &units {
+        let std = std_def(cx, *d);
+        let mut held = u.held.clone();
+        for (from, ..) in &u.casts {
+            if let Some(i) = held.iter().position(|t| t == from) {
+                held.swap_remove(i);
+            }
+        }
+        for t in held {
+            if !std || cx.has_type_params(t) {
+                start.push((*d, t, 0, Span::DUMMY));
+            }
+        }
+    }
+    let mut held = vec![];
+    carry(cx, &callers, start, &mut |_, t, _, _| held.push(t));
+    held.sort_unstable_by_key(|t| t.0);
+    held.dedup();
+    held
+}
+
 /// The sites instantiating each definition, in `units`.
 fn callers_of(units: &[(DefId, Unit)]) -> Callers {
     let mut callers: Callers = FxHashMap::default();
@@ -399,8 +471,20 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
     let mut scan = |at: usize, u: &mut Unit, e: &Expr| match &e.kind {
         E::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
-            ..
-        } => u.convs.push((e.ty, e.span)),
+            args,
+        } => {
+            u.convs.push((e.ty, e.span));
+            // Its value is in `held` too (the arm below).
+            if let [a @ Expr {
+                kind: E::ToDyn { expr, .. },
+                ..
+            }] = args.as_slice()
+            {
+                if to_dynamic(tys.kind(a.ty)) {
+                    u.casts.push((expr.ty, e.ty, a.span));
+                }
+            }
+        }
         E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) => u.held.push(expr.ty),
         E::Call {
             callee:

@@ -10,8 +10,8 @@
 //! ]
 //! ```
 //!
-//! [`crate::install`] checks each package with native code against these after resolution
-//! (`install/allow_native.rs`); the URLs compare as [`crate::source_url`] says.
+//! An install checks each package with native code against these after resolution
+//! (`packages/vpm/src/install/allow_native.velt`).
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -65,16 +65,6 @@ impl AllowNative {
             AllowedFrom::Root => serde_json::Value::String(self.name.clone()),
             AllowedFrom::Git(url) => serde_json::json!({ "name": self.name, "git": url }),
             AllowedFrom::Url(url) => serde_json::json!({ "name": self.name, "url": url }),
-        }
-    }
-
-    /// Where the entry allows the package from, for messages: `the registry or a local path`,
-    /// `the git repository https://…`, `URLs under https://…`.
-    pub fn describe_from(&self) -> String {
-        match &self.from {
-            AllowedFrom::Root => "the registry or a local path".to_string(),
-            AllowedFrom::Git(url) => format!("the git repository {url}"),
-            AllowedFrom::Url(prefix) => format!("URLs under {prefix}"),
         }
     }
 }

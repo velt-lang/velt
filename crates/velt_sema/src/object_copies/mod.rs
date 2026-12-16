@@ -41,6 +41,7 @@
 //! (velt_vir lower/record_view.rs, #4809), and a write through one counts as one through `any`
 //! for the freeze checks (`Write::view`).
 
+mod assign;
 mod codec;
 
 use std::cell::RefCell;
@@ -51,11 +52,14 @@ use velt_common::Span;
 
 use crate::copy_flow::{CopyFlow, Store};
 use crate::ctx::Ctx;
+pub(crate) use crate::fresh_returns::Holder;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
 mod call_local;
+mod sees;
 mod verdict;
+use sees::sees;
 use verdict::Verdict;
 mod added_hidden;
 mod derived;
@@ -88,6 +92,9 @@ pub(crate) struct Copy {
     /// `x as Record<K, V>` of an object with fields: the record holds a copy of the fields, and
     /// has no view (`FnCx::comparable_cast`).
     pub record: bool,
+    /// Made by a generic `Object.assign` (`Ctx::reduce_assign`): the copy has the sources'
+    /// fields too, which Node's target has as well (`assign::source_seen`).
+    pub assign: bool,
 }
 
 /// An assignment to field `name` of a value of type `ty` (`None`: a type parameter's, which may
@@ -112,6 +119,10 @@ pub(crate) struct Write {
     /// `I`): it reaches only objects of types converted to `I`, to an interface extending it or
     /// to one converted to it (`object_views::iface_reaches`); read by the freeze checks only.
     pub iface: Option<DefId>,
+    /// A `view` write through a local of the function it is written in or a module constant. One
+    /// only ever given new records (`{}`, `null`) holds no view, so the write reaches no other
+    /// object (`crate::fresh_returns::fresh_record_holder`).
+    pub holder: Option<Holder>,
 }
 
 /// How a program looks at a value (other than reading its fields).
@@ -132,6 +143,10 @@ pub(crate) enum Seen {
     In(u32),
     /// `k in x` with a key known only at run time: it may be any name the value has.
     InAny,
+    /// `x.k` / `x["k"]` of a dynamic value (`Copies::in_keys[i]`); `ReadAny`: `x[k]`, `k` known
+    /// only at run time. A copy that lacks the key reads `undefined`, Node the original's field.
+    Read(u32),
+    ReadAny,
     /// A dynamic value converted to this type (`AnyTo`): it may be any object a write through
     /// `any` reaches.
     FromDynamic,
@@ -170,6 +185,9 @@ pub(crate) struct Copies {
     pub proxies: bool,
     /// Where the value of each `Seen::Dynamic` conversion may come from.
     pub dyn_sources: Vec<Vec<Store>>,
+    /// The looks at a dynamic value itself (`k in x`, `Object.keys(x)`, `x.k` of an `any` `x`) by
+    /// span, with the `dyn_sources` index of where it may come from: it shows only such copies.
+    pub dyn_looks: Vec<(Span, u32)>,
     /// Whether the program's own code has a `new Proxy(...)` (`FnCx::constructs_proxies`),
     /// once asked.
     pub makes_proxies: Option<bool>,
@@ -182,9 +200,11 @@ pub(crate) struct Copies {
     /// Frozen objects seen as a type whose fields can be written (`object_views::check_frozen`).
     pub frozen: Vec<Frozen>,
     /// `Object.defineProperty(x, KEY, …)` of a symbol brand on a local `x`: the key's span (the
-    /// write's), the function and the local. A brand defined before the same local is frozen
-    /// (`Frozen::place`) is not a write to the frozen object (`object_views::check_frozen`).
-    pub defines: Vec<(Span, DefId, LocalId)>,
+    /// write's), where `x` is declared, and its function and local when `x` is a `const` of a
+    /// function with a body def. A brand defined before the same local is frozen (`Frozen::place`) is not a write to
+    /// the frozen object, nor is one on a `const` local holding a new object, which is that
+    /// object's only (`object_views::check_frozen`).
+    pub defines: Vec<Define>,
     /// Spreads in generic code as their instantiations reduce them (`Ctx::reduce_spread`): a part's
     /// type, where the spread is written and the object type it makes. Reductions are kept once
     /// made, so these are never rolled back; [`check`] adds them as `Seen::Spread(Some(_))`.
@@ -193,6 +213,10 @@ pub(crate) struct Copies {
     /// (`FnCx::spread_object`). Keyed by span, so a recheck writes the same entry again.
     pub spread_after: FxHashMap<Span, Vec<String>>,
 }
+
+/// A symbol brand defined on a local (`Copies::defines`): the key's span, where the local is
+/// declared, and its function and local when it is a `const` of a function with a body def.
+pub(crate) type Define = (Span, Span, Option<(DefId, LocalId)>);
 
 /// An object `Object.freeze` froze, seen as type `to` whose fields can be written: an error once
 /// the program writes one of them (`object_views::check_frozen`), as Node throws there.
@@ -205,8 +229,9 @@ pub(crate) struct Frozen {
     pub span: Span,
     /// `Object.freeze(x)` of a value made before (not an object literal): it keeps its type.
     pub existing: bool,
-    /// `x` a local: the function and the local (`Copies::defines`).
-    pub place: Option<(DefId, LocalId)>,
+    /// `x` a `const` local of the function the freeze is in: where it is declared
+    /// (`Copies::defines`).
+    pub place: Option<Span>,
 }
 
 impl Copies {
@@ -286,6 +311,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         in_keys,
         proxies,
         dyn_sources,
+        dyn_looks,
         record_writes,
         mut view_casts,
         writes,
@@ -317,6 +343,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         .filter(|w| !w.view || dynamic_records)
         .cloned()
         .collect();
+    let frozen_writes = crate::fresh_returns::reaching_writes(cx, frozen_writes);
     let writes: Vec<Write> = writes.into_iter().filter(|w| !w.view).collect();
     let mut copies = copies;
     let mut seen = seen;
@@ -356,6 +383,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         seen: &seen,
         derived,
         sources: &dyn_sources,
+        at: &dyn_looks,
         flow: &flow,
         held: Default::default(),
         dynamic: Default::default(),
@@ -489,10 +517,10 @@ fn moved_copies(
             continue;
         }
         c.fresh = true;
-        let shown = looks.seen.iter().any(|&(t, _, how)| match how {
+        let shown = looks.seen.iter().any(|&(t, span, how)| match how {
             Seen::Identity | Seen::Key => false,
             Seen::Spread(_) => looks.holds(cx, t, c.to) || cx.dynamic(t).is_some(),
-            _ => sees(cx, (c, ci), t, how, in_keys, looks),
+            _ => sees(cx, (c, ci), (t, span, how), in_keys, looks),
         });
         c.fresh = !shown;
     }
@@ -570,57 +598,6 @@ fn assigned<'w>(
     found
 }
 
-/// Does looking at a `t` (`how`) show that `c` made a copy?
-fn sees(
-    cx: &mut Ctx,
-    (c, ci): (&Copy, usize),
-    t: TyId,
-    how: Seen,
-    in_keys: &[String],
-    looks: &Dynamic,
-) -> bool {
-    match how {
-        Seen::In(i) => {
-            let k = &in_keys[i as usize];
-            related(cx, t, c.to)
-                && cx
-                    .declared_presence(c.from, k)
-                    .is_some_and(|p| p != crate::symbols::Presence::No)
-        }
-        Seen::Identity | Seen::Key => {
-            if c.fresh {
-                return false;
-            }
-            let members = compared(cx, t, &mut FxHashSet::default());
-            if members.iter().any(|&m| cx.dynamic(m).is_some()) && dynamic_holds(cx, c, ci, looks) {
-                return true;
-            }
-            members.into_iter().any(|m| related(cx, m, c.to))
-        }
-        Seen::Dynamic(_) | Seen::FromDynamic => false,
-        // A copy of an object type's value (which has exactly its type's fields) with every
-        // field in order shows what the original would, as one of a fresh source does.
-        // Unless the source may itself be a spread result of a copy (`derived`), which lacks
-        // fields Node's object has.
-        Seen::Spread(_) | Seen::Printed | Seen::Serialized | Seen::Keys | Seen::InAny
-            if derived::exempt(cx, c, &looks.derived) =>
-        {
-            false
-        }
-        // Into an object literal of a known type: shown only when that object is looked at
-        // ([`derived_targets`], checked after the copies).
-        Seen::Spread(Some(_)) if cx.dynamic(t).is_none() => false,
-        Seen::Spread(_) => {
-            derived::spreads(cx, t, c.to)
-                || (cx.dynamic(t).is_some() && dynamic_holds(cx, c, ci, looks))
-        }
-        _ => {
-            looks.holds(cx, t, c.to)
-                || (looks.holds_dynamic(cx, t) && dynamic_holds(cx, c, ci, looks))
-        }
-    }
-}
-
 /// The dynamic conversions of a program and where their values come from.
 struct Dynamic<'a> {
     seen: &'a [(TyId, Span, Seen)],
@@ -628,6 +605,8 @@ struct Dynamic<'a> {
     /// one may lack fields Node's object has.
     derived: Vec<TyId>,
     sources: &'a [Vec<Store>],
+    /// `Copies::dyn_looks`.
+    at: &'a [(Span, u32)],
     flow: &'a CopyFlow,
     /// What the type walks below found, as each copy asks them of each look at a type:
     /// [`holds`] of a type and a copy's type, whether a type can hold a dynamic value, and
@@ -638,6 +617,13 @@ struct Dynamic<'a> {
 }
 
 impl Dynamic<'_> {
+    /// May the look at `span` see copy `ci`? Only when the dynamic value it looks at may be the
+    /// copy, if it is such a look (`Copies::dyn_looks`).
+    fn may_see(&self, ci: usize, span: Span) -> bool {
+        let mut at = (self.at.iter()).filter(|(s, _)| *s == span).peekable();
+        at.peek().is_none() || at.any(|&(_, i)| self.flow.carries(ci, &self.sources[i as usize]))
+    }
+
     /// [`holds`], remembered.
     fn holds(&self, cx: &mut Ctx, t: TyId, target: TyId) -> bool {
         if let Some(&h) = self.held.borrow().get(&(t, target)) {

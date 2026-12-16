@@ -1,0 +1,162 @@
+// velt-cli: `velt login` and `velt logout`.
+
+import { ArgReader } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+import { currentRegistry } from "../package/current";
+import { line, status, warning } from "../terminal/style";
+import { readHidden } from "#console";
+import { isatty, readLine } from "velt/process";
+import {
+  checkTransport,
+  Credentials,
+  credentialsPath,
+  discover,
+  Discovery,
+  login,
+  logout,
+  registryKey,
+  RemoteRegistry,
+  SignedIn,
+  signInWithBrowser,
+  signInWithDevice,
+  VpmError,
+} from "vpm";
+import { Terminal } from "./terminal_ui";
+
+/** Where the token comes from: the browser when there is one, a code, or stdin. */
+export type LoginHow = "auto" | "device" | "stdin";
+
+export type LoginArgs = { url: string | null; how: LoginHow };
+
+/** The arguments of `velt login` or `velt logout` (`command`). */
+export function parseLogin(command: string, args: string[]): LoginArgs throws UsageError {
+  const read = new ArgReader(command, args);
+  const found: LoginArgs = { url: null, how: "auto" };
+  const login = command == "login";
+  while (read.next()) {
+    if (login && (read.flag == "--device" || read.flag == "--token-stdin")) {
+      read.plain();
+      const how: LoginHow = read.flag == "--device" ? "device" : "stdin";
+      if (found.how != "auto" && found.how != how) {
+        throw new UsageError("`--device` and `--token-stdin` don't go together: choose one");
+      }
+      found.how = how;
+    } else if (read.flag != "") {
+      throw read.unexpected();
+    } else if (found.url != null) {
+      const flags = login ? " [--device | --token-stdin]" : "";
+      throw new UsageError(
+        `usage: velt ${command} [<registry-url>]${flags} (e.g. \`velt ${command} https://registry.example.com\`)`,
+      );
+    } else {
+      found.url = read.text;
+    }
+  }
+  return found;
+}
+
+/** The registry server the command is about: `url`, else the one `velt publish` uses here. */
+function registryFor(command: string, url: string | null): string throws VpmError {
+  if (url != null) {
+    return url;
+  }
+  const loc = currentRegistry();
+  if (loc.remote == null) {
+    throw new VpmError(
+      `\`${loc.describe()}\` is a local directory registry, which has no tokens; name a registry server: \`velt ${command} <registry-url>\``,
+    );
+  }
+  return loc.remote;
+}
+
+/** Signs in to a registry and stores the token it gives. */
+export async function loginCommand(args: LoginArgs): Promise<void> throws VpmError {
+  const key = registryKey(registryFor("login", args.url));
+  checkTransport(key, "a registry token");
+  const { how } = args;
+  const terminal = isatty(0);
+  if (how == "stdin" || (how == "auto" && !terminal)) {
+    await paste(key, terminal);
+    return;
+  }
+  let found: Discovery | null = null;
+  try {
+    found = await discover(key);
+    if (found == null && how == "device") {
+      warning(`${key} has no browser sign-in: paste a token from its administrator instead`);
+    }
+  } catch (e) {
+    warning(`cannot ask ${key} for browser sign-in (${e.message}): paste a token instead`);
+  }
+  if (found == null) {
+    await paste(key, terminal);
+    return;
+  }
+  let signedIn: SignedIn;
+  if (how != "device") {
+    signedIn = await signInWithBrowser(key, found, new Terminal());
+  } else if (found.device) {
+    signedIn = await signInWithDevice(key, new Terminal());
+  } else {
+    throw new VpmError(
+      `${key} offers no device sign-in: run \`velt login ${key}\` to sign in with the browser on this machine`,
+    );
+  }
+  login(credentialsPath(), key, signedIn.token);
+  status("Logged in", `to ${key} as ${signedIn.user} (token valid until ${signedIn.expires})`);
+}
+
+/** Stores the token on the first line of stdin; a terminal asks for it and doesn't show it. */
+async function paste(key: string, terminal: bool): Promise<void> throws VpmError {
+  let token = "";
+  try {
+    if (terminal) {
+      process.stderr.write(`Token for ${key}: `);
+    }
+    const hidden = terminal ? await readHidden() : null;
+    if (terminal) {
+      line("");
+    }
+    token = hidden ?? (await readLine()) ?? "";
+  } catch (e) {
+    throw new VpmError(`cannot read the token from stdin: ${(e as Error).message}`);
+  }
+  const path = credentialsPath();
+  login(path, key, token);
+  status("Saved", `the token for ${key} in ${path}`);
+}
+
+/**
+ * Revokes the registry's stored token there, then forgets it. It is forgotten even when the registry
+ * can't be asked, with a warning that it may still work.
+ */
+export async function logoutCommand(url: string | null): Promise<void> throws VpmError {
+  const key = registryKey(registryFor("logout", url));
+  const path = credentialsPath();
+  const token = Credentials.read(path).token(key);
+  if (token != null) {
+    await revoke(key, token);
+  }
+  if (logout(path, key)) {
+    status("Removed", `the token for ${key}`);
+  } else {
+    status("Unchanged", `no token stored for ${key}`);
+  }
+}
+
+async function revoke(key: string, token: string): Promise<void> {
+  try {
+    const answer = await new RemoteRegistry(key).revokeToken(token);
+    if (answer == "revoked") {
+      status("Revoked", `the token on ${key}`);
+    } else if (answer == "unsupported") {
+      warning(
+        `${key} can't revoke tokens: the token still works there until its administrator removes it`,
+      );
+    }
+  } catch (e) {
+    warning(
+      `the token was not revoked (${e.message}): it still works on ${key} until revoked there`,
+    );
+  }
+}

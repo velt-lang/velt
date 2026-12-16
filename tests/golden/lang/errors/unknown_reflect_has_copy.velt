@@ -1,0 +1,12 @@
+// `Reflect.has` on an `unknown` holding a copy of a `B`, cast to `any`: the copy lacks "y",
+// which Node finds (Node prints true).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const u: unknown = a;
+console.log(Reflect.has(u as any, "y"));

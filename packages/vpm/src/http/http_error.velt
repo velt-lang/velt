@@ -1,0 +1,16 @@
+// vpm (internal): the error of a request that got no usable response.
+
+/** A request that was refused before it was sent, got no answer, or got one that can't be read. */
+export class HttpError extends Error {
+  /**
+   * Whether no answer came at all: the network is down, the name doesn't resolve, the connection or
+   * TLS failed, or the server stayed silent. False for a request refused here and for an answer
+   * that can't be read.
+   */
+  readonly unanswered: bool;
+
+  constructor(message: string, unanswered: bool = false) {
+    super(message);
+    this.unanswered = unanswered;
+  }
+}

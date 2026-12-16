@@ -1,4 +1,4 @@
-# The index of releases the velt launcher reads (#948, velt_toolchain::release): releases.json and
+# The index of releases the velt launcher reads (#948, packages/vpm/src/toolchain/release_index.velt): releases.json and
 # its signature releases.json.sig on the permanent `index` release, a pre-release so it never
 # becomes "latest". release.yml runs this after publishing; run it by hand after a change to
 # .github/release-yanks.json (yanking or unyanking a version). See CONTRIBUTING.md "Releases".

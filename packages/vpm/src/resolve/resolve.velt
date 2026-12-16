@@ -1,0 +1,251 @@
+// vpm: dependency resolution, from a root manifest to one exact version per package name.
+//
+// A small backtracking solver. Requirements are taken breadth-first; a package not selected yet tries
+// its candidates highest first (a locked version that still fits goes before them), and one already
+// selected must satisfy the new requirement or the branch fails. When every branch fails, the error is
+// that of the first one, the most preferred.
+//
+// One name has one source. What the root's own manifests ask for (its own, a workspace member's, a path
+// package's) is solved first and wins: another package's requirement of the same name from another
+// source is replaced by the root's, as long as the version fits, and `overrides` says so. Two entries of
+// the root's that disagree, or two others the root doesn't settle, are an error naming both.
+
+import { compareUtf8, Manifest } from "registry-core";
+import { realpathSync } from "velt/fs";
+import { Lockfile } from "../lock/lockfile";
+import { Locations } from "../registry/locations";
+import { Unreachable } from "../registry/unreachable";
+import { VpmError } from "../vpm_error";
+import { Candidate } from "./candidate";
+import { Provider } from "./provider";
+import { conflict, describeWant, overriddenVersion, Selected, twoSources } from "./report";
+import { Override, Resolution, ResolvedPackage, Source, Yanked } from "./resolution";
+import { acceptsVersion, Asked, Named, sameSource, wantsOf } from "./want";
+
+/** What is selected so far, and what is still to be looked at. */
+type State = { selected: Map<string, Selected>; pending: Asked[] };
+
+/** `state` with `candidate` selected for `asked`, and its dependencies to look at. */
+function select(state: State, asked: Asked, candidate: Candidate): State {
+  const chain = [...asked.chain, `${asked.name} ${candidate.version.toString()}`];
+  const asks = candidate.dependencies.map(
+    (d: Named): Asked => ({
+      name: d.name,
+      want: d.want,
+      chain,
+      by: asked.name,
+      root: candidate.root,
+    }),
+  );
+  const selected = new Map(state.selected);
+  selected.set(asked.name, {
+    pkg: {
+      name: asked.name,
+      version: candidate.version,
+      source: candidate.source,
+      dependencies: candidate.dependencies.map((d: Named): string => d.name),
+    },
+    by: [asked],
+  });
+  return { selected, pending: [...state.pending, ...asks] };
+}
+
+/** `sel`, which is selected for `asked` too; the error when it can't be. */
+function alsoFor(sel: Selected, asked: Asked): Selected throws VpmError {
+  if (!sameSource(sel.pkg.source, asked.want)) {
+    const rootChose = sel.by.some((r: Asked): bool => r.root);
+    if (!rootChose || asked.root) {
+      throw twoSources(asked, sel);
+    }
+    if (!acceptsVersion(asked.want, sel.pkg)) {
+      throw overriddenVersion(asked, sel);
+    }
+  } else if (!acceptsVersion(asked.want, sel.pkg)) {
+    throw conflict(asked, sel);
+  }
+  return { pkg: sel.pkg, by: [...sel.by, asked] };
+}
+
+/** Everything `from` needs selected, or the error of the preferred branch. */
+async function solve(
+  from: State,
+  provider: Provider,
+): Promise<Map<string, Selected>> throws VpmError {
+  const selected = new Map(from.selected);
+  const pending = [...from.pending];
+  while (pending.length > 0) {
+    // The root's own first, so each of its entries is selected before another package's requirement
+    // of the same name.
+    const root = pending.findIndex((r: Asked): bool => r.root);
+    const [asked] = pending.splice(root < 0 ? 0 : root, 1);
+    const sel = selected.get(asked.name);
+    if (sel != null) {
+      selected.set(asked.name, alsoFor(sel, asked));
+      continue;
+    }
+    const candidates = await provider.candidates(asked);
+    if (candidates.length == 0) {
+      throw await provider.noMatch(asked);
+    }
+    let first: VpmError | null = null;
+    for (const candidate of candidates) {
+      try {
+        return await solve(select({ selected, pending }, asked, candidate), provider);
+      } catch (e) {
+        first = first ?? e;
+      }
+    }
+    if (first != null) {
+      throw first;
+    }
+  }
+  return selected;
+}
+
+async function solveRoot(
+  asked: Asked[],
+  provider: Provider,
+): Promise<Map<string, Selected>> throws VpmError {
+  const start: State = { selected: new Map(), pending: asked };
+  let first: VpmError;
+  try {
+    return await solve(start, provider);
+  } catch (e) {
+    if (!provider.usedCache || e instanceof Unreachable) {
+      throw e;
+    }
+    first = e;
+  }
+  // A locked version from the cache is the only candidate offered for its name; when that leaves no
+  // solution (the manifest gained a requirement it doesn't meet), solve again with every version the
+  // registry has.
+  provider.askRegistry();
+  try {
+    return await solve(start, provider);
+  } catch (e) {
+    // Offline that fails on the index: the first error is the one to fix, shown with why the registry
+    // was needed.
+    throw e instanceof Unreachable ? new VpmError(`${first.message}\n${e.message}`) : e;
+  }
+}
+
+async function resolution(asked: Asked[], provider: Provider): Promise<Resolution> throws VpmError {
+  const solved = await solveRoot(asked, provider);
+  const packages = new Map<string, ResolvedPackage>();
+  const overrides = new Map<string, Override[]>();
+  const yanked: Yanked[] = [];
+  const names = [...solved.keys()];
+  names.sort(compareUtf8);
+  for (const name of names) {
+    const sel = solved.get(name);
+    if (sel == null) {
+      continue;
+    }
+    // `sel.pkg` is read each time, not kept in a local (#4897).
+    packages.set(name, sel.pkg);
+    const replaced = sel.by
+      .filter((r: Asked): bool => !r.root && !sameSource(sel.pkg.source, r.want))
+      .map((r: Asked): Override => ({ by: r.by, wanted: describeWant(r.name, r.want) }));
+    if (replaced.length > 0) {
+      overrides.set(name, replaced);
+    }
+    if (sel.pkg.source.kind == "registry" && provider.isYanked(name, sel.pkg.version)) {
+      yanked.push({ name, version: sel.pkg.version });
+    }
+  }
+  const warnings = [...provider.warnings];
+  warnings.sort(compareUtf8);
+  const rootDependencies = asked.map((r: Asked): string => r.name);
+  return { rootDependencies, packages, yanked, warnings, overrides };
+}
+
+/** Whether `a` and `b` are one directory. */
+export function sameDirectory(a: string, b: string): bool {
+  try {
+    return realpathSync(a) == realpathSync(b);
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Where `source` is, for messages. */
+function shownSource(source: Source): string {
+  switch (source.kind) {
+    case "registry":
+      return "the registry";
+    case "path":
+      return source.dir;
+    case "git":
+      return source.spec.url;
+    case "url":
+      return source.spec.describe();
+  }
+}
+
+/**
+ * Refuses a package with the root's name from anywhere but the root's directory: one name would stand
+ * for two packages, in the lock and in what the program allows. A dependency may depend back on the
+ * root itself.
+ */
+function refuseRootName(rootDir: string, name: string, found: Resolution): void throws VpmError {
+  const pkg = found.packages.get(name);
+  if (pkg == null || (pkg.source.kind == "path" && sameDirectory(pkg.source.dir, rootDir))) {
+    return;
+  }
+  const from = shownSource(pkg.source);
+  const by: string[] = [];
+  for (const [other, p] of found.packages) {
+    if (p.dependencies.includes(name)) {
+      by.push(`\`${other}\``);
+    }
+  }
+  throw new VpmError(
+    `${by.length == 0 ? "this package" : by.join(", ")} depends on a package named \`${name}\` from ${from}, but \`${name}\` is the name of this package: a dependency can't take the name of the package that installs it`,
+  );
+}
+
+/**
+ * The dependencies of the package in `rootDir` (absolute) with the manifest `manifest`. The versions of
+ * `prefer`, the lockfile, go first while they fit; `target` is the build's triple, if any.
+ */
+export async function resolve(
+  rootDir: string,
+  manifest: Manifest,
+  loc: Locations,
+  prefer: Lockfile | null,
+  target: string | null,
+): Promise<Resolution> throws VpmError {
+  const chain = [`${manifest.name} ${manifest.version}`];
+  const asked = wantsOf(manifest, rootDir, true).map(
+    (d: Named): Asked => ({ name: d.name, want: d.want, chain, by: manifest.name, root: true }),
+  );
+  const provider = new Provider(loc, rootDir, prefer, new Map(), target);
+  const found = await resolution(asked, provider);
+  refuseRootName(rootDir, manifest.name, found);
+  return found;
+}
+
+/**
+ * The dependencies of all members of the workspace in `rootDir` together, so one version per name holds
+ * across them. `members` are the manifests by directory, with `"workspace"` replaced; every member is a
+ * path package of the resolution.
+ */
+export async function resolveMembers(
+  rootDir: string,
+  members: Map<string, Manifest>,
+  loc: Locations,
+  prefer: Lockfile | null,
+  target: string | null,
+): Promise<Resolution> throws VpmError {
+  const asked: Asked[] = [];
+  for (const [dir, manifest] of members) {
+    asked.push({
+      name: manifest.name,
+      want: { kind: "path", dir, req: null },
+      chain: ["the workspace"],
+      by: "the workspace",
+      root: true,
+    });
+  }
+  return await resolution(asked, new Provider(loc, rootDir, prefer, members, target));
+}

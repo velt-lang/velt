@@ -1,5 +1,5 @@
-// Who may write to the registry (src/server/access.velt, owners.velt, memory/token_auth.velt), as
-// crates/velt_registry's tests check it: tokens, owners, an open registry, and names that would
+// Who may write to the registry (src/server/access.velt, owners.velt, memory/token_auth.velt):
+// tokens, owners, an open registry, and names that would
 // leave a registry directory.
 import { describe, expect, it } from "velt/test";
 import { Caller, TokenAuth, tokenHash } from "../src/lib";

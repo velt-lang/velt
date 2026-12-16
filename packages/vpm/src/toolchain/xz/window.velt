@@ -1,0 +1,71 @@
+// vpm (internal): what an LZMA stream has decompressed lately, which its matches copy from.
+
+import { XzError } from "./xz_error";
+
+const MIB: i64 = 1024 * 1024;
+
+/**
+ * The most bytes a stream may ask to keep: `xz -9` keeps 64 MiB. The memory is taken as data comes, so
+ * a small file that asks for much costs little.
+ */
+const MAX_DICTIONARY: i64 = 256 * MIB;
+
+/** The most one LZMA2 chunk decompresses to. */
+const CHUNK: i64 = 2 * MIB;
+
+/** The last bytes decompressed (as many as the stream's dictionary holds), and the chunk being added. */
+export class Window {
+  /** The bytes; `data[pos]` is the next one written. */
+  data: u8[] = [];
+  pos: i64 = 0;
+  /** The place of the stream's first byte in `data`; negative once it was dropped. */
+  origin: i64 = 0;
+  #size: i64;
+  #capacity: i64;
+
+  /** For a dictionary of `size` bytes. */
+  constructor(size: i64) throws XzError {
+    if (size > MAX_DICTIONARY) {
+      throw new XzError(`it needs ${size / MIB} MiB of memory, more than allowed`);
+    }
+    this.#size = size;
+    this.#capacity = size + (size / 2 > 2 * CHUNK ? size / 2 : 2 * CHUNK);
+  }
+
+  /** Forgets everything: the next byte is the first. */
+  reset(): void {
+    this.pos = 0;
+    this.origin = 0;
+  }
+
+  /** How far back a match may reach. */
+  get reach(): i64 {
+    const all = this.pos - this.origin;
+    return all < this.#size ? all : this.#size;
+  }
+
+  /** Makes room for `n` more bytes (at most a chunk's), dropping what no match can reach. */
+  reserve(n: i64): void {
+    if (this.pos + n <= (this.data.length as i64)) {
+      return;
+    }
+    if ((this.data.length as i64) < this.#capacity) {
+      const wanted = 2 * (this.pos + n);
+      const grown: u8[] = new Array<u8>(
+        (wanted < this.#capacity ? wanted : this.#capacity) as usize,
+      ).fill(0);
+      for (let i: i64 = 0; i < this.pos; i++) {
+        grown[i as usize] = this.data[i as usize];
+      }
+      this.data = grown;
+    }
+    if (this.pos + n > (this.data.length as i64)) {
+      const drop = this.pos - this.reach;
+      for (let i = drop; i < this.pos; i++) {
+        this.data[(i - drop) as usize] = this.data[i as usize];
+      }
+      this.pos -= drop;
+      this.origin -= drop;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+// vpm (internal): an error of a partial fetch that fetching the commit whole gets around.
+
+import { VpmError } from "../vpm_error";
+
+/** Asking the server for files by their ids failed. */
+export class AskingFailed extends VpmError {}

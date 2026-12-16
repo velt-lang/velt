@@ -1,28 +1,20 @@
 //! Registry data for `package.velt` (package indexes and name searches), fetched on background
 //! threads so that typing never waits for the network, and cached for the session. A lookup
 //! answers at once: the data, "not yet" (a fetch is running; the server asks again shortly), or
-//! "unavailable" (the registry could not be reached: the editor stays quiet about it).
+//! "unavailable" (the registry could not be reached: the editor stays quiet about it). The `velt`
+//! command asks the registry ([`vpm::registry`]).
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use vpm::registry::Index;
-use vpm::search::Hit;
+use vpm::registry::{Hit, Index};
 use vpm::Locations;
 
 /// How long fetched data is used before it is fetched again (in the background, while the old
 /// data keeps answering).
 const FRESH: Duration = Duration::from_secs(300);
-/// How long one fetch may take: an editor wants an answer in seconds, not the CLI's minutes, and a
-/// stuck registry must not hold a fetch slot for long.
-const LIMITS: velt_http::Limits = velt_http::Limits {
-    connect: Duration::from_secs(5),
-    idle: Duration::from_secs(10),
-    total: Duration::from_secs(15),
-    ..velt_http::Limits::DEFAULT
-};
 /// Most fetches running at once (a slow registry must not collect a thread per keystroke).
 const MAX_FETCHES: usize = 4;
 
@@ -72,9 +64,7 @@ impl RegistryData {
             name: name.to_string(),
         };
         let (loc, name) = (loc.clone(), name.to_string());
-        match self.get(key, move || {
-            vpm::registry::read_index_within(&loc, &name, LIMITS).map(Value::Index)
-        }) {
+        match self.get(key, move || source::index(&loc, &name).map(Value::Index)) {
             Lookup::Ready(Value::Index(index)) => Lookup::Ready(index),
             Lookup::Ready(Value::Search(_)) => unreachable!("ICE: an index slot holds a search"),
             Lookup::Pending => Lookup::Pending,
@@ -90,9 +80,7 @@ impl RegistryData {
             query: query.clone(),
         };
         let loc = loc.clone();
-        match self.get(key, move || {
-            vpm::search::search_within(&loc, &query, LIMITS).map(Value::Search)
-        }) {
+        match self.get(key, move || source::search(&loc, &query).map(Value::Search)) {
             Lookup::Ready(Value::Search(hits)) => Lookup::Ready(hits),
             Lookup::Ready(Value::Index(_)) => unreachable!("ICE: a search slot holds an index"),
             Lookup::Pending => Lookup::Pending,
@@ -172,7 +160,7 @@ impl RegistryData {
 /// checkout must not make the editor talk to hosts it names (an internal network address, say)
 /// unless the connection is TLS or stays on this machine. `velt install` still uses such a
 /// registry. A member of a workspace (the manifest is in `dir`) uses the workspace's `registry`,
-/// as every `velt` command does ([`Locations::for_package`]); `None` while that workspace's
+/// as every `velt` command does; `None` while that workspace's
 /// file can't be read.
 pub fn locations_for(manifest_text: &str, dir: Option<&Path>) -> Option<Locations> {
     registry_for(env_locations()?, manifest_text, dir)
@@ -207,10 +195,29 @@ fn registry_for(loc: Locations, manifest_text: &str, dir: Option<&Path>) -> Opti
         .or_else(|| vpm::manifest::ide::registry::top_level_string(manifest_text, "registry"))
         .filter(|url| vpm::locations::is_url(url));
     match named {
-        Some(url) if !vpm::remote::is_tls_or_loopback(&url) => None,
+        Some(url) if !vpm::url_host::is_tls_or_loopback(&url) => None,
         named => Some(loc.with_registry(named.as_deref())),
     }
 }
+
+/// Who answers a lookup: the registry, through the `velt` command.
+#[cfg(not(test))]
+mod source {
+    use velt_toolchain::cli::Cli;
+    use vpm::registry::{self, Hit, Index};
+    use vpm::Locations;
+
+    pub fn index(loc: &Locations, name: &str) -> Result<Option<Index>, String> {
+        registry::read_index(&Cli::needed("asking a registry")?, loc, name)
+    }
+
+    pub fn search(loc: &Locations, query: &str) -> Result<Vec<Hit>, String> {
+        registry::search(&Cli::needed("asking a registry")?, loc, query)
+    }
+}
+
+#[cfg(test)]
+use crate::tests::manifest_registry::source;
 
 #[cfg(test)]
 mod tests {

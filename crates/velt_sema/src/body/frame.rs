@@ -32,6 +32,10 @@ pub(crate) struct Frame {
     /// Declared/expected return type; `None` while it is inferred from the body's `return`s
     /// (recorded in `returns`).
     pub ret: Option<TyId>,
+    /// While `ret` is inferred: the shape the context expects of it, still unknown in parts
+    /// (a tuple with a spread of a type parameter a call is inferring, `[X, ...?]`, #943), which
+    /// a returned array literal is checked against.
+    pub ret_shape: Option<TyId>,
     /// Where a closure's result goes (`returns::ReturnSite`).
     pub return_site: returns::ReturnSite,
     pub returns: returns::Returns,
@@ -210,6 +214,9 @@ pub(crate) struct Frame {
     /// Variables made functions with properties by `Object.assign(f, { … })`, with the call's
     /// span (`expr::callables`).
     pub assign_targets: Vec<(LocalId, Span)>,
+    /// Variables a generic `Object.assign(t, …)` copies into a new object (`deferred_assign`),
+    /// with the call's span: any other use of them in the function is reported.
+    pub assign_copied: Vec<(LocalId, Span)>,
     /// Locals declared with a method read as a value (`const f = o.m`): a call that passes
     /// them another `this` is not supported yet (`call_apply`).
     pub method_values: rustc_hash::FxHashSet<LocalId>,
@@ -349,6 +356,7 @@ impl Frame {
             loops: vec![],
             loop_count: 0,
             ret,
+            ret_shape: None,
             return_site: Default::default(),
             returns: Default::default(),
             captures: vec![],
@@ -408,6 +416,7 @@ impl Frame {
             fn_values: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
+            assign_copied: vec![],
             method_values: Default::default(),
             member_reads: Default::default(),
             member_props: Default::default(),

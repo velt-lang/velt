@@ -1,0 +1,84 @@
+// vpm (internal): `.tar.gz`: a gzip stream (several members, as `cat a.gz b.gz` gives, read as
+// one) holding a ustar, pax or GNU tar archive. Read as a stream (tar_stream.velt), so the limits
+// hold while decompressing: nothing is allocated before its size is checked against what is left.
+//
+// Accepted: files, directories, symbolic and hard links (their headers as tar_entries.velt reads
+// them; modes are not kept). Refused: devices, FIFOs, sparse files, and what that file refuses.
+
+import { ExtractError } from "./extract_error";
+import { Limits } from "./limits";
+import { shown } from "./names";
+import { TarEntries } from "./tar_entries";
+import { TarStream } from "./tar_stream";
+import { Entry, Tree } from "./tree";
+
+// Entry types, as the header's byte 156 gives them.
+const FILE: u8 = 0x30;
+const OLD_FILE: u8 = 0;
+const CONTIGUOUS: u8 = 0x37;
+const HARD_LINK: u8 = 0x31;
+const SYMBOLIC_LINK: u8 = 0x32;
+const CHARACTER_DEVICE: u8 = 0x33;
+const BLOCK_DEVICE: u8 = 0x34;
+const DIRECTORY: u8 = 0x35;
+const FIFO: u8 = 0x36;
+const GNU_SPARSE: u8 = 0x53;
+
+/** Adds the entries of the `.tar.gz` `archive` to `tree`. */
+export function readTarGz(archive: u8[], limits: Limits, tree: Tree): void throws ExtractError {
+  const packed = archive.length as i64;
+  const stream = new TarStream(archive, limits);
+  const entries = new TarEntries(
+    (): u8[] | null => stream.block(),
+    (size: i64): u8[] => stream.meta(size),
+  );
+  while (true) {
+    const entry = entries.next();
+    if (entry == null) {
+      return;
+    }
+    const { kind, size } = entry.header;
+    tree.add(entry.path, entryOf(stream, kind, size, entry.path, entry.link), packed);
+  }
+}
+
+/** The entry of type `kind`, its data read (or skipped, when its type has none). */
+function entryOf(
+  stream: TarStream,
+  kind: u8,
+  size: i64,
+  path: string,
+  link: string,
+): Entry throws ExtractError {
+  switch (kind) {
+    case FILE:
+    case OLD_FILE:
+    case CONTIGUOUS:
+      return { kind: "file", bytes: stream.file(size) };
+    case DIRECTORY:
+      stream.meta(size);
+      return { kind: "dir" };
+    case SYMBOLIC_LINK:
+      stream.meta(size);
+      return { kind: "symlink", target: link };
+    case HARD_LINK:
+      stream.meta(size);
+      return { kind: "hardlink", target: link };
+    default:
+      throw new ExtractError(`\`${shown(path)}\`: ${refused(kind)}`);
+  }
+}
+
+function refused(kind: u8): string {
+  switch (kind) {
+    case CHARACTER_DEVICE:
+    case BLOCK_DEVICE:
+      return "a device file";
+    case FIFO:
+      return "a FIFO";
+    case GNU_SPARSE:
+      return "a sparse file";
+    default:
+      return `an entry of unknown type '${shown(String.fromCodePoint(kind as number))}'`;
+  }
+}

@@ -1,0 +1,210 @@
+// vpm (internal): Unicode normalisation form C (UAX #15), for finding two paths macOS would take
+// for one file (clash_key.velt). std has no `String.prototype.normalize`.
+
+import { CLASSES, DECOMPOSITIONS, EXCLUDED } from "./nfc_tables";
+
+// Hangul syllables compose by arithmetic (the Unicode Standard, section 3.12).
+const S_BASE: u32 = 0xac00;
+const L_BASE: u32 = 0x1100;
+const V_BASE: u32 = 0x1161;
+const T_BASE: u32 = 0x11a7;
+const L_COUNT: u32 = 19;
+const V_COUNT: u32 = 21;
+const T_COUNT: u32 = 28;
+const S_COUNT: u32 = 11_172;
+
+/** The numbers of a table's rows, one after another. */
+function numbers(table: string[]): u32[] {
+  const out: u32[] = [];
+  for (const line of table) {
+    let n: u32 = 0;
+    for (let i: usize = 0; i < line.length; i++) {
+      const c = line.charCodeAt(i as i64) as u32;
+      if (c == 0x20 || c == 0x3b) {
+        out.push(n);
+        n = 0;
+      } else {
+        n = n * 16 + (c < 0x3a ? c - 0x30 : c - 0x57);
+      }
+    }
+  }
+  return out;
+}
+
+/** Numbers per character in `DECOMPOSITIONS`, and per run in `CLASSES`. */
+const ENTRY: usize = 3;
+const RUN: usize = 3;
+
+/** The index of `c`'s entry in the decompositions `d`, or -1. */
+function decompositionAt(d: u32[], c: u32): i64 {
+  let low: usize = 0;
+  let high = d.length / ENTRY;
+  while (low < high) {
+    const middle = (low + high) / 2;
+    const at = d[middle * ENTRY];
+    if (at == c) {
+      return (middle * ENTRY) as i64;
+    }
+    if (at < c) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return -1;
+}
+
+/** `c`'s canonical combining class: 0 for a character that starts a sequence. */
+function combiningClass(classes: u32[], c: u32): u32 {
+  if (c < 0x300) {
+    return 0;
+  }
+  let low: usize = 0;
+  let high = classes.length / RUN;
+  while (low < high) {
+    const middle = (low + high) / 2;
+    if (classes[middle * RUN + 1] < c) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  const at = low * RUN;
+  return at < classes.length && classes[at] <= c ? classes[at + 2] : 0;
+}
+
+/** Appends `c`'s full canonical decomposition to `out`. */
+function decompose(d: u32[], c: u32, out: u32[]): void {
+  if (c >= S_BASE && c < S_BASE + S_COUNT) {
+    const s = c - S_BASE;
+    out.push(L_BASE + s / (V_COUNT * T_COUNT));
+    out.push(V_BASE + (s % (V_COUNT * T_COUNT)) / T_COUNT);
+    if (s % T_COUNT != 0) {
+      out.push(T_BASE + (s % T_COUNT));
+    }
+    return;
+  }
+  const at = decompositionAt(d, c);
+  if (at < 0) {
+    out.push(c);
+    return;
+  }
+  const i = at as usize;
+  decompose(d, d[i + 1], out);
+  if (d[i + 2] != 0) {
+    // The second character never decomposes further (a property of the data).
+    out.push(d[i + 2]);
+  }
+}
+
+/** Puts each run of combining characters in the order of their classes, equal ones as they were. */
+function reorder(classes: u32[], chars: u32[]): void {
+  for (let i: usize = 1; i < chars.length; i++) {
+    const c = chars[i];
+    const k = combiningClass(classes, c);
+    if (k == 0) {
+      continue;
+    }
+    let at = i;
+    while (at > 0 && combiningClass(classes, chars[at - 1]) > k) {
+      chars[at] = chars[at - 1];
+      at--;
+    }
+    chars[at] = c;
+  }
+}
+
+/** The key of the pair `first`, `second` in the composition map. */
+function pairKey(first: u32, second: u32): u64 {
+  return ((first as u64) << 32) | (second as u64);
+}
+
+/** The tables, read from their text once. */
+class Tables {
+  decompositions: u32[] = numbers(DECOMPOSITIONS);
+  classes: u32[] = numbers(CLASSES);
+  /** First and second character (`pairKey`) to the character they compose to. */
+  pairs: Map<u64, u32> = new Map<u64, u32>();
+
+  constructor() {
+    const d = this.decompositions;
+    const excluded = new Set(numbers(EXCLUDED));
+    for (let i: usize = 0; i < d.length; i += ENTRY) {
+      if (d[i + 2] != 0 && !excluded.has(d[i])) {
+        this.pairs.set(pairKey(d[i + 1], d[i + 2]), d[i]);
+      }
+    }
+  }
+}
+
+/** What `first` and `second` compose to, or 0. */
+function composed(first: u32, second: u32, pairs: Map<u64, u32>): u32 {
+  if (first >= L_BASE && first < L_BASE + L_COUNT) {
+    if (second >= V_BASE && second < V_BASE + V_COUNT) {
+      return S_BASE + ((first - L_BASE) * V_COUNT + (second - V_BASE)) * T_COUNT;
+    }
+    return 0;
+  }
+  if (first >= S_BASE && first < S_BASE + S_COUNT && (first - S_BASE) % T_COUNT == 0) {
+    return second > T_BASE && second < T_BASE + T_COUNT ? first + (second - T_BASE) : 0;
+  }
+  return pairs.get(pairKey(first, second)) ?? 0;
+}
+
+/** Normalises strings to form C; it keeps the tables, so make one for many strings. */
+export class Nfc {
+  #tables: Tables | null = null;
+
+  /** `s` in normalisation form C. */
+  normalize(s: string): string {
+    const chars: u32[] = [];
+    let plain = true;
+    for (const c of s) {
+      const point = (c.codePointAt(0) ?? 0) as u32;
+      // Below U+0300 nothing combines, and every character is already composed.
+      plain = plain && point < 0x300;
+      chars.push(point);
+    }
+    if (plain) {
+      return s;
+    }
+    const tables = this.#tables ?? new Tables();
+    this.#tables = tables;
+    const full: u32[] = [];
+    for (const c of chars) {
+      decompose(tables.decompositions, c, full);
+    }
+    reorder(tables.classes, full);
+    return compose(tables, full);
+  }
+}
+
+/** Composes each character with the last one that starts a sequence, when nothing blocks it. */
+function compose(tables: Tables, chars: u32[]): string {
+  const out: u32[] = [];
+  let starter: i64 = -1;
+  let last: u32 = 0;
+  for (const c of chars) {
+    const k = combiningClass(tables.classes, c);
+    if (starter >= 0) {
+      const adjacent = (starter + 1) == (out.length as i64);
+      if (adjacent || (last != 0 && last < k)) {
+        const both = composed(out[starter as usize], c, tables.pairs);
+        if (both != 0) {
+          out[starter as usize] = both;
+          continue;
+        }
+      }
+    }
+    if (k == 0) {
+      starter = out.length as i64;
+    }
+    last = k;
+    out.push(c);
+  }
+  let text = "";
+  for (const c of out) {
+    text += String.fromCodePoint(c as number);
+  }
+  return text;
+}

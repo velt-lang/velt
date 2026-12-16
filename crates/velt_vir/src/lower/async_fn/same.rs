@@ -7,7 +7,7 @@
 
 use velt_sema::hir::{self, TyId};
 
-use crate::lower::rt::Rt;
+use crate::lower::job::Job;
 use crate::lower::{cint, unit, FnLower};
 use crate::vir::{Operand, Place, Ty};
 
@@ -22,9 +22,9 @@ impl FnLower<'_, '_> {
         start: bool,
     ) -> Operand {
         let t = self.sub(ty);
-        self.call_rt(Rt::FutViews, vec![cint(1, Ty::U8)], None);
+        self.sched_job(Job::FutViews, vec![cint(1, Ty::U8)], None);
         let fut = self.take_promise(q);
-        self.call_rt(Rt::FutViews, vec![cint(0, Ty::U8)], None);
+        self.sched_job(Job::FutViews, vec![cint(0, Ty::U8)], None);
         if self.dead() {
             return unit();
         }
@@ -45,15 +45,15 @@ impl FnLower<'_, '_> {
         if start {
             let drop = self.unclaimed_drop_fn(t);
             let start = match self.cx.promise_error(t) {
-                Some(_) => Rt::FutStartRejecting,
-                None => Rt::FutStart,
+                Some(_) => Job::FutStartRejecting,
+                None => Job::FutStart,
             };
-            self.call_rt(start, vec![w_op.clone(), drop], None);
+            self.sched_job(start, vec![w_op.clone(), drop], None);
         }
         // After its start (which keeps no mark of a lazy node), while `held` still holds `p`:
         // `q` may have finished in its first run and given up its own holder of `p`.
         let alias = vec![w_op, held_op.clone(), quiet];
-        self.call_rt(Rt::FutAlias, alias, None);
+        self.sched_job(Job::FutAlias, alias, None);
         self.fut_drop_call(vec![held_op]);
         self.owned_result(Some(w), t)
     }

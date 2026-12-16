@@ -1,0 +1,17 @@
+// The pinned zig itself: the release still downloads, matches its checksum and runs. About 50 MB, so only
+// with `VELT_ZIG_DOWNLOAD=1` (the nightly workflow).
+
+import { execSync } from "velt/process/child";
+import { setEnv } from "velt/process";
+import { expect, it } from "velt/test";
+import { zig, ZIG_VERSION } from "../../src/toolchain/zig";
+import { tempDir } from "../extract/_archives";
+
+it("the pinned zig downloads", async () => {
+  if ((process.env["VELT_ZIG_DOWNLOAD"] ?? "") == "") {
+    return;
+  }
+  setEnv("VELT_ZIG", "");
+  const path = await zig(tempDir());
+  expect(execSync(path, ["version"]).stdout.trim()).toBe(ZIG_VERSION);
+});

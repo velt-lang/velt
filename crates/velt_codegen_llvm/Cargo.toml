@@ -16,3 +16,5 @@ libc = "0.2.189"
 [dev-dependencies]
 object = { version = "0.39", default-features = false, features = ["read"] }
 velt_opt = { workspace = true, features = ["interp"] }
+# Its archive, which the native tests' links take the outline-atomics helpers from (arm64 Linux).
+velt_support = { path = "../velt_support" }

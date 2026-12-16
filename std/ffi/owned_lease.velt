@@ -6,7 +6,7 @@ import { addressAtomicRmw } from "velt/lang/intrinsics/address";
 import { Lease } from "./lease";
 import { PinnedBuffer } from "./pinned_buffer";
 import { Ptr } from "./ptr";
-import { blockData, blockReturn } from "./pinned_block";
+import { blockData, blockReturn, blockUnlend } from "./pinned_block";
 
 /**
  * A `PinnedBuffer<T>` lent to native code until `end()`: `lendOwned(buf)` makes one, taking the
@@ -49,10 +49,8 @@ export class OwnedLease<T> {
   end(): PinnedBuffer<T> {
     const b = this.#live("`end()`");
     this.#block = 0;
-    // SAFETY: this lease's count of the block's leases out; the holder it had goes to the buffer.
-    unsafe {
-      addressAtomicRmw<u64>(b + 8, "sub", 1, "acqrel");
-    }
+    // The holder this lease had goes to the buffer.
+    blockUnlend(b);
     return PinnedBuffer.ofBlock<T>(b);
   }
 

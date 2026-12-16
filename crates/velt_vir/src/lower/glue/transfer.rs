@@ -12,8 +12,8 @@
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::{Glue, SLOT_TRANSFER};
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::rw_calls::LockCall;
 use crate::lower::{cfunc, cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -757,12 +757,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let nn = self.non_null(f.clone());
         self.when(nn, done);
         let unclaimed = self.unclaimed_drop_fn(ty);
-        self.call_rt(Rt::FutStart, vec![f.clone(), unclaimed], None);
+        self.sched_job(Job::FutStart, vec![f.clone(), unclaimed], None);
         let g = match self.cx.root_holds_counted(slot) {
             true => cfunc(self.cx.func(Work::Glue(Glue::TransferRoot, slot))),
             false => cint(0, Ty::Ptr),
         };
-        self.call_rt(Rt::FutTransfer, vec![f, g], None);
+        self.sched_job(Job::FutTransfer, vec![f, g], None);
         self.goto(done);
         self.switch_to(done);
     }

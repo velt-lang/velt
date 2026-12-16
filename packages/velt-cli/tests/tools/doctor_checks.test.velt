@@ -1,0 +1,113 @@
+// The lines of `velt doctor` that `velt` makes itself, and how the report is laid out.
+
+import { existsSync, readDirSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { ZIG_VERSION } from "vpm";
+import { failure, put, temp } from "../../../vpm/tests/toolchain/_world";
+import { Check, passed, renderChecks } from "../../src/tools/check";
+import { checkWritable, toolchainCheck, zigCheck } from "../../src/tools/doctor_checks";
+import { firstLaunch } from "../../src/tools/hello";
+
+describe("the report", () => {
+  it("has a mark for each check, and how to fix it below", () => {
+    const checks: Check[] = [
+      passed("std", "/x/std"),
+      { name: "clang", status: "warn", detail: "not found", hint: "install LLVM" },
+      { name: "linker", status: "fail", detail: "missing", hint: "install cc\nor lld" },
+    ];
+    expect(renderChecks(checks)).toBe(
+      "✓ std     /x/std\n" +
+        "! clang   not found\n          fix: install LLVM\n" +
+        "✗ linker  missing\n          fix: install cc\n          fix: or lld\n",
+    );
+  });
+});
+
+describe("the toolchain", () => {
+  it("started directly says so", () => {
+    const check = toolchainCheck("", "");
+    expect(check.status).toBe("ok");
+    expect(check.detail).toBe("started directly, not by the velt launcher");
+  });
+
+  it("under a launcher is the one it selected, with the root's default", () => {
+    const root = temp();
+    const launcher = join(root, "bin/velt");
+    const selected = `0.1.2 (velt: "0.1" in /p/package.velt:3)`;
+    const check = toolchainCheck(launcher, selected);
+    expect(check.status).toBe("ok");
+    expect(check.detail).toBe(`${selected}; launcher ${launcher}, no default`);
+    put(root, "default", "0.1.2\n");
+    expect(toolchainCheck(launcher, selected).detail).toBe(
+      `${selected}; launcher ${launcher}, default 0.1.2`,
+    );
+    // Not in a `bin`: it has no toolchains.
+    expect(toolchainCheck(join(root, "velt"), selected).detail).toBe(
+      `${selected}; launcher ${join(root, "velt")}, no toolchain root`,
+    );
+  });
+});
+
+describe("zig", () => {
+  it("is what the compiler found while no download failed", () => {
+    const found = passed("zig", "/h/cache/zig/zig");
+    const check = zigCheck(found, null);
+    expect(check.status).toBe("ok");
+    expect(check.detail).toBe("/h/cache/zig/zig");
+  });
+
+  it("is a warning after a failed download, which the next build tries again", () => {
+    const found = passed("zig", "downloaded by the first release build");
+    const check = zigCheck(found, "timed out 2 min ago");
+    expect(check.name).toBe("zig");
+    expect(check.status).toBe("warn");
+    expect(check.detail).toBe(
+      `the download of zig ${ZIG_VERSION} failed (timed out 2 min ago); the next release build tries again`,
+    );
+    expect(check.hint ?? "").toContain(`set $VELT_ZIG to a zig ${ZIG_VERSION}`);
+  });
+
+  it("failing says nothing about another check", () => {
+    const check = zigCheck(passed("std", "/x/std"), "timed out");
+    expect(check.status).toBe("ok");
+    expect(check.detail).toBe("/x/std");
+  });
+});
+
+describe("the first start of a new program", () => {
+  it("that is slow is a warning with macOS's setting for it", () => {
+    const fast = firstLaunch(20);
+    expect(fast.status).toBe("ok");
+    expect(fast.detail).toBe("20 ms");
+    const slow = firstLaunch(250.7);
+    expect(slow.status).toBe("warn");
+    expect(slow.detail).toBe(
+      "a new program took 250 ms to start (macOS checks every new executable)",
+    );
+    expect(slow.hint ?? "").toContain("Developer Tools");
+    expect(firstLaunch(99).status).toBe("ok");
+    expect(firstLaunch(100).status).toBe("warn");
+  });
+});
+
+describe("a directory to write in", () => {
+  it("is made, and nothing is left in it", () => {
+    const dir = join(temp(), "a/b");
+    checkWritable(dir);
+    expect(existsSync(dir)).toBe(true);
+    expect(readDirSync(dir)).toEqual([]);
+    put(dir, "mine", "kept");
+    checkWritable(dir);
+    expect(readDirSync(dir)).toEqual(["mine"]);
+  });
+
+  it("is refused where a file is in the way", () => {
+    const root = temp();
+    const file = put(root, "file", "mine");
+    expect(failure(() => checkWritable(join(file, "sub")))).toContain(
+      `cannot create \`${join(file, "sub")}\`: `,
+    );
+    expect(readFileSync(file)).toBe("mine");
+  });
+});

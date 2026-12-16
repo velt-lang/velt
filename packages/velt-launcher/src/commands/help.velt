@@ -1,0 +1,29 @@
+// velt-launcher: `velt toolchain help`.
+
+export const HELP: string = `Manage the installed velt toolchains
+
+Usage: velt toolchain <command>
+
+Commands:
+  list [--available]           installed toolchains (* the default, > the one selected here);
+                               --available lists the published versions (and the yanked)
+  install <version> [--default]
+                               install a release: \`0.1.3\`, or the newest match of \`0.1\`; the
+                               first one installed becomes the default
+  install --from <file> [--unverified] [--default]
+                               install a downloaded velt-<version>-<triple>.tar.gz, checked
+                               against the SHA256SUMS and SHA256SUMS.sig beside it
+  remove <toolchain> [--force] remove a version (debug executables it built stop running) or a
+                               link; --force removes the default too
+  self-update                  replace this launcher with the newest release's
+  prune [--dry-run]            remove every version but the default and the newest of each
+                               major.minor; --dry-run lists them
+  default [<toolchain>]        show or set the toolchain used outside pinned packages
+  which                        the toolchain this directory selects, and why
+  link <name> <prefix>         use a toolchain built elsewhere (a checkout) as <name>
+  unlink <name>                remove a link (the prefix stays)
+  --version                    the launcher's own version (\`velt --version\` is the toolchain's)
+
+A package selects versions with \`velt: "0.1"\` in package.velt; \`velt +<toolchain> <command>\` or
+$VELT_TOOLCHAIN (a version or a link) overrides it for one command. Missing versions are installed on first use unless
+$VELT_TOOLCHAIN_AUTO_INSTALL=0; $VELT_INSTALL_BASE_URL names a mirror.`;

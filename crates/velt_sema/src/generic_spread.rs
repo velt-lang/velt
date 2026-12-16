@@ -25,7 +25,7 @@ use crate::hir::{AdtKind, Nothing, TyId, TyKind, TyOp};
 /// What a deferred type that isn't an alias puts between its arguments when shown.
 pub(crate) fn op_sep(o: TyOp) -> &'static str {
     match o {
-        TyOp::Spread => ", ...",
+        TyOp::Spread | TyOp::Assign => ", ...",
         TyOp::Convert(_) => " as ",
         _ => " & ",
     }
@@ -36,7 +36,9 @@ impl Ctx<'_> {
     pub(crate) fn reduce_part_op(&mut self, o: TyOp, t: TyId, args: Vec<TyId>, span: Span) -> TyId {
         match o {
             TyOp::Spread => self.reduce_spread(t, args, span),
+            TyOp::Assign => self.reduce_assign(t, args, span),
             TyOp::Convert(c) => self.reduce_convert(c, args, span),
+            TyOp::TupleRest(k) => self.reduce_tuple_rest(k, args, span),
             _ => self.reduce_intersection(t, args, span),
         }
     }
@@ -130,6 +132,81 @@ impl Ctx<'_> {
             let after: Vec<String> = names[i + 1..].iter().flatten().cloned().collect();
             self.object_copies.type_spreads.push((p, span, into, after));
         }
+        into
+    }
+
+    /// The deferred `Object.assign` result `op` (`TyOp::Assign`) with known parts `args`: the
+    /// spread of the parts, with the first part's function first when it is a callable object
+    /// (`crate::callables`), as a callable object type. JavaScript adds the sources' fields to
+    /// the target itself; Velt's objects have fixed fields, so the result is a new object, and
+    /// that copy of the target is checked like any other (`crate::object_copies`): the program
+    /// must not be able to tell it from the target (owner decision q374).
+    pub(crate) fn reduce_assign(&mut self, op: TyId, args: Vec<TyId>, span: Span) -> TyId {
+        let Some(&target) = args.first() else {
+            return self.ty.error;
+        };
+        // A source's field the target has: JavaScript writes it into the target, which the new
+        // object would leave as it was.
+        let own: Vec<String> = (self
+            .spread_part_fields(target)
+            .unwrap_or_default()
+            .into_iter())
+        .map(|f| f.name)
+        .collect();
+        for &source in &args[1..] {
+            let fields = self.spread_part_fields(source).unwrap_or_default();
+            if let Some(f) = fields.iter().find(|f| own.contains(&f.name)) {
+                let (tn, sn) = (self.display(target), self.display(source));
+                self.error(
+                    Diagnostic::error(
+                        format!("this generic function's `Object.assign` writes field `{}` of a `{sn}` into a `{tn}`, which has it, at this instantiation: not supported yet", f.name),
+                        span,
+                    )
+                    .with_note("JavaScript writes the field into the target object itself; Velt's objects have fixed fields, so the result is a new object and the target would keep its old value (#379)")
+                    .with_note("help: give the source only fields the target doesn't have, or build the result as an object literal (`{ ...t, ...s }`)"),
+                );
+                return self.ty.error;
+            }
+        }
+        // The parts' spreads `reduce_spread` records are not looks of the program: the copy of
+        // the target is checked as one (below).
+        let spreads = self.object_copies.type_spreads.len();
+        let spread = self.reduce_spread(op, args.clone(), span);
+        self.object_copies.type_spreads.truncate(spreads);
+        if spread == self.ty.error {
+            return spread;
+        }
+        let call = (self.public_fields(target).into_iter())
+            .find(|f| f.name == crate::callables::CALL_FIELD);
+        let into = match call {
+            Some(call) => {
+                let module = self.type_level.op_modules.get(&op).copied().unwrap_or(0);
+                let mut fields = vec![ShapeField {
+                    readonly: false,
+                    optional: false,
+                    ..call
+                }];
+                fields.extend(self.public_fields(spread));
+                self.anon_type_with(&fields, module)
+            }
+            None => spread,
+        };
+        let fields: Vec<String> = (self.public_fields(target).into_iter())
+            .map(|f| f.name)
+            .collect();
+        self.object_copies.copies.push(crate::object_copies::Copy {
+            from: target,
+            to: into,
+            fields,
+            absent: vec![],
+            span,
+            source: None,
+            fresh: false,
+            in_order: false,
+            generic: true,
+            record: false,
+            assign: true,
+        });
         into
     }
 
@@ -238,6 +315,7 @@ impl Ctx<'_> {
                 in_order,
                 generic: true,
                 record: false,
+                assign: false,
             });
             return to;
         }
@@ -252,4 +330,10 @@ impl Ctx<'_> {
         );
         self.ty.error
     }
+}
+
+/// Is copy `c` a generic `Object.assign`'s (`Ctx::reduce_assign`), which has the sources' fields
+/// as well as its target's, as Node's target does after the call?
+pub(crate) fn adds_fields(c: &crate::object_copies::Copy) -> bool {
+    c.assign
 }

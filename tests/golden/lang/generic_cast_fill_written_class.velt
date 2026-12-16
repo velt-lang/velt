@@ -1,9 +1,11 @@
 // A class's object cast in generic code to an object type with an optional member it lacks
-// (#4947), in a program without member slots (it reads no member of an `any`), where the program
-// writes to the class's objects: the cast's new object wouldn't see the write to the class's
-// object, so it is refused.
+// (#4947), where the program writes to the class's object and through the result: the result is
+// a view of the object (#4984), so each write is seen through the other, as in Node.
 class Base {
   n = 1;
+  get twice(): number {
+    return this.n * 2;
+  }
 }
 
 function view<T extends object>(v: T): { n: number; tag?: string } {
@@ -14,3 +16,5 @@ const b = new Base();
 const a = view(b);
 b.n = 5;
 console.log(b.n, a.n, a.tag);
+a.n += 2;
+console.log(b.n, b.twice, a.n);

@@ -1,0 +1,128 @@
+// vpm: the package cache. A registry package's files are in `<cache>/<name>-<version>/`, the
+// directory the compiler reads them from, and its prebuilt libraries in
+// `<cache>/native/<name>-<version>/<target>/`. Every fetch hashes what is there, so a changed cache or
+// registry is noticed, and nothing is written there before it hashed to the checksum asked for.
+
+import { ArchiveEntry, isValidDependencyName, readPackageArchive, Version } from "registry-core";
+import { isDirectory } from "../files/kind";
+import { placeFiles } from "../files/place";
+import { openBundleArchive, readBundle } from "../native/bundle";
+import { Locations } from "../registry/locations";
+import { RemoteRegistry } from "../registry/remote_registry";
+import { VpmError } from "../vpm_error";
+import { checksumOf, listFiles, packageChecksum, readFiles } from "./contents";
+
+/** Whether the directory `dir` holds a package that hashes to `checksum`. */
+export function holds(dir: string, checksum: string): bool {
+  try {
+    return isDirectory(dir) && packageChecksum(dir) == checksum;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** The files of the package `archive`, read and checked as a package's. */
+function openArchive(archive: u8[]): ArchiveEntry[] throws VpmError {
+  try {
+    return readPackageArchive(archive);
+  } catch (e) {
+    throw new VpmError((e as Error).message);
+  }
+}
+
+/**
+ * The cache's directory of `name` `version`, whose files hash to `checksum`: the one there, else it is
+ * fetched from the registry.
+ */
+export async function fetchPackage(
+  loc: Locations,
+  name: string,
+  version: Version,
+  checksum: string,
+): Promise<string> throws VpmError {
+  // The name becomes a path here and in the registry: `../elsewhere` would lead out of both.
+  if (!isValidDependencyName(name)) {
+    throw new VpmError(`\`${name}\` is not a valid package name`);
+  }
+  const dir = loc.cachedPackage(name, version);
+  if (holds(dir, checksum)) {
+    return dir;
+  }
+  const url = loc.remote;
+  let entries: ArchiveEntry[];
+  let from = "registry contents hash to";
+  let source = "";
+  try {
+    if (url != null) {
+      from = "got";
+      source = ` from ${url}`;
+      entries = openArchive(await new RemoteRegistry(url).archive(name, version.toString()));
+    } else {
+      const published = loc.registryPackage(name, version);
+      if (!isDirectory(published)) {
+        throw new VpmError(`it is missing from the registry \`${loc.registry}\``);
+      }
+      entries = readFiles(published, listFiles(published));
+    }
+  } catch (e) {
+    throw new VpmError(`\`${name}\` ${version.toString()}: ${e.message}`);
+  }
+  const actual = checksumOf(entries);
+  if (actual != checksum) {
+    throw new VpmError(
+      `checksum mismatch for \`${name}\` ${version.toString()}${source}: expected ${checksum}, ${from} ${actual}`,
+    );
+  }
+  placeFiles(entries, dir);
+  return dir;
+}
+
+/**
+ * The cache's directory of the prebuilt libraries of `name` `version` for `target`, whose files hash to
+ * `checksum` (the lockfile's or the index's): the one there, else it is fetched from the registry.
+ */
+export async function fetchNative(
+  loc: Locations,
+  name: string,
+  version: Version,
+  target: string,
+  checksum: string,
+): Promise<string> throws VpmError {
+  if (!isValidDependencyName(name)) {
+    throw new VpmError(`\`${name}\` is not a valid package name`);
+  }
+  const dir = loc.cachedNative(name, version, target);
+  if (holdsBundle(dir, checksum)) {
+    return dir;
+  }
+  const id = { name, version: version.toString(), target };
+  const url = loc.remote;
+  let entries: ArchiveEntry[];
+  if (url != null) {
+    const archive = await new RemoteRegistry(url).nativeArchive(name, id.version, target);
+    entries = openBundleArchive(archive, checksum, id, url);
+  } else {
+    const published = loc.registryNative(name, version, target);
+    const what = `the ${target} native library of \`${name}\` ${id.version}`;
+    if (!isDirectory(published)) {
+      throw new VpmError(`${what} is missing from the registry \`${loc.registry}\``);
+    }
+    entries = readBundle(published);
+    const actual = checksumOf(entries);
+    if (actual != checksum) {
+      throw new VpmError(
+        `checksum mismatch for ${what}: expected ${checksum}, the registry's hashes to ${actual}`,
+      );
+    }
+  }
+  placeFiles(entries, dir);
+  return dir;
+}
+
+function holdsBundle(dir: string, checksum: string): bool {
+  try {
+    return isDirectory(dir) && checksumOf(readBundle(dir)) == checksum;
+  } catch (e) {
+    return false;
+  }
+}
