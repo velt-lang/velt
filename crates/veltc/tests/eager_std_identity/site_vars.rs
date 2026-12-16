@@ -149,6 +149,15 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/fn_array_nested_throws.velt",
         Kind::Vir("Result<void, E2>::Ok"),
     ),
+    // `sumAsync(fns: (() => Promise<number>)[])` is written without `throws` (#4944): with
+    // variables, a `Promise<f64[], Error | RangeError>` is widened to `Promise<f64[], Error>` (its
+    // `widen` glue and a `Result<f64[], Error>` exist only then), and the layouts come in another
+    // order, `Error | RangeError`'s later (#2602, as above; every error is caught, the output is
+    // the same both ways).
+    (
+        "golden/lang/fn_array_throws.velt",
+        Kind::Vir("spreadAsync::{closure#4} env"),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
