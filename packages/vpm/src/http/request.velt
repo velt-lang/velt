@@ -1,0 +1,175 @@
+// vpm (internal): one HTTP request, whose answer is read whole. It is `fetch` with what the package
+// manager's requests need on top: the URL's host is read by one parser (check.velt), this machine is
+// reached directly whatever the proxy, `$VELT_CA_FILE` is trusted too, and neither a slow server nor
+// a large answer can hold or fill the machine. Redirects are never followed here: who may be asked
+// next is the caller's to check.
+
+import { isLoopback } from "registry-core";
+import { utf8DecodeLossy } from "velt/encoding";
+import { readFileSync } from "velt/fs";
+import { AbortController, timeout, TimeoutError } from "velt/task";
+import { checkRequest } from "./check";
+import { HttpError } from "./http_error";
+import { answerWait, DEFAULT_LIMITS, HttpLimits } from "./limits";
+
+/** The environment variable naming a PEM file of CA certificates to trust besides the built-in. */
+export const CA_FILE_VAR: string = "VELT_CA_FILE";
+
+/** What a request sends besides its method and URL. */
+export type RequestOptions = { headers?: Record<string, string>; body?: u8[]; limits?: HttpLimits };
+
+/** An answer, read whole. Any status is one. */
+export class HttpResponse {
+  readonly status: number;
+  readonly body: u8[];
+  #headers: Headers;
+
+  constructor(status: number, headers: Headers, body: u8[]) {
+    this.status = status;
+    this.#headers = headers;
+    this.body = body;
+  }
+
+  /** The header `name`, or null. */
+  header(name: string): string | null {
+    return this.#headers.get(name);
+  }
+
+  /** The body as text, with U+FFFD for what isn't UTF-8. */
+  text(): string {
+    return utf8DecodeLossy(this.body);
+  }
+}
+
+/** The PEM text of `$VELT_CA_FILE` ("" when the variable is unset or empty). */
+function extraCa(): string throws HttpError {
+  const path = process.env[CA_FILE_VAR] ?? "";
+  if (path == "") {
+    return "";
+  }
+  let pem = "";
+  try {
+    pem = readFileSync(path);
+  } catch (e) {
+    throw new HttpError(`cannot read $${CA_FILE_VAR} \`${path}\`: ${(e as Error).message}`);
+  }
+  if (!pem.includes("-----BEGIN CERTIFICATE-----")) {
+    throw new HttpError(`$${CA_FILE_VAR} \`${path}\` has no certificate (PEM)`);
+  }
+  return pem;
+}
+
+/** Sends `method url` and reads the answer. Throws `HttpError` ("<method> <url>: …") without one. */
+export async function request(
+  method: string,
+  url: string,
+  options: RequestOptions = {},
+): Promise<HttpResponse> throws HttpError {
+  const headers = options.headers ?? {};
+  const limits = options.limits ?? DEFAULT_LIMITS;
+  const body = options.body ?? [];
+  const host = checkRequest(method, url, headers);
+  const what = `${method} ${url}`;
+  const ca = host.tls ? extraCa() : "";
+  const start = Date.now();
+  const stop = new AbortController();
+  const init: RequestInit = { method, headers, redirect: "manual", signal: stop.signal, ca };
+  if (body.length > 0) {
+    init.body = body;
+  }
+  if (isLoopback(host.authority)) {
+    init.proxy = "";
+  }
+  let response: Response;
+  try {
+    response = await timeout(fetch(url, init), answerWait(limits, body.length));
+  } catch (e) {
+    stop.abort();
+    throw sendError(what, e as Error);
+  }
+  try {
+    const bytes = await readBody(what, response, limits, start);
+    return new HttpResponse(response.status, response.headers, bytes);
+  } catch (e) {
+    stop.abort();
+    throw e;
+  }
+}
+
+/** The error for a request `fetch` gave no response to. */
+function sendError(what: string, e: Error): HttpError {
+  if (e instanceof TimeoutError) {
+    return new HttpError(`${what}: the server doesn't answer`, true);
+  }
+  const detail = plain(e);
+  const answered = detail.startsWith("invalid HTTP response");
+  return new HttpError(`${what}: ${detail}`, !answered);
+}
+
+/** `fetch`'s message without its own opening. */
+function plain(e: Error): string {
+  const opening = "fetch failed: ";
+  return e.message.startsWith(opening) ? e.message.slice(opening.length as i64) : e.message;
+}
+
+/** The whole body, within `limits` counted from `start`. */
+async function readBody(
+  what: string,
+  response: Response,
+  limits: HttpLimits,
+  start: f64,
+): Promise<u8[]> throws HttpError {
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > limits.maxBody) {
+    throw new HttpError(
+      `${what}: a body of ${declared} bytes exceeds the limit of ${limits.maxBody}`,
+    );
+  }
+  const out: u8[] = [];
+  const unread = (e: unknown): HttpError => new HttpError(
+    `${what}: cannot read the answer: ${plain(e as Error)}`,
+  );
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  try {
+    const stream = response.body;
+    if (stream != null) {
+      reader = stream.getReader();
+    }
+  } catch (e) {
+    throw unread(e);
+  }
+  if (reader == null) {
+    return out;
+  }
+  while (true) {
+    const left = limits.total - ((Date.now() - start) as i64);
+    if (left <= 0) {
+      throw new HttpError(`${what}: the request took too long`);
+    }
+    let chunk: Uint8Array | null = null;
+    try {
+      const next = await timeout(reader.read(), left < limits.idle ? left : limits.idle);
+      if (!next.done) {
+        chunk = next.value;
+      }
+    } catch (e) {
+      if (e instanceof TimeoutError) {
+        throw new HttpError(
+          left <= limits.idle
+            ? `${what}: the request took too long`
+            : `${what}: the server stopped sending`,
+        );
+      }
+      throw unread(e);
+    }
+    if (chunk == null) {
+      return out;
+    }
+    if ((out.length as i64) + (chunk.length as i64) > limits.maxBody) {
+      throw new HttpError(`${what}: the body exceeds the limit of ${limits.maxBody} bytes`);
+    }
+    for (const b of chunk) {
+      out.push(b as u8);
+    }
+  }
+}

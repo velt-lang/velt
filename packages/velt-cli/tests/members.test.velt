@@ -1,0 +1,215 @@
+// Commands on the members of a workspace (#1855): every one at the workspace's root, `--workspace`,
+// `-p <glob>` and `--affected [<base>]`, dependencies first, a block of output per member and a summary.
+
+import { rmSync } from "velt/fs";
+import { platform } from "velt/os";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { EXE_SUFFIX } from "vpm";
+import { Sandbox } from "./support/sandbox";
+
+const WORKSPACE = `export const workspace: Workspace = { members: ["packages/*", "apps/*"] };\n`;
+
+function manifest(name: string, deps: string = ""): string {
+  return `export const pkg: Package = { name: "${name}", version: "0.1.0", dependencies: { ${deps} } };\n`;
+}
+
+function core(greeting: string): string {
+  return `export function greet(who: string): string {\n  return \`${greeting} \${who}\`;\n}\n`;
+}
+
+/** `packages/core` (a library), and the programs `apps/a` and `apps/b`, which use it. */
+async function repo(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  s.write("velt.workspace.velt", WORKSPACE);
+  s.write("packages/core/package.velt", manifest("core"));
+  s.write("packages/core/src/lib.velt", core("hello"));
+  for (const app of ["a", "b"]) {
+    s.write(`apps/${app}/package.velt`, manifest(app, `core: "workspace"`));
+    s.write(
+      `apps/${app}/src/main.velt`,
+      `import { greet } from "core";\n\nconsole.log(greet("${app}"));\n`,
+    );
+  }
+  return s;
+}
+
+function git(s: Sandbox, args: string[]): void {
+  const settings = ["user.name=t", "user.email=t@example.com", "commit.gpgsign=false"];
+  const all = ["-C", s.dir, ...settings.flatMap((x: string): string[] => ["-c", x]), ...args];
+  const ran = execSync("git", all);
+  if (!ran.ok) {
+    throw new Error(`git ${args.join(" ")}: ${ran.stderr}`);
+  }
+}
+
+/** The members on the lines that start with one of `words`, in order. */
+function membersOn(err: string, words: string[]): string[] {
+  const found: string[] = [];
+  for (const line of err.split("\n")) {
+    const parts = line.trim().split(" ");
+    if (parts.length > 1 && words.includes(parts[0])) {
+      found.push(parts[1].replace(":", ""));
+    }
+  }
+  return found;
+}
+
+/** The members a run started. */
+function started(err: string): string[] {
+  return membersOn(err, ["Member", "Failed"]);
+}
+
+/** The members a run found unchanged. */
+function unchanged(err: string): string[] {
+  return membersOn(err, ["Unchanged"]);
+}
+
+describe("at the root of a workspace", () => {
+  it("a command runs on every member, dependencies first", async () => {
+    const s = await repo();
+    const passed = await s.ok("", ["check"]);
+    expect(started(passed).length).toBe(3);
+    expect(started(passed)[0]).toBe("core");
+    expect(passed).toContain("`velt check` on 3 members: 3 passed");
+
+    // One that fails: the others still run, the summary names it, and the exit code is its.
+    s.write("apps/b/src/main.velt", `const x: number = "s";\n`);
+    const ran = await s.run("", ["check", "--workspace"]);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain("Failed b (apps/b)");
+    expect(ran.err).toContain("mismatched types");
+    expect(started(ran.err)).toContain("a");
+    expect(ran.err).toContain("2 passed, 1 failed (b)");
+    expect(started(await s.ok("", ["check", "-p", "a"]))).toEqual(["a"]);
+  });
+
+  it("install installs every member", async () => {
+    const s = await repo();
+    expect(await s.ok("", ["install"])).toContain("Installed 3 packages");
+    expect(s.read("velt.lock.json")).toContain(`"source": "workspace+packages/core"`);
+
+    s.write("apps/b/package.velt", manifest("b", `core: { path: "../../packages/core" }`));
+    const refused = await s.fails("apps/b", ["run"]);
+    expect(refused.replaceAll("\\", "/")).toContain("apps/b/package.velt:1:");
+    expect(refused).toContain(
+      "error: `core` is a member of this workspace; write `core: \"workspace\"`",
+    );
+  });
+
+  it("formatting asks no registry", async () => {
+    const s = await repo();
+    s.write("apps/b/package.velt", manifest("b", `core: "workspace", nosuchpkg: "1"`));
+    const said = await s.ok("", ["fmt"], { VELT_REGISTRY: "http://127.0.0.1:9" });
+    expect(said).toContain("`velt fmt` on 3 members: 3 passed");
+  });
+});
+
+describe("a member's program", () => {
+  it("is built and run by the member's name", async () => {
+    const s = await repo();
+    expect(await s.ok("", ["build", "--workspace"])).toContain("Skipping core (libraries");
+    for (const app of ["a", "b"]) {
+      expect(s.has(`apps/${app}/target/velt/${app}${EXE_SUFFIX}`)).toBe(true);
+    }
+    expect(await s.out("", ["run", "-p", "b"])).toBe("hello b\n");
+    for (const args of [["run", "--workspace"], ["run"], ["dev"]]) {
+      const refused = await s.fails("", args);
+      expect(refused).toContain("runs one member's program");
+      expect(refused).toContain("runnable members: a, b");
+    }
+    // A relative `-o` is from where velt started, not from the member.
+    await s.ok("", ["build", "-p", "a", "-o", "dist/a"]);
+    expect(s.has(`dist/a${EXE_SUFFIX}`)).toBe(true);
+    for (const args of [
+      ["build", "--workspace", "-o", "x"],
+      ["test", "--workspace", "--watch"],
+      ["check", "--workspace", "--json"],
+    ]) {
+      expect(await s.fails("", args)).toContain("with several members");
+    }
+  });
+
+  it("keeps its own -p and --workspace", async () => {
+    const s = await Sandbox.make();
+    s.write("s.velt", `console.log(process.argv.slice(2).join(","));\n`);
+    const out = await s.out("", ["run", "s.velt", "-p", "8080", "--workspace"]);
+    expect(out).toBe("-p,8080,--workspace\n");
+  });
+});
+
+describe("selecting members", () => {
+  it("--affected takes the changed ones and those that use them", async () => {
+    const s = await repo();
+    // Build output isn't ignored here: it must not count all the same.
+    s.write(".gitignore", "home/\n");
+    await s.ok("", ["install"]);
+    git(s, ["init", "-q"]);
+    git(s, ["add", "-A"]);
+    git(s, ["commit", "-q", "-m", "start"]);
+    s.write("apps/a/target/velt/a.o", "object");
+    expect(await s.ok("", ["check", "--affected", "HEAD"])).toContain(
+      "no selected member to check",
+    );
+    s.write("packages/core/src/lib.velt", core("hi"));
+    expect(started(await s.ok("", ["check", "--affected", "HEAD"])).length).toBe(3);
+    git(s, ["commit", "-q", "-am", "core"]);
+    // A program alone, by a file git doesn't track yet.
+    s.write("apps/a/src/extra.velt", "export const x = 1;\n");
+    expect(started(await s.ok("", ["check", "--affected=HEAD"]))).toEqual(["a"]);
+    expect(await s.fails("", ["check", "--affected"], { CI: "true" })).toContain(
+      "in CI, name the base",
+    );
+  });
+
+  it("needs a workspace, and no file", async () => {
+    const s = await repo();
+    expect(await s.fails("", ["check", "-p", "a", "apps/a/src/main.velt"])).toContain(
+      "leave out `apps/a/src/main.velt`",
+    );
+    rmSync(s.path("velt.workspace.velt"));
+    expect(await s.fails("apps/a", ["check", "--workspace"])).toContain(
+      "select members of a workspace",
+    );
+  });
+
+  it("takes a scoped member by its name without the scope", async () => {
+    const s = await repo();
+    s.write("apps/a/package.velt", manifest("@org/server", `core: "workspace"`));
+    expect(started(await s.ok("", ["check", "-p", "serv*"]))).toEqual(["@org/server"]);
+  });
+});
+
+describe("the tests of a member", () => {
+  it("run again while its build can't say what it read", async () => {
+    if (platform() == "win32") {
+      return; // No directory has a line break in its name there.
+    }
+    // A dependency at a path with a line break: the member's stamp never matches, and an empty list of
+    // what it read must not report a stale pass.
+    const s = await Sandbox.make();
+    s.write("velt.workspace.velt", `export const workspace: Workspace = { members: ["app"] };\n`);
+    s.write("app/package.velt", manifest("app", `lib: { path: "../li\\nb" }`));
+    s.write("li\nb/package.velt", manifest("lib"));
+    s.write("li\nb/src/lib.velt", "export const v = 1;\n");
+    s.write("app/src/n.velt", "export const n = 1;\n");
+    s.write(
+      "app/tests/x.test.velt",
+      `import { v } from "lib";\nimport { n } from "../src/n";\nimport { expect } from "velt/test";\n\nexport function test_x() {\n  expect(v + n).toBe(2);\n}\n`,
+    );
+    for (let i = 0; i < 3; i++) {
+      const said = await s.ok("", ["test"]);
+      expect(started(said)).toEqual(["app"]);
+      expect(unchanged(said)).toEqual([]);
+    }
+    for (const [file, name] of [
+      ["app/src/n.velt", "n"],
+      ["li\nb/src/lib.velt", "v"],
+    ]) {
+      s.write(file, `export const ${name} = 2;\n`);
+      await s.fails("", ["test"]);
+      s.write(file, `export const ${name} = 1;\n`);
+      await s.ok("", ["test"]);
+    }
+  });
+});

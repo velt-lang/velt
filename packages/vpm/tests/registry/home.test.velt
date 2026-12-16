@@ -1,0 +1,37 @@
+// Velt's directory, and a registry that a manifest may name.
+
+import { readManifest } from "registry-core";
+import { removeEnv, setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { veltHome } from "../../src/registry/locations";
+import { manifest, thrown } from "./_packages";
+
+describe("velt's directory", () => {
+  it("is $VELT_HOME, or .velt in the home of either system", () => {
+    setEnv("VELT_HOME", "/own");
+    setEnv("HOME", "/h");
+    setEnv("USERPROFILE", "/u");
+    expect(veltHome()).toBe("/own");
+    setEnv("VELT_HOME", "");
+    expect(veltHome()).toBe("/h/.velt");
+    removeEnv("HOME");
+    expect(veltHome()).toBe("/u/.velt");
+    removeEnv("USERPROFILE");
+    expect(
+      thrown(() => {
+        veltHome();
+      }),
+    ).toBe("cannot find the home directory; set VELT_HOME");
+  });
+});
+
+describe("a manifest's registry", () => {
+  it("is a server, never a directory", () => {
+    const text = manifest("p", "1.0.0", `registry: "/tmp/x"`);
+    expect(
+      thrown(() => {
+        readManifest(text);
+      }),
+    ).toContain("registry `/tmp/x` must be an http:// or https:// URL");
+  });
+});

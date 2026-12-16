@@ -1,0 +1,51 @@
+// vpm (internal): the `#file-mode` variant of macOS and Linux (package.velt `imports`).
+
+import { CString, errno } from "velt/ffi";
+import { VpmError } from "../vpm_error";
+
+declare c("c") function chmod$mode(path: readonly u8[], mode: u32): i32;
+declare c("c") function access$mode(path: readonly u8[], kind: i32): i32;
+
+const X_OK: i32 = 1;
+
+function cPath(path: string): u8[] throws VpmError {
+  try {
+    return [...CString.bytesOf(new CString(path))];
+  } catch (e) {
+    throw new VpmError(`${path.replaceAll("\0", "\\0")}: a path can't hold a NUL character`);
+  }
+}
+
+function setMode(path: string, mode: u32): void throws VpmError {
+  const name = cPath(path);
+  let code: i32 = 0;
+  // SAFETY: `name` is NUL-terminated.
+  unsafe {
+    if (chmod$mode(name, mode) != 0) {
+      code = errno();
+    }
+  }
+  if (code != 0) {
+    throw new VpmError(`cannot change the mode of ${path} (os error ${code})`);
+  }
+}
+
+/** Whether this user may run the file `path`. */
+function runs(path: string): bool throws VpmError {
+  // SAFETY: `path` is NUL-terminated.
+  return unsafe { access$mode(cPath(path), X_OK) } == 0;
+}
+
+/**
+ * Makes the file or directory `path` read-only, or (`on` false) writable again. A file keeps
+ * whether it is executable (0444 or 0555; 0644 or 0755 again); a directory is 0555 or 0755.
+ */
+export function setReadOnly(path: string, directory: bool, on: bool): void throws VpmError {
+  const exec = directory || runs(path);
+  setMode(path, on ? (exec ? 0o555 : 0o444) : exec ? 0o755 : 0o644);
+}
+
+/** Makes the file `path` one everyone may run and only its owner change (0755). */
+export function makeExecutable(path: string): void throws VpmError {
+  setMode(path, 0o755);
+}

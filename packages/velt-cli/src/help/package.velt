@@ -1,0 +1,170 @@
+// velt-cli (internal): the help of the commands on the current package.
+
+import { CommandHelp } from "./command_help";
+import { LOCKED, TEMPLATE } from "./options";
+
+/** `velt new --help`. */
+export function newHelp(): CommandHelp {
+  return {
+    name: "new",
+    summary: "Create a package in a new directory from a template",
+    usage: ["new <name> [--template <name>] [--lib]"],
+    about:
+      "Creates <name>/ with package.velt, .gitignore, README.md, src/ and tests/. Every " +
+      "template builds, passes `velt test` and is formatted.",
+    options: [TEMPLATE, ["--lib", "same as --template lib"]],
+    examples: [
+      ["velt new hello", "hello world with a test"],
+      ["velt new todo --template api", "JSON HTTP API with tests against a live server"],
+      ["velt new tool --template cli", "command-line tool with subcommands and --help"],
+      ["velt new textkit --template lib", "library with doc comments and tests"],
+    ],
+  };
+}
+
+/** `velt init --help`. */
+export function initHelp(): CommandHelp {
+  return {
+    name: "init",
+    summary: "Turn the current directory into a package from a template",
+    usage: [
+      "init [--template <name>] [--name <name>] [--force]",
+      "init --editor vscode [--dir <dir>]",
+    ],
+    about:
+      "Like `velt new`, in the current directory. The package is named after the directory " +
+      "unless --name is given. Existing files are never overwritten without --force (an " +
+      "existing README.md is kept and `target/` is added to an existing .gitignore). With " +
+      "--editor, adds only the editor's files (for VS Code `.vscode/launch.json`, so F5 " +
+      "debugs the program, and `.vscode/extensions.json`) to the current package, or to the " +
+      "current directory outside one (or to --dir), keeping existing files.",
+    options: [
+      TEMPLATE,
+      ["--name <name>", "package name (default: the directory's name)"],
+      ["--force", "overwrite files the template would create"],
+      ["--editor <name>", "only add the editor's project files (vscode)"],
+      ["--dir <dir>", "with --editor: write them into this directory"],
+    ],
+    examples: [
+      ["velt init", "hello world in the current directory"],
+      ["velt init --template websocket --name chat", "WebSocket chat, package `chat`"],
+      ["velt init --editor vscode", "set up F5 debugging in VS Code for this package"],
+    ],
+  };
+}
+
+/** `velt add --help`. */
+export function addHelp(): CommandHelp {
+  return {
+    name: "add",
+    summary: "Add a dependency to package.velt and install it",
+    usage: ["add <pkg>[@<req>] [--path <dir>]", "add <url> [--path <dir>]"],
+    about:
+      "Without a version requirement, uses the latest published version. With a URL of a " +
+      "release archive (.tar.gz or .zip), downloads it once and writes its sha256; the " +
+      "package's name is its own.",
+    options: [
+      [
+        "--path <dir>",
+        "a local package instead of a registry one; with a URL, the package's directory in the " +
+          "archive",
+      ],
+    ],
+    examples: [
+      ["velt add json", "latest version from the registry"],
+      ["velt add json@^1.2", "a version requirement"],
+      ["velt add util --path ../util", "a package in a local directory"],
+      [
+        "velt add https://example.com/x/releases/download/v1/x-1.0.tar.gz",
+        "a release archive, pinned by its sha256",
+      ],
+    ],
+  };
+}
+
+/** `velt install --help`. */
+export function installHelp(): CommandHelp {
+  return {
+    name: "install",
+    summary: "Resolve and fetch dependencies, write velt.lock.json",
+    usage: ["install [--locked]"],
+    about: "",
+    options: [LOCKED],
+    examples: [["velt install --locked", "install exactly what velt.lock.json says"]],
+  };
+}
+
+/** `velt update --help`. */
+export function updateHelp(): CommandHelp {
+  return {
+    name: "update",
+    summary: "Re-resolve dependencies ignoring velt.lock.json",
+    usage: ["update"],
+    about: "",
+    options: [],
+    examples: [["velt update", "pick the newest matching versions"]],
+  };
+}
+
+/** `velt publish --help`. */
+export function publishHelp(): CommandHelp {
+  return {
+    name: "publish",
+    summary: "Publish the package to the registry",
+    usage: ["publish [--native-artifacts <dir>] [--native-only]"],
+    about:
+      "Publishes to $VELT_REGISTRY when it is a URL, else the package's `registry` (a " +
+      "workspace member's is the workspace's), else $VELT_REGISTRY's directory, else " +
+      "https://registry.veltpm.com. A package with `native` in package.velt also publishes a " +
+      "prebuilt native library for every target it lists: from <dir>/<triple>/, else " +
+      "target/velt-native/<triple>/ (the host's is built if missing; every target's, for a " +
+      "package of C `sources`).",
+    options: [
+      [
+        "--native-artifacts <dir>",
+        "native libraries built elsewhere (`velt native build` on each OS)",
+      ],
+      ["--native-only", "add libraries for new targets to the published version"],
+    ],
+    examples: [
+      ["velt publish", "publish the current package"],
+      ["velt publish --native-artifacts dist", "with libraries built by CI for each target"],
+    ],
+  };
+}
+
+/** `velt manifest --help`. */
+export function manifestHelp(): CommandHelp {
+  return {
+    name: "manifest",
+    summary: "Check the package's manifest, or print it as JSON",
+    usage: ["manifest [--json]"],
+    about:
+      "Reads package.velt the way every command does (as data, without running anything) and " +
+      "reports its errors. With --json it prints the manifest as JSON with the defaults " +
+      "filled in, for tools that cannot read Velt.",
+    options: [["--json", "print the manifest as JSON on stdout"]],
+    examples: [
+      ["velt manifest", "check package.velt"],
+      ["velt manifest --json", "the current package's manifest as JSON"],
+    ],
+  };
+}
+
+/** `velt native --help`. */
+export function nativeHelp(): CommandHelp {
+  return {
+    name: "native",
+    summary: "Build the package's native library, or check its C headers",
+    usage: ["native build [--target <triple>]", "native headers [--std]"],
+    about:
+      "build: the `native` crate (needs Rust), or the C `sources` of `native.c` (with the " +
+      "pinned zig, for any target), into the bundle `velt publish` uploads. headers: " +
+      "`declare c` against C headers on every target, into c-headers.json.",
+    options: [
+      ["--target <triple>", "the target to build for (default: this machine)"],
+      ["--std", "headers: check std's own `declare c` ($VELT_STD), recording nothing"],
+    ],
+    examples: [["velt native build --target aarch64-apple-darwin", "for macOS arm64"]],
+  };
+}

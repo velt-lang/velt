@@ -1,0 +1,88 @@
+// velt-cli: `velt clean`, which deletes the package's `target/` and says how much space that freed. The
+// build cache of `--cache` is the compiler's, which clears it.
+
+import { ArgReader } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+import { currentPackage } from "../package/current";
+import { status } from "../terminal/style";
+import { lstatSync, readDirSync, rmSync } from "velt/fs";
+import { join } from "velt/path";
+import { isDirectory, VpmError } from "vpm";
+
+/** Whether `--cache` is there. */
+export function parseClean(args: string[]): bool throws UsageError {
+  const read = new ArgReader("clean", args);
+  let cache = false;
+  while (read.next()) {
+    if (read.flag != "--cache") {
+      throw read.unexpected();
+    }
+    read.plain();
+    cache = true;
+  }
+  return cache;
+}
+
+/** Deletes the `target/` of the package around the current directory. */
+export function cleanPackage(): void throws VpmError {
+  const target = join(currentPackage(), "target");
+  if (!isDirectory(target)) {
+    status("Clean", `nothing to remove (${target} does not exist)`);
+    return;
+  }
+  const { files, bytes } = measure(target);
+  try {
+    rmSync(target, { recursive: true });
+  } catch (e) {
+    throw new VpmError(
+      `cannot remove \`${target}\`: ${(e as Error).message} (is a program from it still running?)`,
+    );
+  }
+  status("Removed", `${target} (${files} file${files == 1 ? "" : "s"}, ${humanBytes(bytes)})`);
+}
+
+/** How many files are under `dir`, and their size. What can't be read counts as empty. */
+export function measure(dir: string): { files: i64; bytes: f64 } {
+  let files: i64 = 0;
+  let bytes: f64 = 0;
+  let names: string[] = [];
+  try {
+    names = readDirSync(dir);
+  } catch (e) {
+    return { files, bytes };
+  }
+  for (const name of names) {
+    const path = join(dir, name);
+    try {
+      // A link counts as itself: what it leads to isn't deleted.
+      const found = lstatSync(path);
+      if (found.isDirectory()) {
+        const inside = measure(path);
+        files += inside.files;
+        bytes += inside.bytes;
+      } else {
+        files += 1;
+        bytes += found.size as f64;
+      }
+    } catch (e) {
+      continue;
+    }
+  }
+  return { files, bytes };
+}
+
+const UNITS: string[] = ["KiB", "MiB", "GiB", "TiB"];
+
+/** `bytes` for people: `512 B`, `1.5 KiB`, `2.0 GiB`. */
+export function humanBytes(bytes: f64): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  let value = bytes / 1024;
+  let unit: usize = 0;
+  while (value >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${UNITS[unit]}`;
+}

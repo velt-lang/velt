@@ -1,0 +1,126 @@
+// vpm: asking a registry, a directory or a server, for a package's versions, for the packages that
+// match a text, and for a version to be yanked.
+
+import {
+  checkDependencyName,
+  IndexEntry,
+  isValidDependencyName,
+  PackageIndex,
+  rankPackages,
+  SearchEntry,
+  Version,
+} from "registry-core";
+import { join } from "velt/path";
+import { writeAtomic } from "../files/atomic";
+import { DEFAULT_LIMITS, HttpLimits } from "../http/limits";
+import { VpmError } from "../vpm_error";
+import { Locations } from "./locations";
+import { INDEX_FILE, packageNames, readIndexFile } from "./registry_dir";
+import { lockRegistry } from "./registry_lock";
+import { RemoteRegistry } from "./remote_registry";
+
+/** The index of package `name` in `loc`'s registry, or null when it was never published. */
+export async function readIndex(
+  loc: Locations,
+  name: string,
+  limits: HttpLimits = DEFAULT_LIMITS,
+): Promise<PackageIndex | null> throws VpmError {
+  const url = loc.remote;
+  if (url != null) {
+    return await new RemoteRegistry(url, limits).index(name);
+  }
+  return readIndexFile(loc.registry, name);
+}
+
+/** Writes the index `index` in `loc`'s directory registry. */
+export function writeIndex(loc: Locations, index: PackageIndex): void throws VpmError {
+  writeAtomic(join(join(loc.registry, index.name), INDEX_FILE), index.toJson());
+}
+
+/**
+ * The packages of `loc`'s registry that `query` finds, the best first, each with the version
+ * `velt add` picks. One whose versions are all yanked isn't found.
+ */
+export async function search(
+  loc: Locations,
+  query: string,
+  limits: HttpLimits = DEFAULT_LIMITS,
+): Promise<SearchEntry[]> throws VpmError {
+  const url = loc.remote;
+  return url != null
+    ? await new RemoteRegistry(url, limits).search(query)
+    : searchDirectory(loc.registry, query);
+}
+
+/** `search` in the registry directory `root`. */
+export function searchDirectory(root: string, query: string): SearchEntry[] {
+  return rankPackages(searchEntries(root), query);
+}
+
+/** Every package of the registry directory `root` that has a version to show. */
+export function searchEntries(root: string): SearchEntry[] {
+  const found: SearchEntry[] = [];
+  for (const name of packageNames(root)) {
+    if (!isValidDependencyName(name)) {
+      continue;
+    }
+    let shown: IndexEntry | null = null;
+    try {
+      shown = readIndexFile(root, name)?.newest() ?? null;
+    } catch (e) {
+      // A damaged index hides its own package only.
+    }
+    if (shown != null) {
+      found.push(new SearchEntry(name, shown));
+    }
+  }
+  return found;
+}
+
+/**
+ * Yanks `name` `version` in `loc`'s registry, or brings it back. A yanked version can still be
+ * downloaded, so a lockfile that has it keeps working, but nothing new is resolved to it.
+ */
+export async function yank(
+  loc: Locations,
+  name: string,
+  version: string,
+  yanked: bool,
+): Promise<void> throws VpmError {
+  if (checkDependencyName(name) != null) {
+    throw new VpmError(`invalid package name \`${name}\``);
+  }
+  let exact = "";
+  try {
+    exact = Version.parse(version).toString();
+  } catch (e) {
+    throw new VpmError(`\`${version}\` is not a version: ${e.message}`);
+  }
+  const url = loc.remote;
+  if (url != null) {
+    await new RemoteRegistry(url).yank(name, exact, yanked);
+    return;
+  }
+  const lock = await lockRegistry(loc.registry);
+  try {
+    yankIn(loc, name, exact, yanked);
+  } finally {
+    lock.release();
+  }
+}
+
+/** Changes the index of the directory registry, whose lock is held. */
+function yankIn(loc: Locations, name: string, exact: string, yanked: bool): void throws VpmError {
+  const index = readIndexFile(loc.registry, name);
+  if (index == null) {
+    throw new VpmError(`\`${name}\` is not in the registry`);
+  }
+  const entry = index.entry(exact);
+  if (entry == null) {
+    throw new VpmError(`\`${name}\` ${exact} is not published`);
+  }
+  if (entry.yanked != yanked) {
+    entry.yanked = yanked;
+    writeIndex(loc, index);
+  }
+}

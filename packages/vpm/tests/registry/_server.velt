@@ -1,0 +1,131 @@
+// A registry server over HTTP on this machine: registry-core's `Registry` in memory, which logs each
+// request, and whose answer to a path a test may replace.
+
+import {
+  MemoryBlobStore,
+  MemoryMetadataDb,
+  RecordingCachePurge,
+  Registry,
+  TokenAuth,
+  tokenHash,
+} from "registry-core";
+import { utf8Decode } from "velt/encoding";
+import { listen, TcpListener, TcpStream } from "velt/net";
+
+/** An answer a test gives instead of the registry's. */
+export type Canned = { status: i32; type: string; body: u8[] };
+
+function indexOf(bytes: u8[], what: string): i64 {
+  for (let i: usize = 0; i + what.length <= bytes.length; i++) {
+    let j: usize = 0;
+    while (j < what.length && bytes[i + j] == what.charCodeAt(j as i64)) {
+      j++;
+    }
+    if (j == what.length) {
+      return i as i64;
+    }
+  }
+  return -1;
+}
+
+/** The server; `close` it when the test is done. */
+export class RegistryServer {
+  readonly url: string;
+  /** Each request's method and path, in order. */
+  log: string[] = [];
+  /** Each request's `authorization` header, "" without one. */
+  tokens: string[] = [];
+  /** Answers by `<method> <path>`. */
+  canned: Map<string, Canned> = new Map();
+  readonly auth: TokenAuth = new TokenAuth();
+  #listener: TcpListener;
+  #registry: Registry;
+
+  private constructor(listener: TcpListener) {
+    this.#listener = listener;
+    this.url = `http://127.0.0.1:${listener.port}`;
+    this.#registry = new Registry({
+      blobs: new MemoryBlobStore(),
+      db: new MemoryMetadataDb(),
+      purge: new RecordingCachePurge(),
+      auth: this.auth,
+    });
+  }
+
+  static async start(): Promise<RegistryServer> {
+    const server = new RegistryServer(await listen("127.0.0.1:0"));
+    server.#run().catch((e) => {});
+    return server;
+  }
+
+  /** Adds user `name`; returns the user's token. From then on writes need one. */
+  user(name: string): string {
+    const token = `token-of-${name}`;
+    this.auth.setUser(name, tokenHash(token));
+    return token;
+  }
+
+  close(): void {
+    this.#listener.close();
+  }
+
+  async #run(): Promise<void, Error> {
+    while (true) {
+      const conn = await this.#listener.accept();
+      try {
+        await this.#answer(conn);
+      } catch (e) {
+        // The client went away.
+      }
+      conn.close();
+    }
+  }
+
+  async #answer(conn: TcpStream): Promise<void, Error> {
+    let bytes: u8[] = [];
+    while (indexOf(bytes, "\r\n\r\n") < 0) {
+      const piece = await conn.read();
+      if (piece.length == 0) {
+        return;
+      }
+      bytes = [...bytes, ...piece];
+    }
+    const end = indexOf(bytes, "\r\n\r\n");
+    const [first, ...lines] = utf8Decode(bytes.slice(0, end)).split("\r\n");
+    const [method, path] = first.split(" ");
+    const headers: [string, string][] = lines.map((line: string): [string, string] => {
+      const colon = line.indexOf(":");
+      return [line.slice(0, colon).toLowerCase(), line.slice(colon + 1).trim()];
+    });
+    const value = (name: string): string =>
+      headers.find((h: [string, string]): bool => h[0] == name)?.[1] ?? "";
+    let body = bytes.slice(end + 4);
+    const length = Number(value("content-length") == "" ? "0" : value("content-length"));
+    while (body.length < length) {
+      body = [...body, ...(await conn.read())];
+    }
+    this.log.push(`${method} ${path}`);
+    this.tokens.push(value("authorization"));
+    const answer =
+      this.canned.get(`${method} ${path}`) ?? (await this.#ask(method, path, headers, body));
+    await conn.write(
+      `HTTP/1.1 ${answer.status} X\r\nContent-Type: ${answer.type}\r\nContent-Length: ${answer.body.length}\r\nConnection: close\r\n\r\n`,
+    );
+    await conn.writeBytes(answer.body);
+  }
+
+  async #ask(
+    method: string,
+    path: string,
+    headers: [string, string][],
+    body: u8[],
+  ): Promise<Canned, Error> {
+    const init: RequestInit = body.length > 0 ? { method, headers, body } : { method, headers };
+    const res = await this.#registry.handle(new Request(`${this.url}${path}`, init));
+    return {
+      status: res.status as i32,
+      type: res.headers.get("content-type") ?? "",
+      body: (await res.bytes()).toBytes(),
+    };
+  }
+}

@@ -24,9 +24,7 @@ velt_fmt.workspace = true
 velt_lsp.workspace = true
 velt_tscompat.workspace = true
 velt_lint.workspace = true
-velt_http = { path = "../velt_http" }
 velt_doc = { path = "../velt_doc" }
-velt_registry = { path = "../velt_registry" }
 # The archive native programs link, made beside `velt` by its build script.
 velt_support = { path = "../velt_support" }
 # `velt`'s own allocator (src/lib.rs).
@@ -37,7 +35,6 @@ libmimalloc-sys = { version = "0.1.49", default-features = false }
 # `velt check --json`.
 serde_json = "1.0.151"
 notify = "8"
-# `velt target add` downloads, checks and unpacks target packs with the toolchain installer's code.
 velt_toolchain.workspace = true
 sha2 = "0.10"
 
@@ -53,13 +50,12 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Netwo
 # The reference VIR interpreter: what a std object compiled under the wrong parameter attributes
 # computes (driver/std_cache/compile.rs tests).
 velt_opt = { workspace = true, features = ["interp"] }
-# The `semver` crate vpm uses, as the oracle for registry-core's versions (tests/registry_core.rs).
-semver = "1.0.28"
-# Target packs (.tar.gz) for the `velt target add` tests.
-flate2 = "1.1.10"
-tar = "0.4"
 lsp-server = "0.10.0"
 lsp-types = "0.95"
+# The gzipped size of a worker (tests/worker_size).
+flate2 = "1.1.10"
+# The trust anchors std's TLS client must have (tests/tls_roots_table.rs).
+webpki-roots = "1.0.9"
 tempfile = "3.27.0"
 # Reading a release build's object (tests/heap_sroa_counted.rs: which calls `velt_main` makes).
 object = { version = "0.39", default-features = false, features = ["std", "read_core", "archive", "elf", "coff", "macho"] }

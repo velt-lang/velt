@@ -1,5 +1,4 @@
-// Package archives (src/archive.velt). crates/veltc/tests/registry_core.rs compares checksums and
-// refusals with vpm's.
+// Package archives (src/archive.velt).
 import { utf8Encode } from "velt/encoding";
 import { describe, expect, it } from "velt/test";
 import {
@@ -85,6 +84,14 @@ describe("archives", () => {
     );
     expect(pathRefusal(() => checkPackagePaths([entry("target/x", "")], null))).toBe(
       "archive contains a disallowed path `target/x`",
+    );
+    checkPackagePaths([entry("c-headers.json", "{}")], null);
+    expect(pathRefusal(() => checkPackagePaths([entry("sub/c-headers.json", "")], null))).toBe(
+      "archive contains a disallowed path `sub/c-headers.json`",
+    );
+    expect(pathRefusal(() => checkPackagePaths([entry("package.vlt", "")], null))).toContain(
+      // velt-ext: keep
+      "the manifest's old name",
     );
     expect(pathRefusal(() => checkPackagePaths([entry("velt.toml", "")], null))).toContain(
       "cannot use this package archive",

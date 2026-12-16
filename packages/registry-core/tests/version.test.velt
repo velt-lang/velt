@@ -1,5 +1,5 @@
-// Semver versions (src/semver/version.velt). crates/veltc/tests/registry_core.rs compares them
-// with the Rust `semver` crate over many more strings.
+// Semver versions (src/semver/version.velt).
+// packages/velt-cli/tests/readers compares them, in manifests, with the compiler's.
 import { describe, expect, it } from "velt/test";
 import { SemverError } from "../src/semver/semver_error";
 import { Version } from "../src/semver/version";

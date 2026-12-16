@@ -1,0 +1,4 @@
+// vpm (internal): the error of an `.xz` file that can't be decompressed.
+
+/** Why the data isn't a whole, undamaged `.xz` file that this decoder reads. */
+export class XzError extends Error {}

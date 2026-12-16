@@ -1,0 +1,312 @@
+// vpm (internal): the versions that could be selected for a requirement.
+//
+// A registry requirement that the lockfile's version still meets, with that version in the cache under
+// its locked checksum, gets that version alone, read from the cache. No index is asked, so a locked
+// project whose packages are all cached installs and builds offline, or with the registry down.
+// Everything else asks the registry's index.
+
+import {
+  compareUtf8,
+  IndexEntry,
+  isValidDependencyName,
+  Manifest,
+  PackageIndex,
+  Requirement,
+  Version,
+} from "registry-core";
+import { existsSync } from "velt/fs";
+import { holds } from "../cache/fetch";
+import { LockedPackage, REGISTRY_SOURCE } from "../lock/locked_package";
+import { LOCK_FILE, Lockfile } from "../lock/lockfile";
+import { manifestAt } from "../manifest/manifest_at";
+import { readIndex } from "../registry/client";
+import { Locations } from "../registry/locations";
+import { publishedRequirements } from "../registry/publish";
+import { Unreachable } from "../registry/unreachable";
+import { VpmError } from "../vpm_error";
+import { Candidate, Fetched, gitCandidate, pathCandidate, urlCandidate } from "./candidate";
+import { lockedElsewhere, noMatch } from "./report";
+import { Source } from "./resolution";
+import { Asked, Named, parseRequirement } from "./want";
+
+/** An index's entry with its version read. */
+type Published = { version: Version; entry: IndexEntry };
+
+/** `text` as a version, or null. */
+function versionIn(text: string): Version | null {
+  try {
+    return Version.parse(text);
+  } catch (e) {
+    return null;
+  }
+}
+
+/** The versions candidates are made of, for one resolution. */
+export class Provider {
+  /** What the user should know about the candidates. */
+  readonly warnings: Set<string> = new Set();
+  /** Whether a locked version was offered from the cache, without asking the registry. */
+  usedCache: bool = false;
+  #loc: Locations;
+  #rootDir: string;
+  #prefer: Lockfile | null;
+  #manifests: Map<string, Manifest>;
+  #target: string | null;
+  #useCache: bool = true;
+  #indexes: Map<string, Published[] | null> = new Map();
+
+  /**
+   * `prefer` is the lockfile whose versions go first. `manifests` are the manifests to use instead of
+   * reading them, by directory: a workspace's members', with `"workspace"` replaced. `target` is the
+   * build's triple: a locked package with prebuilt libraries but none for it asks the index, which
+   * may have one added since.
+   */
+  constructor(
+    loc: Locations,
+    rootDir: string,
+    prefer: Lockfile | null,
+    manifests: Map<string, Manifest>,
+    target: string | null,
+  ) {
+    this.#loc = loc;
+    this.#rootDir = rootDir;
+    this.#prefer = prefer;
+    this.#manifests = manifests;
+    this.#target = target;
+  }
+
+  /** From now on the index is asked for every registry requirement. */
+  askRegistry(): void {
+    this.#useCache = false;
+  }
+
+  /** The candidates for `asked`, the preferred one first. */
+  async candidates(asked: Asked): Promise<Candidate[]> throws VpmError {
+    const { name, want } = asked;
+    let candidate: Candidate;
+    switch (want.kind) {
+      case "registry":
+        return await this.#published(name, want.req);
+      case "path":
+        candidate = pathCandidate(
+          name,
+          want.dir,
+          this.#manifests.get(want.dir) ?? null,
+          this.#rootDir,
+        );
+        break;
+      case "git":
+        try {
+          candidate = this.#fetched(gitCandidate(this.#loc, name, want.spec, this.#locked(name)));
+        } catch (e) {
+          throw new VpmError(`git dependency \`${name}\`: ${e.message}`);
+        }
+        break;
+      case "url":
+        try {
+          candidate = this.#fetched(
+            await urlCandidate(this.#loc, name, want.spec, this.#locked(name)),
+          );
+        } catch (e) {
+          throw new VpmError(`url dependency \`${name}\`: ${e.message}`);
+        }
+        break;
+    }
+    return (want.req?.matches(candidate.version) ?? true) ? [candidate] : [];
+  }
+
+  /** The error for `asked`, which has no candidates. */
+  async noMatch(asked: Asked): Promise<VpmError> throws VpmError {
+    let available: string | null = null;
+    const index = asked.want.kind == "registry" ? await this.#index(asked.name) : null;
+    if (index != null) {
+      const shown = [...index];
+      shown.sort((a, b) => a.version.compare(b.version));
+      available = shown
+        .map(
+          (p: Published): string => `${p.version.toString()}${p.entry.yanked ? " (yanked)" : ""}`,
+        )
+        .join(", ");
+    }
+    return noMatch(asked, available, this.#loc.describe());
+  }
+
+  /** Whether `name` `version` is yanked, as far as an index asked here says. */
+  isYanked(name: string, version: Version): bool {
+    const index = this.#indexes.get(name) ?? null;
+    return index?.some((p: Published): bool => p.entry.yanked && p.version.compare(version) == 0) ??
+      false;
+  }
+
+  #fetched(fetched: Fetched): Candidate {
+    for (const warning of fetched.warnings) {
+      this.warnings.add(warning);
+    }
+    return fetched.candidate;
+  }
+
+  #locked(name: string): LockedPackage | null {
+    return this.#prefer?.get(name) ?? null;
+  }
+
+  async #published(name: string, req: Requirement): Promise<Candidate[]> throws VpmError {
+    if (this.#useCache) {
+      const cached = this.#lockedInCache(name, req);
+      if (cached != null) {
+        this.usedCache = true;
+        return [cached];
+      }
+    }
+    const pinned = this.#locked(name);
+    const locked = pinned?.source == REGISTRY_SOURCE ? versionIn(pinned?.version ?? "") : null;
+    const isLocked = (p: Published): bool => locked != null && p.version.compare(locked) == 0;
+    const index = await this.#index(name);
+    // A locked version that is still accepted must come from this registry: when it isn't there the
+    // lock was written against another one, and picking another version of the same name would
+    // silently swap where the package comes from.
+    if (locked != null && req.matches(locked) && !(index?.some(isLocked) ?? false)) {
+      throw lockedElsewhere(name, locked, this.#loc.describe());
+    }
+    const matching = (index ?? []).filter(
+      // A yanked version is only used where the lockfile already pins it.
+      (p: Published): bool => (!p.entry.yanked || isLocked(p)) && req.matches(p.version),
+    );
+    matching.sort((a, b) => b.version.compare(a.version));
+    const ordered = [
+      ...matching.filter(isLocked),
+      ...matching.filter((p: Published): bool => !isLocked(p)),
+    ];
+    const out: Candidate[] = [];
+    for (const { version, entry } of ordered) {
+      const source: Source = {
+        kind: "registry",
+        checksum: entry.checksum,
+        native: entry.native,
+        nativeAbi: entry.nativeAbi,
+        listed: entry.dependencies,
+      };
+      out.push(this.#fromRegistry(name, version, source, entry.dependencies));
+    }
+    return out;
+  }
+
+  /**
+   * The candidate for `name` from the cache: the version the lockfile pins, when `req` accepts it and
+   * the cache holds it with the locked checksum. Its dependencies are its own manifest's, which that
+   * checksum covers. Null sends the requirement to the index.
+   */
+  #lockedInCache(name: string, req: Requirement): Candidate | null {
+    const locked = this.#locked(name);
+    const checksum = locked?.checksum ?? null;
+    if (locked == null || checksum == null || locked.source != REGISTRY_SOURCE) {
+      return null;
+    }
+    const version = versionIn(locked.version);
+    if (version == null || !req.matches(version)) {
+      return null;
+    }
+    const target = this.#target;
+    if (locked.native.size > 0 && target != null && !locked.native.has(target)) {
+      return null;
+    }
+    const dir = this.#loc.cachedPackage(name, version);
+    if (!holds(dir, checksum)) {
+      return null;
+    }
+    try {
+      const manifest = manifestAt(dir);
+      if (manifest.name != name || manifest.version != version.toString()) {
+        return null;
+      }
+      const listed = publishedRequirements(manifest);
+      const source: Source = {
+        kind: "registry",
+        checksum,
+        native: locked.native,
+        nativeAbi: null,
+        listed,
+      };
+      return this.#fromRegistry(name, version, source, listed);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * `name` `version` from `source`, depending on what `listed` names. A name that isn't one is refused
+   * before anything is fetched: it becomes a path in the cache and the registry.
+   */
+  #fromRegistry(
+    name: string,
+    version: Version,
+    source: Source,
+    listed: Map<string, string>,
+  ): Candidate throws VpmError {
+    const dependencies: Named[] = [];
+    for (const [dep, text] of listed) {
+      if (!isValidDependencyName(dep)) {
+        throw new VpmError(
+          `the registry \`${this.#loc.describe()}\` lists a dependency \`${dep}\` for \`${name}\` ${version.toString()}, which is not a valid package name; nothing was installed, report this to the registry's operators`,
+        );
+      }
+      try {
+        dependencies.push({ name: dep, want: { kind: "registry", req: parseRequirement(text) } });
+      } catch (e) {
+        throw new VpmError(`registry index of \`${name}\` ${version.toString()}: ${e.message}`);
+      }
+    }
+    dependencies.sort((a, b) => compareUtf8(a.name, b.name));
+    return { version, source, dependencies, root: false };
+  }
+
+  async #index(name: string): Promise<Published[] | null> throws VpmError {
+    const known = this.#indexes.get(name);
+    if (known !== undefined) {
+      return known;
+    }
+    let index: PackageIndex | null = null;
+    try {
+      index = await readIndex(this.#loc, name);
+    } catch (e) {
+      if (e instanceof Unreachable) {
+        throw new Unreachable(`${e.message}\n${this.#whyRegistry(name)}`);
+      }
+      throw e;
+    }
+    let published: Published[] | null = null;
+    if (index != null) {
+      published = [];
+      for (const entry of index.versions) {
+        const version = versionIn(entry.version);
+        if (version != null) {
+          published.push({ version, entry });
+        }
+      }
+    }
+    this.#indexes.set(name, published);
+    return published;
+  }
+
+  /** Why `name` needs the registry, and what to do when it can't be reached. */
+  #whyRegistry(name: string): string {
+    const locked = this.#locked(name);
+    let why = "";
+    if (this.#prefer == null) {
+      why = `there is no ${LOCK_FILE} to use (or \`velt update\` ignores it)`;
+    } else if (locked == null || locked.source != REGISTRY_SOURCE) {
+      why = `${LOCK_FILE} doesn't pin it yet`;
+    } else if (!this.#useCache) {
+      // Asked only once resolving with the locked versions in the cache has failed: that error is
+      // shown with this one.
+      why = `${LOCK_FILE} pins ${locked.version}, but package.velt couldn't be resolved with only the locked versions in the cache (the error above)`;
+    } else {
+      const version = versionIn(locked.version);
+      const dir = version == null ? "" : this.#loc.cachedPackage(name, version);
+      why =
+        dir != "" && existsSync(dir)
+          ? `${LOCK_FILE} pins ${locked.version}, which package.velt no longer accepts or whose copy in the cache (\`${dir}\`) doesn't match its locked checksum`
+          : `${LOCK_FILE} pins ${locked.version}, which package.velt no longer accepts or which isn't in the cache (\`${this.#loc.cache}\`)`;
+    }
+    return `\`${name}\` needs the registry: ${why}. A package whose ${LOCK_FILE} covers package.velt, with every locked package in the cache, installs and builds without the registry; run \`velt install\` once the registry can be reached (check the network connection, $VELT_REGISTRY and \`registry\` in package.velt)`;
+  }
+}

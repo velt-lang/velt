@@ -1,0 +1,174 @@
+// Packages that are directories of a repository: each has a checkout of its own directory alone, its
+// siblings come from the same commit, and the lock says which contents its checksum covers.
+
+import { existsSync, readFileSync, renameSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { OLD_MANIFEST_FILE } from "registry-core";
+import { describe, expect, it } from "velt/test";
+import { checkout, checkoutDir } from "../../src/git/checkout";
+import { treeChecksum, treeFiles } from "../../src/git/tree";
+import { manifestOf, Upstream, write } from "../git/_upstream";
+import { packageOf, PLAIN, UPDATE, World } from "./_world";
+
+function libOf(up: Upstream, path: string = "packages/lib"): string {
+  return `lib: { git: "${up.url}", branch: "main", path: "${path}" }`;
+}
+
+describe("a package in a directory of a repository", () => {
+  for (const partial of [true, false]) {
+    it(`is checked out alone, and so is its sibling (partial fetches: ${partial})`, async () => {
+      const up = new Upstream();
+      const commit = up.monorepo(partial);
+      const w = new World(up.root);
+      w.depends(libOf(up));
+      const installed = await w.install();
+      const text = readFileSync(join(packageOf(installed, "lib").root, "src/lib.velt"));
+      expect(text).toContain("lib");
+      const lib = checkoutDir(w.loc, up.url, commit, "packages/lib");
+      const util = checkoutDir(w.loc, up.url, commit, "packages/util");
+      expect(treeFiles(lib)).toEqual(["packages/lib/package.velt", "packages/lib/src/lib.velt"]);
+      expect(treeFiles(util)).toEqual(["packages/util/package.velt", "packages/util/src/lib.velt"]);
+      expect(existsSync(checkoutDir(w.loc, up.url, commit, null))).toBe(false);
+      expect(w.lock.get("lib")?.source).toBe(
+        `git+${up.url}?branch=main&path=packages/lib&sparse=1#${commit}`,
+      );
+      expect(w.lock.get("util")?.source).toBe(
+        `git+${up.url}?rev=${commit}&path=packages/util&sparse=1#${commit}`,
+      );
+      expect(w.lock.get("lib")?.checksum).toBe(treeChecksum(lib));
+      expect(w.lock.get("util")?.checksum).toBe(treeChecksum(util));
+      // Without the repository, the lock still holds.
+      renameSync(up.dir, join(up.root, "gone"));
+      expect((await w.install()).lockChanged).toBe(false);
+    });
+  }
+
+  it("keeps the whole checkout an old lock has, until an update", async () => {
+    const up = new Upstream();
+    const commit = up.monorepo(true);
+    const w = new World(up.root);
+    w.depends(libOf(up));
+    await w.install();
+    const whole = checkout(w.loc, up.url, commit, null);
+    const sum = treeChecksum(whole);
+    const path = join(w.app, "velt.lock.json");
+    const text = readFileSync(path);
+    let old = text.replaceAll("&sparse=1", "");
+    for (const name of ["lib", "util"]) {
+      const alone = w.lock.get(name)?.checksum ?? "";
+      expect(alone == sum).toBe(false);
+      old = old.replaceAll(alone, sum);
+    }
+    writeFileSync(path, old);
+    const installed = await w.install();
+    expect(installed.lockChanged).toBe(false);
+    expect(readFileSync(path)).toBe(old);
+    expect(packageOf(installed, "lib").root).toBe(join(whole, "packages/lib"));
+    expect((await w.install(UPDATE)).lockChanged).toBe(true);
+    expect(w.lock.get("lib")?.source ?? "").toContain("&sparse=1#");
+  });
+
+  it("can be reached through a link, and so can its sibling", async () => {
+    for (const partial of [true, false]) {
+      const up = new Upstream();
+      up.monorepo(partial);
+      up.write("third_party/kit/package.velt", manifestOf("kit"));
+      up.write("third_party/kit/src/lib.velt", "// kit\n");
+      up.write("real/pkg/package.velt", manifestOf("lib", `kit: { path: "vendor/kit" }`));
+      up.write("real/pkg/src/lib.velt", "// through\n");
+      up.git(["add", "-A"]);
+      up.stageLink("alias", "real");
+      up.stageLink("real/pkg/vendor", "../../third_party");
+      const commit = up.commitStaged("links");
+      const w = new World(up.root);
+      w.depends(libOf(up, "alias/pkg"));
+      if (platform() == "win32") {
+        // The links are files there, so there is no such directory.
+        expect((await w.error()).length > 0).toBe(true);
+        continue;
+      }
+      const installed = await w.install();
+      const root = packageOf(installed, "lib").root;
+      expect(readFileSync(join(root, "src/lib.velt"))).toBe("// through\n");
+      expect(treeFiles(checkoutDir(w.loc, up.url, commit, "alias/pkg"))).toEqual([
+        "alias",
+        "real/pkg/package.velt",
+        "real/pkg/src/lib.velt",
+        "real/pkg/vendor",
+        "third_party/kit/package.velt",
+        "third_party/kit/src/lib.velt",
+      ]);
+      expect(w.lock.get("kit")?.source ?? "").toContain("&path=alias/pkg/vendor/kit&sparse=1#");
+      expect(treeFiles(checkoutDir(w.loc, up.url, commit, "alias/pkg/vendor/kit"))).toEqual([
+        "alias",
+        "real/pkg/vendor",
+        "third_party/kit/package.velt",
+        "third_party/kit/src/lib.velt",
+      ]);
+    }
+  });
+});
+
+describe("a package two repositories bring", () => {
+  it("is an error until the root names one, and the lock says whose it overrides", async () => {
+    const up = new Upstream();
+    up.write("util/package.velt", manifestOf("util"));
+    up.write("util/src/lib.velt", "// one\n");
+    up.write("a/package.velt", manifestOf("a", `util: { path: "../util" }`));
+    up.write("b/package.velt", manifestOf("b", `util: { path: "../util" }`));
+    const one = up.commit("one");
+    up.write("util/src/lib.velt", "// two\n");
+    const two = up.commit("two");
+    const deps =
+      `a: { git: "${up.url}", rev: "${one}", path: "a" }, ` +
+      `b: { git: "${up.url}", rev: "${two}", path: "b" }`;
+    const w = new World(up.root);
+    w.depends(deps);
+    const error = await w.error();
+    expect(error).toContain(
+      "`util` is asked for from two sources (name `util` in this package's dependencies to choose one",
+    );
+    expect(error).toContain(`(commit ${one.slice(0, 12)}), path util`);
+    expect(error).toContain(`(commit ${two.slice(0, 12)}), path util`);
+
+    w.depends(`${deps}, util: { git: "${up.url}", rev: "${two}", path: "util" }`);
+    const installed = await w.install();
+    expect(w.lock.get("util")?.overrides ?? []).toEqual(["a"]);
+    expect(w.lock.get("a")?.overrides ?? ["?"]).toEqual([]);
+    const notes = installed.notes.filter((n: string): bool => n.startsWith("`util` comes from"));
+    expect(notes.length).toBe(1);
+    expect(notes[0]).toContain(
+      `\`a\` asks for \`util\` from ${up.url} (commit ${one.slice(0, 12)}`,
+    );
+    expect(notes[0]).not.toContain("`b` asks");
+    const util = packageOf(installed, "util").root;
+    expect(readFileSync(join(util, "src/lib.velt"))).toBe("// two\n");
+  });
+});
+
+describe("a repository without a package.velt", () => {
+  it("gives the same npm package by its root and by its path", async () => {
+    const up = new Upstream();
+    write(up.dir, "package.json", `{ "name": "demo-root", "workspaces": ["packages/*"] }`);
+    write(up.dir, "packages/signals/package.json", `{ "name": "@demo/signals" }`);
+    write(up.dir, "packages/shared/package.json", `{ "name": "@demo/shared" }`);
+    up.commit("npm");
+    const w = new World(up.root);
+    w.depends(
+      `"@demo/shared": { git: "${up.url}" }, "demo-root": { git: "${up.url}" }, ` +
+        `"@demo/signals": { git: "${up.url}", path: "packages/signals" }`,
+    );
+    const app = packageOf(await w.install(PLAIN), "app");
+    expect([...app.npm.keys()].sort()).toEqual(["@demo/shared", "@demo/signals", "demo-root"]);
+  });
+
+  it("but with the manifest's old name says its author must publish again", async () => {
+    const up = new Upstream();
+    up.write(OLD_MANIFEST_FILE, manifestOf("lib"));
+    up.commit("old");
+    const w = new World(up.root);
+    w.depends(`lib: { git: "${up.url}" }`);
+    expect(await w.error()).toContain("must publish a new version");
+  });
+});
