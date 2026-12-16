@@ -52,6 +52,7 @@ async function moved(b1, b2) {
   console.log("moved field", await holderTask(structuredClone(h)));
   console.log("channel", found(structuredClone(new Set([b1, b2]))));
   console.log("mutex", found(structuredClone(new Set([b1, b2]))));
+  console.log("shared", found(structuredClone(new Set([b1, b2]))));
 }
 async function main() {
   const b1 = new B(1);
