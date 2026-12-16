@@ -308,3 +308,38 @@ fn a_class_declares_the_defaults_of_its_interfaces() {
     assert!(pipe.contains("name(): string;"), "{t}");
     assert!(!pipe.contains("name: Fast"), "{t}");
 }
+
+/// A type parameter as `Record`'s key is a `PropertyKey` in TypeScript, whose `Record` takes no
+/// other keys (TS2344); a concrete key stays as written.
+#[test]
+fn a_type_parameter_key_of_a_record_is_a_property_key() {
+    let inputs = [input(
+        "lang/record/copy.velt",
+        "export function copyInto<K, V>(into: Record<K, V>, from: Record<K, V>) {}\n\n\
+         export function named<V>(r: Record<string, V>): V[] { return []; }\n",
+    )];
+    let files: BTreeMap<String, String> = type_package(&inputs, "1.0.0").into_iter().collect();
+    let g = &files["globals.d.ts"];
+    assert!(
+        g.contains("copyInto<K, V>(into: Record<K & PropertyKey, V>, from: Record<K & PropertyKey, V>)"),
+        "{g}"
+    );
+    assert!(g.contains("named<V>(r: Record<string, V>)"), "{g}");
+}
+
+/// TypeScript's `IteratorObject` has ES2025's iterator helpers, which Velt's lacks: a class that
+/// implements Velt's doesn't claim TypeScript's (TS2420 / TS2416 otherwise), and keeps its other
+/// interfaces.
+#[test]
+fn a_class_does_not_claim_typescripts_iterator_object() {
+    let inputs = [input(
+        "lang/steps.velt",
+        "export class Steps<T> implements IterableIterator<T>, IteratorObject<T> {\n\
+         \x20 next(): IteratorResult<T> { panic(\"\"); }\n\
+         \x20 [Symbol.iterator](): Steps<T> { return this; }\n}\n",
+    )];
+    let files: BTreeMap<String, String> = type_package(&inputs, "1.0.0").into_iter().collect();
+    let g = &files["globals.d.ts"];
+    assert!(g.contains("class Steps<T> implements IterableIterator<T> {"), "{g}");
+    assert!(!g.contains("IteratorObject"), "{g}");
+}
