@@ -1,0 +1,9 @@
+// `Object.hasOwn(f, "prototype")` of a value of a function type (lang/has_own_function): Node
+// answers true for a function declaration and false for an arrow function, and the value held
+// doesn't tell them apart, so it is refused.
+function named(): number {
+  return 1;
+}
+const arrow = (): number => 2;
+console.log(Object.hasOwn(named, "prototype"));
+console.log(Object.prototype.hasOwnProperty.call(arrow, "prototype"));

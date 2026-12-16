@@ -56,8 +56,9 @@ export function restAny(o: any, taken: any): any {
 }
 
 /**
- * `Object.hasOwn(o, k)` of an `any` (or `object`) `o`: one of its own enumerable keys, or an
- * array's or string's `length` (a proxy's `getOwnPropertyDescriptor` trap: velt/lang/hooks/proxy).
+ * `Object.hasOwn(o, k)` of an `any` (or `object`) `o`: one of its own enumerable keys, a
+ * function's `length` and `name`, or an array's or string's `length` (a proxy's
+ * `getOwnPropertyDescriptor` trap: velt/lang/hooks/proxy).
  */
 export function anyHasOwn(o: any, key: string | symbol): boolean {
   if (typeof key !== "string") {
@@ -66,6 +67,10 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
   }
   const k = key as string;
   if ((Array.isArray(o) || typeof o === "string") && k === "length") {
+    return true;
+  }
+  // Every function has its own `length` and `name` (not enumerable).
+  if (typeof o === "function" && (k === "length" || k === "name")) {
     return true;
   }
   return Object.keys(o).includes(k);

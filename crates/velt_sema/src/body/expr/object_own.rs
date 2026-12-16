@@ -80,14 +80,20 @@ impl FnCx<'_, '_> {
 
     /// `Object.hasOwn(o, k)` / `Object.prototype.hasOwnProperty.call(o, k)` of an `any` or
     /// `object` `o` with a `string`, `symbol` or `string | symbol` key: the prelude's
-    /// `anyHasOwn(o, k)`, which asks the value held (`None`: `o` is not one of them).
+    /// `anyHasOwn(o, k)`, which asks the value held (`None`: `o` is not one of them). A function
+    /// `o` is asked the same way, as an `any`: its own properties are the ones a write through
+    /// `any` gave it, and every function's `length` and `name`.
     pub(super) fn any_has_own(&mut self, args: &[ast::Expr], span: Span) -> Option<hir::Expr> {
         let [o, k] = args else {
             return None;
         };
         let ot = self.trial_type(o)?;
         let ot = self.cx.ty.core(ot).unwrap_or(ot);
-        if !self.spreads_dynamic(ot) {
+        let function = matches!(
+            self.cx.ty.kind(ot),
+            TyKind::FnPtr { .. } | TyKind::Closure(_)
+        );
+        if !self.spreads_dynamic(ot) && !function {
             return None;
         }
         let kt = self.trial_type(k)?;
@@ -99,6 +105,21 @@ impl FnCx<'_, '_> {
             || self.cx.dynamic(kt) == Some(crate::any::Dynamic::Any);
         if !keyed {
             return None;
+        }
+        // A function's own `prototype`: Node has one on a function declaration, not on an arrow
+        // function, and the value held doesn't tell them apart.
+        if function && matches!(&k.kind, ast::ExprKind::Lit(ast::Lit::Str(s)) if s == "prototype") {
+            self.cx.error(
+                Diagnostic::error(
+                    "testing whether a function has its own `prototype` is not supported yet",
+                    k.span,
+                )
+                .with_note(
+                    "Node answers true for a function declaration and false for an arrow function",
+                ),
+            );
+            self.check_args_loose(args);
+            return Some(self.error_expr(span));
         }
         // The keys are listed through the value's descriptor (a record's by its methods).
         self.note_dyn_members();
