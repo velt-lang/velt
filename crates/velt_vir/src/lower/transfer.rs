@@ -97,11 +97,13 @@ impl Cx<'_> {
             .any(|p| self.holds_counted_in(p, promises, seen))
     }
 
-    /// Can a value of `t` hold a reference cycle, or reach one: does its type reach itself through
-    /// the parts a copy follows? A function, interface or `any` value, or an object of a class
-    /// with subclasses, may hold anything, so it may. An explicit `clone()` of such a value copies
-    /// it as a transfer does (`clone_keeping_identity`), so a cycle is copied as a cycle instead
-    /// of recursing forever (#508).
+    /// Can a value of `t` hold a reference cycle, or reach one, through its data: does its type reach
+    /// itself through fields, elements, map entries and the fields of every subclass of a class it
+    /// reaches? An explicit `clone()` of such a value copies it as a transfer does
+    /// (`clone_keeping_identity`), so a cycle is copied as a cycle instead of recursing forever
+    /// (#508). Function, interface and `any` values are not followed: a value that may hold one
+    /// pays nothing for it (a scope per `clone()` cost a small object holding a function 29%), and
+    /// a cycle only through one is not kept (#508's follow-up).
     pub(super) fn may_cycle(&mut self, t: TyId) -> bool {
         self.may_cycle_in(t, &mut Vec::new(), &mut FxHashSet::default())
     }
@@ -115,8 +117,16 @@ impl Cx<'_> {
             return false;
         }
         let parts = match self.kind(t) {
-            TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => return true,
-            TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => return true,
+            TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => vec![],
+            TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => {
+                let Some(subs) = self.subclass_tys(d) else {
+                    // A generic subclass: what it holds depends on its arguments.
+                    return true;
+                };
+                let mut parts = self.adt_field_tys(t);
+                parts.extend(subs);
+                parts
+            }
             TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
             TyKind::Array(e) | TyKind::Shared(e) => vec![e],
             TyKind::Map(k, v) => vec![k, v],
@@ -130,6 +140,26 @@ impl Cx<'_> {
             done.insert(t);
         }
         found
+    }
+
+    /// The types of the classes that extend class `d` directly, or `None` when one is generic.
+    fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+        let mut subs = vec![];
+        for (i, def) in self.hir.defs.iter().enumerate() {
+            let hir::Def::Adt(a) = def else { continue };
+            if !matches!(a.base.map(|b| self.raw_kind(b)), Some(TyKind::Adt(b, _)) if *b == d) {
+                continue;
+            }
+            if a.generics != 0 {
+                return None;
+            }
+            subs.push(DefId(i as u32));
+        }
+        Some(
+            subs.into_iter()
+                .map(|s| self.intern(TyKind::Adt(s, vec![])))
+                .collect(),
+        )
     }
 
     /// Can a value of `t` reach a function or interface value (the many-threads check,

@@ -6,6 +6,7 @@ import {
   arraySwap,
   arrayTruncate,
   arrayWithCapacity,
+  hash,
   holdsNull,
   keyOf,
   nullAs,
@@ -13,7 +14,7 @@ import {
 } from "velt/lang/intrinsics";
 import { place, shiftIn } from "velt/lang/map/slots";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
-import { INITIAL_SLOTS, MAX_ENTRIES, POS_MASK } from "velt/lang/map/layout";
+import { FIB, INITIAL_SLOTS, MAX_ENTRIES, POS_MASK } from "velt/lang/map/layout";
 
 /**
  * Backward-shift deletion: moves the rest of the probe cluster one slot left until an empty
@@ -215,4 +216,29 @@ export function mapCopyFrom<K, V>(dst: Map<K, V>, src: Map<K, V>): bool {
   dst._size = src._size;
   dst.edits++;
   return true;
+}
+
+/**
+ * Hashes the keys of `m` again, in place of the slot words' hashes: those of the keys it was given,
+ * where `m` is a copy (`clone()`, a copy for another task) whose keys hashed by identity are copies
+ * at other addresses (velt_vir glue/clone.rs `map_copy_rehash`). The entries keep their positions.
+ */
+export function mapRehash<K, V>(m: Map<K, V>) {
+  const n = m.slots.length;
+  if (n == 0) {
+    return;
+  }
+  const slots: u64[] = arrayWithCapacity(n);
+  for (let s: usize = 0; s < n; s++) {
+    slots.push(0);
+  }
+  for (let s: usize = 0; s < n; s++) {
+    const w = m.slots[s];
+    if (w != 0) {
+      const at = (w & POS_MASK) - 1;
+      const p = hash(m.entryKeys[at as usize]) * FIB;
+      place(slots, m.shift, (p & ~POS_MASK) | (w & POS_MASK));
+    }
+  }
+  m.slots = slots;
 }

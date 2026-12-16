@@ -1,0 +1,4 @@
+set 2 2 false
+map 2 2 false
+cycle true true false 2
+task 2 2
