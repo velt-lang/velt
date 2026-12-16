@@ -1,10 +1,10 @@
 //! `Object.isFrozen(x)` (`crate::freezable`, #2623): `true` for a primitive, as in Node, and for
 //! a value of a type `Object.freeze` made of a literal (readonly fields); the value's frozen
 //! mark for an object type or an interface value's object (`Intrinsic::IsFrozen`, which makes
-//! the types frozen values of reach it freezable); `false` for other values, which Velt can't freeze. `Object.isSealed` answers
-//! the same, and `Object.isExtensible` the opposite: `Object.freeze` is the only way a Velt
-//! program seals an object or stops it being extended (`seal` and `preventExtensions` are not
-//! supported yet).
+//! the types frozen values of reach it freezable); `false` for other values, which Velt can't
+//! freeze. `Object.isSealed` answers the same, and `Object.isExtensible` the opposite:
+//! `Object.freeze` is the only way a Velt program seals an object or stops it being extended
+//! (`seal` and `preventExtensions` are not supported yet).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
