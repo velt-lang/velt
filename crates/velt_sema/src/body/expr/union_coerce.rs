@@ -162,6 +162,13 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
+        // A module constant's union boxed as a dynamic value: shared whole first, as a
+        // variable's is where it is passed, so the box owns a count of the member (bound by
+        // reference, the member was boxed without one, and the box's drop freed the constant).
+        let h = match (&h.kind, self.cx.dynamic(exp)) {
+            (H::Global(_), Some(_)) => self.share_if_place(h),
+            _ => h,
+        };
         // When every member converts, convert as an unnarrowed value does: one match over all
         // of them, which a union of literals folds to a table read (a narrowing would add an
         // unreachable arm that keeps it from folding).
