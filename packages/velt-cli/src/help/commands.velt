@@ -1,0 +1,136 @@
+// velt-cli (internal): every command's help, by name.
+
+import { CommandHelp } from "./command_help";
+import {
+  buildHelp,
+  runHelp,
+  checkHelp,
+  devHelp,
+  testHelp,
+  fmtHelp,
+  docHelp,
+  lspHelp,
+} from "./build";
+import {
+  newHelp,
+  initHelp,
+  addHelp,
+  installHelp,
+  updateHelp,
+  publishHelp,
+  manifestHelp,
+  nativeHelp,
+} from "./package";
+import { searchHelp, loginHelp, logoutHelp, yankHelp, ownerHelp, registryHelp } from "./registry";
+import {
+  cleanHelp,
+  cacheHelp,
+  targetHelp,
+  toolchainHelp,
+  playgroundHelp,
+  doctorHelp,
+  completionsHelp,
+  helpHelp,
+} from "./tools";
+
+/** Every command, in the order `velt --help` lists them. */
+export const COMMAND_NAMES: string[] = [
+  "new",
+  "init",
+  "build",
+  "run",
+  "check",
+  "dev",
+  "test",
+  "fmt",
+  "clean",
+  "cache",
+  "add",
+  "install",
+  "update",
+  "publish",
+  "manifest",
+  "native",
+  "target",
+  "toolchain",
+  "search",
+  "login",
+  "logout",
+  "yank",
+  "owner",
+  "doc",
+  "lsp",
+  "playground",
+  "registry",
+  "doctor",
+  "completions",
+  "help",
+];
+
+/** The help of command `name`, or null when there is no such command. */
+export function helpOf(name: string): CommandHelp | null {
+  switch (name) {
+    case "new":
+      return newHelp();
+    case "init":
+      return initHelp();
+    case "build":
+      return buildHelp();
+    case "run":
+      return runHelp();
+    case "check":
+      return checkHelp();
+    case "dev":
+      return devHelp();
+    case "test":
+      return testHelp();
+    case "fmt":
+      return fmtHelp();
+    case "clean":
+      return cleanHelp();
+    case "cache":
+      return cacheHelp();
+    case "add":
+      return addHelp();
+    case "install":
+      return installHelp();
+    case "update":
+      return updateHelp();
+    case "publish":
+      return publishHelp();
+    case "manifest":
+      return manifestHelp();
+    case "native":
+      return nativeHelp();
+    case "target":
+      return targetHelp();
+    case "toolchain":
+      return toolchainHelp();
+    case "search":
+      return searchHelp();
+    case "login":
+      return loginHelp();
+    case "logout":
+      return logoutHelp();
+    case "yank":
+      return yankHelp();
+    case "owner":
+      return ownerHelp();
+    case "doc":
+      return docHelp();
+    case "lsp":
+      return lspHelp();
+    case "playground":
+      return playgroundHelp();
+    case "registry":
+      return registryHelp();
+    case "doctor":
+      return doctorHelp();
+    case "completions":
+      return completionsHelp();
+    case "help":
+      return helpHelp();
+    default:
+      return null;
+  }
+}

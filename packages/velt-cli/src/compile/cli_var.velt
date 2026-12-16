@@ -1,0 +1,4 @@
+// velt-cli (internal): how the compiler finds its way back.
+
+/** The environment variable that tells the compiler which `velt` to ask for packages. */
+export const CLI_VAR: string = "VELT_CLI";

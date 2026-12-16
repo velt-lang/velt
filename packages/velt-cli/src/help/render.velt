@@ -1,0 +1,101 @@
+// velt-cli (internal): the text of `velt --help` and `velt <command> --help`.
+
+import { paint } from "../terminal/style";
+import { templates } from "../templates/templates";
+import { CommandHelp, HelpRow } from "./command_help";
+import { COMMAND_NAMES, helpOf } from "./commands";
+import { ENVIRONMENT } from "./environment";
+
+/** Columns the explanations are wrapped at. */
+const WIDTH: f64 = 96;
+
+function heading(text: string): string {
+  return paint("stdout", "heading", text);
+}
+
+function literal(text: string): string {
+  return paint("stdout", "literal", text);
+}
+
+/** `label` padded to `width` columns, then `text`. The color's bytes don't count. */
+function row(label: string, width: f64, text: string): string {
+  return `  ${literal(label)}${" ".repeat(Math.max(width - label.length, 0) + 2)}${text}\n`;
+}
+
+/** The longest of `labels`. */
+function widest(labels: string[]): f64 {
+  let width: f64 = 0;
+  for (const label of labels) {
+    width = Math.max(width, label.length);
+  }
+  return width;
+}
+
+function rows(list: HelpRow[]): string {
+  const width = widest(list.map((r) => r[0]));
+  return list.map((r) => row(r[0], width, r[1])).join("");
+}
+
+function templateRows(): string {
+  return templates().map((t) => row(t.name, 9, t.description)).join("");
+}
+
+/** `velt --help`: the commands, the global options and the environment. */
+export function overview(): string {
+  const commands: HelpRow[] = [];
+  for (const name of COMMAND_NAMES) {
+    commands.push([name, helpOf(name)?.summary ?? ""]);
+  }
+  return (
+    "The Velt toolchain: compiler, runner, test runner, formatter and package manager.\n\n" +
+    `${heading("usage:")} velt <command> [options]\n` +
+    `\n${heading("commands:")}\n${rows(commands)}` +
+    `\n${heading("options:")}\n` +
+    row("-h, --help", 13, "print help (`velt <command> --help` for a command)") +
+    row("-V, --version", 13, "print the version") +
+    `\n${heading("templates (velt new --template <name>):")}\n${templateRows()}` +
+    `\n${heading("environment:")}\n${rows(ENVIRONMENT)}` +
+    `\nGet started: ${literal("velt new hello && cd hello && velt run")}`
+  );
+}
+
+/** `velt <command> --help`. */
+export function commandHelp(c: CommandHelp): string {
+  let out = `${c.summary}\n\n${heading("usage:")}`;
+  for (const usage of c.usage) {
+    out += `\n  velt ${usage}`;
+  }
+  out += "\n";
+  if (c.about != "") {
+    out += `\n${wrap(c.about, WIDTH)}\n`;
+  }
+  const options = c.options.slice();
+  options.push(["-h, --help", "print this help"]);
+  out += `\n${heading("options:")}\n${rows(options)}`;
+  if (c.name == "new" || c.name == "init") {
+    out += `\n${heading("templates:")}\n${templateRows()}`;
+  }
+  out += `\n${heading("examples:")}\n`;
+  for (const [line, text] of c.examples) {
+    out += `  ${literal(line)}\n      ${text}\n`;
+  }
+  return out.trimEnd();
+}
+
+/** `text` with a line break before every word that would end past `width` columns. */
+export function wrap(text: string, width: f64): string {
+  let out = "";
+  let column: f64 = 0;
+  for (const word of text.split(" ")) {
+    if (column > 0 && column + 1 + word.length > width) {
+      out += "\n";
+      column = 0;
+    } else if (column > 0) {
+      out += " ";
+      column += 1;
+    }
+    out += word;
+    column += word.length;
+  }
+  return out;
+}

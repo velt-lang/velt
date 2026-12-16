@@ -1,7 +1,6 @@
-//! Workspaces through the `velt` binary (docs/internals/design/workspaces.md): members that
-//! depend on each other with `"workspace"`, one lockfile at the root, and builds that keep each
-//! member's program and build stamp apart, wherever `velt` runs from, while the workspace's own
-//! files are inputs of every member's stamp.
+//! Builds of a workspace's members (docs/internals/design/workspaces.md), which depend on each
+//! other with `"workspace"`: each member's program and build stamp are kept apart, wherever the
+//! build runs from, while the workspace's own files are inputs of every member's stamp.
 
 use std::path::PathBuf;
 use std::process::Output;
@@ -60,6 +59,7 @@ impl Repo {
             .env("VELT_HOME", self.dir.join("home"))
             .env("VELT_REGISTRY", self.dir.join("home").join("registry"))
             .env_remove("VELT_LAUNCHER")
+            .env_remove("VELT_CLI")
             .output()
             .unwrap()
     }
@@ -96,11 +96,9 @@ fn exe(name: &str) -> String {
 }
 
 #[test]
-fn members_share_a_lock_and_keep_their_build_stamps_apart() {
+fn members_keep_their_build_stamps_apart() {
     let r = repo();
     assert_eq!(r.ok("apps/a", &["run"]).0, "hello a\n");
-    assert!(r.dir.join("velt.lock.json").is_file());
-    assert!(!r.dir.join("apps/a/velt.lock.json").exists());
 
     // Each member's program is in its own `target/`, so the two `src/main.velt` never share a
     // stamp: building one leaves the other up to date.
@@ -139,29 +137,4 @@ fn the_workspace_s_files_are_inputs_of_every_member_s_stamp() {
         "export const workspace: Workspace = { members: [\"packages/*\", \"apps/a\"] };\n",
     );
     assert!(!r.up_to_date("apps/a", "src/main.velt"));
-}
-
-#[test]
-fn install_at_the_root_installs_every_member() {
-    let r = repo();
-    let (_, err) = r.ok(".", &["install"]);
-    assert!(err.contains("Installed 3 packages"), "{err}");
-    let lock = std::fs::read_to_string(r.dir.join("velt.lock.json")).unwrap();
-    assert!(
-        lock.contains("\"source\": \"workspace+packages/core\""),
-        "{lock}"
-    );
-
-    // A member written as a path dependency is an error that says what to write.
-    r.package("apps/b", "b", "core: { path: \"../../packages/core\" }");
-    let o = r.velt("apps/b", &["run"]);
-    assert!(!o.status.success());
-    let err = text(&o.stderr);
-    assert!(
-        err.contains("apps/b/package.velt:1:")
-            && err.contains(
-                "error: `core` is a member of this workspace; write `core: \"workspace\"`"
-            ),
-        "{err}"
-    );
 }

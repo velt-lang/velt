@@ -1,0 +1,128 @@
+// A url source as the lockfile writes it, redirects, and URLs that carry a credential.
+
+import { describe, expect, it } from "velt/test";
+import { credentialWarning } from "../../src/url/credential_warning";
+import { checkHop, isPlainHttp, resolveLocation } from "../../src/url/download";
+import { UrlSpec } from "../../src/url/url_spec";
+
+const VUE: string = "https://github.com/o/vue/releases/download/v3.6.0/vue-3.6.0.tar.gz";
+const HASH: string = "ab".repeat(32);
+
+/** The message `f` throws, or "". */
+function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+describe("a url source", () => {
+  it("round-trips through the lockfile", () => {
+    const cases: [UrlSpec, string][] = [
+      [new UrlSpec(VUE, HASH, 0, null), `url+${VUE}#sha256:${HASH}`],
+      [
+        new UrlSpec(VUE, HASH, 1, "packages/vue"),
+        `url+${VUE}?strip=1&path=packages/vue#sha256:${HASH}`,
+      ],
+      [
+        new UrlSpec("https://h.example/get?file=a.tar.gz&v=1", HASH, 0, "a#b"),
+        `url+https://h.example/get%3Ffile%3Da.tar.gz%26v%3D1?path=a%23b#sha256:${HASH}`,
+      ],
+    ];
+    for (const [spec, source] of cases) {
+      expect(spec.lockedSource()).toBe(source);
+      expect(UrlSpec.parseLocked(source)?.equals(spec)).toBe(true);
+    }
+  });
+
+  it("is nothing else", () => {
+    for (const bad of [
+      "registry",
+      "url+https://h/x.tar.gz",
+      "url+https://h/x.tar.gz#sha256:short",
+      `url+https://h/x.tar.gz#${HASH}`,
+      `url+https://h/x.tar.gz?strip=x#sha256:${HASH}`,
+      `url+https://h/x.tar.gz?strip=-1#sha256:${HASH}`,
+      `url+https://h/x.tar.gz?other=1#sha256:${HASH}`,
+      `url+https://h/%zz#sha256:${HASH}`,
+      `git+https://h/x#sha256:${HASH}`,
+    ]) {
+      expect(UrlSpec.parseLocked(bad)).toBe(null);
+    }
+  });
+
+  it("is printed without what could change a terminal", () => {
+    const spec = new UrlSpec("https://h/\u{1b}[31m", HASH, 1, "p");
+    expect(spec.describe()).toBe("https://h/\\u{1b}[31m (sha256 abababababab…), strip 1, path p");
+  });
+});
+
+describe("a redirect", () => {
+  it("is resolved against the URL it came from", () => {
+    const base = "https://h.example/a/b.tar.gz?x=1/2";
+    const cases: [string, string | null][] = [
+      ["https://o.example/c", "https://o.example/c"],
+      ["//o.example/c", "https://o.example/c"],
+      ["/c?u=https://x", "https://h.example/c?u=https://x"],
+      ["c", "https://h.example/a/c"],
+      ["", null],
+      ["?q", null],
+      ["#f", null],
+    ];
+    for (const [location, to] of cases) {
+      expect(resolveLocation(base, location)).toBe(to);
+    }
+    expect(resolveLocation("https://h.example", "c")).toBe("https://h.example/c");
+    expect(resolveLocation("https://h.example", "/c")).toBe("https://h.example/c");
+  });
+
+  it("never leads from https to plain http, nor where a URL may not", () => {
+    const at = "https://h.example/a";
+    expect(thrown(() => checkHop(at, "http://127.0.0.1/a"))).toContain("stays on https");
+    expect(thrown(() => checkHop(at, "HTTP://127.0.0.1/a"))).toContain("stays on https");
+    expect(thrown(() => checkHop("http://127.0.0.1/a", "http://127.0.0.1:2/b"))).toBe("");
+    expect(thrown(() => checkHop("http://127.0.0.1/a", "http://h.example/b"))).toContain(
+      "plain http:// to another machine",
+    );
+    expect(thrown(() => checkHop(at, "https://u:p@h.example/b"))).toContain("credentials");
+    expect(thrown(() => checkHop(at, "ftp://h.example/b"))).toContain("ftp://");
+    // A signed query is the server's own.
+    expect(thrown(() => checkHop(at, "https://s.example/b?sig=a%2Fb%3B"))).toBe("");
+    expect(isPlainHttp("hTTp://x")).toBe(true);
+    expect(isPlainHttp("https://x")).toBe(false);
+  });
+});
+
+describe("a URL with a credential in its query", () => {
+  it("is warned about, however its name is written", () => {
+    for (const key of [
+      "token",
+      "%74oken",
+      "accessToken",
+      "api-key",
+      "X-Amz-Signature",
+      "deploy_token",
+      "PASSWORD",
+      "jwt",
+    ]) {
+      for (const query of [`${key}=x`, `a=1&${key}=x`, `a=1;${key}=x`]) {
+        expect(credentialWarning("vue", `https://h/x?${query}`) ?? "").toContain(
+          `the URL of \`vue\` has \`${key}\` in its query`,
+        );
+      }
+    }
+  });
+
+  it("is not seen in other names, or outside the query", () => {
+    for (const url of [
+      "https://h/x",
+      "https://h/token=1",
+      "https://h/x?file=a&monkey=1&tokens=2",
+      "https://h/x#?token=1",
+    ]) {
+      expect(credentialWarning("vue", url)).toBe(null);
+    }
+  });
+});

@@ -1,0 +1,30 @@
+// `$VELT_DENY_DEFAULT_REGISTRY`: the public registry isn't asked, every other one is. All requests go to
+// a proxy that isn't there, so none leaves this machine.
+
+import { removeEnv, setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { ask, DENY_DEFAULT_VAR } from "../../src/registry/ask";
+import { DEFAULT_REGISTRY } from "../../src/registry/locations";
+import { fails, plainEnv } from "./_packages";
+
+const REFUSED: string = `refusing to ask ${DEFAULT_REGISTRY}`;
+
+describe("the public registry", () => {
+  it("is refused while the variable is set, and no other host is", async () => {
+    plainEnv();
+    setEnv("https_proxy", "http://127.0.0.1:1");
+    setEnv(DENY_DEFAULT_VAR, "1");
+    for (const rest of ["", "/api/v1/json/index", "?x=1"]) {
+      expect(await fails(() => ask("GET", `${DEFAULT_REGISTRY}${rest}`, {}))).toContain(REFUSED);
+    }
+    for (const url of [`${DEFAULT_REGISTRY}.example/x`, `${DEFAULT_REGISTRY}:444/x`]) {
+      const said = await fails(() => ask("GET", url, {}));
+      expect(said).not.toContain(REFUSED);
+      expect(said).toContain(url);
+    }
+    removeEnv(DENY_DEFAULT_VAR);
+    const said = await fails(() => ask("GET", `${DEFAULT_REGISTRY}/x`, {}));
+    expect(said).not.toContain(REFUSED);
+    expect(said).toContain(`${DEFAULT_REGISTRY}/x`);
+  });
+});

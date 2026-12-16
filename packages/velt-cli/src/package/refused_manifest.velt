@@ -1,0 +1,20 @@
+// velt-cli (internal): where in a manifest the mistake is. The compiler's reader knows
+// (`app/package.velt:1:62: error: …`); the package manager's, which refused it, only knows what it is.
+
+import { compilerPath } from "../toolchain/compiler";
+import { basename, dirname } from "velt/path";
+import { execSync } from "velt/process/child";
+import { ManifestRefused } from "vpm";
+
+/** What the compiler says about the manifest `e` is about, or null when it names no place in it. */
+export function locatedMistake(e: ManifestRefused): string | null {
+  try {
+    const ran = execSync(compilerPath(), ["manifest"], { cwd: dirname(e.path) });
+    const said = ran.stderr.trim();
+    return !ran.ok && said.includes(`${basename(e.path)}:`) && /:[0-9]+:[0-9]+: /.test(said)
+      ? said
+      : null;
+  } catch (failed) {
+    return null;
+  }
+}

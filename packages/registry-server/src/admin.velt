@@ -1,0 +1,62 @@
+// registry-server: an administrator's change of owners, made in the registry directory without a
+// token (`velt registry owner`).
+
+import { checkUserName, isValidDependencyName, isValidScopePart } from "registry-core";
+import { join } from "velt/path";
+import { INDEX_FILE, isDirectory, isFile, lockRegistry, VpmError } from "vpm";
+import { readOwners, writeOwners } from "./owners";
+import { loadUsers } from "./users";
+
+/** Whether `name` is a scope alone, `@scope`. */
+function isScope(name: string): bool {
+  return name.startsWith("@") && isValidScopePart(name.slice(1));
+}
+
+/**
+ * Makes `user` an owner of package `name` (`add`), or no longer one, and returns the owners it has
+ * then. Unlike a request's, this may give an owner to a package that has none, and take the last one
+ * away. `name` may also be a scope, `@scope`: nobody else can help one whose last owner was removed.
+ */
+export async function setOwnerByAdmin(
+  root: string,
+  name: string,
+  user: string,
+  add: bool,
+): Promise<string[]> throws VpmError {
+  if (!isScope(name) && !isValidDependencyName(name)) {
+    throw new VpmError(`invalid package name \`${name}\``);
+  }
+  const problem = checkUserName(user);
+  if (problem != null) {
+    throw new VpmError(problem);
+  }
+  const lock = await lockRegistry(root);
+  try {
+    return changed(root, name, user, add);
+  } finally {
+    lock.release();
+  }
+}
+
+function changed(root: string, name: string, user: string, add: bool): string[] throws VpmError {
+  const dir = join(root, name);
+  if (isScope(name) ? !isDirectory(dir) : !isFile(join(dir, INDEX_FILE))) {
+    throw new VpmError(`no ${isScope(name) ? "scope" : "package"} \`${name}\` in \`${root}\``);
+  }
+  let owners = readOwners(root, name);
+  if (add) {
+    if (!(loadUsers(root)?.has(user) ?? false)) {
+      throw new VpmError(`no user \`${user}\``);
+    }
+    if (!owners.includes(user)) {
+      owners.push(user);
+    }
+  } else {
+    if (!owners.includes(user)) {
+      throw new VpmError(`\`${user}\` is not an owner of \`${name}\``);
+    }
+    owners = owners.filter((o: string): bool => o != user);
+  }
+  writeOwners(root, name, owners);
+  return owners;
+}

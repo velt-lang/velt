@@ -401,7 +401,7 @@ impl Run<'_> {
             .filter_map(|(exe, i)| harnesses[exe].cached(*i))
             .map(|r| r["passed"].as_u64().unwrap_or(0) as usize)
             .sum();
-        let args = crate::commands::members::command_line();
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
         let stamps: Vec<Option<&str>> = harnesses
             .values()
             .map(cache::Harness::build_stamp)

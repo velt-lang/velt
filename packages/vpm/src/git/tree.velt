@@ -1,0 +1,142 @@
+// vpm (internal): a checkout's files: their list, their checksum, and the check that no symbolic
+// link leads out of them.
+
+import { ArchiveEntry, compareUtf8, contentChecksum } from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { lstatSync, readDirEntriesSync, readFileBytesSync, readlinkSync } from "velt/fs";
+import { join } from "velt/path";
+import { isAbsolute } from "../files/paths";
+import { VpmError } from "../vpm_error";
+
+/** How many links one link is followed through. */
+const MAX_HOPS: i32 = 40;
+
+/** Whether `path` itself is a symbolic link. */
+export function isLink(path: string): bool {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch (e) {
+    return false;
+  }
+}
+
+function collect(root: string, rel: string, out: string[]): void throws VpmError {
+  const dir = rel == "" ? root : join(root, rel);
+  try {
+    for (const entry of readDirEntriesSync(dir)) {
+      const child = rel == "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        collect(root, child, out);
+      } else {
+        out.push(child);
+      }
+    }
+  } catch (e) {
+    throw e instanceof VpmError
+      ? e
+      : new VpmError(`cannot read \`${dir}\`: ${(e as Error).message}`);
+  }
+}
+
+/** The files and links below `root`, `/`-separated and relative to it, in byte order. */
+export function treeFiles(root: string): string[] throws VpmError {
+  const files: string[] = [];
+  collect(root, "", files);
+  files.sort(compareUtf8);
+  return files;
+}
+
+/**
+ * `sha256:<hex>` over every file of the checkout, as a package's content checksum: for each file in
+ * byte order its path, a NUL, its length and its bytes. A symbolic link is its target's text.
+ */
+export function treeChecksum(root: string): string throws VpmError {
+  const entries: ArchiveEntry[] = [];
+  for (const rel of treeFiles(root)) {
+    const path = join(root, rel);
+    try {
+      const bytes = isLink(path) ? utf8Encode(readlinkSync(path)) : readFileBytesSync(path);
+      entries.push({ path: rel, bytes });
+    } catch (e) {
+      throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+    }
+  }
+  try {
+    return contentChecksum(entries);
+  } catch (e) {
+    throw new VpmError(`cannot hash \`${root}\`: ${e.message}`);
+  }
+}
+
+/** Where a link's text leads: the parts of a path in the checkout, or why it has none. */
+type Walk = { parts: string[]; hops: i32; problem: string | null };
+
+// Follows `target`, a link's text in the directory `walk.parts`, through the checkout's own links.
+function follow(tree: string, walk: Walk, target: string): void throws VpmError {
+  if (isAbsolute(target)) {
+    walk.problem = "points out of the repository";
+    return;
+  }
+  for (const part of target.split("/")) {
+    if (part == "" || part == ".") {
+      continue;
+    }
+    if (part == "..") {
+      if (walk.parts.length == 0) {
+        walk.problem = "points out of the repository";
+        return;
+      }
+      walk.parts.pop();
+      continue;
+    }
+    walk.parts.push(part);
+    const path = join(tree, walk.parts.join("/"));
+    if (!isLink(path)) {
+      continue;
+    }
+    walk.hops++;
+    if (walk.hops > MAX_HOPS) {
+      walk.problem = "loops";
+      return;
+    }
+    walk.parts.pop();
+    follow(tree, walk, linkText(path, walk.parts.join("/")));
+    if (walk.problem != null) {
+      return;
+    }
+  }
+}
+
+function linkText(path: string, rel: string): string throws VpmError {
+  try {
+    return readlinkSync(path);
+  } catch (e) {
+    throw new VpmError(
+      `has a symbolic link \`${rel}\` that can't be read: ${(e as Error).message}`,
+    );
+  }
+}
+
+/**
+ * Throws unless every symbolic link in the checkout at `tree` points inside it. The checksum covers
+ * a link's text, not what it points to, so a link out of the repository (`/etc/…`, `../../x`) would
+ * build what the lock doesn't pin. A chain of links is followed, and a part that doesn't exist is
+ * taken as written. The message continues "commit … of …".
+ */
+export function checkLinks(tree: string): void throws VpmError {
+  for (const rel of treeFiles(tree)) {
+    const path = join(tree, rel);
+    if (!isLink(path)) {
+      continue;
+    }
+    const text = linkText(path, rel);
+    const parts = rel.split("/");
+    parts.pop();
+    const walk: Walk = { parts, hops: 0, problem: null };
+    follow(tree, walk, text);
+    const problem = walk.problem;
+    if (problem != null) {
+      throw new VpmError(`has a symbolic link \`${rel}\` that ${problem} (\`${text}\`)`);
+    }
+  }
+}

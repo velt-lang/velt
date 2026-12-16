@@ -1,0 +1,92 @@
+// Path arithmetic, with Windows' rules checked on every machine.
+
+import { cwd } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import {
+  absolute,
+  below,
+  fromHost,
+  isAbsolute,
+  normalize,
+  parentOf,
+  relative,
+} from "../../src/files/paths";
+
+describe("fromHost", () => {
+  it("writes a Windows path with / and without the verbatim prefix", () => {
+    expect(fromHost("C:\\a\\b", true)).toBe("C:/a/b");
+    expect(fromHost("\\\\?\\D:\\a\\b.mjs", true)).toBe("D:/a/b.mjs");
+    expect(fromHost("\\\\?\\UNC\\host\\share\\x", true)).toBe("//host/share/x");
+    expect(fromHost("\\\\?\\Volume{x}\\y", true)).toBe("\\\\?\\Volume{x}\\y");
+  });
+
+  it("leaves a path alone elsewhere, where \\ is a character of a name", () => {
+    expect(fromHost("/a\\b", false)).toBe("/a\\b");
+  });
+});
+
+describe("normalize", () => {
+  it("resolves . and .. as text", () => {
+    expect(normalize("a/./b/../c", false)).toBe("a/c");
+    expect(normalize("a//b/", false)).toBe("a/b");
+    expect(normalize("../a", false)).toBe("../a");
+    expect(normalize("a/../../b", false)).toBe("../b");
+    expect(normalize("/../a", false)).toBe("/a");
+    expect(normalize("a/..", false)).toBe("");
+  });
+
+  it("never leaves a drive or a share", () => {
+    expect(normalize("C:/../../a", true)).toBe("C:/a");
+    expect(normalize("C:a/../b", true)).toBe("C:b");
+    expect(normalize("//host/share/../../x", true)).toBe("//host/share/x");
+    // A drive is a name elsewhere.
+    expect(normalize("C:/../a", false)).toBe("a");
+  });
+
+  it("knows what is absolute", () => {
+    expect(isAbsolute("/a", false)).toBe(true);
+    expect(isAbsolute("a", false)).toBe(false);
+    expect(isAbsolute("C:/a", true)).toBe(true);
+    expect(isAbsolute("C:a", true)).toBe(false);
+    expect(isAbsolute("C:/a", false)).toBe(false);
+    expect(absolute("/x/../y")).toBe("/y");
+    expect(absolute("sub/../x")).toBe(`${normalize(fromHost(cwd()))}/x`);
+  });
+});
+
+describe("a path below a directory", () => {
+  it("is the same however the manifest writes it on Windows", () => {
+    for (const path of ["../util", "..\\util", ".\\..\\util", "C:\\p\\util", "c:/p/util"]) {
+      const dir = below("C:/p/app", path, true);
+      expect(dir.toLowerCase()).toBe("c:/p/util");
+      expect(relative(dir, "C:/p/app", true)).toBe("../util");
+    }
+    expect(below("C:/p/app", "\\\\host\\share\\util", true)).toBe("//host/share/util");
+    // Elsewhere `\` is a letter of a name.
+    expect(below("/p/app", "..\\util", false)).toBe("/p/app/..\\util");
+  });
+});
+
+describe("relative", () => {
+  it("leads from one directory to another", () => {
+    expect(relative("/a/b/c", "/a/x", false)).toBe("../b/c");
+    expect(relative("/a/b", "/a/b", false)).toBe(".");
+    expect(relative("/a/b/c/d", "/a/b", false)).toBe("c/d");
+    expect(relative("src/x.velt", "", false)).toBe("src/x.velt");
+    expect(relative("/a/bc", "/a/b", false)).toBe("../bc");
+  });
+
+  it("is the whole path when another drive is in the way", () => {
+    expect(relative("D:/x", "C:/y", true)).toBe("D:/x");
+    expect(relative("c:/x/y", "C:/x", true)).toBe("y");
+  });
+});
+
+describe("parentOf", () => {
+  it("is the directory a path is in", () => {
+    expect(parentOf("/a/b")).toBe("/a");
+    expect(parentOf("/a")).toBe("/");
+    expect(parentOf("/")).toBe(null);
+    expect(parentOf("a")).toBe(null);
+  });
+});

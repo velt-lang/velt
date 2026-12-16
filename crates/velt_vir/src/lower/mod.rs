@@ -236,6 +236,7 @@ mod track_caller;
 mod transfer;
 mod transfer_map;
 mod truthy;
+mod tuple_rest_union;
 mod tuple_view;
 mod type_kinds;
 #[cfg(test)]

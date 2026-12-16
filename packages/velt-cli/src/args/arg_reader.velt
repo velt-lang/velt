@@ -1,0 +1,86 @@
+// velt-cli (internal): reading a command's arguments one by one.
+
+import { flagsOf } from "../help/command_help";
+import { helpOf } from "../help/commands";
+import { hint } from "./suggest";
+import { UsageError } from "./usage_error";
+
+/** The message for an option `velt <command>` doesn't have; `command` may hold an action too. */
+export function unknownOption(command: string, flag: string): UsageError {
+  const help = helpOf(command.split(" ")[0]);
+  const name = flag.split("=")[0];
+  const flags = help == null ? [] : flagsOf(help);
+  return new UsageError(`unknown option \`${flag}\` for \`velt ${command}\`${hint(name, flags)}`);
+}
+
+/**
+ * The arguments of one command, in order. `next` goes to the next one; `flag` is its name when it is
+ * an option (`--port` of `--port=80`), and "" when it isn't.
+ */
+export class ArgReader {
+  readonly command: string;
+  /** The argument as it was given. */
+  text: string = "";
+  flag: string = "";
+  #args: string[];
+  #at: usize = 0;
+  #inline: string | null = null;
+
+  constructor(command: string, args: string[]) {
+    this.command = command;
+    this.#args = args;
+  }
+
+  /** Goes to the next argument; false when there is none. */
+  next(): bool {
+    if (this.#at >= this.#args.length) {
+      return false;
+    }
+    const text = this.#args[this.#at];
+    this.#at += 1;
+    this.text = text;
+    this.flag = text.startsWith("-") && text.length > 1 ? text : "";
+    this.#inline = null;
+    const equals = text.indexOf("=");
+    if (text.startsWith("--") && equals >= 0) {
+      this.flag = text.slice(0, equals as i64);
+      this.#inline = text.slice((equals as i64) + 1);
+    }
+    return true;
+  }
+
+  /** The option's value: after its `=`, or the next argument. */
+  value(): string throws UsageError {
+    const inline = this.#inline;
+    if (inline != null) {
+      return inline;
+    }
+    if (this.#at >= this.#args.length) {
+      throw new UsageError(`\`${this.flag}\` expects a value`);
+    }
+    this.#at += 1;
+    return this.#args[this.#at - 1];
+  }
+
+  /** Refuses a value for an option that is only on or off (`--force=no`). */
+  plain(): void throws UsageError {
+    if (this.#inline != null) {
+      throw new UsageError(`\`${this.flag}\` takes no value (\`${this.text}\`)`);
+    }
+  }
+
+  /** The error for this argument: no such option, or nothing this command takes. */
+  unexpected(): UsageError {
+    return this.flag == ""
+      ? new UsageError(`unexpected argument \`${this.text}\` for \`velt ${this.command}\``)
+      : unknownOption(this.command, this.text);
+  }
+}
+
+/** Refuses arguments for a command that takes none, or no more. */
+export function none(command: string, args: string[]): void throws UsageError {
+  const read = new ArgReader(command, args);
+  if (read.next()) {
+    throw read.unexpected();
+  }
+}

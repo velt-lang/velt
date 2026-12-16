@@ -1,8 +1,9 @@
 //! Which test runs build a package's C `sources`, which takes the pinned zig (#2385): only the CI
 //! jobs that run them get it from the Actions cache (.github/actions/zig, which sets `VELT_ZIG`),
 //! so no other pull request or queue job restores it, and none downloads it from ziglang.org on
-//! first use either. A rule that misses a test costs a download, not a failure: without
-//! `VELT_ZIG`, velt downloads the pinned zig itself.
+//! first use either. Cargo's compiler doesn't download it (`velt` does that, packages/velt-cli), so
+//! a rule that misses a test fails it on a machine without one; on a developer's,
+//! [`provide`] gets it.
 //!
 //! A `--full` plan selects every such test, so the merge queue's checks and goldens, the checks
 //! after merging on Windows and macOS, the nightly gate and the release gate get zig whenever
@@ -61,6 +62,40 @@ pub fn goldens(plan: &Plan) -> bool {
         }),
         Goldens::None => false,
     }
+}
+
+/// Sets `VELT_ZIG` for what this run starts, when the `tests` or `goldens` it runs build C
+/// `sources` and it names none: the pinned zig in `$VELT_HOME` (`~/.velt`), where `velt` keeps it
+/// too, downloaded on first use. Where that fails the run goes on, and the tests that need it say so.
+pub fn provide(root: &Path, plan: &Plan, run_tests: bool, run_goldens: bool) {
+    let needed = (run_tests && tests(plan)) || (run_goldens && goldens(plan));
+    if !needed || std::env::var_os("VELT_ZIG").is_some_and(|z| !z.is_empty()) {
+        return;
+    }
+    let Some(home) = velt_home() else { return };
+    let script = Command::new("bash")
+        .arg("scripts/fetch-zig.sh")
+        .arg(home)
+        .current_dir(root)
+        .stderr(std::process::Stdio::inherit())
+        .output();
+    match script {
+        Ok(o) if o.status.success() => {
+            std::env::set_var("VELT_ZIG", String::from_utf8_lossy(&o.stdout).trim());
+        }
+        _ => println!(
+            "note: scripts/fetch-zig.sh failed, so tests that build C sources need VELT_ZIG."
+        ),
+    }
+}
+
+/// `$VELT_HOME`, else `~/.velt`.
+fn velt_home() -> Option<std::path::PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    var("VELT_HOME").map(Into::into).or_else(|| {
+        let home = var("HOME").or_else(|| var("USERPROFILE"))?;
+        Some(Path::new(&home).join(".velt"))
+    })
 }
 
 /// The steps that build the C bundles the plan's goldens link, before the goldens start: in each

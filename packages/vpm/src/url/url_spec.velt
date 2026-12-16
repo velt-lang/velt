@@ -1,0 +1,124 @@
+// vpm (internal): a dependency from a release archive at a URL, pinned by its SHA-256 (#2367), and
+// how `velt.lock.json` writes it: `url+<url>?strip=1&path=packages/vue#sha256:<hex>`.
+
+import { Dependency, isSha256 } from "registry-core";
+import { decodePart, encodePart } from "../git/git_spec";
+
+/** The `source` prefix of a url package in `velt.lock.json`. */
+export const URL_SOURCE: string = "url";
+
+/** `text` with its control characters and those outside ASCII written as `\u{…}`, for messages. */
+function printable(text: string): string {
+  let out = "";
+  for (const c of text) {
+    const code = c.codePointAt(0) ?? 0;
+    out += code >= 0x20 && code < 0x7f ? c : `\\u{${code.toString(16)}}`;
+  }
+  return out;
+}
+
+/** The number `text` writes in decimal digits, at most four of them, or null. */
+function smallNumber(text: string): i32 | null {
+  if (text == "" || text.length > 4) {
+    return null;
+  }
+  let n: i32 = 0;
+  for (const c of text) {
+    if (c < "0" || c > "9") {
+      return null;
+    }
+    n = n * 10 + ((c.charCodeAt(0) - 48) as i32);
+  }
+  return n;
+}
+
+/** Where a url package comes from. */
+export class UrlSpec {
+  url: string;
+  /** Lowercase hex. */
+  sha256: string;
+  /** Leading directories removed. */
+  strip: i32;
+  /** The package's directory in the (stripped) archive, `/`-separated; null for its root. */
+  subdir: string | null;
+
+  constructor(url: string, sha256: string, strip: i32, subdir: string | null) {
+    this.url = url;
+    this.sha256 = sha256;
+    this.strip = strip;
+    this.subdir = subdir;
+  }
+
+  /** The url source of `dep`, or null when it has none. */
+  static of(dep: Dependency): UrlSpec | null {
+    const url = dep.url;
+    return url == null ? null : new UrlSpec(url, dep.sha256 ?? "", dep.strip ?? 0, dep.path);
+  }
+
+  /** The lockfile's `source`. */
+  lockedSource(): string {
+    const query: string[] = [];
+    if (this.strip > 0) {
+      query.push(`strip=${this.strip}`);
+    }
+    const dir = this.subdir;
+    if (dir != null) {
+      query.push(`path=${encodePart(dir)}`);
+    }
+    const asked = query.length == 0 ? "" : `?${query.join("&")}`;
+    return `${URL_SOURCE}+${encodePart(this.url)}${asked}#sha256:${this.sha256}`;
+  }
+
+  /** The spec of a lockfile `source` written by `lockedSource`, or null for any other text. */
+  static parseLocked(source: string): UrlSpec | null {
+    const prefix = `${URL_SOURCE}+`;
+    const hash = source.lastIndexOf("#");
+    if (!source.startsWith(prefix) || hash < 0) {
+      return null;
+    }
+    const sum = source.slice(hash + 1);
+    const rest = source.slice(prefix.length as i64, hash);
+    const mark = rest.indexOf("?");
+    const url = decodePart(mark < 0 ? rest : rest.slice(0, mark));
+    if (url == null || !sum.startsWith("sha256:") || !isSha256(sum.slice(7))) {
+      return null;
+    }
+    const spec = new UrlSpec(url, sum.slice(7), 0, null);
+    for (const pair of mark < 0 ? [] : rest.slice(mark + 1).split("&")) {
+      if (pair.startsWith("strip=")) {
+        const strip = smallNumber(pair.slice(6));
+        if (strip == null) {
+          return null;
+        }
+        spec.strip = strip;
+      } else if (pair.startsWith("path=")) {
+        const dir = decodePart(pair.slice(5));
+        if (dir == null) {
+          return null;
+        }
+        spec.subdir = dir;
+      } else if (pair != "") {
+        return null;
+      }
+    }
+    return spec;
+  }
+
+  /** How the spec reads in messages: `https://…/x.tar.gz (sha256 0123abcd…), path x`. */
+  describe(): string {
+    const strip = this.strip == 0 ? "" : `, strip ${this.strip}`;
+    const dir = this.subdir;
+    const path = dir == null ? "" : `, path ${dir}`;
+    return `${printable(this.url)} (sha256 ${this.sha256.slice(0, 12)}…)${strip}${path}`;
+  }
+
+  /** Whether `other` names the same source. */
+  equals(other: UrlSpec): bool {
+    return (
+      this.url == other.url &&
+      this.sha256 == other.sha256 &&
+      this.strip == other.strip &&
+      this.subdir == other.subdir
+    );
+  }
+}

@@ -160,24 +160,6 @@ fn a_compile_has_the_target_s_platform_defines_and_includes() {
 }
 
 #[test]
-fn a_bundle_has_every_library_the_manifest_builds() {
-    let manifest = Manifest::parse(MANIFEST).unwrap();
-    let mut meta = NativeMeta {
-        package: "p".into(),
-        version: "1.0.0".into(),
-        target: "x86_64-unknown-linux-gnu".into(),
-        abi: 0,
-        exports: Default::default(),
-        c: Default::default(),
-    };
-    let e = check_has_libraries(&manifest, &meta, "`b`").unwrap_err();
-    assert!(e.contains("no C library `tiny`"), "{e}");
-    let files = c_library_files("p", "tiny", &meta.target);
-    meta.c.insert("tiny".into(), files);
-    check_has_libraries(&manifest, &meta, "`b`").unwrap();
-}
-
-#[test]
 fn a_compile_has_fixed_flags_and_a_relative_source() {
     let config = CLibraryConfig {
         defines: vec![("X".into(), "a b".into())],

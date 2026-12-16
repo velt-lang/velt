@@ -1,0 +1,31 @@
+// velt-cli (internal): one line of `velt doctor`'s report.
+
+/** `ok`: it works. `warn`: something optional is missing. `fail`: something required is broken. */
+export type CheckStatus = "ok" | "warn" | "fail";
+
+/** What was found, or what is wrong and how to fix it. */
+export type Check = { name: string; status: CheckStatus; detail: string; hint: string | null };
+
+/** A check that passed. */
+export function passed(name: string, detail: string): Check {
+  return { name, status: "ok", detail, hint: null };
+}
+
+/** The report: a line for each check, with how to fix it below one that didn't pass. */
+export function renderChecks(checks: Check[]): string {
+  let width: f64 = 0;
+  for (const { name } of checks) {
+    width = Math.max(width, name.length);
+  }
+  let out = "";
+  for (const { name, status, detail, hint } of checks) {
+    const mark = status == "ok" ? "✓" : status == "warn" ? "!" : "✗";
+    out += `${mark} ${name.padEnd(width)}  ${detail}\n`;
+    if (hint != null) {
+      for (const line of hint.split("\n")) {
+        out += `  ${"".padEnd(width)}  fix: ${line}\n`;
+      }
+    }
+  }
+  return out;
+}

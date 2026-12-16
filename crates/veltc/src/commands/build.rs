@@ -341,11 +341,9 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
         }
         None => {
             let install = |target: String| {
-                Project::current(vpm::InstallOptions {
+                Project::current(vpm::OpenOptions {
                     locked: args.locked,
-                    update: false,
-                    target: Some(target),
-                    ..Default::default()
+                    target: Some(&target),
                 })
             };
             let mut project = install(opts.target())?;

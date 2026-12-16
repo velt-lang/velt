@@ -1,0 +1,50 @@
+// A stand-in for a toolchain's `bin/velt` (tests/support/programs.velt builds it, releases.velt packs it
+// into fake releases): it prints which prefix it is, what the launcher told it, and its arguments.
+
+import { readFileSync } from "velt/fs";
+import { arch } from "velt/os";
+import { dirname, join } from "velt/path";
+import { args, exit } from "velt/process";
+import { fromHost } from "vpm";
+
+function variable(name: string): string {
+  return process.env[name] ?? "";
+}
+
+async function main() {
+  // Started as `C:\...\bin\velt.exe` on Windows.
+  const prefix = dirname(dirname(fromHost(process.argv[0])));
+  const given = args();
+  const line = given.join(" ");
+  if (line == "--version") {
+    // As velt's: `velt <version> (<commit> <triple>)`, the version from the fake release.
+    let version = "";
+    try {
+      version = readFileSync(join(prefix, "std/VERSION")).trim();
+    } catch (e) {
+      // No version, then.
+    }
+    console.log(`velt ${version} (fake ${arch()})`);
+    return;
+  }
+  // As a release's launcher, which `velt toolchain self-update` runs before putting it in place, it
+  // answers as one only when the test says which version it is.
+  const launcher = variable("FAKE_VELT_LAUNCHER_VERSION");
+  if (line == "toolchain --version" && launcher != "") {
+    console.log(`velt-launcher ${launcher}`);
+    return;
+  }
+  console.log(`prefix=${prefix}`);
+  console.log(`selected=${variable("VELT_TOOLCHAIN_SELECTED")}`);
+  console.log(`launcher=${variable("VELT_LAUNCHER")}`);
+  console.log(`args=${line}`);
+  // A target pack the tests make fail (`velt target add zz-fail`).
+  if (given.includes("zz-fail")) {
+    exit(1);
+  }
+  for (const arg of given) {
+    if (arg.startsWith("--exit=")) {
+      exit(Number(arg.slice(7)) as i32);
+    }
+  }
+}

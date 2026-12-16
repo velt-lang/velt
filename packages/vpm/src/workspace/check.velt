@@ -1,0 +1,208 @@
+// vpm (internal): the checks of a workspace that need its file and every member, each problem
+// reported where it is written.
+
+import { compareUtf8, Data, MANIFEST_FILE, WORKSPACE_FILE, WorkspaceFile } from "registry-core";
+import { isWorkspace } from "../manifest/dependencies";
+import { lineOf, locate, Report } from "../manifest/report";
+import { Member } from "./member";
+import { MAX_DIRS, packageDirs, VELT_PACKAGE } from "./package_dirs";
+import { Workspace } from "./workspace";
+
+/** Every glob that includes must list a package. */
+export function checkGlobs(
+  root: string,
+  file: WorkspaceFile,
+  text: string,
+  data: Data,
+  report: Report,
+): void {
+  const written = data.get("members")?.items ?? [];
+  for (let i = 0; i < file.members.length; i++) {
+    const pattern = file.members[i];
+    if (pattern.startsWith("!")) {
+      continue;
+    }
+    const found = packageDirs(root, [pattern], VELT_PACKAGE);
+    const at = i < written.length ? written[i].span.lo : null;
+    if (found.cut != null) {
+      report.at(
+        WORKSPACE_FILE,
+        text,
+        at,
+        `\`${pattern}\` lists more than ${MAX_DIRS} directories; narrow it`,
+      );
+    } else if (found.dirs.length == 0) {
+      report.at(
+        WORKSPACE_FILE,
+        text,
+        at,
+        `\`${pattern}\` matches no package (no directory it names has a ${MANIFEST_FILE})`,
+      );
+    }
+  }
+}
+
+/** The member's manifest as messages name it: relative to the workspace's root. */
+function fileOf(workspace: Workspace, member: Member): string {
+  const dir = workspace.shown(member.dir);
+  return dir == "." ? MANIFEST_FILE : `${dir}/${MANIFEST_FILE}`;
+}
+
+/**
+ * Names are distinct, `velt` and `registry` are the workspace's, members are depended on with
+ * `"workspace"`, every `"workspace"` means something, and no members depend on each other in a circle.
+ */
+export function checkMembers(workspace: Workspace, report: Report): void {
+  const names = new Map<string, Member>();
+  for (const m of workspace.members) {
+    const first = names.get(m.name);
+    if (first == null) {
+      names.set(m.name, m);
+      continue;
+    }
+    report.at(
+      fileOf(workspace, m),
+      m.text,
+      locate(m.data, [], "name"),
+      `two members are named \`${m.name}\`: ${workspace.shown(first.dir)} and this one`,
+    );
+  }
+  for (const [name, _] of workspace.file.dependencies) {
+    if (names.has(name)) {
+      report.at(
+        WORKSPACE_FILE,
+        workspace.text,
+        locate(workspace.data, ["dependencies"], name),
+        `\`${name}\` is a member of this workspace; members depend on it with \`${name}: "workspace"\``,
+      );
+    }
+  }
+  for (const m of workspace.members) {
+    checkField(workspace, m, "velt", m.manifest.toolchain, report);
+    checkField(workspace, m, "registry", m.manifest.registry, report);
+    for (const [name, dep] of m.manifest.dependencies) {
+      let problem = "";
+      if (isWorkspace(dep)) {
+        if (!names.has(name) && !workspace.file.dependencies.has(name)) {
+          problem = unknown(workspace, name, names);
+        }
+      } else if (names.has(name)) {
+        problem = `\`${name}\` is a member of this workspace; write \`${name}: "workspace"\``;
+      }
+      if (problem != "") {
+        report.at(fileOf(workspace, m), m.text, locate(m.data, ["dependencies"], name), problem);
+      }
+    }
+  }
+  checkCircle(workspace, names, report);
+}
+
+/** `field` of `member`, whose value is `value`, is the workspace's to set. */
+function checkField(
+  workspace: Workspace,
+  member: Member,
+  field: string,
+  value: string | null,
+  report: Report,
+): void {
+  if (value == null) {
+    return;
+  }
+  const set = locate(workspace.data, [], field);
+  report.at(
+    fileOf(workspace, member),
+    member.text,
+    locate(member.data, [], field),
+    set == null
+      ? `\`${field}\` of a member is the workspace's: move it to ${WORKSPACE_FILE}`
+      : `\`${field}\` is set by the workspace (${WORKSPACE_FILE}:${lineOf(workspace.text, set)}); remove it here`,
+  );
+}
+
+function unknown(workspace: Workspace, name: string, members: Map<string, Member>): string {
+  const known = [...members.keys()];
+  known.sort(compareUtf8);
+  const most = name.length / 3;
+  let hint = "";
+  for (const other of [...known, ...workspace.file.dependencies.keys()]) {
+    if (editDistance(other, name) <= most) {
+      hint = ` (did you mean \`${other}\`?)`;
+      break;
+    }
+  }
+  return `\`${name}: "workspace"\`, but no member and no workspace dependency is named \`${name}\`${hint}`;
+}
+
+/** How many characters must be added, left out or changed to make `b` of `a`. */
+function editDistance(a: string, b: string): f64 {
+  const from = [...a];
+  const to = [...b];
+  let row: f64[] = [0, ...to.map((_: string, i: i64): f64 => (i as f64) + 1)];
+  for (let i = 0; i < from.length; i++) {
+    const next: f64[] = [(i as f64) + 1];
+    for (let j = 0; j < to.length; j++) {
+      const changed = row[j] + (from[i] == to[j] ? 0 : 1);
+      next.push(Math.min(changed, row[j + 1] + 1, next[j] + 1));
+    }
+    row = next;
+  }
+  return row[to.length];
+}
+
+/** Members that depend on each other in a circle can't be built one after the other. */
+function checkCircle(workspace: Workspace, names: Map<string, Member>, report: Report): void {
+  const sorted = [...names.keys()];
+  sorted.sort(compareUtf8);
+  const done = new Set<string>();
+  for (const start of sorted) {
+    const found = circle(start, names, done, []);
+    if (found == null) {
+      continue;
+    }
+    const m = names.get(found[0]);
+    if (m != null) {
+      report.at(
+        fileOf(workspace, m),
+        m.text,
+        locate(m.data, ["dependencies"], found[1]),
+        `members depend on each other in a cycle: ${found.join(" → ")}`,
+      );
+    }
+    return;
+  }
+}
+
+/**
+ * A circle among the members reached from `name` by way of `stack`, from its first member back to it,
+ * or null. `done` has the members whose dependencies have none.
+ */
+function circle(
+  name: string,
+  names: Map<string, Member>,
+  done: Set<string>,
+  stack: string[],
+): string[] | null {
+  if (done.has(name)) {
+    return null;
+  }
+  const at = stack.indexOf(name);
+  if (at >= 0) {
+    return [...stack.slice(at), name];
+  }
+  const path = [...stack, name];
+  const next: string[] = [];
+  for (const [dep, spec] of names.get(name)?.manifest.dependencies ?? new Map()) {
+    if (isWorkspace(spec) && names.has(dep)) {
+      next.push(dep);
+    }
+  }
+  next.sort(compareUtf8);
+  for (const dep of next) {
+    const found = circle(dep, names, done, path);
+    if (found != null) {
+      return found;
+    }
+  }
+  done.add(name);
+  return null;
+}

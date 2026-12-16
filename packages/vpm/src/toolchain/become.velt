@@ -1,0 +1,26 @@
+// vpm: handing this process over to another program, as the launcher does to a toolchain's `velt`, and
+// `velt` to the compiler. On macOS and Linux this process becomes the program (`execve`), so its
+// signals, terminal, standard streams and exit status are the program's own. Windows can't do that:
+// there the program is a child this process waits for, which leaves Ctrl-C to it, in a job that ends it
+// when this process is killed.
+
+import { runInstead } from "#exec";
+import { VpmError } from "../vpm_error";
+
+/**
+ * Runs `program` (a path) in place of this one, with `args` and then, when `ownFrom` is given, this
+ * process's own arguments from that index (1 is the first after the program's name), byte for byte as
+ * they were given, also when they aren't valid UTF-8. The environment is this process's (`setEnv`
+ * changes count), without the two variables velt passes a program its own arguments in.
+ *
+ * On macOS and Linux it doesn't return. On Windows it returns the program's exit code, for `exit`.
+ * Throws when the program can't be started ("cannot run <path>: …"). Text printed to standard output
+ * must have reached it before: after printing, `await sleep(1)` first.
+ */
+export function becomeProgram(
+  program: string,
+  args: string[] = [],
+  ownFrom: usize | null = null,
+): i32 throws VpmError {
+  return runInstead(program, args, ownFrom);
+}

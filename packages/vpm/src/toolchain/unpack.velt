@@ -1,0 +1,174 @@
+// vpm: unpacking a toolchain, a target pack or zig. An archive holds only files, all under one directory
+// whose name is known: any other path or kind of entry is refused, so nothing is written outside the
+// directory it is unpacked into.
+
+import { makeExecutable } from "#file-mode";
+import { mkdirSync } from "velt/fs";
+import { platform } from "velt/os";
+import { dirname, join } from "velt/path";
+import { TarEntries } from "../extract/tar_entries";
+import { FileHandle } from "../files/file_handle";
+import { VpmError } from "../vpm_error";
+import { gunzipped, NextBytes, TarSource } from "./tar_source";
+
+/**
+ * The most an archive may unpack to, for one file and for all together: a gzip bomb stops here.
+ * Toolchains unpack to a few hundred MiB.
+ */
+export type UnpackLimits = { entry: i64; total: i64 };
+
+/** 1 GiB a file, 4 GiB in all. */
+export const UNPACK_LIMITS: UnpackLimits = { entry: 1 << 30, total: 4 << 30 };
+
+const FILE: u8 = 0x30;
+const OLD_FILE: u8 = 0;
+const CONTIGUOUS: u8 = 0x37;
+const DIRECTORY: u8 = 0x35;
+
+/** The names in an archive's path, as any tool would take it apart here. */
+function segments(path: string): string[] {
+  const separated = platform() == "win32" ? path.replaceAll("\\", "/") : path;
+  return separated.split("/").filter((s: string): bool => s != "" && s != ".");
+}
+
+/** Whether `names` stay below the directory they start in, also on Windows (`C:`, `a:stream`). */
+function isPlain(names: string[]): bool {
+  const windows = platform() == "win32";
+  return names.every(
+    (s: string): bool => s != ".." && !s.includes("\0") && !(windows && s.includes(":")),
+  );
+}
+
+/**
+ * Writes the files under `<top>/` of the `.tar.gz` `archive` into the directory `into`, keeping whether
+ * each is executable. `what` names the archive in errors ("toolchain archive").
+ */
+export function unpack(
+  archive: u8[],
+  top: string,
+  into: string,
+  what: string,
+  limits: UnpackLimits = UNPACK_LIMITS,
+): void throws VpmError {
+  unpackTar(gunzipped(archive), top, into, what, limits);
+}
+
+/** `unpack` for a tar archive decompressed by `next`. */
+export function unpackTar(
+  next: NextBytes,
+  top: string,
+  into: string,
+  what: string,
+  limits: UnpackLimits = UNPACK_LIMITS,
+): void throws VpmError {
+  const source = new TarSource(next);
+  const entries = new TarEntries(
+    (): u8[] | null => source.block(),
+    (size: i64): u8[] => source.meta(size),
+  );
+  let total: i64 = 0;
+  /** The last directory made, which the next file is usually in too. */
+  let made = "";
+  while (true) {
+    let path = "";
+    let kind: u8 = 0;
+    let size: i64 = 0;
+    let mode: i64 = 0;
+    try {
+      const entry = entries.next();
+      if (entry == null) {
+        return;
+      }
+      path = entry.path;
+      kind = entry.header.kind;
+      size = entry.header.size;
+      mode = entry.header.mode;
+    } catch (e) {
+      throw new VpmError(`cannot read the ${what}: ${(e as Error).message}`);
+    }
+    const refuse = (why: string): VpmError => new VpmError(`the ${what} holds ${path}: ${why}`);
+    const names = segments(path);
+    // macOS `tar` adds metadata (`._<name>`) beside each file; it is not ours.
+    const skip = names.length > 0 && names[names.length - 1].startsWith("._");
+    const file = kind == FILE || kind == OLD_FILE || kind == CONTIGUOUS;
+    if (!skip) {
+      if (path.startsWith("/") || names.length == 0 || names[0] != top) {
+        throw refuse(`everything must be under ${top}/`);
+      }
+      if (!isPlain(names)) {
+        throw refuse("not a plain relative path");
+      }
+      if (!file && kind != DIRECTORY) {
+        throw refuse(`only files may be in a ${what}`);
+      }
+      if (file && names.length == 1) {
+        throw refuse(`${top} must be a directory`);
+      }
+    }
+    // The size of what is skipped counts too: it is decompressed all the same.
+    if (size > limits.entry || total + size > limits.total) {
+      throw refuse("more data than a release holds (a damaged or hostile archive)");
+    }
+    total += size;
+    if (skip || !file) {
+      skipData(source, size, what);
+      continue;
+    }
+    const out = join(into, names.slice(1).join("/"));
+    const parent = dirname(out);
+    if (parent != made) {
+      try {
+        mkdirSync(parent, { recursive: true });
+      } catch (e) {
+        throw new VpmError(`cannot create ${parent}: ${(e as Error).message}`);
+      }
+      made = parent;
+    }
+    writeFile(source, size, out, (why: string): VpmError => {
+      return new VpmError(`cannot unpack ${path} from the ${what}: ${why}`);
+    });
+    if (mode > 0 && (mode & 0o111) != 0) {
+      makeExecutable(out);
+    }
+  }
+}
+
+function skipData(source: TarSource, size: i64, what: string): void throws VpmError {
+  try {
+    source.data(size, (part: u8[]): void => {});
+  } catch (e) {
+    throw new VpmError(`cannot read the ${what}: ${e.message}`);
+  }
+}
+
+/** The file `out`, opened to be written. */
+function create(out: string): FileHandle throws VpmError {
+  try {
+    return FileHandle.open(out, "replace");
+  } catch (e) {
+    throw new VpmError(`cannot write ${out}: ${(e as Error).message}`);
+  }
+}
+
+/** Writes the next `size` bytes of `source` as the file `out`. */
+function writeFile(
+  source: TarSource,
+  size: i64,
+  out: string,
+  failed: (why: string) => VpmError,
+): void throws VpmError {
+  const file = create(out);
+  try {
+    source.data(size, (part: u8[]): void => {
+      file.writeAll(part);
+    });
+    file.close();
+  } catch (e) {
+    try {
+      file.close();
+    } catch (e2) {
+      // What failed first is the error.
+    }
+    throw failed((e as Error).message);
+  }
+}

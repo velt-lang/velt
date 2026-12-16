@@ -62,7 +62,8 @@ pub(crate) fn run<'m>(
             // round on, whatever starts it (`Ctx::views_changed`). Refused by a
             // round that expected them: the check starts over, with nothing those rounds
             // assumed.
-            let object_views = cx.views_changed(&mut assumed.borrow_mut());
+            let object_views =
+                timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             if object_views && assumed.borrow().no_views {
                 *assumed.borrow_mut() = Assumed::without_views();
                 (seeds, views) = Default::default();
