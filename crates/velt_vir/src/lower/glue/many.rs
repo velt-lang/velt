@@ -52,16 +52,23 @@ use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, T
 const STRICT_TAG: i128 = 4;
 const SCOPED_TAG: i128 = 2;
 
-/// The objects the plain walk enters before it gives up and the scoped walk starts again from the
-/// root (module docs). Each is a few small frames deep at most, so this stays far below the
-/// smallest stack a program runs on (1 MiB: the main thread on Windows). Small in unit tests, so
-/// that short chains already take the scoped walk.
-const VISIT_BUDGET: i128 = if cfg!(test) { 4 } else { 1024 };
+/// The objects the plain walk enters, and how many of them it may be inside at once, before it
+/// gives up and the scoped walk starts again from the root (module docs). The visits bound what a
+/// value that branches back on itself costs; the depth the stack: each level is a few small frames,
+/// so 1,024 stays far below the smallest stack a program runs on (1 MiB: the main thread on
+/// Windows). A list's own field is walked in a loop (`walk_tail`), at no depth. Small in unit
+/// tests, so that short chains already take the scoped walk.
+const VISIT_BUDGET: i128 = if cfg!(test) { 4 } else { 65_536 };
+const DEPTH_BUDGET: i128 = if cfg!(test) { 4 } else { 1_024 };
+/// The `VISITS` word: the visits in its low 32 bits, the depth above, and [`GAVE_UP`].
+const DEPTH_ONE: i128 = 1 << 32;
+/// The `VISITS` word's bit: the walk gave up (every entry after returns at once).
+const GAVE_UP: i128 = 1 << 63;
 
 /// The `VISITS` word's `velt_tls_*` call: its value (`get`) or a new one (`set`).
 fn visits_call(set: bool) -> TlsCall {
     let id = crate::tls::stable_id(crate::tls::MANY_VISITS_SLOT);
-    let (bits, init) = (32, 0);
+    let (bits, init) = (64, 0);
     match set {
         true => TlsCall::Set { id, bits, init },
         false => TlsCall::Get { id, bits, init },
@@ -280,6 +287,8 @@ impl FnLower<'_, '_> {
             self.walk_enter(Operand::Const(Const::Func(f), Ty::Ptr), p);
         } else {
             self.many_check_payload(p, ty);
+            let reenters = !self.many_strict && self.cx.walk_reenters(ty);
+            self.walk_leave(reenters);
         }
         self.goto(done);
         self.switch_to(done);
@@ -311,20 +320,71 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// In the plain walk of a program that counts (module docs), at an object whose type can lead
-    /// back to itself (`reenters`): count it, and go to `done` past the budget.
+    /// Does the walk being generated count (module docs): the plain walk of a program that does,
+    /// at an object whose type can lead back to itself (`reenters`)?
+    fn walk_counts(&self, reenters: bool) -> bool {
+        !self.many_strict && !self.many_scoped && reenters && self.cx.boxing.cycle_walks
+    }
+
+    /// Where [`walk_counts`](Self::walk_counts): enter an object (one visit, one level deeper),
+    /// or, past either budget or once the walk gave up, go to `done` without it.
     fn walk_visit(&mut self, reenters: bool, done: vir::BlockId) {
-        if self.many_strict || self.many_scoped || !reenters || !self.cx.boxing.cycle_walks {
+        if !self.walk_counts(reenters) {
             return;
         }
-        let n = self.tls_call(visits_call(false), vec![]);
-        let up = self.rvalue_temp(Ty::U32, Rvalue::Binary(BinOp::Add, n, cint(1, Ty::U32)));
-        self.tls_call(visits_call(true), vec![up.clone()]);
-        let within = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Le, up, cint(VISIT_BUDGET, Ty::U32)),
+        let w = self.tls_call(visits_call(false), vec![]);
+        let up = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::Add, w, cint(DEPTH_ONE + 1, Ty::U64)),
         );
-        self.when(within, done);
+        let visits = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, up.clone(), cint(DEPTH_ONE - 1, Ty::U64)),
+        );
+        let depth = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::UShr, up.clone(), cint(32, Ty::U64)),
+        );
+        // The depth bits of a walk that gave up have its top bit: past the budget too.
+        let over = self.new_block();
+        let v_ok = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Le, visits, cint(VISIT_BUDGET, Ty::U64)),
+        );
+        let next = self.new_block();
+        self.branch(v_ok, next, over);
+        self.switch_to(next);
+        let d_ok = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Le, depth, cint(DEPTH_BUDGET, Ty::U64)),
+        );
+        let go = self.new_block();
+        self.branch(d_ok, go, over);
+        self.switch_to(over);
+        // Gave up: marked, so the root takes the scoped walk; the levels open stay counted, and
+        // each leaves as it ends, which never reaches the mark.
+        let w = self.tls_call(visits_call(false), vec![]);
+        let marked = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitOr, w, cint(GAVE_UP, Ty::U64)),
+        );
+        self.tls_call(visits_call(true), vec![marked]);
+        self.goto(done);
+        self.switch_to(go);
+        self.tls_call(visits_call(true), vec![up]);
+    }
+
+    /// The end of what [`walk_visit`](Self::walk_visit) entered: one level up.
+    pub(super) fn walk_leave(&mut self, reenters: bool) {
+        if !self.walk_counts(reenters) || self.dead() {
+            return;
+        }
+        let w = self.tls_call(visits_call(false), vec![]);
+        let down = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::Sub, w, cint(DEPTH_ONE, Ty::U64)),
+        );
+        self.tls_call(visits_call(true), vec![down]);
     }
 
     /// [`walk_visit`](Self::walk_visit) at the start of an entry's check of the object
@@ -338,6 +398,43 @@ impl FnLower<'_, '_> {
         self.switch_to(out);
         self.terminate(Terminator::Return(untagged));
         self.switch_to(go);
+    }
+
+    /// Does the walk being generated walk a list's own field in a loop (`walk_tail`): the plain
+    /// walk of a program that counts?
+    pub(super) fn walk_loops(&self) -> bool {
+        !self.many_strict && !self.many_scoped && self.cx.boxing.cycle_walks
+    }
+
+    /// The plain walk's check of the object `o` of class `ty` and of the chain through its own
+    /// field `tail` (`Cx::walk_tail`), in a loop: each node's other fields, then the next node,
+    /// counted as a visit at the same depth, until the chain ends or the walk gives up. So a list
+    /// needs no stack per node (module docs).
+    pub(super) fn many_check_chain(&mut self, o: Operand, ty: TyId, tail: u32) {
+        let cur = self.copy_to_temp(o, Ty::Ptr);
+        let (head, end) = (self.new_block(), self.new_block());
+        self.goto(head);
+        self.switch_to(head);
+        let op = self.operand_place(Operand::Copy(Place::local(cur)), Ty::Ptr);
+        for (i, t) in self.cx.adt_field_tys(ty).into_iter().enumerate() {
+            if i as u32 != tail {
+                let fp = self.field_place(&op, ty, i as u32);
+                self.many_check(fp, t);
+            }
+        }
+        let next = Operand::Copy(self.field_place(&op, ty, tail));
+        let next = self.copy_to_temp(next, Ty::Ptr);
+        let more = self.non_null(Operand::Copy(Place::local(next)));
+        self.when(more, end);
+        // One more visit, at this depth: the next node is entered as the loop goes on.
+        self.walk_visit(true, end);
+        self.walk_leave(true);
+        self.assign(
+            Place::local(cur),
+            Rvalue::Use(Operand::Copy(Place::local(next))),
+        );
+        self.goto(head);
+        self.switch_to(end);
     }
 
     /// Check the object `tagged` with its entry `f`: a call, or in the scoped walk a hand-over to
@@ -526,18 +623,18 @@ impl FnLower<'_, '_> {
         self.end_walk_scope();
         self.many_strict = false;
         if budget {
-            // Past the budget: the scoped walk from the root, and what it handed on.
+            // Gave up: the scoped walk from the root, and what it handed on.
             let n = self.tls_call(visits_call(false), vec![]);
             let done = self.new_block();
             let counted = self.rvalue_temp(
                 Ty::Bool,
-                Rvalue::Binary(BinOp::Ne, n.clone(), cint(0, Ty::U32)),
+                Rvalue::Binary(BinOp::Ne, n.clone(), cint(0, Ty::U64)),
             );
             self.when(counted, done);
-            self.tls_call(visits_call(true), vec![cint(0, Ty::U32)]);
+            self.tls_call(visits_call(true), vec![cint(0, Ty::U64)]);
             let over = self.rvalue_temp(
                 Ty::Bool,
-                Rvalue::Binary(BinOp::Gt, n, cint(VISIT_BUDGET, Ty::U32)),
+                Rvalue::Binary(BinOp::Ge, n, cint(GAVE_UP, Ty::U64)),
             );
             self.when(over, done);
             self.many_scoped = true;

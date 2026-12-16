@@ -162,14 +162,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return;
         }
         let reenters = self.cx.walk_reenters(ty);
+        let tail = self.cx.walk_tail(ty);
         self.check_if_tagged(obj, |lw, o| {
             lw.walk_visit_entry(reenters, o.clone());
-            let op = lw.operand_place(o, Ty::Ptr);
-            lw.panic_if_strict_object(&op, ty);
-            for (i, t) in lw.cx.adt_field_tys(ty).into_iter().enumerate() {
-                let fp = lw.field_place(&op, ty, i as u32);
-                lw.many_check(fp, t);
+            match tail {
+                Some(tail) if lw.walk_loops() => lw.many_check_chain(o, ty, tail),
+                _ => {
+                    let op = lw.operand_place(o, Ty::Ptr);
+                    lw.panic_if_strict_object(&op, ty);
+                    for (i, t) in lw.cx.adt_field_tys(ty).into_iter().enumerate() {
+                        let fp = lw.field_place(&op, ty, i as u32);
+                        lw.many_check(fp, t);
+                    }
+                }
             }
+            lw.walk_leave(reenters);
         });
         let o = Operand::Copy(Place::local(obj));
         let out = self.temp(Ty::Ptr);

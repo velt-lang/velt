@@ -18,7 +18,7 @@ import { addressCall, addressLoad, addressStore, rawAlloc, rawFree } from "velt/
  * The objects the plain walk under way on this thread has entered, which lowering reads and writes
  * by name (`velt_vir` `lower/glue/many.rs`); the root's walk sets it back to 0 when it ends.
  */
-const VISITS = new ThreadLocal<u32>(0);
+const VISITS = new ThreadLocal<u64>(0);
 
 /** The work list's block (0: none), its capacity in pairs, and its length. */
 const LIST = new ThreadLocal<u64>(0);

@@ -235,6 +235,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let cp = lw.operand_place(cell, Ty::Ptr);
                 lw.many_check(proj(&cp, Proj::Deref(vt)), ty);
             }
+            lw.walk_leave(reenters);
         });
         let callers = callers_captures(lw.cx, def);
         // In a transfer that keeps what code outside the reads holds (`unless_kept`), an env

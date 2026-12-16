@@ -136,6 +136,27 @@ impl Cx<'_> {
         (parts.into_iter()).any(|p| self.reaches_fn(p) || self.holds_type(p, t, &mut seen))
     }
 
+    /// The field the many-threads walk of a `t` object follows in a loop (glue/many.rs
+    /// `many_check_chain`): a class with no subclass, whose last field of its own type (`T` or
+    /// `T | null`, held as a pointer) is the chain's next node. `None`: walked by calls.
+    pub(super) fn walk_tail(&mut self, t: TyId) -> Option<u32> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return None;
+        };
+        if !self.is_class(t) || self.has_header(d) || self.is_generator_obj(t) {
+            return None;
+        }
+        let tys = self.adt_field_tys(t);
+        let own = |cx: &mut Self, f: TyId| {
+            (f == t || matches!(cx.kind(f), TyKind::Option(e, _) if e == t))
+                && cx.ty(f) == crate::vir::Ty::Ptr
+        };
+        (0..tys.len())
+            .rev()
+            .find(|&i| own(self, tys[i]) && self.weak_field(t, i as u32).is_none())
+            .map(|i| i as u32)
+    }
+
     /// Does a value of `p` hold a value of type `t` (through arrays, options, maps, structs and
     /// classes' fields)?
     fn holds_type(&mut self, p: TyId, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
