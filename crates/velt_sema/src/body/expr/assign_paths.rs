@@ -167,7 +167,8 @@ impl crate::body::FnCx<'_, '_> {
     /// The object of a member or element assignment target, checked. `p!` (or `p as T`, `T` the
     /// type `p` holds when present) on a place `p` that holds a tuple (`ht.t![0] = 3`,
     /// `ys[i++]![1] = "q"`) is the place holding `p`'s value, so the tuple is written in place,
-    /// not in a copy; so is `p as T` on a union place `p` with the tuple member `T`. A root of
+    /// not in a copy; so is `p as T` on a union place `p` with the member `T` (a tuple,
+    /// an object type or an array: `(p[0] as A).a = 8`, #5039). A root of
     /// `p` that is not a variable (`(c ? a : b).t!`) and the indexes in `p` that have an effect
     /// (every index that is not a literal, when one has an effect or the place holds a tuple) are
     /// bound once, and the null check or assertion runs, as hidden statements before the
@@ -408,17 +409,20 @@ impl crate::body::FnCx<'_, '_> {
         }
     }
 
-    /// `(variant, T)` when `p` is a union place and `cast` its tuple member `T`.
+    /// `(variant, T)` when `p` is a union place and `cast` its member `T`, a tuple, object type
+    /// or array.
     fn held_member(
         &mut self,
         p: &hir::Expr,
         cast: Option<&ast::TypeExpr>,
     ) -> Option<(u32, hir::TyId)> {
         let target = self.resolve(cast?);
-        if !matches!(self.cx.ty.kind(target), TyKind::Tuple(_))
-            || !is_place(p)
-            || self.cx.dynamic(p.ty).is_some()
-        {
+        // A tuple, or an object type or array held in the union itself (not counted, its
+        // value is the union's own): a write through a copy of it would be lost (#5039).
+        let held = matches!(self.cx.ty.kind(target), TyKind::Tuple(_))
+            || (self.adt_of(target).is_some() && !self.cx.is_copy(target))
+            || self.cx.ty.array_elem(target).is_some();
+        if !held || !is_place(p) || self.cx.dynamic(p.ty).is_some() {
             return None;
         }
         let members = self.cx.union_members(p.ty)?;

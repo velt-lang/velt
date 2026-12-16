@@ -238,7 +238,16 @@ impl FnCx<'_, '_> {
                 ty: target,
                 span,
             };
-            (bind, self.mk(H::Local(b, mode), target, span))
+            let value = self.mk(H::Local(b, mode), target, span);
+            // An object type or array borrowed out of a union place is the one value the
+            // union holds (`bump(p[0] as A)` writes it, #5039): a share of it, not a copy.
+            let shared = mode == UseMode::Borrow
+                && (self.adt_of(target).is_some() || self.cx.ty.array_elem(target).is_some());
+            let value = match shared {
+                true => self.intrinsic(Intrinsic::Share, vec![value], target, span),
+                false => value,
+            };
+            (bind, value)
         };
         let shown = self.cx.display(target);
         let msg = self.str_lit(

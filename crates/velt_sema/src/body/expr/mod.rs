@@ -31,6 +31,7 @@ mod catch_any;
 pub(crate) mod catch_kept;
 pub(super) mod concat_hint;
 mod lit_members;
+mod literal_canon;
 mod never_write;
 mod raw_memory;
 mod readonly_array_cast;
