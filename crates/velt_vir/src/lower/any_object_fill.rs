@@ -170,7 +170,10 @@ impl FnLower<'_, '_> {
         ops.extend(self.fill_order_word((&data, &desc, keys_of), ty, &names));
         self.drop_glue(p.clone(), from);
         let v = match made {
-            Some(b) => self.fill_box(b, ty, ops),
+            Some((b, key)) => {
+                self.take_run(key);
+                self.fill_box(b, ty, ops)
+            }
             None => self.filled_object(ty, ops),
         };
         self.assign(out.clone(), Rvalue::Use(v));
@@ -194,7 +197,7 @@ impl FnLower<'_, '_> {
         data: &Operand,
         ty: TyId,
         (out, done): (&Place, BlockId),
-    ) -> Operand {
+    ) -> (Operand, vir::Local) {
         let at = self.as_usize(Operand::Copy(Place::local(memo)));
         let src = self.as_usize(data.clone());
         let id = cint(i128::from(ty.0), Ty::U64);
@@ -223,7 +226,24 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(miss);
-        b
+        // A member's conversion that panics, caught, leaves the box unfilled: its reference goes
+        // on the way out, and the box with it if no member's object took one (#2422's review).
+        // Its contents are not dropped: nothing was written there.
+        let key = self.copy_to_temp(b.clone(), Ty::Ptr);
+        let release: super::cleanup::Awaited = std::rc::Rc::new(move |lw| {
+            lw.release_unfilled(Operand::Copy(Place::local(key)), ty);
+        });
+        self.own_run(key, release.clone(), release);
+        (b, key)
+    }
+
+    /// Release the reference to the unfilled box `b` of the boxed type `ty`, freeing the box
+    /// (not its contents) with the last.
+    fn release_unfilled(&mut self, b: Operand, ty: TyId) {
+        let payload = self.cx.payload_ty(ty);
+        let weak = self.cx.weak_capable(ty);
+        let q = b.clone();
+        self.release_of(b, ty, weak, |lw| lw.counted_free(q, payload));
     }
 
     /// The box `b` of [`Self::fill_memo_or_box`], given its fields `ops` (as `filled_object`).

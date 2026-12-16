@@ -127,11 +127,17 @@ impl FnLower<'_, '_> {
         let dest = self.deref_param(out, ty);
         let done = self.new_block();
         self.push_scope(ScopeKind::Temps);
+        // A panic the program catches (a `TypeError` of a member, the `RangeError` of a deep
+        // value) gives the outermost conversion's memo back on its way out.
+        let (m, first) = (memo, outer.clone());
+        let free: super::cleanup::Awaited = std::rc::Rc::new(move |lw| lw.memo_free_if(m, &first));
+        self.own_run(memo, free.clone(), free);
         self.any_unbox_rest_here(&p, any, ty, &dest, done);
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }
         self.switch_to(done);
+        self.take_run(memo);
         // Every way through ends here, so a temporary left to this scope was written on one of
         // them only: its drop would read an unwritten place on the others.
         debug_assert!(
@@ -139,13 +145,19 @@ impl FnLower<'_, '_> {
             "ICE: a conversion from `any` left a temporary to the scope of its glue"
         );
         self.pop_scope();
+        self.memo_free_if(memo, &outer);
+        self.terminate(Terminator::Return(super::unit()));
+    }
+
+    /// Where `outer` (the outermost conversion): give back the table of the memo whose word is
+    /// at `memo`.
+    fn memo_free_if(&mut self, memo: vir::Local, outer: &Operand) {
         let end = self.new_block();
-        self.when(outer, end);
+        self.when(outer.clone(), end);
         let at = self.as_usize(Operand::Copy(Place::local(memo)));
         hooks::any_memo_free(self, Construct::Dynamic, ty::USize::arg(at)).emit(self);
         self.goto(end);
         self.switch_to(end);
-        self.terminate(Terminator::Return(super::unit()));
     }
 
     /// Stop the program where the conversion to `ty` nears the end of the stack. A conversion

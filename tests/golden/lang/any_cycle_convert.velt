@@ -3,7 +3,9 @@
 // built from the members, each converted the same way, so the conversion went on without end and
 // overflowed the stack. The conversion now keeps what it built, so a member that is an object
 // already converted is that object, and the result holds itself as the value did (Node keeps the
-// object itself).
+// object itself). The result is a cycle of its own: one nothing breaks, as when it is converted
+// into a temporary (`f(o)` with `f(t: N)`), stays allocated, as any reference cycle does in Velt
+// until the cycle collector (#3119).
 type N = { v: number; self: N | null };
 type P = { name: string; other: Q | null };
 type Q = { n: number; back: P | null };
