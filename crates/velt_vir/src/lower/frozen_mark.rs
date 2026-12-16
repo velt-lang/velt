@@ -135,6 +135,12 @@ impl FnLower<'_, '_> {
         if let TyKind::Dyn(i, _) = self.cx.kind(t) {
             return self.iface_is_frozen(a, i, t);
         }
+        // A primitive, at an instance of a generic body (#5092): `true`, as in Node and as sema
+        // answers outside generics.
+        if primitive(self.cx.kind(t)) {
+            let _ = self.expr(a);
+            return Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
+        }
         if !self.cx.freezable(t) || !self.cx.counted(t) {
             let _ = self.expr(a);
             return no;
@@ -418,4 +424,19 @@ impl FnLower<'_, '_> {
         );
         self.assign(d, Rvalue::Use(n));
     }
+}
+
+/// A primitive type: no object, so `Object.isFrozen` of it is `true`.
+fn primitive(k: TyKind) -> bool {
+    matches!(
+        k,
+        TyKind::Bool
+            | TyKind::Str
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Symbol
+            | TyKind::Unit
+            | TyKind::Literal(_)
+            | TyKind::Simd(_)
+    )
 }
