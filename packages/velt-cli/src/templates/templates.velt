@@ -1,0 +1,151 @@
+// velt-cli (internal): the project templates of `velt new` and `velt init`. Their files are ordinary
+// Velt projects in the toolchain's `share/velt/templates/<name>/`, without the files every package
+// gets; `{{name}}` in a file stands for the package's name.
+
+import { closest } from "../args/suggest";
+import { UsageError } from "../args/usage_error";
+import { newManifest } from "../create/new_manifest";
+import { ScaffoldFile } from "../create/scaffold";
+import { shareDir } from "../toolchain/share";
+import { MANIFEST_FILE } from "registry-core";
+import { readDirSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { isDirectory, VpmError } from "vpm";
+import { editorFiles } from "./editor";
+
+/** A project template. */
+export struct Template {
+  /** Its name on the command line. */
+  name: string;
+  description: string;
+  /** Whether the package has no program of its own. */
+  library: bool;
+  /** Whether it needs the `http-server` package. */
+  server: bool;
+  /** The commands to try after `cd`. */
+  next: string[];
+}
+
+/** GitHub knows no Velt yet: it shows `.velt` files as TypeScript. */
+const GIT_ATTRIBUTES: string = "*.velt linguist-language=TypeScript\n";
+
+/** Every template, in the order help lists them. The first is the default. */
+export function templates(): Template[] {
+  return [
+    {
+      name: "app",
+      description: "hello world with a module and a test (default)",
+      library: false,
+      server: false,
+      next: ["velt run", "velt test"],
+    },
+    {
+      name: "cli",
+      description: "command-line tool: std/cli, subcommands, --help",
+      library: false,
+      server: false,
+      next: ["velt run -- --help", "velt test"],
+    },
+    {
+      name: "api",
+      description: "JSON HTTP API: routes, validation, errors as status codes",
+      library: false,
+      server: true,
+      next: ["velt run", "velt test"],
+    },
+    {
+      name: "websocket",
+      description: "WebSocket chat server and terminal client",
+      library: false,
+      server: true,
+      next: ["velt run -- serve", "velt test"],
+    },
+    {
+      name: "lib",
+      description: "library: exports, doc comments for `velt doc`, tests",
+      library: true,
+      server: false,
+      next: ["velt test", "velt doc"],
+    },
+  ];
+}
+
+/** The template `name`; `ws`, `web-socket` and `library` are names for two of them. */
+export function templateNamed(name: string): Template throws UsageError {
+  const meant =
+    name == "ws" || name == "web-socket" ? "websocket" : name == "library" ? "lib" : name;
+  const all = templates();
+  const found = all.find((t) => t.name == meant);
+  if (found == null) {
+    const names = all.map((t) => t.name);
+    const near = closest(name, names);
+    throw new UsageError(
+      `unknown template \`${name}\` (expected ${names.join(", ")})${near == null ? "" : `; did you mean \`${near}\`?`}`,
+    );
+  }
+  return found;
+}
+
+/** The files of a package called `name`. `releaseTag` is the toolchain's, "" when it has none. */
+export function templateFiles(
+  template: Template,
+  name: string,
+  pin: string,
+  releaseTag: string,
+): ScaffoldFile[] throws VpmError {
+  const files: ScaffoldFile[] = [
+    {
+      path: MANIFEST_FILE,
+      text: newManifest({
+        name,
+        pin,
+        description: template.library ? `What ${name} does, in one sentence.` : null,
+        server: template.server ? { releaseTag } : null,
+      }),
+      ifExists: "refuse",
+    },
+    { path: ".gitignore", text: "target/\n", ifExists: "append" },
+    { path: ".gitattributes", text: GIT_ATTRIBUTES, ifExists: "append" },
+  ];
+  const dir = join(shareDir("templates"), template.name);
+  for (const path of filesBelow(dir, "")) {
+    files.push({
+      path,
+      text: textOf(join(dir, path)).replaceAll("{{name}}", name),
+      ifExists: path == "README.md" ? "keep" : "refuse",
+    });
+  }
+  for (const file of editorFiles()) {
+    files.push(file);
+  }
+  return files;
+}
+
+function textOf(path: string): string throws VpmError {
+  try {
+    return readFileSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot read ${path}: ${(e as Error).message}`);
+  }
+}
+
+/** The files below `dir`, as paths under `prefix`, in order. */
+function filesBelow(dir: string, prefix: string): string[] throws VpmError {
+  let names: string[] = [];
+  try {
+    names = readDirSync(join(dir, prefix));
+  } catch (e) {
+    throw new VpmError(`cannot read the template in ${dir}: ${(e as Error).message}`);
+  }
+  names.sort();
+  const files: string[] = [];
+  for (const name of names) {
+    const path = prefix == "" ? name : `${prefix}/${name}`;
+    if (isDirectory(join(dir, path))) {
+      files.push(...filesBelow(dir, path));
+    } else {
+      files.push(path);
+    }
+  }
+  return files;
+}

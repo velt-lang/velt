@@ -1,0 +1,23 @@
+// A package whose C library is the system's: its record of the headers is published, the headers aren't.
+
+import { describe, expect, it } from "velt/test";
+import { listFiles } from "../../src/cache/contents";
+import { tempDir } from "../extract/_archives";
+import { put } from "../registry/_packages";
+
+describe("a package of a system library", () => {
+  it("holds its header record and no native directory", () => {
+    const root = tempDir();
+    const native = `native: { c: { x: { system: { default: "x" }, headers: ["native/a.h"] } } }`;
+    put(
+      root,
+      "package.velt",
+      `export const pkg: Package = { name: "p", version: "1.0.0", ${native} };\n`,
+    );
+    put(root, "src/lib.velt", "");
+    put(root, "native/a.h", "int x;\n");
+    put(root, "c-headers.json", "{}");
+    put(root, "notes.txt", "not distributed");
+    expect(listFiles(root)).toEqual(["c-headers.json", "package.velt", "src/lib.velt"]);
+  });
+});

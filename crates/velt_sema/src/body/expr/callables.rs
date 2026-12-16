@@ -155,7 +155,8 @@ impl FnCx<'_, '_> {
     /// Velt's result is a new object, which the variable doesn't see.
     pub(crate) fn reused_assign_targets(&mut self, block: &mut hir::Block) {
         let targets = std::mem::take(&mut self.f.assign_targets);
-        if targets.is_empty() {
+        let copied = std::mem::take(&mut self.f.assign_copied);
+        if targets.is_empty() && copied.is_empty() {
             return;
         }
         let mut uses: Vec<(hir::LocalId, Span)> = vec![];
@@ -164,6 +165,22 @@ impl FnCx<'_, '_> {
                 uses.push((l, e.span));
             }
         });
+        // A generic `Object.assign(t, …)` makes a new object (`deferred_assign`): any other use
+        // of `t`, before (in a loop) or after the call, may see the object JavaScript changed.
+        for (l, at) in copied {
+            let outside = |s: &Span| s.file != at.file || s.lo < at.lo || s.hi > at.hi;
+            let Some(&(_, used)) = uses.iter().find(|(u, s)| *u == l && outside(s)) else {
+                continue;
+            };
+            self.cx.error(
+                Diagnostic::error(
+                    "a variable given fields by `Object.assign` in a generic function is used elsewhere in the function: not supported yet (#379)",
+                    used,
+                )
+                .with_label(at, "the `Object.assign`")
+                .with_note("JavaScript adds the fields to the target object itself; Velt's objects have fixed fields, so the result is a new object, which this use of the variable wouldn't see: use only the result of the call"),
+            );
+        }
         let mut reported = vec![];
         for (l, at) in targets {
             let later = uses

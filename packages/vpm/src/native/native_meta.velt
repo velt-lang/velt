@@ -1,0 +1,142 @@
+// vpm: `native.json`, what a bundle of prebuilt C libraries holds and what it was built for.
+
+import { jsonField, jsonObject, jsonString, jsonStringMap, sortedKeys } from "registry-core";
+import { VpmError } from "../vpm_error";
+
+/** The metadata's file in a bundle. */
+export const META_FILE: string = "native.json";
+/** The metadata's former (TOML) name, no longer read. */
+export const LEGACY_META_FILE: string = "native.toml";
+/**
+ * The ABI of the bundles this velt uses: 0, C libraries, which call no function of the runtime. A
+ * bundle that needs more is a Rust crate's library, which velt no longer loads.
+ */
+export const NATIVE_ABI: i64 = 0;
+
+/** The files of one C library, relative to the bundle. */
+export type LibraryFiles = {
+  /** The shared library: debug builds link it and `velt dev` loads it. */
+  shared: string;
+  /** Windows: the import library of `shared`. */
+  importLib: string | null;
+  /** Linux and macOS: the static library, which release builds link. */
+  staticLib: string | null;
+};
+
+type LibraryJson = { shared: string; import_lib?: string; static?: string };
+type MetaJson = {
+  package: string;
+  version: string;
+  target: string;
+  abi: u32;
+  exports: Record<string, string>;
+  c?: Record<string, LibraryJson>;
+};
+
+/**
+ * The files of C library `lib` of package `name` built from its `sources` for `target`. A package's
+ * name never contains `__`, so no two packages' libraries share a file name.
+ */
+export function libraryFiles(name: string, lib: string, target: string): LibraryFiles {
+  const file = `velt_c_${name.replaceAll("-", "_")}__${lib}`;
+  if (target.includes("windows")) {
+    return { shared: `shared/${file}.dll`, importLib: `shared/${file}.dll.lib`, staticLib: null };
+  }
+  const extension = target.includes("apple") ? "dylib" : "so";
+  return {
+    shared: `shared/lib${file}.${extension}`,
+    importLib: null,
+    staticLib: `static/lib${file}.a`,
+  };
+}
+
+/** Whether `a` and `b` name the same files. */
+export function sameFiles(a: LibraryFiles, b: LibraryFiles): bool {
+  return a.shared == b.shared && a.importLib == b.importLib && a.staticLib == b.staticLib;
+}
+
+/** The paths of `files`. */
+export function pathsOf(files: LibraryFiles): string[] {
+  const paths = [files.shared];
+  if (files.importLib != null) {
+    paths.push(files.importLib);
+  }
+  if (files.staticLib != null) {
+    paths.push(files.staticLib);
+  }
+  return paths;
+}
+
+/** The contents of `native.json`. */
+export class NativeMeta {
+  /** The package, its version and the target the libraries were built for. */
+  name: string;
+  version: string;
+  target: string;
+  /** The ABI the libraries need (`NATIVE_ABI`). */
+  abi: i64 = NATIVE_ABI;
+  /** A Rust crate's exports in the old ABI; always empty now, and kept for an older velt. */
+  exports: Map<string, string> = new Map();
+  /** The C libraries by the name the package's declarations give them. */
+  libraries: Map<string, LibraryFiles> = new Map();
+
+  constructor(name: string, version: string, target: string) {
+    this.name = name;
+    this.version = version;
+    this.target = target;
+  }
+
+  /** The metadata `text` is; `what` names its bundle in the error. */
+  static parse(text: string, what: string): NativeMeta throws VpmError {
+    let json: MetaJson;
+    try {
+      json = JSON.parse<MetaJson>(text);
+    } catch (e) {
+      throw new VpmError(`invalid ${META_FILE} in ${what}: ${(e as Error).message}`);
+    }
+    const meta = new NativeMeta(json.package, json.version, json.target);
+    meta.abi = json.abi as i64;
+    meta.exports = new Map(Object.entries(json.exports));
+    for (const [lib, files] of Object.entries(json.c ?? {})) {
+      meta.libraries.set(lib, {
+        shared: files.shared,
+        importLib: files.import_lib ?? null,
+        staticLib: files.static ?? null,
+      });
+    }
+    return meta;
+  }
+
+  /** The text of `native.json`. */
+  toJson(): string {
+    const fields = [
+      jsonField("package", jsonString(this.name)),
+      jsonField("version", jsonString(this.version)),
+      jsonField("target", jsonString(this.target)),
+      jsonField("abi", `${this.abi}`),
+      jsonField("exports", jsonStringMap(this.exports, 1)),
+    ];
+    if (this.libraries.size > 0) {
+      const names = sortedKeys(
+        new Map([...this.libraries.keys()].map((k: string): [string, string] => [k, ""])),
+      );
+      const libraries = names.map((lib: string): string => {
+        const files = this.libraries.get(lib);
+        return jsonField(lib, files == null ? "{}" : libraryJson(files));
+      });
+      fields.push(jsonField("c", jsonObject(libraries, 1)));
+    }
+    return `${jsonObject(fields, 0)}\n`;
+  }
+}
+
+function libraryJson(files: LibraryFiles): string {
+  const fields = [jsonField("shared", jsonString(files.shared))];
+  if (files.importLib != null) {
+    fields.push(jsonField("import_lib", jsonString(files.importLib)));
+  }
+  if (files.staticLib != null) {
+    fields.push(jsonField("static", jsonString(files.staticLib)));
+  }
+  return jsonObject(fields, 2);
+}

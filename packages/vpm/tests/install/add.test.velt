@@ -1,0 +1,129 @@
+// `velt add`: what it writes into the manifest, and that a failure leaves the manifest as it was.
+
+import { Dependency } from "registry-core";
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { existsSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import {
+  addDependency,
+  addUrl,
+  describeDependency,
+  latestVersion,
+  Format,
+} from "../../src/install/add";
+import { NO_FIELDS } from "../../src/manifest/dependencies";
+import { manifestAt } from "../../src/manifest/manifest_at";
+import { yank } from "../../src/registry/client";
+import { VpmError } from "../../src/vpm_error";
+import { TarBuilder } from "../extract/_archives";
+import { fails, manifest, plainEnv } from "../registry/_packages";
+import { FileServer } from "../url/_files";
+import { PLAIN, World } from "./_world";
+
+const version = (text: string): Dependency => ({ ...NO_FIELDS, simple: text });
+const noFormat: Format = (path: string): void => {};
+
+describe("velt add", () => {
+  it("writes the dependency, formats the manifest and installs", async () => {
+    const w = new World();
+    await w.publish("lib", "1.2.0");
+    w.depends("");
+    const formatted: string[] = [];
+    const installed = await addDependency(w.app, "lib", version("1.2"), w.loc, PLAIN, (path) => {
+      formatted.push(path);
+    });
+    expect(formatted).toEqual([join(w.app, "package.velt")]);
+    expect(manifestAt(w.app).dependencies.get("lib")?.simple).toBe("1.2");
+    expect(installed.lockfile.get("lib")?.version).toBe("1.2.0");
+  });
+
+  it("leaves the manifest as it was when the install or the formatting fails", async () => {
+    const w = new World();
+    await w.publish("lib", "1.2.0");
+    w.depends("");
+    const before = readFileSync(join(w.app, "package.velt"));
+    const same = (): void => {
+      expect(readFileSync(join(w.app, "package.velt"))).toBe(before);
+      expect(existsSync(join(w.app, "velt.lock.json"))).toBe(false);
+    };
+    const add = (req: string, format: Format): Promise<string> => fails(
+      async () => await addDependency(w.app, "lib", version(req), w.loc, PLAIN, format),
+    );
+    expect(await add("^9", noFormat)).toContain("no version of `lib`");
+    same();
+    const broken: Format = (path: string): void => {
+      throw new VpmError("not formatted");
+    };
+    expect(await add("1", broken)).toBe("not formatted");
+    same();
+  });
+
+  it("picks the newest version that isn't yanked, stable before pre-releases", async () => {
+    const w = new World();
+    for (const v of ["1.0.0", "1.1.0", "2.0.0-rc.1"]) {
+      await w.publish("lib", v);
+    }
+    expect(await latestVersion(w.loc, "lib")).toBe("1.1.0");
+    await yank(w.loc, "lib", "1.1.0", true);
+    expect(await latestVersion(w.loc, "lib")).toBe("1.0.0");
+    await yank(w.loc, "lib", "1.0.0", true);
+    expect(await latestVersion(w.loc, "lib")).toBe("2.0.0-rc.1");
+    await yank(w.loc, "lib", "2.0.0-rc.1", true);
+    expect(await fails(() => latestVersion(w.loc, "lib"))).toBe(
+      "every version of package `lib` is yanked",
+    );
+    expect(await fails(() => latestVersion(w.loc, "none"))).toBe(
+      `package \`none\` is not in the registry \`${w.loc.registry}\``,
+    );
+  });
+
+  it("pins the package of an archive, downloading it once", async () => {
+    plainEnv();
+    const w = new World();
+    const s = await FileServer.start();
+    const vue = new TarBuilder()
+      .file("vue-3/packages/vue/package.velt", manifest("vue", "3.6.0"))
+      .file("vue-3/packages/vue/src/lib.velt", "\n")
+      .gz();
+    const url = s.put("/vue.tar.gz", { body: vue });
+    w.depends("");
+    const names: string[] = [];
+    const add = (path: string | null): Promise<string> => fails(async () => {
+      const added = await addUrl(w.app, url, path, w.loc, PLAIN, noFormat);
+      names.push(`${added.name} ${added.spec.strip}`);
+    });
+    expect(await add(null)).toContain("name the package's directory with `--path`");
+    expect(manifestAt(w.app).dependencies.size).toBe(0);
+    const before = s.paths.length;
+    expect(await add("packages/vue")).toBe("");
+    expect(names).toEqual(["vue 1"]);
+    expect(s.paths.length).toBe(before + 1);
+    const dep = manifestAt(w.app).dependencies.get("vue") ?? NO_FIELDS;
+    expect(dep.url).toBe(url);
+    expect(dep.sha256).toBe(hexEncode(sha256(vue)));
+    expect(dep.strip).toBe(1);
+    expect(dep.path).toBe("packages/vue");
+    // Adding it again changes nothing; another package of that name is never replaced.
+    expect(await add("packages/vue")).toBe("");
+    for (const [entry, shown] of [
+      [`"^3"`, "version ^3"],
+      [`{ path: "../vue" }`, "path ../vue"],
+      [`{ git: "https://example.com/vue" }`, "git https://example.com/vue"],
+    ]) {
+      w.depends(`vue: ${entry}`);
+      const text = readFileSync(join(w.app, "package.velt"));
+      const error = await add("packages/vue");
+      expect(error).toContain(`package.velt already has a dependency \`vue\` (${shown}`);
+      expect(error).toContain(`with sha256 ${dep.sha256 ?? ""}: remove that entry first`);
+      expect(readFileSync(join(w.app, "package.velt"))).toBe(text);
+    }
+    s.close();
+  });
+
+  it("names what an entry asks for", () => {
+    expect(describeDependency(version("workspace"))).toBe("version workspace");
+    expect(describeDependency(NO_FIELDS)).toBe("no source");
+  });
+});

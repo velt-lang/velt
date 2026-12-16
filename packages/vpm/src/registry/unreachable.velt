@@ -1,0 +1,9 @@
+// vpm (internal): the error of a registry that gave no answer at all.
+
+import { VpmError } from "../vpm_error";
+
+/**
+ * No answer came: the network is down, the name doesn't resolve, or the connection or TLS failed. A
+ * registry that answers with an error, or with something that can't be read, is not this.
+ */
+export class Unreachable extends VpmError {}

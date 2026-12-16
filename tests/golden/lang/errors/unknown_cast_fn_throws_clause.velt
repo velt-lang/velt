@@ -1,0 +1,19 @@
+// A value held as `unknown` converted to a function type whose `throws` names only other
+// errors: the function it holds may throw anything when called, which the type can't hold,
+// so the conversion is refused (a type written without `throws` takes it:
+// lang/unknown_cast_fn_throws).
+class LookupError extends Error {}
+
+type Strict = (key: string) => number throws TypeError;
+
+const lookup = (key: string): unknown => {
+  if (key === "one") return 1;
+  throw new LookupError(`no ${key}`);
+};
+
+const f = lookup as unknown as Strict;
+try {
+  console.log(f("two"));
+} catch (e) {
+  console.log((e as Error).message);
+}

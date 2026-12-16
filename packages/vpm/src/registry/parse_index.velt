@@ -1,0 +1,51 @@
+// vpm (internal): the text of a package's index, from a registry's directory or its server.
+
+import { IndexEntry, PackageIndex, Version } from "registry-core";
+import { VpmError } from "../vpm_error";
+
+// What the JSON holds. Unknown fields are ignored, so a registry may add some.
+type EntryJson = {
+  version: string;
+  checksum: string;
+  description?: string;
+  keywords?: string[];
+  dependencies?: Record<string, string>;
+  native_abi?: u32;
+  native?: Record<string, string>;
+  yanked?: bool;
+  readme?: string;
+};
+type IndexJson = { versions?: EntryJson[] };
+
+function mapOf(record: Record<string, string> | undefined): Map<string, string> {
+  return new Map(Object.entries(record ?? {}));
+}
+
+/**
+ * The index of package `name`; `what` is where the text came from, for the error. Entries whose
+ * version isn't one are left out.
+ */
+export function parseIndex(text: string, name: string, what: string): PackageIndex throws VpmError {
+  let json: IndexJson;
+  try {
+    json = JSON.parse<IndexJson>(text);
+  } catch (e) {
+    throw new VpmError(`invalid registry index \`${what}\`: ${(e as Error).message}`);
+  }
+  const index = new PackageIndex(name);
+  for (const v of json.versions ?? []) {
+    if (!Version.isValid(v.version)) {
+      continue;
+    }
+    const entry = new IndexEntry(v.version, v.checksum);
+    entry.description = v.description ?? null;
+    entry.keywords = v.keywords ?? [];
+    entry.dependencies = mapOf(v.dependencies);
+    entry.nativeAbi = v.native_abi == null ? null : (v.native_abi as i64);
+    entry.native = mapOf(v.native);
+    entry.yanked = v.yanked ?? false;
+    entry.readme = v.readme ?? null;
+    index.versions.push(entry);
+  }
+  return index;
+}

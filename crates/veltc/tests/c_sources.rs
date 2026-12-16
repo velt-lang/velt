@@ -13,6 +13,7 @@ mod no_window;
 #[allow(dead_code)]
 mod reload_support;
 mod test_dir;
+mod velt_cli;
 mod zig_env;
 
 const HEADER: &str = "#include <stddef.h>\n\nint tiny_answer(void);\nsize_t tiny_len(const char *s);\ndouble tiny_root(double x);\nconst char *tiny_built(void);\n";
@@ -74,7 +75,7 @@ fn project(dir: &Path) -> PathBuf {
 }
 
 fn velt(dir: &Path, home: &Path, envs: &[(&str, &str)], args: &[&str]) -> Output {
-    let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    let mut c = velt_cli::command();
     c.args(args)
         .current_dir(dir)
         .env("NO_COLOR", "1")

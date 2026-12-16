@@ -1,0 +1,92 @@
+// vpm: what the users of a version are told from the index of releases (that it is yanked, an advisory),
+// from the copy of the newest index fetched.
+
+import { Version } from "registry-core";
+import { readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { Published, ReleaseIndex } from "./release_index";
+import { Root } from "./root";
+
+/** The copy in the root of the newest index fetched, which was checked then. */
+export const INDEX_CACHE: string = "index-cache.json";
+
+/** The longest text of the index that is shown, in characters. */
+export const DISPLAY_TEXT_MAX: i64 = 200;
+
+/** The index last fetched into `root`, or null. */
+export function cachedIndex(root: Root): ReleaseIndex | null {
+  try {
+    return ReleaseIndex.parse(readFileSync(join(root.dir, INDEX_CACHE)));
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * What users of `version` should know, from `index`: it is yanked, or has an advisory; with the newest
+ * release of its minor that is neither, when there is one. Null for nothing.
+ */
+export function noticeFor(index: ReleaseIndex, version: Version): string | null {
+  for (const entry of index.releases) {
+    if (entry.version.compare(version) == 0) {
+      const problem = problemOf(entry);
+      const fixed = problem == null ? null : fixedBy(index, version);
+      return problem == null || fixed == null
+        ? problem
+        : `${problem}; velt ${fixed} doesn't have it (\`velt update\` in a package pinned to it, or ` +
+          `\`velt toolchain install ${fixed}\`)`;
+    }
+  }
+  return null;
+}
+
+function problemOf(entry: Published): string | null {
+  const { yanked, advisory } = entry;
+  const security = entry.security ? " has a security problem" : "";
+  const what = `velt ${entry.version}${security}`;
+  if (yanked != null) {
+    const also = advisory == null ? "" : `; ${displayText(advisory)}`;
+    return `${what}${entry.security ? " and" : ""} is yanked: ${displayText(yanked)}${also}`;
+  }
+  return advisory == null ? null : `${what}: ${displayText(advisory)}`;
+}
+
+/** The newest release of `version`'s minor after it without a problem, or null. */
+function fixedBy(index: ReleaseIndex, version: Version): Version | null {
+  let best: Version | null = null;
+  for (const r of index.releases) {
+    const v = r.version;
+    if (
+      v.major == version.major &&
+      v.minor == version.minor &&
+      v.compare(version) > 0 &&
+      !v.isPrerelease() &&
+      r.yanked == null &&
+      r.advisory == null
+    ) {
+      best = v;
+    }
+  }
+  return best;
+}
+
+/**
+ * Text from the index made safe to print: signed, but still not trusted with the terminal. Control
+ * characters (escape sequences) and characters that change the direction of text become `?`, line breaks
+ * and tabs a space, and it is cut at `DISPLAY_TEXT_MAX` characters.
+ */
+export function displayText(text: string): string {
+  let out = "";
+  let count: i64 = 0;
+  for (const c of text.trim()) {
+    if (count == DISPLAY_TEXT_MAX) {
+      return `${out}…`;
+    }
+    count++;
+    const code = c.codePointAt(0) ?? 0;
+    const control = code < 0x20 || (code >= 0x7f && code <= 0x9f);
+    const direction = (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+    out += c == "\n" || c == "\r" || c == "\t" ? " " : control || direction ? "?" : c;
+  }
+  return out;
+}

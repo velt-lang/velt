@@ -1,5 +1,6 @@
-// A cast in generic code built by copy (#4947), in a program that keys a `Map` by objects of the
-// target type, by identity. Refused where the cast is written; Node prints `1 1`.
+// A cast in generic code to an intersection with an optional member the value lacks (#4947), in
+// a program that keys a `Map` by the result and looks it up by the value: the result is a view
+// of the value (#4984), the same key as in Node.
 function both<A extends object, B extends object>(a: A, b: B): A & B {
   return a as A & B;
 }
@@ -8,4 +9,4 @@ const o = { n: 1 };
 const r = both(o, {} as { tag?: string });
 const m = new Map<typeof r, number>();
 m.set(r, 1);
-console.log(m.get(r), r.n);
+console.log(m.get(r), m.get(o as unknown as typeof r), r.n);

@@ -1,0 +1,87 @@
+// vpm: the release keys a toolchain root trusts: the built-in ones (or `$VELT_INSTALL_PUBLIC_KEY`'s)
+// without those revoked there.
+
+import { readFileSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { join } from "velt/path";
+import { VpmError } from "../vpm_error";
+import { Root } from "./root";
+import { writeRootFile } from "./root_file";
+import { keyOf, parseKeys, PUBLIC_KEY_VAR, RELEASE_PUBLIC_KEYS } from "./signature";
+
+/**
+ * The file in the root listing revoked release keys (hex, one per line). It only grows: an index that
+ * names a key as revoked adds it (index_trust.velt), and none removes one.
+ */
+const REVOKED_KEYS = "revoked-keys";
+
+/** The series of the built-in keys. */
+export const OFFICIAL_SERIES: string = "official";
+
+/** The keys a root trusts, and the series of the index they sign. */
+export struct Trust {
+  /** Every key named, in order: the signing key, then the backup (for the built-in keys). */
+  all: string[];
+  /** Those not revoked: what signatures are checked with. */
+  keys: string[];
+  /**
+   * The name the newest index seen is kept under in `<root>/index-seen/`: `official` for the built-in
+   * keys, whichever of them signs (so it survives a rotation), else the first key (another build's
+   * releases).
+   */
+  series: string;
+}
+
+/** What `root` trusts; null for no root to read (a toolchain run from a checkout). */
+export function trustOf(root: Root | null): Trust throws VpmError {
+  const own = (process.env[PUBLIC_KEY_VAR] ?? "").trim();
+  if (own == "") {
+    return trustIn(RELEASE_PUBLIC_KEYS, OFFICIAL_SERIES, root);
+  }
+  const keys = parseKeys(own, `$${PUBLIC_KEY_VAR}`);
+  return trustIn(keys, keys[0], root);
+}
+
+/** The trust in the keys `all`, without those revoked in `root`. */
+export function trustIn(all: string[], series: string, root: Root | null): Trust throws VpmError {
+  const revoked = root == null ? [] : revokedKeys(root);
+  const keys = all.filter((key: string): bool => !revoked.includes(key));
+  if (keys.length == 0) {
+    throw new VpmError(
+      "every release key this velt trusts has been revoked: install the velt launcher again " +
+        "(get-velt), which brings the current keys",
+    );
+  }
+  return { all, keys, series };
+}
+
+/** The keys revoked in `root`. Throws when the list is there but can't be read: it may name one. */
+export function revokedKeys(root: Root): string[] throws VpmError {
+  const path = join(root.dir, REVOKED_KEYS);
+  let text = "";
+  try {
+    text = readFileSync(path);
+  } catch (e) {
+    if (e instanceof IoError && e.code == "ENOENT") {
+      return [];
+    }
+    throw new VpmError(`cannot read ${path}: ${(e as Error).message}`);
+  }
+  const keys: string[] = [];
+  for (const line of text.split("\n")) {
+    const key = keyOf(line.trim());
+    if (key != null) {
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+
+/** Adds `key` to the revoked keys of `root`, once. */
+export function recordRevoked(root: Root, key: string): void throws VpmError {
+  const revoked = revokedKeys(root);
+  if (!revoked.includes(key)) {
+    const text = [...revoked, key].map((k: string): string => `${k}\n`).join("");
+    writeRootFile(join(root.dir, REVOKED_KEYS), text);
+  }
+}

@@ -517,7 +517,9 @@ impl FnCx<'_, '_> {
             return self.weak_global_read(d, ty, span);
         }
         // A constant whose value is taken over is the one object Node evaluates once.
-        let taken = want == Want::Move && !self.cx.is_copy(ty) && ty != self.cx.ty.str_;
+        // A tuple is one too, though a tuple of primitives is Copy (#5033).
+        let tuple = matches!(self.cx.ty.kind(ty), TyKind::Tuple(_));
+        let taken = want == Want::Move && (!self.cx.is_copy(ty) || tuple) && ty != self.cx.ty.str_;
         let shared_fn = taken && crate::body::pure_init::shares_on_move(self.cx, d);
         if mutable || (taken && !shared_fn && crate::kept_consts::keep(self.cx, d)) {
             let read = self.mk(H::Global(d), ty, span);

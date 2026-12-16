@@ -32,6 +32,10 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(ty) else {
             return None;
         };
+        // A union of tuples (a `[X, ...A]` at a union `A`, tuple_rest_union.rs) has no fields.
+        if self.is_union(ty) {
+            return None;
+        }
         if !self.adt_def(d).fields.get(index as usize)?.weak {
             return None;
         }

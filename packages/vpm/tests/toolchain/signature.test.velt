@@ -1,0 +1,167 @@
+// Release signatures and the keys they are checked with.
+
+import { hexDecode, hexEncode, utf8Encode } from "velt/encoding";
+import { mkdirSync } from "velt/fs";
+import { join } from "velt/path";
+import { setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { Root } from "../../src/toolchain/root";
+import {
+  BACKUP_KEY_PROOF,
+  BACKUP_KEY_PROOF_MESSAGE,
+  decodeHex,
+  parseKeys,
+  RELEASE_PUBLIC_KEYS,
+  signerOf,
+} from "../../src/toolchain/signature";
+import { recordRevoked, revokedKeys, trustIn, trustOf } from "../../src/toolchain/trust";
+import { Signer } from "./_ed25519";
+import { failure, names, put, temp } from "./_world";
+
+const SUMS = utf8Encode("abc  velt-0.1.0-x.tar.gz\n");
+
+/** What checking `signature` of `data` with `keys` says: the signer's index, or the error. */
+function checked(data: u8[], signature: u8[], keys: string[]): string {
+  try {
+    return `${signerOf(data, signature, keys)}`;
+  } catch (e) {
+    return e.message;
+  }
+}
+
+describe("the tests' signer", () => {
+  it("signs as RFC 8032 does", () => {
+    const signer = new Signer(
+      hexDecode("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"),
+    );
+    expect(signer.key).toBe("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c");
+    expect(hexEncode(signer.sign([0x72]))).toBe(
+      "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da" +
+        "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+    );
+  });
+});
+
+describe("a signature", () => {
+  it("passes raw and in hex, for its data only", () => {
+    const signer = new Signer();
+    const signature = signer.sign(SUMS);
+    expect(checked(SUMS, signature, [signer.key])).toBe("0");
+    expect(checked(SUMS, utf8Encode(`${hexEncode(signature)}\n`), [signer.key])).toBe("0");
+    const refused = "the signature does not match the release key";
+    const other = utf8Encode("abc  velt-0.1.0-y.tar.gz\n");
+    expect(checked(other, signature, [signer.key])).toBe(refused);
+    expect(checked(SUMS, new Signer().sign(SUMS), [signer.key])).toBe(refused);
+    expect(checked(SUMS, utf8Encode("zz"), [signer.key])).toBe(refused);
+    expect(checked(SUMS, [], [signer.key])).toBe(refused);
+    expect(checked(SUMS, signature.slice(0, 63), [signer.key])).toBe(refused);
+    expect(checked(SUMS, signature, [])).toBe(refused);
+  });
+
+  it("by any trusted key passes, and says which", () => {
+    const signing = new Signer();
+    const backup = new Signer();
+    const keys = parseKeys(`${signing.key}, ${backup.key}`, "test");
+    expect(keys.length).toBe(2);
+    expect(checked(SUMS, signing.sign(SUMS), keys)).toBe("0");
+    expect(checked(SUMS, backup.sign(SUMS), keys)).toBe("1");
+    expect(checked(SUMS, new Signer().sign(SUMS), keys)).toContain("does not match");
+  });
+});
+
+describe("the keys", () => {
+  const key = "ab".repeat(32);
+
+  it("are read from a list", () => {
+    expect(parseKeys(`  ${key.toUpperCase()} `, "x")).toEqual([key]);
+    expect(parseKeys(`${key}\n${key},${key}`, "x").length).toBe(3);
+    expect(
+      failure((): void => {
+        parseKeys(`${key},abc`, "$X");
+      }),
+    ).toBe("$X: `abc` is not an Ed25519 public key (64 hex digits)");
+    expect(
+      failure((): void => {
+        parseKeys(" , ", "x");
+      }),
+    ).toContain("names no key");
+    expect(
+      failure((): void => {
+        parseKeys(`+f${"f".repeat(62)}`, "x");
+      }),
+    ).toContain("is not an Ed25519 public key");
+  });
+
+  it("built in are two", () => {
+    expect(RELEASE_PUBLIC_KEYS.length).toBe(2);
+    expect(parseKeys(RELEASE_PUBLIC_KEYS.join(","), "built in")).toEqual(RELEASE_PUBLIC_KEYS);
+    expect(RELEASE_PUBLIC_KEYS[0]).not.toBe(RELEASE_PUBLIC_KEYS[1]);
+    expect(checked(SUMS, new Signer().sign(SUMS), RELEASE_PUBLIC_KEYS)).toContain("does not match");
+  });
+
+  it("have a backup whose private half signed a proof", () => {
+    const message = utf8Encode(`${BACKUP_KEY_PROOF_MESSAGE}${RELEASE_PUBLIC_KEYS[1]}`);
+    const proof = utf8Encode(BACKUP_KEY_PROOF);
+    expect(checked(message, proof, RELEASE_PUBLIC_KEYS)).toBe("1");
+    expect(checked(utf8Encode("another message"), proof, RELEASE_PUBLIC_KEYS)).toContain(
+      "does not match",
+    );
+  });
+
+  it("are hex and nothing else", () => {
+    expect(decodeHex("00ff10")).toEqual([0, 255, 16]);
+    expect(decodeHex("00FF10")).toEqual([0, 255, 16]);
+    for (const bad of ["0", "zz", "é0", "+f+f", "-f", "0x", " 00"]) {
+      expect(decodeHex(bad)).toBeNull();
+    }
+  });
+});
+
+describe("a root's trust", () => {
+  const [first, second] = ["11".repeat(32), "22".repeat(32)];
+
+  it("is in the built-in keys, or the environment's", () => {
+    const own = trustOf(null);
+    expect(own.keys).toEqual(RELEASE_PUBLIC_KEYS);
+    expect(own.series).toBe("official");
+    setEnv("VELT_INSTALL_PUBLIC_KEY", `${first},${second}`);
+    const theirs = trustOf(null);
+    setEnv("VELT_INSTALL_PUBLIC_KEY", "  ");
+    expect(theirs.keys).toEqual([first, second]);
+    expect(theirs.series).toBe(first);
+    expect(trustOf(null).keys).toEqual(RELEASE_PUBLIC_KEYS);
+  });
+
+  it("leaves out the keys revoked there, each recorded once", () => {
+    const root = new Root(join(temp(), "root"));
+    expect(revokedKeys(root).length).toBe(0);
+    recordRevoked(root, first);
+    recordRevoked(root, first);
+    expect(revokedKeys(root)).toEqual([first]);
+    const trust = trustIn([first, second], "official", root);
+    expect(trust.keys).toEqual([second]);
+    expect(trust.all).toEqual([first, second]);
+    recordRevoked(root, second);
+    expect(revokedKeys(root)).toEqual([first, second]);
+    expect(
+      failure((): void => {
+        trustIn([first, second], "official", root);
+      }),
+    ).toContain("every release key this velt trusts has been revoked");
+    expect(names(root.dir)).toEqual(["revoked-keys"]);
+  });
+
+  it("reads the list in any case, and not at all when it can't", () => {
+    const root = new Root(temp());
+    put(root.dir, "revoked-keys", `${"AB".repeat(32)}\r\nnot a key\n`);
+    expect(revokedKeys(root)).toEqual(["ab".repeat(32)]);
+    // A list that is there but can't be read may revoke any key.
+    const broken = new Root(temp());
+    mkdirSync(join(broken.dir, "revoked-keys"));
+    expect(
+      failure((): void => {
+        trustIn([first], "official", broken);
+      }),
+    ).toContain("cannot read");
+  });
+});

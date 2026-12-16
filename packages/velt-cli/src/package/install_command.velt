@@ -1,0 +1,217 @@
+// velt-cli: `velt install`, `velt update` and `velt add`.
+
+import { ArgReader } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+import { line, status } from "../terminal/style";
+import { compilerPath, toolchainInfo } from "../toolchain/compiler";
+import { execSync } from "velt/process/child";
+import {
+  addDependency,
+  addUrl,
+  Dependency,
+  findPackageRoot,
+  findWorkspaceRoot,
+  install,
+  Installed,
+  InstallOptions,
+  installWorkspace,
+  latestVersion,
+  Locations,
+  NO_FIELDS,
+  VpmError,
+  Workspace,
+  writeRecord,
+} from "vpm";
+import {
+  currentDirectory,
+  currentPackage,
+  currentRegistry,
+  registryOf,
+  warnUnusedRegistry,
+} from "./current";
+import { sayNative, sayWarnings } from "./report";
+
+/** `velt install [--locked]`. */
+export function parseInstall(args: string[]): bool throws UsageError {
+  const read = new ArgReader("install", args);
+  let locked = false;
+  while (read.next()) {
+    if (read.flag != "--locked") {
+      throw read.unexpected();
+    }
+    read.plain();
+    locked = true;
+  }
+  return locked;
+}
+
+/** What `velt add` adds: a package by its name, or the archive at a URL. */
+export type AddArgs =
+  | { kind: "name"; name: string; version: string | null; path: string | null }
+  | { kind: "url"; url: string; path: string | null };
+
+export function parseAdd(args: string[]): AddArgs throws UsageError {
+  const read = new ArgReader("add", args);
+  let spec: string | null = null;
+  let path: string | null = null;
+  while (read.next()) {
+    if (read.flag == "--path") {
+      path = read.value();
+    } else if (read.flag == "" && spec == null) {
+      spec = read.text;
+    } else {
+      throw read.unexpected();
+    }
+  }
+  if (spec == null) {
+    throw new UsageError(
+      "missing package (e.g. `velt add json@1.2` or `velt add util --path ../util`)",
+    );
+  }
+  // A URL may hold an `@`. Any scheme makes it one, so that `ftp://` gets a URL's error.
+  const scheme = schemeOf(spec);
+  if (scheme != null) {
+    const lower = scheme.toLowerCase();
+    if (lower != "https" && lower != "http") {
+      throw new UsageError(
+        `\`velt add\` takes the https URL of a release archive, not a \`${scheme}://\` one (a git repository is a \`git\` dependency in package.velt)`,
+      );
+    }
+    return { kind: "url", url: spec, path };
+  }
+  // A scoped name starts with an `@` of its own.
+  const at = spec.indexOf("@", 1);
+  if (at < 0) {
+    return { kind: "name", name: spec, version: null, path };
+  }
+  const version = spec.slice((at as i64) + 1);
+  if (version == "") {
+    throw new UsageError(`missing version requirement after \`@\` in \`${spec}\``);
+  }
+  return { kind: "name", name: spec.slice(0, at as i64), version, path };
+}
+
+/** The scheme of a text that starts as a URL does (`scheme://`), or null. */
+function schemeOf(spec: string): string | null {
+  const end = spec.indexOf("://");
+  if (end <= 0) {
+    return null;
+  }
+  const scheme = spec.slice(0, end as i64);
+  let first = true;
+  for (const c of scheme) {
+    const letter = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+    if (!letter && (first || !((c >= "0" && c <= "9") || "+-.".includes(c)))) {
+      return null;
+    }
+    first = false;
+  }
+  return scheme;
+}
+
+/** The options of an install on this machine. */
+function options(locked: bool, update: bool): InstallOptions throws VpmError {
+  const info = toolchainInfo();
+  return { locked, update, target: info.host, toolchain: info.version };
+}
+
+/**
+ * Installs the package around the current directory, or the whole workspace where no package is
+ * nearer (its root, or between it and its members).
+ */
+export async function installCommand(locked: bool, update: bool): Promise<void> throws VpmError {
+  warnUnusedRegistry(currentRegistry());
+  const how = options(locked, update);
+  const loc = Locations.fromEnv();
+  const workspace = workspaceWithoutPackage();
+  let installed: Installed;
+  if (workspace != null) {
+    installed = await installWorkspace(workspace, null, loc, how);
+  } else {
+    const root = currentPackage();
+    installed = await install(root, loc, how);
+    writeRecord(root, installed, loc, how);
+  }
+  sayWarnings(installed);
+  for (const note of installed.notes) {
+    line(`note: ${note}`);
+  }
+  const count = installed.lockfile.packages.length;
+  const lock = installed.lockChanged ? "updated velt.lock.json" : "velt.lock.json unchanged";
+  status("Installed", `${count} package${count == 1 ? "" : "s"} (${lock})`);
+  sayNative(installed, how.target);
+}
+
+function workspaceWithoutPackage(): Workspace | null throws VpmError {
+  const dir = currentDirectory();
+  const root = findWorkspaceRoot(dir);
+  if (root == null) {
+    return null;
+  }
+  const pkg = findPackageRoot(dir);
+  if (pkg != null && (pkg == root || pkg.startsWith(`${root}/`))) {
+    return null;
+  }
+  return Workspace.load(root);
+}
+
+/** Adds a dependency to the current package and installs it. */
+export async function addCommand(args: AddArgs): Promise<void> throws VpmError {
+  const root = currentPackage();
+  const loc = registryOf(root);
+  const how = options(false, false);
+  if (args.kind == "url") {
+    await addArchive(root, args.url, args.path, loc, how);
+    return;
+  }
+  const { name, path } = args;
+  const version = args.version ?? (path == null ? await latestVersion(loc, name) : null);
+  const dep: Dependency =
+    path == null ? { ...NO_FIELDS, simple: version } : { ...NO_FIELDS, version, path };
+  const installed = await addDependency(root, name, dep, loc, how, format);
+  sayWarnings(installed);
+  const what =
+    version == null ? `path ${path}` : path == null ? version : `${version} (path ${path})`;
+  status("Adding", `\`${name}\` ${what}`);
+  sayNative(installed, how.target);
+}
+
+/** Adds the package in the archive at `url`. */
+async function addArchive(
+  root: string,
+  url: string,
+  path: string | null,
+  loc: Locations,
+  how: InstallOptions,
+): Promise<void> throws VpmError {
+  const { name, spec, installed } = await addUrl(root, url, path, loc, how, format);
+  sayWarnings(installed);
+  status("Adding", `\`${name}\` from ${spec.url}`);
+  const strip = spec.strip == 0 ? "" : `, strip ${spec.strip}`;
+  const at = spec.subdir == null ? "" : `, path ${spec.subdir}`;
+  status("Pinned", `sha256 ${spec.sha256}${strip}${at}`);
+  status(
+    "Note",
+    "the sha256 was computed from this download; nothing checked it against the publisher. " +
+      "Pin a project's real release asset (a forge's generated archive of a tag can change " +
+      "bytes), or use `git` with a commit for source.",
+  );
+  sayNative(installed, how.target);
+}
+
+/** Lays out a manifest that was edited. */
+function format(path: string): void throws VpmError {
+  const compiler = compilerPath();
+  let ok = false;
+  let stderr = "";
+  try {
+    const ran = execSync(compiler, ["fmt", path]);
+    ok = ran.ok;
+    stderr = ran.stderr;
+  } catch (e) {
+    throw new VpmError(`cannot run \`${compiler}\`: ${(e as Error).message}`);
+  }
+  if (!ok) {
+    throw new VpmError(`cannot format ${path}: ${stderr.trim()}`);
+  }
+}

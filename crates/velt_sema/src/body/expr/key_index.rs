@@ -133,6 +133,7 @@ impl FnCx<'_, '_> {
             checkable: false,
             view: false,
             iface: None,
+            holder: None,
         };
         self.cx.object_copies.writes.push(write);
         let t = obj.ty;

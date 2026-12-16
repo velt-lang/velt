@@ -185,14 +185,18 @@ fn modification_on_any_path_counts() {
 
 #[test]
 fn callbacks_that_modify_their_argument() {
-    let r = err_src(
+    // A callback that changes its argument, an element of the receiver, and reads the receiver
+    // through a capture shares the receiver, as `const g = grid;` read in the callback does
+    // (#379); one that changes the receiver itself is refused.
+    ok_src(
         "function main() { const grid: i64[][] = [[1]];
            grid.forEach((row) => { row.push(grid.length as i64); }); }",
     );
-    assert!(
-        r.contains("cannot use `grid` here: this call may modify it through another argument"),
-        "{r}"
+    let r = err_src(
+        "function main() { const grid: i64[][] = [[1]];
+           grid.forEach((row) => { grid.push([row.length as i64]); }); }",
     );
+    assert!(r.contains("cannot use `grid` here"), "{r}");
     // A callback that only reads its argument may see the receiver.
     ok_src(
         "function main() { const grid: i64[][] = [[1]];
@@ -247,14 +251,17 @@ fn function_values_may_write_what_they_receive() {
     let apply = func(&p, "apply");
     assert_eq!(apply.params[0].mode, PassMode::Borrow);
     assert!(apply.body.locals[0].mutable);
-    let r = err_src(
+    // A callback reading what it changes through its argument shares it, as a `const` bound to
+    // `ys` first and read in the callback does (#379); one that assigns `ys` is refused.
+    ok_src(
         "function apply(xs: i64[], f: (v: i64[]) => void): void { f(xs); }
          function main() { const ys: i64[] = []; apply(ys, (v) => { v.push(ys.length as i64); }); }",
     );
-    assert!(
-        r.contains("cannot use `ys` here: this call may modify it through another argument"),
-        "{r}"
+    let r = err_src(
+        "function apply(xs: i64[], f: (v: i64[]) => void): void { f(xs); }
+         function main() { let ys: i64[] = []; apply(ys, (v) => { v.push(1); ys = []; }); }",
     );
+    assert!(r.contains("`ys`"), "{r}");
 }
 
 #[test]

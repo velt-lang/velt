@@ -1,0 +1,144 @@
+// velt-launcher: `velt toolchain …`, the launcher's own command, the same whichever version a package pins:
+// reading its arguments.
+
+import { fromHost, VpmError } from "vpm";
+import { Context } from "../context";
+import { ownVersion } from "../own_version";
+import { HELP } from "./help";
+import { installCommand, installFromCommand } from "./install_command";
+import { link, setDefault, showDefault, unlink, which } from "./choose";
+import { list, listAvailable } from "./list";
+import { prune, remove } from "./remove";
+import { selfUpdate } from "./self_update";
+
+const INSTALL_FROM = "usage: velt toolchain install --from <file> [--unverified] [--default]";
+
+/** The options each command has. */
+function optionsOf(command: string): string[] {
+  switch (command) {
+    case "list":
+      return ["--available"];
+    case "install":
+      return ["--default", "--from", "--unverified"];
+    case "remove":
+      return ["--force"];
+    case "prune":
+      return ["--dry-run"];
+    default:
+      return [];
+  }
+}
+
+/** Throws `usage` unless there are `n` values. */
+function expects(values: string[], n: usize, usage: string): void throws VpmError {
+  if (values.length != n) {
+    throw new VpmError(`usage: velt toolchain ${usage}`);
+  }
+}
+
+/** Runs `velt toolchain <args>`. */
+export async function toolchainCommand(
+  ctx: Context,
+  args: string[],
+): Promise<void> throws VpmError {
+  if (args.length == 0) {
+    console.log(HELP);
+    return;
+  }
+  const command = args[0];
+  const rest = args.slice(1);
+  if (command == "--version" || command == "-V") {
+    // The installers compare it with the launcher they would install.
+    console.log(`velt-launcher ${ownVersion()}`);
+    return;
+  }
+  const known = optionsOf(command);
+  for (const arg of rest) {
+    if (arg.startsWith("-") && !known.includes(arg)) {
+      if (arg == "-h" || arg == "--help") {
+        console.log(HELP);
+        return;
+      }
+      throw new VpmError(`unknown option \`${arg}\` for \`velt toolchain ${command}\``);
+    }
+  }
+  const values = rest.filter((a: string): bool => !a.startsWith("-"));
+  switch (command) {
+    case "list":
+      expects(values, 0, "list [--available]");
+      if (rest.includes("--available")) {
+        await listAvailable(ctx);
+      } else {
+        list(ctx);
+      }
+      return;
+    case "install":
+      await runInstall(ctx, rest, values);
+      return;
+    case "remove":
+      expects(values, 1, "remove <toolchain> [--force]");
+      remove(ctx, values[0], rest.includes("--force"));
+      return;
+    case "self-update":
+      expects(values, 0, "self-update");
+      await selfUpdate(ctx);
+      return;
+    case "prune":
+      expects(values, 0, "prune [--dry-run]");
+      prune(ctx, rest.includes("--dry-run"));
+      return;
+    case "default":
+      if (values.length == 0) {
+        showDefault(ctx);
+      } else {
+        expects(values, 1, "default [<toolchain>]");
+        setDefault(ctx, values[0]);
+      }
+      return;
+    case "which":
+      expects(values, 0, "which");
+      which(ctx);
+      return;
+    case "link":
+      expects(values, 2, "link <name> <prefix>");
+      link(ctx, values[0], fromHost(values[1]));
+      return;
+    case "unlink":
+      expects(values, 1, "unlink <name>");
+      unlink(ctx, values[0]);
+      return;
+    case "help":
+    case "-h":
+    case "--help":
+      console.log(HELP);
+      return;
+    default:
+      throw new VpmError(
+        `unknown command \`velt toolchain ${command}\` (see \`velt toolchain help\`)`,
+      );
+  }
+}
+
+async function runInstall(
+  ctx: Context,
+  rest: string[],
+  values: string[],
+): Promise<void> throws VpmError {
+  const makeDefault = rest.includes("--default");
+  const unverified = rest.includes("--unverified");
+  const from = rest.indexOf("--from");
+  if (from >= 0) {
+    // Its value is the one word that is no option, right behind it.
+    const at = (from as usize) + 1;
+    if (at >= rest.length || rest[at].startsWith("-") || values.length != 1) {
+      throw new VpmError(INSTALL_FROM);
+    }
+    await installFromCommand(ctx, fromHost(rest[at]), unverified, makeDefault);
+    return;
+  }
+  if (unverified) {
+    throw new VpmError("--unverified goes with --from <file>");
+  }
+  expects(values, 1, "install <version> [--default]");
+  await installCommand(ctx, values[0], makeDefault);
+}

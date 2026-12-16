@@ -1,5 +1,5 @@
 // The registry's API over in-memory stores (src/server/registry.velt): publishing, downloads,
-// the index and its JSON, yanking and search, as crates/velt_registry's tests check them.
+// the index and its JSON, yanking and search.
 import { describe, expect, it } from "velt/test";
 import { ArchiveEntry, contentChecksum, packArchive, readArchive } from "../src/lib";
 import { file, packageFiles, TestRegistry } from "./_registry";

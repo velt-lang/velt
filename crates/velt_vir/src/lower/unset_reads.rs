@@ -37,6 +37,10 @@ impl FnLower<'_, '_> {
     /// `base.index` as a value, with its slot tested when the field may hold nothing (module
     /// docs).
     pub(super) fn field_expr(&mut self, base: &hir::Expr, index: u32, mode: UseMode) -> Operand {
+        // A `[X, ...A]` instantiated as a union of tuples: from the member it holds.
+        if let Some(v) = self.tuple_rest_union_field(base, index, mode) {
+            return v;
+        }
         let bty = self.sub(base.ty);
         let tested = self.unset_read_tested(base, bty, index);
         // The message before this read's use of its base, and the base's own reads' uses, are

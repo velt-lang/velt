@@ -1,0 +1,69 @@
+// vpm: one toolchain of this machine: an installed release, or a prefix built elsewhere that is linked
+// under a name.
+
+import { isWindowsDeviceName, Version } from "registry-core";
+import { VpmError } from "../vpm_error";
+
+/** Throws unless `name` can name a link: it starts with a letter, so it is never read as a version, and
+ * is a file name on every OS. */
+export function checkLinkName(name: string): void throws VpmError {
+  let ok = name >= "a" && name < "{";
+  for (const c of name) {
+    ok = ok && ((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || "-_.".includes(c));
+  }
+  if (!ok) {
+    throw new VpmError(
+      `\`${name}\` is neither a version (such as \`0.1.0\`) nor a toolchain name (lowercase ` +
+        "letters, digits, `-`, `_` and `.`, starting with a letter)",
+    );
+  }
+  // Windows opens the device for these, whatever the directory and the extension.
+  if (isWindowsDeviceName(name.split(".")[0])) {
+    throw new VpmError(
+      `\`${name}\` is a device name on Windows (\`con\`, \`nul\`, \`com1\`, …), not a toolchain name`,
+    );
+  }
+}
+
+/** An installed release (`version`), or a link (`link`, its name): one of the two is null. */
+export class Toolchain {
+  readonly version: Version | null;
+  readonly link: string | null;
+
+  private constructor(version: Version | null, link: string | null) {
+    this.version = version;
+    this.link = link;
+  }
+
+  /** The release `version`. */
+  static ofVersion(version: Version): Toolchain {
+    return new Toolchain(version, null);
+  }
+
+  /** The prefix linked as `name`, which `checkLinkName` accepts. */
+  static linked(name: string): Toolchain throws VpmError {
+    checkLinkName(name);
+    return new Toolchain(null, name);
+  }
+
+  /** A version (`0.1.3`) or a link's name (`dev`). */
+  static parse(text: string): Toolchain throws VpmError {
+    const name = text.trim();
+    let version: Version | null = null;
+    try {
+      version = Version.parse(name);
+    } catch (e) {
+      // A name then.
+    }
+    return version != null ? Toolchain.ofVersion(version) : Toolchain.linked(name);
+  }
+
+  equals(other: Toolchain | null): bool {
+    return other != null && this.toString() == other.toString();
+  }
+
+  toString(): string {
+    const version = this.version;
+    return version != null ? version.toString() : (this.link ?? "");
+  }
+}

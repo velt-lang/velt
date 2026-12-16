@@ -93,6 +93,7 @@ impl FnCx<'_, '_> {
             in_order: true,
             generic: false,
             record: true,
+            assign: false,
         });
     }
 

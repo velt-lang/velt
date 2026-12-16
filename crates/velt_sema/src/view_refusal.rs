@@ -33,7 +33,9 @@
 //! **Copied keys.** A spread of a value of the view's type (`{ ...v }`, a rest pattern) and
 //! `Object.assign` from one copy that type's fields, where Node copies the object's own keys: no
 //! pair whose object has fields the type lacks is one where the program copies the keys of a
-//! value of that type ([`Ctx::spread_at`]). The readers of a whole object (`Object.keys`, `in`,
+//! value of that type ([`Ctx::spread_at`]). The writes that fill a spread's new object (its
+//! optional fields, set once present) are no writes to a view: nothing else holds that object
+//! yet. The readers of a whole object (`Object.keys`, `in`,
 //! `for...in`, `JSON.stringify`, `structuredClone`, `console.log`) read a view's object itself.
 //!
 //! **Frozen objects.** A view's write goes to the object through `any`, which a frozen object's
@@ -45,7 +47,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, TyId, TyKind,
+};
+use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::{holds_by, related};
 use crate::visit_ref as visit;
 
@@ -126,6 +131,7 @@ impl Ctx<'_> {
                 pairs.extend(sources.iter().map(|&s| (s, t)));
             }
         }
+        pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
         if pairs.is_empty() {
             return (vec![], true);
@@ -505,16 +511,22 @@ impl Ctx<'_> {
             let setters = self.object_impls.assign_setters.clone();
             out.to_any = crate::any_iface_sites::held_types_but(self, &setters);
         }
-        let mut scan = |e: &Expr| {
-            out.writes.extend(self.field_write(e));
+        // The writes that fill a spread's new object (`spread_posts.rs`): no view is it.
+        let mut fresh: FxHashSet<(Option<TyId>, String)> = FxHashSet::default();
+        let mut scan = |e: &Expr, locals: &[LocalDef]| match self.field_write(e, locals) {
+            Some(Ok(w)) => out.writes.push(w),
+            Some(Err(w)) => {
+                fresh.insert((w.at, w.name));
+            }
+            None => {}
         };
         for (i, d) in self.defs.iter().enumerate() {
             if std_def(self, DefId(i as u32)) {
                 continue;
             }
             match d {
-                Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut scan),
-                Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut scan),
+                Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(e, &f.body.locals)),
+                Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(e, &[])),
                 _ => {}
             }
         }
@@ -525,12 +537,12 @@ impl Ctx<'_> {
             match info {
                 DefInfo::Global(g) => {
                     if let Some(init) = &g.init {
-                        visit::exprs_in(init, &mut scan);
+                        visit::exprs_in(init, &mut |e| scan(e, &[]));
                     }
                 }
                 DefInfo::Adt(a) => {
                     for e in a.fields.iter().filter_map(|f| f.default.as_ref()) {
-                        visit::exprs_in(e, &mut scan);
+                        visit::exprs_in(e, &mut |e| scan(e, &[]));
                     }
                 }
                 _ => {}
@@ -542,7 +554,7 @@ impl Ctx<'_> {
                 if !out.dynamic.contains(name) {
                     out.dynamic.push(name.clone());
                 }
-            } else if known.insert(name.clone()) {
+            } else if !fresh.contains(&(*at, name.clone())) && known.insert(name.clone()) {
                 // Noted as a write, in a form the scan doesn't read.
                 out.writes.push(Write {
                     at: *at,
@@ -555,7 +567,9 @@ impl Ctx<'_> {
         out
     }
 
-    fn field_write(&self, e: &Expr) -> Option<Write> {
+    /// The write `e` makes, if it is one; `Err` for one that fills the new object of a spread
+    /// (`{ ...r }`, a local of `locals`), which nothing else holds yet (`spread_posts.rs`).
+    fn field_write(&self, e: &Expr, locals: &[LocalDef]) -> Option<Result<Write, Write>> {
         let back = || self.object_impls.views.write_backs.contains(&e.span);
         let (place, value) = match &e.kind {
             E::Call { .. } if back() => return None,
@@ -568,12 +582,12 @@ impl Ctx<'_> {
                 let TyKind::Dyn(i, _) = self.ty.kind(args.first()?.ty) else {
                     return None;
                 };
-                return self.setter_write(*i, *slot, args);
+                return self.setter_write(*i, *slot, args).map(Ok);
             }
             E::Call {
                 callee: Callee::ParamMethod { iface, slot, .. },
                 args,
-            } => return self.setter_write(*iface, *slot, args),
+            } => return self.setter_write(*iface, *slot, args).map(Ok),
             _ => return None,
         };
         let mut place = &**place;
@@ -599,12 +613,15 @@ impl Ctx<'_> {
             return None;
         }
         let name = self.adt(*d)?.fields.get(*index as usize)?.name.clone();
-        Some(Write {
+        let w = Write {
             at: Some(t),
             name,
             value: Some(value),
             delete: matches!(&e.kind, E::Assign { value, .. } if absent(value)),
-        })
+        };
+        let spread = matches!(&base.kind, E::Local(l, _)
+            if locals.get(l.0 as usize).is_some_and(|l| l.name == SPREAD_RESULT));
+        Some(if spread { Err(w) } else { Ok(w) })
     }
 
     /// A call of slot `slot` of interface `iface`: a write where it is a setter.

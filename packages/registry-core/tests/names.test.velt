@@ -1,5 +1,4 @@
-// The name rules (src/names.velt). crates/veltc/tests/registry_core.rs compares them with vpm's
-// over many more names.
+// The name rules (src/names.velt).
 import { describe, expect, it } from "velt/test";
 import {
   checkDependencyName,

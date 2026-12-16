@@ -1,0 +1,138 @@
+// velt-cli (internal): the help of the commands on a registry.
+
+import { CommandHelp } from "./command_help";
+
+/** `velt search --help`. */
+export function searchHelp(): CommandHelp {
+  return {
+    name: "search",
+    summary: "Find packages in the registry",
+    usage: ["search <text> [--json]"],
+    about:
+      "Lists the packages matching every word of the text in their name, keywords or " +
+      "description (name matches first), with their newest version that is not yanked and " +
+      "its description, from the package's registry (or $VELT_REGISTRY; by default " +
+      "https://registry.veltpm.com).",
+    options: [["--json", "the registry's answer as JSON on stdout"]],
+    examples: [
+      ["velt search json", "packages about JSON"],
+      ["velt search json parser --json", "for scripts"],
+    ],
+  };
+}
+
+/** `velt login --help`. */
+export function loginHelp(): CommandHelp {
+  return {
+    name: "login",
+    summary: "Sign in to a registry server and store your token",
+    usage: ["login [<registry-url>] [--device | --token-stdin]"],
+    about:
+      "Opens the registry's sign-in page in your browser and stores the token it hands back " +
+      "in $VELT_HOME/credentials.json, readable only by you. A registry without browser " +
+      "sign-in (`velt registry serve`), or stdin that is not a terminal, reads the token " +
+      "(from `velt registry user add` on the server) from stdin instead. The token is sent " +
+      "only to that registry, and never over plain http:// to another machine. " +
+      "$VELT_REGISTRY_TOKEN overrides it (for CI). Without a URL: the registry `velt " +
+      "publish` uses here, by default https://registry.veltpm.com.",
+    options: [
+      ["--device", "sign in with a code entered in a browser on any machine (no browser here)"],
+      ["--token-stdin", "read the token from stdin instead of signing in"],
+    ],
+    examples: [
+      ["velt login", "sign in to https://registry.veltpm.com"],
+      ["velt login https://registry.example.com", "sign in through the browser"],
+      ["velt login https://registry.example.com --device", "over SSH"],
+      ["echo $TOKEN | velt login https://registry.example.com --token-stdin", "in a script"],
+    ],
+  };
+}
+
+/** `velt logout --help`. */
+export function logoutHelp(): CommandHelp {
+  return {
+    name: "logout",
+    summary: "Revoke and forget your token for a registry server",
+    usage: ["logout [<registry-url>]"],
+    about:
+      "Revokes the registry's stored token on the registry, so a copy of it stops working " +
+      "too, and removes it from $VELT_HOME/credentials.json. The token is removed even when " +
+      "the registry can't revoke it, with a warning. Without a URL: the registry `velt " +
+      "publish` uses here, by default https://registry.veltpm.com.",
+    options: [],
+    examples: [["velt logout https://registry.example.com", "revoke and remove its token"]],
+  };
+}
+
+/** `velt yank --help`. */
+export function yankHelp(): CommandHelp {
+  return {
+    name: "yank",
+    summary: "Withdraw a published version (or bring it back)",
+    usage: ["yank <pkg>@<version> [--undo]"],
+    about:
+      "A yanked version is never chosen for a new dependency, but projects whose " +
+      "velt.lock.json pins it keep installing it. Only the package's owners may yank.",
+    options: [["--undo", "unyank the version"]],
+    examples: [
+      ["velt yank json@1.2.0", "withdraw json 1.2.0"],
+      ["velt yank json@1.2.0 --undo", "bring it back"],
+    ],
+  };
+}
+
+/** `velt owner --help`. */
+export function ownerHelp(): CommandHelp {
+  return {
+    name: "owner",
+    summary: "List or change the owners of a package or a scope",
+    usage: [
+      "owner list <pkg|@scope>",
+      "owner add <pkg|@scope> <user>",
+      "owner remove <pkg|@scope> <user>",
+    ],
+    about:
+      "Owners publish versions, yank and change the owners of a package on a registry " +
+      "server; its first publisher is its first owner. A scope's owners (`@scope`, claimed " +
+      "by the first publisher of a package in it) add new packages to it. The last owner " +
+      "can't be removed.",
+    options: [],
+    examples: [
+      ["velt owner list json", "who may publish json"],
+      ["velt owner add json bob", "let bob publish json too"],
+      ["velt owner add @acme bob", "let bob publish new packages in @acme"],
+    ],
+  };
+}
+
+/** `velt registry --help`. */
+export function registryHelp(): CommandHelp {
+  return {
+    name: "registry",
+    summary: "Serve a package registry over HTTP",
+    usage: [
+      "registry serve [--dir <d>] [--port <n>] [--host <addr>]",
+      "registry user add|remove|token <name> [--dir <d>] [--open]",
+      "registry owner add|remove <pkg> <user> [--dir <d>]",
+    ],
+    about:
+      "A registry with users needs a user's token for every write (publishing, yanking, " +
+      "owners), and only a package's owners may change it; without users anyone who can " +
+      "reach the server may publish. `registry user add` and `token` print the user's new " +
+      "token once; the user stores it with `velt login <url>` (or sets $VELT_REGISTRY_TOKEN " +
+      "in CI). Removing the last user needs --open. `registry owner` assigns owners directly " +
+      "(for packages that have none). The server speaks plain HTTP: beyond localhost, put it " +
+      "behind a TLS reverse proxy.",
+    options: [
+      ["--dir <d>", "registry directory (default: $VELT_REGISTRY's, else $VELT_HOME/registry)"],
+      ["--port <n>", "port (default 8091)"],
+      ["--host <addr>", "address (default 127.0.0.1)"],
+      ["--open", "let `user remove` delete the last user (the registry becomes open)"],
+    ],
+    examples: [
+      ["velt registry serve --dir ./registry", "share a directory of packages"],
+      ["velt registry owner add json alice --dir ./registry", "give `json` an owner"],
+      ["velt registry user add alice --dir ./registry", "a user, and the token for them"],
+    ],
+  };
+}
