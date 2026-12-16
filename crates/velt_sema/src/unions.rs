@@ -164,29 +164,36 @@ impl Ctx<'_> {
     }
 
     /// Union `u` was written at `span` with its members in the order of `written`. Kept for a
-    /// union without type parameters spelled by a declaration of the program (an alias's body, a
-    /// class's or interface's field: `Ctx::decl_spelling`), from the one first in source order
-    /// (module path, then offset), in whatever order it writes them. A body's own spellings
-    /// (`const x: "b" | "a"`), std's and the order spellings are checked in don't change it. It
-    /// is what a message listing the union's values shows (`ModelType::arm_order`; std's JSON
-    /// `choicesExpected`, #5081); the variants keep their order, the same in every program.
+    /// union without type parameters, in whatever order the spelling writes them: a declaration
+    /// of the program (an alias's body, a class's or interface's field: `Ctx::decl_spelling`)
+    /// wins over any other spelling, and among spellings of one kind the first in source order
+    /// (module path, then offset) does. So a body's own spelling (`const x: "b" | "a"`) counts
+    /// only for a union no declaration spells (one written inline, `JSON.parse<{ k: "b" | "a"
+    /// }>`, or in a signature), and neither std's spellings nor the order spellings are checked
+    /// in change it. It is what a message listing the union's values shows
+    /// (`ModelType::arm_order`; std's JSON `choicesExpected`, #5081); the variants keep their
+    /// order, the same in every program.
     fn note_union_written(&mut self, u: TyId, written: Vec<TyId>, span: Span) {
         let TyKind::Adt(d, args) = self.ty.kind(u) else {
             return;
         };
-        if self.decl_spelling == 0 || !args.is_empty() || span == Span::DUMMY {
+        if !args.is_empty() || span == Span::DUMMY {
             return;
         }
         let d = *d;
         let Some(m) = (self.modules.iter()).find(|m| m.file == span.file && !m.is_std) else {
             return;
         };
-        let key = (m.path.as_str(), span.lo);
-        if (self.union_written.get(&d)).is_some_and(|(p, lo, _)| (p.as_str(), *lo) <= key) {
+        // A declaration first (`false` sorts before `true`), then by place.
+        let key = (self.decl_spelling == 0, m.path.as_str(), span.lo);
+        let kept = self.union_written.get(&d);
+        if kept.is_some_and(|(other, p, lo, _)| (*other, p.as_str(), *lo) <= key) {
             return;
         }
         let path = m.path.clone();
-        self.union_written.insert(d, (path, span.lo, written));
+        let other = self.decl_spelling == 0;
+        self.union_written
+            .insert(d, (other, path, span.lo, written));
     }
 
     fn flatten_member(&mut self, t: TyId, out: &mut Vec<TyId>, nothing: &mut Option<Nothing>) {

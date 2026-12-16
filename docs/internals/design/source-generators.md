@@ -145,7 +145,8 @@ generator. Types refer to each other by index, so recursive types form a graph.
   for numbers), `args` (element, payload, key and value, by kind), `arms` (union members in
   order, the same in every program) and `armOrder` (their indices in the order the union's
   declaration first in source order, an alias's body or a class's or interface's field, writes
-  them, when that differs, for messages listing its values), `fields` (inherited first, in JavaScript's order), `base` and `subclasses` (every class
+  them, or with none its first spelling, when that differs, for messages listing its values),
+  `fields` (inherited first, in JavaScript's order), `base` and `subclasses` (every class
   of the program that extends it; the program is compiled as a whole, so the list is closed),
   `members` (enum members), `literal` (a literal's value as JavaScript source; for an `option`,
   whether it is empty as `null`, `undefined` or both), `methods` (the hooks std's operations
