@@ -60,9 +60,6 @@ impl FnLower<'_, '_> {
         let (fill, no) = (self.new_block(), self.new_block());
         self.branch(is_obj, fill, no);
         self.switch_to(fill);
-        if self.any_memo.is_some() {
-            self.stop_if_stack_out(ty);
-        }
         let getters = src.is_some_and(|(_, g)| !g.is_empty());
         let made = match self.any_memo {
             Some(m) if self.cx.boxed(ty) && !getters => {
@@ -70,6 +67,13 @@ impl FnLower<'_, '_> {
             }
             _ => None,
         };
+        // Until the object is built, a panic the program catches (a member's `TypeError`, the
+        // stack check's `RangeError`) drops what this conversion holds on its way out: the value
+        // it takes, and the members converted so far (#5093).
+        let mut owed = vec![self.owe_drop(p.clone(), from)];
+        if self.any_memo.is_some() {
+            self.stop_if_stack_out(ty);
+        }
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let tys = self.cx.adt_field_tys(ty);
@@ -108,6 +112,7 @@ impl FnLower<'_, '_> {
             if !optional {
                 let v = self.any_unbox(&tmp, any, fty);
                 if !self.cx.is_unit(fty) {
+                    let v = self.owe_value(v, fty, &mut owed);
                     ops.push(v);
                 }
                 continue;
@@ -155,6 +160,11 @@ impl FnLower<'_, '_> {
             self.goto(join);
             self.switch_to(join);
             if !self.cx.is_unit(fty) {
+                // A field held out of line holds its cell when present: not owed (it would leak on
+                // a panic's way out, as before).
+                if self.cx.cell_field(ty, i as u32).is_none() {
+                    owed.push(self.owe_drop(val.clone(), fty));
+                }
                 ops.push(Operand::Copy(val));
             }
             if self.cx.presence_slot(ty, i as u32).is_some() {
@@ -168,6 +178,9 @@ impl FnLower<'_, '_> {
         let names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
         let keys_of = src.map(|(s, _)| s);
         ops.extend(self.fill_order_word((&data, &desc, keys_of), ty, &names));
+        for key in owed {
+            self.take_run(key);
+        }
         self.drop_glue(p.clone(), from);
         let v = match made {
             Some((b, key)) => {
@@ -235,6 +248,25 @@ impl FnLower<'_, '_> {
         });
         self.own_run(key, release.clone(), release);
         (b, key)
+    }
+
+    /// Register the drop of the value at `place` (of type `t`) for a panic's way out of the
+    /// conversion, until [`take_run`](Self::take_run) with the key returned.
+    fn owe_drop(&mut self, place: Place, t: TyId) -> vir::Local {
+        let key = self.temp(Ty::Bool);
+        let drop: super::cleanup::Awaited =
+            std::rc::Rc::new(move |lw| lw.drop_glue(place.clone(), t));
+        self.own_run(key, drop.clone(), drop);
+        key
+    }
+
+    /// The converted member `v` (of type `t`) in a local of its own, owed as
+    /// [`owe_drop`](Self::owe_drop) says.
+    fn owe_value(&mut self, v: Operand, t: TyId, owed: &mut Vec<vir::Local>) -> Operand {
+        let vt = self.cx.ty(t);
+        let l = self.copy_to_temp(v, vt);
+        owed.push(self.owe_drop(Place::local(l), t));
+        Operand::Copy(Place::local(l))
     }
 
     /// Release the reference to the unfilled box `b` of the boxed type `ty`, freeing the box

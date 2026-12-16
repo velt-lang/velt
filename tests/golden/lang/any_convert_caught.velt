@@ -1,11 +1,11 @@
-// check: unfreed blocks at most 9
-// A conversion from `any` to an object type that panics deep down, caught (#2422's review): a
-// member that is not the type's (a `TypeError` three levels down), and a value that holds itself
-// with such a member. The conversion keeps a memo of the objects it built and builds each before
-// its members; a caught panic gives back the memo and the objects it left unbuilt, so a program
-// that catches it, as a server's handler does, keeps nothing of the memo. The nine blocks still
-// unfreed are the members each conversion glue had read when the panic went through it, which it
-// doesn't drop on the way out, as before this change (a separate cause, tracked on #5071).
+// check: no leaks
+// A conversion from `any` to an object type that panics deep down, caught (#2422's review, #5093):
+// a member that is not the type's (a `TypeError` three levels down, and 3,000 levels down), and a
+// value that holds itself with such a member. The conversion keeps a memo of the objects it built
+// and builds each before its members; a caught panic gives back the memo and the objects it left
+// unbuilt, and each level drops what it held (the value it took, the members converted so far, and
+// a number's conversion the value it refused), so a program that catches it, as a server's
+// handler does, keeps nothing of it.
 import { catchPanic } from "velt/task";
 
 type N = { v: number; next: N | null };
@@ -30,6 +30,15 @@ async function main(): Promise<void> {
     console.log("caught");
   }
   loop.next.next = null;
+  let deep: any = { v: "x", next: null };
+  for (let i = 0; i < 3000; i++) {
+    deep = { v: i, next: deep };
+  }
+  try {
+    await catchPanic(async () => convert(deep));
+  } catch (e) {
+    console.log("caught");
+  }
   const good: any = { v: 4, next: null };
   console.log(convert(good));
 }
