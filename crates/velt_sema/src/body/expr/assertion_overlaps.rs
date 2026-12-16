@@ -62,7 +62,8 @@ impl FnCx<'_, '_> {
                 let cond = self.class_test(test, c, span)?;
                 let then = self.mk(H::Downcast(Box::new(value)), target, span);
                 let name = self.cx.display(target);
-                let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
+                let msg =
+                    format!("TypeError: type assertion failed: the value is not of type `{name}`");
                 let msg = self.str_lit(&msg, span);
                 let never = self.cx.ty.never;
                 let els = self.intrinsic(Intrinsic::Panic, vec![msg], never, span);
