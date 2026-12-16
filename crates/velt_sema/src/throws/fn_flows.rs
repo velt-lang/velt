@@ -369,6 +369,9 @@ impl Ctx<'_> {
             };
             let grew = !new.is_empty();
             self.fn_sites.added += new.len();
+            if grew {
+                self.fn_sites.found.origins.added(s, &new);
+            }
             set.extend(new);
             if grew {
                 self.fn_sites.grew = true;

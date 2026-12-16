@@ -449,7 +449,7 @@ fn run_one(root: &Path, target: &Target, file: usize, rep: usize, work: &Path) -
     };
     // The debug runs of the gate use the checking allocator; each run has its own temporary
     // directory, so two runs of one test never share a file there.
-    cmd.env("VELT_RT_DEBUG_ALLOC", "1")
+    cmd.env("VELT_DEBUG_ALLOC", "1")
         .env("NO_COLOR", "1")
         .env_remove("CLICOLOR_FORCE")
         .env_remove("VELT_RC_STATS");

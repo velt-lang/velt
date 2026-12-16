@@ -115,55 +115,10 @@ impl Reader<'_> {
                             "`c` is the platform's C library, which every target links: it has no `sources`",
                             key.span,
                         ),
-                        "sources" => {
-                            let ValueKind::Array(elems) = &f.kind else {
-                                self.error(
-                                    format!("`sources` must be an array, not {}", f.kind.describe()),
-                                    f.span,
-                                );
-                                continue;
-                            };
-                            if elems.is_empty() {
-                                self.error("`sources` is empty; remove the field instead", f.span);
-                            }
-                            for elem in elems {
-                                if let Some(text) = self.string(elem, "a source file") {
-                                    let checked = check_source(text);
-                                    if checked.is_ok() {
-                                        lib.sources.push(text.to_string());
-                                    }
-                                    self.check(checked, elem.span);
-                                }
-                            }
-                        }
-                        "defines" => {
-                            if let Some(defines) = self.object(f, "`defines`") {
-                                for (define, s) in defines {
-                                    self.check(check_define(&define.name), define.span);
-                                    if let Some(text) = self.string(s, "a definition's value") {
-                                        lib.defines.push((define.name.clone(), text.to_string()));
-                                    }
-                                }
-                            }
-                        }
-                        "includes" => {
-                            let ValueKind::Array(elems) = &f.kind else {
-                                self.error(
-                                    format!("`includes` must be an array, not {}", f.kind.describe()),
-                                    f.span,
-                                );
-                                continue;
-                            };
-                            for elem in elems {
-                                if let Some(text) = self.string(elem, "an include directory") {
-                                    let checked = check_include(text);
-                                    if checked.is_ok() {
-                                        lib.includes.push(text.to_string());
-                                    }
-                                    self.check(checked, elem.span);
-                                }
-                            }
-                        }
+                        "sources" => lib.sources = self.c_sources(f, None),
+                        "defines" => lib.defines = self.c_defines(f),
+                        "includes" => lib.includes = self.c_includes(f),
+                        "platforms" => lib.platforms = self.c_platforms(f),
                         "headers" => {
                             let ValueKind::Array(elems) = &f.kind else {
                                 self.error(
@@ -244,9 +199,79 @@ impl Reader<'_> {
                         name.span,
                     );
                 }
+                if lib.sources.is_empty() && !lib.platforms.is_empty() {
+                    self.error(
+                        format!(
+                            "C library `{}` has `platforms` but no `sources`: they add to the sources it builds on every target",
+                            name.name
+                        ),
+                        name.span,
+                    );
+                }
                 self.check_shipped(&name.name, &lib, name.span);
             }
             out.insert(name.name.clone(), lib);
+        }
+        out
+    }
+
+    /// `sources` (a library's, or under `platforms`' `condition`): an array of the package's C files.
+    pub(super) fn c_sources(&mut self, f: &Value, condition: Option<&str>) -> Vec<String> {
+        let mut out = Vec::new();
+        let ValueKind::Array(elems) = &f.kind else {
+            self.error(
+                format!("`sources` must be an array, not {}", f.kind.describe()),
+                f.span,
+            );
+            return out;
+        };
+        if elems.is_empty() {
+            self.error("`sources` is empty; remove the field instead", f.span);
+        }
+        for elem in elems {
+            if let Some(text) = self.string(elem, "a source file") {
+                let checked = check_source(text, condition);
+                if checked.is_ok() {
+                    out.push(text.to_string());
+                }
+                self.check(checked, elem.span);
+            }
+        }
+        out
+    }
+
+    /// `defines`: an object of C macro names to their values.
+    pub(super) fn c_defines(&mut self, f: &Value) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        if let Some(defines) = self.object(f, "`defines`") {
+            for (define, s) in defines {
+                self.check(check_define(&define.name), define.span);
+                if let Some(text) = self.string(s, "a definition's value") {
+                    out.push((define.name.clone(), text.to_string()));
+                }
+            }
+        }
+        out
+    }
+
+    /// `includes`: an array of directories under `native/`.
+    pub(super) fn c_includes(&mut self, f: &Value) -> Vec<String> {
+        let mut out = Vec::new();
+        let ValueKind::Array(elems) = &f.kind else {
+            self.error(
+                format!("`includes` must be an array, not {}", f.kind.describe()),
+                f.span,
+            );
+            return out;
+        };
+        for elem in elems {
+            if let Some(text) = self.string(elem, "an include directory") {
+                let checked = check_include(text);
+                if checked.is_ok() {
+                    out.push(text.to_string());
+                }
+                self.check(checked, elem.span);
+            }
         }
         out
     }
@@ -260,7 +285,8 @@ impl Reader<'_> {
             return;
         }
         let under = |path: &String| path.starts_with(&format!("{C_SOURCES_DIR}/"));
-        for source in lib.sources.iter().filter(|s| !under(s)) {
+        let platforms = lib.platforms.iter().flat_map(|(_, p)| &p.sources);
+        for source in lib.sources.iter().chain(platforms).filter(|s| !under(s)) {
             self.error(
                 format!(
                     "`{source}` is not a source of the package: a `/`-separated path under `{C_SOURCES_DIR}/` (`{C_SOURCES_DIR}/lib.c`)"
@@ -363,7 +389,7 @@ fn library_of_file(name: &str) -> Option<&str> {
 
 /// A framework exists only on macOS, and another target's linker would take `-framework`'s name
 /// for an input file, so `framework:Name` is only for the `darwin` condition.
-fn check_framework(condition: &str, text: &str) -> Result<(), String> {
+pub(super) fn check_framework(condition: &str, text: &str) -> Result<(), String> {
     if text.starts_with("framework:") && condition != "darwin" {
         return Err(format!(
             "`{text}` under `{condition}`: a framework is macOS-only: put it under `darwin`"
@@ -374,7 +400,7 @@ fn check_framework(condition: &str, text: &str) -> Result<(), String> {
 
 /// A `system` condition: one a native target's build has (a library is linked, so WebAssembly's
 /// and host packages' conditions never apply).
-fn check_target_condition(condition: &str) -> Result<(), String> {
+pub(super) fn check_target_condition(condition: &str) -> Result<(), String> {
     const TARGET: &[&str] = &["native", "darwin", "linux", "win32", "default"];
     if TARGET.contains(&condition) {
         return Ok(());
@@ -403,10 +429,11 @@ fn is_header_path(path: &str) -> bool {
     })
 }
 
-/// `Ok` for a `sources` entry: a `/`-separated relative path of a C file. Where it may be is
-/// [`Reader::check_shipped`]'s. C++ and Zig need a C++ standard library per target and `zig
-/// build`: they aren't here yet.
-fn check_source(text: &str) -> Result<(), String> {
+/// `Ok` for a `sources` entry (under `platforms`' `condition`, if any): a `/`-separated relative
+/// path of a C file, or of an Objective-C one under `darwin`, the only target that compiles them.
+/// Where it may be is [`Reader::check_shipped`]'s. C++ and Zig need a C++ standard library per
+/// target and `zig build`: they aren't here yet.
+fn check_source(text: &str, condition: Option<&str>) -> Result<(), String> {
     let inside = !text.is_empty()
         && !text.starts_with('/')
         && !text.contains('\\')
@@ -419,9 +446,20 @@ fn check_source(text: &str) -> Result<(), String> {
             "`{text}` is not a source of the package: a `/`-separated path under `{C_SOURCES_DIR}/` (`{C_SOURCES_DIR}/lib.c`)"
         ));
     }
+    if text.ends_with(".m") {
+        return match condition {
+            Some("darwin") => Ok(()),
+            Some(other) => Err(format!(
+                "`{text}` under `{other}`: an Objective-C file is macOS-only: put it under `darwin`"
+            )),
+            None => Err(format!(
+                "`{text}` is an Objective-C file, which only macOS compiles: list it in `platforms.darwin.sources`"
+            )),
+        };
+    }
     if !text.ends_with(".c") {
         return Err(format!(
-            "`{text}` is not a C file: `sources` builds `.c` files for now"
+            "`{text}` is not a C file: `sources` builds `.c` files for now (and `.m` under `platforms.darwin`)"
         ));
     }
     Ok(())

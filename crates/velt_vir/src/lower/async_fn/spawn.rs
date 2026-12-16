@@ -9,7 +9,7 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use crate::lower::rt::Rt;
+use crate::lower::job::Job;
 use crate::lower::{cfunc, cint, FnLower, Glue, ScopeKind, Work};
 use crate::vir::{Operand, Place, Rvalue, Ty};
 
@@ -149,7 +149,7 @@ impl FnLower<'_, '_> {
         let v = self.expr(w);
         let from = self.vty(w.ty);
         let v = self.cast_to(v, from, Ty::I64);
-        self.call_rt(Rt::SpawnTarget, vec![v], None);
+        self.sched_job(Job::SpawnTarget, vec![v], None);
     }
 
     /// `spawn(c ? a : b)`: spawn the branch `c` picks (see module docs).
@@ -193,7 +193,7 @@ impl FnLower<'_, '_> {
             true => cfunc(self.cx.func(Work::Glue(Glue::TransferRoot, slot))),
             false => cint(0, Ty::Ptr),
         };
-        self.call_rt(Rt::FutTransfer, vec![fut, g], None);
+        self.sched_job(Job::FutTransfer, vec![fut, g], None);
     }
 }
 

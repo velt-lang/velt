@@ -149,7 +149,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `TyKind::Promise(T)`) yields a started promise: boxed, then started (hybrid promises,
   https://veltlang.com/docs/reference/async/). On native targets lowering calls the executor
   in Velt's hooks for these jobs (`schedBox`, `schedStart`; velt_vir `lower/sched.rs`); on wasm
-  the runtime's `velt_rt_fut_box` and `velt_rt_fut_start`.
+  the runtime's `schedBox` and `schedStart`.
 - `Intrinsic::SpawnHandled` (`spawnHandled(p)`, standard library only) is
   `Intrinsic::Spawn` whose rejection the caller handles itself (`TaskScope.spawn`: the scope
   fails with it). A dropped `Spawn` handle reports its task's rejection as uncaught; a dropped
@@ -198,7 +198,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `p` the temporary itself. `q` is `p` for identity and rejection reports (rt_abi_async.md
   §1.3, #1682); used as a value, it starts `q`.
 - `async main` → `velt_main` runs it as the root task: std's hook `schedBlockOn`
-  (std/lang/hooks/sched.velt) natively, `velt_rt_host_main` on a JS host, `velt_rt_block_on` on
+  (std/lang/hooks/sched.velt) natively, `schedHostMain` on a JS host, `schedBlockOn` on
   other wasm targets (velt_vir `lower/entry.rs`).
 - std wraps rt I/O with `declare async function` externs (`ExternFnDef::is_async`); rt results
   use `IoResult` layout = Velt `struct { code: i32; message: string; value: T }`.
@@ -1163,7 +1163,7 @@ rt_abi_async.md §9.2). `rw.write(f)` is `MutexWith` on an
 `RwLock` or `shared<RwLock<T>>` receiver, with every rule `with` has. `rw.read(f)` is
 `Call { Intrinsic(LockRead), [rw, f] }` with the same shape and rules, and sema reports a closure
 literal or named function `f` that modifies its parameter once modes are inferred
-(`ownership/locked/read_only.rs`). Lowering takes the lock shared and runs `f` in velt_rt's read
+(`ownership/locked/read_only.rs`). Lowering takes the lock shared and runs `f` in read
 mode (rt_abi_async.md §9.1).
 
 ## `ThreadLocal<T>` (docs/internals/design/atomics.md; additive)
@@ -1391,6 +1391,17 @@ indexed access or template literal type) can't be evaluated until they are known
 when its substitution makes the arguments concrete, it replaces the `Op` by `Program::type_ops[op]`
 (looked up as substituted, else with canonical arguments), the reduced type sema computed for every
 instantiation the program reaches. A missing entry is an `ICE:`.
+
+`TyOp::TupleRest(k)` is a tuple type with a spread of a type parameter (`[X, ...A, Y]`, #943): its
+arguments are the elements in written order, argument `k` the spread part. Sema reduces it per
+instantiation to the tuple with the part's elements in its place (`A = [P, Q]` gives
+`[X, P, Q, Y]`; a union part is an error, so the result is always one tuple), and lowering replaces it through
+`Program::type_ops` like every `Op`. In a generic body a value of the type is read with `Field` at
+an index before the spread, which is the same in every instantiation, and its `length` through an
+`any` (`Intrinsic::AnyTo`); nothing else reads it there (sema refuses iteration, spreads, array
+methods, destructuring and an array type expected, #943). A part that is itself a tuple or a
+`TupleRest` is flattened when sema makes the type (`[X, ...[P, ...B]]` is `[X, P, ...B]`), so
+lowering never sees one `TupleRest` inside another as its part.
 
 `TyOp::ErrSite(n)` (no arguments) exists only while sema checks bodies: an error-set variable
 that sema solves once after every body is checked (issue #1154). It is the error type of the

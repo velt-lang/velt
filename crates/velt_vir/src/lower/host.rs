@@ -15,7 +15,7 @@ use velt_sema::hir::{self, DefId, HostTy, IntTy, TyId};
 
 use super::extern_args::Arg;
 use super::hook_calls::{self as hooks, ty, HookTy};
-use super::rt::Rt;
+use super::job::Job;
 use super::{ice, unit, Cx, FnLower};
 use crate::vir::{self, HostImport, HostValue, Operand, Place, Rvalue, Ty};
 
@@ -144,7 +144,7 @@ impl FnLower<'_, '_> {
         );
         let leaf = self.temp(Ty::Ptr);
         let args = vec![Operand::Copy(Place::local(id))];
-        self.call_rt(Rt::HostPromise, args, Some(Place::local(leaf)));
+        self.sched_job(Job::HostPromise, args, Some(Place::local(leaf)));
         let ret = self.sub(ret);
         let hook = match t {
             HostTy::Void => Await::Void,

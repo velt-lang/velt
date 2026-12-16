@@ -303,6 +303,7 @@ enums! {
         3 => Convert(a),
         4 => Inline(a),
         5 => ErrSite(a),
+        6 => TupleRest(a),
     }
     // The program's tables.
     CpuTarget {

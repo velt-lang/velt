@@ -1,4 +1,4 @@
-//! Compiler intrinsics (`hir::Intrinsic`) mapped to inline code, glue or `velt_rt` calls.
+//! Compiler intrinsics (`hir::Intrinsic`) mapped to inline code, glue or calls of std's hooks.
 
 use velt_sema::hir::{self, Intrinsic, TyId};
 

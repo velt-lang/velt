@@ -30,8 +30,8 @@ pub fn velt_test_in_std_copy(rel: &str, src: &str) {
             command.arg("--release").env_remove("VELT_RC_STATS");
         } else {
             command.env("VELT_RC_STATS", "1");
-            if std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
-                command.env("VELT_RT_DEBUG_ALLOC", "1");
+            if std::env::var_os("VELT_DEBUG_ALLOC").is_none() {
+                command.env("VELT_DEBUG_ALLOC", "1");
             }
         }
         let out = command

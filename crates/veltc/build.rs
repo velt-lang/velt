@@ -10,9 +10,22 @@
 //! hooks std's objects call out to ([`export_calls_out`]), and nothing else, dynamically (on
 //! Windows by name, src/dev/host_exports.rs):
 //! `velt dev` loads std's prebuilt hook modules from a shared library that allocates with
-//! `velt`'s mimalloc and uses those words (src/driver/std_cache/prebuilt_jit.rs).
+//! `velt`'s mimalloc and uses those words (src/driver/std_cache/prebuilt_jit.rs). The words and
+//! the call-out hooks' forwards are C ([`compile_host`]), as mimalloc is: no Rust of `velt`'s is
+//! called by a program's code.
 
 use std::process::Command;
+
+/// Compile src/dev/host.c (the process statics' words and the forwards of the call-out hooks)
+/// into `velt`. The Rust that uses it (src/dev/process_statics.rs, src/dev/calls_out.rs)
+/// references its symbols, so the linker keeps its one object.
+fn compile_host() {
+    cc::Build::new()
+        .file("src/dev/host.c")
+        .warnings(true)
+        .compile("velt_dev_host");
+    println!("cargo:rerun-if-changed=src/dev/host.c");
+}
 
 include!("src/dev/host_exports.rs");
 
@@ -67,7 +80,7 @@ fn export_host() {
 }
 
 /// Export, besides those, `velt`'s forwards of the hooks that std's prebuilt
-/// objects call out to (src/dev/calls_out.rs): the hook library `velt dev` loads calls them for
+/// objects call out to (src/dev/host.c): the hook library `velt dev` loads calls them for
 /// the program's (`_V3stdP4langP5hooksP6stdoutN*`, the stdout writer's symbols, and
 /// `_V3stdP4langP5hooksP5panicN9panicExit`, the end of a panic). A list of its own, which the
 /// linker takes with the other. Windows exports them with the rest ([`export_host`]).
@@ -103,6 +116,7 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
+    compile_host();
     export_host();
     export_calls_out();
     let hash = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default();

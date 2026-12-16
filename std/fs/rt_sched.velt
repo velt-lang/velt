@@ -1,5 +1,5 @@
 // velt/fs (internal): the runtime functions velt/fs calls, in a build compiled with the executor
-// in Velt (`VELT_SCHEDULER=std`, #2649 step 4): the `std-scheduler` variant of `#fs-rt`
+// in Velt (#2649 step 4): the `std-scheduler` variant of `#fs-rt`
 // (std/imports.velt), with the names and signatures of the runtime's (std/fs/rt.velt).
 //
 // Reading, writing and appending whole files, `stat`, `lstat` and `exists`, and listing, making

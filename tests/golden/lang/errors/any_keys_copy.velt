@@ -1,0 +1,12 @@
+// `Object.keys` of an `any` holding an `A` made by copying a `B`'s fields: the copy lists
+// only "x" (Node prints 2).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+console.log(Object.keys(x).length);

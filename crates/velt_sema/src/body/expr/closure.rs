@@ -261,6 +261,11 @@ impl FnCx<'_, '_> {
             None => self.alloc_closure(span),
         };
         let mut frame = Frame::new(FnKind::Closure, ret_ty);
+        // A result the context expects to be a tuple with a spread a call is still inferring.
+        frame.ret_shape = (ret.is_none() && !is_async && ret_ty.is_none())
+            .then_some(exp_ret)
+            .flatten()
+            .filter(|r| self.cx.tuple_rest_in(*r).is_some());
         frame.scopes[0].hi = span.hi;
         frame.closure_assigned = self.arrow_scans.closure_assigned(e);
         frame.assign_ends = self.arrow_scans.assignment_ends(e);
@@ -592,7 +597,7 @@ impl FnCx<'_, '_> {
                     None => {
                         // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
                         self.inferred_result(e);
-                        let h = self.expr(e, None, Want::Move);
+                        let h = self.expr(e, self.f.ret_shape, Want::Move);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }

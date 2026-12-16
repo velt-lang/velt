@@ -376,7 +376,7 @@ for (const form of forms.filter((f) => wanted(f.name, option("--form")))) {
   for (const flags of debugOnly ? [[]] : [[], ["--release"]]) {
     const r = spawnSync(velt, ["run", ...flags, base + ".velt"], {
       encoding: "utf8",
-      env: { ...process.env, VELT_RT_DEBUG_ALLOC: "1" },
+      env: { ...process.env, VELT_DEBUG_ALLOC: "1" },
     });
     runs++;
     const mode = flags.length ? "release" : "debug";

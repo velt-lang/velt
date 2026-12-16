@@ -747,15 +747,61 @@ fn std_code_converting_an_any_to_an_interface_runs_on_demand_and_up_front() {
         "const s: any = new Set([1, 2, 3]);\nconst items = itemsOfAny(s);\nconsole.log(items.length, items[2]);\n",
     )
     .unwrap();
-    for eager in ["0", "1"] {
-        let out = velt_with_std(&std, tmp.path())
-            .env("VELT_EAGER_STD", eager)
-            .arg("run")
-            .arg(&main)
-            .output()
-            .unwrap();
+    // On demand is without the variable: the loader only asks whether it is set (velt_loader
+    // more.rs `demand_std_on`), so `VELT_EAGER_STD=0` would load std up front too.
+    for eager in [false, true] {
+        let mut c = velt_with_std(&std, tmp.path());
+        match eager {
+            true => c.env("VELT_EAGER_STD", "1"),
+            false => c.env_remove("VELT_EAGER_STD"),
+        };
+        let out = c.arg("run").arg(&main).output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(out.status.success(), "VELT_EAGER_STD={eager}: {err}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "3 3\n", "{eager}");
+        assert!(out.status.success(), "up front {eager}: {err}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "3 3\n",
+            "up front {eager}"
+        );
+    }
+}
+
+/// A program whose own code converts nothing to a record, so sema leaves std's record view hooks
+/// unchecked, but whose class with a record field std's JSON walk writes through `any`, and whose
+/// array put into an `any` demands the table of views: lowering makes no record view type of the
+/// field's record, up front as on demand, where std up front once made one and called the hooks'
+/// unchecked stubs (#5000: `recordViewTrySetOne`'s passing mode differs from its table entry).
+#[test]
+fn unchecked_record_view_hooks_make_no_view_type_with_std_up_front() {
+    let tmp = test_dir::TestDir::new();
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let main = tmp.path().join("main.velt");
+    let program = "class Names {\n  data: Record<string, number> = {};\n}\n\n\
+                   const n = new Names();\nn.data[\"a\"] = 1;\n\
+                   console.log(JSON.stringify(n, (k: string, v: any): any => v));\n\
+                   const top: any = [\"x\"];\nconsole.log(JSON.stringify(top));\n";
+    std::fs::write(&main, program).unwrap();
+    let velt = |eager: bool, args: &[&str]| {
+        let mut c = velt_with_std(&std, tmp.path());
+        if eager {
+            c.env("VELT_EAGER_STD", "1");
+        }
+        let out = c.args(args).arg(&main).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "eager {eager}, {args:?}: {err}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let vir = |eager: bool| velt(eager, &["build", "--emit", "vir"]);
+    assert!(
+        vir(false) == vir(true),
+        "std on demand and up front give another VIR"
+    );
+    for eager in [false, true] {
+        // Node's output.
+        assert_eq!(
+            velt(eager, &["run"]),
+            "{\"data\":{\"a\":1}}\n[\"x\"]\n",
+            "eager {eager}"
+        );
     }
 }

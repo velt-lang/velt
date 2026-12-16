@@ -12,7 +12,15 @@ import { Lease } from "./lease";
 import { ReadonlyLease } from "./readonly_lease";
 import { PinnedView } from "./pinned_view";
 import { Ptr } from "./ptr";
-import { blockCheckHome, blockData, blockLength, blockNew, blockRelease } from "./pinned_block";
+import { HandOff } from "velt/sync/hand_off";
+import {
+  blockAwait,
+  blockCheckHome,
+  blockData,
+  blockLength,
+  blockNew,
+  blockRelease,
+} from "./pinned_block";
 
 /**
  * `length` elements of `T` (a number type, `bool` or a C struct) that never move, for C code to
@@ -105,6 +113,18 @@ export class PinnedBuffer<T> {
     blockCheckHome(b);
     // SAFETY: a block's data is never 0, and holds `length` `T`s.
     return unsafe { Ptr.at<T>(blockData(b)) };
+  }
+
+  /**
+   * Resolves once the async C calls the buffer was lent to are done (C returned, also for a
+   * call whose task went away, or the call left the queue unrun). At once when none is out.
+   */
+  async returned(): Promise<void> {
+    const b = this.#live();
+    const h = shared(new HandOff<bool>());
+    if (blockAwait(b, h)) {
+      await h.park();
+    }
   }
 
   /** A new buffer with a copy of the elements (also what a task given the buffer gets). */

@@ -1,4 +1,4 @@
-// check: also with VELT_RT_DEBUG_ALLOC=1
+// check: also with VELT_DEBUG_ALLOC=1
 // A module constant table (#1334) of a counted array type, passed to a function that only reads
 // it, is read in place there by a frozen instance (#3024): its read-only header has no count word
 // in front of it. Formatting it there (`inspect` through `expect(...).toEqual`, `console.log`, a

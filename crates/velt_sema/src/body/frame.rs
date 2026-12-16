@@ -32,6 +32,10 @@ pub(crate) struct Frame {
     /// Declared/expected return type; `None` while it is inferred from the body's `return`s
     /// (recorded in `returns`).
     pub ret: Option<TyId>,
+    /// While `ret` is inferred: the shape the context expects of it, still unknown in parts
+    /// (a tuple with a spread of a type parameter a call is inferring, `[X, ...?]`, #943), which
+    /// a returned array literal is checked against.
+    pub ret_shape: Option<TyId>,
     /// Where a closure's result goes (`returns::ReturnSite`).
     pub return_site: returns::ReturnSite,
     pub returns: returns::Returns,
@@ -349,6 +353,7 @@ impl Frame {
             loops: vec![],
             loop_count: 0,
             ret,
+            ret_shape: None,
             return_site: Default::default(),
             returns: Default::default(),
             captures: vec![],

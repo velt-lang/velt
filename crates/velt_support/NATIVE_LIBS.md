@@ -12,8 +12,11 @@ int main(void) { return velt_main(); }
 ```
 
 The archive is `velt_support.lib` (MSVC) or `libvelt_support.a` (Unix): mimalloc and, except on
-MSVC, the compiler helpers LLVM's code calls: LLVM's compiler-rt builtins (`compiler-rt/`), or on
-Linux arm64 those of Rust's `compiler_builtins`. A cargo build puts it in `target/<profile>/`, a
+MSVC, the compiler helpers LLVM's code calls: LLVM's compiler-rt builtins (`compiler-rt/`). Where
+`long double` is 128 bits (Linux arm64, WebAssembly) C code's `long double` arithmetic uses
+them too: their addition and subtraction follow the rounding mode `fesetround` sets, but
+multiplication, division and narrowing conversions always round to nearest (libgcc's follow it: `1.0L / 3.0L` under
+`FE_UPWARD` ends in `…5555` here, `…5556` with libgcc). A cargo build puts it in `target/<profile>/`, a
 release toolchain in `lib/`.
 
 `velt` links with the toolchain's bundled `lld` and its link kit for the target when the toolchain

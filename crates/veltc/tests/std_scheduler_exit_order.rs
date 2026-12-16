@@ -22,7 +22,7 @@ fn reports_after_mains_lines(name: &str, src: &str) {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
+    let counted = [("VELT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     for run in 0..3 {
         let env: &[(&str, &str)] = if run == 0 { &[] } else { &counted };
         let (code, out) = build_and_run_with(dir.path(), name, src, "4", env);

@@ -30,7 +30,7 @@ struct Kit {
 fn kit() -> Kit {
     let mut pb = ProgramBuilder::new();
     let clone = pb.ext("velt_hook_str_clone", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
-    let other = pb.ext("velt_rt_str_push", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let other = pb.ext("velt_test_push", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let mut fb = FuncBuilder::internal(
         "_V3stdP7preludeP3mapN3MapM6lookup_T15string_2c_20f64",
         &[Ty::Ptr, Ty::Ptr, Ty::U64],

@@ -1,0 +1,19 @@
+// A closure passed through a generic function (`id`) before it is stored: what it throws goes
+// to every function type of its shape written without `throws`, `Pair`'s too, whose values
+// never throw. The error at `useB`'s `throws` clause names the closure as one of that shape
+// (#4975).
+type Pair = [() => number, number];
+const b: Pair = [() => 5, 2];
+
+function useB(): number throws RangeError {
+  return b[0]();
+}
+
+function id<T>(x: T): T {
+  return x;
+}
+
+const h: () => number = id(() => {
+  throw new SyntaxError("h");
+});
+console.log(useB(), h());

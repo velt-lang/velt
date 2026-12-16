@@ -1,0 +1,34 @@
+// Tuple types with a spread of a type parameter (`[X, ...A]`, #943, #4885): a call infers `A`
+// as the tuple of the elements between the fixed ones (`[]` when there are none), also from an
+// array literal a getter returns (sigx's `useData(() => [fn, input])`), and the body reads the
+// fixed elements before the spread and the length.
+function describe<A extends unknown[]>(t: [string, ...A]): string {
+  return t[0] + "/" + t.length;
+}
+
+function ends<A extends unknown[]>(t: [string, ...A, boolean]): string {
+  return t[0] + "/" + t.length;
+}
+
+function keyOf<A extends readonly (string | number)[]>(
+  key: () => readonly [string, ...A] | null,
+): string {
+  const k = key();
+  if (k === null) return "idle";
+  return k[0] + ":" + k.length;
+}
+
+function pass<A extends unknown[]>(t: [string, ...A]): [string, ...A] {
+  return t;
+}
+
+console.log(describe(["a", 1, true]), describe(["b"]));
+console.log(ends(["x", 1, 2, true]), ends(["y", false]));
+console.log(keyOf(() => ["user", 7]), keyOf(() => ["user", 7, "x"] as const));
+const on = true;
+console.log(keyOf(() => (on ? ["post", 1] : null)));
+
+const p = pass(["a", 2, "c"]);
+console.log(p[1] * 2, p[2].toUpperCase(), p.length);
+const e = pass(["only"]);
+console.log(e[0], e.length);

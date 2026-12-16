@@ -26,7 +26,7 @@ velt() { # <side> <home> <args...>
   local s=$1 home=$2
   shift 2
   read -r tree target <<<"$(side "$s")"
-  VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_support.a" \
+  VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_SUPPORT_LIB="$target/release/libvelt_support.a" \
     "$target/release/velt" "$@"
 }
 
@@ -87,9 +87,9 @@ compile_rows() {
       read -r tree target <<<"$(side "$s")"
       args=("$hello")
       [ "$cmd" = build ] && args+=(-o "$work/hello-$s")
-      cold[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_support.a" \
+      cold[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_SUPPORT_LIB="$target/release/libvelt_support.a" \
         ir "$target/release/velt" "$cmd" "${args[@]}")
-      warm[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_support.a" \
+      warm[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_SUPPORT_LIB="$target/release/libvelt_support.a" \
         ir "$target/release/velt" "$cmd" "${args[@]}")
       i=$((i + 1))
     done

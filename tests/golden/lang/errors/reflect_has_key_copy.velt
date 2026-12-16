@@ -1,0 +1,12 @@
+// `Reflect.has(a, k)` with a key known only at run time, on an `A` made by copying a `B`'s
+// fields: the copy lacks "y", which Node finds (Node prints true).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const keys = ["y", "z"];
+console.log(Reflect.has(a, keys[0]));
