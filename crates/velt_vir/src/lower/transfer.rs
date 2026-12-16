@@ -359,6 +359,30 @@ impl Cx<'_> {
         m
     }
 
+    /// Does a base class of the class `t` declare a `clone()` (which `t` doesn't honour)?
+    pub(super) fn inherits_clone(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(mut d, _) = self.kind(t) else {
+            return false;
+        };
+        if self.own_clones.is_none() {
+            self.own_clones = Some(self.find_own_clones());
+        }
+        while let Some(b) = self.adt_def(d).base {
+            let TyKind::Adt(bd, _) = self.raw_kind(b).clone() else {
+                return false;
+            };
+            if self
+                .own_clones
+                .as_ref()
+                .is_some_and(|m| m.contains_key(&bd))
+            {
+                return true;
+            }
+            d = bd;
+        }
+        false
+    }
+
     fn find_own_clones(&self) -> FxHashMap<DefId, DefId> {
         let mut out = FxHashMap::default();
         for (i, def) in self.hir.defs.iter().enumerate() {
@@ -480,6 +504,11 @@ impl FnLower<'_, '_> {
         let pname = self.cx.type_name(part);
         match (part == ty, promise) {
             (_, true) => "it holds a promise, which cannot be copied".to_string(),
+            // A `clone()` a base class declares is not one: it would return the base's type.
+            (true, false) if self.cx.inherits_clone(ty) => {
+                "it owns a resource ([Symbol.dispose]) without a clone() method of its own"
+                    .to_string()
+            }
             (true, false) => {
                 "it owns a resource ([Symbol.dispose]) without a clone() method".to_string()
             }
