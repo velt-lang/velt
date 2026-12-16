@@ -25,10 +25,6 @@ use std::sync::Mutex;
 /// first diagnostic message that differs (nothing that depends on the OS).
 const KNOWN: &[(&str, Kind)] = &[
     (
-        "golden/lang/any_fn_members.velt",
-        Kind::Vir("_V4read_T16bool_20_7c_20f64"),
-    ),
-    (
         "golden/lang/ctor_value_identity.velt",
         Kind::Vir(" new (f64) => A }"),
     ),
@@ -134,9 +130,6 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/std/http_server/handler_known_gap_store_by_key.velt",
         Kind::Rounds,
     ),
-    // An `as unknown as` function type whose calls throw through `any`: the solved sets
-    // don't hold, and the check with variables is checked again with them (#4856).
-    ("golden/lang/unknown_cast_fn_throws.velt", Kind::Rounds),
     ("golden/lang/generic_fn_values_instances.velt", Kind::Rounds),
     // An object variable `og: { f: () => number }` passed to `tellObject<T>(o: { f: () => T })`
     // after one whose function throws `RangeError` (#4941): with variables, the two sets of
