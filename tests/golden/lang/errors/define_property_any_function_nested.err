@@ -1,4 +1,4 @@
-define_property_any_function_nested.velt:6:25: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
-define_property_any_function_nested.velt:12:23: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
-define_property_any_function_nested.velt:16:23: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
-define_property_any_function_nested.velt:23:23: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
+define_property_any_function_nested.velt:6:25: error: `Object.defineProperty` of an `any`, `unknown` or `object` value is not supported yet in a program that holds a `H` as one (#924): only plain data (primitives, arrays and objects of them) may be given it
+define_property_any_function_nested.velt:12:23: error: `Object.defineProperty` of an `any`, `unknown` or `object` value is not supported yet in a program that holds a `H` as one (#924): only plain data (primitives, arrays and objects of them) may be given it
+define_property_any_function_nested.velt:16:23: error: `Object.defineProperty` of an `any`, `unknown` or `object` value is not supported yet in a program that holds a `H` as one (#924): only plain data (primitives, arrays and objects of them) may be given it
+define_property_any_function_nested.velt:23:23: error: `Object.defineProperty` of an `any`, `unknown` or `object` value is not supported yet in a program that holds a `H` as one (#924): only plain data (primitives, arrays and objects of them) may be given it
