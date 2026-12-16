@@ -1,7 +1,9 @@
 // Node twin of closure_capture_changed_generic.velt.
 function addRun(xs, v, f) {
   xs.push(v);
-  return f();
+  const a = f();
+  xs.push(v);
+  return a * 10 + f();
 }
 
 function main() {

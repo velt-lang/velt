@@ -264,7 +264,7 @@ struct Checker<'a, 'm> {
     /// and whether a change inside the object it holds is allowed ([`share_object_captures`]:
     /// the closures are the call's only users of it), and whether a capture by reference
     /// becomes a counted share too ([`changed`]).
-    shares:Vec<(DefId, LocalId, Option<Diagnostic>, bool, bool)>,
+    shares: Vec<(DefId, LocalId, Option<Diagnostic>, bool, bool)>,
 }
 
 /// The argument uses of one call: `(direct, nested)` per argument.
@@ -465,7 +465,8 @@ impl Checker<'_, '_> {
             if let Some(err) = first_conflict(&uses, &skip) {
                 let caps = shared.into_iter().map(|(_, _, c, outer)| (c, outer));
                 for (c, outer) in caps.chain(taken) {
-                    self.shares.push((c, outer, Some(err.clone()), false, false));
+                    self.shares
+                        .push((c, outer, Some(err.clone()), false, false));
                 }
             }
         }
