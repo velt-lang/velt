@@ -1,0 +1,73 @@
+// A resource without `clone()` that a `with` callback stores into the locked value as itself must
+// be the last reference to it, as a channel send checks (#2613). A parameter the function only
+// borrows is still its caller's, which keeps using it, so storing it is an error, whichever way
+// the callback stores it; so is a variable that borrows a part of another value.
+class R {
+  n: i64 = 1;
+
+  [Symbol.dispose]() {
+    console.log("dispose", this.n);
+  }
+}
+
+class Holder {
+  r: R | null = null;
+
+  put(x: R): bool {
+    this.r = x;
+    return true;
+  }
+}
+
+class Conn {
+  input: R | null = new R();
+}
+
+function keepIn<T>(v: Holder, x: R, tag: T): T {
+  v.r = x;
+  return tag;
+}
+
+function direct(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => {
+    v.r = r;
+  });
+}
+
+function throughMethod(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => v.put(r));
+}
+
+function throughGeneric(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => keepIn(v, r, 1));
+}
+
+function throughClosure(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => {
+    const f = (): void => {
+      v.r = r;
+    };
+    f();
+  });
+}
+
+function fromField(h: shared<Mutex<Holder>>, c: Conn) {
+  const r = c.input;
+  if (r != null) {
+    h.with((v) => {
+      v.r = r;
+    });
+  }
+}
+
+function main() {
+  const h = shared(new Mutex(new Holder()));
+  const r = new R();
+  direct(h, r);
+  throughMethod(h, r);
+  throughGeneric(h, r);
+  throughClosure(h, r);
+  fromField(h, new Conn());
+}
+
+main();

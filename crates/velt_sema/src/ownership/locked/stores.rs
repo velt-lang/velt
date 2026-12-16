@@ -433,8 +433,12 @@ impl Stores<'_, '_, '_, '_> {
         if dest & IN == 0 {
             return;
         }
-        // An explicit `.clone()` is a fresh object: nothing to report.
-        let x = unshared(e);
+        // An explicit `.clone()` is a fresh object: nothing to report. A variable stored into
+        // an optional or wider place (`v.r = r`, `r: R` into `R | null`) is still the variable.
+        let mut x = unshared(e);
+        while let E::Upcast(inner) | E::WrapSome(inner) = &x.kind {
+            x = unshared(inner);
+        }
         // A struct of plain fields (a handle) behaves the same as its copy here, and so does
         // one that also holds `shared` values: its copy reaches the same shared objects.
         let identity = self.cx.class_of(x.ty).is_some()
