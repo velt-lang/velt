@@ -516,7 +516,10 @@ impl FnCx<'_, '_> {
                 optional: false,
             } if self.object_assign_callee(callee) => match self.callable_assign(e, exp, span) {
                 Some(h) => h,
-                None => self.object_assign_call(type_args, args, want, span),
+                None => match self.deferred_assign(args, exp, span) {
+                    Some(h) => h,
+                    None => self.object_assign_call(type_args, args, want, span),
+                },
             },
             A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {
                 self.this_satisfies(e, want, exp, span)
