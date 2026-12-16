@@ -1,6 +1,7 @@
 // `Object.freeze` of an object literal made in a generic function, in a program that writes no
-// field of it (#5021): the frozen object is the literal itself, read as in Node. A write through
-// `any` would reach it, and is refused (lang/errors/object_freeze_generic_literal).
+// field of it (#5021): the frozen object is the literal itself, read as in Node, and
+// `Object.isFrozen` tells it from another object of the same shape by its frozen mark. Writes
+// to it throw (lang/object_freeze_generic_any_write, lang/object_freeze_generic_typed_write).
 interface Cell<T> {
   value: T;
   ready: boolean;
@@ -19,3 +20,5 @@ const c = make<number>(3);
 const s = make<string>("x");
 console.log(c.value, c.ready, s.value);
 console.log(show(c), show(s));
+const other: Cell<number> = { value: 1, ready: false };
+console.log(Object.isFrozen(c), Object.isFrozen(s), Object.isFrozen(other));

@@ -508,8 +508,13 @@ pub(crate) fn check_frozen(
         // A value of an object type whose values reach `Object.isFrozen` keeps a mark
         // (`crate::freezable`).
         let freezable = cx.may_be_freezable(f.from) && cx.may_be_freezable(f.to);
-        let asked = (cx.objects.is_frozen_types.clone().into_iter())
-            .any(|t| related(cx, t, f.from) || related(cx, t, f.to));
+        // Of a generic type, asked of a type of an instance's shape too (below).
+        let generic_shape = cx.has_type_params(f.from);
+        let asked = (cx.objects.is_frozen_types.clone().into_iter()).any(|t| {
+            related(cx, t, f.from)
+                || related(cx, t, f.to)
+                || (generic_shape && instance_shaped(cx, t, &names))
+        });
         if freezable && asked {
             found.extend([f.from, f.to]);
         }

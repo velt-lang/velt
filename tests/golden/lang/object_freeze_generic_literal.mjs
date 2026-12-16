@@ -13,3 +13,5 @@ const c = make(3);
 const s = make("x");
 console.log(c.value, c.ready, s.value);
 console.log(show(c), show(s));
+const other = { value: 1, ready: false };
+console.log(Object.isFrozen(c), Object.isFrozen(s), Object.isFrozen(other));
