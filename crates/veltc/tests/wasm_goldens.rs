@@ -67,6 +67,9 @@ const UNSUPPORTED: &[&str] = &[
     // Nests 2,000 generators, which a native debug build holds in its 8 MiB stack (#2048); the
     // WebAssembly stacks overflow.
     "deep_generator_frames",
+    // Stops with a `RangeError` near the end of the stack, whose bounds WebAssembly doesn't give
+    // (std/lang/hooks/stack.velt): the conversion overflows the stack there and traps (#2422).
+    "any_deep_convert",
 ];
 
 fn programs(root: &Path, dirs: &[&str], skip: &[&str], only: Option<&[&str]>) -> Vec<PathBuf> {

@@ -1,0 +1,130 @@
+// velt/lang/hooks (internal): the objects one conversion from `any` has already built (#2422).
+// Converting an object held as `any` to an object type of another layout builds the target from
+// the object's members, each converted the same way (`velt_vir` `any_object_fill.rs`), so a value
+// that holds itself (`o.self = o`, then `const t: N = o`) converted without end. The conversion's
+// glue (`velt_vir` `any_unbox_slow.rs`) keeps a memo of what it built: the source object and the
+// target type to the new object, recorded before the members are converted, so a member that is
+// the source again converts to that object, which keeps the cycle as Node keeps the identity.
+//
+// The memo is a hash table in a block of its own, made on the first record and given back when the
+// outermost conversion ends; the outermost conversion's glue keeps the word that holds it on its
+// stack and passes its address to the conversions it calls, so nothing is kept per thread, and a
+// conversion that panics leaves nothing behind but the table. An entry holds no reference: the
+// objects it names live as long as the conversion, the source in the value converted and the
+// target in what it builds.
+
+import { addressLoad, addressStore, rawAlloc, rawFree } from "velt/lang/intrinsics";
+
+/** The table's first capacity, in entries (a power of two). */
+const FIRST_CAP: usize = 32;
+/** Bytes per entry: the source, the target type's id and the object built, a word each. */
+const ENTRY: usize = 24;
+/** Bytes before the entries: the capacity and the length. */
+const HEAD: usize = 16;
+
+function load(a: usize): usize {
+  // SAFETY: `a` is the memo's word, whose address its glue passed, or a word of its table.
+  return unsafe { addressLoad<usize>(a) };
+}
+
+function store(a: usize, v: usize): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressStore<usize>(a, v);
+  }
+}
+
+/** The entry `src` and `ty` start at in a table of `cap` entries (a power of two). */
+function home(src: usize, ty: u64, cap: usize): usize {
+  const h = (((src as u64) >> 3) ^ (ty << 40)) * 0x9e37_79b9_7f4a_7c15;
+  return ((h >> 32) as usize) & (cap - 1);
+}
+
+/** A table of `cap` entries, all empty (a source of 0). */
+function table(cap: usize): usize {
+  const t = rawAlloc(HEAD + cap * ENTRY);
+  store(t, cap);
+  store(t + 8, 0);
+  for (let i: usize = 0; i < cap; i++) {
+    store(t + HEAD + i * ENTRY, 0);
+  }
+  return t;
+}
+
+/** Puts an entry in the table `t`, which has room and doesn't hold `src` for `ty`. */
+function put(t: usize, src: usize, ty: u64, made: usize): void {
+  const cap = load(t);
+  let i = home(src, ty, cap);
+  while (load(t + HEAD + i * ENTRY) != 0) {
+    i = (i + 1) & (cap - 1);
+  }
+  const e = t + HEAD + i * ENTRY;
+  store(e, src);
+  store(e + 8, ty as usize);
+  store(e + 16, made);
+  store(t + 8, load(t + 8) + 1);
+}
+
+/**
+ * What the conversion whose memo's word is at `memo` built from `src` as type `ty`, if it did;
+ * else 0, with `made` recorded as that object. One call per object built: a value without a cycle
+ * finds nothing, and its conversion's glue frees nothing (`made` is new and unfilled).
+ */
+export function anyMemoTake(memo: usize, src: usize, ty: u64, made: usize): usize {
+  let t = load(memo);
+  if (t == 0) {
+    t = table(FIRST_CAP);
+    store(memo, t);
+  }
+  const cap = load(t);
+  let i = home(src, ty, cap);
+  while (true) {
+    const e = t + HEAD + i * ENTRY;
+    const s = load(e);
+    if (s == 0) {
+      break;
+    }
+    if (s == src && load(e + 8) == (ty as usize)) {
+      return load(e + 16);
+    }
+    i = (i + 1) & (cap - 1);
+  }
+  if ((load(t + 8) + 1) * 4 > cap * 3) {
+    // Past three quarters full: a table of twice the capacity, with every entry moved.
+    const bigger = table(cap * 2);
+    for (let k: usize = 0; k < cap; k++) {
+      const e = t + HEAD + k * ENTRY;
+      const s = load(e);
+      if (s != 0) {
+        put(bigger, s, load(e + 8) as u64, load(e + 16));
+      }
+    }
+    // SAFETY: the old table's block, of its capacity; its entries are in the new one.
+    unsafe {
+      rawFree(t, HEAD + cap * ENTRY);
+    }
+    store(memo, bigger);
+    put(bigger, src, ty, made);
+    return 0;
+  }
+  const e = t + HEAD + i * ENTRY;
+  store(e, src);
+  store(e + 8, ty as usize);
+  store(e + 16, made);
+  store(t + 8, load(t + 8) + 1);
+  return 0;
+}
+
+/** Gives back the table of the memo whose word is at `memo`, if the conversion made one. */
+export function anyMemoFree(memo: usize): void {
+  const t = load(memo);
+  if (t == 0) {
+    return;
+  }
+  // SAFETY: the table's block, of its capacity, made by `table` and given back once: the word
+  // that held it is cleared.
+  unsafe {
+    rawFree(t, HEAD + load(t) * ENTRY);
+  }
+  store(memo, 0);
+}

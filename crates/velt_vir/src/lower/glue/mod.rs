@@ -353,9 +353,9 @@ impl Glue {
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
-            Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyUnbox => {
-                (vec![Ptr, Ptr, Ptr], Unit)
-            }
+            Glue::AnyNumericOrError | Glue::AnyNumericExact => (vec![Ptr, Ptr, Ptr], Unit),
+            // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
+            Glue::AnyUnbox => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -443,7 +443,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
-            Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], args[2], ty),
+            Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
             Glue::MirrorDrop => {

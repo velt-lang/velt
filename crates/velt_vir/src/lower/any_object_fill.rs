@@ -13,9 +13,10 @@ use velt_sema::hir::{self, TyId};
 use super::any::{TAG_FUNCTION, TAG_OBJECT};
 use super::any_cast_lacks::Getter;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower, Work};
-use crate::vir::{BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Where a cast boxed a value of a known type ([`FnLower::any_object_fill`]): that type, and the
 /// target's members that are getters of its class.
@@ -59,6 +60,16 @@ impl FnLower<'_, '_> {
         let (fill, no) = (self.new_block(), self.new_block());
         self.branch(is_obj, fill, no);
         self.switch_to(fill);
+        if self.any_memo.is_some() {
+            self.stop_if_stack_out(ty);
+        }
+        let getters = src.is_some_and(|(_, g)| !g.is_empty());
+        let made = match self.any_memo {
+            Some(m) if self.cx.boxed(ty) && !getters => {
+                Some(self.fill_memo_or_box(m, (p, from), &data, ty, (out, done)))
+            }
+            _ => None,
+        };
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let tys = self.cx.adt_field_tys(ty);
@@ -158,7 +169,10 @@ impl FnLower<'_, '_> {
         let keys_of = src.map(|(s, _)| s);
         ops.extend(self.fill_order_word((&data, &desc, keys_of), ty, &names));
         self.drop_glue(p.clone(), from);
-        let v = self.filled_object(ty, ops);
+        let v = match made {
+            Some(b) => self.fill_box(b, ty, ops),
+            None => self.filled_object(ty, ops),
+        };
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);
@@ -166,6 +180,63 @@ impl FnLower<'_, '_> {
 }
 
 impl FnLower<'_, '_> {
+    /// In a conversion's glue, before the members of the object at `data` are converted to build
+    /// a `ty` (boxed): a new box, recorded in the memo (any_memo.velt), which the members'
+    /// conversions find if they reach the object again (a cycle, #2422), and which
+    /// [`Self::fill_box`] fills; or, where the conversion already built one from it as a `ty`, the
+    /// new box freed, a new reference to that one written to `out`, the `any` at `p` (of type
+    /// `from`) dropped, then on to `done`. A member
+    /// conversion that panics leaves the box unfilled and unreleased: nothing drops it.
+    fn fill_memo_or_box(
+        &mut self,
+        memo: vir::Local,
+        (p, from): (&Place, TyId),
+        data: &Operand,
+        ty: TyId,
+        (out, done): (&Place, BlockId),
+    ) -> Operand {
+        let at = self.as_usize(Operand::Copy(Place::local(memo)));
+        let src = self.as_usize(data.clone());
+        let id = cint(i128::from(ty.0), Ty::U64);
+        let payload = self.cx.payload_ty(ty);
+        let b = self.counted_alloc_of(payload, ty);
+        let made = self.as_usize(b.clone());
+        let found = hooks::any_memo_take(
+            self,
+            Construct::Dynamic,
+            hty::USize::arg(at),
+            hty::USize::arg(src),
+            hty::U64::arg(id),
+            hty::USize::arg(made),
+        )
+        .emit(self)
+        .op();
+        let zero = cint(0, Ty::U64);
+        let seen = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, found.clone(), zero));
+        let (hit, miss) = (self.new_block(), self.new_block());
+        self.branch(seen, hit, miss);
+        self.switch_to(hit);
+        self.counted_free(b.clone(), payload);
+        let obj = self.cast_to(found, Ty::U64, Ty::Ptr);
+        let v = self.share_value(obj, ty);
+        self.drop_glue(p.clone(), from);
+        self.assign(out.clone(), Rvalue::Use(v));
+        self.goto(done);
+        self.switch_to(miss);
+        b
+    }
+
+    /// The box `b` of [`Self::fill_memo_or_box`], given its fields `ops` (as `filled_object`).
+    fn fill_box(&mut self, b: Operand, ty: TyId, ops: Vec<Operand>) -> Operand {
+        let payload = self.cx.payload_ty(ty);
+        let Ty::Agg(a) = payload else {
+            super::ice("an object type that is no aggregate")
+        };
+        let bp = self.operand_place(b.clone(), Ty::Ptr);
+        self.assign(proj(&bp, Proj::Deref(payload)), Rvalue::Aggregate(a, ops));
+        b
+    }
+
     /// Can an object of the object type `ty` be built from another object's members
     /// ([`Self::any_object_fill`])? `direct`: read through the source type's own glue, so the
     /// program's `any` tables need no member slots.
