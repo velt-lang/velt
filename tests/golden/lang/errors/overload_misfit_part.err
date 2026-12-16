@@ -1,0 +1,2 @@
+overload_misfit_part.velt:13:10: error: this overload signature is not compatible with its implementation signature
+  = note: `{ (): R; key: string }` (a function) can't become `boolean | string | f64 | null`, which the implementation takes there; widen the implementation's parameter to the values it accepts, as TypeScript's looser comparison of a signature with its implementation lets it be written narrower
