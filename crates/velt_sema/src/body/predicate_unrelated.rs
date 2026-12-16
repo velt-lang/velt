@@ -133,7 +133,8 @@ impl FnCx<'_, '_> {
     /// Facts of a predicate `v is target` on local `l` (of type `u`, with members `parts`)
     /// where `target` is an object type that is no member of `u` (module docs): when `true`,
     /// the local holds only the members that have every required member of `target`, when
-    /// `false` it is unchanged. `None` (no narrowing) when no member is ruled out, or when a
+    /// `false` the members `target` doesn't cover (`predicate_covers`). `None` (no narrowing)
+    /// when neither rules a member out, or when a
     /// member's properties are not known: an interface value or a class instance (a subclass
     /// may implement `target`).
     pub(super) fn unrelated_predicate_facts(
@@ -149,21 +150,33 @@ impl FnCx<'_, '_> {
         if required.is_empty() {
             return None;
         }
-        let mut kept = vec![];
+        let (mut kept, mut others) = (vec![], vec![]);
         for (i, &m) in parts.iter().enumerate() {
             let has = self.member_has(m)?;
             if required.iter().all(|n| has.has(n)) {
                 kept.push(i as u32);
             }
+            // Where the call is `false`, a member every value of which `target` holds is out
+            // (`predicate_covers`).
+            if !self.predicate_covers(m, target) {
+                others.push(i as u32);
+            }
         }
-        if kept.len() == parts.len() {
+        if kept.len() == parts.len() && others.len() == parts.len() {
             return None;
         }
-        let mut t = vec![Fact::Members(l, kept)];
-        if nullable {
-            t.push(Fact::NonNull(l));
+        let mut t = vec![];
+        if kept.len() < parts.len() {
+            t.push(Fact::Members(l, kept));
+            if nullable {
+                t.push(Fact::NonNull(l));
+            }
         }
-        Some((t, vec![]))
+        let mut f = vec![];
+        if others.len() < parts.len() {
+            f.push(Fact::Members(l, others));
+        }
+        Some((t, f))
     }
 
     /// The names of the required (not optional) fields of the object type `t` (an anonymous
