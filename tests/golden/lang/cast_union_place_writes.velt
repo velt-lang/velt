@@ -1,15 +1,22 @@
 // check: no leaks
 // A type assertion converts nothing, so `(p[0] as A)` of a union element is the object the
 // element holds: a write through it (`=`, `+=`, `++`), a call that writes its parameter, and
-// a cast returned from a function (also as `A | null`, `A | null | undefined`) reach that one
+// a cast returned from a function (also as `K | null`, `K | null | undefined`) reach that one
 // object, not a copy of its fields (#5039). Elements, parameters, fields and arrays of three
 // member types. Without a cast too: an object passed as a union and returned is the object.
+// Each case has an object type of its own (with its own field names, as object types with the
+// same fields are one type): a type shared anywhere is one object everywhere, which would hide
+// the other cases.
 
 type A = { a: number };
 type B = { b: string };
 interface K {
   k: "a";
   n: number;
+}
+interface N {
+  tag: "n";
+  m: number;
 }
 
 function bump(o: A): void {
@@ -65,26 +72,27 @@ function asKOrNothing(u: K | string | null): K | null | undefined {
 }
 
 function returned(): void {
-  const k: K = { k: "a", n: 1 };
-  asK(k).n++;
-  const r = asKOrNull(k);
+  const ks: (K | string)[] = [{ k: "a", n: 1 }];
+  asK(ks[0]).n++;
+  const kn: (K | string | null)[] = [{ k: "a", n: 1 }, null];
+  const r = asKOrNull(kn[0]);
   if (r) r.n++;
-  const r2 = asKOrNothing(k);
+  const r2 = asKOrNothing(kn[0]);
   if (r2) r2.n++;
-  console.log(k.n, asKOrNull(null), asKOrNothing(null));
+  console.log((ks[0] as K).n, (kn[0] as K).n, asKOrNull(kn[1]), asKOrNothing(kn[1]));
 }
 
-function through(u: K | string): K | string {
+function through(u: N | string): N | string {
   return u;
 }
 
 function noCast(): void {
-  const k: K = { k: "a", n: 1 };
+  const k: N = { tag: "n", m: 1 };
   const r = through(k);
-  if (typeof r !== "string") r.n++;
-  const q = through(k) as K;
-  q.n += 10;
-  console.log(k.n);
+  if (typeof r !== "string") r.m++;
+  const q = through(k);
+  if (typeof q !== "string") q.m += 10;
+  console.log(k.m);
 }
 
 async function later(p: (A | string)[]): Promise<number> {

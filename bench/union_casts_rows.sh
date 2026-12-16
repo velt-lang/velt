@@ -1,7 +1,8 @@
 #!/bin/bash
 # Instruction counts (cachegrind) of base vs head for the union / cast / array-conversion changes
 # of #5045, #5039 and #5046: programs that convert into unions with literal members, match on
-# union and option places, assert union members and view arrays (run rows, via
+# union and option places, assert union members, view arrays, and mutate object types that
+# are wrapped into unions from variables (run rows, via
 # bench/program_instr.sh), and the compiler checking and building a large program (velt only:
 # cachegrind does not follow clang or the linker).
 #
@@ -21,7 +22,10 @@ here=$(cd "$(dirname "$0")" && pwd)
   bench/typical/trees.velt \
   bench/typical/tokenize.velt \
   bench/typical/record.velt \
-  bench/typical/wordcount.velt
+  bench/typical/wordcount.velt \
+  bench/typical/graph.velt \
+  bench/typical/grid.velt \
+  bench/union_casts/mutable_records.velt
 
 cg() { # velt's own instruction count of a command
   valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$@" 2>&1 >/dev/null |

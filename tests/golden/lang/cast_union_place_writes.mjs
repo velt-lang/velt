@@ -53,13 +53,14 @@ function asKOrNothing(u) {
 }
 
 function returned() {
-  const k = { k: "a", n: 1 };
-  asK(k).n++;
-  const r = asKOrNull(k);
+  const ks = [{ k: "a", n: 1 }];
+  asK(ks[0]).n++;
+  const kn = [{ k: "a", n: 1 }, null];
+  const r = asKOrNull(kn[0]);
   if (r) r.n++;
-  const r2 = asKOrNothing(k);
+  const r2 = asKOrNothing(kn[0]);
   if (r2) r2.n++;
-  console.log(k.n, asKOrNull(null), asKOrNothing(null));
+  console.log(ks[0].n, kn[0].n, asKOrNull(kn[1]), asKOrNothing(kn[1]));
 }
 
 function through(u) {
@@ -67,12 +68,12 @@ function through(u) {
 }
 
 function noCast() {
-  const k = { k: "a", n: 1 };
+  const k = { tag: "n", m: 1 };
   const r = through(k);
-  if (typeof r !== "string") r.n++;
+  if (typeof r !== "string") r.m++;
   const q = through(k);
-  q.n += 10;
-  console.log(k.n);
+  if (typeof q !== "string") q.m += 10;
+  console.log(k.m);
 }
 
 async function later(p) {
