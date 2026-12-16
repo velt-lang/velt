@@ -1,0 +1,1 @@
+object_freeze_generic_literal.velt:13:10: error: `Object.freeze` of a `{ value: T0; ready: boolean }`, in a program that assigns field `value`, is not supported yet

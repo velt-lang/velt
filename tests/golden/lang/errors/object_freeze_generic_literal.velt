@@ -1,0 +1,27 @@
+// `Object.freeze` of an object literal made in a generic function, in a program that writes its
+// field through `any` (#5021): the literal's type has type parameters, so its objects keep no
+// frozen mark, and the write through `any` would reach the frozen object where Node throws a
+// `TypeError`. The freeze is refused (it used to compile, and the write went through).
+// lang/object_freeze_generic_literal accepts a program that writes nothing.
+interface Cell<T> {
+  value: T;
+  ready: boolean;
+}
+
+function make<T>(v: T): Cell<T> {
+  const cell = { value: v, ready: true };
+  return Object.freeze(cell);
+}
+
+function write(o: any, v: unknown): void {
+  try {
+    o.value = v;
+    console.log("wrote");
+  } catch (e) {
+    console.log("threw", e instanceof TypeError);
+  }
+}
+
+const c = make<number>(3);
+write(c as any, 4);
+console.log(c.value);
