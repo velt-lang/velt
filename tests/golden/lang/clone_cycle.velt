@@ -1,0 +1,87 @@
+// check: no leaks
+// `x.clone()` of a value that holds a cycle copies the cycle as a cycle, as a transfer copies it
+// and as JavaScript's `structuredClone` does: an object reached twice is copied once. It recursed
+// forever before and ended in a stack overflow (#508). Each cycle is broken before the end, so the
+// leak check sees every block freed.
+class G {
+  v: number = 1;
+  next: G | null = null;
+}
+
+class T {
+  name: string;
+  kids: T[] = [];
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+class Base {
+  peer: Base | null = null;
+}
+class Leaf extends Base {
+  n: number = 7;
+}
+
+function selfCycle() {
+  const a = new G();
+  a.next = a;
+  const b = a.clone();
+  b.v = 2;
+  console.log("self", a.v, b.v, b.next === b, b !== a);
+  a.next = null;
+  b.next = null;
+}
+
+function twoNodes() {
+  const a = new G();
+  const c = new G();
+  c.v = 3;
+  a.next = c;
+  c.next = a;
+  const b = a.clone();
+  const d = b.next!;
+  console.log("two", b.v, d.v, d.next === b, d !== c);
+  a.next = null;
+  b.next = null;
+}
+
+function throughArray() {
+  const t = new T("root");
+  const k = new T("kid");
+  t.kids.push(k);
+  t.kids.push(t);
+  k.kids.push(t);
+  const u = t.clone();
+  console.log("array", u.kids.length, u.kids[1] === u, u.kids[0].kids[0] === u, u.kids[0] !== k);
+  console.log("shared", u.kids[0].name, u.kids[1].name);
+  t.kids = [];
+  k.kids = [];
+  u.kids[0].kids = [];
+  u.kids = [];
+}
+
+function throughSubclass() {
+  const l = new Leaf();
+  l.peer = l;
+  const b: Base = l;
+  const c = b.clone();
+  console.log("subclass", c.peer === c, c !== b, (c as Leaf).n);
+  l.peer = null;
+  c.peer = null;
+}
+
+function acyclic() {
+  const a = new G();
+  const c = new G();
+  a.next = c;
+  const b = a.clone();
+  b.next!.v = 9;
+  console.log("list", c.v, b.next!.v, b.next !== c);
+}
+
+selfCycle();
+twoNodes();
+throughArray();
+throughSubclass();
+acyclic();

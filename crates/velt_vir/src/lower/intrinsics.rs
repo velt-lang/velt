@@ -417,7 +417,12 @@ impl FnLower<'_, '_> {
             (I::Clone, [a]) => {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
-                let c = self.clone_value(v, t);
+                // A value that may hold a cycle is copied as a transfer copies it: an object
+                // reached twice once, a cycle as a cycle (#508).
+                let c = match self.cx.may_cycle(t) {
+                    true => self.clone_keeping_identity(v, t),
+                    false => self.clone_value(v, t),
+                };
                 self.own_value(c, t)
             }
             (I::KeyOf, [a]) => {

@@ -97,6 +97,41 @@ impl Cx<'_> {
             .any(|p| self.holds_counted_in(p, promises, seen))
     }
 
+    /// Can a value of `t` hold a reference cycle, or reach one: does its type reach itself through
+    /// the parts a copy follows? A function, interface or `any` value, or an object of a class
+    /// with subclasses, may hold anything, so it may. An explicit `clone()` of such a value copies
+    /// it as a transfer does (`clone_keeping_identity`), so a cycle is copied as a cycle instead
+    /// of recursing forever (#508).
+    pub(super) fn may_cycle(&mut self, t: TyId) -> bool {
+        self.may_cycle_in(t, &mut Vec::new(), &mut FxHashSet::default())
+    }
+
+    /// `path`: the types from the root to `t`, `done`: types known to reach no cycle.
+    fn may_cycle_in(&mut self, t: TyId, path: &mut Vec<TyId>, done: &mut FxHashSet<TyId>) -> bool {
+        if path.contains(&t) {
+            return true;
+        }
+        if done.contains(&t) {
+            return false;
+        }
+        let parts = match self.kind(t) {
+            TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => return true,
+            TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => return true,
+            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
+            TyKind::Array(e) | TyKind::Shared(e) => vec![e],
+            TyKind::Map(k, v) => vec![k, v],
+            TyKind::Promise(r, e) => vec![r, e],
+            _ => self.part_types(t),
+        };
+        path.push(t);
+        let found = parts.into_iter().any(|p| self.may_cycle_in(p, path, done));
+        path.pop();
+        if !found {
+            done.insert(t);
+        }
+        found
+    }
+
     /// Can a value of `t` reach a function or interface value (the many-threads check,
     /// glue/many.rs)? A `shared<T>` was checked when it was made; a promise's result is not
     /// reachable from it.

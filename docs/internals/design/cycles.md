@@ -501,8 +501,13 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
 ### `clone()` of cyclic graphs
 
 Transfers copy a graph with its sharing and cycles (`crates/velt_vir/src/lower/boxing/transfers.rs`,
-an identity map). `clone()` of a cycle-capable type uses the same identity map, at no cost for
-other types, and maps `weak` fields as transfers do.
+an identity map). `clone()` of a type that may hold a cycle uses the same identity map: lowering
+copies it as a transfer does (`clone_keeping_identity`), so an object reached twice is copied once
+and a cycle stays a cycle. Whether a type may (`Cx::may_cycle`, crates/velt_vir/src/lower/transfer.rs)
+is decided from its type alone, before the cycle-capable set exists: its parts reach the type
+itself, or a function, interface or `any` value or a class with subclasses, which may hold
+anything. Other types are cloned without the map, at no cost. Mapping `weak` fields as transfers
+do is still to come: a `clone()` that reaches one is refused or panics.
 
 ### Runtime cost
 
@@ -536,6 +541,4 @@ panics. `weak T` is Velt syntax; it parses in `.ts` files, and `--ts-compat` rep
   and the leak check on `tests/golden/lang/const_used_by_its_closures.velt`;
 - the rest of `weak T`'s lowering (class fields with class targets are done): variables and
   closure captures, object type and interface members, interface, array and map targets,
-  destructuring, transfers and `clone()`;
-- `clone()` of cyclic graphs, which recurses until the stack overflows on a cycle
-  ([#508](https://github.com/velt-lang/velt/issues/508)).
+  destructuring, transfers and `clone()`.
