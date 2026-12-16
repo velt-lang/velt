@@ -1,0 +1,31 @@
+// `Object.defineProperty` of a dynamic value that a method, an accessor or an interface's method
+// of an object held as `any` gave (#2554): the program holds no function as a dynamic value
+// itself, but a call or a read through `any` gives one, which std's table of added properties
+// can't key. A program that may make a function dynamic by any route is refused each such call,
+// as before the table.
+interface Maker {
+  make(): () => number;
+}
+
+class M implements Maker {
+  make(): () => number {
+    return () => 1;
+  }
+}
+const m: any = new M();
+const g: any = m.make();
+Object.defineProperty(g, "tag", { value: "x" });
+
+class G {
+  get fn(): () => number {
+    return () => 2;
+  }
+}
+const gi: any = new G();
+const g2: any = gi.fn;
+Object.defineProperty(g2, "tag", { value: "x" });
+
+const mk: Maker = new M();
+const ma: any = mk;
+const g3: any = ma.make();
+Object.defineProperty(g3, "tag", { value: "x" });

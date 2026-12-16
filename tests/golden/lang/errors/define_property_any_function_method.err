@@ -1,0 +1,3 @@
+define_property_any_function_method.velt:17:23: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
+define_property_any_function_method.velt:26:23: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
+define_property_any_function_method.velt:31:23: error: `Object.defineProperty` of a value that may be a function (`any` here) is not supported yet (#924)
