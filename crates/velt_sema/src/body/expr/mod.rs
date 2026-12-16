@@ -315,6 +315,7 @@ mod tuple_text;
 mod type_tests;
 mod typeof_member;
 mod unary;
+mod uninferred;
 mod union_coerce;
 mod union_compound;
 mod union_iface;
