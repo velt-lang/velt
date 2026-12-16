@@ -14,7 +14,8 @@ pub(crate) fn mutable_identity(cx: &Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
         TyKind::FnPtr { .. } | TyKind::Closure(_) => false,
         TyKind::Option(x, _) => mutable_identity(cx, *x),
-        TyKind::Tuple(xs) => xs.iter().any(|x| mutable_identity(cx, *x)),
+        // A tuple can be changed in place and is shared, whatever its elements (#5033).
+        TyKind::Tuple(_) => true,
         _ => identity_compared(cx, t, 0),
     }
 }
