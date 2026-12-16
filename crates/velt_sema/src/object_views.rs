@@ -489,15 +489,16 @@ pub(crate) fn check_frozen(
             found.extend([f.from, f.to]);
         }
         // A frozen object of a type with type parameters (a literal made in a generic function)
-        // is seen as `any` as its instances, which `related` doesn't match to it: any write
-        // through `any` may reach it (#5021).
+        // is seen, as `any` or as the type it converts to, as its instances, which `related`
+        // doesn't match to it: a write of one of its fields through `any` or any type may reach
+        // it (#5021).
         let generic = cx.has_type_params(f.from);
         let mut dynamic: Option<bool> = None;
         let mut hits = writes.iter().filter(|w| {
             !before.contains(&w.span)
                 && (w.name.is_empty() || names.contains(&w.name))
                 && w.ty
-                    .is_none_or(|t| related(cx, t, f.from) || related(cx, t, f.to))
+                    .is_none_or(|t| generic || related(cx, t, f.from) || related(cx, t, f.to))
                 && (!w.dynamic
                     || generic
                     || *dynamic.get_or_insert_with(|| made_dynamic(cx, f, seen)))
