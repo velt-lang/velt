@@ -25,16 +25,19 @@ export function yieldCore(): void {
   }
 }
 
-/** Clock `clock` (the reactor's `MONOTONIC`) in nanoseconds. */
+/**
+ * Clock `clock` (the reactor's `MONOTONIC`) in nanoseconds. Read into the thread's scratch
+ * buffer, outside the block counts: a blocking pool's thread reads the clock in its idle loop
+ * while the program's end may be taking the counts, and a block made before they froze and freed
+ * after was reported as a leak (#3268).
+ */
 export function monotonicNs(clock: i32): u64 {
-  const ts = m.alloc(16);
-  // SAFETY: a timespec in `ts`.
+  const ts = m.scratch();
+  // SAFETY: a timespec in `ts`, this thread's for this call.
   unsafe {
     clock_gettime$io(clock, m.ptrTo<timespec>(ts));
   }
-  const ns = (m.ld(ts) as u64) * 1000000000 + (m.ld(ts + 8) as u64);
-  m.release(ts, 16);
-  return ns;
+  return (m.ld(ts) as u64) * 1000000000 + (m.ld(ts + 8) as u64);
 }
 
 /** Writes the `n` bytes at `buf` to stderr, unbuffered (a debug view's line). */
