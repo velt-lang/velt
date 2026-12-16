@@ -153,6 +153,9 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
     let mut changed = false;
     for f in callers(program) {
         let func = &mut program.funcs[f.0 as usize];
+        // Each block's predecessors, counted at the first call rewritten: a rewrite moves no
+        // edge (the result's cast block, if any, takes the call's place before `next`).
+        let mut preds: Option<Vec<u32>> = None;
         for b in 0..func.blocks.len() {
             let Some((e, hook)) = paired(&pairs, &func.blocks[b].term) else {
                 continue;
@@ -170,7 +173,10 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
                     };
                     *callee = Callee::Func(w);
                 }
-                None => rewrite(func, b, &ext.params, hook),
+                None => {
+                    let preds = preds.get_or_insert_with(|| pred_counts(func));
+                    rewrite(func, b, &ext.params, hook, preds);
+                }
             }
             changed = true;
         }
@@ -355,14 +361,22 @@ fn wrapper_of(program: &mut Program, e: ExternId, hook: FuncId, symbol: &str) ->
     let ext = &program.externs[e.0 as usize];
     let params = ext.params.clone();
     let mut f = calling(ext, e, symbol);
-    rewrite(&mut f, 0, &params, hook);
+    let preds = pred_counts(&f);
+    rewrite(&mut f, 0, &params, hook, &preds);
     program.funcs.push(f);
     FuncId(program.funcs.len() as u32 - 1)
 }
 
 /// The call ending block `b` made a call of `hook`, its pointer operands (`params` are the
-/// extern's) cast to `u64` and its pointer result cast back in a new block before `next`.
-fn rewrite(func: &mut Function, b: usize, params: &[Ty], hook: FuncId) {
+/// extern's) cast to `u64` and its pointer result cast back: first thing in `next` when the call
+/// is its only way in (`preds`: each block's predecessor count), else in a new block before it.
+///
+/// A new block goes at the end of the function, and a backend lays blocks out in their order:
+/// with one per allocation, every value live across the allocations of a long function (each
+/// object `main` keeps to its end) was live in each of those far blocks too. A debug build of
+/// 16,000 objects created in one function (bench/compile/stress.sh) peaked at 8.2 GB that way,
+/// 1.5 GB with the cast in `next`, and Cranelift took 19 s for it instead of 4.4 s.
+fn rewrite(func: &mut Function, b: usize, params: &[Ty], hook: FuncId, preds: &[u32]) {
     let has_locs = !func.locs.is_empty();
     let term_loc = has_locs
         .then(|| func.locs[b].last().cloned().flatten())
@@ -388,18 +402,20 @@ fn rewrite(func: &mut Function, b: usize, params: &[Ty], hook: FuncId) {
     let (new_dest, new_next) = match dest {
         Some(d) => {
             let t = new_local(func, Ty::U64);
-            let back = BlockId(func.blocks.len() as u32);
-            func.blocks.push(BasicBlock {
-                stmts: vec![Stmt::Assign(
-                    d,
-                    Rvalue::Cast(Operand::Copy(Place::local(t)), Ty::Ptr),
-                )],
-                term: Terminator::Goto(next),
-            });
-            if has_locs {
-                func.locs.push(vec![term_loc, term_loc]);
+            let cast = Stmt::Assign(d, Rvalue::Cast(Operand::Copy(Place::local(t)), Ty::Ptr));
+            let n = next.0 as usize;
+            if n != 0 && n != b && preds.get(n) == Some(&1) {
+                func.blocks[n].stmts.insert(0, cast);
+                if has_locs {
+                    func.locs[n].insert(0, term_loc);
+                }
+                (Some(Place::local(t)), next)
+            } else {
+                (
+                    Some(Place::local(t)),
+                    cast_block(func, cast, next, term_loc),
+                )
             }
-            (Some(Place::local(t)), back)
         }
         None => (None, next),
     };
@@ -428,6 +444,37 @@ fn rewrite(func: &mut Function, b: usize, params: &[Ty], hook: FuncId) {
     *next = new_next;
 }
 
+/// A new block at the end of `func` that runs `cast` and goes to `next`.
+fn cast_block(
+    func: &mut Function,
+    cast: Stmt,
+    next: BlockId,
+    loc: Option<velt_vir::vir::SrcLoc>,
+) -> BlockId {
+    let back = BlockId(func.blocks.len() as u32);
+    func.blocks.push(BasicBlock {
+        stmts: vec![cast],
+        term: Terminator::Goto(next),
+    });
+    if !func.locs.is_empty() {
+        func.locs.push(vec![loc, loc]);
+    }
+    back
+}
+
+/// How many edges come into each block of `func`.
+fn pred_counts(func: &Function) -> Vec<u32> {
+    let mut n = vec![0u32; func.blocks.len()];
+    for b in &func.blocks {
+        for s in crate::visit::successors(&b.term) {
+            if let Some(x) = n.get_mut(s.0 as usize) {
+                *x += 1;
+            }
+        }
+    }
+    n
+}
+
 /// Whether the allocation ending a block asks for a size known here (module docs).
 fn constant_size(term: &Terminator) -> bool {
     matches!(
@@ -442,249 +489,5 @@ fn new_local(func: &mut Function, ty: Ty) -> velt_vir::vir::Local {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testkit::builder::*;
-    use crate::testkit::validate::assert_valid;
-
-    fn hook(name: &str, params: &[Ty], ret: Ty) -> Function {
-        let mut fb = FuncBuilder::internal(&velt_vir::mangle::mangle(name), params, ret);
-        let b = fb.block();
-        let out = match ret {
-            Ty::Unit => Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit),
-            _ => copy_local(fb.param(0)),
-        };
-        fb.ret(b, out);
-        fb.finish()
-    }
-
-    /// `main(n)` allocates 16 bytes, grows them, frees them and allocates `n` bytes through the
-    /// runtime's externs; with `hooks` the program has std's hooks too (functions 0 to 2).
-    fn program(hooks: bool) -> Program {
-        let mut pb = ProgramBuilder::new();
-        let alloc = pb.ext("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
-        let realloc = pb.ext(
-            "velt_heap_realloc",
-            &[Ty::Ptr, Ty::U64, Ty::U64, Ty::U64],
-            Ty::Ptr,
-            false,
-        );
-        let free = pb.ext(
-            "velt_heap_free",
-            &[Ty::Ptr, Ty::U64, Ty::U64],
-            Ty::Unit,
-            false,
-        );
-        if hooks {
-            let u = Ty::U64;
-            pb.add(hook(velt_common::std_hook!(heap_alloc), &[u, u], u));
-            pb.add(hook(
-                velt_common::std_hook!(heap_free),
-                &[u, u, u],
-                Ty::Unit,
-            ));
-            let realloc = velt_common::std_hook!(heap_realloc);
-            pb.add(hook(realloc, &[u, u, u, u], u));
-        }
-        let mut fb = FuncBuilder::export("main", &[Ty::U64], Ty::Unit);
-        let n = fb.param(0);
-        let p = fb.local(Ty::Ptr);
-        let b = fb.block();
-        let args = vec![int(16, Ty::U64), int(8, Ty::U64)];
-        let b = fb.call(b, Callee::Extern(alloc), args, Some(p));
-        let args = vec![
-            copy_local(p),
-            int(16, Ty::U64),
-            int(8, Ty::U64),
-            int(64, Ty::U64),
-        ];
-        let b = fb.call(b, Callee::Extern(realloc), args, Some(p));
-        let args = vec![copy_local(p), int(64, Ty::U64), int(8, Ty::U64)];
-        let b = fb.call(b, Callee::Extern(free), args, None);
-        let args = vec![copy_local(n), int(8, Ty::U64)];
-        let b = fb.call(b, Callee::Extern(alloc), args, Some(p));
-        fb.ret(b, Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit));
-        pb.add(fb.finish());
-        pb.finish()
-    }
-
-    fn callees(f: &Function) -> Vec<Callee> {
-        f.blocks
-            .iter()
-            .filter_map(|b| match &b.term {
-                Terminator::Call { callee, .. } => Some(callee.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn func<'p>(p: &'p Program, symbol: &str) -> (FuncId, &'p Function) {
-        let i = p.funcs.iter().position(|f| f.symbol == symbol).unwrap();
-        (FuncId(i as u32), &p.funcs[i])
-    }
-
-    #[test]
-    fn each_allocator_call_becomes_its_hooks() {
-        let mut p = program(true);
-        assert!(run(&mut p, true));
-        assert_valid(&p);
-        let (alloc, alloc_wrapper) = func(&p, ALLOC_WRAPPER);
-        let (realloc, realloc_wrapper) = func(&p, REALLOC_WRAPPER);
-        let (_, main) = func(&p, "main");
-        // The constant size and the free call their hooks; the growth and the run-time size the
-        // wrappers.
-        assert_eq!(
-            callees(main),
-            [
-                Callee::Func(FuncId(0)),
-                Callee::Func(realloc),
-                Callee::Func(FuncId(1)),
-                Callee::Func(alloc),
-            ]
-        );
-        // The pointer argument of the free and the first allocation's result, cast.
-        let casts = |f: &Function| {
-            (f.blocks.iter().flat_map(|b| &b.stmts))
-                .filter(|s| matches!(s, Stmt::Assign(_, Rvalue::Cast(..))))
-                .count()
-        };
-        assert_eq!(casts(main), 2);
-        // Each wrapper has its runtime function's signature, stays out of line, and calls the
-        // hook with its pointers cast: the result, and the block to grow.
-        for (w, ext, hook, n) in [(alloc_wrapper, 0, 0, 1), (realloc_wrapper, 1, 2, 2)] {
-            let e = &p.externs[ext];
-            assert_eq!((&w.params, w.ret), (&e.params, e.ret), "{}", w.symbol);
-            assert_eq!(w.inline, Inline::Never);
-            assert_eq!(w.linkage, Linkage::Internal);
-            assert_eq!(callees(w), [Callee::Func(FuncId(hook))], "{}", w.symbol);
-            assert_eq!(casts(w), n, "{}", w.symbol);
-        }
-        // Nothing left to do.
-        assert!(!run(&mut p, true));
-        assert_eq!(p.funcs.len(), 6);
-    }
-
-    /// `program(true)` whose allocation hook (function 0) calls an always-inline function that
-    /// calls another, which calls the extern `mi_malloc`, and an out-of-line one.
-    fn split_hooks() -> Program {
-        let mut p = program(true);
-        let u = Ty::U64;
-        let malloc = ExternId(p.externs.len() as u32);
-        p.externs.push(ExternFn {
-            symbol: "mi_malloc".into(),
-            params: vec![u, u],
-            ret: u,
-            ..p.externs[0].clone()
-        });
-        let first = p.funcs.len() as u32;
-        // A function of `heapAlloc`'s signature that makes `calls` with its arguments.
-        let calls = |name: &str, calls: &[Callee], inline: Inline| {
-            let mut fb = FuncBuilder::internal(name, &[u, u], u);
-            let out = fb.local(u);
-            let mut b = fb.block();
-            for c in calls {
-                let args = vec![copy_local(fb.param(0)), copy_local(fb.param(1))];
-                b = fb.call(b, c.clone(), args, Some(out));
-            }
-            fb.ret(b, copy_local(out));
-            let mut f = fb.finish();
-            f.inline = inline;
-            f
-        };
-        let func = |i: u32| Callee::Func(FuncId(first + i));
-        let block = calls("block", &[Callee::Extern(malloc)], Inline::Always);
-        let checked = calls("checked", &[func(0), func(2)], Inline::Always);
-        let cold = calls("cold", &[Callee::Extern(malloc)], Inline::Never);
-        let hook = velt_vir::mangle::mangle(velt_common::std_hook!(heap_alloc));
-        p.funcs[0] = calls(&hook, &[func(1)], Inline::Always);
-        p.funcs.extend([block, checked, cold]);
-        p
-    }
-
-    /// A debug build's hooks and wrappers have the always-inline functions they call inlined, an
-    /// out-of-line one stays a call, and the program's own allocation stays a call of the hook.
-    #[test]
-    fn a_debug_build_flattens_the_hooks() {
-        let mut p = split_hooks();
-        let (malloc, cold) = (Callee::Extern(ExternId(3)), func(&p, "cold").0);
-        assert!(run(&mut p, false));
-        assert_valid(&p);
-        let flat = [malloc, Callee::Func(cold)];
-        assert_eq!(callees(&p.funcs[0]), flat);
-        assert_eq!(callees(func(&p, ALLOC_WRAPPER).1), flat);
-        assert_eq!(callees(func(&p, "main").1)[0], Callee::Func(FuncId(0)));
-        // `velt dev`'s reload runs it again: nothing left to do.
-        let again = format!("{:?}", p.funcs);
-        assert!(!run(&mut p, false));
-        assert_eq!(format!("{:?}", p.funcs), again);
-
-        // An optimized build leaves it to LLVM's inliner.
-        let mut p = split_hooks();
-        let checked = func(&p, "checked").0;
-        assert!(run(&mut p, true));
-        assert_eq!(callees(&p.funcs[0]), [Callee::Func(checked)]);
-    }
-
-    #[test]
-    fn without_the_hooks_only_a_run_time_size_goes_through_a_wrapper() {
-        // A debug build: nothing changes.
-        let mut p = program(false);
-        assert!(!run(&mut p, false));
-        assert_eq!(p.funcs.len(), 1, "no wrappers");
-        // An optimized one: the run-time size calls the wrapper, which calls the extern; the
-        // constant size, the growth and the free stay the runtime's.
-        assert!(run(&mut p, true));
-        assert_valid(&p);
-        let (alloc, wrapper) = func(&p, ALLOC_WRAPPER);
-        assert_eq!(wrapper.inline, Inline::Never);
-        assert_eq!(callees(wrapper), [Callee::Extern(ExternId(0))]);
-        let (_, main) = func(&p, "main");
-        assert_eq!(
-            callees(main),
-            [
-                Callee::Extern(ExternId(0)),
-                Callee::Extern(ExternId(1)),
-                Callee::Extern(ExternId(2)),
-                Callee::Func(alloc),
-            ]
-        );
-        assert!(!run(&mut p, true), "nothing left to do");
-        assert_eq!(p.funcs.len(), 2);
-    }
-
-    /// Without the hooks, a constant size above 1 MiB can fail too: it takes the wrapper, and a
-    /// constant of 1 MiB stays the runtime's.
-    #[test]
-    fn without_the_hooks_a_large_constant_size_goes_through_the_wrapper() {
-        let mut pb = ProgramBuilder::new();
-        let alloc = pb.ext("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
-        let mut fb = FuncBuilder::export("main", &[], Ty::Unit);
-        let p = fb.local(Ty::Ptr);
-        let b = fb.block();
-        let at = |n: i128| vec![int(n, Ty::U64), int(8, Ty::U64)];
-        let b = fb.call(b, Callee::Extern(alloc), at(1 << 20), Some(p));
-        let b = fb.call(b, Callee::Extern(alloc), at((1 << 20) + 8), Some(p));
-        fb.ret(b, Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit));
-        pb.add(fb.finish());
-        let mut p = pb.finish();
-        assert!(run(&mut p, true));
-        assert_valid(&p);
-        let (wrapper, _) = func(&p, ALLOC_WRAPPER);
-        let (_, main) = func(&p, "main");
-        assert_eq!(
-            callees(main),
-            [Callee::Extern(alloc), Callee::Func(wrapper)]
-        );
-    }
-
-    #[test]
-    fn unused_functions_keep_a_hook_while_its_extern_is_called() {
-        let mut p = program(true);
-        crate::dead_funcs::run(&mut p);
-        assert_eq!(p.funcs.len(), 4, "the hooks stay for heap_calls");
-        run(&mut p, true);
-        crate::dead_funcs::run(&mut p);
-        assert_eq!(p.funcs.len(), 6, "the hooks and the wrappers are called");
-        assert_valid(&p);
-    }
-}
+#[path = "heap_calls_tests.rs"]
+mod tests;
