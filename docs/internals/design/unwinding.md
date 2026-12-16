@@ -153,8 +153,11 @@ leaks, so with `VELT_RC_STATS=1` `caught()` writes `rc stats: std caught a panic
 `velt test`'s leak check reads (`std/test/plan.velt` `leakedBlocks`) to skip the check. Elsewhere
 the pads drop what the frames owned and the counts balance.
 
-**What a catch does not undo.** Every frame between the raise and the catch is abandoned: a
-`Mutex` it held stays locked, and an object it was changing keeps the change half made. A state
+**What a catch does not undo.** Every frame between the raise and the catch is abandoned: an
+object it was changing keeps the change half made. A lock a `with`, `write` or `read` of the frame
+holds is unlocked by its pads (`mutex_with`, crates/velt_vir/src/lower/async_fn/sync.rs, registers
+the unlock as a run from the lock to the unlock), so a later `with` of it goes in; where there are
+no pads (Windows) it stays locked. A state
 machine that panicked in its poll is never polled again ([Async state
 machines](#async-state-machines)).
 

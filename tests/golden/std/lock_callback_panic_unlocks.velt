@@ -1,0 +1,97 @@
+// check: no leaks
+// requires: unix
+// A panic inside a lock's callback, caught by `catchPanic`, unlocks the lock as it unwinds: a
+// later `with`, `write` or `read` of the same lock goes in. The lock stayed held before, so the
+// next one waited for good (#2438). What the callback changed before it panicked stays changed.
+// The many-threads walk at the end of a `with` panics the same way, after the callback. Windows
+// has no cleanup pads yet, so its lock stays held (docs/internals/design/unwinding.md).
+import { catchPanic } from "velt/task";
+
+class Box {
+  n: number = 0;
+  f: (() => number) | null = null;
+}
+
+class Count {
+  n: number = 0;
+}
+
+class R {
+  n: number = 5;
+  [Symbol.dispose]() {}
+}
+
+async function caught(what: string, f: () => Promise<number>) {
+  try {
+    await catchPanic(f);
+    console.log(what, "no panic");
+  } catch (e) {
+    console.log(what, "caught");
+  }
+}
+
+async function main() {
+  const m = shared(new Mutex<Box>(new Box()));
+  await caught("with", async () => {
+    m.with((b) => {
+      b.n = 1;
+      panic("in with");
+    });
+    return 0;
+  });
+  m.with((b) => {
+    b.n += 1;
+  });
+  console.log("with again", m.with((b) => b.n));
+
+  // The walk after the callback finds a function that captured a resource without `clone()`.
+  await caught("walk", async () => {
+    m.with((b) => {
+      const r = new R();
+      b.f = () => r.n;
+    });
+    return 0;
+  });
+  m.with((b) => {
+    b.f = null;
+  });
+  console.log("walk again", m.with((b) => b.n));
+
+  const rw = shared(new RwLock<Box>(new Box()));
+  await caught("write", async () => {
+    rw.write((b) => {
+      b.n = 7;
+      panic("in write");
+    });
+    return 0;
+  });
+  await caught("read", async () => {
+    rw.read((b) => {
+      if (b.n == 7) {
+        panic("in read");
+      }
+    });
+    return 0;
+  });
+  rw.write((b) => {
+    b.n += 1;
+  });
+  console.log("rw again", rw.read((b) => b.n));
+
+  // A value readers share: `read` takes the lock shared.
+  const counts = shared(new RwLock<Count>(new Count()));
+  await caught("shared read", async () => {
+    counts.read((c) => {
+      if (c.n == 0) {
+        panic("in a shared read");
+      }
+    });
+    return 0;
+  });
+  counts.write((c) => {
+    c.n = 3;
+  });
+  console.log("shared read again", counts.read((c) => c.n));
+}
+
+await main();
