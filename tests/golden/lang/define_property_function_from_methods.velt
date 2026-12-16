@@ -1,6 +1,7 @@
-// `Object.defineProperty` of a dynamic value that a method, an accessor or an interface's method
-// of an object held as `any` gave (#2554): the function keeps the property in its own table
-// (rt_abi.md "Function properties"), read back through `any` and through the function.
+// `Object.defineProperty` of a dynamic value that a method or an accessor of a class instance
+// held as `any` gave (#2554): the function keeps the property in its own table (rt_abi.md
+// "Function properties"), read back through `any` and through the function. The same through
+// an interface value is refused (lang/errors/define_property_any_interface).
 interface Maker {
   make(): () => number;
 }
@@ -26,9 +27,3 @@ Object.defineProperty(g2, "tag", { value: "y", writable: true });
 g2.tag = "z";
 console.log(g2.tag, g2());
 
-const mk: Maker = new M();
-const ma: any = mk;
-const g3: any = ma.make();
-Object.defineProperty(g3, "tag", { value: "w" });
-const f3 = g3 as () => number;
-console.log((f3 as unknown as { tag?: string }).tag, f3());

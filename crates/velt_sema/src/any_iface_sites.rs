@@ -20,11 +20,12 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::{Diagnostic, Span};
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, StmtKind as S, TyId, TyKind};
 use crate::visit_ref as visit;
 
 /// A generic interface method called through an interface value or a bound, in unit `.0`: the
@@ -44,6 +45,10 @@ struct Unit {
     held: Vec<TyId>,
     sites: Vec<(DefId, Vec<TyId>, Span)>,
     bounds: Vec<(TyId, DefId, u32, Span)>,
+    /// The types of the values `Object.defineProperty` of a dynamic value is given (std's
+    /// `addedDefine`, `body::expr::added_props`) before their conversion to `any`, with the
+    /// type of the descriptor's `value` and where ([`added_define_values`]).
+    defines: Vec<(TyId, Option<TyId>, Span)>,
 }
 
 /// The sites instantiating each definition: the unit they are in, the type arguments, where.
@@ -227,6 +232,48 @@ pub(crate) fn instantiated_targets(
     out
 }
 
+/// The types of the values `Object.defineProperty` of a dynamic value is given, before their
+/// conversion to `any` (`result` of `Object.defineProperty(result as object, …)`), as each site
+/// instantiating their definitions makes them (substituted, through the generic definitions in
+/// between), with the call's span; and the types of the descriptors' values (`added_define_fns`).
+pub(crate) fn added_define_values(cx: &mut Ctx) -> (Vec<(TyId, Span)>, Vec<TyId>) {
+    // Reported later, as in `instantiated_conversions`.
+    if crate::instantiation_cycles::has_growing_cycle(cx) {
+        return (vec![], vec![]);
+    }
+    let units = collect(cx);
+    let callers = callers_of(&units);
+    let mut spans = vec![];
+    let mut start = vec![];
+    let mut values = vec![];
+    for (d, u) in &units {
+        for &(t, value, span) in &u.defines {
+            start.push((*d, t, spans.len(), span));
+            spans.push(span);
+            values.extend(value.map(|v| (*d, v, 0, span)));
+        }
+    }
+    let mut out = vec![];
+    carry(cx, &callers, start, &mut |_, t, k, _| {
+        out.push((t, spans[k]))
+    });
+    out.sort_unstable_by_key(|(t, s)| (s.file.0, s.lo, t.0));
+    out.dedup();
+    let mut given = vec![];
+    carry(cx, &callers, values, &mut |_, t, _, _| given.push(t));
+    given.sort_unstable_by_key(|t| t.0);
+    given.dedup();
+    (out, given)
+}
+
+/// `e` out of its conversions to dynamic types.
+fn unwrap_to_dyn(mut e: &Expr) -> &Expr {
+    while let E::ToDyn { expr, .. } = &e.kind {
+        e = expr;
+    }
+    e
+}
+
 /// The sites instantiating each definition, in `units`.
 fn callers_of(units: &[(DefId, Unit)]) -> Callers {
     let mut callers: Callers = FxHashMap::default();
@@ -335,6 +382,12 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
     let mut made: Vec<(usize, DefId, Vec<TyId>, Span)> = vec![];
     // The receivers and slots of the calls through class vtables.
     let mut virtuals: Vec<(TyId, u32)> = vec![];
+    // std's `addedDefine`, which `Object.defineProperty` of a dynamic value calls on the value
+    // held in the block's first temporary (`body::expr::added_props`).
+    let added_define = match cx.std_def(&HOOKS[ix::added_define].qualified()) {
+        Some(Item::Def(d)) => Some(d),
+        _ => None,
+    };
     let tys = &cx.ty;
     // A conversion to an interface (`const s: Src = new S()`) is not one to `any`: what is
     // held is only what reaches `any`, `unknown`, `object` or `Function`.
@@ -401,6 +454,25 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
             }
         }
         E::Closure(c) => u.sites.push((*c, vec![], e.span)),
+        E::Block(b) if added_define.is_some() => {
+            // The call, or the status it answers bound to a temporary (a refusal throws).
+            let call = b.stmts.iter().find_map(|s| match &s.kind {
+                S::Expr(c) | S::Let { init: Some(c), .. } => match &c.kind {
+                    E::Call {
+                        callee: Callee::Def(f, _),
+                        args,
+                    } if Some(*f) == added_define => Some(args),
+                    _ => None,
+                },
+                _ => None,
+            });
+            if let (Some(args), Some(S::Let { init: Some(x), .. })) =
+                (call, b.stmts.first().map(|s| &s.kind))
+            {
+                let value = args.get(2).map(|v| unwrap_to_dyn(v).ty);
+                u.defines.push((unwrap_to_dyn(x).ty, value, e.span));
+            }
+        }
         E::New {
             def: g,
             type_args: targs,
