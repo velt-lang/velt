@@ -199,9 +199,11 @@ pub(crate) struct Copies {
     /// Frozen objects seen as a type whose fields can be written (`object_views::check_frozen`).
     pub frozen: Vec<Frozen>,
     /// `Object.defineProperty(x, KEY, …)` of a symbol brand on a local `x`: the key's span (the
-    /// write's), the function and the local. A brand defined before the same local is frozen
-    /// (`Frozen::place`) is not a write to the frozen object (`object_views::check_frozen`).
-    pub defines: Vec<(Span, DefId, LocalId)>,
+    /// write's), where `x` is declared, and its function and local when `x` is a `const` of a
+    /// function with a body def. A brand defined before the same local is frozen (`Frozen::place`) is not a write to
+    /// the frozen object, nor is one on a `const` local holding a new object, which is that
+    /// object's only (`object_views::check_frozen`).
+    pub defines: Vec<Define>,
     /// Spreads in generic code as their instantiations reduce them (`Ctx::reduce_spread`): a part's
     /// type, where the spread is written and the object type it makes. Reductions are kept once
     /// made, so these are never rolled back; [`check`] adds them as `Seen::Spread(Some(_))`.
@@ -210,6 +212,10 @@ pub(crate) struct Copies {
     /// (`FnCx::spread_object`). Keyed by span, so a recheck writes the same entry again.
     pub spread_after: FxHashMap<Span, Vec<String>>,
 }
+
+/// A symbol brand defined on a local (`Copies::defines`): the key's span, where the local is
+/// declared, and its function and local when it is a `const` of a function with a body def.
+pub(crate) type Define = (Span, Span, Option<(DefId, LocalId)>);
 
 /// An object `Object.freeze` froze, seen as type `to` whose fields can be written: an error once
 /// the program writes one of them (`object_views::check_frozen`), as Node throws there.
@@ -222,8 +228,9 @@ pub(crate) struct Frozen {
     pub span: Span,
     /// `Object.freeze(x)` of a value made before (not an object literal): it keeps its type.
     pub existing: bool,
-    /// `x` a local: the function and the local (`Copies::defines`).
-    pub place: Option<(DefId, LocalId)>,
+    /// `x` a `const` local of the function the freeze is in: where it is declared
+    /// (`Copies::defines`).
+    pub place: Option<Span>,
 }
 
 impl Copies {

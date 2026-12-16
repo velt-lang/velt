@@ -22,9 +22,12 @@
 //!
 //! Arrays (#3513) are keyed by their element type (`frozen_array.rs`); lowering finds their types.
 //!
-//! A type is freezable when it is an object type without type parameters (not a class, nor an
-//! interface with methods, whose objects' own writes aren't followed, nor a generic object
-//! type: those keep the "not supported yet" error).
+//! A type is freezable when it is an object type without type parameters (not a class, nor a
+//! generic object type: those keep the "not supported yet" error), or the hidden type of an
+//! object literal with methods without type parameters (`Ctx::marked_literal`) frozen as its
+//! interface value, whose objects only the interface and `any` write
+//! (`object_views::check_frozen`): `Object.freeze` sets the mark through the interface value
+//! (velt_vir `frozen_mark.rs`).
 
 use rustc_hash::FxHashSet;
 
@@ -52,13 +55,22 @@ impl Ctx<'_> {
         let TyKind::Adt(d, _) = *self.ty.kind(t) else {
             return false;
         };
-        if !self.is_object_type(t) {
+        if !self.is_object_type(t) && !self.marked_literal(t) {
             return false;
         }
         let Some(key) = self.frozen_key(d) else {
             return false;
         };
         self.objects.frozen_keys.contains(&key)
+    }
+
+    /// Is `t` the hidden struct of an object literal with methods, without type parameters
+    /// (`Ctx::literal_struct`), that stays a struct (no method uses `this`, which makes it a
+    /// class): its objects can keep a mark when its interface value is frozen (module docs).
+    pub(crate) fn marked_literal(&self, t: TyId) -> bool {
+        self.literal_struct(t)
+            && matches!(self.ty.kind(t), TyKind::Adt(d, _)
+                if self.adt(*d).is_some_and(|a| a.kind == crate::hir::AdtKind::Struct))
     }
 
     /// Can values of `t` carry a frozen mark: an object type (module docs)?
@@ -122,7 +134,7 @@ pub(crate) fn finish(cx: &mut Ctx) {
         let args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
         let t = cx.ty.intern(TyKind::Adt(d, args));
         if n == 0
-            && cx.is_object_type(t)
+            && (cx.is_object_type(t) || cx.marked_literal(t))
             && cx
                 .frozen_key(d)
                 .is_some_and(|k| cx.objects.frozen_keys.contains(&k))

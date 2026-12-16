@@ -1,0 +1,25 @@
+// A symbol brand defined on a `const` holding a new literal with methods, after the same object is
+// frozen through another name (#379): the brand writes the frozen object, and Node throws a
+// `TypeError` there, so the freeze stays refused. A brand on a new object of another type is no
+// write to the frozen one (lang/object_freeze_iface_literal_mark).
+const KEY: unique symbol = Symbol("key");
+
+interface Tag {
+  readonly n: number;
+  get(): number;
+}
+
+function make(): Tag {
+  const impl: Tag = {
+    n: 1,
+    get(): number {
+      return 1;
+    },
+  };
+  const view: Tag = impl;
+  Object.freeze(view);
+  Object.defineProperty(impl, KEY, { value: true });
+  return view;
+}
+
+console.log(make().get());
