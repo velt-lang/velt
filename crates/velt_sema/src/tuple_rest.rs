@@ -16,11 +16,10 @@
 #[cfg(test)]
 mod memo_tests;
 
-use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{DefId, TyId, TyKind, TyOp};
+use crate::hir::{TyId, TyKind, TyOp};
 
 /// A `TupleRest` as written, its elements already shown: `[X, ...A, Y]`.
 pub(crate) fn shown(args: &[String], k: u32) -> String {
@@ -41,39 +40,13 @@ impl Ctx<'_> {
         op
     }
 
-    /// Does `t` mention a `TupleRest`, also as a member of a union (`[X, ...A] | false`, whose
-    /// members are its variants' payloads, not type arguments `visit` walks)?
+    /// Does `t` mention a `TupleRest`?
     pub(crate) fn has_tuple_rest(&self, t: TyId) -> bool {
-        self.tuple_rest_within(t, &mut FxHashSet::default())
-    }
-
-    /// [`Self::has_tuple_rest`], `seen` holding the unions already looked into (a union may
-    /// name itself: `KeyJson = string | readonly KeyJson[]`).
-    fn tuple_rest_within(&self, t: TyId, seen: &mut FxHashSet<DefId>) -> bool {
         let mut found = false;
-        let mut unions = vec![];
-        self.ty.visit(t, &mut |k| match k {
-            TyKind::Op(TyOp::TupleRest(_), _) => found = true,
-            TyKind::Adt(d, _) => unions.push(*d),
-            _ => {}
+        self.ty.visit(t, &mut |k| {
+            found |= matches!(k, TyKind::Op(TyOp::TupleRest(_), _))
         });
-        if found {
-            return true;
-        }
-        unions.into_iter().any(|d| {
-            let Some(e) = self.enum_info(d).filter(|e| e.is_union) else {
-                return false;
-            };
-            let payloads: Vec<TyId> = e
-                .variants
-                .iter()
-                .filter_map(|v| v.payload.first().copied())
-                .collect();
-            seen.insert(d)
-                && payloads
-                    .into_iter()
-                    .any(|p| self.tuple_rest_within(p, seen))
-        })
+        found
     }
 
     /// Does `t` mention a `TupleRest`, or is it an object type with a field that does (`{ t:
@@ -285,33 +258,8 @@ impl Ctx<'_> {
         let Some(middle) = self.tuple_middle(&before, &after, &xs, slots) else {
             return false;
         };
-        let mid = self.ty.intern(TyKind::Tuple(middle.clone()));
-        // `as const` elements (`[byId, 7] as const`) where the slot is already their widened
-        // tuple (`A = [number]` from `Ref<A, R>`): TypeScript takes the literal as a `number`.
-        if let TyKind::Param(i) = *self.ty.kind(part) {
-            if let Some(Some(bound)) = slots.get(i as usize).copied() {
-                if bound != mid && self.literals_of(&middle, bound) {
-                    return true;
-                }
-            }
-        }
+        let mid = self.ty.intern(TyKind::Tuple(middle));
         self.match_ty(part, mid, slots)
-    }
-
-    /// Is `xs` tuple `bound`'s elements, but for literals of their base types where it has
-    /// those (a number literal for any number type)?
-    fn literals_of(&mut self, xs: &[TyId], bound: TyId) -> bool {
-        let TyKind::Tuple(bs) = self.ty.kind(bound).clone() else {
-            return false;
-        };
-        bs.len() == xs.len()
-            && bs.iter().zip(xs).all(|(&b, &x)| {
-                let Some(v) = self.lit_value(x) else {
-                    return b == x;
-                };
-                let base = self.lit_base(&v);
-                base == b || (self.ty.is_numeric(base) && self.ty.is_numeric(b))
-            })
     }
 
     /// The elements of tuple `xs` between `before` and `after`, those matched against them;
