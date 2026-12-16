@@ -1,0 +1,18 @@
+// A generic cast of a value lacking an optional member of the target (#4984), with member slots:
+// the result is a view of the value, so a write through it reaches the value, also where the
+// program spreads the result, whose own new object gets its fields as Node's spread gives them.
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+function main(): void {
+  const o = { n: 1 };
+  const r = both(o, {} as { tag?: string });
+  r.n = 2;
+  console.log(JSON.stringify({ ...r }));
+  console.log(o.n);
+  const s = { z: 1, ...r };
+  console.log(s.n, s.z, JSON.stringify(s));
+  const d: any = { k: 3 };
+  console.log(d.k);
+}

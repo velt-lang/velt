@@ -1,0 +1,17 @@
+// A cast in generic code to an intersection with an optional member the value lacks, in a
+// program that reads a member of an `any` (so its `any` tables have member slots): the result is
+// a view of the value (#4984), so writes through either are seen through the other, as in Node.
+// The run-time conversion made a copy here before, and the writes were lost.
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+type Tagged = { tag?: string };
+const o = { n: 1 };
+const r = both(o, {} as Tagged);
+r.n = 5;
+console.log(o.n, r.n, r.tag);
+o.n = 7;
+console.log(r.n);
+const d: any = { k: 3 };
+console.log(d.k);

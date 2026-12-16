@@ -1,0 +1,13 @@
+// A cast in generic code to an intersection with an optional member the value lacks (#4947),
+// where the program writes that member through the result. A view of the value can't hold a
+// member its type lacks, and a copy wouldn't share the write, where Node, with one object,
+// prints `5 5 x`: refused where the cast is written.
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as A & B;
+}
+
+const o = { n: 1 };
+const r = both(o, {} as { tag?: string });
+r.n = 5;
+r.tag = "x";
+console.log(o.n, r.n, r.tag);
