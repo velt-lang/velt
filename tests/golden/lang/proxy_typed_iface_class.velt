@@ -48,3 +48,17 @@ const all: Loud[] = [loud, dog, new Cat()];
 console.log(all.map((x) => x.cry()).join(" "));
 const again: Loud = p;
 console.log(again === loud, all[0] === loud, all.indexOf(dog));
+
+// One object however it is typed: as the interface, as the class, and as `unknown`; in a
+// read-only view of the interface array as a wider union.
+const c2 = new Proxy<Cat>(new Cat(), {});
+const d2 = new Proxy<Dog>(new Dog(), {});
+const l1: Loud = c2;
+console.log((l1 as unknown) === (c2 as unknown), new Set<Loud>([l1]).has(c2));
+const ls: Loud[] = [c2, d2, new Cat()];
+const lv: readonly (Loud | string)[] = ls;
+console.log(lv[0] === c2, lv[1] === d2, lv.indexOf(c2), lv.indexOf(d2));
+
+// A proxy of a proxy: through the innermost target's class.
+const nested: Loud = new Proxy<Cat>(new Proxy<Cat>(new Cat(), {}), {});
+console.log(nested.cry());

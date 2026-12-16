@@ -40,3 +40,14 @@ const all = [loud, dog, new Cat()];
 console.log(all.map((x) => x.cry()).join(" "));
 const again = p;
 console.log(again === loud, all[0] === loud, all.indexOf(dog));
+
+const c2 = new Proxy(new Cat(), {});
+const d2 = new Proxy(new Dog(), {});
+const l1 = c2;
+console.log(l1 === c2, new Set([l1]).has(c2));
+const ls = [c2, d2, new Cat()];
+const lv = ls;
+console.log(lv[0] === c2, lv[1] === d2, lv.indexOf(c2), lv.indexOf(d2));
+
+const nested = new Proxy(new Proxy(new Cat(), {}), {});
+console.log(nested.cry());

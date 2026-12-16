@@ -37,3 +37,56 @@ const u: string | C = a;
 console.log(u === c, typeof u === "string" ? 0 : u.n);
 const x: number | C = a;
 console.log(x === c);
+
+// A proxied member of a discriminated union: its literal field names the member, even with the
+// other member first in the union.
+type KA = { kind: "a"; x: number };
+type KB = { kind: "b"; y: string };
+const kb: KB = new Proxy<KB>({ kind: "b", y: "yy" }, {});
+const kbs: KB[] = [kb];
+const kv: readonly (KA | KB)[] = kbs;
+const ke = kv[0];
+if (ke.kind === "a") {
+  console.log("a", ke.x);
+} else {
+  console.log("b", ke.y, ke === kb);
+}
+console.log(kv.indexOf(kb), kv.includes(kb));
+
+// Object types told apart by their fields alone: the member whose fields the target has.
+type OA = { a: number };
+type OB = { b: string };
+const ob: OB = new Proxy<OB>({ b: "bee" }, {});
+const obs: OB[] = [ob];
+const ov: readonly (OA | OB)[] = obs;
+const oe = ov[0];
+console.log("b" in oe, "a" in oe, oe === ob);
+
+// A generic class at its type arguments.
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+const pbox: Box<number> = new Proxy<Box<number>>(new Box<number>(7), {});
+const boxes: Box<number>[] = [pbox];
+const bv: readonly (string | Box<number>)[] = boxes;
+const be = bv[0];
+console.log(typeof be === "string" ? be : be.v, be === pbox, bv.indexOf(pbox));
+
+// Targets of another type than either member (more fields): the literal field names the member
+// though the target has the other member's fields too; without literal fields, the member whose
+// fields the target has.
+const rawb = { kind: "b" as const, x: 5, y: "wide" };
+const kb2: KB = new Proxy<KB>(rawb, {});
+const kbs2: KB[] = [kb2];
+const kv2: readonly (KA | KB)[] = kbs2;
+const ke2 = kv2[0];
+console.log(ke2.kind, ke2 === kb2, kv2.indexOf(kb2));
+const rawo = { b: "wider", z: 1 };
+const ob2: OB = new Proxy<OB>(rawo, {});
+const obs2: OB[] = [ob2];
+const ov2: readonly (OA | OB)[] = obs2;
+const oe2 = ov2[0];
+console.log("b" in oe2 ? oe2.b : "a", oe2 === ob2);

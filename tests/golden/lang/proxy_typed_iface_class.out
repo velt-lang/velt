@@ -3,3 +3,6 @@ mew1
 woof10 15 woof15
 mew2 woof15 mew1
 true true 1
+true true
+true true 0 1
+mew1

@@ -471,9 +471,36 @@ impl FnLower<'_, '_> {
         self.switch_to(yes);
         let pty = self.cx.proxy_class_ty();
         let data_op = Operand::Copy(Place::local(data));
-        let target = self.proxy_hot_place(&data_op, pty, 0);
+        // The innermost target: a proxy of a proxy converts through what the last one holds.
+        let cur = Place::local(self.copy_to_temp(data_op.clone(), Ty::Ptr));
+        let (head, inner, found) = (self.new_block(), self.new_block(), self.new_block());
+        self.goto(head);
+        self.switch_to(head);
+        let target = self.proxy_hot_place(&Operand::Copy(cur.clone()), pty, 0);
+        let td = Operand::Copy(proj(&target, vir::Proj::Field(1)));
+        let pt = self.proxy_table();
+        let again = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, td, pt));
+        self.branch(again, inner, found);
+        self.switch_to(inner);
+        let next = Operand::Copy(proj(&target, vir::Proj::Field(0)));
+        self.assign(cur.clone(), Rvalue::Use(next));
+        self.goto(head);
+        self.switch_to(found);
+        let target = self.proxy_hot_place(&Operand::Copy(cur), pty, 0);
         for s in sources {
             let td = Operand::Copy(proj(&target, vir::Proj::Field(1)));
+            if self.cx.method_fields(s.desc_ty) {
+                // Its methods are function values read through the proxy, which can't be called
+                // as the interface's methods yet: a `TypeError` naming that, not a later one.
+                let name = self.any_target_name(ty);
+                self.iface_source_test(td, s, |lw| {
+                    lw.panic_msg(&format!(
+                        "TypeError: a proxy of an object whose methods are function values can't be used as a {name} yet (#5075)"
+                    ));
+                    lw.terminate(Terminator::Unreachable);
+                });
+                continue;
+            }
             let tagged = self.proxy_tag(data_op.clone());
             self.iface_source_test(td, s, |lw| lw.iface_from_source(tagged, s, dest, ty));
         }
@@ -486,6 +513,23 @@ impl FnLower<'_, '_> {
 }
 
 impl Cx<'_> {
+    /// Is `t` the type of an object literal with methods (the type sema makes for it, named
+    /// `… literal` as velt_sema `object_views.rs` tells it), whose methods are fields holding
+    /// functions?
+    fn method_fields(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return false;
+        };
+        if !self.adt_def(d).name.ends_with(" literal") {
+            return false;
+        }
+        let tys = self.adt_field_tys(t);
+        tys.into_iter().any(|f| {
+            matches!(self.kind(f), TyKind::FnPtr { .. } | TyKind::Closure(_))
+                || self.is_function_object(f)
+        })
+    }
+
     /// The glue `g` of `ty` that depends on the types `any` values hold (`AnyIface`,
     /// `AnyNumeric`), built last ([`Cx::build_iface_glues`]).
     pub(super) fn late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
