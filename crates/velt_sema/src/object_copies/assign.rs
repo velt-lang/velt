@@ -16,7 +16,7 @@ pub(super) fn source_seen(
     in_keys: &[String],
     looks: &Dynamic,
 ) -> bool {
-    if !crate::generic_spread::adds_fields(cx, c) {
+    if !crate::generic_spread::adds_fields(c) {
         return false;
     }
     let shows = match how {

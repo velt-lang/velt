@@ -204,6 +204,7 @@ impl Ctx<'_> {
             in_order: false,
             generic: true,
             record: false,
+            assign: true,
         });
         into
     }
@@ -313,6 +314,7 @@ impl Ctx<'_> {
                 in_order,
                 generic: true,
                 record: false,
+                assign: false,
             });
             return to;
         }
@@ -329,9 +331,8 @@ impl Ctx<'_> {
     }
 }
 
-/// Does copy `c` have fields its source lacks (`Ctx::reduce_assign`'s; every other copy takes
-/// some or all of its source's fields, and leaves the target's other optional ones absent)?
-pub(crate) fn adds_fields(cx: &mut Ctx, c: &crate::object_copies::Copy) -> bool {
-    (cx.public_fields(c.to).iter())
-        .any(|f| !c.fields.contains(&f.name) && !c.absent.contains(&f.name))
+/// Is copy `c` a generic `Object.assign`'s (`Ctx::reduce_assign`), which has the sources' fields
+/// as well as its target's, as Node's target does after the call?
+pub(crate) fn adds_fields(c: &crate::object_copies::Copy) -> bool {
+    c.assign
 }

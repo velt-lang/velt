@@ -11,7 +11,7 @@ crate::units::codec::structs! {
         type_spreads,
     }
     Copy {
-        from, to, fields, absent, span, source, fresh, in_order, generic, record,
+        from, to, fields, absent, span, source, fresh, in_order, generic, record, assign,
     }
     Write {
         ty, name, span, dynamic, checkable, view, iface,

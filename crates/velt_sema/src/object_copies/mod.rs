@@ -88,6 +88,9 @@ pub(crate) struct Copy {
     /// `x as Record<K, V>` of an object with fields: the record holds a copy of the fields, and
     /// has no view (`FnCx::comparable_cast`).
     pub record: bool,
+    /// Made by a generic `Object.assign` (`Ctx::reduce_assign`): the copy has the sources'
+    /// fields too, which Node's target has as well (`assign::source_seen`).
+    pub assign: bool,
 }
 
 /// An assignment to field `name` of a value of type `ty` (`None`: a type parameter's, which may
