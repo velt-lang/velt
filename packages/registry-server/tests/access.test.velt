@@ -1,0 +1,320 @@
+// Who may do what: names that would lead out of the registry, writes without a valid token, and
+// writes by users who don't own the package.
+
+import { existsSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { setOwnerByAdmin } from "../src/admin";
+import { isOpen, removeUser, rotateToken, userNames } from "../src/users";
+import { Answer, fails, put, registryWithLib, TestRegistry } from "./_registry";
+
+describe("names", () => {
+  it("never lead out of the registry", async () => {
+    const { registry, alice } = await registryWithLib();
+    // A directory beside the registry that looks like a package.
+    const outside = join(registry.root, "../other");
+    put(outside, "index.json", `{"versions": []}`);
+    const status = async (method: string, path: string): Promise<string, Error> => {
+      const answer = await registry.raw([
+        `${method} /api/v1/${path} HTTP/1.1`,
+        `Authorization: Bearer ${alice}`,
+        "Content-Length: 0",
+      ]);
+      return answer.split(" ")[1];
+    };
+    for (const name of ["..", "..%5Cother", "..\\other", ".auth", ".staging", "Lib"]) {
+      expect(`${name} ${await status("GET", `${name}/owners`)}`).toBe(`${name} 400`);
+      expect(`${name} ${await status("PUT", `${name}/owners/bob`)}`).toBe(`${name} 400`);
+      expect(`${name} ${await status("GET", `${name}/index`)}`).toBe(`${name} 400`);
+      expect(`${name} ${await status("PUT", `${name}/1.0.0`)}`).toBe(`${name} 400`);
+    }
+    // A scope's two parts are checked as well.
+    for (const name of ["@../other", "@acme/..", "@acme/.auth", "@/x", "@Acme/x"]) {
+      expect(`${name} ${await status("GET", `${name}/index`)}`).toBe(`${name} 400`);
+    }
+    expect(await status("GET", "../other/index")).toBe("404");
+    expect(await status("PUT", "../x/1.0.0")).toBe("404");
+    for (const version of ["..", "../../other", "latest", "1.0"]) {
+      const answer = await status("GET", `lib/${version}`);
+      expect(`${version} ${answer == "400" || answer == "404"}`).toBe(`${version} true`);
+    }
+    for (const user of ["..", ".auth", "Bob", "..%5Cx"]) {
+      expect(`${user} ${await status("PUT", `lib/owners/${user}`)}`).toBe(`${user} 400`);
+    }
+    expect(existsSync(join(outside, "owners.json"))).toBe(false);
+    expect(registry.has(".auth/owners.json")).toBe(false);
+    registry.close();
+  });
+
+  it("of Windows devices are refused", async () => {
+    const { registry, alice } = await registryWithLib();
+    for (const name of ["con", "nul", "aux", "com1", "lpt9"]) {
+      expect((await registry.call("GET", `${name}/owners`)).status).toBe(400);
+      expect((await registry.publish(name, "1.0.0", alice)).status).toBe(400);
+    }
+    registry.close();
+  });
+
+  it("that differ only in - and _ are one", async () => {
+    const registry = await TestRegistry.start();
+    await registry.publish("my-pkg", "1.0.0");
+    const refused = await registry.publish("my_pkg", "1.0.0");
+    expect(refused.status).toBe(400);
+    expect(refused.text).toContain("the registry has `my-pkg`");
+    // A pair from before this rule keeps publishing both.
+    put(registry.root, "my_pkg/index.json", `{"versions": []}`);
+    expect((await registry.publish("my_pkg", "1.0.0")).status).toBe(201);
+    expect((await registry.publish("my-pkg", "1.0.1")).status).toBe(201);
+    registry.close();
+  });
+});
+
+describe("the routes", () => {
+  it("are these, and nothing else is found", async () => {
+    const { registry } = await registryWithLib();
+    const listing = await registry.send("GET", "/", {});
+    expect(listing.text).toBe("Velt package registry: 1 packages\nlib\n");
+    expect(listing.type).toBe("text/plain; charset=utf-8");
+    // There is no browser sign-in here: `velt login` then asks for a token.
+    for (const [method, path] of [
+      ["GET", "/api/v1/login"],
+      ["POST", "/api/v1/login/token"],
+      ["POST", "/api/v1/login/device"],
+      ["GET", "/api/v1"],
+      ["GET", "/index.html"],
+      ["POST", "/api/v1/lib/1.0.0"],
+      ["DELETE", "/api/v1/lib/1.0.0"],
+      ["DELETE", "/api/v1/lib/1.0.0/native/x86_64-unknown-linux-gnu"],
+    ]) {
+      const answer = await registry.send(method, path, {});
+      expect(`${method} ${path}: ${answer.status} ${answer.text}`).toBe(
+        `${method} ${path}: 404 not found`,
+      );
+    }
+    registry.close();
+  });
+});
+
+describe("owners", () => {
+  it("decide who writes, and yanked versions are skipped", async () => {
+    const registry = await TestRegistry.start();
+    const alice = await registry.user("alice");
+    const bob = await registry.user("bob");
+    const status = async (method: string, path: string, token: string): Promise<i64, Error> =>
+      (await registry.call(method, path, token)).status;
+    const text = async (path: string): Promise<string, Error> =>
+      (await registry.call("GET", path)).text;
+    const fields = `description: "JSON for Velt", keywords: ["parser"]`;
+    expect((await registry.publish("json", "1.0.0", alice, fields)).status).toBe(201);
+    expect(await text("json/owners")).toBe("alice\n");
+    expect(registry.read("json/owners.json")).toBe(`{\n  "owners": [\n    "alice"\n  ]\n}\n`);
+    const denied = await registry.publish("json", "1.1.0", bob);
+    expect(denied.status).toBe(403);
+    expect(denied.text).toBe("`bob` is not an owner of `json` (owners: alice)");
+
+    expect(await status("PUT", "json/owners/bob", bob)).toBe(403);
+    expect(await status("PUT", "json/owners/carol", alice)).toBe(404);
+    const added = await registry.call("PUT", "json/owners/bob", alice);
+    expect(added.text).toBe("owners of `json`: alice, bob\n");
+    expect((await registry.publish("json", "1.1.0", bob)).status).toBe(201);
+    expect(await status("DELETE", "json/owners/alice", bob)).toBe(200);
+    const last = await registry.call("DELETE", "json/owners/bob", bob);
+    expect(last.status).toBe(409);
+    expect(last.text).toBe("`bob` is the last owner of `json`; add another owner first");
+    expect(await text("json/owners")).toBe("bob\n");
+    expect(await status("GET", "nope/owners", "")).toBe(404);
+
+    expect(await status("PUT", "json/1.1.0/yank", alice)).toBe(403);
+    expect(await status("PUT", "json/1.1.0/yank", "")).toBe(401);
+    expect((await registry.call("PUT", "json/1.1.0/yank", bob)).text).toBe("yanked `json` 1.1.0\n");
+    expect(await status("PUT", "json/9.9.9/yank", bob)).toBe(404);
+    expect(registry.read("json/index.json")).toContain(`"yanked": true`);
+    // Each version has its own description; a search shows the newest that isn't yanked.
+    const found = `{"packages":[{"name":"json","version":"1.0.0","description":"JSON for Velt","keywords":["parser"]}]}`;
+    expect(await text("search?q=JS")).toBe(found);
+    expect(await text("search?q=parser")).toBe(found);
+    expect(await text("search?q=http")).toBe(`{"packages":[]}`);
+    expect((await registry.call("DELETE", "json/1.1.0/yank", bob)).text).toBe(
+      "unyanked `json` 1.1.0\n",
+    );
+    expect(await text("search?q=json")).toBe(`{"packages":[{"name":"json","version":"1.1.0"}]}`);
+    registry.close();
+  });
+
+  it("are changed only with a valid token", async () => {
+    const { registry, alice } = await registryWithLib();
+    for (const method of ["PUT", "DELETE"]) {
+      for (const token of ["", "not-a-token"]) {
+        expect((await registry.call(method, "lib/owners/bob", token)).status).toBe(401);
+      }
+    }
+    expect((await registry.call("DELETE", "lib/owners/bob", alice)).status).toBe(404);
+    expect(registry.owners("lib")).toEqual(["alice"]);
+    registry.close();
+  });
+
+  it("are none after their users were removed", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    const status = async (path: string, token: string): Promise<i64, Error> =>
+      (await registry.call("PUT", path, token)).status;
+    expect(await status("lib/owners/bob", alice)).toBe(200);
+    await registry.publish("solo", "1.0.0", alice);
+    await registry.publish("@acme/x", "1.0.0", alice);
+    const removed = await removeUser(registry.root, "alice", false);
+    expect(removed.owned).toEqual(["@acme", "@acme/x", "lib", "solo"]);
+    expect(removed.unowned).toEqual(["@acme", "@acme/x", "solo"]);
+    expect(registry.owners("lib")).toEqual(["bob"]);
+    expect(registry.owners("solo")).toEqual([]);
+    // A new user of that name gets nothing back.
+    const again = await registry.user("alice");
+    for (const path of ["lib/1.0.0/yank", "solo/1.0.0/yank", "@acme/x/1.0.0/yank"]) {
+      expect(await status(path, again)).toBe(403);
+    }
+    expect((await registry.publish("@acme/y", "1.0.0", again)).status).toBe(403);
+    expect(await status("lib/1.0.0/yank", bob)).toBe(200);
+    registry.close();
+  });
+
+  it("are not made by a publish that failed", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    const fields = `dependencies: { lib: { path: "../lib" } }`;
+    const refused = await registry.publish("taken", "1.0.0", alice, fields);
+    expect(refused.status).toBe(400);
+    expect(refused.text).toContain("dependency `lib` has only a `path`");
+    expect(registry.has("taken")).toBe(false);
+    expect((await registry.publish("taken", "1.0.0", bob)).status).toBe(201);
+    expect(registry.owners("taken")).toEqual(["bob"]);
+    registry.close();
+  });
+});
+
+describe("a token", () => {
+  it("that is revoked stops, and no other", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    const call = async (
+      method: string,
+      path: string,
+      token: string,
+    ): Promise<Answer, Error> => await registry.call(method, path, token);
+    for (const token of ["", "not-a-token"]) {
+      expect((await call("DELETE", "token", token)).status).toBe(401);
+    }
+    const revoked = await call("DELETE", "token", alice);
+    expect(revoked.status).toBe(200);
+    expect(revoked.text).toBe("revoked this token of `alice`\n");
+    expect((await call("DELETE", "token", alice)).status).toBe(401);
+    expect((await call("PUT", "lib/owners/bob", alice)).status).toBe(401);
+    expect(userNames(registry.root)).toEqual(["alice", "bob"]);
+    expect(registry.owners("lib")).toEqual(["alice"]);
+    expect((await call("PUT", "lib/owners/bob", bob)).status).toBe(403);
+    const fresh = await rotateToken(registry.root, "alice");
+    expect((await call("PUT", "lib/owners/bob", fresh)).status).toBe(200);
+    registry.close();
+  });
+});
+
+describe("an open registry", () => {
+  it("has no token to revoke", async () => {
+    const registry = await TestRegistry.start();
+    const answer = await registry.call("DELETE", "token");
+    expect(answer.status).toBe(400);
+    expect(answer.text).toBe("this registry has no users, so it has no tokens to revoke");
+    expect(isOpen(registry.root)).toBe(true);
+    registry.close();
+  });
+
+  it("has no owners, and its packages nobody's once it has users", async () => {
+    const registry = await TestRegistry.start();
+    const { root } = registry;
+    await registry.publish("lib", "1.0.0");
+    expect((await registry.call("PUT", "lib/1.0.0/yank")).status).toBe(200);
+    expect((await registry.call("GET", "lib/owners")).text).toBe("");
+    const refused = await registry.call("PUT", "lib/owners/alice");
+    expect(refused.status).toBe(400);
+    expect(refused.text).toBe("this registry has no users, so packages have no owners");
+
+    const alice = await registry.user("alice");
+    const status = async (method: string, path: string, token: string): Promise<i64, Error> =>
+      (await registry.call(method, path, token)).status;
+    expect(await status("DELETE", "lib/1.0.0/yank", "")).toBe(401);
+    const taken = await registry.call("PUT", "lib/owners/alice", alice);
+    expect(taken.status).toBe(403);
+    expect(taken.text).toBe(
+      "`lib` has no owners; an administrator assigns one with `velt registry owner add`",
+    );
+    expect(await status("DELETE", "lib/1.0.0/yank", alice)).toBe(403);
+    expect((await registry.publish("lib", "1.1.0", alice)).status).toBe(403);
+    // An administrator gives it one; a new package is still its first publisher's.
+    expect(await setOwnerByAdmin(root, "lib", "alice", true)).toEqual(["alice"]);
+    expect(await status("DELETE", "lib/1.0.0/yank", alice)).toBe(200);
+    expect((await registry.publish("lib", "1.1.0", alice)).status).toBe(201);
+    expect((await registry.publish("fresh", "1.0.0", alice)).status).toBe(201);
+    expect(registry.owners("fresh")).toEqual(["alice"]);
+    registry.close();
+  });
+});
+
+describe("an administrator", () => {
+  it("gives a package owners, and takes also the last one away", async () => {
+    const { registry } = await registryWithLib();
+    const { root } = registry;
+    const set = async (name: string, user: string, add: bool): Promise<string, Error> => {
+      try {
+        return (await setOwnerByAdmin(root, name, user, add)).join(", ");
+      } catch (e) {
+        return e.message;
+      }
+    };
+    expect(await set("lib", "bob", true)).toBe("alice, bob");
+    expect(await set("lib", "bob", true)).toBe("alice, bob");
+    expect(await set("lib", "alice", false)).toBe("bob");
+    expect(await set("lib", "bob", false)).toBe("");
+    expect(await set("lib", "bob", false)).toBe("`bob` is not an owner of `lib`");
+    expect(await set("lib", "nobody", true)).toBe("no user `nobody`");
+    expect(await set("lib", "Bob", true)).toContain("invalid user name `Bob`");
+    expect(await set("nope", "alice", true)).toBe(`no package \`nope\` in \`${root}\``);
+    expect(await set("..", "alice", true)).toBe("invalid package name `..`");
+    expect(await set("@..", "alice", true)).toBe("invalid package name `@..`");
+    expect(registry.owners("lib")).toEqual([]);
+    expect(await fails(() => setOwnerByAdmin(root, "@acme", "bob", true))).toBe(
+      `no scope \`@acme\` in \`${root}\``,
+    );
+    registry.close();
+  });
+});
+
+describe("a scope", () => {
+  it("is its first publisher's, who decides who adds to it", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    expect((await registry.publish("@acme/x", "1.0.0", alice)).status).toBe(201);
+    expect(registry.read("@acme/owners.json")).toBe(registry.read("@acme/x/owners.json"));
+    expect(registry.has("@acme/x/1.0.0/package.velt")).toBe(true);
+    expect((await registry.call("GET", "@acme/x/1.0.0")).status).toBe(200);
+    expect((await registry.call("GET", "scopes/acme/owners")).text).toBe("alice\n");
+    const refused = await registry.publish("@acme/y", "1.0.0", bob);
+    expect(refused.status).toBe(403);
+    expect(refused.text).toContain("`bob` is not an owner of the scope `@acme`");
+    expect((await registry.call("PUT", "scopes/acme/owners/bob", bob)).status).toBe(403);
+    expect((await registry.call("PUT", "scopes/acme/owners/bob", alice)).text).toBe(
+      "owners of `@acme`: alice, bob\n",
+    );
+    expect((await registry.publish("@acme/y", "1.0.0", bob)).status).toBe(201);
+    expect((await registry.publish("acme", "1.0.0", await registry.user("carol"))).status).toBe(
+      403,
+    );
+    expect((await registry.send("GET", "/", {})).text).toBe(
+      "Velt package registry: 3 packages\n@acme/x\n@acme/y\nlib\n",
+    );
+    registry.close();
+  });
+
+  it("whose last owner was removed gets one from an administrator", async () => {
+    const { registry, alice, bob } = await registryWithLib();
+    await registry.publish("@acme/x", "1.0.0", alice);
+    await removeUser(registry.root, "alice", false);
+    expect((await registry.publish("@acme/y", "1.0.0", bob)).status).toBe(403);
+    expect(await setOwnerByAdmin(registry.root, "@acme", "bob", true)).toEqual(["bob"]);
+    expect((await registry.publish("@acme/y", "1.0.0", bob)).status).toBe(201);
+    registry.close();
+  });
+});

@@ -226,4 +226,26 @@ export type CLibrary = {
   /// after the package root: `["native/glfw/include"]` is `-Inative/glfw/include`, for bundled
   /// sources written for an include path.
   includes?: string[];
+  /// What targets with a build condition (`darwin`, `linux`, `win32`, `native`, `default`)
+  /// compile and link besides `sources`, `defines` and `includes`: `{ darwin: { sources:
+  /// ["native/cocoa.m"], links: ["framework:Cocoa"] } }`. Every condition the build has applies,
+  /// in the order written. Only for a library with `sources`.
+  platforms?: Record<string, CPlatform>;
+};
+
+/// What the targets with one build condition add to a C library built from `sources`
+/// (`native.c.<library>.platforms.<condition>`).
+export type CPlatform = {
+  /// More C files under `native/` the condition's targets compile, after the library's;
+  /// Objective-C `.m` files only under `darwin`.
+  sources?: string[];
+  /// More definitions its sources and headers are compiled with on those targets, after the
+  /// library's: `{ _GLFW_X11: "1" }`.
+  defines?: Record<string, string>;
+  /// More directories under `native/` its sources and headers find includes in on those
+  /// targets, after the library's.
+  includes?: string[];
+  /// The system libraries the library needs on those targets, which programs using it link:
+  /// `["gdi32"]`, or `["framework:Cocoa"]` under `darwin`.
+  links?: string[];
 };

@@ -4,7 +4,7 @@
 // process with code 101, as Rust does. A program that calls `catchUnwind` goes through
 // `panicRaise` first (unwind.velt), which calls this where no catch is running. The runtime's own
 // failures (a Rust panic inside it, an allocation it cannot make) end the process the same way
-// from Rust (velt_rt `panic.rs`).
+// from Rust.
 
 import {
   addressLoad,

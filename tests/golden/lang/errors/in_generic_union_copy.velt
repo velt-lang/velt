@@ -1,0 +1,16 @@
+// `"y" in a` in a generic body with `a: T | C`, called at `A` with an `A` made by copying a
+// `B`'s fields: the copy lacks "y", which Node finds (Node prints true).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+interface C {
+  z: number;
+}
+function f<T extends A>(a: T | C): boolean {
+  return "y" in a;
+}
+const b: B = { x: 1, y: 2 };
+console.log(f<A>(b));

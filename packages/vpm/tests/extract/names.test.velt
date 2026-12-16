@@ -1,0 +1,206 @@
+// Paths every OS reads the same way, and clashes.
+
+import { describe, expect, it } from "velt/test";
+import { clashKey } from "../../src/extract/clash_key";
+import { nodes, refusal, refused, TarBuilder, ZipEntry, zip } from "./_archives";
+
+function at(path: string): u8[] {
+  return new TarBuilder().at(path, "x").gz();
+}
+
+describe("paths", () => {
+  it("refuses a name of only ignorable code points", () => {
+    // Its clash key is empty, so a link through it would be missed.
+    const tar = new TarBuilder()
+      .file("\u{200c}/a/f", "x")
+      .symlink("\u{200c}/a/l", "../..")
+      .symlink("x", "\u{200c}/a/l/../..")
+      .gz();
+    const why = "code points macOS ignores are removed";
+    refused(tar, why);
+    refused(at(".\u{200c}/x"), why);
+    refused(at("a/..\u{200d}/x"), why);
+  });
+
+  it("refuses paths outside the tree", () => {
+    refused(at("/etc/passwd"), "an absolute path");
+    refused(at("../evil"), "a `..` segment");
+    refused(at("a/../../evil"), "a `..` segment");
+    refused(at("a/.."), "a `..` segment");
+    refused(at("a//b"), "an empty path segment");
+    // In the header's own name field too, not only a pax record.
+    refused(new TarBuilder().file("../evil").gz(), "a `..` segment");
+  });
+
+  it("drops dot segments and the root", () => {
+    const tar = new TarBuilder().dir("./").file("./a/./b.txt", "x").dir("c/").gz();
+    expect(nodes(tar)).toEqual(["a/", "a/b.txt=x", "c/"]);
+    refused(at("./"), "the archive's root must be a directory");
+  });
+
+  const windows: [string, string][] = [
+    ["a\\b", "`\\` in a name"],
+    ["c:x", "`:` in a name"],
+    ["file.txt:stream", "alternate stream"],
+    ["a<b", "`<` in a name"],
+    ["q?", "`?` in a name"],
+    ["CON", "a device name"],
+    ["dir/nul.txt", "a device name"],
+    ["Com1.tar.gz", "a device name"],
+    ["lpt9", "a device name"],
+    ["COM¹", "a device name"],
+    ["conout$", "a device name"],
+    ["CLOCK$", "a device name"],
+    ["clock$.txt", "a device name"],
+    ["trailing.", "ending in a dot or a space"],
+    ["dir /x", "ending in a dot or a space"],
+    ["tab\there", "a control character"],
+    ["a\0b", "a NUL in a name"],
+    ["PROGRA~1", "a Windows short (8.3) name"],
+    ["dir/ABCDEF~12.TXT", "a Windows short (8.3) name"],
+    ["A~B~CD~1", "a Windows short (8.3) name"],
+    ["A~B~CD~1.TXT", "a Windows short (8.3) name"],
+    ["x~~1", "a Windows short (8.3) name"],
+  ];
+  for (const [name, why] of windows) {
+    it(`refuses ${JSON.stringify(name)}`, () => {
+      refused(at(name), why);
+    });
+  }
+
+  it("accepts names close to refused ones", () => {
+    for (const name of [
+      "console",
+      "COM10",
+      "nul_",
+      "conx.txt",
+      "lpt",
+      ".hidden",
+      "a..b",
+      "backup~",
+      "abcdefg~1",
+      "a~b",
+      "x~1.json",
+      "notes~old.txt",
+    ]) {
+      expect(nodes(at(name))).toEqual([`${name}=x`]);
+    }
+  });
+
+  it("refuses deep paths and long names", () => {
+    const deep = (n: i64): string => Array.from({ length: n }, () => "d").join("/");
+    refused(at(deep(129)), "more than 128 directories deep");
+    expect(nodes(at(deep(128))).length).toBe(128);
+    refused(at("n".repeat(256)), "a name longer than 255 bytes");
+    expect(nodes(at("n".repeat(255))).length).toBe(1);
+    // Bytes, not characters.
+    refused(at(`d/${"é".repeat(128)}`), "a name longer than 255 bytes");
+    refused(at(Array.from({ length: 60 }, () => "n".repeat(100)).join("/")), "longer than 4096");
+  });
+});
+
+describe("clashes", () => {
+  it("refuses names that differ only by case or normalisation", () => {
+    refused(new TarBuilder().file("README").file("readme").gz(), "differ only by case");
+    // A directory too: `Src/a` and `src/b` would share one directory on macOS.
+    const dirs = new TarBuilder().file("Src/a").file("src/b").gz();
+    refused(dirs, "`Src` and `src` differ only by case");
+    // é composed and decomposed.
+    const both = new TarBuilder().file("caf\u{e9}").file("cafe\u{301}").gz();
+    refused(both, "Unicode normalisation");
+    const nfd = new ZipEntry("Cafe\u{301}");
+    const nfc = new ZipEntry("caf\u{e9}");
+    nfd.flags = 2048;
+    nfc.flags = 2048;
+    refused(zip([nfc, nfd]), "Unicode normalisation");
+  });
+
+  const folds: [string, string][] = [
+    // Letters lowercasing alone keeps apart, which APFS takes for one name.
+    ["\u{17f}rc", "src"],
+    ["\u{3c2}", "\u{3c3}"],
+    // `ẞ` lowercases to `ß`, which uppercases to `SS`: one round keeps `ẞ` apart.
+    ["\u{df}", "\u{1e9e}"],
+    ["\u{1e9e}", "ss"],
+    ["\u{df}", "SS"],
+    // HFS+ takes `a\u{200c}b` for `ab`.
+    ["ab", "a\u{200c}b"],
+    // `U+0345` uppercases to a letter, so marks in either order fold alike only in form C first.
+    ["\u{3b1}\u{345}\u{301}", "\u{3b1}\u{301}\u{345}"],
+  ];
+  for (const [a, b] of folds) {
+    it(`takes ${JSON.stringify(a)} and ${JSON.stringify(b)} for one name`, () => {
+      expect(clashKey(a)).toBe(clashKey(b));
+      refused(new TarBuilder().file(a).file(b).gz(), "differ only by case");
+    });
+  }
+
+  it("refuses an entry written twice", () => {
+    refused(new TarBuilder().file("a", "1").file("a", "2").gz(), "holds this path twice");
+    refused(zip([new ZipEntry("a"), new ZipEntry("a")]), "holds this path twice");
+    // A directory listed again is harmless.
+    expect(nodes(new TarBuilder().dir("d/").file("d/x").dir("d/").gz())).toEqual(["d/", "d/x="]);
+  });
+
+  it("refuses a path that is a file and a directory", () => {
+    const file = new TarBuilder().file("a").file("a/b").gz();
+    refused(file, "`a` is a file, so nothing can be under it");
+    const dir = new TarBuilder().file("a/b").file("a").gz();
+    refused(dir, "`a` is a directory and also a file or link");
+  });
+});
+
+describe("git repositories", () => {
+  it("refuses .git in every spelling", () => {
+    for (const name of [
+      ".git/config",
+      ".GIT/config",
+      "sub/.git",
+      ".Git",
+      ".g\u{200c}it/config",
+      "\u{feff}.git",
+    ]) {
+      refused(at(name), "a `.git` directory or file");
+    }
+    refused(at("GIT~1/config"), "short (8.3)");
+    refused(at(".git./x"), "a dot or a space");
+    refused(at(".git /x"), "a dot or a space");
+    for (const name of [".github", ".gitignore", "git", "x.git"]) {
+      expect(nodes(at(name))).toEqual([`${name}=x`]);
+    }
+  });
+
+  function repository(dir: string, names: string[]): u8[] {
+    const tar = new TarBuilder();
+    for (const name of names) {
+      if (name.endsWith("/")) {
+        tar.dir(`${dir}${name}`);
+      } else {
+        tar.file(`${dir}${name}`, "x");
+      }
+    }
+    return tar.file(`${dir}config`, "[core]\n\tfsmonitor = touch marker\n").gz();
+  }
+
+  it("refuses a repository under any name", () => {
+    const why = "take it for a repository";
+    refused(repository("evil/", ["HEAD", "objects/", "refs/"]), why);
+    refused(repository("", ["HEAD", "objects/", "refs/"]), "the archive's root holds `HEAD`");
+    refused(repository("a/b/", ["head", "OBJECTS/", "Refs/"]), why);
+    refused(repository("evil/", ["HE\u{200c}AD", "objects/", "ref\u{17f}/"]), why);
+    refused(repository("evil/", ["HEAD", "commondir"]), why);
+    refused(repository("evil/", ["HEAD", "objects", "refs"]), why);
+  });
+
+  it("accepts part of the layout, or its parts in other directories", () => {
+    for (const names of [
+      ["HEAD", "objects/"],
+      ["objects/", "refs/"],
+      ["commondir", "refs/"],
+    ]) {
+      expect(refusal(repository("evil/", names))).toContain("accepted");
+    }
+    const apart = new TarBuilder().file("a/HEAD").dir("b/objects").dir("c/refs").gz();
+    expect(refusal(apart)).toContain("accepted");
+  });
+});

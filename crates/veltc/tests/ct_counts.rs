@@ -194,7 +194,7 @@ fn thread_probe_count(dir: &Path, shim: &Path, thread: Option<&str>) -> (u64, St
 }
 
 /// What is counted is the code under test, not the work of a thread that started just before
-/// it: velt_rt's host thread starts there in a test probe, and where valgrind ran some of its
+/// it: the Rust runtime's host thread started there in a test probe, and where valgrind ran some of its
 /// start inside the region, one secret's count changed from run to run on a busy machine, which
 /// ct-counts.py reported as a count that depends on the secret (#3942). The shim waits for the
 /// other threads to stop running first. The probe's second thread works about 10M instructions,

@@ -1,0 +1,21 @@
+// A path dependency as a manifest on Windows may write it: the same lock as elsewhere.
+
+import { platform } from "velt/os";
+import { describe, expect, it } from "velt/test";
+import { World } from "./_world";
+
+describe("a path dependency on Windows", () => {
+  it("locks the same source with either separator, and from the root of a drive", async () => {
+    if (platform() != "win32") {
+      // `\` is a letter of a name there.
+      return;
+    }
+    const w = new World();
+    const lib = w.local("lib");
+    for (const path of ["../lib", "..\\lib", lib, lib.replaceAll("/", "\\")]) {
+      w.depends(`lib: { path: ${JSON.stringify(path)} }`);
+      await w.install();
+      expect(w.lock.get("lib")?.source).toBe("path+../lib");
+    }
+  });
+});

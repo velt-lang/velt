@@ -1,0 +1,181 @@
+// The arguments of the commands about a registry: `velt yank`, `owner`, `search`, `login`, `logout`
+// and `velt registry`.
+
+import { describe, expect, it } from "velt/test";
+import { failure } from "../../../vpm/tests/toolchain/_world";
+import { parseLogin } from "../../src/registry/login_command";
+import { parseOwner, parseYank } from "../../src/registry/package_commands";
+import { parseRegistry, RegistryArgs } from "../../src/registry/registry_command";
+import { parseSearch } from "../../src/registry/search_command";
+
+const URL_OF_ONE = "https://r.example.com";
+
+/** What `velt registry user|owner` would do, in words; "-" for no directory. */
+function administers(args: string[]): string {
+  const found: RegistryArgs = parseRegistry(args);
+  switch (found.kind) {
+    case "user":
+      return `${found.action} ${found.name} in ${found.dir ?? "-"}`;
+    case "remove-user":
+      return `remove ${found.name} open=${found.open} in ${found.dir ?? "-"}`;
+    case "owner":
+      return `owner add=${found.add} ${found.pkg} ${found.user} in ${found.dir ?? "-"}`;
+    case "serve":
+      return "serve";
+  }
+}
+
+describe("velt yank", () => {
+  it("takes one version of a package", () => {
+    const yank = parseYank(["json@1.2.0"]);
+    expect([yank.name, yank.version, `${yank.undo}`]).toEqual(["json", "1.2.0", "false"]);
+    const undo = parseYank(["--undo", "json@1.2.0"]);
+    expect([undo.name, undo.version, `${undo.undo}`]).toEqual(["json", "1.2.0", "true"]);
+  });
+
+  it("takes a scoped name", () => {
+    const yank = parseYank(["@org/json@1.2.0"]);
+    expect([yank.name, yank.version]).toEqual(["@org/json", "1.2.0"]);
+  });
+
+  it("refuses anything else", () => {
+    for (const bad of ["json", "json@", "@org/json"]) {
+      expect(failure(() => parseYank([bad]))).toBe(
+        `\`${bad}\` is not \`<package>@<version>\` (e.g. \`velt yank json@1.2.0\`)`,
+      );
+    }
+    expect(failure(() => parseYank([]))).toBe(
+      "missing package version (e.g. `velt yank json@1.2.0`)",
+    );
+    expect(failure(() => parseYank(["a@1", "b@1"]))).toBe(
+      "unexpected argument `b@1` for `velt yank`",
+    );
+    expect(failure(() => parseYank(["a@1", "--und"]))).toBe(
+      "unknown option `--und` for `velt yank`; did you mean `--undo`?",
+    );
+  });
+});
+
+describe("velt owner", () => {
+  it("lists, adds and removes", () => {
+    const list = parseOwner(["list", "json"]);
+    expect([list.action, list.pkg, list.user ?? "-"]).toEqual(["list", "json", "-"]);
+    for (const action of ["add", "remove"]) {
+      const change = parseOwner([action, "json", "bob"]);
+      expect([change.action, change.pkg, change.user ?? "-"]).toEqual([action, "json", "bob"]);
+    }
+  });
+
+  it("says its usage otherwise", () => {
+    const usage =
+      "usage: velt owner list <pkg|@scope> | velt owner add <pkg|@scope> <user> | velt owner remove <pkg|@scope> <user>";
+    const wrong: string[][] = [
+      [],
+      ["list"],
+      ["list", "json", "bob"],
+      ["add", "json"],
+      ["remove", "json"],
+      ["give", "json", "bob"],
+    ];
+    for (const bad of wrong) {
+      expect(failure(() => parseOwner(bad))).toBe(usage);
+    }
+    expect(failure(() => parseOwner(["list", "json", "--all"]))).toContain(
+      "unknown option `--all` for `velt owner`",
+    );
+  });
+});
+
+describe("velt search", () => {
+  it("takes words, and --json anywhere", () => {
+    const words = parseSearch(["json", "schema"]);
+    expect([words.query, `${words.json}`]).toEqual(["json schema", "false"]);
+    const json = parseSearch(["--json", "json"]);
+    expect([json.query, `${json.json}`]).toEqual(["json", "true"]);
+    expect(failure(() => parseSearch([]))).toBe("missing search text (e.g. `velt search json`)");
+    expect(failure(() => parseSearch(["--json"]))).toBe(
+      "missing search text (e.g. `velt search json`)",
+    );
+  });
+});
+
+describe("velt login and velt logout", () => {
+  it("take a registry or none, and login one way to sign in", () => {
+    for (const command of ["login", "logout"]) {
+      expect(parseLogin(command, []).url).toBeNull();
+      expect(parseLogin(command, [URL_OF_ONE]).url).toBe(URL_OF_ONE);
+    }
+    expect(parseLogin("login", [URL_OF_ONE]).how).toBe("auto");
+    expect(parseLogin("login", [URL_OF_ONE, "--device"]).how).toBe("device");
+    expect(parseLogin("login", [URL_OF_ONE, "--token-stdin"]).how).toBe("stdin");
+    const device = parseLogin("login", ["--device"]);
+    expect(device.url).toBeNull();
+    expect(device.how).toBe("device");
+  });
+
+  it("refuse two ways to sign in, two registries, and a way for logout", () => {
+    const both = "`--device` and `--token-stdin` don't go together: choose one";
+    for (const flags of [
+      ["--device", "--token-stdin"],
+      ["--token-stdin", "--device"],
+    ]) {
+      expect(failure(() => parseLogin("login", [URL_OF_ONE, ...flags]))).toBe(both);
+    }
+    expect(failure(() => parseLogin("logout", [URL_OF_ONE, "--device"]))).toContain(
+      "unknown option `--device` for `velt logout`",
+    );
+    expect(failure(() => parseLogin("logout", [URL_OF_ONE, URL_OF_ONE]))).toBe(
+      "usage: velt logout [<registry-url>] (e.g. `velt logout https://registry.example.com`)",
+    );
+    expect(failure(() => parseLogin("login", [URL_OF_ONE, URL_OF_ONE]))).toBe(
+      "usage: velt login [<registry-url>] [--device | --token-stdin] (e.g. `velt login https://registry.example.com`)",
+    );
+  });
+});
+
+describe("velt registry", () => {
+  it("adds and removes users and owners", () => {
+    expect(administers(["user", "add", "alice", "--dir", "r"])).toBe("add alice in r");
+    expect(administers(["user", "token", "alice"])).toBe("token alice in -");
+    expect(administers(["user", "remove", "alice"])).toBe("remove alice open=false in -");
+    expect(administers(["user", "remove", "alice", "--open"])).toBe("remove alice open=true in -");
+    expect(administers(["owner", "add", "json", "bob", "--dir=r"])).toBe(
+      "owner add=true json bob in r",
+    );
+    expect(administers(["owner", "remove", "json", "bob"])).toBe("owner add=false json bob in -");
+  });
+
+  it("refuses --open for anything but removing a user", () => {
+    const usage =
+      "usage: velt registry user add|remove|token <name> [--dir <d>] (remove: [--open])";
+    for (const action of ["add", "token"]) {
+      expect(failure(() => parseRegistry(["user", action, "a", "--open"]))).toBe(
+        `\`--open\` only goes with \`remove\` (${usage})`,
+      );
+    }
+    expect(failure(() => parseRegistry(["owner", "add", "json", "bob", "--open"]))).toBe(
+      "unknown option `--open` (usage: velt registry owner add|remove <pkg> <user> [--dir <d>])",
+    );
+  });
+
+  it("says its usage otherwise", () => {
+    const user: string[][] = [["rename", "a"], ["add"], ["add", "a", "b"], []];
+    for (const bad of user) {
+      expect(failure(() => parseRegistry(["user", ...bad]))).toBe(
+        "usage: velt registry user add|remove|token <name> [--dir <d>] (remove: [--open])",
+      );
+    }
+    const owner: string[][] = [["list", "json"], ["add", "json"], []];
+    for (const bad of owner) {
+      expect(failure(() => parseRegistry(["owner", ...bad]))).toBe(
+        "usage: velt registry owner add|remove <pkg> <user> [--dir <d>]",
+      );
+    }
+    const none: string[][] = [[], ["open"]];
+    for (const bad of none) {
+      expect(failure(() => parseRegistry(bad))).toContain(
+        "usage: velt registry serve [--dir <d>] [--port <n>] [--host <addr>] | velt registry user",
+      );
+    }
+  });
+});

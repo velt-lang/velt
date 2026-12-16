@@ -1,0 +1,70 @@
+// velt-cli (internal): the `#console` variant of macOS and Linux (package.velt `imports`).
+
+import { CVarArgs, Ptr } from "velt/ffi";
+import { platform } from "velt/os";
+import { spawn } from "velt/process/child";
+
+declare c("c") function ioctl(fd: i32, request: usize, ...args: CVarArgs): i32;
+declare c("c") function malloc(size: usize): Ptr<u16> | null;
+declare c("c") function free(memory: Ptr<u16>): void;
+
+/** `TIOCGWINSZ` (<sys/ioctl.h>): the terminal's size. */
+const WINDOW_SIZE: usize = platform() == "darwin" ? 0x40087468 : 0x5413;
+
+/**
+ * Reads a line without showing it. The shell does it: it puts the echo back however it ends, on
+ * Ctrl-C too, which ends this process first.
+ */
+const READ_HIDDEN: string =
+  "old=$(stty -g) || exit 1\n" +
+  "trap 'stty \"$old\"' EXIT\n" +
+  "trap 'exit 130' INT\n" +
+  "trap 'exit 143' TERM\n" +
+  "trap 'exit 129' HUP\n" +
+  "stty -echo\n" +
+  "IFS= read -r line\n" +
+  "printf '%s' \"$line\"\n";
+
+/** Every terminal here shows colors. */
+export function enableColors(fd: i32): bool {
+  return true;
+}
+
+/** The columns of the terminal behind stdout, or null when it doesn't say. */
+export function terminalColumns(): i64 | null {
+  // `struct winsize` is four 16-bit numbers: rows, columns and two more.
+  // SAFETY: no precondition; null is checked.
+  const size = unsafe { malloc(8) };
+  if (size == null) {
+    return null;
+  }
+  // SAFETY: the request writes one `winsize`, which `size` has room for.
+  const asked = unsafe { ioctl(1, WINDOW_SIZE, size) } == 0;
+  // SAFETY: written by the call when it succeeded.
+  const columns = asked ? (unsafe { Ptr.read(size, 1) } as i64) : 0;
+  // SAFETY: allocated above, and not used after this.
+  unsafe {
+    free(size);
+  }
+  return columns > 0 ? columns : null;
+}
+
+/** A line typed at the terminal without showing it, or null when the terminal can't hide it. */
+export async function readHidden(): Promise<string | null> {
+  const shell = spawn("/bin/sh", ["-c", READ_HIDDEN], {
+    stdin: "inherit",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  let line = "";
+  while (true) {
+    const piece = await shell.readStdout();
+    if (piece == "") {
+      break;
+    }
+    line += piece;
+  }
+  const code = await shell.wait();
+  shell.close();
+  return code == 0 ? line : null;
+}

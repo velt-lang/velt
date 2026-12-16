@@ -30,8 +30,8 @@ use super::AsyncInfo;
 use crate::lower::arg_moves::PartArg;
 use crate::lower::cleanup::Awaited;
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::sequence::Later;
 use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -377,7 +377,7 @@ impl FnLower<'_, '_> {
         self.branch(busy, slow, done);
         self.switch_to(slow);
         let t = self.temp(Ty::U64);
-        self.call_rt(Rt::AwaitTick, vec![cx], Some(Place::local(t)));
+        self.sched_job(Job::AwaitTick, vec![cx], Some(Place::local(t)));
         let queued = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(t)), cint(0, Ty::U64)),
@@ -390,8 +390,8 @@ impl FnLower<'_, '_> {
         self.switch_to(resume);
         let r = self.temp(Ty::U32);
         let cx = self.poll_cx();
-        self.call_rt(
-            Rt::AwaitReady,
+        self.sched_job(
+            Job::AwaitReady,
             vec![Operand::Copy(Place::local(t)), cx],
             Some(Place::local(r)),
         );

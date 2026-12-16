@@ -288,19 +288,34 @@ pub fn links(
         let Some(lib) = package.c_libraries.get(library) else {
             continue;
         };
-        let link = if !lib.is_built() {
-            let Some(system) = lib.system_for(target) else {
-                continue;
-            };
-            system.to_string()
-        } else {
-            super::c_sources::entry(&package.name, library)
-        };
-        if !seen.contains(&link) {
-            seen.push(link);
+        for link in library_links(&package.name, library, lib, target) {
+            if !seen.contains(&link) {
+                seen.push(link);
+            }
         }
     }
     seen
+}
+
+/// What a build for `target` links for C library `library` (`lib`) of `package`: its `system`
+/// library, or the one built from its `sources` or `crate` followed by the system libraries that
+/// one needs there (`platforms`' `links`).
+fn library_links(
+    package: &str,
+    library: &str,
+    lib: &vpm::manifest::CLibraryConfig,
+    target: &str,
+) -> Vec<String> {
+    if !lib.is_built() {
+        return lib
+            .system_for(target)
+            .map(str::to_string)
+            .into_iter()
+            .collect();
+    }
+    let mut out = vec![super::c_sources::entry(package, library)];
+    out.extend(lib.links_for(target));
+    out
 }
 
 /// The C library `def` declares a function or a variable of, and where.
@@ -427,6 +442,54 @@ mod tests {
         ] {
             assert!(link_args(&c, other).is_empty(), "{other}");
         }
+    }
+
+    /// A library built from `sources` brings the system libraries its `platforms` entries for
+    /// the target link, after its own entry; a `system` library its one name.
+    #[test]
+    fn a_sources_library_brings_its_platform_links() {
+        use vpm::manifest::{CLibraryConfig, CPlatformConfig};
+        let platform = |links: &[&str]| CPlatformConfig {
+            links: links.iter().map(|l| l.to_string()).collect(),
+            ..CPlatformConfig::default()
+        };
+        let glfw = CLibraryConfig {
+            sources: vec!["native/init.c".into()],
+            platforms: vec![
+                (
+                    "darwin".into(),
+                    platform(&["framework:Cocoa", "framework:IOKit"]),
+                ),
+                ("win32".into(), platform(&["gdi32", "user32"])),
+                ("linux".into(), platform(&["X11"])),
+            ],
+            ..CLibraryConfig::default()
+        };
+        let links = |target| super::library_links("gui", "glfw", &glfw, target);
+        let bundled = super::super::c_sources::entry("gui", "glfw");
+        assert_eq!(links("x86_64-unknown-linux-gnu"), [bundled.as_str(), "X11"]);
+        assert_eq!(
+            links("x86_64-pc-windows-msvc"),
+            [bundled.as_str(), "gdi32", "user32"]
+        );
+        let mac = links("aarch64-apple-darwin");
+        assert_eq!(
+            mac,
+            [bundled.as_str(), "framework:Cocoa", "framework:IOKit"]
+        );
+        assert_eq!(
+            link_args(&mac, "aarch64-apple-darwin"),
+            ["-framework", "Cocoa", "-framework", "IOKit"]
+        );
+        let sqlite = CLibraryConfig {
+            system: vec![("default".into(), "sqlite3".into())],
+            ..CLibraryConfig::default()
+        };
+        let target = "x86_64-unknown-linux-gnu";
+        assert_eq!(
+            super::library_links("db", "s", &sqlite, target),
+            ["sqlite3"]
+        );
     }
 
     #[test]

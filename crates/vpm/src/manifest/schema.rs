@@ -46,6 +46,8 @@ pub enum Entry {
     Import,
     /// A C library: an object with [`C_LIBRARY`]'s fields.
     CLibrary,
+    /// A C library's additions for a build condition: an object with [`C_PLATFORM`]'s fields.
+    CPlatform,
 }
 
 /// The manifest object: `export const pkg: Package = { … }`.
@@ -536,6 +538,53 @@ pub const C_LIBRARY: &[Field] = &[
               in, after the package root (`[\"native/glfw/include\"]` is \
               `-Inative/glfw/include`): for bundled sources written for an include path.",
     },
+    Field {
+        key: "platforms",
+        kind: Kind::Map(Entry::CPlatform),
+        ty: "Record<string, CPlatform>",
+        required: false,
+        doc: "What targets with a build condition (`darwin`, `linux`, `win32`, `native`, \
+              `default`) compile and link besides `sources`, `defines` and `includes`: \
+              `{ darwin: { sources: [\"native/cocoa.m\"], links: [\"framework:Cocoa\"] } }`. \
+              Every condition the build has applies, in the order written. Only for a library \
+              with `sources`.",
+    },
+];
+
+/// `native.c.<library>.platforms.<condition>`.
+pub const C_PLATFORM: &[Field] = &[
+    Field {
+        key: "sources",
+        kind: Kind::StrArray { values: &[] },
+        ty: "string[]",
+        required: false,
+        doc: "More C files under `native/` the condition's targets compile, after the \
+              library's; Objective-C `.m` files only under `darwin`.",
+    },
+    Field {
+        key: "defines",
+        kind: Kind::Map(Entry::Str),
+        ty: "Record<string, string>",
+        required: false,
+        doc: "More definitions its sources and headers are compiled with on those targets, \
+              after the library's: `{ _GLFW_X11: \"1\" }`.",
+    },
+    Field {
+        key: "includes",
+        kind: Kind::StrArray { values: &[] },
+        ty: "string[]",
+        required: false,
+        doc: "More directories under `native/` its sources and headers find includes in on \
+              those targets, after the library's.",
+    },
+    Field {
+        key: "links",
+        kind: Kind::StrArray { values: &[] },
+        ty: "string[]",
+        required: false,
+        doc: "The system libraries the library needs on those targets, which programs using it \
+              link: `[\"gdi32\"]`, or `[\"framework:Cocoa\"]` under `darwin`.",
+    },
 ];
 
 /// The field `key` of `fields`.
@@ -569,12 +618,19 @@ pub fn object_at(path: &[String]) -> Option<&'static [Field]> {
                 return Some(DEPENDENCY);
             }
             Kind::Map(Entry::CLibrary) => {
-                // `native.c.<library>` is a C library object.
+                // `native.c.<library>` is a C library object, with objects of its own.
+                let (_, tail) = tail.split_first()?;
+                fields = C_LIBRARY;
+                rest = tail;
+                continue;
+            }
+            Kind::Map(Entry::CPlatform) => {
+                // `platforms.<condition>` is a platform object.
                 let (_, tail) = tail.split_first()?;
                 if !tail.is_empty() {
                     return None;
                 }
-                return Some(C_LIBRARY);
+                return Some(C_PLATFORM);
             }
             _ => return None,
         }

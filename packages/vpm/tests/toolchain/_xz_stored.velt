@@ -1,0 +1,55 @@
+// An `.xz` file that holds its data as it is, for tests that need an archive of their own.
+
+import { Crc32 } from "../../src/extract/crc32";
+import { le } from "../extract/_archives";
+
+function crc(bytes: u8[]): u8[] {
+  return le(new Crc32().of(bytes) as i64, 4);
+}
+
+/** `n` in xz's variable-length form. */
+function varint(n: i64): u8[] {
+  const out: u8[] = [];
+  let left = n;
+  while (left >= 0x80) {
+    out.push(((left & 0x7f) | 0x80) as u8);
+    left >>= 7;
+  }
+  return [...out, left as u8];
+}
+
+/** One block of stored LZMA2 chunks with `data`, which isn't empty, and no check. */
+export function stored(data: u8[]): u8[] {
+  const flags: u8[] = [0, 0];
+  const header: u8[] = [2, 0, 0x21, 1, 0x16, 0, 0, 0];
+  const body: u8[] = [];
+  for (let at: i64 = 0; at < (data.length as i64); at += 0x1_0000) {
+    const part = data.slice(at, at + 0x1_0000);
+    const size = (part.length as i64) - 1;
+    body.push(at == 0 ? 1 : 2, (size >> 8) as u8, (size & 0xff) as u8, ...part);
+  }
+  body.push(0);
+  const unpadded = (header.length + 4 + body.length) as i64;
+  while (body.length % 4 != 0) {
+    body.push(0);
+  }
+  const index: u8[] = [0, 1, ...varint(unpadded), ...varint(data.length as i64)];
+  while (index.length % 4 != 0) {
+    index.push(0);
+  }
+  const footer = le((index.length as i64) / 4, 4).concat(flags);
+  return [
+    ...[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0] as u8[],
+    ...flags,
+    ...crc(flags),
+    ...header,
+    ...crc(header),
+    ...body,
+    ...index,
+    ...crc(index),
+    ...crc(footer),
+    ...footer,
+    0x59,
+    0x5a,
+  ];
+}

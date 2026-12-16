@@ -28,6 +28,12 @@ pub(crate) struct Types {
     pub(crate) readonly_arrays: rustc_hash::FxHashMap<TyId, TyId>,
     /// Each read-only array's element type.
     pub(crate) readonly_elems: rustc_hash::FxHashMap<TyId, TyId>,
+    /// The `T | void` of each `T | undefined` written with `void` (#4986): a twin of the same
+    /// kind, which takes a `void` value as `undefined`, as TypeScript's `T | void` does, and is
+    /// `T | undefined` everywhere else and for lowering.
+    pub(crate) void_unions: rustc_hash::FxHashMap<TyId, TyId>,
+    /// Each `T | void`'s `T | undefined`.
+    pub(crate) void_plains: rustc_hash::FxHashMap<TyId, TyId>,
 }
 
 /// The note on an error about a `never` where `bigint` was named as a `never` ([`Types::bigint`]):
@@ -64,6 +70,8 @@ impl Types {
             inferred_fns: Default::default(),
             readonly_arrays: Default::default(),
             readonly_elems: Default::default(),
+            void_unions: Default::default(),
+            void_plains: Default::default(),
         }
     }
 
@@ -177,13 +185,75 @@ impl Types {
         r
     }
 
-    /// `to` (rebuilt from `from`'s kind) read-only when `from` is a read-only array: a rebuild
-    /// interns the kind, which names the mutable array.
+    /// `to` (rebuilt from `from`'s kind) read-only when `from` is a read-only array, and a
+    /// `T | void` when `from` is one: a rebuild interns the kind, which names the plain type.
     pub fn keep_readonly(&mut self, from: TyId, to: TyId) -> TyId {
+        if self.is_void_union(from) {
+            return self.void_union(to);
+        }
         match (self.is_readonly_array(from), self.kind(to)) {
             (true, &TyKind::Array(e)) => self.readonly_array(e),
             _ => to,
         }
+    }
+
+    /// `T | void`: the twin of `plain`, a `T | undefined` (one per `plain`); `plain` itself when
+    /// it holds no `undefined`.
+    pub fn void_union(&mut self, plain: TyId) -> TyId {
+        let plain = self.void_plain(plain);
+        if !matches!(self.kind(plain), TyKind::Option(_, n) if n.has_undefined()) {
+            return plain;
+        }
+        if let Some(&v) = self.void_unions.get(&plain) {
+            return v;
+        }
+        let k = self.kind(plain).clone();
+        let v = self.table.twin(k);
+        self.void_unions.insert(plain, v);
+        self.void_plains.insert(v, plain);
+        v
+    }
+
+    /// Is `t` a `T | void` ([`Self::void_union`])?
+    pub fn is_void_union(&self, t: TyId) -> bool {
+        !self.void_plains.is_empty() && self.void_plains.contains_key(&t)
+    }
+
+    /// `T | undefined` for a `T | void`, else `t`.
+    pub fn void_plain(&self, t: TyId) -> TyId {
+        match self.void_plains.is_empty() {
+            true => t,
+            false => self.void_plains.get(&t).copied().unwrap_or(t),
+        }
+    }
+
+    /// `a` and `b` without their `T | void`s ([`Self::void_union`]), when either has one.
+    pub fn voids_apart(&mut self, a: TyId, b: TyId) -> Option<(TyId, TyId)> {
+        if !self.has_void_unions() {
+            return None;
+        }
+        let (pa, pb) = (self.without_voids(a, 0), self.without_voids(b, 0));
+        (pa != a || pb != b).then_some((pa, pb))
+    }
+
+    /// `t` with each `T | void` in it its `T | undefined` (read-only arrays kept).
+    fn without_voids(&mut self, t: TyId, depth: u32) -> TyId {
+        if depth > 64 {
+            return t;
+        }
+        let t = self.void_plain(t);
+        if let Some(&e) = self.readonly_elem(t) {
+            let e = self.without_voids(e, depth + 1);
+            return self.readonly_array(e);
+        }
+        let k = self.kind(t).clone();
+        let k = map_children(&k, &mut |x| self.without_voids(x, depth + 1));
+        self.intern(k)
+    }
+
+    /// Does the program have a `T | void` (erased before lowering)?
+    pub fn has_void_unions(&self) -> bool {
+        !self.void_plains.is_empty()
     }
 
     /// Does the program have a read-only array type (erased before lowering)?
@@ -374,6 +444,11 @@ impl Types {
             let e = self.without_error_types(e);
             return self.readonly_array(e);
         }
+        if self.is_void_union(t) {
+            let p = self.void_plain(t);
+            let p = self.without_error_types(p);
+            return self.void_union(p);
+        }
         let k = self.kind(t).clone();
         let m = |s: &mut Self, x: TyId| s.without_error_types(x);
         let nk = match k {
@@ -406,10 +481,15 @@ impl Types {
         if let Some(r) = f(&k) {
             return r;
         }
-        // A read-only array stays one (its kind is `T[]`'s).
+        // A read-only array stays one (its kind is `T[]`'s), and a `T | void` one.
         if let Some(&e) = self.readonly_elem(t) {
             let e = self.map(e, f);
             return self.readonly_array(e);
+        }
+        if self.is_void_union(t) {
+            let p = self.void_plain(t);
+            let p = self.map(p, f);
+            return self.void_union(p);
         }
         let mut m = |s: &mut Self, x: TyId| s.map(x, f);
         let nk = match k {

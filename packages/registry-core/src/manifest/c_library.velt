@@ -1,0 +1,178 @@
+// registry-core (internal): `native.c.<library>` of `package.velt` (docs/internals/design/c-ffi.md;
+// crates/vpm/src/manifest/read/native.rs): where a C library comes from per target, and the headers
+// its declarations are checked against.
+
+import {
+  C_SOURCES_DIR,
+  conditionProblem,
+  headerProblem,
+  isArray,
+  isName,
+  nameTooLong,
+  notASource,
+  systemProblem,
+} from "./c_checks";
+import {
+  CPlatform,
+  decodeDefines,
+  decodeIncludes,
+  decodePlatforms,
+  decodeSources,
+} from "./c_platform";
+import { Data, DataKind } from "./data";
+import { Problems } from "./problems";
+
+/** A C library of a package. */
+export class CLibrary {
+  /** The platform's library by build condition, in the order written. */
+  system: [string, string][] = [];
+  /** Paths in the package (`native/sqlite3.h`), or `<string.h>` for the C library's. */
+  headers: string[] = [];
+  /** The library has no headers (a binary-only SDK), so its declarations go unchecked. */
+  unchecked: bool = false;
+  /** The C files of a library the package ships, each under `native/`. */
+  sources: string[] = [];
+  /** The preprocessor definitions its sources and headers are compiled with. */
+  defines: [string, string][] = [];
+  /** Directories under `native/` that its sources and headers find `#include <...>` files in. */
+  includes: string[] = [];
+  /** What a `sources` library adds on the targets with a build condition, in the order written. */
+  platforms: [string, CPlatform][] = [];
+}
+
+function headers(p: Problems, v: Data, lib: CLibrary): void {
+  if (!isArray(p, v, "headers")) {
+    return;
+  }
+  for (const e of v.items) {
+    const text = p.string(e, "a header");
+    if (text != null) {
+      p.check(headerProblem(text));
+      lib.headers.push(text);
+    }
+  }
+}
+
+function system(p: Problems, v: Data, lib: CLibrary): void {
+  if (!p.object(v, "`system`")) {
+    return;
+  }
+  for (let i = 0; i < v.keys.length; i++) {
+    const condition = v.keys[i];
+    const unknown = conditionProblem(condition);
+    p.check(unknown);
+    const text = p.string(v.items[i], "a system library");
+    if (text == null) {
+      continue;
+    }
+    const problem = systemProblem(condition, text);
+    p.check(problem);
+    if (unknown == null && problem == null) {
+      lib.system.push([condition, text]);
+    }
+  }
+}
+
+/** What a library's fields may not say together. */
+function together(p: Problems, name: string, lib: CLibrary): void {
+  if (lib.unchecked && lib.headers.length > 0) {
+    p.problems.push(`C library \`${name}\` lists \`headers\` and says \`unchecked\`: keep one`);
+  }
+  if (lib.sources.length > 0 && lib.system.length > 0) {
+    p.problems.push(
+      `C library \`${name}\` lists \`sources\` and \`system\`: a library comes from one of them`,
+    );
+  }
+  if (lib.sources.length == 0 && lib.headers.length == 0 && lib.includes.length > 0) {
+    p.problems.push(
+      `C library \`${name}\` has \`includes\` but no \`sources\` or \`headers\`: they are where those find their includes`,
+    );
+  }
+  if (lib.sources.length == 0) {
+    if (lib.defines.length > 0) {
+      p.problems.push(
+        `C library \`${name}\` has \`defines\` but no \`sources\`: they are what the package's sources are compiled with`,
+      );
+    }
+    if (lib.platforms.length > 0) {
+      p.problems.push(
+        `C library \`${name}\` has \`platforms\` but no \`sources\`: they add to the sources it builds on every target`,
+      );
+    }
+    return;
+  }
+  // A library's sources (its platforms' too) and its own headers are what the package ships:
+  // under `native/`.
+  const under = (path: string): bool => path.startsWith(`${C_SOURCES_DIR}/`);
+  const all = lib.sources.slice();
+  for (const entry of lib.platforms) {
+    for (const source of entry[1].sources) {
+      all.push(source);
+    }
+  }
+  for (const source of all) {
+    p.check(under(source) ? null : notASource(source));
+  }
+  const header = lib.headers.find((h: string): bool => !h.startsWith("<") && !under(h));
+  if (header != null) {
+    p.problems.push(
+      `header \`${header}\` of C library \`${name}\` is not under \`${C_SOURCES_DIR}/\`, which is what the package ships of a library with \`sources\``,
+    );
+  }
+}
+
+function library(p: Problems, name: string, v: Data): CLibrary {
+  const lib = new CLibrary();
+  if (!p.object(v, "a C library")) {
+    return lib;
+  }
+  for (let i = 0; i < v.keys.length; i++) {
+    const key = v.keys[i];
+    const value = v.items[i];
+    if (name == "c" && (key == "system" || key == "sources")) {
+      p.problems.push(
+        `\`c\` is the platform's C library, which every target links: it has no \`${key}\``,
+      );
+    } else if (key == "sources") {
+      lib.sources = decodeSources(p, value, null);
+    } else if (key == "defines") {
+      lib.defines = decodeDefines(p, value);
+    } else if (key == "includes") {
+      lib.includes = decodeIncludes(p, value);
+    } else if (key == "platforms") {
+      lib.platforms = decodePlatforms(p, value);
+    } else if (key == "headers") {
+      headers(p, value, lib);
+    } else if (key == "system") {
+      system(p, value, lib);
+    } else if (key != "unchecked") {
+      p.unknown(key);
+    } else if (value.kind == DataKind.Bool) {
+      lib.unchecked = value.bool;
+    } else {
+      p.problems.push(`\`unchecked\` must be a boolean, not ${value.describe()}`);
+    }
+  }
+  together(p, name, lib);
+  return lib;
+}
+
+/** `native.c`: the package's C libraries by the name its `declare c("<library>")` functions use. */
+export function decodeCLibraries(p: Problems, v: Data): Map<string, CLibrary> {
+  const out: Map<string, CLibrary> = new Map();
+  if (!p.object(v, "`native.c`")) {
+    return out;
+  }
+  for (let i = 0; i < v.keys.length; i++) {
+    const name = v.keys[i];
+    const long = nameTooLong(name);
+    if (long != null) {
+      p.problems.push(long);
+    } else if (!isName(name, "_-")) {
+      p.problems.push(`\`${name}\` is not a C library name: letters, digits, \`_\` and \`-\``);
+    } else {
+      out.set(name, library(p, name, v.items[i]));
+    }
+  }
+  return out;
+}

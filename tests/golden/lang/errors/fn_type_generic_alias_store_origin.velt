@@ -1,0 +1,15 @@
+// A generic alias's function type written without `throws` (`Thunk<T>`): a closure stored
+// into one `Thunk<number>` makes a call through another throw, and the error at `useB`'s
+// `throws` clause names the alias's function type and the closure (#4975).
+type Thunk<T> = () => T;
+const a: Thunk<number> = () => {
+  throw new TypeError("a");
+};
+const b: Thunk<number> = () => 5;
+const all: Thunk<number>[] = [a, b];
+
+function useB(): number throws RangeError {
+  return all[1]();
+}
+
+console.log(useB());

@@ -70,10 +70,34 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
     };
     let library = sig.c.as_ref().map_or(String::new(), |c| c.library.clone());
     let lib_span = sig.c.as_ref().map_or(at, |c| c.span);
+    // An argument C keeps is held for the call (`velt_syntax::CALL_HOLDS`): `const <held> =
+    // __holdLease(p)` before the call goes to the pool, and the closure, which owns the hold,
+    // passes `<held>.lease`. So a lease's buffer stays lent until C is done.
+    let mut holds = vec![];
+    let mut released = vec![];
     let args = (sig.params.iter())
-        .map(|p| synth(ast::ExprKind::Ident(p.name.clone()), p.name.span))
+        .map(|p| {
+            let arg = synth(ast::ExprKind::Ident(p.name.clone()), p.name.span);
+            let Some(hold) = velt_syntax::call_hold(&p.ty) else {
+                return arg;
+            };
+            let held = ident(&format!("{} (held)", p.name.name), p.name.span);
+            released.push((held.clone(), hold.release));
+            holds.push(const_stmt(
+                &held,
+                call(ident(hold.local, p.name.span), vec![arg]),
+            ));
+            synth(
+                ast::ExprKind::Member {
+                    object: Box::new(synth(ast::ExprKind::Ident(held), p.name.span)),
+                    prop: ident(hold.field, p.name.span),
+                    optional: false,
+                },
+                p.name.span,
+            )
+        })
         .collect();
-    let c_call = match sig.params.iter().any(borrowed) {
+    let mut c_call = match sig.params.iter().any(borrowed) {
         // The import's check reports the parameter (`c_sig::async_params`); the closure makes no
         // call, so nothing else is said about it.
         true => panic_call(at),
@@ -87,6 +111,29 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
             at,
         ),
     };
+    // Each hold is released as soon as C returns, inside the closure (`held.done(<the call>)`):
+    // the pool gives the result, waking the task, before it drops the closure, and the task may
+    // use the buffer again at once.
+    for (held, release) in released.into_iter().rev() {
+        let at = held.span;
+        let method = synth(
+            ast::ExprKind::Member {
+                object: Box::new(synth(ast::ExprKind::Ident(held), at)),
+                prop: ident(release, at),
+                optional: false,
+            },
+            at,
+        );
+        c_call = synth(
+            ast::ExprKind::Call {
+                callee: Box::new(method),
+                type_args: vec![],
+                args: vec![c_call],
+                optional: false,
+            },
+            at,
+        );
+    }
     let closure = synth(
         ast::ExprKind::Arrow {
             type_params: vec![],
@@ -118,13 +165,11 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
         None => named("void", vec![], at),
     };
     let ret_span = sig.ret.as_ref().map_or(at, |t| t.span);
-    let body = ast::Block {
-        stmts: vec![ast::Stmt {
-            kind: ast::StmtKind::Return(Some(pool_call)),
-            span,
-        }],
+    holds.push(ast::Stmt {
+        kind: ast::StmtKind::Return(Some(pool_call)),
         span,
-    };
+    });
+    let body = ast::Block { stmts: holds, span };
     ast::Item {
         kind: ast::ItemKind::Function(ast::FnDecl {
             sig: ast::FnSig {
@@ -159,6 +204,41 @@ fn borrowed(p: &ast::Param) -> bool {
             }),
             _ => false,
         }
+}
+
+/// `const name = init;` at `init`'s span.
+fn const_stmt(name: &ast::Ident, init: ast::Expr) -> ast::Stmt {
+    let span = init.span;
+    ast::Stmt {
+        kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::VarKind::Const,
+            pattern: ast::Pattern {
+                id: ast::NodeId(u32::MAX),
+                kind: ast::PatternKind::Ident(name.clone()),
+                span,
+            },
+            ty: None,
+            init: Some(init),
+            span,
+            c_const: false,
+            c_global: None,
+        }),
+        span,
+    }
+}
+
+/// `callee(args)` at `callee`'s span.
+fn call(callee: ast::Ident, args: Vec<ast::Expr>) -> ast::Expr {
+    let span = callee.span;
+    synth(
+        ast::ExprKind::Call {
+            callee: Box::new(synth(ast::ExprKind::Ident(callee), span)),
+            type_args: vec![],
+            args,
+            optional: false,
+        },
+        span,
+    )
 }
 
 /// `panic("")`, a closure body that makes no call.

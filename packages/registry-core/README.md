@@ -46,7 +46,7 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
 ```
 
 - **Names** (`src/names.velt`): package names (lowercase words joined by single `-` or `_`; not
-  `std`, `velt`, a native prefix such as `rt-…`, or a Windows device name), scoped names
+  `std`, `velt` or a Windows device name), scoped names
   (`@scope/name`) and registry user names.
 - **Versions** (`src/semver/version.velt`): semver 2.0 versions, parsed and ordered exactly as the
   Rust `semver` crate does for `velt` (numbers up to `u64`'s largest; build metadata ordered
@@ -109,6 +109,6 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   record per package (versions, owners, revision), a search entry, and each scope's owners; reads of an index never
   reach it.
 
-`crates/veltc/tests/registry_core.rs` checks every rule against the Rust it must agree with
-(vpm, the `semver` crate) over some 5,000 listed and generated cases, among them manifests
-mutated token by token.
+The compiler reads manifests itself (`crates/vpm`): `packages/velt-cli/tests/readers` checks that both
+readers agree over some 10,000 listed and generated manifests, among them ones mutated token by
+token.

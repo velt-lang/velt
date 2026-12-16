@@ -61,8 +61,8 @@ use super::all_early::{Elem, Started};
 use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
 use crate::lower::flags::FlagScan;
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, FnLower};
 use crate::vir::{BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
 
@@ -424,8 +424,8 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(h), Rvalue::Use(fp.clone()));
         let at = self.addr(Place::local(h));
         let one = vec![at, cint(1, Ty::U64), quiet.clone()];
-        self.call_rt(Rt::FutsHandled, one, None);
-        self.call_rt(Rt::FutDetach, vec![fp, quiet], None);
+        self.sched_job(Job::FutsHandled, one, None);
+        self.sched_job(Job::FutDetach, vec![fp, quiet], None);
         self.goto(next);
         self.switch_to(next);
     }

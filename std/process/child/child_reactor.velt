@@ -1,5 +1,5 @@
 // velt/process/child (internal): the child-process functions on the executor in Velt
-// (`VELT_SCHEDULER=std`, #2649 step 4), with the names and signatures of the runtime's
+// (#2649 step 4), with the names and signatures of the runtime's
 // (std/process/child/rt.velt), instead of tokio's `process`. The `std-scheduler` variant of
 // `#child-rt` (child_sched.velt) calls them by role (`hookCall`, velt_common `std_hooks.rs`), so
 // a program loads this module, and the executor with it, only when live code starts or uses a

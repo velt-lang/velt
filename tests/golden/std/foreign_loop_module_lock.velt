@@ -1,0 +1,37 @@
+// requires: unix
+// A foreign loop's code that writes module state (#2187 step 9, #4942): its access takes the
+// module lock outside a task, and its `runReady()` hands it over to the tasks, as `main`'s code
+// does. A task on another worker that writes module state then runs during the loop, and the
+// program ends after it. The lock was kept: that task waited for it for good, and the program
+// never ended. (Windows: tests/golden/lang/foreign_loop_windows/module_lock.velt.)
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+let ticks = 0;
+
+/** Twenty timers in turn, each a write of module state. */
+async function ticker(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    // timing: a timer only gives the task polls of its own; the loop waits for all 20.
+    await new Promise<void>((r) => setTimeout(r, 10));
+    ticks++;
+  }
+}
+
+/** Turns, each 20 ms of the loop's own work without module state, until the ticker is done. */
+function runLoop(): string {
+  let turns = 0;
+  while (ticks < 20) {
+    ForeignLoop.runReady();
+    turns++;
+    const p = performance.now();
+    while (performance.now() - p < 20) {}
+  }
+  return `ticks during the loop: ${ticks}, more than one turn: ${turns > 1}`;
+}
+
+async function main() {
+  const h = spawn(ticker(), { worker: 1 });
+  console.log(await ForeignLoop.run(() => runLoop(), ForeignLoopWake.none()));
+  await h;
+  console.log(`ticks at the end: ${ticks}`);
+}

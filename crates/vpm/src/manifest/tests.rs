@@ -283,6 +283,8 @@ fn std_package_types_match_the_schema() {
         ("AllowNativeSource", schema::ALLOW_NATIVE),
         ("Jsx", schema::JSX),
         ("Native", schema::NATIVE),
+        ("CLibrary", schema::C_LIBRARY),
+        ("CPlatform", schema::C_PLATFORM),
         ("Build", schema::BUILD),
         ("Lint", schema::LINT),
         ("Workspace", schema::WORKSPACE),
@@ -346,42 +348,38 @@ fn the_standard_library_names_are_reserved() {
 }
 
 #[test]
-fn names_whose_native_prefix_is_velts_own_are_reserved() {
-    for name in NATIVE_PREFIX_NAMES {
-        let text =
-            format!("export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\" }};");
-        let err = Manifest::parse(&text).unwrap_err();
-        assert!(
-            err.contains(&format!("the package name `{name}` is reserved")),
-            "{err}"
-        );
-        assert!(!is_valid_package_name(name));
-        let dep = format!(
-            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", dependencies: {{ {name}: \"1\" }} }};"
-        );
-        let err = Manifest::parse(&dep).unwrap_err();
-        assert!(
-            err.contains(&format!("`velt_{name}_…` is Velt's own")),
-            "{err}"
-        );
-    }
-    // A reserved first component reserves the name: `rt-str` would export `velt_rt_str__…`.
-    for name in ["rt-str", "rt_str", "native-init", "sig-x", "sig_velt"] {
-        assert!(is_native_prefix_name(name), "{name}");
-        assert!(!is_valid_package_name(name), "{name}");
-        let text =
-            format!("export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\" }};");
-        let err = Manifest::parse(&text).unwrap_err();
-        assert!(
-            err.contains("rename the package (for example `my-"),
-            "{err}"
-        );
-    }
-    // The C library's prefixes are ordinary names now: exports start with `velt_`.
+fn names_once_reserved_for_velts_own_symbols_are_ordinary() {
+    // `rt`, `sig` and `native` were reserved for the runtime's `velt_rt_…`, the signature records'
+    // `velt_sig_…` and the init functions' `velt_native_…`, which are gone. A package's exports are
+    // `velt_<package>__…` (two underscores), so they never meet the compiler's own `velt_<word>_…`
+    // names, and the C library's prefixes were ordinary names already.
     for name in [
-        "pthread", "sem", "shm", "posix", "runtime", "signal", "natives", "rtx",
+        "rt",
+        "rt-str",
+        "rt_str",
+        "sig",
+        "sig-x",
+        "sig_velt",
+        "native",
+        "native-init",
+        "native_x",
+        "pthread",
+        "sem",
+        "shm",
+        "posix",
+        "runtime",
+        "signal",
+        "natives",
+        "rtx",
     ] {
         assert!(is_valid_package_name(name), "{name}");
+        let text =
+            format!("export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\" }};");
+        assert!(Manifest::parse(&text).is_ok(), "{name}");
+        let dep = format!(
+            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", dependencies: {{ \"{name}\": \"1\" }} }};"
+        );
+        assert!(Manifest::parse(&dep).is_ok(), "{name}");
     }
 }
 
@@ -400,7 +398,6 @@ fn separators_are_single_and_inside_the_name() {
     for name in ["my-pkg", "my_pkg", "a-b_c", "a1-2"] {
         assert!(is_valid_package_name(name), "{name}");
     }
-    assert_eq!(normalized_name("my-pkg"), normalized_name("my_pkg"));
 }
 
 #[test]
@@ -485,7 +482,7 @@ fn a_manifest_with_the_old_name_is_found_and_told_to_rename() {
     let err = Manifest::from_dir(tmp.path()).unwrap_err();
     assert!(err.contains("rename it to `package.velt`"), "{err}");
     assert_eq!(find_package_root(tmp.path()).as_deref(), Some(tmp.path()));
-    let renamed = crate::scaffold::manifest_text("p");
+    let renamed = "export const pkg: Package = { name: \"p\", version: \"0.1.0\" };";
     std::fs::write(tmp.path().join(MANIFEST_FILE), renamed).unwrap();
     let read = Manifest::from_dir(tmp.path());
     assert!(read.is_ok(), "{read:?}");

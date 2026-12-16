@@ -1,8 +1,10 @@
 //! Variadic tuple types (#943): `[A, ...T]`. A spread of a tuple type is its elements
 //! (`[A, ...[B, C]]` is `[A, B, C]`); one of a type parameter (`readonly [Ref<A, R>, ...A]` with
-//! `A extends unknown[]`, sigx's `useData`) is a form deferred until its type arguments are
-//! known (`type_level::inline`), as a conditional type over one is. A spread of an array type
-//! (`[A, ...B[]]`), whose length a tuple can't say, stays an error.
+//! `A extends unknown[]`, sigx's `useData`) is the deferred `TyOp::TupleRest`
+//! (`crate::tuple_rest`), reduced once its type arguments are known. Inside a form that is
+//! deferred as a whole (`type_level::inline`) it defers that form, as before. Two spreads of type
+//! parameters in one tuple, and a spread of an array type (`[A, ...B[]]`), whose length a tuple
+//! can't say, are errors.
 
 use velt_common::Diagnostic;
 use velt_syntax::ast;
@@ -15,6 +17,8 @@ impl Ctx<'_> {
     /// Tuple type `[t0, t1, …]`, its spreads expanded.
     pub(crate) fn resolve_tuple(&mut self, ts: &[ast::TypeExpr], env: &TyEnv) -> TyId {
         let mut out = vec![];
+        // The element that is a spread of a type parameter, with where it is written.
+        let mut generic: Option<(usize, velt_common::Span)> = None;
         for t in ts {
             let ast::TypeExprKind::TupleRest(inner) = &t.kind else {
                 out.push(self.resolve_type(t, env));
@@ -25,7 +29,43 @@ impl Ctx<'_> {
             match self.ty.kind(r).clone() {
                 TyKind::Tuple(xs) => out.extend(xs),
                 TyKind::Error => return self.ty.error,
+                // A spread of a type parameter is the deferred `TupleRest` also inside a form
+                // deferred as a whole (an alias over `[string, ...A]` keeps its shape), but not
+                // in a pattern that binds names (`[infer F, ...infer R]`), refused as before.
+                _ if self.has_type_params(r)
+                    && generic.is_none()
+                    && env.locals.is_empty()
+                    && !matches!(self.ty.kind(r), TyKind::Array(_)) =>
+                {
+                    generic = Some((out.len(), t.span));
+                    out.push(r);
+                }
                 _ if self.has_type_params(r) && self.defer_param_form() => return self.ty.error,
+                // `[X, ...T[]]`: an array rest, whose length a tuple can't say (below).
+                TyKind::Array(_) => {
+                    self.error(
+                        Diagnostic::error(
+                            "variadic tuple types (`[A, ...T]`) are not supported yet (#943)",
+                            t.span,
+                        )
+                        .with_note("a tuple with an array rest (`[X, ...T[]]`) is not supported yet: its length would not be known; write the elements out, or use an array (`(X | T)[]`)"),
+                    );
+                    return self.ty.error;
+                }
+                _ if self.has_type_params(r) && generic.is_none() => {
+                    generic = Some((out.len(), t.span));
+                    out.push(r);
+                }
+                _ if self.has_type_params(r) => {
+                    self.error(
+                        Diagnostic::error(
+                            "a tuple type with two spreads of type parameters is not supported",
+                            t.span,
+                        )
+                        .with_note("a value's elements can't be split between them; spread one type parameter, and write the other's elements out"),
+                    );
+                    return self.ty.error;
+                }
                 _ => {
                     self.error(
                         Diagnostic::error(
@@ -38,6 +78,9 @@ impl Ctx<'_> {
                 }
             }
         }
-        self.ty.intern(TyKind::Tuple(out))
+        match generic {
+            Some((k, span)) => self.tuple_rest(out, k, span),
+            None => self.ty.intern(TyKind::Tuple(out)),
+        }
     }
 }

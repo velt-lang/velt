@@ -128,7 +128,7 @@ fn run(exe: &Path, env: &[(&str, &str)]) -> (Option<i32>, String) {
     let mut child = command(exe)
         .env_remove("VELT_RESCUE")
         .env("VELT_RC_STATS", "1")
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .envs(env.iter().copied())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

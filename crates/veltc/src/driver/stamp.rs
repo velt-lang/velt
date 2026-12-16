@@ -130,6 +130,8 @@ const IGNORED_ENV: &[&str] = &[
     "VELT_CACHE_STATS",
     "VELT_BUILD_STAMP",
     "VELT_TEST_PLAN",
+    // Who installs packages; what it installed is recorded.
+    "VELT_CLI",
     // The number of threads: debug builds make the same object on any number.
     "VELT_JOBS",
 ];

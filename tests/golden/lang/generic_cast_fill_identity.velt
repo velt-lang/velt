@@ -1,6 +1,6 @@
-// A cast in generic code built by copy (#4947), in a program that compares objects of the
-// target type by identity, which would tell the copy from the value. Refused where the cast is
-// written; Node prints `true 1`.
+// A cast in generic code to an intersection with an optional member the value lacks (#4947), in
+// a program that compares the result with the value by identity: the result is a view of the
+// value (#4984), one object as in Node, not a copy.
 function both<A extends object, B extends object>(a: A, b: B): A & B {
   return a as A & B;
 }
@@ -8,4 +8,5 @@ function both<A extends object, B extends object>(a: A, b: B): A & B {
 const o = { n: 1 };
 const r = both(o, {} as { tag?: string });
 const same = r;
-console.log(same === r, r.n);
+console.log(same === r, r === (o as unknown as typeof r), r.n);
+console.log([r].includes(o as unknown as typeof r), [o as unknown as typeof r].indexOf(r));

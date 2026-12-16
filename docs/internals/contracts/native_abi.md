@@ -15,7 +15,7 @@ is refused with an error saying to use `declare c`.
 ## Bundles
 
 A bundle is one target's C libraries of one package version, a directory exchanged as a
-`VELTPKG1` archive (`vpm::archive`) restricted to these paths:
+`VELTPKG1` archive (`packages/registry-core/src/archive.velt`) restricted to these paths:
 
 ```text
 native.json                        # package, version, target, abi (0), exports ({}), c

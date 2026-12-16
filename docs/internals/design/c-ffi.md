@@ -436,8 +436,8 @@ declare c struct CGRect { origin: CGPoint; size: CGSize; }
   `VELT_ABI_TARGET`, for another target under an emulator (scripts/abi-cross.sh runs arm64 Linux
   under qemu). On wasm32 the same shapes are called from a module of a copy of std (only std
   calls C there), with the C compiled for the target by zig and linked into the module, under
-  wasmtime (`wasm32-wasip1`) and in the JS glue under node (`wasm32-unknown-unknown`), debug and
-  release. CI runs it on x86-64 Linux (the c-headers job, wasm32 too) and arm64 Linux and
+  wasmtime (`wasm32-wasip1`), debug and release (`wasm32-unknown-unknown`'s JS host calls no C
+  function that takes a struct). CI runs it on x86-64 Linux (the c-headers job, wasm32 too) and arm64 Linux and
   Windows (c-struct-abi) for every pull request that touches it, and on macOS and x86-64 Windows
   nightly; the c-headers job also compares every C function's signature in Velt's LLVM IR with
   clang's for Win64, Apple's arm64, arm64 Linux and arm64 Windows.
@@ -823,6 +823,17 @@ The borrows are sema's `ownership/leases.rs`, after every body is checked:
   out; `end()` gives the buffer back, and `end()` twice or `lease` after `end()` stops the
   program. An owned lease dropped without `end()` lets go of the elements.
 
+A lease passed to a `declare c async` function is **moved into the call**. The function sema
+writes for it (`collect/c_async.rs`) binds each parameter whose type is written as a row of
+`velt_syntax::CALL_HOLDS` to a hold first (`const held = __holdLease(p)`, std's
+`held_lease.velt`), and the closure that runs on the library's pool passes `held.lease`: the
+closure owns the hold, so the block counts as lent (and stays) until the closure is dropped, on
+the pool's thread after C returns, or unrun when the task leaves the queue, whatever happened
+to the task. Meanwhile `view` and another `lend()` stop the program, and `await buf.returned()`
+waits: the last lease back takes the block's list of waiters under its lock and gives each its
+`HandOff`. A hold checks the block's header for its magic word before it counts. The borrow the
+checker sees ends with the call, as for any call.
+
 Places are read as written (a variable and its fields), so a second name for the buffer is not
 followed: the run-time checks and the `SAFETY` comment of the `unsafe` block that lends cover
 those. `lendOwned` of a second name while a `lend()` lease of the same buffer lives is
@@ -950,13 +961,24 @@ Every library is a logical name in `native.c`, with one source per target:
   linker.
 - **`sources`**: `.c` files under `native/` with optional `defines` and `includes` (directories
   under `native/` searched for `#include <...>` after the package root, for vendored sources
-  written for an include path: `-Inative/glfw/include`), built by `velt native build`
+  written for an include path: `-Inative/glfw/include`), and `platforms`: by build condition
+  (`darwin`, `linux`, `win32`, `native`, `default`), more `sources` (Objective-C `.m` only
+  under `darwin`), `defines` and `includes` the targets with it add after the library's, every
+  matching entry in the order written, and the system libraries (`links`: `gdi32`,
+  `framework:Cocoa`) the library needs there, which a program's link adds after it and a
+  Windows DLL links itself (`CLibraryConfig::for_target`, `links_for`; GLFW's per-OS window
+  code). The header check reads the headers with the target's lists. Built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
   package root with relative paths and `SOURCE_DATE_EPOCH=0`, so two builds in other directories
-  give the same bytes. A source may read only `native/` and zig's own headers; anything else is
-  refused, since the package would not ship it. A bundle is reused while a hash of its inputs
-  (zig's version, flags, target, package, sources, defines, includes and every file under
+  give the same bytes. A library that has Objective-C sources or a `framework:` link on an Apple
+  target compiles against the macOS SDK (`SDKROOT`, else `xcrun --show-sdk-path`; Cocoa's headers
+  and those they include are the SDK's, which zig does not ship): its headers come before zig's,
+  its version is part of the bundle's key, and without one the build says so. A source may read
+  only `native/`, zig's own headers and that SDK; anything else is refused, since the package
+  would not ship it. A bundle is reused while a hash of its inputs
+  (zig's version, flags, target, package, the target's sources, defines, includes and links,
+  and every file under
   `native/`) is
   unchanged. Libraries are built when a program links or loads them
   (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
@@ -1119,8 +1141,9 @@ must not depend on code elsewhere.
   `CFunction` of code that captures nothing.
 - `declare c const` cannot be a string; a macro of a string literal is an error.
 - `va_list` parameters (`vprintf`) cannot be declared.
-- `sources` are C only. Frameworks cannot be built from `sources`, and header lists are not
-  per build condition, since zig has no macOS SDK.
+- `sources` are C, and Objective-C under `platforms.darwin`, which compiles only where a macOS
+  SDK is (a Mac, or `SDKROOT`). Frameworks cannot be built from `sources`, and header lists are
+  not per build condition.
 - On Windows, an export cannot be called by name from a package's C sources (the DLL cannot call
   into the executable), and `velt dev` cannot find the out-of-line stdio functions. Under
   `velt dev`, an export cannot be called by name (its address works).
@@ -1134,11 +1157,8 @@ must not depend on code elsewhere.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
 - **A ring that keeps only the latest call.**
-- **Leases moved into an async call** (`PinnedBuffer<T>`, above): the lease's count keeps the
-  memory until C is done, whatever happens to the task; `view` stops the program while the
-  block is lent, and `await buf.returned()` waits for it.
 - **More of `declare c async`**: a pool's size in the package's manifest (`threads`) and the
-  root's (`nativeThreads: { lib: n }`); `NativeHandle` and lease arguments moved into the call;
+  root's (`nativeThreads: { lib: n }`); `NativeHandle` arguments moved into the call;
   and non-blocking calls, which take a `Completion<R>` that native code completes once from any
   thread through a small public C header, `velt.h` (`velt_complete`, `velt_fail`,
   `velt_cancelled`, `velt_alloc`).
@@ -1149,7 +1169,7 @@ must not depend on code elsewhere.
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
   no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
   Rust-specific native ABI this replaces is gone, #2563).
-- **C++ and Zig sources**, a system library a source needs, and macOS frameworks built from
+- **C++ and Zig sources**, and macOS frameworks built from
   sources with a publisher-supplied SDK (`--macos-sdk`).
 - **Fetched sources**: `sources` read from a git repository or a URL pinned by hash.
 - **Rebuild verification**: the registry or CI rebuilding a bundle from `sources` and comparing

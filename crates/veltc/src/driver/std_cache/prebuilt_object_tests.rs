@@ -170,7 +170,7 @@ fn a_mutable_or_named_static_is_refused() {
         ..literal()
     };
     let imported = StaticData {
-        symbol: Some("velt_rt_str_epoch".into()),
+        symbol: Some("velt_test_epoch".into()),
         linkage: Linkage::Import,
         ..literal()
     };

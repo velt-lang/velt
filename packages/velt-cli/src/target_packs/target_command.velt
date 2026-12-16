@@ -1,0 +1,62 @@
+// velt-cli: `velt target list|add|remove`.
+
+import { UsageError } from "../args/usage_error";
+import { addTarget } from "./add_target";
+import { Packs, releasePack, targetPacks } from "./packs";
+import { TargetAction } from "./target_args";
+import { rmSync } from "velt/fs";
+import { join } from "velt/path";
+import { isDirectory, VpmError } from "vpm";
+
+/** Does what `what` says. */
+export async function targetCommand(
+  what: TargetAction,
+): Promise<void> throws UsageError | VpmError {
+  if (what.action == "list") {
+    console.log(listing(targetPacks()));
+    return;
+  }
+  for (const target of what.targets) {
+    if (what.action == "add") {
+      await addTarget(target, what.from, what.unverified);
+    } else {
+      removeTarget(targetPacks(), target);
+    }
+  }
+}
+
+/** This machine, the installed targets, then those that can be installed. */
+export function listing(packs: Packs): string {
+  const lines = [`${packs.host}  (this machine)`];
+  const others = packs.packs.filter((p): bool => !p.host);
+  const installed = others.filter((p): bool => p.installed);
+  installed.sort((a, b): number => (a.target < b.target ? -1 : 1));
+  for (const { target, problem } of installed) {
+    const state =
+      problem == null ? "installed" : `broken: ${problem}; run \`velt target add ${target}\` again`;
+    lines.push(`${target}  (${state})`);
+  }
+  for (const pack of others) {
+    if (!pack.installed) {
+      lines.push(`${pack.target}  (not installed: velt target add ${pack.target})`);
+    }
+  }
+  return lines.join("\n");
+}
+
+/** Deletes the installed pack of `target`. */
+export function removeTarget(packs: Packs, target: string): void throws UsageError | VpmError {
+  if (releasePack(packs, target).host) {
+    throw new VpmError(`\`${target}\` is this machine: it is part of the toolchain`);
+  }
+  const dir = join(packs.dir, target);
+  if (!isDirectory(dir)) {
+    throw new VpmError(`\`${target}\` is not installed (\`velt target list\`)`);
+  }
+  try {
+    rmSync(dir, { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot remove ${dir}: ${(e as Error).message}`);
+  }
+  console.log(`removed ${target}`);
+}

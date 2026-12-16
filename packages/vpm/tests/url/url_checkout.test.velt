@@ -1,0 +1,307 @@
+// Archives downloaded, checked, cached, and the package chosen in them.
+
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { treeFiles } from "../../src/git/tree";
+import { Locations } from "../../src/registry/locations";
+import { download } from "../../src/url/download";
+import {
+  archiveRoot,
+  checkoutUrl,
+  entryFor,
+  rawDir,
+  urlLinkWarnings,
+} from "../../src/url/url_checkout";
+import { UrlSpec } from "../../src/url/url_spec";
+import { b, TarBuilder, tempDir, zip, ZipEntry } from "../extract/_archives";
+import { FileServer } from "./_files";
+
+const WINDOWS: bool = platform() == "win32";
+
+function manifest(name: string, version: string): string {
+  return `export const pkg: Package = { name: "${name}", version: "${version}" };`;
+}
+
+function vue(): u8[] {
+  return new TarBuilder()
+    .file("vue-3.6.0/packages/vue/package.velt", manifest("vue", "3.6.0"))
+    .file("vue-3.6.0/packages/vue/src/lib.velt", "export const v = 3;\n")
+    .file("vue-3.6.0/README.md", "vue")
+    .gz();
+}
+
+function hex(bytes: u8[]): string {
+  return hexEncode(sha256(bytes));
+}
+
+/** The message a checkout of `spec` fails with, or "". */
+async function failure(
+  loc: Locations,
+  spec: UrlSpec,
+  checksum: string | null = null,
+): Promise<string> {
+  try {
+    await checkoutUrl(loc, spec, checksum);
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+describe("an archive", () => {
+  it("is downloaded once, checked and cached", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const archive = vue();
+    const url = server.put("/v3.6.0/vue.tar.gz", { body: archive });
+    const spec = new UrlSpec(url, hex(archive), 1, "packages/vue");
+    const first = await checkoutUrl(loc, spec, null);
+    expect(first.dir).toBe(join(rawDir(loc, hex(archive)), "vue-3.6.0/packages/vue"));
+    expect(readFileSync(join(first.dir, "src/lib.velt"))).toBe("export const v = 3;\n");
+    expect(archiveRoot(first.dir, spec)).toBe(join(rawDir(loc, hex(archive)), "vue-3.6.0"));
+    const again = await checkoutUrl(loc, spec, first.checksum);
+    expect(again.checksum).toBe(first.checksum);
+    expect(server.paths).toEqual(["/v3.6.0/vue.tar.gz"]);
+    expect(server.heads[0].toLowerCase()).toContain("user-agent: velt\r\n");
+    // Changed after it was extracted: with the lock's checksum, and before there is a lock.
+    writeFileSync(join(first.dir, "src/lib.velt"), "export const v = 4;\n");
+    const said = await failure(loc, spec, first.checksum);
+    expect(said).toContain(`checksum mismatch for ${url} (sha256 `);
+    expect(said).toContain(`velt.lock.json has ${first.checksum}`);
+    expect(said).toContain(`delete \`${rawDir(loc, hex(archive))}\``);
+    expect(await failure(loc, spec)).toContain("was changed after it was extracted");
+    server.close();
+  });
+
+  it("is an error when another one is at its URL, or none", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const url = server.put("/vue.tar.gz", { body: vue() });
+    const other = "0".repeat(64);
+    const said = await failure(loc, new UrlSpec(url, other, 0, null));
+    expect(said).toContain(`${url} has SHA-256 ${hex(vue())}, but the manifest asks for ${other}`);
+    // Nothing of it was kept.
+    expect(existsSync(rawDir(loc, other))).toBe(false);
+    expect(existsSync(rawDir(loc, hex(vue())))).toBe(false);
+    const missing = `${server.origin}/missing.tar.gz`;
+    expect(await failure(loc, new UrlSpec(missing, other, 0, null))).toBe(
+      `${missing} doesn't exist (HTTP 404)`,
+    );
+    server.close();
+  });
+
+  it("counts for a URL only once that URL served it", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const archive = vue();
+    const trusted = server.put("/trusted/vue.tar.gz", { body: archive });
+    const mirror = server.put("/mirror/vue.tar.gz", { body: archive });
+    const at = (url: string): UrlSpec => new UrlSpec(url, hex(archive), 1, "packages/vue");
+    const first = await checkoutUrl(loc, at(mirror), null);
+    // The trusted URL serves something else now: the cached copy doesn't stand for it.
+    server.put("/trusted/vue.tar.gz", { body: b("other") });
+    expect(await failure(loc, at(trusted), first.checksum)).toContain("the archive changed");
+    server.put("/trusted/vue.tar.gz", { body: archive });
+    expect(await failure(loc, at(trusted), first.checksum)).toBe("");
+    // Both are known now.
+    const asked = server.paths.length;
+    expect(await failure(loc, at(trusted), first.checksum)).toBe("");
+    expect(await failure(loc, at(mirror), first.checksum)).toBe("");
+    expect(server.paths.length).toBe(asked);
+    server.close();
+  });
+
+  it("is extracted again when its tree has no record", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const archive = vue();
+    const url = server.put("/vue.tar.gz", { body: archive });
+    const spec = new UrlSpec(url, hex(archive), 1, "packages/vue");
+    const first = await checkoutUrl(loc, spec, null);
+    writeFileSync(join(first.dir, "src/lib.velt"), "planted");
+    rmSync(`${rawDir(loc, hex(archive))}.verified`);
+    expect((await checkoutUrl(loc, spec, null)).checksum).toBe(first.checksum);
+    expect(readFileSync(join(first.dir, "src/lib.velt"))).toBe("export const v = 3;\n");
+    server.close();
+  });
+
+  it("is extracted once by installs that run at the same time", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const archive = vue();
+    const url = server.put("/vue.tar.gz", { body: archive });
+    const spec = new UrlSpec(url, hex(archive), 1, "packages/vue");
+    const all = await Promise.all([
+      checkoutUrl(loc, spec, null),
+      checkoutUrl(loc, spec, null),
+      checkoutUrl(loc, spec, null),
+    ]);
+    expect(all.map((p): string => p.checksum)).toEqual([
+      all[0].checksum,
+      all[0].checksum,
+      all[0].checksum,
+    ]);
+    expect(server.paths.length).toBe(1);
+    server.close();
+  });
+});
+
+describe("a download", () => {
+  it("follows redirects, without the fragment", async () => {
+    const server = await FileServer.start();
+    server.put("/real/x", { body: b("bytes") });
+    server.put("/first", { to: `${server.origin}/real/x?signed=a%2Fb#part` });
+    expect(await download(`${server.origin}/first#frag`)).toEqual(b("bytes"));
+    expect(server.paths).toEqual(["/first", "/real/x?signed=a%2Fb"]);
+    server.close();
+  });
+
+  it("goes nowhere it may not, nor around for ever", async () => {
+    const server = await FileServer.start();
+    const fails = async (path: string, max: i64 = 100): Promise<string> => {
+      try {
+        await download(`${server.origin}${path}`, max);
+        return "";
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    server.put("/away", { to: "http://example.com/vue.tar.gz" });
+    expect(await fails("/away")).toContain("plain http:// to another machine");
+    server.put("/loop", { to: "/loop" });
+    expect(await fails("/loop")).toBe(`${server.origin}/loop: more than 5 redirects`);
+    expect(server.paths.filter((p: string): bool => p == "/loop").length).toBe(6);
+    server.put("/big", { body: b("x".repeat(101)) });
+    expect(await fails("/big")).toContain("exceeds the limit of 100");
+    expect(await fails("/big", 101)).toBe("");
+    server.close();
+  });
+});
+
+describe("the package in an archive", () => {
+  it("is where strip and path say", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const two = new TarBuilder().file("a/package.velt", "x").file("b/x").gz();
+    const url = server.put("/two.tar.gz", { body: two });
+    const at = (strip: i32, path: string | null): UrlSpec => new UrlSpec(
+      url,
+      hex(two),
+      strip,
+      path,
+    );
+    expect(await failure(loc, at(1, null))).toBe(
+      `the archive at ${url}: \`strip: 1\` needs one directory at level 1, but it has 2 entries there`,
+    );
+    expect(await failure(loc, at(0, "c"))).toBe(`the archive at ${url}: it has no directory \`c\``);
+    expect(await failure(loc, at(0, "a/package.velt"))).toContain("`path` leads out");
+    expect(treeFiles((await checkoutUrl(loc, at(0, "a"), null)).dir)).toEqual(["package.velt"]);
+    // One entry, but a file.
+    const one = new TarBuilder().file("only").gz();
+    const only = server.put("/one.tar.gz", { body: one });
+    expect(await failure(loc, new UrlSpec(only, hex(one), 1, null))).toContain(
+      "needs one directory",
+    );
+    server.close();
+  });
+
+  it("has no link out of its own part", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const leaky = new TarBuilder()
+      .file("pkg/package.velt", manifest("vue", "1.0.0"))
+      .symlink("pkg/src/secret.velt", "../../other/secret.velt")
+      .file("other/secret.velt", "x")
+      .gz();
+    const url = server.put("/leaky.tar.gz", { body: leaky });
+    const spec = new UrlSpec(url, hex(leaky), 0, "pkg");
+    if (!WINDOWS) {
+      expect(await failure(loc, spec)).toContain(
+        "the part `strip` and `path` choose has a symbolic link `src/secret.velt` that points out of that part",
+      );
+    } else {
+      expect(treeFiles((await checkoutUrl(loc, spec, null)).dir)).toEqual([
+        "package.velt",
+        "src/secret.velt",
+      ]);
+    }
+    // On Windows it is a file, and the warning says so.
+    const dir = join(rawDir(loc, hex(leaky)), "pkg");
+    const warnings = urlLinkWarnings(loc, spec, dir, true);
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain(`\`pkg/src/secret.velt\` is a symbolic link in ${url}`);
+    expect(urlLinkWarnings(loc, spec, join(rawDir(loc, hex(leaky)), "other"), true)).toEqual([]);
+    expect(urlLinkWarnings(loc, spec, dir, false)).toEqual([]);
+    server.close();
+  });
+
+  it("is not reached through a link out of the archive", async () => {
+    if (WINDOWS) {
+      return;
+    }
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const inner = new TarBuilder().file("real/package.velt", "x").symlink("alias", "real").gz();
+    const url = server.put("/inner.tar.gz", { body: inner });
+    const spec = new UrlSpec(url, hex(inner), 0, "alias");
+    const first = await checkoutUrl(loc, spec, null);
+    // The extractor lets no such link in; one planted in the cache leads nowhere either.
+    const outside = tempDir();
+    writeFileSync(join(outside, "package.velt"), "x");
+    const alias = join(rawDir(loc, hex(inner)), "alias");
+    rmSync(alias);
+    symlinkSync(outside, alias);
+    expect(await failure(loc, spec, first.checksum)).toBe(
+      `the archive at ${url}: \`path\` leads out of the archive (through a link)`,
+    );
+    server.close();
+  });
+});
+
+describe("the entry velt add writes", () => {
+  it("names the package it found and its hash", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const archive = vue();
+    const url = server.put("/vue.tar.gz", { body: archive });
+    const found = await entryFor(loc, url, "packages/vue");
+    expect(found.name).toBe("vue");
+    expect(found.spec.equals(new UrlSpec(url, hex(archive), 1, "packages/vue"))).toBe(true);
+    // What it extracted is what the install then uses.
+    await checkoutUrl(loc, found.spec, null);
+    expect(server.paths.length).toBe(1);
+    const flat = zip([
+      new ZipEntry("package.velt", b(manifest("flat", "0.1.0"))),
+      new ZipEntry("src/lib.velt", b("\n")),
+    ]);
+    const zipped = server.put("/flat.zip", { body: flat });
+    const other = await entryFor(loc, zipped, null);
+    expect(other.name).toBe("flat");
+    expect(other.spec.strip).toBe(0);
+    server.close();
+  });
+
+  it("needs a package there", async () => {
+    const server = await FileServer.start();
+    const loc = new Locations(tempDir());
+    const url = server.put("/vue.tar.gz", { body: vue() });
+    const fails = async (path: string | null): Promise<string> => {
+      try {
+        await entryFor(loc, url, path);
+        return "";
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    expect(await fails(null)).toBe(
+      `the archive at ${url} has no \`package.velt\` at its root, nor inside one top directory there: name the package's directory with \`--path\``,
+    );
+    expect(await fails("packages")).toContain("has no `package.velt` at `packages`");
+    expect(await fails("../x")).toContain("is a `/`-separated directory inside the archive");
+    server.close();
+  });
+});

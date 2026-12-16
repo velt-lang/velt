@@ -1,0 +1,68 @@
+// Signatures that differ only in `T | void` against `T | undefined` match, as in TypeScript
+// (#4986): Velt holds `T | void` as `T | undefined`, marked only so that it takes a value
+// giving nothing, and compares signatures without the mark.
+interface Sink {
+  put(v: number | undefined): void;
+}
+class SinkVoid implements Sink {
+  put(v: number | void): void {
+    console.log("put", v);
+  }
+}
+interface Source {
+  put(v: number | void): void;
+}
+class SourceUndefined implements Source {
+  put(v: number | undefined): void {
+    console.log("put", v);
+  }
+}
+abstract class Abstract {
+  abstract get(): number | void;
+}
+class Concrete extends Abstract {
+  get(): number | undefined {
+    return 3;
+  }
+}
+class Base {
+  get(): number | void {
+    return 1;
+  }
+}
+class Derived extends Base {
+  override get(): number | undefined {
+    return 4;
+  }
+}
+interface Box<T> {
+  get(): T;
+}
+class NumberBox implements Box<number | void> {
+  get(): number | undefined {
+    return 7;
+  }
+}
+class Pair {
+  private v: number | undefined = 1;
+  get x(): number | void {
+    return this.v;
+  }
+  set x(n: number | undefined) {
+    this.v = n;
+  }
+}
+const sink: Sink = new SinkVoid();
+sink.put(1);
+sink.put(undefined);
+const source: Source = new SourceUndefined();
+source.put(2);
+source.put(undefined);
+const a: Abstract = new Concrete();
+const b: Base = new Derived();
+const box: Box<number | void> = new NumberBox();
+const pair = new Pair();
+pair.x = 5;
+const counts: Record<string, number | undefined> = { b: 2 };
+const loose: Record<string, number | void> = counts;
+console.log(a.get(), b.get(), new Base().get(), box.get(), pair.x, loose.b);

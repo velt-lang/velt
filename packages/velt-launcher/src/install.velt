@@ -1,0 +1,135 @@
+// velt-launcher: installing a version, and what a newly installed one gets: the target packs of the one it
+// follows, and a warm build cache.
+
+import { Version } from "registry-core";
+import { spawn } from "velt/process/child";
+import {
+  FromFile,
+  installedTargetPacks,
+  installFromFile,
+  installToolchain,
+  predecessor,
+  Toolchain,
+  veltExe,
+  VpmError,
+} from "vpm";
+import { Context, LAUNCHER_VAR } from "./context";
+
+/** Installs release `version`; the prefix. Another launcher that finishes the same install first is fine. */
+export async function install(ctx: Context, version: Version): Promise<string> throws VpmError {
+  const before = ctx.root.versions();
+  let prefix = "";
+  try {
+    prefix = await installToolchain(ctx.root, version, ctx.base);
+  } catch (e) {
+    if (ctx.root.isInstalled(Toolchain.ofVersion(version))) {
+      return ctx.root.versionDir(version);
+    }
+    throw e;
+  }
+  await finish(ctx, before, version, prefix);
+  return prefix;
+}
+
+/**
+ * Installs the toolchain archive `file` downloaded before (`velt toolchain install --from`), checked
+ * against the signed `SHA256SUMS` beside it unless `unverified`.
+ */
+export async function installArchive(
+  ctx: Context,
+  file: string,
+  unverified: bool,
+): Promise<FromFile> throws VpmError {
+  const before = ctx.root.versions();
+  const done = await installFromFile(ctx.root, file, unverified, (note: string): void => {
+    console.error(note);
+  });
+  if (done.installed) {
+    await finish(ctx, before, done.version, done.prefix);
+  }
+  return done;
+}
+
+async function finish(
+  ctx: Context,
+  before: Version[],
+  version: Version,
+  prefix: string,
+): Promise<void> {
+  await carryTargetPacks(ctx, before, version, prefix);
+  await warmBuildCache(prefix);
+}
+
+/**
+ * Has the toolchain at `prefix` compile std into the build cache, in the background (`velt cache warm
+ * --background` returns at once), so a project's first build compiles little more than its own code. Best
+ * effort: a toolchain without the command, or a failure, changes nothing about the install.
+ */
+async function warmBuildCache(prefix: string): Promise<void> {
+  try {
+    const child = spawn(veltExe(prefix), ["cache", "warm", "--background"], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    await child.wait();
+    child.close();
+  } catch (e) {
+    // The first build compiles it.
+  }
+}
+
+/**
+ * Adds to the newly installed `version` the target packs of the version it follows, so `velt build
+ * --target …` keeps working after a patch update. The new toolchain's own `velt target add` downloads and
+ * checks them; a failure is a warning, never a failed install.
+ */
+async function carryTargetPacks(
+  ctx: Context,
+  before: Version[],
+  version: Version,
+  prefix: string,
+): Promise<void> {
+  const previous = predecessor(before, version);
+  const packs = previous == null ? [] : installedTargetPacks(ctx.root.versionDir(previous));
+  if (previous == null || packs.length == 0) {
+    return;
+  }
+  console.error(
+    `velt: adding the target packs velt ${previous} had to velt ${version}: ${packs.join(", ")}`,
+  );
+  // One at a time, so one that fails doesn't stop the others.
+  const failed: string[] = [];
+  for (const pack of packs) {
+    if (!await addTargetPack(ctx, prefix, pack)) {
+      failed.push(pack);
+    }
+  }
+  if (failed.length > 0) {
+    console.error(
+      `velt: warning: could not add ${failed.join(", ")}; run \`velt +${version} target add ` +
+        `${failed.join(" ")}\``,
+    );
+  }
+}
+
+/**
+ * Runs `velt target add <pack>` of the toolchain at `prefix`; whether it succeeded. Its output goes to
+ * standard error: this runs before the command the user asked for (`velt run | jq`).
+ */
+async function addTargetPack(ctx: Context, prefix: string, pack: string): Promise<bool> {
+  try {
+    const env = new Map<string, string>([[LAUNCHER_VAR, ctx.exe]]);
+    const child = spawn(veltExe(prefix), ["target", "add", pack], { env, stdout: "pipe" });
+    let text = await child.readStdout();
+    while (text != "") {
+      process.stderr.write(text);
+      text = await child.readStdout();
+    }
+    const code = await child.wait();
+    child.close();
+    return code == 0;
+  } catch (e) {
+    return false;
+  }
+}

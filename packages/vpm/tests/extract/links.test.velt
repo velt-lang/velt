@@ -1,0 +1,150 @@
+// Symbolic and hard links: where they lead, through each other.
+
+import { describe, expect, it } from "velt/test";
+import { clashKey } from "../../src/extract/clash_key";
+import { LinkWalk } from "../../src/extract/link_walk";
+import { loose, nodes, refused, TarBuilder, ZipEntry, zip } from "./_archives";
+
+function times(text: string, n: i64, between: string): string {
+  return Array.from({ length: n }, () => text).join(between);
+}
+
+describe("symbolic links", () => {
+  it("keeps links inside the tree", () => {
+    const tar = new TarBuilder()
+      .file("lib/a.c", "int a;")
+      .symlink("include/a.c", "../lib/a.c")
+      .symlink("here", ".")
+      .symlink("lib/self", "../lib")
+      .gz();
+    expect(nodes(tar)).toEqual([
+      "here->.",
+      "include/",
+      "include/a.c->../lib/a.c",
+      "lib/",
+      "lib/a.c=int a;",
+      "lib/self->../lib",
+    ]);
+    const z = zip([ZipEntry.symlink("l", "dir/x"), new ZipEntry("dir/x")]);
+    expect(nodes(z)).toEqual(["dir/", "dir/x=", "l->dir/x"]);
+  });
+
+  const outside: [string, string, string][] = [
+    ["up", "..", "leads outside the archive"],
+    ["a/b/up", "../../../etc", "leads outside the archive"],
+    ["abs", "/etc/passwd", "a link to an absolute path"],
+    ["win", "..\\x", "a Windows path or drive"],
+    ["drive", "C:/x", "a Windows path or drive"],
+    ["empty", "", "a link with an empty target"],
+    ["control", "a\u{1}b", "control character in a link target"],
+  ];
+  for (const [link, target, why] of outside) {
+    it(`refuses ${link} to ${JSON.stringify(target)}`, () => {
+      refused(new TarBuilder().symlink(link, target).gz(), why);
+    });
+  }
+
+  it("refuses a zip's link outside", () => {
+    refused(zip([ZipEntry.symlink("x", "../../x")]), "leads outside the archive");
+  });
+
+  it("follows a link through the archive's other links", () => {
+    // `m`'s text stays inside, but through `l` it is `d1/../..`.
+    const out = new TarBuilder().symlink("d1/d2/l", "..").symlink("m", "d1/d2/l/../..").gz();
+    refused(out, "`m`: a link to `d1/d2/l/../..`, which leads outside the archive");
+    const inside = new TarBuilder().symlink("d1/d2/l", "..").symlink("m", "d1/d2/l/..").gz();
+    expect(nodes(inside).length).toBe(4);
+    refused(new TarBuilder().symlink("a", "b").symlink("b", "a/x").gz(), "more than 40 links");
+  });
+
+  it("finds a link by any spelling of its name", () => {
+    const why = "leads outside the archive";
+    refused(new TarBuilder().dir("d/").symlink("d/up", "..").symlink("e", "d/UP/..").gz(), why);
+    refused(new TarBuilder().symlink("D/Up", "..").symlink("e", "D/up/..").gz(), why);
+    const nfd = new TarBuilder().symlink("caf\u{e9}", "..").symlink("x/e", "../cafe\u{301}/x");
+    refused(nfd.gz(), why);
+    // `qß` goes through the link `d/d/pß` as `d/d/pẞ`.
+    const sharp = new TarBuilder()
+      .symlink("d/d/p\u{df}", "../..")
+      .symlink("q\u{df}", "d/d/p\u{1e9e}/../..");
+    refused(sharp.gz(), why);
+  });
+
+  it("writes nothing under a link", () => {
+    const under = new TarBuilder().symlink("escape", "inside").file("escape/passwd", "x").gz();
+    refused(under, "`escape` is a link, so nothing can be under it");
+    const after = new TarBuilder().file("escape/passwd", "x").symlink("escape", "inside").gz();
+    refused(after, "is a directory and also a file or link");
+    const other = new TarBuilder().symlink("Escape", "inside").file("escape/passwd", "x").gz();
+    refused(other, "differ only by case");
+  });
+
+  it("cuts short links that multiply", () => {
+    // `b` passes through `a` 2000 times, `c` through `b` 2000 times, `d` through `c`.
+    const tar = new TarBuilder()
+      .symlink("a", ".")
+      .pax("linkpath", times("a", 2000, "/"))
+      .symlink("b", "x")
+      .pax("linkpath", times("b", 2000, "/"))
+      .symlink("c", "x")
+      .pax("linkpath", times("c", 2000, "/"))
+      .symlink("d", "x");
+    refused(tar.gz(), "takes too many steps to follow");
+  });
+
+  it("cuts short a walk by the length of its keys", () => {
+    // Few segments, 3 KB keys: `b` passes through `<long>/a` 200 times and `c` follows `b` 2000
+    // times, about 1.3 GB looked at in some 600,000 segments.
+    const long = times("x".repeat(59), 50, "/");
+    const tar = new TarBuilder()
+      .pax("path", `${long}/a`)
+      .symlink("x", ".")
+      .pax("linkpath", `${long}${"/a".repeat(200)}${"/..".repeat(50)}`)
+      .symlink("b", "x")
+      .pax("linkpath", times("b", 2000, "/"))
+      .symlink("c", "x");
+    refused(tar.gz(), "takes too many steps to follow", loose());
+  });
+
+  it("keeps the key of the whole path, segment by segment", () => {
+    const segments = [
+      "Src",
+      "caf\u{e9}",
+      "Cafe\u{301}",
+      "\u{17f}TRASSE",
+      "\u{3a3}\u{3c2}",
+      "\u{200c}",
+      "x",
+    ];
+    const walk = new LinkWalk(new Map<string, string>());
+    for (let i: i64 = 0; i < (segments.length as i64); i++) {
+      walk.push(segments[i as usize]);
+      expect(walk.key).toBe(clashKey(segments.slice(0, i + 1).join("/")));
+    }
+    expect(walk.pop() && walk.pop()).toBe(true);
+    expect(walk.key).toBe(clashKey(segments.slice(0, 5).join("/")));
+    while (walk.pop()) {}
+    expect(walk.key).toBe("");
+  });
+});
+
+describe("hard links", () => {
+  it("copies an earlier file", () => {
+    const tar = new TarBuilder().file("a.txt", "bytes").hardlink("b.txt", "a.txt").gz();
+    expect(nodes(tar)).toEqual(["a.txt=bytes", "b.txt=bytes"]);
+  });
+
+  it("refuses any other target", () => {
+    const to = (target: string): u8[] => new TarBuilder()
+      .file("a.txt", "x")
+      .hardlink("b", target)
+      .gz();
+    refused(to("missing"), "not a file earlier in the archive");
+    refused(to("../../etc/passwd"), "its hard link target: a `..` segment");
+    refused(to("/etc/passwd"), "its hard link target: an absolute path");
+    const link = new TarBuilder().symlink("l", "x").file("x").hardlink("h", "l").gz();
+    refused(link, "not a file earlier in the archive");
+    const early = new TarBuilder().hardlink("h", "a").file("a").gz();
+    refused(early, "not a file earlier in the archive");
+  });
+});

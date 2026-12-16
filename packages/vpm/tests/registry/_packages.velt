@@ -1,0 +1,58 @@
+// Packages on disk, and how a call fails, for the registry's tests.
+
+import { mkdirSync, writeFileSync } from "velt/fs";
+import { dirname, join } from "velt/path";
+import { removeEnv } from "velt/process";
+import { tempDir } from "../extract/_archives";
+
+/** Writes the file `path` below `root`. */
+export function put(root: string, path: string, text: string): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+/** The manifest of package `name` `version` with more `fields`. */
+export function manifest(name: string, version: string, fields: string = ""): string {
+  return `export const pkg: Package = { name: "${name}", version: "${version}", ${fields} };\n`;
+}
+
+/** A package in a directory of its own, or in `dir`. */
+export function makePackage(
+  name: string,
+  version: string,
+  fields: string = "",
+  dir: string = join(tempDir(), name),
+): string {
+  put(dir, "package.velt", manifest(name, version, fields));
+  put(dir, "src/lib.velt", "export function f(): i64 { return 1; }\n");
+  return dir;
+}
+
+/** The message `f` throws, or "". */
+export function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+/** The message `f` fails with, or "". */
+export async function fails<T>(f: () => Promise<T, Error> throws Error): Promise<string, never> {
+  try {
+    await f();
+    return "";
+  } catch (e) {
+    return e.message;
+  }
+}
+
+/** No proxy, no token and no refusal of the public registry, whatever this machine has set. */
+export function plainEnv(): void {
+  for (const name of ["http_proxy", "https_proxy", "all_proxy", "no_proxy"]) {
+    removeEnv(name);
+    removeEnv(name.toUpperCase());
+  }
+  removeEnv("VELT_REGISTRY_TOKEN");
+}

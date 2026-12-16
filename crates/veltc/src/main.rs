@@ -1,4 +1,5 @@
-//! `velt` CLI entry point: parse arguments, dispatch to [`veltc::commands`].
+//! The compiler's entry point: parse arguments, dispatch to [`veltc::commands`]. cargo builds it as
+//! `velt`; a toolchain has it as `bin/veltc`, beside the `velt` of packages/velt-cli that starts it.
 //! See docs/internals/contracts/cli.md.
 
 use std::process::ExitCode;
@@ -14,7 +15,6 @@ fn main() -> ExitCode {
     velt_codegen_llvm::set_zig(pinned_zig);
     velt_codegen_llvm::set_pinned_llvm(velt_toolchain::zig::LLVM_VERSION);
     velt_codegen_llvm::set_installed_zig(installed_zig);
-    // `--workspace`, `-p` and `--affected` choose the members a command runs on (#1855).
     // The generator host the compiler starts (docs/internals/design/source-generators.md).
     let mut raw = std::env::args_os().skip(1);
     if raw
@@ -24,11 +24,7 @@ fn main() -> ExitCode {
         let root = raw.next().map(std::path::PathBuf::from).unwrap_or_default();
         return veltc::generate::host_main(&root);
     }
-    let args = match veltc::commands::members::intercept(std::env::args_os().skip(1).collect()) {
-        veltc::commands::members::Intercept::Done(code) => return code,
-        veltc::commands::members::Intercept::Continue(args) => args,
-    };
-    match cli::parse(args) {
+    match cli::parse(std::env::args_os().skip(1)) {
         Ok(cmd) => veltc::commands::execute(cmd),
         Err(e) => {
             veltc::style::error(&e);

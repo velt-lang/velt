@@ -17,8 +17,8 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, ice, unit, Cx, FnLower, Work};
 use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -71,10 +71,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let own = self.copy_to_temp(fut, Ty::Ptr);
         let own = Operand::Copy(Place::local(own));
         let drop = self.unclaimed_drop_fn(from);
-        self.call_rt(Rt::FutStartRejecting, vec![own.clone(), drop], None);
-        self.call_rt(Rt::FutViews, vec![cint(1, Ty::U8)], None);
+        self.sched_job(Job::FutStartRejecting, vec![own.clone(), drop], None);
+        self.sched_job(Job::FutViews, vec![cint(1, Ty::U8)], None);
         let view = self.share_value(own.clone(), from);
-        self.call_rt(Rt::FutViews, vec![cint(0, Ty::U8)], None);
+        self.sched_job(Job::FutViews, vec![cint(0, Ty::U8)], None);
         let view = self.copy_to_temp(view, Ty::Ptr);
         self.fut_drop_call(vec![own]);
         self.widen_fut(Operand::Copy(Place::local(view)), from, to, false)
@@ -103,10 +103,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             // One that can reject is reported, once given back, at the microtask checkpoint, as
             // Node reports a rejection nobody handled (`_start_rejecting`), not as it settles.
             let start = match self.cx.promise_error(from) {
-                Some(_) => Rt::FutStartRejecting,
-                None => Rt::FutStart,
+                Some(_) => Job::FutStartRejecting,
+                None => Job::FutStart,
             };
-            self.call_rt(start, vec![held.clone(), quiet], None);
+            self.sched_job(start, vec![held.clone(), quiet], None);
         }
         let wa = self.cx.widen_agg(to);
         let w = self.temp(Ty::Agg(wa));
@@ -128,14 +128,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cint(align as i128, Ty::U64),
         ];
         let d = self.temp(Ty::Ptr);
-        self.call_rt(Rt::FutBox, args, Some(Place::local(d)));
+        self.sched_job(Job::FutBox, args, Some(Place::local(d)));
         // In JS it is the same promise (`===`, `Set` keys; #1682).
         let to_slot = self.cx.promise_slot(to);
         let quiet = self
             .result_drop_fn(to_slot)
             .unwrap_or_else(|| cint(0, Ty::Ptr));
         let alias = vec![Operand::Copy(Place::local(d)), held, quiet];
-        self.call_rt(Rt::FutAlias, alias, None);
+        self.sched_job(Job::FutAlias, alias, None);
         self.owned_result(Some(d), to)
     }
 

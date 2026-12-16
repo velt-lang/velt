@@ -2,7 +2,7 @@
 //! repositories of their own, docs/internals/design/std-layout.md §3): `velt test` in each, as
 //! their users run it, one test per package ([`package_tests`]; packages/sqlite's files are split
 //! over eight, each running `velt test <file>` for its share in turn) in a debug build with the checking
-//! allocator (`VELT_RT_DEBUG_ALLOC=1`: a use after free or a double free aborts, and the block
+//! allocator (`VELT_DEBUG_ALLOC=1`: a use after free or a double free aborts, and the block
 //! counters on: `VELT_RC_STATS=1`, so a test file that leaves a block unfreed fails). The release
 //! builds, most of the time, are ignored tests (`-- --ignored`), which the nightly run has, as is
 //! the debug build of packages/sqlite outside Linux (its flake run on Windows and macOS). A run
@@ -158,8 +158,8 @@ fn run_tests(
             command.arg("--release").env_remove("VELT_RC_STATS");
         } else {
             command.env("VELT_RC_STATS", "1");
-            if std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
-                command.env("VELT_RT_DEBUG_ALLOC", "1");
+            if std::env::var_os("VELT_DEBUG_ALLOC").is_none() {
+                command.env("VELT_DEBUG_ALLOC", "1");
             }
         }
         if let Some(display) = display {
@@ -169,6 +169,9 @@ fn run_tests(
             .current_dir(package)
             // A registry of their own: never the public one (they have only path dependencies).
             .env("VELT_REGISTRY", registry.path())
+            // What the tests of velt-cli and velt-launcher build the programs they start with.
+            .env("VELT_TEST_COMPILER", env!("CARGO_BIN_EXE_velt"))
+            .env_remove("VELT_CLI")
             .env_remove("CLICOLOR_FORCE")
             .env("NO_COLOR", "1");
         let left = limit.saturating_sub(start.elapsed());
@@ -373,6 +376,7 @@ package_tests! {
     redis = "redis",
     registry_conformance = "registry-conformance",
     registry_core = "registry-core",
+    registry_server = "registry-server",
     // Its 23 test files take about 470 s one after another in a debug build on Linux, several
     // times that on Windows: eight shards, each well under the limit beside the other tests, and
     // only on Linux; elsewhere the nightly flake run has them (`-- --include-ignored`).
@@ -392,6 +396,25 @@ package_tests! {
     sqlite_7 = "sqlite" in 7 of 8,
     #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
     sqlite_8 = "sqlite" in 8 of 8,
+    // Its files build and start the programs: many times as slow on Windows as elsewhere, where a
+    // part of six took more than the limit. Of twelve, each has at most one of the slow files.
+    velt_cli_1 = "velt-cli" in 1 of 12,
+    velt_cli_2 = "velt-cli" in 2 of 12,
+    velt_cli_3 = "velt-cli" in 3 of 12,
+    velt_cli_4 = "velt-cli" in 4 of 12,
+    velt_cli_5 = "velt-cli" in 5 of 12,
+    velt_cli_6 = "velt-cli" in 6 of 12,
+    velt_cli_7 = "velt-cli" in 7 of 12,
+    velt_cli_8 = "velt-cli" in 8 of 12,
+    velt_cli_9 = "velt-cli" in 9 of 12,
+    velt_cli_10 = "velt-cli" in 10 of 12,
+    velt_cli_11 = "velt-cli" in 11 of 12,
+    velt_cli_12 = "velt-cli" in 12 of 12,
+    velt_launcher = "velt-launcher",
+    vpm_1 = "vpm" in 1 of 4,
+    vpm_2 = "vpm" in 2 of 4,
+    vpm_3 = "vpm" in 3 of 4,
+    vpm_4 = "vpm" in 4 of 4,
     web = "web",
 }
 

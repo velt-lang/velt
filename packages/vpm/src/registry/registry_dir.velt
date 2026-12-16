@@ -1,0 +1,74 @@
+// vpm (internal): a registry's directory, what `$VELT_REGISTRY` names and `velt registry serve`
+// keeps: `<name>/index.json` lists every version with its checksum and its dependencies'
+// requirements, `<name>/<version>/` holds a version's files, and `<name>/<version>.native/<target>/`
+// its prebuilt libraries. A scoped package is two levels down (`@scope/name/`).
+
+import { PackageIndex } from "registry-core";
+import { readDirSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { isFile } from "../files/kind";
+import { VpmError } from "../vpm_error";
+import { parseIndex } from "./parse_index";
+
+/** A package's index in a registry's directory. */
+export const INDEX_FILE: string = "index.json";
+/** The index's former (TOML) name, no longer read. */
+export const LEGACY_INDEX_FILE: string = "index.toml";
+
+/** The names in the directory `dir`; none when it can't be read. */
+function namesIn(dir: string): string[] {
+  try {
+    return readDirSync(dir);
+  } catch (e) {
+    return [];
+  }
+}
+
+/** The packages of the registry directory `root`, in no order: each directory with an index. */
+export function packageNames(root: string): string[] {
+  const names: string[] = [];
+  for (const name of namesIn(root)) {
+    const dir = join(root, name);
+    if (isFile(join(dir, INDEX_FILE))) {
+      names.push(name);
+    } else if (name.startsWith("@")) {
+      for (const inner of namesIn(dir)) {
+        if (isFile(join(join(dir, inner), INDEX_FILE))) {
+          names.push(`${name}/${inner}`);
+        }
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * The error for package `name` of a registry directory written by an older velt (an `index.toml` and
+ * no `index.json`), or null. The path in it is relative to the registry, so a server can send it.
+ */
+export function legacyIndexError(root: string, name: string): string | null {
+  const dir = join(root, name);
+  if (isFile(join(dir, INDEX_FILE)) || !isFile(join(dir, LEGACY_INDEX_FILE))) {
+    return null;
+  }
+  return `\`${name}/${LEGACY_INDEX_FILE}\` is no longer read (the file is now \`${INDEX_FILE}\`): this registry was written by an older velt; publish the package again into a new registry`;
+}
+
+/** The index of package `name` in the registry directory `root`, or null when it has none. */
+export function readIndexFile(root: string, name: string): PackageIndex | null throws VpmError {
+  const path = join(join(root, name), INDEX_FILE);
+  if (!isFile(path)) {
+    const legacy = legacyIndexError(root, name);
+    if (legacy != null) {
+      throw new VpmError(`registry \`${root}\`: ${legacy}`);
+    }
+    return null;
+  }
+  let text = "";
+  try {
+    text = readFileSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+  return parseIndex(text, name, path);
+}

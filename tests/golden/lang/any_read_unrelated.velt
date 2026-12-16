@@ -1,0 +1,31 @@
+// Reads through `any`s beside a copy made `any`: the copy's own key, and keys of an `any` that
+// never holds the copy (literal, bracket and run-time keys), read what Node reads; so do
+// `Reflect.get`, `Reflect.has`, `Object.hasOwn`, `Reflect.ownKeys` and
+// `Reflect.getOwnPropertyDescriptor` of them, beside the same calls on the copy.
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+const other: any = { y: 5, z: 6 };
+const k = ["z"];
+const n = x.x as number;
+const m = other.y as number;
+const p = other["y"] as number;
+const q = other[k[0]] as number;
+console.log(n, m, p, q);
+const g = Reflect.get(other, "y") as number;
+const h = Reflect.get(other, k[0]) as number;
+const i = Reflect.get(x, "x") as number;
+console.log(g, h, i);
+console.log(Reflect.has(other, "y"), Reflect.has(other, k[0]), Reflect.has(x, "x"));
+console.log(Object.hasOwn(other, "y"), Object.hasOwn(other, k[0]), Object.hasOwn(x, "x"));
+console.log(
+  Reflect.ownKeys(other).join(","),
+  Reflect.getOwnPropertyDescriptor(other, "y") !== undefined,
+  Reflect.getOwnPropertyDescriptor(x, "x") !== undefined,
+);

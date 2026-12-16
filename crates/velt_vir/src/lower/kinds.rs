@@ -22,7 +22,7 @@ pub(super) enum ThunkKind {
     Unbound,
 }
 
-/// When a function runs in velt_rt's read mode (boxing/locks.rs), which decides how it counts
+/// When a function runs in std's read mode (read_mode.velt) (boxing/locks.rs), which decides how it counts
 /// and writes lock-set objects (rc.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub(crate) enum LkMode {

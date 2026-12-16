@@ -1,5 +1,5 @@
 // registry-core (internal): `GET /api/v1/<name>/owners`, and `PUT`/`DELETE
-// /api/v1/<name>/owners/<user>` (crates/velt_registry/src/owners.rs). Only an owner changes
+// /api/v1/<name>/owners/<user>`. Only an owner changes
 // the owners, only to users that exist, and the last owner stays.
 
 import { checkUserName, isValidDependencyName } from "../names";

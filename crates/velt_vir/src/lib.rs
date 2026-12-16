@@ -153,8 +153,8 @@ pub const ARRAY_APPEND_PREFIX: &str = "_Garray_append_";
 /// The most elements an array holds, and the most bytes its buffer holds: 2^52 - 1 (JS allows
 /// 2^32 - 1 elements; Velt goes further, rt_abi.md "Array length limit"). Generated code checks
 /// it where it chooses a length (`lower/array`), `velt_heap_realloc` where an array grows, and the
-/// runtime where it hands a Rust `Vec` over (`velt_rt` `bytes::MAX_ARRAY_LEN`), so `numrep` can
-/// rely on it: an index that runs to `len` inclusive stays below 2^53. Far beyond any memory:
+/// allocator, whose largest buffer is std's `MAX_ARRAY_BYTES` (std/lang/hooks/heap.velt), so
+/// `numrep` can rely on it: an index that runs to `len` inclusive stays below 2^53. Far beyond any memory:
 /// 2^52 bytes are 4 PiB.
 pub const MAX_ARRAY_LEN: u64 = (1 << 52) - 1;
 
