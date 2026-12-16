@@ -16,10 +16,11 @@
 #[cfg(test)]
 mod memo_tests;
 
+use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind, TyOp};
+use crate::hir::{DefId, TyId, TyKind, TyOp};
 
 /// A `TupleRest` as written, its elements already shown: `[X, ...A, Y]`.
 pub(crate) fn shown(args: &[String], k: u32) -> String {
@@ -40,13 +41,32 @@ impl Ctx<'_> {
         op
     }
 
-    /// Does `t` mention a `TupleRest`?
+    /// Does `t` mention a `TupleRest`, also as a member of a union (`[X, ...A] | false`, whose
+    /// members are its variants' payloads, not type arguments `visit` walks)?
     pub(crate) fn has_tuple_rest(&self, t: TyId) -> bool {
+        self.tuple_rest_within(t, &mut FxHashSet::default())
+    }
+
+    /// [`Self::has_tuple_rest`], `seen` holding the unions already looked into (a union may
+    /// name itself: `KeyJson = string | readonly KeyJson[]`).
+    fn tuple_rest_within(&self, t: TyId, seen: &mut FxHashSet<DefId>) -> bool {
         let mut found = false;
-        self.ty.visit(t, &mut |k| {
-            found |= matches!(k, TyKind::Op(TyOp::TupleRest(_), _))
+        let mut unions = vec![];
+        self.ty.visit(t, &mut |k| match k {
+            TyKind::Op(TyOp::TupleRest(_), _) => found = true,
+            TyKind::Adt(d, _) => unions.push(*d),
+            _ => {}
         });
-        found
+        if found {
+            return true;
+        }
+        unions.into_iter().any(|d| {
+            let Some(e) = self.enum_info(d).filter(|e| e.is_union) else {
+                return false;
+            };
+            let payloads: Vec<TyId> = e.variants.iter().filter_map(|v| v.payload.first().copied()).collect();
+            seen.insert(d) && payloads.into_iter().any(|p| self.tuple_rest_within(p, seen))
+        })
     }
 
     /// Does `t` mention a `TupleRest`, or is it an object type with a field that does (`{ t:
@@ -77,8 +97,12 @@ impl Ctx<'_> {
         if core != t && self.tuple_rest_parts(core).is_some() {
             return Some(core);
         }
-        let members = self.union_members(core)?;
-        let mut found = members
+        // A spread still being inferred keeps its shape in the members (`[X, ...?] | false`
+        // of an arrow's expected result), as it does in an option's payload.
+        let open = std::mem::replace(&mut self.type_level.open_rest, true);
+        let members = self.union_members(core);
+        self.type_level.open_rest = open;
+        let mut found = members?
             .into_iter()
             .filter(|m| self.tuple_rest_parts(*m).is_some());
         match (found.next(), found.next()) {
@@ -155,6 +179,11 @@ impl Ctx<'_> {
             return self.ty.error;
         };
         let (before, after) = (&args[..k], &args[k + 1..]);
+        // A `never` part holds no tuple: so is the whole, as in TypeScript (a member of a union
+        // nothing fixed, `default_slots`).
+        if part == self.ty.never {
+            return self.ty.never;
+        }
         // A union part would make the type a union of tuples of different lengths, whose element
         // reads in a generic body (a field at a fixed position, `length` through an `any`) are
         // not lowered per member yet.
@@ -249,8 +278,33 @@ impl Ctx<'_> {
         let Some(middle) = self.tuple_middle(&before, &after, &xs, slots) else {
             return false;
         };
-        let mid = self.ty.intern(TyKind::Tuple(middle));
+        let mid = self.ty.intern(TyKind::Tuple(middle.clone()));
+        // `as const` elements (`[byId, 7] as const`) where the slot is already their widened
+        // tuple (`A = [number]` from `Ref<A, R>`): TypeScript takes the literal as a `number`.
+        if let TyKind::Param(i) = *self.ty.kind(part) {
+            if let Some(Some(bound)) = slots.get(i as usize).copied() {
+                if bound != mid && self.literals_of(&middle, bound) {
+                    return true;
+                }
+            }
+        }
         self.match_ty(part, mid, slots)
+    }
+
+    /// Is `xs` tuple `bound`'s elements, but for literals of their base types where it has
+    /// those (a number literal for any number type)?
+    fn literals_of(&mut self, xs: &[TyId], bound: TyId) -> bool {
+        let TyKind::Tuple(bs) = self.ty.kind(bound).clone() else {
+            return false;
+        };
+        bs.len() == xs.len()
+            && bs.iter().zip(xs).all(|(&b, &x)| {
+                let Some(v) = self.lit_value(x) else {
+                    return b == x;
+                };
+                let base = self.lit_base(&v);
+                base == b || (self.ty.is_numeric(base) && self.ty.is_numeric(b))
+            })
     }
 
     /// The elements of tuple `xs` between `before` and `after`, those matched against them;

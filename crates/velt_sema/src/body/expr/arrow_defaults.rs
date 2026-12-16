@@ -13,7 +13,7 @@
 use velt_syntax::ast;
 
 use super::args::{as_arrow, Callable};
-use super::error_slots::{error_only, occurs_plain, union_member_only};
+use super::error_slots::{error_only, nested_member_only, occurs_plain, union_member_only};
 use super::method_value::strip_parens;
 use super::ops::untyped;
 use super::setters::synth;
@@ -61,6 +61,31 @@ impl FnCx<'_, '_> {
                 break;
             };
             slots[k] = Some(self.cx.subst(*d, &before));
+        }
+        // A type parameter only ever inside a member of a parameter's union that has a member
+        // without it (`key: () => [Ref<A, R>, ...A] | false`), which the arguments left open
+        // (`() => false`): no candidate reached it. It is `never`, as for a member itself above:
+        // the member holds nothing then (`[Ref<never, never>, ...never]` is `never`, as in
+        // TypeScript), where the constraint TypeScript infers (`A = KeyTuple`) would make a
+        // tuple with an array rest, which is not supported yet (#943).
+        for k in 0..slots.len() {
+            if slots[k].is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
+                continue;
+            }
+            let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
+            let mut inside = false;
+            for t in tys {
+                match nested_member_only(self.cx, t, k as u32) {
+                    Some(b) => inside |= b,
+                    None => {
+                        inside = false;
+                        break;
+                    }
+                }
+            }
+            if inside {
+                slots[k] = Some(self.cx.ty.never);
+            }
         }
         // An overload signature calling its implementation: a type parameter of the
         // implementation that the signature's parameters leave open is `void` (TypeScript
