@@ -452,25 +452,27 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         // (`to_n` is known here: a `null` value stays one, an `undefined` one too.)
+        // A `u` that may be both is two options deep, `Some(Some(v))`, and so is `target`
+        // (`x as string | null | undefined` of a `number | string | null | undefined`).
         let some = self.present_value(inner, target, span);
-        let none = match from_n {
-            Some(n @ (Nothing::Null | Nothing::Undefined)) => self.nothing_value(n, target, span),
-            _ => self.mk(H::Lit(hir::Lit::Null), target, span),
+        let bind = self.pat(P::Binding(b, mode), from, span);
+        let mut arms = vec![hir::Arm {
+            pat: self.present_pat(bind, h.ty, span),
+            guard: None,
+            body: some,
+        }];
+        let nothings: &[Nothing] = match from_n {
+            Some(Nothing::Both) => &[Nothing::Null, Nothing::Undefined],
+            Some(Nothing::Undefined) => &[Nothing::Undefined],
+            _ => &[Nothing::Null],
         };
-        let pat = |kind, ty| hir::Pat { kind, ty, span };
-        let bind = pat(P::Binding(b, mode), from);
-        let arms = vec![
-            hir::Arm {
-                pat: pat(P::Some(Box::new(bind)), h.ty),
+        for &n in nothings {
+            arms.push(hir::Arm {
+                pat: self.one_nothing_pat(n, h.ty, span),
                 guard: None,
-                body: some,
-            },
-            hir::Arm {
-                pat: pat(P::None, h.ty),
-                guard: None,
-                body: none,
-            },
-        ];
+                body: self.nothing_value(n, target, span),
+            });
+        }
         let kind = H::Match {
             scrutinee: Box::new(h),
             arms,

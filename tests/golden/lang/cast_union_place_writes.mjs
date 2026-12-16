@@ -63,6 +63,20 @@ function returned() {
   console.log(ks[0].n, kn[0].n, asKOrNull(kn[1]), asKOrNothing(kn[1]));
 }
 
+function asKMaybe(u) {
+  return u;
+}
+function asText(x) {
+  return x;
+}
+
+function nothings() {
+  const ks = [{ k: "a", n: 5 }];
+  const r = asKMaybe(ks[0]);
+  if (r) r.n++;
+  console.log(ks[0].n, asText("s"), asText(null), asText(undefined));
+}
+
 function through(u) {
   return u;
 }
@@ -97,6 +111,7 @@ elements();
 three();
 fields();
 returned();
+nothings();
 noCast();
 passed();
 later([{ a: 0 }]).then((n) => console.log("async", n));
