@@ -12,10 +12,13 @@ impl FnCx<'_, '_> {
         // `reject(v)` of a promise without a written error type, a union with a `Promise<T>`
         // member or a closure's `return`: the program is checked again with what was stored
         // there, which drops this report (`throws::promise_sites`).
-        self.cx.seed_reject(found.ty, expected);
-        self.cx.seed_reject_fn(found.ty, expected);
-        self.cx.seed_promise_site(found.ty, expected);
-        self.cx.seed_source_sites(found.ty, expected);
+        // What they add to sites is stored there by this value (`throws::store_origins`).
+        self.cx.storing_at(found.span, |cx| {
+            cx.seed_reject(found.ty, expected);
+            cx.seed_reject_fn(found.ty, expected);
+            cx.seed_promise_site(found.ty, expected);
+            cx.seed_source_sites(found.ty, expected);
+        });
         // A function value whose errors take a `ReferenceError` of a `const` read before its
         // declaration: checked again with those reads stopping the program instead
         // (`throws::tdz_stops`), which drops this report when that was the cause. Not when the
@@ -38,6 +41,13 @@ impl FnCx<'_, '_> {
         }
         if self.cx.dynamic(found.ty) == Some(crate::any::Dynamic::Unknown) {
             return self.unknown_use_error(found.span);
+        }
+        // A `[X, ...A]` value where an array (`unknown[]`) or another type is expected (#943).
+        if self.cx.has_tuple_rest(found.ty) {
+            let what = format!("using it where `{}` is expected", self.cx.display(expected));
+            if self.refuse_tuple_rest(found.ty, &what, found.span) {
+                return;
+            }
         }
         // A read-only array where a mutable one is expected (#3061): TypeScript's TS4104 (also
         // the elaboration of its TS2322 and TS2345). Before the widening report, which says
@@ -279,7 +289,6 @@ impl FnCx<'_, '_> {
             })
     }
 
-    /// Is `t` an anonymous object type (`{ v: number }`, a generic alias's instance)?
     /// For a value of type `from` refused as a `to`: the first place where a function in them
     /// throws (or its promise rejects with) other errors, with both sets.
     /// Error-set variables (`site_vars`) that both stand for the same set (`never` and `never`)
@@ -303,6 +312,7 @@ impl FnCx<'_, '_> {
         ))
     }
 
+    /// Is `t` an anonymous object type (`{ v: number }`, a generic alias's instance)?
     fn is_anon(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
             if self.cx.adt(*d).is_some_and(|a| a.kind == crate::hir::AdtKind::Anon))

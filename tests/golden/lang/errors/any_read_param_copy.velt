@@ -1,0 +1,15 @@
+// A read of "y" in a function, of an `any` parameter passed an `any` holding an `A` made by
+// copying a `B`'s fields (Node reads 2).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+function get(o: any): number | undefined {
+  return o.y as number | undefined;
+}
+const x: any = a;
+console.log(get(x));

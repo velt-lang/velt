@@ -12,7 +12,7 @@ use crate::ctx::Item;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
 use crate::ide::record::Target;
 
-fn base_mode(want: Want) -> UseMode {
+pub(super) fn base_mode(want: Want) -> UseMode {
     if want == Want::BorrowMut {
         UseMode::BorrowMut
     } else {
@@ -360,6 +360,10 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(obj) => obj,
         };
+        let obj = match self.tuple_rest_member(obj, &prop.name, want, span) {
+            Ok(h) => return h,
+            Err(obj) => obj,
+        };
         let obj = match self.form_member(obj, &prop.name, want, span) {
             Ok(h) => return h,
             Err(obj) => obj,
@@ -459,6 +463,10 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        let obj = match self.tuple_rest_index(obj, index, want, span) {
+            Ok(h) => return h,
+            Err(obj) => obj,
+        };
         let obj = match self.dynamic_index(obj, index, want, span) {
             Ok(h) => return h,
             Err(obj) => obj,

@@ -12,6 +12,7 @@ export type {
   AllowNativeSource,
   Build,
   CLibrary,
+  CPlatform,
   Dependency,
   DependencySource,
   Import,

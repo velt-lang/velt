@@ -688,6 +688,7 @@ pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 mod allow_native;
+mod c_platforms;
 mod host;
 mod host_modules;
 mod imports;

@@ -152,6 +152,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ret: vret,
         };
         let dest = (vret != Ty::Unit).then(|| self.temp(vret));
+        let std = self.in_std();
+        self.foreign_before_c(std);
         self.call(callee, ops, dest.map(Place::local), false);
         let Some(d) = dest else {
             return unit();

@@ -1,0 +1,1 @@
+in_generic_union_copy.velt:16:18: error: a value of type `B` converts to `A` by copying its fields, and this program tests an `A | C` for key "y": the copy lacks the original's other fields, which Node would find

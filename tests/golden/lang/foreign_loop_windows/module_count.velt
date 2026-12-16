@@ -1,0 +1,71 @@
+// requires: windows
+// A foreign loop's code and a task on another worker both add to module state (#2187 step 9,
+// #4942): each C call of the loop's code hands the module lock over and its next access takes it
+// again, so no addition is lost, in a release build too, where velt_opt's module_state.rs keeps
+// no cached lookup across a call that may hand the lock over. With the lookup cached the loop
+// added without the lock, and additions were lost. (Unix: foreign_loop_unix/module_count.velt.)
+import { CString, Ptr } from "velt/ffi";
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+
+declare c type _SECURITY_ATTRIBUTES;
+declare c("c") function CreateEventW(
+  security: Ptr<_SECURITY_ATTRIBUTES> | null,
+  manual: i32,
+  initial: i32,
+  name: Ptr<u16> | null,
+): Ptr<void> | null;
+declare c("c") function GetCurrentProcessId(): u32;
+declare c("c") function Sleep(ms: u32): void;
+declare c("c") function GetModuleHandleA(name: CString): Ptr<void> | null;
+declare c("c") function GetProcAddress(module: Ptr<void> | null, name: CString): Ptr<void> | null;
+
+let count = 0;
+let done = false;
+
+/** 200,000 additions to module state, a thousand per poll. */
+async function adder(): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    for (let j = 0; j < 1000; j++) {
+      count++;
+    }
+    // timing: the timer only ends the poll, so the loop's code runs between the adder's polls.
+    await new Promise<void>((r) => setTimeout(r, 0));
+  }
+}
+
+/** 200,000 additions of its own, each after a C call that returns at once. */
+function runLoop(): string {
+  ForeignLoop.runReady();
+  for (let k = 0; k < 200000; k++) {
+    // SAFETY: no arguments.
+    unsafe {
+      GetCurrentProcessId();
+    }
+    count++;
+    if (k % 1000 === 0) {
+      ForeignLoop.runReady();
+    }
+  }
+  while (!done) {
+    ForeignLoop.runReady();
+    // SAFETY: a 1 ms sleep.
+    unsafe {
+      Sleep(1);
+    }
+  }
+  return `count: ${count}, as added: ${count === 400000}`;
+}
+
+async function main() {
+  const h = spawn(adder(), { worker: 1 });
+  // SAFETY: no security attributes and no name; the event stays open for the program's life.
+  const ev = unsafe { CreateEventW(null, 0, 0, null) }!;
+  // SAFETY: a NUL-terminated name; kernel32 is loaded in every process.
+  const kernel32 = unsafe { GetModuleHandleA(new CString("kernel32.dll")) };
+  // SAFETY: as above.
+  const setEvent = unsafe { GetProcAddress(kernel32, new CString("SetEvent")) }!;
+  const run = ForeignLoop.run(() => runLoop(), ForeignLoopWake.callback(setEvent, ev));
+  await h;
+  done = true;
+  console.log(await run);
+}

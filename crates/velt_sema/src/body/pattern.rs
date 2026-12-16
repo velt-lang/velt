@@ -249,6 +249,16 @@ impl FnCx<'_, '_> {
                 }
                 P::Wildcard
             }
+            // Its bindings are errors, as for a value that is one (no second report at a use).
+            _ if self.refuse_tuple_rest(ty, "destructuring with `[...]`", span) => {
+                for p in elems {
+                    self.pattern(p, err, ctx);
+                }
+                if let Some(r) = rest {
+                    self.declare_local(r, err, LocalKind::Bind);
+                }
+                P::Wildcard
+            }
             _ => {
                 let tn = self.cx.display(ty);
                 self.cx.err(

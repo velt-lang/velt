@@ -66,7 +66,6 @@ fn build(dir: &Path, name: &str) -> (PathBuf, String) {
 fn run(exe: &Path, env: &[(&str, &str)]) -> Output {
     let mut cmd = command(exe);
     cmd.env_remove("VELT_RESCUE")
-        .env_remove("VELT_SCHEDULER")
         .env_remove("VELT_SCHED_LEAD")
         .env_remove("VELT_SCHED_HANDLE_PAUSE")
         .env_remove("VELT_SCHED_DEBUG");

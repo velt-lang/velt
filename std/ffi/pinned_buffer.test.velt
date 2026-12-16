@@ -4,6 +4,7 @@
 // lease, Velt through the view, and an owned lease takes the buffer until `end()`.
 import { describe, expect, it } from "velt/test";
 import { Lease, PinnedBuffer, ReadonlyLease, lendOwned } from "velt/ffi";
+import { holdLease } from "velt/ffi/held_lease";
 
 declare c("c") function memset$lease(p: Lease<u8>, c: i32, n: usize): Ptr<u8>;
 declare c("c") function memcpy$lease(dst: Lease<f64>, src: ReadonlyLease<f64>, n: usize): Ptr<u8>;
@@ -80,14 +81,31 @@ describe("velt/ffi PinnedBuffer", () => {
     expect(a.view.toArray()).toEqual([2.5, 2.5, 2.5]);
   });
 
+  it("returned() waits for a held lease, which a call dropped unrun gives back", async () => {
+    const buf = new PinnedBuffer<u8>(4);
+    await buf.returned();
+    // SAFETY: nothing reads the address.
+    const held = holdLease(unsafe { buf.lend() });
+    let done = false;
+    const back = buf.returned().then(() => {
+      done = true;
+    });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    held[Symbol.dispose]();
+    await back;
+    expect(done).toBe(true);
+    expect(buf.view[0]).toBe(0);
+  });
+
   it(
     "is used on one thread: a use elsewhere while a view lives stops, a buffer moved alone moves its home",
     async () => {
       const buf = new PinnedBuffer<u8>(4);
       const v = buf.view;
       // The block as another thread's: its home word (pinned_block.velt) set to a token no thread has.
-      // SAFETY: a live block's header, 40 bytes before its elements.
-      const b = Ptr.addressOf<u8>(unsafe { buf.lend() }.ptr) - 40;
+      // SAFETY: a live block's header, 56 bytes before its elements.
+      const b = Ptr.addressOf<u8>(unsafe { buf.lend() }.ptr) - 56;
       // SAFETY: as above; the home word is changed only atomically.
       unsafe {
         addressAtomicStore<u64>(b + 32, 0xffffffffffffffff, "relaxed");
