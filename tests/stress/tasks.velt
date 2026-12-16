@@ -1,0 +1,208 @@
+// Task storms (tests/stress/README.md): spawned tasks on every worker awaited, raced, cancelled
+// and abandoned; Promise.all / race / any / allSettled with members that throw; deep await
+// chains. Each round checks every result it can know. (catchPanic is panics.velt's: on Windows a
+// caught panic leaks what its frames owned, so its leak verdict is off there.)
+import { AbortController, AbortError, AbortSignal, taskScope, workerCount } from "velt/task";
+import { Rng, check, done, scale, seed } from "./common";
+
+const NAME = "tasks";
+
+class Boom extends Error {}
+
+/** A value after `hops` yields (a task that moves around while it waits). */
+async function hop(v: i64, hops: i64): Promise<i64> {
+  for (let i = 0; i < hops; i++) {
+    await yieldNow();
+  }
+  return v;
+}
+
+/** `v`, or a `Boom` when `bad`, after `hops` yields. */
+async function maybe(v: i64, hops: i64, bad: bool): Promise<i64> throws Boom {
+  await hop(0, hops);
+  if (bad) {
+    throw new Boom(`boom ${v}`);
+  }
+  return v;
+}
+
+/** An await chain `depth` deep, each level adding one. */
+async function chain(depth: i64): Promise<i64> {
+  if (depth == 0) {
+    await yieldNow();
+    return 0;
+  }
+  return (await chain(depth - 1)) + 1;
+}
+
+/**
+ * Yields until aborted, however long that takes: it ends only by the abort's `AbortError`. (A
+ * limit on its count would let a task that runs alone on its worker finish first, as it can
+ * under valgrind, which runs one thread at a time.)
+ */
+async function untilAborted(signal: AbortSignal): Promise<i64> throws AbortError {
+  let n: i64 = 0;
+  while (true) {
+    signal.throwIfAborted();
+    n++;
+    await yieldNow();
+  }
+  return n;
+}
+
+/** Spawned tasks on every worker, each awaited: the sum of their results. */
+async function spawnRound(rng: Rng, n: i64): Promise<void> {
+  const workers = workerCount();
+  const ps: Promise<i64>[] = [];
+  let want = 0;
+  for (let i = 0; i < n; i++) {
+    const v = rng.below(1000);
+    want += v;
+    ps.push(spawn(hop(v, rng.below(8)), { worker: i % workers }));
+  }
+  let got = 0;
+  for (const p of ps) {
+    got += await p;
+  }
+  check(NAME, got == want, `spawned sum ${got}, want ${want}`);
+}
+
+/** Members `i` of a combinator: `v` = i, throwing when `bad[i]`, after random yields. */
+function members(rng: Rng, bad: bool[]): Promise<i64>[] {
+  const ps: Promise<i64>[] = [];
+  for (let i: i64 = 0; i < bad.length as i64; i++) {
+    const hops = rng.below(4);
+    ps.push(maybe(i, hops, bad[i]));
+  }
+  return ps;
+}
+
+/**
+ * Promise.all / allSettled / any / race with some members throwing. Each combinator gets its
+ * members just before it is awaited: a member that rejects before anything handles it is an
+ * unhandled rejection, which ends the program, in Node too.
+ */
+async function combinatorRound(rng: Rng, n: i64): Promise<void> {
+  const bad: bool[] = [];
+  let firstBad = -1;
+  let fine = 0;
+  for (let i = 0; i < n; i++) {
+    const b = rng.chance(20);
+    bad.push(b);
+    if (b && firstBad < 0) {
+      firstBad = i;
+    }
+    if (!b) {
+      fine++;
+    }
+  }
+  try {
+    const xs = await Promise.all(members(rng, bad));
+    check(NAME, firstBad < 0 && xs.length == n, `Promise.all resolved with ${xs.length} of ${n}`);
+  } catch (e) {
+    check(NAME, firstBad >= 0 && e instanceof Boom, `Promise.all rejected without a bad member`);
+  }
+  const rs = await Promise.allSettled(members(rng, bad));
+  let ok = 0;
+  for (let i = 0; i < rs.length; i++) {
+    const r = rs[i];
+    if (r.status == "fulfilled") {
+      ok++;
+      check(NAME, !bad[i], `allSettled: member ${i} fulfilled though it throws`);
+    }
+  }
+  check(NAME, ok == fine, `allSettled: ${ok} fulfilled, want ${fine}`);
+  try {
+    const v = await Promise.any(members(rng, bad));
+    check(NAME, fine > 0 && !bad[v], `Promise.any gave member ${v}`);
+  } catch (e) {
+    check(NAME, fine == 0, `Promise.any rejected with ${fine} good members`);
+  }
+  const racers: Promise<i64>[] = [];
+  for (let i = 0; i < n; i++) {
+    const hops = 1 + rng.below(6);
+    racers.push(hop(i, hops));
+  }
+  const w = await Promise.race(racers);
+  check(NAME, w >= 0 && w < n, `Promise.race gave ${w}`);
+}
+
+/** Cancellation: tasks counting until their signal aborts, aborted at random points. */
+async function cancelRound(rng: Rng, n: i64): Promise<void> {
+  const workers = workerCount();
+  const acs: AbortController[] = [];
+  const ps: Promise<i64>[] = [];
+  for (let i = 0; i < n; i++) {
+    const ac = new AbortController();
+    acs.push(ac);
+    ps.push(spawn(untilAborted(ac.signal), { worker: i % workers }));
+  }
+  for (let i = 0; i < n; i++) {
+    for (let k = rng.below(4); k > 0; k--) {
+      await yieldNow();
+    }
+    acs[i].abort();
+  }
+  let aborted = 0;
+  for (const p of ps) {
+    try {
+      await p;
+    } catch (e) {
+      check(NAME, e instanceof AbortError, "a cancelled task failed with something else");
+      aborted++;
+    }
+  }
+  check(NAME, aborted == n, `${aborted} of ${n} cancelled tasks saw the abort`);
+}
+
+/** A task scope whose child fails: the siblings see the abort, the scope fails. */
+async function scopeRound(rng: Rng, n: i64): Promise<void> {
+  const failing = rng.below(n);
+  let threw = false;
+  try {
+    await taskScope(
+      async (scope) => {
+        // The scope waits for every child: the handles are kept only as the compiler asks.
+        const kids: Promise<i64>[] = [];
+        for (let i = 0; i < n; i++) {
+          if (i == failing) {
+            kids.push(scope.spawn(maybe(i, rng.below(5), true)));
+          } else {
+            kids.push(scope.spawn(untilAborted(scope.signal)));
+          }
+        }
+      },
+      { cancelOnError: true },
+    );
+  } catch (e) {
+    threw = true;
+  }
+  check(NAME, threw, "a scope with a failing child settled without an error");
+}
+
+/** Promises started and never awaited: each runs to its end, its result dropped. */
+async function abandonRound(rng: Rng, n: i64): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    const p = hop(i, rng.below(6));
+    if (rng.chance(50)) {
+      await p;
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const rng = new Rng(seed());
+  const k = scale();
+  for (let round = 0; round < 20 * k; round++) {
+    await spawnRound(rng, 200);
+    await combinatorRound(rng, 32);
+    await cancelRound(rng, 32);
+    await scopeRound(rng, 8);
+    await abandonRound(rng, 64);
+    const d = 200 + rng.below(800);
+    check(NAME, (await chain(d)) == d, `an await chain ${d} deep`);
+  }
+  done(NAME);
+}
+
+main();
