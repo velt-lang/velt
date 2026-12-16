@@ -1,0 +1,18 @@
+// An `in` test, in a function, of an `any` parameter that is passed an `any` holding an `A` made
+// by copying a `B`'s fields (and seen as an `A` and an `any` again on the way): the copy lacks
+// "y" (Node prints true).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+function has(o: any): boolean {
+  return "y" in o;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+const back = x as A;
+const again: any = back;
+console.log(has(again));

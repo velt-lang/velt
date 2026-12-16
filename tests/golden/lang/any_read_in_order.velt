@@ -1,0 +1,19 @@
+// A value converted to an object type whose fields are its own, in its order (`y: number` into
+// `y?: number`), made `any`: reads at literal, bracket and run-time keys read what Node reads.
+type Point = {
+  x: number;
+  y?: number;
+};
+
+function hold(p: Point): any {
+  return p;
+}
+
+const s = { x: 1, y: 2 };
+const v = hold(s);
+const k = ["y", "z"];
+const a = v.x as number;
+const b = v["y"] as number;
+const c = v[k[0]] as number;
+const d = v[k[1]] as number | undefined;
+console.log(a, b, c, d);

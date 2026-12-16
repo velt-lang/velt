@@ -1392,6 +1392,17 @@ when its substitution makes the arguments concrete, it replaces the `Op` by `Pro
 (looked up as substituted, else with canonical arguments), the reduced type sema computed for every
 instantiation the program reaches. A missing entry is an `ICE:`.
 
+`TyOp::TupleRest(k)` is a tuple type with a spread of a type parameter (`[X, ...A, Y]`, #943): its
+arguments are the elements in written order, argument `k` the spread part. Sema reduces it per
+instantiation to the tuple with the part's elements in its place (`A = [P, Q]` gives
+`[X, P, Q, Y]`; a union part is an error, so the result is always one tuple), and lowering replaces it through
+`Program::type_ops` like every `Op`. In a generic body a value of the type is read with `Field` at
+an index before the spread, which is the same in every instantiation, and its `length` through an
+`any` (`Intrinsic::AnyTo`); nothing else reads it there (sema refuses iteration, spreads, array
+methods, destructuring and an array type expected, #943). A part that is itself a tuple or a
+`TupleRest` is flattened when sema makes the type (`[X, ...[P, ...B]]` is `[X, P, ...B]`), so
+lowering never sees one `TupleRest` inside another as its part.
+
 `TyOp::ErrSite(n)` (no arguments) exists only while sema checks bodies: an error-set variable
 that sema solves once after every body is checked (issue #1154). It is the error type of the
 function type written without `throws` at site #n, or the rejection type of a `Promise<T>`

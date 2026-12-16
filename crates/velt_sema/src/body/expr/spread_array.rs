@@ -334,7 +334,7 @@ impl FnCx<'_, '_> {
         if self.is_consumable(ty) {
             return self.consumable(h);
         }
-        if !self.cx.ty.is_bottom(ty) {
+        if !self.cx.ty.is_bottom(ty) && !self.refuse_tuple_rest(ty, "spreading", inner.span) {
             let tn = self.cx.display(ty);
             self.cx.error(
                 Diagnostic::error(

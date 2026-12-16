@@ -86,6 +86,6 @@ pub(super) fn verdict<'a>(
     let identity = |s: &&(TyId, Span, Seen)| matches!(s.2, Seen::Identity | Seen::Key);
     (f.seen.iter())
         .filter(|s| during.is_none() || (runs(s.1) && !identity(s)))
-        .find(|s| sees(cx, (c, ci), s.0, s.2, f.in_keys, f.looks))
+        .find(|s| sees(cx, (c, ci), **s, f.in_keys, f.looks))
         .map(|&(t, span, how)| Verdict::Seen(t, span, how))
 }

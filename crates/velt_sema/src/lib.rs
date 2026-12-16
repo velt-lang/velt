@@ -185,6 +185,7 @@ mod thread_locals;
 mod throws;
 mod timings;
 mod ts_protocol;
+mod tuple_rest;
 mod type_defaults;
 mod type_level;
 mod type_meanings;

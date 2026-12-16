@@ -121,6 +121,8 @@ pub(crate) struct FnTypeSeeds {
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
+    /// Where the sets' members were stored from, for diagnostics (`throws::store_origins`).
+    pub(super) origins: super::store_origins::StoreOrigins,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
@@ -631,9 +633,7 @@ impl Ctx<'_> {
             self.fn_sites.structural.push((v, matching, members));
             return found;
         }
-        for &s in &matching {
-            self.add_to_site(s, &members);
-        }
+        self.add_by_shape(&matching, &members);
         !matching.is_empty()
     }
 

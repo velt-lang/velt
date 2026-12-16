@@ -37,6 +37,7 @@ impl Ctx<'_> {
         match o {
             TyOp::Spread => self.reduce_spread(t, args, span),
             TyOp::Convert(c) => self.reduce_convert(c, args, span),
+            TyOp::TupleRest(k) => self.reduce_tuple_rest(k, args, span),
             _ => self.reduce_intersection(t, args, span),
         }
     }

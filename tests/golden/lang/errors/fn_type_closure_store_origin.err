@@ -1,0 +1,3 @@
+fn_type_closure_store_origin.velt:7:10: error: `useG` throws `SyntaxError`, which its `throws` clause does not allow
+fn_type_closure_store_origin.velt:4:8: the function type called, written without `throws`: it throws what is stored into any value of it, which includes `SyntaxError`
+fn_type_closure_store_origin.velt:10:5: `SyntaxError` was added to it here
