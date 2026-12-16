@@ -207,7 +207,37 @@ impl FnCx<'_, '_> {
             None => self.error_expr(span),
         })
     }
+
+    /// `a === b` (`!==`, `==`, `!=`, `Object.is`) with an operand holding an overload set
+    /// value: refused (`true`), as a set is an object of its own, made at each conversion,
+    /// where JavaScript compares the function itself.
+    /// An object holding a set is itself, so only the operand's own type counts: a set, or a
+    /// union (`T | null` included) with a set member.
+    pub(super) fn reject_set_identity(&mut self, l: &hir::Expr, r: &hir::Expr) -> bool {
+        let is_set = |s: &mut Self, t: TyId| {
+            let t = s.cx.ty.core(t).unwrap_or(t);
+            let members = match s.cx.ty.opt_payload(t) {
+                Some(p) => vec![p],
+                None => s.cx.union_members(t).unwrap_or_default(),
+            };
+            s.cx.is_overload_set(t) || members.into_iter().any(|m| s.cx.is_overload_set(m))
+        };
+        let Some(h) = [l, r].into_iter().find(|h| is_set(self, h.ty)) else {
+            return false;
+        };
+        let shown = self.cx.display(h.ty);
+        self.cx.error(
+            velt_common::Diagnostic::error(
+                format!("cannot compare a `{shown}` by identity"),
+                h.span,
+            )
+            .with_note(SET_NOTE),
+        );
+        true
+    }
 }
+
+const SET_NOTE: &str = "a value of a type of several call signatures is an object Velt makes from the function, not the function itself, so comparing it would differ from JavaScript: compare the function before it becomes one";
 
 /// `(#p0, #p1, ...#p2) => f(#p0, #p1, ...#p2)` for a signature of `n` parameters (the last a rest
 /// one when `rest`), calling the function in local `f`; its parameter and result types come

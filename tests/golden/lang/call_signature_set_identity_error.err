@@ -1,0 +1,9 @@
+call_signature_set_identity_error.velt:18:13: error: cannot compare a `Two` by identity
+call_signature_set_identity_error.velt:18:22: error: cannot compare a `Two` by identity
+call_signature_set_identity_error.velt:18:31: error: cannot compare a `Two` by identity
+call_signature_set_identity_error.velt:19:23: error: cannot compare a `Two` by identity
+call_signature_set_identity_error.velt:20:13: error: `JSON.stringify` of a value of several call signatures
+call_signature_set_identity_error.velt:21:13: error: `JSON.stringify` of a value of several call signatures
+call_signature_set_identity_error.velt:23:13: error: cannot compare a `((f64) => f64) & ((string) => string)` by identity
+call_signature_set_identity_error.velt:25:10: error: cannot compare a `Two | null` by identity
+  = note: a value of a type of several call signatures is an object Velt makes from the function, not the function itself
