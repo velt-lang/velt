@@ -40,6 +40,11 @@ impl FnCx<'_, '_> {
     ) -> Result<hir::Expr, hir::Expr> {
         let to = self.cx.dynamic(exp);
         let from = self.cx.dynamic(h.ty);
+        // A value seen through a callable object type whose call can't be made (`never_call`).
+        let mut h = h;
+        if to.is_some() && from.is_none() && !self.never_call_boxing(&mut h, exp) {
+            return Ok(self.error_expr(h.span));
+        }
         // A C pointer has no dynamic form (#3094): none converts to one, and none comes from one.
         if to.is_some() && from.is_none() && self.reject_ptr_dynamic(&h, exp) {
             return Ok(self.error_expr(h.span));

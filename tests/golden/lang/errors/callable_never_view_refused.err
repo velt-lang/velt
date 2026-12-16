@@ -1,0 +1,7 @@
+callable_never_view_refused.velt:26:10: error: a value of type `{ (never): unknown | Promise<unknown>; __key: string }`, whose call can't be made, converted to a dynamic type here is not supported yet
+callable_never_view_refused.velt:33:6: error: mismatched types
+callable_never_view_refused.velt:34:1: error: a value of type `{ (never): unknown | Promise<unknown>; __key: string }` can't be called: its call signature takes only `never`
+callable_never_view_refused.velt:35:20: error: a value of type `{ (never): unknown | Promise<unknown>; __key: string }`, whose call can't be made, converted to a dynamic type here is not supported yet
+callable_never_view_refused.velt:36:20: error: a value of type `{ (never): unknown | Promise<unknown>; __key: string }`, whose call can't be made, converted to a dynamic type here is not supported yet
+callable_never_view_refused.velt:15:10: error: this generic function converts a `{ (never): unknown | Promise<unknown>; __key: string }` to a dynamic type at this instantiation, and it holds a function with properties whose call can't be made: not supported yet
+callable_never_view_refused.velt:21:12: error: this generic function converts a `{ (never): unknown | Promise<unknown>; __key: string }` to a dynamic type at this instantiation, and it holds a function with properties whose call can't be made: not supported yet
