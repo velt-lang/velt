@@ -342,14 +342,18 @@ impl FnLower<'_, '_> {
         if matches!(self.cx.kind(cty), TyKind::Tuple(_)) && self.cx.is_any_impl(impl_index) {
             self.cx.note_tuple_view_source(cty);
         }
-        // A type parameter (or a deferred `T[K]`) converted to `any` / `unknown` (issue #1241)
-        // instantiated with a type sema would have unpacked (an option, a union, a literal type).
+        // A type parameter (or a deferred `T[K]`, or a `[X, ...A]` whose `A` is a union of
+        // tuples) converted to `any` / `unknown` (issue #1241) instantiated with a type sema
+        // would have unpacked (an option, a union, a literal type).
         let unpack = self.cx.is_any_impl(impl_index)
             && !self.is_object_ty(ty)
             && matches!(
                 self.cx.kind(e.ty),
                 hir::TyKind::Param(_)
-                    | hir::TyKind::Op(hir::TyOp::Inline(_) | hir::TyOp::Alias(_), _)
+                    | hir::TyKind::Op(
+                        hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
+                        _
+                    )
             )
             && self.any_unpacks(cty);
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
