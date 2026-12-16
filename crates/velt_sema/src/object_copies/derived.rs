@@ -269,12 +269,17 @@ fn shows_derived(
     looks: &Dynamic,
 ) -> bool {
     match how {
-        Seen::Printed | Seen::Serialized | Seen::Keys | Seen::InAny | Seen::Dynamic(_) => {
-            looks.holds(cx, t, r)
-        }
-        Seen::In(i) => {
+        Seen::Printed
+        | Seen::Serialized
+        | Seen::Keys
+        | Seen::InAny
+        | Seen::ReadAny
+        | Seen::Dynamic(_) => looks.holds(cx, t, r),
+        // A key the literal's type lacks (one it declares is its own, set or not).
+        Seen::In(i) | Seen::Read(i) => {
             let k = &in_keys[i as usize];
             related(cx, t, r)
+                && cx.declared_presence(r, k) == Some(crate::symbols::Presence::No)
                 && cx
                     .declared_presence(c.from, k)
                     .is_some_and(|p| p != crate::symbols::Presence::No)

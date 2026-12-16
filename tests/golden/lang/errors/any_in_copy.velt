@@ -1,0 +1,12 @@
+// `Reflect.has` and `in` on an `any` holding an `A` made by copying a `B`'s fields: the copy
+// lacks "y", which Node finds (Node prints true true).
+interface A {
+  x: number;
+}
+interface B extends A {
+  y: number;
+}
+const b: B = { x: 1, y: 2 };
+const a: A = b;
+const x: any = a;
+console.log(Reflect.has(x, "y"), "y" in x);

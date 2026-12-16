@@ -11,7 +11,7 @@
 
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
-use super::rt::Rt;
+use super::job::Job;
 use super::FnLower;
 use crate::vir::{Const, Operand, Place, Rvalue, Ty};
 
@@ -185,7 +185,7 @@ impl FnLower<'_, '_> {
     /// `spawn(f(...))` from an initial state: seven arguments, then the result's transfer glue
     /// when it has one (an eighth argument, else null; the task may finish on another worker than
     /// its joiner's, with promises it started still using the result's objects there); its join
-    /// handle, of promise type `ty`, owned by this expression like the runtime's (`rt_value`): a
+    /// handle, of promise type `ty`, owned by this expression like a job's (`job_value`): a
     /// use moves it and an unused one is dropped, where a plain temporary would be shared at its
     /// use and never dropped itself. `rejects`: the task's result is a `Result`, whose error keeps
     /// where it was thrown for the join, as a started promise's (`schedStart` with `rejecting`).
@@ -314,15 +314,14 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(out))
     }
 
-    /// The executor's job `r` ([`Rt::is_sched`]) with `args` (result into `dest`), through its
-    /// hook.
-    pub(super) fn sched_rt(&mut self, r: Rt, args: Vec<Operand>, dest: Option<Place>) {
+    /// The executor's job `r` with `args` (result into `dest`), through its hook.
+    pub(super) fn sched_job(&mut self, r: Job, args: Vec<Operand>, dest: Option<Place>) {
         // A program that runs nothing on the executor has no node of it to peek at, and its hooks
         // are neither loaded nor checked (#2880). Every promise there prints as pending: only a
         // holder awaited until it settled shows its result, and nothing is awaited without the
         // executor (an `await` makes its tasks live), so the peek is 0 with no call (#2196 9f:
         // the runtime has no peek).
-        if r == Rt::FutPeek && !self.sched_hook_live(velt_common::std_hook!(sched_peek)) {
+        if r == Job::FutPeek && !self.sched_hook_live(velt_common::std_hook!(sched_peek)) {
             if let Some(d) = dest {
                 self.assign(d, Rvalue::Use(cint(0, Ty::U8)));
             }
@@ -334,7 +333,7 @@ impl FnLower<'_, '_> {
         // is nothing to alias (#2196 9e).
         if !self.sched_share_live() {
             match (r, args.as_slice()) {
-                (Rt::FutId, [f]) => {
+                (Job::FutId, [f]) => {
                     self.share_off_live();
                     let f = self.as_usize(f.clone());
                     let v = hooks::share_off_id(self, ty::USize::arg(f)).emit(self).op();
@@ -343,23 +342,23 @@ impl FnLower<'_, '_> {
                     }
                     return;
                 }
-                (Rt::FutAlias | Rt::FutViews, _) => return,
+                (Job::FutAlias | Job::FutViews, _) => return,
                 _ => {}
             }
         }
         let ret = r.ret();
-        if matches!(r, Rt::FutStart | Rt::FutStartRejecting | Rt::FutDetach) {
+        if matches!(r, Job::FutStart | Job::FutStartRejecting | Job::FutDetach) {
             self.cx.sched_tasks = true;
         }
         // A job that observes `await` steps (await_order.rs, #3081).
         if let Some(s) = observer_of(r) {
             self.cx.sched_observers.insert(s);
         }
-        if r == Rt::AwaitTick {
+        if r == Job::AwaitTick {
             self.cx.sched_steps = true;
         }
         let v = match (r, <[Operand; 5]>::try_from(args.clone())) {
-            (Rt::FutBox, Ok([poll, drop, state, size, align])) => {
+            (Job::FutBox, Ok([poll, drop, state, size, align])) => {
                 let [poll, drop, state] = [poll, drop, state].map(|o| self.as_usize(o));
                 let c = hooks::sched_box(
                     self,
@@ -372,10 +371,10 @@ impl FnLower<'_, '_> {
                 Some(c.emit(self).op())
             }
             _ => match (r, args.as_slice()) {
-                (Rt::FutStart | Rt::FutStartRejecting, [f, rdrop]) => {
+                (Job::FutStart | Job::FutStartRejecting, [f, rdrop]) => {
                     let (f, rdrop) = (self.as_usize(f.clone()), self.as_usize(rdrop.clone()));
                     let rejecting =
-                        Operand::Const(Const::Bool(r == Rt::FutStartRejecting), Ty::Bool);
+                        Operand::Const(Const::Bool(r == Job::FutStartRejecting), Ty::Bool);
                     hooks::sched_start(
                         self,
                         ty::USize::arg(f),
@@ -385,17 +384,17 @@ impl FnLower<'_, '_> {
                     .emit(self);
                     None
                 }
-                (Rt::FutDetach, [f, qdrop]) => {
+                (Job::FutDetach, [f, qdrop]) => {
                     let (f, qdrop) = (self.as_usize(f.clone()), self.as_usize(qdrop.clone()));
                     hooks::sched_detach(self, ty::USize::arg(f), ty::USize::arg(qdrop)).emit(self);
                     None
                 }
-                (Rt::FutTransfer, [f, glue]) => {
+                (Job::FutTransfer, [f, glue]) => {
                     let (f, glue) = (self.as_usize(f.clone()), self.as_usize(glue.clone()));
                     hooks::sched_transfer(self, ty::USize::arg(f), ty::USize::arg(glue)).emit(self);
                     None
                 }
-                (Rt::FutAlias, [w, inner, quiet]) => {
+                (Job::FutAlias, [w, inner, quiet]) => {
                     let (w, inner) = (self.as_usize(w.clone()), self.as_usize(inner.clone()));
                     let quiet = self.as_usize(quiet.clone());
                     let (w, inner, quiet) = (
@@ -406,15 +405,15 @@ impl FnLower<'_, '_> {
                     hooks::sched_fut_alias(self, w, inner, quiet).emit(self);
                     None
                 }
-                (Rt::FutViews, [on]) => {
+                (Job::FutViews, [on]) => {
                     hooks::sched_fut_views(self, ty::U8::arg(on.clone())).emit(self);
                     None
                 }
-                (Rt::FutId, [f]) => {
+                (Job::FutId, [f]) => {
                     let f = self.as_usize(f.clone());
                     Some(hooks::sched_fut_id(self, ty::USize::arg(f)).emit(self).op())
                 }
-                (Rt::FutsHandled, [futs, n, qdrop]) => {
+                (Job::FutsHandled, [futs, n, qdrop]) => {
                     let (futs, qdrop) = (self.as_usize(futs.clone()), self.as_usize(qdrop.clone()));
                     let n = n.clone();
                     let c = hooks::sched_handled(
@@ -426,23 +425,23 @@ impl FnLower<'_, '_> {
                     c.emit(self);
                     None
                 }
-                (Rt::FutPeek, [f]) => {
+                (Job::FutPeek, [f]) => {
                     let f = self.as_usize(f.clone());
                     Some(hooks::sched_peek(self, ty::USize::arg(f)).emit(self).op())
                 }
-                (Rt::SpawnTarget, [w]) => {
+                (Job::SpawnTarget, [w]) => {
                     hooks::sched_pinned(self, ty::I64::arg(w.clone())).emit(self);
                     None
                 }
                 // A stored `yieldNow()` (sched_yield.velt `schedYieldFut`): a leaf ready on its
                 // second poll.
-                (Rt::YieldNowFut, []) => Some(hooks::sched_yield_fut(self).emit(self).op()),
-                (Rt::Sleep, [ms]) => Some(
+                (Job::YieldNowFut, []) => Some(hooks::sched_yield_fut(self).emit(self).op()),
+                (Job::Sleep, [ms]) => Some(
                     hooks::sched_sleep(self, ty::I64::arg(ms.clone()))
                         .emit(self)
                         .op(),
                 ),
-                (Rt::AwaitTick, [cx]) => {
+                (Job::AwaitTick, [cx]) => {
                     let cx = self.as_usize(cx.clone());
                     Some(
                         hooks::sched_await_tick(self, ty::USize::arg(cx))
@@ -450,10 +449,10 @@ impl FnLower<'_, '_> {
                             .op(),
                     )
                 }
-                // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `Rt::All` has no
+                // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `Job::All` has no
                 // result drop.
                 (
-                    Rt::All | Rt::AllWithDrop | Rt::AllOrReject,
+                    Job::All | Job::AllWithDrop | Job::AllOrReject,
                     [futs, n, size, results, rest @ ..],
                 ) => {
                     let rdrop = match rest {
@@ -462,7 +461,7 @@ impl FnLower<'_, '_> {
                     };
                     let (futs, results) =
                         (self.as_usize(futs.clone()), self.as_usize(results.clone()));
-                    let reject = Operand::Const(Const::Bool(r == Rt::AllOrReject), Ty::Bool);
+                    let reject = Operand::Const(Const::Bool(r == Job::AllOrReject), Ty::Bool);
                     let c = hooks::sched_all(
                         self,
                         ty::USize::arg(futs),
@@ -475,14 +474,14 @@ impl FnLower<'_, '_> {
                     Some(c.emit(self).op())
                 }
                 // `Promise.race` and `Promise.any` over an array (sched_race.velt `schedRace`),
-                // with the result's drop when lowering gave one (`Rt::Race`'s has none).
-                (Rt::Race | Rt::RaceOk, [futs, n, size, rest @ ..]) => {
+                // with the result's drop when lowering gave one (`Job::Race`'s has none).
+                (Job::Race | Job::RaceOk, [futs, n, size, rest @ ..]) => {
                     let rdrop = match rest {
                         [d] => self.as_usize(d.clone()),
                         _ => self.as_usize(cint(0, Ty::Ptr)),
                     };
                     let futs = self.as_usize(futs.clone());
-                    let first_ok = Operand::Const(Const::Bool(r == Rt::RaceOk), Ty::Bool);
+                    let first_ok = Operand::Const(Const::Bool(r == Job::RaceOk), Ty::Bool);
                     let c = hooks::sched_race(
                         self,
                         ty::USize::arg(futs),
@@ -494,7 +493,7 @@ impl FnLower<'_, '_> {
                     Some(c.emit(self).op())
                 }
                 // A JS host's turns and host promises on the executor in Velt (sched_host.velt).
-                (Rt::HostMain, [poll, state, size, _align, finish]) => {
+                (Job::HostMain, [poll, state, size, _align, finish]) => {
                     let [poll, state, finish] =
                         [poll, state, finish].map(|o| self.as_usize(o.clone()));
                     let stay = cint(i128::from(self.cx.boxing.fn_props), Ty::U64);
@@ -509,18 +508,18 @@ impl FnLower<'_, '_> {
                     .emit(self);
                     None
                 }
-                (Rt::HostPromise, [id]) => Some(
+                (Job::HostPromise, [id]) => Some(
                     hooks::sched_host_promise(self, ty::U32::arg(id.clone()))
                         .emit(self)
                         .op(),
                 ),
-                (Rt::AwaitReady, [ticket, cx]) => {
+                (Job::AwaitReady, [ticket, cx]) => {
                     let (ticket, cx) = (ticket.clone(), self.as_usize(cx.clone()));
                     let c =
                         hooks::sched_await_ready(self, ty::U64::arg(ticket), ty::USize::arg(cx));
                     Some(c.emit(self).op())
                 }
-                _ => super::ice("a runtime call of the executor with other arguments"),
+                _ => super::ice("an executor job with other arguments"),
             },
         };
         if let (Some(v), Some(d)) = (v, dest) {
@@ -610,15 +609,15 @@ impl FnLower<'_, '_> {
 
 /// The job of await_order.rs `OBSERVERS` that `r` is, when it can make a task's await word
 /// non-0.
-fn observer_of(r: Rt) -> Option<&'static str> {
+fn observer_of(r: Job) -> Option<&'static str> {
     use super::async_fn::await_order as order;
     Some(match r {
-        Rt::FutStart => order::START,
-        Rt::FutStartRejecting => order::START_REJECTING,
-        Rt::FutDetach => order::DETACH,
-        Rt::Race => order::RACE,
-        Rt::RaceOk => order::RACE_OK,
-        Rt::AllOrReject => order::ALL_OR_REJECT,
+        Job::FutStart => order::START,
+        Job::FutStartRejecting => order::START_REJECTING,
+        Job::FutDetach => order::DETACH,
+        Job::Race => order::RACE,
+        Job::RaceOk => order::RACE_OK,
+        Job::AllOrReject => order::ALL_OR_REJECT,
         _ => return None,
     })
 }

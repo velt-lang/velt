@@ -395,7 +395,7 @@ pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Pro
 /// declares with default visibility, where it declares an imported function `hidden` (one
 /// executable): a shared library of the objects (`velt dev`'s, `prebuilt_jit.rs`) leaves the
 /// symbol to the loader, which finds `velt`'s forward to the running program (src/dev/
-/// calls_out.rs). A program's link resolves it to the program's exported definition as before.
+/// host.c). A program's link resolves it to the program's exported definition as before.
 pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String>, String> {
     let mut calls = vec![];
     for h in prebuilt::calls_out() {

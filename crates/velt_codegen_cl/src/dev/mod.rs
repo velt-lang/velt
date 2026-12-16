@@ -116,8 +116,8 @@ fn leaked(value: u64) -> &'static std::sync::atomic::AtomicU64 {
 /// The host's word at `address` (a static atomic of the host's, in the symbol table
 /// [`DevSession::new`] takes), set to `value`.
 fn hosted(address: usize, value: u64) -> &'static std::sync::atomic::AtomicU64 {
-    // SAFETY: the host's symbol table names a process static's word by the address of an
-    // `AtomicU64` of the host's (veltc `dev/process_statics.rs`), which lives for the process.
+    // SAFETY: the host's symbol table names a process static's word by the address of a
+    // word of the host's (veltc `dev/host.c`, a `uint64_t`), which lives for the process.
     let word = unsafe { &*(address as *const std::sync::atomic::AtomicU64) };
     word.store(value, std::sync::atomic::Ordering::Relaxed);
     word

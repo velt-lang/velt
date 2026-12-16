@@ -307,6 +307,8 @@ mod top_level_await;
 pub(super) mod trial_memo;
 mod truthiness;
 mod truthiness_errors;
+mod tuple_rest_lit;
+mod tuple_rest_reads;
 mod tuple_text;
 mod type_tests;
 mod typeof_member;

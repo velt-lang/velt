@@ -600,6 +600,11 @@ impl FnCx<'_, '_> {
             }
             return self.error_expr(span);
         }
+        let what = format!("the method `{}`", prop.name);
+        if self.refuse_tuple_rest(recv.ty, &what, prop.span) {
+            self.check_args_loose(args);
+            return self.error_expr(span);
+        }
         let tn = self.cx.display(recv.ty);
         let mut d = Diagnostic::error(
             format!("no method named `{}` found for type `{tn}`", prop.name),

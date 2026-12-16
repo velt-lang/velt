@@ -1592,6 +1592,7 @@ dependencies = [
 name = "veltc"
 version = "0.6.0"
 dependencies = [
+ "cc",
  "flate2",
  "libc",
  "libmimalloc-sys",
