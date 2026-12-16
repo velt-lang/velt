@@ -133,14 +133,36 @@ impl FnCx<'_, '_> {
     /// Facts of a predicate `v is target` on local `l` (of type `u`, with members `parts`)
     /// where `target` is an object type that is no member of `u` (module docs): when `true`,
     /// the local holds only the members that have every required member of `target`, when
-    /// `false` the members `target` doesn't cover (`predicate_covers`). `None` (no narrowing)
-    /// when neither rules a member out, or when a
-    /// member's properties are not known: an interface value or a class instance (a subclass
-    /// may implement `target`).
+    /// `false` the members `target` doesn't cover (`predicate_covers`). A nullable local holds
+    /// no `null` or `undefined` when `true` (`target` holds neither), also where no member is
+    /// ruled out or a member's properties are not known. `None` (no narrowing) when nothing
+    /// is ruled out.
     pub(super) fn unrelated_predicate_facts(
         &mut self,
         l: LocalId,
         nullable: bool,
+        u: TyId,
+        target: TyId,
+        parts: &[TyId],
+    ) -> Option<(Vec<Fact>, Vec<Fact>)> {
+        let facts = self.unrelated_member_facts(l, u, target, parts);
+        let no_null = nullable
+            && self.cx.ty.opt_payload(target).is_none()
+            && self.cx.dynamic(target).is_none();
+        if !no_null {
+            return facts;
+        }
+        let (mut t, f) = facts.unwrap_or_default();
+        t.push(Fact::NonNull(l));
+        Some((t, f))
+    }
+
+    /// The member facts of [`Self::unrelated_predicate_facts`]: `None` when neither branch
+    /// rules a member out, or when a member's properties are not known: an interface value or
+    /// a class instance (a subclass may implement `target`).
+    fn unrelated_member_facts(
+        &mut self,
+        l: LocalId,
         u: TyId,
         target: TyId,
         parts: &[TyId],
@@ -168,9 +190,6 @@ impl FnCx<'_, '_> {
         let mut t = vec![];
         if kept.len() < parts.len() {
             t.push(Fact::Members(l, kept));
-            if nullable {
-                t.push(Fact::NonNull(l));
-            }
         }
         let mut f = vec![];
         if others.len() < parts.len() {
