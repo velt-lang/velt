@@ -209,6 +209,12 @@ impl Ctx<'_> {
         let [from, to] = args[..] else {
             return self.ty.error;
         };
+        // A value of a generic body converted to a dynamic type (`never_call`): at this
+        // instantiation it must not hold a function with properties seen as one whose call
+        // can't be made, whose box couldn't call it.
+        if self.dynamic(to).is_some() {
+            return self.never_call_dynamic_instance(from, to, span);
+        }
         let (a, b) = (self.canon(from), self.canon(to));
         // A brand is its primitive once brands are erased (`Brand<T>` as `T` at `T = string`).
         let unbranded = |cx: &Self, t: TyId| cx.brand_base(t).unwrap_or(t);

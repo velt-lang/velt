@@ -637,8 +637,13 @@ impl FnLower<'_, '_> {
         if !self.callable_retyped(from, to) {
             return false;
         }
+        // Counted boxes, whatever else the program does with either type: a box is the
+        // object's identity, which `===` compares (an identity fact boxes a type that is only
+        // copied, `note_identity`).
         self.cx.note_share(from);
         self.cx.note_share(to);
+        self.cx.note_identity(from);
+        self.cx.note_identity(to);
         !(self.cx.boxed(from) && self.cx.boxed(to))
     }
 
@@ -659,14 +664,33 @@ impl FnLower<'_, '_> {
             return false;
         };
         let call = |d: &hir::AdtDef| d.fields.first().is_some_and(|f| f.name == "#call");
-        call(da)
+        let same_names = call(da)
             && call(db)
             && da.fields.len() == db.fields.len()
             && da
                 .fields
                 .iter()
                 .zip(&db.fields)
-                .all(|(f, g)| f.name == g.name)
+                .all(|(f, g)| f.name == g.name);
+        // Only a view: the target's call takes only `never` (sema's `never_call`).
+        same_names && self.call_takes_only_never(to)
+    }
+
+    /// Does callable object type `t`'s call (its first field, a function type) take only
+    /// `never`?
+    fn call_takes_only_never(&mut self, t: TyId) -> bool {
+        let Some(&f) = self.cx.adt_field_tys(t).first() else {
+            return false;
+        };
+        match self.cx.kind(f).clone() {
+            hir::TyKind::FnPtr { params, .. } => {
+                !params.is_empty()
+                    && params
+                        .iter()
+                        .all(|&p| matches!(self.cx.kind(p), hir::TyKind::Never))
+            }
+            _ => false,
+        }
     }
 
     /// Is the `Upcast` of a `from` to a `to` a copy of some of `from`'s fields (both object

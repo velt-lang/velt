@@ -14,7 +14,8 @@
 
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::{self, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, TyId, TyKind, TyOp};
+use velt_common::Span;
 
 impl Ctx<'_> {
     /// Is `t` a callable object type whose call signature takes only `never` (a call through it
@@ -65,11 +66,34 @@ impl Ctx<'_> {
             })
     }
 
+    /// The requirement a generic body's conversion of a `from` to dynamic type `to` makes
+    /// (`FnCx::never_call_requirement`), at one instantiation: `to`, or `Error` (reported at
+    /// `span`) when `from` holds a type whose call can't be made.
+    pub(crate) fn never_call_dynamic_instance(&mut self, from: TyId, to: TyId, span: Span) -> TyId {
+        if !self.holds_never_call(from) {
+            return to;
+        }
+        let shown = self.display(from);
+        self.error(
+            velt_common::Diagnostic::error(
+                format!("this generic function converts a `{shown}` to a dynamic type at this instantiation, and it holds a function with properties whose call can't be made: not supported yet"),
+                span,
+            )
+            .with_note("the function is seen through a type that can't call it, and a dynamic value would be called through that type: pass the original function, or convert it to `unknown` before the call (#4885)"),
+        );
+        self.ty.error
+    }
+
     /// Does a value of `t` hold a value of a callable object type whose call can't be made: `t`
     /// itself, or one in its options, unions, tuples, arrays, maps and object fields? The walk is
     /// bounded (a type that grows as it recurses, `lang_expansive_types`, would never end).
     fn holds_never_call(&mut self, t: TyId) -> bool {
-        self.holds_never_call_in(t, 0, &mut rustc_hash::FxHashSet::default())
+        if let Some(&h) = self.never_call_memo.get(&t) {
+            return h;
+        }
+        let h = self.holds_never_call_in(t, 0, &mut rustc_hash::FxHashSet::default());
+        self.never_call_memo.insert(t, h);
+        h
     }
 
     fn holds_never_call_in(
@@ -88,9 +112,14 @@ impl Ctx<'_> {
             TyKind::Option(x, _) | TyKind::Array(x) => vec![x],
             TyKind::Tuple(xs) => xs,
             TyKind::Map(k, v) => vec![k, v],
-            TyKind::Adt(..) => match self.union_members(t) {
+            TyKind::Adt(d, _) => match self.union_members(t) {
                 Some(ms) => ms,
-                None => self.public_fields(t).into_iter().map(|f| f.ty).collect(),
+                // A struct, class or object type's fields (an enum's payloads aren't looked at:
+                // an enum holds no such value but through a union, above).
+                None if self.adt(d).is_some() => {
+                    self.public_fields(t).into_iter().map(|f| f.ty).collect()
+                }
+                None => vec![],
             },
             _ => vec![],
         };
@@ -113,6 +142,25 @@ impl FnCx<'_, '_> {
         }
         let span = h.span;
         Ok(self.mk(H::Upcast(Box::new(h)), exp, span))
+    }
+
+    /// A value of type `from`, which mentions the body's type parameters, converted to dynamic
+    /// type `to` at `span`: the requirement `TyOp::Convert` over `[from, to]`, which
+    /// `type_level::instances` reduces at every instantiation (`Ctx::reduce_convert`), so a
+    /// view whose call can't be made reaching it is refused there.
+    pub(super) fn never_call_requirement(&mut self, from: TyId, to: TyId, span: Span) {
+        let site = self.cx.type_level.converts.len() as u32;
+        let op = self
+            .cx
+            .ty
+            .intern(TyKind::Op(TyOp::Convert(site), vec![from, to]));
+        self.cx.type_level.op_sites.entry(op).or_insert(span);
+        self.cx
+            .type_level
+            .op_modules
+            .entry(op)
+            .or_insert(self.module);
+        self.cx.type_level.converts.insert((from, to, span), op);
     }
 
     /// `h` converted to a dynamic type when its type holds a callable object type whose call
