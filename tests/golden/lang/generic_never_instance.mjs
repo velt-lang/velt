@@ -64,3 +64,12 @@ function call(x) {
 }
 console.log(call(undefined));
 console.log(call(new Base()));
+
+class Sub extends Base {
+  get() {
+    return 10;
+  }
+}
+console.log(call(new Sub()));
+const asBase = new Sub();
+console.log(call(asBase));

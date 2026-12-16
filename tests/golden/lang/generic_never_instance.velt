@@ -71,3 +71,12 @@ function call<T extends Base>(x: T | undefined): number {
 }
 console.log(call<never>(undefined));
 console.log(call(new Base()));
+// A subclass overriding the bound's method: the call goes through the method's slot.
+class Sub extends Base {
+  override get(): number {
+    return 10;
+  }
+}
+console.log(call(new Sub()));
+const asBase: Base = new Sub();
+console.log(call(asBase));
