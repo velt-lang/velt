@@ -4,7 +4,8 @@
 //! - where a read-only array is expected, an existing tuple is a view of that tuple (velt_vir
 //!   lower/array_view.rs), so a later write to the tuple shows through the array, as in Node,
 //!   and nothing writes through the view. A call's result is viewed too: whether its callee
-//!   returns a new tuple or one it keeps makes no difference to a view. A literal is rebuilt;
+//!   returns a new tuple or one it keeps makes no difference to a view. A literal is rebuilt.
+//!   A tuple whose elements a view could read as another type is refused (`unread_elements`);
 //! - where a mutable array is expected, a fresh tuple (a literal, or the result of a function
 //!   that returns new ones, `crate::fresh_returns`) is rebuilt as an array, which nothing else
 //!   holds. An existing one is refused: a `push` through the array would have to lengthen the
@@ -93,25 +94,38 @@ impl FnCx<'_, '_> {
 
     /// Why the tuple type `from` has no view as the array type `to`: an element, also of a
     /// tuple inside it, whose value can't be read out of an `any` as its type yet (an enum, a
-    /// type with a number literal in it). `None` when it has one.
+    /// number or boolean literal), or can be read as two members of the union it becomes
+    /// ([`Self::taken_twice`]). `None` when it has one.
     fn unread_elements(&mut self, from: TyId, to: TyId) -> Option<&'static str> {
         let (TyKind::Tuple(xs), &TyKind::Array(u)) =
             (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to))
         else {
             return None;
         };
-        let core = self.cx.ty.core(u).unwrap_or(u);
-        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
-        let number = members.into_iter().any(|m| {
-            let value = self.cx.lit_value(m);
+        let members = self.members_or_self(u);
+        let parts: Vec<TyId> = (xs.iter()).flat_map(|&x| self.members_or_self(x)).collect();
+        let number = |cx: &Ctx, t: TyId| {
+            let value = cx.lit_value(t);
             matches!(value, Some(LitValue::Int(..) | LitValue::Float(..)))
-        });
-        if number {
+        };
+        // The `any` of a number literal has the literal's number type, which `number` alone
+        // takes, and a union with `number` in it does not.
+        if members.iter().any(|&m| number(self.cx, m))
+            || (members.len() > 1 && parts.iter().any(|&p| number(self.cx, p)))
+        {
             return Some("with elements of a number literal type");
+        }
+        let boolean = |&m: &TyId| matches!(self.cx.lit_value(m), Some(LitValue::Bool(_)));
+        if members.iter().any(boolean) {
+            return Some("with elements of a boolean literal type");
         }
         if self.cx.enum_in(u) || xs.iter().any(|&x| self.cx.enum_in(x)) {
             return Some("with elements of an enum type");
         }
+        if parts.iter().any(|&p| self.taken_twice(p, &members)) {
+            return Some("with elements that fit two members of the union");
+        }
+        let core = self.cx.ty.core(u).unwrap_or(u);
         // Inside a union (`readonly (readonly Level[] | string)[]`) too, where the tuple is not
         // a member itself.
         let arrays = self.readonly_members(core);
@@ -120,6 +134,34 @@ impl FnCx<'_, '_> {
             .filter(|x| !members.contains(x))
             .flat_map(|x| arrays.iter().map(move |&a| (x, a)))
             .find_map(|(x, a)| self.unread_elements(x, a))
+    }
+
+    /// May a value of type `x` be one of two of the union's `members`: a class and its base
+    /// class, a class and an interface it or a subclass implements, or a string literal and
+    /// `string`? A view tests the value, not its type in the tuple: an element of type `B` may
+    /// become the member `A` (`v[i] as B` fails), and one of type `A` that holds a `B` the
+    /// member `B`, whichever comes first.
+    fn taken_twice(&mut self, x: TyId, members: &[TyId]) -> bool {
+        let iface = match *self.cx.ty.kind(x) {
+            TyKind::Dyn(iface, _) => Some(iface),
+            TyKind::Adt(..) | TyKind::Literal(LitValue::Str(_)) => None,
+            _ => return false,
+        };
+        let taking = members.iter().filter(|&&m| {
+            self.converts_to(x, m)
+                || self.converts_to(m, x)
+                || iface.is_some_and(|i| {
+                    let subclasses = self.class_subclasses(m).unwrap_or_default();
+                    subclasses.into_iter().any(|s| self.implements(s, i))
+                })
+        });
+        taking.count() > 1
+    }
+
+    /// The members of the union `t` (or of its payload), or the type itself.
+    fn members_or_self(&mut self, t: TyId) -> Vec<TyId> {
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        self.cx.union_members(core).unwrap_or_else(|| vec![core])
     }
 
     /// The read-only array types among `t`'s members (`t` itself when it is no union).

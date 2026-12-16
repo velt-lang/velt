@@ -1,0 +1,90 @@
+// A tuple that has no view as a read-only array yet (#4885, TypeScript accepts each): a number
+// or boolean literal can't be read, and a class, an interface or a string literal next to a type
+// that takes its values too could be read as another member of the union than the tuple's.
+// lang/tuple_to_array_copies.velt copies them.
+class Shape {
+  name = "shape";
+}
+
+class Circle extends Shape {
+  r = 2;
+}
+
+class Ring extends Circle {
+  inner = 1;
+}
+
+interface Named {
+  title(): string;
+}
+
+class Dog implements Named {
+  age = 3;
+  title(): string {
+    return "rex";
+  }
+}
+
+class Tagged extends Circle implements Named {
+  title(): string {
+    return "tag";
+  }
+}
+
+function first<T>(xs: readonly T[]): T {
+  return xs[0];
+}
+
+// A number literal of the tuple's where a union is read.
+const size: [number, 2 | string] = [1, 2];
+const a1: readonly (number | string)[] = size;
+const only: [2, string] = [2, "px"];
+const a2: readonly (number | string)[] = only;
+const gap: [1 | null, string] = [1, "em"];
+const a3: readonly (number | string | null)[] = gap;
+first(size);
+const inside: [[number, 2 | string], [string, number]] = [
+  [1, 2],
+  ["s", 3],
+];
+const a4: readonly (readonly (number | string)[])[] = inside;
+
+// Boolean literals.
+const flag: [true, string] = [true, "on"];
+const b1: readonly (true | string)[] = flag;
+const both: [true, false] = [true, false];
+const b2: readonly (true | false)[] = both;
+const perhaps: [true | null, number] = [true, 4];
+const b3: readonly (true | number | null)[] = perhaps;
+first(flag);
+
+// A string literal and `string`.
+const word: ["a" | "b", string | null] = ["a", "c"];
+const s1: readonly ("a" | "b" | string | null)[] = word;
+
+// A class or an interface and one that it takes, in either order.
+const pair: [Shape, Circle] = [new Shape(), new Circle()];
+const c1: readonly (Shape | Circle)[] = pair;
+const turned: [Circle, Shape] = [new Circle(), new Shape()];
+const c2: readonly (Shape | Circle)[] = turned;
+const three: [Ring, Shape] = [new Ring(), new Shape()];
+const c3: readonly (Shape | Ring)[] = three;
+const named: [Named, Dog] = [new Dog(), new Dog()];
+const c4: readonly (Named | Dog)[] = named;
+const tagged: [Named, Shape] = [new Tagged(), new Shape()];
+const c8: readonly (Named | Shape)[] = tagged;
+const pets: [Named, string] = [new Dog(), "none"];
+const c9: readonly (Named | Dog | string)[] = pets;
+const held: [Shape, string] = [new Circle(), "none"];
+const c10: readonly (Shape | Circle | string)[] = held;
+const some: [Circle | null, Shape | string] = [new Circle(), "none"];
+const c5: readonly (Circle | Shape | string | null)[] = some;
+const rings: [Ring, Ring] = [new Ring(), new Ring()];
+const c6: readonly (Shape | Circle)[] = rings;
+first(pair);
+
+function make(): [Shape, Circle] {
+  return pair;
+}
+
+const c7: readonly (Shape | Circle)[] = make();
