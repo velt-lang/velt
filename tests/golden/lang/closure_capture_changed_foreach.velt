@@ -1,0 +1,16 @@
+// A `forEach` callback that changes the element it is given and reads the array the call runs
+// on: the callback shares the array (#379), so each push sees the length as JavaScript does.
+// errors/inferred_exclusive.velt refused this shape before.
+
+function main() {
+  const grid: i64[][] = [[1], [2, 3]];
+  grid.forEach((row) => {
+    row.push(grid.length as i64);
+  });
+  console.log(grid);
+  const rows: number[][] = [[], [], []];
+  rows.forEach((row, i) => {
+    row.push(i, rows.length, rows[0].length);
+  });
+  console.log(rows);
+}
