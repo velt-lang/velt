@@ -1,5 +1,4 @@
-// registry-conformance: names that must be refused, and a failed publish that must leave nothing
-// (crates/velt_registry/src/tests/access.rs).
+// registry-conformance: names that must be refused, and a failed publish that must leave nothing.
 
 import { contentChecksum, packArchive } from "registry-core";
 import { Case } from "../case";

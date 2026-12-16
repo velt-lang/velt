@@ -1,0 +1,88 @@
+// Packages from archives: a sibling that became a link out, an entry that is pinned to other contents,
+// and the directory to delete when a fetched file changed.
+
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { mkdirSync, readFileSync, renameSync, symlinkSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { addUrl, Format } from "../../src/install/add";
+import { rawDir } from "../../src/url/url_checkout";
+import { TarBuilder } from "../extract/_archives";
+import { fails, manifest, plainEnv } from "../registry/_packages";
+import { FileServer } from "../url/_files";
+import { PLAIN, World } from "./_world";
+
+const noFormat: Format = (path: string): void => {};
+
+/** An archive whose `vue` depends on `shared` beside it. */
+function mono(): u8[] {
+  const deps = `dependencies: { shared: { path: "../shared" } }`;
+  return new TarBuilder()
+    .file("repo/vue/package.velt", manifest("vue", "1.0.0", deps))
+    .file("repo/vue/src/lib.velt", "\n")
+    .file("repo/shared/package.velt", manifest("shared", "1.0.0"))
+    .file("repo/shared/src/lib.velt", "\n")
+    .gz();
+}
+
+const HASH: string = hexEncode(sha256(mono()));
+
+describe("a package from an archive", () => {
+  it("has no sibling through a link out of the archive", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    plainEnv();
+    const w = new World();
+    const s = await FileServer.start();
+    const url = s.put("/mono.tgz", { body: mono() });
+    w.depends(`vue: { url: "${url}", sha256: "${HASH}", strip: 1, path: "vue" }`);
+    await w.install();
+    const shared = join(rawDir(w.loc, HASH), "repo/shared");
+    const outside = join(w.root, "outside");
+    mkdirSync(outside);
+    renameSync(shared, join(outside, "shared"));
+    symlinkSync(join(outside, "shared"), shared);
+    expect(await w.error()).toContain(
+      "its dependency `shared` has a `path` that leads out of the archive",
+    );
+    s.close();
+  });
+
+  it("says to delete the whole archive's tree when a file changed", async () => {
+    plainEnv();
+    const w = new World();
+    const s = await FileServer.start();
+    const url = s.put("/mono.tgz", { body: mono() });
+    w.depends(`vue: { url: "${url}", sha256: "${HASH}", strip: 1, path: "vue" }`);
+    const installed = await w.install();
+    const raw = rawDir(w.loc, HASH);
+    // The part is checked, the raw tree is what its record vouches for.
+    expect(installed.trees.map((t) => t.dir).sort()).toEqual([
+      join(raw, "repo/shared"),
+      join(raw, "repo/vue"),
+    ]);
+    expect(installed.trees.map((t) => t.fetchedAt)).toEqual([raw, raw]);
+    s.close();
+  });
+});
+
+describe("velt add", () => {
+  it("doesn't replace an entry that is pinned to other contents", async () => {
+    plainEnv();
+    const w = new World();
+    const s = await FileServer.start();
+    const url = s.put("/mono.tgz", { body: mono() });
+    const other = "a".repeat(64);
+    w.depends(`vue: { url: "${url}", sha256: "${other}", strip: 1, path: "vue" }`);
+    const before = readFileSync(join(w.app, "package.velt"));
+    const said = await fails(() => addUrl(w.app, url, "vue", w.loc, PLAIN, noFormat));
+    expect(said).toContain("package.velt already has a dependency `vue`");
+    expect(said).toContain(`(sha256 ${other.slice(0, 12)}`);
+    expect(said).toContain(`with sha256 ${HASH}: remove that entry first`);
+    expect(readFileSync(join(w.app, "package.velt"))).toBe(before);
+    s.close();
+  });
+});

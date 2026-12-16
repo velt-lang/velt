@@ -1,0 +1,83 @@
+// vpm: which package or workspace a directory is in.
+
+import {
+  LEGACY_MANIFEST_FILE,
+  MANIFEST_FILE,
+  OLD_MANIFEST_FILE,
+  readWorkspaceFile,
+  WORKSPACE_FILE,
+  WorkspaceFile,
+} from "registry-core";
+import { readFileBytesSync } from "velt/fs";
+import { utf8Decode } from "velt/encoding";
+import { join } from "velt/path";
+import { isFile } from "../files/kind";
+import { absolute, parentOf, relative } from "../files/paths";
+import { ManifestRefused } from "../manifest/manifest_at";
+import { VpmError } from "../vpm_error";
+import { lists } from "./globs";
+
+/** The nearest directory at or above `start` that has one of `files`, or null. */
+function nearest(start: string, files: string[]): string | null {
+  let dir: string | null = absolute(start);
+  while (dir != null) {
+    const at = dir;
+    if (files.some((file: string): bool => isFile(join(at, file)))) {
+      return at;
+    }
+    dir = parentOf(at);
+  }
+  return null;
+}
+
+/**
+ * The root of the package around the directory `start`, or null. One with only a manifest of a former
+ * name counts, so that reading it says what to do.
+ */
+export function findPackageRoot(start: string): string | null {
+  return nearest(start, [MANIFEST_FILE, OLD_MANIFEST_FILE, LEGACY_MANIFEST_FILE]);
+}
+
+/** The root of the workspace around the directory `start`, or null. */
+export function findWorkspaceRoot(start: string): string | null {
+  return nearest(start, [WORKSPACE_FILE]);
+}
+
+/** A workspace file and its text. */
+export type WorkspaceText = { file: WorkspaceFile; text: string };
+
+/** The workspace file in `root`. */
+export function workspaceFileAt(root: string): WorkspaceText throws VpmError {
+  const path = join(root, WORKSPACE_FILE);
+  let bytes: u8[];
+  try {
+    bytes = readFileBytesSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot read ${path}: ${(e as Error).message}`);
+  }
+  let text = "";
+  try {
+    text = utf8Decode(bytes);
+  } catch (e) {
+    throw new VpmError(`${path}: the workspace file is not valid UTF-8`);
+  }
+  try {
+    return { file: readWorkspaceFile(text), text };
+  } catch (e) {
+    throw new ManifestRefused(path, (e as Error).message);
+  }
+}
+
+/**
+ * The file of the workspace that lists the package at `root` as a member (by its globs alone), or null
+ * for a package on its own.
+ */
+export function workspaceListing(root: string): WorkspaceFile | null throws VpmError {
+  const dir = absolute(root);
+  const workspace = findWorkspaceRoot(dir);
+  if (workspace == null) {
+    return null;
+  }
+  const { file } = workspaceFileAt(workspace);
+  return lists(file.members, relative(dir, workspace)) ? file : null;
+}

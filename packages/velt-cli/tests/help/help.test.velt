@@ -1,0 +1,108 @@
+// The text of `velt --help` and of each command's help, and the flags its option labels have.
+
+import { describe, expect, it } from "velt/test";
+import { flagsOf, labelFlags, labelTakesValue } from "../../src/help/command_help";
+import { COMMAND_NAMES, helpOf } from "../../src/help/commands";
+import { commandHelp, overview, wrap } from "../../src/help/render";
+import { templates } from "../../src/templates/templates";
+
+describe("a command's help", () => {
+  it("has its usage, its options with --help, and examples", () => {
+    for (const name of COMMAND_NAMES) {
+      const help = helpOf(name);
+      if (help == null) {
+        throw new Error(`no help for ${name}`);
+      }
+      expect(help.name).toBe(name);
+      expect(help.summary).not.toBe("");
+      expect(help.usage.length).toBeGreaterThan(0);
+      expect(help.usage.filter((u) => !u.startsWith(name))).toEqual([]);
+      expect(help.examples.length).toBeGreaterThan(0);
+      const text = commandHelp(help);
+      expect(text).toContain(`usage:\n  velt ${help.usage[0]}\n`);
+      expect(text).toContain("\noptions:\n");
+      expect(text).toContain("-h, --help");
+      expect(text).toContain(`\nexamples:\n  ${help.examples[0][0]}\n`);
+    }
+  });
+
+  it("is none for another word", () => {
+    expect(helpOf("biuld")).toBeNull();
+    expect(helpOf("")).toBeNull();
+  });
+
+  it("lists the templates for the commands that take one", () => {
+    for (const name of COMMAND_NAMES) {
+      const help = helpOf(name);
+      const text = help == null ? "" : commandHelp(help);
+      expect(text.includes("\ntemplates:\n")).toBe(name == "new" || name == "init");
+    }
+  });
+});
+
+describe("velt --help", () => {
+  it("lists every command and template, and the environment", () => {
+    const text = overview();
+    for (const name of COMMAND_NAMES) {
+      expect(text).toContain(helpOf(name)?.summary ?? "no help");
+    }
+    for (const template of templates()) {
+      expect(text).toContain(template.description);
+    }
+    expect(text).toContain("NO_COLOR");
+  });
+});
+
+describe("an option's label", () => {
+  it("has the option's flags", () => {
+    expect(labelFlags("-o, --output <path>")).toEqual(["-o", "--output"]);
+    expect(labelFlags("--release")).toEqual(["--release"]);
+    expect(labelFlags("--affected [<base>]")).toEqual(["--affected"]);
+    expect(labelFlags("--fix[=safe|review]")).toEqual(["--fix"]);
+    const build = helpOf("build");
+    const flags = build == null ? [] : flagsOf(build);
+    for (const flag of [
+      "-o",
+      "--output",
+      "--release",
+      "-g",
+      "--host",
+      "--emit",
+      "-v",
+      "--verbose",
+      "--help",
+    ]) {
+      expect(flags).toContain(flag);
+    }
+    expect(flags).not.toContain("<path>");
+  });
+
+  it("says whether the option needs a value", () => {
+    expect(labelTakesValue("-o, --output <path>")).toBe(true);
+    expect(labelTakesValue("--report numbers")).toBe(true);
+    expect(labelTakesValue("--release")).toBe(false);
+    expect(labelTakesValue("-v, --verbose")).toBe(false);
+    expect(labelTakesValue("--affected [<base>]")).toBe(false);
+  });
+});
+
+describe("a long text", () => {
+  it("is broken between words, before the width", () => {
+    expect(wrap("aa bb cc", 5)).toBe("aa bb\ncc");
+    expect(wrap("aa bb cc", 4)).toBe("aa\nbb\ncc");
+    expect(wrap("aa bb cc", 8)).toBe("aa bb cc");
+    // A word longer than the width has a line of its own.
+    expect(wrap("a toolong b", 4)).toBe("a\ntoolong\nb");
+  });
+
+  it("is at most 96 columns wide in a command's help", () => {
+    for (const name of COMMAND_NAMES) {
+      const help = helpOf(name);
+      const about = help?.about ?? "";
+      const text = help == null ? "" : commandHelp(help);
+      const start = wrap(about, 96);
+      expect(text).toContain(start);
+      expect(start.split("\n").filter((l) => l.length > 96 && l.includes(" "))).toEqual([]);
+    }
+  });
+});

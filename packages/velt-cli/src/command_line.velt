@@ -1,0 +1,196 @@
+// velt-cli (internal): which command a command line asks for, and how it ends.
+
+import { parseServer } from "./args/server_address";
+import { UsageError } from "./args/usage_error";
+import { forCompiler } from "./compile/for_compiler";
+import { runCompilerCommand } from "./compile/pass_on";
+import { createPackage, initPackage, parseInit, parseNew } from "./create/create";
+import { completionScript } from "./help/completions";
+import { commandHelp, overview } from "./help/render";
+import { COMMAND_NAMES, helpOf } from "./help/commands";
+import { addCommand, installCommand, parseAdd, parseInstall } from "./package/install_command";
+import { currentDirectory } from "./package/current";
+import { locatedMistake } from "./package/refused_manifest";
+import { parsePublish, publishCommand } from "./package/publish_command";
+import { loginCommand, logoutCommand, parseLogin } from "./registry/login_command";
+import { ownerCommand, parseOwner, parseYank, yankCommand } from "./registry/package_commands";
+import { parseRegistry, registryCommand } from "./registry/registry_command";
+import { parseSearch, searchCommand } from "./registry/search_command";
+import { error, line } from "./terminal/style";
+import { parseTarget } from "./target_packs/target_args";
+import { targetCommand } from "./target_packs/target_command";
+import { AlreadySaid } from "./toolchain/already_said";
+import { ownPath } from "./toolchain/own_path";
+import { cleanPackage, parseClean } from "./tools/clean_command";
+import { doctorCommand } from "./tools/doctor_command";
+import { PLAYGROUND_PORT, playgroundCommand } from "./tools/playground_command";
+import { closest } from "./args/suggest";
+import { none } from "./args/arg_reader";
+import { wantsHelp } from "./args/wants_help";
+import { ManifestRefused } from "vpm";
+
+/** Runs `velt <args>` and gives the exit code: 0, 1 for a failure, 2 for a command line it can't read. */
+export async function runCommandLine(args: string[]): Promise<i32> {
+  if (args.length == 0) {
+    console.log(overview());
+    return 0;
+  }
+  const name = args[0];
+  const rest = args.slice(1);
+  const help = helpOf(name);
+  if (help != null && wantsHelp(name, rest)) {
+    console.log(commandHelp(help));
+    return 0;
+  }
+  try {
+    return await run(name, rest);
+  } catch (e) {
+    if (e instanceof AlreadySaid) {
+      return 1;
+    }
+    const located: string | null = e instanceof ManifestRefused ? locatedMistake(e) : null;
+    if (located != null) {
+      line(located);
+      return 1;
+    }
+    if (!(e instanceof UsageError)) {
+      error((e as Error).message);
+      return 1;
+    }
+    const more = help == null ? "" : `\n\nFor more information, try \`velt ${name} --help\`.`;
+    error(`${e.message}${more}`);
+    return 2;
+  }
+}
+
+async function run(name: string, args: string[]): Promise<i32> {
+  switch (name) {
+    case "build":
+    case "run":
+    case "check":
+    case "dev":
+    case "test":
+    case "fmt":
+    case "doc":
+    case "lsp":
+    case "manifest":
+    case "native":
+    case "cache":
+      return await runCompilerCommand(name, args);
+    case "--version":
+    case "-V":
+    case "version":
+      return await runCompilerCommand("--version", []);
+    case "new":
+      createPackage(parseNew(args), currentDirectory());
+      return 0;
+    case "init":
+      initPackage(parseInit(args), currentDirectory());
+      return 0;
+    case "add":
+      await addCommand(parseAdd(args));
+      return 0;
+    case "install":
+      await installCommand(parseInstall(args), false);
+      return 0;
+    case "update":
+      none("update", args);
+      await installCommand(false, true);
+      return 0;
+    case "publish":
+      await publishCommand(parsePublish(args));
+      return 0;
+    case "search":
+      await searchCommand(parseSearch(args));
+      return 0;
+    case "login":
+      await loginCommand(parseLogin("login", args));
+      return 0;
+    case "logout":
+      await logoutCommand(parseLogin("logout", args).url);
+      return 0;
+    case "yank":
+      await yankCommand(parseYank(args));
+      return 0;
+    case "owner":
+      await ownerCommand(parseOwner(args));
+      return 0;
+    case "registry":
+      await registryCommand(parseRegistry(args));
+      return 0;
+    case "target":
+      await targetCommand(parseTarget(args));
+      return 0;
+    case "playground":
+      await playgroundCommand(parseServer("playground", args, PLAYGROUND_PORT, false));
+      return 0;
+    case "doctor":
+      none("doctor", args);
+      return await doctorCommand();
+    case "clean":
+      if (parseClean(args)) {
+        // The build cache is the compiler's.
+        return await runCompilerCommand("clean", args);
+      }
+      cleanPackage();
+      return 0;
+    case "completions":
+      showCompletions(args);
+      return 0;
+    case "help":
+    case "--help":
+    case "-h":
+      showHelp(name == "help" ? args : []);
+      return 0;
+    case "for-compiler":
+      return await forCompiler(args);
+    case "toolchain":
+      error(
+        `\`velt toolchain\` is run by the velt launcher (<root>/bin/velt, which the installer puts on PATH); this velt (${ownPath()}) was started directly`,
+      );
+      return 1;
+    default:
+      throw unknownCommand(name);
+  }
+}
+
+function showCompletions(args: string[]): void throws UsageError {
+  if (args.length == 0) {
+    throw new UsageError(
+      "missing shell (e.g. `velt completions bash`; also zsh, fish, powershell)",
+    );
+  }
+  none("completions", args.slice(1));
+  process.stdout.write(completionScript(args[0]));
+}
+
+function showHelp(args: string[]): void throws UsageError {
+  if (args.length == 0) {
+    console.log(overview());
+    return;
+  }
+  none("help", args.slice(1));
+  const help = helpOf(args[0]);
+  if (help == null) {
+    throw unknownCommand(args[0]);
+  }
+  console.log(commandHelp(help));
+}
+
+function unknownCommand(name: string): UsageError {
+  if (name.startsWith("+")) {
+    return new UsageError(
+      `\`velt ${name} …\` picks a toolchain, which the velt launcher does (<root>/bin/velt, which the installer puts on PATH); this velt was started directly`,
+    );
+  }
+  const what = name.startsWith("-") ? "option" : "command";
+  const near = closest(name, COMMAND_NAMES);
+  const source = [".velt", ".ts", ".tsx"].some((end) => name.endsWith(end));
+  const help =
+    near != null
+      ? `; did you mean \`velt ${near}\`?`
+      : source ? ` (to run a file: \`velt run ${name}\`)` : "";
+  return new UsageError(
+    `unknown ${what} \`${name}\`${help}\n\nRun \`velt --help\` for the list of commands.`,
+  );
+}

@@ -1,0 +1,51 @@
+// Windows command lines: quoting an argument, and cutting off the first ones as they are written.
+
+import { describe, expect, it } from "velt/test";
+import { quoted, skipArguments } from "../../src/toolchain/command_line";
+
+function units(text: string): u16[] {
+  const out: u16[] = [];
+  for (let i: i64 = 0; i < (text.length as i64); i++) {
+    out.push(text.charCodeAt(i) as u16);
+  }
+  return out;
+}
+
+/** The command line `line` after its first `count` arguments. */
+function rest(line: string, count: usize): string {
+  return String.fromCharCode(...skipArguments(units(line), count).map((u: u16): i32 => u as i32));
+}
+
+describe("a Windows command line", () => {
+  it("is cut where the C runtime splits it", () => {
+    expect(rest("velt run a.vlt", 1)).toBe("run a.vlt");
+    expect(rest("velt  +0.3.0\t run", 2)).toBe("run");
+    expect(rest("\"C:\\Program Files\\velt.exe\" run \"a b\"", 1)).toBe("run \"a b\"");
+    expect(rest("velt \"+0.3.0\" run", 2)).toBe("run");
+    expect(rest("velt", 1)).toBe("");
+    expect(rest("velt +x", 2)).toBe("");
+    // A backslash before the quote that ends the program's name is part of the name.
+    expect(rest("\"C:\\a\\\" b", 1)).toBe("b");
+  });
+
+  it("is passed on as it is written", () => {
+    const own = "a\\\"b \"c d\\\\\" \"\" é\u{1f600} \"x\"\"y\"";
+    expect(rest(`velt ${own}`, 1)).toBe(own);
+    expect(rest(`velt a\\\"b\" c\" ${own}`, 2)).toBe(own);
+    expect(rest(`velt "x""y z" ${own}`, 2)).toBe(own);
+    expect(rest(`velt "x\\\\" ${own}`, 2)).toBe(own);
+  });
+
+  it("quotes only what needs it, so it is read back the same", () => {
+    expect(quoted("run")).toBe("run");
+    expect(quoted("C:\\a\\")).toBe("C:\\a\\");
+    expect(quoted("")).toBe("\"\"");
+    expect(quoted("a b")).toBe("\"a b\"");
+    expect(quoted("a b\\")).toBe("\"a b\\\\\"");
+    expect(quoted("say \"hi\"")).toBe("\"say \\\"hi\\\"\"");
+    expect(quoted("\\\"")).toBe("\"\\\\\\\"\"");
+    for (const arg of ["a b\\", "\\\\\" x", "\"", "a\tb", "\\ \\\\"]) {
+      expect(rest(`velt ${quoted(arg)} next`, 2)).toBe("next");
+    }
+  });
+});

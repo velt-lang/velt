@@ -63,7 +63,7 @@ priority = 50
 [[profile.default.overrides]]
 filter = """
 binary(wasm_goldens) | binary(reload) | binary(debugger) \
-| binary(docs) | binary(llvm_goldens) | binary(panic_locations) | binary(playground)\
+| binary(docs) | binary(llvm_goldens) | binary(panic_locations)\
 """
 test-group = "end-to-end"
 

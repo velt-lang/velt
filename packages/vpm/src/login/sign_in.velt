@@ -1,0 +1,200 @@
+// vpm: signing in to a registry through the browser (`velt login`), so nobody copies a token by hand:
+//
+//   GET  /api/v1/login               200 `{"browser": "<page>", "device": true}` when the registry has
+//                                    it; with any other answer a token is pasted
+//   POST /api/v1/login/token         `{"code", "verifier"}` → 200 `{"token", "user", "expires"}`, or
+//                                    400 `{"error": "invalid_grant"}`
+//   POST /api/v1/login/device        starts the device flow (RFC 8628's names)
+//   POST /api/v1/login/device/token  `{"device_code"}` → the token, or 400 `authorization_pending`,
+//                                    `slow_down`, `access_denied` or `expired_token`
+//
+// Nothing the registry or the browser sends reaches the terminal, except a user name, a date and a
+// device code that are `displaySafe`, and URLs that are `isOpenable`. The token is stored
+// (../registry/credentials.velt), never printed.
+
+import { isTlsOrLoopback, jsonField, jsonObject, jsonString, urlHost } from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { HttpLimits } from "../http/limits";
+import { HttpResponse } from "../http/request";
+import { ask } from "../registry/ask";
+import { checkTransport, withoutSlashes } from "../registry/credentials";
+import { VpmError } from "../vpm_error";
+
+/** What a registry's browser sign-in offers. */
+export type Discovery = {
+  /** The page to open: `https://`, or `http://` on this machine. */
+  browser: string;
+  /** Whether a browser on another machine can do it. */
+  device: bool;
+};
+
+/** A finished sign-in. */
+export class SignedIn {
+  // Private, so printing the object shows no token.
+  readonly #token: string;
+  readonly user: string;
+  /** The day the token stops working (`YYYY-MM-DD`). */
+  readonly expires: string;
+
+  constructor(token: string, user: string, expires: string) {
+    this.#token = token;
+    this.user = user;
+    this.expires = expires;
+  }
+
+  get token(): string {
+    return this.#token;
+  }
+}
+
+/** The terminal and the browser of a sign-in; a test plays both. */
+export interface SignInUi {
+  /** Opens `url` in a browser; whether one started. */
+  openUrl(url: string): bool;
+  /** Shows the user a line. */
+  say(line: string): void;
+  /** Waits `seconds` between two polls. */
+  wait(seconds: i64): Promise<void>;
+}
+
+/** An answer to a request for a token: the token, or the `error` word. */
+export type TokenAnswer = { kind: "token"; signedIn: SignedIn } | { kind: "error"; word: string };
+
+type DiscoveryJson = { browser: string; device?: bool };
+type TokenJson = { token: string; user: string; expires: string };
+type ErrorJson = { error: string };
+
+/** The answers are small JSON documents. */
+const SMALL: HttpLimits = { idle: 60_000, total: 60_000, maxBody: 64 * 1024 };
+const MAX_TOKEN: i64 = 4096;
+
+/** Whether `url` may be shown and given to a browser: over TLS or on this machine, plain text. */
+export function isOpenable(url: string): bool {
+  if (url.length > 2048 || !isTlsOrLoopback(url)) {
+    return false;
+  }
+  for (const c of url) {
+    if (c <= " " || c > "~" || "\"'<>\\`".includes(c)) {
+      return false;
+    }
+  }
+  try {
+    urlHost(url);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Whether text from a registry may be printed as it is: 1 to 64 ASCII letters, digits, `-`, `_` and `.`,
+ * so no escape sequences and nothing that reads like a message.
+ */
+export function displaySafe(text: string): bool {
+  for (const c of text) {
+    const letter = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+    if (!letter && !(c >= "0" && c <= "9") && !"-_.".includes(c)) {
+      return false;
+    }
+  }
+  return text != "" && text.length <= 64;
+}
+
+/** An `error` word for the terminal. */
+export function shownWord(word: string): string {
+  const safe = displaySafe(word.startsWith("HTTP ") ? word.slice(5) : word);
+  return safe ? word : "an unknown error";
+}
+
+/** The answer of the registry `api` to a sign-in request for `rest` below `/api/v1/login`. */
+export async function askLogin(
+  method: string,
+  api: string,
+  rest: string,
+  body: string = "",
+): Promise<HttpResponse> throws VpmError {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (body != "") {
+    headers["Content-Type"] = "application/json";
+  }
+  const url = `${withoutSlashes(api)}/api/v1/login${rest}`;
+  return await ask(method, url, { headers, body: utf8Encode(body), limits: SMALL });
+}
+
+/**
+ * The browser sign-in of the registry `api`, or null when it has none (`velt registry serve`): a token
+ * is pasted then. Throws when the registry can't be reached.
+ */
+export async function discover(api: string): Promise<Discovery | null> throws VpmError {
+  const response = await askLogin("GET", api, "");
+  if (response.status != 200) {
+    return null;
+  }
+  let found: DiscoveryJson;
+  try {
+    found = JSON.parse<DiscoveryJson>(response.text());
+  } catch (e) {
+    return null;
+  }
+  if (!isOpenable(found.browser) || found.browser.includes("#")) {
+    throw new VpmError(
+      `registry ${api} names a sign-in page that can't be opened (it must be an https:// URL without \`#\`); ask its administrator, or paste a token with \`velt login ${api} --token-stdin\``,
+    );
+  }
+  return { browser: found.browser, device: found.device ?? false };
+}
+
+/** Whether `token` can be stored and sent in a header. */
+function isToken(token: string): bool {
+  if (token == "" || token.length > MAX_TOKEN) {
+    return false;
+  }
+  for (const c of token) {
+    if (c <= " " || (c >= "\u{7f}" && c <= "\u{a0}") || c.trim() == "") {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Asks the registry `api` for a token at `rest` with the fields `fields`. The answer's text is never
+ * quoted, since it may hold a token.
+ */
+export async function askToken(
+  api: string,
+  rest: string,
+  fields: [string, string][],
+): Promise<TokenAnswer> throws VpmError {
+  checkTransport(api, "the sign-in");
+  const json = fields.map(([name, value]): string => jsonField(name, jsonString(value)));
+  const response = await askLogin("POST", api, rest, jsonObject(json, 0));
+  if (response.status != 200) {
+    let word = `HTTP ${response.status}`;
+    if (response.status == 400) {
+      try {
+        word = JSON.parse<ErrorJson>(response.text()).error;
+      } catch (e) {
+        // Not the protocol's answer: the status says as much as there is.
+      }
+    }
+    return { kind: "error", word };
+  }
+  let signedIn: TokenJson;
+  try {
+    signedIn = JSON.parse<TokenJson>(response.text());
+  } catch (e) {
+    throw new VpmError(`registry ${api} answered the sign-in with something other than a token`);
+  }
+  // Checked here too, so the message names the registry's answer and not a pasted token.
+  if (!isToken(signedIn.token)) {
+    throw new VpmError(
+      `registry ${api} answered the sign-in with a token that is empty, too long or contains spaces or control characters; nothing was stored`,
+    );
+  }
+  if (!displaySafe(signedIn.user) || !displaySafe(signedIn.expires)) {
+    throw new VpmError(`registry ${api} answered the sign-in with an invalid user name or date`);
+  }
+  const { token, user, expires } = signedIn;
+  return { kind: "token", signedIn: new SignedIn(token, user, expires) };
+}

@@ -72,11 +72,6 @@ impl Manifest {
         self.has_c_sources()
     }
 
-    /// The targets `velt publish` publishes a prebuilt library for.
-    pub fn bundle_targets(&self) -> &[String] {
-        &self.c_targets
-    }
-
     /// Whether the package has native code: C declarations (`native.c`). Such a package is
     /// installed only when the program allows it (`allowNative`).
     pub fn has_native_code(&self) -> bool {

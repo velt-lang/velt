@@ -1,0 +1,60 @@
+// registry-server (internal): where things are in a registry directory, besides its users and owners.
+//
+//   <name>/index.json                  every version, with its checksum and dependencies
+//   <name>/<version>/                  a version's files
+//   <name>/<version>.native/<target>/  a prebuilt library
+//   <name>/.readme/<hash>/README.md    a README, by its text's SHA-256
+//
+// All but the READMEs is what `velt publish` writes into a directory. A README that was replaced
+// stays, for a reader that has just read the index from before. No name in here can be a version,
+// nor the other way round, but for a pre-release called `….native` (`directoryTaken`).
+
+import { PackageIndex, sortedKeys } from "registry-core";
+import { join } from "velt/path";
+import { fromHost, isDirectory, normalize } from "vpm";
+
+/**
+ * The registry directory `given` in normal form, as the paths below it have it: `shownError` finds it
+ * in no message otherwise.
+ */
+export function registryRoot(given: string): string {
+  const root = normalize(fromHost(given));
+  return root == "" ? "." : root;
+}
+
+/** Where `version` (as semver writes it) of package `name` is. */
+export function versionDir(root: string, name: string, version: string): string {
+  return join(join(root, name), version);
+}
+
+/** Where the prebuilt library of `name` `version` for `target` is. */
+export function nativeDir(root: string, name: string, version: string, target: string): string {
+  return join(join(join(root, name), `${version}.native`), target);
+}
+
+/** The name of a README in its directory. */
+export const README_FILE: string = "README.md";
+
+/** The directory of the README of package `name` with the checksum `sum` (`sha256:<hex>`). */
+export function readmeDir(root: string, name: string, sum: string): string {
+  return join(join(join(root, name), ".readme"), sum.slice(sum.indexOf(":") + 1));
+}
+
+/**
+ * Whether the directory of the new `version` is there and holds what is published already: another
+ * version's files, where the file system takes `1.0.0-RC` and `1.0.0-rc` for one, or the libraries of
+ * `1.0.0-a` for a version `1.0.0-a.native`.
+ */
+export function directoryTaken(root: string, index: PackageIndex, version: string): bool {
+  if (!isDirectory(versionDir(root, index.name, version))) {
+    return false;
+  }
+  const wanted = version.toLowerCase();
+  for (const entry of index.versions) {
+    const own = entry.version.toLowerCase();
+    if (own == wanted || (sortedKeys(entry.native).length > 0 && `${own}.native` == wanted)) {
+      return true;
+    }
+  }
+  return false;
+}

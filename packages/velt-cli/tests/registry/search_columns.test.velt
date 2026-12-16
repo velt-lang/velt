@@ -1,0 +1,34 @@
+// The description on a line of `velt search`, cut to the columns that are left.
+
+import { describe, expect, it } from "velt/test";
+import { fit } from "../../src/registry/search_command";
+
+describe("a description", () => {
+  it("that fits is not cut", () => {
+    expect(fit("short", 40)).toBe("short");
+    expect(fit("exactly ten", 11)).toBe("exactly ten");
+  });
+
+  it("that doesn't ends in an ellipsis at the last column", () => {
+    expect(fit("a fairly long description", 12)).toBe("a fairly lo…");
+  });
+
+  it("takes two columns for a wide character", () => {
+    expect(fit("日本語のパッケージです", 11)).toBe("日本語のパ…");
+    // The sixth would need both columns, and the ellipsis one of them.
+    expect(fit("日本語のパッケージです", 12)).toBe("日本語のパ…");
+    expect(fit("日本語のパッケージです", 22)).toBe("日本語のパッケージです");
+    expect(fit("🎉🎉🎉🎉🎉🎉", 11)).toBe("🎉🎉🎉🎉🎉…");
+  });
+
+  it("is left out where there is hardly room", () => {
+    expect(fit("anything", 3)).toBe("");
+    expect(fit("anything", 9)).toBe("");
+    expect(fit("anything", -5)).toBe("");
+    expect(fit("anything", 10)).toBe("anything");
+  });
+
+  it("is never cut for a pipe", () => {
+    expect(fit("x".repeat(300), null)).toBe("x".repeat(300));
+  });
+});

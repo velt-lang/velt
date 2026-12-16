@@ -96,25 +96,29 @@ fn a_recent_lockfile_needs_no_second_build() {
     stays_quiet(&mut watcher);
 }
 
+/// A package of one source file, as `velt add` and `velt install` leave it.
+fn write_package(root: &Path, name: &str, source: &str, dependencies: &str) {
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let manifest = format!(
+        "export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\", dependencies: {{ {dependencies} }} }};\n"
+    );
+    std::fs::write(root.join(vpm::manifest::MANIFEST_FILE), manifest).unwrap();
+    std::fs::write(root.join(source), "export function run() {}\n").unwrap();
+}
+
 /// `velt add util` and right away `velt dev`: the package fetched into the cache moments
 /// before the first build was not saved during it, so no second build follows. An edit to a
 /// cached file after the first build still counts.
 #[test]
 fn a_package_fetched_just_before_needs_no_second_build() {
     let dir = tempfile::tempdir().unwrap();
-    let loc = vpm::Locations::under(&dir.path().join("home"));
-    let util = vpm::scaffold::new_package(dir.path(), "util", true).unwrap();
-    vpm::registry::publish_local(&util, &loc).unwrap();
-    let app = vpm::scaffold::new_package(dir.path(), "app", false).unwrap();
-    let spec = vpm::edit::DependencySpec {
-        version: Some("0.1.0".into()),
-        path: None,
-        ..Default::default()
-    };
     // `velt add util`: the manifest, the lockfile and the package in the cache.
-    vpm::edit::add_dependency(&app, "util", &spec).unwrap();
-    vpm::install(&app, &loc, vpm::InstallOptions::default()).unwrap();
-    let cached = loc.cache.join("util-0.1.0");
+    let cache = dir.path().join("home/cache");
+    let cached = cache.join("util-0.1.0");
+    write_package(&cached, "util", "src/lib.velt", "");
+    let app = dir.path().join("app");
+    write_package(&app, "app", "src/main.velt", "util: \"0.1.0\"");
+    std::fs::write(app.join(vpm::lockfile::LOCK_FILE), "{}\n").unwrap();
     let mut fetched = vec![];
     files_in(&cached, &mut fetched);
     assert!(!fetched.is_empty(), "nothing in {}", cached.display());
@@ -129,7 +133,7 @@ fn a_package_fetched_just_before_needs_no_second_build() {
             .chain(manifest_files(input));
         watcher.set(read, &snapshot);
     };
-    let mut watcher = first_watcher(Watcher::new(false), input, Some(&loc.cache));
+    let mut watcher = first_watcher(Watcher::new(false), input, Some(&cache));
     first_build(&mut watcher);
     stays_quiet(&mut watcher);
 
@@ -165,21 +169,16 @@ fn a_package_fetched_just_before_needs_no_second_build() {
 #[test]
 fn a_lockfile_the_install_writes_needs_no_second_build() {
     let dir = tempfile::tempdir().unwrap();
-    let loc = vpm::Locations::under(&dir.path().join("home"));
-    vpm::scaffold::new_package(dir.path(), "util", true).unwrap();
-    let app = vpm::scaffold::new_package(dir.path(), "app", false).unwrap();
-    let spec = vpm::edit::DependencySpec {
-        version: None,
-        path: Some("../util".into()),
-        ..Default::default()
-    };
-    vpm::edit::add_dependency(&app, "util", &spec).unwrap();
+    let app = dir.path().join("app");
+    write_package(&app, "app", "src/main.velt", "util: { path: \"../util\" }");
     let lock = app.join(vpm::lockfile::LOCK_FILE);
-    let _ = std::fs::remove_file(&lock);
     let main = app.join("src").join("main.velt");
     let input = Some(main.as_path());
+    // `velt install`, which writes a lockfile only when it would change.
     let install = || {
-        vpm::install(&app, &loc, vpm::InstallOptions::default()).unwrap();
+        if !lock.exists() {
+            std::fs::write(&lock, "{}\n").unwrap();
+        }
     };
     let first_build = |watcher: &mut Watcher, installs: bool| {
         let snapshot = watcher.snapshot();

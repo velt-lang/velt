@@ -1,0 +1,97 @@
+// A machine with a registry in a directory and the package `app`, for the installs' tests.
+
+import { IndexEntry } from "registry-core";
+import { join } from "velt/path";
+import { install } from "../../src/install/install";
+import { GraphPackage, Installed, InstallOptions } from "../../src/install/installed";
+import { Lockfile } from "../../src/lock/lockfile";
+import { Bundles, publish } from "../../src/registry/publish";
+import { Locations } from "../../src/registry/locations";
+import { tempDir } from "../extract/_archives";
+import { fails, makePackage, manifest, put } from "../registry/_packages";
+
+/** What `velt install` of toolchain 0.6.0 asks for, without native libraries. */
+export const PLAIN: InstallOptions = {
+  locked: false,
+  update: false,
+  target: null,
+  toolchain: "0.6.0",
+};
+export const LOCKED: InstallOptions = { ...PLAIN, locked: true };
+export const UPDATE: InstallOptions = { ...PLAIN, update: true };
+
+/** The package `name` of `installed`. */
+export function packageOf(installed: Installed, name: string): GraphPackage {
+  const found = installed.packages.find((p: GraphPackage): bool => p.name == name);
+  if (found == null) {
+    throw new Error(`no package ${name}`);
+  }
+  return found;
+}
+
+/** The lockfile in `root`, which must be there. */
+export function lockIn(root: string): Lockfile {
+  const lock = Lockfile.read(root);
+  if (lock == null) {
+    throw new Error(`no lockfile in ${root}`);
+  }
+  return lock;
+}
+
+export class World {
+  readonly root: string;
+  readonly loc: Locations;
+  readonly app: string;
+
+  constructor(root: string = tempDir()) {
+    this.root = root;
+    this.loc = new Locations(join(root, "home"));
+    this.app = join(root, "app");
+  }
+
+  /** Publishes `name` `version`, whose manifest has more `fields` and whose source is `source`. */
+  async publish(
+    name: string,
+    version: string,
+    fields: string = "",
+    source: string = "export function f(): i64 { return 1; }\n",
+    bundles: Bundles = new Map(),
+  ): Promise<IndexEntry, Error> {
+    const dir = join(this.root, `published/${name}-${version}`);
+    makePackage(name, version, fields, dir);
+    put(dir, "src/lib.velt", source);
+    put(dir, "native/db.c", "int db_open(void) { return 1; }\n");
+    return await publish(dir, this.loc, bundles);
+  }
+
+  /** A package `name` 0.1.0 beside the app, with more `fields`; its directory. */
+  local(name: string, fields: string = ""): string {
+    return makePackage(name, "0.1.0", fields, join(this.root, name));
+  }
+
+  /** The app depends on `deps`, with more `fields`. */
+  depends(deps: string, fields: string = ""): void {
+    put(
+      this.app,
+      "package.velt",
+      manifest("app", "0.1.0", `${fields === "" ? "" : `${fields}, `}dependencies: { ${deps} }`),
+    );
+  }
+
+  async install(options: InstallOptions = PLAIN): Promise<Installed, Error> {
+    return await install(this.app, this.loc, options);
+  }
+
+  async error(options: InstallOptions = PLAIN): Promise<string> {
+    return await fails(() => this.install(options));
+  }
+
+  get lock(): Lockfile {
+    return lockIn(this.app);
+  }
+
+  /** The locked version of `name`, or "". */
+  locked(name: string): string {
+    return this.lock.get(name)?.version ?? "";
+  }
+}

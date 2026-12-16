@@ -1,0 +1,332 @@
+// vpm: a registry server, asked over HTTP (`velt registry serve`, or the public one).
+//
+//   GET    /api/v1/<name>/index                       the package's `index.json`
+//   GET    /api/v1/<name>/<version>                   the version's archive
+//   PUT    /api/v1/<name>/<version>                   publish it (`X-Velt-Checksum: sha256:…`)
+//   GET    /api/v1/<name>/<version>/native/<target>   a prebuilt library
+//   PUT    /api/v1/<name>/<version>/native/<target>   add one (never replaces one)
+//   PUT    /api/v1/<name>/<version>/yank              yank; DELETE brings the version back
+//   PUT    /api/v1/<name>/<version>/readme            its README
+//   GET    /api/v1/<name>/owners                      one owner per line
+//   PUT    /api/v1/<name>/owners/<user>               add an owner; DELETE removes one
+//   …      /api/v1/scopes/<scope>/owners[/<user>]     the same for a scope
+//   GET    /api/v1/search?q=<text>                    the packages found, as JSON
+//   DELETE /api/v1/token                              revoke the token it is sent with
+//
+// Every write sends `Authorization: Bearer <token>` with the user's token for this registry, never
+// over plain http to another machine (credentials.velt). What is downloaded is checked by whoever
+// asked for it (../cache/fetch.velt), against the checksum the index or the lockfile has.
+
+import {
+  checkName,
+  checkUserName,
+  IndexEntry,
+  isValidScopePart,
+  PackageIndex,
+  SearchEntry,
+} from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { HttpLimits, DEFAULT_LIMITS } from "../http/limits";
+import { HttpResponse } from "../http/request";
+import { VpmError } from "../vpm_error";
+import { ask } from "./ask";
+import {
+  checkTransport,
+  credentialsPath,
+  TOKEN_VAR,
+  tokenFor,
+  withoutSlashes,
+} from "./credentials";
+import { parseIndex } from "./parse_index";
+import { Unreachable } from "./unreachable";
+
+/**
+ * What became of a token the registry was asked to revoke. `not-valid`: it was revoked before, expired,
+ * or never a token. `unsupported`: an older server, where the token still works.
+ */
+export type Revoked = "revoked" | "not-valid" | "unsupported";
+
+type HitJson = { name: string; version: string; description?: string; keywords?: string[] };
+type SearchJson = { packages: HitJson[] };
+
+// Package and user names go into URLs' paths: only valid ones are sent.
+function checkPackage(name: string): void throws VpmError {
+  const problem = checkName(name);
+  if (problem != null) {
+    throw new VpmError(problem);
+  }
+}
+
+function checkUser(name: string): void throws VpmError {
+  const problem = checkUserName(name);
+  if (problem != null) {
+    throw new VpmError(problem);
+  }
+}
+
+function checkScope(scope: string): void throws VpmError {
+  if (!isValidScopePart(scope)) {
+    throw new VpmError(
+      `invalid scope \`@${scope}\` (lowercase letters and digits with single \`-\` or \`_\` between words)`,
+    );
+  }
+}
+
+function lines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((l: string): string => l.trim())
+    .filter((l: string): bool => l != "");
+}
+
+/** What the registry at `url` answered instead of what it was asked for. */
+function failed(url: string, response: HttpResponse, doing: string = ""): VpmError {
+  return new VpmError(`registry ${url}: ${response.status}${doing}: ${response.text().trim()}`);
+}
+
+/** Throws unless `response` says the registry at `url` did what it was asked. */
+function accepted(url: string, response: HttpResponse): void throws VpmError {
+  if (response.status == 401) {
+    throw new VpmError(
+      `registry ${url} refused the request (${response.text().trim()}): sign in with \`velt login ${url}\` (or set $${TOKEN_VAR})`,
+    );
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw failed(url, response);
+  }
+}
+
+/** `text` as a value in a URL's query. */
+function encodeQuery(text: string): string throws VpmError {
+  try {
+    return encodeURIComponent(text);
+  } catch (e) {
+    throw new VpmError(`can't search for text that isn't Unicode: ${e.message}`);
+  }
+}
+
+/** The registry server at `url`. */
+export class RemoteRegistry {
+  /** Its URL as it was given, which messages name. */
+  readonly url: string;
+  readonly #base: string;
+  readonly #limits: HttpLimits;
+
+  constructor(url: string, limits: HttpLimits = DEFAULT_LIMITS) {
+    this.url = url;
+    this.#base = `${withoutSlashes(url)}/api/v1`;
+    this.#limits = limits;
+  }
+
+  /** The index of package `name`, or null when the registry doesn't know it. */
+  async index(name: string): Promise<PackageIndex | null> throws VpmError {
+    checkPackage(name);
+    const target = `${this.#base}/${name}/index`;
+    let response: HttpResponse;
+    try {
+      response = await ask("GET", target, { limits: this.#limits });
+    } catch (e) {
+      if (e instanceof Unreachable) {
+        throw new Unreachable(
+          `cannot reach the registry ${this.url} to read the index of \`${name}\`: ${e.message}`,
+        );
+      }
+      throw new VpmError(
+        `the registry ${this.url} sent an index for \`${name}\` that can't be read: ${e.message}`,
+      );
+    }
+    if (response.status == 404) {
+      return null;
+    }
+    if (response.status != 200) {
+      throw failed(this.url, response, ` for \`${name}\``);
+    }
+    const type = (response.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (type == "application/toml") {
+      throw new VpmError(
+        `registry ${this.url} answered with an \`index.toml\` for \`${name}\` (an older \`velt registry serve\`): upgrade the server, which now serves \`index.json\``,
+      );
+    }
+    return parseIndex(response.text(), name, `${this.url} (${name})`);
+  }
+
+  /** The archive of `name` `version`, not checked yet. */
+  async archive(name: string, version: string): Promise<u8[]> throws VpmError {
+    checkPackage(name);
+    const response = await this.#send("GET", `${name}/${version}`);
+    if (response.status != 200) {
+      throw failed(this.url, response, ` downloading \`${name}\` ${version}`);
+    }
+    return response.body;
+  }
+
+  /** The archive of the prebuilt library of `name` `version` for `target`, not checked yet. */
+  async nativeArchive(
+    name: string,
+    version: string,
+    target: string,
+  ): Promise<u8[]> throws VpmError {
+    checkPackage(name);
+    const response = await this.#send("GET", `${name}/${version}/native/${target}`);
+    if (response.status != 200) {
+      throw failed(
+        this.url,
+        response,
+        ` downloading the ${target} native library of \`${name}\` ${version}`,
+      );
+    }
+    return response.body;
+  }
+
+  /** Publishes `archive` as `name` `version`. */
+  async publish(
+    name: string,
+    version: string,
+    checksum: string,
+    archive: u8[],
+  ): Promise<void> throws VpmError {
+    checkPackage(name);
+    accepted(
+      this.url,
+      await this.#write("PUT", `${name}/${version}`, { "X-Velt-Checksum": checksum }, archive),
+    );
+  }
+
+  /** Adds the prebuilt library `archive` for `target` to the published `name` `version`. */
+  async publishNative(
+    name: string,
+    version: string,
+    target: string,
+    checksum: string,
+    archive: u8[],
+  ): Promise<void> throws VpmError {
+    checkPackage(name);
+    const path = `${name}/${version}/native/${target}`;
+    accepted(this.url, await this.#write("PUT", path, { "X-Velt-Checksum": checksum }, archive));
+  }
+
+  /**
+   * Sends `text` as the README of `name` `version`, which was just published; false when the registry
+   * takes none (an older server, or `velt registry serve`).
+   */
+  async publishReadme(name: string, version: string, text: string): Promise<bool> throws VpmError {
+    checkPackage(name);
+    const headers: Record<string, string> = { "Content-Type": "text/markdown; charset=utf-8" };
+    const path = `${name}/${version}/readme`;
+    const response = await this.#write("PUT", path, headers, utf8Encode(text));
+    if (response.status == 404 || response.status == 405) {
+      return false;
+    }
+    accepted(this.url, response);
+    return true;
+  }
+
+  /** Yanks `name` `version`, or brings it back. */
+  async yank(name: string, version: string, yanked: bool): Promise<void> throws VpmError {
+    checkPackage(name);
+    accepted(this.url, await this.#write(yanked ? "PUT" : "DELETE", `${name}/${version}/yank`));
+  }
+
+  /** The owners of `name`. */
+  async owners(name: string): Promise<string[]> throws VpmError {
+    checkPackage(name);
+    const response = await this.#send("GET", `${name}/owners`);
+    if (response.status == 404) {
+      throw new VpmError(`\`${name}\` is not in the registry ${this.url}`);
+    }
+    if (response.status != 200) {
+      throw failed(this.url, response);
+    }
+    return lines(response.text());
+  }
+
+  /** Makes `user` an owner of `name`, or no longer one. */
+  async setOwner(name: string, user: string, add: bool): Promise<void> throws VpmError {
+    checkPackage(name);
+    checkUser(user);
+    accepted(this.url, await this.#write(add ? "PUT" : "DELETE", `${name}/owners/${user}`));
+  }
+
+  /** The owners of the scope `scope` (without `@`). */
+  async scopeOwners(scope: string): Promise<string[]> throws VpmError {
+    checkScope(scope);
+    const response = await this.#send("GET", `scopes/${scope}/owners`);
+    if (response.status == 404) {
+      throw new VpmError(`no package in the registry ${this.url} has claimed \`@${scope}\``);
+    }
+    if (response.status != 200) {
+      throw failed(this.url, response);
+    }
+    return lines(response.text());
+  }
+
+  /** Makes `user` an owner of the scope `scope` (without `@`), or no longer one. */
+  async setScopeOwner(scope: string, user: string, add: bool): Promise<void> throws VpmError {
+    checkScope(scope);
+    checkUser(user);
+    accepted(this.url, await this.#write(add ? "PUT" : "DELETE", `scopes/${scope}/owners/${user}`));
+  }
+
+  /** The packages the registry finds for `query`, the best first. */
+  async search(query: string): Promise<SearchEntry[]> throws VpmError {
+    const response = await this.#send("GET", `search?q=${encodeQuery(query)}`);
+    if (response.status != 200) {
+      throw failed(this.url, response, " searching");
+    }
+    let found: SearchJson;
+    try {
+      found = JSON.parse<SearchJson>(response.text());
+    } catch (e) {
+      throw new VpmError(`registry ${this.url}: invalid search answer: ${(e as Error).message}`);
+    }
+    return found.packages.map((hit: HitJson): SearchEntry => {
+      const entry = new IndexEntry(hit.version, "");
+      entry.description = hit.description ?? null;
+      entry.keywords = hit.keywords ?? [];
+      return new SearchEntry(hit.name, entry);
+    });
+  }
+
+  /** Revokes `token` here (`velt logout`). */
+  async revokeToken(token: string): Promise<Revoked> throws VpmError {
+    checkTransport(this.url, "the token");
+    const response = await this.#send("DELETE", "token", { Authorization: `Bearer ${token}` });
+    const status = response.status;
+    if (status >= 200 && status < 300) {
+      return "revoked";
+    }
+    if (status == 401) {
+      return "not-valid";
+    }
+    if (status == 404 || status == 405) {
+      return "unsupported";
+    }
+    throw failed(this.url, response);
+  }
+
+  /** The answer to a request for `path` below `/api/v1/`, whatever its status. */
+  async #send(
+    method: string,
+    path: string,
+    headers: Record<string, string> = {},
+    body: u8[] = [],
+  ): Promise<HttpResponse> throws VpmError {
+    const target = `${this.#base}/${path}`;
+    return await ask(method, target, { headers, body, limits: this.#limits });
+  }
+
+  /** `#send` with the user's token for this registry. */
+  async #write(
+    method: string,
+    path: string,
+    headers: Record<string, string> = {},
+    body: u8[] = [],
+  ): Promise<HttpResponse> throws VpmError {
+    const token = tokenFor(credentialsPath(), this.url);
+    const sent = { ...headers };
+    if (token != null) {
+      sent["Authorization"] = `Bearer ${token}`;
+    }
+    return await this.#send(method, path, sent, body);
+  }
+}

@@ -1,0 +1,27 @@
+// vpm (internal): the small files of a toolchain root (`default`, links, the newest index seen), each
+// replaced whole, so a reader never sees half of one.
+
+import { mkdirSync } from "velt/fs";
+import { dirname } from "velt/path";
+import { pid } from "velt/process";
+import { writeAtomic } from "../files/atomic";
+import { VpmError } from "../vpm_error";
+
+let made = 0;
+
+/** `<pid>-<n>`: a name no other install, in this process or another, is using. */
+export function unique(): string {
+  made++;
+  return `${pid()}-${made}`;
+}
+
+/** Replaces the file at `path` with `text`; its directory is made when it is missing. */
+export function writeRootFile(path: string, text: string): void throws VpmError {
+  const parent = dirname(path);
+  try {
+    mkdirSync(parent, { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot create ${parent}: ${(e as Error).message}`);
+  }
+  writeAtomic(path, text);
+}

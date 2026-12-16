@@ -1,0 +1,96 @@
+// velt-cli (internal): which arguments of a compiler command are velt's own, and which options each
+// command has. The compiler reads the arguments; `velt` only looks for what it has to do itself.
+
+import { CommandHelp, labelFlags, labelTakesValue } from "../help/command_help";
+import { helpOf } from "../help/commands";
+import { unknownOption } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+
+/** Options the compiler takes that the command's help doesn't list, by whether they take a value. */
+type Unlisted = { plain: string[]; valued: string[] };
+
+function unlisted(command: string): Unlisted {
+  switch (command) {
+    case "run":
+      // `--host` is refused by the compiler, which says why.
+      return { plain: ["--timings"], valued: ["--report", "--host"] };
+    case "dev":
+      // `--host` is how it starts itself.
+      return { plain: ["--no-generators", "--host"], valued: ["--target", "--report"] };
+    default:
+      return { plain: [], valued: [] };
+  }
+}
+
+/** Whether the command's option `flag` takes the next argument; null when it has no such option. */
+function takesValue(help: CommandHelp, flag: string): bool | null {
+  for (const [label, _] of help.options) {
+    if (labelFlags(label).includes(flag)) {
+      return labelTakesValue(label);
+    }
+  }
+  const more = unlisted(help.name);
+  return more.plain.includes(flag) ? false : more.valued.includes(flag) ? true : null;
+}
+
+/** An argument of a command: an option, the value of the one before it, or neither. */
+type Kind = "option" | "value" | "other";
+
+/** Calls `each` for every own argument of `command`; what it gives first, unless null, is the answer. */
+function scan<T>(
+  command: string,
+  args: string[],
+  each: (text: string, kind: Kind, at: usize) => T | null,
+): T | null {
+  const help = helpOf(command);
+  let value = false;
+  for (let i: usize = 0; i < args.length; i++) {
+    const text = args[i];
+    let kind: Kind = "other";
+    if (value) {
+      kind = "value";
+      value = false;
+    } else if (text == "--") {
+      return null;
+    } else if (text.startsWith("-") && text.length > 1) {
+      kind = "option";
+      value = help != null && !text.includes("=") && (takesValue(help, text) ?? false);
+    }
+    const found = each(text, kind, i);
+    if (found != null) {
+      return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * The arguments of `command` that are velt's: those before `--`, and for `velt run` those before the
+ * file, whose own arguments follow it.
+ */
+export function ownArguments(command: string, args: string[]): string[] {
+  const end = scan(command, args, (_, kind, at) => command == "run" && kind == "other" ? at : null);
+  const dashes = args.indexOf("--");
+  const last = end ?? (dashes < 0 ? args.length : (dashes as usize));
+  return args.slice(0, last as i64);
+}
+
+/** The first argument that names a file, or null. */
+export function firstFile(command: string, args: string[]): string | null {
+  return scan(command, args, (text, kind, _) => (kind == "other" ? text : null));
+}
+
+/** Refuses an option the command doesn't have, and names the nearest one. */
+export function checkOptions(command: string, args: string[]): void throws UsageError {
+  const help = helpOf(command);
+  if (help == null) {
+    return;
+  }
+  const wrong = scan(command, ownArguments(command, args), (text, kind, _) => {
+    const known = kind != "option" || takesValue(help, text.split("=")[0]) != null;
+    return known ? null : text;
+  });
+  if (wrong != null) {
+    throw unknownOption(command, wrong);
+  }
+}

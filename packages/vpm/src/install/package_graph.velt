@@ -1,0 +1,167 @@
+// vpm (internal): the packages of a build with the directories of what each depends on, and the fetched
+// trees those are in.
+
+import { MANIFEST_FILE } from "registry-core";
+import { join } from "velt/path";
+import { checkoutDir } from "../git/checkout";
+import { relative } from "../files/paths";
+import { Locations } from "../registry/locations";
+import { GitSource, ResolvedPackage, Source } from "../resolve/resolution";
+import { rawDir } from "../url/url_checkout";
+import { VpmError } from "../vpm_error";
+import { FetchedTree, GraphPackage, RootPackage } from "./installed";
+import { NativeLibrary } from "./native_libraries";
+
+/** The npm packages `source` provides, or null when it is a Velt package. */
+function npmOf(source: Source): Map<string, string> | null {
+  return source.kind == "git" && source.npm.size > 0 ? source.npm : null;
+}
+
+/** Where the npm package in `at` of `source` is: the repository, the commit and the directory in it. */
+function npmOrigin(source: GitSource, at: string): string {
+  const below = relative(at, source.dir);
+  const sub = source.spec.subdir;
+  const inCommit = sub == null ? below : below == "." ? sub : `${sub}/${below}`;
+  return `${source.spec.url}\n${source.commit}\n${inCommit}`;
+}
+
+/**
+ * The directory of each npm package that git dependencies provide. Two that provide one from different
+ * places are an error: which of them an import gets would be chance. The same directory of one commit
+ * agrees, and every dependent gets the first one's.
+ */
+function npmDirectories(packages: ResolvedPackage[]): Map<string, string> throws VpmError {
+  const dirs = new Map<string, string>();
+  const seen = new Map<string, { by: string; origin: string }>();
+  for (const pkg of packages) {
+    const source = pkg.source;
+    if (source.kind != "git") {
+      continue;
+    }
+    for (const [name, at] of source.npm) {
+      const origin = npmOrigin(source, at);
+      const first = seen.get(name);
+      if (first == null) {
+        seen.set(name, { by: pkg.name, origin });
+        dirs.set(name, at);
+      } else if (first.origin != origin) {
+        throw new VpmError(
+          `git dependencies \`${first.by}\` and \`${pkg.name}\` both provide the npm package \`${name}\`; depend on one of them`,
+        );
+      }
+    }
+  }
+  return dirs;
+}
+
+/**
+ * The packages of a build: the `root` first, then `packages`, which are in `dirs`. A git dependency that
+ * provides npm packages isn't one: its dependents get its npm packages.
+ */
+export function packageGraph(
+  root: RootPackage | null,
+  packages: ResolvedPackage[],
+  dirs: Map<string, string>,
+  libraries: Map<string, NativeLibrary>,
+): GraphPackage[] throws VpmError {
+  const npmDirs = npmDirectories(packages);
+  const provided = new Map<string, string[]>();
+  for (const pkg of packages) {
+    const npm = npmOf(pkg.source);
+    if (npm != null) {
+      provided.set(pkg.name, [...npm.keys()]);
+    }
+  }
+  const node = (
+    name: string,
+    dir: string,
+    deps: string[],
+    fetched: bool,
+    checkout: bool,
+  ): GraphPackage => {
+    const dependencies = new Map<string, string>();
+    const npm = new Map<string, string>();
+    for (const dep of deps) {
+      const names = provided.get(dep);
+      if (names == null) {
+        dependencies.set(dep, dirs.get(dep) ?? "");
+      }
+      for (const n of names ?? []) {
+        npm.set(n, npmDirs.get(n) ?? "");
+      }
+    }
+    const library = libraries.get(name);
+    return {
+      name,
+      root: dir,
+      dependencies,
+      npm,
+      fetched,
+      checkout,
+      prebuilt: library?.prebuilt ?? null,
+      fromSource: library?.fromSource ?? null,
+    };
+  };
+  const out: GraphPackage[] = [];
+  if (root != null) {
+    out.push(node(root.manifest.name, root.dir, root.dependencies, false, false));
+  }
+  for (const pkg of packages) {
+    if (npmOf(pkg.source) == null) {
+      const git = pkg.source.kind == "git";
+      const fetched = git || pkg.source.kind == "registry";
+      out.push(node(pkg.name, dirs.get(pkg.name) ?? "", pkg.dependencies, fetched, git));
+    }
+  }
+  return out;
+}
+
+/**
+ * The fetched directories of `packages`, each once: a registry package's, the whole checkout of a git
+ * package (which is what its checksum covers), an archive's package directory.
+ */
+export function fetchedTrees(
+  loc: Locations,
+  packages: ResolvedPackage[],
+  dirs: Map<string, string>,
+): FetchedTree[] {
+  const trees = new Map<string, FetchedTree>();
+  for (const pkg of packages) {
+    const source = pkg.source;
+    switch (source.kind) {
+      case "registry": {
+        const dir = dirs.get(pkg.name) ?? "";
+        trees.set(dir, { kind: "package", dir, checksum: source.checksum, fetchedAt: dir });
+        break;
+      }
+      case "path":
+        break;
+      case "git": {
+        const only = source.sparse ? source.spec.subdir : null;
+        const dir = checkoutDir(loc, source.spec.url, source.commit, only);
+        trees.set(dir, { kind: "tree", dir, checksum: source.checksum, fetchedAt: dir });
+        break;
+      }
+      case "url":
+        trees.set(source.dir, {
+          kind: "tree",
+          dir: source.dir,
+          checksum: source.checksum,
+          fetchedAt: rawDir(loc, source.spec.sha256),
+        });
+        break;
+    }
+  }
+  return [...trees.values()];
+}
+
+/** The manifests of the packages on this machine: the root's and those with a path. */
+export function localManifests(root: RootPackage | null, packages: ResolvedPackage[]): string[] {
+  const files: string[] = root == null ? [] : [join(root.dir, MANIFEST_FILE)];
+  for (const pkg of packages) {
+    if (pkg.source.kind == "path") {
+      files.push(join(pkg.source.dir, MANIFEST_FILE));
+    }
+  }
+  return [...new Set(files)];
+}

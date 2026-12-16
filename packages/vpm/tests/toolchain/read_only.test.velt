@@ -1,0 +1,92 @@
+// A toolchain's std is read-only, and everything read-only can be removed again.
+
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { makeExecutable } from "#file-mode";
+import { removeToolchainTree, setStdReadOnly } from "../../src/toolchain/read_only";
+import { failure, put, temp } from "./_world";
+
+/** A prefix with `bin/velt` (executable) and a small `std/`. */
+function prefix(dir: string): string {
+  const at = join(dir, "0.4.0");
+  makeExecutable(put(at, "bin/velt", "#!"));
+  makeExecutable(put(at, "std/tool", "#!"));
+  put(at, "std/prelude/index.velt", "// prelude");
+  put(at, "std/fs.velt", "// fs");
+  return at;
+}
+
+/** The permissions of `path` as `ls` writes them (Unix). */
+function mode(path: string): string {
+  return execSync("ls", ["-ld", path]).stdout.slice(0, 10);
+}
+
+/** Whether this process is held to permissions (root isn't). */
+function enforced(): bool {
+  return execSync("id", ["-u"]).stdout.trim() != "0";
+}
+
+const UNIX = platform() != "win32";
+
+describe("a read-only std", () => {
+  it("can't be changed until it is writable again", () => {
+    const at = prefix(temp());
+    setStdReadOnly(at, true);
+    if (UNIX) {
+      expect(mode(join(at, "std/fs.velt"))).toBe("-r--r--r--");
+      expect(mode(join(at, "std/tool"))).toBe("-r-xr-xr-x");
+      expect(mode(join(at, "std"))).toBe("dr-xr-xr-x");
+      expect(mode(join(at, "std/prelude"))).toBe("dr-xr-xr-x");
+      // Only std: the prefix's other files stay as they were.
+      expect(mode(join(at, "bin/velt"))).toBe("-rwxr-xr-x");
+    }
+    if (!UNIX || enforced()) {
+      expect(failure(() => writeFileSync(join(at, "std/fs.velt"), "x"))).not.toBe("no error");
+    }
+    setStdReadOnly(at, false);
+    if (UNIX) {
+      expect(mode(join(at, "std/fs.velt"))).toBe("-rw-r--r--");
+      expect(mode(join(at, "std/tool"))).toBe("-rwxr-xr-x");
+      expect(mode(join(at, "std"))).toBe("drwxr-xr-x");
+    }
+    writeFileSync(join(at, "std/fs.velt"), "// edited");
+  });
+
+  it("is removed whole", () => {
+    const at = prefix(temp());
+    setStdReadOnly(at, true);
+    // Without making it writable first, removing fails: every removal goes through one function.
+    if (UNIX && enforced()) {
+      expect(failure(() => rmSync(at, { recursive: true }))).not.toBe("no error");
+      expect(existsSync(join(at, "std/fs.velt"))).toBe(true);
+    }
+    removeToolchainTree(at);
+    expect(existsSync(at)).toBe(false);
+  });
+
+  it("leaves what a link points to alone", () => {
+    if (!UNIX) {
+      return;
+    }
+    const dir = temp();
+    const outside = put(dir, "outside/file", "x");
+    makeExecutable(outside);
+    const at = prefix(dir);
+    symlinkSync(join(dir, "outside"), join(at, "std/link"));
+    symlinkSync(outside, join(at, "std/file"));
+    setStdReadOnly(at, true);
+    expect(mode(outside)).toBe("-rwxr-xr-x");
+    expect(mode(join(dir, "outside"))).toBe("drwxr-xr-x");
+    removeToolchainTree(at);
+    expect(existsSync(outside)).toBe(true);
+  });
+
+  it("that is missing can't be removed", () => {
+    const dir = temp();
+    mkdirSync(join(dir, "there"));
+    expect(failure(() => removeToolchainTree(join(dir, "gone")))).toContain("ENOENT");
+  });
+});

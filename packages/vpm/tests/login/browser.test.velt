@@ -1,0 +1,228 @@
+// Signing in with the browser on this machine: only the registry's page can end it, once, and the tab
+// shows how it really ended.
+
+import { connect, TcpStream } from "velt/net";
+import { describe, expect, it } from "velt/test";
+import { HttpResponse, request } from "../../src/http/request";
+import { exchange, signInWithBrowser } from "../../src/login/browser";
+import {
+  Callback,
+  CallbackListener,
+  MAX_CONNECTIONS,
+  queryValue,
+} from "../../src/login/callback_listener";
+import { challengeOf, Pkce } from "../../src/login/pkce";
+import { discover, displaySafe, isOpenable, shownWord } from "../../src/login/sign_in";
+import { fails, plainEnv } from "../registry/_packages";
+import { SignInRegistry, User } from "./_sign_in_registry";
+
+/** The message of a sign-in as `user` that fails. */
+async function failure(registry: SignInRegistry, user: User): Promise<string, Error> {
+  const found = await discover(registry.url);
+  return found == null
+    ? "no browser sign-in"
+    : await fails(() => signInWithBrowser(registry.url, found, user));
+}
+
+describe("a browser sign-in", () => {
+  it("is offered by the registry, or a token is pasted", async () => {
+    plainEnv();
+    const registry = await SignInRegistry.start();
+    const found = await discover(`${registry.url}/`);
+    expect(found?.browser).toBe(`${registry.url}/login/cli`);
+    expect(found?.device).toBe(true);
+    for (const page of [
+      "http://example.com/login",
+      "file:///etc/passwd",
+      "https://x.example/a#b",
+    ]) {
+      registry.page = page;
+      expect(await fails(() => discover(registry.url))).toContain(
+        "names a sign-in page that can't be opened",
+      );
+    }
+    registry.page = null;
+    expect(await discover(registry.url)).toBe(null);
+    registry.close();
+    expect(await fails(() => discover(registry.url))).not.toBe("");
+  });
+
+  it("gives a token for the code and the secret", async () => {
+    const registry = await SignInRegistry.start();
+    const found = await discover(registry.url);
+    if (found == null) {
+      throw new Error("no browser sign-in");
+    }
+    const user = new User(true);
+    const signedIn = await signInWithBrowser(registry.url, found, user);
+    expect(signedIn.token).toBe("velt_s3cret");
+    expect(signedIn.user).toBe("someone");
+    expect(signedIn.expires).toBe("2027-11-11");
+    // Another path, no state, a wrong state, below the path, another method; then the replay.
+    expect(await user.page()).toContain(
+      `Signed in to ${registry.url} as someone. You can close this tab`,
+    );
+    expect(user.strays).toEqual([404, 404, 404, 404, 404]);
+    expect(registry.replayed).toBe(404);
+    const opened = user.opened[0];
+    expect(opened.startsWith(`${registry.url}/login/cli?port=`)).toBe(true);
+    expect(queryValue(opened.split("?")[1], "state")?.length).toBe(32);
+    expect(user.said.length).toBe(1);
+    expect(user.said[0]).toContain(opened);
+    expect(user.said[0]).toContain("--device");
+    expect(user.said.join("").includes("s3cret")).toBe(false);
+    expect(registry.codes.size).toBe(0);
+    registry.close();
+  });
+
+  it("that the registry refuses says so in fixed words, in the terminal and the tab", async () => {
+    const registry = await SignInRegistry.start();
+    for (const [word, message] of [
+      ["access_denied", "the sign-in was cancelled in the browser"],
+      ["refused", `registry ${registry.url} refused to sign this account in`],
+      ["server_error", "(a server error)"],
+      ["%3Cscript%3E", `registry ${registry.url} did not sign you in`],
+    ]) {
+      registry.refuse = word;
+      const user = new User(true);
+      const error = await failure(registry, user);
+      expect(error).toContain(message);
+      expect(error.includes("EVIL") || error.includes("script")).toBe(false);
+      expect(await user.page()).toContain("Signing in failed: see the terminal.");
+    }
+    registry.refuse = "";
+    registry.wrongChallenge = true;
+    const user = new User(true);
+    expect(await failure(registry, user)).toContain("did not accept the sign-in");
+    expect(await user.page()).toContain("Signing in failed: see the terminal.");
+    registry.close();
+  });
+
+  it("that another process started is worth nothing here", async () => {
+    const registry = await SignInRegistry.start();
+    registry.codes.set("c2", new Pkce().challenge);
+    for (const code of ["c1", "c2"]) {
+      const other = new Pkce().verifier;
+      expect(await fails(() => exchange(registry.url, code, other))).toContain(
+        `did not accept the sign-in (it expired, was used already, or came from another \`velt login\`): run \`velt login ${registry.url}\` again`,
+      );
+    }
+    registry.close();
+    expect(await fails(() => exchange("http://example.com", "c", "v"))).toContain(
+      "refusing to send the sign-in to http://example.com",
+    );
+  });
+
+  it("says to open the page without a browser, and gives up in time", async () => {
+    const registry = await SignInRegistry.start();
+    const found = await discover(registry.url);
+    if (found == null) {
+      throw new Error("no browser sign-in");
+    }
+    const user = new User(false);
+    expect(await fails(() => signInWithBrowser(registry.url, found, user, 20))).toBe(
+      `the browser did not come back within 1 minutes: run \`velt login ${registry.url} --device\` to sign in without a browser on this machine`,
+    );
+    expect(user.said[1]).toBe("Could not start a browser: open the URL above yourself.");
+    registry.close();
+  });
+});
+
+describe("the callback's listener", () => {
+  const get = async (url: string): Promise<HttpResponse, Error> => await request("GET", url);
+
+  it("serves a bounded number of connections, and the callback after them", async () => {
+    const listener = await CallbackListener.start("ab", "r");
+    const at = `127.0.0.1:${listener.port}`;
+    // Half a request each: they keep their places until they are closed.
+    const idle: TcpStream[] = [];
+    for (let i: i64 = 0; i < MAX_CONNECTIONS; i++) {
+      const conn = await connect(at);
+      await conn.write("GET /callback");
+      idle.push(conn);
+    }
+    const url = `http://${at}/callback?error=refused&state=ab`;
+    expect(await fails(() => get(url))).not.toBe("");
+    for (const conn of idle) {
+      conn.close();
+    }
+    let tries = 0;
+    while ((await fails(() => get(`http://${at}/`))) != "") {
+      tries++;
+      expect(tries < 10_000).toBe(true);
+    }
+    const tab = get(url);
+    const callback: Callback = await listener.wait(60_000);
+    expect(callback.kind == "refused" ? callback.word : "").toBe("refused");
+    await listener.finish(null);
+    expect((await tab).text()).toContain("Signing in failed");
+    expect(await fails(() => get(`http://${at}/`))).not.toBe("");
+  });
+
+  it("ignores a code that is empty or too long", async () => {
+    const listener = await CallbackListener.start("ab", "<r>");
+    const at = `http://127.0.0.1:${listener.port}/callback`;
+    for (const query of ["code=&state=ab", `code=${"x".repeat(513)}&state=ab`, "state=ab", ""]) {
+      expect((await get(`${at}?${query}`)).status).toBe(404);
+    }
+    const tab = get(`${at}?code=${"x".repeat(512)}&state=ab`);
+    const callback: Callback = await listener.wait(60_000);
+    expect(callback.kind == "code" ? callback.code.length : 0).toBe(512);
+    await listener.finish("<b>");
+    const page = await tab;
+    expect(page.text()).toContain("Signed in to &lt;r&gt; as &lt;b&gt;.");
+    expect(page.header("cache-control")).toBe("no-store");
+    expect(page.header("referrer-policy")).toBe("no-referrer");
+  });
+});
+
+describe("the sign-in's secrets and texts", () => {
+  it("make a challenge of a verifier", () => {
+    // RFC 7636, appendix B; the second one is from Python's hashlib.
+    expect(challengeOf("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")).toBe(
+      "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    );
+    expect(challengeOf("a".repeat(64))).toBe("_-BU_nrgy23GXDr5th1SCfQ5hR20PQulmXM33xVGaOs");
+    const [a, b] = [new Pkce(), new Pkce()];
+    expect([a.verifier.length, a.state.length, a.challenge.length]).toEqual([64, 32, 43]);
+    expect(a.challenge).toBe(challengeOf(a.verifier));
+    expect(a.verifier == b.verifier || a.state == b.state).toBe(false);
+    expect(a.browserUrl("https://veltpm.com/login/cli", 4321)).toBe(
+      `https://veltpm.com/login/cli?port=4321&challenge=${a.challenge}&state=${a.state}`,
+    );
+    expect(a.browserUrl("https://x.example/l?v=1", 1)).toContain("/l?v=1&port=1&");
+  });
+
+  it("are read from a query", () => {
+    expect(queryValue("a=1&state=x%2By+z&state=2", "state")).toBe("x+y z");
+    expect(queryValue("xstate=1", "state")).toBe(null);
+    for (const bad of ["state=%zz", "state=%2", "state=%", "state=%ff"]) {
+      expect(queryValue(bad, "state")).toBe(null);
+    }
+    expect(queryValue("state=%C3%A9", "state")).toBe("é");
+  });
+
+  it("are shown only when they can do no harm", () => {
+    for (const bad of [
+      "http://veltpm.com/login",
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "https://a b",
+      "https://x/\u{1b}[31m",
+      "https://x/\"",
+      "https://x/é",
+      `https://x/${"a".repeat(2048)}`,
+    ]) {
+      expect(isOpenable(bad)).toBe(false);
+    }
+    expect(isOpenable("https://veltpm.com/login/cli")).toBe(true);
+    expect(isOpenable("http://127.0.0.1:8/x")).toBe(true);
+    for (const bad of ["a\u{1b}[2J", "", "a b", "a\n", "é", "a".repeat(65)]) {
+      expect(displaySafe(bad)).toBe(false);
+    }
+    expect(displaySafe("WDJB-MJHT")).toBe(true);
+    expect(shownWord("HTTP 500")).toBe("HTTP 500");
+    expect(shownWord("slow_down")).toBe("slow_down");
+    expect(shownWord("\u{1b}[2J")).toBe("an unknown error");
+  });
+});

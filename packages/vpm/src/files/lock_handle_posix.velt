@@ -1,0 +1,27 @@
+// vpm (internal): the `#lock-handle` variant of macOS and Linux (package.velt `imports`).
+
+import { closeSync, lockSync, openSync } from "velt/fs";
+
+/**
+ * The lock file `path`, made when missing, opened and locked; null while another holder has it. On a
+ * file system without locks (some network mounts) it is taken without one.
+ */
+export function openLock(path: string): usize | null {
+  const fd = openSync(path, "a");
+  let taken = true;
+  try {
+    taken = lockSync(fd);
+  } catch (e) {
+    // No locks here.
+  }
+  if (!taken) {
+    closeSync(fd);
+    return null;
+  }
+  return fd as usize;
+}
+
+/** Gives back the lock `openLock` took. */
+export function closeLock(handle: usize): void {
+  closeSync(handle as number);
+}

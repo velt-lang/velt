@@ -1,0 +1,4 @@
+// vpm (internal): how `FileHandle` opens a file, which both `#file-handle` variants take.
+
+/** To read; to write a file that must not exist yet; or to write one, emptied when it exists. */
+export type OpenFor = "read" | "new" | "replace";

@@ -1,0 +1,148 @@
+// vpm: a workspace (docs/internals/design/workspaces.md). `velt.workspace.velt` at a repository's root
+// lists member packages by glob. They share one resolution and one `velt.lock.json` at the root, one
+// `velt` pin and one `registry`, and they name each other, and what the workspace requires for them,
+// with `"workspace"`.
+
+import {
+  compareUtf8,
+  Data,
+  Dependency,
+  Manifest,
+  parseData,
+  WORKSPACE_FILE,
+  workspaceShape,
+  WorkspaceFile,
+} from "registry-core";
+import { join } from "velt/path";
+import { absolute, below, normalize, relative } from "../files/paths";
+import { isWorkspace, localPath, NO_FIELDS } from "../manifest/dependencies";
+import { ManifestRefused } from "../manifest/manifest_at";
+import { Report } from "../manifest/report";
+import { VpmError } from "../vpm_error";
+import { checkGlobs, checkMembers } from "./check";
+import { findWorkspaceRoot, workspaceFileAt } from "./find";
+import { Member } from "./member";
+import { packageDirs, VELT_PACKAGE } from "./package_dirs";
+
+/** Orders paths by their names, one after the other: `a/b` comes before `a-b`. */
+function comparePaths(a: string, b: string): i32 {
+  const left = a.split("/");
+  const right = b.split("/");
+  for (let i = 0; i < left.length && i < right.length; i++) {
+    const order = compareUtf8(left[i], right[i]);
+    if (order != 0) {
+      return order;
+    }
+  }
+  return left.length == right.length ? 0 : left.length < right.length ? -1 : 1;
+}
+
+/** A workspace whose file and members are read and checked. */
+export class Workspace {
+  /** The directory of `velt.workspace.velt` and of the lockfile. */
+  readonly root: string;
+  readonly file: WorkspaceFile;
+  /** The file's text and data, for messages that point into it. */
+  readonly text: string;
+  readonly data: Data;
+  /** The members by directory. */
+  readonly members: Member[];
+
+  private constructor(
+    root: string,
+    file: WorkspaceFile,
+    text: string,
+    data: Data,
+    members: Member[],
+  ) {
+    this.root = root;
+    this.file = file;
+    this.text = text;
+    this.data = data;
+    this.members = members;
+  }
+
+  /** The workspace around the directory `start`, or null. */
+  static find(start: string): Workspace | null throws VpmError {
+    const root = findWorkspaceRoot(start);
+    return root == null ? null : Workspace.load(root);
+  }
+
+  /**
+   * The workspace at `root`, with the checks that need its file and every member: each glob lists a
+   * package, names are distinct, members leave `velt` and `registry` to the workspace, and they depend
+   * on each other with `"workspace"` and not in a circle. Every problem is reported where it is written.
+   */
+  static load(root: string): Workspace throws VpmError {
+    const at = absolute(root);
+    const { file, text } = workspaceFileAt(at);
+    let data: Data;
+    try {
+      data = parseData(text, workspaceShape());
+    } catch (e) {
+      throw new ManifestRefused(join(at, WORKSPACE_FILE), (e as Error).message);
+    }
+    const report = new Report();
+    checkGlobs(at, file, text, data, report);
+    const members: Member[] = [];
+    for (const dir of packageDirs(at, file.members, VELT_PACKAGE).dirs) {
+      try {
+        members.push(Member.at(normalize(dir)));
+      } catch (e) {
+        report.push(e.message);
+      }
+    }
+    members.sort((a: Member, b: Member): i32 => comparePaths(a.dir, b.dir));
+    const workspace = new Workspace(at, file, text, data, members);
+    checkMembers(workspace, report);
+    report.finish();
+    return workspace;
+  }
+
+  /** The directory `dir` as messages name it: relative to the root. */
+  shown(dir: string): string {
+    return relative(dir, this.root);
+  }
+
+  /** The member whose root is the directory `dir`, or null. */
+  memberAt(dir: string): Member | null {
+    const at = absolute(dir);
+    return this.members.find((m: Member): bool => m.dir == at) ?? null;
+  }
+
+  /** The member named `name`, or null. */
+  member(name: string): Member | null {
+    return this.members.find((m: Member): bool => m.name == name) ?? null;
+  }
+
+  /**
+   * `member`'s manifest as resolution and builds use it: each `"workspace"` is the member's directory
+   * or what the workspace requires (paths made absolute), and `velt` and `registry` are the
+   * workspace's.
+   */
+  effectiveManifest(member: Member): Manifest throws VpmError {
+    const manifest = member.copyManifest();
+    manifest.toolchain = this.file.toolchain;
+    manifest.registry = this.file.registry;
+    for (const [name, dep] of member.manifest.dependencies) {
+      if (isWorkspace(dep)) {
+        manifest.dependencies.set(name, this.#required(name));
+      }
+    }
+    return manifest;
+  }
+
+  /** What `name: "workspace"` stands for; `checkMembers` saw that it stands for something. */
+  #required(name: string): Dependency throws VpmError {
+    const target = this.member(name);
+    if (target != null) {
+      return { ...NO_FIELDS, path: target.dir };
+    }
+    const dep = this.file.dependencies.get(name);
+    if (dep == null) {
+      throw new VpmError(`no member and no workspace dependency is named \`${name}\``);
+    }
+    const path = localPath(dep);
+    return path == null ? dep : { ...dep, path: below(this.root, path) };
+  }
+}

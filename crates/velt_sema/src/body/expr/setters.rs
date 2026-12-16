@@ -151,6 +151,7 @@ impl FnCx<'_, '_> {
                     checkable: false,
                     view: false,
                     iface: Some(d),
+                    holder: None,
                 });
         }
         if let Some(f) = self.iface_field_of(obj.ty, &prop.name) {

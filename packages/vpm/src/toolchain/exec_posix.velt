@@ -1,0 +1,94 @@
+// vpm (internal): the `#exec` variant of macOS and Linux (package.velt `imports`).
+
+import { ownArgs, SIG_SETMASK } from "#own-args";
+import { CString, errno, Ptr, readCString } from "velt/ffi";
+import { removeEnv } from "velt/process";
+import { VpmError } from "../vpm_error";
+
+declare c type sigset_t;
+declare c("c") function execvp$become(path: readonly u8[], argv: Ptr<Ptr<u8> | null>): i32;
+declare c("c") function malloc$become(size: usize): Ptr<void> | null;
+declare c("c") function memcpy$become(to: Ptr<u8>, from: readonly u8[], n: usize): Ptr<u8>;
+declare c("c") function signal$become(sig: i32, handler: Ptr<void> | null): Ptr<void> | null;
+declare c("c") function sigemptyset$become(set: u64[]): i32;
+declare c("c") function pthread_sigmask$become(
+  how: i32,
+  set: readonly u64[],
+  old: Ptr<sigset_t> | null,
+): i32;
+declare c("c") function strerror$become(code: i32): Ptr<u8>;
+
+const SIGPIPE: i32 = 13;
+
+/** `text` as C reads it: its UTF-8 and a NUL. */
+function cBytes(text: string): u8[] throws VpmError {
+  try {
+    return [...CString.bytesOf(new CString(text))];
+  } catch (e) {
+    throw new VpmError(`\`${text.replaceAll("\0", "\\0")}\` holds a NUL character`);
+  }
+}
+
+/** Memory of C's, which nothing frees: the program that replaces this one starts without it. */
+function room(size: usize): Ptr<void> throws VpmError {
+  // SAFETY: no precondition.
+  const at = unsafe { malloc$become(size) };
+  if (at == null) {
+    throw new VpmError("out of memory");
+  }
+  return at;
+}
+
+/** A NULL-terminated `char **` of copies of `items`, each NUL-terminated. */
+function argvOf(items: u8[][]): Ptr<Ptr<u8> | null> throws VpmError {
+  // SAFETY: room for a pointer to each item and the NULL after them.
+  const argv = unsafe { Ptr.cast<Ptr<u8> | null>(room(8 * (items.length + 1))) };
+  let at: usize = 0;
+  for (const item of items) {
+    // SAFETY: room for the item's bytes, which are copied there; slot `at` is inside `argv`.
+    unsafe {
+      const copy = Ptr.cast<u8>(room(item.length));
+      memcpy$become(copy, item, item.length);
+      Ptr.write<Ptr<u8> | null>(argv, at, copy);
+    }
+    at++;
+  }
+  // SAFETY: the last slot.
+  unsafe {
+    Ptr.write<Ptr<u8> | null>(argv, at, null);
+  }
+  return argv;
+}
+
+/** See `becomeProgram`. Returns only by throwing. */
+export function runInstead(
+  program: string,
+  args: string[],
+  ownFrom: usize | null,
+): i32 throws VpmError {
+  const items = [cBytes(program), ...args.map((arg: string): u8[] => cBytes(arg))];
+  if (ownFrom != null) {
+    items.push(...ownArgs().slice(ownFrom as i64));
+  }
+  const path = cBytes(program);
+  const argv = argvOf(items);
+  // They name this process's arguments, which a Velt program would take for its own.
+  removeEnv("VELT_ARGV");
+  removeEnv("VELT_SCRIPT");
+  // A `sigset_t` is 4 bytes on macOS and 128 on Linux.
+  const none: u64[] = new Array<u64>(16).fill(0);
+  let code: i32 = 0;
+  // SAFETY: `none` has room for a `sigset_t`; `path` and `argv` are NUL- and NULL-terminated. std
+  // ignores SIGPIPE, and `execvp` passes an ignored signal and the thread's blocked signals on, so
+  // both go back to a new program's: SIG_DFL (0), and nothing blocked.
+  unsafe {
+    sigemptyset$become(none);
+    pthread_sigmask$become(SIG_SETMASK, none, null);
+    signal$become(SIGPIPE, null);
+    execvp$become(path, argv);
+    code = errno();
+  }
+  // SAFETY: `strerror` returns a NUL-terminated text.
+  const why = unsafe { readCString(strerror$become(code)) };
+  throw new VpmError(`cannot run ${program}: ${why} (os error ${code})`);
+}

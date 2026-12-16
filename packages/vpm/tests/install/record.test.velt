@@ -1,0 +1,127 @@
+// The install record: all of what the compiler reads, and the inputs that make it out of date.
+
+import { WORKSPACE_FILE } from "registry-core";
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { readFileBytesSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { removeEnv, setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { install } from "../../src/install/install";
+import { InstallOptions } from "../../src/install/installed";
+import { recordFile, writeRecord } from "../../src/install/record";
+import { LINUX } from "../native/_bundles";
+import { makePackage, put } from "../registry/_packages";
+import { PLAIN, World } from "./_world";
+
+type PackageJson = {
+  name: string;
+  root: string;
+  dependencies: Record<string, string>;
+  npm: Record<string, string>;
+  fetched: bool;
+  checkout: bool;
+  prebuilt: string | null;
+  fromSource: string | null;
+};
+type TreeJson = { kind: string; dir: string; checksum: string; fetchedAt: string };
+type RecordJson = {
+  format: i64;
+  velt: string;
+  target: string | null;
+  registry: string;
+  cache: string;
+  fromSource: bool;
+  locked: bool;
+  workspace: string | null;
+  members: string[];
+  inputs: Record<string, string>;
+  warnings: string[];
+  packages: PackageJson[];
+  trees: TreeJson[];
+};
+
+/** Installs the package in `dir` and reads its record. */
+async function record(w: World, dir: string, options: InstallOptions): Promise<RecordJson, Error> {
+  writeRecord(dir, await install(dir, w.loc, options), w.loc, options);
+  return JSON.parse<RecordJson>(readFileSync(recordFile(dir, options.target)));
+}
+
+function hash(path: string): string {
+  return hexEncode(sha256(readFileBytesSync(path)));
+}
+
+describe("the install record", () => {
+  it("has the packages, the trees to check and the hash of each input", async () => {
+    removeEnv("VELT_NATIVE_FROM_SOURCE");
+    const w = new World();
+    const entry = await w.publish("util", "1.0.0");
+    const lib = w.local("lib", `dependencies: { util: "1" }`);
+    w.depends(`lib: { path: "../lib" }`, `velt: "0.6"`);
+    const r = await record(w, w.app, { ...PLAIN, target: LINUX });
+    expect(r.format).toBe(1);
+    expect(r.velt).toBe("0.6.0");
+    expect(r.target).toBe(LINUX);
+    expect(r.registry).toBe(w.loc.describe());
+    expect(r.cache).toBe(w.loc.cache);
+    expect(r.fromSource).toBe(false);
+    expect(r.locked).toBe(true);
+    expect(r.workspace).toBe(null);
+    expect(r.members).toEqual([]);
+    expect(r.packages.map((p: PackageJson): string => p.name)).toEqual(["app", "lib", "util"]);
+    expect(r.packages[0].dependencies["lib"]).toBe(lib);
+    const util = join(w.loc.cache, "util-1.0.0");
+    expect(r.packages[2].root).toBe(util);
+    expect(r.packages[2].fetched).toBe(true);
+    expect(r.trees.length).toBe(1);
+    expect(r.trees[0].kind).toBe("package");
+    expect(r.trees[0].dir).toBe(util);
+    expect(r.trees[0].checksum).toBe(entry.checksum);
+    const inputs = [
+      join(w.app, "package.velt"),
+      join(w.app, "velt.lock.json"),
+      join(lib, "package.velt"),
+    ];
+    const listed = Object.keys(r.inputs);
+    listed.sort();
+    expect(listed).toEqual(inputs);
+    for (const path of inputs) {
+      expect(r.inputs[path]).toBe(hash(path));
+    }
+  });
+
+  it("says when --locked wouldn't accept the toolchain", async () => {
+    const w = new World();
+    w.depends("", `velt: "0.6"`);
+    expect((await record(w, w.app, PLAIN)).locked).toBe(true);
+    const other = await record(w, w.app, { ...PLAIN, toolchain: "0.6.1" });
+    expect(other.velt).toBe("0.6.1");
+    expect(other.locked).toBe(false);
+  });
+
+  it("says when sources of fetched packages may be built", async () => {
+    const w = new World();
+    w.depends("");
+    setEnv("VELT_NATIVE_FROM_SOURCE", "1");
+    expect((await record(w, w.app, PLAIN)).fromSource).toBe(true);
+    removeEnv("VELT_NATIVE_FROM_SOURCE");
+  });
+
+  it("of a member depends on the workspace and every member", async () => {
+    const w = new World();
+    const repo = join(w.root, "repo");
+    put(repo, WORKSPACE_FILE, `export const workspace: Workspace = { members: ["a", "b"] };\n`);
+    const a = makePackage("a", "0.1.0", "", join(repo, "a"));
+    const b = makePackage("b", "0.1.0", "", join(repo, "b"));
+    const r = await record(w, a, PLAIN);
+    expect(r.workspace).toBe(repo);
+    expect(r.members).toEqual([a, b]);
+    expect(r.packages.map((p: PackageJson): string => p.name)).toEqual(["a"]);
+    expect(Object.keys(r.inputs)).toEqual([
+      join(a, "package.velt"),
+      join(b, "package.velt"),
+      join(repo, "velt.lock.json"),
+      join(repo, WORKSPACE_FILE),
+    ]);
+  });
+});

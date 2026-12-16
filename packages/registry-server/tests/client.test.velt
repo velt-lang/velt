@@ -1,0 +1,122 @@
+// The package manager against the server: one machine publishes, another installs.
+
+import { readFileSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { removeEnv, setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import {
+  addNative,
+  GraphPackage,
+  install,
+  libraryFiles,
+  Locations,
+  NativeMeta,
+  publish,
+  readIndex,
+  RemoteRegistry,
+  search,
+  TOKEN_VAR,
+  yank,
+} from "vpm";
+import { fails, manifest, put, tempDir, TestRegistry } from "./_registry";
+
+const LINUX: string = "x86_64-unknown-linux-gnu";
+const OPTIONS = { locked: false, update: false, target: LINUX, toolchain: "0.6.0" };
+
+/** A machine of its own, with no registry but the one at `url`. */
+function machine(url: string): Locations {
+  for (const name of ["http_proxy", "https_proxy", "all_proxy", "no_proxy", "velt_registry"]) {
+    removeEnv(name);
+    removeEnv(name.toUpperCase());
+  }
+  const home = tempDir();
+  setEnv("VELT_HOME", home);
+  const loc = new Locations(home);
+  loc.remote = url;
+  return loc;
+}
+
+/** A package on this machine; returns its directory. */
+function makePackage(name: string, version: string, fields: string = ""): string {
+  const dir = join(tempDir(), name);
+  put(dir, "package.velt", manifest(name, version, fields));
+  put(dir, "src/lib.velt", `export const V: i64 = 1; // ${version}\n`);
+  return dir;
+}
+
+describe("the package manager", () => {
+  it("publishes to the server and installs from it", async () => {
+    const registry = await TestRegistry.start();
+    const loc = machine(registry.url);
+    removeEnv(TOKEN_VAR);
+    const lib = makePackage("lib", "1.0.0");
+    const entry = await publish(lib, loc);
+    expect(await fails(() => publish(lib, loc))).toContain("already published");
+    await publish(makePackage("lib", "1.1.0", `description: "A lib"`), loc);
+    const index = await readIndex(loc, "lib");
+    expect(index?.versions.length).toBe(2);
+    expect(index?.versions[0].checksum).toBe(entry.checksum);
+    expect(await readIndex(loc, "nope")).toBe(null);
+    expect((await search(loc, "a lib"))[0].entry.version).toBe("1.1.0");
+
+    // Another machine, whose package names the registry itself.
+    const other = new Locations(tempDir());
+    const app = makePackage(
+      "app",
+      "0.1.0",
+      `registry: "${registry.url}", dependencies: { lib: "1" }`,
+    );
+    const installed = await install(app, other, OPTIONS);
+    expect(installed.lockfile.get("lib")?.version).toBe("1.1.0");
+    expect(readFileSync(join(other.cache, "lib-1.1.0/src/lib.velt"))).toContain("1.1.0");
+
+    await yank(loc, "lib", "1.1.0", true);
+    expect((await readIndex(loc, "lib"))?.newest()?.version).toBe("1.0.0");
+    expect(await new RemoteRegistry(registry.url).publishReadme("lib", "1.0.0", "# Lib")).toBe(
+      true,
+    );
+    registry.close();
+  });
+
+  it("publishes prebuilt libraries, which another machine installs", async () => {
+    const registry = await TestRegistry.start();
+    const token = await registry.user("alice");
+    const loc = machine(registry.url);
+    const fields = `native: { targets: ["${LINUX}"], c: { z: { sources: ["native/z.c"], unchecked: true } } }`;
+    const dir = makePackage("n", "1.0.0", fields);
+    put(dir, "native/z.c", "int z_get(void) { return 1; }\n");
+    const files = libraryFiles("n", "z", LINUX);
+    const meta = new NativeMeta("n", "1.0.0", LINUX);
+    meta.libraries.set("z", files);
+    const bundle = tempDir();
+    put(bundle, "native.json", meta.toJson());
+    put(bundle, files.shared, "v1");
+    put(bundle, files.staticLib ?? "", "v1");
+
+    removeEnv(TOKEN_VAR);
+    expect(await fails(() => publish(dir, loc, new Map([[LINUX, bundle]])))).toContain(
+      `refused the request`,
+    );
+    setEnv(TOKEN_VAR, token);
+    const entry = await publish(dir, loc, new Map([[LINUX, bundle]]));
+    expect(entry.native.size).toBe(1);
+    expect(registry.owners("n")).toEqual(["alice"]);
+
+    const other = new Locations(tempDir());
+    other.remote = registry.url;
+    const app = makePackage("app", "0.1.0", `allowNative: ["n"], dependencies: { n: "1" }`);
+    const installed = await install(app, other, OPTIONS);
+    const n = installed.packages.find((p: GraphPackage): bool => p.name == "n");
+    expect(readFileSync(join(n?.prebuilt ?? "", files.shared))).toBe("v1");
+    expect(installed.lockfile.get("n")?.native.get(LINUX)).toBe(entry.native.get(LINUX) ?? "none");
+
+    writeFileSync(join(bundle, files.shared), "v2");
+    expect(await fails(() => addNative(dir, loc, new Map([[LINUX, bundle]])))).toContain(
+      "never replaced",
+    );
+    expect(await new RemoteRegistry(registry.url).revokeToken(token)).toBe("revoked");
+    expect(await new RemoteRegistry(registry.url).revokeToken(token)).toBe("not-valid");
+    removeEnv(TOKEN_VAR);
+    registry.close();
+  });
+});

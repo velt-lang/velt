@@ -1,0 +1,151 @@
+// `velt target`: a pack is checked before it is unpacked, replaces an installed one only once it is
+// complete, and only a target's name is ever joined onto the directory that is replaced or removed.
+
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { mkdirSync, readDirSync } from "velt/fs";
+import { describe, expect, it } from "velt/test";
+import { TarBuilder } from "../../vpm/tests/extract/_archives";
+import { FileServer } from "../../vpm/tests/url/_files";
+import { Env, Sandbox } from "./support/sandbox";
+import { installed } from "./support/prefix";
+
+/** WASI's pack has no link kit: its runtime and wasi-libc's files, all of them. */
+const WASI = "wasm32-wasip1";
+const FILES = ["libvelt_support.a", "crt1-command.o", "libc.a"];
+const TARGETS = "prefix/lib/targets";
+
+function pack(files: string[] = FILES, top: string = WASI): u8[] {
+  const tar = new TarBuilder();
+  for (const file of files) {
+    tar.file(`${top}/${file}`, file.endsWith(".o") ? "\0asm" : "!<arch>\n");
+  }
+  return tar.gz();
+}
+
+/** The name of this velt's pack for WASI. */
+async function packName(s: Sandbox): Promise<string> {
+  const version = (await s.out("", ["--version"])).split(" ")[1].trim();
+  return `velt-${version}-target-${WASI}.tar.gz`;
+}
+
+/** Writes `bytes` to `pack.tar.gz`. */
+function put(s: Sandbox, bytes: u8[]): void {
+  s.writeBytes("pack.tar.gz", bytes);
+}
+
+const FROM = ["target", "add", WASI, "--from", "pack.tar.gz"];
+const UNVERIFIED = [...FROM, "--unverified"];
+
+describe("a target pack", () => {
+  it("is installed, replaced and removed", async () => {
+    const s = await installed();
+    expect(await s.out("", ["target", "list"])).toContain(`${WASI}  (not installed`);
+    put(s, pack());
+    await s.ok("", UNVERIFIED);
+    expect(await s.out("", ["target", "list"])).toContain(`${WASI}  (installed)`);
+    s.write(`${TARGETS}/${WASI}/stale`, "");
+    await s.ok("", UNVERIFIED);
+    expect(s.has(`${TARGETS}/${WASI}/stale`)).toBe(false);
+    expect(await s.out("", ["target", "remove", WASI])).toBe(`removed ${WASI}\n`);
+    expect(s.has(`${TARGETS}/${WASI}`)).toBe(false);
+    expect(await s.fails("", ["target", "remove", WASI])).toContain("not installed");
+  });
+
+  it("that can't be used leaves the installed one, and nothing of its own", async () => {
+    const s = await installed();
+    put(s, pack());
+    await s.ok("", UNVERIFIED);
+    const bad: [u8[], string][] = [
+      [pack(FILES.slice(0, 2)), "libc.a"],
+      [pack(FILES, "aarch64-apple-darwin"), `${WASI}/`],
+      [pack(["../../evil"]), ""],
+      [[1, 2, 3], ""],
+    ];
+    for (const [bytes, why] of bad) {
+      put(s, bytes);
+      expect(await s.fails("", UNVERIFIED)).toContain(why);
+      expect(await s.out("", ["target", "list"])).toContain(`${WASI}  (installed)`);
+    }
+    expect(s.has("prefix/lib/evil")).toBe(false);
+    const left = readDirSync(s.path(TARGETS)).filter((n: string): bool => !n.endsWith(".lock"));
+    expect(left).toEqual([WASI]);
+  });
+
+  it("from a file is checked with the toolchain's hash, or SHA256SUMS beside it", async () => {
+    const s = await installed();
+    put(s, pack());
+    expect(await s.fails("", FROM)).toContain("--unverified");
+    const sum = hexEncode(sha256(pack()));
+    const wrong = "0".repeat(64);
+    s.write("SHA256SUMS", `${wrong}  pack.tar.gz\n`);
+    await s.fails("", FROM);
+    expect(s.has(`${TARGETS}/${WASI}`)).toBe(false);
+    s.write("SHA256SUMS", `${sum}  pack.tar.gz\n`);
+    expect(await s.ok("", FROM)).toContain("not where it comes from");
+    // The hash the toolchain came with decides, whatever is beside the file, and `--unverified` too.
+    const name = await packName(s);
+    s.write(`${TARGETS}/PACKS.sha256`, `${wrong}  ${name}\n`);
+    for (const args of [FROM, UNVERIFIED]) {
+      expect(await s.fails("", args)).toContain("PACKS.sha256");
+    }
+    s.write(`${TARGETS}/PACKS.sha256`, `${sum}  ${name}\n`);
+    expect(await s.ok("", FROM)).not.toContain("not where it comes from");
+  });
+
+  it("is downloaded from the release, checked with the toolchain's hash", async () => {
+    const s = await installed();
+    const server = await FileServer.start();
+    const name = await packName(s);
+    const release = `/releases/download/v${name.slice(5, name.indexOf("-target-"))}`;
+    const env: Env = { VELT_INSTALL_BASE_URL: server.origin };
+    const add = ["target", "add", WASI];
+    // Nothing to check a download with: the way out is named.
+    const unchecked = await s.fails("", add, env);
+    expect(unchecked).toContain("SHA256SUMS");
+    server.put(`${release}/SHA256SUMS`, { body: [120, 10] });
+    const unsigned = await s.fails("", add, env);
+    expect(unsigned).toContain("this toolchain carries no pack hashes");
+    expect(unsigned).toContain("--from");
+
+    s.write(`${TARGETS}/PACKS.sha256`, `${hexEncode(sha256(pack()))}  ${name}\n`);
+    expect(await s.fails("", add, env)).toContain("has no such target pack");
+    server.put(`${release}/${name}`, { body: pack(FILES.slice(0, 2)) });
+    expect(await s.fails("", add, env)).toContain("the expected one is");
+    server.put(`${release}/${name}`, { body: pack() });
+    await s.ok("", add, env);
+    expect(await s.out("", ["target", "list"])).toContain(`${WASI}  (installed)`);
+    server.close();
+  });
+});
+
+describe("a target's name", () => {
+  it("is one of the known ones", async () => {
+    const s = await installed();
+    s.write("prefix/lib/keep", "");
+    mkdirSync(s.path(TARGETS));
+    mkdirSync(s.path("outside"));
+    for (const bad of [
+      "..",
+      "../..",
+      ".",
+      "",
+      s.path("outside"),
+      "x/../..",
+      "riscv64gc-unknown-linux-gnu",
+    ]) {
+      for (const action of ["add", "remove"]) {
+        expect(await s.fails("", ["target", action, bad])).toContain("no target pack exists for");
+      }
+    }
+    expect(s.has("prefix/lib/keep")).toBe(true);
+    expect(s.has("outside")).toBe(true);
+  });
+
+  it("is not this machine's", async () => {
+    const s = await installed();
+    const host = (await s.out("", ["target", "list"])).split(" ")[0];
+    expect(await s.out("", ["target", "add", host])).toContain("is this machine");
+    expect(await s.fails("", ["target", "remove", host])).toContain("part of the toolchain");
+  });
+});

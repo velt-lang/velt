@@ -1,0 +1,165 @@
+// velt-cli (internal): the help of the commands on the toolchain.
+
+import { CommandHelp } from "./command_help";
+
+/** `velt clean --help`. */
+export function cleanHelp(): CommandHelp {
+  return {
+    name: "clean",
+    summary: "Remove the package's target/ directory, or the build cache",
+    usage: ["clean [--cache]"],
+    about:
+      "Deletes <package>/target (build outputs, test binaries, docs) and reports the space " +
+      "freed. With --cache, deletes the build cache instead: the compiled code every build " +
+      "on this machine shares ($VELT_BUILD_CACHE, default $VELT_HOME/build-cache), which " +
+      "builds keep under $VELT_BUILD_CACHE_SIZE (2G) on their own.",
+    options: [["--cache", "remove the machine's build cache instead of target/"]],
+    examples: [
+      ["velt clean", "remove the build outputs of the current package"],
+      ["velt clean --cache", "remove the build cache shared by all projects"],
+    ],
+  };
+}
+
+/** `velt cache --help`. */
+export function cacheHelp(): CommandHelp {
+  return {
+    name: "cache",
+    summary: "Compile the standard library into the build cache ahead of time",
+    usage: ["cache warm [--background]"],
+    about:
+      "Compiles a set of programs that reach most of the standard library (shipped in " +
+      "share/velt/warm/), for this machine's CPU and the default one, so the first build of " +
+      "a project compiles little more than its own code. Runs once per toolchain; the " +
+      "installers start it after installing a version.",
+    options: [["--background", "start it detached at low priority and return at once"]],
+    examples: [["velt cache warm", "fill the build cache now"]],
+  };
+}
+
+/** `velt target --help`. */
+export function targetHelp(): CommandHelp {
+  return {
+    name: "target",
+    summary: "List, add or remove the targets velt builds for",
+    usage: [
+      "target list",
+      "target add <triple>... [--from <pack.tar.gz> [--unverified]]",
+      "target remove <triple>...",
+    ],
+    about:
+      "`velt build --target <triple>` builds for another platform with the target's pack: " +
+      "its runtime and link kit, in <prefix>/lib/targets/<triple>/. `add` downloads the " +
+      "packs of this velt's release ($VELT_INSTALL_BASE_URL: another repository) and checks " +
+      "them against the hashes the toolchain carries, or installs a pack from a file.",
+    options: [
+      ["--from <file>", "install a target pack downloaded before"],
+      ["--unverified", "with --from: install a pack no hash is known for (one you built)"],
+    ],
+    examples: [
+      ["velt target list", "the targets this toolchain builds for, and the others"],
+      [
+        "velt target add x86_64-pc-windows-msvc",
+        "build Windows executables: velt build --target x86_64-pc-windows-msvc",
+      ],
+      ["velt target add x86_64-unknown-linux-musl", "static Linux executables"],
+    ],
+  };
+}
+
+/** `velt toolchain --help`. */
+export function toolchainHelp(): CommandHelp {
+  return {
+    name: "toolchain",
+    summary: "List, install or select velt versions (run by the launcher)",
+    usage: [
+      "toolchain list [--available]",
+      "toolchain install <version> [--default]",
+      "toolchain remove <toolchain> [--force]",
+      "toolchain self-update",
+      "toolchain prune [--dry-run]",
+      "toolchain default [<toolchain>]",
+      "toolchain which",
+      "toolchain link <name> <prefix>",
+      "toolchain unlink <name>",
+    ],
+    about:
+      "Versions are installed side by side in <root>/toolchains/<version>/, and the `velt` " +
+      "on PATH (<root>/bin/velt, the launcher) runs the one a package pins with `velt: " +
+      "\"0.1\"` in package.velt, else the default, installing it on first use. `velt " +
+      "+<toolchain> <command>` or $VELT_TOOLCHAIN (a version or a linked name) overrides the " +
+      "choice for one command. The launcher implements this command, the same for every " +
+      "version.",
+    options: [
+      ["--available", "with list: the published versions"],
+      ["--default", "with install: make it the default"],
+      ["--force", "with remove: remove the default too"],
+    ],
+    examples: [
+      ["velt toolchain which", "the version this directory runs, and why"],
+      ["velt toolchain install 0.1", "the newest published 0.1.x"],
+      [
+        "velt toolchain link dev ~/velt/dist/prefix",
+        "run a toolchain you built: VELT_TOOLCHAIN=dev velt test",
+      ],
+    ],
+  };
+}
+
+/** `velt playground --help`. */
+export function playgroundHelp(): CommandHelp {
+  return {
+    name: "playground",
+    summary: "Write and run programs in the browser",
+    usage: ["playground [--port <n>] [--host <addr>]"],
+    about: "",
+    options: [
+      ["--port <n>", "port (default 8090)"],
+      ["--host <addr>", "address (default 127.0.0.1)"],
+    ],
+    examples: [["velt playground --port 9000", "serve on http://127.0.0.1:9000"]],
+  };
+}
+
+/** `velt doctor --help`. */
+export function doctorHelp(): CommandHelp {
+  return {
+    name: "doctor",
+    summary: "Check the installation and run a hello world",
+    usage: ["doctor"],
+    about:
+      "Checks the runtime library, std, linker and clang, then builds and runs a hello " +
+      "world. Exit code 0 when every required check passes.",
+    options: [],
+    examples: [["velt doctor", "check the toolchain"]],
+  };
+}
+
+/** `velt completions --help`. */
+export function completionsHelp(): CommandHelp {
+  return {
+    name: "completions",
+    summary: "Print a shell completion script",
+    usage: ["completions <bash|zsh|fish|powershell>"],
+    about: "Completes commands, options, template names and files.",
+    options: [],
+    examples: [
+      ["velt completions bash > ~/.local/share/bash-completion/completions/velt", "bash"],
+      ["velt completions zsh > ~/.zfunc/_velt", "zsh (with ~/.zfunc on $fpath)"],
+      ["velt completions fish > ~/.config/fish/completions/velt.fish", "fish"],
+      ["velt completions powershell >> $PROFILE", "PowerShell"],
+    ],
+  };
+}
+
+/** `velt help --help`. */
+export function helpHelp(): CommandHelp {
+  return {
+    name: "help",
+    summary: "Show help for a command",
+    usage: ["help [<command>]"],
+    about: "",
+    options: [],
+    examples: [["velt help build", "same as `velt build --help`"]],
+  };
+}

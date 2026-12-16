@@ -1,0 +1,43 @@
+// An installed toolchain works by where it is, without any `VELT_*` variable: `velt` finds `veltc` beside
+// it, and that finds `velt` again for what a build needs of the package manager.
+
+import { renameSync } from "velt/fs";
+import { describe, expect, it } from "velt/test";
+import { EXE_SUFFIX } from "vpm";
+import { complete, installed } from "./support/prefix";
+
+describe("an installed toolchain", () => {
+  it("is healthy, and all of it is its own", async () => {
+    const s = await complete();
+    const report = await s.out("", ["doctor"]);
+    for (const part of ["prefix/lib/", "prefix/std", "prefix/share/velt/lldb/velt_lldb.py"]) {
+      expect(report.replaceAll("\\", "/")).toContain(part);
+    }
+    expect(report).toContain("✓ hello (debug)");
+    // Not run by the launcher (#948): doctor says so, and `velt toolchain` points at it.
+    expect(report).toContain("started directly");
+    expect(await s.fails("", ["toolchain", "list"])).toContain("is run by the velt launcher");
+  });
+
+  it("makes, installs and runs packages", async () => {
+    const s = await complete();
+    await s.ok("", ["new", "greet", "--lib"]);
+    await s.ok("greet", ["publish"]);
+    await s.ok("", ["new", "app"]);
+    await s.ok("app", ["add", "greet"]);
+    expect(await s.out("app", ["run", "--", "Ada"])).toBe("Hello, Ada!\n");
+    // The compiler started first asks the `velt` beside it: a changed dependency is installed.
+    s.edit("app/package.velt", `greet: "`, `greet: "^`);
+    const compiler = s.with(s.path(`prefix/bin/veltc${EXE_SUFFIX}`), {});
+    await compiler.ok("app", ["check"]);
+  });
+
+  it("says when its compiler is missing", async () => {
+    const s = await installed();
+    const compiler = s.path(`prefix/bin/veltc${EXE_SUFFIX}`);
+    renameSync(compiler, `${compiler}.gone`);
+    const said = await s.fails("", ["check", "x.velt"]);
+    expect(said).toContain("the compiler is not beside `velt");
+    expect(said).toContain("VELT_COMPILER");
+  });
+});

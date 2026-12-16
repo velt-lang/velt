@@ -1,0 +1,385 @@
+// Comparing the URLs that name a package's source (src/manifest/source_url.velt), and the hosts
+// velt sends tokens to and downloads from (src/manifest/url_host.velt).
+
+import { describe, expect, it } from "velt/test";
+import {
+  archiveUrlProblem,
+  gitIdentity,
+  isLoopback,
+  isTlsOrLoopback,
+  ManifestError,
+  prefixMatches,
+  urlHost,
+} from "../src/lib";
+import { checkPrefix } from "../src/manifest/source_url";
+
+/** The message of the `ManifestError` that `f` throws, or "accepted". */
+function refusal(f: () => void): string {
+  try {
+    f();
+    return "accepted";
+  } catch (e) {
+    return e instanceof ManifestError ? e.message : `not a ManifestError: ${e.message}`;
+  }
+}
+
+function git(url: string): string {
+  return refusal((): void => {
+    gitIdentity(url);
+  });
+}
+
+function prefix(url: string): string {
+  return refusal((): void => checkPrefix(url));
+}
+
+function match(under: string, url: string): string {
+  return refusal((): void => {
+    prefixMatches(under, url);
+  });
+}
+
+describe("gitIdentity", () => {
+  const same: [string, string][] = [
+    ["https://github.com/o/llama", "https://GitHub.com/o/llama"],
+    ["https://github.com/o/llama", "https://github.com/o/llama.git"],
+    ["https://github.com/o/llama", "https://github.com/o/llama/"],
+    ["https://github.com/o/llama", "https://github.com/o/llama.git/"],
+    ["https://github.com/o/llama", "https://github.com:443/o/llama"],
+    // A home-relative scp path is `/~/` in an ssh URL; an absolute one is the path.
+    ["ssh://git@github.com/~/o/llama", "git@github.com:o/llama.git"],
+    ["ssh://git@h.example/srv/x", "git@h.example:/srv/x"],
+    ["ssh://git@github.com/o/llama", "ssh://git@github.com:22/o/llama"],
+    ["ssh://git@github.com/~/o/llama", "git@GITHUB.com:o/llama/"],
+    ["file:///srv/repos/llama", "file:///srv/repos/llama.git"],
+  ];
+  for (const [a, b] of same) {
+    it(`is one for ${a} and ${b}`, () => {
+      expect(gitIdentity(b)).toBe(gitIdentity(a));
+    });
+  }
+
+  const different: [string, string][] = [
+    ["https://github.com/o/llama", "https://github.com/o/llama-evil"],
+    ["https://github.com/o/llama", "https://github.com/O/llama"],
+    ["https://github.com/o/llama", "https://github.com/o/llama/x"],
+    ["https://github.com/o/llama", "https://github.com:8443/o/llama"],
+    ["https://github.com/o/llama", "ssh://git@github.com/o/llama"],
+    ["https://github.com/o/llama", "https://gitlab.com/o/llama"],
+    ["https://github.com/o/llama", "https://github.com.evil/o/llama"],
+    ["ssh://git@github.com/o/llama", "ssh://evil@github.com/o/llama"],
+    ["git@h.example:/srv/x", "git@h.example:srv/x"],
+    ["ssh://git@h.example/srv/x", "git@h.example:srv/x"],
+    // `.git` is removed from the last name, not as a whole segment.
+    ["https://github.com/a/b", "https://github.com/a/b/.git"],
+    ["file:///srv/x", "file:///srv/x/.git"],
+  ];
+  for (const [a, b] of different) {
+    it(`tells ${a} from ${b}`, () => {
+      expect(gitIdentity(b)).not.toBe(gitIdentity(a));
+    });
+  }
+
+  it("has one spelling", () => {
+    const spelled: [string, string][] = [
+      ["https://GitHub.com:443/o/llama.git/", "https://github.com/o/llama"],
+      ["git@github.com:o/llama.git", "ssh://git@github.com/~/o/llama"],
+      ["git@h.example:/srv/x", "ssh://git@h.example/srv/x"],
+      ["https://github.com/a/b/.git", "https://github.com/a/b/.git"],
+      ["file:///srv/x/.git/", "file:///srv/x/.git"],
+    ];
+    for (const [url, identity] of spelled) {
+      expect(gitIdentity(url)).toBe(identity);
+    }
+  });
+
+  for (const url of [
+    "https://github.com/o/../evil/llama",
+    "https://github.com/o/./llama",
+    "https://github.com/o/%2e%2e/evil",
+    "https://github.com/o%2Fllama",
+    "https://github.com/o/llama%5c",
+    "https://github.com\\o\\llama",
+    "https://user:token@github.com/o/llama",
+    "https://user@github.com/o/llama",
+    "git@github.com:o/../evil",
+    // Double encoding, an encoded NUL, overlong UTF-8, `..;`.
+    "https://github.com/a/%252e%252e/a/b",
+    "https://github.com/a/b%00",
+    "https://github.com/a/%c0%ae%c0%ae/b",
+    "https://github.com/a/..;/b",
+    "https://github.com/a/%zz",
+    // Empty segments, which a normal form would erase.
+    "https://github.com//a/b",
+    "https://github.com/a//b",
+    "https://github.com/a/b//",
+    "https://github.com/a/b///.git",
+    "-oProxyCommand=evil",
+    "github.com/o/llama",
+    "ext::sh -c evil",
+  ]) {
+    it(`refuses ${url}`, () => {
+      expect(git(url)).not.toBe("accepted");
+    });
+  }
+});
+
+describe("prefixMatches", () => {
+  const downloads = "https://github.com/o/duck/releases/download/";
+  const cases: [string, bool][] = [
+    ["https://github.com/o/duck/releases/download/v1/duck.tar.gz", true],
+    ["https://GITHUB.com/o/duck/releases/download/v1/duck.tar.gz", true],
+    ["https://github.com:443/o/duck/releases/download/v1/x.zip", true],
+    ["https://github.com/o/duck/releases/download/v1/x.zip?raw=1", true],
+    ["https://github.com/o/duck/releases/download-evil/x.zip", false],
+    ["https://github.com/o/duck/releases/x.zip", false],
+    ["https://github.com/o/duck-evil/releases/download/v1/x.zip", false],
+    ["https://github.com.evil/o/duck/releases/download/v1/x.zip", false],
+    ["https://github.com:8443/o/duck/releases/download/v1/x.zip", false],
+  ];
+  for (const [url, matches] of cases) {
+    it(`is ${matches} for ${url}`, () => {
+      expect(prefixMatches(downloads, url)).toBe(matches);
+    });
+  }
+
+  it("ends where a segment ends, with or without the prefix's `/`", () => {
+    const bare = "https://github.com/o/duck";
+    expect(prefixMatches(bare, "https://github.com/o/duck")).toBe(true);
+    expect(prefixMatches(bare, "https://github.com/o/duck/x.zip")).toBe(true);
+    expect(prefixMatches(bare, "https://github.com/o/duck-evil/x.zip")).toBe(false);
+  });
+
+  for (const rest of [
+    "../../../evil/x.zip",
+    "%2e%2e/%2e%2e/evil/x.zip",
+    "..%2f..%2fevil/x.zip",
+    "v1\\..\\..\\x.zip",
+    "./x.zip",
+    "%252e%252e/%252e%252e/evil/x",
+    "%252F..%252Fevil",
+    "..;/..;/evil/x",
+    "%00/x",
+    "%c0%ae%c0%ae/x",
+    "/x",
+  ]) {
+    it(`refuses a URL leaving the prefix by ${rest}`, () => {
+      expect(match(downloads, downloads + rest)).not.toBe("accepted");
+    });
+  }
+
+  it("refuses credentials and plain http", () => {
+    for (const origin of ["https://token@", "https://u:p@", "http://"]) {
+      const url = `${origin}github.com/o/duck/releases/download/v1/x.zip`;
+      expect(match(downloads, url)).not.toBe("accepted");
+    }
+  });
+
+  it("checks the prefix too", () => {
+    for (const bad of ["https://github.com/", "https://github.com//o/", "http://github.com/o/"]) {
+      expect(match(bad, "https://github.com/o/duck/x.zip")).not.toBe("accepted");
+    }
+  });
+});
+
+describe("an allowNative prefix", () => {
+  it("names a path under an https host", () => {
+    for (const ok of ["https://github.com/o/", downloadsUrl(), "https://sqlite.org/2026"]) {
+      expect(prefix(ok)).toBe("accepted");
+    }
+  });
+
+  for (const bad of [
+    "https://github.com/",
+    "https://github.com",
+    "https:///o/duck",
+    "http://github.com/o/duck/",
+    "https://github.com/o/duck/?x=1",
+    "https://github.com/o/duck/#x",
+    "https://u:p@github.com/o/duck/",
+    "https://github.com/o/../duck/",
+    "https://github.com/o/%2E%2E/",
+    "https://github.com/%252e%252e/",
+    "https://github.com/a/b%00/",
+    "https://github.com//x",
+    "https://github.com//",
+    "https://github.com/a//b/",
+    "ftp://github.com/o/duck/",
+  ]) {
+    it(`is not ${bad}`, () => {
+      expect(prefix(bad)).not.toBe("accepted");
+    });
+  }
+});
+
+function downloadsUrl(): string {
+  return "https://github.com/o/duck/releases/download/";
+}
+
+describe("unsafe forms", () => {
+  for (const form of [
+    "\u{200b}b",
+    "\u{feff}b",
+    "\u{ff0e}\u{ff0e}",
+    "\u{2024}",
+    "\u{2025}",
+    "%ef%bc%8e",
+    "%e2%80%a4",
+    "%C3%A9",
+    "%0a",
+    "%0d%0a",
+    "%09",
+    "%7f",
+    "%3b",
+    "%3f",
+    "%23",
+    "%+1",
+    "%4",
+    ".;",
+    ";x",
+    "..;x",
+  ]) {
+    it(`refuses ${JSON.stringify(form)} in a path everywhere`, () => {
+      const url = `https://github.com/a/${form}/b`;
+      expect(git(url)).not.toBe("accepted");
+      expect(match("https://github.com/a/", url)).not.toBe("accepted");
+      expect(prefix(`https://github.com/a/${form}/`)).not.toBe("accepted");
+    });
+  }
+
+  it("says that an escape is malformed, and spells out what can't be seen", () => {
+    for (const malformed of ["%+1", "%-1", "%4", "%zz"]) {
+      expect(git(`https://github.com/a/${malformed}/b`)).toContain("malformed `%` escape");
+    }
+    expect(git("https://github.com/a/b%4")).toContain("malformed `%` escape");
+    expect(git("https://github.com/a/b\u{200b}")).toContain("https://github.com/a/b\\u{200b}");
+  });
+
+  it("keeps an encoded space, which real repository names have", () => {
+    const azure = "https://dev.azure.com/org/My%20Project/_git/repo";
+    expect(git(azure)).toBe("accepted");
+    expect(prefixMatches("https://dev.azure.com/org/My%20Project/", azure)).toBe(true);
+  });
+
+  for (const host of [
+    "github.com:8443:443",
+    "github%41.com",
+    "[::1",
+    "::1]",
+    "github.com:443x",
+    "github\u{3002}com",
+  ]) {
+    it(`refuses the host ${host}`, () => {
+      const url = `https://${host}/a/b`;
+      expect(git(url)).not.toBe("accepted");
+      expect(match("https://github.com:8443/a/", url)).not.toBe("accepted");
+      expect(prefix(`https://${host}/a/`)).not.toBe("accepted");
+    });
+  }
+
+  it("reads ports and addresses", () => {
+    expect(git("ssh://git@github.com:8443:22/a/b")).not.toBe("accepted");
+    expect(git("git@github%41.com:a/b")).not.toBe("accepted");
+    expect(git("git@[::1:a/b")).not.toBe("accepted");
+    expect(gitIdentity("https://github.com:8443/a/b")).toBe("https://github.com:8443/a/b");
+    expect(gitIdentity("https://[::1]:8443/a/b")).toBe("https://[::1]:8443/a/b");
+  });
+});
+
+describe("hosts", () => {
+  it("reads the authority up to the first `/`", () => {
+    expect(urlHost("https://Example.com:8443/a?b").authority).toBe("Example.com:8443");
+    expect(urlHost("HTTP://h").tls).toBe(false);
+    expect(urlHost("HTTPS://h/").tls).toBe(true);
+  });
+
+  for (const url of [
+    "http://localhost?.attacker.example/",
+    "http://localhost#.attacker.example/",
+    "http://localhost\\.attacker.example/",
+    "http://localhost@attacker.example/",
+    "http://",
+    "https:///x",
+    "ftp://localhost/",
+  ]) {
+    it(`refuses ${url}`, () => {
+      expect(
+        refusal((): void => {
+          urlHost(url);
+        }),
+      ).not.toBe("accepted");
+      expect(isTlsOrLoopback(url)).toBe(false);
+    });
+  }
+
+  for (const here of [
+    "localhost",
+    "LOCALHOST:80",
+    "127.0.0.1",
+    "127.1.2.3:8080",
+    "[::1]",
+    "[::1]:8080",
+    "[0:0:0:0:0:0:0:1]",
+    "[0::0001]",
+  ]) {
+    it(`takes ${here} for this machine`, () => {
+      expect(isLoopback(here)).toBe(true);
+    });
+  }
+
+  for (const other of [
+    "localhost.example",
+    "127.0.0.1.example",
+    "127.0.0",
+    "127.0.0.256",
+    "127.0.0.01",
+    "128.0.0.1",
+    "0.0.0.0",
+    "10.0.0.1",
+    "[::]",
+    "[::2]",
+    "[1::]",
+    "[1::1]",
+    "[0:0:0:0:0:0:1]",
+    "[0:0:0:0:0:0:0:0:1]",
+    "[::1::]",
+    "[::ffff:7f00:1]",
+    "",
+  ]) {
+    it(`doesn't take ${other} for this machine`, () => {
+      expect(isLoopback(other)).toBe(false);
+    });
+  }
+});
+
+describe("a dependency's archive URL", () => {
+  it("is https, or http to this machine", () => {
+    for (const ok of [
+      "https://example.com/x.tar.gz",
+      "https://example.com/x.tar.gz?raw=1",
+      "http://localhost:8080/x.zip",
+      "http://127.0.0.1/x.zip",
+    ]) {
+      expect(archiveUrlProblem(ok)).toBe(null);
+    }
+  });
+
+  const bad: [string, string][] = [
+    ["http://example.com/x.zip", "plain http:// to another machine"],
+    ["ftp://example.com/x.zip", "a ftp:// URL"],
+    ["example.com/x.zip", "not a URL"],
+    ["HTTPS://example.com/x.zip", "write the scheme in lowercase"],
+    ["https://u:p@example.com/x.zip", "holds credentials"],
+    ["http://u:p@localhost/x.zip", "`http://u:p@localhost/x.zip` holds credentials"],
+    ["https://example.com/a/../x.zip", "path segment"],
+    ["https://example.com/a%2fx.zip", "contains `%2f`"],
+    ["https://example.com?x/y.zip", "the host part"],
+  ];
+  for (const [url, why] of bad) {
+    it(`is not ${url}`, () => {
+      expect(archiveUrlProblem(url) ?? "accepted").toContain(
+        url.includes("?x") ? "refusing to download" : why,
+      );
+    });
+  }
+});

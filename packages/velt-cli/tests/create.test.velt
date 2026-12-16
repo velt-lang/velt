@@ -1,0 +1,161 @@
+// `velt new` and `velt init`: every template builds, passes its tests and is formatted, and an existing
+// file is never overwritten unasked.
+
+import { mkdirSync, rmSync } from "velt/fs";
+import { describe, expect, it } from "velt/test";
+import { EXE_SUFFIX } from "vpm";
+import { REPO } from "../../vpm/tests/support/build_program";
+import { Sandbox } from "./support/sandbox";
+
+/**
+ * Points the `http-server` dependency of the package `name`, which is the Velt repository's on GitHub, to
+ * this checkout's: a test needs no network.
+ */
+async function useLocalServer(s: Sandbox, name: string): Promise<void> {
+  const manifest = s.read(`${name}/package.velt`);
+  expect(manifest).toContain(`git: "https://github.com/velt-lang/velt"`);
+  expect(manifest).toContain(`path: "packages/http-server"`);
+  // A release's packages take the release's tag, any other commit's `main`.
+  const tag = /tag: "v[0-9.]+"/.test(manifest) || manifest.includes(`branch: "main"`);
+  expect(tag).toBe(true);
+  // As written it is formatted. The one rewritten is formatted again: whether its dependencies fit on
+  // a line depends on where the checkout is.
+  await s.ok(name, ["fmt", "--check", "package.velt"]);
+  s.write(
+    `${name}/package.velt`,
+    manifest.replace(
+      /"http-server": \{[^}]*\}/,
+      `"http-server": { path: "${REPO}/packages/http-server" }`,
+    ),
+  );
+  await s.ok(name, ["fmt", "package.velt"]);
+}
+
+/** Makes a package from `template`, then builds (a program), tests and format-checks it. */
+async function check(template: string, hasMain: bool): Promise<void> {
+  const s = await Sandbox.make();
+  const name = `demo-${template}`;
+  expect(await s.ok("", ["new", name, "--template", template])).toContain(`(${template} template)`);
+  if (template == "api" || template == "websocket") {
+    await useLocalServer(s, name);
+  }
+  for (const file of [
+    "package.velt",
+    ".gitignore",
+    ".gitattributes",
+    ".vscode/launch.json",
+    ".vscode/extensions.json",
+  ]) {
+    expect(s.has(`${name}/${file}`)).toBe(true);
+  }
+  expect(s.read(`${name}/README.md`)).toMatch(new RegExp(`^# ${name}\n`));
+  expect(s.has(`${name}/src/main.velt`)).toBe(hasMain);
+  if (hasMain) {
+    await s.ok(name, ["build"]);
+    expect(s.has(`${name}/target/velt/${name}${EXE_SUFFIX}`)).toBe(true);
+  }
+  const tested = await s.ok(name, ["test"]);
+  expect(tested).toContain("test result: ok.");
+  expect(tested).not.toContain("ok. 0 passed");
+  await s.ok(name, ["fmt", "--check", "src", "tests"]);
+  await s.ok(name, ["fmt", "--check"]);
+}
+
+describe("a new package", () => {
+  it("of the app template builds, passes and is formatted", async () => await check("app", true));
+  it("of the cli template does too", async () => await check("cli", true));
+  it("of the api template does too", async () => await check("api", true));
+  it("of the websocket template does too", async () => await check("websocket", true));
+  it("of the lib template does too", async () => await check("lib", false));
+
+  it("has a description to edit and this toolchain's version", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "textkit", "--lib"]);
+    const manifest = s.read("textkit/package.velt");
+    expect(manifest).toContain(`description: "What textkit does, in one sentence."`);
+    // A newer velt installed later doesn't build it (#948).
+    const version = (await s.out("", ["--version"])).split(" ")[1];
+    expect(manifest).toContain(`velt: "${version.split(".").slice(0, 2).join(".")}"`);
+  });
+
+  it("runs", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "hello"]);
+    expect(await s.out("hello", ["run", "--", "Ada"])).toBe("Hello, Ada!\n");
+    const again = await s.fails("", ["new", "hello"]);
+    expect(again).toContain("already exists");
+    expect(again).toContain("velt init");
+    expect(await s.fails("", ["new", "Bad"])).toContain("invalid package name");
+    expect(await s.fails("", ["new", "x", "--template", "rest"])).toContain(
+      "unknown template `rest`",
+    );
+  });
+});
+
+describe("velt init", () => {
+  it("overwrites only with --force, and then only its own files", async () => {
+    const s = await Sandbox.make();
+    s.write("My Tool/src/main.velt", "// mine\n");
+    s.write("My Tool/README.md", "my readme\n");
+    s.write("My Tool/.gitignore", "*.log\n");
+    s.write("My Tool/.gitattributes", "* text=auto\n");
+    const refused = await s.fails("My Tool", ["init", "--template", "cli"]);
+    expect(refused).toContain("src/main.velt");
+    expect(refused).toContain("--force");
+    expect(s.has("My Tool/package.velt")).toBe(false);
+
+    const made = await s.ok("My Tool", ["init", "--template", "cli", "--force"]);
+    expect(made).toContain("package `my-tool`");
+    expect(s.read("My Tool/package.velt")).toContain(`name: "my-tool"`);
+    expect(s.read("My Tool/src/main.velt")).toContain("execute(args())");
+    // The README stays, .gitignore gets `target/`, and .gitattributes the line that makes GitHub
+    // highlight `.velt` files.
+    expect(s.read("My Tool/README.md")).toBe("my readme\n");
+    expect(s.read("My Tool/.gitignore")).toBe("*.log\ntarget/\n");
+    expect(s.read("My Tool/.gitattributes")).toBe(
+      "* text=auto\n*.velt linguist-language=TypeScript\n",
+    );
+    await s.ok("My Tool", ["test"]);
+    expect(await s.fails("My Tool", ["init"])).toContain("package.velt");
+  });
+
+  it("takes a name, and makes no package in a package", async () => {
+    const s = await Sandbox.make();
+    s.write("w/README.md", "mine\n");
+    const made = await s.ok("w", ["init", "--name", "textkit", "--template", "lib"]);
+    expect(made).toContain("kept existing README.md");
+    expect(s.read("w/README.md")).toBe("mine\n");
+    expect(s.has("w/src/lib.velt")).toBe(true);
+    mkdirSync(s.path("w/sub"));
+    expect(await s.fails("w/sub", ["init"])).toContain("already inside package");
+  });
+
+  it("--editor adds only the files that are missing", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "app"]);
+    rmSync(s.path("app/.vscode/extensions.json"));
+    s.write("app/.vscode/launch.json", "// mine\n");
+    mkdirSync(s.path("app/src/deep"));
+    const said = await s.ok("app/src/deep", ["init", "--editor", "vscode"]);
+    expect(said).toContain(".vscode/extensions.json");
+    expect(said).toContain("kept existing .vscode/launch.json");
+    expect(s.read("app/.vscode/launch.json")).toBe("// mine\n");
+    expect(s.has("app/.vscode/extensions.json")).toBe(true);
+    // At the package's root, and nothing else of a package.
+    expect(s.has("app/src/deep/.vscode")).toBe(false);
+    expect(s.has("app/src/deep/package.velt")).toBe(false);
+
+    // With --dir, exactly there: VS Code names its workspace folder.
+    await s.ok("app", ["init", "--editor", "vscode", "--dir", "src"]);
+    expect(s.has("app/src/.vscode/launch.json")).toBe(true);
+    expect(await s.fails("app", ["init", "--editor", "vscode", "--dir", "nope"])).toContain(
+      "not a directory",
+    );
+
+    // Outside a package, in the current directory.
+    mkdirSync(s.path("loose"));
+    await s.ok("loose", ["init", "--editor", "vscode"]);
+    expect(s.has("loose/.vscode/launch.json")).toBe(true);
+    expect(s.has("loose/package.velt")).toBe(false);
+  });
+});

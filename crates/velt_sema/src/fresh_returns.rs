@@ -18,6 +18,7 @@ use crate::hir::{
     Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
     TyKind, UseMode,
 };
+use crate::object_copies::Write;
 use crate::visit::{self, VisitMut};
 
 /// A widened call result, valid if every function in `callees` returns fresh values.
@@ -245,6 +246,76 @@ pub(crate) fn fresh_functions(cx: &Ctx, roots: impl Iterator<Item = DefId>) -> F
         for d in dropped {
             fresh.remove(&d);
         }
+    }
+}
+
+/// What a keyed write writes through (`Write::holder`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Holder {
+    /// A local of the function (not a closure's capture).
+    Local(DefId, LocalId),
+    /// A module-level `const` (or `static readonly` field).
+    Global(DefId),
+}
+
+/// `writes` without the writes through a record view whose holder holds no view
+/// ([`fresh_record_holder`]): they reach no object but the record.
+pub(crate) fn reaching_writes(cx: &Ctx, writes: Vec<Write>) -> Vec<Write> {
+    let mut fresh = FxHashMap::default();
+    (writes.into_iter())
+        .filter(|w| {
+            let Some(at) = w.holder.filter(|_| w.view) else {
+                return true;
+            };
+            !*(fresh.entry(at)).or_insert_with(|| fresh_record_holder(cx, at))
+        })
+        .collect()
+}
+
+/// Does `h` hold only records nothing else references: is every value it is initialized or
+/// assigned with a fresh one (`fresh_value`: `{}`, a call returning a new record) or `null`? Such
+/// a holder is never a view of another object (`Write::holder`), whatever else the program does
+/// with it. A module constant's one initializer; a local's initializer and assignments in its
+/// function. A module-level `let`, a parameter, a closure's capture and a local a closure
+/// captures (which that closure may assign) are not.
+pub(crate) fn fresh_record_holder(cx: &Ctx, h: Holder) -> bool {
+    let (d, l) = match h {
+        Holder::Local(d, l) => (d, l),
+        Holder::Global(d) => return fresh_const(cx, d),
+    };
+    let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+        return false;
+    };
+    if f.params.iter().any(|p| p.local == l) || f.captures.iter().any(|c| c.inner == l) {
+        return false;
+    }
+    let mut body = f.body.block.clone();
+    let mut uses = Uses::default();
+    visit::block(&mut body, &mut uses);
+    if captured(cx, l, &uses) {
+        return false;
+    }
+    let Some(inits) = uses.inits.get(&l) else {
+        return false;
+    };
+    inits.iter().all(|e| fresh_or_null(cx, e))
+}
+
+/// Is module constant `d` initialized with a record nothing else references (`fresh_or_null`)?
+fn fresh_const(cx: &Ctx, d: DefId) -> bool {
+    cx.global(d).is_some_and(|g| {
+        !g.mutable && g.c_global.is_none() && g.init.as_ref().is_some_and(|e| fresh_or_null(cx, e))
+    })
+}
+
+/// Is `e` `null`, a fresh value (`fresh_value`), maybe made optional, or a module constant of one
+/// (`fresh_const`: a compound assignment `cache[k] ||= v` reads it into a local first)?
+fn fresh_or_null(cx: &Ctx, e: &Expr) -> bool {
+    match &e.kind {
+        E::Lit(crate::hir::Lit::Null) => true,
+        E::WrapSome(x) => fresh_or_null(cx, x),
+        E::Global(d) => fresh_const(cx, *d),
+        _ => fresh_value(cx, e),
     }
 }
 

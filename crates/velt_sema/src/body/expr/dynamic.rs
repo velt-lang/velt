@@ -453,6 +453,7 @@ impl FnCx<'_, '_> {
             };
             return Ok(self.mk(H::Block(block), exp, span));
         }
+        let h = self.share_module_const(h);
         let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mode = if self.cx.is_copy(payload) {
             UseMode::Copy
