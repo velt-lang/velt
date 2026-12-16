@@ -8,8 +8,9 @@
 //!
 //! Function values and interface values are checked through the entries they carry: an
 //! environment's transfer entry and the `SLOT_TRANSFER` vtable entry, called with the pointer
-//! tagged (low bit set, [`FnLower::tagged`]): in that mode the entry checks instead of
-//! transferring and returns the pointer untagged ([`FnLower::check_if_tagged`]).
+//! tagged (the low bit set for the plain walk, other bits for the strict and the scoped walk,
+//! [`FnLower::tagged`]): in that mode the entry checks instead of transferring and returns the
+//! pointer untagged ([`FnLower::check_if_tagged`]).
 //!
 //! The strict walk, for a function in `shared(...)`, also panics on what a call's copy of the
 //! captures would lose: a closure that changes or shares what it captured, a lock or an `Atomic`
@@ -35,7 +36,7 @@
 //! level: where the plain walk calls an object's entry, it hands the entry and the object to
 //! std's list (`manyPush`), which the root runs (`manyDrain`). Its panics give the list up first.
 //! Only a program with a plain walk counts ([`Boxing::cycle_walks`](crate::lower::boxing)); the
-//! entries of such a program have the scoped walk too, known by the pointer's third tag.
+//! entries of such a program have the scoped walk too, known by the pointer's tag.
 
 use velt_sema::hir::{TyId, TyKind};
 
@@ -46,8 +47,8 @@ use crate::lower::{cint, unit, FnLower, Work};
 use crate::tls::TlsCall;
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
-/// The other tags of a pointer given to an entry: for the strict walk, and for the scoped walk.
-/// Objects are aligned to 8.
+/// The tags of a pointer given to an entry for the strict walk and for the scoped walk, in place
+/// of the plain walk's low bit (module docs). Objects are aligned to 8.
 const STRICT_TAG: i128 = 4;
 const SCOPED_TAG: i128 = 2;
 
@@ -415,12 +416,12 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    /// `p` with its low bit set: an entry called with it checks instead of transferring. In the
-    /// strict walk, with `STRICT_TAG` as well.
+    /// `p` tagged: an entry called with it checks instead of transferring. The low bit for the
+    /// plain walk, `STRICT_TAG` or `SCOPED_TAG` for the others.
     fn tagged(&mut self, p: Operand) -> Operand {
         let tag = match (self.many_strict, self.many_scoped) {
-            (true, _) => 1 + STRICT_TAG,
-            (_, true) => 1 + SCOPED_TAG,
+            (true, _) => STRICT_TAG,
+            (_, true) => SCOPED_TAG,
             _ => 1,
         };
         self.rvalue_temp(
@@ -442,42 +443,49 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::BitAnd, bits.clone(), cint(1, Ty::U64)),
         );
         let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, low, cint(0, Ty::U64)));
-        let (yes, no) = (self.new_block(), self.new_block());
-        self.branch(is, yes, no);
-        self.switch_to(yes);
-        if self.cx.boxing.shared_fns {
-            let tag = self.rvalue_temp(
-                Ty::U64,
-                Rvalue::Binary(BinOp::BitAnd, bits, cint(STRICT_TAG, Ty::U64)),
-            );
-            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U64)));
-            let (strict, plain) = (self.new_block(), self.new_block());
-            self.branch(is, strict, plain);
-            self.switch_to(strict);
-            self.many_strict = true;
-            self.run_check(p, 1 + STRICT_TAG, &check);
-            self.many_strict = false;
-            self.switch_to(plain);
-        }
-        if self.cx.boxing.cycle_walks {
-            let bits = self.rvalue_temp(
-                Ty::U64,
-                Rvalue::Cast(Operand::Copy(Place::local(p)), Ty::U64),
-            );
-            let tag = self.rvalue_temp(
-                Ty::U64,
-                Rvalue::Binary(BinOp::BitAnd, bits, cint(SCOPED_TAG, Ty::U64)),
-            );
-            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U64)));
-            let (scoped, plain) = (self.new_block(), self.new_block());
-            self.branch(is, scoped, plain);
-            self.switch_to(scoped);
-            self.many_scoped = true;
-            self.run_check(p, 1 + SCOPED_TAG, &check);
-            self.many_scoped = false;
-            self.switch_to(plain);
-        }
+        let (plain, other, no) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(is, plain, other);
+        self.switch_to(plain);
         self.run_check(p, 1, &check);
+        // The other walks' tags leave the low bit clear, so the plain walk's entry tests no more
+        // than a transfer's did.
+        self.switch_to(other);
+        let (strict, scoped) = (self.cx.boxing.shared_fns, self.cx.boxing.cycle_walks);
+        if !strict && !scoped {
+            self.goto(no);
+            self.switch_to(no);
+            return;
+        }
+        let tags = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, bits, cint(STRICT_TAG | SCOPED_TAG, Ty::U64)),
+        );
+        let mut cases = vec![];
+        let strict_bb = strict.then(|| self.new_block());
+        let scoped_bb = scoped.then(|| self.new_block());
+        if let Some(b) = strict_bb {
+            cases.push((STRICT_TAG, b));
+        }
+        if let Some(b) = scoped_bb {
+            cases.push((SCOPED_TAG, b));
+        }
+        self.terminate(Terminator::Switch {
+            value: tags,
+            cases,
+            default: no,
+        });
+        if let Some(b) = strict_bb {
+            self.switch_to(b);
+            self.many_strict = true;
+            self.run_check(p, STRICT_TAG, &check);
+            self.many_strict = false;
+        }
+        if let Some(b) = scoped_bb {
+            self.switch_to(b);
+            self.many_scoped = true;
+            self.run_check(p, SCOPED_TAG, &check);
+            self.many_scoped = false;
+        }
         self.switch_to(no);
     }
 
