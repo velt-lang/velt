@@ -135,6 +135,11 @@ pub(crate) enum Glue {
     ManyCheck,
     /// `ManyCheck`'s strict walk, for a function in `shared(...)` (many.rs).
     ManyCheckStrict,
+    /// `ManyCheck`'s scoped walk, past the plain walk's budget (many.rs, #2438).
+    ManyCheckScoped,
+    /// The scoped walk's check of a boxed value's contents, given the box: an entry the walk's
+    /// work list calls (many.rs).
+    ManyBoxScoped,
     Trace,
     TraceIn,
     /// The trace glue of exactly a class with a vtable, in its table (trace_dyn.rs).
@@ -253,6 +258,8 @@ impl Glue {
             Glue::DynTransfer => "dyntransfer",
             Glue::ManyCheck => "manycheck",
             Glue::ManyCheckStrict => "manycheckstrict",
+            Glue::ManyCheckScoped => "manycheckscoped",
+            Glue::ManyBoxScoped => "manyboxscoped",
             Glue::Trace => "trace",
             Glue::TraceIn => "tracein",
             Glue::ObjTrace => "objtrace",
@@ -313,6 +320,7 @@ impl Glue {
             | Glue::TransferRoot
             | Glue::ManyCheck
             | Glue::ManyCheckStrict
+            | Glue::ManyCheckScoped
             | Glue::ViewDrop
             | Glue::MirrorDrop => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
@@ -324,6 +332,7 @@ impl Glue {
             | Glue::DynClone
             | Glue::DynShare
             | Glue::ObjTransfer
+            | Glue::ManyBoxScoped
             | Glue::DynTransfer => (vec![Ptr], Ptr),
             Glue::Format | Glue::ObjFormat | Glue::DynFormat => (vec![Ptr, Ptr, U32], Unit),
             Glue::Eq | Glue::Same | Glue::SameValue | Glue::KeySame | Glue::BitsEq => {
@@ -403,6 +412,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.many_strict = true;
                 lw.many_check_body(args[0], ty);
             }
+            Glue::ManyCheckScoped => {
+                lw.many_scoped = true;
+                lw.many_check_body(args[0], ty);
+            }
+            Glue::ManyBoxScoped => lw.many_box_scoped_body(args[0], ty),
             Glue::Trace => lw.trace_body(args[0], args[1], args[2], ty),
             Glue::TraceIn => lw.trace_in_body(args[0], args[1], args[2], ty),
             Glue::ObjTrace => lw.obj_trace_body(args[0], args[1], args[2], ty),

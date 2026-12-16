@@ -25,6 +25,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             glue: false,
             concat_hint: false,
             many_strict: false,
+            many_scoped: false,
             locals: vec![],
             blocks: vec![],
             half_locals: Default::default(),

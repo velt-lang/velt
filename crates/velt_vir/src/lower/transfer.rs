@@ -119,6 +119,42 @@ impl Cx<'_> {
         parts.into_iter().any(|p| self.reaches_fn_in(p, seen))
     }
 
+    /// Can the many-threads walk of an object of `t` (a class or a boxed type) lead back to an
+    /// object of `t`: a part that reaches a function value (a closure may capture the object), a
+    /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?
+    pub(super) fn walk_reenters(&mut self, t: TyId) -> bool {
+        if let TyKind::Adt(d, _) = self.kind(t) {
+            if self.is_class(t) && self.has_subclasses(d) {
+                return true;
+            }
+        }
+        let parts = match self.is_class(t) {
+            true => self.adt_field_tys(t),
+            false => self.part_types(t),
+        };
+        let mut seen = FxHashSet::default();
+        (parts.into_iter()).any(|p| self.reaches_fn(p) || self.holds_type(p, t, &mut seen))
+    }
+
+    /// Does a value of `p` hold a value of type `t` (through arrays, options, maps, structs and
+    /// classes' fields)?
+    fn holds_type(&mut self, p: TyId, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        if p == t {
+            return true;
+        }
+        if !seen.insert(p) {
+            return false;
+        }
+        let parts = match self.kind(p) {
+            TyKind::Shared(_) | TyKind::Promise(..) => return false,
+            TyKind::Array(e) => vec![e],
+            TyKind::Map(k, v) => vec![k, v],
+            TyKind::Adt(..) if self.is_class(p) => self.adt_field_tys(p),
+            _ => self.part_types(p),
+        };
+        parts.into_iter().any(|q| self.holds_type(q, t, seen))
+    }
+
     /// Can a value of `t` reach what the many-threads check looks at (glue/many.rs): a function or
     /// interface value, or what its strict walk panics on, a lock or an `Atomic` held by value, a
     /// class whose `clone()` may change its object, a `g` or `y` regex or a resource without `clone()`?

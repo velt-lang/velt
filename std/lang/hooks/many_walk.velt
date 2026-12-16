@@ -1,0 +1,109 @@
+// velt/lang/hooks (internal): the walk that checks a value every thread can now reach, past its
+// budget (#2438). The walk that runs at a lock's `with` or `write` and at `shared(x)`
+// (`velt_vir` `lower/glue/many.rs`) goes through the value's objects with no record of where it
+// has been, which keeps it cheap, so a value that holds a cycle walked it forever, and one that
+// nests deep (a list of 150,000 objects) a call per level: both overflowed the stack. Where the
+// value's type can lead back to itself, lowering counts the objects that walk enters in `VISITS`
+// and gives up past a budget; the walk then starts again from the root as a scoped walk, which
+// enters each object once (std's transfer map, transfer.velt) and, instead of calling the check
+// of an object it reaches, hands it here (`manyPush`). The root's walk then runs what was handed
+// on (`manyDrain`), each of which may hand on more, so the walk needs no stack per level.
+//
+// The work list is a stack of `(entry, object)` word pairs in a block of its own, made on the first
+// push and given back when it is empty, so a thread keeps nothing between walks.
+
+import { addressCall, addressLoad, addressStore, rawAlloc, rawFree } from "velt/lang/intrinsics";
+
+/**
+ * The objects the plain walk under way on this thread has entered, which lowering reads and writes
+ * by name (`velt_vir` `lower/glue/many.rs`); the root's walk sets it back to 0 when it ends.
+ */
+const VISITS = new ThreadLocal<u32>(0);
+
+/** The work list's block (0: none), its capacity in pairs, and its length. */
+const LIST = new ThreadLocal<u64>(0);
+const CAP = new ThreadLocal<u64>(0);
+const LEN = new ThreadLocal<u64>(0);
+
+/** The pairs a new list holds. */
+const FIRST_CAP: u64 = 64;
+/** Bytes per pair: the entry and its argument, a word each. */
+const PAIR: u64 = 16;
+
+function load(a: u64): u64 {
+  // SAFETY: `a` is a word of the list's block, which this thread allocated and has not freed.
+  return unsafe { addressLoad<u64>(a as usize) };
+}
+
+function store(a: u64, v: u64): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressStore<u64>(a as usize, v);
+  }
+}
+
+/** Gives back the list's block. */
+function release(): void {
+  const list = LIST.get();
+  if (list != 0) {
+    // SAFETY: the list's block, of its capacity; nothing of it is read any more.
+    unsafe {
+      rawFree(list as usize, (CAP.get() * PAIR) as usize);
+    }
+  }
+  LIST.set(0);
+  CAP.set(0);
+  LEN.set(0);
+}
+
+/**
+ * Hands the scoped walk's check of `object` to the root: `entry` is the check entry lowering
+ * would have called with it (a pointer in, a pointer out), `object` the tagged pointer it takes.
+ */
+export function manyPush(entry: usize, object: usize): void {
+  const len = LEN.get();
+  if (len == CAP.get()) {
+    const old = LIST.get();
+    const cap = CAP.get();
+    const next = cap == 0 ? FIRST_CAP : cap * 2;
+    const list = rawAlloc((next * PAIR) as usize) as u64;
+    for (let i: u64 = 0; i < len * 2; i++) {
+      store(list + i * 8, load(old + i * 8));
+    }
+    if (old != 0) {
+      // SAFETY: the old block, of its capacity; its pairs are in the new one.
+      unsafe {
+        rawFree(old as usize, (cap * PAIR) as usize);
+      }
+    }
+    LIST.set(list);
+    CAP.set(next);
+  }
+  const at = LIST.get() + len * PAIR;
+  store(at, entry as u64);
+  store(at + 8, object as u64);
+  LEN.set(len + 1);
+}
+
+/** Runs the checks handed on, which may hand on more, until none is left: the root's walk. */
+export function manyDrain(): void {
+  while (LEN.get() != 0) {
+    const len = LEN.get() - 1;
+    const at = LIST.get() + len * PAIR;
+    const entry = load(at);
+    const object = load(at + 8);
+    // Taken off before it runs, which may push (and grow the list).
+    LEN.set(len);
+    // SAFETY: `entry` is the check entry lowering pushed with `object`, which takes it.
+    unsafe {
+      addressCall(entry as usize, object as usize);
+    }
+  }
+  release();
+}
+
+/** The scoped walk panics: what it handed on is dropped, and the count starts again. */
+export function manyAbort(): void {
+  release();
+  VISITS.set(0);
+}

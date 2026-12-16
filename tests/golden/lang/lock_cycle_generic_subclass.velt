@@ -1,0 +1,49 @@
+// check: no leaks
+// #4154's cycle (`Holder` -> `Base[]` -> `owner` -> `Holder`) with a generic subclass in the family.
+// The walk at a lock's `write` takes a class with a generic subclass for one that may hold a
+// function, so it walks the value, and without a record of where it had been it followed the
+// cycle until the stack overflowed. Past its budget the walk now starts again as a scoped walk,
+// which enters each object once (#2438).
+class Holder {
+  items: Base[] = [];
+}
+
+class Base {
+  owner: Holder | null;
+
+  constructor(owner: Holder) {
+    this.owner = owner;
+  }
+}
+
+class Tagged<T> extends Base {
+  tag: T;
+
+  constructor(owner: Holder, tag: T) {
+    super(owner);
+    this.tag = tag;
+  }
+}
+
+class Box {
+  h: Holder = new Holder();
+}
+
+function main(): void {
+  const lk = shared(new RwLock<Box>(new Box()));
+  lk.write((b) => {
+    b.h.items.push(new Tagged<number>(b.h, 3));
+    b.h.items.push(new Tagged<string>(b.h, "s"));
+    b.h.items.push(new Base(b.h));
+  });
+  lk.write((b) => {
+    console.log(`n ${b.h.items.length}`);
+    // Break the cycles, so the program frees all it made.
+    for (const it of b.h.items) {
+      it.owner = null;
+    }
+  });
+  console.log("end");
+}
+
+main();

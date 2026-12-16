@@ -161,7 +161,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.panic_msg(&msg);
             return;
         }
+        let reenters = self.cx.walk_reenters(ty);
         self.check_if_tagged(obj, |lw, o| {
+            lw.walk_visit_entry(reenters, o.clone());
             let op = lw.operand_place(o, Ty::Ptr);
             lw.panic_if_strict_object(&op, ty);
             for (i, t) in lw.cx.adt_field_tys(ty).into_iter().enumerate() {
