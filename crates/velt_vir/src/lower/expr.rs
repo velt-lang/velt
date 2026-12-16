@@ -56,6 +56,19 @@ impl FnLower<'_, '_> {
             self.cx.note_tuple_copy(ty);
         }
         if self.dead() || !self.needs_drop(e.ty) {
+            // Read out of a place that keeps it: an object type whose fields are assigned (or a
+            // value holding one) is one object in both, so the next pass counts it. Uncounted,
+            // it is copied bit by bit here: `g(a)` for an `A | string` parameter that returns
+            // it gave the caller a second `A` (#5039).
+            if named && !self.dead() {
+                let ty = self.sub(e.ty);
+                if matches!(
+                    self.cx.share_kind(ty),
+                    super::boxing::ShareKind::Object | super::boxing::ShareKind::Value
+                ) {
+                    self.cx.note_share(ty);
+                }
+            }
             return v;
         }
         match &e.kind {

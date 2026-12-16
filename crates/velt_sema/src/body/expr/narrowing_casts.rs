@@ -266,6 +266,11 @@ impl FnCx<'_, '_> {
                 arms.push(self.member_as_dynamic(def, i, m, h.ty, target, consume, span));
             } else if i != v && self.sibling_ifaces(m, target) {
                 arms.push(self.member_as_sibling(def, i, m, h.ty, target, consume, span));
+            } else if i != v {
+                // A member whose values are `target`'s too (a subclass, an implementing class,
+                // a literal of it) or may be (a base class): assertion_shares.rs.
+                let overlap = self.overlap_member_arm(def, i, m, h.ty, target, consume, span);
+                arms.extend(overlap);
             }
         }
         arms.push(hir::Arm {
