@@ -1,0 +1,70 @@
+// check: no leaks
+// Spreading a tuple into an array literal copies its elements into a new array (#4885), in
+// written order, sharing the objects in it. The output is Node's.
+const t: [number, number] = [1, 2];
+const a: number[] = [...t];
+a.push(3);
+console.log(a.join(","), t.length, t[0]);
+
+const p: [string, number] = ["a", 1];
+const b = [...p];
+b.push("z");
+b.push(7);
+console.log(b.length, p[0], JSON.stringify(b));
+console.log(JSON.stringify([0, ...t, 9, ...t]), JSON.stringify([...p, ...t]));
+
+interface Point {
+  x: number;
+}
+const objs: [Point, Point] = [{ x: 1 }, { x: 2 }];
+const copy = [...objs];
+copy[0].x = 10;
+copy.push({ x: 3 });
+console.log(objs[0].x, copy.length, copy[0] === objs[0]);
+
+const nested: [[string, number], [string, number]] = [["p", 1], ["q", 2]];
+const rows = [...nested];
+rows[1][1] = 20;
+console.log(nested[1][1], rows.length, rows[1] === nested[1]);
+
+let calls = 0;
+function next(): [number, number] {
+  calls += 1;
+  return [calls, calls * 10];
+}
+let n = 5;
+function bump(): [number, number] {
+  n += 1;
+  return [n, n];
+}
+console.log(JSON.stringify([...next(), n, ...bump(), ...next()]), calls);
+
+function f(o: { p: [string, number] }, u: [string, boolean] | null): number {
+  const c: (string | number)[] = [...o.p];
+  if (u !== null) {
+    const d: (string | boolean | null)[] = [...u, null];
+    return c.length + d.length;
+  }
+  return c.length;
+}
+console.log(f({ p: ["a", 1] }, null), f({ p: ["a", 1] }, ["b", true]));
+
+function gen<T>(x: T, y: T): T[] {
+  const pair: [T, T] = [x, y];
+  return [...pair, x];
+}
+console.log(gen("l", "r").join(""), gen(1, 2).length);
+
+const lits: ["x", "y"] = ["x", "y"];
+const ks: ("x" | "y")[] = [...lits];
+const none: [] = [];
+console.log(ks.join(""), [...none].length, Math.max(...t));
+const w: unknown[] = [...p];
+const an: any[] = [...p, ...t];
+console.log(w.length, an.length, an[3]);
+const s = new Set([...t, 2]);
+console.log(s.size, [...t].map((v) => v * 2).join(), [...p].length);
+async function later(): Promise<[number, string]> {
+  return [1, "q"];
+}
+console.log(JSON.stringify([...(await later())]));

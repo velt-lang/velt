@@ -1,0 +1,79 @@
+// A tuple where an array is expected, refused. TypeScript accepts an existing tuple as a mutable
+// array: that array is the tuple, whose length is fixed in Velt, so a `push` could not work
+// (a difference from tsc). Elements that don't convert are TypeScript's TS2322.
+const t: [string, number] = ["a", 1];
+const nn: [number, number] = [1, 2];
+const m1: (string | number)[] = t;
+const m2: number[] = nn;
+const m3: number[] | null = nn;
+const m4 = t as (string | number)[];
+
+function push(xs: number[]): void {
+  xs.push(9);
+}
+push(nn);
+
+function head<T>(xs: T[]): T {
+  return xs[0];
+}
+head(nn);
+
+// A function that returns a tuple it keeps: not a fresh one.
+const kept: [number, number] = [3, 4];
+function get(): [number, number] {
+  return kept;
+}
+const m5: number[] = get();
+
+// A tuple inside another one may be held elsewhere.
+const pairs: [[string, number], [string, number]] = [["p", 1], ["q", 2]];
+const m6: readonly (string | number)[][] = pairs;
+
+// TS2322: an element that doesn't convert.
+const e1: readonly string[] = t;
+const e2: readonly number[] = t;
+const e3: readonly (readonly string[])[] = pairs;
+function mk(): [string, number] {
+  return ["m", 2];
+}
+const e4: string[] = mk();
+
+// A type that names a tuple where the other names an array: no conversion inside a value.
+interface Src<T> {
+  get(): T;
+}
+class C implements Src<[number, number]> {
+  n = 1;
+  get(): [number, number] {
+    return [1, 2];
+  }
+}
+function use(s: Src<number[]> & { n: number }): number {
+  return s.get().push(3);
+}
+use(new C());
+const rows: [number, number][] = [[1, 2]];
+const c1 = rows as (readonly number[])[];
+const held: { p: [number, number] } = { p: [1, 2] };
+const c2 = held as { p: readonly number[] };
+
+// Generic code: a tuple of a type parameter's values converts per instantiation (TypeScript
+// accepts it).
+function first<T>(a: T): T {
+  const pair: [T, T] = [a, a];
+  const r: readonly T[] = pair;
+  return r[0];
+}
+first(1);
+
+// Elements an `any` can't be read as yet: number literals and enums (TypeScript accepts them).
+const codes: [200 | 404, string] = [404, "gone"];
+const l1: readonly (200 | 404 | string)[] = codes;
+enum Level {
+  Low,
+  High = 5,
+}
+const levels: [Level, Level] = [Level.High, Level.Low];
+const l2: readonly Level[] = levels;
+const inside: [[Level, Level], [Level, Level]] = [[Level.Low, Level.High], [Level.High, Level.Low]];
+const l3: readonly (readonly Level[])[] = inside;

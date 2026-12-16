@@ -1,0 +1,35 @@
+tuple_to_array_errors.velt:6:33: error: cannot use `t` (the tuple `[string, f64]`) as the mutable array `(string | f64)[]`
+tuple_to_array_errors.velt:7:22: error: cannot use `nn` (the tuple `[f64, f64]`) as the mutable array `f64[]`
+tuple_to_array_errors.velt:8:29: error: cannot use `nn` (the tuple `[f64, f64]`) as the mutable array `f64[]`
+tuple_to_array_errors.velt:9:12: error: cannot cast `[string, f64]` as `(string | f64)[]`
+tuple_to_array_errors.velt:14:6: error: cannot use `nn` (the tuple `[f64, f64]`) as the mutable array `f64[]`
+tuple_to_array_errors.velt:19:6: error: cannot use `nn` (the tuple `[f64, f64]`) as the mutable array `f64[]`
+tuple_to_array_errors.velt:26:22: error: cannot use the `[f64, f64]` that `get` returns as `f64[]`
+tuple_to_array_errors.velt:30:44: error: mismatched types
+tuple_to_array_errors.velt:33:31: error: mismatched types
+tuple_to_array_errors.velt:34:31: error: mismatched types
+tuple_to_array_errors.velt:35:44: error: mismatched types
+tuple_to_array_errors.velt:39:22: error: mismatched types
+tuple_to_array_errors.velt:54:5: error: mismatched types
+tuple_to_array_errors.velt:56:12: error: cannot cast `[f64, f64][]` as `(readonly f64[])[]`
+tuple_to_array_errors.velt:58:12: error: cannot cast `{ p: [f64, f64] }` as `{ p: readonly f64[] }`
+tuple_to_array_errors.velt:64:27: error: using `pair` (the tuple `[T, T]`) as `readonly T[]` is not supported yet in generic code
+tuple_to_array_errors.velt:71:45: error: using `codes` (the tuple `[200 | 404, string]`) as `readonly (string | 200 | 404)[]` is not supported yet with elements of a number literal type
+tuple_to_array_errors.velt:77:30: error: using `levels` (the tuple `[Level, Level]`) as `readonly Level[]` is not supported yet with elements of an enum type
+tuple_to_array_errors.velt:79:43: error: using `inside` (the tuple `[[Level, Level], [Level, Level]]`) as `readonly (readonly Level[])[]` is not supported yet with elements of an enum type
+  = note: copy it: `[...pair]`
+  = note: the array would be the same value as the tuple, as in JavaScript, and a tuple's length is fixed: a `push` or `pop` through the array could not change it
+  = note: copy it: `[...t]`, or take a `readonly (string | f64)[]`, which the tuple converts to
+  = note: copy it: `[...nn]`, or take a `readonly f64[]`, which the tuple converts to
+  = note: expected readonly (string | f64)[][], found [[string, f64], [string, f64]]
+  = note: expected readonly string[], found [string, f64]
+  = note: expected readonly f64[], found [string, f64]
+  = note: expected readonly (readonly string[])[], found [[string, f64], [string, f64]]
+  = note: expected string[], found [string, f64]
+  = note: expected Src<f64[]> & { n: f64 }, found C
+  = note: `C` does not declare `implements Src<f64[]> & { n: f64 }`
+  = note: copy it: `[...codes]`
+  = note: copy it: `[...levels]`
+  = note: copy it, and the tuples inside it, into new arrays
+  = note: TypeScript allows this, but `get` may return a value that other code still references as `[f64, f64]` (a field, a parameter, a stored value); Velt would convert a copy, so writes through the `f64[]` would not reach it
+  = note: convert a copy instead: `[...(…)]` (a new `f64[]`)

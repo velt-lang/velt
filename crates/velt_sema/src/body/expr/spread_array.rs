@@ -3,7 +3,8 @@
 //! `{ let out = with_capacity(len); out.push(a); for (e of xs) out.push(<share of e>); ...; out }`
 //! (Copy elements are copied), each element converted to the literal's element type
 //! (`const ns: Named[] = [...cs]` makes interface values of the `C`s). A string or a `Map` is the
-//! array of its characters or entries (bound to a temporary first). A source that is an iterable
+//! array of its characters or entries (bound to a temporary first), and a tuple the array of
+//! its elements (`tuple_to_array.rs`). A source that is an iterable
 //! (`[...gen()]`) is a `for...of` pushing its values at its position (`body/consume.rs`).
 //!
 //! Everything is evaluated in written order, as in JS (`eval_effects.rs` tells what can be
@@ -110,6 +111,7 @@ impl FnCx<'_, '_> {
                 h = match self.spread_param(h, span, exp_elem) {
                     Ok(h) | Err(h) => h,
                 };
+                h = self.spread_tuple(h, exp_elem);
             }
             if self.cx.ty.array_elem(h.ty).is_none() {
                 match self.spread_iterable(h, inner) {

@@ -85,7 +85,7 @@ impl FnCx<'_, '_> {
                 return self.cx.error(d);
             }
         }
-        if self.shared_widening_error(expected, found) {
+        if self.shared_widening_error(expected, found) || self.tuple_shared_error(expected, found) {
             return;
         }
         if self.callable_as_object(found.ty, expected) {
