@@ -152,8 +152,10 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
             add(name.as_bytes());
             add(value.as_bytes());
         }
-        add(config.crate_dir.as_deref().unwrap_or("").as_bytes());
+        // Only for a crate's library, so a C library's key stays what it was.
         if let Some(dir) = &config.crate_dir {
+            add(b"crate");
+            add(dir.as_bytes());
             add(super::crate_build::tool_versions(&req.root.join(dir))?.as_bytes());
         }
         // Only when there are some, so the key of a library without them stays what it was.

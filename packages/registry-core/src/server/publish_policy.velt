@@ -9,7 +9,7 @@
 // normalization.)
 
 import { ArchiveEntry } from "../archive";
-import { C_SOURCES_DIR } from "../manifest/c_library";
+import { C_SOURCES_DIR } from "../manifest/c_checks";
 import { isWindowsDeviceName } from "../names";
 import { compareUtf8 } from "./json_text";
 
