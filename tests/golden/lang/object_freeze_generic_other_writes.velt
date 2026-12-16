@@ -1,0 +1,34 @@
+// A program that freezes object literals made in generic functions and writes other objects
+// with fields of the same names (review of #5029): through `any`, through the interface the
+// frozen one is returned as, and through a literal of the same shape. Those objects aren't
+// frozen: their writes go through, as in Node, and the frozen ones keep their values.
+interface Cell<T> {
+  value: T;
+  ready: boolean;
+}
+
+function make<T>(v: T): Cell<T> {
+  const cell = { value: v, ready: true };
+  return Object.freeze(cell);
+}
+
+function makeReadonly<T>(v: T): { readonly value: T } {
+  const cell = { value: v };
+  return Object.freeze(cell);
+}
+
+const c = make<number>(3);
+const r = makeReadonly<number>(7);
+
+const o: any = { value: 1 };
+o.value = 2;
+
+const mine: Cell<number> = { value: 1, ready: false };
+mine.value = 9;
+mine.ready = true;
+
+const plain = { value: 10 };
+plain.value = 11;
+
+console.log(c.value, c.ready, r.value);
+console.log(o.value, mine.value, mine.ready, plain.value);

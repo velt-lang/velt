@@ -1,0 +1,42 @@
+// `Object.freeze` of an object literal made in a generic function, written through the type the
+// function returns (#5021, review of #5029): `Cell<T>`'s fields aren't readonly, so the writes
+// type-check, and Node throws a `TypeError` on each. The instances of the literal's type, and the
+// object type of `Cell<number>`'s shape, keep a frozen mark, which the writes test. Each write is
+// caught in the function it is in: a frozen write's `TypeError` is a runtime fault (#2623).
+interface Cell<T> {
+  value: T;
+  ready: boolean;
+}
+
+function make<T>(v: T): Cell<T> {
+  const cell = { value: v, ready: true };
+  return Object.freeze(cell);
+}
+
+const c = make<number>(3);
+try {
+  c.value = 4;
+  console.log("wrote value");
+} catch (e) {
+  console.log("threw value", e instanceof TypeError);
+}
+try {
+  c.ready = false;
+  console.log("wrote ready");
+} catch (e) {
+  console.log("threw ready", e instanceof TypeError);
+}
+try {
+  c.value += 1;
+  console.log("wrote value +=");
+} catch (e) {
+  console.log("threw value +=", e instanceof TypeError);
+}
+const d: Cell<number> = c;
+try {
+  d.value = 5;
+  console.log("wrote alias");
+} catch (e) {
+  console.log("threw alias", e instanceof TypeError);
+}
+console.log(c.value, c.ready, d.value);
