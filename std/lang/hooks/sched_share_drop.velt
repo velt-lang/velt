@@ -16,6 +16,8 @@ import * as away from "./sched_share_away";
 import * as lf from "./sched_share_leaf";
 import * as ls from "./sched_share_listed";
 import * as wt from "./sched_share_wait";
+import * as lt from "./sched_task_lost";
+import * as wk from "./sched_wake";
 
 /**
  * Holder `f` of the promise of hub `h` is dropped (sched_share.velt `holderDrop`): its role goes,
@@ -112,11 +114,45 @@ export function release(h: usize, f: usize): void {
     m.st(h + sh.H_RESULT, 0);
   }
   const fl = m.load32(h + sh.H_FLAGS);
+  if ((fl & (sh.ORIG_OUT | sh.ORIG_GONE)) === sh.ORIG_OUT) {
+    origStillOut(h);
+  }
   if ((fl & sh.ORIG_OUT) !== 0 && (m.or32(h + sh.H_FLAGS, sh.ROLES_GONE) & sh.ORIG_GONE) === 0) {
     // The original's holder on the other task frees the node and the hub as it goes.
     return;
   }
   free(h);
+}
+
+/**
+ * The last role of hub `h` goes while its original is handed to another task and held there
+ * (`ORIG_OUT`, not `ORIG_GONE`), on the promise's task A (#4153). That holder's drop on its task
+ * B hands the original's proxy back (`futDrop`: B1), then sets `ORIG_GONE` (B2), and frees the
+ * node and the hub there when it finds `ROLES_GONE` set. So the node, which sched_share_listed.velt
+ * `open` lets A list with its original out, leaves A's list here, before `release` publishes
+ * `ROLES_GONE` (sequentially consistent), and B never frees a node linked on A's list:
+ * - B2 before this release: `release` finds `ORIG_GONE` and frees here, on A, as an owner drops a
+ *   listed node;
+ * - this release before B2: the node was unlisted first, B2 sees `ROLES_GONE` and frees on B;
+ * - at once: the two `or32`s on the hub's flags order them, and whichever sees the other's bit
+ *   frees, the node unlisted either way.
+ * Between B1 and A's handling of the proxy handed back, the proxy still holds its role, so the
+ * roles are not gone and B2 cannot free. After this release A reaches the hub only through its
+ * node's `N_HUB` (`HUB_HERE`), as with an original out before #4153: the list it left was the
+ * other way (`sweep`, `checkHub`, `unlisted`), and nothing lists the node again, since that takes
+ * a holder's wait (a role) or `relist`, which `dropped` calls only while roles are left.
+ * While the node is listed (unfinished) the original's proxy holds a role, which A gives up on its
+ * own thread after B1, so the last role is released here on A and the node leaves the list (a role
+ * in module state, released off A's thread, is never the last then). Were it left listed (`leave`
+ * off A's thread), the counters' check stops the program: B must not free it.
+ */
+@noInline
+function origStillOut(h: usize): void {
+  ls.handedOver(h);
+  const fl = m.load32(m.ld(h + sh.H_NODE) + nd.N_FLAGS);
+  if (wk.counting() && (fl & (lt.LISTED | nd.FINISHED)) === lt.LISTED) {
+    panic("ICE: a shared promise's last role went with its node listed and its original out");
+  }
 }
 
 /**

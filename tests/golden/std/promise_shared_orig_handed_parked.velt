@@ -1,0 +1,96 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A shared promise of a task that waits for good, whose original holder is handed to another task
+// (#4153, part 2): the node is listed with its original out (sched_share_listed.velt `open`), each
+// holder's proxy gives its task's waker back, and every task is found parked for ever and freed.
+// The node leaves its task's list before its last role goes, so the original's holder may free it
+// on its own task (sched_share_drop.velt `origStillOut`). A promise that settles is taken as before.
+// timing: the sleeps order each promise's first suspension and the hand-overs, which is what is
+// tested.
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function later(): Promise<number> {
+  // timing: the promise settles after the original was handed over.
+  await sleep(5);
+  return 7;
+}
+
+async function hold(p: Promise<number>): Promise<number> {
+  // timing: the original is held for a while, then dropped unawaited.
+  await sleep(2);
+  return 0;
+}
+
+let got = 0;
+
+async function take(p: Promise<number>): Promise<number> {
+  const v = await p;
+  got += v;
+  return 0;
+}
+
+async function both(): Promise<number> {
+  // The issue's shape: the original and a copy handed out, the task waiting on something else.
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void spawn(one(p));
+  void spawn(one(q));
+  return await never();
+}
+
+async function origOnly(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void spawn(one(p));
+  void q;
+  return await never();
+}
+
+async function keepsCopy(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void spawn(one(p));
+  return await q;
+}
+
+async function dropsEarly(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void spawn(hold(p));
+  return await q;
+}
+
+async function settles(): Promise<number> {
+  const p = one(later());
+  await sleep(1);
+  const q = p;
+  void spawn(take(p));
+  const v = await q;
+  got += v;
+  return 0;
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 5; i++) {
+    void spawn(both());
+    void spawn(origOnly());
+    void spawn(keepsCopy());
+    void spawn(dropsEarly());
+    void spawn(settles());
+  }
+  // timing: main waits until every task got as far as it can.
+  await sleep(200);
+  console.log("got", got);
+}
+
+await main();
