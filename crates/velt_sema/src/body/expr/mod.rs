@@ -18,6 +18,7 @@ mod array_ctor;
 mod array_elems;
 mod arrow_defaults;
 mod asserted_rmw;
+mod assertion_shares;
 mod assign;
 mod assign_checks;
 mod assign_local;

@@ -18,7 +18,7 @@ use velt_common::Span;
 
 use crate::body::places::{is_path, is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind};
-use crate::hir::{self, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode};
+use crate::hir::{self, ExprKind as H, Intrinsic, Nothing, PatKind as P, TyId, TyKind, UseMode};
 use crate::types::collect_params;
 
 use super::union_coerce::outer_mode;
@@ -40,6 +40,7 @@ impl FnCx<'_, '_> {
         if self.cx.ty.has_error(h.ty) {
             return Err(h);
         }
+        let h = self.borrow_unowned(h);
         let mut h = match self.tuple_assertion(h, target, span) {
             Ok(h) => return Ok(h),
             Err(h) => h,
@@ -239,15 +240,7 @@ impl FnCx<'_, '_> {
                 span,
             };
             let value = self.mk(H::Local(b, mode), target, span);
-            // An object type or array borrowed out of a union place is the one value the
-            // union holds (`bump(p[0] as A)` writes it, #5039): a share of it, not a copy.
-            let shared = mode == UseMode::Borrow
-                && (self.adt_of(target).is_some() || self.cx.ty.array_elem(target).is_some());
-            let value = match shared {
-                true => self.intrinsic(Intrinsic::Share, vec![value], target, span),
-                false => value,
-            };
-            (bind, value)
+            (bind, self.share_borrowed(value))
         };
         let shown = self.cx.display(target);
         let msg = self.str_lit(
@@ -438,7 +431,8 @@ impl FnCx<'_, '_> {
         if from_n.is_none() {
             let inner = self.members_or_panic(h, to, &want, target, span)?;
             return Ok(match to_n {
-                Some(_) => self.mk(H::WrapSome(Box::new(inner)), target, span),
+                // `A | null | undefined` is two options deep (`present_value`).
+                Some(_) => self.present_value(inner, target, span),
                 None => inner,
             });
         }
@@ -453,9 +447,12 @@ impl FnCx<'_, '_> {
         let Ok(inner) = self.members_or_panic(value, to, &want, target, span) else {
             return Err(h);
         };
-        // (`to_n` is known here: a `null` value stays one.)
-        let some = self.mk(H::WrapSome(Box::new(inner)), target, span);
-        let none = self.mk(H::Lit(hir::Lit::Null), target, span);
+        // (`to_n` is known here: a `null` value stays one, an `undefined` one too.)
+        let some = self.present_value(inner, target, span);
+        let none = match from_n {
+            Some(n @ (Nothing::Null | Nothing::Undefined)) => self.nothing_value(n, target, span),
+            _ => self.mk(H::Lit(hir::Lit::Null), target, span),
+        };
         let pat = |kind, ty| hir::Pat { kind, ty, span };
         let bind = pat(P::Binding(b, mode), from);
         let arms = vec![
@@ -512,7 +509,10 @@ impl FnCx<'_, '_> {
         let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
         let never = self.cx.ty.never;
         self.map_members(h, to, &mut |s, value| match want.contains(&value.ty) {
-            true => s.try_coerce(value, to).ok(),
+            true => {
+                let value = s.share_borrowed(value);
+                s.try_coerce(value, to).ok()
+            }
             false => {
                 let m = s.str_lit(&msg, span);
                 Some(s.intrinsic(Intrinsic::Panic, vec![m], never, span))

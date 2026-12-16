@@ -21,6 +21,7 @@
 //! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`).
 
 mod union_literal_fields;
+mod union_number;
 mod union_record_view;
 
 use velt_sema::hir::{TyId, TyKind};
@@ -135,6 +136,8 @@ impl FnLower<'_, '_> {
             self.union_record_view(p, desc.clone(), ty, n, out, done);
             // An object implementing an interface member (`s as Named | Sided`, #3073).
             self.union_iface(p, ty, n, out, done);
+            // A number of another numeric type as the number member (union_number.rs).
+            self.union_number(p, ty, n, out, done);
             if self.cx.boxing.proxies_anywhere {
                 self.union_object_view(p, desc.clone(), ty, n, out, done);
             }

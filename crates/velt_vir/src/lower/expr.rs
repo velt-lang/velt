@@ -124,7 +124,7 @@ impl FnLower<'_, '_> {
 
     /// Is the moved part `e` (`x.f`, `x!`, a narrowed member of `x`) rooted at a variable that
     /// does not own its value (a binding by reference, or a borrowed parameter)?
-    fn borrowed_root(&self, e: &hir::Expr) -> bool {
+    pub(super) fn borrowed_root(&self, e: &hir::Expr) -> bool {
         super::place::part_root(e).is_some_and(|id| {
             let info = &self.info[id.0 as usize];
             !info.droppable && info.vir.is_some()
