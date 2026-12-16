@@ -1,6 +1,7 @@
 // `Object.hasOwn` and `Object.prototype.hasOwnProperty.call` of a value of a function type: its
 // own properties are the ones written through `any`, and every function's `length` and `name`,
-// as in Node (lang/errors/has_own_function_prototype refuses a function's `prototype`).
+// as in Node, also for a function with properties and a method read off an instance
+// (lang/errors/has_own_function_prototype refuses a function's `prototype`).
 interface Tagged {
   (n: number): number;
   tag: string;
@@ -36,3 +37,11 @@ console.log(Object.hasOwn(pick(f), trace("tag")));
 const t = ((n: number) => n * 2) as Tagged;
 t.tag = "x";
 console.log(Object.hasOwn(t, "tag"), Object.hasOwn(t, "other"), t(2));
+console.log(Object.hasOwn(t, "length"), Object.hasOwn(t, "name"));
+class Counter {
+  count(): number {
+    return 1;
+  }
+}
+const method = new Counter().count;
+console.log(Object.hasOwn(method, "name"), Object.hasOwn(method, "count"));

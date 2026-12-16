@@ -7,3 +7,10 @@ function named(): number {
 const arrow = (): number => 2;
 console.log(Object.hasOwn(named, "prototype"));
 console.log(Object.prototype.hasOwnProperty.call(arrow, "prototype"));
+interface Tagged {
+  (n: number): number;
+  tag: string;
+}
+const tagged = ((n: number) => n) as Tagged;
+tagged.tag = "t";
+console.log(Object.hasOwn(tagged, "prototype"));
