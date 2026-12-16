@@ -419,6 +419,21 @@ fn a_pending_completion_keeps_the_process_alive() {
     );
 }
 
+/// `velt native build`, which `velt publish` runs for each target, finds velt.h as a dependent's
+/// build does.
+#[test]
+fn a_native_build_of_sources_that_include_velt_h() {
+    let Some(_zig) = zig_env::zig("build C sources that include velt.h") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    project(dir.path(), HEADER);
+    let o = velt(&dir.path().join("ccomp"), &home, &["native", "build"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("Built"), "{}", text(&o));
+}
+
 #[test]
 fn the_header_check_compares_a_completion_with_velt_h() {
     let Some(_zig) = zig_env::zig("check C headers that include velt.h") else {
