@@ -1,0 +1,93 @@
+// registry-server: the HTTP server over a registry directory. registry-core's `Registry` answers
+// everything but the native libraries (native.velt). A read is public and a write needs a user's token
+// unless the registry is open. The server speaks plain HTTP: beyond this machine it belongs behind a
+// TLS reverse proxy, so that no token travels where others can read it.
+
+import { HttpServer, serve } from "http-server";
+import { Registry, RegistryLimits } from "registry-core";
+import { absolute, VpmError } from "vpm";
+import { FolderAuth } from "./folder_auth";
+import { FolderStore } from "./folder_store";
+import { registryRoot } from "./layout";
+import { answerNative, NativeId } from "./native";
+import { NoCachePurge } from "./no_cache_purge";
+import { RegistryServer } from "./registry_server";
+
+/** How long a client may take for the next part of its request, in milliseconds. */
+const IDLE_MS: number = 30_000;
+/** How long an upload may take as a whole: the largest one over a slow line. */
+const UPLOAD_MS: number = 30 * 60_000;
+
+/** What the path of `url` says when it is a native library's, or null. The path is read as sent. */
+function nativeId(url: string): NativeId | null {
+  const scheme = url.indexOf("://");
+  const slash = url.indexOf("/", scheme < 0 ? 0 : scheme + 3);
+  if (slash < 0) {
+    return null;
+  }
+  const path = url.slice(slash).split("?")[0];
+  let parts = path.split("/").slice(1);
+  while (parts.length > 0 && parts[0] == "") {
+    parts = parts.slice(1);
+  }
+  while (parts.length > 0 && parts[parts.length - 1] == "") {
+    parts.pop();
+  }
+  if (parts.length > 4 && parts[2].startsWith("@")) {
+    // A scoped name is two parts.
+    parts = [parts[0], parts[1], `${parts[2]}/${parts[3]}`, ...parts.slice(4)];
+  }
+  if (parts.length != 6 || parts[0] != "api" || parts[1] != "v1" || parts[4] != "native") {
+    return null;
+  }
+  return { name: parts[2], version: parts[3], target: parts[5] };
+}
+
+/**
+ * What answers the requests to the registry directory `given`, taking uploads within `limits`. Its
+ * absolute path is what the errors are cleared of (`shownError`): `.` is in any text.
+ */
+export function registryHandler(
+  given: string,
+  limits: RegistryLimits = new RegistryLimits(),
+): (req: Request) => Promise<Response> throws VpmError {
+  const root = absolute(registryRoot(given));
+  return async (req: Request): Promise<Response> => {
+    const id = req.method == "GET" || req.method == "PUT" ? nativeId(req.url) : null;
+    if (id != null) {
+      return await answerNative(root, limits, req, id);
+    }
+    const store = new FolderStore(root, req.headers.get("authorization"));
+    const registry = new Registry(
+      { blobs: store, db: store, purge: new NoCachePurge(), auth: new FolderAuth(root) },
+      limits,
+    );
+    return await registry.handle(req);
+  };
+}
+
+/**
+ * Serves the registry directory `root` at `host:port` (port 0: any free one) until the server is
+ * closed. Ask `checkDir` first whether the directory can be served.
+ */
+export async function serveRegistry(
+  root: string,
+  host: string,
+  port: i64,
+  limits: RegistryLimits = new RegistryLimits(),
+): Promise<RegistryServer> throws VpmError {
+  const options = {
+    host,
+    port: port as number,
+    maxBodySize: limits.maxArchiveBytes as number,
+    idleTimeout: IDLE_MS,
+    requestTimeout: UPLOAD_MS,
+  };
+  let http: HttpServer;
+  try {
+    http = await serve(options, registryHandler(root, limits));
+  } catch (e) {
+    throw new VpmError(`cannot listen on ${host}:${port}: ${(e as Error).message}`);
+  }
+  return new RegistryServer(host, http);
+}

@@ -1,0 +1,107 @@
+// velt-cli (internal): `--affected [<base>]`, the members a change since a commit touches, committed or
+// not, and every member that depends on them. A change to the workspace's file or its lockfile touches
+// them all.
+
+import { WORKSPACE_FILE } from "registry-core";
+import { execSync } from "velt/process/child";
+import { LOCK_FILE, Member, VpmError, Workspace } from "vpm";
+import { memberDependencies } from "./select";
+
+/** The names of the members a change since `base` affects; null: since the upstream branch's. */
+export function affectedMembers(
+  workspace: Workspace,
+  base: string | null,
+): Set<string> throws VpmError {
+  const root = workspace.root;
+  const from = base ?? defaultBase(root);
+  const changed = split(git(root, ["diff", "-z", "--name-only", "--relative", from, "--"]), "\0");
+  const untracked = split(git(root, ["ls-files", "-z", "--others", "--exclude-standard"]), "\0");
+  const touched: Member[] = [];
+  for (const file of [...changed, ...untracked]) {
+    if (file == WORKSPACE_FILE || file == LOCK_FILE) {
+      return new Set(workspace.members.map((m) => m.name));
+    }
+    const member = memberOf(workspace, file);
+    if (member != null) {
+      touched.push(member);
+    }
+  }
+  return withDependents(workspace, touched);
+}
+
+/** The names of `members` and of every member that depends on one of them, directly or not. */
+export function withDependents(workspace: Workspace, members: Member[]): Set<string> {
+  const found = new Set<string>(members.map((m) => m.name));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const member of workspace.members) {
+      const uses = memberDependencies(workspace, member).some((d) => found.has(d.name));
+      if (uses && !found.has(member.name)) {
+        found.add(member.name);
+        grew = true;
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The innermost member that holds `file`, a path below the root. None for a file in the member's
+ * `target/`: what velt wrote is no source.
+ */
+export function memberOf(workspace: Workspace, file: string): Member | null {
+  let found: Member | null = null;
+  let length: f64 = -1;
+  for (const member of workspace.members) {
+    const dir = workspace.shown(member.dir);
+    const prefix = dir == "." ? "" : `${dir}/`;
+    if (file.startsWith(prefix) && prefix.length > length) {
+      found = member;
+      length = prefix.length;
+    }
+  }
+  return file.slice(Math.max(length, 0) as i64).startsWith("target/") ? null : found;
+}
+
+function defaultBase(root: string): string throws VpmError {
+  if ((process.env.CI ?? "") != "") {
+    throw new VpmError(
+      "in CI, name the base `--affected` compares with: `--affected origin/main` (a CI checkout often has no upstream branch)",
+    );
+  }
+  let base = "";
+  try {
+    base = git(root, ["merge-base", "HEAD", "@{upstream}"]).trim();
+  } catch (e) {
+    throw new VpmError(
+      "`--affected` compares with the merge base of the upstream branch, and this branch has none: name the base, `--affected <branch or commit>`",
+    );
+  }
+  if (base == "") {
+    throw new VpmError("git found no merge base with the upstream branch");
+  }
+  return base;
+}
+
+function split(text: string, mark: string): string[] {
+  return text.split(mark).filter((part) => part != "");
+}
+
+function git(dir: string, args: string[]): string throws VpmError {
+  const env = new Map([["GIT_TERMINAL_PROMPT", "0"]]);
+  let stderr = "";
+  try {
+    const ran = execSync("git", ["-C", dir, ...args], { env });
+    if (ran.ok) {
+      return ran.stdout;
+    }
+    stderr = ran.stderr;
+  } catch (e) {
+    throw new VpmError(`\`--affected\` needs git: ${(e as Error).message}`);
+  }
+  const lines = split(stderr, "\n");
+  const fatal = lines.find((line) => line.startsWith("fatal:"));
+  const last = lines.length == 0 ? "git failed" : lines[lines.length - 1];
+  throw new VpmError(`\`--affected\`: ${(fatal ?? last).trim()}`);
+}

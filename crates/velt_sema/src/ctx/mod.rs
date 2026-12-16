@@ -355,6 +355,11 @@ pub(crate) struct Ctx<'m> {
     /// The structs (or classes) of object literals implementing interfaces
     /// (`body/expr/iface_object.rs`), whose `set k` fields hold the setters.
     pub literal_structs: FxHashSet<DefId>,
+    /// The closures calling a value held as `any` as a function type (`dynamic_as_fn`): what
+    /// that call throws is theirs, never a dropped report (`throws::checks`).
+    pub dynamic_fn_closures: FxHashSet<DefId>,
+    /// The function types a program's module writes with `throws` (`throws::fn_types`).
+    pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
     /// (`add(): this`) shows as `this`.
     pub literal_display: std::cell::RefCell<Vec<DefId>>,
@@ -559,6 +564,12 @@ pub(crate) struct Ctx<'m> {
     pub std_missed: bool,
     /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
     pub missing_hooks: Vec<&'static str>,
+    /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
+    /// `Construct::AddedProps`.
+    pub added_props: bool,
+    /// The keys it gives such a call that makes the property non-enumerable: a value whose type
+    /// declares one may show it where Node wouldn't (`object_copies::added_hidden`).
+    pub added_hidden: Vec<String>,
     /// A kept check's generated-code demand when it was kept (`crate::kept::stash`), which a
     /// reload's must equal.
     pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,

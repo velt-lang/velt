@@ -579,6 +579,7 @@ impl PB {
             arg_free_generic_fns: Default::default(),
             fresh_closures: Default::default(),
             fn_wrappers: Default::default(),
+            added_keys: Default::default(),
         }
     }
 }

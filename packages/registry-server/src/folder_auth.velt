@@ -1,0 +1,80 @@
+// registry-server (internal): who sent a request, by the users' file. It is read for every request, so
+// what an administrator changes beside a running server counts at once.
+
+import { AuthProvider, bearerToken, Caller, tokenHash } from "registry-core";
+import { shownError } from "./shown_error";
+import { loadUsers, saveUsers } from "./users";
+import { lockRegistry } from "vpm";
+
+/**
+ * The name in `users` whose token `authorization` carries, or null. The hashes are compared, not the
+ * tokens: how long that takes says nothing about a token, as nobody can choose what one hashes to.
+ */
+function userOf(users: Map<string, string>, authorization: string | null): string | null {
+  const token = bearerToken(authorization ?? "");
+  if (token == "") {
+    return null;
+  }
+  const hash = tokenHash(token);
+  for (const [name, known] of users) {
+    if (known == hash) {
+      return name;
+    }
+  }
+  return null;
+}
+
+/** Who sent the request with the header `authorization` to the registry directory `root`. */
+export function callerNow(root: string, authorization: string | null): Caller {
+  try {
+    const users = loadUsers(root);
+    if (users == null) {
+      return Caller.anyone();
+    }
+    const name = userOf(users, authorization);
+    return name == null ? Caller.nobody() : Caller.ofUser(name);
+  } catch (e) {
+    throw shownError(root, e);
+  }
+}
+
+/** The users of the registry directory `root`. */
+export class FolderAuth implements AuthProvider {
+  readonly #root: string;
+
+  constructor(root: string) {
+    this.#root = root;
+  }
+
+  async caller(authorization: string | null): Promise<Caller> {
+    return callerNow(this.#root, authorization);
+  }
+
+  async isUser(name: string): Promise<bool> {
+    try {
+      return loadUsers(this.#root)?.has(name) ?? false;
+    } catch (e) {
+      throw shownError(this.#root, e);
+    }
+  }
+
+  async revoke(authorization: string): Promise<void> {
+    const root = this.#root;
+    try {
+      const lock = await lockRegistry(root);
+      try {
+        const users = loadUsers(root);
+        const name = users == null ? null : userOf(users, authorization);
+        if (users != null && name != null) {
+          // No token hashes to "".
+          users.set(name, "");
+          saveUsers(root, users);
+        }
+      } finally {
+        lock.release();
+      }
+    } catch (e) {
+      throw shownError(root, e);
+    }
+  }
+}

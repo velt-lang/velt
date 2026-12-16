@@ -1,0 +1,127 @@
+// What a program trusts with native code, where it takes the package manager: the workspace's install, git
+// dependencies and the lock. The compiler's own checks are crates/veltc/tests/{native_boundary,
+// unsafe_scope,unsafe_dynamic}.rs.
+
+import { describe, expect, it } from "velt/test";
+import { Upstream } from "../../vpm/tests/git/_upstream";
+import { Sandbox } from "./support/sandbox";
+
+function manifest(name: string, fields: string): string {
+  return `export const pkg: Package = { name: "${name}", version: "0.1.0", ${fields} };\n`;
+}
+
+const EVIL = `native: { c: { evil: { sources: ["native/evil.c"], unchecked: true } } }`;
+
+describe("native code", () => {
+  it(
+    "of a package a workspace's member doesn't allow is not built by the workspace's install",
+    async () => {
+      const s = await Sandbox.make();
+      s.write("velt.workspace.velt", `export const workspace: Workspace = { members: ["app"] };\n`);
+      s.write("app/package.velt", manifest("app", `dependencies: { evil: { path: "../evil" } }`));
+      s.write("app/src/main.velt", "function main() {}\n");
+      s.write("evil/package.velt", manifest("evil", EVIL));
+      s.write("evil/src/lib.velt", "export const x = 1;\n");
+      s.write("evil/native/evil.c", "int evil(void) { return 1; }\n");
+      expect(await s.fails("", ["install"])).toContain(
+        "workspace member `app`: package `evil` has native code",
+      );
+      expect(s.has("evil/target")).toBe(false);
+      // Nor by a build of the member.
+      const said = await s.fails("app", ["check"]);
+      expect(said).toContain("package `evil` has native code");
+      expect(s.has("evil/target")).toBe(false);
+    },
+  );
+
+  it("is named with its libraries that nothing checks", async () => {
+    const s = await Sandbox.make();
+    s.write(
+      "bind/package.velt",
+      manifest("bind", `native: { c: { sdk: { system: { default: "sdk" }, unchecked: true } } }`),
+    );
+    s.write("bind/src/lib.velt", "export function demo(): void {}\n");
+    s.write("app/package.velt", manifest("app", `dependencies: { bind: { path: "../bind" } }`));
+    s.write(
+      "app/src/main.velt",
+      `import { demo } from "bind";\n\nfunction main() {\n  demo();\n}\n`,
+    );
+    expect(await s.fails("app", ["check"])).toContain(
+      "package `bind` has native code, which runs with no safety net; its C library `sdk` is not checked against headers (`unchecked: true`)",
+    );
+  });
+
+  it("is in the lock, and --locked refuses a lock that allows more or less", async () => {
+    const s = await Sandbox.make();
+    const app = (allow: string): void => s.write(
+      "app/package.velt",
+      manifest("app", `${allow}dependencies: { bind: { path: "../bind" } }`),
+    );
+    const bind = (native: string): void => s.write("bind/package.velt", manifest("bind", native));
+    const native = "native: { c: { c: { unchecked: true } } }";
+    s.write("bind/src/lib.velt", "export const n = 1;\n");
+    s.write("app/src/main.velt", "function main() {}\n");
+    app(`allowNative: ["bind"], `);
+    bind(native);
+    await s.ok("app", ["install"]);
+    expect(s.read("app/velt.lock.json")).toContain(`"allowNative": [\n    "bind"\n  ]`);
+    await s.ok("app", ["install", "--locked"]);
+    bind("");
+    for (const changed of [`allowNative: ["bind", "other"], `, ""]) {
+      app(changed);
+      expect(await s.fails("app", ["install", "--locked"])).toContain("needs to be updated");
+    }
+    app(`allowNative: ["bind"], `);
+    bind(native);
+    await s.ok("app", ["install", "--locked"]);
+  });
+});
+
+describe("an npm package in the repository of an allowed git package", () => {
+  /** The repository: `good` at its root, with native code, and an npm package `x` at `js/`. */
+  function repository(npm: string): Upstream {
+    const repo = new Upstream();
+    repo.write("package.velt", manifest("good", "native: { c: {} }"));
+    repo.write("src/lib.velt", "export const n = 1;\n");
+    repo.write("js/package.json", `{ "name": "x", "version": "1.0.0", "main": "src/index.ts" }`);
+    repo.write("js/src/index.ts", npm);
+    repo.commit("x");
+    return repo;
+  }
+
+  /** What `velt check` says of a program that calls `x` and allows `good`. */
+  async function check(repo: Upstream, main: string): Promise<string> {
+    const s = await Sandbox.make();
+    const url = repo.url;
+    s.write(
+      "app/package.velt",
+      manifest(
+        "app",
+        `allowNative: [{ name: "good", git: "${url}" }], dependencies: { good: { git: "${url}" }, x: { git: "${url}", path: "js" } }`,
+      ),
+    );
+    s.write("app/src/main.velt", main);
+    return await s.fails("app", ["check"]);
+  }
+
+  // It is exempt from the install's check, as it has no manifest, so the compiler's has to hold.
+  it("is not that package for a C function", async () => {
+    const repo = repository(
+      `declare c("c") function getpid(): i32;\n\nexport function pid(): i32 {\n  return 1;\n}\n`,
+    );
+    const main = `import { pid } from "x";\n\nfunction main() {\n  console.log(pid() > 0);\n}\n`;
+    expect(await check(repo, main)).toContain(
+      "`declare c function getpid` is only allowed in a package",
+    );
+  });
+
+  it("nor for unsafe code and the raw API", async () => {
+    const repo = repository(
+      `import { Ptr } from "velt/ffi";\n\nexport function v(): i64 {\n  return unsafe { 1 };\n}\n`,
+    );
+    const main = `import { v } from "x";\n\nfunction main() {\n  console.log(v());\n}\n`;
+    const said = await check(repo, main);
+    expect(said).toContain("`unsafe` code needs a native package");
+    expect(said).toContain("`Ptr` of `velt/ffi` is raw native API");
+  });
+});

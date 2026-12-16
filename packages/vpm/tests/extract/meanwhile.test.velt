@@ -1,0 +1,49 @@
+// Trees written beside others: one that appears while this one is written is kept, and what a killed
+// extraction left goes with the next one.
+
+import { existsSync, mkdirSync, readDirSync, readFileSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { readTree } from "../../src/extract/extract";
+import { writeTree } from "../../src/extract/write";
+import { TarBuilder, tempDir } from "./_archives";
+
+describe("a new tree", () => {
+  it("doesn't replace one that appeared meanwhile", () => {
+    const dir = tempDir();
+    const dest = join(dir, "tree");
+    const tree = readTree(new TarBuilder().file("x", "second").gz());
+    let said = "";
+    try {
+      writeTree(tree, dest, {
+        ready: (staging: string): void => {
+          mkdirSync(dest);
+          writeFileSync(join(dest, "x"), "first");
+        },
+      });
+    } catch (e) {
+      said = (e as Error).message;
+    }
+    expect(said).toContain("cannot move");
+    expect(readFileSync(join(dest, "x"))).toBe("first");
+    expect(readDirSync(dir)).toEqual(["tree"]);
+  });
+
+  it("takes away what an extraction left there long ago", () => {
+    if (platform() == "win32") {
+      // `touch` sets the time.
+      return;
+    }
+    const dir = tempDir();
+    const old = join(dir, ".gone.partial-1-0");
+    const fresh = join(dir, ".gone.partial-2-0");
+    mkdirSync(old);
+    mkdirSync(fresh);
+    expect(execSync("touch", ["-t", "202601010000", old]).ok).toBe(true);
+    writeTree(readTree(new TarBuilder().file("x").gz()), join(dir, "tree"));
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
+  });
+});

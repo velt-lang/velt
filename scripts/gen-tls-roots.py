@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Writes std/net/tls/x509/roots_table.velt: the trust anchors of the TLS client in Velt, which
 are those of the webpki-roots crate (Mozilla's set of roots trusted for TLS servers, from the
-CCADB) that velt's own HTTPS client (velt_http) uses, so that both verify against the same roots
-(crates/velt_http/tests/roots_table.rs checks it).
+CCADB; crates/veltc/tests/tls_roots_table.rs compares them).
 
 The input is webpki-roots' src/lib.rs at the version Cargo.lock pins: its `TLS_SERVER_ROOTS`
 holds, for each root, the subject Name's contents, the SubjectPublicKeyInfo's contents and the

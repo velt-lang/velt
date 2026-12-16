@@ -1,0 +1,134 @@
+// vpm (internal): downloading an archive. Redirects are followed with each hop checked as the first
+// URL is, plain `http` (to this machine) only from a hop that was plain `http` already, so a public
+// `https` URL can't send the developer's machine to a local service. A fragment is never sent.
+
+import { archiveUrlProblem } from "registry-core";
+import { HttpResponse, request } from "../http/request";
+import { VpmError } from "../vpm_error";
+
+/** The largest archive downloaded. */
+export const MAX_ARCHIVE: i64 = 512 * 1024 * 1024;
+
+const MAX_REDIRECTS: i32 = 5;
+
+/** Why velt doesn't download from `url`, or null. */
+function problemWith(url: string): string | null {
+  try {
+    return archiveUrlProblem(url);
+  } catch (e) {
+    return e.message;
+  }
+}
+
+function withoutFragment(url: string): string {
+  return url.split("#")[0];
+}
+
+/** Whether `url` is plain `http`, in any case of the scheme. */
+export function isPlainHttp(url: string): bool {
+  return url.slice(0, 7).toLowerCase() == "http://";
+}
+
+/**
+ * Whether `location` begins with a scheme and `://`: only then is it absolute, so `/y?u=https://x` is
+ * a path.
+ */
+function isAbsoluteUrl(location: string): bool {
+  const sep = location.indexOf("://");
+  if (sep < 1) {
+    return false;
+  }
+  let first = true;
+  for (const c of location.slice(0, sep)) {
+    const letter = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+    if (!letter && (first || !((c >= "0" && c <= "9") || "+-.".includes(c)))) {
+      return false;
+    }
+    first = false;
+  }
+  return true;
+}
+
+/**
+ * `location` (a redirect's target) resolved against `base`: an absolute URL, `//host/…`, `/path`, or
+ * a path relative to `base`'s directory. Null for anything else.
+ */
+export function resolveLocation(base: string, location: string): string | null {
+  if (isAbsoluteUrl(location)) {
+    return location;
+  }
+  const sep = base.indexOf("://");
+  if (sep < 0 || location == "" || location.startsWith("?") || location.startsWith("#")) {
+    return null;
+  }
+  if (location.startsWith("//")) {
+    return `${base.slice(0, sep)}:${location}`;
+  }
+  const rest = base.slice(sep + 3);
+  const slash = rest.indexOf("/");
+  const origin = slash < 0 ? base : base.slice(0, sep + 3 + slash);
+  if (location.startsWith("/")) {
+    return `${origin}${location}`;
+  }
+  const path = slash < 0 ? "/" : rest.slice(slash).split("?")[0];
+  return `${origin}${path.slice(0, path.lastIndexOf("/") + 1)}${location}`;
+}
+
+/**
+ * Throws unless a redirect from `at` to `next` may be followed. The query of `next` isn't checked: a
+ * hop's URL is the server's, not one a manifest wrote, and a storage service's signed query holds
+ * escapes that a manifest's URL may not.
+ */
+export function checkHop(at: string, next: string): void throws VpmError {
+  if (isPlainHttp(next) && !isPlainHttp(at)) {
+    throw new VpmError(
+      `${at} redirects to plain http (${next}): a download that started on https stays on https`,
+    );
+  }
+  const problem = problemWith(next.split("?")[0]);
+  if (problem != null) {
+    throw new VpmError(`${at} redirects to ${next}: ${problem}`);
+  }
+}
+
+/** The bytes at `url`, at most `max` of them. */
+export async function download(url: string, max: i64 = MAX_ARCHIVE): Promise<u8[]> throws VpmError {
+  const problem = problemWith(url);
+  if (problem != null) {
+    throw new VpmError(problem);
+  }
+  let at = withoutFragment(url);
+  for (let hop: i32 = 0; hop <= MAX_REDIRECTS; hop++) {
+    let response: HttpResponse;
+    try {
+      response = await request("GET", at, {
+        // The archive's own bytes are hashed, so no transfer compression on top.
+        headers: { "User-Agent": "velt", "Accept-Encoding": "identity" },
+        limits: { idle: 60_000, total: 600_000, maxBody: max },
+      });
+    } catch (e) {
+      throw new VpmError(`cannot download ${at}: ${e.message}`);
+    }
+    const status = response.status;
+    if (status == 200) {
+      return response.body;
+    }
+    if (status == 404) {
+      throw new VpmError(`${at} doesn't exist (HTTP 404)`);
+    }
+    if (![301, 302, 303, 307, 308].includes(status)) {
+      throw new VpmError(`cannot download ${at}: HTTP ${status}`);
+    }
+    const location = response.header("Location");
+    if (location == null) {
+      throw new VpmError(`${at}: a redirect without a Location`);
+    }
+    const next = resolveLocation(at, location);
+    if (next == null) {
+      throw new VpmError(`${at}: a redirect to \`${location}\`, which isn't a URL`);
+    }
+    checkHop(at, withoutFragment(next));
+    at = withoutFragment(next);
+  }
+  throw new VpmError(`${url}: more than ${MAX_REDIRECTS} redirects`);
+}

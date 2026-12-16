@@ -480,3 +480,20 @@ fn any_collections_is_noted_with_a_set_or_a_keyed_map_only() {
         assert!(noted(&format!("{with}{cmp}")), "not noted: {with}");
     }
 }
+
+/// `Object.defineProperty` of a key a value held as `object` doesn't declare is std's
+/// `addedDefine` (`body::expr::added_props`): the `any` slots read std's table of added
+/// properties (`AddedProps`). The same call on a typed object assigns its field, and has none.
+#[test]
+fn a_property_added_through_object_demands_the_added_table() {
+    let (present, _) = live(
+        "function main() { const o = { y: 1 }; \
+         Object.defineProperty(o as object, \"k\", { value: 2 }); console.log(\"done\"); }",
+    );
+    assert!(present & Construct::AddedProps.bit() != 0, "{present:#x}");
+    let (present, _) = live(
+        "function main() { const o = { y: 1 }; \
+         Object.defineProperty(o, \"y\", { value: 2 }); console.log(\"done\"); }",
+    );
+    assert_eq!(present & Construct::AddedProps.bit(), 0, "{present:#x}");
+}

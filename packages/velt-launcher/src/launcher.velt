@@ -1,0 +1,52 @@
+// velt-launcher: the `velt` on PATH (#948, https://veltlang.com/docs/tooling/platforms/ "Toolchain
+// versions").
+//
+// Installed as `<root>/bin/velt`, it picks a toolchain (select.velt): a first argument `+<toolchain>`
+// (`velt +0.2 build`), else `$VELT_TOOLCHAIN`, else the `velt` field of the nearest `package.velt`, else
+// `<root>/default`. It installs a missing version from the release (unless `VELT_TOOLCHAIN_AUTO_INSTALL=0`)
+// and runs that toolchain's `bin/velt` with the same arguments (run_toolchain.velt), so every command
+// behaves as the toolchain's own. `velt toolchain …` is the launcher's own command (commands/), the same
+// for every version.
+
+import { fromHost, Root, VpmError } from "vpm";
+import { toolchainCommand } from "./commands/toolchain_command";
+import { contextOf } from "./context";
+import { sayNotice } from "./notice";
+import { resolve } from "./resolve";
+import { runToolchain } from "./run_toolchain";
+import { select } from "./select";
+import { sweep } from "./sweep";
+
+/** Runs the launcher at `path` with `args`; the exit code. */
+export async function launch(path: string, args: string[]): Promise<i32> {
+  try {
+    return await run(fromHost(path), args);
+  } catch (e) {
+    console.error(`error: ${(e as Error).message}`);
+    return 1;
+  }
+}
+
+async function run(exe: string, args: string[]): Promise<i32> throws VpmError {
+  const root = Root.ofLauncher(exe);
+  if (root == null) {
+    throw new VpmError(
+      `the velt launcher must be installed as <root>/bin/velt (it is ${exe}); the installer puts it in ` +
+        "~/.velt/bin",
+    );
+  }
+  sweep(root);
+  const first = args.length > 0 ? args[0] : "";
+  const plus = first.startsWith("+") ? first.slice(1) : null;
+  const rest = plus == null ? args : args.slice(1);
+  const command = rest.length > 0 ? rest[0] : "";
+  // `velt update` runs the newest toolchain the pin accepts, which records itself in the lock.
+  const ctx = contextOf(root, exe, plus, command == "update");
+  if (command == "toolchain") {
+    await toolchainCommand(ctx, rest.slice(1));
+    return 0;
+  }
+  const resolved = await resolve(ctx, select(ctx));
+  sayNotice(ctx, resolved.toolchain);
+  return runToolchain(ctx, resolved, plus == null ? 1 : 2);
+}

@@ -1,0 +1,33 @@
+// registry-server: a running registry server.
+
+import { HttpServer } from "http-server";
+
+/** A registry server that is listening; `close` it. */
+export class RegistryServer {
+  /** The address it listens on, `host:port`. */
+  readonly address: string;
+  /** The port, also when any free one was asked for (port 0). */
+  readonly port: i64;
+  readonly #http: HttpServer;
+
+  constructor(host: string, http: HttpServer) {
+    this.port = http.port as i64;
+    this.address = `${host}:${this.port}`;
+    this.#http = http;
+  }
+
+  /** Its URL, for a client on this machine. */
+  get url(): string {
+    return `http://${this.address}`;
+  }
+
+  /** Takes no more connections; a request being answered still is. */
+  close(): void {
+    this.#http.close();
+  }
+
+  /** `close`, and waits until every connection has ended. */
+  async shutdown(): Promise<void> {
+    await this.#http.shutdown();
+  }
+}

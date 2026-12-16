@@ -1,0 +1,88 @@
+// `Object.freeze(x)` of an interface value branded before it is frozen and written through `any`,
+// in a program that brands another object with `Object.defineProperty` (sigx's
+// `createAsyncCell`, #379). The frozen object's type has the brand's field, so a brand anywhere
+// could write it; but the other brand is defined on a `const` holding a new object literal of
+// another type, whose type stays the one it was made with however it is held, so it writes that
+// object only. A brand on a new object of the frozen object's type, frozen through another name,
+// stays refused (lang/errors/object_freeze_iface_brand_alias).
+const CELL: unique symbol = Symbol("cell");
+
+interface MatchArms<T, R> {
+  idle?: () => R;
+  ready: (v: T) => R;
+}
+interface Base<T> {
+  match<R>(arms: MatchArms<T, R>): R | undefined;
+  refresh(): string;
+}
+interface Idle<T> extends Base<T> {
+  readonly state: "idle";
+  readonly value: null;
+}
+interface Ready<T> extends Base<T> {
+  readonly state: "ready";
+  readonly value: T;
+}
+type State<T> = Idle<T> | Ready<T>;
+interface Wide<T> {
+  readonly state: "idle" | "ready";
+  readonly value: T | null;
+  match<R>(arms: MatchArms<T, R>): R | undefined;
+  refresh(): string;
+}
+
+export const IDLE: State<never> = (() => {
+  const cell: State<never> = {
+    state: "idle",
+    value: null,
+    match<R>(arms: MatchArms<never, R>): R | undefined {
+      return arms.idle?.();
+    },
+    refresh: () => "idle",
+  };
+  Object.defineProperty(cell, CELL, { value: true });
+  return Object.freeze(cell);
+})();
+
+function engine<T>(v: T): State<T> {
+  const st = { s: "ready" as "idle" | "ready", d: v };
+  const impl: Wide<T> = {
+    get state() {
+      return st.s;
+    },
+    get value() {
+      return st.d;
+    },
+    match<R>(arms: MatchArms<T, R>): R | undefined {
+      return arms.ready(st.d);
+    },
+    refresh: () => "engine",
+  };
+  Object.defineProperty(impl, CELL, { value: true });
+  return impl as State<T>;
+}
+
+function isCell(v: unknown): boolean {
+  return !!v && (v as Record<symbol, unknown>)[CELL] === true;
+}
+
+function kind(x: any): string {
+  return typeof x;
+}
+
+function write(o: any, k: string, v: unknown): void {
+  try {
+    o[k] = v;
+    console.log("wrote", k);
+  } catch (e) {
+    console.log("threw", k, e instanceof TypeError);
+  }
+}
+
+const e = engine<number>(3);
+console.log(e.state, e.value, isCell(e), isCell(IDLE));
+console.log(e.match({ ready: (v: number) => "ready " + v }), IDLE.match({ idle: () => "idle", ready: (v: never) => "r" }));
+console.log(kind(IDLE), kind(e));
+write(IDLE, "refresh", () => "x");
+write(e, "refresh", () => "y");
+console.log(IDLE.refresh(), e.refresh());

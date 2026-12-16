@@ -11,16 +11,20 @@ crate::units::codec::structs! {
         type_spreads,
     }
     Copy {
-        from, to, fields, absent, span, source, fresh, in_order, generic, record,
+        from, to, fields, absent, span, source, fresh, in_order, generic, record, assign,
     }
     Write {
-        ty, name, span, dynamic, checkable, view, iface,
+        ty, name, span, dynamic, checkable, view, iface, holder,
     }
     Frozen {
         from, to, span, existing, place,
     }
 }
 crate::units::codec::enums! {
+    @fielded Holder {
+        0 => Local(f0, f1),
+        1 => Global(f0),
+    }
     Seen {
         0 => Printed,
         1 => Serialized,
@@ -35,4 +39,11 @@ crate::units::codec::enums! {
         10 => Read(f0),
         11 => ReadAny,
     }
+}
+
+/// `Holder` is listed `@fielded`: it ends from zeros, so damaged input ends in it.
+#[cfg(test)]
+#[test]
+fn a_holder_ends_on_damaged_input() {
+    assert!(crate::units::codec::ends_from_zeros::<Holder>());
 }

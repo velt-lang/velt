@@ -1,0 +1,105 @@
+// vpm: questions about the versions of a root: which can go, what they take, and what a new one takes
+// over from the one before it.
+
+import { Version } from "registry-core";
+import { lstatSync, readDirSync } from "velt/fs";
+import { join } from "velt/path";
+import { isFile } from "../files/kind";
+import { hostTriple } from "./host";
+
+function sameMinor(a: Version, b: Version): bool {
+  return a.major == b.major && a.minor == b.minor;
+}
+
+/** The newest of `versions`, or null for none. */
+function newest(versions: Version[]): Version | null {
+  let best: Version | null = null;
+  for (const v of versions) {
+    if (best == null || v.compare(best) > 0) {
+      best = v;
+    }
+  }
+  return best;
+}
+
+/**
+ * The installed versions `velt toolchain prune` removes from `versions`: all but, for each
+ * `major.minor`, the version a pin like `"0.1"` runs: its newest release (a pin skips pre-releases),
+ * or its newest pre-release when it has no release yet; and all in `keep` (the default, the one the
+ * current directory selects, those a link points into). One a lockfile still names is installed again
+ * when it is next used.
+ */
+export function prunable(versions: Version[], keep: Version[]): Version[] {
+  return versions.filter((v: Version): bool => {
+    const minor = versions.filter((o: Version): bool => sameMinor(o, v));
+    const kept = newest(minor.filter((o: Version): bool => !o.isPrerelease())) ?? newest(minor);
+    const isKept = kept != null && kept.compare(v) == 0;
+    return !isKept && !keep.some((k: Version): bool => k.compare(v) == 0);
+  });
+}
+
+/**
+ * The installed version whose target packs a newly installed `version` takes over: the newest older one
+ * of the same `major.minor` (the one a pin like `"0.1"` ran until now), or null.
+ */
+export function predecessor(versions: Version[], version: Version): Version | null {
+  return newest(
+    versions.filter((v: Version): bool => sameMinor(v, version) && v.compare(version) < 0),
+  );
+}
+
+/** The bytes the files under `path` take; 0 for what can't be read. */
+export function directorySize(path: string): i64 {
+  let size: i64 = 0;
+  let names: string[] = [];
+  try {
+    names = readDirSync(path);
+  } catch (e) {
+    return 0;
+  }
+  for (const name of names) {
+    const at = join(path, name);
+    try {
+      const stats = lstatSync(at);
+      if (stats.isDirectory()) {
+        size += directorySize(at);
+      } else if (stats.isFile()) {
+        size += stats.size as i64;
+      }
+    } catch (e) {
+      // Gone meanwhile.
+    }
+  }
+  return size;
+}
+
+/**
+ * Whether `name` can be a target triple: `[a-z0-9_.-]+`, not starting with `-` or `.` (a staging
+ * directory). This also keeps other names from reaching a command line as an option.
+ */
+function isTargetName(name: string): bool {
+  for (const c of name) {
+    if (!((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || "_.-".includes(c))) {
+      return false;
+    }
+  }
+  return name != "" && !name.startsWith("-") && !name.startsWith(".");
+}
+
+/**
+ * The target packs of the toolchain at `prefix` (`velt target add`), sorted: the directories of
+ * `lib/targets/` with a kit stamp, without this machine's own kit, which comes with the toolchain.
+ */
+export function installedTargetPacks(prefix: string): string[] {
+  const dir = join(prefix, "lib/targets");
+  const host = hostTriple();
+  try {
+    return readDirSync(dir)
+      .filter((name: string): bool => {
+        return isTargetName(name) && name != host && isFile(join(dir, `${name}/kit.stamp`));
+      })
+      .sort();
+  } catch (e) {
+    return [];
+  }
+}

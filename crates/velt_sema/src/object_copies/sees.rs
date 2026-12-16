@@ -21,6 +21,9 @@ pub(super) fn sees(
     let dynamic_holds = |cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic| {
         dynamic_holds(cx, c, ci, looks) && (c.generic || looks.may_see(ci, span))
     };
+    if super::assign::source_seen(cx, c, t, how, in_keys, looks) {
+        return true;
+    }
     match how {
         // The copy lacks a key the source has. A test at an instance of generic code, or of
         // `Reflect.has`, is of the whole type (`T` at `A | null`), and may be for a key the

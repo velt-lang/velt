@@ -1,0 +1,50 @@
+// A `velt` that serves until it is stopped: `registry serve`, `playground`.
+
+import { ChildProcess, spawn } from "velt/process/child";
+import { Env, Sandbox } from "./sandbox";
+
+export class Server {
+  /** Where it listens, as its first line says. */
+  readonly url: string;
+  #child: ChildProcess;
+
+  private constructor(child: ChildProcess, url: string) {
+    this.#child = child;
+    this.url = url;
+  }
+
+  /** Starts `velt <args>` in the sandbox's directory and waits for the line with its address. */
+  static async start(s: Sandbox, args: string[], env: Env = {}): Promise<Server> {
+    const all = new Map<string, string>(Object.entries(s.env));
+    for (const [name, value] of Object.entries(env)) {
+      all.set(name, value);
+    }
+    const child = spawn(s.velt, args, {
+      cwd: s.dir,
+      env: all,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    let said = "";
+    while (!said.includes("\n")) {
+      const more = await child.readStderr(4096);
+      if (more == "") {
+        throw new Error(`\`velt ${args.join(" ")}\` ended:\n${said}`);
+      }
+      said += more;
+    }
+    const url = said.split(/\s+/).find((word: string): bool => word.startsWith("http://"));
+    if (url == null) {
+      child.kill();
+      throw new Error(`no address in: ${said}`);
+    }
+    return new Server(child, url);
+  }
+
+  async stop(): Promise<void> {
+    this.#child.kill();
+    await this.#child.wait();
+    this.#child.close();
+  }
+}

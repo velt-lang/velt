@@ -1,0 +1,40 @@
+// Archives as other tools write them: git's, and a pax header that holds several records.
+
+import { readFileBytesSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { Upstream } from "../git/_upstream";
+import { b, nodes, TarBuilder } from "./_archives";
+
+describe("an archive from git", () => {
+  it("is read as a tar and as a zip", () => {
+    const up = new Upstream();
+    const long = `${"d".repeat(90)}/${"e".repeat(90)}/é.velt`;
+    up.write("package.velt", "manifest\n");
+    up.write("src/lib.velt", "x".repeat(5000));
+    up.write(long, "long\n");
+    up.git(["add", "-A"]);
+    up.stageLink("src/link.velt", "lib.velt");
+    up.commitStaged("c");
+    for (const format of ["tar.gz", "zip"]) {
+      const path = join(up.root, `out.${format}`);
+      up.git(["archive", `--format=${format}`, "--prefix=top/", "-o", path, "HEAD"]);
+      const found = nodes(readFileBytesSync(path));
+      expect(found.filter((n: string): bool => !n.endsWith("/"))).toEqual([
+        `top/${long}=long\n`,
+        "top/package.velt=manifest\n",
+        `top/src/lib.velt=${"x".repeat(5000)}`,
+        "top/src/link.velt->lib.velt",
+      ]);
+    }
+  });
+});
+
+describe("a pax header", () => {
+  it("can hold several records", () => {
+    const long = `${"d".repeat(150)}/file.c`;
+    const records = b(`13 mtime=1.5\n${long.length + 10} path=${long}\n9 uid=12\n`);
+    const tar = new TarBuilder().raw("x", "pax", records).file("short", "x");
+    expect(nodes(tar.gz())[1]).toBe(`${long}=x`);
+  });
+});

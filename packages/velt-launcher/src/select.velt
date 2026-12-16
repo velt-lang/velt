@@ -1,0 +1,120 @@
+// velt-launcher: which toolchain a command runs with.
+
+import { findPin, lockedVersion, Pin, Root, Toolchain, ToolchainRequirement, VpmError } from "vpm";
+import { Context, TOOLCHAIN_VAR } from "./context";
+
+/** The toolchain asked for: a specific one, or the newest a requirement accepts. */
+export type Wanted =
+  | { kind: "toolchain"; toolchain: Toolchain }
+  | { kind: "requirement"; requirement: ToolchainRequirement };
+
+/** `wanted` as it is written. */
+export function wantedText(wanted: Wanted): string {
+  return wanted.kind == "toolchain" ? wanted.toolchain.toString() : wanted.requirement.text;
+}
+
+/** What was selected, and what selected it. */
+export type Selection = {
+  wanted: Wanted;
+  /** `+0.2`, `$VELT_TOOLCHAIN`, `velt: "0.1" in /p/package.velt:4`, … */
+  reason: string;
+  /** Whether a package's pin selected it, and not the version its lock records. */
+  byPin: bool;
+};
+
+/**
+ * A toolchain chosen for one command (`+<x>`, `$VELT_TOOLCHAIN`): a full version (`0.2.0`) is that
+ * version, a name (`dev`) a link, anything else a requirement read like a pin (`0.2`: the newest 0.2.x).
+ */
+function chosen(text: string): Wanted throws VpmError {
+  let toolchain: Toolchain | null = null;
+  try {
+    toolchain = Toolchain.parse(text);
+  } catch (e) {
+    // A requirement, then.
+  }
+  if (toolchain != null) {
+    return { kind: "toolchain", toolchain };
+  }
+  try {
+    return { kind: "requirement", requirement: ToolchainRequirement.parse(text) };
+  } catch (e) {
+    throw new VpmError(
+      `\`${text}\` is not a version (\`0.2.0\`), a requirement (\`0.2\`, \`>=0.2\`) or a toolchain name ` +
+        "(`dev`)",
+    );
+  }
+}
+
+/** `chosen` for what the user wrote at `where`. */
+function chosenAt(text: string, where: string, reason: string): Selection throws VpmError {
+  try {
+    return { wanted: chosen(text), reason, byPin: false };
+  } catch (e) {
+    throw new VpmError(`${where}: ${e.message}`);
+  }
+}
+
+/** Where `pin` is written. */
+function pinReason(pin: Pin): string {
+  return `velt: "${pin.requirement.text}" in ${pin.manifest}:${pin.line}`;
+}
+
+/**
+ * `+<toolchain>`, else `$VELT_TOOLCHAIN`, else the package's pin (the version its lock records when the
+ * pin accepts it), else the default.
+ */
+export function select(ctx: Context): Selection throws VpmError {
+  const { plus, chosen: named } = ctx;
+  if (plus != null) {
+    return chosenAt(plus, `\`+${plus}\``, `+${plus}`);
+  }
+  if (named != null) {
+    return chosenAt(named, `$${TOOLCHAIN_VAR}`, `$${TOOLCHAIN_VAR}`);
+  }
+  const pin = findPin(ctx.cwd);
+  if (pin != null) {
+    // The lock's version, so every machine builds a commit with the same toolchain; not one the pin no
+    // longer accepts (the toolchain then records the one it is).
+    const locked = ctx.ignoreLock ? null : lockedVersion(pin.manifest);
+    if (locked != null && pin.requirement.matches(locked)) {
+      return {
+        wanted: { kind: "toolchain", toolchain: Toolchain.ofVersion(locked) },
+        reason: `velt.lock.json, with ${pinReason(pin)}`,
+        byPin: false,
+      };
+    }
+    return {
+      wanted: { kind: "requirement", requirement: pin.requirement },
+      reason: pinReason(pin),
+      byPin: true,
+    };
+  }
+  const toolchain = ctx.root.default();
+  if (toolchain == null) {
+    throw new VpmError(
+      "no velt toolchain is selected: there is no `velt` field in a package.velt here and no default; " +
+        "run `velt toolchain install <version>` (the first one installed becomes the default) or " +
+        `\`velt toolchain default <version>\` (${ctx.root.toolchainsDir} has the toolchains)`,
+    );
+  }
+  return { wanted: { kind: "toolchain", toolchain }, reason: "the default", byPin: false };
+}
+
+/** The installed toolchain that satisfies `wanted`, or null. */
+export function installed(root: Root, wanted: Wanted): Toolchain | null {
+  if (wanted.kind == "toolchain") {
+    return root.isInstalled(wanted.toolchain) ? wanted.toolchain : null;
+  }
+  const best = wanted.requirement.best(root.versions());
+  return best == null ? null : Toolchain.ofVersion(best);
+}
+
+/** The installed toolchain the current directory selects, or null: also when nothing is selected. */
+export function selectedHere(ctx: Context): Toolchain | null {
+  try {
+    return installed(ctx.root, select(ctx).wanted);
+  } catch (e) {
+    return null;
+  }
+}

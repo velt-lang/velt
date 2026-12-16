@@ -113,7 +113,7 @@ impl Names {
                 let parts: Vec<String> = args.iter().map(|t| self.show(*t, param)).collect();
                 crate::tuple_rest::shown(&parts, *k)
             }
-            TyKind::Op(crate::hir::TyOp::Spread, args) => {
+            TyKind::Op(crate::hir::TyOp::Spread | crate::hir::TyOp::Assign, args) => {
                 let parts: Vec<String> = args
                     .iter()
                     .map(|t| format!("...{}", self.show(*t, param)))

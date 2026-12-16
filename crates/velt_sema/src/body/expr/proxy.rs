@@ -734,7 +734,13 @@ impl FnCx<'_, '_> {
     }
 
     /// `k in obj` of a checked key and `any` (`Intrinsic::AnyHas`).
-    fn any_has(&mut self, obj: hir::Expr, k: hir::Expr, key_span: Span, span: Span) -> hir::Expr {
+    pub(super) fn any_has(
+        &mut self,
+        obj: hir::Expr,
+        k: hir::Expr,
+        key_span: Span,
+        span: Span,
+    ) -> hir::Expr {
         self.note_dyn_members();
         let str_ = self.cx.ty.str_;
         let kt = self.cx.widened(k.ty);

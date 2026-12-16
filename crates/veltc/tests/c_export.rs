@@ -366,7 +366,10 @@ fn only_an_allowed_native_package_exports_to_c() {
     assert!(!o.status.success(), "{out}");
     assert!(out.contains("`ffi.export` is raw native API"), "{out}");
     assert!(out.contains("package `plain` has no native code"), "{out}");
-    // The allowed native package of the other tests checks.
+    // The allowed native package of the other tests checks: its declarations against its header.
+    let Some(_zig) = zig_env::zig("check a package that exports to C") else {
+        return;
+    };
     let app = project(&dir.path().join("allowed"), MAIN);
     let o = velt(&app, &home, &["check"]);
     assert!(o.status.success(), "{}", text(&o));

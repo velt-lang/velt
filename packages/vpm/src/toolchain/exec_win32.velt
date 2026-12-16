@@ -1,0 +1,213 @@
+// vpm (internal): the `#exec` variant of Windows (package.velt `imports`): the program is a child, with
+// this process's console and standard streams, and this process waits for it.
+//
+// - The child is in a job object that ends it, and what it started, when the job's last handle closes:
+//   a killed launcher (an editor stopping `velt lsp`, a CI timeout) leaves nothing running. It is
+//   started suspended and put in the job before it runs, so it can't start anything outside it.
+// - Ctrl-C reaches every process of the console: the child decides what it means, and this process
+//   ends when the child does.
+
+import { CFunction, Ptr } from "velt/ffi";
+import { removeEnv } from "velt/process";
+import { VpmError } from "../vpm_error";
+import { quoted, skipArguments } from "./command_line";
+
+declare c("c") function GetCommandLineW(): Ptr<u16>;
+declare c("c") function CreateProcessW(
+  application: readonly u16[],
+  commandLine: u16[],
+  processAttributes: Ptr<void> | null,
+  threadAttributes: Ptr<void> | null,
+  inheritHandles: i32,
+  flags: u32,
+  environment: Ptr<void> | null,
+  directory: Ptr<u16> | null,
+  startup: readonly u64[],
+  info: u64[],
+): i32;
+declare c("c") function GetStdHandle(which: u32): usize;
+declare c("c") function SetHandleInformation(handle: usize, mask: u32, flags: u32): i32;
+declare c("c") function CreateJobObjectW(
+  attributes: Ptr<void> | null,
+  name: Ptr<u16> | null,
+): usize;
+declare c("c") function SetInformationJobObject(
+  job: usize,
+  kind: i32,
+  info: readonly u64[],
+  size: u32,
+): i32;
+declare c("c") function AssignProcessToJobObject(job: usize, process: usize): i32;
+declare c("c") function ResumeThread(thread: usize): u32;
+declare c("c") function WaitForSingleObject(handle: usize, milliseconds: u32): u32;
+declare c("c") function GetExitCodeProcess(process: usize, code: u32[]): i32;
+declare c("c") function TerminateProcess(process: usize, code: u32): i32;
+declare c("c") function CloseHandle(handle: usize): i32;
+declare c("c") function SetConsoleCtrlHandler(
+  handler: CFunction<(event: u32) => i32>,
+  add: i32,
+): i32;
+declare c("c") function GetLastError(): u32;
+
+const CREATE_SUSPENDED: u32 = 4;
+const STARTF_USESTDHANDLES: u64 = 0x100;
+const HANDLE_FLAG_INHERIT: u32 = 1;
+const INVALID_HANDLE: usize = 0xffffffffffffffff;
+/** `STD_INPUT_HANDLE`; output and error are the next two down. */
+const STD_INPUT_HANDLE: u32 = 0xfffffff6;
+const JOB_EXTENDED_LIMITS: i32 = 9;
+const KILL_ON_JOB_CLOSE: u64 = 0x2000;
+const FOREVER: u32 = 0xffffffff;
+const WAIT_FAILED: u32 = 0xffffffff;
+
+/** Takes every console event, so this process outlives it and reports the child's exit code. */
+function leaveToChild(event: u32): i32 {
+  return 1;
+}
+
+/** `text` in UTF-16, with a NUL at its end. */
+function wide(text: string): u16[] throws VpmError {
+  if (text.includes("\0")) {
+    throw new VpmError(`\`${text.replaceAll("\0", "\\0")}\` holds a NUL character`);
+  }
+  const out: u16[] = [];
+  for (let i: usize = 0; i < (text.length as usize); i++) {
+    out.push(text.charCodeAt(i as i64) as u16);
+  }
+  out.push(0);
+  return out;
+}
+
+/** This process's command line in UTF-16, without its NUL. */
+function ownCommandLine(): u16[] {
+  const out: u16[] = [];
+  // SAFETY: the command line is NUL-terminated and lives as long as the process.
+  unsafe {
+    const line = GetCommandLineW();
+    for (let i: usize = 0; Ptr.read<u16>(line, i) != 0; i++) {
+      out.push(Ptr.read<u16>(line, i));
+    }
+  }
+  return out;
+}
+
+/** The child's command line, NUL-terminated: what is this process's own is copied as it is written. */
+function commandLine(
+  program: string,
+  args: string[],
+  ownFrom: usize | null,
+): u16[] throws VpmError {
+  const line = wide([program, ...args].map(quoted).join(" "));
+  if (ownFrom != null) {
+    const rest = skipArguments(ownCommandLine(), ownFrom);
+    if (rest.length > 0) {
+      line.pop();
+      line.push(0x20, ...rest, 0);
+    }
+  }
+  return line;
+}
+
+/**
+ * `STARTUPINFOW` (104 bytes) with this process's standard streams: `cb` at 0, `dwFlags` at 60, the
+ * three handles at 80. Windows starts a process with each marked to be inherited.
+ */
+function startupInfo(): u64[] {
+  const info: u64[] = new Array<u64>(13).fill(0);
+  info[0] = 104;
+  info[7] = STARTF_USESTDHANDLES << 32;
+  for (let i: u32 = 0; i < 3; i++) {
+    // SAFETY: no precondition; a missing stream is 0 or INVALID_HANDLE, left as it is.
+    const handle = unsafe { GetStdHandle(STD_INPUT_HANDLE - i) };
+    if (handle != 0 && handle != INVALID_HANDLE) {
+      // SAFETY: a handle of this process.
+      unsafe {
+        SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+      }
+    }
+    info[(10 + i) as usize] = handle as u64;
+  }
+  return info;
+}
+
+/**
+ * Puts `process` in a new job that ends it when this process does: the job's handle is never closed
+ * here. Best effort: without a job the child still runs, and outlives a killed launcher.
+ */
+function tieToThisProcess(process: usize): void {
+  // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (144 bytes): `LimitFlags` at 16.
+  const limits: u64[] = new Array<u64>(18).fill(0);
+  limits[2] = KILL_ON_JOB_CLOSE;
+  // SAFETY: an anonymous job; `limits` is laid out as the kind asks for, with its size.
+  unsafe {
+    const job = CreateJobObjectW(null, null);
+    if (job != 0 && SetInformationJobObject(job, JOB_EXTENDED_LIMITS, limits, 144) != 0) {
+      AssignProcessToJobObject(job, process);
+    }
+  }
+}
+
+/** See `becomeProgram`: the child's exit code. */
+export function runInstead(
+  program: string,
+  args: string[],
+  ownFrom: usize | null,
+): i32 throws VpmError {
+  const path = program.replaceAll("/", "\\");
+  const name = wide(path);
+  const line = commandLine(path, args, ownFrom);
+  // They name this process's arguments, which a Velt program would take for its own.
+  removeEnv("VELT_ARGV");
+  removeEnv("VELT_SCRIPT");
+  // PROCESS_INFORMATION: the process's and its first thread's handles, and their ids.
+  const info: u64[] = [0, 0, 0];
+  const started =
+    // SAFETY: NUL-terminated texts, the command line writable as Windows wants it, and the two
+    // structures at their layouts on 64-bit Windows; all outlive the call.
+    unsafe { CreateProcessW(
+      name,
+      line,
+      null,
+      null,
+      1,
+      CREATE_SUSPENDED,
+      null,
+      null,
+      startupInfo(),
+      info,
+    ) };
+  if (started == 0) {
+    throw failed(program);
+  }
+  const process = info[0] as usize;
+  const thread = info[1] as usize;
+  tieToThisProcess(process);
+  const code: u32[] = [0];
+  // SAFETY: the child's handles, which stay open; the handler is a function that only returns. It is
+  // not `SetConsoleCtrlHandler(NULL, TRUE)`, which children inherit.
+  unsafe {
+    SetConsoleCtrlHandler(leaveToChild, 1);
+    if (ResumeThread(thread) == WAIT_FAILED) {
+      const error = failed(program);
+      TerminateProcess(process, 1);
+      throw error;
+    }
+    CloseHandle(thread);
+    if (
+      WaitForSingleObject(process, FOREVER) == WAIT_FAILED || GetExitCodeProcess(process, code) == 0
+    ) {
+      throw new VpmError(`cannot wait for ${program}: Windows error ${GetLastError()}`);
+    }
+  }
+  return code[0] as i32;
+}
+
+function failed(program: string): VpmError {
+  // SAFETY: no precondition.
+  const code = unsafe { GetLastError() };
+  const why =
+    code == 2 || code == 3
+      ? "The system cannot find the file specified."
+      : code == 5 ? "Access is denied." : "Windows can't start it.";
+  return new VpmError(`cannot run ${program}: ${why} (os error ${code})`);
+}

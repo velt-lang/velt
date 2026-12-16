@@ -1,0 +1,1 @@
+object_assign_generic_overlap.velt:5:10: error: this generic function's `Object.assign` writes field `id` of a `{ id: f64; tag: string }` into a `{ id: f64 }`, which has it, at this instantiation: not supported yet

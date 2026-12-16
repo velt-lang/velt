@@ -1,0 +1,1 @@
+predicate_false_branch_kept_error.velt:16:12: error: no method named `toFixed` found for type `f64 | { (string): f64; __key: string }`

@@ -1,0 +1,72 @@
+// Which registry directories the server refuses to serve, and what it answers for one anyway.
+
+import { rmSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { checkDir } from "../src/check_dir";
+import { put, tempDir, TestRegistry, thrown } from "./_registry";
+
+const EMPTY: string = `{"versions": []}\n`;
+
+function problem(root: string): string {
+  return thrown(() => checkDir(root));
+}
+
+describe("a registry directory", () => {
+  it("of an older velt is refused", async () => {
+    const root = join(tempDir(), "server");
+    put(root, "old/index.toml", "[[version]]\n");
+    expect(problem(root)).toBe(
+      `\`${root}\` was written by an older velt: 1 package(s) (old) have an \`index.toml\` and no \`index.json\`, which this version reads; publish them again into a new registry directory`,
+    );
+    // A server started anyway says so instead of "no package", and not where the registry is.
+    const registry = await TestRegistry.start(root);
+    const answer = await registry.call("GET", "old/index");
+    expect(answer.status).toBe(500);
+    expect(answer.text).toContain(
+      "`old/index.toml` is no longer read (the file is now `index.json`)",
+    );
+    expect(answer.text.includes(root)).toBe(false);
+    expect((await registry.call("GET", "new/index")).status).toBe(404);
+    expect((await registry.call("GET", "old/owners")).status).toBe(404);
+    const published = await registry.publish("old", "1.0.0");
+    expect(published.status).toBe(500);
+    expect(published.text).toContain("is no longer read");
+    expect(registry.has("old/index.json")).toBe(false);
+    registry.close();
+    put(root, "old/index.json", EMPTY);
+    expect(problem(root)).toBe("");
+  });
+
+  it("names at most five packages of an older velt", () => {
+    const root = tempDir();
+    for (const name of ["f", "e", "d", "c", "b", "a"]) {
+      put(root, `${name}/index.toml`, "");
+    }
+    expect(problem(root)).toContain("6 package(s) (a, b, c, d, e, …)");
+  });
+
+  it("with names the rules refuse now is refused", () => {
+    const root = tempDir();
+    put(root, "fine/index.json", EMPTY);
+    put(root, "@acme/fine/index.json", EMPTY);
+    expect(problem(root)).toBe("");
+    // Published before the rules changed: an invalid name, and two that count as the same.
+    put(root, "old--utils/index.json", EMPTY);
+    put(root, "my-pkg/index.json", EMPTY);
+    put(root, "my_pkg/index.json", EMPTY);
+    const refused = problem(root);
+    expect(refused).toContain(`\`${root}\` has packages whose names this version refuses`);
+    expect(refused).toContain("\n  `old--utils` is no longer a valid package name\n");
+    expect(refused).toContain("\n  `my-pkg` and `my_pkg` differ only in `-` and `_`\n");
+    expect(refused).toContain("rename or remove those package directories");
+    // A directory without an index is no package.
+    rmSync(join(root, "old--utils"), { recursive: true });
+    rmSync(join(root, "my_pkg/index.json"));
+    expect(problem(root)).toBe("");
+  });
+
+  it("that is missing has nothing wrong", () => {
+    expect(problem(join(tempDir(), "missing"))).toBe("");
+  });
+});

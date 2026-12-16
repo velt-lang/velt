@@ -1,0 +1,132 @@
+// A tuple type with a spread of a type parameter (`[X, ...A]`, #943, #4996) at a union `A` of
+// tuples distributes, as in TypeScript: `[string, ...([number] | [number, number])]` is
+// `[string, number] | [string, number, number]`. The generic body reads, writes and passes on
+// the elements before the spread, and reads the length, of whichever member the value is: one
+// of two, or of three tuples of different lengths. (Such an `A` is passed as a type argument:
+// it is inferred from a union of tuples only when every member gives the same tuple, as tsc.)
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function describe<A extends unknown[]>(t: [string, ...A]): string {
+  return t[0] + "/" + t.length;
+}
+
+function both(u: [string, number] | [string, number, number]): string {
+  return describe<[number] | [number, number]>(u);
+}
+
+function uses<A extends unknown[]>(t: [string, ...A]): string {
+  const out: string[] = [];
+  out.push(t[0]);
+  const f = () => t[0] + "!";
+  const o = { k: t[0] };
+  return `${t[0].toUpperCase()}|${f()}|${o.k}|${out[0]}|${t[0] === "b"}|${t.length}`;
+}
+
+type Three = [] | [boolean] | [number, number, number];
+
+function three(u: [string, ...Three]): string {
+  return uses<Three>(u);
+}
+
+function edit<A extends unknown[]>(t: [string, number[], { x: number }, Box, ...A]): string {
+  t[0] = t[0] + "+";
+  t[0] += "=";
+  t[1].push(t.length);
+  t[2].x = t[2].x * 10;
+  t[3].v += 1;
+  return `${t[0]} ${t[1].join(",")} ${t[2].x} ${t[3].v}`;
+}
+
+function ends<A extends unknown[]>(t: [string, ...A, boolean]): string {
+  return t[0] + ":" + t.length;
+}
+
+// Passed on from a generic function whose own type parameter is the union.
+function fwd<B extends [number] | [number, number]>(t: [string, ...B]): string {
+  return describe<B>(t);
+}
+
+// A store whose right-hand side is a call (the target is fixed before it runs), a value moved
+// out of the element, an async read, and a class's field of the type.
+function next(): number {
+  return 7;
+}
+
+function setv<A extends unknown[]>(t: [string, Box, ...A]): number {
+  t[1].v = next();
+  t[1].v += next();
+  return t[1].v;
+}
+
+function own<A extends unknown[]>(t: [string[], ...A]): string[] {
+  const x = t[0];
+  return x;
+}
+
+async function later<A extends unknown[]>(t: [Promise<number>, ...A]): Promise<number> {
+  const x = t[0];
+  return (await x) + t.length;
+}
+
+class Holder<A extends unknown[]> {
+  t: [string, ...A];
+  constructor(t: [string, ...A]) {
+    this.t = t;
+  }
+  head(): string {
+    this.t[0] = this.t[0] + ".";
+    return this.t[0] + this.t.length;
+  }
+}
+
+const s2: [string, number] = ["s", 1];
+const l3: [string, number, number] = ["l", 1, 2];
+console.log(both(s2), both(l3));
+
+const a1: [string] = ["a"];
+const b2: [string, boolean] = ["b", true];
+const c4: [string, number, number, number] = ["c", 1, 2, 3];
+console.log(three(a1));
+console.log(three(b2));
+console.log(three(c4));
+
+type Rest = [] | [string];
+const e1: [string, number[], { x: number }, Box] = ["e", [1], { x: 2 }, new Box(3)];
+const e2: [string, number[], { x: number }, Box, string] = ["f", [], { x: 4 }, new Box(5), "z"];
+console.log(edit<Rest>(e1), edit<Rest>(e1));
+console.log(edit<Rest>(e2));
+console.log(e1[0], e1[1].length, e1[2].x, e1[3].v);
+
+const m2: [string, boolean] = ["m", true];
+const m3: [string, number, boolean] = ["n", 1, true];
+console.log(ends<[] | [number]>(m2), ends<[] | [number]>(m3));
+console.log(fwd<[number] | [number, number]>(s2), fwd<[number] | [number, number]>(l3));
+
+const sb: [string, Box] = ["s", new Box(1)];
+console.log(setv<[] | [number]>(sb), sb[1].v);
+const ow: [string[], number] = [["o", "w"], 1];
+console.log(own<[] | [number]>(ow).join("+"), ow[0].length);
+const h = new Holder<[] | [number]>(s2);
+console.log(h.head(), h.head());
+
+// Inferred from a union whose members all give the same tuple for the spread: `A = [number]`.
+function tagged<A extends unknown[]>(t: [string | boolean, ...A]): number {
+  return (t[0] === true ? 10 : 20) + t.length;
+}
+function same(u: [string, number] | [boolean, number]): number {
+  return tagged(u);
+}
+const ts1: [string, number] = ["s", 1];
+const tb2: [boolean, number] = [true, 2];
+console.log(same(ts1), same(tb2));
+
+async function main(): Promise<void> {
+  const pr: [Promise<number>, string] = [Promise.resolve(40), "p"];
+  console.log(await later<[] | [string]>(pr));
+}
+main();

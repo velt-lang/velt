@@ -274,8 +274,10 @@ impl FnCx<'_, '_> {
                 let test = (key.name().to_string(), m, span);
                 self.cx.object_copies.in_optional.push(test);
             }
+            // A key the program adds with `defineProperty` (added_props.rs): asked at run time.
+            let added = *p == Presence::No && self.may_be_added(m, &key);
             let (pat, body) = match p {
-                Presence::No if held.is_empty() => continue,
+                Presence::No if held.is_empty() && !added => continue,
                 Presence::Yes => {
                     let wild = self.pat(P::Wildcard, m, span);
                     (wild, self.mk(H::Lit(hir::Lit::Bool(true)), b, span))
@@ -285,6 +287,7 @@ impl FnCx<'_, '_> {
                     let bind = self.pat(P::Binding(l, mode), m, span);
                     let obj = self.mk(H::Local(l, hir::UseMode::Borrow), m, span);
                     let test = match p {
+                        Presence::No if added => self.added_in(obj, key.name(), span),
                         Presence::Optional(flag) => self.present_test(obj, key.name(), *flag, span),
                         Presence::Entry => {
                             let lit = ast::Expr {

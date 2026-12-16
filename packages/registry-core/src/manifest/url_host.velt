@@ -1,0 +1,95 @@
+// registry-core (internal): the host part of an `http://` or `https://` URL, and whether it is this
+// machine. The one parser of a URL's host for the download rules, the
+// HTTP client and the rules about where tokens are sent.
+
+import { ManifestError } from "./manifest_error";
+
+/** Where a URL leads. */
+export type UrlHost = {
+  /** `https://`. */
+  tls: bool;
+  /** `host`, `host:port`, `[v6]` or `[v6]:port`. */
+  authority: string;
+};
+
+/**
+ * The host part of `url`: everything between the scheme (in any case) and the first `/`. Refused
+ * when empty or when it contains `@`, `?`, `#` or `\`: other parsers would read another host there
+ * (`localhost` in `http://localhost?.attacker.example/`).
+ */
+export function urlHost(url: string): UrlHost {
+  const tls = url.slice(0, 8).toLowerCase() == "https://";
+  if (!tls && url.slice(0, 7).toLowerCase() != "http://") {
+    throw new ManifestError(`unsupported URL \`${url}\` (expected http:// or https://)`);
+  }
+  const authority = url.slice(tls ? 8 : 7).split("/")[0];
+  if (authority == "" || ["@", "?", "#", "\\"].some((c: string): bool => authority.includes(c))) {
+    throw new ManifestError(
+      "the host part may not be empty or contain `@`, `?`, `#` or `\\` (write the URL with a `/` after the host)",
+    );
+  }
+  return { tls, authority };
+}
+
+/** The host name or address of `authority`, without port and brackets. */
+export function hostName(authority: string): string {
+  return authority.startsWith("[") ? authority.slice(1).split("]")[0] : authority.split(":")[0];
+}
+
+/** Whether `text` is an IPv4 address in 127.0.0.0/8, in its one strict spelling. */
+function isLoopbackV4(text: string): bool {
+  const parts = text.split(".");
+  const octet = (s: string): bool => {
+    for (const c of s) {
+      if (c < "0" || c > "9") {
+        return false;
+      }
+    }
+    return s.length > 0 && s.length <= 3 && (s == "0" || !s.startsWith("0")) && Number(s) <= 255;
+  };
+  return parts.length == 4 && parts[0] == "127" && parts.every(octet);
+}
+
+/** Whether `text` is a spelling of the IPv6 address `::1` in hexadecimal groups. */
+function isLoopbackV6(text: string): bool {
+  const halves = text.split("::");
+  if (halves.length > 2) {
+    return false;
+  }
+  const groups: string[] = [];
+  for (const half of halves) {
+    if (half != "") {
+      groups.push(...half.split(":"));
+    }
+  }
+  const count = groups.length;
+  if (halves.length == 2 ? count > 7 : count != 8) {
+    return false;
+  }
+  // `1::` has its only group in front of the zeros.
+  if (count == 0 || halves[halves.length - 1] == "") {
+    return false;
+  }
+  const one = (s: string): bool => s.length <= 4 && s.padStart(4, "0") == "0001";
+  const zero = (s: string): bool => s.length > 0 && s.length <= 4 && s.padStart(4, "0") == "0000";
+  return groups.slice(0, count - 1).every(zero) && one(groups[count - 1]);
+}
+
+/** Whether `authority` names this machine: `localhost` or a loopback address. */
+export function isLoopback(authority: string): bool {
+  const host = hostName(authority);
+  return host.toLowerCase() == "localhost" || isLoopbackV4(host) || isLoopbackV6(host);
+}
+
+/**
+ * Whether `url` is `https://`, or plain `http://` to this machine: where the tools send credentials
+ * and download from.
+ */
+export function isTlsOrLoopback(url: string): bool {
+  try {
+    const host = urlHost(url);
+    return host.tls || isLoopback(host.authority);
+  } catch {
+    return false;
+  }
+}

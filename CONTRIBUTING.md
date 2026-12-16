@@ -15,9 +15,10 @@ go through [SECURITY.md](SECURITY.md), not public issues.
 You need Rust (stable) and a system linker: the Visual Studio Build Tools ("Desktop development
 with C++") on Windows, `build-essential` on Linux, the Xcode command line tools on macOS. Release
 builds compile with a clang of the pinned zig's LLVM version (22.1.8): a system one of exactly that
-version, else the pinned zig's, downloaded on first use (`$VELT_ZIG` names one); a system clang 16
-or newer is the fallback, and what the LLVM backend's in-process
-tests use, so install one too for the release-mode tests. Programs built in a checkout
+version, else the pinned zig's. Cargo's compiler doesn't download that zig; an installed `velt` and
+the gate do, or `scripts/fetch-zig.sh ~/.velt` (`$VELT_ZIG` names another). Tests that build C
+sources need it. A system clang 16 or newer is the fallback for release builds, and what the LLVM
+backend's in-process tests use, so install one too for the release-mode tests. Programs built in a checkout
 link with the system linker; to try the bundled linker released toolchains use, see
 [Linking](docs/internals/linking.md).
 
@@ -25,6 +26,19 @@ link with the system linker; to try the bundled linker released toolchains use, 
 cargo build --workspace
 cargo run -p veltc --bin velt -- run tests/golden/m1/hello.velt
 ```
+
+Cargo's `velt` is the compiler, which a toolchain installs as `veltc`. The `velt` command in front of
+it, with the package manager, is written in Velt
+([how they work together](docs/internals/contracts/install-record.md)). To build and try it:
+
+```sh
+target/debug/velt build packages/velt-cli/src/main.velt -o target/velt-cli/velt
+VELT_COMPILER=$PWD/target/debug/velt VELT_SHARE=$PWD/share/velt target/velt-cli/velt --help
+```
+
+Its tests, and the package manager's and the launcher's, are Velt: `velt test` in `packages/velt-cli`,
+`packages/vpm`, `packages/velt-launcher` and `packages/registry-server`, with cargo's `velt` (or
+`cargo test -p veltc --test packages`).
 
 Builds are large. Point `CARGO_TARGET_DIR` at a disk with room if needed; `VELT_GOLDEN_WORK`
 moves the end-to-end tests' build directories the same way (the goldens build in it, and the
@@ -570,7 +584,7 @@ environment `release` (Settings → Environments), which allows only `main` and 
 it, so a workflow run from another branch, with changed scripts, can't read the key. The jobs that
 sign (`signing-key` and `publish` in `release.yml`, `index` in `release-index.yml`) run in that
 environment. The script checks each signature against the public keys velt is built with
-(`velt_toolchain::signature::RELEASE_PUBLIC_KEYS`, also embedded in `scripts/get-velt.sh`; a
+(`RELEASE_PUBLIC_KEYS` in `packages/vpm/src/toolchain/signature.velt`, also embedded in `scripts/get-velt.sh`; a
 test keeps them in line): the **signing key**, and a **backup key** whose private half is kept
 offline, never in GitHub. The launcher, `velt target add` and `get-velt.sh` accept a signature
 by either and refuse anything else. Keep an offline copy of both private keys: without one of
@@ -584,7 +598,7 @@ them, no release can be signed in a way installed launchers trust.
    new backup key as the second, and drop the old signing key. Update the two lines of
    `release_keys` in `scripts/get-velt.sh` (the base64 that `scripts/release-sign.sh
    --public-key` prints; a test checks they match), and the backup's proof signature
-   (`BACKUP_KEY_PROOF` in `velt_toolchain::signature`), made with the new backup key:
+   (`BACKUP_KEY_PROOF` beside them), made with the new backup key:
    `printf 'velt backup release key <new backup hex>' | openssl pkeyutl -sign -rawin -inkey
    <new backup>.pem -in /dev/stdin | xxd -p -c 128`.
 3. **Re-sign the earlier releases.** The new launcher no longer trusts the old signing key, so

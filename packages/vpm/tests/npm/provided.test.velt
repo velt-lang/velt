@@ -1,0 +1,72 @@
+// The npm packages a git dependency's directory provides.
+
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { npmPackagesAt } from "../../src/npm/provided";
+import { tempDir } from "../extract/_archives";
+import { put, thrown } from "../registry/_packages";
+
+/** The packages of `dir` as `<name> <version or -> <directory>`. */
+function shown(dir: string): string[] {
+  return [...npmPackagesAt(dir).byName].map(
+    (
+      [name, p],
+    ): string => `${name} ${p.version?.toString() ?? "-"} ${p.dir.slice((dir.length as i64) + 1)}`,
+  );
+}
+
+describe("npm packages of a directory", () => {
+  it("are its own and its workspace's", () => {
+    const dir = tempDir();
+    put(dir, "package.json", `{"name": "root", "version": "1.2.3"}`);
+    put(dir, "pnpm-workspace.yaml", "packages:\n  - 'packages/**'\n  - .\n");
+    put(dir, "packages/a/package.json", `{"name": "a", "version": "not one"}`);
+    // Without a name, or with an empty one, npm names a package after its directory.
+    put(dir, "packages/b/package.json", "{}");
+    put(dir, "packages/@s/c/package.json", `{"name": ""}`);
+    put(dir, "elsewhere/package.json", `{"name": "elsewhere"}`);
+    expect(shown(dir)).toEqual([
+      "@s/c - packages/@s/c",
+      "a - packages/a",
+      "b - packages/b",
+      "root 1.2.3 ",
+    ]);
+  });
+
+  it("have names of their own", () => {
+    const dir = tempDir();
+    put(dir, "package.json", `{"workspaces": ["x/*"]}`);
+    put(dir, "x/one/package.json", `{"name": "same"}`);
+    put(dir, "x/two/package.json", `{"name": "same"}`);
+    expect(thrown(() => npmPackagesAt(dir))).toBe(
+      "has two packages named `same`: `x/one` and `x/two`",
+    );
+  });
+
+  it("have to be readable", () => {
+    const dir = tempDir();
+    expect(thrown(() => npmPackagesAt(dir))).toContain(
+      "has neither a package.velt nor an npm package",
+    );
+    put(dir, "velt.toml", "");
+    put(dir, "velt.package.ts", "");
+    put(dir, "package.json", `{"workspaces": ["x"]}`);
+    put(dir, "x/package.json", "{");
+    expect(thrown(() => npmPackagesAt(dir))).toContain(
+      "has a `package.json` that doesn't parse: `x/package.json`: ",
+    );
+  });
+
+  it("stop at the limit, which the message says", () => {
+    const dir = tempDir();
+    put(dir, "package.json", `{"workspaces": ["**"]}`);
+    for (const name of ["a", "b", "c"]) {
+      put(dir, `${name}/readme`, "");
+    }
+    expect(thrown(() => npmPackagesAt(dir, 2))).toContain(
+      "; the walk of its workspace pattern `**` stopped at 2 directories, so packages past it are missing",
+    );
+    put(dir, "a/package.json", `{"name": "a"}`);
+    expect(npmPackagesAt(join(dir, "a")).cut).toBe(null);
+  });
+});
