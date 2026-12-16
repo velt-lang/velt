@@ -51,8 +51,22 @@ function mixed() {
   console.log(xs[0] === "a");
 }
 
+function count(u) {
+  return [...u].length;
+}
+
+function arrays() {
+  const e = [1, 2];
+  const nested = [[1, 2, 3]];
+  const view = nested;
+  let sum = 0;
+  for (const n of view[0]) sum += n;
+  console.log(count(e), [...view[0]].length, sum);
+}
+
 asBase();
 asString();
 asIface();
 asSub();
 mixed();
+arrays();

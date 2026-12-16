@@ -3,7 +3,8 @@
 // implements, `string` and `"a"`): a value stored as one member and asserted as another is
 // the value, as Node keeps it (#5045). Asserted as the base class or the interface, a subclass
 // or implementing class member converts; asserted as the subclass, a value of the base class
-// member is tested, and one of another class stops the program.
+// member is tested, and one of another class stops the program. An array whose elements may
+// be the target's (`readonly (number | string)[]` as `Iterable<number>`) is read as one of them.
 
 class Z {
   x = 1;
@@ -59,8 +60,22 @@ function mixed(): void {
   console.log(xs[0] === "a");
 }
 
+function count(u: Iterable<number> | readonly (number | string)[]): number {
+  return [...(u as Iterable<number>)].length;
+}
+
+function arrays(): void {
+  const e: number[] = [1, 2];
+  const nested: number[][] = [[1, 2, 3]];
+  const view: readonly (Iterable<number> | readonly (number | string)[])[] = nested;
+  let sum = 0;
+  for (const n of view[0] as Iterable<number>) sum += n;
+  console.log(count(e), [...(view[0] as Iterable<number>)].length, sum);
+}
+
 asBase();
 asString();
 asIface();
 asSub();
 mixed();
+arrays();
