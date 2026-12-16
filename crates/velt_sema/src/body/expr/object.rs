@@ -87,9 +87,16 @@ impl FnCx<'_, '_> {
                     return self.nothings_array(elems, t, span);
                 }
                 let first = first_typed_elem(elems);
-                let h = self.expr(&elems[first], first_hint, Want::Move);
+                // A literal that the expected element type still being inferred has as a member
+                // of its own (`[false]` for `(T | false)[]`) is that member, so it fixes no type
+                // parameter, as in TypeScript.
+                let member = raw_elem.and_then(|r| self.literal_member(r, &elems[first]));
+                let h = self.expr(&elems[first], member.or(first_hint), Want::Move);
                 // `[c.kind, "x"]` is a `string[]`: literal types widen for inference.
-                let t = self.cx.widened(h.ty);
+                let t = match member {
+                    Some(m) if h.ty == m => m,
+                    _ => self.cx.widened(h.ty),
+                };
                 out[first] = Some(h);
                 // `[1, null]` is a `(number | null)[]`.
                 self.with_literal_nothings(elems, t)
@@ -132,7 +139,7 @@ impl FnCx<'_, '_> {
             _ => elem,
         };
         if exp_elem.is_none() && !self.is_fn_elem(elem) {
-            return self.mixed_array(elems, out, elem, span);
+            return self.mixed_array(elems, out, (elem, raw_elem), span);
         }
         // A table of number literals (std's powers of ten, a lookup table): each element is a
         // literal of the element type, checked as one without the bookkeeping every other
@@ -159,6 +166,14 @@ impl FnCx<'_, '_> {
         }
         let ty = self.cx.ty.array(elem);
         self.mk(H::ArrayLit(hs), ty, span)
+    }
+
+    /// The member of union `u` that is the literal type of literal `e` (`false` of `T | false`).
+    pub(super) fn literal_member(&mut self, u: TyId, e: &ast::Expr) -> Option<TyId> {
+        let lit = crate::body::narrow::literal_of(e)?;
+        let members = self.cx.union_members(u)?;
+        (members.into_iter())
+            .find(|m| (self.cx.lit_value(*m)).is_some_and(|v| crate::literals::lit_matches(&v, &lit)))
     }
 
     fn tuple_lit(&mut self, elems: &[ast::Expr], ts: &[TyId], ty: TyId, span: Span) -> hir::Expr {
