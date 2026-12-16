@@ -121,7 +121,8 @@ impl FnCx<'_, '_> {
         // inferred, as TypeScript infers `number` for `g(undefined, 1)` and the constraint or
         // `unknown` for `g(undefined)` (#2683). Only the argument itself: an `undefined` element
         // of an array literal leaves `T` to its siblings (`ga([undefined, 1])`).
-        if self.bare_nothing_for(arg, pty) {
+        let bare = self.bare_nothing_for(arg, pty);
+        if bare {
             let core = self.cx.ty.core(pty).unwrap_or(pty);
             crate::types::collect_params(&self.cx.ty, core, &mut open.fix);
         } else {
@@ -168,9 +169,18 @@ impl FnCx<'_, '_> {
             if k >= known.len() || known[k].is_some() || open.keep.contains(&(k as u32)) {
                 continue;
             }
-            let Some(t) = self.nothing_inferred(c, k, known, arg.span) else {
+            let Some(mut t) = self.nothing_inferred(c, k, known, arg.span) else {
                 continue;
             };
+            // The spread part of a tuple (`t: [string, ...A] | null` given `null`): its
+            // constraint is an array (`unknown[]`), which would make a tuple with an array rest
+            // (#943). Nothing fixed it, so the tuple holds nothing: `never`, as in `default_slots`.
+            if bare
+                && self.rest_part_slot(pty, k as u32)
+                && !matches!(self.cx.ty.kind(t), TyKind::Tuple(_))
+            {
+                t = self.cx.ty.never;
+            }
             known[k] = Some(t);
             slots[k] = Some(t);
         }
@@ -433,18 +443,45 @@ impl FnCx<'_, '_> {
         Some(self.cx.ty.intern(TyKind::Dyn(defs.unknown, vec![])))
     }
 
-    /// Is `arg` a bare `undefined` (or `null`) passed for a parameter of type `pty` that has
-    /// that nothing next to a type parameter (`o: T | undefined`)?
-    pub(super) fn bare_nothing_for(&self, arg: &ast::Expr, pty: TyId) -> bool {
+    /// The type an arrow's body `null` (or `undefined`) is checked against where the context
+    /// expects a result `r` that holds that nothing and that a call is still inferring (`() =>
+    /// { v: T } | null`, `() => [Ref<A, R>, ...A] | Falsy`): a type argument still to infer, as
+    /// for a bare `f(null)`, so the body is the nothing alone and fixes no type parameter.
+    pub(super) fn nothing_result_shape(&self, body: &ast::ArrowBody, r: TyId) -> Option<TyId> {
+        let ast::ArrowBody::Expr(e) = body else {
+            return None;
+        };
+        (self.nothing_lit_held(e, r) && self.cx.ty.has_error(r)).then_some(self.cx.ty.error)
+    }
+
+    /// Is type parameter `k` the spread part of the tuple `pty` is, or of its one member that is
+    /// one (`[string, ...A] | null`)?
+    fn rest_part_slot(&mut self, pty: TyId, k: u32) -> bool {
+        let Some(m) = self.cx.tuple_rest_in(pty) else {
+            return false;
+        };
+        (self.cx.tuple_rest_parts(m)).is_some_and(
+            |(_, part, _)| matches!(*self.cx.ty.kind(part), TyKind::Param(n) if n == k),
+        )
+    }
+
+    /// Is `e` a bare `undefined` (or `null`) that type `t` holds as its nothing?
+    fn nothing_lit_held(&self, e: &ast::Expr, t: TyId) -> bool {
         let ast::ExprKind::Lit(lit @ (ast::Lit::Undefined | ast::Lit::Null)) =
-            &strip_parens(arg).kind
+            &strip_parens(e).kind
         else {
             return false;
         };
-        let held = self.cx.ty.nothing_of(pty).is_some_and(|n| match lit {
+        self.cx.ty.nothing_of(t).is_some_and(|n| match lit {
             ast::Lit::Undefined => n.has_undefined(),
             _ => n.has_null(),
-        });
+        })
+    }
+
+    /// Is `arg` a bare `undefined` (or `null`) passed for a parameter of type `pty` that has
+    /// that nothing next to a type parameter (`o: T | undefined`)?
+    pub(super) fn bare_nothing_for(&self, arg: &ast::Expr, pty: TyId) -> bool {
+        let held = self.nothing_lit_held(arg, pty);
         let core = self.cx.ty.core(pty).unwrap_or(pty);
         let mut names = vec![];
         crate::types::collect_params(&self.cx.ty, core, &mut names);

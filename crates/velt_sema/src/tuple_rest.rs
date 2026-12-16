@@ -64,8 +64,15 @@ impl Ctx<'_> {
             let Some(e) = self.enum_info(d).filter(|e| e.is_union) else {
                 return false;
             };
-            let payloads: Vec<TyId> = e.variants.iter().filter_map(|v| v.payload.first().copied()).collect();
-            seen.insert(d) && payloads.into_iter().any(|p| self.tuple_rest_within(p, seen))
+            let payloads: Vec<TyId> = e
+                .variants
+                .iter()
+                .filter_map(|v| v.payload.first().copied())
+                .collect();
+            seen.insert(d)
+                && payloads
+                    .into_iter()
+                    .any(|p| self.tuple_rest_within(p, seen))
         })
     }
 
@@ -76,7 +83,7 @@ impl Ctx<'_> {
         if self.has_tuple_rest(t) {
             return true;
         }
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.ty.core(t).unwrap_or(t);
         match self.ty.kind(core) {
             TyKind::Adt(d, _) => {
                 (self.adt(*d)).is_some_and(|a| a.fields.iter().any(|f| self.has_tuple_rest(f.ty)))
@@ -93,7 +100,7 @@ impl Ctx<'_> {
         if self.tuple_rest_parts(t).is_some() {
             return Some(t);
         }
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.ty.core(t).unwrap_or(t);
         if core != t && self.tuple_rest_parts(core).is_some() {
             return Some(core);
         }

@@ -261,11 +261,14 @@ impl FnCx<'_, '_> {
             None => self.alloc_closure(span),
         };
         let mut frame = Frame::new(FnKind::Closure, ret_ty);
-        // A result the context expects to be a tuple with a spread a call is still inferring.
-        frame.ret_shape = (ret.is_none() && !is_async && ret_ty.is_none())
-            .then_some(exp_ret)
-            .flatten()
-            .filter(|r| self.cx.tuple_rest_in(*r).is_some());
+        // A result the context expects to be a tuple with a spread a call is still inferring, or
+        // a bare nothing for an option it is (`nothing_result_shape`).
+        frame.ret_shape = match exp_ret.filter(|_| ret.is_none() && !is_async && ret_ty.is_none()) {
+            Some(r) => {
+                (self.nothing_result_shape(body, r)).or_else(|| self.cx.tuple_rest_in(r).map(|_| r))
+            }
+            None => None,
+        };
         frame.scopes[0].hi = span.hi;
         frame.closure_assigned = self.arrow_scans.closure_assigned(e);
         frame.assign_ends = self.arrow_scans.assignment_ends(e);
