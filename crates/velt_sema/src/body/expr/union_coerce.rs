@@ -162,11 +162,13 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        // A module constant's union boxed as a dynamic value: shared whole first, as a
-        // variable's is where it is passed, so the box owns a count of the member (bound by
-        // reference, the member was boxed without one, and the box's drop freed the constant).
-        let h = match (&h.kind, self.cx.dynamic(exp)) {
-            (H::Global(_), Some(_)) => self.share_if_place(h),
+        // A module constant's union converted to a common type (boxed as a dynamic value, or
+        // seen as an interface its members implement for a method call): shared whole first, as
+        // a variable's is where it is used, so the result owns a count of the member (bound by
+        // reference, the member was converted without one, and the result's drop freed the
+        // constant, #5025).
+        let h = match h.kind {
+            H::Global(_) if !self.cx.is_copy(h.ty) => self.share_if_place(h),
             _ => h,
         };
         // When every member converts, convert as an unnarrowed value does: one match over all
