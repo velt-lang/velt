@@ -1,9 +1,8 @@
 // `JSON.parse<T>`'s error for a value outside a union of literals lists the allowed values as the
-// program's first spelling of the union in source order writes them (#5081): strings, then
-// numbers, then booleans, each in the order written, whatever order the union's members are kept
-// in. `pick` spells `Kind` in another order, after it, and is checked first: `Kind`'s order
-// stays. A union of an alias and more members (`More`) lists the alias's members in their kept
-// order.
+// union's declaration writes them (#5081): strings, then numbers, then booleans, each in the
+// order written, whatever order the union's members are kept in. `pick`'s result spells `Kind`'s
+// values in another order and is checked first: it is no declaration, and `Kind`'s order stays.
+// A union of an alias and more members (`More`) lists the alias's members in their kept order.
 type Kind = "zebra" | "apple" | "mango";
 type More = Kind | "kiwi";
 type Mixed = 3 | "b" | true | 1 | "a";

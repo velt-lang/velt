@@ -138,7 +138,7 @@ impl Ctx<'_> {
             1 => members[0],
             _ => {
                 let u = self.union_enum(&members);
-                self.note_union_written(u, &members, written, span);
+                self.note_union_written(u, written, span);
                 u
             }
         };
@@ -163,17 +163,18 @@ impl Ctx<'_> {
             .any(|&m| !self.is_err_var(m) && self.mentions_err_var(m) && self.unify_err_vars(t, m))
     }
 
-    /// Union `u` (of the canonical `members`) was written at `span` with its members in the
-    /// order of `written`. Kept for a union without type parameters whose written order isn't
-    /// its variants', from the program's own spelling first in source order (module path, then
-    /// offset), so it doesn't depend on which spelling is checked first, nor on std's unit: what
-    /// a message listing its values shows (`ModelType::arm_order`; std's JSON
-    /// `choicesExpected`, #5081). The variants keep their order, the same in every program.
-    fn note_union_written(&mut self, u: TyId, members: &[TyId], written: Vec<TyId>, span: Span) {
+    /// Union `u` was written at `span` with its members in the order of `written`. Kept for a
+    /// union without type parameters spelled by a declaration of the program (an alias's body, a
+    /// class's or interface's field: `Ctx::decl_spelling`), from the one first in source order
+    /// (module path, then offset), in whatever order it writes them. A body's own spellings
+    /// (`const x: "b" | "a"`), std's and the order spellings are checked in don't change it. It
+    /// is what a message listing the union's values shows (`ModelType::arm_order`; std's JSON
+    /// `choicesExpected`, #5081); the variants keep their order, the same in every program.
+    fn note_union_written(&mut self, u: TyId, written: Vec<TyId>, span: Span) {
         let TyKind::Adt(d, args) = self.ty.kind(u) else {
             return;
         };
-        if !args.is_empty() || written == members || span == Span::DUMMY {
+        if self.decl_spelling == 0 || !args.is_empty() || span == Span::DUMMY {
             return;
         }
         let d = *d;

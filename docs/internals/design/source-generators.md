@@ -143,9 +143,9 @@ generator. Types refer to each other by index, so recursive types form a graph.
   `qualifiedName`, so a generator can still special-case it (`JsonValue`) or reject it.
 - **What a type carries:** `display` (for messages), `qualifiedName`, `repr` (`f64`, `i32`, …
   for numbers), `args` (element, payload, key and value, by kind), `arms` (union members in
-  order, the same in every program) and `armOrder` (their indices in the order the program's
-  first spelling of the union in source order writes them, when that differs, for messages
-  listing its values), `fields` (inherited first, in JavaScript's order), `base` and `subclasses` (every class
+  order, the same in every program) and `armOrder` (their indices in the order the union's
+  declaration first in source order, an alias's body or a class's or interface's field, writes
+  them, when that differs, for messages listing its values), `fields` (inherited first, in JavaScript's order), `base` and `subclasses` (every class
   of the program that extends it; the program is compiled as a whole, so the list is closed),
   `members` (enum members), `literal` (a literal's value as JavaScript source; for an `option`,
   whether it is empty as `null`, `undefined` or both), `methods` (the hooks std's operations

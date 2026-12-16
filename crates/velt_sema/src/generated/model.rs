@@ -41,8 +41,9 @@ pub struct ModelType {
     pub args: Vec<u32>,
     /// The members of a `union`, in order.
     pub arms: Vec<u32>,
-    /// The indices of a `union`'s `arms` in the order the program's first spelling of it in
-    /// source order writes its members (`Ctx::union_written`), when that is not the order of `arms` (which is the same in every
+    /// The indices of a `union`'s `arms` in the order its declaration (an alias's body, a
+    /// class's or interface's field) first in source order writes its members
+    /// (`Ctx::union_written`), when that is not the order of `arms` (which is the same in every
     /// program, #2943): the order a message listing its values shows them in (#5081). Empty:
     /// the order of `arms`.
     pub arm_order: Vec<u32>,
@@ -514,7 +515,8 @@ impl Builder {
                         .filter_map(|w| payloads.iter().position(|p| p == w))
                         .map(|i| i as u32)
                         .collect();
-                    if m.arm_order.len() != payloads.len() {
+                    let same = m.arm_order.iter().enumerate().all(|(i, &k)| i as u32 == k);
+                    if m.arm_order.len() != payloads.len() || same {
                         m.arm_order.clear();
                     }
                 }

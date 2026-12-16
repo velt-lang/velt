@@ -276,10 +276,12 @@ pub(crate) struct Ctx<'m> {
     /// reads the constant inside a function value (`body::driver::ensure_global`).
     pub typing_globals: Vec<DefId>,
     pub unions: FxHashMap<Vec<TyId>, DefId>, // union enums by canonical member list (unions.rs)
-    /// A union enum without type parameters: its members in the order the program's first
-    /// spelling of it in source order writes them (module path, offset), where that isn't the
-    /// variants' order (`Ctx::note_union_written`).
+    /// A union enum without type parameters: its members in the order its declaration first in
+    /// source order (module path, offset) writes them (`Ctx::note_union_written`).
     pub union_written: FxHashMap<DefId, (String, u32, Vec<TyId>)>,
+    /// Resolving a declaration's type (an alias's body, a class's or interface's field), whose
+    /// unions are spellings `union_written` keeps; a body's own types are not.
+    pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
