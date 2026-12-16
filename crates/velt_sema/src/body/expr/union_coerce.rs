@@ -162,11 +162,29 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
+        // A module constant's union converted to a common type (`share_module_const`).
+        let h = self.share_module_const(h);
         // When every member converts, convert as an unnarrowed value does: one match over all
         // of them, which a union of literals folds to a table read (a narrowing would add an
         // unreachable arm that keeps it from folding).
         let all = self.map_members_in(h, exp, None, &mut |s, value| s.try_coerce(value, exp).ok());
         all.or_else(|h| self.map_members(h, exp, &mut |s, value| s.try_coerce(value, exp).ok()))
+    }
+
+    /// `h` shared when it is a module constant or a part of one (`X`, `O.u`) of a type that
+    /// isn't copied, kept in the module state first (`crate::kept_consts::keep`): converted
+    /// from a reference into an owned value (a box, an interface view), it would otherwise own
+    /// no count of the object, and, evaluated at each use, each conversion would be another
+    /// object, where Node has the one (#5025). Anything else as it is.
+    pub(super) fn share_module_const(&mut self, h: hir::Expr) -> hir::Expr {
+        let H::Global(d) = crate::body::places::root_expr(&h).kind else {
+            return h;
+        };
+        if self.cx.is_copy(h.ty) {
+            return h;
+        }
+        crate::kept_consts::keep(self.cx, d);
+        self.share_if_place(h)
     }
 
     /// Union value `h`, narrowed by `instanceof` to subclass `target` of every member it can

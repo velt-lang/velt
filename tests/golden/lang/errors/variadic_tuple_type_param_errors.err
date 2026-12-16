@@ -1,7 +1,7 @@
 variadic_tuple_type_param_errors.velt:7:66: error: a tuple type with two spreads of type parameters is not supported
 variadic_tuple_type_param_errors.velt:11:35: error: variadic tuple types (`[A, ...T]`) are not supported yet (#943)
 variadic_tuple_type_param_errors.velt:28:12: error: reading an element by a variable index or past the spread is not supported yet (#943) on `[string, ...A]`, a tuple with a spread of a type parameter
-variadic_tuple_type_param_errors.velt:33:19: error: a spread in a tuple type must be one tuple type, found the union `[f64, f64] | [f64]`
+variadic_tuple_type_param_errors.velt:33:10: error: cannot infer type parameter `A` of function `describe`
 variadic_tuple_type_param_errors.velt:36:18: error: expected a tuple of at least 2 elements (those before and after the spread), found 1
 variadic_tuple_type_param_errors.velt:37:13: error: the type `[string]` does not satisfy the constraint `f64[]`
 variadic_tuple_type_param_errors.velt:38:22: error: a spread in a tuple type must be a tuple type, found `string[]`
@@ -17,7 +17,7 @@ variadic_tuple_type_param_errors.velt:85:10: error: cannot infer type parameter 
 variadic_tuple_type_param_errors.velt:88:10: error: cannot infer type parameter `A` of function `lenOf`
   = note: a value's elements can't be split between them; spread one type parameter, and write the other's elements out
   = note: a tuple with an array rest (`[X, ...T[]]`) is not supported yet: its length would not be known; write the elements out, or use an array (`(X | T)[]`)
-  = note: a tuple type whose spread is a union of tuples is not supported yet (#943); pass one tuple type, or write the union of the tuple types out
   = note: in a generic body, read the elements before the spread by index (`t[0]`) and `t.length`, or pass the value on where the same tuple type is expected
+  = note: the union of tuples `[string, f64, f64] | [string, f64]` gives the spread a different tuple for each member (`[f64, f64]`, `[f64]`), and the type parameter isn't inferred from them; pass it at the call, e.g. `f<[f64, f64] | [f64]>(...)`
   = note: the union's member `[]` has 0 elements, and the tuple type with a spread needs at least 1 element (those before and after the spread)
   = note: the union's member `[f64, f64]`'s element 0 is `f64`, where the tuple type with a spread has `string`
