@@ -132,6 +132,23 @@ impl FnLower<'_, '_> {
     pub(super) fn is_frozen(&mut self, a: &hir::Expr) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         let t = self.sub(a.ty);
+        // At an instance of a generic body (#5092), a value sema refuses outside generics (an
+        // optional, a union, an `any`) is refused here too, unless it can only be primitives
+        // (`null`, `undefined` and primitives are frozen).
+        if t != a.ty {
+            match self.instance_frozen(t) {
+                Some(true) => {
+                    let _ = self.expr(a);
+                    return Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
+                }
+                Some(false) => {
+                    self.refuse_is_frozen(t, a.span);
+                    let _ = self.expr(a);
+                    return no;
+                }
+                None => {}
+            }
+        }
         if let TyKind::Dyn(i, _) = self.cx.kind(t) {
             return self.iface_is_frozen(a, i, t);
         }
@@ -156,6 +173,51 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
         );
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)))
+    }
+
+    /// At an instance of a generic body, what `Object.isFrozen` of a value of type `t` is where
+    /// sema would refuse it outside generics: `Some(true)` for an optional or a union that can
+    /// only hold primitives, `null` or `undefined` (all frozen), `Some(false)` for one that may
+    /// hold an object, or for an `any` / `unknown` value, which is refused ([`Self::refuse_is_frozen`]),
+    /// `None` for every other type (answered below).
+    fn instance_frozen(&mut self, t: TyId) -> Option<bool> {
+        if self.cx.is_dynamic(t) {
+            return Some(false);
+        }
+        let parts = match self.cx.kind(t) {
+            TyKind::Option(p, _) => vec![p],
+            _ if self.cx.is_union(t) => self.union_members(t),
+            _ => return None,
+        };
+        let only_primitives = parts.into_iter().all(|p| {
+            let p = self.sub(p);
+            match self.cx.kind(p) {
+                TyKind::Option(q, _) => primitive(self.cx.kind(q)),
+                k => primitive(k),
+            }
+        });
+        Some(only_primitives)
+    }
+
+    /// The instance error for `Object.isFrozen` (`isSealed`, `isExtensible`) of a value of type
+    /// `t` at `span` in a generic body: what sema says of such a value outside generics.
+    fn refuse_is_frozen(&mut self, t: TyId, span: velt_common::Span) {
+        let shown = self.any_target_name(t);
+        let message = match self.cx.is_dynamic(t) {
+            true => "`Object.isFrozen` of an `any` or `unknown` value is not supported yet (#924)"
+                .to_string(),
+            false => format!("`Object.isFrozen` of a `{shown}` is not supported yet"),
+        };
+        let d = velt_common::Diagnostic::error(message, span);
+        let d = self.at_instance(d, &shown, span).with_note(
+            "at this instantiation the value may be an object Velt can't ask for its frozen mark \
+             (an optional, a union or an `any` value); outside generics the call is refused the \
+             same way: narrow the value to one object type first (`isSealed` and \
+             `isExtensible` likewise)",
+        );
+        if !super::any_cast_lacks::same_error(&self.cx.instance_errors, &d) {
+            self.cx.instance_errors.push(d);
+        }
     }
 
     /// `Object.isFrozen(v)` of a value of interface `i` (type `t`, #5060): the mark of the object

@@ -28,6 +28,10 @@ function main() {
   });
   console.log(frozenOf(p), frozenOf(q), frozenOf(r), frozenOf(n), frozenOf(new Plain()));
   console.log(frozenOf(1), frozenOf("s"), frozenOf(true));
+  const u = Math.random() < 2 ? 1 : "s";
+  const none = null;
+  const text = "t";
+  console.log(frozenOf(u), frozenOf(none), frozenOf(text), extensibleOf(none));
   console.log(sealedOf(p), sealedOf(q), extensibleOf(p), extensibleOf(q), extensibleOf(2));
   const a = p;
   try {
