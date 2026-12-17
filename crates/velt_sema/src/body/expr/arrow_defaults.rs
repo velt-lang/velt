@@ -24,7 +24,12 @@ impl FnCx<'_, '_> {
     /// Slots nothing inferred take their defaults (while the slots before them are known); an
     /// error type parameter nothing fixed (it appears only as a promise's or function's error
     /// type) is `never`.
-    pub(super) fn default_slots(&mut self, c: &Callable, slots: &mut [Option<TyId>]) {
+    pub(super) fn default_slots(
+        &mut self,
+        c: &Callable,
+        slots: &mut [Option<TyId>],
+        signature_result: Option<TyId>,
+    ) {
         for (k, slot) in slots.iter_mut().enumerate() {
             if slot.is_some() || c.defaults.get(k).is_some_and(|d| d.is_some()) {
                 continue;
@@ -62,10 +67,14 @@ impl FnCx<'_, '_> {
             };
             slots[k] = Some(self.cx.subst(*d, &before));
         }
-        // An overload signature calling its implementation: a type parameter of the
-        // implementation that the signature's parameters leave open is `void` (TypeScript
-        // infers `unknown`), as in `function f(x: string): string;` over
-        // `function f<T>(x: string | T[]): string | T`.
+        // An overload signature calling its implementation (`signature_result`, its result
+        // type): a type parameter of the implementation that the signature's parameters leave
+        // open comes from that result (`signature_slots`), after the defaults above, so a slot
+        // they fix keeps it; one it doesn't fix either is `void` (TypeScript infers `unknown`), as
+        // in `function f(x: string): string;` over `function f<T>(x: string | T[]): string | T`.
+        if let Some(hint) = signature_result {
+            self.slots_from_signature_result(c, slots, hint);
+        }
         if slots.iter().any(Option::is_none) && self.signature_body().is_some() {
             for slot in slots.iter_mut().filter(|s| s.is_none()) {
                 *slot = Some(self.cx.ty.unit);

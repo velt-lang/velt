@@ -1,0 +1,18 @@
+// An implementation's type parameter that neither the signature's arguments nor its result fix,
+// where the signature's result needs it: `T` in the implementation's `Cell<T>`, which the
+// signature's `{ value: number | undefined }` doesn't name. TypeScript accepts the signature (it
+// compares the two with their type parameters as `any`); Velt calls a copy of the
+// implementation, whose `T` must be a type, so the mismatch names `T` as well as the default
+// it took. (One the signature narrows away keeps compiling:
+// `lang/overload_impl_type_unfixed_unused`.)
+class Cell<T> {
+  value: T | undefined = undefined;
+}
+
+function make(key: string): { value: number | undefined };
+function make<T>(key: string, fetch?: (k: string) => T): Cell<T> {
+  const c = new Cell<T>();
+  if (fetch) c.value = fetch(key);
+  return c;
+}
+console.log(make("k").value);

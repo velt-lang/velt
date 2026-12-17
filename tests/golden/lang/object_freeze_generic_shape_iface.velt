@@ -1,0 +1,36 @@
+// `Object.freeze` of an object literal made in a generic function, held and written as a
+// non-generic interface of the same fields (#5021): the object type of that shape keeps the
+// frozen mark too, so the writes through it throw Node's `TypeError`, directly and in a function
+// taking the interface, and `Object.isFrozen` sees the mark through it.
+interface Cell<T> {
+  value: T;
+}
+interface NumCell {
+  value: number;
+}
+
+function make<T>(v: T): Cell<T> {
+  return Object.freeze({ value: v });
+}
+
+function bump(n: NumCell): void {
+  try {
+    n.value = n.value + 1;
+    console.log("bumped");
+  } catch (e) {
+    console.log("threw in bump", e instanceof TypeError);
+  }
+}
+
+const c = make<number>(3);
+const n: NumCell = c;
+try {
+  n.value = 4;
+  console.log("wrote");
+} catch (e) {
+  console.log("threw", e instanceof TypeError);
+}
+bump(make<number>(10));
+const free: NumCell = { value: 1 };
+bump(free);
+console.log(c.value, n.value, Object.isFrozen(n), free.value, Object.isFrozen(free));
