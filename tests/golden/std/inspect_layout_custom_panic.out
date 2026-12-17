@@ -1,6 +1,8 @@
 caught
 caught
 caught
+caught %o
+caught %O
 {
   first: Tag<a custom inspect's text, long enough to make the value break>,
   second: [ 1, 2, 3 ],
