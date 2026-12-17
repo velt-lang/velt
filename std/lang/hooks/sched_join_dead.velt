@@ -313,11 +313,17 @@ export function lone(n: usize): bool {
  * and look at what the run left (`lone`)? In the root task only with its owner's, its task's and
  * that reference left: no joins or hubs are looked at there, but a promise of the task that awaits
  * it may be one its owner dropped, or hands to another task, which this run's end may leave with
- * nothing to wake it either (`after`, #5112).
+ * nothing to wake it either (`after`, #5112). There the flags are read in line too: most runs of
+ * a root's promise end queued again (a loser of a race running on through `await null`).
  */
 @inline("always")
 export function ranOut(spawned: bool, n: usize): bool {
-  return spawned ? lone(n) : m.load(n + nd.N_REFS) === 3;
+  if (spawned) {
+    return lone(n);
+  }
+  return (
+    m.load(n + nd.N_REFS) === 3 && (m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED
+  );
 }
 
 /**
