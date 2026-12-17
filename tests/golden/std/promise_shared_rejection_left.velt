@@ -22,3 +22,5 @@ async function main(): Promise<void> {
   await sleep(50);
   console.log("not reached");
 }
+// timing: the sleep only keeps `main` suspended, holding nothing; the report ends the program
+// before it ends.

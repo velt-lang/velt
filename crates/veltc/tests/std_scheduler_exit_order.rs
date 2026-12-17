@@ -75,8 +75,10 @@ fn rejections_left_listed_by_a_report_are_given_back() {
     let blocks = rc_stats::balance(&out);
     assert!(
         code == 1
-            && out.starts_with("settled object object
-")
+            && out.starts_with(
+                "settled object object
+"
+            )
             && out.contains("Uncaught Error: first")
             && blocks.is_some_and(|(a, f)| a == f)
             && !out.contains("no leak verdict"),
