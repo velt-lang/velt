@@ -177,8 +177,9 @@ not a reason for another round.
   job), and the build-speed yardstick (`bench/compile/scale/yardstick.py`: `velt check` and
   debug builds of a generated application at 10k and 100k lines, a release build at 10k with
   clang and the linker counted, and its LLVM IR lines at 100k, by instructions per stage, run
-  as an installed toolchain with the shipped host of std's JSON generators; and that host's own
-  build, as a build without a shipped or cached host pays it, at 10k; a
+  as an installed toolchain with the shipped host of std's JSON generators (but not its prebuilt
+  hook objects or std snapshot: std's parse and hook compile stay measured); and that host's
+  own build, as a build without a shipped or cached host pays it, at 10k; a
   stage, the functions or statements lowered, the IR lines or the peak memory growing more than
   2.1x per doubling of the lines, or anything past its budget in
   `bench/compile/scale/budgets.tsv` (instructions per line +3%, peak memory +10%, counts of the

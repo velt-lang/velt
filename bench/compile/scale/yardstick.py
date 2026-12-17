@@ -7,11 +7,16 @@ the program.
                  [--release-sizes 10000] [--children] [--jobs N] [--budgets FILE] [--check]
                  [--write-budgets] [--out DIR] [--reuse] [--md FILE]
 
-The modes check, debug and release run velt as a user's installed toolchain runs it: from a
-prefix under --out (`prefix/bin/velt`, its runtime library in `prefix/lib`, the std it is
-measured with in `prefix/std`), with the host of std's JSON generators that a release ships
+The modes check, debug and release run velt from a prefix under --out laid out as an installed
+toolchain (`prefix/bin/velt`, its runtime library in `prefix/lib`, the std it is measured with
+in `prefix/std`) with one of the caches a release ships: the host of std's JSON generators
 (`prefix/lib/generate-host`, made once by `velt cache generator-host`), so the stage `generator
-host` is what running the generators costs. The mode `host` is the generator host's own build,
+host` is what running the generators costs. The prefix is not a full release layout: it leaves
+out the prebuilt hook objects (`lib/hooks`, `velt cache hooks`) and std's parsed files
+(`lib/std-snapshot`, `velt cache std-snapshot`), which scripts/package.sh also ships. Without
+them std is parsed and its hook modules compiled in every run, as before: compiler work the
+yardstick keeps measuring on purpose, where those caches would hide it as they hide the host's
+build. The mode `host` is the generator host's own build,
 which a build pays where no shipped or cached host exists (an edited std, an uninstalled
 compiler): `velt check` of the smallest size with velt where it is, the host compiled and run by
 `velt __generate-host`; its only stage is `generator host` (#5161).
@@ -121,8 +126,9 @@ RUNTIME_LIBS = ("libvelt_support.a",)
 def install_prefix(velt, out):
     """The prefix the modes but `host` run velt from (module docs): `<out>/prefix/bin/velt`, a
     copy of `velt`, with the runtime library found beside it in `lib/`, the measured std in
-    `std/` and the shipped generator host in `lib/generate-host/`, as scripts/package.sh lays
-    out a release. Returns the copy's path."""
+    `std/` and the shipped generator host in `lib/generate-host/`, where scripts/package.sh puts
+    them in a release; not its `lib/hooks/` and `lib/std-snapshot/` (module docs). Returns the
+    copy's path."""
     prefix = os.path.join(out, "prefix")
     if os.path.exists(prefix):
         shutil.rmtree(prefix)
