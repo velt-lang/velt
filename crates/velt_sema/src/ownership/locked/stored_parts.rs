@@ -64,11 +64,14 @@ pub(super) fn stored_parts<'e>(
             None => out.push((e, at)),
         },
         // A call whose result may hold a resource may hold the resources it is given (summaries
-        // don't follow a function's result: `wrap(r)`, `[...rs]`), all but an explicit copy.
+        // don't follow a function's result: `wrap(r)`, `[...rs]`), all but an explicit copy. As
+        // a constructor's, an argument it only borrows is not given: the call can only read it,
+        // so the result holds a fresh value (`fresh(r)`, `m.next()`, `rs.map(…)`).
         E::Call { args, .. } if !is_copy(cx, x) && cx.owns_uncopyable(x.ty) => {
             out.push((e, at));
             for a in args {
-                if cx.owns_uncopyable(a.ty) {
+                let borrowed = is_place(a) && outer_mode(a) != Some(UseMode::Move);
+                if cx.owns_uncopyable(a.ty) && !borrowed {
                     stored_parts(cx, a, a.ty, out);
                 }
             }
