@@ -200,11 +200,7 @@ pub struct Program {
     /// It may be weak-capable (its weak release masks the mark), never lock-set. A fact of the
     /// whole program, kept out of the definitions (#2943).
     pub freezable: HashSet<DefId>,
-    /// The classes the program calls `x[Symbol.dispose]()` on (`body/expr/dispose_call.rs`): the
-    /// hook runs at the call, as in JavaScript, also when another reference holds the object,
-    /// which then lives on with its class's table whose drop runs no hook (velt_vir
-    /// glue/dispose_keeps.rs). Their hierarchies are counted and have a vtable, as those whose
-    /// hook may keep `this`. A fact of the whole program, kept out of the definitions (#2943).
+    /// The classes the program calls `x[Symbol.dispose]()` on (`body/expr/dispose_call.rs`).
     pub disposed_explicitly: HashSet<DefId>,
     /// The closures that change what they captured, and the classes' `clone()`s that may change
     /// their object (all but the standard library's that don't). Made when the program puts a
@@ -240,8 +236,7 @@ pub struct Program {
     pub null_proto_records: bool,
     /// The program builds an object type known per instantiation with `{} as D` (a record of
     /// `any` values, hir_encodings.md "Spreads and conversions in generic bodies"): lowering's
-    /// `AnyTo` of a record to an object type builds the object from the record's entries.
-    /// Additive.
+    /// `AnyTo` of a record to an object type builds the object from the record's entries. Additive.
     pub record_fills: bool,
     /// What each function says of itself as a value, by `FnDef::span`: a closure made from
     /// another to fit a function type has the span of the one it stands for, so it reads the
@@ -358,8 +353,7 @@ pub struct Program {
     /// The functions `(f: any) => T` converting a function held as `any` to the function type
     /// `T` (their result type) inside a conversion lowering makes (hir_encodings.md). Additive.
     pub any_fn_views: Vec<DefId>,
-    /// Where an object is converted to an object type of another layout as a view of it.
-    /// Additive.
+    /// Where an object is converted to an object type of another layout as a view of it. Additive.
     pub object_views: ObjectViews,
     /// The instances of generated functions (`declare generated(…) function`,
     /// docs/internals/design/source-generators.md): `(function, concrete type arguments)` →

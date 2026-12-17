@@ -192,6 +192,27 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// The drop of object `obj` of such a class `ty` with no subclass, its count gone: its table
+    /// is its class's or the `Disposed` one, so the drop calls the glue of the one it has
+    /// directly (`ObjDropDisposed` or `ObjDrop`), not through the table. Through the table the
+    /// call kept every such object on the heap: `velt_opt`'s `heap_sroa` makes a call through
+    /// an object's table direct only when nothing but `new` stores the table (`devirt`), and a
+    /// kept object gets the `Disposed` table later.
+    pub(super) fn drop_kept_exact(&mut self, obj: Operand, ty: TyId) {
+        let vt = self.obj_vtable(obj.clone(), ty);
+        let table = self.vtable_addr(VtableKey::Disposed(ty));
+        let disposed = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, vt, table));
+        let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(disposed, yes, no);
+        self.switch_to(yes);
+        self.call_glue(super::Glue::ObjDropDisposed, ty, vec![obj.clone()]);
+        self.goto(done);
+        self.switch_to(no);
+        self.call_glue(super::Glue::ObjDrop, ty, vec![obj]);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// The object `o` of class `ty` gets its class's `VtableKey::Disposed` table.
     fn give_disposed_table(&mut self, o: Operand, ty: TyId) {
         let vt = self.vtable_addr(VtableKey::Disposed(ty));
