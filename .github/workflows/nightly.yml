@@ -99,6 +99,8 @@ jobs:
       # checks after merging compare (crates/veltc/tests/eager_std_identity.rs). On Linux only: what
       # it checks, the order std loads in, doesn't depend on the OS.
       VELT_VIR_IDENTITY: all
+      # Longer bounds for the tests these settings make slowest (.config/nextest.toml).
+      VELT_NEXTEST_PROFILE: nightly
     steps:
       # The whole gate fills the runner's disk (2026-11-05: "No space left on device", which kills
       # the runner itself and leaves no log). Remove what the image carries and this job never uses.
