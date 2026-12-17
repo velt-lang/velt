@@ -422,9 +422,10 @@ impl FnLower<'_, '_> {
     /// where it is; anything else gets a reference of its own in an
     /// owned temporary (a share), so the parts it points at outlive what the later operands
     /// free. A share that would count a type not counted yet is replaced by a bitwise copy:
-    /// holding never changes the program's counted types.
+    /// holding never changes the program's counted types, except a comparison's
+    /// (`expr_held_compared`).
     pub(super) fn hold(&mut self, op: Operand, ty: TyId, later: Later) -> Operand {
-        self.hold_as(op, ty, later, false)
+        self.hold_as(op, ty, later, false, false)
     }
 
     /// Evaluate the operand `e` and [`hold`](Self::hold) it against the operands after it. When
@@ -433,6 +434,21 @@ impl FnLower<'_, '_> {
     /// can be freed by a later operand through another reference (`console.log(ps[0], clear())`
     /// where `clear` pops `ps` through a closure), so its type is counted and the hold shares it.
     pub(super) fn expr_held(&mut self, e: &hir::Expr, later: Later) -> Operand {
+        self.expr_held_as(e, later, false)
+    }
+
+    /// [`expr_held`](Self::expr_held) for the first operand of a comparison by identity
+    /// (`two_places`): an object stored inline that the hold would copy is compared by the
+    /// address of its one home, which a copy doesn't have. Its type is counted instead
+    /// (boxing `close_share`), so the hold is a share of the one object, as in JavaScript
+    /// (`c.outer.deep === c.outer.deep`, where the second read calls a getter, #5063). Whether
+    /// the type was counted already must not decide this: a build that happened to count it for
+    /// another reason (a build by units lowers other glue) answered otherwise.
+    pub(super) fn expr_held_compared(&mut self, e: &hir::Expr, later: Later) -> Operand {
+        self.expr_held_as(e, later, true)
+    }
+
+    fn expr_held_as(&mut self, e: &hir::Expr, later: Later, compared: bool) -> Operand {
         // A frozen value is changed by nothing (frozen.rs), and its counts must not change. A
         // number read out of one is still read now (copied, which counts nothing): a later
         // operand may free the box it is in.
@@ -450,16 +466,24 @@ impl FnLower<'_, '_> {
             }
         }
         let v = self.expr(e);
-        self.hold(v, e.ty, later)
+        self.hold_as(v, e.ty, later, false, compared)
     }
 
     /// [`hold`](Self::hold) for an operand the consumer owns (from `consume`): it is already
     /// a share of its own, so a value still in a place is only copied out of it.
     pub(super) fn hold_owned(&mut self, op: Operand, ty: TyId, later: Later) -> Operand {
-        self.hold_as(op, ty, later, true)
+        self.hold_as(op, ty, later, true, false)
     }
 
-    fn hold_as(&mut self, op: Operand, ty: TyId, later: Later, owned: bool) -> Operand {
+    /// `compared`: the first operand of a comparison by identity (`expr_held_compared`).
+    fn hold_as(
+        &mut self,
+        op: Operand,
+        ty: TyId,
+        later: Later,
+        owned: bool,
+        compared: bool,
+    ) -> Operand {
         let Operand::Copy(p) = &op else { return op };
         if !later.any() || self.dead() {
             return op;
@@ -494,6 +518,11 @@ impl FnLower<'_, '_> {
             // reaches such an object only through a counted container or a shared cell, and
             // either makes its type counted, so the bitwise copy (the same object) stays valid.
             // A deep copy would detach a receiver from its object (`m.set(k, m.get(k)! + 1)`).
+            // A copy of an object compared by identity is another object: its type is counted
+            // (`expr_held_compared`), and the hold shares it in the pass after.
+            if compared && !owned && self.cx.copied_object(cty) && !self.cx.counted(cty) {
+                self.cx.note_share(cty);
+            }
             let tmp = self.copy_to_temp(op, t);
             return Operand::Copy(Place::local(tmp));
         }
