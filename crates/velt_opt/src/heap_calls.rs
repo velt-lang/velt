@@ -38,7 +38,9 @@
 //! splits them into inlined ([`flatten`]), so an allocation is one call that calls mimalloc.
 //!
 //! The hooks take and give addresses as `u64`, so a pointer argument is cast to `u64` before the
-//! call and the result back to `ptr` in a block of its own after it.
+//! call and the result back to `ptr`: first thing in the block the call goes to when the call is
+//! that block's only way in (every allocation lowering makes), else in a block of its own before
+//! it.
 
 use rustc_hash::FxHashMap;
 use velt_vir::vir::{
