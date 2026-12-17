@@ -180,14 +180,7 @@ impl FnCx<'_, '_> {
         }
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
-        let partial = self.partial_context(c, slots.len(), exp);
-        let checked = self.args_in_rounds(
-            c,
-            &mut slots,
-            (&context, &partial),
-            args,
-            (collect, system, c_fn),
-        );
+        let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system, c_fn));
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
         // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the
@@ -444,7 +437,7 @@ impl FnCx<'_, '_> {
         &mut self,
         c: &Callable,
         slots: &mut [Option<TyId>],
-        (context, partial): (&[Option<TyId>], &[Option<TyId>]),
+        context: &[Option<TyId>],
         args: &[ast::Expr],
         (collect, system, c_fn): (bool, bool, CCall),
     ) -> Vec<hir::Expr> {
@@ -508,7 +501,6 @@ impl FnCx<'_, '_> {
             };
             let expected = self
                 .literal_key_array(c, p.ty, &args[i], slots, expected)
-                .or_else(|| self.partial_literal(&args[i], p.ty, &known, partial))
                 .unwrap_or(expected);
             let mode = self.callback_mode(&args[i]);
             let arrow = as_arrow(&args[i]);

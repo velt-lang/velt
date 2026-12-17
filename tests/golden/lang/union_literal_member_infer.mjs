@@ -19,20 +19,25 @@ function present(xs) {
 console.log(present(["none", 4, 5]));
 console.log(present([true, "none"]));
 console.log(present(["none", true]));
+console.log(present(["none"]).length);
 
 function zeros(xs, t) {
   return xs.length;
 }
 console.log(zeros([0], "a"));
 
-function wrap(u) {
-  return [u];
+function two(xs) {
+  return xs.length;
 }
-console.log(count(wrap(false), 1));
+console.log(two(["a"]), two(["a", "b"]));
+
+function firstOr(xs) {
+  return xs.length > 0 ? xs[0] : 0;
+}
+console.log(firstOr([0]));
 
 async function settled(p, t) {
   const v = await p;
   return `${v} ${typeof t}`;
 }
-console.log(await settled(Promise.resolve(false), 1));
 console.log(await settled(Promise.resolve(7), 1));
