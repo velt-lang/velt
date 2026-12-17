@@ -308,6 +308,19 @@ export function lone(n: usize): bool {
 }
 
 /**
+ * A run of started node `n` by its task (`spawned`: whether that is not `main`'s root task) is
+ * over, with the one reference its caller holds for it: does `release` give that reference back
+ * and look at what the run left (`lone`)? In the root task only with its owner's, its task's and
+ * that reference left: no joins or hubs are looked at there, but a promise of the task that awaits
+ * it may be one its owner dropped, or hands to another task, which this run's end may leave with
+ * nothing to wake it either (`after`, #5112).
+ */
+@inline("always")
+export function ranOut(spawned: bool, n: usize): bool {
+  return spawned ? lone(n) : m.load(n + nd.N_REFS) === 3;
+}
+
+/**
  * The first run of started node `n` (flag `DRIVES`) left it with its owner's, its task's and one
  * more reference (sched_node_lost.velt `started`): as `release` looks at the end of a later run.
  */
@@ -319,8 +332,7 @@ export function startedDriving(n: usize): void {
 }
 
 /**
- * Gives back the reference to started node `n` (`lone`) of a task `spawned` that its caller held
- * for a run of it, then looks at what the run may have left nothing to wake (`ranKid`, `after`).
+ * Gives back the reference to started node `n` (`ranOut`) that its caller held for a run of it, then looks at what the run may have left nothing to wake (`ranKid`, `after`).
  */
 @noInline
 export function release(n: usize): void {
@@ -354,7 +366,7 @@ const AWAY: u32 = 2;
  * docs), is over: is it suspended with its owner's, its task's and that reference only, and is its
  * awaiter a join's record or none at all, or is it shared here (a holder of it may be a join's
  * child waiting in its hub)? Then it is looked at once that reference is given back (`after`).
- * Asked only in a task `spawned`: one load and compare on the way out of every such run.
+ * Asked after `ranOut`: one load and compare on the way out of every run.
  */
 @inline("always")
 function ranKid(n: usize): u32 {
@@ -407,8 +419,9 @@ function after(n: usize): void {
     return;
   }
   if ((fl & sh.HUB_HERE) !== 0) {
-    // sched_share_listed.velt `relist`, written out: a join's look may come back here.
-    if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2) {
+    // sched_share_listed.velt `relist`, written out: a join's look may come back here. Not in
+    // `main`'s root task, whose joins and hubs are never looked at (`ranOut`).
+    if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2 && spawned(m.ld(n + nd.N_TASK))) {
       ls.relistSlow(n);
     }
     return;
@@ -434,7 +447,9 @@ function after(n: usize): void {
     }
     return;
   }
-  waited(n);
+  if (spawned(m.ld(n + nd.N_TASK))) {
+    waited(n);
+  }
 }
 
 /** Clone `w` of a join's record is held without a reference in a hub (sched_share_listed.velt). */
