@@ -202,18 +202,20 @@ pub fn wasm_host_reason(paths: &[String]) -> Option<String> {
 pub const QUEUE_OSES: &[&str] = &["ubuntu-latest", "windows-latest", "macos-latest"];
 
 /// How many jobs check the goldens in parallel on each OS in the merge queue
-/// (.github/workflows/queue-goldens.yml), after one job built them. Windows, whose goldens take
-/// longest, gets the most. macOS gets two: in one job its goldens grew to the job's 30-minute
-/// limit (2026-10). With 5 macOS runners for everything, more shards would let queue entries
-/// starve each other: when its two shards reached 63 minutes (2026-11-30), their time limit went
-/// up instead (queue-goldens.yml), as the train's `check` jobs end later anyway. Linux gets three: with two, a shard's goldens (about 38 minutes) and its
-/// half of the VIR identity (about 18) outgrew the job's limit on a ten-PR train (2026-11-20).
-/// Windows gets four: with three, a shard's goldens reached 31 to 33 minutes and, with the whole
-/// VIR identity's share, the job's 55-minute limit (2026-11-23); Windows runners are not the scarce
-/// ones.
+/// (.github/workflows/queue-goldens.yml), after one job built them. macOS gets two: in one job its
+/// goldens grew to the job's 30-minute limit (2026-10). With 5 macOS runners for everything, more
+/// shards would let queue entries starve each other: when its two shards reached 63 minutes
+/// (2026-11-30), their time limit went up instead (queue-goldens.yml), as the train's `check`
+/// jobs end later anyway. Linux gets six: with two, a shard's goldens (about 38 minutes) and its
+/// half of the VIR identity (about 18) outgrew the job's limit on a ten-PR train (2026-11-20);
+/// with three, a shard's goldens took 65 to 78 minutes and its third of the VIR identity about 5,
+/// and two shards reached the job's 80-minute limit with every golden passed (2026-12-17): six
+/// give each about 45 minutes. Windows gets four: with three, a shard's goldens reached 31 to 33
+/// minutes and, with the whole VIR identity's share, the job's 55-minute limit (2026-11-23).
+/// Neither Linux nor Windows runners are the scarce ones.
 /// Every runner in [`QUEUE_OSES`] needs an entry: the workflow fails when an OS has no shards.
 pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 3),
+    ("ubuntu-latest", 6),
     ("windows-latest", 4),
     ("macos-latest", 2),
 ];
@@ -254,7 +256,7 @@ pub fn test_shards_json(oses: &[&str]) -> String {
 }
 
 /// The queue's golden shards (`VELT_GOLDEN_SHARD` values) on each of the runners `oses`, as a
-/// JSON object: `{"ubuntu-latest":["1/3","2/3","3/3"],…}`. A runner without a [`GOLDEN_SHARDS`] entry
+/// JSON object: `{"ubuntu-latest":["1/6",…,"6/6"],…}`. A runner without a [`GOLDEN_SHARDS`] entry
 /// gets none, which fails the queue (never a silent skip of its goldens).
 pub fn golden_shards_json(oses: &[&str]) -> String {
     shards_json(GOLDEN_SHARDS, oses)
@@ -286,7 +288,7 @@ mod tests {
     fn every_os_gets_its_shards() {
         assert_eq!(
             golden_shards_json(&["ubuntu-latest"]),
-            r#"{"ubuntu-latest":["1/3","2/3","3/3"]}"#
+            r#"{"ubuntu-latest":["1/6","2/6","3/6","4/6","5/6","6/6"]}"#
         );
         let all = golden_shards_json(QUEUE_OSES);
         let total: usize = GOLDEN_SHARDS.iter().map(|(_, n)| n).sum();
