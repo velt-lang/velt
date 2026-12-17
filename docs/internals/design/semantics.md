@@ -398,8 +398,9 @@ reaches it through one of the places above, never through a runtime hook of its 
   remains, and it is dropped under the lock); a parameter the function only borrows, or a
   variable that cannot be taken along (a binding that borrows a part of another value, a
   variable of an outer function a `with` inside another callback stores), is an error. A
-  generic function's `T` is not known to be such a resource there: its store panics at run time
-  for one. An `RwLock`'s `write` callback takes such a resource along the same way, and nothing
+  generic function's `T` is not known to be such a resource there: an instance whose `T` is one
+  and that stores a borrowed parameter is an error at the call that makes it, found while
+  lowering (`lower/generic_lock_store.rs`; `velt build` reports it, not `velt check`). An `RwLock`'s `write` callback takes such a resource along the same way, and nothing
   else (a `Mutex`'s also takes along other variables it alone uses: `ownership/locked/moves.rs`).
 - A caught panic ends the transfers it unwound out of (std/lang/hooks/transfer.velt), releasing
   what they deferred.

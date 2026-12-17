@@ -1,0 +1,2 @@
+mutex_with_generic_resource_from_caller.velt:29:3: error: this call stores `x` in a locked value, but `x` is a parameter its caller still holds
+mutex_with_generic_resource_from_caller.velt:21:11: the generic code stores `x` here, a `R` in this call

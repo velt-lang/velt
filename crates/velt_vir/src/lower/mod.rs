@@ -151,6 +151,7 @@ mod fn_rest_tuple;
 mod fn_shapes;
 mod fresh_fns;
 mod frozen;
+mod generic_lock_store;
 mod glue;
 mod half;
 mod hand_result;

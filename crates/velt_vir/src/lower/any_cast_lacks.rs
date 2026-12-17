@@ -139,7 +139,7 @@ impl Cx<'_> {
 }
 
 /// Is `d` in `out` already: the same message at the same place?
-fn same_error(out: &[Diagnostic], d: &Diagnostic) -> bool {
+pub(super) fn same_error(out: &[Diagnostic], d: &Diagnostic) -> bool {
     let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
     out.iter().any(|o| o.message == d.message && at(o) == at(d))
 }

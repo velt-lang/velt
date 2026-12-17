@@ -462,6 +462,11 @@ pub(super) fn walk_writes(hir: &hir::Program, f: &mut dyn FnMut(hir::DefId, &hir
     }
 }
 
+/// [`walk_writes`] over one block.
+pub(super) fn walk_block_writes(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
+    block(b, f);
+}
+
 /// [`walk_writes`] over one expression.
 pub(super) fn walk_expr_writes(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
     expr(e, f);
