@@ -1,0 +1,12 @@
+dispose 2
+still 1
+dispose 101
+still m 101
+dispose 30
+dispose 40
+still 2
+end
+dispose 20
+dispose 30
+dispose m 101
+dispose 1
