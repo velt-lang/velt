@@ -28,6 +28,7 @@ import {
   slotStore,
   slotTake,
 } from "velt/lang/intrinsics";
+import { scratch } from "velt/lang/hooks/mem_raw";
 
 // The magnitude's slot follows the sign word.
 const SLOT: usize = 8;
@@ -61,6 +62,21 @@ export function storeFree(h: usize) {
 export function limbsTake(h: usize): u64[] {
   // SAFETY: `h` is a live block whose slot holds the magnitude.
   return unsafe { slotTake<u64[]>(h + SLOT) };
+}
+
+/**
+ * Gives up `limbs`, the copy of `h`'s magnitude that `limbsTake` made, without dropping it: the
+ * slot still holds the same bytes, and they stay the number's. For a read of a number another
+ * thread may read at once (the `clone()` a copy for another thread runs on the original, an HTTP
+ * handler's capture per request): unlike `limbsPut`, it writes nothing into the number's block
+ * (#2447).
+ */
+export function limbsLeave(limbs: u64[]) {
+  // SAFETY: this thread's scratch buffer (64 bytes, this call's alone) takes the array's bytes, and
+  // nothing drops them there: the slot of the number they came from keeps owning them.
+  unsafe {
+    slotStore<u64[]>(scratch(), limbs);
+  }
 }
 
 /** Puts a magnitude into `h`'s empty slot. */
