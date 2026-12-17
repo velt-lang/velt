@@ -1,0 +1,42 @@
+// A hot loop under `catchPanic` whose frames own values at its calls (strings, arrays, objects),
+// so the calls have cleanup pads: what they cost (bench/unwind_pads_ab.sh, #2979).
+import { catchPanic } from "velt/task";
+
+class Item {
+  name: string;
+  tags: string[];
+  constructor(name: string, tags: string[]) {
+    this.name = name;
+    this.tags = tags;
+  }
+}
+
+function weigh(item: Item, salt: number): number {
+  let w = item.name.length + salt;
+  for (const t of item.tags) {
+    w += t.length;
+  }
+  return w;
+}
+
+function make(i: number): Item {
+  return new Item("item-" + i, ["a" + (i % 7), "bb" + (i % 11)]);
+}
+
+async function work(n: number): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const it = make(i);
+    const label = it.name + ":" + i;
+    total += weigh(it, label.length);
+    if (total < 0) {
+      panic("negative");
+    }
+  }
+  return total;
+}
+
+async function main(): Promise<void> {
+  const r = await catchPanic(() => work(3000000));
+  console.log(r);
+}
