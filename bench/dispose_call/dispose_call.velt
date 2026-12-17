@@ -1,6 +1,7 @@
 // Explicit `x[Symbol.dispose]()` in a loop (#4920), for dispose_call_ab.sh:
 //   1: a local disposed and dead after (freed at the call),
-//   2: a local disposed and read afterwards (the object lives on to the end of the iteration),
+//   2: a local disposed while another variable holds it (it lives on to the end of the
+//      iteration),
 //   3: `using` with no explicit call (a class the program doesn't dispose of explicitly).
 // Prints a checksum.
 import { args } from "velt/process";
@@ -37,8 +38,9 @@ function main() {
       r[Symbol.dispose]();
     } else if (mode === 2) {
       const r = new Res(i);
+      const held = r;
       r[Symbol.dispose]();
-      seen += r.n;
+      seen += held.n;
     } else {
       using p = new Plain(i);
       seen += p.n;
