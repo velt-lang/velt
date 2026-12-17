@@ -16,6 +16,7 @@ import { processEnv } from "./process";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
+import { nameThread } from "./thread_name";
 
 /** The monitor's rescues of a stalled worker that moved tasks, spares started, reactor turns. */
 export const RESCUES = new Atomic<usize>(0);
@@ -58,6 +59,7 @@ export function start(g: usize): void {
 @cExport("std_sched_debug")
 function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const a = m.addr(arg);
+  nameThread("velt-sched-dbg");
   const g = m.ld(a);
   const ms = m.ld(a + 8);
   const word = m.lastingZeroed(8);
