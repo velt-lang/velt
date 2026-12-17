@@ -1,0 +1,28 @@
+// A clone() and a dispose hook on an abstract class, inherited by the class held as the base in a
+// function given to shared(...) (#4154's review): a class's clone() is honoured only as its own,
+// and an inherited one returns the base's type, so K is a resource without a clone() of its own and
+// the strict walk refuses it as one.
+abstract class B {
+  n: i64 = 0;
+  abstract m(): i64;
+}
+
+abstract class M extends B {
+  clone(): M {
+    this.n += 1;
+    return this;
+  }
+  [Symbol.dispose]() {}
+}
+
+class K extends M {
+  m(): i64 {
+    return 1;
+  }
+}
+
+async function main() {
+  const k: B = new K();
+  const f = shared((x: i64): i64 => k.n + k.m());
+  console.log(f(1));
+}

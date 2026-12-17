@@ -152,7 +152,7 @@ unit_fields! {
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, poisoned, added_defs,
+        jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
     ],
 }
 

@@ -1,0 +1,67 @@
+// Shared by the stress programs (tests/stress/README.md): the run's parameters from the
+// environment, a seeded generator so a failing run repeats with its seed, and the verdict.
+// A program prints `ok <name>` as its last line when every check held; any failed check
+// prints `FAIL <name>: <what>` and exits 1. Leaks and memory faults are the runner's to judge
+// (the checking allocator and `VELT_RC_STATS=1`).
+
+/** The seed of this run (`STRESS_SEED`, default 1). */
+export function seed(): u64 {
+  const s = process.env.STRESS_SEED;
+  if (s == undefined) {
+    return 1;
+  }
+  const n = parseInt(s);
+  return Number.isNaN(n) || n <= 0 ? 1 : n as u64;
+}
+
+/** How much work a run does (`STRESS_SCALE`, default 1): counts are multiplied by it. */
+export function scale(): i64 {
+  const s = process.env.STRESS_SCALE;
+  if (s == undefined) {
+    return 1;
+  }
+  const n = parseInt(s);
+  return Number.isNaN(n) || n < 1 ? 1 : n as i64;
+}
+
+/** A small seeded generator (xorshift64*), the same sequence for the same seed everywhere. */
+export class Rng {
+  state: u64;
+  constructor(s: u64) {
+    this.state = s == 0 ? 0x9e3779b97f4a7c15 : s;
+  }
+  next(): u64 {
+    let x = this.state;
+    x = x ^ (x >> 12);
+    x = x ^ (x << 25);
+    x = x ^ (x >> 27);
+    this.state = x;
+    return x * 0x2545f4914f6cdd1d;
+  }
+  /** A number in 0 .. n-1. */
+  below(n: i64): i64 {
+    return ((this.next() >> 11) % (n as u64)) as i64;
+  }
+  /** True with probability `pct` percent. */
+  chance(pct: i64): bool {
+    return this.below(100) < pct;
+  }
+}
+
+/** Fails the run: one line naming the program and what went wrong, exit code 1. */
+export function fail(name: string, what: string): never {
+  console.log(`FAIL ${name}: ${what}`);
+  process.exit(1);
+}
+
+/** Fails the run unless `ok`. */
+export function check(name: string, ok: bool, what: string): void {
+  if (!ok) {
+    fail(name, what);
+  }
+}
+
+/** The run's last line when every check held. */
+export function done(name: string): void {
+  console.log(`ok ${name}`);
+}

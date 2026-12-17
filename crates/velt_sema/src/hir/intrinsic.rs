@@ -487,6 +487,10 @@ pub enum Intrinsic {
     SlotStore,
     /// std only: `slotTake<T>(at: usize) -> T`: the value at `at`, moved out. Additive.
     SlotTake,
+    /// std only: `slotForget<T>(value: T)`: `value` given up without dropping it (no code), for a
+    /// value `SlotTake` copied out of memory that still owns it, so a read leaves the memory
+    /// unwritten (std/math/bigint_store.velt). Additive.
+    SlotForget,
     /// std only: `promiseAt<T>(f: usize) -> Promise<T>`: the heap future at `f`, owned. Additive.
     PromiseAt,
     /// std only: `rawAlloc(n: usize) -> usize`: `n` bytes (aligned to 8) from the allocator
