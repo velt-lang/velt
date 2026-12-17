@@ -261,9 +261,11 @@ export function anyDeleteChecked(o: any, k: any): string {
  * takes it, and anywhere else the program stops with Node's `Uncaught TypeError: ...`.
  */
 export function anyDeleteFault(o: any, k: any): boolean {
-  const m = anyDeleteChecked(o, k);
-  if (m !== "") {
-    throw new TypeError(m);
+  if (!anyDeleteMember(o, k)) {
+    // Outside such a program the value refusing is an array, a string or a frozen object of an
+    // object type (a class instance can't be frozen), so naming it needs no class name
+    // (`anyReflectInfo`, which would give every type of the program its reflection glue).
+    throw new TypeError(`Cannot delete property '${deletedKey(k)}' of ${plainName(o)}`);
   }
   return true;
 }
@@ -275,12 +277,16 @@ export function anyDeleteFault(o: any, k: any): boolean {
  * text in Node, which Velt doesn't keep: `function`.
  */
 export function anyDeleteRefused(o: any, k: any): string {
-  const key = typeof k === "string" ? (k as string) : String(k);
-  return `Cannot delete property '${key}' of ${heldName(o)}`;
+  return `Cannot delete property '${deletedKey(k)}' of ${heldName(o)}`;
 }
 
-/** The value `o` holds as Node's messages name it (`anyDeleteRefused`). */
-function heldName(o: any): string {
+/** The key `k` of a refused delete as Node's message shows it. */
+function deletedKey(k: any): string {
+  return typeof k === "string" ? (k as string) : String(k);
+}
+
+/** The value `o` holds as Node's messages name it, a class instance as `#<Object>` (`plainName`). */
+function plainName(o: any): string {
   if (typeof o === "string") {
     return "[object String]";
   }
@@ -289,6 +295,14 @@ function heldName(o: any): string {
   }
   if (typeof o === "function") {
     return "function";
+  }
+  return "#<Object>";
+}
+
+/** The value `o` holds as Node's messages name it (`anyDeleteRefused`). */
+function heldName(o: any): string {
+  if (typeof o !== "object" || o === null || Array.isArray(o)) {
+    return plainName(o);
   }
   const info = anyReflectInfo(o);
   if (info.startsWith("class|")) {
