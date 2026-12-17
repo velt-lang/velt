@@ -325,7 +325,10 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Binary {
                 op: ast::BinaryOp::StrictNotEq,
                 lhs: Box::new(id.clone()),
-                rhs: Box::new(synth(ast::ExprKind::Lit(ast::Lit::Str(String::new())), span)),
+                rhs: Box::new(synth(
+                    ast::ExprKind::Lit(ast::Lit::Str(String::new())),
+                    span,
+                )),
             },
             span,
         );
