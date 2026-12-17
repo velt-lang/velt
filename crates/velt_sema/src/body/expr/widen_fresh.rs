@@ -227,8 +227,9 @@ impl FnCx<'_, '_> {
         let Some(to) = self.readonly_copy_elem(&h, exp) else {
             return self.coerce(h, exp);
         };
-        let (ty, span) = (h.ty, h.span);
-        let shared = self.intrinsic(Intrinsic::Share, vec![h], ty, span);
+        // A variable keeps its array (read by `Borrow`, so it is still dropped at the end of its
+        // scope, #5046); a value that is no place is the copy's to consume.
+        let shared = self.share_if_place(h);
         let arr = self.cx.ty.array(to);
         let copy = self.widen_array(shared, arr, to);
         self.coerce(copy, exp)
