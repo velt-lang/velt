@@ -1,0 +1,67 @@
+// velt-cli (internal): one command's help. The same table feeds `--help`, the shell completions
+// and the check of a command's options.
+
+/** A label and its description. */
+export type HelpRow = [string, string];
+
+/** One `velt` command's help. */
+export struct CommandHelp {
+  /** The command word. */
+  name: string;
+  /** One line for the command list. */
+  summary: string;
+  /** Usage lines, each after `velt `. */
+  usage: string[];
+  /** Longer explanation (may be empty). */
+  about: string;
+  /** Option labels (`-o, --output <path>`) and what they do. */
+  options: HelpRow[];
+  /** Command lines and what they do. */
+  examples: HelpRow[];
+}
+
+/** The flags of an option's label: `-o, --output <path>` has `-o` and `--output`. */
+export function labelFlags(label: string): string[] {
+  const flags: string[] = [];
+  for (const word of label.split(" ")) {
+    if (word.startsWith("-")) {
+      // `--output,` and `--fix[=safe|review]`.
+      const end = firstOf(word, [",", "[", "="]);
+      flags.push(word.slice(0, end as i64));
+    }
+  }
+  return flags;
+}
+
+/** The first index of any of `marks` in `text`, or its length. */
+function firstOf(text: string, marks: string[]): f64 {
+  let end = text.length;
+  for (const mark of marks) {
+    const at = text.indexOf(mark);
+    if (at >= 0 && at < end) {
+      end = at;
+    }
+  }
+  return end;
+}
+
+/**
+ * Whether the option with this label takes the next argument as its value: `--cpu <name>` and
+ * `--report numbers` do. A value in brackets may be left out (`--affected [<base>]`), so it doesn't count.
+ */
+export function labelTakesValue(label: string): bool {
+  return label.split(" ").some((word) => !word.startsWith("-") && !word.startsWith("["));
+}
+
+/** Every flag the command's help lists, `-h` and `--help` included. */
+export function flagsOf(command: CommandHelp): string[] {
+  const flags: string[] = [];
+  for (const [label, _] of command.options) {
+    for (const flag of labelFlags(label)) {
+      flags.push(flag);
+    }
+  }
+  flags.push("-h");
+  flags.push("--help");
+  return flags;
+}

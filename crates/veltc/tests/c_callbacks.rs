@@ -690,6 +690,9 @@ function main() {
         for out in check(main, 0) {
             assert!(out.starts_with("200,201,202\n43\n"), "{out}");
         }
+        if zig_env::zig("count the blocks of closures C calls").is_none() {
+            return;
+        }
         // Every block given back: the closure and what it captured are dropped with the slot.
         let dir = test_dir::TestDir::new();
         helper_project(dir.path(), main);

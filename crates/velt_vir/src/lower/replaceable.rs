@@ -505,7 +505,9 @@ impl<'h> Cx<'h> {
 
     fn mark_field(&mut self, base: TyId, index: u32, s: &mut Scan) {
         match self.raw_kind(base) {
-            TyKind::Tuple(_) => s.tuples = true,
+            // A `[X, ...A]` of a generic body is a tuple in every instantiation (a union of
+            // tuples at a union `A`).
+            TyKind::Tuple(_) | TyKind::Op(hir::TyOp::TupleRest(_), _) => s.tuples = true,
             TyKind::Adt(d, _) => {
                 let d = *d;
                 let Some((root, name)) = self.field_root(d, index) else {

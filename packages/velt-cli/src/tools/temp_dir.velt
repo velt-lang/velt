@@ -1,0 +1,32 @@
+// velt-cli (internal): a new directory for files a command needs only while it runs.
+
+import { hexEncode } from "velt/encoding";
+import { randomBytes } from "velt/crypto";
+import { mkdirSync, rmSync } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { join } from "velt/path";
+import { fromHost, VpmError } from "vpm";
+
+/**
+ * Makes an empty directory in the system's temporary one. Its name can't be guessed, and it is an
+ * error when something has it already, so nobody else chose what is in it.
+ */
+export function makeTempDir(prefix: string): string throws VpmError {
+  const parent = fromHost(tmpdir());
+  try {
+    const dir = join(parent, `${prefix}${hexEncode(randomBytes(8))}`);
+    mkdirSync(dir);
+    return dir;
+  } catch (e) {
+    throw new VpmError(`cannot make a directory in \`${parent}\`: ${(e as Error).message}`);
+  }
+}
+
+/** Deletes it. What can't be deleted stays for the system, which empties its temporary directory. */
+export function removeTempDir(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true });
+  } catch (e) {
+    return;
+  }
+}

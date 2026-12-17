@@ -57,14 +57,23 @@ impl Ctx<'_> {
                     out.push(r);
                 }
                 _ if self.has_type_params(r) => {
+                    // The first spread is a union of tuples (`[...U, ...A]`), not a parameter.
+                    let first = generic.map(|(k, _)| out[k]);
+                    let msg = match first.is_some_and(|f| !self.has_type_params(f)) {
+                        true => "a tuple type with a spread of a union and another spread is not supported yet (#943)",
+                        false => "a tuple type with two spreads of type parameters is not supported",
+                    };
                     self.error(
-                        Diagnostic::error(
-                            "a tuple type with two spreads of type parameters is not supported",
-                            t.span,
-                        )
+                        Diagnostic::error(msg, t.span)
                         .with_note("a value's elements can't be split between them; spread one type parameter, and write the other's elements out"),
                     );
                     return self.ty.error;
+                }
+                // A union of tuples (`[X, ...([P] | [P, Q])]`) distributes over its members, as in
+                // TypeScript (`reduce_tuple_rest`, below).
+                _ if generic.is_none() && self.union_members(r).is_some() => {
+                    generic = Some((out.len(), t.span));
+                    out.push(r);
                 }
                 _ => {
                     self.error(
@@ -79,6 +88,9 @@ impl Ctx<'_> {
             }
         }
         match generic {
+            Some((k, span)) if !self.has_type_params(out[k]) => {
+                self.reduce_tuple_rest(k as u32, out, span)
+            }
             Some((k, span)) => self.tuple_rest(out, k, span),
             None => self.ty.intern(TyKind::Tuple(out)),
         }

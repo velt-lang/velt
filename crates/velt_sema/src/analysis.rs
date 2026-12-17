@@ -160,6 +160,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     }
     // After the cycles: it carries calls and conversions through instantiations.
     timings::pass("any_iface_sites::check", || any_iface_sites::check(cx));
+    timings::pass("added_define_fns::check", || added_define_fns::check(cx));
     // Before the passes that read instantiated types: deferred types reduced per instance.
     timings::pass("type_level::instances::reach", || {
         type_level::instances::reach(cx)

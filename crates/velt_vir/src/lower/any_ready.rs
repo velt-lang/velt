@@ -92,7 +92,7 @@ impl FnLower<'_, '_> {
     /// Or is `ret` larger written out than `recv`, and past [`MAX_GLUE_SIZE`]? A method of
     /// `T<X>` returning a `T<[X, X, X]>` or a `T<{ a: X; b: X }>` multiplies its type at each
     /// step, and glue for a type takes time in its written-out size, long before the depth bound.
-    fn grows_past_bound(&self, recv: TyId, ret: TyId) -> bool {
+    fn grows_past_bound(&mut self, recv: TyId, ret: TyId) -> bool {
         let mut sizes = FxHashMap::default();
         let big = self.type_size(ret, &mut sizes);
         if big > MAX_GLUE_SIZE && big > self.type_size(recv, &mut sizes) {
@@ -133,17 +133,26 @@ impl FnLower<'_, '_> {
     /// How large `t` is written out, counted up to one past [`SIZE_CAP`]: its parts are those of
     /// [`Self::type_parts`] and an object type's fields. Each type is measured once (`memo`); a
     /// type that reaches itself (a recursive object type) counts no more through itself.
-    fn type_size(&self, t: TyId, memo: &mut FxHashMap<TyId, usize>) -> usize {
+    fn type_size(&mut self, t: TyId, memo: &mut FxHashMap<TyId, usize>) -> usize {
         if let Some(&s) = memo.get(&t) {
             return s;
         }
         memo.insert(t, 0);
         let mut parts = self.type_parts(t);
-        if let TyKind::Adt(d, _) = self.cx.kind(t) {
-            if let velt_sema::hir::Def::Adt(a) = self.cx.hir.def(d) {
-                if a.kind == velt_sema::hir::AdtKind::Anon {
-                    parts.extend(a.fields.iter().map(|f| f.ty));
+        if let TyKind::Adt(d, args) = self.cx.kind(t) {
+            let fields: Option<Vec<TyId>> = match self.cx.hir.def(d) {
+                velt_sema::hir::Def::Adt(a) if a.kind == velt_sema::hir::AdtKind::Anon => {
+                    Some(a.fields.iter().map(|f| f.ty).collect())
                 }
+                _ => None,
+            };
+            // An object type with type arguments (`{ l: X[]; p: [X, X] }` at `X`, as a check by
+            // units keeps it): its fields at those arguments, each occurrence of `X` counted, as
+            // the type is written out; not the bare arguments.
+            if let Some(fields) = fields {
+                parts = (fields.into_iter())
+                    .map(|f| self.cx.subst(f, &args))
+                    .collect();
             }
         }
         let mut s = 1usize;

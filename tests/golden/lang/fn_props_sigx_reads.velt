@@ -1,0 +1,30 @@
+// sigx's reads (factory.ts:41-43, app.ts:163-166, injectable.ts:399-401) of properties written
+// to a function through `any`.
+function make(tagged: boolean): () => void {
+  let n = 0;
+  const d = () => {
+    n++;
+  };
+  if (tagged) {
+    (d as any).__sigxDisposed = false;
+    (d as any).__sigxCustomManaged = true;
+  }
+  return d;
+}
+function isDisposedInstance(value: unknown): boolean {
+  const dispose = (value as { dispose?: unknown } | null)?.dispose;
+  return typeof dispose === "function" && (dispose as { __sigxDisposed?: boolean }).__sigxDisposed === true;
+}
+function provide(instance: unknown): string {
+  const dispose = (instance as { dispose?: unknown } | null)?.dispose;
+  if (typeof dispose === "function" && (dispose as { __sigxCustomManaged?: boolean }).__sigxCustomManaged !== true) {
+    const isFactoryDispose = "__sigxDisposed" in (dispose as object);
+    return isFactoryDispose ? "factory" : "user";
+  }
+  return "custom-or-none";
+}
+const a: unknown = { dispose: make(true) };
+const b: unknown = { dispose: make(false) };
+const c: unknown = { other: 1 };
+console.log(isDisposedInstance(a), isDisposedInstance(b), isDisposedInstance(c));
+console.log(provide(a), provide(b), provide(c));

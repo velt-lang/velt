@@ -216,6 +216,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let fp = self.field_place(&Place::local(obj), ty, i as u32);
             self.transfer_in_place(fp, t);
         }
+        // Its keys may now be copies at other addresses (glue/clone.rs).
+        self.map_copy_rehash(o.clone(), ty);
         if let Some(d) = view_of {
             self.proxy_review(o, d);
         }
@@ -328,6 +330,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.uncopyable(ty) {
             self.panic_uncopyable(ty);
             return v;
+        }
+        // The properties `defineProperty` added to it stay with the original (any_added_props.rs).
+        if self.added_props() && (self.cx.is_class(ty) || self.cx.is_object(ty)) {
+            self.added_copy_refuse(v.clone(), ty);
         }
         let new = copy(self, v.clone());
         // A frozen object's copy is frozen too (#2623).

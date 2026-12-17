@@ -1,0 +1,320 @@
+// Installs of packages from git repositories and archives: what the lockfile pins, what needs the
+// source again, and their native code and npm packages.
+
+import { sha256 } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { removeEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { treeChecksum } from "../../src/git/tree";
+import { FetchedTree, GraphPackage, Installed } from "../../src/install/installed";
+import { manifestOf, Upstream, write } from "../git/_upstream";
+import { LINUX } from "../native/_bundles";
+import { manifest, put } from "../registry/_packages";
+import { TarBuilder } from "../extract/_archives";
+import { FileServer } from "../url/_files";
+import { LOCKED, packageOf, PLAIN, UPDATE, World } from "./_world";
+
+const NATIVE: string = `native: { c: { sib: { sources: ["native/sib.c"], unchecked: true } } }`;
+
+/** An app beside the repository `up`. */
+function beside(up: Upstream): World {
+  return new World(up.root);
+}
+
+/** Commits the package `name` in `at` of `up`, whose source says `says`. */
+function commitPackage(up: Upstream, at: string, name: string, says: string): string {
+  write(join(up.dir, at), "package.velt", manifestOf(name));
+  write(join(up.dir, at), "src/lib.velt", `// ${says}\n`);
+  return up.commit(says);
+}
+
+function says(installed: Installed, name: string): string {
+  return readFileSync(join(packageOf(installed, name).root, "src/lib.velt"));
+}
+
+describe("a package from a repository", () => {
+  it("stays at its branch's commit until an update", async () => {
+    const up = new Upstream();
+    const w = beside(up);
+    const first = commitPackage(up, "packages/lib", "lib", "one");
+    w.depends(`lib: { git: "${up.url}", branch: "main", path: "packages/lib" }`);
+    const installed = await w.install();
+    expect(says(installed, "lib")).toBe("// one\n");
+    const lib = packageOf(installed, "lib");
+    expect(`${lib.fetched} ${lib.checkout}`).toBe("true true");
+    const source = w.lock.get("lib")?.source ?? "";
+    expect(source.endsWith(`#${first}`)).toBe(true);
+    expect(source).toContain("path=packages/lib");
+    // What the checksum covers is the whole checkout, not the package alone.
+    const tree = installed.trees[0];
+    expect(lib.root.startsWith(`${tree.dir}/`)).toBe(true);
+    expect(treeChecksum(tree.dir)).toBe(tree.checksum);
+    expect(tree.checksum).toBe(w.lock.get("lib")?.checksum ?? "");
+
+    // The branch moves on; the lock keeps the build where it was, without the repository.
+    const second = commitPackage(up, "packages/lib", "lib", "two");
+    const moved = join(up.root, "moved");
+    renameSync(up.dir, moved);
+    for (const options of [PLAIN, LOCKED]) {
+      const again = await w.install(options);
+      expect(again.lockChanged).toBe(false);
+      expect(says(again, "lib")).toBe("// one\n");
+    }
+    renameSync(moved, up.dir);
+    const updated = await w.install(UPDATE);
+    expect(updated.lockChanged).toBe(true);
+    expect(says(updated, "lib")).toBe("// two\n");
+    expect(w.lock.get("lib")?.source.endsWith(second) ?? false).toBe(true);
+  });
+
+  it("can be a tag, a commit or the default branch", async () => {
+    const up = new Upstream();
+    const w = beside(up);
+    const first = commitPackage(up, "", "lib", "one");
+    up.git(["tag", "-a", "v1", "-m", "v1"]);
+    commitPackage(up, "", "lib", "two");
+    for (const [ref, text] of [
+      [`, tag: "v1"`, "one"],
+      [`, rev: "${first}"`, "one"],
+      ["", "two"],
+    ]) {
+      rmSync(join(w.app, "velt.lock.json"), { force: true });
+      w.depends(`lib: { git: "${up.url}"${ref} }`);
+      expect(says(await w.install(), "lib")).toBe(`// ${text}\n`);
+    }
+  });
+
+  it("has its native code allowed by repository, and not built unasked", async () => {
+    removeEnv("VELT_NATIVE_FROM_SOURCE");
+    const up = new Upstream();
+    const w = beside(up);
+    put(up.dir, "sib/package.velt", manifest("sib", "0.1.0", NATIVE));
+    put(up.dir, "sib/src/lib.velt", "\n");
+    put(up.dir, "sib/native/sib.c", "int sib(void) { return 1; }\n");
+    write(up.dir, "lib/package.velt", manifestOf("lib", `sib: { path: "../sib" }`));
+    write(up.dir, "lib/src/lib.velt", "\n");
+    up.commit("native");
+    const options = { ...PLAIN, target: LINUX };
+    const with = async (allowed: string): Promise<string> => {
+      w.depends(`lib: { git: "${up.url}", path: "lib" }`, `allowNative: [${allowed}]`);
+      return await w.error(options);
+    };
+    const entry = `{ name: "sib", git: "${up.url}" }`;
+    const refused = await with("");
+    expect(refused).toContain("package `sib` (through `lib` → `sib`) has native code");
+    expect(refused).toContain(`allowNative: [${entry}]`);
+    // A bare name is the registry's or a local path's: a repository's package isn't either.
+    const bare = await with(`"sib"`);
+    expect(bare).toContain("package `sib` has native code and comes from the git repository");
+    expect(bare).toContain("allows it only from the registry or a local path");
+    expect(bare).toContain(entry);
+    expect(await with(`{ name: "sib", git: "https://example.com/other/upstream" }`)).toContain(
+      "allows it only from the git repository https://example.com/other/upstream",
+    );
+    expect(await with(`{ name: "sib", git: "${up.url}.git" }`)).toContain(
+      "(a git dependency) has C sources, which it builds here with the pinned zig: set VELT_NATIVE_FROM_SOURCE=1 to allow it",
+    );
+  });
+
+  it(
+    "has its Rust crate built only when asked: building it runs the crate's build scripts",
+    async () => {
+      removeEnv("VELT_NATIVE_FROM_SOURCE");
+      const up = new Upstream();
+      const w = beside(up);
+      put(
+        up.dir,
+        "sib/package.velt",
+        manifest(
+          "sib",
+          "0.1.0",
+          `native: { c: { sib: { crate: "native/sib", unchecked: true } } }`,
+        ),
+      );
+      put(up.dir, "sib/src/lib.velt", "\n");
+      put(up.dir, "sib/native/sib/Cargo.toml", "[package]\nname = \"sib\"\nversion = \"0.1.0\"\n");
+      put(up.dir, "sib/native/sib/Cargo.lock", "version = 4\n");
+      put(up.dir, "sib/native/sib/src/lib.rs", "\n");
+      write(up.dir, "lib/package.velt", manifestOf("lib", `sib: { path: "../sib" }`));
+      write(up.dir, "lib/src/lib.velt", "\n");
+      up.commit("crate");
+      w.depends(
+        `lib: { git: "${up.url}", path: "lib" }`,
+        `allowNative: [{ name: "sib", git: "${up.url}.git" }]`,
+      );
+      expect(await w.error({ ...PLAIN, target: LINUX })).toContain(
+        "(a git dependency) has a Rust crate, which it builds here with cargo (running the crate's build scripts): set VELT_NATIVE_FROM_SOURCE=1 to allow it",
+      );
+    },
+  );
+
+  it("without a manifest gives its dependents its npm packages", async () => {
+    const up = new Upstream();
+    const w = beside(up);
+    write(up.dir, "package.json", `{ "private": true, "workspaces": ["packages/*"] }`);
+    write(up.dir, "packages/a/package.json", `{ "name": "@x/a", "version": "1.2.3" }`);
+    write(up.dir, "packages/b/package.json", `{ "name": "@x/b", "version": "1.2.3" }`);
+    const commit = up.commit("npm");
+    w.depends(`"@x/a": { git: "${up.url}" }`);
+    const installed = await w.install();
+    const app = packageOf(installed, "app");
+    expect(installed.packages.map((p: GraphPackage): string => p.name)).toEqual(["app"]);
+    expect(app.dependencies.size).toBe(0);
+    const dir = app.npm.get("@x/a") ?? "";
+    expect(existsSync(join(dir, "package.json"))).toBe(true);
+    expect(installed.trees.map((t: FetchedTree): bool => dir.startsWith(t.dir))).toEqual([true]);
+    // Another dependency on that commit provides the same package; another commit a different one.
+    w.depends(`"@x/a": { git: "${up.url}" }, "@x/b": { git: "${up.url}", rev: "${commit}" }`);
+    await w.install();
+    write(up.dir, "packages/a/package.json", `{ "name": "@x/a", "version": "2.0.0" }`);
+    up.commit("npm 2");
+    w.depends(
+      `"@x/a": { git: "${up.url}", rev: "${commit}" }, "@x/b": { git: "${up.url}", branch: "main" }`,
+    );
+    expect(await w.error()).toBe(
+      "git dependencies `@x/a` and `@x/b` both provide the npm package `@x/a`; depend on one of them",
+    );
+  });
+});
+
+describe("a package from an archive", () => {
+  const manifestText = (name: string, version: string, fields: string = ""): string => manifest(
+    name,
+    version,
+    fields,
+  );
+  const vue = (): u8[] => new TarBuilder()
+    .file("vue-3.6.0/packages/vue/package.velt", manifestText("vue", "3.6.0"))
+    .file("vue-3.6.0/packages/vue/src/lib.velt", "// 3\n")
+    .gz();
+  const dep = (
+    url: string,
+    bytes: u8[],
+    rest: string = "",
+  ): string => `vue: { url: "${url}", sha256: "${hexEncode(sha256(bytes))}"${rest} }`;
+  const IN_VUE: string = `, strip: 1, path: "packages/vue"`;
+
+  it("is downloaded once, and locked by its hash and directory", async () => {
+    const w = new World();
+    const s = await FileServer.start();
+    const url = s.put("/v3.6.0/vue.tar.gz", { body: vue() });
+    w.depends(dep(url, vue(), IN_VUE));
+    const installed = await w.install();
+    expect(says(installed, "vue")).toBe("// 3\n");
+    const lib = packageOf(installed, "vue");
+    // An archive isn't a checkout: what isn't listed in its manifest stays out of reach.
+    expect(`${lib.fetched} ${lib.checkout}`).toBe("false false");
+    const entry = w.lock.get("vue");
+    expect(entry?.version).toBe("3.6.0");
+    expect(entry?.source).toBe(
+      `url+${url}?strip=1&path=packages/vue#sha256:${hexEncode(sha256(vue()))}`,
+    );
+    expect(entry?.checksum).toBe(treeChecksum(lib.root));
+    expect(installed.trees.map((t: FetchedTree): string => t.dir)).toEqual([lib.root]);
+    expect(s.paths.length).toBe(1);
+    s.close();
+    await w.install();
+    writeFileSync(join(lib.root, "src/lib.velt"), "// 4\n");
+    const error = await w.error();
+    expect(error).toContain("checksum mismatch");
+    expect(error).toContain("delete `");
+  });
+
+  it("that another archive replaced, or that isn't there, is an error", async () => {
+    const w = new World();
+    const s = await FileServer.start();
+    const other = new TarBuilder().file("package.velt", manifestText("vue", "9.9.9")).gz();
+    w.depends(dep(s.put("/vue.tar.gz", { body: vue() }), other));
+    expect(await w.error()).toContain("the archive changed");
+    for (const bytes of [vue(), other]) {
+      expect(existsSync(join(w.loc.cache, `url/${hexEncode(sha256(bytes))}`))).toBe(false);
+    }
+    const react = new TarBuilder().file("package.velt", manifestText("react", "1.0.0")).gz();
+    w.depends(dep(s.put("/react.tar.gz", { body: react }), react));
+    expect(await w.error()).toContain("is `react`");
+    w.depends(dep(`${s.origin}/missing.tar.gz`, other));
+    expect(await w.error()).toContain("doesn't exist (HTTP 404)");
+    s.close();
+  });
+
+  it("is locked under the URL that was written, not where it led", async () => {
+    const w = new World();
+    const s = await FileServer.start();
+    const real = s.put("/real/vue.tar.gz", { body: vue() });
+    w.depends(dep(s.put("/latest/vue.tar.gz", { to: real }), vue(), IN_VUE));
+    await w.install();
+    expect(w.lock.get("vue")?.source ?? "").toContain("/latest/vue.tar.gz");
+    const away = s.put("/away/vue.tar.gz", { to: "http://example.com/vue.tar.gz" });
+    const fresh = new World();
+    fresh.depends(dep(away, vue()));
+    expect(await fresh.error()).toContain("plain http:// to another machine");
+    s.close();
+  });
+
+  it("brings the packages beside it in the archive, and none from outside", async () => {
+    const w = new World();
+    const s = await FileServer.start();
+    const mono = new TarBuilder()
+      .file(
+        "repo/packages/vue/package.velt",
+        manifestText("vue", "3.6.0", `dependencies: { shared: { path: "../shared" } }`),
+      )
+      .file("repo/packages/vue/src/lib.velt", "\n")
+      .file("repo/packages/shared/package.velt", manifestText("shared", "3.6.0"))
+      .file("repo/packages/shared/src/lib.velt", "\n")
+      .gz();
+    w.depends(dep(s.put("/mono.tar.gz", { body: mono }), mono, IN_VUE));
+    await w.install();
+    expect(w.lock.get("shared")?.source ?? "").toContain("?strip=1&path=packages/shared#sha256:");
+    expect(s.paths.length).toBe(1);
+    const out = new TarBuilder()
+      .file(
+        "vue/package.velt",
+        manifestText("vue", "1.0.0", `dependencies: { x: { path: "../../x" } }`),
+      )
+      .gz();
+    w.depends(dep(s.put("/out.tar.gz", { body: out }), out, `, path: "vue"`));
+    expect(await w.error()).toContain("leads out of the archive");
+    s.close();
+  });
+
+  it("is one package under two URLs, but not with other contents", async () => {
+    const w = new World();
+    const s = await FileServer.start();
+    const local = (name: string, url: string, bytes: u8[]): void => {
+      w.local(name, `dependencies: { ${dep(url, bytes, IN_VUE)} }`);
+    };
+    local("x", s.put("/a/vue.tar.gz", { body: vue() }), vue());
+    local("y", s.put("/mirror/vue.tar.gz", { body: vue() }), vue());
+    w.depends(`x: { path: "../x" }, y: { path: "../y" }`);
+    await w.install();
+    const other = new TarBuilder()
+      .file("v/packages/vue/package.velt", manifestText("vue", "3.6.1"))
+      .file("v/packages/vue/src/lib.velt", "\n")
+      .gz();
+    local("y", s.put("/other/vue.tar.gz", { body: other }), other);
+    expect(await w.error()).toContain("`vue` is asked for from two sources");
+    // Another directory of the one archive is another package too.
+    const two = new TarBuilder()
+      .file("v/packages/vue/package.velt", manifestText("vue", "3.6.0"))
+      .file("v/old/package.velt", manifestText("vue", "2.0.0"))
+      .gz();
+    const url = s.put("/two.tar.gz", { body: two });
+    local("x", url, two);
+    w.local("y", `dependencies: { ${dep(url, two, `, strip: 1, path: "old"`)} }`);
+    expect(await w.error()).toContain("`vue` is asked for from two sources");
+    s.close();
+  });
+
+  it("warns of a credential in its URL when it is added, and not again", async () => {
+    const w = new World();
+    const s = await FileServer.start();
+    const url = s.put("/vue.tar.gz", { body: vue() });
+    w.depends(dep(`${url}?token=ghp_abcdefghijklmnopqrstuvwxyz0123456789`, vue(), IN_VUE));
+    expect((await w.install()).warnings.length).toBe(1);
+    expect((await w.install()).warnings).toEqual([]);
+    s.close();
+  });
+});

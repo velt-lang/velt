@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x19";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x1d";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -96,8 +96,8 @@ unit_fields! {
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
         abstract_methods, defined_setters, defaults_checked, fills, default_throws, object_impls,
         hook_adapters, field_defaults_checked, closure_counts, fn_defs, fn_values, value_entries,
-        frozen_reads,
-        cpu_targets, provisional_slots, literal_ifaces, literal_structs, iface_adapters,
+        frozen_reads, added_props, added_hidden,
+        cpu_targets, provisional_slots, literal_ifaces, literal_structs, dynamic_fn_closures, written_throws_fns, iface_adapters,
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
         decorator_uses, c_exports, c_thunks, any_thread_callbacks, native_callbacks, key_orders, literal_orders, enclosing_class, static_this, static_copies,
         static_copy_of,
@@ -114,6 +114,7 @@ unit_fields! {
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
         loads_added, unit_base, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
+        never_call_memo,
         missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.
@@ -151,7 +152,7 @@ unit_fields! {
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, poisoned, added_defs,
+        jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
     ],
 }
 

@@ -1,0 +1,200 @@
+// registry-core (internal): the checks of the names and paths `native.c.<library>` of
+// `package.velt` lists (crates/vpm/src/manifest/read/native.rs): system libraries, build
+// conditions, headers, sources and include directories.
+
+import { utf8Length } from "velt/encoding";
+import { codePoints } from "./chars";
+import { Data, DataKind } from "./data";
+import { Problems } from "./problems";
+
+/** The directory of a package holding what its `sources` libraries are built from. */
+export const C_SOURCES_DIR = "native";
+
+/** The longest library key and system library name: well inside every linker's limits. */
+const MAX_LIBRARY_NAME = 64;
+
+/** A `system` condition: one a native target's build has. */
+const CONDITIONS = ["native", "darwin", "linux", "win32", "default"];
+
+function isLetter(c: number): bool {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+function isDigit(c: number): bool {
+  return c >= 48 && c <= 57;
+}
+
+/** Whether `s` has only ASCII letters, digits and the characters of `others`; not empty. */
+export function isName(s: string, others: string): bool {
+  const extra = codePoints(others);
+  const points = codePoints(s);
+  return points.length > 0 &&
+    points.every((c: number): bool => isLetter(c) || isDigit(c) || extra.includes(c));
+}
+
+/** Why `name` is too long for a library name, or null. */
+export function nameTooLong(name: string): string | null {
+  const bytes = utf8Length(name);
+  if (bytes <= MAX_LIBRARY_NAME) {
+    return null;
+  }
+  const start = codePoints(name)
+    .slice(0, 24)
+    .map((c: number): string => String.fromCodePoint(c))
+    .join("");
+  return `\`${start}…\` is too long for a library name: ${bytes} bytes, at most ${MAX_LIBRARY_NAME}`;
+}
+
+/** Where `.so.1.2` starts in `lower`, or -1. */
+function versionedAt(lower: string): number {
+  const at = lower.indexOf(".so.");
+  const rest = at >= 0 ? codePoints(lower.slice(at + 4)) : [];
+  if (at >= 0 && rest.every((c: number): bool => isDigit(c) || c == 46)) {
+    return at;
+  }
+  return -1;
+}
+
+/**
+ * The library whose file `name` names: `foo` of `foo.lib`, `foo.dll`, `libfoo.a`, `libfoo.so`,
+ * `libfoo.so.1` and `libfoo.dylib`, in any case; null for anything else, such as `python3.11`.
+ */
+function libraryOfFile(name: string): string | null {
+  const lower = name.toLowerCase();
+  for (const suffix of [".lib", ".dll"]) {
+    if (lower.endsWith(suffix)) {
+      return name.slice(0, name.length - suffix.length);
+    }
+  }
+  let end = versionedAt(lower);
+  for (const suffix of [".a", ".so", ".dylib"]) {
+    if (end < 0 && lower.endsWith(suffix)) {
+      end = lower.length - suffix.length;
+    }
+  }
+  if (end < 0) {
+    return null;
+  }
+  const stem = name.slice(0, end);
+  return stem.startsWith("lib") && stem.length > 3 ? stem.slice(3) : stem;
+}
+
+/**
+ * Why `text` is not a `system` library (or a `platforms` entry's link): `name` (linked as
+ * `-lname`), or `framework:Name` under `darwin`. Never starting with `-`, so a manifest names a
+ * library and never passes the linker a flag.
+ */
+export function systemProblem(condition: string, text: string): string | null {
+  const framework = text.startsWith("framework:");
+  const name = framework ? text.slice(10) : text;
+  const long = nameTooLong(name);
+  if (long != null) {
+    return long;
+  }
+  if (!isName(name, "_-.+") || name.startsWith("-") || name.startsWith(".")) {
+    return `\`${text}\` is not a system library: a library name such as \`sqlite3\` (linked as \`-lsqlite3\`), or \`framework:Name\` for a macOS framework`;
+  }
+  const library = libraryOfFile(name);
+  if (library != null) {
+    return `\`${text}\` is a library's file: name the library, not its file: \`${library}\``;
+  }
+  if (framework && condition != "darwin") {
+    return `\`${text}\` under \`${condition}\`: a framework is macOS-only: put it under \`darwin\``;
+  }
+  return null;
+}
+
+/** Why `condition` is not a build condition of a native target, or null. */
+export function conditionProblem(condition: string): string | null {
+  if (CONDITIONS.includes(condition)) {
+    return null;
+  }
+  const known = CONDITIONS.map((c: string): string => `\`${c}\``).join(", ");
+  return `\`${condition}\` is not a condition of a native target: a C library's are ${known}`;
+}
+
+/** Whether `path` is `/`-separated plain names, safe to write into a `#include`. */
+function isHeaderPath(path: string): bool {
+  return path
+    .split("/")
+    .every((s: string): bool => isName(s, "_-+.") && s != "." && s != ".." && !s.startsWith("-"));
+}
+
+/** Why `text` is not a header of a library, or null. */
+export function headerProblem(text: string): string | null {
+  if (text.length > 1 && text.startsWith("<") && text.endsWith(">")) {
+    const inner = text.slice(1, text.length - 1);
+    return isHeaderPath(inner) ? null : `\`${text}\` is not a header name`;
+  }
+  return isHeaderPath(text)
+    ? null
+    : `\`${text}\` is not a header of the package: a \`/\`-separated path inside it (\`native/lib.h\`), or \`<name.h>\` for a C library header`;
+}
+
+/** Why `text` is not where a library's sources are. */
+export function notASource(text: string): string {
+  return `\`${text}\` is not a source of the package: a \`/\`-separated path under \`${C_SOURCES_DIR}/\` (\`${C_SOURCES_DIR}/lib.c\`)`;
+}
+
+/** Whether `text` is a `/`-separated path that stays inside the directory it is in. */
+function isInside(text: string): bool {
+  return !text.includes("\\") &&
+    !text.includes(":") &&
+    text.split("/").every((s: string): bool => s != "" && s != "." && s != "..");
+}
+
+/**
+ * A `crate` entry: the directory of a Rust crate under `native/` (`native/md`, or `native`
+ * itself), `/`-separated plain names, as the package ships it; a trailing `/` is dropped. The
+ * directory, or null when `text` is not one.
+ */
+export function crateDir(text: string): string | null {
+  const dir = text.endsWith("/") ? text.slice(0, text.length - 1) : text;
+  const prefix = `${C_SOURCES_DIR}/`;
+  if (dir == C_SOURCES_DIR || (dir.startsWith(prefix) && isHeaderPath(dir.slice(prefix.length)))) {
+    return dir;
+  }
+  return null;
+}
+
+/** Why `text` is not a directory of the package that a library may list in `includes`. */
+export function includeProblem(text: string): string | null {
+  return text.startsWith(`${C_SOURCES_DIR}/`) && isInside(text)
+    ? null
+    : `\`${text}\` is not an include directory of the package: a \`/\`-separated path under \`${C_SOURCES_DIR}/\` (\`${C_SOURCES_DIR}/include\`)`;
+}
+
+/**
+ * Why `text` (under `platforms`' `condition`, if any) is not a relative path of a C file, or of an
+ * Objective-C one under `darwin`, the only target that compiles them; where it may be is checked
+ * with the whole library.
+ */
+export function sourceProblem(text: string, condition: string | null): string | null {
+  if (!isInside(text)) {
+    return notASource(text);
+  }
+  if (text.endsWith(".m")) {
+    if (condition == "darwin") {
+      return null;
+    }
+    return condition != null
+      ? `\`${text}\` under \`${condition}\`: an Objective-C file is macOS-only: put it under \`darwin\``
+      : `\`${text}\` is an Objective-C file, which only macOS compiles: list it in \`platforms.darwin.sources\``;
+  }
+  return text.endsWith(".c")
+    ? null
+    : `\`${text}\` is not a C file: \`sources\` builds \`.c\` files for now (and \`.m\` under \`platforms.darwin\`)`;
+}
+
+/** Whether `name` is a C macro name. */
+export function isMacroName(name: string): bool {
+  return isName(name, "_") && !isDigit(name.charCodeAt(0));
+}
+
+/** Whether `v` is an array, reported as `what` when it is not. */
+export function isArray(p: Problems, v: Data, what: string): bool {
+  if (v.kind != DataKind.Array) {
+    p.problems.push(`\`${what}\` must be an array, not ${v.describe()}`);
+  }
+  return v.kind == DataKind.Array;
+}

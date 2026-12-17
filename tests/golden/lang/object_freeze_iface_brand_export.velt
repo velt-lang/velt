@@ -1,0 +1,29 @@
+// `Object.freeze(x)` of an interface value branded with `Object.defineProperty` before it is
+// frozen, in the initializer of an exported module constant (sigx's async cell, #379): the brand
+// defines the property of the object before Node freezes it, so it is no write to the frozen
+// object, as in a function's body (lang/object_freeze_iface_value). The initializer is checked
+// without a function of its own, so the brand and the freeze are matched by where the `const`
+// is declared.
+const CELL: unique symbol = Symbol("cell");
+
+interface Cell {
+  readonly state: string;
+  match(arm: string): string;
+}
+
+export const IDLE: Cell = (() => {
+  const cell: Cell = {
+    state: "idle",
+    match(arm: string): string {
+      return arm + ": idle";
+    },
+  };
+  Object.defineProperty(cell, CELL, { value: true });
+  return Object.freeze(cell);
+})();
+
+function isCell(v: unknown): boolean {
+  return !!v && (v as Record<symbol, unknown>)[CELL] === true;
+}
+
+console.log(IDLE.state, IDLE.match("now"), isCell(IDLE), isCell({}));

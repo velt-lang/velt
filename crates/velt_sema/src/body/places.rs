@@ -103,6 +103,20 @@ impl FnCx<'_, '_> {
         } else {
             UseMode::Move
         };
+        // A variable read in a `try` with a `catch` of a program with frozen objects is shared,
+        // as `names.rs` shares it, so the `catch` still takes a frozen write's `TypeError`
+        // (`(c as any)[k] = v`, #5052).
+        let frozen = !self.cx.objects.frozen_keys.is_empty();
+        if frozen
+            && m == UseMode::Move
+            && matches!(e.kind, H::Local(..))
+            && self.shares_in_catch(e.ty)
+        {
+            let mut read = std::mem::replace(e, self.mk(H::Lit(hir::Lit::Null), e.ty, e.span));
+            set_place_mode(&mut read, UseMode::Borrow);
+            *e = self.intrinsic(Intrinsic::Share, vec![read], e.ty, e.span);
+            return;
+        }
         if is_place(e) {
             set_place_mode(e, m);
         }

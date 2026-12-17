@@ -1,0 +1,67 @@
+// Running scripts/get-velt.sh in a home directory of its own, so no profile of this machine is touched.
+
+import { mkdirSync } from "velt/fs";
+import { join } from "velt/path";
+import { exec } from "velt/process/child";
+import { names } from "../../../vpm/tests/toolchain/_world";
+import { Env } from "./machine";
+import { REPO } from "./programs";
+
+/** What a script printed on both streams, and whether it succeeded. */
+export type Said = { ok: bool; text: string };
+
+export async function runIn(
+  dir: string,
+  program: string,
+  args: string[],
+  env: Env = {},
+): Promise<Said> {
+  const all = new Map<string, string>([
+    ["HOME", dir],
+    ["VELT_INSTALL_PREFIX", ""],
+    ["VELT_INSTALL_VERSION", ""],
+    ["VELT_INSTALL_BASE_URL", ""],
+    ["VELT_INSTALL_PUBLIC_KEY", ""],
+    ["VELT_TOOLCHAIN", ""],
+    ["VELT_LAUNCHER_HOPS", ""],
+    // A debug build would print its counts.
+    ["VELT_RC_STATS", ""],
+  ]);
+  for (const [name, value] of Object.entries(env)) {
+    all.set(name, value);
+  }
+  const ran = await exec(program, args, { cwd: dir, env: all });
+  return { ok: ran.ok, text: `${ran.stdout}${ran.stderr}` };
+}
+
+/** Runs `scripts/<script>` with `args`. */
+export async function script(
+  name: string,
+  dir: string,
+  args: string[],
+  env: Env = {},
+): Promise<Said> {
+  mkdirSync(dir, { recursive: true });
+  return await runIn(dir, "sh", [join(REPO, `scripts/${name}`), ...args], env);
+}
+
+/** The text of `said`, which must have succeeded. */
+export function succeeded(said: Said): string {
+  if (!said.ok) {
+    throw new Error(`failed:\n${said.text}`);
+  }
+  return said.text;
+}
+
+/** The text of `said`, which must have failed. */
+export function refusedBy(said: Said): string {
+  if (said.ok) {
+    throw new Error(`succeeded:\n${said.text}`);
+  }
+  return said.text;
+}
+
+/** What is staged or renamed aside among the toolchains of `root`. */
+export function leftovers(root: string): string[] {
+  return names(join(root, "toolchains")).filter((n: string): bool => n.startsWith("."));
+}

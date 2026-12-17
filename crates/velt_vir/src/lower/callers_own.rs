@@ -371,10 +371,15 @@ impl FnLower<'_, '_> {
     }
 
     /// The roots of the counted class hierarchies outside the lock set: an object of one of them
-    /// (`class_test.rs` `display_test`) is the caller's own when the caller holds it.
+    /// (`class_test.rs` `display_test`) is the caller's own when the caller holds it. Both
+    /// callers test a dynamic value, which never holds std's table of added properties
+    /// (`ADDED_PROPS_ENTRY`): left out, as sema leaves it out of its dispatches over the classes
+    /// a dynamic value may hold, so the tests don't depend on when std loaded its module (in
+    /// `DefId` order, the order of the tests).
     fn own_class_roots(&mut self) -> Vec<velt_sema::hir::DefId> {
+        let added = (self.cx).std_hook_if_loaded(velt_common::std_hooks::ADDED_PROPS_ENTRY);
         let mut roots: Vec<velt_sema::hir::DefId> = (self.cx.boxing.roots.iter())
-            .filter(|r| !self.cx.boxing.lock_roots.contains(r))
+            .filter(|r| !self.cx.boxing.lock_roots.contains(r) && Some(**r) != added)
             .copied()
             .collect();
         roots.sort_by_key(|r| r.0);

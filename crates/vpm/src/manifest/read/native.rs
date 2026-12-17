@@ -60,12 +60,12 @@ impl Reader<'_> {
             );
             return (None, Vec::new());
         };
-        let sources = libraries.values().any(|lib| !lib.sources.is_empty());
+        let built = libraries.values().any(CLibraryConfig::is_built);
         let targets = match targets {
-            Some((targets, span)) if !sources && !targets.is_empty() => {
+            Some((targets, span)) if !built && !targets.is_empty() => {
                 self.error(
-                    "`targets` is what `velt publish` builds C `sources` for, and no library here \
-                     has `sources`",
+                    "`targets` is what `velt publish` builds C `sources` and Rust crates for, and \
+                     no library here has `sources` or `crate`",
                     span,
                 );
                 Vec::new()
@@ -111,10 +111,19 @@ impl Reader<'_> {
                             "`c` is the platform's C library, which every target links: it has no `system`",
                             key.span,
                         ),
-                        "sources" if name.name == "c" => self.error(
-                            "`c` is the platform's C library, which every target links: it has no `sources`",
+                        "sources" | "crate" if name.name == "c" => self.error(
+                            format!("`c` is the platform's C library, which every target links: it has no `{}`", key.name),
                             key.span,
                         ),
+                        "crate" => {
+                            if let Some(text) = self.string(f, "a crate's directory") {
+                                let checked = check_crate_dir(text);
+                                if let Ok(dir) = &checked {
+                                    lib.crate_dir = Some(dir.clone());
+                                }
+                                self.check(checked.map(drop), f.span);
+                            }
+                        }
                         "sources" => lib.sources = self.c_sources(f, None),
                         "defines" => lib.defines = self.c_defines(f),
                         "includes" => lib.includes = self.c_includes(f),
@@ -172,11 +181,21 @@ impl Reader<'_> {
                         name.span,
                     );
                 }
-                if !lib.sources.is_empty() && !lib.system.is_empty() {
+                let from: Vec<&str> = [
+                    ("sources", !lib.sources.is_empty()),
+                    ("crate", lib.crate_dir.is_some()),
+                    ("system", !lib.system.is_empty()),
+                ]
+                .iter()
+                .filter(|(_, has)| *has)
+                .map(|(key, _)| *key)
+                .collect();
+                if from.len() > 1 {
                     self.error(
                         format!(
-                            "C library `{}` lists `sources` and `system`: a library comes from one of them",
-                            name.name
+                            "C library `{}` lists `{}`: a library comes from one of them",
+                            name.name,
+                            from.join("` and `")
                         ),
                         name.span,
                     );
@@ -276,12 +295,13 @@ impl Reader<'_> {
         out
     }
 
-    /// A library's `sources`, and its own headers, are what the package ships: under `native/`.
+    /// A library's `sources` or `crate`, and its own headers, are what the package ships: under
+    /// `native/`.
     /// A rule on the whole library, whatever order its fields are in: a source form other than
     /// the package's own (#2367's `fetch`, whose paths are inside the fetched tree) is the one
     /// thing that changes it.
     fn check_shipped(&mut self, library: &str, lib: &CLibraryConfig, at: velt_common::Span) {
-        if lib.sources.is_empty() {
+        if !lib.is_built() {
             return;
         }
         let under = |path: &String| path.starts_with(&format!("{C_SOURCES_DIR}/"));
@@ -298,7 +318,7 @@ impl Reader<'_> {
         if let Some(header) = lib.headers.iter().find(own) {
             self.error(
                 format!(
-                    "header `{header}` of C library `{library}` is not under `{C_SOURCES_DIR}/`, which is what the package ships of a library with `sources`"
+                    "header `{header}` of C library `{library}` is not under `{C_SOURCES_DIR}/`, which is what the package ships of a library it builds"
                 ),
                 at,
             );
@@ -463,6 +483,22 @@ fn check_source(text: &str, condition: Option<&str>) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// A `crate` entry: the directory of a Rust crate under `native/` (`native/md`, or `native`
+/// itself), `/`-separated plain names, as the package ships it. A trailing `/` is dropped.
+fn check_crate_dir(text: &str) -> Result<String, String> {
+    let dir = text.strip_suffix('/').unwrap_or(text);
+    let under = dir == C_SOURCES_DIR
+        || dir
+            .strip_prefix(C_SOURCES_DIR)
+            .is_some_and(|rest| rest.starts_with('/') && is_header_path(&rest[1..]));
+    if !under {
+        return Err(format!(
+            "`{text}` is not a crate of the package: the `/`-separated path of its directory under `{C_SOURCES_DIR}/` (`{C_SOURCES_DIR}/md`), which holds its `Cargo.toml` and `Cargo.lock`"
+        ));
+    }
+    Ok(dir.to_string())
 }
 
 /// `Ok` for an `includes` entry: a `/`-separated directory under `native/`, which is what the

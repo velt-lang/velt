@@ -1,0 +1,58 @@
+// What a function returning a promise throws before its promise exists goes to the call site of
+// the function type it is stored into, with error-set variables and without them; and a promise
+// error written in such a type stays in its name.
+class KeyError extends Error {}
+class FetchError extends Error {}
+class E1 extends Error {
+  n: number = 4;
+}
+
+type Fetcher = (key: string) => Promise<number>;
+type Q = () => Promise<number, E1>;
+
+const strict = (key: string): Promise<number> => {
+  if (key.length === 0) throw new KeyError("empty key");
+  return Promise.resolve(key.length);
+};
+
+const failing: Fetcher = async (key) => {
+  throw new FetchError(`cannot fetch ${key}`);
+};
+
+const g: Q = async () => {
+  throw new E1("y");
+};
+
+function mk(): { g: Q } | number {
+  return Math.random() > 2 ? 3 : { g: g };
+}
+
+async function load(key: string, given?: Fetcher): Promise<number> {
+  let fetcher = given;
+  fetcher ??= strict;
+  return await fetcher(key);
+}
+
+async function main(): Promise<void> {
+  console.log(await load("abcd"));
+  try {
+    await load("", failing);
+  } catch (e) {
+    console.log("rejected:", (e as Error).message);
+  }
+  try {
+    await load("");
+  } catch (e) {
+    console.log("load rejected:", (e as Error).message);
+  }
+  const o = mk();
+  if (typeof o != "number") {
+    try {
+      console.log(await o.g());
+    } catch (e) {
+      console.log("o");
+    }
+  }
+}
+
+await main();

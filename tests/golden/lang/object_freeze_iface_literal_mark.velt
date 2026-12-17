@@ -1,0 +1,115 @@
+// `Object.freeze(x)` of an interface value made by an object literal with methods (sigx's async
+// cell, #379), in a program that writes fields through `any`, by name and by a key known only at
+// run time: the literal's object keeps a frozen mark, `Object.freeze` sets it through the
+// interface value, and a write through `any` tests it and throws a `TypeError`, as Node does.
+// The cell is an exported constant made in a function, branded with `Object.defineProperty`
+// before it is frozen, as sigx's is, and the program brands another new literal elsewhere, which
+// writes that object only. A write through the interface itself stays refused
+// (lang/errors/object_freeze_iface_written), and so does a literal whose methods use `this`
+// (lang/errors/object_freeze_iface_literal_this).
+const CELL: unique symbol = Symbol("cell");
+
+interface MatchArms<T, R> {
+  idle?: () => R;
+  ready: (v: T) => R;
+}
+interface Base<T> {
+  match<R>(arms: MatchArms<T, R>): R | undefined;
+  refresh(): string;
+}
+interface Idle<T> extends Base<T> {
+  readonly state: "idle";
+  readonly value: null;
+}
+interface Ready<T> extends Base<T> {
+  readonly state: "ready";
+  readonly value: T;
+}
+type State<T> = Idle<T> | Ready<T>;
+
+export const IDLE: State<never> = (() => {
+  const cell: State<never> = {
+    state: "idle",
+    value: null,
+    match<R>(arms: MatchArms<never, R>): R | undefined {
+      return arms.idle?.();
+    },
+    refresh: () => "refreshed",
+  };
+  Object.defineProperty(cell, CELL, { value: true });
+  return Object.freeze(cell);
+})();
+
+function ready(n: number): State<number> {
+  return {
+    state: "ready",
+    value: n,
+    match<R>(arms: MatchArms<number, R>): R | undefined {
+      return arms.ready(n);
+    },
+    refresh: () => "again",
+  };
+}
+
+// The engine's own cell, another literal branded in its function, as sigx's `createAsyncCell`:
+// the brand writes that new object only, never the frozen one.
+interface Wide<T> {
+  readonly state: "idle" | "ready";
+  readonly value: T | null;
+  match<R>(arms: MatchArms<T, R>): R | undefined;
+  refresh(): string;
+}
+
+function engine<T>(v: T): State<T> {
+  const st = { s: "ready" as "idle" | "ready", d: v };
+  const impl: Wide<T> = {
+    get state() {
+      return st.s;
+    },
+    get value() {
+      return st.d;
+    },
+    match<R>(arms: MatchArms<T, R>): R | undefined {
+      return arms.ready(st.d);
+    },
+    refresh: () => "engine",
+  };
+  Object.defineProperty(impl, CELL, { value: true });
+  return impl as State<T>;
+}
+
+function isCell(v: unknown): boolean {
+  return !!v && (v as Record<symbol, unknown>)[CELL] === true;
+}
+
+function write(o: any, k: string, v: unknown): void {
+  try {
+    o[k] = v;
+    console.log("wrote", k);
+  } catch (e) {
+    console.log("threw", k, e instanceof TypeError);
+  }
+}
+
+function writeRefresh(o: any): void {
+  try {
+    o.refresh = (): string => "named";
+    console.log("wrote refresh");
+  } catch (e) {
+    console.log("threw refresh", e instanceof TypeError);
+  }
+}
+
+write(IDLE, "refresh", () => "x");
+writeRefresh(IDLE);
+console.log(IDLE.state, IDLE.value, IDLE.refresh(), isCell(IDLE));
+console.log(IDLE.match({ idle: () => "idle arm", ready: (v: never) => "ready arm" }));
+
+// A value of the interface nothing froze is written.
+const r = ready(2);
+write(r, "refresh", () => "changed");
+console.log(r.state, r.value, r.refresh(), isCell(r));
+writeRefresh(r);
+console.log(r.refresh(), r.match({ ready: (v: number) => "ready " + v }));
+const e = engine<number>(3);
+console.log(e.state, e.value, e.refresh(), isCell(e));

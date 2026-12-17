@@ -118,7 +118,7 @@ impl FnLower<'_, '_> {
         let hdr = proj(&base, Proj::Deref(payload));
         let out = Place::local(self.temp(Ty::U64));
         // The header's length in a temporary of its own, which a loop's copy knows as the
-        // header's (view_unswitch_plain.rs); `out` is assigned again for a view.
+        // header's (view_unswitch/plain.rs); `out` is assigned again for a view.
         let n = Operand::Copy(proj(&hdr, Proj::Field(1)));
         let n = self.rvalue_temp(Ty::U64, Rvalue::Use(n));
         self.assign(out.clone(), Rvalue::Use(n.clone()));

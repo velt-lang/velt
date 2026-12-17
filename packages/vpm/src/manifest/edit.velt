@@ -1,0 +1,151 @@
+// vpm: `velt add`'s change of a `package.velt`: the dependency is put into the text where it belongs
+// and everything else, comments too, stays as it is. `velt fmt` lays the result out, which is up to
+// the caller.
+
+import {
+  checkDependencyName,
+  Data,
+  DataKind,
+  Dependency,
+  MANIFEST_FILE,
+  parseManifest,
+  readManifest,
+} from "registry-core";
+import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
+import { VpmError } from "../vpm_error";
+
+/** `s` as a Velt string literal. */
+export function stringLiteral(s: string): string {
+  let out = "\"";
+  for (const c of s) {
+    const code = c.codePointAt(0) ?? 0;
+    if (c == "\"" || c == "\\") {
+      out += `\\${c}`;
+    } else if (c == "\n") {
+      out += "\\n";
+    } else if (c == "\r") {
+      out += "\\r";
+    } else if (c == "\t") {
+      out += "\\t";
+    } else if (code < 0x20 || (code >= 0x7f && code < 0xa0)) {
+      out += `\\u{${code.toString(16)}}`;
+    } else {
+      out += c;
+    }
+  }
+  return `${out}"`;
+}
+
+/** `name` as an object's key: bare when it is an identifier, else quoted. */
+export function objectKey(name: string): string {
+  let bare = name != "" && !(name >= "0" && name < ":");
+  for (const c of name) {
+    const word = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9");
+    bare = bare && (word || c == "_" || c == "$");
+  }
+  return bare ? name : stringLiteral(name);
+}
+
+/** The value of a `dependencies` entry: `"1.2"`, or `{ version: "1.2", path: "../x" }`. */
+export function dependencyLiteral(dep: Dependency): string {
+  if (dep.simple != null) {
+    return stringLiteral(dep.simple);
+  }
+  const fields: string[] = [];
+  const add = (key: string, value: string | null): void => {
+    if (value != null) {
+      fields.push(`${key}: ${stringLiteral(value)}`);
+    }
+  };
+  add("version", dep.version);
+  add("git", dep.git);
+  add("branch", dep.branch);
+  add("tag", dep.tag);
+  add("rev", dep.rev);
+  add("url", dep.url);
+  add("sha256", dep.sha256);
+  if (dep.strip != null) {
+    fields.push(`strip: ${dep.strip}`);
+  }
+  add("path", dep.path);
+  return `{ ${fields.join(", ")} }`;
+}
+
+// Texts to put in place of the bytes `lo..hi`, in order and not overlapping.
+type Change = { lo: i64; hi: i64; text: string };
+
+function apply(text: string, changes: Change[]): string {
+  const bytes = utf8Encode(text);
+  let out = "";
+  let at: i64 = 0;
+  for (const change of changes) {
+    out += utf8DecodeLossy(bytes.slice(at, change.lo)) + change.text;
+    at = change.hi;
+  }
+  return out + utf8DecodeLossy(bytes.slice(at));
+}
+
+/**
+ * The property `property` added at the end of `object`: right before its `}`, so the comments in it
+ * stay where they are, with a `,` after the last value when there is none.
+ */
+function insert(object: Data, property: string): Change[] {
+  const changes: Change[] = [];
+  const count = object.items.length;
+  if (count > 0 && !object.trailingComma) {
+    const end = object.items[count - 1].span.hi;
+    changes.push({ lo: end, hi: end, text: "," });
+  }
+  const close = object.span.hi - 1;
+  changes.push({ lo: close, hi: close, text: `\n${property},\n` });
+  return changes;
+}
+
+/**
+ * The manifest `text` with `dep` as its dependency `name`, in place of one of that name. Both the
+ * manifest and the dependency are checked; `velt fmt` still has to lay the text out.
+ */
+export function withDependency(
+  text: string,
+  name: string,
+  dep: Dependency,
+): string throws VpmError {
+  if (checkDependencyName(name) != null) {
+    throw new VpmError(`invalid package name \`${name}\``);
+  }
+  const value = dependencyLiteral(dep);
+  const entry = `${objectKey(name)}: ${value}`;
+  // Checked alone first, so a problem with it isn't reported as one of the manifest.
+  check(
+    `export const pkg: Package = { name: "x", version: "0.0.0", dependencies: { ${entry} } };`,
+    "",
+  );
+  check(text, `${MANIFEST_FILE}: `);
+  let changes: Change[] = [];
+  try {
+    const pkg = parseManifest(text);
+    const dependencies = pkg.get("dependencies");
+    if (dependencies == null || dependencies.kind != DataKind.Object) {
+      changes = insert(pkg, `dependencies: { ${entry} }`);
+    } else {
+      const old = dependencies.get(name);
+      changes =
+        old == null
+          ? insert(dependencies, entry)
+          : [{ lo: old.span.lo, hi: old.span.hi, text: value }];
+    }
+  } catch (e) {
+    throw new VpmError(`${MANIFEST_FILE}: ${(e as Error).message}`);
+  }
+  const out = apply(text, changes);
+  check(out, `${MANIFEST_FILE} with \`${name}\`: `);
+  return out;
+}
+
+function check(text: string, what: string): void throws VpmError {
+  try {
+    readManifest(text);
+  } catch (e) {
+    throw new VpmError(`${what}${(e as Error).message}`);
+  }
+}

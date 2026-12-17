@@ -1,0 +1,175 @@
+// velt-cli: `velt registry`: `serve` shares a registry directory over HTTP; `user` and `owner` change
+// who may write to it, in the directory itself, also while a server runs.
+
+import { ArgReader } from "../args/arg_reader";
+import { parseServer, ServerArgs } from "../args/server_address";
+import { UsageError } from "../args/usage_error";
+import { line, status, warning } from "../terminal/style";
+import {
+  addUser,
+  checkDir,
+  isOpen,
+  registryRoot,
+  removeUser,
+  rotateToken,
+  serveRegistry,
+  setOwnerByAdmin,
+  userNames,
+} from "registry-server";
+import { mkdirSync } from "velt/fs";
+import { Locations, VpmError } from "vpm";
+
+const PORT: i64 = 8091;
+const USAGE: string =
+  "usage: velt registry serve [--dir <d>] [--port <n>] [--host <addr>] | velt registry user add|remove|token <name> [--dir <d>] | velt registry owner add|remove <pkg> <user> [--dir <d>]";
+const USER_USAGE: string =
+  "usage: velt registry user add|remove|token <name> [--dir <d>] (remove: [--open])";
+const OWNER_USAGE: string = "usage: velt registry owner add|remove <pkg> <user> [--dir <d>]";
+
+/** `velt registry`. `dir` is null for the registry `$VELT_REGISTRY` names. */
+export type RegistryArgs =
+  | { kind: "serve"; at: ServerArgs }
+  | { kind: "user"; action: "add" | "token"; name: string; dir: string | null }
+  | { kind: "remove-user"; name: string; open: bool; dir: string | null }
+  | { kind: "owner"; add: bool; pkg: string; user: string; dir: string | null };
+
+export function parseRegistry(args: string[]): RegistryArgs throws UsageError {
+  const action = args.length == 0 ? "" : args[0];
+  const rest = args.slice(1);
+  switch (action) {
+    case "serve":
+      return { kind: "serve", at: parseServer("registry serve", rest, PORT, true) };
+    case "user":
+      return parseUser(rest);
+    case "owner":
+      return parseOwner(rest);
+    default:
+      throw new UsageError(USAGE);
+  }
+}
+
+/** The words, `--dir` and `--open` of an administrator's command. */
+type AdminArgs = { words: string[]; dir: string | null; open: bool };
+
+function adminArgs(command: string, args: string[]): AdminArgs throws UsageError {
+  const read = new ArgReader(command, args);
+  const found: AdminArgs = { words: [], dir: null, open: false };
+  while (read.next()) {
+    if (read.flag == "--dir") {
+      found.dir = read.value();
+    } else if (read.flag == "--open") {
+      read.plain();
+      found.open = true;
+    } else if (read.flag == "") {
+      found.words.push(read.text);
+    } else {
+      throw read.unexpected();
+    }
+  }
+  return found;
+}
+
+function parseUser(args: string[]): RegistryArgs throws UsageError {
+  const { words, dir, open } = adminArgs("registry user", args);
+  const action = words.length == 2 ? words[0] : "";
+  if (action != "add" && action != "token" && action != "remove") {
+    throw new UsageError(USER_USAGE);
+  }
+  if (action == "remove") {
+    return { kind: "remove-user", name: words[1], open, dir };
+  }
+  if (open) {
+    throw new UsageError(`\`--open\` only goes with \`remove\` (${USER_USAGE})`);
+  }
+  return { kind: "user", action: action == "add" ? "add" : "token", name: words[1], dir };
+}
+
+function parseOwner(args: string[]): RegistryArgs throws UsageError {
+  const { words, dir, open } = adminArgs("registry owner", args);
+  if (open) {
+    throw new UsageError(`unknown option \`--open\` (${OWNER_USAGE})`);
+  }
+  if (words.length != 3 || (words[0] != "add" && words[0] != "remove")) {
+    throw new UsageError(OWNER_USAGE);
+  }
+  return { kind: "owner", add: words[0] == "add", pkg: words[1], user: words[2], dir };
+}
+
+export async function registryCommand(args: RegistryArgs): Promise<void> throws VpmError {
+  switch (args.kind) {
+    case "serve":
+      await serveDirectory(args.at);
+      break;
+    case "user":
+      await giveToken(directory(args.dir), args.name, args.action == "add");
+      break;
+    case "remove-user":
+      await dropUser(directory(args.dir), args.name, args.open);
+      break;
+    case "owner":
+      await changeOwner(directory(args.dir), args.pkg, args.user, args.add);
+      break;
+  }
+}
+
+function directory(given: string | null): string throws VpmError {
+  return registryRoot(given ?? Locations.fromEnv().registry);
+}
+
+/** Serves until the process is stopped. */
+async function serveDirectory(at: ServerArgs): Promise<void> throws VpmError {
+  const root = directory(at.dir);
+  try {
+    mkdirSync(root, { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot create \`${root}\`: ${(e as Error).message}`);
+  }
+  checkDir(root);
+  const open = isOpen(root);
+  // It protected a server once. Who still sets it would share an open registry without knowing.
+  if (open && (process.env.VELT_REGISTRY_TOKEN ?? "") != "") {
+    throw new VpmError(
+      `$VELT_REGISTRY_TOKEN no longer protects a registry server, and \`${root}\` has no users, so it would accept uploads from anyone; add a user with \`velt registry user add <name> --dir ${root}\` (each user gets their own token), then start the server again`,
+    );
+  }
+  const writes =
+    open
+      ? "open: anyone may publish; `velt registry user add <name>` requires tokens"
+      : `${userNames(root).length} users; writes need a user's token`;
+  const server = await serveRegistry(root, at.host, at.port);
+  line(`velt registry: serving ${root} at ${server.url} (${writes})`);
+  await new Promise<void>((_) => {});
+}
+
+/** Adds a user, or replaces a user's token. The token goes to stdout, this once. */
+async function giveToken(root: string, name: string, add: bool): Promise<void> throws VpmError {
+  const token = add ? await addUser(root, name) : await rotateToken(root, name);
+  status(
+    add ? "Added" : "Replaced",
+    `the token of \`${name}\` (shown once; the user stores it with \`velt login <registry-url>\`, or sets $VELT_REGISTRY_TOKEN in CI)`,
+  );
+  console.log(token);
+}
+
+async function dropUser(root: string, name: string, open: bool): Promise<void> throws VpmError {
+  const { owned, unowned } = await removeUser(root, name, open);
+  status("Removed", `user \`${name}\``);
+  if (owned.length > 0) {
+    status("Removed", `\`${name}\` as an owner of ${owned.join(", ")}`);
+  }
+  if (unowned.length > 0) {
+    warning(
+      `${unowned.join(", ")} now ${unowned.length == 1 ? "has" : "have"} no owner: assign one with \`velt registry owner add <package> <user>\``,
+    );
+  }
+}
+
+async function changeOwner(
+  root: string,
+  pkg: string,
+  user: string,
+  add: bool,
+): Promise<void> throws VpmError {
+  const owners = await setOwnerByAdmin(root, pkg, user, add);
+  status("Owners", `of \`${pkg}\`: ${owners.length == 0 ? "none" : owners.join(", ")}`);
+}

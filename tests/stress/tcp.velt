@@ -1,0 +1,172 @@
+// TCP (tests/stress/README.md): an echo server and storms of concurrent clients on every
+// worker. Clients write a random payload in random pieces and read it back; some half-close
+// first and read the echo after; some abort mid-request (a client vanishing: the server sees a
+// reset or an early end); some close at once. Verdict: every client that finished its request
+// gets exactly its bytes back, the server accounts for every connection, and nothing waits
+// past a bounded limit.
+import { connect, listen, TcpListener, TcpStream } from "velt/net";
+import { timeout } from "velt/task";
+import { workerCount } from "velt/task";
+import { Rng, check, done, scale, seed } from "./common";
+
+const NAME = "tcp";
+/** A limit only a lost connection or reply reaches (ms). */
+const LIMIT: i64 = 20000;
+
+class Tally {
+  served: Atomic<u64> = new Atomic<u64>(0);
+  broken: Atomic<u64> = new Atomic<u64>(0);
+}
+
+/** Echoes what comes until the peer's end (or an error), then closes. */
+async function echo(c: TcpStream, t: shared<Tally>): Promise<void> {
+  try {
+    while (true) {
+      const got = await timeout(c.read(), LIMIT);
+      if (got.length == 0) {
+        break;
+      }
+      await timeout(c.writeBytes(got), LIMIT);
+    }
+    t.served.add(1);
+  } catch (e) {
+    t.broken.add(1);
+  }
+  c.close();
+}
+
+async function acceptAll(l: TcpListener, n: i64, t: shared<Tally>): Promise<void> {
+  const workers = workerCount();
+  for (let i = 0; i < n; i++) {
+    const c = await timeout(l.accept(), LIMIT);
+    spawn(echo(c, t), { worker: i % workers });
+  }
+}
+
+/** The payload of client `id`: `len` bytes from the generator, readable. */
+function payload(rng: Rng, id: i64, len: i64): string {
+  let s = `<${id}>`;
+  while (s.length < len) {
+    s += String.fromCharCode((97 + rng.below(26)) as number);
+  }
+  return s;
+}
+
+/** What comes on `c` until its end. */
+async function readAll(c: TcpStream): Promise<string> {
+  let text = "";
+  while (true) {
+    const got = await timeout(c.readString(), LIMIT);
+    if (got == "") {
+      return text;
+    }
+    text += got;
+  }
+}
+
+/** Kinds of client. */
+const PLAIN = 0;
+const HALF = 1;
+const ABORT = 2;
+const QUIT = 3;
+
+/** One client: "" when it got what it should, else what went wrong. */
+async function client(port: number, kind: i64, data: string, cuts: i64[]): Promise<string> {
+  const c = await timeout(connect(`127.0.0.1:${port}`), LIMIT);
+  try {
+    if (kind == QUIT) {
+      c.close();
+      return "";
+    }
+    let at: i64 = 0;
+    for (const cut of cuts) {
+      await c.write(data.substring(at as number, cut as number));
+      at = cut;
+      if (kind == ABORT && (at as number) > data.length / 2) {
+        c.abort();
+        c.close();
+        return "";
+      }
+    }
+    await c.write(data.substring(at as number));
+    if (kind == HALF) {
+      await c.halfClose();
+      const back = await readAll(c);
+      c.close();
+      return back == data ? "" : `half-closed client got ${back.length} of ${data.length} bytes`;
+    }
+    // A plain client reads its echo by length, then closes.
+    let back = "";
+    while (back.length < data.length) {
+      const got = await timeout(c.readString(), LIMIT);
+      if (got == "") {
+        break;
+      }
+      back += got;
+    }
+    c.close();
+    return back == data ? "" : `client got ${back.length} of ${data.length} bytes`;
+  } catch (e) {
+    c.close();
+    return kind == ABORT ? "" : `client failed: ${e}`;
+  }
+}
+
+async function stormRound(rng: Rng, n: i64): Promise<void> {
+  const workers = workerCount();
+  const l = await listen("127.0.0.1:0");
+  const t = shared(new Tally());
+  const server = spawn(acceptAll(l, n, t));
+  const ps: Promise<string>[] = [];
+  let aborts = 0;
+  for (let i = 0; i < n; i++) {
+    const r = rng.below(100);
+    const kind = r < 55 ? PLAIN : r < 75 ? HALF : r < 90 ? ABORT : QUIT;
+    if (kind == ABORT) {
+      aborts++;
+    }
+    const big = rng.chance(10);
+    const len = 8 + rng.below(big ? 200000 : 2000);
+    const data = payload(rng, i, len);
+    const cuts: i64[] = [];
+    let at: i64 = 0;
+    while (at < len && cuts.length < 8) {
+      at += 1 + rng.below(len / 2 + 1);
+      if (at < len) {
+        cuts.push(at);
+      }
+    }
+    ps.push(spawn(client(l.port, kind, data, cuts), { worker: (i + 1) % workers }));
+  }
+  for (let i = 0; i < n; i++) {
+    const what = await ps[i];
+    check(NAME, what == "", `client ${i}: ${what}`);
+  }
+  await server;
+  // Every connection ends on the server: served (the peer's end seen) or broken (a reset).
+  const end = Date.now() + LIMIT;
+  while (t.served.load() + t.broken.load() < (n as u64) && Date.now() < end) {
+    await sleep(2);
+  }
+  const accounted = t.served.load() + t.broken.load();
+  check(NAME, accounted == (n as u64), `the server ended ${accounted} of ${n} connections`);
+  check(
+    NAME,
+    t.broken.load() <= (aborts as u64),
+    `${t.broken.load()} broken connections, ${aborts} aborting clients`,
+  );
+  l.close();
+}
+
+async function main(): Promise<void> {
+  const rng = new Rng(seed());
+  const k = scale();
+  for (let round = 0; round < 5 * k; round++) {
+    await stormRound(rng, 100 + rng.below(200));
+  }
+  done(NAME);
+}
+
+main();
+
+// timing: waits for connections to end, each bounded by a limit only a lost one reaches

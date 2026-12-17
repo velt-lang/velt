@@ -1,0 +1,19 @@
+// A closure argument that hands the object the call changes to another function keeps the
+// conflict: it is another holder of the object while the call changes it.
+class Bag {
+  items: string[] = [];
+  add(f: () => number): number {
+    this.items.push("x");
+    return f();
+  }
+}
+function take(b: Bag): Bag {
+  return b;
+}
+function main() {
+  let bag = new Bag();
+  console.log(bag.add(() => {
+    const t = take(bag);
+    return t.items.length;
+  }));
+}

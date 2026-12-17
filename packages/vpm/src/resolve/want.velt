@@ -1,0 +1,121 @@
+// vpm (internal): what a `dependencies` entry asks for, with the packages that brought it in, and
+// whether a selected package is it.
+
+import { compareUtf8, Dependency, Manifest, Requirement, SemverError } from "registry-core";
+import { below } from "../files/paths";
+import { GitSpec } from "../git/git_spec";
+import { isWorkspace, requirementOf } from "../manifest/dependencies";
+import { isPlainHttp } from "../url/download";
+import { UrlSpec } from "../url/url_spec";
+import { VpmError } from "../vpm_error";
+import { ResolvedPackage, Source } from "./resolution";
+
+/** What is asked for: a source, and the versions accepted of it (null for any). */
+export type Want =
+  | { kind: "registry"; req: Requirement }
+  | { kind: "path"; dir: string; req: Requirement | null }
+  | { kind: "git"; spec: GitSpec; req: Requirement | null }
+  | { kind: "url"; spec: UrlSpec; req: Requirement | null };
+
+/** A named `Want`. */
+export type Named = { name: string; want: Want };
+
+/** One requirement being solved. */
+export type Asked = {
+  name: string;
+  want: Want;
+  /** The packages that brought it in (`app 0.1.0`, `json 1.2.0`); the last one wrote it. */
+  chain: string[];
+  /** The name of the package that wrote it. */
+  by: string;
+  /**
+   * Whether the root controls the manifest that wrote it: its own, a workspace member's or a path
+   * package's. Those are solved first, and win over the others.
+   */
+  root: bool;
+};
+
+/** The requirement `text`. */
+export function parseRequirement(text: string): Requirement throws VpmError {
+  try {
+    return Requirement.parse(text);
+  } catch (e) {
+    throw new VpmError(`invalid version requirement \`${text}\`: ${(e as SemverError).message}`);
+  }
+}
+
+/** What the entry `dep` named `name` asks for, in a manifest in `dir`; `root` as in `Asked`. */
+function wantOf(
+  manifest: Manifest,
+  name: string,
+  dep: Dependency,
+  dir: string,
+  root: bool,
+): Want throws VpmError {
+  const text = requirementOf(dep);
+  const req = text == null ? null : parseRequirement(text);
+  const git = GitSpec.of(dep);
+  if (git != null) {
+    return { kind: "git", spec: git, req };
+  }
+  const url = UrlSpec.of(dep);
+  if (url != null) {
+    // Plain `http` reaches this machine only: a manifest fetched from elsewhere naming it would make
+    // an install send requests to local services.
+    if (!root && isPlainHttp(url.url)) {
+      throw new VpmError(
+        `dependency \`${name}\` of \`${manifest.name}\`: plain http (${url.url}) is allowed only in a manifest this package controls (its own, a workspace member's or a local path's), not in one fetched from elsewhere`,
+      );
+    }
+    return { kind: "url", spec: url, req };
+  }
+  const path = dep.path;
+  if (path != null) {
+    return { kind: "path", dir: below(dir, path), req };
+  }
+  if (req == null) {
+    throw new VpmError(
+      `dependency \`${name}\` needs a \`version\`, a \`path\`, a \`git\` repository or a \`url\``,
+    );
+  }
+  return { kind: "registry", req };
+}
+
+/** What `manifest`, of the package in `dir`, depends on, by name; `root` as in `Asked`. */
+export function wantsOf(manifest: Manifest, dir: string, root: bool): Named[] throws VpmError {
+  const out: Named[] = [];
+  for (const [name, dep] of manifest.dependencies) {
+    if (isWorkspace(dep)) {
+      throw new VpmError(
+        `dependency \`${name}\` of \`${manifest.name}\` is \`"workspace"\`, but \`${manifest.name}\` is not a member of a workspace (no velt.workspace.velt above it lists it)`,
+      );
+    }
+    out.push({ name, want: wantOf(manifest, name, dep, dir, root) });
+  }
+  out.sort((a, b) => compareUtf8(a.name, b.name));
+  return out;
+}
+
+/** One archive (two URLs that serve it give one tree) and one directory in it. */
+export function sameArchive(a: UrlSpec, b: UrlSpec): bool {
+  return a.sha256 == b.sha256 && a.strip == b.strip && a.subdir == b.subdir;
+}
+
+/** Whether `want` asks for the source `source`, whatever the version. */
+export function sameSource(source: Source, want: Want): bool {
+  switch (want.kind) {
+    case "registry":
+      return source.kind == "registry";
+    case "path":
+      return source.kind == "path" && source.dir == want.dir;
+    case "git":
+      return source.kind == "git" && source.spec.equals(want.spec);
+    case "url":
+      return source.kind == "url" && sameArchive(source.spec, want.spec);
+  }
+}
+
+/** Whether `want` accepts the version of `pkg`, whatever the source. */
+export function acceptsVersion(want: Want, pkg: ResolvedPackage): bool {
+  return want.req?.matches(pkg.version) ?? true;
+}

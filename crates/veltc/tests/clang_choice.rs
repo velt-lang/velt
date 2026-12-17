@@ -424,11 +424,14 @@ fn doctor_says_it_was_set_by_velt_clang() {
     let clang = dir.join("my-clang");
     fake_clang(&clang, "clang version 97.1.2", &real);
     let log = dir.join("log");
+    std::fs::write(dir.join("a.velt"), HELLO).unwrap();
     let o = velt(dir, &["doctor"], &log, &[("VELT_CLANG", &clang)]);
     let out = text(&o.stdout);
     let want = format!("{} (clang 97.1.2): set by $VELT_CLANG", clang.display());
     assert!(out.contains(&want), "{out}");
-    assert!(compiles(&log) > 0, "the smoke test used it:\n{out}");
+    let o = velt(dir, &RELEASE_BUILD, &log, &[("VELT_CLANG", &clang)]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(compiles(&log) > 0, "the release build used it");
 }
 
 /// `dir`'s scripts first on `PATH`: `clang-30` is too old, `clang-28` does not run, and `clang-29`

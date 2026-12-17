@@ -41,7 +41,7 @@ pub struct GraphPackage {
     pub jsx_import_source: Option<String>,
     /// The package's `define` (name → literal source); the root package's apply to the build.
     pub define: BTreeMap<String, String>,
-    /// npm packages its git dependencies provide (`crate::npm::provided`): package name → its
+    /// npm packages its git dependencies provide (`packages/vpm/src/npm/provided.velt`): package name → its
     /// directory in the checkout. Its imports of them resolve there, before `node_modules`.
     pub npm: BTreeMap<String, PathBuf>,
     /// `root`, canonicalized, for matching importing files.
@@ -111,7 +111,7 @@ fn past_package_boundary(root: &Path, file: &Path) -> bool {
 }
 
 impl PackageGraph {
-    /// Record the graph's fetched trees (`crate::install`).
+    /// Record the graph's fetched trees (`crate::record`).
     pub(crate) fn set_fetched(&mut self, fetched: Vec<crate::tree_stamp::Fetched>) {
         self.fetched = fetched;
     }
@@ -171,11 +171,6 @@ impl PackageGraph {
         }
     }
 
-    /// The package added last.
-    pub(crate) fn last_mut(&mut self) -> &mut GraphPackage {
-        self.packages.last_mut().expect("ICE: no package added yet")
-    }
-
     /// The module path (absolute, no `.velt` extension) that a `paths` alias of the package
     /// containing `importer` maps `spec` to.
     pub fn path_alias(&self, importer: &Path, spec: &str) -> Option<PathBuf> {
@@ -217,7 +212,7 @@ impl PackageGraph {
             .unwrap_or_default()
     }
 
-    /// All packages, in insertion order (root package first when built by [`crate::install`]).
+    /// All packages, in insertion order (root package first when built by [`crate::record`]).
     pub fn packages(&self) -> &[GraphPackage] {
         &self.packages
     }

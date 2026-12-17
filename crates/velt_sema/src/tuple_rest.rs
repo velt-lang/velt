@@ -3,13 +3,14 @@
 //!
 //! - **Reduction** ([`Ctx::reduce_tuple_rest`]): with the type arguments known, the part's
 //!   elements take its place (`A = [P, Q]` gives `[X, P, Q, Y]`, `A = []` gives `[X, Y]`). A
-//!   union part is refused for now: TypeScript distributes it (`[X, ...U1] | [X, ...U2]`), but
-//!   the reads of a generic body (a field at a fixed position, `length` through an `any`) are
-//!   not lowered per member of such a union yet.
+//!   union part distributes, as in TypeScript (`[X, ...(U1 | U2)]` is `[X, ...U1] | [X,
+//!   ...U2]`); a generic body's reads of such a value (a field before the spread, `length`
+//!   through an `any`) are lowered per member (velt_vir lower/tuple_rest_union.rs).
 //! - **Inference** ([`Ctx::match_tuple_rest`]): against a tuple, the fixed elements match its
 //!   ends and the part binds to the tuple of the elements between them (`[X]` against `[X,
 //!   ...A]` binds `A = []`); against a union of tuples, every member matches and the part binds
-//!   to the union of what they give, which the reduction then refuses with its own error.
+//!   when they all give the same tuple (a member that doesn't match is named in a note).
+//!   Members that give different tuples are refused, as in TypeScript: the call passes `A`.
 //! - A tuple with two spreads of type parameters can't be split between them; it is refused
 //!   where it is written (`variadic_tuples`).
 
@@ -56,7 +57,7 @@ impl Ctx<'_> {
         if self.has_tuple_rest(t) {
             return true;
         }
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.ty.core(t).unwrap_or(t);
         match self.ty.kind(core) {
             TyKind::Adt(d, _) => {
                 (self.adt(*d)).is_some_and(|a| a.fields.iter().any(|f| self.has_tuple_rest(f.ty)))
@@ -73,12 +74,16 @@ impl Ctx<'_> {
         if self.tuple_rest_parts(t).is_some() {
             return Some(t);
         }
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.ty.core(t).unwrap_or(t);
         if core != t && self.tuple_rest_parts(core).is_some() {
             return Some(core);
         }
-        let members = self.union_members(core)?;
-        let mut found = members
+        // A spread still being inferred keeps its shape in the members (`[X, ...?] | false`
+        // of an arrow's expected result), as it does in an option's payload.
+        let open = std::mem::replace(&mut self.type_level.open_rest, true);
+        let members = self.union_members(core);
+        self.type_level.open_rest = open;
+        let mut found = members?
             .into_iter()
             .filter(|m| self.tuple_rest_parts(*m).is_some());
         match (found.next(), found.next()) {
@@ -155,19 +160,28 @@ impl Ctx<'_> {
             return self.ty.error;
         };
         let (before, after) = (&args[..k], &args[k + 1..]);
-        // A union part would make the type a union of tuples of different lengths, whose element
-        // reads in a generic body (a field at a fixed position, `length` through an `any`) are
-        // not lowered per member yet.
-        if self.union_members(part).is_some() {
-            let shown = self.display(part);
-            self.error(
-                Diagnostic::error(
-                    format!("a spread in a tuple type must be one tuple type, found the union `{shown}`"),
-                    span,
-                )
-                .with_note("a tuple type whose spread is a union of tuples is not supported yet (#943); pass one tuple type, or write the union of the tuple types out"),
-            );
-            return self.ty.error;
+        // A `never` part holds no tuple: so is the whole, as in TypeScript (a member of a union
+        // nothing fixed, `default_slots`).
+        if part == self.ty.never {
+            return self.ty.never;
+        }
+        // A union part distributes, as in TypeScript: `[X, ...([P] | [P, Q])]` is
+        // `[X, P] | [X, P, Q]`. A generic body's reads of such a value (a field before the
+        // spread, `length` through an `any`) are lowered per member (velt_vir
+        // lower/tuple_rest_union.rs).
+        if let Some(members) = self.union_members(part) {
+            let mut out = vec![];
+            for m in members {
+                let mut a = before.to_vec();
+                a.push(m);
+                a.extend_from_slice(after);
+                let r = self.reduce_tuple_rest(k as u32, a, span);
+                if r == self.ty.error {
+                    return r;
+                }
+                out.push(r);
+            }
+            return self.union_of(&out, false, span);
         }
         match self.ty.kind(part).clone() {
             TyKind::Tuple(xs) => {
@@ -313,7 +327,8 @@ impl Ctx<'_> {
     }
 
     /// A union of tuples against `[before, ...part, after]`: every member matches, and the part
-    /// binds to the union of the tuples between their fixed elements.
+    /// binds when they all give the same tuple between their fixed elements; different ones
+    /// are refused, with why in `type_level.tuple_rest_miss`.
     fn match_tuple_rest_union(
         &mut self,
         before: &[TyId],
@@ -342,10 +357,24 @@ impl Ctx<'_> {
                 mids.push(mid);
             }
         }
-        let bound = match mids[..] {
-            [one] => one,
-            _ => self.union_of(&mids, false, Span::DUMMY),
-        };
-        self.match_ty(part, bound, slots)
+        // Members that give different tuples aren't joined into a union, as in TypeScript (it
+        // takes the first member's and refuses the others): the caller passes `A` instead.
+        if let [one] = mids[..] {
+            return self.match_ty(part, one, slots);
+        }
+        let members: Vec<String> = members.iter().map(|m| self.display(*m)).collect();
+        let mids: Vec<String> = mids.iter().map(|m| self.display(*m)).collect();
+        let listed: Vec<String> = mids.iter().map(|m| format!("`{m}`")).collect();
+        // The slot's own name isn't known here: the error before the note names it.
+        let why = format!(
+            "the union of tuples `{}` gives the spread a different tuple for each member ({}), \
+             and the type parameter isn't inferred from them; pass it at the call, e.g. \
+             `f<{}>(...)`",
+            members.join(" | "),
+            listed.join(", "),
+            mids.join(" | "),
+        );
+        self.type_level.tuple_rest_miss = Some(why);
+        false
     }
 }

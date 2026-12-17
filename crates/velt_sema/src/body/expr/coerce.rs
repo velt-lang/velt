@@ -293,6 +293,12 @@ impl FnCx<'_, '_> {
         if self.callable_as_object(h.ty, exp) {
             return Err(h);
         }
+        // A function with properties as one whose call can't be made: the same object
+        // (`never_call`).
+        let h = match self.never_call_upcast(h, exp) {
+            Ok(v) => return Ok(v),
+            Err(h) => h,
+        };
         if self.cx.dynamic(h.ty).is_some() || self.cx.dynamic(exp).is_some() {
             return self.coerce_dynamic(h, exp, self.adapting);
         }

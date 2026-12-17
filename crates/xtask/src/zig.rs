@@ -1,8 +1,9 @@
 //! Which test runs build a package's C `sources`, which takes the pinned zig (#2385): only the CI
 //! jobs that run them get it from the Actions cache (.github/actions/zig, which sets `VELT_ZIG`),
 //! so no other pull request or queue job restores it, and none downloads it from ziglang.org on
-//! first use either. A rule that misses a test costs a download, not a failure: without
-//! `VELT_ZIG`, velt downloads the pinned zig itself.
+//! first use either. Cargo's compiler doesn't download it (`velt` does that, packages/velt-cli), so
+//! a rule that misses a test fails it on a machine without one; on a developer's,
+//! [`provide`] gets it.
 //!
 //! A `--full` plan selects every such test, so the merge queue's checks and goldens, the checks
 //! after merging on Windows and macOS, the nightly gate and the release gate get zig whenever
@@ -63,6 +64,40 @@ pub fn goldens(plan: &Plan) -> bool {
     }
 }
 
+/// Sets `VELT_ZIG` for what this run starts, when the `tests` or `goldens` it runs build C
+/// `sources` and it names none: the pinned zig in `$VELT_HOME` (`~/.velt`), where `velt` keeps it
+/// too, downloaded on first use. Where that fails the run goes on, and the tests that need it say so.
+pub fn provide(root: &Path, plan: &Plan, run_tests: bool, run_goldens: bool) {
+    let needed = (run_tests && tests(plan)) || (run_goldens && goldens(plan));
+    if !needed || std::env::var_os("VELT_ZIG").is_some_and(|z| !z.is_empty()) {
+        return;
+    }
+    let Some(home) = velt_home() else { return };
+    let script = Command::new("bash")
+        .arg("scripts/fetch-zig.sh")
+        .arg(home)
+        .current_dir(root)
+        .stderr(std::process::Stdio::inherit())
+        .output();
+    match script {
+        Ok(o) if o.status.success() => {
+            std::env::set_var("VELT_ZIG", String::from_utf8_lossy(&o.stdout).trim());
+        }
+        _ => println!(
+            "note: scripts/fetch-zig.sh failed, so tests that build C sources need VELT_ZIG."
+        ),
+    }
+}
+
+/// `$VELT_HOME`, else `~/.velt`.
+fn velt_home() -> Option<std::path::PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    var("VELT_HOME").map(Into::into).or_else(|| {
+        let home = var("HOME").or_else(|| var("USERPROFILE"))?;
+        Some(Path::new(&home).join(".velt"))
+    })
+}
+
 /// The steps that build the C bundles the plan's goldens link, before the goldens start: in each
 /// of [`PACKAGES`], `velt native build` writes `target/velt-native/<host>`, where a dependent's
 /// build looks for it and finds it current. Its key covers neither the package's path nor the
@@ -118,6 +153,39 @@ mod tests {
                 let rel = path.strip_prefix(root).expect("under the root");
                 out.push(rel.to_string_lossy().replace('\\', "/"));
             }
+        }
+    }
+
+    /// The nightly's jobs that run goldens outside the plan (`flake`, every suite, not only the
+    /// packages'; `golden-units`) get the pinned zig: on Windows the flake job's goldens' first
+    /// round otherwise downloaded zig from inside a program's run, and the programs holding the
+    /// download were killed at the harness's 120 s (#4552, #4553).
+    #[test]
+    fn the_nightly_golden_jobs_have_the_pinned_zig() {
+        let text = std::fs::read_to_string(root().join(".github/workflows/nightly.yml"))
+            .expect("nightly.yml")
+            .replace("\r\n", "\n");
+        for name in ["flake", "golden-units"] {
+            let job = (text.split(&format!("\n  {name}:\n")).nth(1))
+                .unwrap_or_else(|| panic!("no {name} job"));
+            // Up to the next job: a line indented by two spaces only.
+            let end = (job.match_indices("\n  "))
+                .find(|&(i, _)| !job[i + 3..].starts_with([' ', '#', '\n']))
+                .map_or(job.len(), |(i, _)| i);
+            let job = &job[..end];
+            let lines: Vec<&str> = job.lines().collect();
+            let at = (lines.iter())
+                .position(|l| l.trim() == "- uses: ./.github/actions/zig")
+                .unwrap_or_else(|| panic!("the {name} job doesn't use the zig action"));
+            let indent = lines[at].len() - lines[at].trim_start().len();
+            let step = lines[at + 1..]
+                .iter()
+                .take_while(|l| l.trim().is_empty() || l.len() - l.trim_start().len() > indent);
+            let gated: Vec<&&str> = step.filter(|l| l.trim_start().starts_with("if:")).collect();
+            assert!(
+                gated.is_empty(),
+                "{name}: the zig step runs only sometimes: {gated:?}"
+            );
         }
     }
 

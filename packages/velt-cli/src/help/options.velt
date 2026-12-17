@@ -1,0 +1,73 @@
+// velt-cli (internal): the options several commands share, as their help lists them.
+
+import type { HelpRow } from "./command_help";
+
+export const RELEASE: HelpRow = [
+  "--release",
+  "optimize (LLVM when clang is found) and link without debug info",
+];
+
+export const DEBUG_INFO: HelpRow = ["-g", "keep debug info in a --release build"];
+
+export const TARGET: HelpRow = [
+  "--target <triple>",
+  "target triple (default: the host); wasm32-wasip1 and wasm32-unknown-unknown build " +
+    "WebAssembly",
+];
+
+export const CPU: HelpRow = [
+  "--cpu <name>",
+  "baseline | x86-64-v2 (the x86_64 default) | x86-64-v3 | x86-64-v4 | native | a CPU " +
+    "name such as znver4 or neoverse-n1 (else $VELT_CPU, then build.cpu in package.velt)",
+];
+
+export const BACKEND: HelpRow = [
+  "--backend <name>",
+  "cranelift | llvm (default: llvm for --release when clang is found)",
+];
+
+export const LOCKED: HelpRow = ["--locked", "fail if velt.lock.json would change"];
+
+export const NO_GENERATORS: HelpRow = [
+  "--no-generators",
+  "run no source generator: code that needs one is an error naming it (for audits)",
+];
+
+export const VERBOSE: HelpRow = ["-v, --verbose", "print per-stage timings to stderr"];
+
+export const TIMINGS: HelpRow = [
+  "--timings",
+  "like -v, plus the time of each optimizer pass and codegen step, and each stage's " +
+    "memory and CPU time (CPU time on Linux and macOS: the threads and the clang and " +
+    "linker runs)",
+];
+
+export const REPORT: HelpRow = [
+  "--report numbers",
+  "list the `number` variables in loops that stay doubles (not integers), and why",
+];
+
+export const WORKSPACE: HelpRow = [
+  "--workspace",
+  "every member of the workspace (the default at its root, outside its packages)",
+];
+
+export const PACKAGE: HelpRow = [
+  "-p, --package <glob>",
+  "the workspace's members whose name matches; repeatable",
+];
+
+export const AFFECTED: HelpRow = [
+  "--affected [<base>]",
+  "the members a change since <base> touched, and those that use them (default base: the " +
+    "merge base with the upstream branch; name it in CI)",
+];
+
+export const FAIL_FAST: HelpRow = ["--fail-fast", "start no more members once one fails"];
+
+export const MEMBER: HelpRow = ["-p, --package <member>", "run that member of the workspace"];
+
+export const TEMPLATE: HelpRow = [
+  "--template <name>",
+  "app | cli | api | websocket | lib (default: app)",
+];

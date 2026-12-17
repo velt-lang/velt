@@ -1,0 +1,181 @@
+// Unpacking an archive and putting it in its place.
+
+import { utf8Encode } from "velt/encoding";
+import { existsSync, mkdirSync, readFileSync, statSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { Existing, installDir, swapIntoPlace } from "../../src/toolchain/install_dir";
+import { unpack } from "../../src/toolchain/unpack";
+import { Member, tar, tgz } from "./_releases";
+import { failure, names, put, temp } from "./_world";
+
+const X = utf8Encode("x");
+
+function install(archive: u8[], dest: string, existing: Existing = "replace"): string {
+  return failure((): void => {
+    installDir({ archive, top: "top", dest, what: "toolchain", existing });
+  });
+}
+
+function mode(path: string): string {
+  return execSync("ls", ["-ld", path]).stdout.slice(0, 10);
+}
+
+describe("installDir", () => {
+  it("installs and replaces a directory whole", () => {
+    const tmp = temp();
+    const dest = join(tmp, "d é/0.1.0");
+    const a = tgz([{ path: "top/bin/velt", data: X, mode: 0o755 }, { path: "top/std/x.velt" }]);
+    expect(install(a, dest)).toBe("no error");
+    expect(names(dest)).toEqual(["bin", "std"]);
+    put(dest, "stale");
+    expect(install(a, dest)).toBe("no error");
+    expect(existsSync(join(dest, "stale"))).toBe(false);
+    // A rejected one leaves the installed one alone, and nothing half-installed behind.
+    expect(
+      failure((): void => {
+        installDir({
+          archive: a,
+          top: "top",
+          dest,
+          what: "toolchain",
+          existing: "replace",
+          problem: (dir: string): string | null => "no",
+        });
+      }),
+    ).toBe("the toolchain cannot be used: no");
+    expect(readFileSync(join(dest, "bin/velt"))).toBe("x");
+    expect(names(join(tmp, "d é"))).toEqual(["0.1.0"]);
+  });
+
+  it("keeps a version installed meanwhile", () => {
+    const tmp = temp();
+    put(tmp, "0.1.0/bin/velt", "first");
+    const a = tgz([{ path: "top/bin/velt", data: utf8Encode("second"), mode: 0o755 }]);
+    expect(install(a, join(tmp, "0.1.0"), "keep")).toBe("no error");
+    expect(readFileSync(join(tmp, "0.1.0/bin/velt"))).toBe("first");
+    expect(install(a, join(tmp, "0.2.0"), "keep")).toBe("no error");
+    expect(readFileSync(join(tmp, "0.2.0/bin/velt"))).toBe("second");
+    expect(names(tmp)).toEqual(["0.1.0", "0.2.0"]);
+  });
+
+  it("swaps a replaced directory whole, and puts it back when that fails", () => {
+    const tmp = temp();
+    put(tmp, "t/old");
+    put(tmp, ".t.1/new");
+    swapIntoPlace(join(tmp, ".t.1"), join(tmp, "t"));
+    expect(names(tmp)).toEqual(["t"]);
+    expect(names(join(tmp, "t"))).toEqual(["new"]);
+    expect(
+      failure((): void => {
+        swapIntoPlace(join(tmp, ".gone"), join(tmp, "t"));
+      }),
+    ).toContain("cannot install into");
+    expect(names(tmp)).toEqual(["t"]);
+    expect(names(join(tmp, "t"))).toEqual(["new"]);
+  });
+});
+
+describe("unpack", () => {
+  it("refuses unsafe archives, and leaves nothing behind", () => {
+    const tmp = temp();
+    const dir = join(tmp, "in");
+    mkdirSync(dir);
+    const refused = (archive: u8[], why: string): void => {
+      expect(install(archive, join(dir, "t"))).toContain(why);
+      expect(names(dir)).toEqual([]);
+    };
+    const one = (member: Member): u8[] => tgz([member]);
+    for (const path of ["other/kit.stamp", "/top/abs", "topx/a", "../top/a"]) {
+      refused(one({ path, data: X }), "everything must be under top/");
+    }
+    for (const path of ["top/../../evil", "top/a/./../../evil", "top/.."]) {
+      refused(one({ path, data: X }), "not a plain relative path");
+    }
+    for (const kind of ["1", "2", "3", "4", "6"]) {
+      refused(
+        one({ path: "top/l", kind, link: "/etc/passwd" }),
+        "only files may be in a toolchain",
+      );
+    }
+    // A GNU long name hiding `..` past the 100 bytes of the name field.
+    const long = utf8Encode(`top/${"d".repeat(120)}/../../../evil\0`);
+    const named: Member[] = [
+      { path: "././@LongLink", kind: "L", data: long },
+      { path: "placeholder", data: X },
+    ];
+    refused(tgz(named), "not a plain relative path");
+    refused(one({ path: "top", data: X }), "top must be a directory");
+    refused(utf8Encode("not gzip"), "the toolchain");
+    // Cut off: in the compressed data, and in an entry.
+    const whole = one({ path: "top/a", data: X });
+    refused(whole.slice(0, (whole.length as i64) - 12), "the toolchain");
+    expect(names(tmp)).toEqual(["in"]);
+    expect(existsSync("/top")).toBe(false);
+  });
+
+  it("skips macOS metadata", () => {
+    const tmp = temp();
+    const a = tgz([{ path: "top/a" }, { path: "._top", data: X }, { path: "top/._a", data: X }]);
+    expect(install(a, join(tmp, "t"))).toBe("no error");
+    expect(names(join(tmp, "t"))).toEqual(["a"]);
+  });
+
+  it("is capped", () => {
+    const tmp = temp();
+    const limits = { entry: 10 as i64, total: 15 as i64 };
+    const zeros = (n: usize): u8[] => new Array<u8>(n).fill(0);
+    const tried = (into: string, members: Member[]): string => failure((): void => {
+      unpack(tgz(members), "top", join(tmp, into), "pack", limits);
+    });
+    expect(tried("1", [{ path: "top/a", data: zeros(11) }])).toContain(
+      "more data than a release holds",
+    );
+    const [a, b]: Member[] = [
+      { path: "top/a", data: zeros(8) },
+      { path: "top/b", data: zeros(8) },
+    ];
+    expect(tried("2", [a, b])).toContain("top/b");
+    // What is skipped is decompressed too, so it counts.
+    expect(tried("3", [{ path: "top/._a", data: zeros(8) }, b])).toContain("top/b");
+    expect(tried("4", [a, { path: "top/b", data: zeros(7) }])).toBe("no error");
+  });
+
+  it("keeps whether a file is executable, and no other mode bits", () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const tmp = temp();
+    const a = tgz([
+      { path: "top/suid", mode: 0o4777 },
+      { path: "top/plain", mode: 0o666 },
+      { path: "top/exe", mode: 0o700 },
+    ]);
+    unpack(a, "top", tmp, "toolchain");
+    expect(mode(join(tmp, "suid"))).toBe("-rwxr-xr-x");
+    expect(mode(join(tmp, "exe"))).toBe("-rwxr-xr-x");
+    expect(mode(join(tmp, "plain"))).toMatch(/^-rw.-..-..-$|^-rw-r.-r.-$/);
+  });
+
+  it("writes files larger than a piece as they are", () => {
+    const tmp = temp();
+    const data: u8[] = [];
+    for (let i = 0; i < 700_001; i++) {
+      data.push(((i * 31) % 251) as u8);
+    }
+    unpack(
+      tgz([
+        { path: "top/a", data },
+        { path: "top/b", data: X },
+      ]),
+      "top",
+      tmp,
+      "toolchain",
+    );
+    expect(statSync(join(tmp, "a")).size).toBe(700_001);
+    expect(readFileSync(join(tmp, "b"))).toBe("x");
+    expect(tar([]).length).toBe(1024);
+  });
+});

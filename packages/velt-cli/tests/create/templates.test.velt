@@ -1,0 +1,65 @@
+// The templates of `velt new` and the editor's files: their names, and what a package gets of each.
+
+import { describe, expect, it } from "velt/test";
+import { failure } from "../../../vpm/tests/toolchain/_world";
+import { editorFiles, editorNamed } from "../../src/templates/editor";
+import { templateFiles, templateNamed, templates } from "../../src/templates/templates";
+
+/** What the tests read of the two VS Code files. */
+type Launch = { configurations: { type: string; request: string }[] };
+type Extensions = { recommendations: string[] };
+
+describe("a template's name", () => {
+  it("is its own, or another word for it", () => {
+    for (const template of templates()) {
+      expect(templateNamed(template.name).name).toBe(template.name);
+    }
+    expect(templateNamed("ws").name).toBe("websocket");
+    expect(templateNamed("web-socket").name).toBe("websocket");
+    expect(templateNamed("library").name).toBe("lib");
+  });
+
+  it("mistyped is answered with the one meant", () => {
+    expect(failure(() => templateNamed("apii"))).toBe(
+      "unknown template `apii` (expected app, cli, api, websocket, lib); did you mean `api`?",
+    );
+  });
+});
+
+describe("a template's files", () => {
+  it("have an entry, a test and the package's name", () => {
+    for (const template of templates()) {
+      const files = templateFiles(template, "demo-pkg", "0.1", "");
+      const paths = files.map((f) => f.path);
+      expect(paths).toContain(template.library ? "src/lib.velt" : "src/main.velt");
+      expect(paths.some((p) => p.endsWith(".test.velt"))).toBe(true);
+      expect(files.filter((f) => f.text.includes("{{name}}")).length).toBe(0);
+      const readme = files.find((f) => f.path == "README.md");
+      expect(readme?.text.startsWith("# demo-pkg\n") ?? false).toBe(true);
+      expect(readme?.ifExists ?? "").toBe("keep");
+      const attributes = files.find((f) => f.path == ".gitattributes");
+      expect(attributes?.text ?? "").toBe("*.velt linguist-language=TypeScript\n");
+      expect(attributes?.ifExists ?? "").toBe("append");
+      expect(paths).toContain(".vscode/launch.json");
+      expect(paths).toContain(".vscode/extensions.json");
+    }
+  });
+});
+
+describe("VS Code's files", () => {
+  it("are JSON, and kept where they are", () => {
+    const files = editorFiles();
+    expect(files.map((f) => f.path)).toEqual([".vscode/launch.json", ".vscode/extensions.json"]);
+    expect(files.map((f): string => f.ifExists)).toEqual(["keep", "keep"]);
+    const launch = JSON.parse<Launch>(files[0].text);
+    expect(launch.configurations[0].type).toBe("velt");
+    const extensions = JSON.parse<Extensions>(files[1].text);
+    expect(extensions.recommendations[0]).toBe("andtii.velt");
+  });
+
+  it("are asked for as vscode or code", () => {
+    expect(editorNamed("vscode")).toBe("vscode");
+    expect(editorNamed("code")).toBe("vscode");
+    expect(failure(() => editorNamed("vim"))).toBe("unknown editor `vim` (expected vscode)");
+  });
+});

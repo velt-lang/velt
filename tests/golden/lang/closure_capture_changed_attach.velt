@@ -1,0 +1,87 @@
+// A closure argument that reads an object the call changes (sigx `subscribeTopics`, #379):
+// `topic.subscribe((d) => … topic.name …)` adds the closure to `topic`'s subscribers, and the
+// closure runs during later calls and after them. `attach` is a closure whose param `topic` the
+// call lends `subscribe` to change; the handler shares `topic`, as a `const` bound to it first
+// would, and sees what the calls changed, as in JavaScript. Each function is called more than
+// once, so the release build keeps the calls apart.
+interface Sub {
+  unsubscribe(): void;
+}
+
+interface Topic<T> {
+  readonly name: string;
+  readonly namespace: string | undefined;
+  readonly count: number;
+  subscribe(h: (d: T) => void): Sub;
+  publish(d: T): void;
+}
+
+function makeTopic<T>(name: string, namespace: string | undefined): Topic<T> {
+  let subs: ((d: T) => void)[] = [];
+  return {
+    get name() {
+      return name;
+    },
+    get namespace(): string | undefined {
+      return namespace;
+    },
+    get count() {
+      return subs.length;
+    },
+    subscribe(h: (d: T) => void): Sub {
+      subs.push(h);
+      // A handler run while subscribing sees itself counted.
+      h("joined" as T);
+      return {
+        unsubscribe: () => {
+          subs = subs.filter((s) => s !== h);
+        },
+      };
+    },
+    publish(d: T): void {
+      for (const s of subs.slice()) {
+        s(d);
+      }
+    },
+  };
+}
+
+function subscribeTopics(
+  topics: Topic<unknown>[],
+  handler: (data: unknown, meta: { namespace: string; name: string; count: number }) => void,
+): Map<Topic<unknown>, Sub> {
+  const attached = new Map<Topic<unknown>, Sub>();
+  const attach = (topic: Topic<unknown>) => {
+    if (attached.has(topic)) {
+      return;
+    }
+    attached.set(
+      topic,
+      topic.subscribe((data) =>
+        handler(data, { namespace: topic.namespace ?? "", name: topic.name, count: topic.count }),
+      ),
+    );
+  };
+  for (const t of topics) {
+    attach(t);
+  }
+  attach(topics[0]);
+  return attached;
+}
+
+function main() {
+  const log: string[] = [];
+  const a = makeTopic<unknown>("a", "app");
+  const b = makeTopic<unknown>("b", undefined);
+  const both = subscribeTopics([a, b], (d, m) => log.push(`${m.namespace}/${m.name}:${d}:${m.count}`));
+  const second = subscribeTopics([b], (d, m) => log.push(`2 ${m.name}:${d}:${m.count}`));
+  a.publish("x");
+  b.publish("y");
+  both.get(b)?.unsubscribe();
+  b.publish("z");
+  second.get(b)?.unsubscribe();
+  console.log(log.join(" "));
+  console.log(a.count, b.count, both.size, second.size);
+}
+
+main();

@@ -1,0 +1,113 @@
+// The command line itself: help, completions, typos, colors, and the errors for common mistakes.
+
+import { describe, expect, it } from "velt/test";
+import { Env, Sandbox } from "./support/sandbox";
+
+describe("help", () => {
+  it("lists the commands, and one command's options", async () => {
+    const s = await Sandbox.make();
+    const overview = await s.out("", ["--help"]);
+    for (const word of ["new", "init", "clean", "completions", "websocket", "VELT_HOME"]) {
+      expect(overview).toContain(word);
+    }
+    expect(await s.out("", [])).toBe(overview);
+    const help = await s.out("", ["new", "--help"]);
+    expect(help).toContain("examples:");
+    expect(help).toContain("--template");
+    expect(await s.out("", ["help", "clean"])).toBe(await s.out("", ["clean", "-h"]));
+  });
+
+  it("is the program's after the file `velt run` runs", async () => {
+    const s = await Sandbox.make();
+    s.write("args.velt", `console.log(process.argv.slice(2).join(","));\n`);
+    expect(await s.out("", ["run", "args.velt", "--help", "-p", "8080"])).toBe("--help,-p,8080\n");
+  });
+
+  it("has completions for four shells", async () => {
+    const s = await Sandbox.make();
+    for (const shell of ["bash", "zsh", "fish", "powershell"]) {
+      const script = await s.out("", ["completions", shell]);
+      expect(script).toContain("websocket");
+      expect(script).toContain("--release");
+    }
+    expect(await s.fails("", ["completions", "tcsh"])).toContain("unknown shell");
+  });
+});
+
+describe("a mistake on the command line", () => {
+  it("is answered with what was meant", async () => {
+    const s = await Sandbox.make();
+    s.write("hello.velt", "function main() {}\n");
+    const none = await s.fails("", ["run"]);
+    expect(none).toContain("no `package.velt`");
+    expect(none).toContain("`velt run hello.velt`");
+    expect(none).toContain("velt init");
+    const file = await s.fails("", ["run", "hello"]);
+    expect(file).toContain("did you mean");
+    expect(file).toContain("hello.velt");
+    const option = await s.fails("", ["run", "--relase", "hello.velt"]);
+    expect(option).toContain("did you mean `--release`?");
+    expect(option).toContain("velt run --help");
+  });
+
+  it("exits with 2, and a command that fails with 1", async () => {
+    const s = await Sandbox.make();
+    const typo = await s.run("", ["biuld"]);
+    expect(typo.code).toBe(2);
+    expect(typo.err).toContain("did you mean `velt build`?");
+    expect((await s.run("", ["add"])).code).toBe(2);
+    expect((await s.run("", ["clean", "--nope"])).code).toBe(2);
+    expect((await s.run("", ["install"])).code).toBe(1);
+  });
+
+  it("is not hidden by a value given to an option that takes none", async () => {
+    const s = await Sandbox.make();
+    expect(await s.fails("", ["install", "--locked=no"])).toContain("`--locked` takes no value");
+  });
+});
+
+describe("colors", () => {
+  it("follow the environment", async () => {
+    const s = await Sandbox.make();
+    const forced = await s.run("", ["frobnicate"], { CLICOLOR_FORCE: "1" });
+    expect(forced.err).toContain("\x1b[1;31merror:\x1b[0m");
+    const refused = await s.run("", ["frobnicate"], { CLICOLOR_FORCE: "1", NO_COLOR: "1" });
+    expect(refused.err).not.toContain("\x1b");
+    // Not a terminal: no colors.
+    expect((await s.run("", ["frobnicate"])).err).not.toContain("\x1b");
+  });
+});
+
+describe("a package command", () => {
+  it("needs a package", async () => {
+    const s = await Sandbox.make();
+    expect(await s.fails("", ["install"])).toContain("no `package.velt`");
+    expect(await s.fails("", ["build"])).toContain("no `package.velt`");
+    await s.ok("", ["new", "lib", "--lib"]);
+    expect(await s.fails("lib", ["build"])).toContain("it is a library");
+  });
+});
+
+describe("velt clean", () => {
+  it("deletes target/ and says how much that was", async () => {
+    const s = await Sandbox.make();
+    await s.ok("", ["new", "app"]);
+    expect(await s.ok("app", ["clean"])).toContain("nothing to remove");
+    s.write("app/target/velt/a.o", "x".repeat(2048));
+    s.write("app/target/velt/b.o", "x");
+    expect(await s.ok("app/src", ["clean"])).toContain("(2 files, 2.0 KiB)");
+    expect(s.has("app/target")).toBe(false);
+    expect(await s.fails("", ["clean"])).toContain("no `package.velt`");
+  });
+
+  it("has the compiler clear the build cache", async () => {
+    const s = await Sandbox.make();
+    const own: Env = { VELT_BUILD_CACHE: s.path("build-cache") };
+    await s.ok("", ["new", "app"]);
+    await s.ok("app", ["build"], own);
+    expect(s.has("build-cache/CACHEDIR.TAG")).toBe(true);
+    await s.ok("app", ["clean", "--cache"], own);
+    expect(s.has("build-cache")).toBe(false);
+    expect(s.has("app/target/velt")).toBe(true);
+  });
+});

@@ -1,0 +1,263 @@
+// vpm: installing a published release into a root.
+//
+// A release `v<version>` at `<base>/releases/download/v<version>/` holds:
+// - the toolchain archive `velt-<version>-<triple>.tar.gz`, one top directory `velt-<version>-<triple>/`
+//   holding the prefix (Windows too, beside the `.zip` its installer uses);
+// - `SHA256SUMS`, and `SHA256SUMS.sig`, its signature with the release key (signature.velt): the hash shows
+//   an archive is intact, the signature that the velt project published it. Releases before signing
+//   (v0.1.0) can't be installed from here.
+
+import { Version } from "registry-core";
+import { readFileBytesSync } from "velt/fs";
+import { utf8Decode } from "velt/encoding";
+import { basename, dirname, join } from "velt/path";
+import { FileHandle } from "../files/file_handle";
+import { FileLock } from "../files/file_lock";
+import { isFile } from "../files/kind";
+import { VpmError } from "../vpm_error";
+import { EXE_SUFFIX, hostTriple, veltExe } from "./host";
+import { installDir } from "./install_dir";
+import { setStdReadOnly } from "./read_only";
+import {
+  checkDownloadUrl,
+  checkSha256,
+  downloadFile,
+  downloadLimits,
+  MAX_RELEASE_ARCHIVE,
+  sha256Entry,
+  signedSums,
+} from "./release_file";
+import { Root } from "./root";
+import { signerOf } from "./signature";
+import { Trust, trustOf } from "./trust";
+
+/** Where releases are downloaded from unless `$VELT_INSTALL_BASE_URL` says otherwise. */
+export const DEFAULT_BASE_URL: string = "https://github.com/velt-lang/velt";
+
+/** `$VELT_INSTALL_BASE_URL` (a mirror, which the installers read too), else `DEFAULT_BASE_URL`. */
+export function baseUrl(): string {
+  let base = process.env["VELT_INSTALL_BASE_URL"] ?? "";
+  if (base == "") {
+    base = DEFAULT_BASE_URL;
+  }
+  while (base.endsWith("/")) {
+    base = base.slice(0, -1);
+  }
+  return base;
+}
+
+/** The directory of release `version`'s files. */
+export function releaseUrl(base: string, version: Version): string {
+  return `${base}/releases/download/v${version}`;
+}
+
+/** The toolchain archive's one directory, and its name without `.tar.gz`. */
+export function archiveStem(version: Version, triple: string): string {
+  return `velt-${version}-${triple}`;
+}
+
+/**
+ * Downloads release `version` for this machine from `base`, checks it against the release's signed
+ * `SHA256SUMS`, and installs it as `<root>/toolchains/<version>`, unless it is there by then. Returns the
+ * prefix. Two installs of one version take turns, so the second finds the first's and downloads nothing.
+ */
+export async function installToolchain(
+  root: Root,
+  version: Version,
+  base: string,
+  trusted: Trust | null = null,
+): Promise<string> throws VpmError {
+  const release = releaseUrl(base, version);
+  checkDownloadUrl(release);
+  const lock = await FileLock.take(join(root.toolchainsDir, `.${version}.lock`));
+  try {
+    const dest = root.versionDir(version);
+    if (isFile(veltExe(dest))) {
+      return dest;
+    }
+    const triple = hostTriple();
+    const stem = archiveStem(version, triple);
+    const name = `${stem}.tar.gz`;
+    const missing = (what: string): VpmError => new VpmError(
+      `velt ${version} has no ${what} at ${release} (is ${version} a published release?)`,
+    );
+    const trust = trusted ?? trustOf(root);
+    // The expected hash first, so an archive the release lacks fails before a long download.
+    const sums = await signedSums(release, trust.keys);
+    if (sums == null) {
+      throw missing("SHA256SUMS");
+    }
+    if (sha256Entry(sums, name) == null) {
+      throw new VpmError(
+        `velt ${version} has no toolchain for ${triple} (its SHA256SUMS lists no ${name})`,
+      );
+    }
+    const archive = await downloadFile(`${release}/${name}`, downloadLimits(MAX_RELEASE_ARCHIVE));
+    if (archive == null) {
+      throw missing(name);
+    }
+    checkSha256(archive, sums, name);
+    return installArchive(root, version, stem, archive);
+  } finally {
+    lock.release();
+  }
+}
+
+/** Unpacks the checked toolchain `archive` as `<root>/toolchains/<version>`; the prefix. */
+function installArchive(
+  root: Root,
+  version: Version,
+  stem: string,
+  archive: u8[],
+): string throws VpmError {
+  const dest = root.versionDir(version);
+  installDir({
+    archive,
+    top: stem,
+    dest,
+    what: "toolchain archive",
+    // A version never changes: one installed meanwhile is not swapped out from under the commands
+    // running it.
+    existing: "keep",
+    problem: (dir: string): string | null => {
+      if (!isFile(veltExe(dir))) {
+        return `it has no bin/velt${EXE_SUFFIX}`;
+      }
+      try {
+        setStdReadOnly(dir, true);
+      } catch (e) {
+        // A std that can be changed is checked file by file, which only costs time.
+      }
+      return null;
+    },
+  });
+  return dest;
+}
+
+/** What `installFromFile` did: `installed` is false when that version was there already, and is kept. */
+export type FromFile = { version: Version; prefix: string; installed: bool };
+
+/**
+ * Installs a toolchain archive downloaded before (`velt toolchain install --from`, for machines without
+ * access to the releases): `velt-<version>-<this machine>.tar.gz`, checked against the `SHA256SUMS` and
+ * `SHA256SUMS.sig` of its release beside it, unless `unverified`. `say` gets a warning about that.
+ */
+export async function installFromFile(
+  root: Root,
+  file: string,
+  unverified: bool,
+  say: (note: string) => void throws VpmError,
+  trusted: Trust | null = null,
+): Promise<FromFile> throws VpmError {
+  const name = basename(file);
+  const host = hostTriple();
+  const version = versionIn(name, host);
+  if (version == null) {
+    throw new VpmError(
+      `${file} is not a toolchain archive for this machine: its name must be ` +
+        `velt-<version>-${host}.tar.gz`,
+    );
+  }
+  const prefix = root.versionDir(version);
+  const lock = await FileLock.take(join(root.toolchainsDir, `.${version}.lock`));
+  try {
+    if (isFile(veltExe(prefix))) {
+      return { version, prefix, installed: false };
+    }
+    const archive = readAtMost(file, MAX_RELEASE_ARCHIVE);
+    if (unverified) {
+      say(`velt: warning: installing ${file} without checking it (--unverified)`);
+    } else {
+      checkBeside(root, file, archive, trusted);
+    }
+    installArchive(root, version, archiveStem(version, host), archive);
+    return { version, prefix, installed: true };
+  } finally {
+    lock.release();
+  }
+}
+
+/** The version in the archive name `velt-<version>-<host>.tar.gz`, or null. */
+function versionIn(name: string, host: string): Version | null {
+  const start = "velt-";
+  const end = `-${host}.tar.gz`;
+  if (!name.startsWith(start) || !name.endsWith(end)) {
+    return null;
+  }
+  try {
+    return Version.parse(name.slice(start.length, name.length - end.length));
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Throws unless `archive`, read from `file`, is in the signed `SHA256SUMS` beside it. */
+function checkBeside(
+  root: Root,
+  file: string,
+  archive: u8[],
+  trusted: Trust | null,
+): void throws VpmError {
+  const beside = (name: string): u8[] | null => {
+    try {
+      return readFileBytesSync(join(dirname(file), name));
+    } catch (e) {
+      return null;
+    }
+  };
+  const sums = beside("SHA256SUMS");
+  const signature = beside("SHA256SUMS.sig");
+  if (sums == null || signature == null) {
+    throw new VpmError(
+      `cannot check ${file}: put its release's SHA256SUMS and SHA256SUMS.sig beside it, or pass ` +
+        "--unverified to install it unchecked",
+    );
+  }
+  const trust = trusted ?? trustOf(root);
+  try {
+    signerOf(sums, signature, trust.keys);
+  } catch (e) {
+    throw new VpmError(`SHA256SUMS beside ${file}: ${e.message}; refusing it`);
+  }
+  let text = "";
+  try {
+    text = utf8Decode(sums);
+  } catch (e) {
+    throw new VpmError(`SHA256SUMS beside ${file} is not text`);
+  }
+  checkSha256(archive, text, basename(file));
+}
+
+/**
+ * The bytes of the file `path`, refused when there are more than `max`: read through a limit, as the file
+ * may grow after its size was looked at.
+ */
+export function readAtMost(path: string, max: i64): u8[] throws VpmError {
+  let bytes: u8[] = [];
+  let length: i64 = 0;
+  try {
+    const file = FileHandle.open(path, "read");
+    try {
+      const size = file.size();
+      bytes = new Array<u8>(((size < max ? size : max) + 1) as usize).fill(0);
+      while (length < (bytes.length as i64)) {
+        const n = file.readInto(bytes, length as usize) as i64;
+        if (n == 0) {
+          break;
+        }
+        length += n;
+      }
+    } finally {
+      file.close();
+    }
+  } catch (e) {
+    throw new VpmError(`cannot read ${path}: ${(e as Error).message}`);
+  }
+  if (length > max) {
+    throw new VpmError(`${path} is larger than ${max} bytes`);
+  }
+  if (length == (bytes.length as i64)) {
+    throw new VpmError(`cannot read ${path}: it changed while it was read`);
+  }
+  return bytes.slice(0, length);
+}

@@ -96,6 +96,12 @@ fn run_tests(app: &Path) -> Option<String> {
     if let Some(x) = &x {
         command.env("DISPLAY", &x.display);
     }
+    // todo-api builds SQLite with the pinned zig, which this compiler doesn't download: the
+    // machine's, as the app's own home has none.
+    let home = vpm::locations::velt_home().expect("a home directory");
+    if let Some(zig) = velt_toolchain::zig::installed(&home) {
+        command.env("VELT_ZIG", zig);
+    }
     let out = command
         .args(["test", "--locked"])
         .current_dir(&dir)

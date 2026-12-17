@@ -1,0 +1,1 @@
+object_assign_generic_compared.velt:16:10: error: a value of type `Factory` converts to `{ ({ label: string }): string; __name: string; Item: Factory }` by copying its fields, and this program compares `any` values with `===` or `!==`: two copies of one object are not `===`

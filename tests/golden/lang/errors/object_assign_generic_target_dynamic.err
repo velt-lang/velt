@@ -1,0 +1,1 @@
+object_assign_generic_target_dynamic.velt:16:10: error: a value of type `Factory` converts to `{ ({ label: string }): string; __name: string; Item: Factory }` by copying its fields, and this program converts a `Factory` to a dynamic type: Node would show the original object's fields, in its order

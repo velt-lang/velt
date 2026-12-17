@@ -121,7 +121,7 @@ So the language server treats `package.velt` as a document kind of its own
    - completion of versions inside a dependency's requirement, newest first, skipping yanked
      versions;
    - completion of package names at a new key in `dependencies`, through the registry's search
-     (`vpm::search`), writing the whole entry (`sqlite: "^0.3.1"`);
+     (`velt for-compiler search`), writing the whole entry (`sqlite: "^0.3.1"`);
    - hover on a dependency: the latest version, whether the requirement matches it, the locked
      version, whether the package has native code;
    - diagnostics when no published version matches or the package is not in the registry, and a
@@ -137,7 +137,7 @@ import resolves.
 
 ### Editing
 
-`velt add` edits the manifest without losing comments (`crates/vpm/src/edit.rs`):
+`velt add` edits the manifest without losing comments (`packages/vpm/src/manifest/edit.velt`):
 
 1. It splices text at syntax-tree spans: it replaces the value of an existing dependency key, or
    inserts `name: "req"` before the closing `}` of `dependencies`, adding a `,` after the last

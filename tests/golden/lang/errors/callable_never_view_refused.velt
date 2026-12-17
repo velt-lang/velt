@@ -1,0 +1,40 @@
+// A function with properties seen as one whose call takes only `never` (#4885,
+// lang/callable_never_view): a call through the view is refused, as tsc refuses it, and so is a
+// view converted to a dynamic type away from where it is made (read from a variable, an array
+// element, a parameter, a generic function's or class's `T` at that instantiation), where its box
+// would be of the view's type and couldn't call the function.
+type KeyJson = string | number | boolean | null | (readonly KeyJson[]);
+type KeyTuple = readonly KeyJson[];
+
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+
+function toU<T>(x: T): unknown {
+  return x;
+}
+
+class Box<T> {
+  constructor(public f: T) {}
+  asUnknown(): unknown {
+    return this.f;
+  }
+}
+
+function asUnknown(r: Ref<never, unknown>): unknown {
+  return r;
+}
+
+const byId = ((id: number) => id * 2) as Ref<[number], number>;
+byId.__key = "byId";
+const view: Ref<never, unknown> = byId;
+const held: Ref<never, unknown>[] = [byId];
+view(1);
+view();
+const a: unknown = view;
+const b: unknown = held[0];
+console.log(a, b, asUnknown(byId));
+const viaGeneric = toU(view) as Ref<[number], number>;
+const viaClass = new Box(view).asUnknown() as Ref<[number], number>;
+console.log(viaGeneric(4), viaClass(5));

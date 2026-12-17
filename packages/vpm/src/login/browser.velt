@@ -1,0 +1,86 @@
+// vpm: the browser on this machine signs in. The registry's page sends it back to a listener here with
+// a code, which is worth a token only together with a secret that never leaves this process.
+
+import { VpmError } from "../vpm_error";
+import { Callback, CallbackListener } from "./callback_listener";
+import { Pkce } from "./pkce";
+import { askToken, Discovery, shownWord, SignedIn, SignInUi } from "./sign_in";
+
+/** Milliseconds to wait for the browser before suggesting `--device`. */
+export const CALLBACK_MS: i64 = 300_000;
+
+/** The terminal's message for the `error` word of a callback, whose own text is never shown. */
+function refusal(word: string, api: string): string {
+  switch (word) {
+    case "access_denied":
+      return "the sign-in was cancelled in the browser";
+    case "refused":
+      return `registry ${api} refused to sign this account in; its page in the browser says why`;
+    case "server_error":
+      return `registry ${api} failed to sign you in (a server error): try again later`;
+    default:
+      return `registry ${api} did not sign you in`;
+  }
+}
+
+/** The token of the registry `api` for a callback's `code`. */
+export async function exchange(
+  api: string,
+  code: string,
+  verifier: string,
+): Promise<SignedIn> throws VpmError {
+  const answer = await askToken(api, "/token", [
+    ["code", code],
+    ["verifier", verifier],
+  ]);
+  switch (answer.kind) {
+    case "token":
+      return answer.signedIn;
+    case "error":
+      throw new VpmError(
+        answer.word == "invalid_grant"
+          ? `registry ${api} did not accept the sign-in (it expired, was used already, or came from another \`velt login\`): run \`velt login ${api}\` again`
+          : `registry ${api} refused the sign-in (${shownWord(answer.word)}): run \`velt login ${api}\` again`,
+      );
+  }
+}
+
+async function redeem(
+  api: string,
+  callback: Callback,
+  verifier: string,
+): Promise<SignedIn> throws VpmError {
+  switch (callback.kind) {
+    case "code":
+      return await exchange(api, callback.code, verifier);
+    case "refused":
+      throw new VpmError(refusal(callback.word, api));
+  }
+}
+
+/** Signs in to the registry `api`, whose page `found` names, with the browser on this machine. */
+export async function signInWithBrowser(
+  api: string,
+  found: Discovery,
+  ui: SignInUi,
+  ms: i64 = CALLBACK_MS,
+): Promise<SignedIn> throws VpmError {
+  const pkce = new Pkce();
+  const listener = await CallbackListener.start(pkce.state, api);
+  let signedIn: SignedIn;
+  try {
+    const url = pkce.browserUrl(found.browser, listener.port);
+    ui.say(
+      `Opening ${url} to sign in (or run \`velt login ${api} --device\` to sign in without a browser on this machine)`,
+    );
+    if (!ui.openUrl(url)) {
+      ui.say("Could not start a browser: open the URL above yourself.");
+    }
+    signedIn = await redeem(api, await listener.wait(ms), pkce.verifier);
+  } catch (e) {
+    await listener.finish(null);
+    throw e;
+  }
+  await listener.finish(signedIn.user);
+  return signedIn;
+}

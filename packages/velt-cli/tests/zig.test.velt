@@ -1,0 +1,77 @@
+// The pinned zig, which the compiler asks `velt` for: a network that fails costs one build its time, not
+// every build. The download itself is packages/vpm/tests/toolchain/zig.test.velt.
+
+import { listen, TcpListener } from "velt/net";
+import { describe, expect, it } from "velt/test";
+import { complete } from "./support/prefix";
+import { Env } from "./support/sandbox";
+
+/** A proxy that hangs up on whoever connects, and how many did. */
+class DeadProxy {
+  readonly #listener: TcpListener;
+  connections: i32 = 0;
+
+  private constructor(listener: TcpListener) {
+    this.#listener = listener;
+  }
+
+  static async start(): Promise<DeadProxy> {
+    const proxy = new DeadProxy(await listen("127.0.0.1:0"));
+    proxy.#accept().catch((e) => {});
+    return proxy;
+  }
+
+  async #accept(): Promise<void, Error> {
+    while (true) {
+      const conn = await this.#listener.accept();
+      this.connections++;
+      conn.close();
+    }
+  }
+
+  get env(): Env {
+    const url = `http://127.0.0.1:${this.#listener.port}`;
+    return { HTTPS_PROXY: url, https_proxy: url, NO_PROXY: "", no_proxy: "", VELT_ZIG: "" };
+  }
+
+  stop(): void {
+    this.#listener.close();
+  }
+}
+
+describe("the pinned zig", () => {
+  it("is tried once when the network fails, and again after `velt doctor`", async () => {
+    const s = await complete();
+    s.write(
+      "lib/package.velt",
+      `export const pkg: Package = { name: "lib", version: "0.1.0", native: { c: { one: { sources: ["native/one.c"], unchecked: true } } } };\n`,
+    );
+    s.write("lib/src/lib.velt", "export const x = 1;\n");
+    s.write("lib/native/one.c", "int one(void) { return 1; }\n");
+    const proxy = await DeadProxy.start();
+    // Nothing to download for: doctor's own release build uses the clang there is.
+    expect(await s.out("", ["doctor"], proxy.env)).toContain(
+      "downloaded by the first release build",
+    );
+    expect(proxy.connections).toBe(0);
+
+    const build = ["native", "build"];
+    const first = await s.fails("lib", build, proxy.env);
+    expect(first).toContain("Downloading zig");
+    expect(proxy.connections).toBe(1);
+
+    const second = await s.fails("lib", build, proxy.env);
+    expect(second).toContain("could not be downloaded");
+    expect(second).not.toContain("Downloading zig");
+    expect(proxy.connections).toBe(1);
+
+    // Doctor downloads nothing; it says what failed and takes it back.
+    const report = await s.run("", ["doctor"], proxy.env);
+    expect(report.text).toContain("the next release build tries again");
+    expect(proxy.connections).toBe(1);
+
+    await s.fails("lib", build, proxy.env);
+    expect(proxy.connections).toBe(2);
+    proxy.stop();
+  });
+});

@@ -1,0 +1,40 @@
+// A closure stored into a record that another param of the function may be (sigx's DOM model
+// processor, #379): `props[k] = () => … originalProps.value …` changes `props`, and the
+// closure reads `originalProps`, two `Record<string, any>` params of a function value, which a
+// caller may pass one record for. The closure shares `originalProps`, as a `const` bound to it
+// first would, and reads the record as it is when it runs, as in JavaScript.
+type Proc = (
+  type: string,
+  props: Record<string, any>,
+  binding: [Record<string, any>, string],
+  originalProps: Record<string, any>,
+) => boolean;
+let proc: Proc | null = null;
+function setProc(p: Proc): void {
+  proc = p;
+}
+setProc((type, props, [stateObj, key], originalProps) => {
+  const setValue = (v: any) => {
+    stateObj[key] = v;
+  };
+  if (type === "input") {
+    const existing = props["onUpdate:modelValue"];
+    props["onUpdate:modelValue"] = (checked: boolean) => {
+      if (checked) setValue(originalProps.value);
+      if (existing) existing(checked);
+    };
+    return true;
+  }
+  return false;
+});
+const props: Record<string, any> = { "onUpdate:modelValue": (c: boolean) => console.log("before", c) };
+const state: Record<string, any> = { v: 1 };
+console.log(proc!("input", props, [state, "v"], { value: 7 }));
+(props["onUpdate:modelValue"] as (c: boolean) => void)(true);
+console.log(state.v);
+// One record as both params: the closure reads the value stored after it.
+const same: Record<string, any> = { value: 3 };
+console.log(proc!("input", same, [state, "v"], same));
+same.value = 4;
+(same["onUpdate:modelValue"] as (c: boolean) => void)(true);
+console.log(state.v);

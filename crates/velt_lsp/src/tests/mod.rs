@@ -15,7 +15,7 @@ mod jsx_more;
 mod jsx_tags;
 mod loader;
 mod manifest;
-mod manifest_registry;
+pub(crate) mod manifest_registry;
 mod modules;
 mod navigation;
 mod operators;

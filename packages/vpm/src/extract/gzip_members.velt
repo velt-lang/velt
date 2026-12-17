@@ -1,0 +1,49 @@
+// vpm (internal): the bound on a gzip stream's members (`cat a.gz b.gz` gives several, read as
+// one stream). Each costs fixed work to start, whatever it holds, so millions of empty ones would
+// take long with nothing to show for it.
+
+import { ExtractError } from "./extract_error";
+
+/** Members a stream may have whatever they hold. */
+const FREE_MEMBERS: i64 = 1024;
+/** What each member must hold on average past `FREE_MEMBERS`: `bgzip`'s blocks hold 64 KiB. */
+const MEMBER_BYTES: i64 = 4096;
+
+/** Whether a gzip member with deflated data could start at `i`. */
+function startsMember(b: u8[], i: usize): bool {
+  return b[i] == 0x1f && b[i + 1] == 0x8b && b[i + 2] == 8;
+}
+
+/**
+ * Throws when `archive` has too many members for what they hold, before anything is decompressed.
+ * Every member starts with the same three bytes, so the places they occur are at least its
+ * members, and the four bytes before each are the size the member before it declares (which the
+ * decoder checks when it gets there, so a false one stops it). In other compressed data the three
+ * bytes occur about once in 16 MiB.
+ */
+export function checkMembers(archive: u8[]): void throws ExtractError {
+  const n = archive.length;
+  let members: i64 = 0;
+  let declared: i64 = 0;
+  for (let i: usize = 0; i + 2 < n; i++) {
+    if (!startsMember(archive, i)) {
+      continue;
+    }
+    members++;
+    if (i >= 4) {
+      declared += sizeAt(archive, i - 4);
+    }
+    if (members > FREE_MEMBERS && members * MEMBER_BYTES > declared + MEMBER_BYTES) {
+      throw new ExtractError(
+        `it is not a valid .tar.gz: more than ${FREE_MEMBERS} gzip members, holding less than ` +
+          `${MEMBER_BYTES} bytes each`,
+      );
+    }
+  }
+}
+
+function sizeAt(b: u8[], i: usize): i64 {
+  return (
+    (b[i] as i64) | ((b[i + 1] as i64) << 8) | ((b[i + 2] as i64) << 16) | ((b[i + 3] as i64) << 24)
+  );
+}

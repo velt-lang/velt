@@ -1,0 +1,201 @@
+// A registry's side of signing in, and a user with a terminal and a browser.
+
+import { utf8Encode } from "velt/encoding";
+import { listen, TcpListener, TcpStream } from "velt/net";
+import { HttpResponse, request } from "../../src/http/request";
+import { queryValue } from "../../src/login/callback_listener";
+import { challengeOf } from "../../src/login/pkce";
+import { SignInUi } from "../../src/login/sign_in";
+
+type Fields = { code?: string; verifier?: string; device_code?: string };
+
+export const DEVICE_CODE: string = "d".repeat(64);
+
+/** A registry whose sign-in page signs the user in at once. */
+export class SignInRegistry {
+  readonly url: string;
+  /** Code → the challenge it was issued for. */
+  codes: Map<string, string> = new Map();
+  /** What the next polls answer (`token` is success); `expired_token` when there are no more. */
+  polls: string[] = [];
+  polled: i64 = 0;
+  /** The `error` word the page sends the browser back with, "" for a code. */
+  refuse: string = "";
+  /** Issues codes for another challenge, so the exchange fails. */
+  wrongChallenge: bool = false;
+  /** The token it answers with. */
+  token: string = "velt_s3cret";
+  user: string = "someone";
+  /** `interval` and `expires_in` of a device sign-in, as JSON numbers. */
+  interval: string = "5";
+  expiresIn: string = "600";
+  /** Replaces the page `GET /api/v1/login` names; null for a registry without one. */
+  page: string | null;
+  /** The status the listener gave a second visit to the callback during the exchange. */
+  replayed: number = 0;
+  #callback: string = "";
+  #listener: TcpListener;
+
+  private constructor(listener: TcpListener) {
+    this.#listener = listener;
+    this.url = `http://127.0.0.1:${listener.port}`;
+    this.page = `${this.url}/login/cli`;
+  }
+
+  static async start(): Promise<SignInRegistry> {
+    const registry = new SignInRegistry(await listen("127.0.0.1:0"));
+    registry.#run().catch((e) => {});
+    return registry;
+  }
+
+  close(): void {
+    this.#listener.close();
+  }
+
+  async #run(): Promise<void, Error> {
+    while (true) {
+      const conn = await this.#listener.accept();
+      this.#serve(conn).catch((e) => {}).finally(() => {
+        conn.close();
+      });
+    }
+  }
+
+  async #serve(conn: TcpStream): Promise<void, Error> {
+    let text = "";
+    while (!text.includes("\r\n\r\n")) {
+      const piece = await conn.readString();
+      if (piece == "") {
+        return;
+      }
+      text += piece;
+    }
+    const declared = /content-length: (\d+)/i.exec(text)?.[1] ?? "0";
+    let body = text.slice(text.indexOf("\r\n\r\n") + 4);
+    while (body.length < Number(declared)) {
+      body += await conn.readString();
+    }
+    const [method, target] = text.split(" ");
+    const [path, query] = [...target.split("?"), ""];
+    const fields: Fields = body == "" ? {} : JSON.parse<Fields>(body);
+    const [status, answer, location] = await this.#answer(`${method} ${path}`, query, fields);
+    await conn.write(
+      `HTTP/1.1 ${status} X\r\nLocation: ${location}\r\nContent-Length: ${utf8Encode(answer).length}\r\nConnection: close\r\n\r\n${answer}`,
+    );
+  }
+
+  #signedIn(): [number, string, string] {
+    const token = JSON.stringify(this.token);
+    return [
+      200,
+      `{"token": ${token}, "user": ${JSON.stringify(this.user)}, "expires": "2027-11-11"}`,
+      "",
+    ];
+  }
+
+  async #answer(
+    asked: string,
+    query: string,
+    fields: Fields,
+  ): Promise<[number, string, string], Error> {
+    const error = (word: string): [number, string, string] => [400, `{"error": "${word}"}`, ""];
+    switch (asked) {
+      case "GET /api/v1/login":
+        return this.page == null
+          ? [404, "not found", ""]
+          : [200, `{"browser": "${this.page ?? ""}", "device": true}`, ""];
+      case "GET /login/cli": {
+        const value = (name: string): string => queryValue(query, name) ?? "";
+        let outcome = `error=${this.refuse}&error_description=EVIL%1b[31m`;
+        if (this.refuse == "") {
+          this.codes.set("c1", this.wrongChallenge ? challengeOf("another") : value("challenge"));
+          outcome = "code=c1";
+        }
+        this.#callback = `http://127.0.0.1:${value("port")}/callback?${outcome}&state=${value("state")}`;
+        return [302, "", this.#callback];
+      }
+      case "POST /api/v1/login/token": {
+        if (this.#callback != "") {
+          // The tab still waits for its page: opening the callback again is ignored.
+          this.replayed = (await request("GET", this.#callback)).status;
+          this.#callback = "";
+        }
+        const code = fields.code ?? "";
+        const issued = this.codes.get(code) ?? "";
+        this.codes.delete(code);
+        return issued == challengeOf(fields.verifier ?? "")
+          ? this.#signedIn()
+          : error("invalid_grant");
+      }
+      case "POST /api/v1/login/device":
+        return [
+          200,
+          `{"device_code": "${DEVICE_CODE}", "user_code": "WDJB-MJHT", "verification_uri": "${this.url}/device", "verification_uri_complete": "${this.url}/device?code=WDJB-MJHT", "expires_in": ${this.expiresIn}, "interval": ${this.interval}}`,
+          "",
+        ];
+      case "POST /api/v1/login/device/token": {
+        if (fields.device_code != DEVICE_CODE) {
+          return error("unknown_code");
+        }
+        this.polled++;
+        const word = this.polls.shift() ?? "expired_token";
+        return word == "token" ? this.#signedIn() : error(word);
+      }
+      default:
+        return [404, "not found", ""];
+    }
+  }
+}
+
+/** Notes what the terminal shows and how long it waits, and follows the page back as a browser. */
+export class User implements SignInUi {
+  said: string[] = [];
+  opened: string[] = [];
+  waited: i64[] = [];
+  /** The listener's answers to requests that aren't the callback. */
+  strays: number[] = [];
+  /** The callback's tab, which waits for its page. */
+  tab: Promise<HttpResponse, Error> | null = null;
+  readonly hasBrowser: bool;
+
+  constructor(hasBrowser: bool) {
+    this.hasBrowser = hasBrowser;
+  }
+
+  openUrl(url: string): bool {
+    this.opened.push(url);
+    if (this.hasBrowser) {
+      this.tab = this.#visit(url);
+    }
+    return this.hasBrowser;
+  }
+
+  say(line: string): void {
+    this.said.push(line);
+  }
+
+  async wait(seconds: i64): Promise<void> {
+    this.waited.push(seconds);
+  }
+
+  async #visit(url: string): Promise<HttpResponse, Error> {
+    const back = (await request("GET", url)).header("location") ?? "";
+    const listener = back.slice(0, back.indexOf("/callback"));
+    for (const stray of [
+      `${listener}/`,
+      back.replace("state=", "x="),
+      back.replace("state=", "state=0"),
+      back.replace("/callback", "/callback/"),
+    ]) {
+      this.strays.push((await request("GET", stray)).status);
+    }
+    this.strays.push((await request("POST", back)).status);
+    return await request("GET", back);
+  }
+
+  /** The text of the page the callback's tab ended with. */
+  async page(): Promise<string, Error> {
+    const tab = this.tab;
+    return tab == null ? "" : (await tab).text();
+  }
+}

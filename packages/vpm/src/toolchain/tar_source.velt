@@ -1,0 +1,112 @@
+// vpm (internal): a toolchain's decompressed tar archive, read piece by piece: a toolchain unpacks to
+// hundreds of megabytes, so a file goes to the disk as it is decompressed and is never held whole.
+
+import { InflateDecoder } from "velt/compress";
+import { ExtractError } from "../extract/extract_error";
+import { XzDecoder } from "./xz/xz_decoder";
+
+/** The next decompressed bytes; none at the end of the data. */
+export type NextBytes = () => u8[] throws ExtractError;
+
+const BLOCK: i64 = 512;
+/** The most a pax header or a GNU long name may be. */
+const MAX_META: i64 = 1_048_576;
+/** The most taken from gzip data at once. */
+const PIECE: i64 = 262_144;
+
+/** Decompresses the gzip data `archive`. */
+export function gunzipped(archive: u8[]): NextBytes {
+  const gz = new InflateDecoder("gzip");
+  gz.feed(archive);
+  gz.finish();
+  return (): u8[] => {
+    try {
+      return gz.read(PIECE);
+    } catch (e) {
+      throw new ExtractError((e as Error).message);
+    }
+  };
+}
+
+/** Decompresses the `.xz` data `archive`. */
+export function unxzed(archive: u8[]): NextBytes throws ExtractError {
+  let xz: XzDecoder;
+  try {
+    xz = new XzDecoder(archive);
+  } catch (e) {
+    throw new ExtractError(`not an xz archive: ${e.message}`);
+  }
+  return (): u8[] => {
+    try {
+      return xz.next() ?? [];
+    } catch (e) {
+      throw new ExtractError(`not an xz archive: ${e.message}`);
+    }
+  };
+}
+
+/** The blocks of a tar archive, and the data of its entries. */
+export class TarSource {
+  #next: NextBytes;
+  #piece: u8[] = [];
+  /** The bytes of `#piece` handed out. */
+  #at: i64 = 0;
+
+  constructor(next: NextBytes) {
+    this.#next = next;
+  }
+
+  /** The next block, or null at the end of the data. */
+  block(): u8[] | null throws ExtractError {
+    const out: u8[] = [];
+    this.copy(BLOCK, (part: u8[]): void => {
+      out.push(...part);
+    });
+    if (out.length != 0 && (out.length as i64) != BLOCK) {
+      throw new ExtractError("the tar archive ends inside a block");
+    }
+    return out.length == 0 ? null : out;
+  }
+
+  /** The `size` bytes of a header that describes another entry; their padding is read too. */
+  meta(size: i64): u8[] throws ExtractError {
+    if (size > MAX_META) {
+      throw new ExtractError(`an entry of ${size} bytes, more than allowed`);
+    }
+    const out: u8[] = [];
+    this.data(size, (part: u8[]): void => {
+      out.push(...part);
+    });
+    return out;
+  }
+
+  /** Gives an entry's `size` bytes to `write` in pieces; their padding is read too. */
+  data<E>(size: i64, write: (part: u8[]) => void throws E): void throws E | ExtractError {
+    const padding = (BLOCK - (size % BLOCK)) % BLOCK;
+    const got = this.copy(size, write) + this.copy(padding, (part: u8[]): void => {});
+    if (got != size + padding) {
+      throw new ExtractError("the tar archive ends inside an entry");
+    }
+  }
+
+  /** Gives the next `n` bytes to `write` in pieces; how many there were (fewer at the end). */
+  private copy<E>(n: i64, write: (part: u8[]) => void throws E): i64 throws E | ExtractError {
+    let done: i64 = 0;
+    while (done < n) {
+      const left = (this.#piece.length as i64) - this.#at;
+      if (left == 0) {
+        this.#piece = this.#next();
+        this.#at = 0;
+        if (this.#piece.length == 0) {
+          return done;
+        }
+        continue;
+      }
+      const k = left < n - done ? left : n - done;
+      write(this.#piece.slice(this.#at, this.#at + k));
+      this.#at += k;
+      done += k;
+    }
+    return done;
+  }
+}
