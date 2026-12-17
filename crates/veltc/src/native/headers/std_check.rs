@@ -180,6 +180,9 @@ const CHECKED: &[&str] = &[
     "lang/hooks/thread_end_darwin.velt",
     "lang/hooks/thread_end_linux.velt",
     "lang/hooks/thread_end_win32.velt",
+    "lang/hooks/thread_name_darwin.velt",
+    "lang/hooks/thread_name_linux.velt",
+    "lang/hooks/thread_name_win32.velt",
     "lang/hooks/thread_posix.velt",
     "lang/hooks/thread_win32.velt",
     "lang/hooks/ulock_darwin.velt",
@@ -312,6 +315,18 @@ const DIFFERS_PER_LIBC: &[(&str, &str, &str)] = &[
     ),
     (
         "pthread_getattr_np",
+        "-musl",
+        "takes the `pthread_t` `pthread_self` gave, as there",
+    ),
+    // std/lang/hooks/thread_name_linux.velt names and reads the calling thread, given by
+    // `pthread_self` as above.
+    (
+        "pthread_setname_np",
+        "-musl",
+        "takes the `pthread_t` `pthread_self` gave, as there",
+    ),
+    (
+        "pthread_getname_np",
         "-musl",
         "takes the `pthread_t` `pthread_self` gave, as there",
     ),
