@@ -1,4 +1,4 @@
-//! The facts view_unswitch.rs reads from the whole function before versioning its loops, each
+//! The facts view_unswitch/mod.rs reads from the whole function before versioning its loops, each
 //! in one pass over the function's statements: the blocks using each view test, and the
 //! locals whose address is taken with the locals holding it.
 //!
@@ -9,7 +9,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::FnLower;
+use super::super::FnLower;
 use crate::vir::{self, BlockId, Local, Operand, Proj, Rvalue, Terminator};
 
 /// A function's blocks while it is lowered.

@@ -1,4 +1,4 @@
-//! Headers a loop's copy knows to be plain (view_unswitch.rs).
+//! Headers a loop's copy knows to be plain (view_unswitch/mod.rs).
 //!
 //! A test in the copy that finds a view goes on in the original, so past it (on its false
 //! side) the header it read is a plain array's. So is a header whose length is not 0 (a view's
@@ -21,14 +21,14 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::DefId;
 
-use super::view_unswitch::Tests;
-use super::FnLower;
+use super::super::FnLower;
+use super::Tests;
 use crate::vir::{self, BinOp, BlockId, Const, Local, Operand, Place, Proj, Rvalue, Terminator};
 use crate::vir::{Ty, UnOp};
 
 /// The prelude's conversion of a number index (velt_sema `numbers.rs`), which reads nothing but
 /// its number.
-pub(super) const FLOAT_INDEX: &str = velt_common::std_hook!(float_index);
+pub(in crate::lower) const FLOAT_INDEX: &str = velt_common::std_hook!(float_index);
 
 /// A value as computed from the values the locals in it hold at the point.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +94,7 @@ thread_local! {
 }
 
 /// The terms kept since the last call (and start counting again).
-pub(super) fn take_terms() -> usize {
+pub(in crate::lower) fn take_terms() -> usize {
     TERMS.with(|t| t.replace(0))
 }
 
@@ -349,7 +349,7 @@ impl FnLower<'_, '_> {
                     edges.push((*next, k.clone()));
                 }
                 Some(t) => {
-                    let ss = super::cfg::successors(t);
+                    let ss = super::super::cfg::successors(t);
                     edges.extend(ss.into_iter().map(|s| (s, k.clone())));
                 }
                 None => {}
