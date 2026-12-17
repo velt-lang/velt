@@ -672,9 +672,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      # The packages' tests build packages/sqlite's C sources (crates/xtask/src/zig.rs).
+      # Every suite: the packages' tests build packages/sqlite's C sources (crates/xtask/src/zig.rs),
+      # and the other suites' programs compile with the pinned zig's clang where no system clang
+      # of its LLVM version is (Windows). Without it the goldens' first round downloaded zig from
+      # inside a program's run, and the programs holding the download were killed at the harness's
+      # 120 s (#4552, #4553).
       - uses: ./.github/actions/zig
-        if: matrix.suite == 'packages'
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       - name: build the tests

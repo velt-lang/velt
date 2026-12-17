@@ -156,6 +156,31 @@ mod tests {
         }
     }
 
+    /// The nightly's `flake` job gets the pinned zig for every suite, not only the packages': on
+    /// Windows its goldens' first round otherwise downloaded zig from inside a program's run, and
+    /// the programs holding the download were killed at the harness's 120 s (#4552, #4553).
+    #[test]
+    fn the_flake_job_has_the_pinned_zig_for_every_suite() {
+        let text = std::fs::read_to_string(root().join(".github/workflows/nightly.yml"))
+            .expect("nightly.yml")
+            .replace("\r\n", "\n");
+        let job = text.split("\n  flake:\n").nth(1).expect("the flake job");
+        let job = job.split("\n  flake-report:").next().unwrap_or(job);
+        let lines: Vec<&str> = job.lines().collect();
+        let at = (lines.iter())
+            .position(|l| l.trim() == "- uses: ./.github/actions/zig")
+            .expect("the flake job uses the zig action");
+        let indent = lines[at].len() - lines[at].trim_start().len();
+        let step = lines[at + 1..]
+            .iter()
+            .take_while(|l| l.trim().is_empty() || l.len() - l.trim_start().len() > indent);
+        let gated: Vec<&&str> = step.filter(|l| l.trim_start().starts_with("if:")).collect();
+        assert!(
+            gated.is_empty(),
+            "the flake job's zig step runs for some suites only: {gated:?}"
+        );
+    }
+
     /// packages/gui's X11 sources don't build for Windows or macOS: the step leaves it out there.
     #[test]
     fn the_goldens_build_linux_only_bundles_on_linux_only() {
