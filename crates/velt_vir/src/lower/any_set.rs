@@ -17,7 +17,8 @@
 //! its error is boxed into `*v` (any_threw.rs), which the write site routes as a call's, or
 //! `ST_FROZEN`: the field is one of a frozen object's (a freezable type's mark, frozen_mark.rs),
 //! left as it was, and the write site throws Node's `TypeError` (`frozen_key_fault`, a runtime
-//! fault a `catch` of that function takes). A getter without a setter stops in the slot itself with Node's `TypeError`.
+//! fault a `catch` of that function takes), and so for `ST_FN_READ_ONLY`, `ST_FN_GETTER_ONLY` and
+//! `ST_FN_REDEFINE`: a function's property `Object.defineProperty` made refused the write. A getter without a setter stops in the slot itself with Node's `TypeError`.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`
 //! ones, nor optional fields that keep a present `null` apart), setters, keys of a
@@ -42,6 +43,13 @@ pub(super) const ST_MISSING: i128 = 3;
 /// The field is one of a frozen object's (`Object.freeze`, #2623, frozen_mark.rs): not written;
 /// the write site throws Node's `TypeError`.
 pub(super) const ST_FROZEN: i128 = 5;
+/// A function's property that is not writable (`Object.defineProperty`, any_fn_props.rs): not
+/// written; the write site throws Node's `TypeError`.
+pub(super) const ST_FN_READ_ONLY: i128 = 6;
+/// A function's accessor, which has a getter only: as `ST_FN_READ_ONLY`.
+pub(super) const ST_FN_GETTER_ONLY: i128 = 7;
+/// A definition of a function's property that is not configurable and may not change so.
+pub(super) const ST_FN_REDEFINE: i128 = 8;
 
 impl FnLower<'_, '_> {
     /// The body of write glue `g` (module docs) for `ty`.
