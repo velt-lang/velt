@@ -28,19 +28,10 @@ tests/golden/std/regex_species_copy.velt                           #2943 units=1
 tests/golden/std/regexp_print.velt                                 #2943 units=1
 tests/golden/std/species_copy_classes.velt                         #2943 units=1
 tests/golden/std/species_copy_fallback.velt                        #2943 units=1
-# Fail only by units in one context (#5128): a whole-program analysis there counts what std's
-# bodies do that the program never reaches. One line per analysis:
-# a closure that may be made an `any` (std/lang/record/reflect.velt `ArrayMethod`'s `#self`) must
-# stay on its task:
-tests/golden/lang/async_closure_generic_subclass.velt              #5128 units=1
-# the function passed to `with` may use module state (it calls a function value):
-tests/golden/lang/channel_mutex_result_subclass_as_base.velt       #5128 units=1
-# std/prelude/json/this_walk.velt's walks throw `Error` their `throws` clauses don't allow:
+# Fail only by units in one context (#5128): std's bodies are checked before the program's, and
+# what the program's code then adds reaches them differently than in a whole-program check:
+# std/prelude/json/this_walk.velt's walks were checked before the program's `Map.get` override
+# that throws `Error` (the app's stage of `VELT_UNITS=2` checks such std callers again):
 tests/golden/lang/map_override_get_throws.velt                     #5128 units=1
-# a getter read through an object view panics naming the wrong class (`Inner`):
+# `Proxy` counts as loaded (all of std is), so the program's casts are asked as views:
 tests/golden/lang/object_view_refused_getter.velt                  #5128 units=1
-# an `any` may be a `Weak`, so std/task/signal.velt's `Mutex<SignalObj>` is refused:
-tests/golden/std/json_stringify_view_subclass.velt                 #5128 units=1
-# a closure stored in an `IteratorHelper` is taken to run on other threads:
-tests/golden/std/record_getter_http_client.velt                    #5128 units=1
-tests/golden/std/record_getter_http_client_no_watch.velt           #5128 units=1

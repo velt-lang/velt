@@ -112,7 +112,7 @@ unit_fields! {
     skip: [
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
-        loads_added, unit_base, unit_glue, units_stage,
+        loads_added, unit_base, both_std_end, program_walk, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         never_call_memo,
         missing_hooks,
