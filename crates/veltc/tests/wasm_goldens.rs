@@ -70,6 +70,9 @@ const UNSUPPORTED: &[&str] = &[
     // Stops with a `RangeError` near the end of the stack, whose bounds WebAssembly doesn't give
     // (std/lang/hooks/stack.velt): the conversion overflows the stack there and traps (#2422).
     "any_deep_convert",
+    // Catches the conversions' panics with `catchPanic`, and WebAssembly has no unwinding: the
+    // first one ends the program (#2422).
+    "any_convert_caught",
 ];
 
 fn programs(root: &Path, dirs: &[&str], skip: &[&str], only: Option<&[&str]>) -> Vec<PathBuf> {
