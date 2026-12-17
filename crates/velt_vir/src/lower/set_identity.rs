@@ -16,7 +16,7 @@ impl FnLower<'_, '_> {
     /// error when `ty` is a type parameter's and this instantiation makes it a set.
     pub(super) fn check_set_identity(&mut self, ty: TyId, span: Span) {
         let at = self.sub(ty);
-        if at == ty || !self.is_overload_set(at) {
+        if at == ty || !self.holds_set(at, 2) {
             return;
         }
         let shown = self.any_target_name(at);
@@ -31,6 +31,23 @@ impl FnLower<'_, '_> {
         if !seen && !same_error(&self.cx.instance_errors, &d) {
             self.cx.instance_errors.push(d);
         }
+    }
+
+    /// Does a value of `t` compare as a set when compared by identity: `t` is one, or an option
+    /// or a union with one among its payloads or members (`T | null`, `T | string` at a set), as
+    /// sema's `holds_set` asks of a written type. `depth`: options and unions looked through.
+    fn holds_set(&mut self, t: TyId, depth: u32) -> bool {
+        if self.is_overload_set(t) {
+            return true;
+        }
+        if depth == 0 {
+            return false;
+        }
+        if let TyKind::Option(p, _) = self.cx.kind(t) {
+            return self.holds_set(p, depth - 1);
+        }
+        let members = self.union_members(t);
+        members.into_iter().any(|m| self.holds_set(m, depth - 1))
     }
 
     /// Is `t` an overload set's object type: anonymous, with fields `#0`, `#1`, …?
