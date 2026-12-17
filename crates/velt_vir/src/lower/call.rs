@@ -252,6 +252,10 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.std_builder_call(&x.symbol.clone(), args) {
             return v;
         }
+        // Whether this build's frames have cleanup pads: known now (`eh::PADS`).
+        if x.symbol == crate::eh::PADS && x.c.is_none() && args.is_empty() {
+            return Operand::Const(vir::Const::Bool(self.cx.backend_pads()), Ty::Bool);
+        }
         let foreign = x
             .params
             .iter()

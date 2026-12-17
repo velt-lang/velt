@@ -128,7 +128,7 @@ describe("catchVeltPanic", () => {
       owning(20, [1, 2, 3]);
     });
     expect(msg === null).toBe(false);
-    // Windows catches without cleanup pads: the unwound frames leak what they own.
+    // Without cleanup pads (Cranelift on Windows, #2979) the unwound frames leak what they own.
     expect(disposed).toBe(unwoundFramesDrop() ? 21 : 0);
   });
 

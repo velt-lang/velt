@@ -1,9 +1,9 @@
 // check: no leaks
 // check: also with VELT_THREADS=4
-// requires: unix
-// (A caught panic drops what the unwound frames held through their cleanup pads, which exist
-// where panics unwind as Itanium exceptions: Linux and macOS. On Windows the view the panicked
-// task held stays counted, so the buffer can't move to another thread after it: #2979.)
+// requires: unwinding
+// (A caught panic drops what the unwound frames held through their cleanup pads, which Windows'
+// debug builds don't have yet: there the view the panicked task held stays counted, so the buffer
+// can't move to another thread after it: #2979.)
 // A `PinnedBuffer`'s elements are used on one thread at a time (#2187 step 6): a view moved to a
 // task on another worker, while the buffer stays, stops when it is touched there (caught here
 // with `catchPanic`); once that view is gone, the buffer moved there alone is used as usual. With
