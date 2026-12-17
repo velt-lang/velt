@@ -109,8 +109,9 @@ impl FnCx<'_, '_> {
             return None;
         }
         // A function's own `prototype`: Node has one on a function declaration, not on an arrow
-        // function, and the value held doesn't tell them apart.
-        if function && matches!(&k.kind, ast::ExprKind::Lit(ast::Lit::Str(s)) if s == "prototype") {
+        // function, and the value held doesn't tell them apart. A key typed as `"prototype"`
+        // (a literal, a `const` holding one, or a union of literals with it) is refused too.
+        if function && self.may_be_prototype(k, kt) {
             self.cx.error(
                 Diagnostic::error(
                     "testing whether a function has its own `prototype` is not supported yet",
@@ -569,6 +570,27 @@ impl FnCx<'_, '_> {
             _ => return None,
         };
         Some(tag.to_string())
+    }
+
+    /// Can key `k` (of type `kt`) be `"prototype"`, as written or by its type: the literal, a
+    /// constant initialized with it (`const k = "prototype"`), or a type with it as a member (a
+    /// literal type, a union of literals, optional or not)?
+    fn may_be_prototype(&mut self, k: &ast::Expr, kt: TyId) -> bool {
+        if matches!(&k.kind, ast::ExprKind::Lit(ast::Lit::Str(s)) if s == "prototype")
+            || self
+                .literal_keys(k)
+                .is_some_and(|ks| ks.iter().any(|s| s == "prototype"))
+        {
+            return true;
+        }
+        let core = match *self.cx.ty.kind(kt) {
+            TyKind::Option(p, _) => p,
+            _ => kt,
+        };
+        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+        members.into_iter().any(
+            |m| matches!(self.cx.lit_value(m), Some(hir::LitValue::Str(s)) if s == "prototype"),
+        )
     }
 }
 

@@ -1,6 +1,6 @@
 // `Object.hasOwn(f, "prototype")` of a value of a function type (lang/has_own_function): Node
 // answers true for a function declaration and false for an arrow function, and the value held
-// doesn't tell them apart, so it is refused.
+// doesn't tell them apart, so it is refused, as is a key whose type has "prototype" in it.
 function named(): number {
   return 1;
 }
@@ -14,3 +14,15 @@ interface Tagged {
 const tagged = ((n: number) => n) as Tagged;
 tagged.tag = "t";
 console.log(Object.hasOwn(tagged, "prototype"));
+// A key that may be "prototype": a module `const` and a function's `const` holding it, and a
+// union of literals with it.
+const key = "prototype";
+console.log(Object.hasOwn(named, key));
+function inner(): boolean {
+  const k = "prototype";
+  return Object.hasOwn(named, k);
+}
+function asked(k: "name" | "prototype"): boolean {
+  return Object.hasOwn(arrow, k);
+}
+console.log(inner(), asked("name"));
