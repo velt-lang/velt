@@ -1,0 +1,47 @@
+// `Object.hasOwn` and `Object.prototype.hasOwnProperty.call` of a value of a function type: its
+// own properties are the ones written through `any`, and every function's `length` and `name`,
+// as in Node, also for a function with properties and a method read off an instance
+// (lang/errors/has_own_function_prototype refuses a function's `prototype`).
+interface Tagged {
+  (n: number): number;
+  tag: string;
+}
+
+function named(a: number, b: number): number {
+  return a + b;
+}
+
+function trace(label: string): string {
+  console.log("key", label);
+  return label;
+}
+
+function pick(f: () => number): () => number {
+  console.log("pick");
+  return f;
+}
+
+const f = (): number => 1;
+const g = f as any;
+g.tag = "t";
+console.log(Object.hasOwn(f, "tag"), Object.hasOwn(f, "nope"));
+console.log(Object.hasOwn(f, "length"), Object.hasOwn(f, "name"));
+console.log(Object.prototype.hasOwnProperty.call(f, "tag"));
+console.log(Object.hasOwn(named, "length"), Object.hasOwn(named, "tag"));
+const cb: (x: number) => number = (x) => x;
+console.log(Object.hasOwn(cb, "name"), Object.hasOwn(cb, "x"));
+const key: string = "tag";
+console.log(Object.hasOwn(f, key));
+console.log(Object.hasOwn(g, "length"), Object.hasOwn(g, "name"), Object.hasOwn(g, "tag"));
+console.log(Object.hasOwn(pick(f), trace("tag")));
+const t = ((n: number) => n * 2) as Tagged;
+t.tag = "x";
+console.log(Object.hasOwn(t, "tag"), Object.hasOwn(t, "other"), t(2));
+console.log(Object.hasOwn(t, "length"), Object.hasOwn(t, "name"));
+class Counter {
+  count(): number {
+    return 1;
+  }
+}
+const method = new Counter().count;
+console.log(Object.hasOwn(method, "name"), Object.hasOwn(method, "count"));

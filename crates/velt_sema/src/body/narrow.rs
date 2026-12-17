@@ -669,9 +669,17 @@ pub(crate) fn typeof_compare<'e>(
     }
 }
 
-/// A literal operand (`5`, `-2.5`, `"a"`, `true`) as a pattern literal.
+/// A literal operand (`5`, `-2.5`, `"a"`, `` `a` ``, `true`) as a pattern literal: a template
+/// without substitutions is its string, as TypeScript types it.
 pub(crate) fn literal_of(e: &ast::Expr) -> Option<ast::SignedLit> {
     match &e.kind {
+        ast::ExprKind::Template { quasis, exprs } if exprs.is_empty() => match quasis.as_slice() {
+            [s] => Some(ast::SignedLit {
+                lit: ast::Lit::Str(s.clone()),
+                negative: false,
+            }),
+            _ => None,
+        },
         ast::ExprKind::Lit(l @ (ast::Lit::Int { .. } | ast::Lit::Float { .. })) => {
             Some(ast::SignedLit {
                 lit: l.clone(),
