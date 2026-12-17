@@ -626,8 +626,9 @@ jobs:
   # stage (callgrind, so load doesn't matter; clang and the linker through cachegrind wrappers,
   # `--children`), with the functions and statements lowered, the IR lines and the peak memory
   # (the median of three runs). Check and debug run at 10k and 100k lines, release in full at 10k
-  # and its LLVM IR lines at 100k. Between the sizes nothing may grow faster than 2.1x per
-  # doubling of the lines, and everything stays within bench/compile/scale/budgets.tsv
+  # and its LLVM IR lines at 100k, each as an installed toolchain with the shipped generator host;
+  # the host's own build (mode `host`, #5161) at 10k. Between the sizes nothing may grow faster
+  # than 2.1x per doubling of the lines, and everything stays within bench/compile/scale/budgets.tsv
   # (instructions per line +3%, peak memory +10%, counts of the code +1%), which is written from
   # this job's `yardstick` artifact. A failure on main opens (or comments on) the issue "nightly
   # build-speed yardstick failed", or "nightly build-speed yardstick failed to run" when nothing was
