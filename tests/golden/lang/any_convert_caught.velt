@@ -1,0 +1,64 @@
+// check: no leaks
+// A conversion from `any` to an object type that panics deep down, caught (#2422's review, #5093):
+// a member that is not the type's (a `TypeError` three levels down, and 3,000 levels down), and a
+// value that holds itself with such a member. The conversion keeps a memo of the objects it built
+// and builds each before its members; a caught panic gives back the memo and the objects it left
+// unbuilt, and each level drops what it held (the value it took, the members converted so far, and
+// a number's conversion the value it refused), so a program that catches it, as a server's
+// handler does, keeps nothing of it. So does one to a class nothing converts the value to.
+import { catchPanic } from "velt/task";
+
+type N = { v: number; next: N | null };
+
+class C {
+  v: number = 1;
+}
+
+function toClass(x: any): number {
+  const c: C = x;
+  return c.v;
+}
+
+function convert(x: any): number {
+  const t: N = x;
+  return t.v;
+}
+
+async function main(): Promise<void> {
+  const bad: any = { v: 1, next: { v: 2, next: { v: "three", next: null } } };
+  try {
+    await catchPanic(async () => convert(bad));
+  } catch (e) {
+    console.log("caught");
+  }
+  const loop: any = { v: 1, next: { v: "two", next: null } };
+  loop.next.next = loop;
+  try {
+    await catchPanic(async () => convert(loop));
+  } catch (e) {
+    console.log("caught");
+  }
+  loop.next.next = null;
+  let deep: any = { v: "x", next: null };
+  for (let i = 0; i < 3000; i++) {
+    deep = { v: i, next: deep };
+  }
+  try {
+    await catchPanic(async () => convert(deep));
+  } catch (e) {
+    console.log("caught");
+  }
+  // Nothing converts these to a class: the value the conversion took goes before the TypeError.
+  const refused: any[] = [{ v: 1 }, "str", 5, [1, 2]];
+  for (const r of refused) {
+    try {
+      await catchPanic(async () => toClass(r));
+    } catch (e) {
+      console.log("caught class");
+    }
+  }
+  const good: any = { v: 4, next: null };
+  console.log(convert(good));
+}
+
+main();

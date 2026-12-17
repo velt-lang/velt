@@ -787,10 +787,11 @@ struct FnLower<'c, 'h> {
     user_body: bool,
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
     uncaught_glue: frozen_mark::UncaughtVia,
-    /// How many objects are being built from a record's or object's members around this
-    /// conversion (`any_record_fill`, `any_object_fill`): a member is filled the same way up to
-    /// `any_record::FILL_DEPTH` deep, so a type that contains itself ends.
+    /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
+    /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
+    any_memo: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
     /// The operands of the expressions being lowered that are known not to diverge, by the
