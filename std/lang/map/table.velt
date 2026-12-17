@@ -15,7 +15,7 @@ import {
 } from "velt/lang/intrinsics";
 import { bitAt, place, shiftIn } from "velt/lang/map/slots";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
-import { FIB, INITIAL_SLOTS, MAX_ENTRIES, POS_MASK } from "velt/lang/map/layout";
+import { FIB, INITIAL_SLOTS, MAX_ENTRIES, POS_MASK, SMALL } from "velt/lang/map/layout";
 
 /**
  * Backward-shift deletion: moves the rest of the probe cluster one slot left until an empty
@@ -129,6 +129,7 @@ export function mapCompact<K, V>(m: Map<K, V>) {
   mapSeqTail(m, w, next);
   m.renumbers++;
   m.dead = 0;
+  m.gone = 0;
   for (let s: usize = 0; s < m.slots.length; s++) {
     const word = m.slots[s];
     if (word != 0) {
@@ -142,6 +143,13 @@ export function mapCompact<K, V>(m: Map<K, V>) {
  * the entry (it is live), else 0.
  */
 export function mapMarkLive<K, V>(m: Map<K, V>, moved: u64[]) {
+  if (m.slots.length == 0) {
+    // A small map: its tombstones are the bits of `gone`.
+    for (let e: usize = 0; e < m.entryKeys.length; e++) {
+      moved.push(((m.gone >> (e as u64)) & 1) ^ 1);
+    }
+    return;
+  }
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     moved.push(0);
   }
@@ -159,13 +167,50 @@ export function mapDropEntries<K, V>(m: Map<K, V>) {
   arrayTruncate(m.entryValues, 0);
   m._size = 0;
   m.dead = 0;
+  m.gone = 0;
   mapSeqTail(m, 0, next);
   m.renumbers++;
 }
 
-/** Appends a new entry; `s` is `lookup`'s miss result for `key`. */
+/**
+ * Compacts a map whose tombstones outnumber its live entries (`Map.delete`). Compacting
+ * renumbers every slot, so an index that has become mostly empty is shrunk first: that keeps
+ * repeated compactions of a draining map proportional to its size.
+ */
+export function mapTidy<K, V>(m: Map<K, V>) {
+  let fit = INITIAL_SLOTS;
+  while (m._size * 8 > fit * 3) {
+    fit = fit * 2;
+  }
+  if (fit < m.slots.length) {
+    mapResize(m, fit);
+  } else {
+    mapCompact(m);
+  }
+}
+
+/**
+ * Appends a new entry; `p` and `s` are `lookup`'s hash and miss result for `key` (unused while
+ * the map is small: the header of velt/lang/map/layout).
+ */
 export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) {
   m.edits++;
+  if (m.slots.length == 0) {
+    if (m.entryKeys.length >= SMALL && m.dead > 0) {
+      mapCompact(m);
+    }
+    if (m.entryKeys.length < SMALL) {
+      // See `push` below for why the key is computed first.
+      const k = keyOf(key);
+      m.entryKeys.push(k);
+      m.entryValues.push(value);
+      m._size++;
+      return;
+    }
+    mapIndexAll(m);
+    p = hash(key) * FIB;
+    s = m.lookup(key, p);
+  }
   if ((m._size + 1) * 4 > m.slots.length * 3) {
     mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
     s = m.lookup(key, p);
@@ -182,6 +227,35 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
   m.entryValues.push(value);
   shiftIn(m.slots, (-s - 1) as usize, word);
   m._size++;
+}
+
+/**
+ * Builds the index of a small map that has no tombstones (its `SMALL` entries hashed and
+ * placed), with room for one more entry.
+ */
+function mapIndexAll<K, V>(m: Map<K, V>) {
+  let capacity = INITIAL_SLOTS;
+  while ((m._size + 1) * 4 > capacity * 3) {
+    capacity = capacity * 2;
+  }
+  const slots: u64[] = arrayWithCapacity(capacity);
+  for (let i: usize = 0; i < capacity; i++) {
+    slots.push(0);
+  }
+  let bits: u64 = 0;
+  let c = capacity;
+  while (c > 1) {
+    c = c >> 1;
+    bits++;
+  }
+  const shift = 64 - bits;
+  for (let e: usize = 0; e < m.entryKeys.length; e++) {
+    const p = hash(m.entryKeys[e]) * FIB;
+    place(slots, shift, (p & ~POS_MASK) | (e as u64 + 1));
+  }
+  m.slots = slots;
+  m.shift = shift;
+  m.gone = 0;
 }
 
 /**

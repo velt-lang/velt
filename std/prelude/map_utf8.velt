@@ -20,7 +20,7 @@ extend<V> Map<string, V> {
     if (!utf8Valid(key)) {
       return this.get(key.utf8Slice());
     }
-    const e = lookupUtf8(this, key, utf8KeyHash(key) * FIB);
+    const e = lookupUtf8(this, key);
     if (e < 0) {
       return undefined;
     }
@@ -32,13 +32,13 @@ extend<V> Map<string, V> {
     if (!utf8Valid(key)) {
       return this.has(key.utf8Slice());
     }
-    return lookupUtf8(this, key, utf8KeyHash(key) * FIB) >= 0;
+    return lookupUtf8(this, key) >= 0;
   }
 
   /** `set` of the key whose UTF-8 bytes are `key`: the string is made only for a new entry. */
   setUtf8(key: u8[], value: V) {
     if (utf8Valid(key)) {
-      const e = lookupUtf8(this, key, utf8KeyHash(key) * FIB);
+      const e = lookupUtf8(this, key);
       if (e >= 0) {
         this.entryValues[e as usize] = value;
         return;
@@ -49,11 +49,20 @@ extend<V> Map<string, V> {
 }
 
 // `Map.lookup` of valid UTF-8 bytes against the string keys of `m` (hashed alike:
-// `utf8KeyHash`): the entry position, or -1.
-function lookupUtf8<V>(m: Map<string, V>, key: u8[], p: u64): i64 {
+// `utf8KeyHash`): the entry position, or -1. A small map (no index, velt/lang/map/layout) is
+// scanned, skipping its tombstones.
+function lookupUtf8<V>(m: Map<string, V>, key: u8[]): i64 {
   if (m.slots.length == 0) {
+    for (let e: usize = 0; e < m.entryKeys.length; e++) {
+      if (
+        (m.dead == 0 || ((m.gone >> (e as u64)) & 1) == 0) && utf8KeyEquals(m.entryKeys[e], key)
+      ) {
+        return e as i64;
+      }
+    }
     return -1;
   }
+  const p = utf8KeyHash(key) * FIB;
   const mask = m.slots.length - 1;
   let s = (p >> m.shift) as usize;
   let dist: usize = 0;

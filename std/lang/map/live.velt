@@ -20,6 +20,15 @@ export function mapLiveBits<K, V>(m: Map<K, V>): u64[] {
   for (let i: usize = 0; i < words; i++) {
     bits.push(0);
   }
+  if (m.slots.length == 0) {
+    // A small map (at most 64 entries, one word): the live ones are those `gone` doesn't mark.
+    if (words > 0) {
+      const all =
+        m.entryKeys.length == 64 ? ~(0 as u64) : ((1 as u64) << (m.entryKeys.length as u64)) - 1;
+      bits[0] = all & ~m.gone;
+    }
+    return bits;
+  }
   for (let s: usize = 0; s < m.slots.length; s++) {
     const w = m.slots[s];
     if (w != 0) {
@@ -110,6 +119,9 @@ export function mapLiveDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bo
 export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
   if (m.dead == 0) {
     return true;
+  }
+  if (m.slots.length == 0) {
+    return ((m.gone >> (e as u64)) & 1) == 0;
   }
   const mask = m.slots.length - 1;
   const want = e as u64 + 1;
