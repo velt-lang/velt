@@ -1,5 +1,5 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // A `catchPanic` inside another one's body, as http-server runs every handler in one (#3223):
 // the inner body typed, held as `Promise<any>`, or a returned spawn handle, and the outer body
 // typed or held as `Promise<any>`. The inner panic is caught by the inner `catchPanic`; the

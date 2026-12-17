@@ -43,7 +43,10 @@ export function abortProcess(): never {
   endProcess(134);
 }
 
-/** Whether the frames a caught panic unwinds drop what they own: not on Windows, whose calls have no cleanup pads yet. */
+/**
+ * Whether the frames a caught panic unwinds drop what they own: not everywhere on Windows, whose
+ * debug builds' calls have no cleanup pads yet (Cranelift, #2979; release builds have them).
+ */
 export function unwoundFramesDrop(): bool {
   return false;
 }

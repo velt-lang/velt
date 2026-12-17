@@ -32,7 +32,9 @@
 //! - A golden whose first lines contain `// requires: symlinks` is skipped where this process
 //!   cannot create symbolic links (Windows without Developer Mode or administrator rights);
 //!   `// requires: unix` is skipped on Windows (POSIX C functions, `velt/fs`'s fd API), and
-//!   `// requires: windows` everywhere else (Windows-only functions).
+//!   `// requires: windows` everywhere else (Windows-only functions). `// requires: unwinding`
+//!   runs only in the modes whose backend gives the frames a caught panic unwinds cleanup pads
+//!   (`pads_in_mode`): not the debug build on Windows (Cranelift), #2979.
 //! - A golden whose first lines contain `// check: no leaks` must free every block it allocates
 //!   and every heap string buffer (`VELT_RC_STATS=1` with the debug runtime: of the report's
 //!   `blocks=A/F alloc=S free=T`, A + S equal to F + T; the pairs don't balance alone, since std
@@ -442,6 +444,7 @@ fn check_runs(
         };
         let runs: Vec<(Option<&str>, Option<EnvVar>)> = modes()
             .into_iter()
+            .filter(|&m| pads_in_mode(f, m))
             .flat_map(|m| {
                 std::iter::once((m, with_only(None)))
                     .chain(also.clone().map(|kv| (m, with_only(Some(kv)))))
@@ -695,6 +698,19 @@ fn program_env(env: Option<&EnvVar>, budgeted: bool, debug: bool, counted: bool)
         vars.push(("VELT_RC_STATS".into(), "1".into()));
     }
     vars
+}
+
+/// Whether `mode` (`None`: debug) runs `file`: one marked `// requires: unwinding` needs the
+/// cleanup pads of unwound frames, which Windows' debug builds (Cranelift) don't have yet
+/// (#2979); LLVM's have them everywhere.
+fn pads_in_mode(file: &Path, mode: Option<&str>) -> bool {
+    if mode.is_some() || !cfg!(windows) {
+        return true;
+    }
+    let src = std::fs::read_to_string(file).unwrap_or_default();
+    !(src.lines().take(10))
+        .filter_map(|l| l.trim().strip_prefix("// requires:"))
+        .any(|names| names.split_whitespace().any(|n| n == "unwinding"))
 }
 
 /// The build modes to check:`VELT_GOLDEN_MODES=debug` or `release` (the fast gate checks debug

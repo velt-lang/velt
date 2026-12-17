@@ -97,8 +97,9 @@ pub const SEH_CODE: u32 = 0xE056_4C54;
 pub enum Catching {
     Itanium,
     /// Windows x64: `RaiseException` and a `velt_eh_try` whose frame names
-    /// `__C_specific_handler` with a filter for [`SEH_CODE`]. Only `velt_eh_try` catches: calls
-    /// get no cleanup pads, so the frames a panic unwinds leak what they own.
+    /// `__C_specific_handler` with a filter for [`SEH_CODE`]. Calls get cleanup pads, which LLVM
+    /// emits as `cleanuppad` funclets; Cranelift treats their edges as absent (#2979), so there
+    /// the frames a panic unwinds leak what they own.
     Seh,
     /// No unwinding (WebAssembly), or not built yet (Windows on arm64).
     None,
