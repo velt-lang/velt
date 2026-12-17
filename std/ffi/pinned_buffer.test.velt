@@ -112,7 +112,9 @@ describe("velt/ffi PinnedBuffer", () => {
       }
       let stopped = "";
       try {
-        // The getter stops before it makes a view.
+        // The closure takes the buffer, not `v`: a closure sharing `v` would keep it, and the
+        // `dispose()` below with it, until the closure is freed (#4920), which on Windows a
+        // caught panic never does (#2979). The getter stops before it makes a view.
         await catchPanic(async () => buf.view[0]);
       } catch (e) {
         stopped = e.message;
