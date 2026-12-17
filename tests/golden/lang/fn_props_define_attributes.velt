@@ -1,0 +1,76 @@
+// Attributes of properties `Object.defineProperty` gives a function value, as Node keeps them:
+// defaults, writes refused, definitions again, a property becoming an accessor, `Object.keys`
+// and `for in`.
+function declared(): number {
+  return 1;
+}
+function make(): () => number {
+  let n = 0;
+  return () => ++n;
+}
+function tryIt(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "ok");
+  } catch (e) {
+    console.log(what, "threw", e instanceof TypeError);
+  }
+}
+const f = make();
+// Data properties: attributes default to false when defined.
+Object.defineProperty(f, "ro", { value: 1 });
+Object.defineProperty(f, "rw", { value: 2, writable: true, enumerable: true });
+(f as any).plain = 3;
+console.log(Object.keys(f));
+try {
+  (f as any).ro = 10;
+  console.log("write ro", "ok");
+} catch (e) {
+  console.log("write ro", "threw", e instanceof TypeError);
+}
+console.log((f as any).ro);
+try {
+  (f as any).rw = 20;
+  console.log("write rw", "ok");
+} catch (e) {
+  console.log("write rw", "threw", e instanceof TypeError);
+}
+console.log((f as any).rw);
+// Defined again: same value is fine, another value throws for a non-writable one.
+Object.defineProperty(f, "ro", { value: 1 });
+console.log("redefined same");
+// A writable non-configurable property may take another value and become read-only.
+Object.defineProperty(f, "rw", { value: 21, writable: false });
+console.log((f as any).rw, Object.keys(f));
+// A plain property is configurable: it becomes an accessor.
+let calls = 0;
+Object.defineProperty(f, "plain", {
+  get: () => {
+    calls++;
+    return calls * 100;
+  },
+  enumerable: false,
+});
+console.log((f as any).plain, (f as any).plain, Object.keys(f));
+try {
+  (f as any).plain = 1;
+  console.log("write getter", "ok");
+} catch (e) {
+  console.log("write getter", "threw", e instanceof TypeError);
+}
+console.log("plain" in (f as object), "nope" in (f as object));
+// defineProperties on a declared function and reads through a cast.
+Object.defineProperties(declared, {
+  tag: { value: "t", enumerable: true },
+  live: { get: () => calls },
+});
+console.log((declared as { tag?: string; live?: number }).tag, (declared as { live?: number }).live);
+const keys: string[] = [];
+for (const k in declared) keys.push(k);
+console.log(keys, declared());
+// The function's own calls still work.
+console.log(f(), f());
+// defineProperties on an object held as `object`.
+const o: object = { a: 1 };
+Object.defineProperties(o, { hidden: { value: 5, writable: true } });
+console.log((o as { hidden?: number }).hidden, Object.keys(o));

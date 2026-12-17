@@ -1,0 +1,21 @@
+// Reads of a property added to a function value, as sigx's caches do (factory.ts:41,
+// app.ts:165-166, injectable.ts:401): through `unknown`, a cast to `{ k?: T }`, and `in`.
+function tag(f: () => void, v: boolean): void {
+  (f as any).__tagged = v;
+}
+function make(): () => void {
+  let n = 0;
+  return () => {
+    n++;
+  };
+}
+const d = make();
+tag(d, true);
+const holder: { dispose?: unknown } = { dispose: d };
+const dispose = holder.dispose;
+console.log((dispose as { __tagged?: boolean }).__tagged === true);
+console.log("__tagged" in (dispose as object));
+console.log("__other" in (dispose as object));
+const typed: () => void = d;
+console.log((typed as { __tagged?: boolean }).__tagged);
+console.log((typed as unknown as { __tagged?: boolean }).__tagged);
