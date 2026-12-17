@@ -1,0 +1,21 @@
+// 200,000 spreads `{ ...x, tag: "x" }` of a type the program also views (one cast through
+// `unknown` below), from an array (#5018's rows): each spread tests whether its source is a view.
+type T = { n: number; tag?: string };
+
+function main(): void {
+  const o = { n: 1 };
+  const r = o as unknown as T;
+  console.log(r.n);
+  const arr: T[] = [];
+  for (let i = 0; i < 64; i++) {
+    arr.push(i % 2 == 0 ? { n: i } : { n: i, tag: "t" });
+  }
+  let sum = 0;
+  for (let i = 0; i < 200000; i++) {
+    const s = { ...arr[i & 63], tag: "x" };
+    sum += s.n + (s.tag === undefined ? 0 : s.tag.length);
+  }
+  console.log(sum);
+}
+
+main();

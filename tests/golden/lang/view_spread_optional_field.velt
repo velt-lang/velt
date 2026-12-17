@@ -1,0 +1,39 @@
+// A view (an object cast through `unknown` to an object type of another layout, #4705) spread into
+// a literal of its own type: the literal's key order is read from the source, and for a view that
+// is the keys its object has, in its order, as `Object.keys` lists them (#5018). It read the view's
+// fields and key order in place, as if it were an object of its type, and stopped with an
+// unsupported proxy operation.
+type T = { n: number; tag?: string };
+type W = { t: T; label?: string };
+
+function both<A, B>(a: A, b: B): A & B {
+  return a as unknown as (A & B);
+}
+
+function main(): void {
+  const o = { n: 1 };
+  const r = o as unknown as T;
+  r.n = 2;
+  console.log(o.n);
+  const s = { ...r, tag: "x" };
+  console.log(s.n, s.tag, r.tag, Object.keys(s).join(","));
+
+  const full = { n: 5, tag: "a" };
+  const rf = full as unknown as T;
+  const sf = { ...rf, n: 6 };
+  console.log(sf.n, sf.tag, Object.keys(sf).join(","));
+
+  const g = both(o, {} as { tag?: string });
+  const sg = { ...g, tag: "y" };
+  console.log(sg.n, sg.tag, g.tag);
+
+  // A source read through a view whose field is a view itself.
+  const w = { t: o as unknown as T } as unknown as W;
+  const sw = { ...w.t, tag: "z" };
+  console.log(sw.n, sw.tag, Object.keys(sw).join(","));
+
+  const d: any = { k: 3 };
+  console.log(d.k);
+}
+
+main();
