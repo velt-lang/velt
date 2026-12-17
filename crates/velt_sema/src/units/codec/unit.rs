@@ -90,7 +90,7 @@ unit_fields! {
         array_twins,
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
-        nothing_slots, shaped, laid_out, counted_objects, changes_held, weak_crossed,
+        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, weak_crossed,
         lock_free_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,

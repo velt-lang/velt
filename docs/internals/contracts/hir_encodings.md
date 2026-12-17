@@ -764,6 +764,13 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `isUnique` lowers to `true`, so the hook runs at the scope's end, and `dropDisposed` leaves the
   object another reference holds with a drop that doesn't run the hook again. `await using` has
   the same shape around `await x[Symbol.asyncDispose]()`.
+- An explicit `x[Symbol.dispose]()` of a class object (outside generators, #4920) is
+  `{ const t = x; try { t[Symbol.dispose]() } finally { dropDisposed(t) } }`, `t` a soft move
+  of `x` (a share where `x` is used again or cannot be moved from). Its class is in
+  `Program::disposed_explicitly` (additive), which lowering treats as a class whose hook may keep
+  `this`: the hook runs at the call, and an object another reference holds lives on with the
+  drop that doesn't run it again. In a generator it is `{ const t = x; }` with `x` moved: the
+  value is dropped there.
 - Uncaught errors in `main` (or a detached task) print `Uncaught `, the error's text (what
   `Intrinsic::ErrorText` gives: `Bad [Error]: bad 3` for an error class, a string raw, another
   value as `console.log` shows it) and the throw's location to stderr, and exit 1.

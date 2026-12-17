@@ -1,0 +1,48 @@
+// Explicit `x[Symbol.dispose]()` in a loop (#4920), for dispose_call_ab.sh:
+//   1: a local disposed and dead after (freed at the call),
+//   2: a local disposed and read afterwards (the object lives on to the end of the iteration),
+//   3: `using` with no explicit call (a class the program doesn't dispose of explicitly).
+// Prints a checksum.
+import { args } from "velt/process";
+
+class Res {
+  n: i64;
+  constructor(n: i64) {
+    this.n = n;
+  }
+  [Symbol.dispose](): void {
+    total += this.n;
+  }
+}
+
+class Plain {
+  n: i64;
+  constructor(n: i64) {
+    this.n = n;
+  }
+  [Symbol.dispose](): void {
+    total += this.n;
+  }
+}
+
+let total: i64 = 0;
+
+function main() {
+  const mode = Number(args()[0]);
+  const n = Number(args()[1]) as i64;
+  let seen: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    if (mode === 1) {
+      const r = new Res(i);
+      r[Symbol.dispose]();
+    } else if (mode === 2) {
+      const r = new Res(i);
+      r[Symbol.dispose]();
+      seen += r.n;
+    } else {
+      using p = new Plain(i);
+      seen += p.n;
+    }
+  }
+  console.log(total + seen);
+}

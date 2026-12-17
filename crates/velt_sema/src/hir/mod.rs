@@ -200,6 +200,12 @@ pub struct Program {
     /// It may be weak-capable (its weak release masks the mark), never lock-set. A fact of the
     /// whole program, kept out of the definitions (#2943).
     pub freezable: HashSet<DefId>,
+    /// The classes the program calls `x[Symbol.dispose]()` on (`body/expr/dispose_call.rs`): the
+    /// hook runs at the call, as in JavaScript, also when another reference holds the object,
+    /// which then lives on with its class's table whose drop runs no hook (velt_vir
+    /// glue/dispose_keeps.rs). Their hierarchies are counted and have a vtable, as those whose
+    /// hook may keep `this`. A fact of the whole program, kept out of the definitions (#2943).
+    pub disposed_explicitly: HashSet<DefId>,
     /// The closures that change what they captured, and the classes' `clone()`s that may change
     /// their object (all but the standard library's that don't). Made when the program puts a
     /// function in `shared(...)` (`crate::ownership::local_async::record`): each call of one runs

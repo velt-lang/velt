@@ -11,6 +11,11 @@
 //!   `VtableKey::Disposed` table, whose drop is the one without the hook: the object lives on,
 //!   and its last drop later frees it without running the hook again.
 //!
+//!
+//! The classes the program disposes of explicitly (`Program::disposed_explicitly`, #4920) are
+//! handled the same way: `x[Symbol.dispose]()` calls the hook, then `dropDisposed` of a
+//! reference to the object, which leaves an object still held with the `Disposed` table.
+//!
 //! Without this the drop glue ran the hook after the count reached 0 and freed the object anyway
 //! (a pool held a dangling pointer), or ran it again at each later last drop (forever, when it
 //! stored `this` again), or recursed when the hook dropped its own `this` (#4085 item 3).

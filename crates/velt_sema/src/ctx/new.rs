@@ -109,6 +109,7 @@ impl<'m> Ctx<'m> {
             error_outside_memo: FxHashMap::default(),
             counted_objects: Vec::new(),
             assigned_objects: FxHashSet::default(),
+            disposed_explicitly: FxHashSet::default(),
             weak_crossed: FxHashSet::default(),
             crossing_seen: FxHashSet::default(),
             unset_fields: FxHashSet::default(),

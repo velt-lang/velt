@@ -239,6 +239,7 @@ pub(crate) struct Ctx<'m> {
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
     pub assigned_objects: FxHashSet<DefId>, // `hir::Program::assigned_objects` (finalize.rs)
+    pub disposed_explicitly: FxHashSet<DefId>, // `hir::Program::disposed_explicitly` (dispose_call.rs)
     pub weak_crossed: FxHashSet<DefId>,     // `hir::Program::weak_crossed` (known_weak.rs)
     pub crossing_seen: FxHashSet<TyId>,     // the types `Ctx::note_crossing` walked
     pub unset_fields: FxHashSet<(DefId, u32)>, // `hir::Program::unset_fields` (ctor_reads)
