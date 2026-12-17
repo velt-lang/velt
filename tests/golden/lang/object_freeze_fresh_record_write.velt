@@ -1,0 +1,83 @@
+// `Object.freeze(x)` of an interface value in a program that writes a record by a key known only
+// at run time (sigx's async cell and render-core's directive props, #379): a record converted from
+// `any` may be a view of the object the `any` holds, so such a write may reach the frozen value.
+// But `merged` and `out` below are only ever given `null` and new records, and `cache` is a module
+// constant given one: none is a view, so their writes reach no frozen object. The freeze is
+// accepted and prints what Node prints. lang/errors/object_freeze_view_record_write and
+// object_freeze_view_record_captured keep the error where the local may hold a view.
+interface Base {
+  match(arm: string): string;
+}
+interface Idle extends Base {
+  readonly state: "idle";
+  readonly value: null;
+}
+interface Ready extends Base {
+  readonly state: "ready";
+  readonly value: number;
+}
+type State = Idle | Ready;
+
+const IDLE: State = (() => {
+  const cell: State = {
+    state: "idle",
+    value: null,
+    match(arm: string): string {
+      return arm + ": idle";
+    },
+  };
+  return Object.freeze(cell);
+})();
+
+// The cell held as `any`: a write through `any` could reach it.
+function describe(x: any): string {
+  return JSON.stringify(x);
+}
+
+// An `any` converted to a record: such a record may be a view of the object.
+function asProps(src: any): Record<string, any> {
+  return src;
+}
+
+function merge(parts: Record<string, any>[]): Record<string, any> {
+  let merged: Record<string, any> | null = null;
+  for (const p of parts) {
+    if (!merged) merged = {};
+    for (const k in p) {
+      if (k === "class" && merged.class) {
+        merged.class = merged.class + " " + p.class;
+      } else {
+        merged[k] = p[k];
+      }
+    }
+  }
+  return merged ?? {};
+}
+
+function fill(keys: string[]): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const k of keys) {
+    out[k] = k.length;
+  }
+  return out;
+}
+
+// A module constant given a new record, written by key directly and through `||=`.
+const cache: Record<string, string> = {};
+
+function lower(s: string): string {
+  return (cache[s] ||= s.toLowerCase());
+}
+
+function remember(k: string, v: string): void {
+  cache[k] = v;
+}
+
+console.log(describe(IDLE));
+console.log(IDLE.state, IDLE.value, IDLE.match("now"));
+console.log(JSON.stringify(merge([{ class: "a", id: 1 }, { class: "b", title: "t" }])));
+console.log(JSON.stringify(merge([])));
+console.log(JSON.stringify(fill(["x", "yy"])));
+console.log(JSON.stringify(asProps({ c: 4 })));
+remember("k", "v");
+console.log(lower("AbC"), lower("AbC"), JSON.stringify(cache));

@@ -6,11 +6,12 @@
 //! already fixed by the other arguments. Remaining unknown type parameters are taken from the
 //! expected result type. HIR args are in parameter order; omitted args use the defaults.
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::native_handle_args::CCall;
 use super::ops::untyped;
+use super::tuple_rest_lit::{holds_literal, tuple_shaped};
 use super::widen_fresh::is_fresh;
 use crate::body::{FnCx, Want};
 use crate::defs::{Bound, ParamSig};
@@ -99,6 +100,7 @@ impl FnCx<'_, '_> {
         // method's) never sees this one's.
         let c_fn = std::mem::take(&mut self.c_args);
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
+        let signature_result = self.signature_result_hint.take();
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
             .map_or_else(Vec::new, |(_, s)| s);
@@ -118,7 +120,9 @@ impl FnCx<'_, '_> {
             .map_or_else(|| self.pack_rest(c, args), |t| Some((t.clone(), 0..0)))
         {
             Some((p, skip)) if !skip.is_empty() => {
-                return self.check_call_skipping(c, skip, slots, &p, exp, span)
+                // The call checked there is still the signature's call of its implementation.
+                self.signature_result_hint = signature_result;
+                return self.check_call_skipping(c, skip, slots, &p, exp, span);
             }
             Some((p, _)) => {
                 packed = p;
@@ -177,6 +181,7 @@ impl FnCx<'_, '_> {
             }
         }
         let args_before = self.cx.diags.len();
+        self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
         let checked = self.args_in_rounds(c, &mut slots, &context, args, flags);
         self.c_args = CCall::No;
@@ -203,7 +208,7 @@ impl FnCx<'_, '_> {
             || (reported
                 && slots.iter().any(Option::is_none)
                 && checked.iter().any(|h| self.cx.ty.has_error(h.ty)));
-        self.default_slots(c, &mut slots);
+        self.default_slots(c, &mut slots, signature_result.filter(|_| !quiet));
         // An explicit type argument is where its slot's bound is checked; then the arguments.
         let typed = explicit.iter().filter_map(|&(k, s)| {
             let t = slots.get(k).copied().flatten()?;
@@ -485,7 +490,10 @@ impl FnCx<'_, '_> {
             let owned = p.mode == PassMode::Owned;
             self.arrow_result_core((&args[i], p.ty, owned), ret_core, slots, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
+            let open = self.cx.has_tuple_rest_field(p.ty) && tuple_shaped(&args[i]);
+            let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
             let expected = self.cx.subst_known(p.ty, &known);
+            self.cx.type_level.open_rest = shut;
             let expected = self.rest_form_target(c, i, expected, &args[i]);
             self.cx.type_level.use_site = outer;
             let expected = match keys {
@@ -532,6 +540,10 @@ impl FnCx<'_, '_> {
             let site = self.param_site(p);
             let outer_target = self.set_target(site);
             let want = want_of(p.mode);
+            // An object or array literal holding a tuple for a spread still being inferred
+            // (`{ t: ["a", 1] }`): its members' expected types are made as it is checked.
+            let lit = open && holds_literal(&args[i]);
+            let shut = std::mem::replace(&mut self.cx.type_level.open_rest, lit || shut);
             let handle_at =
                 (c_fn != CCall::No && self.is_c_ptr(p.ty)).then_some((args[i].span, c_fn));
             let outer_handle = std::mem::replace(&mut self.c_handle_arg, handle_at);
@@ -559,6 +571,7 @@ impl FnCx<'_, '_> {
                 },
             };
             self.c_handle_arg = outer_handle;
+            self.cx.type_level.open_rest = shut;
             self.set_target(outer_target);
             self.std_callback = None;
             let h = match collect {
@@ -571,6 +584,7 @@ impl FnCx<'_, '_> {
             let candidate = self.widened_candidate(c, &args[i], p.ty, h.ty);
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
             self.cx.match_ty(p.ty, candidate, slots);
+            self.any_arg_error_slot(p.ty, h.ty, slots);
             self.infer_from_generic(p.ty, h.ty, slots);
             self.never_element(p.ty, h.ty, slots);
             let explicit = |k: u32| given.get(k as usize).copied().unwrap_or(true);
@@ -705,26 +719,6 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// One error naming every type parameter of `c` that no argument or expected type fixed.
-    pub(super) fn report_uninferred(&mut self, c: &Callable, slots: &[Option<TyId>], span: Span) {
-        let names: Vec<String> = (0..slots.len())
-            .filter(|k| slots[*k].is_none())
-            .map(|k| {
-                let n = c.slot_names.get(k).cloned();
-                format!("`{}`", n.unwrap_or_else(|| format!("T{k}")))
-            })
-            .collect();
-        let list = match names.as_slice() {
-            [] => return,
-            [one] => format!("type parameter {one}"),
-            [init @ .., last] => format!("type parameters {} and {last}", init.join(", ")),
-        };
-        let note = uninferred_note(c);
-        self.cx.error(
-            Diagnostic::error(format!("cannot infer {list} of {}", c.what), span).with_note(note),
-        );
-    }
-
     /// An arrow function passed directly as an argument: non-escaping, unless the parameter
     /// already takes ownership (an intrinsic like `push` that stores it).
     fn arrow_arg(&mut self, e: &ast::Expr, expected: TyId, owned: bool) -> hir::Expr {
@@ -761,29 +755,4 @@ impl FnCx<'_, '_> {
             span,
         );
     }
-}
-
-/// How to fix a call whose type arguments nothing inferred. A JSON decoder's type is what the
-/// data is checked against (TypeScript's `any` from `res.json()` has no Velt counterpart); a type
-/// that only the result mentions is written at the call or on the variable receiving it.
-fn uninferred_note(c: &Callable) -> String {
-    if c.what == "method `json`" || c.what == "`JSON.parse`" {
-        let call = if c.what == "method `json`" {
-            "await res.json"
-        } else {
-            "JSON.parse"
-        };
-        let arg = if c.params.is_empty() { "" } else { "text" };
-        return format!(
-            "Velt has no `any`: name the type the JSON must have (the data is checked against \
-             it): `{call}<User[]>({arg})`, or annotate the variable: \
-             `const users: User[] = {call}({arg})`"
-        );
-    }
-    if c.params.is_empty() {
-        return "only the result's type mentions it: write it at the call, e.g. `f<User>()`, or \
-                annotate the variable receiving the result"
-            .to_string();
-    }
-    "add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result".to_string()
 }

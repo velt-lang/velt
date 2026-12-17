@@ -10,7 +10,7 @@
 #   bench/compile/record_view_writes_instr.sh BASE_TREE HEAD_TREE [WORK]
 #
 # Each tree is a checkout with its release compiler built (`cargo build --release -p veltc
-# --bin velt`); each side reads its own std. Set VELT_RT_LIB to one release runtime library
+# --bin velt`); each side reads its own std. Set VELT_SUPPORT_LIB to one release runtime library
 # (`cargo build --release -p velt_support`) for both sides: the one users link (a debug one doubles
 # what every row costs and halves the changes). Prints `<program> base=<n> head=<n> <change>`.
 set -uo pipefail

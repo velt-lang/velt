@@ -1,0 +1,22 @@
+// `Object.assign(main, sub) as TMain & TSub` in a generic function makes a new object (#379,
+// lang/object_assign_generic_callable); a write to the target after it would show in Node's
+// result, which is the target itself: refused.
+type Factory = { (props: { label: string }): string; __name: string };
+
+function make(name: string): Factory {
+  const f = ((props: { label: string }) => `<${name}>${props.label}</${name}>`) as Factory;
+  f.__name = name;
+  return f;
+}
+
+function compound<TMain extends Factory, TSub extends Record<string, Factory>>(
+  main: TMain,
+  sub: TSub,
+): TMain & TSub {
+  return Object.assign(main, sub) as (TMain & TSub);
+}
+
+const A = make("a");
+const M = compound(A, { Item: make("i") });
+A.__name = "z";
+console.log(M.__name);

@@ -37,8 +37,7 @@ const PURE_C: &[&str] = &[
 ];
 
 /// The C library's and Win32's calls that only the file system makes: each takes a path (std/fs/fd,
-/// std/fs/whole, std/fs/tree; #2196 moved them out of the runtime's `velt_rt_fs_*`), named as the runtime's
-/// were. On Windows a spawn makes some of them too (the PATH search through `GetFileAttributesW`,
+/// std/fs/whole, std/fs/tree). On Windows a spawn makes some of them too (the PATH search through `GetFileAttributesW`,
 /// the NUL device through `CreateFileW`), and does touch the file system there.
 const FILE_SYSTEM_C: &[&str] = &[
     "open",
@@ -300,8 +299,8 @@ fn is_heap_check(symbol: &str) -> bool {
 
 /// A lock's waits (std/lang/hooks/mutex_slow.velt, park_table.velt and the `#word-wait` file
 /// they sleep through: `WaitOnAddress`, a futex, `__ulock_wait`, and the clock its fairness
-/// reads): when a thread waits for another, never what any thread computes, so they don't count,
-/// as the runtime's mutex (`velt_rt_mutex_*`) didn't. A generator or a test that takes a `Mutex`
+/// reads): when a thread waits for another, never what any thread computes, so they don't count.
+/// A generator or a test that takes a `Mutex`
 /// reaches nothing by it.
 fn is_lock_wait(symbol: &str) -> bool {
     let Some(module) = symbol.strip_prefix("_V3stdP4langP5hooks") else {
@@ -359,10 +358,6 @@ fn reason(symbol: &str) -> Option<String> {
         }
         return Some(format!("a C function `{symbol}`"));
     };
-    // No runtime defines a function any more (#2196): a `velt_rt_` name counts as outside.
-    if rest.starts_with("rt_") {
-        return Some(format!("a runtime function `{symbol}`"));
-    }
     // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which grows.
     if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
         return Some("the environment".into());
@@ -633,16 +628,12 @@ mod tests {
             outside("velt_atomic_ops__cas"),
             "a C function `velt_atomic_ops__cas`"
         );
-        // The deleted runtime's functions, and any other name with its prefix.
-        for gone in [
-            "velt_rt_fs_open_read",
-            "velt_rt_json_parse",
-            "velt_rt_newthing_x",
-            "velt_rt_fut_start",
-            "velt_rt_spawn",
-        ] {
-            assert_eq!(outside(gone), format!("a runtime function `{gone}`"));
+        // A `velt_` name not known to be pure is outside, whatever follows the prefix (the
+        // deleted runtime's old names included), and a package's export is a C function.
+        for unknown in ["velt_fs_open_read", "velt_newthing_x", "velt_rt_spawn"] {
+            assert_eq!(outside(unknown), format!("a runtime function `{unknown}`"));
         }
+        assert_eq!(outside("velt_rt__open"), "a C function `velt_rt__open`");
         assert_eq!(
             outside("velt_std_sqlite_open"),
             "a runtime function `velt_std_sqlite_open`"

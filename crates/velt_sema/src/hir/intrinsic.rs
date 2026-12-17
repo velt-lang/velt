@@ -340,7 +340,7 @@ pub enum Intrinsic {
     /// `new RwLock<T>(x)` → `RwLock<T>` (lock word + value, like `Mutex<T>`)
     RwLockNew,
     /// `rw.read(f)` on `RwLock<T>` or `shared<RwLock<T>>`: `MutexWith` with the lock taken shared,
-    /// readers at once (velt_rt's read mode); sema rejects a callback that modifies it.
+    /// readers at once (std's read mode, read_mode.velt); sema rejects a callback that modifies it.
     LockRead,
     /// `a.load(order)` on an `Atomic<T>` (design/atomics.md; `T` an integer or `bool`): `(a: borrow
     /// Atomic<T>, order: u8) -> T`. Every `Atomic*` ordering is an integer literal: 0 relaxed, 1
@@ -487,6 +487,10 @@ pub enum Intrinsic {
     SlotStore,
     /// std only: `slotTake<T>(at: usize) -> T`: the value at `at`, moved out. Additive.
     SlotTake,
+    /// std only: `slotForget<T>(value: T)`: `value` given up without dropping it (no code), for a
+    /// value `SlotTake` copied out of memory that still owns it, so a read leaves the memory
+    /// unwritten (std/math/bigint_store.velt). Additive.
+    SlotForget,
     /// std only: `promiseAt<T>(f: usize) -> Promise<T>`: the heap future at `f`, owned. Additive.
     PromiseAt,
     /// std only: `rawAlloc(n: usize) -> usize`: `n` bytes (aligned to 8) from the allocator

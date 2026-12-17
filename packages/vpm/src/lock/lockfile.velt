@@ -1,0 +1,205 @@
+// vpm: `velt.lock.json`, the exact versions, sources and content hashes a package was resolved to.
+// Generated JSON, which nobody edits: pretty-printed with the fields in this order and the packages
+// sorted, so its diffs are stable.
+//
+//   {
+//     "version": 1,
+//     "velt": "0.2.0",
+//     "allowNative": ["sqlite"],
+//     "packages": [
+//       {
+//         "name": "json",
+//         "version": "1.2.0",
+//         "source": "registry",
+//         "checksum": "sha256:…",
+//         "dependencies": ["util"]
+//       },
+//       { "name": "util", "version": "0.1.0", "source": "path+../util" }
+//     ]
+//   }
+//
+// `velt` is the toolchain version that builds the package (#960). It is written when the lock is
+// created and kept until `velt update`, or until the package's `velt` pin no longer accepts it. The
+// launcher runs that version in the package, so every machine builds a commit with one compiler.
+// `allowNative` is the root package's list, sorted, each entry as `package.velt` writes it; a
+// workspace's lock has none. `native` pins the prebuilt library of every published target, so the
+// file is the same on every platform. The root package isn't listed. A workspace has one lockfile, at
+// its root, which lists its members.
+
+import {
+  AllowNative,
+  compareUtf8,
+  jsonArray,
+  jsonField,
+  jsonObject,
+  jsonString,
+  Version,
+} from "registry-core";
+import { readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { writeAtomic } from "../files/atomic";
+import { isFile } from "../files/kind";
+import { VpmError } from "../vpm_error";
+import { LockedPackage } from "./locked_package";
+
+/** The lockfile's name, at the root package or workspace. */
+export const LOCK_FILE: string = "velt.lock.json";
+/** The lockfile's former (TOML) name, no longer read. */
+export const LEGACY_LOCK_FILE: string = "velt.lock";
+const FORMAT_VERSION: i64 = 1;
+
+// What the file's JSON holds. Unknown fields are ignored, so a later format may add some.
+type LockedJson = {
+  name: string;
+  version: string;
+  source: string;
+  checksum?: string;
+  dependencies?: string[];
+  native?: Record<string, string>;
+  overrides?: string[];
+};
+type LockJson = { version: i64; velt?: string; allowNative?: JsonValue[]; packages?: LockedJson[] };
+type AllowedJson = { name: string; git?: string; url?: string };
+
+function allowedOf(v: JsonValue): AllowNative throws VpmError {
+  const name = v.asString();
+  if (name != null) {
+    return { name, git: null, url: null };
+  }
+  let entry: AllowedJson;
+  try {
+    entry = v.as<AllowedJson>();
+  } catch (e) {
+    throw new VpmError(`invalid ${LOCK_FILE}: \`allowNative\`: ${(e as Error).message}`);
+  }
+  const git = entry.git ?? null;
+  const url = entry.url ?? null;
+  if ((git == null) == (url == null)) {
+    throw new VpmError(
+      `invalid ${LOCK_FILE}: the \`allowNative\` entry for \`${entry.name}\` needs exactly one of \`git\` and \`url\``,
+    );
+  }
+  return { name: entry.name, git, url };
+}
+
+function allowedJson(a: AllowNative, depth: i64): string {
+  if (a.git == null && a.url == null) {
+    return jsonString(a.name);
+  }
+  const from =
+    a.git != null ? jsonField("git", jsonString(a.git)) : jsonField("url", jsonString(a.url ?? ""));
+  return jsonObject([jsonField("name", jsonString(a.name)), from], depth);
+}
+
+/** A whole lockfile. */
+export class Lockfile {
+  /** The toolchain version that builds the package. */
+  velt: string | null = null;
+  /** The root package's `allowNative`, sorted. */
+  allowNative: AllowNative[] = [];
+  /** The resolved packages, sorted by name. */
+  packages: LockedPackage[];
+
+  constructor(packages: LockedPackage[]) {
+    this.packages = [...packages];
+    this.packages.sort((a, b) => compareUtf8(a.name, b.name));
+  }
+
+  /** Reads a lockfile's text. */
+  static parse(text: string): Lockfile throws VpmError {
+    let json: LockJson;
+    try {
+      json = JSON.parse<LockJson>(text);
+    } catch (e) {
+      throw new VpmError(`invalid ${LOCK_FILE}: ${(e as Error).message}`);
+    }
+    if (json.version != FORMAT_VERSION) {
+      throw new VpmError(
+        `unsupported ${LOCK_FILE} format version ${json.version} (expected ${FORMAT_VERSION})`,
+      );
+    }
+    const velt = json.velt ?? null;
+    // Shown in messages and run as `velt +<it>`: only ever a version.
+    if (velt != null && !Version.isValid(velt)) {
+      throw new VpmError(
+        `${LOCK_FILE}: \`velt\` is ${JSON.stringify(velt)}, not a velt version; delete that line and run \`velt install\``,
+      );
+    }
+    const packages: LockedPackage[] = [];
+    for (const p of json.packages ?? []) {
+      const locked = new LockedPackage(p.name, p.version, p.source);
+      locked.checksum = p.checksum ?? null;
+      locked.dependencies = p.dependencies ?? [];
+      for (const [target, sum] of Object.entries(p.native ?? {})) {
+        locked.native.set(target, sum);
+      }
+      locked.overrides = p.overrides ?? [];
+      packages.push(locked);
+    }
+    const lock = new Lockfile([]);
+    lock.packages = packages;
+    lock.velt = velt;
+    for (const v of json.allowNative ?? []) {
+      lock.allowNative.push(allowedOf(v));
+    }
+    return lock;
+  }
+
+  /** The lockfile in the directory `root`, or null for none. Only a former `velt.lock` is an error. */
+  static read(root: string): Lockfile | null throws VpmError {
+    const path = join(root, LOCK_FILE);
+    let text = "";
+    try {
+      if (!isFile(path)) {
+        const old = join(root, LEGACY_LOCK_FILE);
+        if (isFile(old)) {
+          throw new VpmError(
+            `\`${old}\` is no longer read (the file is now \`${LOCK_FILE}\`): delete it and run \`velt install\` to write the new one`,
+          );
+        }
+        return null;
+      }
+      text = readFileSync(path);
+    } catch (e) {
+      if (e instanceof VpmError) {
+        throw e;
+      }
+      throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+    }
+    try {
+      return Lockfile.parse(text);
+    } catch (e) {
+      throw new VpmError(`${path}: ${e.message}`);
+    }
+  }
+
+  /** Replaces the lockfile in the directory `root`. */
+  write(root: string): void throws VpmError {
+    writeAtomic(join(root, LOCK_FILE), this.toJson());
+  }
+
+  /** The file's text. */
+  toJson(): string {
+    const fields = [jsonField("version", `${FORMAT_VERSION}`)];
+    if (this.velt != null) {
+      fields.push(jsonField("velt", jsonString(this.velt)));
+    }
+    if (this.allowNative.length > 0) {
+      const entries = this.allowNative.map((a: AllowNative): string => allowedJson(a, 2));
+      fields.push(jsonField("allowNative", jsonArray(entries, 1)));
+    }
+    const packages = this.packages.map((p: LockedPackage): string => p.toJson(2));
+    fields.push(jsonField("packages", jsonArray(packages, 1)));
+    return `${jsonObject(fields, 0)}\n`;
+  }
+
+  /** The entry of package `name`, or null. */
+  get(name: string): LockedPackage | null {
+    for (const p of this.packages) {
+      if (p.name == name) {
+        return p;
+      }
+    }
+    return null;
+  }
+}

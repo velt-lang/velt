@@ -1,0 +1,19 @@
+// A generic cast whose value lacks a member nothing adds stays an error at the instantiation
+// (#4957) in a program that adds another property with `Object.defineProperty` (#2554): only
+// the keys the program adds may be there at run time.
+type Base = { a: number };
+type Full = { a: number; m: number };
+
+function cast<T, U>(x: T): U {
+  return x as unknown as U;
+}
+
+function main(): void {
+  const other: { z: number } = { z: 0 };
+  Object.defineProperty(other as object, "q", { value: 7 });
+  const o: Base = { a: 1 };
+  const f = cast<Base, Full>(o);
+  const d: any = o;
+  console.log(d.a);
+  console.log(f.a, f.m);
+}

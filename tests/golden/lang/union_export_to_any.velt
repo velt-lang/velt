@@ -1,0 +1,33 @@
+// A union-typed exported module constant converted to `any` again and again (found in the review
+// of #5019): each conversion shares the constant's object, so the `any` dropped after each call
+// leaves it alive, and writes through `any` reach it as in Node.
+function use(key: string | null) {
+  if (key === null) {
+    return { state: "pending", value: null as string | null };
+  }
+  return {
+    get state() {
+      return "ready";
+    },
+    get value() {
+      return key;
+    },
+  };
+}
+
+export const V = use(null);
+export const W = use("w");
+
+function poke(o: any, n: number): void {
+  o.state = "s" + n;
+  console.log(n, o.state, o.value);
+}
+
+function read(o: any): string {
+  return o.state + "/" + o.value;
+}
+
+poke(V, 3);
+poke(V, 4);
+poke(V, 5);
+console.log(read(W), read(W), read(V));

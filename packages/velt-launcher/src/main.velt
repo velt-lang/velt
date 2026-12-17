@@ -1,0 +1,8 @@
+// velt-launcher, installed as `<root>/bin/velt` (launcher.velt).
+
+import { args, exit } from "velt/process";
+import { launch } from "./launcher";
+
+async function main() {
+  exit(await launch(process.argv[0], args()));
+}

@@ -341,7 +341,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(i),
             ..
         } if crate::transfer_starts::intrinsic(*i) => w.constructs |= transfer_bit(*i),
-        // A yield or a sleep is a leaf of the executor (velt_vir `sched_rt`: `schedYieldFut`,
+        // A yield or a sleep is a leaf of the executor (velt_vir `sched_job`: `schedYieldFut`,
         // `schedSleep`), even kept as a promise in code that is not async.
         E::Call {
             callee: Callee::Intrinsic(I::YieldNow | I::Sleep),

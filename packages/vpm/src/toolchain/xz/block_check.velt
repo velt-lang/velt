@@ -1,0 +1,40 @@
+// vpm (internal): the check at the end of each block of an `.xz` file, over its decompressed data.
+
+import { CRC32, CRC64, Crc } from "./crc";
+import { Sha256Pieces } from "./sha256_pieces";
+import { XzError } from "./xz_error";
+
+/** The check a stream's flags name: none (0), CRC32 (1), CRC64 (4) or SHA-256 (10). */
+export class BlockCheck {
+  #crc: Crc | null = null;
+  #sha: Sha256Pieces | null = null;
+
+  constructor(kind: u8) throws XzError {
+    switch (kind) {
+      case 0:
+        break;
+      case 1:
+        this.#crc = new Crc(CRC32, 4);
+        break;
+      case 4:
+        this.#crc = new Crc(CRC64, 8);
+        break;
+      case 10:
+        this.#sha = new Sha256Pieces();
+        break;
+      default:
+        throw new XzError(`it uses a check of unknown kind ${kind}`);
+    }
+  }
+
+  /** Adds `data`. */
+  update(data: u8[]): void {
+    this.#crc?.update(data);
+    this.#sha?.update(data);
+  }
+
+  /** The check of everything added, as the file holds it; the next block's starts anew. */
+  finish(): u8[] {
+    return this.#crc?.finish() ?? this.#sha?.finish() ?? [];
+  }
+}

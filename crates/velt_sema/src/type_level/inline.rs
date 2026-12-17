@@ -57,6 +57,9 @@ impl Ctx<'_> {
             return "never".to_string(); // As written: it throws nothing (`throws::vars`).
         }
         let args: Vec<String> = args.iter().map(|t| self.display_in(*t, names)).collect();
+        if let TyOp::TupleRest(k) = o {
+            return crate::tuple_rest::shown(&args, k);
+        }
         let TyOp::Alias(a) = o else {
             if let TyOp::Inline(i) = o {
                 return self.type_level.inline.forms[i as usize].shown.clone();
@@ -112,6 +115,17 @@ impl Ctx<'_> {
         let mut found = false;
         self.ty
             .visit(t, &mut |k| found |= matches!(k, TyKind::Op(..)));
+        found
+    }
+
+    /// Does `t` hold a type that other types decide (a `TyKind::Op` other than an error-set
+    /// variable, which no type argument fixes)? A check with error-set variables orders a call's
+    /// arguments by it as one without them does (`arg_order`).
+    pub(crate) fn mentions_deferred(&self, t: TyId) -> bool {
+        let mut found = false;
+        self.ty.visit(t, &mut |k| {
+            found |= matches!(k, TyKind::Op(op, _) if !matches!(op, TyOp::ErrSite(_)))
+        });
         found
     }
 

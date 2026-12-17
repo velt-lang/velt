@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x17";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x1d";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -96,8 +96,8 @@ unit_fields! {
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
         abstract_methods, defined_setters, defaults_checked, fills, default_throws, object_impls,
         hook_adapters, field_defaults_checked, closure_counts, fn_defs, fn_values, value_entries,
-        frozen_reads,
-        cpu_targets, provisional_slots, literal_ifaces, literal_structs, iface_adapters,
+        frozen_reads, added_props, added_hidden,
+        cpu_targets, provisional_slots, literal_ifaces, literal_structs, dynamic_fn_closures, written_throws_fns, iface_adapters,
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
         decorator_uses, c_exports, c_thunks, any_thread_callbacks, native_callbacks, key_orders, literal_orders, enclosing_class, static_this, static_copies,
         static_copy_of,
@@ -114,6 +114,7 @@ unit_fields! {
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
         loads_added, unit_base, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
+        never_call_memo,
         missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.
@@ -151,7 +152,7 @@ unit_fields! {
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, poisoned, added_defs,
+        jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
     ],
 }
 
@@ -258,6 +259,8 @@ mod special {
                 ptr_refusals,
                 ptr_refused_types,
                 use_site: _,
+                open_rest: _,
+                tuple_rest_miss: _,
                 key_kinds: _,
                 deferring: _,
                 stuck: _,
@@ -461,10 +464,14 @@ impl Codec for Types {
             // The inverse of `readonly_elems`: built again when decoding.
             readonly_arrays: _,
             readonly_elems,
+            // The inverse of `void_plains`: built again when decoding.
+            void_unions: _,
+            void_plains,
         } = self;
-        // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), which
-        // interning its kind again would not give back.
+        // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
+        // `T | void` one of `T | undefined`, which interning its kind again would not give back.
         readonly_elems.enc(w);
+        void_plains.enc(w);
         w.uint(table.len() as u64);
         for i in 0..table.len() as u32 {
             table.kind(TyId(i)).enc(w);
@@ -479,6 +486,8 @@ impl Codec for Types {
     fn dec(r: &mut Reader) -> Self {
         let readonly_elems: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
         let readonly_arrays = readonly_elems.iter().map(|(&a, &e)| (e, a)).collect();
+        let void_plains: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
+        let void_unions = void_plains.iter().map(|(&v, &p)| (p, v)).collect();
         let n = r.len();
         let mut table = TyTable::new();
         for i in 0..n as u32 {
@@ -486,7 +495,8 @@ impl Codec for Types {
             if r.failed {
                 break;
             }
-            let id = match readonly_elems.contains_key(&TyId(i)) {
+            let twin = readonly_elems.contains_key(&TyId(i)) || void_plains.contains_key(&TyId(i));
+            let id = match twin {
                 true => table.twin(k),
                 false => table.intern(k),
             };
@@ -516,6 +526,8 @@ impl Codec for Types {
             inferred_fns: Codec::dec(r),
             readonly_arrays,
             readonly_elems,
+            void_unions,
+            void_plains,
         }
     }
 }

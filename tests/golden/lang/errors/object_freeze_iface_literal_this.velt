@@ -1,0 +1,30 @@
+// `Object.freeze(x)` of an interface value made by an object literal whose method uses `this`
+// (#379), in a program that writes a field through `any` by a key known only at run time: such a
+// literal makes a class instance, which keeps no frozen mark yet, so the freeze stays refused.
+// lang/object_freeze_iface_literal_mark accepts a literal whose methods don't use `this`.
+interface Named {
+  readonly name: string;
+  greet(): string;
+}
+
+const N: Named = (() => {
+  const n: Named = {
+    name: "n",
+    greet(): string {
+      return "hi " + this.name;
+    },
+  };
+  return Object.freeze(n);
+})();
+
+function write(o: any, k: string, v: unknown): void {
+  try {
+    o[k] = v;
+    console.log("wrote");
+  } catch (e) {
+    console.log("threw", e instanceof TypeError);
+  }
+}
+
+write(N, "greet", () => "x");
+console.log(N.greet());

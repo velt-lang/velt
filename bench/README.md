@@ -18,7 +18,7 @@ results of the suites at this level and the lessons from past optimization work;
 | `vir_diff.sh`, `vir_identical.sh` | whether two compilers emit the same VIR for the benchmarks |
 | `check_instr.sh`, `module_state_instr.sh`, `counted_field_args.sh` | instruction A/Bs of `velt check` and of specific program shapes |
 | `rc_stats.ps1` | reference-count operations of each benchmark (`VELT_RC_STATS=1`, debug runtime) |
-| `debug_alloc_runs.sh`, `debug_goldens_time.sh` | the cost of the checking allocator (`VELT_RT_DEBUG_ALLOC=1`) |
+| `debug_alloc_runs.sh`, `debug_goldens_time.sh` | the cost of the checking allocator (`VELT_DEBUG_ALLOC=1`) |
 | `symbols.sh`, `extended_layouts_mem.sh` | single-question measurements (symbols; memory of extended layouts) |
 
 ## Suites

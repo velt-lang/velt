@@ -323,6 +323,8 @@ pub struct Program {
     /// hir_encodings.md "Function wrappers", #2688): `===`, `Object.is` and `Set` / `Map` keys
     /// see that function, as in JavaScript, where the conversion is the same object. Additive.
     pub fn_wrappers: HashMap<DefId, FnWrapped>,
+    /// The keys `Object.defineProperty` adds to `object` / `any` values, sorted. Additive.
+    pub added_keys: Vec<String>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when
@@ -393,7 +395,7 @@ impl Program {
 #[derive(Clone, Debug)]
 pub enum Def {
     Fn(FnDef),
-    /// `declare function` — external C-ABI symbol provided by velt_rt or a native lib.
+    /// `declare function` — external C-ABI symbol provided by std, the C library or a native lib.
     ExternFn(ExternFnDef),
     // M2+ draft
     Adt(AdtDef),

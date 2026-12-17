@@ -7,7 +7,7 @@
 #   bench/iter/map_iterators_ab.sh BASE_VELT BASE_STD HEAD_VELT HEAD_STD WORK [rows...]
 #
 # Rows are paths of programs under the repository (default: the map and set rows below). Set
-# VELT_RT_LIB to a release runtime when the toolchains' target dirs have none. Prints one line per
+# VELT_SUPPORT_LIB to a release runtime when the toolchains' target dirs have none. Prints one line per
 # row: name, base, head, delta. Needs: valgrind, python3.
 set -euo pipefail
 BV=$1 BS=$2 HV=$3 HS=$4 OUT=$5

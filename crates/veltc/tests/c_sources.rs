@@ -13,6 +13,7 @@ mod no_window;
 #[allow(dead_code)]
 mod reload_support;
 mod test_dir;
+mod velt_cli;
 mod zig_env;
 
 const HEADER: &str = "#include <stddef.h>\n\nint tiny_answer(void);\nsize_t tiny_len(const char *s);\ndouble tiny_root(double x);\nconst char *tiny_built(void);\n";
@@ -74,7 +75,7 @@ fn project(dir: &Path) -> PathBuf {
 }
 
 fn velt(dir: &Path, home: &Path, envs: &[(&str, &str)], args: &[&str]) -> Output {
-    let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    let mut c = velt_cli::command();
     c.args(args)
         .current_dir(dir)
         .env("NO_COLOR", "1")
@@ -835,4 +836,134 @@ fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// `platforms.linux` adds a source and a define on Linux, the build and the header check alike:
+/// `tiny_platform` is only in that source and declared only under the define, and `TINY_PLATFORM`
+/// is the define's value in the header. Under `win32` instead, this Linux build has neither.
+#[cfg(target_os = "linux")]
+#[test]
+fn platforms_add_sources_and_defines_on_their_targets() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = home_with_zig_cache(dir.path());
+    let app = project(dir.path());
+    let tiny = dir.path().join("tiny");
+    std::fs::write(
+        tiny.join("native/tiny.h"),
+        format!("{HEADER}#ifdef TINY_OS\nint tiny_platform(void);\n#define TINY_PLATFORM TINY_OS\n#else\n#define TINY_PLATFORM 0\n#endif\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        tiny.join("native/linux.c"),
+        "#include \"tiny.h\"\n\nint tiny_platform(void) { return TINY_OS + 1; }\n",
+    )
+    .unwrap();
+    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_platform(): i32;\ndeclare c const TINY_PLATFORM: i32;\n\nexport function platform(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_platform() }};\n}}\n\nexport function platformConstant(): i32 {{\n  return TINY_PLATFORM;\n}}\n");
+    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
+    std::fs::write(
+        app.join("src/main.velt"),
+        "import { platform, platformConstant } from \"tiny\";\n\nfunction main() {\n  console.log(platform());\n  console.log(platformConstant());\n}\n",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
+    let linux = manifest.replace(
+        "defines: {",
+        "platforms: { linux: { sources: [\"native/linux.c\"], defines: { TINY_OS: \"1000\" } } }, defines: {",
+    );
+    assert_ne!(manifest, linux);
+    std::fs::write(tiny.join("package.velt"), &linux).unwrap();
+    assert_eq!(run_host(&app, &home, &[], false), "1001\n1000\n");
+    std::fs::write(
+        tiny.join("package.velt"),
+        linux.replace("linux: {", "win32: {"),
+    )
+    .unwrap();
+    let o = velt(&app, &home, &[], &["run"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("tiny_platform"), "{}", text(&o));
+}
+
+/// Windows: a `platforms.win32` source that calls shlwapi compiles with the entry's define, and
+/// its `links: ["shlwapi"]` reach the DLL, which debug and release builds both load (Windows has
+/// no static C library). shlwapi, not user32: the DLL's link brings user32 unasked.
+#[cfg(windows)]
+#[test]
+fn win32_sources_and_links_build_and_link() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = home_with_zig_cache(dir.path());
+    let app = project(dir.path());
+    let tiny = dir.path().join("tiny");
+    std::fs::write(
+        tiny.join("native/tiny.h"),
+        format!("{HEADER}#ifdef TINY_WIN\nint tiny_win(void);\n#endif\n"),
+    )
+    .unwrap();
+    // `PathFindExtensionA` is shlwapi's alone: the extension of "main.velt" is ".velt".
+    std::fs::write(
+        tiny.join("native/win.c"),
+        "#include <windows.h>\n#include <shlwapi.h>\n#include <string.h>\n#include \"tiny.h\"\n\nint tiny_win(void) {\n  const char *ext = PathFindExtensionA(\"main.velt\");\n  if (strcmp(ext, \".velt\") != 0) return -1;\n  return TINY_WIN + (int)strlen(ext);\n}\n",
+    )
+    .unwrap();
+    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_win(): i32;\n\nexport function win(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_win() }};\n}}\n");
+    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
+    std::fs::write(
+        app.join("src/main.velt"),
+        "import { win } from \"tiny\";\n\nfunction main() {\n  console.log(win());\n}\n",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
+    let win32 = manifest.replace(
+        "defines: {",
+        "platforms: { win32: { sources: [\"native/win.c\"], defines: { TINY_WIN: \"1000\" }, links: [\"shlwapi\"] } }, defines: {",
+    );
+    assert_ne!(manifest, win32);
+    std::fs::write(tiny.join("package.velt"), &win32).unwrap();
+    assert_eq!(run_host(&app, &home, &[], false), "1005\n");
+    assert_eq!(run_host(&app, &home, &[], true), "1005\n");
+}
+
+/// macOS: a `platforms.darwin` Objective-C source compiles against the macOS SDK, and its
+/// `framework:` link reaches the program, in debug (the shared library) and release (the static
+/// one).
+#[cfg(target_os = "macos")]
+#[test]
+fn darwin_objective_c_sources_and_frameworks_build_and_link() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = home_with_zig_cache(dir.path());
+    let app = project(dir.path());
+    let tiny = dir.path().join("tiny");
+    std::fs::write(
+        tiny.join("native/tiny.h"),
+        format!("{HEADER}#ifdef TINY_MAC\nint tiny_mac(void);\n#endif\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        tiny.join("native/mac.m"),
+        "#import <Foundation/Foundation.h>\n#include \"tiny.h\"\n\nint tiny_mac(void) {\n  @autoreleasepool {\n    NSString *s = [NSString stringWithFormat:@\"%@-%d\", @\"cocoa\", TINY_MAC];\n    return (int)[s length];\n  }\n}\n",
+    )
+    .unwrap();
+    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_mac(): i32;\n\nexport function mac(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_mac() }};\n}}\n");
+    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
+    std::fs::write(
+        app.join("src/main.velt"),
+        "import { mac } from \"tiny\";\n\nfunction main() {\n  console.log(mac());\n}\n",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
+    let darwin = manifest.replace(
+        "defines: {",
+        "platforms: { darwin: { sources: [\"native/mac.m\"], defines: { TINY_MAC: \"1000\" }, links: [\"framework:Foundation\"] } }, defines: {",
+    );
+    assert_ne!(manifest, darwin);
+    std::fs::write(tiny.join("package.velt"), &darwin).unwrap();
+    // "cocoa-1000": Foundation formatted it.
+    assert_eq!(run_host(&app, &home, &[], false), "10\n");
+    assert_eq!(run_host(&app, &home, &[], true), "10\n");
+    // An SDKROOT that is no SDK is named, before zig runs.
+    let o = velt(&app, &home, &[("SDKROOT", "/nonexistent-sdk")], &["run"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("is no macOS SDK"), "{}", text(&o));
 }

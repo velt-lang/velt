@@ -1,0 +1,16 @@
+// An async C function's last parameter is its completion when it is velt/ffi's `Completion<R>`
+// (#2187 step 6): a `Completion` of the program's own is not, and saying so names it.
+class Completion<R> {
+  value: R;
+
+  constructor(value: R) {
+    this.value = value;
+  }
+}
+
+declare c("c") async function start$own(n: i32, done: Completion<i32>): void;
+
+function main() {
+  const c = new Completion<i32>(1);
+  console.log(c.value);
+}

@@ -1,0 +1,98 @@
+// `velt add`'s change of a manifest: the dependency goes in, and all else stays.
+
+import { Dependency, readManifest } from "registry-core";
+import { describe, expect, it } from "velt/test";
+import { NO_FIELDS } from "../../src/manifest/dependencies";
+import { withDependency } from "../../src/manifest/edit";
+import { thrown } from "../registry/_packages";
+
+const BASE: string = `import type { Package } from "velt/package";
+
+// my app
+export const pkg: Package = {
+  name: "app", // the name
+  version: "0.1.0",
+};
+`;
+
+function version(requirement: string): Dependency {
+  return { ...NO_FIELDS, simple: requirement };
+}
+
+/** The text without line breaks and runs of spaces: what `velt fmt` lays out is not compared. */
+function flat(text: string): string {
+  return text.split("\n").map((l: string): string => l.trim()).join(" ");
+}
+
+describe("adding a dependency", () => {
+  it("makes the object, adds to it, and replaces an entry", () => {
+    let out = withDependency(BASE, "json", version("1.2"));
+    expect(out).toContain("// my app");
+    expect(out).toContain(`name: "app", // the name`);
+    expect(out).toContain(`dependencies: { json: "1.2" }`);
+    out = withDependency(out, "my-util", { ...NO_FIELDS, path: "../util" });
+    expect(out).toContain(`"my-util": { path: "../util" }`);
+    out = withDependency(out, "json", version("2"));
+    expect(out.split("json").length).toBe(2);
+    const m = readManifest(out);
+    expect(m.dependencies.get("json")?.simple).toBe("2");
+    expect(m.dependencies.get("my-util")?.path).toBe("../util");
+  });
+
+  it("works on an empty object and one over several lines", () => {
+    const empty = BASE.replace(`"0.1.0",`, `"0.1.0",\n  dependencies: {},`);
+    expect(flat(withDependency(empty, "json", version("1")))).toContain(
+      `dependencies: { json: "1", }`,
+    );
+    const several = BASE.replace(
+      `"0.1.0",`,
+      `"0.1.0",\n  dependencies: {\n    a: "1", // first\n  },`,
+    );
+    const out = withDependency(several, "b", { ...NO_FIELDS, version: "2", path: "../b" });
+    expect(out).toContain(`a: "1", // first`);
+    expect(out).toContain(`b: { version: "2", path: "../b" }`);
+    expect(readManifest(out).dependencies.size).toBe(2);
+  });
+
+  it("leaves comments where they are", () => {
+    const inside = BASE.replace(`"0.1.0",`, `"0.1.0",\n  dependencies: { /* none, yet */ },`);
+    expect(withDependency(inside, "json", version("1"))).toContain("/* none, yet */");
+    const last = BASE.replace(`version: "0.1.0",`, `version: "0.1.0" // why, é`);
+    const out = withDependency(last, "json", version("1"));
+    expect(out).toContain(`version: "0.1.0", // why, é`);
+    expect(readManifest(out).dependencies.size).toBe(1);
+    // A comment on the last line of the object doesn't swallow the entry.
+    const line = BASE.replace(`"0.1.0",`, `"0.1.0",\n  dependencies: { a: "1" // one\n  },`);
+    expect(readManifest(withDependency(line, "b", version("1"))).dependencies.size).toBe(2);
+  });
+
+  it("writes an archive with all it needs", () => {
+    const dep: Dependency = {
+      ...NO_FIELDS,
+      url: "https://example.com/a.zip",
+      sha256: "0".repeat(64),
+      strip: 1,
+      path: "x",
+    };
+    const back = readManifest(withDependency(BASE, "vue", dep)).dependencies.get("vue");
+    expect(back?.url).toBe(dep.url);
+    expect(back?.sha256).toBe(dep.sha256);
+    expect(back?.strip).toBe(1);
+    expect(back?.path).toBe("x");
+  });
+
+  it("refuses what isn't a dependency, or no manifest", () => {
+    expect(thrown(() => withDependency(BASE, "Bad", version("1")))).toBe(
+      "invalid package name `Bad`",
+    );
+    expect(thrown(() => withDependency(BASE, "x", version("not a req")))).toContain(
+      "dependency `x`: invalid version requirement",
+    );
+    expect(thrown(() => withDependency(BASE, "x", NO_FIELDS)) == "").toBe(false);
+    const broken = BASE.replace(`"app"`, "app");
+    expect(thrown(() => withDependency(broken, "x", version("1")))).toContain("package.velt: ");
+    // A quote in a path ends no string.
+    const out = withDependency(BASE, "x", { ...NO_FIELDS, path: `../a", b: "c\\` });
+    expect(readManifest(out).dependencies.get("x")?.path).toBe(`../a", b: "c\\`);
+  });
+});

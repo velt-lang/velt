@@ -144,7 +144,7 @@ export function counted(s: usize, freed: bool): void {
 
 /**
  * Freezes the counts: what tasks still running allocate after the report is not counted
- * (velt_rt's `BlockCount`, #804). They are read after it (`allocated`, `freed`).
+ * (#804). They are read after it (`allocated`, `freed`).
  */
 export function freeze(s: usize): void {
   lock(s + C_LOCK);

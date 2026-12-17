@@ -1,0 +1,119 @@
+// Damaged and hostile variations of valid archives are refused with an `ExtractError` or read,
+// never anything else, and whatever is read still obeys the rules.
+
+import { gzip } from "velt/compress";
+import { describe, expect, it } from "velt/test";
+import { readTree } from "../../src/extract/extract";
+import { ExtractError } from "../../src/extract/extract_error";
+import { Limits } from "../../src/extract/limits";
+import { checkLinkTarget, cleanPath } from "../../src/extract/names";
+import { b, TarBuilder, ZipEntry, zip } from "./_archives";
+
+/** A small deterministic generator (xorshift), so a failure reproduces. */
+class Rng {
+  #state: u64;
+
+  constructor(seed: u64) {
+    this.#state = seed;
+  }
+
+  below(n: usize): usize {
+    this.#state ^= this.#state << 13;
+    this.#state ^= this.#state >> 7;
+    this.#state ^= this.#state << 17;
+    return (this.#state % ((n == 0 ? 1 : n) as u64)) as usize;
+  }
+}
+
+/** More rounds, or others, than the tests take (fuzz/README.md). */
+const ROUNDS: i32 = Number(process.env["VELT_FUZZ_ROUNDS"] ?? "3000") as i32;
+const SEED: u64 = Number(process.env["VELT_FUZZ_SEED"] ?? "594009837") as u64;
+
+const VALUES: u8[] = [0, 0xff, 0x2f, 0x2e, 0x5c, 0x3a, 0x7f];
+
+/** `bytes` with a few of them changed: flips, interesting values, cuts, copies. */
+function mutated(rng: Rng, bytes: u8[]): u8[] {
+  let out = [...bytes];
+  const changes = 1 + rng.below(4);
+  for (let c: usize = 0; c < changes; c++) {
+    const at = rng.below(out.length);
+    switch (rng.below(6)) {
+      case 0:
+        out[at] ^= (1 << rng.below(8)) as u8;
+        break;
+      case 1:
+        out[at] = VALUES[rng.below(7)];
+        break;
+      case 2:
+        out = out.slice(0, (at == 0 ? 1 : at) as i64);
+        break;
+      case 3:
+        const chunk = out.slice(at as i64, (at + rng.below(64)) as i64);
+        const to = rng.below(out.length) as i64;
+        out = out.slice(0, to).concat(chunk).concat(out.slice(to));
+        break;
+      case 4:
+        for (let i = at; i < at + 4 && i < out.length; i++) {
+          out[i] = 0xff;
+        }
+        break;
+      default:
+        out[at] = ((out[at] as u32 + 1) & 255) as u8;
+    }
+  }
+  return out;
+}
+
+/** Reads `archive` and checks what it accepts: 1 when it was accepted. */
+function check(archive: u8[]): i32 {
+  try {
+    const tree = readTree(archive, new Limits(1 << 20, 1000, 1000, 1 << 20));
+    for (const path of tree.paths()) {
+      expect(cleanPath(path)).toBe(path);
+      const node = tree.node(path);
+      if (node != null && node.kind == "link") {
+        checkLinkTarget(node.target);
+      }
+    }
+    return 1;
+  } catch (e) {
+    if (!(e instanceof ExtractError)) {
+      throw e;
+    }
+    return 0;
+  }
+}
+
+describe("mutated archives", () => {
+  it("are read or refused", () => {
+    const tar = new TarBuilder()
+      .pax("path", "pkg/long/name.velt")
+      .file("ignored", "pax named")
+      .dir("pkg/")
+      .file("pkg/a.velt", "export const a = 1")
+      .symlink("pkg/l", "a.velt")
+      .hardlink("pkg/h", "pkg/a.velt")
+      .tar();
+    const z = zip(
+      [
+        new ZipEntry("pkg/"),
+        new ZipEntry("pkg/a.velt", b("export const a = 1;\n".repeat(20))),
+        ZipEntry.symlink("pkg/l", "a.velt"),
+      ],
+      true,
+    );
+    const rng = new Rng(SEED);
+    let tars = 0;
+    let zips = 0;
+    for (let i = 0; i < ROUNDS; i++) {
+      // The tar is mutated before compressing: a damaged gzip stream rarely gets further.
+      tars += check(gzip(mutated(rng, tar)));
+      zips += check(mutated(rng, z));
+    }
+    // Both outcomes happen, so the loop tests something.
+    expect(tars).toBeGreaterThan(0);
+    expect(tars).toBeLessThan(ROUNDS);
+    expect(zips).toBeGreaterThan(0);
+    expect(zips).toBeLessThan(ROUNDS);
+  });
+});

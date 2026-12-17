@@ -85,10 +85,12 @@ impl FnSites {
         let allowed = std::env::var_os("VELT_NO_SITE_VARS").is_none_or(|v| v.is_empty());
         let user_vars = seeds.sites.is_empty() && !seeds.no_vars && allowed;
         let trap_vars = allowed && !seeds.exact && !seeds.proxy_sites.is_empty();
+        let mut found = seeds.clone();
+        found.origins.for_new_check();
         FnSites {
             use_vars: user_vars || trap_vars,
             user_vars,
-            found: seeds.clone(),
+            found,
             seeds,
             last,
             ..Default::default()

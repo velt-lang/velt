@@ -26,7 +26,7 @@ export struct ServerKey {
   rsa?: RsaSigner;
 }
 
-// The runtime's messages (crates/velt_rt/src/tls.rs), so both servers fail alike.
+// The messages of the Rust runtime's TLS server, so both servers fail alike.
 function invalid(message: string): IoError {
   return new IoError("EINVAL", message);
 }

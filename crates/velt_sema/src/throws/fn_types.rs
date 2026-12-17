@@ -14,6 +14,7 @@
 //! [`Portable`] type, classes and interfaces (`unknown` is one) by `DefId` and declaration span
 //! (collected before any body is checked, so the same in every check of one program).
 
+mod call_sites;
 mod codec;
 mod rounds;
 mod site_match;
@@ -120,6 +121,8 @@ pub(crate) struct FnTypeSeeds {
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
+    /// Where the sets' members were stored from, for diagnostics (`throws::store_origins`).
+    pub(super) origins: super::store_origins::StoreOrigins,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
@@ -401,9 +404,7 @@ impl Ctx<'_> {
         // a generator has a second site for those, at `call_site`, which only the functions
         // stored into it whose calls throw fill (`seed_fn_sites`, through `var_site`).
         let call = match self.rejection_error(ret) {
-            Some(_)
-                if throws_clause.is_none() && !matches!(self.ty.kind(ret), TyKind::Promise(..)) =>
-            {
+            Some(_) if throws_clause.is_none() => {
                 let key = call_site(span);
                 match gets_var {
                     true => self.site_var(key, env.module),
@@ -427,6 +428,9 @@ impl Ctx<'_> {
             throws,
             rest,
         });
+        if throws_clause.is_some() {
+            self.note_written_throws(t, env.module);
+        }
         if throws_clause.is_none() {
             self.record_fn_site(span, env.module, t);
             if self.site_module(env.module) && span != Span::DUMMY {
@@ -629,9 +633,7 @@ impl Ctx<'_> {
             self.fn_sites.structural.push((v, matching, members));
             return found;
         }
-        for &s in &matching {
-            self.add_to_site(s, &members);
-        }
+        self.add_by_shape(&matching, &members);
         !matching.is_empty()
     }
 

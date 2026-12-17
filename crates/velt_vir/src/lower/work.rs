@@ -42,7 +42,7 @@ pub(super) enum Work {
     UndefinedIndex(bool, bool),
     /// A caller-tracking function instance (track_caller.rs) for one call site.
     Tracked(DefId, Vec<TyId>, SrcLoc),
-    /// `Work` compiled to run in velt_rt's read mode as well (boxing/locks.rs): its counts and
+    /// `Work` compiled to run in std's read mode (read_mode.velt) as well (boxing/locks.rs): its counts and
     /// writes of lock-set objects ask the thread's mode (rc.rs). Every function whose address is
     /// taken, every callback and every poll is one; a plain `Work` is code only ever called
     /// directly from code outside read mode, which counts lock-set objects inline.

@@ -1,0 +1,2 @@
+object_assign_generic_effect.velt:6:17: error: `Object.assign` onto a primitive or interface value (`T`) is not supported yet: the target must be an object, a class instance or a `Record`
+object_assign_generic_effect.velt:10:17: error: `Object.assign` onto a primitive or interface value (`T`) is not supported yet: the target must be an object, a class instance or a `Record`

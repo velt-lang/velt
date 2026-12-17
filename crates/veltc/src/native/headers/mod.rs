@@ -131,14 +131,16 @@ pub fn check(
         }
     }
     for ((root, library), (package, decls)) in groups {
-        let (headers, unchecked, defines, includes) = match package.c_libraries.get(&library) {
+        // As the target's build compiles it: with its `platforms` entries' defines and includes.
+        let lib = (package.c_libraries.get(&library)).map(|lib| lib.for_target(target));
+        let (headers, unchecked, defines, includes) = match &lib {
             Some(lib) => (
-                lib.headers.as_slice(),
+                lib.checked_headers(&library),
                 lib.unchecked,
                 lib.defines.as_slice(),
                 lib.includes.as_slice(),
             ),
-            None => (&[][..], false, &[][..], &[][..]),
+            None => (Vec::new(), false, &[][..], &[][..]),
         };
         if unchecked {
             continue;
@@ -150,8 +152,15 @@ pub fn check(
         let Some(zig_target) = zig_target(target) else {
             continue;
         };
+        // A crate's header, written here from the crate (a fetched package has the record).
+        if !package.fetched {
+            if let Err(e) = generate_headers(package) {
+                diags.push(Diagnostic::error(e, decls[0].span));
+                continue;
+            }
+        }
         let read = LibraryHeaders {
-            headers,
+            headers: &headers,
             defines,
             includes,
         };
@@ -164,6 +173,14 @@ pub fn check(
         }
     }
     checked
+}
+
+/// Writes the headers of `package`'s crate libraries that list none
+/// (`vpm::native::crate_header`), unless they are current: what its declarations are checked
+/// against.
+pub(super) fn generate_headers(package: &GraphPackage) -> Result<(), String> {
+    vpm::native::crate_header::generate_all(&package.root, &package.c_libraries)
+        .map_err(|e| format!("package `{}`: {e}", package.name))
 }
 
 /// The C declaration `def` is, a function's or a variable's, with its library.
@@ -637,12 +654,16 @@ fn cc1_command(
     // place of the object is what clang parses the headers with (zig's own `-fsyntax-only`
     // still renames an object it never made).
     let include = include_arg(root);
+    // `<velt.h>`, for a library whose functions take a `Completion<R>` (#2187 step 6).
+    let velt_h = super::c_sources::velt_h_dir()
+        .map(|d| format!("-isystem{}", vpm::relpath::plain(&d).display()));
     let defines = vpm::native::c_build::defines_args(read.defines);
     // Under the package root, as the build's `-I<dir>` are under the directory it runs in.
     let includes: Vec<String> = (read.includes.iter())
         .map(|dir| include_arg(&root.join(dir)))
         .collect();
     let mut plan_args = vec!["cc", "-target", zig_target, &include];
+    plan_args.extend(velt_h.as_deref());
     plan_args.extend(defines.iter().map(String::as_str));
     plan_args.extend(includes.iter().map(String::as_str));
     plan_args.extend(["-c", file, "-o", "probe.o", "-###"]);

@@ -54,7 +54,7 @@ struct Run {
 fn run(exe: &Path, threads: &str) -> Run {
     let o = command(exe)
         .env("VELT_THREADS", threads)
-        .env("VELT_RT_DEBUG_ALLOC", "1")
+        .env("VELT_DEBUG_ALLOC", "1")
         .env("VELT_RC_STATS", "1")
         .env("VELT_RESCUE_STATS", "1")
         .env("VELT_RESCUE", "1")

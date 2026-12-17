@@ -21,9 +21,9 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        let Some((def, args)) = self.cx.union_def(exp) else {
+        if self.cx.union_def(exp).is_none() {
             return Err(h);
-        };
+        }
         let targets = self.cx.union_members(exp).unwrap_or_default();
         if self.cx.union_def(h.ty).is_some() {
             return self.retag(h, exp, &targets);
@@ -34,13 +34,13 @@ impl FnCx<'_, '_> {
             .or_else(|| self.promise_fn_member(h.ty, &targets))
         {
             match self.try_coerce_or_same(h, targets[v]) {
-                Ok(c) => return Ok(self.union_variant(def, &args, v as u32, c, exp)),
+                Ok(c) => return Ok(self.member_variant(v, c, exp, &targets)),
                 Err(back) => h = back,
             }
         }
         for (v, t) in targets.iter().enumerate() {
             match self.try_coerce(h, *t) {
-                Ok(c) => return Ok(self.union_variant(def, &args, v as u32, c, exp)),
+                Ok(c) => return Ok(self.member_variant(v, c, exp, &targets)),
                 Err(back) => h = back,
             }
         }
@@ -87,7 +87,7 @@ impl FnCx<'_, '_> {
         self.try_coerce(h, t)
     }
 
-    fn union_variant(
+    pub(super) fn union_variant(
         &self,
         def: DefId,
         type_args: &[TyId],
@@ -131,20 +131,20 @@ impl FnCx<'_, '_> {
         targets: &[TyId],
         live: Option<Vec<u32>>,
     ) -> Result<hir::Expr, hir::Expr> {
-        let Some((tdef, targs)) = self.cx.union_def(exp) else {
+        if self.cx.union_def(exp).is_none() {
             return Err(h);
-        };
+        }
         self.map_members_in(h, exp, live, &mut |s, value| {
             let mut value = value;
             if let Some(j) = s.closest_member(value.ty, targets) {
                 match s.try_coerce_or_same(value, targets[j]) {
-                    Ok(c) => return Some(s.union_variant(tdef, &targs, j as u32, c, exp)),
+                    Ok(c) => return Some(s.member_variant(j, c, exp, targets)),
                     Err(back) => value = back,
                 }
             }
             for (j, t) in targets.iter().enumerate() {
                 match s.try_coerce(value, *t) {
-                    Ok(c) => return Some(s.union_variant(tdef, &targs, j as u32, c, exp)),
+                    Ok(c) => return Some(s.member_variant(j, c, exp, targets)),
                     Err(back) => value = back,
                 }
             }
@@ -162,11 +162,29 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
+        // A module constant's union converted to a common type (`share_module_const`).
+        let h = self.share_module_const(h);
         // When every member converts, convert as an unnarrowed value does: one match over all
         // of them, which a union of literals folds to a table read (a narrowing would add an
         // unreachable arm that keeps it from folding).
         let all = self.map_members_in(h, exp, None, &mut |s, value| s.try_coerce(value, exp).ok());
         all.or_else(|h| self.map_members(h, exp, &mut |s, value| s.try_coerce(value, exp).ok()))
+    }
+
+    /// `h` shared when it is a module constant or a part of one (`X`, `O.u`) of a type that
+    /// isn't copied, kept in the module state first (`crate::kept_consts::keep`): converted
+    /// from a reference into an owned value (a box, an interface view), it would otherwise own
+    /// no count of the object, and, evaluated at each use, each conversion would be another
+    /// object, where Node has the one (#5025). Anything else as it is.
+    pub(super) fn share_module_const(&mut self, h: hir::Expr) -> hir::Expr {
+        let H::Global(d) = crate::body::places::root_expr(&h).kind else {
+            return h;
+        };
+        if self.cx.is_copy(h.ty) {
+            return h;
+        }
+        crate::kept_consts::keep(self.cx, d);
+        self.share_if_place(h)
     }
 
     /// Union value `h`, narrowed by `instanceof` to subclass `target` of every member it can

@@ -10,7 +10,7 @@ cg() { (setsid timeout 1800 valgrind --tool=cachegrind --cache-sim=no --cachegri
     2>&1 >/dev/null | sed -n 's/.*I *refs: *//p' | tr -d ,); }
 for s in base head; do
   V=$BV; export VELT_STD=$BS; [ $s = head ] && V=$HV && export VELT_STD=$HS
-  export VELT_BUILD_CACHE=off VELT_THREADS=1 VELT_RT_LIB=$RT
+  export VELT_BUILD_CACHE=off VELT_THREADS=1 VELT_SUPPORT_LIB=$RT
   for n in generic_key generic_key_trap generic_key_plain; do
     f=$here/$n.velt
     rm -f "$D/$n-$s" "$D/$n-$s".*  # a build stamp left from an earlier run would skip the build

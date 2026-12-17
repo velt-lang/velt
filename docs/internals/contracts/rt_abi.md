@@ -412,8 +412,7 @@ at the record's address (velt_vir `push_symbol`).
 
 std's start-up hook `cpuStart` (std/lang/hooks/cpu.velt, velt_common `std_hooks` `cpu_start`),
 which `velt_main` calls right after `processStart` and before any other Velt code, does the
-check the runtime's `velt_rt_check_cpu` did until #3222 step 3 (its Rust, `velt_rt` `cpu.rs`, is
-deleted), in every build for x86-64 and arm64, Cranelift's too (`#cpu-start` picks the
+start-up check of the CPU's features (#3222 step 3; no runtime code is involved), in every build for x86-64 and arm64, Cranelift's too (`#cpu-start` picks the
 architecture's detection; on wasm it does nothing). The hook and everything it reaches run before
 anything knows what the CPU has, so they are compiled for the architecture's baseline CPU
 whatever `--cpu` says (`vir::Function::baseline`, `velt_vir::start_up`): LLVM gives them, and the
@@ -517,7 +516,7 @@ Which form runs:
 
 The scalar math operations `velt_math_*` (`sqrt floor ceil round trunc fabs f64_bits bits_f64
 umulh to_int32 mul_int32 add_int32 clz32 clz64 ctz64 popcount64`) have **no runtime function**
-(velt_rt defined them until #2196, as `velt_rt_math_*` until M5 of #2196 renamed them):
+(#2196):
 `velt_vir::math::MathOp` gives each symbol's operation and VIR signature, the verifier rejects one
 of these externs with another signature, and every backend emits all of them inline (an
 instruction, or a short sequence: JS's `Math.round`, and ToInt32 whose cold path for |x| ≥ 2^63,
@@ -646,7 +645,7 @@ integer lanes) reverses the bytes within each lane.
 
 `velt_simd_f32x4_mul_add` and `velt_simd_f64x2_mul_add` compute `a * b + c` with one
 rounding on every target: the FMA instruction where the CPU has it, and otherwise libm's `fmaf` /
-`fma` per lane (which the link provides: `-lm`, the C runtime, compiler-builtins on wasm).
+`fma` per lane (which the link provides: `-lm`, the C runtime, wasi-libc on wasm).
 `_mul_add_fast` may fuse or not, whichever is faster (LLVM's `llvm.fmuladd`; a multiply and an add
 in Cranelift).
 
@@ -801,7 +800,7 @@ arm64 (LSE and RCpc in every CPU) and x86-64, release builds get the instruction
 `core::sync::atomic` gets (`ldapr`, `stlr`, `ldadd`, `casal`; `mov`, `lock xadd`). On arm64
 Linux (generic armv8-a) clang compiles with `-moutline-atomics`, as Rust does: a
 read-modify-write calls an `__aarch64_*` helper (libgcc's or compiler-rt's, the one in
-`velt_rt` included) that uses LSE when the CPU has it; `max` and `min` have no helper and stay
+velt_support's archive included) that uses LSE when the CPU has it; `max` and `min` have no helper and stay
 LL/SC loops, as in Rust. Cranelift's atomics are all sequentially consistent, which is correct
 for every ordering. On wasm without threads they are plain loads and stores.
 `velt/sync`'s `Backoff` (std/sync/backoff.velt) yields the thread with std's `#thread-yield`:
@@ -849,7 +848,7 @@ struct ModuleDesc {
   const char *names;   /* each slot's name, NUL-terminated, in slot order */
   void (*rest)(void *state); /* the root file's slots, or NULL */
 };
-/* no runtime defines these any more (velt_rt_wasm did, #2196 9c): */
+/* no runtime defines these: lowering calls std's hooks (#2196 9c): */
 void *velt_module_state(const struct ModuleDesc *desc, uint64_t slot);
 void *velt_module_block(const struct ModuleDesc *desc);
 void velt_module_ready(void *state, uint64_t n);
@@ -888,7 +887,7 @@ gets a block of its own, which `rest` (when not null) completes after `init`, as
 
 The call takes the process-wide *module lock* unless the thread holds it: inside a task until
 the end of the poll, and every later poll of that task takes it at its start; outside a task (a
-synchronous `main`) until `main`'s root starts (std's `schedBlockOn`, `velt_rt_block_on` on
+synchronous `main`) until `main`'s root starts (std's `schedBlockOn`, `schedBlockOn` on
 WebAssembly) or until `main` returns. The lock is std's, the executor's
 (std/lang/hooks/sched_module.velt): a program without the executor has one thread and no lock,
 and neither has WebAssembly. A program that never reaches module state pays nothing per task.
@@ -1099,7 +1098,7 @@ its data pointer. So an empty array the runtime hands to generated code never ha
 pointer.
 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box
-(`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
+(`lower/view_unswitch/mod.rs`) calls it when the box is a view, on the way into the loop's
 original. It is `@cold` and `@noInline`, so that the backend treats the loop's copy for a plain
 array as the one that runs. Its body is a compare-and-swap on a word of its own, an atomic
 read-modify-write that the optimizer keeps, so that neither the function nor its calls are
@@ -1114,11 +1113,25 @@ lowering calls through the hooks `fnPropIndex`, `fnPropAt`, `fnPropSet`, `fnProp
 `Construct::FnProps`: a program without a write through `any` or a record view of a function
 (`live_walk.rs`) loads none of it). The function's identity is its closure environment (a
 program with writes through `any` that holds functions there gives every closure a counted one), so the table maps the environment's address (a `u64`)
-to its properties in insertion order, each a name and an `any` value. `fnPropIndex(env, key)`
-answers the property's index or -1, and `fnPropAt(env, i)` a share of its value (owned by the
-caller); `fnPropSet` takes the value and drops the one it replaces after the table's lock is
-given back; `fnPropDelete` answers whether there was one; `fnPropLen` and `fnPropKey` list the
-names (`fnPropKey` answers an owned string).
+to its properties in insertion order, each a name, an `any` value and Node's attributes (a word:
+1 enumerable, 2 writable, 4 configurable, 8 an accessor, whose value is its getter, a function
+taking nothing). `fnPropIndex(env, key)` answers the property's index or -1, and `fnPropAt(env,
+i)` a share of its value (owned by the caller), or for an accessor what its getter answers,
+called after the table's lock is given back. `fnPropSet` takes the value and drops the one it
+replaces after the lock is given back, and answers a status (an `i64`): 0 done, 1 the property
+is not writable, 2 it is an accessor, 3 a definition it refuses; a property a write makes is
+enumerable, writable and configurable. When the value is std's descriptor (`FnPropDefine` of
+fn_props_define.velt, which `addedDefine` writes through `any`, "Added properties"), `fnPropSet`
+defines the property with it as Node's ValidateAndApplyPropertyDescriptor does: a new
+property's attributes the descriptor leaves out are false, an existing one's are kept, and one
+that is not configurable takes only a descriptor that changes nothing (`Object.is` for a value
+or getter), or another value or `writable: false` while it is writable. For statuses 1 to 3 the
+`AnySet` slot answers `ST_FN_READ_ONLY` (6) and the two after it, and the write site throws
+Node's `TypeError`, a runtime fault a `catch` of the writing function takes (velt_vir
+`any_set_site.rs`; class_object.velt's `classCallError`, which added_props.velt loads).
+`fnPropDelete` answers false, removing nothing, for a property that is not configurable (the
+`AnyDelete` slot stops with Node's `TypeError`), else true; `fnPropLen` and `fnPropKey` list the
+names of the enumerable properties (`fnPropKey` answers an owned string).
 
 A function value without an environment (a declared function's) is one function in
 JavaScript, whichever reference reaches it: `fnPropIdentity(code)` answers the environment std
@@ -1152,6 +1165,49 @@ transfer, which the checks see at the function), never under the table's lock. O
 process, behind its own lock, which never yields the core (a source generator may write through
 `any`); its words are static atomics, its blocks the compiled code's allocator's (counted, and
 given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
+
+## Added properties
+
+Properties `Object.defineProperty` adds to an object, held as `object` or `any`, whose type
+doesn't declare them (#2554; velt_sema `body/expr/added_props.rs`, velt_vir
+`lower/any_added_props.rs`). They live in std (std/lang/hooks/added_props.velt), in a weak map
+of the weak core ("Weak references") keyed by the object, so the table doesn't keep the object
+alive and an entry goes with its object, also when a value refers back to it (an ephemeron:
+each change stores the entry again, so the weak core traces it again at the key's next
+decrements, and the trace glue of an `any` holding a function value traces its environment).
+Its value is a counted class of the property names in the order they were added, their values
+(each an `any`) and attributes (`enumerable`, `writable`, `configurable`). Sema calls
+`addedDefine(x, key, value, getter, enumerable, writable, configurable, given)`, `given` a bit
+for each attribute the descriptor names (1 `enumerable`, 2 `writable`, 4 `configurable`, 8
+`value`, 16 `get`; `value` and `getter` are `undefined` when not given). A function value
+(`typeof x === "function"`: of a function type, or held as `object` or `any`) gets the
+descriptor in its table of properties ("Function properties"), written as `x[key] =
+FnPropDefine(...)`, where it may also be enumerable or an accessor; sema takes `get` for a
+function type only. For an object, a key the object's type has as an own field is
+assigned through `any`, keeping the field's attributes; another key is added, or defined again
+as Node's ValidateAndApplyPropertyDescriptor does for a data property: one that is not
+configurable takes a descriptor that changes nothing (`Object.is` for the value), and a
+writable one another value or `writable: false`; anything else stops with Node's
+`TypeError: Cannot redefine property`. An attribute a later descriptor leaves out is kept.
+Lowering calls `addedIndex(obj, key)`, the index or -1, and `addedAt(obj, i)`, a share of the
+value owned by the caller, both by the object's data pointer (`usize`), from the `AnyGet`,
+`AnyHas` and `AnyCall` slots of an object type after its members (a call goes through the
+value's own `AnyApply` slot), `addedPut(obj, i, value)` from its `AnySet` slot: false for a
+property that is not writable, where the slot stops with Node's `TypeError: Cannot assign to
+read only property`, and `addedDelete(obj, i)` from its `AnyDelete` slot: the property removed
+when it is configurable, else false, where the slot stops with Node's `TypeError: Cannot delete
+property` (`Construct::AddedProps`: only in a program with such a call). The map's handle is a
+static atomic, not module state, made by the first property of the process; the properties
+belong to their object and are read and written where the object is. A transfer that would
+copy an object to another thread (the sender still references it: a local a task's closure
+captures, an argument of the task's call) asks `addedAny(obj)` and stops when it has added
+properties, which the copy would not have. `Object.defineProperty` of an enumerable property, or with a key known only at
+run time, is refused by sema; so is printing, serializing, listing the keys of or spreading a
+value whose type declares a field named as a key the program adds non-enumerable
+(velt_sema `object_copies/added_hidden.rs`). The keys the program adds are
+`hir::Program::added_keys`: a generic cast whose value's type lacks a member of the target
+(velt_vir `any_cast_lacks.rs`, #4957) counts one of them as possibly there, as an optional
+member, and leaves the cast to the run-time conversion, which reads it through `AnyGet`.
 
 ## Output
 Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls
@@ -1196,7 +1252,7 @@ calls `velt_heap_realloc` for an empty buffer too (an old size of 0 allocates).
 
 A debug `velt`'s builds take std's checking variant of the hooks instead
 (std/lang/hooks/heap_check.velt, the `debug-runtime` variant of `#heap-c`): mimalloc's functions
-as above, and when the program runs with `VELT_RT_DEBUG_ALLOC=1` every block is checked (the layout
+as above, and when the program runs with `VELT_DEBUG_ALLOC=1` every block is checked (the layout
 of the runtime's own `DebugAlloc`: a header and canaries, the poison and the quarantine, the guard's
 fault handler) and with `VELT_RC_STATS=1` counted. Its `heapStart` reads the variables, and
 `velt_main` calls `heapEnd(code, statics table)` last (the counters' `rc stats:` report,
@@ -1239,7 +1295,7 @@ keeps its check inside, where LLVM doesn't see it. Every native AOT build, debug
 calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A debug `velt` compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
-every block when the program runs with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
+every block when the program runs with `VELT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1`, its JIT's
 too. Every WebAssembly build, WASI's or a JS host's, calls them over wasi-libc's `malloc`, its
 prebuilt objects included. A toolchain ships the objects its builds take, in
 `lib/hooks/<target>` (veltc's std_cache/shipped.rs).
@@ -1250,7 +1306,7 @@ then whole 64-byte lines, and an aligned pair of them one 128-byte block (one ca
 Apple's CPUs, an adjacent pair that others fetch together), as a B-tree node's two lines are.
 Every allocation, growth and free of one buffer passes the same alignment.
 
-`VELT_RT_DEBUG_ALLOC=1` with a **debug** `velt`'s program (a `velt` cargo built without `--release`,
+`VELT_DEBUG_ALLOC=1` with a **debug** `velt`'s program (a `velt` cargo built without `--release`,
 e.g. every golden run) checks every allocation of the process (generated code and runtime alike):
 blocks carry a header and canaries and start filled with `0xCD`; a free checks for double
 frees, foreign pointers, a size different from the allocation's and overwritten canaries

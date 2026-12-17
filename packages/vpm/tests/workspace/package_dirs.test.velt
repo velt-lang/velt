@@ -1,0 +1,119 @@
+// The globs of workspaces, Velt's and npm's, and the directories they select.
+
+import { symlinkSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { relative } from "../../src/files/paths";
+import { pnpmPackages, workspacePatterns } from "../../src/npm/workspace_patterns";
+import { lists, segmentMatches } from "../../src/workspace/globs";
+import { NPM_PACKAGE, packageDirs, VELT_PACKAGE } from "../../src/workspace/package_dirs";
+import { tempDir } from "../extract/_archives";
+import { write } from "../git/_upstream";
+
+function found(root: string, patterns: string[], maxDirs: i32 = 100): string[] {
+  return packageDirs(root, patterns, NPM_PACKAGE, maxDirs).dirs.map(
+    (d: string): string => relative(d, root),
+  );
+}
+
+describe("a workspace's globs", () => {
+  it("list directories", () => {
+    const globs = ["packages/*", "./apps/**", "!apps/old", "."];
+    for (const member of ["packages/core", "apps/web/admin", "."]) {
+      expect(lists(globs, member)).toBe(true);
+    }
+    for (const other of ["apps/old", "packages/core/nested", "tools/x"]) {
+      expect(lists(globs, other)).toBe(false);
+    }
+    expect(lists(["Apps/*"], "apps/a")).toBe(false);
+    // An excluding glob counts wherever it stands.
+    expect(lists(["!a", "a"], "a")).toBe(false);
+  });
+
+  it("match names with any run of characters for *", () => {
+    expect(segmentMatches("a*c", "abbc")).toBe(true);
+    expect(segmentMatches("a*c", "abd")).toBe(false);
+    expect(segmentMatches("a*a", "a")).toBe(false);
+    expect(segmentMatches("*-x-*", "a-x-b-x-")).toBe(true);
+    expect(segmentMatches("*ab*b", "ab")).toBe(false);
+    expect(segmentMatches("*", "")).toBe(true);
+    expect(segmentMatches("å*", "åx")).toBe(true);
+  });
+
+  it("select the directories that hold a package", () => {
+    const root = tempDir();
+    for (const dir of ["packages/b", "packages/a", "examples/x/deep", "examples/test/t"]) {
+      write(root, `${dir}/package.json`, "{}");
+    }
+    write(root, "node_modules/n/package.json", "{}");
+    write(root, "packages/.hidden/package.json", "{}");
+    write(root, "packages/none/readme", "");
+    expect(found(root, ["packages/*", "examples/**", "!examples/test/**"])).toEqual([
+      "packages/a",
+      "packages/b",
+      "examples/x/deep",
+    ]);
+    expect(found(root, ["**", "packages/a"]).length).toBe(4);
+    expect(found(root, ["../*"])).toEqual([]);
+  });
+
+  it("match written names exactly where the file system ignores case", () => {
+    const root = tempDir();
+    write(root, "apps/a/package.json", "{}");
+    expect(found(root, ["Apps/*"])).toEqual([]);
+    expect(found(root, ["apps/A"])).toEqual([]);
+    expect(found(root, ["apps/a"])).toEqual(["apps/a"]);
+  });
+
+  it("enter no target directory of a Velt package, and no link with **", () => {
+    const root = tempDir();
+    write(root, "libs/a/package.velt", "");
+    write(root, "libs/a/target/velt/x/package.velt", "");
+    expect(packageDirs(root, ["libs/**"], VELT_PACKAGE).dirs.length).toBe(1);
+    if (platform() != "win32") {
+      write(root, "elsewhere/p/package.json", "{}");
+      write(root, "in/readme", "");
+      symlinkSync("../elsewhere", join(root, "in/up"));
+      expect(found(root, ["in/**"])).toEqual([]);
+      expect(found(root, ["in/*/p"])).toEqual(["in/up/p"]);
+    }
+  });
+
+  it("say when their walk was cut", () => {
+    const root = tempDir();
+    for (const dir of ["a/1", "a/2", "a/3"]) {
+      write(root, `${dir}/x`, "");
+    }
+    write(root, "zzz/target/package.json", "{}");
+    expect(found(root, ["**"])).toEqual(["zzz/target"]);
+    expect(packageDirs(root, ["**"], NPM_PACKAGE, 100).cut).toBe(null);
+    const cut = packageDirs(root, ["**"], NPM_PACKAGE, 3);
+    expect(cut.dirs).toEqual([]);
+    expect(cut.cut).toBe("**");
+  });
+});
+
+describe("an npm workspace's globs", () => {
+  it("are read from pnpm-workspace.yaml", () => {
+    const text = `packages:\n  - packages/*\n  - 'examples/**' # comment\n  - "!**/test/**"\n\nonlyBuiltDependencies:\n  - esbuild\n`;
+    expect(pnpmPackages(text)).toEqual(["packages/*", "examples/**", "!**/test/**"]);
+    expect(pnpmPackages("packages: [a/*, 'b']\r\n")).toEqual(["a/*", "b"]);
+    expect(pnpmPackages("packages:\n- a#b\n- \"c # d\"\n")).toEqual(["a#b", "c # d"]);
+  });
+
+  it("are read from package.json, unless pnpm's file is there", () => {
+    const root = tempDir();
+    expect(workspacePatterns(root)).toBe(null);
+    write(root, "package.json", `﻿{"workspaces": ["a/*", 1, "b"]}`);
+    expect(workspacePatterns(root)).toEqual(["a/*", "b"]);
+    write(root, "package.json", `{"workspaces": {"packages": ["c"]}}`);
+    expect(workspacePatterns(root)).toEqual(["c"]);
+    for (const none of [`{}`, `{"workspaces": "a"}`, `{"workspaces": {}}`, `not json`]) {
+      write(root, "package.json", none);
+      expect(workspacePatterns(root)).toBe(null);
+    }
+    write(root, "pnpm-workspace.yaml", "packages: [d]");
+    expect(workspacePatterns(root)).toEqual(["d"]);
+  });
+});

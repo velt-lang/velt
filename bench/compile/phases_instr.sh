@@ -15,7 +15,7 @@ set -euo pipefail
 VELT=$(realpath "$1"); STD=$(realpath "$2"); RT=$(realpath "$3"); WORK=$4; shift 4
 mkdir -p "$WORK"
 WORK=$(realpath "$WORK")
-export VELT_STD=$STD VELT_RT_LIB=$RT VELT_BUILD_CACHE=off VELT_THREADS=1
+export VELT_STD=$STD VELT_SUPPORT_LIB=$RT VELT_BUILD_CACHE=off VELT_THREADS=1
 
 # The sum over every process of `I refs` for `velt <args>`.
 count() {

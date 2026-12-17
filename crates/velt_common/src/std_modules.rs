@@ -111,6 +111,7 @@ table! {
     lang_hooks_drop_queue => "lang/hooks/drop_queue",
     lang_hooks_error => "lang/hooks/error",
     lang_hooks_fn_props => "lang/hooks/fn_props",
+    lang_hooks_added_props => "lang/hooks/added_props",
     lang_hooks_clock => "lang/hooks/clock",
     lang_hooks_date_zone_name => "lang/hooks/date_zone_name",
     lang_hooks_mutex => "lang/hooks/mutex",
@@ -162,6 +163,7 @@ table! {
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",
     lang_hooks_sched_cells => "lang/hooks/sched_cells",
     lang_hooks_sched_foreign_loop => "lang/hooks/sched_foreign_loop",
+    lang_hooks_sched_foreign_loop_turn => "lang/hooks/sched_foreign_loop_turn",
     lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
@@ -257,6 +259,9 @@ table! {
     ffi_handle_closed => "ffi/handle_closed",
     /// `declare c async`: a C call on its library's pool (#2187 step 6).
     ffi_native_call => "ffi/native_call",
+    /// `declare c async` with a `Completion<R>`: native code completes the call (#2187 step 6).
+    ffi_native_complete => "ffi/native_complete",
+    ffi_completion => "ffi/completion",
     ffi_callback_context => "ffi/callback_context",
     ffi_c_str => "ffi/c_str",
     ffi_callback_slots => "ffi/callback_slots",
@@ -270,6 +275,7 @@ table! {
     ffi_lease => "ffi/lease",
     ffi_readonly_lease => "ffi/readonly_lease",
     ffi_owned_lease => "ffi/owned_lease",
+    ffi_held_lease => "ffi/held_lease",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",

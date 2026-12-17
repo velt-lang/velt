@@ -186,7 +186,7 @@ The size limit only detects a problem; files are split by responsibility, never 
   groups them: `velt/fs`'s descriptor functions are `fs/fd/open.velt`, `read.velt`, `write.velt`,
   `sync.velt`, with Node's argument checks in `fs/fd/args.velt` and the errno mapping shared by
   the area in `fs/errors.velt`.
-- **Native bindings** (`declare function velt_rt_*`, `declare c("c") function`) sit in one file
+- **Native bindings** (`declare c("c") function`) sit in one file
   per module (`rt.velt` or `system.velt`), so a module's native surface is reviewable in one
   place and its other files are plain Velt.
 - **Helpers two files need** become a file of their own that both import.

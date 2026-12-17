@@ -115,8 +115,8 @@ export function finishTail(e: usize): void {
   // the handed-over rejections still listed are decided (sched_end.velt `ended`).
   end.ended();
   if (wk.counting()) {
-    // The block counters see what module state holds as freed (velt_rt entry.rs `finish` then
-    // drops the function properties and statics); otherwise it is kept to the end, as in Node.
+    // The block counters see what module state holds as freed (the end then drops
+    // the function properties and statics); otherwise it is kept to the end, as in Node.
     mod.dropAtExit();
   }
   st.report();

@@ -9,7 +9,6 @@ export {
   checkName,
   checkUserName,
   guardedScope,
-  isNativePrefixName,
   isValidDependencyName,
   isValidPackageName,
   isValidScopePart,
@@ -24,23 +23,43 @@ export { Version } from "./semver/version";
 export { ArchiveError } from "./archive_error";
 export {
   ArchiveEntry,
+  C_HEADERS_FILE,
   checkPackagePaths,
   contentChecksum,
   isSafePath,
   LEGACY_MANIFEST_FILE,
   MANIFEST_FILE,
+  OLD_MANIFEST_FILE,
   packArchive,
   readArchive,
   SRC_DIR,
 } from "./archive";
-export { isValidRequirement } from "./semver/requirement";
+export { isValidRequirement, Requirement } from "./semver/requirement";
+export { AllowNative } from "./manifest/allow_native";
+export { C_SOURCES_DIR } from "./manifest/c_checks";
+export { CLibrary, isBuilt } from "./manifest/c_library";
 export { Dependency } from "./manifest/dependency";
+export { gitUrlProblem } from "./manifest/git_url";
 export { HostConfig } from "./manifest/host_config";
+export { LintConfig } from "./manifest/lint_config";
 export { Manifest } from "./manifest/manifest";
-export { NativeConfig } from "./manifest/native_config";
+export { hasSources, NativeConfig } from "./manifest/native_config";
+export { checkPrefix, escaped, gitIdentity, prefixMatches } from "./manifest/source_url";
+export {
+  archiveUrlProblem,
+  downloadUrlProblem,
+  isInnerPath,
+  isSha256,
+} from "./manifest/url_fields";
+export { hostName, isLoopback, isTlsOrLoopback, UrlHost, urlHost } from "./manifest/url_host";
+export { readWorkspaceFile, WORKSPACE_FILE, WorkspaceFile } from "./manifest/workspace_file";
 export { Variant } from "./manifest/variant";
 export { ManifestError } from "./manifest/manifest_error";
 export { readManifest } from "./manifest/decode";
+export { Data, DataKind } from "./manifest/data";
+export { Span } from "./manifest/span";
+export { parseData, parseManifest } from "./manifest/parser";
+export { workspaceShape } from "./manifest/shape";
 export { readPackageArchive } from "./package_archive";
 export { AuthProvider } from "./stores/auth_provider";
 export { BlobStore } from "./stores/blob_store";
@@ -58,13 +77,38 @@ export { archiveKey, indexKey } from "./stores/static_files";
 export { StoreError } from "./stores/store_error";
 export { Caller } from "./server/caller";
 export { IndexEntry } from "./server/index_entry";
+export {
+  compareUtf8,
+  jsonArray,
+  jsonField,
+  jsonObject,
+  jsonString,
+  jsonStringMap,
+  sortedKeys,
+} from "./server/json_text";
 export { PackageIndex } from "./server/package_index";
 export { Registry } from "./server/registry";
 export { RegistryLimits } from "./server/registry_limits";
 export { RegistryStores } from "./server/registry_stores";
+export { rankPackages, searchJson } from "./server/search";
 export { reservationKeys } from "./server/reserved";
 export { MemoryBlobStore } from "./memory/memory_blob_store";
 export { MemoryMetadataDb } from "./memory/memory_metadata_db";
 export { MemoryNameReservations } from "./memory/memory_name_reservations";
 export { RecordingCachePurge } from "./memory/recording_cache_purge";
 export { bearerToken, TokenAuth, tokenHash } from "./memory/token_auth";
+// For the launcher, which reads one field of a manifest of any velt version.
+export { tokens } from "./manifest/lexer";
+export { Token, TokenKind } from "./manifest/token";
+// For a server that answers requests of its own beside `Registry`'s (`registry-server`'s native
+// libraries), with the same callers, refusals and upload limits.
+export { NATIVE_TARGETS } from "./manifest/checks";
+export { authorize, ownerOf, writer } from "./server/access";
+export {
+  archive as archiveAnswer,
+  refused as refusedAnswer,
+  text as textAnswer,
+} from "./server/answer";
+export { publishPathProblem } from "./server/publish_policy";
+export { Refusal } from "./server/refusal";
+export { uploadBody } from "./server/upload_body";

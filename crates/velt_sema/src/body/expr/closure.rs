@@ -261,6 +261,14 @@ impl FnCx<'_, '_> {
             None => self.alloc_closure(span),
         };
         let mut frame = Frame::new(FnKind::Closure, ret_ty);
+        // A result the context expects to be a tuple with a spread a call is still inferring, or
+        // a bare nothing for an option it is (`nothing_result_shape`).
+        frame.ret_shape = match exp_ret.filter(|_| ret.is_none() && !is_async && ret_ty.is_none()) {
+            Some(r) => {
+                (self.nothing_result_shape(body, r)).or_else(|| self.cx.tuple_rest_in(r).map(|_| r))
+            }
+            None => None,
+        };
         frame.scopes[0].hi = span.hi;
         frame.closure_assigned = self.arrow_scans.closure_assigned(e);
         frame.assign_ends = self.arrow_scans.assignment_ends(e);
@@ -286,7 +294,8 @@ impl FnCx<'_, '_> {
         frame.truthy_returns =
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
-        frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
+        frame.any_calls_kept =
+            !self.dyn_fn.forwarding && declared_err.is_some_and(|t| self.allows_no_any(t));
         frame.err_fixed = declared_err.is_some_and(|t| !self.cx.mentions_err_var(t));
         frame.proxy_kept = exp_throws.is_some() && throws.is_none();
         // A typed sort's comparator throws the error instead: the check that finds it has the
@@ -592,7 +601,7 @@ impl FnCx<'_, '_> {
                     None => {
                         // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
                         self.inferred_result(e);
-                        let h = self.expr(e, None, Want::Move);
+                        let h = self.expr(e, self.f.ret_shape, Want::Move);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }

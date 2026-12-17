@@ -4,7 +4,7 @@
 //!
 //! A function value's static type does not say which closure's environment it holds, and the
 //! environment's header has no room for a trace entry (environments the runtime makes have the
-//! same three words: velt_rt `fn_props.rs`). So the trace glue of a function value of type `F`
+//! same three words: std/lang/hooks/fn_props_env.velt). So the trace glue of a function value of type `F`
 //! compares the environment's drop entry, which is per closure instance (`Work::EnvDrop`), with
 //! those of the closures made at `F`'s key (`Boxing::env_traced`, cycles_keys.rs), and visits
 //! the environment with the matching closure's trace glue (`Work::EnvTrace`). An environment
@@ -127,7 +127,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The function value of type `t` at `place`: visit its environment with the trace glue of
     /// the closure whose drop entry it has (module docs).
-    pub(super) fn trace_fn_value(&mut self, place: &Place, t: TyId, tv: (vir::Local, vir::Local)) {
+    pub(in crate::lower) fn trace_fn_value(
+        &mut self,
+        place: &Place,
+        t: TyId,
+        tv: (vir::Local, vir::Local),
+    ) {
         let closures = self.cx.traced_closures(None, t);
         let closures: Vec<(DefId, Vec<TyId>)> = (closures.into_iter())
             .filter(|(d, targs)| self.cx.env_refers(*d, targs))

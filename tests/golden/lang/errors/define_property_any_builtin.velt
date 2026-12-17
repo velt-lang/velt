@@ -1,0 +1,21 @@
+// `Object.defineProperty` of a dynamic value in a program that holds a built-in object or a
+// tuple as one (#2554): a `Promise`'s `then`, read through `any`, is a function, and a tuple is
+// boxed by its conversion; std's table of added properties can't key either, so the call is
+// refused at compile time, as before the table. Only plain data held as dynamic values keeps
+// the table. A generic function given a tuple is refused at that instantiation.
+const a: any = Promise.resolve(1);
+const g: any = a.then;
+Object.defineProperty(g, "tag", { value: "x" });
+
+const m: any = new Map<string, number>();
+Object.defineProperty(m, "tag", { value: "x" });
+
+const t: any = [1, "a"] as [number, string];
+Object.defineProperty(t, "tag", { value: "x" });
+
+function attach<R>(result: R): R {
+  Object.defineProperty(result as object, "tag", { value: "x" });
+  return result;
+}
+attach({ n: 1 });
+attach([2, "b"] as [number, string]);

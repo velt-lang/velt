@@ -1,0 +1,409 @@
+// Commits checked out: whole, or a package's directory with what it needs.
+
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { removeEnv, setEnv } from "velt/process";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { checkout, checkoutDir, checkoutLinks, linkWarnings } from "../../src/git/checkout";
+import { checkLinks, treeChecksum, treeFiles } from "../../src/git/tree";
+import { Locations } from "../../src/registry/locations";
+import { tempDir } from "../extract/_archives";
+import { Upstream, write } from "./_upstream";
+
+const WINDOWS: bool = platform() == "win32";
+const LIB: string[] = ["packages/lib/package.velt", "packages/lib/src/lib.velt"];
+
+/** The message `f` throws, or "". */
+function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+describe("a whole checkout", () => {
+  it("is the commit's tree, kept in the cache", () => {
+    const up = new Upstream();
+    const commit = up.monorepo(false);
+    const dir = checkout(up.loc, up.url, commit, null);
+    expect(dir).toBe(checkoutDir(up.loc, up.url, commit, null));
+    expect(treeFiles(dir).length).toBe(5);
+    expect(readFileSync(join(dir, "docs/big.txt")).startsWith("threethree")).toBe(true);
+    // From the cache: the repository is not asked again.
+    const gone = new Upstream();
+    gone.loc = up.loc;
+    expect(checkout(gone.loc, up.url, commit, null)).toBe(dir);
+    const none = "0".repeat(40);
+    expect(thrown(() => checkout(up.loc, up.url, none, null))).toContain(
+      `cannot fetch commit ${none} of ${up.url}: fatal: `,
+    );
+    // Nothing is left behind.
+    expect(
+      treeFiles(join(up.loc.cache, "git")).some((f: string): bool => f.includes(".fetch-")),
+    ).toBe(false);
+  });
+
+  it("is the same whatever the user's configuration says", () => {
+    const up = new Upstream();
+    up.write("a.txt", "one\ntwo\n");
+    up.write("b.mine", "one\n");
+    up.write("c.template", "one\n");
+    up.write(".gitattributes", "*.mine filter=mine\n*.template filter=template\n");
+    const commit = up.commit("one");
+    const config = join(up.root, "gitconfig");
+    const hooks = join(up.root, "template/hooks");
+    mkdirSync(hooks, { recursive: true });
+    const ran = join(up.root, "ran");
+    writeFileSync(join(hooks, "post-checkout"), `#!/bin/sh\ntouch '${ran}'\n`);
+    if (!WINDOWS) {
+      execSync("chmod", ["+x", join(hooks, "post-checkout")]);
+    }
+    writeFileSync(
+      config,
+      `[core]\n\tautocrlf = true\n\thooksPath = ${hooks}\n[init]\n\ttemplateDir = ${up.root}/template\n[filter "mine"]\n\tsmudge = echo changed\n`,
+    );
+    writeFileSync(
+      join(up.root, "template/config"),
+      `[filter "template"]\n\tsmudge = echo changed\n`,
+    );
+    setEnv("GIT_CONFIG_GLOBAL", config);
+    // As inside a hook of another repository.
+    setEnv("GIT_DIR", join(up.root, "elsewhere"));
+    let dir = "";
+    try {
+      dir = checkout(up.loc, up.url, commit, null);
+    } finally {
+      // Left set, it would make every later test's git calls fail.
+      removeEnv("GIT_DIR");
+    }
+    expect(readFileSync(join(dir, "a.txt"))).toBe("one\ntwo\n");
+    expect(readFileSync(join(dir, "b.mine"))).toBe("one\n");
+    expect(readFileSync(join(dir, "c.template"))).toBe("one\n");
+    expect(existsSync(ran)).toBe(false);
+    expect(existsSync(join(up.root, "elsewhere"))).toBe(false);
+  });
+
+  it("is refused with a link that leads out of the repository", () => {
+    const up = new Upstream();
+    up.monorepo(false);
+    up.stageLink("lib/src/leak.velt", "../../../secret");
+    const commit = up.commitStaged("leak");
+    const said = thrown(() => checkout(up.loc, up.url, commit, null));
+    if (!WINDOWS) {
+      expect(said).toBe(
+        `commit ${commit} of ${up.url} has a symbolic link \`lib/src/leak.velt\` that points out of the repository (\`../../../secret\`)`,
+      );
+      expect(existsSync(checkoutDir(up.loc, up.url, commit, null))).toBe(false);
+    }
+  });
+
+  it("works in a cache whose paths pass 260 characters", () => {
+    // The fetch writes the commit's objects under `<cache>/git/<url>/.fetch-<commit>-<pid>/repo`,
+    // 91 characters after the home and 50 more to an object: a home that puts the repository at
+    // about 230 characters puts its objects past 260, which Windows refuses without long paths.
+    const up = new Upstream();
+    const commit = up.monorepo(false);
+    const pad = 230 - up.root.length - 92;
+    up.loc = new Locations(join(up.root, "h".repeat(pad > 1 ? pad : 1)));
+    const dir = checkout(up.loc, up.url, commit, null);
+    expect(treeFiles(dir).length).toBe(5);
+    expect(readFileSync(join(dir, "docs/big.txt")).startsWith("threethree")).toBe(true);
+  });
+});
+
+describe("a checkout of a path", () => {
+  it("holds that directory alone, from any server", () => {
+    const sums: string[] = [];
+    for (const partial of [true, false]) {
+      const up = new Upstream();
+      const commit = up.monorepo(partial);
+      const dir = checkout(up.loc, up.url, commit, "packages/lib");
+      expect(dir).toBe(checkoutDir(up.loc, up.url, commit, "packages/lib"));
+      expect(treeFiles(dir)).toEqual(LIB);
+      expect(readFileSync(`${dir}.only`)).toBe(`${up.url}\npackages/lib\n`);
+      expect(readFileSync(`${dir}.links`)).toBe("");
+      sums.push(treeChecksum(dir));
+    }
+    expect(sums[0]).toBe(sums[1]);
+  });
+
+  it("is an error when the commit has none", () => {
+    const up = new Upstream();
+    const commit = up.monorepo(true);
+    expect(thrown(() => checkout(up.loc, up.url, commit, "packages/li"))).toBe(
+      `commit ${commit} of ${up.url} has no \`packages/li\``,
+    );
+  });
+
+  it("is the same from every git and server", () => {
+    if (WINDOWS) {
+      return;
+    }
+    const up = new Upstream();
+    const commit = up.monorepo(true);
+    const path = process.env["PATH"] ?? "";
+    const real = execSync("sh", ["-c", "command -v git"]).stdout.trim();
+    const whole = treeChecksum(checkout(up.loc, up.url, commit, "packages/lib"));
+    // One that can't fetch partially, one that can't list what was left out, and one that can't
+    // ask for files by id.
+    for (const refused of ["--depth 1 --no-tags --filter=*", "--missing=print", "--stdin"]) {
+      const bin = join(tempDir(), "bin");
+      mkdirSync(bin);
+      const log = join(bin, "log");
+      const pattern = refused.replaceAll(" ", "\\ ");
+      const script = `#!/bin/sh\necho "$*" >> '${log}'\ncase "$*" in *${pattern}*) echo "fatal: refused" >&2; exit 128;; esac\nexec '${real}' "$@"\n`;
+      writeFileSync(join(bin, "git"), script);
+      execSync("chmod", ["+x", join(bin, "git")]);
+      setEnv("PATH", `${bin}:${path}`);
+      const other = new Upstream();
+      const dir = checkout(other.loc, up.url, commit, "packages/lib");
+      setEnv("PATH", path);
+      expect(treeChecksum(dir)).toBe(whole);
+      // The commit was fetched whole, once.
+      const fetches = readFileSync(log)
+        .split("\n")
+        .filter((l: string): bool => l.includes("--depth 1") && !l.includes("--filter"));
+      expect(fetches.length).toBe(1);
+    }
+  });
+
+  it("leaves the other files out of the fetch", () => {
+    if (WINDOWS) {
+      return;
+    }
+    const up = new Upstream();
+    const commit = up.monorepo(true);
+    const path = process.env["PATH"] ?? "";
+    const real = execSync("sh", ["-c", "command -v git"]).stdout.trim();
+    const bin = join(tempDir(), "bin");
+    mkdirSync(bin);
+    // What the repository lacks when the files are checked out.
+    const script = `#!/bin/sh\ncase "$*" in *--work-tree=*)
+      for a in "$@"; do [ "$last" = -C ] && repo=$a; last=$a; done
+      '${real}' -C "$repo" rev-list --objects --missing=print ${commit} > '${bin}/listed'
+      '${real}' -C "$repo" rev-list --count ${commit} > '${bin}/count';; esac
+exec '${real}' "$@"\n`;
+    writeFileSync(join(bin, "git"), script);
+    execSync("chmod", ["+x", join(bin, "git")]);
+    setEnv("PATH", `${bin}:${path}`);
+    checkout(up.loc, up.url, commit, "packages/lib");
+    setEnv("PATH", path);
+    const missing = readFileSync(join(bin, "listed"))
+      .split("\n")
+      .filter((l: string): bool => l.startsWith("?"));
+    // `docs/big.txt` and the two files of `packages/util`.
+    expect(missing.length).toBe(3);
+    expect(missing).toContain(`?${up.git(["rev-parse", `${commit}:docs/big.txt`])}`);
+    expect(readFileSync(join(bin, "count")).trim()).toBe("1");
+  });
+
+  it("takes what its links lead to with it", () => {
+    for (const partial of [true, false]) {
+      const up = new Upstream();
+      up.monorepo(partial);
+      up.write("shared/data/table.txt", "t");
+      up.write("shared/other.txt", "o");
+      up.git(["add", "-A"]);
+      // `packages/lib/data` → `../../hop` → `shared/data`.
+      up.stageLink("packages/lib/data", "../../hop");
+      up.stageLink("hop", "shared/data");
+      const commit = up.commitStaged("links");
+      const dir = checkout(up.loc, up.url, commit, "packages/lib");
+      expect(treeFiles(dir)).toEqual(["hop", "packages/lib/data", ...LIB, "shared/data/table.txt"]);
+      const links = checkoutLinks(dir);
+      links.sort();
+      expect(links).toEqual(["hop", "packages/lib/data"]);
+      if (!WINDOWS) {
+        expect(readFileSync(join(dir, "packages/lib/data/table.txt"))).toBe("t");
+      }
+    }
+  });
+
+  it("is followed through a link, which is held too", () => {
+    const up = new Upstream();
+    up.monorepo(true);
+    up.write("third_party/kit/package.velt", "kit");
+    up.write("real/pkg/package.velt", "pkg");
+    up.git(["add", "-A"]);
+    up.stageLink("alias", "real");
+    up.stageLink("real/pkg/vendor", "../../third_party");
+    const commit = up.commitStaged("links");
+    expect(treeFiles(checkout(up.loc, up.url, commit, "alias/pkg"))).toEqual([
+      "alias",
+      "real/pkg/package.velt",
+      "real/pkg/vendor",
+      "third_party/kit/package.velt",
+    ]);
+    expect(treeFiles(checkout(up.loc, up.url, commit, "alias/pkg/vendor/kit"))).toEqual([
+      "alias",
+      "real/pkg/vendor",
+      "third_party/kit/package.velt",
+    ]);
+  });
+
+  it("follows a link to a name with a colon", () => {
+    if (WINDOWS) {
+      return; // It has no file of such a name.
+    }
+    const up = new Upstream();
+    up.monorepo(true);
+    up.write("data/a:b.txt", "ab");
+    up.git(["add", "-A"]);
+    up.stageLink("packages/lib/colon", "../../data/a:b.txt");
+    const commit = up.commitStaged("colon");
+    const dir = checkout(up.loc, up.url, commit, "packages/lib");
+    expect(readFileSync(join(dir, "packages/lib/colon"))).toBe("ab");
+  });
+
+  it("is refused when a link leads out, or around", () => {
+    for (const [text, what] of [
+      ["../../../elsewhere", "points out of the repository"],
+      ["/etc/passwd", "points out of the repository"],
+      ["up", "loops"],
+    ]) {
+      const up = new Upstream();
+      up.monorepo(true);
+      up.stageLink("packages/lib/up", text);
+      const commit = up.commitStaged("out");
+      expect(thrown(() => checkout(up.loc, up.url, commit, "packages/lib"))).toBe(
+        `commit ${commit} of ${up.url} has a symbolic link \`packages/lib/up\` that ${what} (\`${text}\`)`,
+      );
+      // The same for a path through it.
+      expect(thrown(() => checkout(up.loc, up.url, commit, "packages/lib/up/x"))).toContain(what);
+      expect(existsSync(checkoutDir(up.loc, up.url, commit, "packages/lib"))).toBe(false);
+    }
+  });
+
+  it("takes the npm workspace around it", () => {
+    for (const partial of [true, false]) {
+      const up = new Upstream();
+      up.monorepo(partial);
+      up.write("pnpm-workspace.yaml", `packages:\n  - "packages/*"\n  - "!packages/private"\n`);
+      up.write("package.json", `{ "name": "root", "private": true }`);
+      up.write("packages/signals/package.json", `{ "name": "@demo/signals" }`);
+      up.write("packages/signals/src/index.ts", "export const x = 1;\n");
+      up.write("packages/private/package.json", `{ "name": "private" }`);
+      up.write("packages/notes/readme.txt", "no package\n");
+      up.write("tools/build/package.json", `{ "name": "build" }`);
+      up.write("node_modules/dep/index.js", "x");
+      const commit = up.commit("workspace");
+      expect(treeFiles(checkout(up.loc, up.url, commit, "packages/lib"))).toEqual([
+        "node_modules/dep/index.js",
+        "package.json",
+        ...LIB,
+        "packages/signals/package.json",
+        "packages/signals/src/index.ts",
+        "pnpm-workspace.yaml",
+      ]);
+    }
+  });
+
+  it("applies the attributes above it, as the whole commit's checkout does", () => {
+    for (const partial of [true, false]) {
+      const up = new Upstream();
+      up.monorepo(partial);
+      up.write(".gitattributes", "*.txt text eol=crlf\n");
+      up.write("packages/.gitattributes", "*.md text eol=crlf\n");
+      up.write("docs/.gitattributes", "*.md text eol=crlf\n");
+      for (const name of ["notes.txt", "notes.md", "plain.velt"]) {
+        up.write(`packages/lib/${name}`, "one\ntwo\n");
+      }
+      const commit = up.commit("attributes");
+      const dir = checkout(up.loc, up.url, commit, "packages/lib");
+      expect(readFileSync(join(dir, "packages/lib/notes.txt"))).toBe("one\r\ntwo\r\n");
+      expect(readFileSync(join(dir, "packages/lib/notes.md"))).toBe("one\r\ntwo\r\n");
+      expect(readFileSync(join(dir, "packages/lib/plain.velt"))).toBe("one\ntwo\n");
+      const files = treeFiles(dir);
+      expect(files).toContain(".gitattributes");
+      expect(files).toContain("packages/.gitattributes");
+      expect(files.some((f: string): bool => f.startsWith("docs/"))).toBe(false);
+      const whole = checkout(up.loc, up.url, commit, null);
+      expect(readFileSync(join(whole, "packages/lib/notes.txt"))).toBe("one\r\ntwo\r\n");
+    }
+  });
+
+  it("writes nothing outside the cache for a commit with .. in its tree", () => {
+    const up = new Upstream();
+    up.monorepo(true);
+    up.write("package.json", `{ "name": "root" }`);
+    up.commit("root");
+    // `../../victim/package.json`, as `git mktree` builds what `git add` never would: as many `..`
+    // as lead from the skeleton to this test's own directory, never above it.
+    const blob = up.git(["hash-object", "-w", "--stdin"], "{}");
+    const levels =
+      checkoutDir(up.loc, up.url, "x", null).slice(up.root.length as i64).split("/").length;
+    let tree = up.git(["mktree"], `100644 blob ${blob}\tpackage.json\n`);
+    tree = up.git(["mktree"], `040000 tree ${tree}\tvictim\n`);
+    for (let i: usize = 1; i < levels; i++) {
+      tree = up.git(["mktree"], `040000 tree ${tree}\t..\n`);
+    }
+    const root = up.git(["mktree"], `${up.git(["ls-tree", "HEAD"])}\n040000 tree ${tree}\t..\n`);
+    const commit = up.git(["commit-tree", root, "-p", "HEAD", "-m", "dotdot"]);
+    up.git(["update-ref", "refs/heads/main", commit]);
+    const said = thrown(() => checkout(up.loc, up.url, commit, "packages/lib"));
+    // An old git refuses such a tree itself when it is sent.
+    expect(said.includes("that is no path in a repository") || said.includes("fatal: ")).toBe(true);
+    const found = treeFiles(up.root).filter((f: string): bool => f.includes("victim"));
+    expect(found).toEqual([]);
+  });
+});
+
+describe("a checkout's links", () => {
+  it("must resolve inside it", () => {
+    if (WINDOWS) {
+      return;
+    }
+    const tree = tempDir();
+    write(tree, "a/file", "x");
+    symlinkSync("../a/file", join(tree, "a/ok"));
+    symlinkSync("a", join(tree, "dir"));
+    symlinkSync("dir/ok", join(tree, "chain"));
+    symlinkSync("missing/later", join(tree, "later"));
+    checkLinks(tree);
+    // `dir/../..` is above the root although the text of each step stays inside it.
+    for (const bad of ["../x", "/etc/passwd", "a/../../x", "dir/../../x"]) {
+      const other = tempDir();
+      write(other, "a/file", "x");
+      symlinkSync("a", join(other, "dir"));
+      symlinkSync(bad, join(other, "bad"));
+      expect(thrown(() => checkLinks(other))).toBe(
+        `has a symbolic link \`bad\` that points out of the repository (\`${bad}\`)`,
+      );
+    }
+    symlinkSync("loop", join(tree, "loop"));
+    expect(thrown(() => checkLinks(tree))).toContain("that loops");
+  });
+
+  it("are hashed as the text git stores, also where they are files", () => {
+    const files = tempDir();
+    write(files, "lib.velt", "x");
+    write(files, "alias.velt", "lib.velt");
+    if (!WINDOWS) {
+      const links = tempDir();
+      write(links, "lib.velt", "x");
+      symlinkSync("lib.velt", join(links, "alias.velt"));
+      expect(treeChecksum(links)).toBe(treeChecksum(files));
+    }
+  });
+
+  it("are warned about on Windows, inside the package only", () => {
+    const up = new Upstream();
+    up.write("lib/src/lib.velt", "x");
+    up.write("other/x", "x");
+    up.git(["add", "-A"]);
+    up.stageLink("lib/src/alias.velt", "lib.velt");
+    up.stageLink("other/alias", "x");
+    const commit = up.commitStaged("links");
+    const dir = checkout(up.loc, up.url, commit, null);
+    const warnings = linkWarnings(dir, up.url, "lib", true);
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain(`\`lib/src/alias.velt\` is a symbolic link in ${up.url}`);
+    expect(warnings[0]).toContain("holding their target (`lib.velt`)");
+    expect(linkWarnings(dir, up.url, null, true).length).toBe(2);
+    expect(linkWarnings(dir, up.url, null, false)).toEqual([]);
+  });
+});

@@ -20,7 +20,11 @@ impl Ctx<'_> {
     /// checked again).
     pub(crate) fn seed_source_sites(&mut self, from: TyId, to: TyId) -> bool {
         let mut seeded = false;
+        // The sites `from`'s function types match are its own written types
+        // (`throws::store_origins`).
+        let was = self.fn_sites.found.origins.own_sites(true);
         self.source_sites_at(from, to, 0, &mut seeded);
+        self.fn_sites.found.origins.own_sites(was);
         seeded
     }
 
@@ -54,8 +58,10 @@ impl Ctx<'_> {
             self.differences_at(a, b, depth + 1, out);
         }
         if let Some((have, want)) = self.fn_errors_pair(from, to) {
+            // A set that is `never`, or prints as `never`, throws nothing: with error-set
+            // variables (`site_vars`) an empty set is a variable, not `never` itself (#5037).
             let never = self.ty.never;
-            let some = |t: Option<TyId>| t.filter(|t| *t != never);
+            let some = |t: Option<TyId>| t.filter(|t| *t != never && self.display(*t) != "never");
             let (have, want) = (some(have), some(want));
             if have != want {
                 out.push((from, have, want));

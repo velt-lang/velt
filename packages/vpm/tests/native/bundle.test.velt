@@ -1,0 +1,211 @@
+// Bundles of prebuilt C libraries: their metadata names only their own files, and a package is
+// published with one for every target it lists.
+
+import { contentChecksum, packArchive } from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { bundleFiles, checkBundle, openBundleArchive, readBundle } from "../../src/native/bundle";
+import { LibraryFiles, NativeMeta } from "../../src/native/native_meta";
+import { readIndex } from "../../src/registry/client";
+import { Locations } from "../../src/registry/locations";
+import { addNative, Bundles, publish } from "../../src/registry/publish";
+import { tempDir } from "../extract/_archives";
+import { fails, makePackage, put, thrown } from "../registry/_packages";
+import { bundle, LINUX, MAC, metaFor, placed, WINDOWS } from "./_bundles";
+
+describe("a bundle", () => {
+  it("is its metadata and the libraries of its target", () => {
+    expect(bundle(LINUX, "").map((e) => e.path)).toEqual([
+      "native.json",
+      "shared/libvelt_c_db__db.so",
+      "static/libvelt_c_db__db.a",
+    ]);
+    expect(bundle(MAC, "", "my-db").map((e) => e.path)[1]).toBe("shared/libvelt_c_my_db__db.dylib");
+    expect(bundle(WINDOWS, "").map((e) => e.path)).toEqual([
+      "native.json",
+      "shared/velt_c_db__db.dll",
+      "shared/velt_c_db__db.dll.lib",
+    ]);
+    // The text velt 0.6 wrote.
+    const text = metaFor(LINUX).toJson();
+    expect(text).toBe(
+      `{\n  "package": "db",\n  "version": "1.0.0",\n  "target": "${LINUX}",\n  "abi": 0,\n  "exports": {},\n  "c": {\n    "db": {\n      "shared": "shared/libvelt_c_db__db.so",\n      "static": "static/libvelt_c_db__db.a"\n    }\n  }\n}\n`,
+    );
+    expect(NativeMeta.parse(text, "it").toJson()).toBe(text);
+    expect(thrown(() => NativeMeta.parse("{}", "it"))).toContain("invalid native.json in it: ");
+  });
+
+  it("survives an archive, checked", () => {
+    for (const target of [LINUX, MAC, WINDOWS]) {
+      const dir = placed(bundle(target, "x"));
+      put(dir, "readme.md", "not part of it");
+      const files = readBundle(dir);
+      const sum = contentChecksum(files);
+      const id = { name: "db", version: "1.0.0", target };
+      const opened = openBundleArchive(packArchive(files), sum, id, "there");
+      expect(contentChecksum(opened)).toBe(sum);
+      expect(bundleFiles(dir).length).toBe(3);
+    }
+    expect(thrown(() => bundleFiles(tempDir()))).toContain("is not a native bundle");
+  });
+
+  it("from an older velt says who must do what", () => {
+    const dir = tempDir();
+    put(dir, "native.toml", "");
+    expect(thrown(() => bundleFiles(dir))).toContain("rebuild the bundle with `velt native build`");
+    const old = packArchive([{ path: "native.toml", bytes: [] }]);
+    const id = { name: "db", version: "1.0.0", target: LINUX };
+    expect(thrown(() => openBundleArchive(old, "x", id, "there"))).toContain(
+      "from there was built by an older velt",
+    );
+    const other = packArchive([{ path: "bin/x", bytes: [] }]);
+    expect(thrown(() => openBundleArchive(other, "x", id, "there"))).toContain("bin/x");
+  });
+
+  it("names only its own files", () => {
+    const id = { name: "db", version: "1.0.0", target: WINDOWS };
+    const dir = placed(bundle(WINDOWS, "x"));
+    const refusal = (change: (meta: NativeMeta) => void): string => {
+      const meta = metaFor(WINDOWS);
+      change(meta);
+      return thrown(() => checkBundle(meta, id, bundleFiles(dir), "it"));
+    };
+    const good = metaFor(WINDOWS).libraries.get("db") as LibraryFiles;
+    expect(refusal((m) => {})).toBe("");
+    for (const shared of ["../../evil.dll", "shared/other.dll"]) {
+      expect(
+        refusal((m) => {
+          m.libraries.set("db", { ...good, shared });
+        }),
+      ).toContain("must have the files `shared/velt_c_db__db.dll`, `shared/velt_c_db__db.dll.lib`");
+    }
+    expect(
+      refusal((m) => {
+        m.libraries.set("../db", good);
+      }),
+    ).toContain("`../db` in native.json is not a C library name");
+    const rust = "is a Rust crate's native library";
+    expect(refusal((m) => m.libraries.clear())).toContain(rust);
+    expect(
+      refusal((m) => {
+        m.exports.set("velt_p__x", "()->u64");
+      }),
+    ).toContain(rust);
+    expect(
+      refusal((m) => {
+        m.abi = 3;
+      }),
+    ).toContain(rust);
+    expect(
+      refusal((m) => {
+        m.version = "1.0.1";
+      }),
+    ).toContain("not of `db 1.0.0` for x86_64-pc-windows-msvc");
+    expect(
+      refusal((m) => {
+        m.name = "other";
+      }),
+    ).toContain("not of `db 1.0.0` for x86_64-pc-windows-msvc");
+    rmSync(join(dir, "shared/velt_c_db__db.dll.lib"));
+    expect(refusal((m) => {})).toContain("has no `shared/velt_c_db__db.dll.lib` in the bundle");
+  });
+});
+
+/** Package `db` with C sources for Linux and macOS. */
+function nativePackage(): string {
+  const dir = makePackage(
+    "db",
+    "1.0.0",
+    `native: { targets: ["${LINUX}", "${MAC}"], c: { db: { sources: ["native/db.c"], unchecked: true } } }`,
+  );
+  put(dir, "native/db.c", "int db_open(void) { return 1; }\n");
+  return dir;
+}
+
+describe("publishing native code", () => {
+  it("needs a library for every target, and never replaces one", async () => {
+    const loc = new Locations(tempDir());
+    const dir = nativePackage();
+    const linux = placed(bundle(LINUX, "linux v1"));
+    const mac = placed(bundle(MAC, "mac v1"));
+    const only: Bundles = new Map([[LINUX, linux]]);
+    expect(await fails(async () => await publish(dir, loc, only))).toContain(
+      `no native library for ${MAC}`,
+    );
+    const wrong: Bundles = new Map([
+      [LINUX, linux],
+      [MAC, linux],
+    ]);
+    expect(await fails(async () => await publish(dir, loc, wrong))).toContain(
+      `not of \`db 1.0.0\` for ${MAC}`,
+    );
+    const renamed = metaFor(MAC);
+    const files = renamed.libraries.get("db") as LibraryFiles;
+    renamed.libraries.clear();
+    renamed.libraries.set("db2", {
+      ...files,
+      shared: files.shared.replace("__db", "__db2"),
+      staticLib: (files.staticLib ?? "").replace("__db", "__db2"),
+    });
+    const lacking = placed([
+      { path: "native.json", bytes: utf8Encode(renamed.toJson()) },
+      { path: "shared/libvelt_c_db__db2.dylib", bytes: [] },
+      { path: "static/libvelt_c_db__db2.a", bytes: [] },
+    ]);
+    const without: Bundles = new Map([
+      [LINUX, linux],
+      [MAC, lacking],
+    ]);
+    expect(await fails(async () => await publish(dir, loc, without))).toContain(
+      "the bundle has no C library `db`, which package.velt builds from `sources`",
+    );
+    expect(await readIndex(loc, "db")).toBe(null);
+
+    const both: Bundles = new Map([
+      [LINUX, linux],
+      [MAC, mac],
+    ]);
+    const entry = await publish(dir, loc, both);
+    const index = await readIndex(loc, "db");
+    expect(index?.versions[0].toJson(0)).toBe(
+      (() => {
+        entry.nativeAbi = 0;
+        return entry.toJson(0);
+      })(),
+    );
+    expect(entry.native.size).toBe(2);
+    // Its C sources are published too, for builds from source.
+    expect(existsSync(join(loc.registry, "db/1.0.0/native/db.c"))).toBe(true);
+    expect(
+      readFileSync(join(loc.registry, `db/1.0.0.native/${LINUX}/shared/libvelt_c_db__db.so`)),
+    ).toBe("linux v1");
+
+    const windows: Bundles = new Map([[WINDOWS, placed(bundle(WINDOWS, "windows v1"))]]);
+    expect((await addNative(dir, loc, windows)).native.size).toBe(3);
+    expect((await addNative(dir, loc, windows)).native.size).toBe(3);
+    const changed: Bundles = new Map([[LINUX, placed(bundle(LINUX, "linux v2"))]]);
+    expect(await fails(async () => await addNative(dir, loc, changed))).toContain(
+      `\`db\` 1.0.0 already has a native library for ${LINUX} (published libraries are never replaced`,
+    );
+    expect(
+      readFileSync(join(loc.registry, `db/1.0.0.native/${LINUX}/shared/libvelt_c_db__db.so`)),
+    ).toBe("linux v1");
+  });
+
+  it("goes with a manifest that has some", async () => {
+    const loc = new Locations(tempDir());
+    const plain = makePackage("db", "1.0.0");
+    const some: Bundles = new Map([[LINUX, placed(bundle(LINUX, "x"))]]);
+    expect(await fails(async () => await publish(plain, loc, some))).toContain(
+      "has no `native` in package.velt",
+    );
+    expect(await fails(async () => await addNative(plain, loc, some))).toBe(
+      "package `db` has no `native` in package.velt",
+    );
+    expect(await fails(async () => await addNative(nativePackage(), loc, some))).toBe(
+      "`db` 1.0.0 is not published",
+    );
+  });
+});

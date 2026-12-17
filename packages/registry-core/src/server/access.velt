@@ -1,4 +1,4 @@
-// registry-core (internal): who may write (crates/velt_registry/src/auth.rs and owners.rs). On
+// registry-core (internal): who may write. On
 // an open registry (no users) anyone may, and packages have no owners. Once it has users, a
 // write needs a user's token and, for a published package, one of its owners. The first user to
 // publish a new package owns it; a published package without owners (published while the

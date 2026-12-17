@@ -80,9 +80,10 @@
 //! a hash of its path; `all`: every golden, as the Linux merge queue and the nightly check them)
 //! and by Cranelift for the others (`release_backend`).
 //! The debug-mode run of each program uses the debug runtime's checking allocator
-//! (`VELT_RT_DEBUG_ALLOC=1`, std/lang/hooks/heap_check.velt): a use after free, double free
-//! or buffer overflow aborts with `velt debug-alloc: ...`. Set `VELT_RT_DEBUG_ALLOC=0` to turn it
-//! off, or `=1` to check the release-mode runs too.
+//! (`VELT_DEBUG_ALLOC=1`, std/lang/hooks/heap_check.velt): a use after free, double free
+//! or buffer overflow aborts with `velt debug-alloc: ...`, and a run with that report fails
+//! whatever its exit code (`golden_checks::alloc_report`, #662). Set `VELT_DEBUG_ALLOC=0` to turn
+//! it off, or `=1` to check the release-mode runs too.
 //! Builds fill and link std's prebuilt hook objects, as an installed toolchain's do
 //! (`VELT_PREBUILT_HOOKS=fill`), but for one golden in 8, which compiles them in as a checkout's
 //! builds do; set `VELT_PREBUILT_HOOKS=0` to compile the modules in everywhere.
@@ -97,7 +98,9 @@ mod golden_checks;
 mod golden_sample;
 mod golden_skip;
 mod rc_stats;
-use golden_checks::{heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks};
+use golden_checks::{
+    alloc_report, heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks,
+};
 use golden_sample::{hook_objects, path_hash, release_backend};
 use golden_skip::Checked;
 mod known_failing;
@@ -536,6 +539,9 @@ fn check_runs(
             }
             let failed_before = failures.len();
             let stdout = norm(&String::from_utf8_lossy(&o.stdout));
+            if let Some(e) = alloc_report(&String::from_utf8_lossy(&o.stderr)) {
+                failures.push(format!("{rel} [{}]: {e}", mode.unwrap_or("debug")));
+            }
             if let Some(allowed) = leak_check {
                 if let Some(leak) = leaked_blocks(&String::from_utf8_lossy(&o.stderr), allowed) {
                     failures.push(format!("{rel} [{}]: {leak}", mode.unwrap_or("debug")));
@@ -664,6 +670,26 @@ fn the_leak_check_balances_blocks_and_strings_together() {
     assert!(leaked_blocks("no report\n", 0).is_some());
 }
 
+/// A report of the checking allocator fails a run, wherever it is on stderr; a program's own
+/// output that merely mentions it does not.
+#[test]
+fn a_checking_allocator_report_fails_the_run() {
+    let freed = "out\nrc stats: retain=0 release=0 alloc=0 free=0 blocks=1/1\n\
+                 velt debug-alloc: write after free: a freed block was modified (block 0x10, size 40)\n";
+    assert_eq!(
+        alloc_report(freed).as_deref(),
+        Some(
+            "checking allocator: velt debug-alloc: write after free: a freed block was modified \
+             (block 0x10, size 40)"
+        )
+    );
+    assert!(alloc_report("velt debug-alloc: double free (block 0x10, size 24)\n").is_some());
+    assert_eq!(
+        alloc_report("said velt debug-alloc: \nrc stats: blocks=1/1\n"),
+        None
+    );
+}
+
 #[test]
 fn a_heap_budget_runs_on_a_fixed_worker_count() {
     let vars = |v: &[(&str, &str)]| -> EnvVar {
@@ -685,11 +711,11 @@ fn a_heap_budget_runs_on_a_fixed_worker_count() {
 }
 
 /// The variables a program runs with: [`run_env`]'s, the debug run's checking allocator (unless
-/// the caller chose, `VELT_RT_DEBUG_ALLOC=0`) and the block counts a `counted` golden checks.
+/// the caller chose, `VELT_DEBUG_ALLOC=0`) and the block counts a `counted` golden checks.
 fn program_env(env: Option<&EnvVar>, budgeted: bool, debug: bool, counted: bool) -> EnvVar {
     let mut vars = run_env(env, budgeted);
-    if debug && std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
-        vars.push(("VELT_RT_DEBUG_ALLOC".into(), "1".into()));
+    if debug && std::env::var_os("VELT_DEBUG_ALLOC").is_none() {
+        vars.push(("VELT_DEBUG_ALLOC".into(), "1".into()));
     }
     if counted {
         vars.push(("VELT_RC_STATS".into(), "1".into()));

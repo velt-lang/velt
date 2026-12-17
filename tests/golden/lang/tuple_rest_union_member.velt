@@ -1,0 +1,33 @@
+// A tuple type with a spread of a type parameter as a member of a union with other members
+// (`() => readonly [Ref<A, R>, ...A] | Falsy`, sigx's `useData`, #379): a literal tuple given
+// for it infers the type parameters, as TypeScript does. A value of another member fixes none
+// of them: they are `never`, so that member holds no tuple. TypeScript infers the constraints
+// there (`A = KeyTuple`, `R = unknown`), which would make a tuple with an array rest (#943).
+type Falsy = null | undefined | false | "";
+type KeyJson = string | number | boolean | null | readonly KeyJson[];
+type KeyTuple = readonly KeyJson[];
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+
+function keyOf<A extends KeyTuple, R>(key: () => readonly [Ref<A, R>, ...A] | Falsy): string {
+  const k = key();
+  if (!k) {
+    return "off";
+  }
+  return k[0].__key;
+}
+
+const byId = ((id: number) => id * 2) as Ref<[number], number>;
+byId.__key = "byId";
+console.log(keyOf(() => [byId, 7] as const));
+console.log(keyOf(() => false as const));
+console.log(keyOf(() => null));
+
+function head<A extends unknown[]>(t: [string, ...A] | false): string {
+  return t ? t[0] : "none";
+}
+console.log(head(["a", 7]));
+console.log(head(["b"]));
+console.log(head(false));

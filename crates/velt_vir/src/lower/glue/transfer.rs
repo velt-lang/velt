@@ -12,8 +12,8 @@
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::{Glue, SLOT_TRANSFER};
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::rw_calls::LockCall;
 use crate::lower::{cfunc, cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -216,6 +216,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let fp = self.field_place(&Place::local(obj), ty, i as u32);
             self.transfer_in_place(fp, t);
         }
+        // Its keys may now be copies at other addresses (glue/clone.rs).
+        self.map_copy_rehash(o.clone(), ty);
         if let Some(d) = view_of {
             self.proxy_review(o, d);
         }
@@ -256,8 +258,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let payload = self.cx.payload_ty(ty);
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
         let done = self.new_block();
-        // Set when the parts are kept under an object the reader still references (velt_rt
-        // `xferKeepShared`).
+        // Set when the parts are kept under an object the reader still references (std's
+        // `xferKeepShared`, std/lang/hooks/read_mode.velt).
         let entered = self.temp(Ty::U8);
         self.assign(Place::local(entered), Rvalue::Use(cint(0, Ty::U8)));
         let nn = self.non_null(p.clone());
@@ -328,6 +330,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.uncopyable(ty) {
             self.panic_uncopyable(ty);
             return v;
+        }
+        // The properties `defineProperty` added to it stay with the original (any_added_props.rs).
+        if self.added_props() && (self.cx.is_class(ty) || self.cx.is_object(ty)) {
+            self.added_copy_refuse(v.clone(), ty);
         }
         let new = copy(self, v.clone());
         // A frozen object's copy is frozen too (#2623).
@@ -753,12 +759,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let nn = self.non_null(f.clone());
         self.when(nn, done);
         let unclaimed = self.unclaimed_drop_fn(ty);
-        self.call_rt(Rt::FutStart, vec![f.clone(), unclaimed], None);
+        self.sched_job(Job::FutStart, vec![f.clone(), unclaimed], None);
         let g = match self.cx.root_holds_counted(slot) {
             true => cfunc(self.cx.func(Work::Glue(Glue::TransferRoot, slot))),
             false => cint(0, Ty::Ptr),
         };
-        self.call_rt(Rt::FutTransfer, vec![f, g], None);
+        self.sched_job(Job::FutTransfer, vec![f, g], None);
         self.goto(done);
         self.switch_to(done);
     }

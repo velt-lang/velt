@@ -289,7 +289,10 @@ created through shares (`const ys = xs; append(xs, ys)`) is correct at run time 
 types carry no `noalias` and interior borrows are stabilized. So closure arguments that are a
 call's only users of a class instance or an array share it even when one of them changes its
 inside (two closures over one signal, #4967): the object becomes counted; a closure that assigns
-the variable keeps the error.
+the variable keeps the error. For the same reason a closure argument that only reads an object
+another argument lends the callee to change shares it, as a `const` bound to it first would
+(`topic.subscribe((d) => handler(d, topic.name))`, #379), even when the call may run the closure
+before it returns: the closure sees what the callee changed by then, as in JavaScript.
 
 ### Extern ABI
 
@@ -297,7 +300,7 @@ The runtime sees unboxed layouts (`crates/velt_vir/src/lower/foreign.rs`). A top
 argument is passed as its pointer (`&T`); an argument or result whose layout contains boxed parts
 crosses as an unboxed view (arguments) or is boxed after the call (results, `adopt_foreign`).
 A synchronous extern given a boxed array whose elements need no conversion gets the box's own
-header, so an extern that writes it (`velt_rt_bytes_copy`'s destination) changes the array
+header, so an extern that writes it (a C function's destination) changes the array
 itself. Arrays of boxed elements in extern
 signatures are not supported.
 
@@ -338,7 +341,7 @@ sender's reference released; values whose type cannot reach a counted object mov
 objects in a hierarchy and interface values transfer through a vtable slot (`SLOT_TRANSFER`),
 closures through their environment's transfer entry: a shared environment is cloned first, and a
 captured variable's cell that the creator still shares is copied, so the task's assignments stay
-in the task. A promise is marked (`velt_rt_fut_transfer`) and its result is transferred by the
+in the task. A promise is marked (`schedTransfer`) and its result is transferred by the
 task that produces it. A value settled on a promise from another task is transferred by a promise
 that task drives, after the settling statement released its own reference
 (`std/prelude/promise.velt`). Timers run their callback as a promise of the task that created

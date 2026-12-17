@@ -157,13 +157,17 @@ fn every_std_definition_lowering_names_is_a_root() {
     // Names lowering compares the callee of a call with (it compiles such a call its own way),
     // or a value's type with (`RegExpMatch`: its `AnyIndex` reads `at`, a member live with the
     // type's `any` table; `BigInt`: `===` and `typeof` of one, bigint_eq.rs; `RegExpInspect`: what
-    // a live regex's `[INSPECT]()` returns, format_inspect.rs), never looks up: a call of one is
-    // checked code calling a checked function.
+    // a live regex's `[INSPECT]()` returns, format_inspect.rs; a foreign loop's `runReady` and
+    // `letGo`: velt_opt's module_state.rs finds the functions that may hand the module lock over
+    // by their calls of them), never looks up: a call of one is checked code calling a checked
+    // function.
     const RECOGNIZED: &[(&str, &str)] = &[
         ("std/text/string_builder", "StringBuilder.append"),
         ("std/text/regex/regexp_match", "RegExpMatch"),
         ("std/text/regex/regexp_inspect", "RegExpInspect"),
         ("std/math/bigint", "BigInt"),
+        ("std/lang/hooks/sched_foreign_loop_turn", "runReady"),
+        ("std/lang/hooks/sched_foreign_loop", "letGo"),
     ];
     let missing: Vec<_> = (names.iter())
         .filter(|(m, name)| !INTERFACES.contains(&(m.as_str(), name.as_str())))

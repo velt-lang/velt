@@ -7,7 +7,7 @@ use velt_sema::hir::{self, TyId};
 use super::all::Child;
 use crate::lower::cleanup::Awaited;
 use crate::lower::flags::FlagScan;
-use crate::lower::rt::Rt;
+use crate::lower::job::Job;
 use crate::lower::{cfunc, cint, FnLower, Work};
 use crate::vir::{self, Local, Operand, Place, Rvalue, Ty};
 
@@ -123,7 +123,7 @@ impl FnLower<'_, '_> {
         if kind != Elem::Held {
             // Lazy, polled once: a started promise of the task from now on.
             let drop = self.unclaimed_drop_fn(pty);
-            self.call_rt(Rt::FutStartRejecting, vec![left.clone(), drop], None);
+            self.sched_job(Job::FutStartRejecting, vec![left.clone(), drop], None);
         }
         self.fut_drop_call(vec![left]);
         self.goto(next);
@@ -238,11 +238,11 @@ impl FnLower<'_, '_> {
             cint(size as i128, Ty::U64),
             cint(align as i128, Ty::U64),
         ];
-        self.call_rt(Rt::FutBox, args, Some(Place::local(f)));
+        self.sched_job(Job::FutBox, args, Some(Place::local(f)));
         self.assign(Place::local(done), Rvalue::Use(Self::cbool(false)));
         self.assign(Place::local(turned), Rvalue::Use(Self::cbool(true)));
         let fp = Operand::Copy(Place::local(f));
-        self.call_rt(Rt::FutStartRejecting, vec![fp, drop], None);
+        self.sched_job(Job::FutStartRejecting, vec![fp, drop], None);
     }
 
     /// `(state, cx) -> u32` of a boxed promise made settled: READY, the result is in place.

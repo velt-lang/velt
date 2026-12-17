@@ -1,0 +1,136 @@
+// Hand-over (tests/stress/README.md): workers held busy in a poll while work piles up on them,
+// as the stall monitor's rescue (VELT_RESCUE=1) moves it to spares and the workers become lazy
+// again; the shapes of #4168 (a spawn storm crossing a lazy worker's hand-over) and #3906 (a
+// sleep due on a busy worker). Every holder is released by `main` itself, so a run ends whether
+// or not a rescue happens (VELT_RESCUE=0 is a run too). Verdict: every task ran once with its
+// value, every sleep took at least its time, within bounded waits.
+import { workerCount } from "velt/task";
+import { Rng, check, done, scale, seed } from "./common";
+
+const NAME = "handover";
+const LIMIT: i64 = 30000;
+
+class Gate {
+  spinning: Atomic<i64> = new Atomic<i64>(0);
+  released: Atomic<i64> = new Atomic<i64>(0);
+  slept: Atomic<i64> = new Atomic<i64>(0);
+  short: Atomic<i64> = new Atomic<i64>(0);
+}
+
+/** The longest a holder holds its worker (ms). */
+const HOLD_MS: i64 = 100;
+
+/**
+ * Holds its worker in this poll until `main` opens the gate, or `HOLD_MS` passed. A task resumes
+ * on the worker that woke it, so `main` itself may be queued on a worker it holds: without
+ * the stall monitor (VELT_RESCUE=0) nothing moves it, and a holder that waited for `main` alone
+ * would hold that worker forever.
+ */
+async function hold(gate: shared<Gate>): Promise<void> {
+  gate.spinning.add(1);
+  const end = Date.now() + HOLD_MS;
+  while (gate.released.load() == 0 && Date.now() < end) {}
+}
+
+async function even(mine: Promise<i64>, next: (v: i64) => void): Promise<i64> {
+  const v = await mine;
+  next(v + 1);
+  return v % 7;
+}
+
+async function odd(mine: Promise<i64>, prev: Promise<i64>): Promise<i64> {
+  const v = await mine;
+  const p = await prev;
+  return p + (v % 7);
+}
+
+/** A sleep pinned to a worker that is held past its deadline. */
+async function sleeper(gate: shared<Gate>, ms: i64): Promise<void> {
+  const t0 = Date.now();
+  await sleep(ms);
+  if (((Date.now() - t0) as i64) + 1 < ms) {
+    gate.short.add(1);
+  }
+  gate.slept.add(1);
+}
+
+/** Holds workers 1.. and returns their tasks, once every one of them spins. */
+async function holdAll(gate: shared<Gate>): Promise<Promise<void>[]> {
+  const n = workerCount();
+  const held: Promise<void>[] = [];
+  for (let w = 1; w < n; w++) {
+    held.push(spawn(hold(gate), { worker: w }));
+  }
+  const end = Date.now() + LIMIT;
+  while (gate.spinning.load() < n - 1) {
+    check(NAME, Date.now() < end, `only ${gate.spinning.load()} of ${n - 1} holders started`);
+    await yieldNow();
+  }
+  return held;
+}
+
+async function stormRound(rng: Rng, pairs: i64): Promise<void> {
+  const gate = shared(new Gate());
+  const n = workerCount();
+  // Sleeps pinned to the workers about to be held, due while they are.
+  const sleeps: Promise<void>[] = [];
+  const nSleep = rng.below(20);
+  for (let i: i64 = 0; i < nSleep; i++) {
+    const ms = 1 + rng.below(5);
+    const nw = n as i64;
+    const w = (1 + (i % (nw > 1 ? nw - 1 : 1))) % nw;
+    sleeps.push(spawn(sleeper(gate, ms), { worker: w }));
+  }
+  const held = await holdAll(gate);
+  const resolvers: ((v: i64) => void)[] = [];
+  const odds: Promise<i64>[] = [];
+  let want: i64 = 0;
+  for (let i: i64 = 0; i < pairs * 2; i += 2) {
+    const a = Promise.withResolvers<i64>();
+    const b = Promise.withResolvers<i64>();
+    resolvers.push(a.resolve);
+    const h = spawn(even(a.promise, b.resolve));
+    odds.push(spawn(odd(b.promise, h)));
+    want += (i % 7) + ((i + 1) % 7);
+  }
+  await yieldNow();
+  let v: i64 = 0;
+  for (const r of resolvers) {
+    r(v);
+    v += 2;
+  }
+  // Let the storm sit on the held workers for a while (a rescue moves it), then release them.
+  const until = Date.now() + 1 + rng.below(20);
+  while (Date.now() < until) {
+    await yieldNow();
+  }
+  gate.released.store(1);
+  for (const h of held) {
+    await h;
+  }
+  let sum: i64 = 0;
+  for (const x of await Promise.all(odds)) {
+    sum += x;
+  }
+  check(NAME, sum == want, `the storm summed to ${sum}, want ${want}`);
+  for (const s of sleeps) {
+    await s;
+  }
+  check(NAME, gate.slept.load() == nSleep, `${gate.slept.load()} of ${nSleep} sleeps ended`);
+  check(NAME, gate.short.load() == 0, `${gate.short.load()} sleeps ended early`);
+}
+
+async function main(): Promise<void> {
+  const rng = new Rng(seed());
+  const k = scale();
+  for (let round = 0; round < 10 * k; round++) {
+    const pairs = 1000 + rng.below(20000);
+    await stormRound(rng, pairs);
+  }
+  done(NAME);
+}
+
+main();
+
+// timing: holds workers for a few milliseconds measured with Date.now(); no verdict depends on
+// how long anything took beyond each sleep's own minimum

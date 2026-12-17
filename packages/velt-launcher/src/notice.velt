@@ -1,0 +1,38 @@
+// velt-launcher: telling the user that the version about to run is yanked or has an advisory.
+
+import { mkdirSync, statSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { cachedIndex, noticeFor, Toolchain } from "vpm";
+import { Context } from "./context";
+
+const DAY: f64 = 24 * 60 * 60 * 1000;
+
+/**
+ * Says what the last index fetched knows about `toolchain` (no network), at most once a day for a version
+ * (`<root>/notices/<version>` is when).
+ */
+export function sayNotice(ctx: Context, toolchain: Toolchain): void {
+  const version = toolchain.version;
+  const index = version == null ? null : cachedIndex(ctx.root);
+  const text = version == null || index == null ? null : noticeFor(index, version);
+  if (text == null) {
+    return;
+  }
+  const dir = join(ctx.root.dir, "notices");
+  const stamp = join(dir, toolchain.toString());
+  try {
+    const age = Date.now() - statSync(stamp).mtimeMs;
+    if (age >= 0 && age < DAY) {
+      return;
+    }
+  } catch (e) {
+    // Not said yet.
+  }
+  console.error(`velt: ${text}`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(stamp, "");
+  } catch (e) {
+    // Said again next time.
+  }
+}

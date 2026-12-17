@@ -4,6 +4,7 @@
 mod abstract_ctor;
 mod access;
 mod accessor_rmw;
+mod added_props;
 mod any_apply;
 pub(crate) mod any_nested_unions;
 mod any_prim;
@@ -19,6 +20,8 @@ mod array_elems;
 mod arrow_defaults;
 mod arrow_result_core;
 mod asserted_rmw;
+mod assertion_overlaps;
+mod assertion_shares;
 mod assign;
 mod assign_checks;
 mod assign_local;
@@ -32,6 +35,8 @@ mod catch_any;
 pub(crate) mod catch_kept;
 pub(super) mod concat_hint;
 mod lit_members;
+mod literal_canon;
+mod never_call;
 mod never_write;
 mod raw_memory;
 mod readonly_array_cast;
@@ -117,6 +122,7 @@ mod array_view_cast;
 pub(crate) mod await_value;
 mod checked_key;
 mod delete_optional;
+mod dynamic_fn_throws;
 mod error_message;
 mod error_slots;
 mod error_view;
@@ -135,6 +141,7 @@ mod frozen_write;
 mod gen_closure;
 mod gen_value;
 mod generator_widen;
+pub(crate) use dynamic_fn_throws::DynFnState;
 mod generic_conversions;
 mod generic_member;
 mod generic_spread;
@@ -273,6 +280,8 @@ mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
 mod setters;
+mod signature_part;
+mod signature_slots;
 mod simd_call;
 mod slot_results;
 pub(crate) mod spawn_options;
@@ -306,10 +315,13 @@ mod top_level_await;
 pub(super) mod trial_memo;
 mod truthiness;
 mod truthiness_errors;
+mod tuple_rest_lit;
+mod tuple_rest_reads;
 mod tuple_text;
 mod type_tests;
 mod typeof_member;
 mod unary;
+mod uninferred;
 mod union_coerce;
 mod union_compound;
 mod union_iface;
@@ -513,7 +525,10 @@ impl FnCx<'_, '_> {
                 optional: false,
             } if self.object_assign_callee(callee) => match self.callable_assign(e, exp, span) {
                 Some(h) => h,
-                None => self.object_assign_call(type_args, args, want, span),
+                None => match self.deferred_assign(args, exp, span) {
+                    Some(h) => h,
+                    None => self.object_assign_call(type_args, args, want, span),
+                },
             },
             A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {
                 self.this_satisfies(e, want, exp, span)

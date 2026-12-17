@@ -61,11 +61,10 @@ fn an_async_c_call_frees_its_arguments_before_the_program_can_end() {
     for threads in ["1", "2", "4"] {
         let o = command(&exe)
             .env("VELT_THREADS", threads)
-            .env("VELT_RT_DEBUG_ALLOC", "1")
+            .env("VELT_DEBUG_ALLOC", "1")
             .env("VELT_RC_STATS", "1")
             .env("VELT_SCHED_HANDLE_PAUSE", "end")
             .env_remove("VELT_RESCUE")
-            .env_remove("VELT_SCHEDULER")
             .output()
             .unwrap();
         let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");

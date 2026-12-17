@@ -104,7 +104,7 @@ fn run_by_units(goldens: &[&str]) {
             .env("VELT_UNITS_DISK", dir.path())
             .env("VELT_UNITS_MAKE", "1")
             .env("VELT_BUILD_CACHE", "off")
-            .env("VELT_RT_DEBUG_ALLOC", "1")
+            .env("VELT_DEBUG_ALLOC", "1")
             .env_remove("VELT_UNITS_FREEZE")
             .env_remove("VELT_STD_SUMMARY_EAGER")
             .bounded(g);

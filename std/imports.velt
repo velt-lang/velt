@@ -101,7 +101,7 @@ export const imports: Imports = {
   /**
    * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
    * `malloc` under WASI, mimalloc elsewhere, checked and counted when the program runs with
-   * `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
+   * `VELT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
    */
   "#heap-c": {
     wasi: "./lang/hooks/heap_wasm.velt",
@@ -270,6 +270,15 @@ export const imports: Imports = {
   "#cpu-limit": {
     linux: "./lang/hooks/cpu_limit_linux.velt",
     default: "./lang/hooks/cpu_limit_none.velt",
+  },
+  /**
+   * Where `#sched-os` reads the clock (std/lang/hooks/os_posix.velt `monotonicNs`): the thread's
+   * scratch buffer where threads run, outside the block counts (#3268); elsewhere (WebAssembly,
+   * whose prebuilt hook modules reach no thread-local value) a block of its own per read.
+   */
+  "#clock-buffer": {
+    native: "./lang/hooks/clock_buffer_scratch.velt",
+    default: "./lang/hooks/clock_buffer_block.velt",
   },
   /**
    * The threads of the executor in Velt's workers (std/lang/hooks/sched.velt): `pthread_create`
@@ -449,7 +458,7 @@ export const imports: Imports = {
     default: "./net/http/fetch/client/dial_rt.velt",
   },
   /**
-   * velt/task's `catchPanic` catch: under the executor in Velt (`VELT_SCHEDULER=std`) its own,
+   * velt/task's `catchPanic` catch: under the executor in Velt, natively, its own,
    * with `catchUnwind` (std/task/catch_sched.velt); on WebAssembly none (std/task/catch_rt.velt).
    */
   "#task-catch": { "std-scheduler": "./task/catch_sched.velt", default: "./task/catch_rt.velt" },

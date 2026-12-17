@@ -5,7 +5,7 @@
 // tables.
 //
 // The reused-buffer tests need the allocator to hand a freed address back, which the release
-// runtime does and the debug one's checking allocator (`VELT_RT_DEBUG_ALLOC=1`) may not: the
+// runtime does and the debug one's checking allocator (`VELT_DEBUG_ALLOC=1`) may not: the
 // release run (std_tests runs both) is what guards the epoch check and the slice mark. The debug
 // run's block count (`VELT_RC_STATS=1`) guards the build race's frees.
 import { describe, expect, it } from "velt/test";

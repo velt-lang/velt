@@ -1,0 +1,30 @@
+// An overload signature that leaves an implementation's type parameter to its result (sigx's
+// `useData<R>(fn: ServerFnDataRef<[], R>)` over `useData<T>(…): AsyncState<T>`): the copy of
+// the implementation the signature calls takes `T` from the signature's result (`T = R`),
+// where TypeScript compares the two with their type parameters as `any`.
+class Cell<T> {
+  value: T | undefined = undefined;
+  state = "idle";
+  set(v: T): Cell<T> {
+    this.value = v;
+    this.state = "ready";
+    return this;
+  }
+}
+
+function read<R>(source: () => R): Cell<R>;
+function read<T>(key: string, fetch: (k: string) => T): Cell<T>;
+function read<T>(keyOrSource: string | (() => unknown), fetch?: (k: string) => T): Cell<T> {
+  const cell = new Cell<T>();
+  if (typeof keyOrSource === "string") {
+    return fetch ? cell.set(fetch(keyOrSource)) : cell;
+  }
+  return cell;
+}
+
+const a = read(() => 42);
+console.log(a.state, a.value === undefined);
+const b = read("user", (k) => k.length);
+console.log(b.state, b.value! + 1);
+const c: Cell<string> = read(() => "s");
+console.log(c.state);

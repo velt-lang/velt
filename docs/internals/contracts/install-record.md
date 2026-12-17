@@ -1,0 +1,74 @@
+# `velt` and `veltc` — CONTRACT
+
+A toolchain's `bin/` has two programs that belong together:
+
+- **`velt`** (`packages/velt-cli`, on `packages/vpm`) reads the command line, prints the help, and
+  does everything that concerns packages, registries, toolchains and target packs.
+- **`veltc`** (`crates/veltc`; cargo's target keeps the name `velt`) is the compiler: `build`, `run`,
+  `check`, `test`, `dev`, `cache`, `fmt`, `doc`, `lsp`, `native` and `manifest`. `velt` becomes it
+  for those, with the arguments as they were given (on Unix by `execve`; on Windows it is a child in a
+  kill-on-close job object, whose exit code `velt` ends with).
+
+Both are of one toolchain, so what they ask each other can change with any version. An answer that
+isn't understood is an error asking whether they are from one toolchain.
+
+## Finding the other one
+
+- `velt` runs the `veltc` beside it, or `$VELT_COMPILER`.
+- `veltc` asks the program in `$VELT_CLI`, which `velt` sets to its own path, else the `velt` beside
+  an executable named `veltc`.
+- A compiler with neither (cargo's `target/debug/velt`) opens a package whose dependencies are all
+  directories, from the manifests alone (`crates/vpm/src/local.rs`). It refuses native code the root's
+  `allowNative` doesn't name, and says what it did not check. Any other package is an error saying that
+  it needs `velt`. This is how the CLI itself is built: `velt build packages/velt-cli/src/main.velt` with
+  cargo's compiler.
+
+## What `veltc` asks `velt`
+
+`velt for-compiler <question>`, run in the package's directory. Its stdout is the answer, or the message
+of the error when it ends with another code than 0; its stderr goes to the user.
+
+| Question | Answer |
+|---|---|
+| `install [--target <triple>] [--locked]` | installs the package and writes its record (below) |
+| `index <package>` | the registry's index of the package as JSON, or `null`; the editor's, in seconds |
+| `search <text>` | what `velt search --json` prints; the editor's |
+| `zig <version>` | the path of the pinned zig, downloaded first when it isn't there |
+
+## What `velt` asks `veltc`
+
+Hidden commands (`crates/veltc/src/cli/internal.rs`), their answer on stdout: `toolchain-info`,
+`doctor`, `target-packs [--check <dir> <triple>]`, `unchanged-tests <n> <dir>… <args>…` and `playground
+glue | build <dir> [--release]`. It also runs `manifest` (the line and column of a mistake in a
+manifest), `native headers`, `native build` and `clean --cache`.
+
+## The install record
+
+`<package>/target/velt/install-<triple>.json` (`install-none.json` for a command without a target): the
+packages of the last install, so that a build opens them without resolving anything.
+`packages/vpm/src/install/record.velt` writes it, `crates/vpm/src/record.rs` reads it, and both have its
+`format` (1).
+
+| Field | |
+|---|---|
+| `format`, `velt` | the format, and the version of the toolchain that wrote it |
+| `target` | the target triple, or `null` |
+| `registry`, `cache` | the registry asked (a URL or a directory) and the cache directory |
+| `fromSource` | whether `$VELT_NATIVE_FROM_SOURCE` was `1` |
+| `locked` | whether `--locked` accepts the lockfile as it is |
+| `workspace`, `members` | the workspace's root, or `null`, and its members' directories |
+| `inputs` | every manifest, the lockfile and the workspace file, each with its SHA-256 (`""` for one that wasn't there) |
+| `warnings` | what each command tells the user (a yanked version) |
+| `packages` | the graph, the root first: `name`, `root`, `dependencies` and `npm` (name → directory), `fetched`, `checkout`, `prebuilt` and `fromSource` (the directory of its C libraries, or of their sources) |
+| `trees` | every fetched tree: `kind`, `dir`, `checksum`, `fetchedAt` |
+
+Paths have `/` on every system.
+
+A record is **current** when its `format` and `velt` are the reader's; its target, registry, cache and
+`fromSource` are this command's; `locked` is true if the command has `--locked`; the workspace found and
+its members are the same; every input has the hash it had; and every fetched tree passes the check a
+no-op build makes (`TreeCheck::Directories`). Otherwise `veltc` asks for `install` and reads it again.
+
+A record is only a cache. One that can't be read, or names something that is gone, is written again, and
+`velt clean` removes it with the rest of `target/`. It grants nothing: it lies in the package's own
+`target/`, beside the programs built there, so whoever can write it can already change what runs.

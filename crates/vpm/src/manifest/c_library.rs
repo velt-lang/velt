@@ -21,10 +21,33 @@ pub struct CLibraryConfig {
     pub sources: Vec<String>,
     /// `defines`: the preprocessor definitions its sources and headers are compiled with.
     pub defines: Vec<(String, String)>,
+    /// `crate`: the directory under `native/` of a Rust crate (its `Cargo.toml` and
+    /// `Cargo.lock`) whose `extern "C"` functions the library is. `velt native build` builds it
+    /// with cargo.
+    pub crate_dir: Option<String>,
     /// `includes`: directories under `native/`, relative to the package root, that its sources
     /// and headers find `#include <...>` files in (`native/glfw/include`), searched in order
     /// after the package root.
     pub includes: Vec<String>,
+    /// `platforms`: what a `sources` library adds on the targets with a build condition, by
+    /// condition in the order written ([`CLibraryConfig::for_target`]).
+    pub platforms: Vec<(String, CPlatformConfig)>,
+}
+
+/// `platforms.<condition>` of a C library built from `sources`: what a target with that condition
+/// compiles and links besides the library's own lists (GLFW's `cocoa_init.m` and `_GLFW_COCOA` on
+/// macOS, `x11_init.c` on Linux).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CPlatformConfig {
+    /// More C files under `native/` (and `.m` Objective-C ones under `darwin`).
+    pub sources: Vec<String>,
+    /// More preprocessor definitions, after the library's.
+    pub defines: Vec<(String, String)>,
+    /// More include directories under `native/`, after the library's.
+    pub includes: Vec<String>,
+    /// The system libraries the bundled library itself needs (`gdi32`, `framework:Cocoa`), which
+    /// the program's link adds.
+    pub links: Vec<String>,
 }
 
 /// The directory of a package holding what its `sources` libraries are built from: all of it
@@ -32,30 +55,25 @@ pub struct CLibraryConfig {
 pub const C_SOURCES_DIR: &str = "native";
 
 impl Manifest {
-    /// Whether the package ships C libraries as `sources`.
+    /// Whether the package ships libraries it builds: C `sources` or a Rust `crate`.
     pub fn has_c_sources(&self) -> bool {
         self.c_libraries
             .iter()
             .flatten()
-            .any(|(_, lib)| !lib.sources.is_empty())
+            .any(|(_, lib)| lib.is_built())
     }
 
-    /// The package's libraries built from `sources`, by name.
+    /// The package's libraries it builds (from `sources` or a `crate`), by name.
     pub fn c_source_libraries(&self) -> impl Iterator<Item = (&String, &CLibraryConfig)> {
         self.c_libraries
             .iter()
             .flatten()
-            .filter(|(_, lib)| !lib.sources.is_empty())
+            .filter(|(_, lib)| lib.is_built())
     }
 
-    /// Whether the package publishes prebuilt libraries: it has C `sources`.
+    /// Whether the package publishes prebuilt libraries: it builds some.
     pub fn has_bundles(&self) -> bool {
         self.has_c_sources()
-    }
-
-    /// The targets `velt publish` publishes a prebuilt library for.
-    pub fn bundle_targets(&self) -> &[String] {
-        &self.c_targets
     }
 
     /// Whether the package has native code: C declarations (`native.c`). Such a package is
@@ -66,6 +84,12 @@ impl Manifest {
 }
 
 impl CLibraryConfig {
+    /// Whether the package builds the library: from C `sources` or a Rust `crate`, not a
+    /// `system` library.
+    pub fn is_built(&self) -> bool {
+        !self.sources.is_empty() || self.crate_dir.is_some()
+    }
+
     /// The system library a build for `triple` links: the first `system` entry whose condition
     /// the build has (`None`: the library has none for that target).
     pub fn system_for(&self, triple: &str) -> Option<&str> {
@@ -74,5 +98,48 @@ impl CLibraryConfig {
             .iter()
             .find(|(cond, _)| conditions.contains(cond))
             .map(|(_, lib)| lib.as_str())
+    }
+
+    /// The `platforms` entries a build for `triple` has the condition of: every one, in the
+    /// order written.
+    fn platforms_for(&self, triple: &str) -> impl Iterator<Item = &CPlatformConfig> {
+        let conditions = crate::imports::conditions(triple, None);
+        (self.platforms.iter())
+            .filter(move |(cond, _)| conditions.contains(cond))
+            .map(|(_, platform)| platform)
+    }
+
+    /// The library as a build for `triple` compiles it: its `sources`, `defines` and `includes`,
+    /// each followed by those of every `platforms` entry the build has, in the order written. A
+    /// source listed again (in `sources` and an entry, or in two entries the build has) is
+    /// compiled once, where it first appears: twice would define its symbols twice. The result
+    /// has no `platforms`; a library without them is returned as it is.
+    pub fn for_target(&self, triple: &str) -> CLibraryConfig {
+        let mut out = CLibraryConfig {
+            platforms: Vec::new(),
+            ..self.clone()
+        };
+        for platform in self.platforms_for(triple) {
+            for source in &platform.sources {
+                if !out.sources.contains(source) {
+                    out.sources.push(source.clone());
+                }
+            }
+            out.defines.extend(platform.defines.iter().cloned());
+            out.includes.extend(platform.includes.iter().cloned());
+        }
+        out
+    }
+
+    /// The system libraries the library built from `sources` needs on `triple` (`platforms`'
+    /// `links`): each once, in the order written.
+    pub fn links_for(&self, triple: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for link in self.platforms_for(triple).flat_map(|p| &p.links) {
+            if !out.contains(link) {
+                out.push(link.clone());
+            }
+        }
+        out
     }
 }

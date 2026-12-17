@@ -5,7 +5,8 @@
 //!
 //! The copy rule uses it for dynamic looks: converting a value to `any` shows a copy only when
 //! that value may be the copy (or the copy reached the heap, where any value of a type holding
-//! the converted-to type may hold it).
+//! the converted-to type may hold it). A dynamic value is the object it was made from, so an `in`
+//! test or a key listing of an `any` shows a copy only when that `any` may hold it.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -62,8 +63,16 @@ fn collect_sources(f: DefId, e: &Expr, copies: &[(Span, TyId)], out: &mut Vec<St
             }
         }
         E::Local(l, _) => add(Store::Local(f, *l), out),
+        // A value made dynamic, or a dynamic value seen as a type again, is the same object.
+        E::ToDyn { expr, .. } => collect_sources(f, expr, copies, out),
         E::Call {
-            callee: Callee::Intrinsic(Intrinsic::Share),
+            callee:
+                Callee::Intrinsic(
+                    Intrinsic::Share
+                    | Intrinsic::AnyTo
+                    | Intrinsic::AnyToExact
+                    | Intrinsic::AnyProxyTarget,
+                ),
             args,
         } => {
             if let Some(a) = args.first() {
@@ -157,12 +166,71 @@ fn keeps_nothing(i: Intrinsic) -> bool {
     )
 }
 
+/// Intrinsics that read or write a member of their first argument (a dynamic value) and keep
+/// only their other arguments: the object itself goes nowhere (`AnyTo` gives it back, as
+/// [`collect_sources`] follows).
+fn reads_receiver(i: Intrinsic) -> bool {
+    matches!(
+        i,
+        Intrinsic::AnyGet
+            | Intrinsic::AnyIndex
+            | Intrinsic::AnyHas
+            | Intrinsic::AnyKeys
+            | Intrinsic::AnyDelete
+            | Intrinsic::AnySet
+            | Intrinsic::AnySetIndex
+            | Intrinsic::AnyIsList
+            | Intrinsic::AnyIsArray
+            | Intrinsic::AnyTo
+            | Intrinsic::AnyToExact
+    )
+}
+
+/// The std functions that test (`false`) or read (`true`) key argument 1 of their dynamic
+/// argument 0, as `k in x` and `x[k]` do: `Reflect.has`, `Reflect.get`,
+/// `Reflect.getOwnPropertyDescriptor` (whose descriptor holds the value) and the hooks of
+/// `Object.hasOwn` of an `any`. Like [`reads_receiver`]'s intrinsics, they keep neither.
+pub(crate) fn key_readers(cx: &Ctx) -> Vec<(DefId, bool)> {
+    use velt_common::std_hook;
+    let reflect = [
+        (reflect_static(cx, "has"), false),
+        (reflect_static(cx, "get"), true),
+        (reflect_static(cx, "getOwnPropertyDescriptor"), true),
+    ];
+    let hooks = [std_hook!(any_has_own), std_hook!(any_has_own_proxy)];
+    let hooks = (hooks.into_iter()).map(|h| match cx.std_def(h) {
+        Some(crate::ctx::Item::Def(d)) => (Some(d), false),
+        _ => (None, false),
+    });
+    (reflect.into_iter().chain(hooks))
+        .filter_map(|(d, read)| Some((d?, read)))
+        .collect()
+}
+
+/// The std functions that list the keys of their dynamic argument 0, as `Object.keys` does:
+/// `Reflect.ownKeys` (a look of `json::identity`'s listers).
+pub(crate) fn reflect_listers(cx: &Ctx) -> Vec<DefId> {
+    reflect_static(cx, "ownKeys").into_iter().collect()
+}
+
+/// The static method `name` of the prelude's `Reflect`.
+fn reflect_static(cx: &Ctx, name: &str) -> Option<DefId> {
+    let a = cx.adt(cx.prelude_adt("Reflect")?)?;
+    (a.methods.get(&crate::defs::static_key(name)))
+        .or_else(|| a.methods.get(name))
+        .filter(|m| m.is_static)
+        .map(|m| m.def)
+}
+
 /// The flow edges of a program: each store's possible destinations.
 struct Edges<'a> {
     f: DefId,
     copies: &'a [(Span, TyId)],
     /// The parameters (locals) of each function.
     params: &'a FxHashMap<DefId, Vec<LocalId>>,
+    /// [`key_readers`]: a call keeps only its arguments after the key (`Reflect.get`'s
+    /// receiver, which a proxy's trap or a getter is given).
+    key_readers: &'a [(DefId, bool)],
     to: FxHashMap<Store, Vec<Store>>,
 }
 
@@ -236,6 +304,12 @@ impl Visit for Edges<'_> {
             E::Call {
                 callee: Callee::Def(d, _),
                 args,
+            } if self.key_readers.iter().any(|r| r.0 == *d) => {
+                (args.iter().skip(2)).for_each(|a| self.flow(a, Store::Heap))
+            }
+            E::Call {
+                callee: Callee::Def(d, _),
+                args,
             } => match self.params.get(d) {
                 Some(ps) if ps.len() == args.len() => {
                     let ps = ps.clone();
@@ -249,6 +323,12 @@ impl Visit for Edges<'_> {
                 callee: Callee::Intrinsic(i),
                 ..
             } if keeps_nothing(*i) || *i == Intrinsic::Share => {}
+            E::Call {
+                callee: Callee::Intrinsic(i),
+                args,
+            } if reads_receiver(*i) => {
+                (args.iter().skip(1)).for_each(|a| self.flow(a, Store::Heap))
+            }
             E::Call { args, .. } => args.iter().for_each(|a| self.flow(a, Store::Heap)),
             E::AdtLit {
                 fields: xs,
@@ -292,10 +372,12 @@ impl CopyFlow {
                 captures.extend(f.captures.iter().map(|c| (d, c.outer, c.inner)));
             }
         }
+        let key_readers = key_readers(cx);
         let mut edges = Edges {
             f: GLOBAL,
             copies,
             params: &params,
+            key_readers: &key_readers,
             to: FxHashMap::default(),
         };
         for (i, d) in cx.defs.iter().enumerate() {

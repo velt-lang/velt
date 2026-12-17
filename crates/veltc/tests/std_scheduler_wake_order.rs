@@ -65,7 +65,7 @@ fn check(name: &str, src: &str, want: &str, runs: usize) {
         for i in 0..runs {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
-                .env("VELT_RT_DEBUG_ALLOC", "1")
+                .env("VELT_DEBUG_ALLOC", "1")
                 .env("VELT_RC_STATS", "1")
                 .env("VELT_SCHED_WAKE_PAUSE", "2000")
                 .env_remove("VELT_RESCUE")

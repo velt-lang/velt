@@ -338,7 +338,7 @@ with_fault_variant_hooks! {
     /// `size` zero bytes from mimalloc's zeroed allocation. Lowering calls it itself.
     heap_alloc_zeroed => lang_hooks_heap, "heapAllocZeroed", sig((u64, u64) -> u64), lowered;
     /// `velt_main`'s first call in a build with std's checking allocator (`debug-runtime`,
-    /// `velt_vir::LowerOptions::heap_checks`): it reads `VELT_RT_DEBUG_ALLOC` and `VELT_RC_STATS`.
+    /// `velt_vir::LowerOptions::heap_checks`): it reads `VELT_DEBUG_ALLOC` and `VELT_RC_STATS`.
     heap_start => lang_hooks_heap, "heapStart", sig(() -> void), lowered;
     /// The end of `velt_main` in a build with std's checking allocator (`debug-runtime`,
     /// `velt_vir::LowerOptions::heap_checks`): `(code, statics table)`, after stdout's flush. With
@@ -382,6 +382,10 @@ with_fault_variant_hooks! {
     /// After an exported function's call, in such a program: what a foreign loop's handler made
     /// ready on the first thread wakes the loop.
     sched_foreign_called_back => lang_hooks_sched_foreign_loop, "calledBack", sig(() -> void), lowered;
+    /// Before a call of a C function the program declares (or calls through a `CFunction`), in
+    /// such a program: the module lock that a foreign loop's code holds goes, so the loop never
+    /// waits in C with it (#4942).
+    sched_foreign_before_c => lang_hooks_sched_foreign_loop, "beforeC", sig(() -> void), lowered;
     /// `velt_main`'s root on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
     /// the turns the host drives run it.
     sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;

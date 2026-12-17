@@ -1,0 +1,30 @@
+// A value held as `any` converted to a function type the program writes with a `throws` that
+// can't hold what the function it holds may throw is refused wherever it converts: a variable
+// with that type, an argument for a parameter of it, a function type returning a promise (whose
+// calls throw nothing: its `throws` is the promise's), and `throws never`.
+class LookupError extends Error {}
+
+type Strict = (key: string) => number throws TypeError;
+type Fetch = (key: string) => Promise<number> throws TypeError;
+type Never = (key: string) => number throws never;
+
+const lookup = (key: string): number => {
+  if (key === "one") return 1;
+  throw new LookupError(`no ${key}`);
+};
+const held: any = lookup;
+
+const f: Strict = held;
+
+function use(g: Strict): number {
+  try {
+    return g("k");
+  } catch (e) {
+    return -1;
+  }
+}
+console.log(use(held), f("one"));
+
+const p = held as Fetch;
+const n = held as Never;
+console.log(typeof p, n("one"));

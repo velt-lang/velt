@@ -166,9 +166,9 @@ last run passed with every result kept, and of which nothing changed, passes wit
 
 The workspace is loaded and checked in `crates/vpm/src/workspace/` (`Workspace::load`, member
 discovery, the `"workspace"` and cycle checks in `check.rs`); the file is read by
-`vpm::manifest::read::read_workspace`. `Workspace::effective_manifests` gives each member's
+`vpm::manifest::read::read_workspace`. `Workspace::effective_manifest` gives each member's
 manifest as resolution and builds use it, with `"workspace"` replaced and the workspace's `velt`
-and `registry` filled in. `vpm::install::workspace` installs every member into the one lock.
+and `registry` filled in. `installWorkspace` (`packages/vpm`) installs every member into the one lock.
 
 The workspace adds no cache of its own; it feeds the two that exist:
 

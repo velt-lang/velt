@@ -571,7 +571,7 @@ class Box {
 }
 
 @noInline
-declare function velt_rt_zz_probe(n: i64): i64;
+declare function velt_test_probe(n: i64): i64;
 
 export function probe(a: i64): i64 {
   let s = a;

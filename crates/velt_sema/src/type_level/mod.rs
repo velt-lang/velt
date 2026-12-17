@@ -72,6 +72,13 @@ pub(crate) struct State {
     /// While a call's argument is checked against its parameter's type: the argument, where a
     /// deferred intersection that can't be reduced at these type arguments is reported.
     pub(crate) use_site: Option<Span>,
+    /// While the expected type of an argument that is an array literal or an arrow is made: a
+    /// tuple with a spread whose type parameter is still unknown keeps its shape (`[X, ...?]`)
+    /// instead of becoming `Error`, so the literal is typed as a tuple (`crate::tuple_rest`).
+    pub(crate) open_rest: bool,
+    /// Why the last tuple matched against a tuple with a spread didn't match (a member of a
+    /// union too short, or an element of another type): a note on the call's "cannot infer".
+    pub(crate) tuple_rest_miss: Option<String>,
     /// How object types' properties whose names spell numbers were named (`key_kinds`).
     pub(crate) key_kinds: rustc_hash::FxHashMap<(crate::hir::DefId, String), key_kinds::KeyKind>,
     /// How many alias expansions in progress have an argument that is a type parameter: a form

@@ -1,0 +1,19 @@
+// An overload signature whose argument the implementation can't take (sigx's `useData` with a
+// server-function key, `use-data.ts:95`): a getter of a tuple holding a function, where the
+// implementation takes a getter of JSON-like keys. TypeScript rejects this one too; sigx's
+// signature spreads a type parameter (`...A`), which TypeScript compares as `any` and accepts.
+// The implementation would read the function as a key either way, so Velt keeps TS2394, and its
+// note names the part that doesn't convert.
+type KeyJson = string | number | boolean | null;
+type KeyValue = string | readonly KeyJson[];
+interface Ref<R> {
+  (): R;
+  key: string;
+}
+function useData<R>(key: () => readonly [Ref<R>, string] | null): R;
+function useData<T>(key: () => KeyValue | null, fetch?: (k: KeyValue) => T): T {
+  const k = key();
+  return fetch!(k ?? "");
+}
+const ref: Ref<number> = Object.assign(() => 1, { key: "r" });
+console.log(ref.key);

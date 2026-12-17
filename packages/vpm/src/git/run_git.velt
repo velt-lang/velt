@@ -1,0 +1,132 @@
+// vpm (internal): the `git` command, which fetches repositories with the machine's credentials and
+// SSH keys. It never prompts, and never sees the repository of the program that started velt.
+
+import { IoError } from "velt/io";
+import { platform } from "velt/os";
+import { envAll } from "velt/process";
+import { ExecOptions, ExecResult, execSync } from "velt/process/child";
+import { VpmError } from "../vpm_error";
+
+// Git's variables that point it at a repository (`git rev-parse --local-env-vars`): set inside a
+// git hook (a `pre-commit` running `velt test`), they would send velt's commands into the user's
+// own repository.
+const LOCAL_ENV: string[] = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_NAMESPACE",
+];
+
+/** Whether `name` is one of `LOCAL_ENV`. On Windows a variable's name is the same in any case. */
+function isLocal(name: string): bool {
+  return LOCAL_ENV.includes(platform() == "win32" ? name.toUpperCase() : name);
+}
+
+/** The environment git runs in: this program's without `LOCAL_ENV`, and `extra`. */
+function options(extra: Map<string, string>, input: string): ExecOptions {
+  extra.set("GIT_TERMINAL_PROMPT", "0");
+  extra.set("LC_ALL", "C");
+  const all = Object.entries(envAll());
+  if (!all.some(([name, _]): bool => isLocal(name))) {
+    return { env: extra, input };
+  }
+  const env = new Map<string, string>();
+  for (const [name, value] of all) {
+    if (!isLocal(name)) {
+      env.set(name, value);
+    }
+  }
+  for (const [name, value] of extra) {
+    env.set(name, value);
+  }
+  return { env, clearEnv: true, input };
+}
+
+/** What git printed, or its error as a `VpmError`. */
+function run(args: string[], opts: ExecOptions): string throws VpmError {
+  let out: ExecResult;
+  try {
+    out = execSync("git", args, opts);
+  } catch (e) {
+    if (e instanceof IoError && e.code == "ENOENT") {
+      throw new VpmError("git dependencies need the `git` command (https://git-scm.com)");
+    }
+    throw new VpmError(`cannot run git: ${(e as Error).message}`);
+  }
+  if (out.ok) {
+    return out.stdout;
+  }
+  // git's own `fatal:` line says what went wrong; what ssh printed before it doesn't.
+  let last = "git failed";
+  for (const raw of out.stderr.split("\n")) {
+    const line = raw.trim();
+    if (line.startsWith("fatal:")) {
+      throw new VpmError(line);
+    }
+    if (line != "") {
+      last = line;
+    }
+  }
+  throw new VpmError(last);
+}
+
+function inDirectory(dir: string | null): string[] {
+  return dir == null ? [] : ["-C", dir];
+}
+
+// Git for Windows writes no path past 260 characters without it, and a fetch into the cache's
+// scratch repository writes its objects there (`<cache>/git/<url>/.fetch-<commit>-<pid>/repo/objects/…`).
+const LONG_PATHS = ["-c", "core.longpaths=true"];
+
+/**
+ * Runs git (in `dir`, when given) with the user's configuration: credential helpers, `insteadOf`,
+ * SSH commands, which talking to a repository needs; and long paths on Windows. `input` is its
+ * standard input.
+ */
+export function git(
+  dir: string | null,
+  args: string[],
+  input: string = "",
+): string throws VpmError {
+  return run(
+    [...LONG_PATHS, ...inDirectory(dir), ...args],
+    options(new Map<string, string>(), input),
+  );
+}
+
+/**
+ * Runs git in `dir` with velt's configuration alone: what checks a commit out, so the files and the
+ * lock's checksum are the same on every machine, whatever `core.autocrlf` or filters the user's
+ * configuration sets.
+ */
+export function gitOwn(dir: string, args: string[]): string throws VpmError {
+  const windows = platform() == "win32";
+  const env = new Map<string, string>();
+  env.set("GIT_CONFIG_NOSYSTEM", "1");
+  env.set("GIT_CONFIG_GLOBAL", windows ? "NUL" : "/dev/null");
+  // On Windows symbolic links are written as plain files holding the text git stores: Git for
+  // Windows would write their targets with `\`, which the checksum would see, and making links
+  // needs a permission many Windows machines don't grant.
+  const own = [
+    "-c",
+    "core.autocrlf=false",
+    "-c",
+    "core.eol=lf",
+    "-c",
+    `core.symlinks=${!windows}`,
+    ...LONG_PATHS,
+  ];
+  return run([...own, ...inDirectory(dir), ...args], options(env, ""));
+}

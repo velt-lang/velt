@@ -2,9 +2,10 @@
 // (crates/vpm/src/manifest/read/{imports,host_modules,host,native}.rs): `imports`,
 // `hostModules`, `host` and `native`, checked as vpm checks them.
 
+import { CLibrary, decodeCLibraries } from "./c_library";
 import { Data, DataKind } from "./data";
 import { HostConfig } from "./host_config";
-import { NativeConfig } from "./native_config";
+import { hasSources, NativeConfig } from "./native_config";
 import { Variant } from "./variant";
 import { Problems } from "./problems";
 import {
@@ -140,17 +141,13 @@ export function decodeHost(p: Problems, v: Data): HostConfig | null {
   return config;
 }
 
-/**
- * `native`: the package's C libraries. registry-core does not read `native.c` yet (a key it
- * doesn't know), so every `native` object is refused here; a Rust crate's keys (the old native
- * ABI, velt-lang/velt#2563) and an object without `c` as vpm refuses them.
- */
+/** `native`: the package's C libraries (`c`), and the `targets` it publishes them for. */
 export function decodeNative(p: Problems, v: Data): NativeConfig | null {
   if (!p.object(v, "`native`")) {
     return null;
   }
-  const config: NativeConfig = { targets: [] };
-  let c = false;
+  let libraries: Map<string, CLibrary> | null = null;
+  let targets: string[] = [];
   for (let i = 0; i < v.keys.length; i++) {
     const key = v.keys[i];
     const value = v.items[i];
@@ -161,10 +158,10 @@ export function decodeNative(p: Problems, v: Data): NativeConfig | null {
     } else if (key == "targets") {
       if (value.kind != DataKind.Array) {
         p.problems.push(`\`targets\` must be an array, not ${value.describe()}`);
-        config.targets = [];
+        targets = [];
         continue;
       }
-      const targets: string[] = [];
+      targets = [];
       for (const e of value.items) {
         if (e.kind == DataKind.Str) {
           p.check(checkNativeTarget(e.str));
@@ -173,15 +170,22 @@ export function decodeNative(p: Problems, v: Data): NativeConfig | null {
           p.problems.push(`\`targets\` entries must be strings, not ${e.describe()}`);
         }
       }
-      config.targets = targets;
+    } else if (key == "c") {
+      libraries = decodeCLibraries(p, value);
     } else {
-      c = c || key == "c";
       p.unknown(key);
     }
   }
-  if (!c) {
+  if (libraries == null) {
     p.problems.push(
       "`native` has no `c`: a package's native code is C libraries, declared with `declare c` and listed in `native.c` (a Rust crate's library is no longer supported)",
+    );
+    return null;
+  }
+  const config: NativeConfig = { libraries, targets };
+  if (targets.length > 0 && !hasSources(config)) {
+    p.problems.push(
+      "`targets` is what `velt publish` builds C `sources` and Rust crates for, and no library here has `sources` or `crate`",
     );
   }
   return config;

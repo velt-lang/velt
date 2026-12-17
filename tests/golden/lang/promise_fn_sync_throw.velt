@@ -1,0 +1,50 @@
+// A function returning a promise without being `async` may throw before it returns one, and a
+// call of it throws that, as in JavaScript. Stored into a function type returning a promise and
+// written without `throws`, its calls throw what it throws then (sigx's default fetcher, which
+// throws for a key it can't fetch), and its promise rejects with what that rejects with.
+class KeyError extends Error {}
+class FetchError extends Error {}
+
+type Fetcher = (key: string) => Promise<number>;
+
+const strict = (key: string): Promise<number> => {
+  if (key.length === 0) throw new KeyError("empty key");
+  return Promise.resolve(key.length);
+};
+
+const failing: Fetcher = async (key) => {
+  throw new FetchError(`cannot fetch ${key}`);
+};
+
+function start(fetcher: Fetcher, key: string): Promise<number> {
+  try {
+    return fetcher(key);
+  } catch (e) {
+    console.log("thrown by the call:", (e as Error).message);
+    return Promise.resolve(-1);
+  }
+}
+
+async function load(key: string, given?: Fetcher): Promise<number> {
+  let fetcher = given;
+  fetcher ??= strict;
+  return await fetcher(key);
+}
+
+async function main(): Promise<void> {
+  console.log(await start(strict, "abc"));
+  console.log(await start(strict, ""));
+  try {
+    await start(failing, "x");
+  } catch (e) {
+    console.log("rejected:", (e as Error).message);
+  }
+  console.log(await load("abcd"));
+  try {
+    await load("");
+  } catch (e) {
+    console.log("load rejected:", (e as Error).message, e instanceof KeyError);
+  }
+}
+
+main();
