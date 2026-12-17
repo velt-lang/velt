@@ -1,0 +1,17 @@
+// A value held as `any` nested a million levels deep, converted to an object type (#2422): the
+// conversion builds the target from the members, a call per level, and overflowed the stack. Near
+// the end of the stack it now stops with a `RangeError`. Node keeps the object itself, so it has
+// no such limit: this golden is Velt's own.
+type N = { v: number; next: N | null };
+
+function main(): void {
+  let head: any = null;
+  for (let i = 0; i < 1000000; i++) {
+    head = { v: i, next: head };
+  }
+  console.log("built");
+  const t: N = head;
+  console.log(t.v);
+}
+
+main();
