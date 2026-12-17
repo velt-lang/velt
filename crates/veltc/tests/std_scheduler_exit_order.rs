@@ -157,8 +157,9 @@ fn an_uncaught_error_ends_the_program_while_worker_0_never_yields() {
 /// An uncaught error whose exit leaves tasks live that it cannot give back says, with the block
 /// counters on, that the counts it reports are no leak verdict, on the line just before the
 /// report, as `process.exit` does (#3888): a timer's callback throws (its timer, the turn and the
-/// task that runs it are live), and worker 0 never takes the exit handed to it (its poll holds
-/// the root of `main`). The leak checks (crates/veltc/tests/golden.rs `exit_note`,
+/// task that runs it are live), worker 0 never takes the exit handed to it (its poll holds
+/// the root of `main`), and `main` sleeps holding a promise that rejects unclaimed (the promise's
+/// node holds the root, whose frame keeps the promise: #3272). The leak checks (crates/veltc/tests/golden.rs `exit_note`,
 /// std/test/plan.velt `leakedBlocks`) read that line. An exit that gives everything back says
 /// nothing of the kind (`reports_after_mains_lines`).
 #[test]
@@ -171,6 +172,7 @@ fn an_uncaught_exit_with_tasks_live_is_no_leak_verdict() {
     for (name, src) in [
         ("timer_throws", TIMER_THROWS),
         ("never_yields_counted", NEVER_YIELDS_SYNC),
+        ("held_while_sleeping", HELD_WHILE_SLEEPING),
     ] {
         let (code, out) = build_and_run_bounded(dir.path(), name, src, &counted);
         let report = out.lines().any(|l| l.starts_with("rc stats: retain="));
@@ -200,6 +202,19 @@ const TIMER_THROWS: &str = r#"async function main() {
   }, 1);
   await sleep(60000);
   console.log("unreachable");
+}
+"#;
+
+/// A program of [`an_uncaught_exit_with_tasks_live_is_no_leak_verdict`]: `main` holds a promise
+/// that rejects unclaimed while it sleeps.
+const HELD_WHILE_SLEEPING: &str = r#"async function failing(): Promise<number> {
+  await Promise.resolve();
+  throw new Error("boom");
+}
+async function main() {
+  const lone = failing();
+  await sleep(60000);
+  console.log("unreachable", typeof lone);
 }
 "#;
 
