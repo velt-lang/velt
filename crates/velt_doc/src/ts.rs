@@ -532,25 +532,6 @@ impl TsPrinter<'_> {
         }
     }
 
-    /// `class Name<T> extends Base implements A, B` (a struct is a class; also `interface`).
-    pub(crate) fn type_header(
-        &self,
-        keyword: &str,
-        name: &str,
-        generics: &[GenericParam],
-        extends: &[TypeExpr],
-        implements: &[TypeExpr],
-    ) -> String {
-        let mut out = format!("{keyword} {name}{}", self.generics(generics));
-        for (word, list) in [("extends", extends), ("implements", implements)] {
-            if !list.is_empty() {
-                let tys: Vec<String> = list.iter().map(|t| self.operand(t)).collect();
-                out.push_str(&format!(" {word} {}", tys.join(", ")));
-            }
-        }
-        out
-    }
-
     /// A field: `[static ][readonly ]name[?]: T;`.
     pub(crate) fn field(&self, f: &ast::Field) -> String {
         let mut out = String::new();
@@ -737,6 +718,8 @@ impl TsPrinter<'_> {
                 // A proxy is its target in TypeScript (`Proxy` is a value there, not a type).
                 ("Proxy", [target]) => return self.ty(target),
                 ("Proxy", []) => return "object".into(),
+                // A type parameter as `Record`'s key (`ts_lib.rs`).
+                ("Record", [k, v]) if self.is_type_param(k) => return self.record_by_param(k, v),
                 _ => {}
             }
         }
