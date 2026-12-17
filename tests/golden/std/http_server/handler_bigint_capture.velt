@@ -1,0 +1,62 @@
+// check: no leaks
+// An HTTP handler that captured a `BigInt`: each request runs on a copy of the captures, made on
+// the request's worker by `BigInt.clone()` on the one original, from several workers at once. The
+// copy only reads the original's magnitude: it used to take it out of the number's block and put
+// it back, a write to memory other workers read at the same time (#2447).
+import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+import { connect, TcpStream } from "velt/net";
+import { BigInt } from "velt/math";
+import { workerCount } from "velt/task";
+
+async function readAll(conn: TcpStream): Promise<string> {
+  let out = "";
+  while (true) {
+    const text = await conn.readString();
+    if (text == "") {
+      return out;
+    }
+    out += text;
+  }
+}
+
+// One connection, `n` requests pipelined (the last closes it): the bodies of the responses.
+async function client(port: number, n: number): Promise<string[]> {
+  const c = await connect(`127.0.0.1:${port}`);
+  let req = "";
+  for (let i = 0; i < n - 1; i++) {
+    req += "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+  }
+  req += "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+  await c.write(req);
+  const text = await readAll(c);
+  c.close();
+  return text
+    .split("HTTP/1.1 200 OK")
+    .slice(1)
+    .map((r: string): string => r.slice(r.indexOf("\r\n\r\n") + 4));
+}
+
+async function main() {
+  const big = BigInt.parse("123456789012345678901234567890123456789012345678901234567890");
+  const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    res.send(big.toString());
+  });
+  const clients: Promise<string[]>[] = [];
+  for (let i = 0; i < 2 * workerCount(); i++) {
+    clients.push(spawn(client(server.port, 100)));
+  }
+  let same = 0;
+  let total = 0;
+  for (const bodies of await Promise.all(clients)) {
+    for (const b of bodies) {
+      total++;
+      if (b == "123456789012345678901234567890123456789012345678901234567890") {
+        same++;
+      }
+    }
+  }
+  console.log("same", same == total, total == 200 * workerCount());
+  server.close();
+}
+
+await main();

@@ -2,7 +2,7 @@
 // `native.c`, `allowNative` and `lint`; and `velt.workspace.velt`.
 
 import { describe, expect, it } from "velt/test";
-import { Manifest, ManifestError, readManifest, readWorkspaceFile } from "../src/lib";
+import { hasSources, Manifest, ManifestError, readManifest, readWorkspaceFile } from "../src/lib";
 
 const HASH = "0123456789abcdef".repeat(4);
 
@@ -130,6 +130,38 @@ describe("native.c", () => {
       `"platforms":{"darwin":{"sources":["native/cocoa.m"],"defines":{"M":"1"},"includes":["native/mac"],"links":["framework:Cocoa"]},"linux":{"sources":["native/x11.c"],"links":["X11"]},"default":{}}`,
     );
   });
+
+  it("reads a Rust crate under native/, a library the package builds", () => {
+    const m = read(
+      `native: { targets: ["x86_64-unknown-linux-gnu"], c: { md: { crate: "native/md/", headers: ["native/md/md.h"] }, root: { crate: "native", unchecked: true } } }`,
+    );
+    // The trailing `/` is dropped.
+    expect(m.native?.libraries.get("md")?.crate).toBe("native/md");
+    expect(m.native?.libraries.get("root")?.crate).toBe("native");
+    expect(m.native?.libraries.get("md")?.sources).toEqual([]);
+    expect(hasSources(m.native!)).toBe(true);
+    expect(m.toJson()).toContain(`"crate":"native/md"`);
+    expect(read("native: { c: { x: { unchecked: true } } }").toJson()).not.toContain("crate");
+  });
+
+  for (const bad of [
+    "md",
+    "/native/md",
+    "src/md",
+    "native/../md",
+    "native/./md",
+    "native//md",
+    "native\\md",
+    "C:/native/md",
+    "nativex",
+    "",
+  ]) {
+    it(`refuses the crate directory ${JSON.stringify(bad)}`, () => {
+      expect(refusal(`native: { c: { x: { crate: ${JSON.stringify(bad)} } } }`)).toContain(
+        "is not a crate of the package",
+      );
+    });
+  }
 
   function system(library: string, condition: string = "default"): string {
     return refusal(
@@ -260,6 +292,16 @@ describe("native.c", () => {
   const libraries: [string, string][] = [
     [`c: { system: { default: "c" } }`, "it has no `system`"],
     [`c: { sources: ["native/a.c"] }`, "it has no `sources`"],
+    [`c: { crate: "native/md" }`, "it has no `crate`"],
+    [`x: { crate: ["native/md"] }`, "must be a string"],
+    [`x: { crate: "native/md", sources: ["native/a.c"] }`, "lists `sources` and `crate`"],
+    [`x: { crate: "native/md", system: { default: "x" } }`, "lists `crate` and `system`"],
+    [`x: { crate: "native/md", headers: ["include/md.h"] }`, "is not under `native/`"],
+    [`x: { crate: "native/md", defines: { A: "1" } }`, "has `defines` but no `sources`"],
+    [
+      `x: { crate: "native/md", platforms: { linux: { links: ["X11"] } } }`,
+      "has `platforms` but no `sources`",
+    ],
     ["x: { sytem: {} }", "unknown key `sytem`"],
     [`x: { sources: ["native/a.cc"] }`, "`native/a.cc` is not a C file"],
     ["x: { sources: [] }", "`sources` is empty"],

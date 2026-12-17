@@ -13,12 +13,15 @@
 //! - [`bundle`]: the files and checksums.
 //! - [`c_build`]: `zig cc` from C sources into a bundle (package authors; a target nobody
 //!   published, when the user asks).
+//! - [`crate_build`]: cargo from a Rust crate into the same bundle: a crate's `extern "C"`
+//!   functions are a C library like any other.
 //!
-//! A Rust crate's library (the old native ABI, with its runtime function table and export
+//! A Rust crate's library of the old native ABI (its runtime function table and export
 //! signatures) is no longer supported (velt-lang/velt#2563): a bundle of one is refused.
 
 pub mod bundle;
 pub mod c_build;
+mod crate_build;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

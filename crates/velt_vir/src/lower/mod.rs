@@ -195,6 +195,7 @@ mod proxy_method;
 mod proxy_routed;
 mod proxy_throws;
 mod proxy_typed;
+mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
