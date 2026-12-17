@@ -113,7 +113,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a value of `se` convert to `te`, or one of `te` to `se`?
-    fn elems_comparable(&mut self, se: TyId, te: TyId, span: Span) -> bool {
+    pub(super) fn elems_comparable(&mut self, se: TyId, te: TyId, span: Span) -> bool {
         let probe = |lw: &mut Self, from: TyId, to: TyId| {
             let mut d = lw.error_expr(span);
             d.ty = from;

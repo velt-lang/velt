@@ -110,7 +110,7 @@ impl FnLower<'_, '_> {
     /// Is `e` read out of a place that keeps its value, so that consuming it copies the value
     /// (a tuple in it becomes a second tuple: boxing/tuples.rs)? A variable it moves out of
     /// gives its value away.
-    fn copies_place(&self, e: &hir::Expr) -> bool {
+    pub(super) fn copies_place(&self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, UseMode::Move) => !self.info[id.0 as usize].droppable,
