@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Map key shapes (bench/map_keys.velt) for two compilers with one std and runtime library: each
-# row built `--release` by both, run interleaved, the least of 3. On macOS cycles and
+# Map key shapes (bench/map_keys/map_keys.velt) for two compilers with one std and runtime
+# library: each row built `--release` by both, run interleaved, the least of 3. On macOS cycles and
 # instructions retired (`/usr/bin/time -l`); elsewhere instructions (cachegrind).
 #
-#   bench/map_keys_ab.sh <base velt> <head velt> [<rows>]
+#   bench/map_keys/map_keys_ab.sh <base velt> <head velt> [<rows>]
 #
 # <rows>: space-separated `mode:n` (default: every mode at 256, 1000, 30000, 262144, 1000000 keys,
 # k-mers at k = 1, 4, 9, 12). VELT_STD and VELT_SUPPORT_LIB are passed through.

@@ -1,0 +1,133 @@
+// The native side of a completion, written in Velt as C would write it with velt.h (#2187 step
+// 6): its functions are reached through the table the completion points at, as velt.h's inline
+// functions reach them. The goldens of this folder start a C thread with the completion as its
+// argument (thread_windows.velt and the others), which completes it with these.
+import { CFunction, CString, Ptr } from "velt/ffi";
+
+/** What a completion points at, for C (velt.h's `VeltCompletion`). */
+export declare c type Done;
+
+/** velt.h's `VeltCompletionFns`, the table the word a completion's address points at holds. */
+declare c struct Fns {
+  version: usize;
+  complete: CFunction<(done: Ptr<Done>, result: Ptr<void> | null) => void>;
+  fail: CFunction<(done: Ptr<Done>, code: Ptr<u8> | null, message: Ptr<u8> | null, len: usize) => void>;
+  cancelled: CFunction<(done: Ptr<Done>) => bool>;
+  alloc: CFunction<(done: Ptr<Done>, size: usize, align: usize) => Ptr<void> | null>;
+}
+
+/** velt.h's `VeltBytes`: an owned `u8[]` or `string` result. */
+declare c struct Bytes {
+  data: Ptr<u8> | null;
+  len: usize;
+  cap: usize;
+}
+
+declare c("c") function malloc(n: usize): Ptr<void>;
+declare c("c") function free(p: Ptr<void>): void;
+
+/** The completion C got as a thread's argument. */
+export function doneOf(arg: Ptr<void> | null): Ptr<Done> {
+  // SAFETY: the thread's argument is the completion (never NULL).
+  return unsafe { Ptr.at<Done>(Ptr.addressOf(arg)) };
+}
+
+/** velt.h's `VELT_H_ADDRESS_MASK` on a 64-bit target: the address in a completion. */
+const ADDRESS_MASK: usize = 0xffffffffffff;
+
+function fns(done: Ptr<Done>): Fns {
+  // SAFETY: the word at a completion's address points at velt.h's table, as velt.h reads it.
+  return unsafe { Ptr.read<Fns>(
+    Ptr.read<Ptr<Fns>>(Ptr.at<Ptr<Fns>>(Ptr.addressOf(done) & ADDRESS_MASK), 0),
+    0,
+  ) };
+}
+
+/** The table's version (velt.h's `VELT_H_VERSION` of the program). */
+export function version(done: Ptr<Done>): usize {
+  return fns(done).version;
+}
+
+/** `velt_complete(done, &n)`. */
+export function completeI32(done: Ptr<Done>, n: i32): void {
+  // SAFETY: a block for the result, read by the call and freed after it.
+  unsafe {
+    const p = malloc(8);
+    Ptr.write<i32>(Ptr.cast<i32, void>(p), 0, n);
+    fns(done).complete(done, p);
+    free(p);
+  }
+}
+
+/** `velt_complete(done, NULL)`, for a `void` result. */
+export function completeVoid(done: Ptr<Done>): void {
+  // SAFETY: nothing is read for `void`.
+  unsafe {
+    fns(done).complete(done, null);
+  }
+}
+
+/**
+ * `velt_complete` with the `VeltBytes` of `bytes` in a block from `velt_alloc` (`cap` bytes, at
+ * least `bytes.length`; 0: no block, NULL).
+ */
+export function completeBytes(done: Ptr<Done>, bytes: readonly u8[], cap: usize): void {
+  // SAFETY: `velt_alloc`'s block holds `cap` bytes, written up to `bytes.length`; the result's
+  // block is read by the call and freed after it.
+  unsafe {
+    const f = fns(done);
+    const data = cap == 0 ? null : f.alloc(done, cap, 1);
+    for (let i = 0; i < bytes.length; i++) {
+      Ptr.write<u8>(Ptr.cast<u8, void>(data!), i as usize, bytes[i]);
+    }
+    const p = malloc(24);
+    Ptr.write<Bytes>(Ptr.cast<Bytes, void>(p), 0, {
+      data: data === null ? null : Ptr.cast<u8, void>(data),
+      len: bytes.length as usize,
+      cap,
+    });
+    f.complete(done, p);
+    free(p);
+  }
+}
+
+/** A block of C memory holding `s`'s UTF-8 and a NUL, which the caller frees. */
+function cText(s: string): Ptr<void> {
+  const bytes = CString.bytesOf(new CString(s));
+  // SAFETY: a block of `bytes.length` bytes, written in full.
+  unsafe {
+    const p = malloc(bytes.length as usize);
+    for (let i = 0; i < bytes.length; i++) {
+      Ptr.write<u8>(Ptr.cast<u8, void>(p), i as usize, bytes[i]);
+    }
+    return p;
+  }
+}
+
+/** `velt_fail(done, code, message, len)`. */
+export function fail(done: Ptr<Done>, code: string, message: string): void {
+  const c = cText(code);
+  const m = cText(message);
+  const len = byteLength(message);
+  // SAFETY: both NUL-terminated blocks outlive the call, which copies them.
+  unsafe {
+    fns(done).fail(done, Ptr.cast<u8, void>(c), Ptr.cast<u8, void>(m), len);
+    free(c);
+    free(m);
+  }
+}
+
+/**
+ * The UTF-8 length of `s`. A function of its own, so the blocks it makes are freed before the
+ * caller completes the call: a completion may let the program end, and a block of Velt's freed
+ * after that (C's thread still running) counts as leaked.
+ */
+function byteLength(s: string): usize {
+  return CString.bytesOf(new CString(s)).length as usize - 1;
+}
+
+/** `velt_cancelled(done)`. */
+export function cancelled(done: Ptr<Done>): bool {
+  // SAFETY: as velt.h's `velt_cancelled`.
+  return unsafe { fns(done).cancelled(done) };
+}

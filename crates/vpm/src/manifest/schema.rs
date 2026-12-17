@@ -451,7 +451,7 @@ pub const NATIVE: &[Field] = &[
         ty: "string[]",
         required: false,
         doc: "The targets `velt publish` publishes the libraries of the package's C `sources` \
-              for.",
+              and Rust crates for.",
     },
     Field {
         key: "c",
@@ -507,8 +507,19 @@ pub const C_LIBRARY: &[Field] = &[
         required: false,
         doc: "The library's C files, in the package under `native/` (`\"native/sqlite3.c\"`): \
               `velt native build` compiles them for each target with the pinned zig, and those \
-              who install the package get the result prebuilt. A library has `sources` or \
-              `system`, not both.",
+              who install the package get the result prebuilt. A library has one of `sources`, \
+              `crate` and `system`.",
+    },
+    Field {
+        key: "crate",
+        kind: Kind::Str,
+        ty: "string",
+        required: false,
+        doc: "The directory of a Rust crate under `native/` (`\"native/md\"`), with its \
+              `Cargo.toml` and `Cargo.lock`: the library is the crate's `extern \"C\"` functions. \
+              `velt native build` builds it with cargo for each target, and those who install the \
+              package get the result prebuilt. A library has one of `sources`, `crate` and \
+              `system`.",
     },
     Field {
         key: "defines",

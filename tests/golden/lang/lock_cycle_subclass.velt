@@ -1,0 +1,54 @@
+// check: no leaks
+// A lock's value that holds a cycle through a class with subclasses (#4154). The walk that checks
+// a lock's value for function values shared between threads took every class with a subclass for
+// one that may hold a function, so it walked `Holder` -> `Base` -> `owner` -> `Holder` forever
+// and overflowed the stack. It now looks at the fields of the class and of every subclass, and
+// none of these reach a function, so there is no walk.
+class Holder {
+  items: Base[] = [];
+}
+class Base {
+  owner: Holder | null;
+  constructor(owner: Holder) {
+    this.owner = owner;
+  }
+}
+class Item extends Base {
+  label: string = "item";
+}
+class Part extends Item {
+  weight: number = 2;
+}
+class Box {
+  h: Holder = new Holder();
+}
+
+async function main() {
+  const lk = shared(new RwLock<Box>(new Box()));
+  lk.write((b) => {
+    b.h.items.push(new Base(b.h));
+    b.h.items.push(new Item(b.h));
+    b.h.items.push(new Part(b.h));
+  });
+  lk.write((b) => {
+    console.log(`rwlock ${b.h.items.length}`);
+  });
+  const m = shared(new Mutex<Holder>(new Holder()));
+  m.with((h) => {
+    h.items.push(new Part(h));
+  });
+  m.with((h) => {
+    console.log(`mutex ${h.items.length}`);
+    // Break the cycles, so the program frees all it made.
+    for (const it of h.items) {
+      it.owner = null;
+    }
+  });
+  lk.write((b) => {
+    for (const it of b.h.items) {
+      it.owner = null;
+    }
+  });
+  console.log("end");
+}
+main();

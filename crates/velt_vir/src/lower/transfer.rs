@@ -112,8 +112,10 @@ impl Cx<'_> {
             TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => return true,
             TyKind::Shared(_) | TyKind::Promise(..) => return false,
             TyKind::Array(e) => vec![e],
-            TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => return true,
-            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
+            TyKind::Adt(..) if self.is_class(t) => match self.class_family_fields(t) {
+                Some(parts) => parts,
+                None => return true,
+            },
             _ => self.part_types(t),
         };
         parts.into_iter().any(|p| self.reaches_fn_in(p, seen))
@@ -176,6 +178,32 @@ impl Cx<'_> {
         parts.into_iter().any(|q| self.holds_type(q, t, seen))
     }
 
+    /// What a reference of class type `t` may hold, as the parts the walks' questions follow: its
+    /// own fields, and each class of the program that extends it, as a type, so that what is asked
+    /// of a class itself is asked of each subclass too (its own `clone()`, a resource without one)
+    /// and its fields are followed in turn (#4154: a walk that took any class with a subclass for
+    /// one reaching a function followed a cycle back through it). `None` when a subclass is
+    /// generic: its fields depend on type arguments `t` doesn't give.
+    fn class_family_fields(&mut self, t: TyId) -> Option<Vec<TyId>> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return Some(self.part_types(t));
+        };
+        let mut parts = self.adt_field_tys(t);
+        for s in self.subclasses(d) {
+            let hir::Def::Adt(a) = self.hir.def(s) else {
+                continue;
+            };
+            if a.absent {
+                continue;
+            }
+            if a.generics != 0 {
+                return None;
+            }
+            parts.push(self.intern(TyKind::Adt(s, vec![])));
+        }
+        Some(parts)
+    }
+
     /// Can a value of `t` reach what the many-threads check looks at (glue/many.rs): a function or
     /// interface value, or what its strict walk panics on, a lock or an `Atomic` held by value, a
     /// class whose `clone()` may change its object, a `g` or `y` regex or a resource without `clone()`?
@@ -199,8 +227,10 @@ impl Cx<'_> {
             {
                 return true
             }
-            TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => return true,
-            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
+            TyKind::Adt(..) if self.is_class(t) => match self.class_family_fields(t) {
+                Some(parts) => parts,
+                None => return true,
+            },
             _ => self.part_types(t),
         };
         parts.into_iter().any(|p| self.reaches_held_in(p, seen))

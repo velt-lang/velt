@@ -130,7 +130,10 @@ impl FnLower<'_, '_> {
             self.union_array_view(p, desc.clone(), ty, n, out, done);
             // An object of another type whose literal fields name a member
             // (union_literal_fields.rs), before one taken as a record member, which any object is.
+            // A proxy so named converts to the member as the tagged proxy.
             self.union_literal_fields(p, from, ty, n, out, done);
+            // Another proxy as a member its target fits, the same object (proxy_union.rs).
+            self.union_proxy(p, desc.clone(), ty, n, out, done);
             // An object as a record member (union_record_view.rs).
             self.union_record_view(p, desc.clone(), ty, n, out, done);
             // An object implementing an interface member (`s as Named | Sided`, #3073).
