@@ -25,7 +25,6 @@ tests/golden/std/bigint.velt                                       #2943 units=1
 tests/golden/std/bigint_radix.velt                                 #2943 units=1
 tests/golden/std/console_format.velt                               #2943 units=1
 tests/golden/std/regex_species_copy.velt                           #2943 units=1
-tests/golden/std/regex_subclass_exec_throws.velt                   #2943 units=1
 tests/golden/std/regexp_print.velt                                 #2943 units=1
 tests/golden/std/species_copy_classes.velt                         #2943 units=1
 tests/golden/std/species_copy_fallback.velt                        #2943 units=1
