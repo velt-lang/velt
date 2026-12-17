@@ -1,0 +1,10 @@
+set 2 2 false
+map 2 2 false
+cycle true true false 2
+task 2 2
+moved set 2
+moved map 30 40
+moved field 2
+channel 2
+mutex 2
+shared 2
