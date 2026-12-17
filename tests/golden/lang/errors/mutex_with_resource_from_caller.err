@@ -1,9 +1,13 @@
-mutex_with_resource_from_caller.velt:51:11: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
-mutex_with_resource_from_caller.velt:56:23: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
-mutex_with_resource_from_caller.velt:60:27: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
-mutex_with_resource_from_caller.velt:66:13: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
-mutex_with_resource_from_caller.velt:76:13: error: this stores `r` in the locked value, but `r` also stays where it is
-mutex_with_resource_from_caller.velt:83:20: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
-mutex_with_resource_from_caller.velt:89:15: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
-mutex_with_resource_from_caller.velt:97:11: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
-mutex_with_resource_from_caller.velt:103:11: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:58:11: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:63:23: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:67:27: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:73:13: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:83:13: error: this stores `r` in the locked value, but `r` also stays where it is
+mutex_with_resource_from_caller.velt:90:20: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:96:15: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:104:11: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:110:11: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:116:11: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:122:16: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:128:26: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+mutex_with_resource_from_caller.velt:134:18: error: this stores `rs` in the locked value, but `rs` is a parameter its caller still holds

@@ -15,6 +15,7 @@ use velt_common::Span;
 use super::handles::is_handle;
 use super::read_parts::read_part;
 use super::regions::{crosses, holds_shared, pat_locals, Regions, IN, OUT};
+use super::stored_parts::stored_parts;
 use super::summary::{call_flows, outer_mode, Summaries};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
@@ -504,9 +505,9 @@ impl Stores<'_, '_, '_, '_> {
         // What the stored value holds as itself: the value, or what a value built here from
         // its parts stores (`new Wrap(r)`, `[r]`, `{ r }`, `r` into a wider union).
         let mut parts = vec![];
-        stored_parts(e, &mut parts);
-        for p in parts {
-            if !self.cx.owns_uncopyable(p.ty) {
+        stored_parts(self.cx, e, e.ty, &mut parts);
+        for (p, at) in parts {
+            if !self.cx.owns_uncopyable(p.ty) && !self.cx.owns_uncopyable(at) {
                 continue;
             }
             let x = unshared(p);
@@ -537,10 +538,10 @@ impl Stores<'_, '_, '_, '_> {
             return;
         }
         let mut parts = vec![];
-        stored_parts(value, &mut parts);
+        stored_parts(self.cx, value, value.ty, &mut parts);
         let mut outers = vec![];
-        for p in parts {
-            if !self.cx.owns_uncopyable(p.ty) {
+        for (p, at) in parts {
+            if !self.cx.owns_uncopyable(p.ty) && !self.cx.owns_uncopyable(at) {
                 continue;
             }
             let mut x = unshared(p);
@@ -569,31 +570,8 @@ impl Stores<'_, '_, '_, '_> {
     }
 }
 
-/// The parts of `e` stored as themselves where `e` is stored: `e`, or for a value built from its
-/// parts, those parts: a constructor's arguments it takes owned (a borrowed one is only read),
-/// the elements of an array or tuple literal, the fields of an object literal and the payload
-/// of a union's variant, through upcasts, options and interface values.
-fn stored_parts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
-    let x = unshared(e);
-    match &x.kind {
-        E::Upcast(inner) | E::WrapSome(inner) | E::ToDyn { expr: inner, .. } => {
-            stored_parts(inner, out)
-        }
-        E::ArrayLit(xs) | E::Tuple(xs) | E::Variant { args: xs, .. } => {
-            xs.iter().for_each(|x| stored_parts(x, out))
-        }
-        E::AdtLit { fields, .. } => fields.iter().for_each(|x| stored_parts(x, out)),
-        E::New { args, .. } => args
-            .iter()
-            // A borrowed place is passed as it is (a share of one, or a moved one, is taken).
-            .filter(|a| !is_place(a) || outer_mode(a) == Some(UseMode::Move))
-            .for_each(|a| stored_parts(a, out)),
-        _ => out.push(e),
-    }
-}
-
 /// Is `x` an explicit copy (`x.clone()`, `structuredClone(x)`)?
-fn is_copy(cx: &Ctx, x: &Expr) -> bool {
+pub(super) fn is_copy(cx: &Ctx, x: &Expr) -> bool {
     match &x.kind {
         E::Call {
             callee: Callee::Intrinsic(Intrinsic::Clone),

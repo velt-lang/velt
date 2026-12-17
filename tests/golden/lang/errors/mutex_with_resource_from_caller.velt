@@ -2,8 +2,9 @@
 // be the last reference to it, as a channel send checks (#2613). A parameter the function only
 // borrows is still its caller's, which keeps using it, so storing it is an error, whichever way
 // the callback stores it, also inside a value it builds (a constructor's argument, an array
-// literal, an object the callback made, a wider union); so is a variable that borrows a part of
-// another value.
+// literal, an object the callback made, a wider union, a function's result, a conditional, an
+// array spread), also a subclass's object stored as its base class; so is a variable that borrows a
+// part of another value.
 class R {
   n: i64 = 1;
 
@@ -22,6 +23,12 @@ class Wrap {
 
 class Pair {
   a: R | null = null;
+}
+
+class R2 extends R {}
+
+function wrap(r: R): Wrap {
+  return new Wrap(r);
 }
 
 class Holder {
@@ -104,6 +111,30 @@ function inUnion(h: shared<Mutex<Holder>>, r: R) {
   });
 }
 
+function inSubclass(h: shared<Mutex<Holder>>, r: R2) {
+  h.with((v) => {
+    v.r = r;
+  });
+}
+
+function inCallResult(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => {
+    v.w = wrap(r);
+  });
+}
+
+function inConditional(h: shared<Mutex<Holder>>, r: R, yes: boolean) {
+  h.with((v) => {
+    v.w = yes ? new Wrap(r) : null;
+  });
+}
+
+function inSpread(h: shared<Mutex<Holder>>, rs: R[]) {
+  h.with((v) => {
+    v.list = [...rs];
+  });
+}
+
 function main() {
   const h = shared(new Mutex(new Holder()));
   const r = new R();
@@ -116,6 +147,10 @@ function main() {
   inLiteral(h, r);
   inBuilt(h, r);
   inUnion(h, r);
+  inSubclass(h, new R2());
+  inCallResult(h, r);
+  inConditional(h, r, true);
+  inSpread(h, [r]);
 }
 
 main();

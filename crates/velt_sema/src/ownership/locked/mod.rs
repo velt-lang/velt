@@ -36,6 +36,7 @@ mod read_only;
 mod read_parts;
 mod regions;
 mod resources;
+mod stored_parts;
 mod stores;
 mod summary;
 mod values;
