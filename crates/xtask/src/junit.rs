@@ -3,14 +3,16 @@
 use std::path::Path;
 
 /// nextest's profile for a CI run (.config/nextest.toml), from `VELT_NEXTEST_PROFILE`: `ci`
-/// (pull requests, `main`, the nightly), which reports every failure, or `queue` (the merge
-/// queue's `check` job), which stops at the first. Both write `target/nextest/<profile>/junit.xml`.
+/// (pull requests, `main`, the nightly), which reports every failure, `queue` (the merge queue's
+/// `check` job), which stops at the first, or `nightly` (the nightly's whole gate, `ci` with a
+/// longer bound for its slowest tests). Each writes `target/nextest/<profile>/junit.xml`.
 pub fn ci_profile(var: Option<String>) -> Result<&'static str, String> {
     match var.as_deref() {
         None | Some("") | Some("ci") => Ok("ci"),
         Some("queue") => Ok("queue"),
+        Some("nightly") => Ok("nightly"),
         Some(other) => Err(format!(
-            "VELT_NEXTEST_PROFILE={other}: not a CI profile (`ci` or `queue`)"
+            "VELT_NEXTEST_PROFILE={other}: not a CI profile (`ci`, `queue` or `nightly`)"
         )),
     }
 }
@@ -100,6 +102,7 @@ mod tests {
             (None, "ci", "fail-fast = false"),
             (Some("ci"), "ci", "fail-fast = false"),
             (Some("queue"), "queue", "fail-fast = true"),
+            (Some("nightly"), "nightly", "fail-fast = false"),
         ] {
             assert_eq!(ci_profile(var.map(String::from)), Ok(profile));
             assert!(section(profile).contains(fail_fast), "[profile.{profile}]");
