@@ -521,6 +521,10 @@ impl FnCx<'_, '_> {
             self.cx.error(d);
             return self.error_expr(span);
         }
+        // It may fail with a `TypeError`, which a `catch` of this function takes (#4712).
+        if !self.cx.scopes[self.module].is_std {
+            self.f.cast_faults += 1;
+        }
         // A union on the way that no test tells apart, where every value would throw
         // (any_nested_unions.rs).
         self.note_nested_unions(exp, span);

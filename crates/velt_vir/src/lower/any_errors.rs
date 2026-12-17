@@ -240,14 +240,13 @@ impl FnLower<'_, '_> {
                 self.branch(same, yes, no);
                 self.switch_to(yes);
                 let words = self.any_context_words();
-                self.panic_msg(&format!(
-                    "TypeError: {words}the value is not {an} {want} (it is {same_name})"
+                self.cast_failed(&format!(
+                    "{words}the value is not {an} {want} (it is {same_name})"
                 ));
-                self.terminate(Terminator::Unreachable);
                 self.switch_to(no);
             }
             let mut msg = format!(
-                "TypeError: {}the value is not {an} {want} (it is {})",
+                "{}the value is not {an} {want} (it is {})",
                 self.any_context_words(),
                 FOUND[k]
             );
@@ -255,9 +254,24 @@ impl FnLower<'_, '_> {
                 // Node reads any object as a record; Velt's objects of a fixed shape are not one.
                 msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
             }
-            self.panic_msg(&msg);
-            self.terminate(Terminator::Unreachable);
+            self.cast_failed(&msg);
         }
+    }
+
+    /// A conversion out of `any` that fails with `TypeError: <msg>`: thrown to a `catch` of this
+    /// function that takes it (any_not_fn.rs `throw_type_error`; sema counts the conversion as a
+    /// fault of its `try`, #4712), else the program stops with it as before. Ends the block.
+    pub(super) fn cast_failed(&mut self, msg: &str) {
+        if !self.routes_type_error() {
+            self.panic_msg(&format!("TypeError: {msg}"));
+            self.terminate(Terminator::Unreachable);
+            return;
+        }
+        // The `any` the conversion took goes before the error leaves.
+        if let Some((p, t)) = self.cast_drop.clone() {
+            self.drop_glue(p, t);
+        }
+        self.throw_type_error(msg);
     }
 }
 

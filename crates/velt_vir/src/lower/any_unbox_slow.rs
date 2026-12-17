@@ -17,8 +17,9 @@
 //! type, whose member conversions call their own targets' glue in turn.
 //!
 //! A site stays written out when its `TypeError` names what it converts (`any_context`: the
-//! glue's message has no such words), when the value is not an `any` (the glue takes one), and
-//! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`).
+//! glue's message has no such words), when a `catch` of its function takes that `TypeError`
+//! (thrown there, #4712), when the value is not an `any` (the glue takes one), and for numeric
+//! targets, whose slow path is already one call (`Glue::AnyNumericOrError`).
 
 mod union_literal_fields;
 mod union_record_view;
@@ -52,6 +53,11 @@ impl FnLower<'_, '_> {
     /// `Glue::AnyUnbox` (module docs)?
     fn unbox_outlined(&mut self, from: TyId, ty: TyId) -> bool {
         if self.any_context.is_some() || self.dead() {
+            return false;
+        }
+        // A `catch` of this function takes its `TypeError` (any_errors.rs `cast_failed`): the
+        // glue, which has no `catch` around it, would stop the program instead.
+        if self.routes_type_error() {
             return false;
         }
         if matches!(self.cx.kind(ty), TyKind::Int(_) | TyKind::Float(_)) {
@@ -119,6 +125,19 @@ impl FnLower<'_, '_> {
 
     /// The slow path written out here (module docs).
     fn any_unbox_rest_here(&mut self, p: &Place, from: TyId, ty: TyId, out: &Place, done: BlockId) {
+        let outer = self.cast_drop.replace((p.clone(), from));
+        self.any_unbox_rest_inner(p, from, ty, out, done);
+        self.cast_drop = outer;
+    }
+
+    fn any_unbox_rest_inner(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        ty: TyId,
+        out: &Place,
+        done: BlockId,
+    ) {
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         if self.cx.is_union(ty) {
             // No member's own descriptor (any_set.rs `any_unbox_union`): an object or array of
