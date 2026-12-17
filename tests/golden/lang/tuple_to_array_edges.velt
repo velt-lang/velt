@@ -1,0 +1,94 @@
+// check: no leaks
+// A tuple as a read-only array (#4885) in more places: interface and subclass elements,
+// parameters, loops, fields, async functions, optional parameters, the array's methods, and a
+// variable given another tuple (the array stays the first one). The output is Node's.
+interface Named {
+  name: string;
+  hi(): string;
+}
+class A implements Named {
+  name: string = "a";
+  hi(): string {
+    return "hi " + this.name;
+  }
+}
+class B extends A {
+  extra: number = 1;
+}
+const ab: [A, B] = [new A(), new B()];
+const base: readonly A[] = ab;
+const named: readonly Named[] = ab;
+ab[1].name = "bee";
+console.log(base[1].name, named[1].hi(), named.map((n) => n.hi()).join());
+
+function bump(p: [number, number]): readonly number[] {
+  const view: readonly number[] = p;
+  p[0] += 1;
+  return view;
+}
+const p1: [number, number] = [1, 2];
+const v1 = bump(p1);
+const v2 = bump(p1);
+console.log(p1[0], v1[0], v2[0], v1 === v2);
+
+let total = 0;
+for (let i = 0; i < 5; i++) {
+  const pr: [number, number] = [i, i * 2];
+  const xs: readonly number[] = pr;
+  pr[1] += 1;
+  for (const x of xs) total += x;
+}
+console.log(total);
+
+class C {
+  pair: [string, number] = ["c", 1];
+  view: readonly (string | number)[];
+  constructor() {
+    this.view = this.pair;
+  }
+  set(n: number): void {
+    this.pair[1] = n;
+  }
+}
+const c = new C();
+c.set(42);
+console.log(c.view[1], c.view.length);
+
+async function later(xs: readonly (string | number)[]): Promise<string> {
+  await Promise.resolve();
+  return xs.join("-");
+}
+async function main(): Promise<void> {
+  const q: [string, number] = ["q", 1];
+  const w = later(q);
+  q[1] = 2;
+  console.log(await w);
+}
+
+function opt(xs?: readonly number[]): number {
+  return xs ? xs.length : 0;
+}
+console.log(opt(), opt(p1), opt([1, 2, 3]));
+
+const withNull: [number | null, number] = [null, 3];
+const nulls: readonly (number | null)[] = withNull;
+withNull[0] = 7;
+console.log(nulls[0], nulls.includes(7), nulls.indexOf(3));
+
+const arrs: [number[], number[]] = [[1], [2, 3]];
+const roArrs: readonly (readonly number[])[] = arrs;
+arrs[0].push(5);
+console.log(roArrs[0].length, roArrs[1].length);
+
+const fns: [() => number, () => number] = [() => 1, () => 2];
+const fs: readonly (() => number)[] = fns;
+console.log(fs.map((f) => f()).join(), JSON.stringify(nulls), Array.isArray(nulls));
+const [d0, ...drest] = nulls;
+console.log(d0, drest.length, nulls.find((x) => x === 3), [...nulls].length);
+let cur: [number, number] = [1, 1];
+const before: readonly number[] = cur;
+cur = [2, 2];
+console.log(before[0], cur[0]);
+for (const [i, x] of before.entries()) total += i + x;
+console.log(total, before.some((x) => x > 1), before.reduce((s, x) => s + x, 0), before.at(-1));
+main();
