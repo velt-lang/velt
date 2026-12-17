@@ -255,6 +255,20 @@ export function anyDeleteChecked(o: any, k: any): string {
 }
 
 /**
+ * `delete o[k]` (strict code) of an `any` `o` that is no proxy, in a program that defines no
+ * properties: `true` when the key is gone, else Node's `TypeError` (`anyDeleteChecked`'s message),
+ * a runtime fault (velt_common `std_hooks/text_faults.rs`): a `catch` of the function deleting
+ * takes it, and anywhere else the program stops with Node's `Uncaught TypeError: ...`.
+ */
+export function anyDeleteFault(o: any, k: any): boolean {
+  const m = anyDeleteChecked(o, k);
+  if (m !== "") {
+    throw new TypeError(m);
+  }
+  return true;
+}
+
+/**
  * The message of Node's `TypeError` for a refused `delete o[k]` of an `any` `o` (strict code),
  * which the delete site throws: the key, and the value as Node names it (`#<Object>`, `#<P>` for
  * an instance of class `P`, `[object Array]`, `[object String]`). A function's is its source

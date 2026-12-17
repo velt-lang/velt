@@ -73,9 +73,8 @@ macro_rules! with_any_hooks {
             record_view_in_one => lang_hooks_any_record, "recordViewInOne", sig((&RecordViewSource, &string) -> bool), lowered;
             /// A value written to a view's source under one key.
             record_view_set_one => lang_hooks_any_record, "recordViewSetOne", sig((&RecordViewSource, &string, move any) -> void), lowered;
-            /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472; a
-            /// refused delete of an open source throws Node's `TypeError`, a fault).
-            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void throws TypeError), lowered;
+            /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
+            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig(<A>(&RecordViewSource) -> Map(string, A)), lowered;
             /// `Object.keys` of a view's source.

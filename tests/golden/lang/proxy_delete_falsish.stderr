@@ -1,1 +1,1 @@
-Uncaught TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'n'
+TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'n'

@@ -270,13 +270,10 @@ impl FnLower<'_, '_> {
                         unit()
                     }
                     // The hook keeps the key: a new reference to it. A field of a fixed shape
-                    // stops the program there (std's `TypeError`, #4472); a refused delete of an
-                    // open source (a proxy's trap answering `false`, a property
-                    // `Object.defineProperty` made not configurable) is Node's `TypeError`, a
-                    // fault (`frozen_fault`).
+                    // stops the program there (std's `TypeError`, #4472).
                     _ => {
                         let key = ty::Str::shared(kp);
-                        hooks::record_view_delete_one(self, src, key).emit_fault(self);
+                        hooks::record_view_delete_one(self, src, key).emit_std(self);
                         unit()
                     }
                 }
