@@ -1,0 +1,2 @@
+tuple_rest_readonly_array_errors.velt:5:43: error: mismatched types
+tuple_rest_readonly_array_errors.velt:9:24: error: cannot use `[string, ...A]`, a tuple with a spread of a type parameter, as the mutable array `unknown[]`

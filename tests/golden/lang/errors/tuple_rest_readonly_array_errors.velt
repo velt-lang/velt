@@ -1,0 +1,12 @@
+// A tuple with a spread of a type parameter where an array is expected, refused: a read-only
+// array whose element type the spread's elements don't fit (tsc: TS2322), and a mutable array,
+// which would share the instantiation's tuple, whose length is fixed (tsc accepts it).
+function wrong<A extends boolean[]>(t: [string, ...A]): number {
+  const u: readonly (string | number)[] = t;
+  return u.length;
+}
+function mutable<A extends unknown[]>(t: [string, ...A]): number {
+  const u: unknown[] = t;
+  return u.length;
+}
+console.log(wrong(["a", true]), mutable(["b"]));
