@@ -14,8 +14,8 @@ interface Tagged {
 const tagged = ((n: number) => n) as Tagged;
 tagged.tag = "t";
 console.log(Object.hasOwn(tagged, "prototype"));
-// A key that may be "prototype": a module `const` and a function's `const` holding it, and a
-// union of literals with it.
+// A key that may be "prototype": a module `const` and a function's `const` holding it, and a key
+// whose type has it (a union of literals, optional or not, a call's result).
 const key = "prototype";
 console.log(Object.hasOwn(named, key));
 function inner(): boolean {
@@ -25,4 +25,10 @@ function inner(): boolean {
 function asked(k: "name" | "prototype"): boolean {
   return Object.hasOwn(arrow, k);
 }
-console.log(inner(), asked("name"));
+function maybe(k: "prototype" | null): boolean {
+  return k !== null && Object.hasOwn(named, k);
+}
+function pick(): "name" | "prototype" {
+  return "name";
+}
+console.log(inner(), asked("name"), maybe(null), Object.hasOwn(named, pick()));
