@@ -630,6 +630,7 @@ struct FnLower<'c, 'h> {
     any_context: Option<String>,
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,
+    view_escape: Option<(vir::BlockId, bool, bool)>, // Where `proxy_guard` sends a view: adt.rs.
     /// The view bit tests and loops lowered, for versioning (view_unswitch.rs).
     view_loops: view_unswitch::ViewLoops,
     /// Where a string local's bytes are, with the number of scopes open where that was worked

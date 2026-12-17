@@ -175,6 +175,11 @@ impl FnLower<'_, '_> {
         self.cx.order_slot(*st)?;
         // A source that may be a view (a tagged proxy): a view's keys come from its object
         // (`place_view_keys`), anything else gives its own word.
+        // The common way (see `place_source_or_view`): main's read.
+        if self.view_escape.is_some_and(|e| e.2) {
+            let wp = self.order_place(bp, *st)?;
+            return Some(self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp))));
+        }
         let out = self.temp(Ty::U64);
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(bp.clone())));
         let tagged = self.proxy_tagged(p.clone());
@@ -296,6 +301,12 @@ impl FnLower<'_, '_> {
         (st, def): (TyId, DefId),
         pairs: &[[u32; 2]],
     ) {
+        // Building the literal the common way (adt.rs `spread_lit`): main's reads, whose tag
+        // tests (`proxy_guard`) send a view to the literal's other way of building it.
+        if self.view_escape.is_some_and(|e| e.2) {
+            return self.place_source(words, bp, st, pairs);
+        }
+        // That other way: a view's keys from its object, anything else's its own.
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(bp.clone())));
         let tagged = self.proxy_tagged(p.clone());
         let (view, own, done) = (self.new_block(), self.new_block(), self.new_block());

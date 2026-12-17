@@ -708,6 +708,15 @@ impl FnLower<'_, '_> {
         }
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(base.clone())));
         let t = self.proxy_tagged(p);
+        // A spread's reads of its source: a view goes to the spread's own way of reading it
+        // (spread_word.rs `place_source_or_view`).
+        if let Some((escape, _, true)) = self.view_escape {
+            let h = self.new_block();
+            self.branch(t, escape, h);
+            self.view_escape = Some((escape, true, true));
+            self.switch_to(h);
+            return;
+        }
         let (c, h) = (self.new_block(), self.new_block());
         self.branch(t, c, h);
         self.switch_to(c);

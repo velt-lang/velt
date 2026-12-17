@@ -47,7 +47,66 @@ impl FnLower<'_, '_> {
         let plan = at
             .and_then(|at| self.cx.spread_plan(at))
             .filter(|_| self.cx.order_slot(ty).is_some());
+        if let (Some(p), None) = (&plan, self.view_escape) {
+            return self.spread_lit(ty, fields, at, p.clone());
+        }
+        self.lit_rest(ty, fields, at, plan)
+    }
+
+    /// A spread literal (`plan`) built two ways (#5018): the common way, main's, whose tag tests
+    /// of its sources (`proxy_guard`) send a view to the other way, which reads a view's keys
+    /// through it (spread_word.rs). Each way builds the whole object, so the common one never
+    /// meets a view after its tests, as when a view stopped the program there.
+    fn spread_lit(
+        &mut self,
+        ty: TyId,
+        fields: &[hir::Expr],
+        at: Option<velt_common::Span>,
+        plan: Vec<u32>,
+    ) -> Operand {
+        let vt = match self.cx.boxed(ty) {
+            true => Ty::Ptr,
+            false => self.cx.ty(ty),
+        };
+        let r = Place::local(self.temp(vt));
+        let (escape, join) = (self.new_block(), self.new_block());
+        self.view_escape = Some((escape, false, true));
+        self.push_scope(super::ScopeKind::Temps);
+        let a = self.lit_rest(ty, fields, at, Some(plan.clone()));
+        let used = self.view_escape.take().is_some_and(|e| e.1);
+        self.move_into(a, &r);
+        self.pop_scope();
+        self.goto(join);
+        self.switch_to(escape);
+        match used {
+            true => {
+                self.push_scope(super::ScopeKind::Temps);
+                let b = self.lit_rest(ty, fields, at, Some(plan));
+                self.move_into(b, &r);
+                self.pop_scope();
+                self.goto(join);
+            }
+            false => self.terminate(crate::vir::Terminator::Unreachable),
+        }
+        self.switch_to(join);
+        self.own_value(Operand::Copy(r), ty)
+    }
+
+    /// The rest of `adt_lit` for a struct or object literal: its fields, presence flags and
+    /// key order word (`plan`: a spread's).
+    fn lit_rest(
+        &mut self,
+        ty: TyId,
+        fields: &[hir::Expr],
+        at: Option<velt_common::Span>,
+        plan: Option<Vec<u32>>,
+    ) -> Operand {
         let spread = plan.map(|p| self.spread_word(&p, fields, ty));
+        // The common way's reads end with the word's (`spread_lit`): what follows has effects,
+        // which the other way must not run again.
+        if let Some((e, used, true)) = self.view_escape {
+            self.view_escape = Some((e, used, false));
+        }
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = self.consume_each(fields);

@@ -58,6 +58,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             mirror_drop: false,
             any_context: None,
             any_write: false,
+            view_escape: None,
             view_loops: Default::default(),
             str_datas: vec![],
             lk_mode: None,
