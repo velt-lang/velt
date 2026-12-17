@@ -1,7 +1,9 @@
+// check: no leaks
 // A custom inspect that panics in the middle of a value abandons the print, caught at its promise.
 // Values printed after it keep their custom inspect pieces as one piece each, laid out right. The
-// leak counters are off: each panic leaks the abandoned print's builder, and the block of the outer
-// value's pieces is kept for the rest of the thread (#3558).
+// abandoned print gives back on the panic's way out what it held (#3558): the line's builder (also
+// with a format string, `%o` and `%O`), the numbering's state and the pieces' floor, so the block of
+// the pieces goes when the last value is laid out.
 import { catchPanic } from "velt/task";
 
 const custom = Symbol.for("nodejs.util.inspect.custom");
@@ -32,6 +34,16 @@ async function boom(): Promise<number> {
   return 1;
 }
 
+async function boomFormat(spec: string): Promise<number> {
+  await yieldNow();
+  if (spec == "o") {
+    console.log("%o", { first: new Tag(), second: new Bomb() });
+  } else {
+    console.log("%O", { first: new Tag(), second: new Bomb() });
+  }
+  return 1;
+}
+
 async function main() {
   for (let i = 0; i < 3; i++) {
     try {
@@ -39,6 +51,14 @@ async function main() {
       console.log("returned");
     } catch (e) {
       console.log("caught");
+    }
+  }
+  for (const spec of ["o", "O"]) {
+    try {
+      await catchPanic(() => boomFormat(spec));
+      console.log("returned");
+    } catch (e) {
+      console.log(`caught %${spec}`);
     }
   }
   console.log({ first: new Tag(), second: [1, 2, 3], third: new Tag() });
