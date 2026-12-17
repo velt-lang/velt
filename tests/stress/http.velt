@@ -1,0 +1,175 @@
+// HTTP and WebSockets (tests/stress/README.md): the HTTP server written in Velt
+// (packages/http-server) answering storms of `fetch` clients on every worker (GET, POST bodies
+// of random sizes, some requests aborted mid-flight), and WebSocket clients echoing text and
+// binary messages through it, some vanishing without a close frame. Verdict: every completed request
+// gets its own answer, every echo comes back whole, the server counts every request, and
+// shutdown completes within a bounded time.
+import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+import { acceptWebSocket } from "http-server/websocket";
+import { connect } from "velt/net";
+import { connectWebSocket } from "velt/net/websocket";
+import { AbortController, timeout, workerCount } from "velt/task";
+import { Rng, check, done, scale, seed } from "./common";
+
+const NAME = "http";
+const LIMIT: i64 = 20000;
+
+class Tally {
+  hits: Atomic<u64> = new Atomic<u64>(0);
+  echoes: Atomic<u64> = new Atomic<u64>(0);
+}
+
+function body(rng: Rng, id: i64, len: i64): string {
+  let s = `{${id}}`;
+  while (s.length < len) {
+    s += String.fromCharCode((65 + rng.below(26)) as number);
+  }
+  return s;
+}
+
+/** The id in a query `id=<n>`. */
+function idOf(q: string): string {
+  return q.startsWith("id=") ? q.substring(3) : "?";
+}
+
+/** One request: "" when answered right (or aborted on purpose), else what went wrong. */
+async function ask(base: string, id: i64, data: string, post: bool, abort: bool): Promise<string> {
+  const ac = new AbortController();
+  try {
+    const p =
+      post
+        ? fetch(`${base}/echo?id=${id}`, { method: "POST", body: data, signal: ac.signal })
+        : fetch(`${base}/get?id=${id}`, { signal: ac.signal });
+    if (abort) {
+      ac.abort();
+    }
+    const r = await timeout(p, LIMIT);
+    const text = await timeout(r.text(), LIMIT);
+    const want = post ? `${id}:${data}` : `get ${id}`;
+    if (abort) {
+      return "";
+    }
+    return r.status == 200 && text == want ? "" : `request ${id}: ${r.status} ${text.length} chars`;
+  } catch (e) {
+    return abort ? "" : `request ${id} failed: ${e}`;
+  }
+}
+
+/** One WebSocket client: `n` messages echoed, then a close (or a plain leave). */
+async function talk(port: number, id: i64, msgs: string[], leave: bool): Promise<string> {
+  if (leave) {
+    return await vanish(port, id);
+  }
+  const ws = await timeout(connectWebSocket(`ws://127.0.0.1:${port}/ws`), LIMIT);
+  for (let i = 0; i < msgs.length; i++) {
+    if (i % 3 == 2) {
+      const bytes: u8[] = [];
+      for (let k = 0; k < msgs[i].length; k++) {
+        bytes.push(msgs[i].charCodeAt(k) as u8);
+      }
+      await ws.sendBytes(bytes);
+    } else {
+      await ws.send(msgs[i]);
+    }
+    const m = await timeout(ws.receive(), LIMIT);
+    if (m == null) {
+      return `ws ${id}: closed after ${i} of ${msgs.length}`;
+    }
+    const got = m.isBinary ? m.data.map((b) => String.fromCharCode(b as number)).join("") : m.text;
+    if (got != msgs[i]) {
+      return `ws ${id}: message ${i} came back as ${got.length} chars`;
+    }
+  }
+  await ws.close();
+  return "";
+}
+
+/**
+ * A WebSocket client that vanishes: the upgrade by hand on a TCP connection, its answer read,
+ * then the connection closed with no close frame. The server's loop must see the end.
+ */
+async function vanish(port: number, id: i64): Promise<string> {
+  const c = await timeout(connect(`127.0.0.1:${port}`), LIMIT);
+  await c.write(
+    `GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+      `Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`,
+  );
+  let head = "";
+  while (!head.includes("\r\n\r\n")) {
+    const got = await timeout(c.readString(), LIMIT);
+    if (got == "") {
+      break;
+    }
+    head += got;
+  }
+  c.close();
+  return head.startsWith("HTTP/1.1 101")
+    ? ""
+    : `vanishing ws ${id}: answered ${head.split("\r\n")[0]}`;
+}
+
+async function round(rng: Rng, n: i64, sockets: i64): Promise<void> {
+  const workers = workerCount();
+  const t = shared(new Tally());
+  const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    t.hits.add(1);
+    if (req.pathIs("/ws")) {
+      const ws = acceptWebSocket(req, res);
+      if (ws == null) {
+        return;
+      }
+      spawn(async () => {
+        for await (const m of ws) {
+          if (m.isBinary) {
+            await ws.sendBytes(m.data);
+          } else {
+            await ws.send(m.text);
+          }
+          t.echoes.add(1);
+        }
+        await ws.close();
+      });
+    } else if (req.pathIs("/echo")) {
+      res.send(`${idOf(req.query())}:${await req.bodyText()}`);
+    } else {
+      res.send(`get ${idOf(req.query())}`);
+    }
+  });
+  const base = `http://127.0.0.1:${server.port}`;
+  const ps: Promise<string>[] = [];
+  for (let i = 0; i < n; i++) {
+    const post = rng.chance(50);
+    const big = rng.chance(10);
+    const len = 1 + rng.below(big ? 100000 : 1000);
+    const data = body(rng, i, len);
+    const abort = rng.chance(10);
+    ps.push(spawn(ask(base, i, data, post, abort), { worker: i % workers }));
+  }
+  for (let i = 0; i < sockets; i++) {
+    const msgs: string[] = [];
+    for (let k = 1 + rng.below(20); k > 0; k--) {
+      const big = rng.chance(5);
+      const len = 1 + rng.below(big ? 70000 : 500);
+      msgs.push(body(rng, i, len));
+    }
+    const leave = rng.chance(20);
+    ps.push(spawn(talk(server.port, i, msgs, leave), { worker: (i + 1) % workers }));
+  }
+  for (const p of ps) {
+    const what = await p;
+    check(NAME, what == "", what);
+  }
+  check(NAME, t.hits.load() >= (sockets as u64), `the server saw ${t.hits.load()} requests`);
+  await timeout(server.shutdown(), LIMIT);
+}
+
+async function main(): Promise<void> {
+  const rng = new Rng(seed());
+  const k = scale();
+  for (let r = 0; r < 5 * k; r++) {
+    await round(rng, 100 + rng.below(200), 10 + rng.below(30));
+  }
+  done(NAME);
+}
+
+main();

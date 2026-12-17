@@ -1,0 +1,131 @@
+// requires: windows
+// check: no leaks
+// Non-blocking async C functions (#2187 step 6): a C function takes a `Completion<R>` and returns
+// at once, and native code completes the call later, through velt.h (_native.velt plays the C
+// side). Here `_beginthread` is the C function: the thread it starts gets the completion as its
+// argument and completes the call with a number, nothing, a string and bytes it allocated with
+// `velt_alloc` (copied out, its block freed), a failure (an `IoError`), text that is not UTF-8 (the promise fails), and
+// for a call nothing awaits any more (a race's loser, which still runs), a result that is freed.
+// `qsort_s` completes its call on the calling thread, inside the call (its comparison).
+// crates/veltc/tests/c_completion.rs has this from C on every system (a C library of macOS
+// or Linux has no `void` function that starts a thread, which a completion's C function
+// must be).
+import { CFunction, Completion, Ptr } from "velt/ffi";
+import * as native from "./_native";
+
+type Start = (arg: Ptr<void> | null) => void;
+type Compare = (ctx: Ptr<void> | null, a: Ptr<void>, b: Ptr<void>) => i32;
+
+declare c("c") async function _beginthread$i32(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<i32>,
+): void;
+declare c("c") async function _beginthread$void(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<void>,
+): void;
+declare c("c") async function _beginthread$text(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<string>,
+): void;
+declare c("c") async function _beginthread$bytes(
+  start: CFunction<Start>,
+  stack: u32,
+  done: Completion<u8[]>,
+): void;
+declare c("c") async function qsort_s(
+  base: Ptr<void>,
+  n: usize,
+  size: usize,
+  compare: CFunction<Compare>,
+  done: Completion<i32>,
+): void;
+declare c("c") function malloc(n: usize): Ptr<void>;
+declare c("c") function free(p: Ptr<void>): void;
+
+// The bytes the threads complete calls with: module constants, static data, so a thread frees no
+// block of Velt's after it completed its call (the program may have ended then, and the leak
+// check would count it).
+const HELLO: u8[] = [104, 195, 169, 108, 108, 111];
+const ONE_TWO_THREE: u8[] = [1, 2, 3];
+const NONE: u8[] = [];
+const NOT_UTF8: u8[] = [104, 255, 105];
+const SEVENS: u8[] = [7, 7, 7];
+
+function answer(arg: Ptr<void> | null): void {
+  native.completeI32(native.doneOf(arg), 42);
+}
+
+function nothing(arg: Ptr<void> | null): void {
+  native.completeVoid(native.doneOf(arg));
+}
+
+function text(arg: Ptr<void> | null): void {
+  native.completeBytes(native.doneOf(arg), HELLO, 8);
+}
+
+function bytes(arg: Ptr<void> | null): void {
+  native.completeBytes(native.doneOf(arg), ONE_TWO_THREE, 3);
+}
+
+function empty(arg: Ptr<void> | null): void {
+  native.completeBytes(native.doneOf(arg), NONE, 0);
+}
+
+function failing(arg: Ptr<void> | null): void {
+  native.fail(native.doneOf(arg), "ECONNRESET", "the peer went away");
+}
+
+function notUtf8(arg: Ptr<void> | null): void {
+  native.completeBytes(native.doneOf(arg), NOT_UTF8, 3);
+}
+
+/** Completes the call of a race's loser (a resolved promise comes first): nobody takes the result. */
+function late(arg: Ptr<void> | null): void {
+  native.completeBytes(native.doneOf(arg), SEVENS, 3);
+}
+
+function compareOnce(ctx: Ptr<void> | null, a: Ptr<void>, b: Ptr<void>): i32 {
+  native.completeI32(native.doneOf(ctx), 7);
+  return 0;
+}
+
+async function main() {
+  // SAFETY: room for two elements of 8 bytes.
+  const base = unsafe { malloc(16) };
+  // SAFETY: `qsort_s` compares the two elements once, completing the call there.
+  console.log("inside the call:", await unsafe { qsort_s(base, 2, 8, compareOnce) });
+  // SAFETY: `base` came from `malloc` and is not used again.
+  unsafe {
+    free(base);
+  }
+  // SAFETY: the thread completes the call once.
+  console.log("a number:", await unsafe { _beginthread$i32(answer, 0) });
+  // SAFETY: the thread completes the call once.
+  await unsafe { _beginthread$void(nothing, 0) };
+  console.log("nothing");
+  // SAFETY: the thread completes the call once.
+  console.log("a string:", await unsafe { _beginthread$text(text, 0) });
+  // SAFETY: the thread completes the call once.
+  console.log("bytes:", await unsafe { _beginthread$bytes(bytes, 0) });
+  // SAFETY: the thread completes the call once.
+  console.log("no bytes:", await unsafe { _beginthread$bytes(empty, 0) });
+  try {
+    // SAFETY: the thread completes the call once.
+    await unsafe { _beginthread$i32(failing, 0) };
+  } catch (e) {
+    console.log("failed:", e.code, e.message);
+  }
+  try {
+    // SAFETY: the thread completes the call once.
+    await unsafe { _beginthread$text(notUtf8, 0) };
+  } catch (e) {
+    console.log("failed:", e.code, e.message);
+  }
+  const fast: Promise<u8[]> = Promise.resolve<u8[]>([9]);
+  // SAFETY: the thread completes the call once (its result dropped: the race is over).
+  console.log("race:", await Promise.race([fast, unsafe { _beginthread$bytes(late, 0) }]));
+}

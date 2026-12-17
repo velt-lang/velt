@@ -1,0 +1,51 @@
+// check: no leaks
+// Views of one function with properties whose call takes only `never` (#4885,
+// lang/callable_never_view) are the function itself even where nothing writes through them
+// (review of #5047): `===`, `indexOf` and a `Map`'s values compare them as Node does. And a call
+// of a callable object type whose parameter is `never`, with an argument that is `never`, type
+// checks as in tsc: it never runs, as the argument throws first.
+type KeyJson = string | number | boolean | null | (readonly KeyJson[]);
+type KeyTuple = readonly KeyJson[];
+
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+
+interface Sink {
+  (x: never): string;
+  tag: string;
+}
+
+function same(a: Ref<never, unknown>, b: Ref<never, unknown>): boolean {
+  return a === b;
+}
+
+function fail(): never {
+  throw new Error("boom");
+}
+
+const byId = ((id: number) => id * 2) as Ref<[number], number>;
+byId.__key = "byId";
+const votes = (() => 3) as Ref<[], number>;
+votes.__key = "votes";
+
+const v: Ref<never, unknown> = byId;
+const other: Ref<never, unknown> = byId;
+const w: Ref<never, unknown> = votes;
+console.log(same(byId, byId), same(v, byId), v === other, v === w);
+console.log([v, w].indexOf(other), [v].indexOf(w));
+const m = new Map<string, Ref<never, unknown>>();
+m.set("byId", v);
+m.set("again", byId);
+m.set("votes", votes);
+console.log(m.get("byId") === m.get("again"), m.get("byId") === m.get("votes"));
+
+const s = ((x: number) => "got " + x) as unknown as Sink;
+s.tag = "sink";
+console.log(s.tag);
+try {
+  console.log(s(fail()));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

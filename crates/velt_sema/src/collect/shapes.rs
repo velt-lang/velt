@@ -235,9 +235,11 @@ fn field_info(
     env: &TyEnv,
     place: WeakPlace,
 ) -> FieldInfo {
+    cx.decl_spelling += 1;
     let (mut ty, mut weak) = cx.resolve_weak_annotation(&f.ty, env, place, &mut |cx, t, env| {
         cx.resolve_field_type(t, env)
     });
+    cx.decl_spelling -= 1;
     if weak && f.optional {
         cx.err("`weak` with `?` is not implemented yet (#3119)", f.ty.span);
         weak = false;

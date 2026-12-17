@@ -1,0 +1,2 @@
+// The declaration of `Kind`, in a module after `_a`.
+export type Kind = "zebra" | "apple" | "mango";

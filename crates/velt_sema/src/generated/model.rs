@@ -6,6 +6,7 @@
 use rustc_hash::FxHashMap;
 use velt_common::Span;
 
+use super::fnv::Fnv128;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, LitValue, Nothing, TyId, TyKind};
@@ -40,6 +41,12 @@ pub struct ModelType {
     pub args: Vec<u32>,
     /// The members of a `union`, in order.
     pub arms: Vec<u32>,
+    /// The indices of a `union`'s `arms` in the order its declaration (an alias's body, a
+    /// class's or interface's field) first in source order writes its members, or with none, its
+    /// first spelling (`Ctx::union_written`), when that is not the order of `arms` (which is the same in every
+    /// program, #2943): the order a message listing its values shows them in (#5081). Empty:
+    /// the order of `arms`.
+    pub arm_order: Vec<u32>,
     /// Fields of `object`, `class` and `struct` types, inherited ones first.
     pub fields: Vec<ModelField>,
     /// The indices of the declared `fields` of an `object` or `struct` type in the order
@@ -499,10 +506,23 @@ impl Builder {
                 let payloads: Vec<TyId> = (e.variants.iter())
                     .filter_map(|v| v.payload.first().copied())
                     .collect();
-                for p in payloads {
+                for &p in &payloads {
                     let p = cx.subst(p, args);
                     let id = self.id(p);
                     m.arms.push(id);
+                }
+                let written = (args.is_empty())
+                    .then(|| cx.union_written.get(&d))
+                    .flatten();
+                if let Some((_, _, _, written)) = written {
+                    m.arm_order = (written.iter())
+                        .filter_map(|w| payloads.iter().position(|p| p == w))
+                        .map(|i| i as u32)
+                        .collect();
+                    let same = m.arm_order.iter().enumerate().all(|(i, &k)| i as u32 == k);
+                    if m.arm_order.len() != payloads.len() || same {
+                        m.arm_order.clear();
+                    }
                 }
             }
             DefInfo::Enum(e) => {
@@ -686,6 +706,10 @@ impl Model {
             for &i in &t.key_order {
                 h.u32(i);
             }
+            h.u32(t.arm_order.len() as u32);
+            for &i in &t.arm_order {
+                h.u32(i);
+            }
             h.u32(t.fields.len() as u32);
             for f in &t.fields {
                 h.str(&f.name);
@@ -770,31 +794,4 @@ fn json_quote(s: &str) -> String {
     }
     out.push('"');
     out
-}
-
-/// 128-bit FNV-1a: stable across runs and platforms (the fingerprints are stored).
-struct Fnv128(u128);
-
-impl Fnv128 {
-    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
-
-    fn new() -> Self {
-        Fnv128(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d)
-    }
-
-    fn bytes(&mut self, b: &[u8]) {
-        for &x in b {
-            self.0 ^= u128::from(x);
-            self.0 = self.0.wrapping_mul(Self::PRIME);
-        }
-    }
-
-    fn u32(&mut self, v: u32) {
-        self.bytes(&v.to_le_bytes());
-    }
-
-    fn str(&mut self, s: &str) {
-        self.u32(s.len() as u32);
-        self.bytes(s.as_bytes());
-    }
 }
