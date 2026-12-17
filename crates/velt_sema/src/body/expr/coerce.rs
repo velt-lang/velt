@@ -51,6 +51,11 @@ impl FnCx<'_, '_> {
                 Err(h) => h,
             };
         }
+        // One function where a set of call signatures is expected.
+        h = match self.function_as_overload_set(h, exp) {
+            Ok(s) => return Ok(s),
+            Err(h) => h,
+        };
         // `K` (a constant holding a fresh symbol) where its `typeof K` is expected.
         h = self.unique_symbol_value(h, exp);
         // Nothing where a `T | void` is expected: `undefined` (#4986).
