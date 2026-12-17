@@ -307,8 +307,7 @@ struct Cx<'h> {
     /// The first function or class of each name, and its module, built on first use
     /// (std_defs.rs): one map, not a scan of every def per call (7% of a build's lowering).
     prelude_defs: std::cell::OnceCell<std_defs::StdDefs<'h>>,
-    /// The class roots of the targets of `weak` fields, built on first use (weak_fields.rs
-    /// `slot_target`).
+    /// The class roots of `weak` fields' targets, built on first use (weak_fields.rs `slot_target`).
     weak_targets: std::cell::OnceCell<FxHashSet<DefId>>,
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
