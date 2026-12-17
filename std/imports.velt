@@ -290,6 +290,17 @@ export const imports: Imports = {
     default: "./lang/hooks/thread_none.velt",
   },
   /**
+   * A thread naming itself (std/lang/hooks/thread_name.velt: `velt-worker-1`, …):
+   * `pthread_setname_np` on macOS and Linux (their signatures differ), `SetThreadDescription` on
+   * Windows; elsewhere no thread to name.
+   */
+  "#thread-name": {
+    darwin: "./lang/hooks/thread_name_darwin.velt",
+    linux: "./lang/hooks/thread_name_linux.velt",
+    win32: "./lang/hooks/thread_name_win32.velt",
+    default: "./lang/hooks/thread_name_none.velt",
+  },
+  /**
    * A panic's line on stderr (std/lang/hooks/panic.velt): one write where threads run, three on
    * WebAssembly's one thread, which build no string.
    */

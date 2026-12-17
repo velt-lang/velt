@@ -51,6 +51,7 @@ import * as t from "./sched_task";
 import * as workers from "./sched_workers";
 import * as ta from "./sched_turn_ack";
 import * as tt from "./sched_turn_transit";
+import { nameThread } from "./thread_name";
 
 /** The monitor's tick (nanoseconds). */
 const TICK: usize = 1000000;
@@ -84,6 +85,7 @@ export function start(g: usize): bool {
 @cExport("std_sched_monitor")
 function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const g = m.addr(arg);
+  nameThread("velt-monitor");
   // Its waits' count and the sources it makes due, while it delivers a stalled worker's events.
   m.swap(g + t.E_MON_IO, io.openBare());
   let nextTick = sp.now() + TICK;
