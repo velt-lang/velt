@@ -1,7 +1,8 @@
 // Identity stays on the task holding a promise (https://veltlang.com/docs/reference/async/, #1682): a `Set` of
-// promises moved to a spawned task holds other promises there, which it does not find by the
-// hashes it took here. Node, where nothing moves, prints `in task 5 found 5 sum 10` and
-// `in task true 7`.
+// promises moved to a spawned task holds other promises there. The moved set hashes them again
+// (#508), so it finds its own members, as Node does (`in task 5 found 5 sum 10`); a promise of
+// this task is not one of them there (`in task false 7`, where Node, where nothing moves, prints
+// `in task true 7`).
 async function f(n: number): Promise<number> {
   await Promise.resolve();
   return n;
