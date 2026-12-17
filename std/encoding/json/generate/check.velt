@@ -89,6 +89,9 @@ function notYet(model: Model, t: Type): string {
     }
     seen.push(id);
     const u = model.type(id);
+    if (callSignatureSet(u)) {
+      return "`JSON.stringify` of a value of several call signatures (Node leaves the function out, or returns `undefined` for it, where Velt holds an object of its signatures)";
+    }
     if (u.classValue) {
       return "`JSON.stringify` of a class used as a value (#943)";
     }
@@ -134,6 +137,22 @@ function notYet(model: Model, t: Type): string {
     }
   }
   return "";
+}
+
+/**
+ * Is `t` the object type Velt holds a value of several call signatures as: fields `#0`, `#1`, …
+ * (names no source can write), one per signature?
+ */
+function callSignatureSet(t: Type): boolean {
+  if (t.kind != "object" || t.fields.length == 0) {
+    return false;
+  }
+  for (let k = 0; k < t.fields.length; k++) {
+    if (t.fields[k].name != `#${k}`) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
