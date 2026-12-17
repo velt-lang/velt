@@ -6,8 +6,8 @@
 //! (sched_share_drop.velt `origStillOut`), or the other task drops a node still linked on it. The
 //! window between the two steps of the drop is a few instructions; here it is held open for 50 ms
 //! (`VELT_SCHED_HANDLE_PAUSE=origdrop`, which only a counted run reads, sched_debug.velt). Without
-//! the unlist every run stopped with "a promise on its task's list of owner-only promises is
-//! dropped off its task".
+//! the unlist every run left blocks unfreed (prints `ok`, exits 0, but its counts don't balance),
+//! which the test's balance check reports.
 
 use std::path::{Path, PathBuf};
 
