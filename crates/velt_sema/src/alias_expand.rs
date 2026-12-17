@@ -111,6 +111,7 @@ impl Ctx<'_> {
         }
         let outer_stuck = std::mem::replace(&mut self.type_level.stuck, false);
         let reported = self.diags.len();
+        self.decl_spelling += 1;
         let mut body = self.resolve_type(&decl.ty, &env);
         let mut stuck = std::mem::replace(&mut self.type_level.stuck, outer_stuck);
         let calls = call_parts(&decl.ty);
@@ -125,6 +126,7 @@ impl Ctx<'_> {
             self.type_level.callable_params = outer;
             stuck = std::mem::replace(&mut self.type_level.stuck, outer_stuck);
         }
+        self.decl_spelling -= 1;
         if defer {
             self.type_level.deferring -= 1;
         }

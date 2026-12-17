@@ -18,6 +18,7 @@ pub(crate) mod access;
 pub mod arm;
 pub(crate) mod bind;
 pub(crate) mod demand;
+mod fnv;
 pub mod handles;
 pub mod key_order_word;
 pub mod member;

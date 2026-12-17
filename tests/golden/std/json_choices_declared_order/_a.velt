@@ -1,0 +1,6 @@
+// A body's own spelling of `Kind`'s values, in another order, in a module before `_b`: not a
+// declaration, so it doesn't decide how messages list them.
+export function pick(): string {
+  const y: "mango" | "zebra" | "apple" = "mango";
+  return y;
+}

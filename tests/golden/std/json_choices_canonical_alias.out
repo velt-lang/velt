@@ -1,0 +1,2 @@
+apple
+expected one of "apple", "mango", "zebra" at $.a
