@@ -18,7 +18,7 @@ use velt_common::Span;
 
 use crate::body::places::{is_path, is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind};
-use crate::hir::{self, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode};
+use crate::hir::{self, ExprKind as H, Intrinsic, Nothing, PatKind as P, TyId, TyKind, UseMode};
 use crate::types::collect_params;
 
 use super::union_coerce::outer_mode;
@@ -238,7 +238,8 @@ impl FnCx<'_, '_> {
                 ty: target,
                 span,
             };
-            (bind, self.mk(H::Local(b, mode), target, span))
+            let value = self.mk(H::Local(b, mode), target, span);
+            (bind, self.share_borrowed(value))
         };
         let shown = self.cx.display(target);
         let msg = self.str_lit(
@@ -264,6 +265,11 @@ impl FnCx<'_, '_> {
                 arms.push(self.member_as_dynamic(def, i, m, h.ty, target, consume, span));
             } else if i != v && self.sibling_ifaces(m, target) {
                 arms.push(self.member_as_sibling(def, i, m, h.ty, target, consume, span));
+            } else if i != v {
+                // A member whose values are `target`'s too (a subclass, an implementing class,
+                // a literal of it) or may be (a base class): assertion_overlaps.rs.
+                let overlap = self.overlap_member_arm(def, i, m, h.ty, target, consume, span);
+                arms.extend(overlap);
             }
         }
         arms.push(hir::Arm {
@@ -429,7 +435,8 @@ impl FnCx<'_, '_> {
         if from_n.is_none() {
             let inner = self.members_or_panic(h, to, &want, target, span)?;
             return Ok(match to_n {
-                Some(_) => self.mk(H::WrapSome(Box::new(inner)), target, span),
+                // `A | null | undefined` is two options deep (`present_value`).
+                Some(_) => self.present_value(inner, target, span),
                 None => inner,
             });
         }
@@ -444,23 +451,28 @@ impl FnCx<'_, '_> {
         let Ok(inner) = self.members_or_panic(value, to, &want, target, span) else {
             return Err(h);
         };
-        // (`to_n` is known here: a `null` value stays one.)
-        let some = self.mk(H::WrapSome(Box::new(inner)), target, span);
-        let none = self.mk(H::Lit(hir::Lit::Null), target, span);
-        let pat = |kind, ty| hir::Pat { kind, ty, span };
-        let bind = pat(P::Binding(b, mode), from);
-        let arms = vec![
-            hir::Arm {
-                pat: pat(P::Some(Box::new(bind)), h.ty),
+        // (`to_n` is known here: a `null` value stays one, an `undefined` one too.)
+        // A `u` that may be both is two options deep, `Some(Some(v))`, and so is `target`
+        // (`x as string | null | undefined` of a `number | string | null | undefined`).
+        let some = self.present_value(inner, target, span);
+        let bind = self.pat(P::Binding(b, mode), from, span);
+        let mut arms = vec![hir::Arm {
+            pat: self.present_pat(bind, h.ty, span),
+            guard: None,
+            body: some,
+        }];
+        let nothings: &[Nothing] = match from_n {
+            Some(Nothing::Both) => &[Nothing::Null, Nothing::Undefined],
+            Some(Nothing::Undefined) => &[Nothing::Undefined],
+            _ => &[Nothing::Null],
+        };
+        for &n in nothings {
+            arms.push(hir::Arm {
+                pat: self.one_nothing_pat(n, h.ty, span),
                 guard: None,
-                body: some,
-            },
-            hir::Arm {
-                pat: pat(P::None, h.ty),
-                guard: None,
-                body: none,
-            },
-        ];
+                body: self.nothing_value(n, target, span),
+            });
+        }
         let kind = H::Match {
             scrutinee: Box::new(h),
             arms,
@@ -503,7 +515,10 @@ impl FnCx<'_, '_> {
         let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
         let never = self.cx.ty.never;
         self.map_members(h, to, &mut |s, value| match want.contains(&value.ty) {
-            true => s.try_coerce(value, to).ok(),
+            true => {
+                let value = s.share_borrowed(value);
+                s.try_coerce(value, to).ok()
+            }
             false => {
                 let m = s.str_lit(&msg, span);
                 Some(s.intrinsic(Intrinsic::Panic, vec![m], never, span))
