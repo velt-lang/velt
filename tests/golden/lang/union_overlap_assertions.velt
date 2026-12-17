@@ -1,0 +1,81 @@
+// check: no leaks
+// A union whose members overlap (a class and its base class, a class and an interface it
+// implements, `string` and `"a"`): a value stored as one member and asserted as another is
+// the value, as Node keeps it (#5045). Asserted as the base class or the interface, a subclass
+// or implementing class member converts; asserted as the subclass, a value of the base class
+// member is tested, and one of another class stops the program. An array whose elements may
+// be the target's (`readonly (number | string)[]` as `Iterable<number>`) is read as one of them.
+
+class Z {
+  x = 1;
+}
+class B extends Z {
+  y = 2;
+}
+interface M {
+  hi(): number;
+}
+class D implements M {
+  hi(): number {
+    return 9;
+  }
+}
+
+function asBase(): void {
+  const b: B = new B();
+  const v: (Z | B | string)[] = [b, "s"];
+  console.log((v[0] as Z).x);
+  const z = v[0] as Z;
+  z.x = 5;
+  console.log(b.x);
+}
+
+function asString(): void {
+  const w: "a" = "a";
+  const v: ("a" | string | number)[] = [w, "bc", 3];
+  console.log((v[0] as string).length, (v[1] as string).length);
+}
+
+function asIface(): void {
+  const d: D = new D();
+  const v: (M | D | string)[] = [d, "s"];
+  console.log((v[0] as M).hi());
+}
+
+function id(v: Z | B): Z | B {
+  return v;
+}
+
+function asSub(): void {
+  const a: Z = new B();
+  const w: Z | B = a;
+  console.log((id(w) as B).y);
+  const plain: Z | B = new Z();
+  console.log(id(plain) instanceof B);
+}
+
+function mixed(): void {
+  const s: string = ["a"][0];
+  const xs: (string | "a" | number)[] = [s];
+  console.log(xs[0] === "a");
+}
+
+function count(u: Iterable<number> | readonly (number | string)[]): number {
+  return [...(u as Iterable<number>)].length;
+}
+
+function arrays(): void {
+  const e: number[] = [1, 2];
+  const nested: number[][] = [[1, 2, 3]];
+  const view: readonly (Iterable<number> | readonly (number | string)[])[] = nested;
+  let sum = 0;
+  for (const n of view[0] as Iterable<number>) sum += n;
+  console.log(count(e), [...(view[0] as Iterable<number>)].length, sum);
+}
+
+asBase();
+asString();
+asIface();
+asSub();
+mixed();
+arrays();
