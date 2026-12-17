@@ -1,0 +1,1 @@
+tuple_rest_null_result.velt:8:16: error: a spread in a tuple type must be a tuple type, found `unknown[]`

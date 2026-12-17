@@ -22,6 +22,7 @@
 pub mod bundle;
 pub mod c_build;
 mod crate_build;
+pub mod crate_header;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

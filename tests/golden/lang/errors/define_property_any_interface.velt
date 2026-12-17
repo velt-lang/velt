@@ -1,0 +1,18 @@
+// `Object.defineProperty` of an `any` value in a program that holds an interface value as a
+// dynamic value: the instance behind it may be of any class implementing it, whose fields and
+// methods' results the check doesn't see, so the call is refused (#924). The same through a
+// class instance is accepted (lang/define_property_function_from_methods).
+interface Maker {
+  make(): () => number;
+}
+
+class M implements Maker {
+  make(): () => number {
+    return () => 1;
+  }
+}
+const mk: Maker = new M();
+const ma: any = mk;
+const g3: any = ma.make();
+Object.defineProperty(g3, "tag", { value: "w" });
+console.log(g3());

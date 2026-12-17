@@ -225,6 +225,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let fp = self.field_place(&Place::local(obj), ty, i as u32);
             self.transfer_in_place(fp, t);
         }
+        // Its keys may now be copies at other addresses (glue/clone.rs).
+        self.map_copy_rehash(o.clone(), ty);
         if let Some(d) = view_of {
             self.proxy_review(o, d);
         }
