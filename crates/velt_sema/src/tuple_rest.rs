@@ -57,7 +57,7 @@ impl Ctx<'_> {
         if self.has_tuple_rest(t) {
             return true;
         }
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.ty.core(t).unwrap_or(t);
         match self.ty.kind(core) {
             TyKind::Adt(d, _) => {
                 (self.adt(*d)).is_some_and(|a| a.fields.iter().any(|f| self.has_tuple_rest(f.ty)))
@@ -74,12 +74,16 @@ impl Ctx<'_> {
         if self.tuple_rest_parts(t).is_some() {
             return Some(t);
         }
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.ty.core(t).unwrap_or(t);
         if core != t && self.tuple_rest_parts(core).is_some() {
             return Some(core);
         }
-        let members = self.union_members(core)?;
-        let mut found = members
+        // A spread still being inferred keeps its shape in the members (`[X, ...?] | false`
+        // of an arrow's expected result), as it does in an option's payload.
+        let open = std::mem::replace(&mut self.type_level.open_rest, true);
+        let members = self.union_members(core);
+        self.type_level.open_rest = open;
+        let mut found = members?
             .into_iter()
             .filter(|m| self.tuple_rest_parts(*m).is_some());
         match (found.next(), found.next()) {
@@ -156,6 +160,11 @@ impl Ctx<'_> {
             return self.ty.error;
         };
         let (before, after) = (&args[..k], &args[k + 1..]);
+        // A `never` part holds no tuple: so is the whole, as in TypeScript (a member of a union
+        // nothing fixed, `default_slots`).
+        if part == self.ty.never {
+            return self.ty.never;
+        }
         // A union part distributes, as in TypeScript: `[X, ...([P] | [P, Q])]` is
         // `[X, P] | [X, P, Q]`. A generic body's reads of such a value (a field before the
         // spread, `length` through an `any`) are lowered per member (velt_vir
