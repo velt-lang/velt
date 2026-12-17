@@ -1,0 +1,30 @@
+// velt/lang/hooks (tests): the executor's clock (sched_io_wait.velt `now`, `#sched-os`
+// `monotonicNs`) makes no heap block. A blocking pool's thread reads it in its idle loop after its
+// job is counted done, while the program's end may be taking the block counts: a block made before
+// they froze and freed after was reported as a leak (#3268). Read with `VELT_RC_STATS=1`, which
+// the std tests' debug run sets (crates/veltc/tests/std_tests.rs); without the counters there is
+// nothing to read.
+import { describe, expect, it } from "velt/test";
+import { COUNTS, allocated, mode, stateOf } from "./heap_check_state";
+import { now } from "./sched_io_wait";
+
+describe("the executor's clock", () => {
+  it("reads the time without a heap block", () => {
+    const w = mode();
+    const s = stateOf(w);
+    if (s === 0 || (w & COUNTS) === 0) {
+      return;
+    }
+    const before = allocated(s);
+    let last: u64 = 0;
+    let forward = true;
+    for (let i = 0; i < 1000; i++) {
+      const t = now();
+      forward = forward && t >= last;
+      last = t;
+    }
+    // Other threads of the executor may make a block meanwhile, but not one per read.
+    expect(allocated(s) - before < 100).toBe(true);
+    expect(forward && last > 0).toBe(true);
+  });
+});
