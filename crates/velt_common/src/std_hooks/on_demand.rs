@@ -63,6 +63,11 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/number_write",
     "std/lang/hooks/number_float",
     "std/lang/hooks/any_record",
+    // A conversion from `any` that builds an object from members (#2422): the memo of what it
+    // built, and the stack check behind its depth, demanded by the glue of an `any`
+    // (`Construct::Dynamic`).
+    "std/lang/hooks/any_memo",
+    "std/lang/hooks/stack",
     // `then`, `catch` and `finally` of a promise held as `any` (#924 step 2), demanded by sema.
     "std/lang/hooks/any_promise",
     "std/lang/hooks/unwind",

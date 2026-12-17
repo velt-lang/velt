@@ -26,9 +26,10 @@ mod union_record_view;
 use velt_sema::hir::{TyId, TyKind};
 
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{FnLower, ScopeKind, Work};
-use crate::vir::{self, BlockId, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, BlockId, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// Where `any_unbox` found that the `any` at `p` (of type `from`) does not hold a `ty` of
@@ -68,10 +69,15 @@ impl FnLower<'_, '_> {
             .func_direct(Work::Glue(Glue::AnyUnbox, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
+        let memo = match self.any_memo {
+            Some(m) => Operand::Copy(Place::local(m)),
+            None => super::cint(0, Ty::Ptr),
+        };
         let args = vec![
             Operand::Copy(proj(p, Proj::Field(0))),
             Operand::Copy(proj(p, Proj::Field(1))),
             self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(slot.clone())),
+            memo,
         ];
         self.call(Callee::Func(f), args, None, false);
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
@@ -80,14 +86,33 @@ impl FnLower<'_, '_> {
 
     /// `Glue::AnyUnbox` of `ty`: the slow path (module docs) for the `any` of data `data` and
     /// descriptor `desc`, which it takes, writing the `ty` to `out` or stopping with the
-    /// `TypeError`.
+    /// `TypeError`. `memo`: the address of the word holding the memo of the conversion that
+    /// called it, or null in the outermost one, which keeps the word and gives the memo back.
     pub(super) fn any_unbox_body(
         &mut self,
         data: vir::Local,
         desc: vir::Local,
-        out: vir::Local,
+        (out, memo): (vir::Local, vir::Local),
         ty: TyId,
     ) {
+        // The memo's word (any_memo.velt): no table yet.
+        let word = Place::local(self.temp(Ty::U64));
+        self.assign(word.clone(), Rvalue::Use(super::cint(0, Ty::U64)));
+        let outer = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(memo)),
+                super::cint(0, Ty::Ptr),
+            ),
+        );
+        let (own, given) = (self.new_block(), self.new_block());
+        self.branch(outer.clone(), own, given);
+        self.switch_to(own);
+        self.assign(Place::local(memo), Rvalue::AddrOf(word.clone()));
+        self.goto(given);
+        self.switch_to(given);
+        self.any_memo = Some(memo);
         let any = self.cx.any_ty();
         let av = self.cx.ty(any);
         let p = Place::local(self.temp(av));
@@ -102,11 +127,17 @@ impl FnLower<'_, '_> {
         let dest = self.deref_param(out, ty);
         let done = self.new_block();
         self.push_scope(ScopeKind::Temps);
+        // A panic the program catches (a `TypeError` of a member, the `RangeError` of a deep
+        // value) gives the outermost conversion's memo back on its way out.
+        let (m, first) = (memo, outer.clone());
+        let free: super::cleanup::Awaited = std::rc::Rc::new(move |lw| lw.memo_free_if(m, &first));
+        self.own_run(memo, free.clone(), free);
         self.any_unbox_rest_here(&p, any, ty, &dest, done);
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }
         self.switch_to(done);
+        self.take_run(memo);
         // Every way through ends here, so a temporary left to this scope was written on one of
         // them only: its drop would read an unwritten place on the others.
         debug_assert!(
@@ -114,7 +145,49 @@ impl FnLower<'_, '_> {
             "ICE: a conversion from `any` left a temporary to the scope of its glue"
         );
         self.pop_scope();
+        self.memo_free_if(memo, &outer);
         self.terminate(Terminator::Return(super::unit()));
+    }
+
+    /// Where `outer` (the outermost conversion): give back the table of the memo whose word is
+    /// at `memo`.
+    fn memo_free_if(&mut self, memo: vir::Local, outer: &Operand) {
+        let end = self.new_block();
+        self.when(outer.clone(), end);
+        let at = self.as_usize(Operand::Copy(Place::local(memo)));
+        hooks::any_memo_free(self, Construct::Dynamic, ty::USize::arg(at)).emit(self);
+        self.goto(end);
+        self.switch_to(end);
+    }
+
+    /// Stop the program where the conversion to `ty` nears the end of the stack. A conversion
+    /// that builds an object from another's members converts each member the same way, a call
+    /// per level, so a value nested deep enough (a list of a million objects held as `any`)
+    /// overflowed the stack (#2422). A cycle no longer nests without end (the memo,
+    /// any_object_fill.rs `fill_memo_or_box`); this stops what is only deep. Node keeps the
+    /// object, so it has no limit. A type that holds nothing converted from members (a number, a
+    /// string) has no check. Called where the object is built (any_object_fill.rs), once per
+    /// level.
+    pub(super) fn stop_if_stack_out(&mut self, ty: TyId) {
+        if matches!(
+            self.cx.kind(ty),
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str
+        ) {
+            return;
+        }
+        let out = hooks::any_stack_out(self, Construct::Dynamic)
+            .emit(self)
+            .op();
+        let (deep, ok) = (self.new_block(), self.new_block());
+        self.branch(out, deep, ok);
+        self.switch_to(deep);
+        let want = self.any_target_name(ty);
+        self.panic_msg(&format!(
+            "RangeError: the value is nested too deep to convert to {} {want}",
+            super::any_errors::article_of(&want)
+        ));
+        self.terminate(Terminator::Unreachable);
+        self.switch_to(ok);
     }
 
     /// The slow path written out here (module docs).
@@ -141,6 +214,7 @@ impl FnLower<'_, '_> {
             if self.cx.boxing.proxies_anywhere {
                 self.union_object_view(p, desc.clone(), ty, n, out, done);
             }
+            self.drop_refused(p, from);
             self.any_type_error(desc, ty);
             return;
         }
@@ -185,7 +259,19 @@ impl FnLower<'_, '_> {
         }
         // A number of another numeric type (any_number.rs).
         if !self.any_number_convert(p, ty, desc.clone(), out, done) {
+            self.drop_refused(p, from);
             self.any_type_error(desc, ty);
+        }
+    }
+
+    /// In a conversion's glue, where nothing converts the `any` at `p` (of type `from`, which the
+    /// glue took): dropped before the `TypeError`, so a program that catches it keeps nothing of
+    /// it (#5086's review: a class target). The message reads only the descriptor, a table that
+    /// lives as long as the program. Written out at a site, the value stays its caller's, whose
+    /// scope may drop it on the panic's way out.
+    fn drop_refused(&mut self, p: &Place, from: TyId) {
+        if self.any_memo.is_some() {
+            self.drop_glue(p.clone(), from);
         }
     }
 }
