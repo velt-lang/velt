@@ -1,0 +1,17 @@
+// A parameter of an interface type may take a literal at a call site: an interface mentioned
+// outside a cast counts as made, so `"label" in s` can't be told while compiling.
+interface Shape {
+  name: string;
+  area(): number;
+}
+interface Labelled extends Shape {
+  label: string;
+}
+function labelOf(l: Labelled): string {
+  return l.label;
+}
+function has(s: Shape): boolean {
+  return "label" in s;
+}
+console.log(labelOf({ name: "x", label: "y", area: () => 1 }));
+console.log(has({ name: "x", area: () => 1 }));

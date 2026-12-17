@@ -1,0 +1,25 @@
+// A generic `T` inferred as an interface used only through casts, given a literal: the literal is
+// made as the interface, so `"label" in s` can't be told while compiling.
+interface Shape {
+  name: string;
+  area(): number;
+}
+interface Labelled extends Shape {
+  label: string;
+}
+class Circle implements Shape {
+  name = "circle";
+  label = "round";
+  area(): number {
+    return 3;
+  }
+}
+function second<T>(_a: T, b: T): T {
+  return b;
+}
+function has(s: Shape): boolean {
+  return "label" in s;
+}
+const c: Shape = new Circle();
+const s: Shape = second(c as Labelled, { name: "x", label: "y", area: () => 1 });
+console.log(has(s));

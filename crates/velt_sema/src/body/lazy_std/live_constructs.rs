@@ -114,6 +114,11 @@ fn float_bit(cx: &mut Ctx, t: TyId, present: ConstructSet) -> ConstructSet {
 pub(crate) struct Assumed {
     /// The keys of the freezable types the rounds before found (`crate::freezable`).
     pub(crate) frozen: Vec<String>,
+    /// The keys of the interfaces the rounds before found made, the rounds that marked them, and
+    /// whether those gave up (`crate::never_made`).
+    pub(crate) made_ifaces: Vec<String>,
+    pub(crate) made_rounds: usize,
+    pub(crate) made_off: bool,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -782,7 +787,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, constructs, defs, record_conversion, tasks, hooks, module_state, promises,
-        host_text, views, no_views,
+        frozen, made_ifaces, made_rounds, made_off, constructs, defs, record_conversion, tasks,
+        hooks, module_state, promises, host_text, views, no_views,
     }
 }
