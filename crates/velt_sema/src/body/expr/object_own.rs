@@ -572,11 +572,14 @@ impl FnCx<'_, '_> {
         Some(tag.to_string())
     }
 
-    /// Can key `k` (of type `kt`) be `"prototype"`, as written or by its type: the literal, a
-    /// constant initialized with it (`const k = "prototype"`), or a type with it as a member (a
-    /// literal type, a union of literals, optional or not)?
+    /// Can key `k` (of type `kt`) be `"prototype"`, as written or by its type: the literal (a
+    /// string or a template without substitutions), a constant initialized with it
+    /// (`const k = "prototype"`), or a type with it as a member (a literal type, a union of
+    /// literals, optional or not)? Any other string std answers at run time, where a function
+    /// asked for `"prototype"` stops the program (`anyHasOwn`).
     fn may_be_prototype(&mut self, k: &ast::Expr, kt: TyId) -> bool {
-        if matches!(&k.kind, ast::ExprKind::Lit(ast::Lit::Str(s)) if s == "prototype")
+        let written = crate::body::narrow::literal_of(k).map(|l| l.lit);
+        if matches!(&written, Some(ast::Lit::Str(s)) if s == "prototype")
             || self
                 .literal_keys(k)
                 .is_some_and(|ks| ks.iter().any(|s| s == "prototype"))

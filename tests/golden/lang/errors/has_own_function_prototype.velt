@@ -32,3 +32,6 @@ function pick(): "name" | "prototype" {
   return "name";
 }
 console.log(inner(), asked("name"), maybe(null), Object.hasOwn(named, pick()));
+// A template literal without substitutions, written and in a `const`.
+const quoted = `prototype`;
+console.log(Object.hasOwn(named, `prototype`), Object.hasOwn(arrow, quoted));
