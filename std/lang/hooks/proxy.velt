@@ -13,7 +13,6 @@ import { PropertyDescriptor, Proxy, ProxyHandler, Reflect, symbolKeyName } from 
 import { proxyKey, proxyKeyText } from "velt/lang/proxy/keys";
 import {
   anyDeleteMember,
-  anyDeleteRefused,
   anyEntries,
   anyHasOwn,
   anyValues,
@@ -161,22 +160,6 @@ export function anyDeleteProxyOrThrow(o: any, k: any): boolean {
     return true;
   }
   return anyDeleteProxy(o, k);
-}
-
-/**
- * `delete o[k]` (strict code) of an `any` that may be a proxy: `""` when the key is gone, else
- * the message of Node's `TypeError`, which the delete site throws (velt_sema `proxy.rs`
- * `dynamic_delete`), where the program's `catch` takes it: a `deleteProperty` trap answering
- * `false`, or a refusal of the value itself (`anyDeleteRefused`).
- */
-export function anyDeleteCheckedProxy(o: any, k: any): string {
-  if (o instanceof Proxy) {
-    if (o[PROXY_DELETE_PROPERTY](k)) {
-      return "";
-    }
-    return `'deleteProperty' on proxy: trap returned falsish for property '${proxyKeyText(proxyKey(k))}'`;
-  }
-  return anyDeleteProxy(o, k) ? "" : anyDeleteRefused(o, k);
 }
 
 /** `delete p[k]` (strict code) of the proxy `p`: Node's `TypeError` when the trap answers `false`. */

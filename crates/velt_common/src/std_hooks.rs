@@ -633,7 +633,7 @@ with_fault_variant_hooks! {
     any_delete_proxy => lang_hooks_proxy, "anyDeleteProxy", sig((&any, move any) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any` that may be a proxy, strict code: `""`, or the
     /// message of Node's `TypeError` the site throws (`proxy.rs`).
-    any_delete_checked_proxy => lang_hooks_proxy, "anyDeleteCheckedProxy", sig((&any, move any) -> string);
+    any_delete_checked_proxy => lang_hooks_proxy_delete, "anyDeleteCheckedProxy", sig((&any, move any) -> string);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
     any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool);
     /// `Object.entries(o)` of an `any` that may be a proxy.

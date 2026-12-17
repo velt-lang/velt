@@ -1,0 +1,23 @@
+// velt/lang/hooks (internal): `delete o[k]` (strict code) of an `any` that may be a proxy, in a
+// program that has loaded `Proxy`: the delete site (velt_sema `proxy.rs` `dynamic_delete`) throws
+// Node's `TypeError` with the message this answers, so the program's `catch` takes it.
+
+import { Proxy } from "velt/lang/proxy";
+import { proxyKey, proxyKeyText } from "velt/lang/proxy/keys";
+import { anyDeleteRefused } from "velt/lang/hooks/any_object";
+import { PROXY_DELETE_PROPERTY } from "velt/lang/hooks/keys";
+import { anyDeleteProxy } from "velt/lang/hooks/proxy";
+
+/**
+ * `""` when the key is gone, else the message of Node's `TypeError`: a `deleteProperty` trap
+ * answering `false`, or a refusal of the value itself (`anyDeleteRefused`).
+ */
+export function anyDeleteCheckedProxy(o: any, k: any): string {
+  if (o instanceof Proxy) {
+    if (o[PROXY_DELETE_PROPERTY](k)) {
+      return "";
+    }
+    return `'deleteProperty' on proxy: trap returned falsish for property '${proxyKeyText(proxyKey(k))}'`;
+  }
+  return anyDeleteProxy(o, k) ? "" : anyDeleteRefused(o, k);
+}
