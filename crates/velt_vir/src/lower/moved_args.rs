@@ -16,6 +16,7 @@ impl FnLower<'_, '_> {
                 let (from, to) = (self.sub(inner.ty), self.sub(a.ty));
                 self.upcast_slot(from, to).is_none()
                     && !self.part_copy(from, to)
+                    && !self.callable_copy(from, to)
                     && self.moved_arg(inner)
             }
             _ => is_moved(a),

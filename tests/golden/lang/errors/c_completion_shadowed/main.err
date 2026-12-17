@@ -1,0 +1,6 @@
+main.velt:11:55: error: parameter `done` of C function `start$own` has type `Completion<i32>`, which cannot cross to C
+  = note: a C function takes integers (`i8` … `u64`, `isize`, `usize`), `f32`, `f64`, `bool`, `Ptr<T>` and `Ptr<T> | null` (velt/ffi), a `@repr("transparent")` struct of one of them, and for a parameter `null`, `StrBytes`, `CString`, `Out<T>` of a number, `bool`, `Ptr<T> | null` or a C struct (velt/ffi), arrays of numbers (`u8[]`, `readonly f64[]`) and arrays of C structs (`readonly S[]`, `S[]`)
+main.velt:11:55: error: parameter `done` of async C function `start$own`: this `Completion` is not velt/ffi's
+  = note: an async C function's last parameter is its completion when it is written `Completion<R>`, imported from "velt/ffi"
+main.velt:11:31: error: mismatched types
+  = note: expected (Completion<i32>) => void, found (Completion<i32>) => void

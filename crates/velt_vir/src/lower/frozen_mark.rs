@@ -132,6 +132,9 @@ impl FnLower<'_, '_> {
     pub(super) fn is_frozen(&mut self, a: &hir::Expr) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         let t = self.sub(a.ty);
+        if let TyKind::Dyn(i, _) = self.cx.kind(t) {
+            return self.iface_is_frozen(a, i, t);
+        }
         if !self.cx.freezable(t) || !self.cx.counted(t) {
             let _ = self.expr(a);
             return no;
@@ -147,6 +150,54 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
         );
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)))
+    }
+
+    /// `Object.isFrozen(v)` of a value of interface `i` (type `t`, #5060): the mark of the object
+    /// it holds (the one its adapters wrap) when that object is of an implementation keeping one
+    /// (a freezable counted type, told by its table), else `false`.
+    fn iface_is_frozen(&mut self, a: &hir::Expr, i: hir::DefId, t: TyId) -> Operand {
+        let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        let marked: Vec<(u32, TyId)> = (self.cx.hir.impls.iter().enumerate())
+            .filter(|(_, m)| m.iface == i && !matches!(self.cx.kind(m.ty), TyKind::Dyn(..)))
+            .map(|(k, m)| (k as u32, m.ty))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter(|&(_, m)| self.cx.freezable(m) && self.cx.counted(m))
+            .collect();
+        if marked.is_empty() {
+            let _ = self.expr(a);
+            return no;
+        }
+        let place = self.place_expr(a);
+        if self.dead() {
+            return no;
+        }
+        let inner = self.through_adapters(&place, t);
+        let table = Operand::Copy(proj(&inner, Proj::Field(1)));
+        let out = Place::local(self.temp(Ty::Bool));
+        self.assign(out.clone(), Rvalue::Use(no));
+        let done = self.new_block();
+        for (index, m) in marked {
+            let want = self.vtable_addr(super::glue::VtableKey::Impl(index, m));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table.clone(), want));
+            let (yes, next) = (self.new_block(), self.new_block());
+            self.branch(is, yes, next);
+            self.switch_to(yes);
+            let data = Operand::Copy(proj(&inner, Proj::Field(0)));
+            let data = self.proxy_untag(data);
+            let c = self.count_place(data);
+            let bit = self.rvalue_temp(
+                Ty::U64,
+                Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
+            );
+            let set = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)));
+            self.assign(out.clone(), Rvalue::Use(set));
+            self.goto(done);
+            self.switch_to(next);
+        }
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
     }
 
     /// Whether the value of type `t` at `place` (an `any`'s object, in its write glue) is frozen:

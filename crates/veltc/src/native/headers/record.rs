@@ -112,7 +112,7 @@ pub(super) fn compare_headers(
     at: Span,
     diags: &mut Diagnostics,
 ) {
-    let ships_sources = package.c_libraries.values().any(|l| !l.sources.is_empty());
+    let ships_sources = package.c_libraries.values().any(|l| l.is_built());
     let shipped = |header: &str| {
         package.checkout
             || (ships_sources

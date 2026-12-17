@@ -1,0 +1,24 @@
+// An `async` overload signature over an `async` implementation whose promised results differ
+// (`Promise<Cell<R>>` against `Promise<Cell<T>>`): its body awaits the implementation
+// (`return await load(src)`), and the implementation's `T`, which no argument fixes, comes from
+// the signature's promise of its result (`T = R`).
+class Cell<T> {
+  value: T | undefined = undefined;
+  state = "idle";
+}
+
+async function load<R>(src: () => R): Promise<Cell<R>>;
+async function load<T>(src: string | (() => unknown), fetch?: (k: string) => T): Promise<Cell<T>> {
+  const cell = new Cell<T>();
+  if (typeof src === "string" && fetch) {
+    cell.value = fetch(src);
+    cell.state = "ready";
+  }
+  return cell;
+}
+
+async function main() {
+  const c = await load(() => 1);
+  console.log(c.state, c.value === undefined);
+}
+main();

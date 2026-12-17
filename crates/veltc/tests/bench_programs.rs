@@ -145,7 +145,8 @@ fn nightly_programs(root: &Path) -> Vec<PathBuf> {
 }
 
 /// The nightly guard runs each program with no arguments and stops at the first that fails, so
-/// one that indexes `process.argv` without a default leaves every later benchmark unmeasured.
+/// one that indexes `process.argv` or `args()` without a default leaves every later benchmark
+/// unmeasured (`bench/map_keys.velt`, #4635).
 /// Such a program belongs in a directory the guard does not list.
 #[test]
 fn nightly_benchmarks_need_no_arguments() {
@@ -158,7 +159,9 @@ fn nightly_benchmarks_need_no_arguments() {
             std::fs::read_to_string(path)
                 .unwrap_or_default()
                 .lines()
-                .any(|l| l.contains("process.argv[") && !l.contains("??"))
+                .any(|l| {
+                    (l.contains("process.argv[") || l.contains("args()[")) && !l.contains("??")
+                })
         })
         .map(|path| path.display().to_string())
         .collect();

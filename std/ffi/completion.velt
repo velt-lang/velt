@@ -1,0 +1,24 @@
+// velt/ffi (internal): `Completion<R>`, what a non-blocking async C function takes to complete its
+// call later (#2187 step 6, docs/internals/design/c-ffi.md "Completions"): `declare c("lib") async
+// function f(a: A, done: Completion<R>): void;` is called as `f(a)`, a `Promise<R>`, and native
+// code completes it through velt.h (completion_table.velt has the functions behind it).
+
+import { Ptr } from "./ptr";
+import { repr } from "velt/lang/intrinsics/decorators";
+
+/** What a `Completion` points at for C: `VeltCompletion` in velt.h, read only through velt.h. */
+export declare c type VeltCompletion;
+
+/**
+ * The completion of an async C function's call (`VeltCompletion *` in C): the last parameter of a
+ * `declare c("lib") async function f(…, done: Completion<R>): void`, which Velt calls as
+ * `f(…)` and awaits as a `Promise<R>`. The C function keeps it and returns at once; native code
+ * completes it once, from any thread, through velt.h (`velt_complete`, or `velt_fail`, which
+ * rejects the promise with an `IoError`). `R` is what crosses from C as a result (a number,
+ * `bool`, a pointer, a C struct), `void`, or an owned `u8[]` or `string` whose buffer native code
+ * made with `velt_alloc`.
+ */
+@repr("transparent")
+export struct Completion<R> {
+  readonly done: Ptr<VeltCompletion>;
+}

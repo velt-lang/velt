@@ -11,7 +11,8 @@
 # deletion of superseded build caches
 # (`cache-prune`). At 05:07 UTC, when the macOS runners are less busy, a second run
 # has only the timing-sensitive tests, run many times on Windows and macOS (`flake`). A manual run
-# can pick one job: `gh workflow run nightly -f only=stress` (`all` includes `flake`). `c-headers`
+# can pick one job: `gh workflow run nightly -f only=stress` (`all` includes `flake`); `stress-rt`
+# is the run-time stress suite (tests/stress), `-f stress_minutes=60` its soak. `c-headers`
 # checks `declare c` against C headers through the pinned zig whatever changed, and `ct-counts`
 # std/crypto's constant time under valgrind; pull requests and the queue run each only when a
 # change touches what it checks.
@@ -27,8 +28,12 @@ on:
       only:
         description: Run only one job (all = every job, flake included).
         type: choice
-        options: [all, gate, stress, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, ct]
+        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, ct]
         default: all
+      stress_minutes:
+        description: "stress-rt: minutes per OS (the scheduled run: 20; a soak: 60)."
+        type: number
+        default: 20
       bench_baseline:
         description: >-
           bench: `accept` stores this run's counts as the baseline without comparing (after an
@@ -231,6 +236,63 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The run-time stress suite (tests/stress/README.md): the scheduler, the reactor, timers,
+  # channels and locks, TCP, HTTP, WebSockets and files under the checking allocator
+  # (`VELT_DEBUG_ALLOC=1`) and the leak count (`VELT_RC_STATS=1`), debug and release, with
+  # VELT_THREADS 1 to 8 and VELT_RESCUE 0 and 1, for 20 minutes on each OS (a manual run sets
+  # `stress_minutes`: 60 for the soak). A failure keeps its seed and environment in the artifact.
+  stress-rt:
+    if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'stress-rt')
+    name: stress-rt (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      STRESS_MINUTES: ${{ inputs.stress_minutes || 20 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          tools: "false"
+      # `velt build` links the support archive from beside `velt` (velt_link `find_runtime_lib`).
+      - name: build velt and its support archive
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        run: cargo build -p veltc -p velt_support
+      - name: tests/stress/run.sh
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        run: |
+          set -o pipefail
+          tests/stress/run.sh 2>&1 | tee "$RUNNER_TEMP/stress-rt.log"
+      - name: tests/stress/run.ps1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        run: |
+          pwsh -NoProfile -File tests/stress/run.ps1 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/stress-rt.log"
+          exit $LASTEXITCODE
+      - name: summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### run-time stress (${{ runner.os }})"
+            echo '```'
+            grep -E '^stress:' "$RUNNER_TEMP/stress-rt.log" 2>/dev/null | tail -n 40 || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: keep the failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-rt-failures-${{ matrix.os }}
+          path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}/target/stress/fail
+          if-no-files-found: ignore
+
   # The WebAssembly goldens (crates/veltc/tests/wasm_goldens.rs) on Windows and macOS: the queue
   # runs them there only for a change to WebAssembly's host side (`WASM_HOST_PATHS` in
   # crates/xtask/src/os.rs; Linux checks the rest), and ci.yml's scheduled run of these OSes
@@ -292,7 +354,7 @@ jobs:
         env:
           VELT_ZIG_TESTS: "1"
           VELT_ABI_WASM: "1"
-        run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value --test c_struct_varargs --test c_struct_export -- --nocapture
+        run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_crates --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value --test c_struct_varargs --test c_struct_export -- --nocapture
       # The pin itself: the release still downloads and matches its SHA-256.
       - name: the pinned zig downloads
         working-directory: packages/vpm
