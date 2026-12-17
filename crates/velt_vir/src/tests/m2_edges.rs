@@ -123,10 +123,11 @@ fn dispose_hooks() {
     );
 }
 
-/// A read of a `never` local is unreachable (#3924): sema types `e as Error` of a `then`
-/// handler's reason `e: never` (the promise's rejection set solved empty) as the read of `e`
-/// retyped, which lowered as `()` assigned to the `string` local, and `const x: Error = e` as a
-/// `let` that stored nothing, the local then read uninitialized.
+/// A read of a `never` local stops (#3924): sema types `e as Error` of a `then` handler's
+/// reason `e: never` (the promise's rejection set solved empty) as the read of `e` retyped,
+/// which lowered as `()` assigned to the `string` local, and `const x: Error = e` as a `let` that
+/// stored nothing, the local then read uninitialized. No value the types allow reaches it; one
+/// from `any` may, so the read stops with a `TypeError`, and nothing after it runs.
 #[test]
 fn never_local_read_is_unreachable() {
     let mut pb = PB::new();
@@ -150,9 +151,11 @@ fn never_local_read_is_unreachable() {
     let p = pb.finish();
     let v = super::lower_ok(&p);
     let r = super::user_fn(&v, "reason");
-    let entry = &r.blocks[0];
+    // No path through `reason` returns: the first read stops.
+    let returns = (r.blocks.iter()).any(|b| matches!(b.term, crate::vir::Terminator::Return(_)));
+    assert!(!returns, "{v}");
     assert!(
-        entry.stmts.is_empty() && matches!(entry.term, crate::vir::Terminator::Unreachable),
+        format!("{v}").contains("a value of type `never` was read"),
         "{v}"
     );
     assert_eq!(run(&p).stdout, "ok\n");

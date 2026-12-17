@@ -138,6 +138,7 @@ mod lent_variant;
 mod lower_profile;
 mod moved_args;
 mod never_operand;
+mod never_receiver;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
