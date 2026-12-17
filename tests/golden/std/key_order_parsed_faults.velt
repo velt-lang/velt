@@ -1,0 +1,32 @@
+// `JSON.stringify` of an object `JSON.parse<T>` read, whose members can hold values that contain
+// themselves, writes them in the object's key order as it goes, as Node does: the first fault
+// it meets is the one thrown (#5116). Here member `b` (first in the text) closes a circle and
+// member `a` is too deep to write: Node throws the circle's `TypeError`. Node twin:
+// key_order_parsed_faults.mjs.
+interface Tree {
+  label: string;
+  kids: Tree[];
+}
+
+interface Two {
+  a: Tree;
+  b: Tree;
+}
+
+function main() {
+  const two = JSON.parse<Two>('{"b":{"label":"b","kids":[]},"a":{"label":"a","kids":[]}}');
+  two.b.kids.push(two.b);
+  let t = two.a;
+  for (let i = 0; i < 1000000; i++) {
+    const k: Tree = { label: "k", kids: [] };
+    t.kids.push(k);
+    t = k;
+  }
+  try {
+    console.log(JSON.stringify(two).length);
+  } catch (e) {
+    console.log(
+      e instanceof TypeError ? "TypeError" : e instanceof RangeError ? "RangeError" : "other",
+    );
+  }
+}
