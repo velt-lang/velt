@@ -40,6 +40,42 @@ impl FnCx<'_, '_> {
         self.checked_present(h, msg, None, false, span)
     }
 
+    /// `f as { k?: T }` of a function value `f`: a function is an object in JavaScript, whose
+    /// properties a program may add (any_fn_props.rs in velt_vir), so the cast reads them as a
+    /// conversion through `any` does (`(f as any) as { k?: T }`; sigx's
+    /// `(dispose as { __sigxDisposed?: boolean })`). Only to an object type whose members are all
+    /// optional: one with a required member TypeScript refuses too (TS2352). `Err(h)` otherwise.
+    pub(super) fn fn_object_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let from_fn = matches!(
+            self.cx.ty.kind(h.ty),
+            TyKind::FnPtr { .. } | TyKind::Closure(_)
+        );
+        let TyKind::Adt(d, _) = *self.cx.ty.kind(target) else {
+            return Err(h);
+        };
+        let optional_object = self.cx.adt(d).is_some_and(|a| {
+            a.kind == hir::AdtKind::Anon
+                && !a.fields.is_empty()
+                && a.fields
+                    .iter()
+                    .all(|f| f.optional && !f.name.starts_with('#'))
+        });
+        if !from_fn || !optional_object {
+            return Err(h);
+        }
+        let Some(any) = self.any_ty() else {
+            return Err(h);
+        };
+        let a = self.compared_operand(h, any);
+        let text = self.str_lit("type assertion failed", span);
+        Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![a, text], target, span))
+    }
+
     /// The error of `h as target` that does not assert (`Self::assert_value`).
     pub(super) fn cast_error(&mut self, h: hir::Expr, target: TyId, span: Span) -> hir::Expr {
         let nothings = (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(target));

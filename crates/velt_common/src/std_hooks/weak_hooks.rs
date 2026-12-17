@@ -71,16 +71,20 @@ macro_rules! with_weak_hooks {
             /// `(env, key)`: the property's index, or -1; `fn_prop_at` gives a share of its value.
             fn_prop_index => lang_hooks_fn_props, "fnPropIndex", sig((u64, &string) -> i64),
                 lowered, constructs(FnProps);
-            /// `(env, index)`: a share of the value of the property at `index` (`fn_prop_index`).
+            /// `(env, index)`: a share of the value of the property at `index` (`fn_prop_index`),
+            /// or what its getter answers.
             fn_prop_at => lang_hooks_fn_props, "fnPropAt", sig((u64, i64) -> any), lowered,
                 constructs(FnProps);
-            /// `(env, key, value)`: the property set, the value taken over.
-            fn_prop_set => lang_hooks_fn_props, "fnPropSet", sig((u64, &string, move any) -> void),
+            /// `(env, key, value)`: the property set, the value taken over, or defined when the
+            /// value is std's descriptor (`addedDefine`'s); a status: 0 done, 1 not writable, 2
+            /// an accessor, 3 a definition the property refuses.
+            fn_prop_set => lang_hooks_fn_props, "fnPropSet", sig((u64, &string, move any) -> i64),
                 lowered, constructs(FnProps);
-            /// `(env, key)`: the property removed; whether there was one.
+            /// `(env, key)`: the property removed; false when it is not configurable (the delete
+            /// answers false, and the program's delete site throws).
             fn_prop_delete => lang_hooks_fn_props, "fnPropDelete", sig((u64, &string) -> bool),
                 lowered, constructs(FnProps);
-            /// `(env)`: how many properties; `(env, i)`: the name of property `i`.
+            /// `(env)`: how many enumerable properties; `(env, i)`: the name of the `i`th.
             fn_prop_len => lang_hooks_fn_props, "fnPropLen", sig((u64) -> u64), lowered,
                 constructs(FnProps);
             fn_prop_key => lang_hooks_fn_props, "fnPropKey", sig((u64, u64) -> string), lowered,
@@ -91,12 +95,13 @@ macro_rules! with_weak_hooks {
             // added_props.velt: properties `Object.defineProperty` adds to an object whose type
             // doesn't declare them (#2554; rt_abi.md "Added properties"), keyed weakly by the
             // object, in a program that makes such a call (velt_vir `any_added_props.rs`).
-            /// `(x, key, value, enumerable, writable, configurable, given)`: sema's call for the
-            /// `defineProperty` (velt_sema `body/expr/added_props.rs`); `given` has a bit for
-            /// each attribute the descriptor names (1 `enumerable`, 2 `writable`, 4
-            /// `configurable`).
+            /// `(x, key, value, getter, enumerable, writable, configurable, given)`: sema's call
+            /// for the `defineProperty` (velt_sema `body/expr/added_props.rs`); `given` has a bit
+            /// for each attribute the descriptor names (1 `enumerable`, 2 `writable`, 4
+            /// `configurable`, 8 `value`, 16 `get`). A function's goes to its table
+            /// (`fn_prop_set`).
             added_define => lang_hooks_added_props, "addedDefine",
-                sig((move any, move string, move any, bool, bool, bool, i64) -> void);
+                sig((move any, move string, move any, move any, bool, bool, bool, i64) -> i64);
             /// `(obj, key)`: the index of the property added to the object at `obj`, or -1.
             added_index => lang_hooks_added_props, "addedIndex", sig((usize, &string) -> i64),
                 lowered, constructs(AddedProps);
