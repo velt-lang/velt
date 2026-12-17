@@ -156,6 +156,8 @@ impl FnCx<'_, '_> {
         let h = match self.drained(h) {
             Ok(values) | Err(values) => values,
         };
+        // `out.push(...xs)` of a `number[] | string[]` (#5142).
+        let h = self.array_union_read(h, Want::Borrow, inner.span);
         let Some(et) = self.cx.ty.array_elem(h.ty) else {
             if !self.cx.ty.is_bottom(h.ty) {
                 let t = self.cx.display(h.ty);

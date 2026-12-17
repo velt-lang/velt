@@ -106,6 +106,10 @@ impl FnCx<'_, '_> {
                 in_place = true;
                 continue;
             }
+            // `[...xs]` of a `number[] | string[]` (#5142).
+            if self.cx.ty.array_elem(h.ty).is_none() {
+                h = self.array_union_read(h, Want::Borrow, inner.span);
+            }
             // `g(...args)` with `args: A` into a rest of `unknown` (`spread_param`).
             if self.cx.ty.array_elem(h.ty).is_none() {
                 h = match self.spread_param(h, span, exp_elem) {
