@@ -1,0 +1,104 @@
+// check: no leaks
+// A tuple where an array is expected (#4885), as tsc accepts it: an existing tuple as a
+// read-only array is that tuple, so later writes to it show through the array; a fresh tuple (a
+// call returning new ones, a literal) is also a mutable array, which nothing else holds.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function sum(xs: readonly number[]): number {
+  let s = 0;
+  for (const x of xs) s += x;
+  return s;
+}
+function last<T>(xs: readonly T[]): T {
+  return xs[xs.length - 1];
+}
+function count(xs: readonly number[] | null): number {
+  return xs === null ? -1 : xs.length;
+}
+
+// Existing tuples: elements of one type, of several, wider elements, `unknown`, none.
+const nn: [number, number] = [1, 2];
+const t: [string, number] = ["a", 1];
+const same: readonly number[] = nn;
+const mixed: readonly (string | number)[] = t;
+const wider: readonly (string | number | boolean)[] = t;
+const nullable: readonly (number | null)[] = nn;
+const anything: readonly unknown[] = t;
+const none: [] = [];
+const empty: readonly number[] = none;
+console.log(same.length, same[1], mixed.length, mixed[0], wider[1], nullable[0]);
+console.log(anything.length, empty.length, sum(nn), count(nn), last(nn), last(t));
+console.log(mixed.map((x) => typeof x).join(), mixed.slice(1).length, [...mixed, "z"].join());
+
+// The tuple and the array are one value: writes to the tuple show through it.
+nn[0] = 50;
+nn[1] += 8;
+t[0] = "changed";
+console.log(same[0], same[1], sum(same), nullable[1], mixed[0], wider[0], anything[0]);
+
+// Elements stay the same objects, both ways.
+const boxes: [Box, Box] = [new Box(1), new Box(2)];
+const seen: readonly Box[] = boxes;
+seen[0].v = 10;
+boxes[1].v = 20;
+console.log(boxes[0].v, seen[1].v, seen[0] === boxes[0]);
+boxes[1] = new Box(30);
+console.log(seen[1].v, seen[1] === boxes[1]);
+
+// Nested tuples: as tuples, and as read-only arrays.
+const pairs: [[string, number], [string, number]] = [["p", 1], ["q", 2]];
+const asPairs: readonly [string, number][] = pairs;
+const asArrays: readonly (readonly (string | number)[])[] = pairs;
+console.log(asPairs[1][0], asArrays[0].length, asArrays[1][1]);
+pairs[1][1] = 22;
+pairs[0] = ["new", 11];
+console.log(asPairs[1][1], asArrays[1][1], asArrays[0][0], asPairs[0][1]);
+
+// Identity: two conversions of one tuple are one array.
+const again: readonly (string | number)[] = t;
+console.log(again === mixed);
+
+// In a field, a union and a closure.
+class Holder {
+  items: readonly (string | number)[];
+  constructor(items: readonly (string | number)[]) {
+    this.items = items;
+  }
+}
+const held = new Holder(t);
+const un: string | readonly (string | number)[] = t;
+const read = () => held.items[1];
+t[1] = 99;
+console.log(held.items[1], read(), typeof un === "string" ? un : un[1]);
+
+// The array outlives the tuple's scope.
+function local(): readonly number[] {
+  const p: [number, number] = [7, 8];
+  const r: readonly number[] = p;
+  p[0] = 70;
+  return r;
+}
+const out = local();
+console.log(out[0], out[1], out.length);
+
+// Fresh tuples: mutable arrays of their own.
+function mk(n: number): [string, number] {
+  return ["m", n];
+}
+const fresh: (string | number)[] = mk(1);
+fresh.push("pushed");
+fresh[0] = 5;
+console.log(fresh.length, fresh.join(), mk(1)[0], mk(1).length);
+function two(): [Box, Box] {
+  return [new Box(3), new Box(4)];
+}
+const objs: Box[] = two();
+objs.pop();
+console.log(objs.length, objs[0].v);
+const freshRo: readonly (string | number)[] = mk(2);
+console.log(freshRo.length, freshRo[1], sum(two().map((b) => b.v)));

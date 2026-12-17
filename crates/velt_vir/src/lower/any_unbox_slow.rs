@@ -5,7 +5,9 @@
 //! and stops with the `TypeError` when none applies. For a union target it is what follows the
 //! comparisons with its members' descriptors (any_set.rs `any_unbox_union`): an object
 //! implementing an interface member, a view of an object or array of another type as a member,
-//! or the `TypeError`.
+//! or the `TypeError`. velt_sema refuses the view of a tuple whose elements two of those
+//! tests could take (body/expr/tuple_to_array.rs `taken_twice`): a test added here, or another
+//! order of them, goes there too.
 //!
 //! Each of those is a sequence of tests, and a conversion to an object type converts each of
 //! its members the same way, so written out at every site the slow path made one `as VNode`
