@@ -5,7 +5,16 @@ use velt_sema::hir::{AdtKind, Def, DefId, LitValue, TyId, TyKind};
 
 use super::any::{FOUND, TAG_OBJECT};
 use super::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Rvalue, Terminator, Ty};
+use crate::vir::{BinOp, Operand, Place, Rvalue, Terminator, Ty};
+
+/// Where a conversion out of `any` that fails goes (`cast_failed`, #4712).
+#[derive(Clone, Default)]
+pub(super) struct CastFail {
+    /// The `any` the conversion owns, dropped before its error leaves.
+    pub drop: Option<(Place, TyId)>,
+    /// In `Glue::AnyUnboxTry`: where its message goes (any_unbox_slow.rs).
+    pub msg: Option<Place>,
+}
 
 impl FnLower<'_, '_> {
     /// The name of `ty` in a `TypeError`, as TypeScript writes it (`Box<number>`,
@@ -262,13 +271,27 @@ impl FnLower<'_, '_> {
     /// function that takes it (any_not_fn.rs `throw_type_error`; sema counts the conversion as a
     /// fault of its `try`, #4712), else the program stops with it as before. Ends the block.
     pub(super) fn cast_failed(&mut self, msg: &str) {
+        // `Glue::AnyUnboxTry`: the message goes to the caller, which throws it.
+        if let Some(out) = self.cast_fail.msg.clone() {
+            if let Some((p, t)) = self.cast_fail.drop.clone() {
+                self.drop_glue(p, t);
+            }
+            let lit = self.str_lit(msg);
+            let str_ty = self.cx.intern(TyKind::Str);
+            self.any_box_into(lit, str_ty, &out);
+            self.emit_return(Some(Operand::Const(
+                crate::vir::Const::Bool(false),
+                Ty::Bool,
+            )));
+            return;
+        }
         if !self.routes_type_error() {
             self.panic_msg(&format!("TypeError: {msg}"));
             self.terminate(Terminator::Unreachable);
             return;
         }
         // The `any` the conversion took goes before the error leaves.
-        if let Some((p, t)) = self.cast_drop.clone() {
+        if let Some((p, t)) = self.cast_fail.drop.clone() {
             self.drop_glue(p, t);
         }
         self.throw_type_error(msg);

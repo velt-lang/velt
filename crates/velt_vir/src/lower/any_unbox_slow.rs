@@ -17,9 +17,10 @@
 //! type, whose member conversions call their own targets' glue in turn.
 //!
 //! A site stays written out when its `TypeError` names what it converts (`any_context`: the
-//! glue's message has no such words), when a `catch` of its function takes that `TypeError`
-//! (thrown there, #4712), when the value is not an `any` (the glue takes one), and for numeric
-//! targets, whose slow path is already one call (`Glue::AnyNumericOrError`).
+//! glue's message has no such words), when the value is not an `any` (the glue takes one), and
+//! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`). Where a
+//! `catch` of its function takes that `TypeError` (#4712), the site calls `Glue::AnyUnboxTry`
+//! instead, which gives back the message rather than stopping, and throws it there.
 
 mod union_literal_fields;
 mod union_record_view;
@@ -44,6 +45,9 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         if self.unbox_outlined(from, ty) {
+            if self.routes_type_error() {
+                return self.any_unbox_try_call(p, ty, out, done);
+            }
             return self.any_unbox_rest_call(p, ty, out, done);
         }
         self.any_unbox_rest_here(p, from, ty, out, done);
@@ -55,9 +59,9 @@ impl FnLower<'_, '_> {
         if self.any_context.is_some() || self.dead() {
             return false;
         }
-        // A `catch` of this function takes its `TypeError` (any_errors.rs `cast_failed`): the
-        // glue, which has no `catch` around it, would stop the program instead.
-        if self.routes_type_error() {
+        // A `catch` of this function takes its `TypeError`: thrown from the message
+        // `Glue::AnyUnboxTry` gives back, where std can throw it.
+        if self.routes_type_error() && !self.throws_type_error_text() {
             return false;
         }
         if matches!(self.cx.kind(ty), TyKind::Int(_) | TyKind::Float(_)) {
@@ -82,6 +86,43 @@ impl FnLower<'_, '_> {
         self.call(Callee::Func(f), args, None, false);
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
         self.goto(done);
+    }
+
+    /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, which it takes: the value is
+    /// written to `out`, then on to `done`, or its `TypeError` thrown to this function's `catch`.
+    fn any_unbox_try_call(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
+        let f = self
+            .cx
+            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
+        let vt = self.cx.ty(ty);
+        let slot = Place::local(self.temp(vt));
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let msg = Place::local(self.temp(avt));
+        let args = vec![
+            Operand::Copy(proj(p, Proj::Field(0))),
+            Operand::Copy(proj(p, Proj::Field(1))),
+            self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(slot.clone())),
+            self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(msg.clone())),
+        ];
+        let ok = Place::local(self.temp(Ty::Bool));
+        self.call(Callee::Func(f), args, Some(ok.clone()), false);
+        let failed = self.new_block();
+        let yes = self.new_block();
+        self.branch(Operand::Copy(ok), yes, failed);
+        self.switch_to(yes);
+        self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
+        self.goto(done);
+        self.switch_to(failed);
+        self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
+    }
+
+    /// `Glue::AnyUnboxTry` of `ty`: `Glue::AnyUnbox`'s body, which gives back `false` and the
+    /// message at `msg` where that stops with the `TypeError` (any_errors.rs `cast_failed`).
+    pub(super) fn any_unbox_try_body(&mut self, args: &[vir::Local], ty: TyId) {
+        let any = self.cx.any_ty();
+        self.cast_fail.msg = Some(self.deref_param(args[3], any));
+        self.any_unbox_body(args[0], args[1], args[2], ty);
     }
 
     /// `Glue::AnyUnbox` of `ty`: the slow path (module docs) for the `any` of data `data` and
@@ -120,14 +161,18 @@ impl FnLower<'_, '_> {
             "ICE: a conversion from `any` left a temporary to the scope of its glue"
         );
         self.pop_scope();
-        self.terminate(Terminator::Return(super::unit()));
+        let r = match self.cast_fail.msg {
+            Some(_) => Operand::Const(vir::Const::Bool(true), Ty::Bool),
+            None => super::unit(),
+        };
+        self.terminate(Terminator::Return(r));
     }
 
     /// The slow path written out here (module docs).
     fn any_unbox_rest_here(&mut self, p: &Place, from: TyId, ty: TyId, out: &Place, done: BlockId) {
-        let outer = self.cast_drop.replace((p.clone(), from));
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
         self.any_unbox_rest_inner(p, from, ty, out, done);
-        self.cast_drop = outer;
+        self.cast_fail.drop = outer;
     }
 
     fn any_unbox_rest_inner(
