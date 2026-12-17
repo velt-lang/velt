@@ -89,9 +89,14 @@ impl Ctx<'_> {
     }
 
     /// Remembers `out` as `t`'s canonical form, except while open tuple shapes are kept
-    /// (`type_level.open_rest`), whose forms differ from the usual ones.
+    /// (`type_level.open_rest`), whose forms differ from the usual ones, and where the form
+    /// gained an `Error` (a deferred type whose reduction failed): each later use goes through
+    /// `Ctx::reduce_op` again, which reports the reduction's errors again where a trial check
+    /// dropped them (a cast's or a `+` operand's trial), so no use of the form is left with an
+    /// `Error` and no error.
     pub(crate) fn memo_canon(&mut self, t: TyId, out: TyId) {
-        if !self.type_level.open_rest {
+        let gained_error = out != t && self.ty.has_error(out) && !self.ty.has_error(t);
+        if !self.type_level.open_rest && !gained_error {
             self.canon_memo.insert(t, out);
         }
     }

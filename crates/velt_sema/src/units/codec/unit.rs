@@ -272,7 +272,7 @@ mod special {
                 converts,
                 spread_into,
                 reduced,
-                reduce_errors,
+                kept,
                 inline,
                 alias_canon,
                 alias_shapes,
@@ -284,7 +284,9 @@ mod special {
             converts.enc(w);
             spread_into.enc(w);
             reduced.enc(w);
-            reduce_errors.enc(w);
+            // Where each kept error was placed is this check's: not saved.
+            kept.of.enc(w);
+            kept.errors.enc(w);
             inline.enc(w);
             alias_canon.enc(w);
             alias_shapes.enc(w);
@@ -300,7 +302,8 @@ mod special {
             self.converts = Codec::dec(r);
             self.spread_into = Codec::dec(r);
             self.reduced = Codec::dec(r);
-            self.reduce_errors = Codec::dec(r);
+            let of = Codec::dec(r);
+            self.kept = crate::type_level::kept::Kept::loaded(of, Codec::dec(r));
             self.inline = Codec::dec(r);
             self.alias_canon = Codec::dec(r);
             self.alias_shapes = Codec::dec(r);
