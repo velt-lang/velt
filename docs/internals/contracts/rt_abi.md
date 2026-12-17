@@ -1098,7 +1098,7 @@ its data pointer. So an empty array the runtime hands to generated code never ha
 pointer.
 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box
-(`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
+(`lower/view_unswitch/mod.rs`) calls it when the box is a view, on the way into the loop's
 original. It is `@cold` and `@noInline`, so that the backend treats the loop's copy for a plain
 array as the one that runs. Its body is a compare-and-swap on a word of its own, an atomic
 read-modify-write that the optimizer keeps, so that neither the function nor its calls are

@@ -1,4 +1,4 @@
-//! What a loop's copy hands over where it goes on in the original (view_unswitch.rs): the
+//! What a loop's copy hands over where it goes on in the original (view_unswitch/mod.rs): the
 //! original's locals take the values of the copy's that are live there and assigned on every way
 //! there.
 //!
@@ -9,9 +9,9 @@
 
 use rustc_hash::FxHashMap;
 
-use super::bits::Bits;
-use super::view_unswitch::{stmt_locals, term_locals};
-use super::view_unswitch_addrs::Blocks;
+use super::super::bits::Bits;
+use super::addrs::Blocks;
+use super::{stmt_locals, term_locals};
 use crate::vir::{self, BlockId, Local, Place, Proj, Rvalue, Terminator};
 
 /// The facts of a loop's copy; by default, of a copy that never goes on in the original.
@@ -84,7 +84,7 @@ fn live_ins(
             let (stmts, term) = &blocks[b.0 as usize];
             l.clear();
             if let Some(t) = term {
-                for s in super::cfg::successors(t) {
+                for s in super::super::cfg::successors(t) {
                     if let Some(&s) = index.get(&s) {
                         l.union(&live[s]);
                     }
@@ -115,7 +115,7 @@ fn assigned_outs(
     let mut preds: Vec<Vec<usize>> = vec![vec![]; region.len()];
     for (i, &b) in region.iter().enumerate() {
         if let Some(t) = &blocks[b.0 as usize].1 {
-            for s in super::cfg::successors(t) {
+            for s in super::super::cfg::successors(t) {
                 if let Some(&s) = index.get(&s) {
                     preds[s].push(i);
                 }
@@ -209,7 +209,7 @@ fn term_flow(t: &Terminator, l: &mut Bits, number: &Numbers) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::bits::WORDS;
+    use super::super::super::bits::WORDS;
     use super::*;
     use crate::vir::{Callee, FuncId, Operand, Ty};
     use rustc_hash::FxHashSet;
@@ -241,7 +241,7 @@ mod tests {
                 let (stmts, term) = &blocks[b.0 as usize];
                 let mut l = FxHashSet::default();
                 if let Some(t) = term {
-                    for s in super::super::cfg::successors(t) {
+                    for s in super::super::super::cfg::successors(t) {
                         if let Some(&s) = index.get(&s) {
                             l.extend(live[s].iter().copied());
                         }
@@ -300,7 +300,7 @@ mod tests {
             for (i, &b) in region.iter().enumerate() {
                 let mut preds = region.iter().enumerate().filter(|(_, &p)| {
                     (blocks[p.0 as usize].1.as_ref())
-                        .is_some_and(|t| super::super::cfg::successors(t).contains(&b))
+                        .is_some_and(|t| super::super::super::cfg::successors(t).contains(&b))
                 });
                 let mut set = match b == h {
                     true => FxHashSet::default(),

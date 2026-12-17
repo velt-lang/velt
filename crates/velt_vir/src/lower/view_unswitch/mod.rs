@@ -10,7 +10,7 @@
 //! lowered once more as a copy without the view side, which the original loop, kept for views,
 //! still has.
 //! - A test of a box held in a local the loop does not change (by assignment, or through the
-//!   local's address, which must not escape: `view_unswitch_addrs.rs`) is false in the copy, and a
+//!   local's address, which must not escape: `view_unswitch/addrs.rs`) is false in the copy, and a
 //!   test before the loop picks the copy when the box is not a view. That is sound because the
 //!   bit of a box never gets set once the box exists: a view is made only as a new box
 //!   (`array_view_new`), and a plain array stays plain whatever is done to it (a push
@@ -25,7 +25,7 @@
 //!   in the original there too, whatever its box. So the copy reads only a plain array's
 //!   element, with no way on from the test where the index may be past the length: the index
 //!   is known to be below it after the test, which lets `velt_opt` keep it an integer.
-//! - Except where the copy knows the header is plain (view_unswitch_plain.rs): the same header
+//! - Except where the copy knows the header is plain (view_unswitch/plain.rs): the same header
 //!   a test before found plain, with nothing in between that may write memory. A view test of
 //!   it is false in the copy, and an access past its length is a plain array's, which is only
 //!   the out-of-bounds error, as in a program without views.
@@ -55,9 +55,13 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::hook_calls::Construct;
-use super::view_unswitch_handover::HandOver;
+mod addrs;
+mod handover;
+pub(super) mod plain;
+
 use super::FnLower;
 use crate::vir::{self, BlockId, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use handover::HandOver;
 
 /// What lowering noted for [`FnLower::version_view_loops`].
 #[derive(Default)]
