@@ -402,8 +402,6 @@ function pause(ms: u64): void {
 }
 ";
 
-/// `main` on worker 0 waits for a reader pinned to worker 1, whose connection lives on that
-/// worker's reactor; the writer, pinned to worker 2, answers it and ends 50 ms later.
 /// [`WAKE_SCAN`] where worker 0 starts the scan itself: `main` waits for the writer, which ends
 /// right after it wrote, then sleeps 100 ms on worker 0 and parks again with the reader's
 /// delivery in its pauses. A worker going idle no longer wakes worker 0 while a wait is linked
@@ -438,6 +436,8 @@ async function main() {
 }
 "#;
 
+/// `main` on worker 0 waits for a reader pinned to worker 1, whose connection lives on that
+/// worker's reactor; the writer, pinned to worker 2, answers it and ends 50 ms later.
 const WAKE_SCAN: &str = r#"import { connect, listen, TcpListener } from "velt/net";
 
 async function writer(l: TcpListener): Promise<void> {
