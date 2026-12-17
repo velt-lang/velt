@@ -32,6 +32,8 @@ function main() {
   const none = null;
   const text = "t";
   console.log(frozenOf(u), frozenOf(none), frozenOf(text), extensibleOf(none));
+  const both = null;
+  console.log(frozenOf(both), extensibleOf(both), frozenOf(undefined), frozenOf(null));
   console.log(sealedOf(p), sealedOf(q), extensibleOf(p), extensibleOf(q), extensibleOf(2));
   const a = p;
   try {

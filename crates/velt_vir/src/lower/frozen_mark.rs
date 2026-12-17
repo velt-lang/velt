@@ -177,43 +177,91 @@ impl FnLower<'_, '_> {
 
     /// At an instance of a generic body, what `Object.isFrozen` of a value of type `t` is where
     /// sema would refuse it outside generics: `Some(true)` for an optional or a union that can
-    /// only hold primitives, `null` or `undefined` (all frozen), `Some(false)` for one that may
-    /// hold an object, or for an `any` / `unknown` value, which is refused ([`Self::refuse_is_frozen`]),
-    /// `None` for every other type (answered below).
+    /// only hold primitives, `null` or `undefined` (all frozen; `never | undefined` included),
+    /// `Some(false)` for one that may hold an object, or for an `any` / `unknown` value, which
+    /// is refused ([`Self::refuse_is_frozen`]), `None` for every other type (answered below).
     fn instance_frozen(&mut self, t: TyId) -> Option<bool> {
         if self.cx.is_dynamic(t) {
             return Some(false);
         }
-        let parts = match self.cx.kind(t) {
-            TyKind::Option(p, _) => vec![p],
-            _ if self.cx.is_union(t) => self.union_members(t),
+        match self.cx.kind(t) {
+            TyKind::Option(..) => {}
+            _ if self.cx.is_union(t) => {}
             _ => return None,
-        };
-        let only_primitives = parts.into_iter().all(|p| {
-            let p = self.sub(p);
-            match self.cx.kind(p) {
-                TyKind::Option(q, _) => primitive(self.cx.kind(q)),
-                k => primitive(k),
-            }
-        });
-        Some(only_primitives)
+        }
+        Some(self.only_primitives(t, 0))
     }
 
-    /// The instance error for `Object.isFrozen` (`isSealed`, `isExtensible`) of a value of type
-    /// `t` at `span` in a generic body: what sema says of such a value outside generics.
+    /// Can a value of `t` only be a primitive, `null` or `undefined`: through optionals and
+    /// unions, nested ones too (`number | string | null`)?
+    fn only_primitives(&mut self, t: TyId, depth: u32) -> bool {
+        let t = self.sub(t);
+        if depth > 8 {
+            return false;
+        }
+        match self.cx.kind(t) {
+            TyKind::Option(p, _) => self.only_primitives(p, depth + 1),
+            TyKind::Never => true,
+            _ if self.cx.is_union(t) => {
+                let members = self.union_members(t);
+                members
+                    .into_iter()
+                    .all(|m| self.only_primitives(m, depth + 1))
+            }
+            k => primitive(k),
+        }
+    }
+
+    /// `t` as the program writes it: a union's and an optional's members by their own names
+    /// (`number | string | null`, where the union's own name says `f64`).
+    fn frozen_shown(&mut self, t: TyId, depth: u32) -> String {
+        let t = self.sub(t);
+        if depth > 8 {
+            return self.any_target_name(t);
+        }
+        match self.cx.kind(t) {
+            TyKind::Option(p, n) => format!("{}{}", self.frozen_shown(p, depth + 1), n.suffix()),
+            _ if self.cx.is_union(t) => {
+                let members = self.union_members(t);
+                let parts: Vec<String> = (members.into_iter())
+                    .map(|m| self.frozen_shown(m, depth + 1))
+                    .collect();
+                parts.join(" | ")
+            }
+            TyKind::Int(_) | TyKind::Float(_) => "number".to_string(),
+            _ => self.any_target_name(t),
+        }
+    }
+
+    /// The instance error for `Object.isFrozen`, `Object.isSealed` or `Object.isExtensible` (one
+    /// intrinsic, so the message names all three) of a value of type `t` at `span` in a generic
+    /// body: what sema says of such a value outside generics, labelled with the call that made
+    /// the instance.
     fn refuse_is_frozen(&mut self, t: TyId, span: velt_common::Span) {
-        let shown = self.any_target_name(t);
-        let message = match self.cx.is_dynamic(t) {
-            true => "`Object.isFrozen` of an `any` or `unknown` value is not supported yet (#924)"
-                .to_string(),
-            false => format!("`Object.isFrozen` of a `{shown}` is not supported yet"),
+        const ASKED: &str = "`Object.isFrozen` (`isSealed`, `isExtensible`)";
+        let dynamic = self.cx.is_dynamic(t);
+        let shown = match dynamic {
+            true => "`any` or `unknown` value".to_string(),
+            false => format!("`{}`", self.frozen_shown(t, 0)),
         };
-        let d = velt_common::Diagnostic::error(message, span);
-        let d = self.at_instance(d, &shown, span).with_note(
+        let message = match dynamic {
+            true => format!("{ASKED} of an {shown} is not supported yet (#924)"),
+            false => format!("{ASKED} of a {shown} is not supported yet"),
+        };
+        let mut d = velt_common::Diagnostic::error(message, span);
+        let site = self.cx.inst.site;
+        if site != velt_common::Span::DUMMY && site != span {
+            let article = if dynamic { "an" } else { "a" };
+            d = d.with_label(site, format!("the value is {article} {shown} at this call"));
+            let outer = self.cx.inst.outer;
+            if outer != velt_common::Span::DUMMY && outer != site {
+                d = d.with_label(outer, "in the instance this call made");
+            }
+        }
+        let d = d.with_note(
             "at this instantiation the value may be an object Velt can't ask for its frozen mark \
-             (an optional, a union or an `any` value); outside generics the call is refused the \
-             same way: narrow the value to one object type first (`isSealed` and \
-             `isExtensible` likewise)",
+             (an optional or a union that may hold one, or an `any` value); outside generics the \
+             call is refused the same way: narrow the value to one object type first",
         );
         if !super::any_cast_lacks::same_error(&self.cx.instance_errors, &d) {
             self.cx.instance_errors.push(d);

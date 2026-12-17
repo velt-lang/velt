@@ -1,6 +1,10 @@
-object_is_frozen_generic_refused.velt:6:26: error: `Object.isFrozen` of a `Pt | undefined` is not supported yet
-object_is_frozen_generic_refused.velt:17:15: the value is a `Pt | undefined` at this call
-object_is_frozen_generic_refused.velt:6:26: error: `Object.isFrozen` of a `Pt | null` is not supported yet
-object_is_frozen_generic_refused.velt:17:31: the value is a `Pt | null` at this call
-object_is_frozen_generic_refused.velt:6:26: error: `Object.isFrozen` of an `any` or `unknown` value is not supported yet (#924)
-object_is_frozen_generic_refused.velt:17:46: the value is a `any` at this call
+object_is_frozen_generic_refused.velt:6:26: error: `Object.isFrozen` (`isSealed`, `isExtensible`) of a `Pt | undefined` is not supported yet
+object_is_frozen_generic_refused.velt:21:15: the value is a `Pt | undefined` at this call
+object_is_frozen_generic_refused.velt:6:26: error: `Object.isFrozen` (`isSealed`, `isExtensible`) of a `Pt | null` is not supported yet
+object_is_frozen_generic_refused.velt:21:31: the value is a `Pt | null` at this call
+object_is_frozen_generic_refused.velt:6:26: error: `Object.isFrozen` (`isSealed`, `isExtensible`) of an `any` or `unknown` value is not supported yet (#924)
+object_is_frozen_generic_refused.velt:21:46: the value is an `any` or `unknown` value at this call
+object_is_frozen_generic_refused.velt:10:26: error: `Object.isFrozen` (`isSealed`, `isExtensible`) of an `any` or `unknown` value is not supported yet (#924)
+object_is_frozen_generic_refused.velt:24:15: the value is an `any` or `unknown` value at this call
+object_is_frozen_generic_refused.velt:10:26: error: `Object.isFrozen` (`isSealed`, `isExtensible`) of a `number | Pt | null` is not supported yet
+object_is_frozen_generic_refused.velt:24:28: the value is a `number | Pt | null` at this call

@@ -46,6 +46,8 @@ function main(): void {
   const none: number | null = null;
   const text: string | undefined = "t";
   console.log(frozenOf(u), frozenOf(none), frozenOf(text), extensibleOf(none));
+  const both: number | string | null = null;
+  console.log(frozenOf(both), extensibleOf(both), frozenOf(undefined), frozenOf(null));
   console.log(sealedOf(p), sealedOf(q), extensibleOf(p), extensibleOf(q), extensibleOf(2));
   const a: any = p;
   try {

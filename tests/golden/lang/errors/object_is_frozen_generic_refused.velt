@@ -6,6 +6,10 @@ function frozenOf<T>(v: T): boolean {
   return Object.isFrozen(v);
 }
 
+function sealedOf<T>(v: T): boolean {
+  return Object.isSealed(v);
+}
+
 interface Pt {
   x: number;
 }
@@ -15,4 +19,7 @@ function main(): void {
   const nul: Pt | null = null;
   const a: any = Object.freeze({ x: 1 });
   console.log(frozenOf(none), frozenOf(nul), frozenOf(a));
+  const u: unknown = 1;
+  const mix: Pt | number | null = null;
+  console.log(sealedOf(u), sealedOf(mix));
 }
