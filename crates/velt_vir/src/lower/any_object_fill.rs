@@ -213,7 +213,12 @@ impl FnLower<'_, '_> {
     ) -> (Operand, vir::Local) {
         let at = self.as_usize(Operand::Copy(Place::local(memo)));
         let src = self.as_usize(data.clone());
-        let id = cint(i128::from(ty.0), Ty::U64);
+        // The type's stable spelling hashed, not its `TyId`: the id numbers types in the order
+        // std is loaded, so the program's VIR would differ with std loaded up front or on demand.
+        let id = cint(
+            i128::from(crate::tls::stable_id(&self.cx.type_key(ty))),
+            Ty::U64,
+        );
         let payload = self.cx.payload_ty(ty);
         let b = self.counted_alloc_of(payload, ty);
         let made = self.as_usize(b.clone());

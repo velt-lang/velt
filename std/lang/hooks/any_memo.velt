@@ -17,7 +17,10 @@ import { addressLoad, addressStore, rawAlloc, rawFree } from "velt/lang/intrinsi
 
 /** The table's first capacity, in entries (a power of two). */
 const FIRST_CAP: usize = 32;
-/** Bytes per entry: the source, the target type's id and the object built, a word each. */
+/**
+ * Bytes per entry: the source, the target type's key (a hash of its stable spelling, the same
+ * whatever order std is loaded in) and the object built, a word each.
+ */
 const ENTRY: usize = 24;
 /** Bytes before the entries: the capacity and the length. */
 const HEAD: usize = 16;
