@@ -156,29 +156,37 @@ mod tests {
         }
     }
 
-    /// The nightly's `flake` job gets the pinned zig for every suite, not only the packages': on
-    /// Windows its goldens' first round otherwise downloaded zig from inside a program's run, and
-    /// the programs holding the download were killed at the harness's 120 s (#4552, #4553).
+    /// The nightly's jobs that run goldens outside the plan (`flake`, every suite, not only the
+    /// packages'; `golden-units`) get the pinned zig: on Windows the flake job's goldens' first
+    /// round otherwise downloaded zig from inside a program's run, and the programs holding the
+    /// download were killed at the harness's 120 s (#4552, #4553).
     #[test]
-    fn the_flake_job_has_the_pinned_zig_for_every_suite() {
+    fn the_nightly_golden_jobs_have_the_pinned_zig() {
         let text = std::fs::read_to_string(root().join(".github/workflows/nightly.yml"))
             .expect("nightly.yml")
             .replace("\r\n", "\n");
-        let job = text.split("\n  flake:\n").nth(1).expect("the flake job");
-        let job = job.split("\n  flake-report:").next().unwrap_or(job);
-        let lines: Vec<&str> = job.lines().collect();
-        let at = (lines.iter())
-            .position(|l| l.trim() == "- uses: ./.github/actions/zig")
-            .expect("the flake job uses the zig action");
-        let indent = lines[at].len() - lines[at].trim_start().len();
-        let step = lines[at + 1..]
-            .iter()
-            .take_while(|l| l.trim().is_empty() || l.len() - l.trim_start().len() > indent);
-        let gated: Vec<&&str> = step.filter(|l| l.trim_start().starts_with("if:")).collect();
-        assert!(
-            gated.is_empty(),
-            "the flake job's zig step runs for some suites only: {gated:?}"
-        );
+        for name in ["flake", "golden-units"] {
+            let job = (text.split(&format!("\n  {name}:\n")).nth(1))
+                .unwrap_or_else(|| panic!("no {name} job"));
+            // Up to the next job: a line indented by two spaces only.
+            let end = (job.match_indices("\n  "))
+                .find(|&(i, _)| !job[i + 3..].starts_with([' ', '#', '\n']))
+                .map_or(job.len(), |(i, _)| i);
+            let job = &job[..end];
+            let lines: Vec<&str> = job.lines().collect();
+            let at = (lines.iter())
+                .position(|l| l.trim() == "- uses: ./.github/actions/zig")
+                .unwrap_or_else(|| panic!("the {name} job doesn't use the zig action"));
+            let indent = lines[at].len() - lines[at].trim_start().len();
+            let step = lines[at + 1..]
+                .iter()
+                .take_while(|l| l.trim().is_empty() || l.len() - l.trim_start().len() > indent);
+            let gated: Vec<&&str> = step.filter(|l| l.trim_start().starts_with("if:")).collect();
+            assert!(
+                gated.is_empty(),
+                "{name}: the zig step runs only sometimes: {gated:?}"
+            );
+        }
     }
 
     /// packages/gui's X11 sources don't build for Windows or macOS: the step leaves it out there.

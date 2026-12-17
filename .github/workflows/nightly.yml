@@ -349,6 +349,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
+      # The goldens' programs compile with the pinned zig's clang where no system clang of its
+      # LLVM version is: without it a program downloaded zig within its 120 s (#4552, #4553).
+      - uses: ./.github/actions/zig
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       - name: every golden of the shard by units
         if: matrix.shard != 'one context'
         env:
