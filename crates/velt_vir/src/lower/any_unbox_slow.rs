@@ -96,9 +96,15 @@ impl FnLower<'_, '_> {
             .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
-        let any = self.cx.any_ty();
-        let avt = self.cx.ty(any);
-        let msg = Place::local(self.temp(avt));
+        let shared = self.cast_error_slot();
+        let msg = match &shared {
+            Some((slot, _)) => slot.clone(),
+            None => {
+                let any = self.cx.any_ty();
+                let avt = self.cx.ty(any);
+                Place::local(self.temp(avt))
+            }
+        };
         let args = vec![
             Operand::Copy(proj(p, Proj::Field(0))),
             Operand::Copy(proj(p, Proj::Field(1))),
@@ -114,7 +120,12 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
         self.goto(done);
         self.switch_to(failed);
-        self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
+        match shared {
+            Some((slot, at)) => self.cast_failed_boxed(slot, at),
+            None => {
+                self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
+            }
+        }
     }
 
     /// `Glue::AnyUnboxTry` of `ty`: `Glue::AnyUnbox`'s body, which gives back `false` and the
@@ -171,8 +182,10 @@ impl FnLower<'_, '_> {
     /// The slow path written out here (module docs).
     fn any_unbox_rest_here(&mut self, p: &Place, from: TyId, ty: TyId, out: &Place, done: BlockId) {
         let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
         self.any_unbox_rest_inner(p, from, ty, out, done);
         self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
     }
 
     fn any_unbox_rest_inner(

@@ -52,6 +52,23 @@ function sum(items: any[]): number {
   return total;
 }
 
+// A union target: each member's failure gives its own message, through one throw per `try`,
+// past a `finally`.
+function member(o: any, i: number): string {
+  try {
+    const a = `t${i}`;
+    const u = o as string | Box<number>;
+    if (typeof u === "string") {
+      return `${a} str ${u}`;
+    }
+    return `${a} box ${u.v}`;
+  } catch (e) {
+    return `caught ${i} ${e instanceof TypeError}`;
+  } finally {
+    console.log("finally", i);
+  }
+}
+
 function main(): void {
   const o: any = new Box<string>("x");
   try {
@@ -76,6 +93,10 @@ function main(): void {
   console.log(typed(o, false));
   console.log(typed(o, true));
   console.log("still a Box<string>", (o as Box<string>).v);
+  const xs: any[] = ["s", new Box<number>(1), new Box<string>("x")];
+  for (let i = 0; i < xs.length; i++) {
+    console.log(member(xs[i], i));
+  }
 }
 
 main();
