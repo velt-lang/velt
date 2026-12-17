@@ -390,12 +390,16 @@ reaches it through one of the places above, never through a runtime hook of its 
   copied: sema rejects a `spawn` argument or spawned capture that is still used afterwards, and
   one passed through a function value, vtable or interface (`ownership/boundary.rs`); a copy
   that only turns out to be needed at run time panics (`lower/glue/clone.rs`). One a
-  `Mutex.with` callback stores into the locked value must be the last reference to it, as a
+  `Mutex.with` callback stores into the locked value, as itself or inside a value it builds there
+  (a constructor's argument, an array or object literal, an object of the callback's, a wider
+  union: `ownership/locked/stores.rs` `stored_parts`), must be the last reference to it, as a
   channel send checks (`ownership/locked/resources.rs`): a variable the function owns and does
   not use afterwards is taken along into the lock (its transfer panics if another reference
   remains, and it is dropped under the lock); a parameter the function only borrows, or a
-  variable that cannot be taken along (a binding that borrows a part of another value), is an
-  error. An `RwLock`'s callbacks don't take variables along yet.
+  variable that cannot be taken along (a binding that borrows a part of another value, a
+  variable of an outer function a `with` inside another callback stores), is an error. A
+  generic function's `T` is not known to be such a resource there: its store panics at run time
+  for one. An `RwLock`'s callbacks don't take variables along yet.
 - A caught panic ends the transfers it unwound out of (std/lang/hooks/transfer.velt), releasing
   what they deferred.
 

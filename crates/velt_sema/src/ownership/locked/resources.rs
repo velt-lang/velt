@@ -119,7 +119,7 @@ fn stays_error(cx: &mut Ctx, f: DefId, l: LocalId, stored: Span) {
             format!("this stores `{name}` in the locked value, but `{name}` also stays where it is"),
             stored,
         )
-        .with_note(format!("`{pn}` owns a resource and has no `clone()`, so it can only go into the lock as the last reference, and `{name}` cannot be taken along: it borrows a part of another value, another closure captures it, or a loop around the `with` declares it outside its body"))
+        .with_note(format!("`{pn}` owns a resource and has no `clone()`, so it can only go into the lock as the last reference, and `{name}` cannot be taken along: it borrows a part of another value, another closure captures it (an outer callback, for a `with` inside one), or a loop around the `with` declares it outside its body"))
         .with_note(format!("take it out of where it is first (`const {name} = c.field; c.field = null;`), or give `{pn}` a `clone()` method and store `{name}.clone()`")),
     );
 }

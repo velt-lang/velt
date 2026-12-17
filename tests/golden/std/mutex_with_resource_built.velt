@@ -1,0 +1,93 @@
+// check: no leaks
+// A resource without `clone()` that a `with` callback stores into the locked value inside another
+// value it builds (a constructor's argument, an array literal, an object the callback made, a
+// wider union) is stored as itself, as `v.r = r` is (#2613): the variable is taken along into the
+// lock, and no reference to it is left outside. So clearing it under the lock disposes it there,
+// before the function goes on; before, the function's own reference kept it until it returned.
+class R {
+  n: i64;
+
+  constructor(n: i64) {
+    this.n = n;
+  }
+
+  [Symbol.dispose]() {
+    console.log("dispose", this.n);
+  }
+}
+
+class Wrap {
+  r: R;
+
+  constructor(r: R) {
+    this.r = r;
+  }
+}
+
+class Pair {
+  a: R | null = null;
+}
+
+class Holder {
+  w: Wrap | null = null;
+  list: R[] = [];
+  p: Pair | null = null;
+  x: R | string = "none";
+}
+
+function clear(h: shared<Mutex<Holder>>) {
+  h.with((v) => {
+    v.w = null;
+    v.list = [];
+    v.p = null;
+    v.x = "none";
+  });
+}
+
+function ctor(h: shared<Mutex<Holder>>) {
+  const r = new R(1);
+  h.with((v) => {
+    v.w = new Wrap(r);
+  });
+  clear(h);
+  console.log("end ctor");
+}
+
+function literal(h: shared<Mutex<Holder>>) {
+  const r = new R(2);
+  h.with((v) => {
+    v.list = [r];
+  });
+  clear(h);
+  console.log("end literal");
+}
+
+function built(h: shared<Mutex<Holder>>) {
+  const r = new R(3);
+  h.with((v) => {
+    const p = new Pair();
+    p.a = r;
+    v.p = p;
+  });
+  clear(h);
+  console.log("end built");
+}
+
+function union(h: shared<Mutex<Holder>>) {
+  const r = new R(4);
+  h.with((v) => {
+    v.x = r;
+  });
+  clear(h);
+  console.log("end union");
+}
+
+function main() {
+  const h = shared(new Mutex(new Holder()));
+  ctor(h);
+  literal(h);
+  built(h);
+  union(h);
+}
+
+main();

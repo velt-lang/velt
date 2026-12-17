@@ -8,7 +8,7 @@
 //! into a fresh local only grows what the local reaches, and one into a place whose type
 //! cannot hold a shared value (`out: i64[]`) crosses nothing.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
@@ -46,6 +46,7 @@ pub(super) fn visit(
         unfixable: vec![],
         inward: vec![],
         stored_fns: vec![],
+        carried: FxHashMap::default(),
     };
     visit::block(&mut f.body.block, &mut w);
     (w.unfixable, w.inward, w.stored_fns)
@@ -105,6 +106,10 @@ struct Stores<'a, 'r, 's, 'm> {
     /// Closures (literals) stored into the value, with where: what they capture is used by
     /// other threads too (a weak collection cannot be, `crate::weak_threads`).
     stored_fns: Vec<(DefId, Span)>,
+    /// Captured resources without `clone()` (their variables in the function making the
+    /// callback) that went into an object a local of the callback's bodies holds (`p.a = r`,
+    /// `const p = new P(r)`): storing that object into the value stores them as themselves.
+    carried: FxHashMap<(DefId, LocalId), Vec<LocalId>>,
 }
 
 impl Stores<'_, '_, '_, '_> {
@@ -136,6 +141,9 @@ impl Stores<'_, '_, '_, '_> {
         let (root, dest) = self.dest(place);
         let rebind = matches!(place.kind, E::Local(..))
             && root.is_some_and(|l| !self.r.is_home(self.def, l));
+        if let (true, Some(root)) = (self.rewrite, root) {
+            self.carry(root, value);
+        }
         if self.rewrite && !rebind {
             self.note_stored_fn(value, dest);
             self.note_made(value, dest, false);
@@ -493,17 +501,94 @@ impl Stores<'_, '_, '_, '_> {
         if dest & IN == 0 {
             return Err(Cross::Resource);
         }
-        let x = unshared(e);
-        // A narrowed variable (`r` of `R | null` after `r != null`) is the variable itself.
-        let mut root = x;
-        while let E::UnwrapSome(inner, _) | E::Downcast(inner) = &root.kind {
-            root = inner;
+        // What the stored value holds as itself: the value, or what a value built here from
+        // its parts stores (`new Wrap(r)`, `[r]`, `{ r }`, `r` into a wider union).
+        let mut parts = vec![];
+        stored_parts(e, &mut parts);
+        for p in parts {
+            if !self.cx.owns_uncopyable(p.ty) {
+                continue;
+            }
+            let x = unshared(p);
+            // A narrowed variable (`r` of `R | null` after `r != null`) is the variable itself.
+            let mut root = x;
+            while let E::UnwrapSome(inner, _) | E::Downcast(inner) = &root.kind {
+                root = inner;
+            }
+            if is_place(x) && !matches!(root.kind, E::Local(..)) {
+                return Err(Cross::ResourceInPlace(p.ty));
+            }
+            self.note_inward(p, dest, true);
+            // An object of the callback's that a captured resource went into.
+            if let (true, E::Local(l, _)) = (dest & IN != 0, &root.kind) {
+                let carried = self.carried.get(&(self.def, *l)).cloned();
+                for outer in carried.unwrap_or_default() {
+                    self.inward.push((outer, e.span, true));
+                }
+            }
         }
-        if is_place(x) && !matches!(root.kind, E::Local(..)) {
-            return Err(Cross::ResourceInPlace(e.ty));
-        }
-        self.note_inward(e, dest, true);
         Ok(false)
+    }
+
+    /// `root` (a local of the callback's bodies, not a captured one) is given `value`: the
+    /// captured resources without `clone()` it holds as themselves go with it ([`Self::carried`]).
+    fn carry(&mut self, root: LocalId, value: &Expr) {
+        if self.r.captured_var(self.def, root).is_some() || self.r.is_home(self.def, root) {
+            return;
+        }
+        let mut parts = vec![];
+        stored_parts(value, &mut parts);
+        let mut outers = vec![];
+        for p in parts {
+            if !self.cx.owns_uncopyable(p.ty) {
+                continue;
+            }
+            let mut x = unshared(p);
+            while let E::UnwrapSome(inner, _) | E::Downcast(inner) = &x.kind {
+                x = inner;
+            }
+            let E::Local(l, _) = x.kind else {
+                continue;
+            };
+            match self.r.captured_var(self.def, l) {
+                Some(outer) => outers.push(outer),
+                None => outers.extend(
+                    self.carried
+                        .get(&(self.def, l))
+                        .cloned()
+                        .unwrap_or_default(),
+                ),
+            }
+        }
+        if !outers.is_empty() {
+            self.carried
+                .entry((self.def, root))
+                .or_default()
+                .extend(outers);
+        }
+    }
+}
+
+/// The parts of `e` stored as themselves where `e` is stored: `e`, or for a value built from its
+/// parts, those parts: a constructor's arguments it takes owned (a borrowed one is only read),
+/// the elements of an array or tuple literal, the fields of an object literal and the payload
+/// of a union's variant, through upcasts, options and interface values.
+fn stored_parts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    let x = unshared(e);
+    match &x.kind {
+        E::Upcast(inner) | E::WrapSome(inner) | E::ToDyn { expr: inner, .. } => {
+            stored_parts(inner, out)
+        }
+        E::ArrayLit(xs) | E::Tuple(xs) | E::Variant { args: xs, .. } => {
+            xs.iter().for_each(|x| stored_parts(x, out))
+        }
+        E::AdtLit { fields, .. } => fields.iter().for_each(|x| stored_parts(x, out)),
+        E::New { args, .. } => args
+            .iter()
+            // A borrowed place is passed as it is (a share of one, or a moved one, is taken).
+            .filter(|a| !is_place(a) || outer_mode(a) == Some(UseMode::Move))
+            .for_each(|a| stored_parts(a, out)),
+        _ => out.push(e),
     }
 }
 
@@ -567,6 +652,14 @@ fn is_fn_value(cx: &Ctx, e: &Expr) -> bool {
 impl VisitMut for Stores<'_, '_, '_, '_> {
     fn stmt(&mut self, s: &mut Stmt) {
         if self.rewrite {
+            if let S::Let {
+                local,
+                init: Some(init),
+            } = &s.kind
+            {
+                let (local, init) = (*local, init.clone());
+                self.carry(local, &init);
+            }
             return;
         }
         match &s.kind {

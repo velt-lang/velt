@@ -1,7 +1,9 @@
 // A resource without `clone()` that a `with` callback stores into the locked value as itself must
 // be the last reference to it, as a channel send checks (#2613). A parameter the function only
 // borrows is still its caller's, which keeps using it, so storing it is an error, whichever way
-// the callback stores it; so is a variable that borrows a part of another value.
+// the callback stores it, also inside a value it builds (a constructor's argument, an array
+// literal, an object the callback made, a wider union); so is a variable that borrows a part of
+// another value.
 class R {
   n: i64 = 1;
 
@@ -10,8 +12,24 @@ class R {
   }
 }
 
+class Wrap {
+  r: R;
+
+  constructor(r: R) {
+    this.r = r;
+  }
+}
+
+class Pair {
+  a: R | null = null;
+}
+
 class Holder {
   r: R | null = null;
+  w: Wrap | null = null;
+  list: R[] = [];
+  p: Pair | null = null;
+  x: R | string = "none";
 
   put(x: R): bool {
     this.r = x;
@@ -60,6 +78,32 @@ function fromField(h: shared<Mutex<Holder>>, c: Conn) {
   }
 }
 
+function inCtor(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => {
+    v.w = new Wrap(r);
+  });
+}
+
+function inLiteral(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => {
+    v.list = [r];
+  });
+}
+
+function inBuilt(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => {
+    const p = new Pair();
+    p.a = r;
+    v.p = p;
+  });
+}
+
+function inUnion(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => {
+    v.x = r;
+  });
+}
+
 function main() {
   const h = shared(new Mutex(new Holder()));
   const r = new R();
@@ -68,6 +112,10 @@ function main() {
   throughGeneric(h, r);
   throughClosure(h, r);
   fromField(h, new Conn());
+  inCtor(h, r);
+  inLiteral(h, r);
+  inBuilt(h, r);
+  inUnion(h, r);
 }
 
 main();
