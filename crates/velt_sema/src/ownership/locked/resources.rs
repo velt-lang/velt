@@ -12,8 +12,9 @@
 //!   captured by another closure or in a cell, one declared outside a loop around the `with`)
 //!   would keep its reference outside the lock: an error too.
 //!
-//! An `RwLock`'s callbacks keep the reference capture, as before (lowering takes variables along
-//! for a `Mutex`'s `with` only).
+//! An `RwLock`'s `write` callback takes such a resource along the same way (velt_vir
+//! async_fn/sync.rs `mutex_with`), and nothing else (`super::moves` is a `Mutex`'s only); a `read`
+//! callback cannot store into the value.
 
 use rustc_hash::FxHashSet;
 
@@ -26,7 +27,8 @@ use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, LocalId, PassMode};
 
 /// The variables of `inward` (stored as themselves) callback `c` takes along or that are errors;
-/// `take`: `c` is written at a `Mutex`'s `with`, so it may take variables along. Returns the
+/// `take`: `c` is written at a `Mutex`'s `with` or an `RwLock`'s `write`, so it may take
+/// variables along. Returns the
 /// variables handled here, which `later_uses` then leaves alone when they were errors.
 pub(super) fn into_lock(
     cx: &mut Ctx,
@@ -60,7 +62,8 @@ pub(super) fn into_lock(
             continue;
         }
         if !take || later_use(cx, f, l, at).is_some() {
-            // An `RwLock`'s callback, or a later use, which `later_uses` reports.
+            // A callback passed on rather than written at the call, or a later use, which
+            // `later_uses` reports.
             continue;
         }
         if !movable(cx, f, c, l, at) {

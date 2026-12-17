@@ -399,7 +399,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   variable that cannot be taken along (a binding that borrows a part of another value, a
   variable of an outer function a `with` inside another callback stores), is an error. A
   generic function's `T` is not known to be such a resource there: its store panics at run time
-  for one. An `RwLock`'s callbacks don't take variables along yet.
+  for one. An `RwLock`'s `write` callback takes such a resource along the same way, and nothing
+  else (a `Mutex`'s also takes along other variables it alone uses: `ownership/locked/moves.rs`).
 - A caught panic ends the transfers it unwound out of (std/lang/hooks/transfer.velt), releasing
   what they deferred.
 

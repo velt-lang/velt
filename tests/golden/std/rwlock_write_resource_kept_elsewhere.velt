@@ -1,0 +1,34 @@
+// A resource without `clone()` stored into a locked value by an `RwLock`'s `write` callback is
+// taken along into the lock, which checks it is the last reference, as a `Mutex`'s `with` does
+// (#2613). Here a module variable keeps another reference, so the store stops the program instead
+// of letting other threads change the count of an object this thread still holds.
+class R {
+  n: i64 = 1;
+
+  [Symbol.dispose]() {
+    console.log("dispose", this.n);
+  }
+}
+
+class Holder {
+  r: R | null = null;
+}
+
+let kept: R | null = null;
+
+function keep(m: shared<RwLock<Holder>>) {
+  const r = new R();
+  kept = r;
+  console.log("storing");
+  m.write((v) => {
+    v.r = r;
+  });
+  console.log("stored");
+}
+
+function main() {
+  const m = shared(new RwLock(new Holder()));
+  keep(m);
+}
+
+main();

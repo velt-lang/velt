@@ -353,10 +353,17 @@ impl FnLower<'_, '_> {
         // ownership/locked/moves.rs): its env lives in this frame (it is only called), what it
         // moved in is transferred before the lock is taken, and it is dropped before anything
         // leaves the lock, so every reference those variables held is released under it.
-        // Only a `Mutex`'s: sema takes variables along for `with` alone, and an `RwLock`
-        // callback's own captures keep their identity (velt_sema ownership/locked/moves.rs).
+        // A `Mutex`'s, and an `RwLock`'s `write`, which takes along only the resources it stores
+        // (velt_sema ownership/locked/resources.rs); a `read` callback's captures keep their
+        // identity (velt_sema ownership/locked/moves.rs).
         let moved = match &f.kind {
             hir::ExprKind::Closure(d) if !rw => self.moved_captures(*d),
+            // A `write` callback's captures by value are its numbers and the like, which need
+            // nothing done: only the resources sema took along hold counted objects.
+            hir::ExprKind::Closure(d) if !read => {
+                let all = self.moved_captures(*d);
+                all.into_iter().filter(|&(_, t)| self.cx.holds_counted(t)).collect()
+            }
             _ => vec![],
         };
         if let (false, hir::ExprKind::Closure(d)) = (moved.is_empty(), &f.kind) {
