@@ -359,7 +359,7 @@ impl Ctx<'_> {
     }
 
     /// Does some class extend class `d`?
-    fn has_subclass(&self, d: DefId) -> bool {
+    pub(crate) fn has_subclass(&self, d: DefId) -> bool {
         let is_class = |s: DefId| self.adt(s).is_some_and(|a| a.kind == AdtKind::Class);
         is_class(d)
             && (0..self.info.len() as u32)

@@ -15,6 +15,7 @@ pub const TESTS: &[&str] = &[
     "c_headers",
     "c_constants",
     "c_sources",
+    "c_crates",
     "c_export",
     "c_struct_pointers",
     "c_struct_headers",
@@ -38,6 +39,8 @@ const PATHS: &[&str] = &[
     "crates/vpm/src/c_headers.rs",
     // A package's C `sources`: built with zig (tests/c_sources.rs).
     "crates/vpm/src/native/c_build.rs",
+    // A package's Rust `crate`, built with cargo into the same bundle (tests/c_crates.rs).
+    "crates/vpm/src/native/crate_build.rs",
     // Which package may declare C functions, and from which source (#2379): the fetched-package
     // tests here depend on it.
     "crates/vpm/src/manifest/allow_native.rs",
@@ -174,7 +177,7 @@ mod tests {
             without_zig_tests("all() - binary_id(veltc::golden)"),
             "(all() - binary_id(veltc::golden)) - (binary_id(veltc::c_headers) \
              | binary_id(veltc::c_constants) | binary_id(veltc::c_sources) \
-             | binary_id(veltc::c_export) | binary_id(veltc::c_struct_pointers) \
+             | binary_id(veltc::c_crates) | binary_id(veltc::c_export) | binary_id(veltc::c_struct_pointers) \
              | binary_id(veltc::c_struct_headers) | binary_id(veltc::c_struct_by_value) | binary_id(veltc::c_struct_varargs) | binary_id(veltc::c_struct_export))"
         );
     }

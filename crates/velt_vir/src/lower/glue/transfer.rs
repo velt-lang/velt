@@ -329,6 +329,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.panic_uncopyable(ty);
             return v;
         }
+        // The properties `defineProperty` added to it stay with the original (any_added_props.rs).
+        if self.added_props() && (self.cx.is_class(ty) || self.cx.is_object(ty)) {
+            self.added_copy_refuse(v.clone(), ty);
+        }
         let new = copy(self, v.clone());
         // A frozen object's copy is frozen too (#2623).
         if self.cx.freezable(ty) {

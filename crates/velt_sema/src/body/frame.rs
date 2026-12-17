@@ -214,6 +214,9 @@ pub(crate) struct Frame {
     /// Variables made functions with properties by `Object.assign(f, { … })`, with the call's
     /// span (`expr::callables`).
     pub assign_targets: Vec<(LocalId, Span)>,
+    /// Variables a generic `Object.assign(t, …)` copies into a new object (`deferred_assign`),
+    /// with the call's span: any other use of them in the function is reported.
+    pub assign_copied: Vec<(LocalId, Span)>,
     /// Locals declared with a method read as a value (`const f = o.m`): a call that passes
     /// them another `this` is not supported yet (`call_apply`).
     pub method_values: rustc_hash::FxHashSet<LocalId>,
@@ -413,6 +416,7 @@ impl Frame {
             fn_values: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
+            assign_copied: vec![],
             method_values: Default::default(),
             member_reads: Default::default(),
             member_props: Default::default(),

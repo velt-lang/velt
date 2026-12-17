@@ -1,0 +1,21 @@
+// A method that changes its object's array and runs a closure reading the same object through
+// a capture: the closure shares the object, so the method's receiver is not `noalias` for it.
+class Reg {
+  items: number[] = [];
+
+  addRun(f: () => number): number {
+    this.items.push(this.items.length);
+    const a = f();
+    this.items.push(this.items.length);
+    return a * 10 + f();
+  }
+}
+
+function main() {
+  const r = new Reg();
+  console.log(r.addRun(() => r.items.length));
+  console.log(r.addRun(() => r.items[0] + 1));
+  console.log(r.items.join(","));
+}
+
+main();

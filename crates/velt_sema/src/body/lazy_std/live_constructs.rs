@@ -604,7 +604,8 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
 /// (a program that prints a number must not load it), `Transfer`, std's transfer map, `FnProps`,
 /// std's table of function properties, for a program that writes through `any`, `NativeCallback`,
 /// velt/ffi's callback slots, `CFunction`, a thunk's wait for output, `ErrorMessage`, std's
-/// `errorMessage` for the `any` glue of a program with `get message()` on an error class, and
+/// `errorMessage` for the `any` glue of a program with `get message()` on an error class,
+/// `AddedProps`, std's table of properties added to objects, for a program that adds one, and
 /// `FormatHidden`, the glue's `%o` branches for a program with `%o`. `TextFloat` is its own too,
 /// which `Dynamic` implies: a numeric key read through `any` is a float's text. A program that
 /// converts, formats or prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
@@ -631,7 +632,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::TupleView.bit()
         | Construct::NativeCallback.bit()
         | Construct::CFunction.bit()
-        | Construct::FormatHidden.bit();
+        | Construct::FormatHidden.bit()
+        | Construct::AddedProps.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {

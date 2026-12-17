@@ -1,0 +1,11 @@
+// `Object.assign(t, s) as T & S` in a generic function makes a new object (#379); a caller that
+// goes on with its own object would see Node's added fields, which Velt's object lacks: refused.
+// Node prints `{"a":1,"b":2}` and `true`.
+function put<T extends object, S extends object>(t: T, s: S): T & S {
+  return Object.assign(t, s) as (T & S);
+}
+
+const o = { a: 1 };
+put(o, { b: 2 });
+console.log(JSON.stringify(o));
+console.log("b" in o);

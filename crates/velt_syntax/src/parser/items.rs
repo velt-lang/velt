@@ -69,6 +69,9 @@ impl<'a> Parser<'a> {
         if self.c_async {
             items.push(self.native_call_import());
         }
+        if self.c_complete {
+            items.extend(self.native_complete_imports());
+        }
         for (k, hold) in crate::CALL_HOLDS.iter().enumerate() {
             if self.c_async_holds & (1 << k) != 0 {
                 items.push(self.call_hold_import(hold));

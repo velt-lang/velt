@@ -136,7 +136,7 @@ fn check_in_library(
         );
         return;
     };
-    if lib.sources.is_empty() && lib.system_for(target).is_none() {
+    if !lib.is_built() && lib.system_for(target).is_none() {
         diags.push(
             Diagnostic::error(
                 format!(
@@ -298,15 +298,15 @@ pub fn links(
 }
 
 /// What a build for `target` links for C library `library` (`lib`) of `package`: its `system`
-/// library, or the one built from its `sources` followed by the system libraries that one needs
-/// there (`platforms`' `links`).
+/// library, or the one built from its `sources` or `crate` followed by the system libraries that
+/// one needs there (`platforms`' `links`).
 fn library_links(
     package: &str,
     library: &str,
     lib: &vpm::manifest::CLibraryConfig,
     target: &str,
 ) -> Vec<String> {
-    if lib.sources.is_empty() {
+    if !lib.is_built() {
         return lib
             .system_for(target)
             .map(str::to_string)

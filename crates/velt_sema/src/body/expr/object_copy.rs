@@ -76,6 +76,7 @@ impl FnCx<'_, '_> {
             in_order,
             generic: false,
             record: false,
+            assign: false,
         });
         // A literal that reads no field of its source says what it is a copy of, for a view of it
         // (`crate::object_views`).

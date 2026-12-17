@@ -1,0 +1,1 @@
+object_assign_generic_target_written.velt:16:10: error: a value of type `Factory` converts to `{ ({ label: string }): string; __name: string; Item: Factory }` by copying its fields, and this program assigns field `__name`, which the other object would not see
