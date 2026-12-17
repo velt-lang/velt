@@ -656,20 +656,17 @@ impl FnCx<'_, '_> {
                 }
             }
         };
+        // Strict code: a refused delete (an array's `length`, a string's characters, a property
+        // `Object.defineProperty` made not configurable) throws Node's `TypeError`, whose message
+        // std makes from the value it finds held (`anyDeleteRefused`): the hook answers it, or
+        // `""` when the key is gone.
         let (o, k) = (ty::Any::of(object.clone()), ty::Any::of(k));
         let call = match self.uses_proxy() {
-            true => hooks::any_delete_proxy(o, k),
-            false => hooks::any_delete_member(o, k),
+            true => hooks::any_delete_checked_proxy(o, k),
+            false => hooks::any_delete_checked(o, k),
         };
         let h = call.check(self, span);
-        if self.cx.objects.brands.added.is_empty() {
-            return Some(h);
-        }
-        let what = match key {
-            super::record::RecordKey::Name(p) => format!("'{}'", p.name),
-            _ => "of this value".to_string(),
-        };
-        Some(self.throw_if_false(h, &format!("Cannot delete property {what}"), span))
+        Some(self.throw_message(h, span))
     }
 
     /// `key in obj` where `obj` is an `any`: `Intrinsic::AnyHas` (a proxy runs its `has`

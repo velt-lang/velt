@@ -4,7 +4,7 @@
 // program that loads `Proxy` calls the versions in proxy_ops.velt instead, which ask a proxy's
 // traps (velt_sema `body/expr/proxy.rs`).
 
-import { anyDelete, anyIsPromise } from "velt/lang/intrinsics";
+import { anyDelete, anyIsPromise, anyReflectInfo } from "velt/lang/intrinsics";
 import { arrayIndex } from "./record";
 import { RECORD_SET } from "velt/lang/hooks/keys";
 
@@ -232,26 +232,57 @@ export function anyDeleteMember(o: any, k: any): boolean {
     // A string's characters and `length` are fixed; it has no other own properties.
     const key = typeof k === "string" ? (k as string) : `${k}`;
     const i = arrayIndex(key) as number;
-    if (key === "length" || (i >= 0 && i < (o.length as number))) {
-      panic(`TypeError: Cannot delete property '${key}' of [object String]`);
-    }
-    return true;
+    // Refused: the delete site throws Node's `TypeError` (`anyDeleteRefused`).
+    return !(key === "length" || (i >= 0 && i < (o.length as number)));
   }
   if (typeof o !== "object" && typeof o !== "function") {
     // A number's or a boolean's properties are its prototype's.
     return true;
   }
-  if (!anyDeletePlain(o, k)) {
-    // Strict code: an array's `length` refuses.
-    if (Array.isArray(o)) {
-      panic(`TypeError: Cannot delete property '${String(k)}' of [object Array]`);
-    }
-    // A property `Object.defineProperty` made not configurable, on a function or an object:
-    // the delete site throws Node's `TypeError` (velt_sema `proxy.rs` `dynamic_delete`), where
-    // the program's `catch` takes it.
-    return false;
+  // Refused (strict code): an array's `length`, or a property `Object.defineProperty` made not
+  // configurable, on a function or an object. The delete site throws Node's `TypeError`
+  // (velt_sema `proxy.rs` `dynamic_delete`), where the program's `catch` takes it.
+  return anyDeletePlain(o, k);
+}
+
+/**
+ * `delete o[k]` (strict code) of an `any` `o` that is no proxy: `""` when the key is gone, else
+ * the message of Node's `TypeError`, which the delete site throws (velt_sema `proxy.rs`
+ * `dynamic_delete`), where the program's `catch` takes it.
+ */
+export function anyDeleteChecked(o: any, k: any): string {
+  return anyDeleteMember(o, k) ? "" : anyDeleteRefused(o, k);
+}
+
+/**
+ * The message of Node's `TypeError` for a refused `delete o[k]` of an `any` `o` (strict code),
+ * which the delete site throws: the key, and the value as Node names it (`#<Object>`, `#<P>` for
+ * an instance of class `P`, `[object Array]`, `[object String]`). A function's is its source
+ * text in Node, which Velt doesn't keep: `function`.
+ */
+export function anyDeleteRefused(o: any, k: any): string {
+  const key = typeof k === "string" ? (k as string) : String(k);
+  return `Cannot delete property '${key}' of ${heldName(o)}`;
+}
+
+/** The value `o` holds as Node's messages name it (`anyDeleteRefused`). */
+function heldName(o: any): string {
+  if (typeof o === "string") {
+    return "[object String]";
   }
-  return true;
+  if (Array.isArray(o)) {
+    return "[object Array]";
+  }
+  if (typeof o === "function") {
+    return "function";
+  }
+  const info = anyReflectInfo(o);
+  if (info.startsWith("class|")) {
+    const name = info.split("|")[2];
+    const short = name.split("::").pop();
+    return `#<${short == undefined ? name : short}>`;
+  }
+  return "#<Object>";
 }
 
 /**

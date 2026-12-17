@@ -308,11 +308,12 @@ impl FnCx<'_, '_> {
         Some(())
     }
 
-    /// `h` (a `bool`), after `if (!h) throw new TypeError(msg)`.
-    pub(super) fn throw_if_false(&mut self, h: hir::Expr, msg: &str, span: Span) -> hir::Expr {
+    /// `true`, after `if (m !== "") throw new TypeError(m)` of the message `m` (a `string`) `h`
+    /// answers: a refused `delete` of an `any` (`proxy.rs` `dynamic_delete`).
+    pub(super) fn throw_message(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
         let mut lets = vec![];
-        let name = format!("<checked@{}>", span.lo);
-        let read = self.named_temp(&name, h, &mut lets);
+        let name = format!("<refused@{}>", span.lo);
+        self.named_temp(&name, h, &mut lets);
         let id = synth(
             ast::ExprKind::Ident(ast::Ident {
                 name: name.clone(),
@@ -321,9 +322,10 @@ impl FnCx<'_, '_> {
             span,
         );
         let cond = synth(
-            ast::ExprKind::Unary {
-                op: ast::UnaryOp::Not,
-                expr: Box::new(id),
+            ast::ExprKind::Binary {
+                op: ast::BinaryOp::StrictNotEq,
+                lhs: Box::new(id.clone()),
+                rhs: Box::new(synth(ast::ExprKind::Lit(ast::Lit::Str(String::new())), span)),
             },
             span,
         );
@@ -339,10 +341,7 @@ impl FnCx<'_, '_> {
                     },
                     span,
                 },
-                args: vec![synth(
-                    ast::ExprKind::Lit(ast::Lit::Str(msg.to_string())),
-                    span,
-                )],
+                args: vec![id],
             },
             span,
         );
@@ -361,7 +360,8 @@ impl FnCx<'_, '_> {
             span,
         };
         self.stmt(&stmt, &mut lets);
-        self.with_lets(lets, read)
+        let yes = self.bool_lit_at(true, span);
+        self.with_lets(lets, yes)
     }
 
     /// May a value of the program's object type or class `t` have the property `key` added
