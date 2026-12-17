@@ -1,0 +1,37 @@
+// `Object.hasOwn(f, "prototype")` of a value of a function type (lang/has_own_function): Node
+// answers true for a function declaration and false for an arrow function, and the value held
+// doesn't tell them apart, so it is refused, as is a key whose type has "prototype" in it.
+function named(): number {
+  return 1;
+}
+const arrow = (): number => 2;
+console.log(Object.hasOwn(named, "prototype"));
+console.log(Object.prototype.hasOwnProperty.call(arrow, "prototype"));
+interface Tagged {
+  (n: number): number;
+  tag: string;
+}
+const tagged = ((n: number) => n) as Tagged;
+tagged.tag = "t";
+console.log(Object.hasOwn(tagged, "prototype"));
+// A key that may be "prototype": a module `const` and a function's `const` holding it, and a key
+// whose type has it (a union of literals, optional or not, a call's result).
+const key = "prototype";
+console.log(Object.hasOwn(named, key));
+function inner(): boolean {
+  const k = "prototype";
+  return Object.hasOwn(named, k);
+}
+function asked(k: "name" | "prototype"): boolean {
+  return Object.hasOwn(arrow, k);
+}
+function maybe(k: "prototype" | null): boolean {
+  return k !== null && Object.hasOwn(named, k);
+}
+function pick(): "name" | "prototype" {
+  return "name";
+}
+console.log(inner(), asked("name"), maybe(null), Object.hasOwn(named, pick()));
+// A template literal without substitutions, written and in a `const`.
+const quoted = `prototype`;
+console.log(Object.hasOwn(named, `prototype`), Object.hasOwn(arrow, quoted));

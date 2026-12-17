@@ -1,0 +1,1 @@
+panic: Object.hasOwn(f, "prototype") of a function is not supported yet

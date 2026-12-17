@@ -83,7 +83,8 @@ fn add_methods(cx: &Ctx, by: &mut FxHashMap<DefId, Vec<DefId>>, from: usize) {
 /// `toJSON` hook, the clone glue's `clone`, `valueOf` (`any_prim.rs`), the iteration protocol
 /// (`for_iter.rs`, generators), the thenable protocol (`await_value.rs`), `Comparable`'s
 /// `compareTo` (velt_vir `ops.rs`), and velt/math's `BigInt`'s `hashKey` and `compareToInt`
-/// (velt_vir `bigint_eq.rs`: a bigint's hash as a key, its truthiness). The
+/// (velt_vir `bigint_eq.rs`: a bigint's hash as a key, its truthiness), and the prelude `Map`'s
+/// `rehashCopied`, which the clone glue calls on a copy (velt_vir `glue/clone.rs`). The
 /// `toString` hook has a rule of its own ([`note_texts`]).
 const BY_NAME: &[&str] = &[
     "toJSON",
@@ -98,6 +99,7 @@ const BY_NAME: &[&str] = &[
     "compareTo",
     "hashKey",
     "compareToInt",
+    "rehashCopied",
 ];
 
 /// The methods (and constructors) of class or struct `d` that are live with it (module docs).

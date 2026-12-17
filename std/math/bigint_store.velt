@@ -14,16 +14,17 @@
 // bug can panic there (an `ICE:` range check in a limb loop): every panic on user input (division
 // by zero, the size limit, a bad radix) comes after the method has put its magnitudes back.
 //
-// A read (`toString`, `compareTo`) takes the magnitude and puts it back, which stores the same
-// bytes into the slot again: a write to a number that the shared-state model treats as read-only
-// when it is frozen and shared between workers. The bytes are unchanged, so it is harmless on
-// today's targets; reading in place needs a way to borrow the slot's value without taking it.
+// A read (`toString`, `compareTo`, `clone`) takes the magnitude and leaves it (`limbsLeave`):
+// the copy is given up without a drop and nothing is stored back, so a read writes nothing to the
+// number's block, which several workers may read at once (a module constant, #5094; a copy for
+// another thread made by `clone()` on the original, #2447).
 
 import {
   addressLoad,
   addressStore,
   rawAlloc,
   rawFree,
+  slotForget,
   slotSize,
   slotStore,
   slotTake,
@@ -63,6 +64,20 @@ export function limbsTake(h: usize): u64[] {
   return unsafe { slotTake<u64[]>(h + SLOT) };
 }
 
+/**
+ * Gives up `limbs`, the copy of `h`'s magnitude that `limbsTake` made, without dropping it: the
+ * slot still holds the same bytes, and they stay the number's. Every read ends with it: other
+ * threads may read the number at once (a module constant read by tasks on several workers, #5094;
+ * the `clone()` a copy for another thread runs on the original, #2447), and unlike `limbsPut` it
+ * writes nothing into the number's block. No code: `slotForget`.
+ */
+export function limbsLeave(limbs: u64[]) {
+  // SAFETY: the slot of the number the bytes came from keeps owning them.
+  unsafe {
+    slotForget<u64[]>(limbs);
+  }
+}
+
 /** Puts a magnitude into `h`'s empty slot. */
 export function limbsPut(h: usize, limbs: u64[]) {
   // SAFETY: `h` is a live block whose slot is empty (`limbsTake` took the magnitude).
@@ -96,6 +111,6 @@ export function storeReplace(h: usize, negative: bool, limbs: u64[]) {
 export function limbCount(h: usize): usize {
   const limbs = limbsTake(h);
   const n = limbs.length;
-  limbsPut(h, limbs);
+  limbsLeave(limbs);
   return n;
 }

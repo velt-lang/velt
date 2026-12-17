@@ -1,7 +1,8 @@
 # Prebuilt C libraries of packages — CONTRACT
 
-How the C libraries a package builds from `sources` ([c-ffi.md](../design/c-ffi.md) "Where
-libraries come from") are published prebuilt, installed, verified and linked. Implemented by
+How the C libraries a package builds from `sources`, or from a Rust `crate`
+([c-ffi.md](../design/c-ffi.md) "Where libraries come from"), are published prebuilt,
+installed, verified and linked. Implemented by
 `crates/vpm` (`vpm::native`: bundles, checks, `c_build`), the compiler (`crates/veltc/src/native/`)
 and `crates/velt_link` (`NativeLink`).
 
@@ -24,8 +25,12 @@ shared/velt_c_<p>__<lib>.dll       # Windows, with shared/velt_c_<p>__<lib>.dll.
 ```
 
 - `velt native build [--target <triple>]` compiles the package's `sources` with the pinned zig
-  (`vpm::native::c_build`) into `<package>/target/velt-native/<triple>/`; a bundle is reused
-  while the hash of its inputs is unchanged (c-ffi.md).
+  (`vpm::native::c_build`) and its crates with cargo (`vpm::native::crate_build`: `cargo rustc
+  --lib --release --locked --crate-type cdylib,staticlib`, its target directory beside the
+  bundle) into `<package>/target/velt-native/<triple>/`; a bundle is reused while the hash of
+  its inputs is unchanged (c-ffi.md; with a crate, also cargo's and rustc's versions). A crate's
+  shared library records its name in the bundle (soname, install name); on Windows its import
+  library is written again from the DLL's exports for that name (`zig dlltool`).
 - `native.json`'s `c` maps each library name the package's declarations give to its files,
   under exactly the names above (`vpm::native::c_library_files`): on Windows the DLL is copied
   beside the executable, so a bundle can't name another package's. Every file it names must be in
@@ -51,6 +56,10 @@ For the build target (`InstallOptions::target`):
   `tiny 0.1.0` has no prebuilt native library for <triple> (published: <targets>).
   Set VELT_NATIVE_FROM_SOURCE=1 to build its C sources here with the pinned zig, or ask the package author to publish this target.
   ```
+
+  and for a package whose library is a Rust crate, whose build runs the crate's build scripts,
+  `Set VELT_NATIVE_FROM_SOURCE=1 to build its Rust crate here with cargo (running the crate's
+  build scripts), or ask the package author to publish this target.`
 - A **path** package (or the root package) builds its sources into
   `<package>/target/velt-native/<triple>/`; a git or url package only with
   `VELT_NATIVE_FROM_SOURCE=1`.

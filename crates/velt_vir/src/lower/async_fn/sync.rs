@@ -15,9 +15,12 @@
 //!   from the value (velt_sema ownership/locked, which also transfers what the callback
 //!   stores across the lock).
 
+use std::rc::Rc;
+
 use velt_sema::hir::{self, IntTy, Intrinsic, TyId, TyKind};
 
 use crate::atomic::{AtomicCall, Order, Rmw};
+use crate::lower::cleanup::Awaited;
 use crate::lower::hook_calls::{self as hooks, Construct};
 use crate::lower::module_state::Access;
 use crate::lower::operand::proj;
@@ -433,6 +436,40 @@ impl FnLower<'_, '_> {
                 None
             }
         };
+        // A panic in the callback, or in the walk after it, unwinds through this frame with the
+        // lock held: a program that catches it would wait for the lock at its next `with` for
+        // good (#2438). Its cleanup pads unlock, as the end of the `with` does.
+        let unlock_key = self.cx.unwind_pads().then(|| {
+            let key = self.temp(Ty::U8);
+            let (lock, how, took) = (lock.clone(), how.clone(), module_took.clone());
+            let unlock: Awaited = Rc::new(move |lw| {
+                if !rw {
+                    lw.count_held(false);
+                }
+                let mut args = vec![lock.clone()];
+                args.extend(how.clone());
+                lw.rw_call(unlock_fn, args, None);
+                if let Some(took) = &took {
+                    lw.module_lock(Access::WithEnd, vec![Operand::Copy(took.clone())], None);
+                }
+            });
+            self.own_run(key, unlock.clone(), unlock);
+            key
+        });
+        // The environment of a callback that took variables along is released under the lock on
+        // an unwind too: its run is registered inside the unlock's, so a pad runs it first, and it
+        // leaves the scopes, which would drop it after the unlock (#5077's review).
+        let env_key = (unlock_key.is_some() && !moved.is_empty()).then(|| {
+            let p = match &fv {
+                Operand::Copy(p) if self.take_temp(p) => p.clone(),
+                _ => panic!("ICE: a `with` callback that takes variables along is not a temporary"),
+            };
+            let key = self.temp(Ty::U8);
+            let at = p.clone();
+            let drop: Awaited = Rc::new(move |lw| lw.drop_glue(at.clone(), fty));
+            self.own_run(key, drop.clone(), drop);
+            (key, p)
+        });
         let (arg, pt) = match self.cx.ty(vty) {
             Ty::Agg(_) => (self.addr(value.clone()), Ty::Ptr),
             _ if by_ref => (self.addr(value.clone()), Ty::Ptr),
@@ -451,7 +488,10 @@ impl FnLower<'_, '_> {
         let r = self.finish_call(callee, vec![env, arg], ret, None);
         // The callback's environment, holding what it took along, is released under the lock;
         // released after it, it would race the next holder.
-        if !moved.is_empty() {
+        if let Some((key, p)) = env_key {
+            self.take_run(key);
+            self.drop_glue(p, fty);
+        } else if !moved.is_empty() {
             match &fv {
                 Operand::Copy(p) if self.take_temp(p) => self.drop_glue(p.clone(), fty),
                 _ => panic!("ICE: a `with` callback that takes variables along is not a temporary"),
@@ -478,6 +518,9 @@ impl FnLower<'_, '_> {
         // A function value stored into the value while the lock was held may be called by
         // another thread next (glue/many.rs).
         self.many_walk(false, value, vty);
+        if let Some(key) = unlock_key {
+            self.take_run(key);
+        }
         if !rw {
             self.count_held(false);
         }

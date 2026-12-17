@@ -2,7 +2,7 @@
 // (docs/internals/design/c-ffi.md "Where libraries come from"): the published bundle for the target, else
 // a directory they build into when a program links them. Nothing is built here.
 
-import { hasSources, Manifest, normalizedName, Version } from "registry-core";
+import { hasSources, isBuilt, Manifest, normalizedName, Version } from "registry-core";
 import { realpathSync } from "velt/fs";
 import { join } from "velt/path";
 import { fetchNative } from "../cache/fetch";
@@ -39,7 +39,21 @@ function isBuildable(target: string): bool {
   );
 }
 
-/** Whether `manifest` has C sources that can be built for `target`. */
+/** Whether one of the libraries `manifest` builds is a Rust crate. */
+function hasCrate(manifest: Manifest): bool {
+  const native = manifest.native;
+  if (native == null) {
+    return false;
+  }
+  for (const [_, library] of native.libraries) {
+    if (library.crate != null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether `manifest` has C sources or a Rust crate that can be built for `target`. */
 function builds(manifest: Manifest, target: string): bool {
   const native = manifest.native;
   return native != null && hasSources(native) && isBuildable(target);
@@ -69,26 +83,41 @@ function remoteLibrary(
   work: string,
   target: string,
 ): NativeLibrary | null throws VpmError {
-  if (!builds(manifestAt(dir), target)) {
+  const manifest = manifestAt(dir);
+  if (!builds(manifest, target)) {
     return null;
   }
   if (!fromSourceAllowed()) {
+    // Compiling C runs none of the package's code; building a Rust crate runs its build scripts.
+    const what =
+      hasCrate(manifest)
+        ? `a Rust crate, which it builds here with ${CARGO_BUILD}`
+        : "C sources, which it builds here with the pinned zig";
     throw new VpmError(
-      `\`${name}\` from ${from} has C sources, which it builds here with the pinned zig: set ${FROM_SOURCE_VAR}=1 to allow it`,
+      `\`${name}\` from ${from} has ${what}: set ${FROM_SOURCE_VAR}=1 to allow it`,
     );
   }
   return { prebuilt: null, fromSource: join(work, target) };
 }
 
-/** The message for `name` `version` without a library for `target`. */
+/** How a crate is built from source: what the user agrees to. */
+const CARGO_BUILD = "cargo (running the crate's build scripts)";
+
+/**
+ * The message for `name` `version` without a library for `target` (`crate`: it builds a Rust
+ * crate, whose build runs the crate's build scripts).
+ */
 function missingTarget(
   name: string,
   version: string,
   target: string,
   published: Map<string, string>,
+  crate: bool,
 ): string {
   const list = published.size == 0 ? "none" : [...published.keys()].join(", ");
-  return `\`${name} ${version}\` has no prebuilt native library for ${target} (published: ${list}).\nSet ${FROM_SOURCE_VAR}=1 to build its C sources here with the pinned zig, or ask the package author to publish this target.`;
+  const build =
+    crate ? `its Rust crate here with ${CARGO_BUILD}` : "its C sources here with the pinned zig";
+  return `\`${name} ${version}\` has no prebuilt native library for ${target} (published: ${list}).\nSet ${FROM_SOURCE_VAR}=1 to build ${build}, or ask the package author to publish this target.`;
 }
 
 /**
@@ -117,7 +146,9 @@ async function registryLibrary(
   const checksum = published.get(target);
   if (checksum == null) {
     if (!fromSourceAllowed()) {
-      throw new VpmError(missingTarget(name, version.toString(), target, published));
+      throw new VpmError(
+        missingTarget(name, version.toString(), target, published, hasCrate(manifest)),
+      );
     }
     const root = loc.cachedNativeRoot(name, version);
     return { prebuilt: null, fromSource: join(root, `${target}-source`) };
