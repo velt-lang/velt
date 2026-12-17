@@ -255,6 +255,13 @@ impl FnCx<'_, '_> {
         recv.ty = self.cx.ty.mutable_twin(recv.ty);
         let Some(r) = self.resolve_method(recv.ty, &prop.name) else {
             // A method of an interface every member of a union extends.
+            // `xs.slice(1)` on a `number[] | string[]` (#5142).
+            let recv = match self.array_union_view(recv, span) {
+                Ok(recv) => {
+                    return self.method_call_at(recv, prop, type_args, args, exp, span, getter)
+                }
+                Err(recv) => recv,
+            };
             let recv = match self.cx.union_def(recv.ty).is_some() {
                 true => match self.union_iface_receiver(recv, &prop.name) {
                     Ok(recv) => {

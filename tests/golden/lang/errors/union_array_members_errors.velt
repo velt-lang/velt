@@ -1,0 +1,7 @@
+// A union of arrays reads as a read-only array: a method that changes it is refused (tsc:
+// TS2345, its parameter's element type is `never`).
+function add(xs: number[] | string[]): number {
+  xs.push(1);
+  return xs.length;
+}
+console.log(add([1]));
