@@ -1,0 +1,1 @@
+panic: a `Box` with properties `Object.defineProperty` added cannot be copied to another thread (`spawn`, a channel, `shared(...)` or a `Mutex`'s value): the copy would not have them; define the properties on the task that uses the object

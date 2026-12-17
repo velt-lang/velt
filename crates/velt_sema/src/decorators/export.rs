@@ -21,6 +21,10 @@ use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, CTy, ConstTree, DecoratorTarget, DefId, TyKind};
 
+/// velt.h's functions (std/ffi/include/velt.h, #2187 step 6), which std defines under those
+/// reserved names (std/ffi/velt_h.velt): native code completes a `Completion<R>` with them.
+const VELT_H_EXPORTS: &[&str] = &["velt_complete", "velt_fail", "velt_cancelled", "velt_alloc"];
+
 /// The module exports a JS host's glue (crates/veltc/js/velt_web.mjs) calls, which std
 /// defines under the glue's names, reserved names otherwise: the turns and the conversions of host
 /// functions' values (velt_vir `lower/c_export.rs` builds them, velt_link exports them).
@@ -224,8 +228,9 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     };
     // The functions a JS host's glue calls are std's, under the glue's names: the turns
     // (std/lang/hooks/sched_host.velt) and the conversions of host functions' values
-    // (std/host/rt.velt).
-    let host_turn = JS_HOST_EXPORTS.contains(&name.as_str())
+    // (std/host/rt.velt); so are velt.h's (std/ffi/velt_h.velt).
+    let host_turn = (JS_HOST_EXPORTS.contains(&name.as_str())
+        || VELT_H_EXPORTS.contains(&name.as_str()))
         && match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| m.is_std),
             _ => false,

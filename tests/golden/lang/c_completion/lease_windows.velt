@@ -1,0 +1,41 @@
+// requires: windows
+// check: no leaks
+// A lease argument of a non-blocking async C function (#2187 step 6): it is held for the call as a
+// pool's call holds it, so the buffer stays lent while C may write it, and it is given back once C
+// completed the call, before the caller goes on (a view of a lent buffer would stop the program).
+// `qsort_s` sorts the buffer's elements in place and completes its call inside its comparison
+// (_native.velt plays velt.h's side).
+import { CFunction, Completion, Lease, PinnedBuffer, Ptr } from "velt/ffi";
+import * as native from "./_native";
+
+type Compare = (ctx: Ptr<void> | null, a: Ptr<void>, b: Ptr<void>) => i32;
+
+declare c("c") async function qsort_s(
+  base: Lease<i32>,
+  n: usize,
+  size: usize,
+  compare: CFunction<Compare>,
+  done: Completion<i32>,
+): void;
+
+/** Two elements: one comparison, which completes the call. */
+function ascending(ctx: Ptr<void> | null, a: Ptr<void>, b: Ptr<void>): i32 {
+  // SAFETY: `qsort_s` passes two elements of the buffer, each an `i32`.
+  const x = unsafe { Ptr.read<i32>(Ptr.cast<i32, void>(a), 0) };
+  // SAFETY: as above.
+  const y = unsafe { Ptr.read<i32>(Ptr.cast<i32, void>(b), 0) };
+  native.completeI32(native.doneOf(ctx), 1);
+  return x - y;
+}
+
+async function main() {
+  const buf = new PinnedBuffer<i32>(2);
+  buf.view[0] = 5;
+  buf.view[1] = 3;
+  // SAFETY: `qsort_s` sorts the buffer's 2 elements of 4 bytes and completes the call once.
+  console.log("completed:", await unsafe { qsort_s(buf.lend(), 2, 4, ascending) });
+  console.log("sorted:", buf.view.toArray());
+  // SAFETY: as above, the buffer lent again once the first call gave it back.
+  console.log("again:", await unsafe { qsort_s(buf.lend(), 2, 4, ascending) });
+  console.log("still:", buf.view.toArray());
+}

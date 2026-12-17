@@ -20,6 +20,7 @@ mod adapters;
 mod address_thunk;
 mod adt;
 mod any;
+mod any_added_props;
 mod any_args;
 mod any_array_proto;
 mod any_await;

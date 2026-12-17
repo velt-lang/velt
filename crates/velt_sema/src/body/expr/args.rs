@@ -6,7 +6,7 @@
 //! already fixed by the other arguments. Remaining unknown type parameters are taken from the
 //! expected result type. HIR args are in parameter order; omitted args use the defaults.
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::native_handle_args::CCall;
@@ -100,6 +100,7 @@ impl FnCx<'_, '_> {
         // method's) never sees this one's.
         let c_fn = std::mem::take(&mut self.c_args);
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
+        let signature_result = self.signature_result_hint.take();
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
             .map_or_else(Vec::new, |(_, s)| s);
@@ -119,7 +120,9 @@ impl FnCx<'_, '_> {
             .map_or_else(|| self.pack_rest(c, args), |t| Some((t.clone(), 0..0)))
         {
             Some((p, skip)) if !skip.is_empty() => {
-                return self.check_call_skipping(c, skip, slots, &p, exp, span)
+                // The call checked there is still the signature's call of its implementation.
+                self.signature_result_hint = signature_result;
+                return self.check_call_skipping(c, skip, slots, &p, exp, span);
             }
             Some((p, _)) => {
                 packed = p;
@@ -209,7 +212,7 @@ impl FnCx<'_, '_> {
             || (reported
                 && slots.iter().any(Option::is_none)
                 && checked.iter().any(|h| self.cx.ty.has_error(h.ty)));
-        self.default_slots(c, &mut slots);
+        self.default_slots(c, &mut slots, signature_result.filter(|_| !quiet));
         // An explicit type argument is where its slot's bound is checked; then the arguments.
         let typed = explicit.iter().filter_map(|&(k, s)| {
             let t = slots.get(k).copied().flatten()?;
@@ -718,29 +721,6 @@ impl FnCx<'_, '_> {
                 slots[s] = Some(*t);
             }
         }
-    }
-
-    /// One error naming every type parameter of `c` that no argument or expected type fixed.
-    pub(super) fn report_uninferred(&mut self, c: &Callable, slots: &[Option<TyId>], span: Span) {
-        let names: Vec<String> = (0..slots.len())
-            .filter(|k| slots[*k].is_none())
-            .map(|k| {
-                let n = c.slot_names.get(k).cloned();
-                format!("`{}`", n.unwrap_or_else(|| format!("T{k}")))
-            })
-            .collect();
-        let list = match names.as_slice() {
-            [] => return,
-            [one] => format!("type parameter {one}"),
-            [init @ .., last] => format!("type parameters {} and {last}", init.join(", ")),
-        };
-        let mut d = Diagnostic::error(format!("cannot infer {list} of {}", c.what), span);
-        // Why a tuple didn't match a tuple type with a spread (`crate::tuple_rest`).
-        if let Some(why) = self.cx.type_level.tuple_rest_miss.take() {
-            d = d.with_note(why);
-        }
-        self.cx
-            .error(d.with_note(super::uninferred::uninferred_note(c)));
     }
 
     /// An arrow function passed directly as an argument: non-escaping, unless the parameter

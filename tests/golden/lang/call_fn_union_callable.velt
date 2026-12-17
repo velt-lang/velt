@@ -1,0 +1,26 @@
+// A call through a union of a function type and a function with properties (`(() => number) |
+// Ref`, #379): the member that is a function with properties is called through its function, as
+// a call of it alone is; the arguments are evaluated once.
+interface Ref {
+  (n: number): number;
+  __key: string;
+}
+
+function call(f: ((n: number) => number) | Ref, n: number): string {
+  return String(f(n));
+}
+
+function callTwice(fs: (((n: number) => number) | Ref)[]): number[] {
+  let i = 0;
+  return fs.map((f) => f(i++) + f(i++));
+}
+
+function main() {
+  const r = ((n: number) => n * 10) as Ref;
+  r.__key = "tens";
+  const plain = (n: number) => n + 1;
+  console.log(call(r, 2), call(plain, 2), r.__key);
+  console.log(callTwice([r, plain, r]).join(","));
+}
+
+main();

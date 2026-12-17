@@ -1,0 +1,1 @@
+panic: an object with properties `Object.defineProperty` added cannot be copied to another thread

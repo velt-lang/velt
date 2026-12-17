@@ -137,6 +137,12 @@ impl FnCx<'_, '_> {
         if name == "getPrototypeOf" && self.first_arg_dynamic(args) {
             return Some(self.get_prototype_of(args, span));
         }
+        // A property added to a value held as `object` or `any` (added_props.rs).
+        if name == "defineProperty" {
+            if let Some(h) = self.any_define_property(args, span) {
+                return Some(h);
+            }
+        }
         if let Some(h) = self.reject_dynamic_args(&format!("Object.{name}"), args, span) {
             return Some(h);
         }

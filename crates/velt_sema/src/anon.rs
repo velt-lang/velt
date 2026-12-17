@@ -696,16 +696,17 @@ impl Ctx<'_> {
 }
 
 /// `hir::Program::anon_shapes`: every concrete anonymous def lowering sees, by its (erased)
-/// fields. Defs replaced by a twin before lowering (`crate::readonly`, also the defs of shapes
-/// with error-set variables, `throws::vars`) are left out: lowering
-/// never sees them, and a shape must not resolve to one of them.
+/// fields. Defs replaced by a twin before lowering (`crate::readonly`, also `Ctx::array_twins`'
+/// and the defs of shapes with error-set variables, `throws::vars`) are left out: lowering
+/// never sees them, and a shape must not resolve to one of them (#5040).
 pub(crate) fn concrete_shapes(cx: &Ctx) -> FxHashMap<Vec<(String, TyId, bool, bool)>, DefId> {
     let mut out = FxHashMap::default();
     for (i, d) in cx.defs.iter().enumerate() {
         let id = DefId(i as u32);
         if let Some(crate::hir::Def::Adt(a)) = d {
-            let replaced =
-                cx.readonly_twins.contains_key(&id) || cx.fn_sites.solved_anons.contains(&id);
+            let replaced = cx.readonly_twins.contains_key(&id)
+                || cx.array_twins.contains_key(&id)
+                || cx.fn_sites.solved_anons.contains(&id);
             if a.kind == AdtKind::Anon && a.generics == 0 && !replaced {
                 let key = a
                     .fields

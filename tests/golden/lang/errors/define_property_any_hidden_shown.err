@@ -1,0 +1,5 @@
+define_property_any_hidden_shown.velt:24:37: error: `Object.defineProperty` of an enumerable property on an `object` or `any` value is not supported yet
+define_property_any_hidden_shown.velt:26:28: error: `Object.defineProperty` of an `object` or `any` value with a key known only at run time is not supported yet: write the key as a string literal
+define_property_any_hidden_shown.velt:17:13: error: this program lists the keys of a `{ y: f64; dispose: () => void }`, whose field `dispose` may stand for a property `Object.defineProperty` makes non-enumerable, which Node leaves out: not supported yet
+define_property_any_hidden_shown.velt:18:19: error: this program spreads a `{ y: f64; dispose: () => void }`, whose field `dispose` may stand for a property `Object.defineProperty` makes non-enumerable, which Node leaves out: not supported yet
+define_property_any_hidden_shown.velt:21:13: error: this program lists the keys of a `{ x: f64; dispose: () => void }`, whose field `dispose` may stand for a property `Object.defineProperty` makes non-enumerable, which Node leaves out: not supported yet
