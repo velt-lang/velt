@@ -131,16 +131,27 @@ impl FnCx<'_, '_> {
             return false;
         };
         let (f, a) = (self.cx.display(found.ty), self.cx.display(core));
+        let misfit = format!(
+            "an element `{f}` may hold, of its fixed elements or of its spread's constraint, doesn't fit `{}`",
+            self.cx.display(u)
+        );
         let d = match self.cx.ty.is_readonly_array(core) {
             true => Diagnostic::error("mismatched types", found.span)
                 .with_note(format!("expected {}, found {f}", self.cx.display(expected)))
-                .with_note(format!("an element `{f}` may hold, of its fixed elements or of its spread's constraint, doesn't fit `{}`", self.cx.display(u))),
-            false => Diagnostic::error(
-                format!("cannot use `{f}`, a tuple with a spread of a type parameter, as the mutable array `{a}`"),
-                found.span,
-            )
-            .with_note("the array would be the same value as each instantiation's tuple, as in JavaScript, and a tuple's length is fixed: a `push` or `pop` through the array could not change it")
-            .with_note(format!("take a `readonly {a}`, which it converts to")),
+                .with_note(misfit),
+            false => {
+                // Suggest the read-only array only where the tuple converts to it.
+                let alt = match self.tuple_rest_fits(found.ty, u) {
+                    true => format!("take a `readonly {a}`, which it converts to"),
+                    false => format!("{misfit}, so a `readonly {a}` is refused too"),
+                };
+                Diagnostic::error(
+                    format!("cannot use `{f}`, a tuple with a spread of a type parameter, as the mutable array `{a}`"),
+                    found.span,
+                )
+                .with_note("the array would be the same value as each instantiation's tuple, as in JavaScript, and a tuple's length is fixed: a `push` or `pop` through the array could not change it")
+                .with_note(alt)
+            }
         };
         self.cx.error(d);
         true
