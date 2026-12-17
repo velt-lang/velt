@@ -5,10 +5,19 @@
 // and builds each before its members; a caught panic gives back the memo and the objects it left
 // unbuilt, and each level drops what it held (the value it took, the members converted so far, and
 // a number's conversion the value it refused), so a program that catches it, as a server's
-// handler does, keeps nothing of it.
+// handler does, keeps nothing of it. So does one to a class nothing converts the value to.
 import { catchPanic } from "velt/task";
 
 type N = { v: number; next: N | null };
+
+class C {
+  v: number = 1;
+}
+
+function toClass(x: any): number {
+  const c: C = x;
+  return c.v;
+}
 
 function convert(x: any): number {
   const t: N = x;
@@ -38,6 +47,15 @@ async function main(): Promise<void> {
     await catchPanic(async () => convert(deep));
   } catch (e) {
     console.log("caught");
+  }
+  // Nothing converts these to a class: the value the conversion took goes before the TypeError.
+  const refused: any[] = [{ v: 1 }, "str", 5, [1, 2]];
+  for (const r of refused) {
+    try {
+      await catchPanic(async () => toClass(r));
+    } catch (e) {
+      console.log("caught class");
+    }
   }
   const good: any = { v: 4, next: null };
   console.log(convert(good));

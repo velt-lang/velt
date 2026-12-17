@@ -211,6 +211,7 @@ impl FnLower<'_, '_> {
             if self.cx.boxing.proxies_anywhere {
                 self.union_object_view(p, desc.clone(), ty, n, out, done);
             }
+            self.drop_refused(p, from);
             self.any_type_error(desc, ty);
             return;
         }
@@ -255,7 +256,19 @@ impl FnLower<'_, '_> {
         }
         // A number of another numeric type (any_number.rs).
         if !self.any_number_convert(p, ty, desc.clone(), out, done) {
+            self.drop_refused(p, from);
             self.any_type_error(desc, ty);
+        }
+    }
+
+    /// In a conversion's glue, where nothing converts the `any` at `p` (of type `from`, which the
+    /// glue took): dropped before the `TypeError`, so a program that catches it keeps nothing of
+    /// it (#5086's review: a class target). The message reads only the descriptor, a table that
+    /// lives as long as the program. Written out at a site, the value stays its caller's, whose
+    /// scope may drop it on the panic's way out.
+    fn drop_refused(&mut self, p: &Place, from: TyId) {
+        if self.any_memo.is_some() {
+            self.drop_glue(p.clone(), from);
         }
     }
 }
