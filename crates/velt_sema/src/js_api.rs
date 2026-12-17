@@ -46,17 +46,19 @@ impl<'m> Ctx<'m> {
     fn js_api_modules(&self) -> &FxHashMap<usize, Option<FxHashSet<String>>> {
         self.js_api_modules.get_or_init(|| {
             let modules = &self.modules;
-            // The std modules by path (the first of a path, as a search in order finds).
+            // The std modules by path (the first of a path, as a search in order finds). A check
+            // by units holds all of std (`SourceModule::extra`), every global included: the
+            // program's own load decides, as in a whole-program check, so the globals it doesn't
+            // name, and the re-exports of modules it doesn't load, count for nothing.
             let mut by_path: FxHashMap<&str, &SourceModule> = FxHashMap::default();
-            for m in modules.iter().filter(|m| m.is_std) {
+            for m in modules.iter().filter(|m| m.is_std && !m.extra) {
                 by_path.entry(m.path.as_str()).or_insert(m);
             }
             // For each module path a global re-exports from: the names it re-exports.
             let mut reexported: FxHashMap<&str, FxHashSet<String>> = FxHashMap::default();
-            for g in modules
-                .iter()
-                .filter(|g| g.is_std && g.path.starts_with(velt_common::std_dir!(prelude_global)))
-            {
+            for g in modules.iter().filter(|g| {
+                g.is_std && !g.extra && g.path.starts_with(velt_common::std_dir!(prelude_global))
+            }) {
                 for item in &g.ast.items {
                     let velt_syntax::ast::ItemKind::Import(imp) = &item.kind else {
                         continue;
