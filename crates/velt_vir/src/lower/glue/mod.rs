@@ -182,6 +182,9 @@ pub(crate) enum Glue {
     /// `(desc)`, never returning: the `TypeError` of a value that is not a number, for
     /// `AnyNumericOrError` (any_number.rs).
     AnyNumberError,
+    /// `(view: ptr) -> u64`: the keys of the object a view of the object type lists, as a word of
+    /// its field indices (spread_word.rs `view_keys_body`). Rare: out of line.
+    ViewKeys,
     /// `(err: ptr)`, never returning: Node's uncaught report of the owned error of type `ty` at
     /// `err`, then the process's end with 1: one copy per error type for the frozen writes
     /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
@@ -286,6 +289,7 @@ impl Glue {
             Glue::AnyNumeric => "anynumeric",
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
+            Glue::ViewKeys => "viewkeys",
             Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyUnbox => "anyunbox",
@@ -357,6 +361,7 @@ impl Glue {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
+            Glue::ViewKeys => (vec![Ptr], U64),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
         }
@@ -442,6 +447,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Exact)
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
+            Glue::ViewKeys => lw.view_keys_body(args[0], ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], args[2], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
@@ -458,6 +464,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Out of line, so the drop glue that calls it inlines as it did without it.
         if matches!(g, Glue::AnyArrayLoop) {
             f.inline = vir::Inline::Never;
+        }
+        // Only a view reaches it: kept out of the spread that tests for one.
+        if matches!(g, Glue::ViewKeys) {
+            f.inline = vir::Inline::Never;
+            f.rare = true;
         }
         f
     }

@@ -297,52 +297,111 @@ impl FnLower<'_, '_> {
         &mut self,
         words: (vir::Local, vir::Local, vir::Local),
         p: Operand,
-        (st, def): (TyId, DefId),
+        (st, _def): (TyId, DefId),
         pairs: &[[u32; 2]],
     ) {
-        let u = self.proxy_untag(p);
+        // Out of line, rare (`Glue::ViewKeys`): the view's keys as `st`'s field indices.
+        let f = self
+            .cx
+            .func(super::Work::Glue(super::glue::Glue::ViewKeys, st));
+        let w = Place::local(self.temp(Ty::U64));
+        self.call(vir::Callee::Func(f), vec![p], Some(w.clone()), false);
+        // `map`: the result's index of each source field (a nibble each, 15 for none).
+        let mut map = u64::MAX;
+        for p in pairs.iter().filter(|p| p[0] < 15 && p[1] < 15) {
+            map &= !(15 << (4 * p[1]));
+            map |= u64::from(p[0]) << (4 * p[1]);
+        }
+        let wv = Operand::Copy(w);
+        let n = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, wv.clone(), cint(15, Ty::U64)),
+        );
+        let k = self.temp(Ty::U64);
+        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+        self.count_loop(k, n, |lw, kv| {
+            let four = cint(4, Ty::U64);
+            let sh = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, kv, four.clone()));
+            let sh = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, sh, four.clone()));
+            let j = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Shr, wv.clone(), sh));
+            let j = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, j, cint(15, Ty::U64)));
+            let jsh = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, j, four));
+            let mapv = cint(map as i128, Ty::U64);
+            let i = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Shr, mapv, jsh));
+            let i = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, i, cint(15, Ty::U64)));
+            let some = lw.rvalue_temp(
+                Ty::Bool,
+                Rvalue::Binary(BinOp::Ne, i.clone(), cint(15, Ty::U64)),
+            );
+            lw.place_key(words, i, Some(some));
+        });
+    }
+
+    /// `Glue::ViewKeys` of the object type `st`: the keys the object a view (the tagged pointer
+    /// `p`) holds lists, in its order (`Proxy[PROXY_KEYS]`, as `Object.keys` reads them), as a
+    /// word of `st`'s field indices: the count in bits 0..4, the `k`-th key's index at bit
+    /// `4 + 4k` (key_order_word.rs). Keys that name no field of `st` are left out.
+    pub(super) fn view_keys_body(&mut self, p: vir::Local, st: TyId) {
+        self.push_scope(super::ScopeKind::Block);
+        let out = self.temp(Ty::U64);
+        self.assign(Place::local(out), Rvalue::Use(cint(0, Ty::U64)));
+        let u = self.proxy_untag(Operand::Copy(Place::local(p)));
         let pty = self.cx.proxy_class_ty();
         let data = self.copy_to_temp(u, Ty::Ptr);
         let key = velt_common::std_key!(proxy_keys);
-        let Some(keys) = self.proxy_invoke_typed(key, data, pty) else {
-            for j in self.static_order(def) {
-                for p in pairs.iter().filter(|p| p[1] == j) {
-                    self.place_key(words, cint(p[0].into(), Ty::U64), None);
-                }
-            }
-            return;
-        };
-        let str_ = self.cx.str_ty();
-        let sa = self.cx.intern(TyKind::Array(str_));
-        // Owned by this branch only: dropped at its end, not with the literal's scope, which the
-        // other branch shares.
-        let svt = self.cx.ty(sa);
-        let kp = Place::local(self.temp(svt));
-        self.move_into(keys, &kp);
-        let arr = self.content(&kp, sa);
-        let len = Operand::Copy(super::operand::proj(&arr, vir::Proj::Field(1)));
         let names: Vec<(u32, String)> = match self.cx.kind(st) {
-            TyKind::Adt(sd, _) => {
-                let fields = &self.cx.adt_def(sd).fields;
-                (pairs.iter())
-                    .filter_map(|p| Some((p[0], fields.get(p[1] as usize)?.name.clone())))
-                    .collect()
-            }
+            TyKind::Adt(sd, _) => (self.cx.adt_def(sd).fields.iter().enumerate())
+                .filter(|(j, _)| *j < 15)
+                .map(|(j, f)| (j as u32, f.name.clone()))
+                .collect(),
             _ => vec![],
         };
-        let k = self.temp(Ty::U64);
-        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
-        self.count_loop(k, len, |lw, kv| {
-            let ep = lw.elem_place(&arr, kv, str_);
-            let ea = lw.addr(ep);
-            for (at, name) in &names {
-                let lit = lw.str_lit(name);
-                let la = lw.operand_addr(lit, Ty::Agg(vir::STR_AGG));
-                let same = lw.str_eq(ea.clone(), la);
-                lw.place_key(words, cint((*at).into(), Ty::U64), Some(same));
-            }
-        });
-        self.drop_glue(kp, sa);
+        if let Some(keys) = self.proxy_invoke_typed(key, data, pty) {
+            let str_ = self.cx.str_ty();
+            let sa = self.cx.intern(TyKind::Array(str_));
+            let svt = self.cx.ty(sa);
+            let kp = Place::local(self.temp(svt));
+            self.move_into(keys, &kp);
+            let arr = self.content(&kp, sa);
+            let len = Operand::Copy(super::operand::proj(&arr, vir::Proj::Field(1)));
+            let k = self.temp(Ty::U64);
+            self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+            self.count_loop(k, len, |lw, kv| {
+                let ep = lw.elem_place(&arr, kv, str_);
+                let ea = lw.addr(ep);
+                for (j, name) in &names {
+                    let lit = lw.str_lit(name);
+                    let la = lw.operand_addr(lit, Ty::Agg(vir::STR_AGG));
+                    let same = lw.str_eq(ea.clone(), la);
+                    let (yes, no) = (lw.new_block(), lw.new_block());
+                    lw.branch(same, yes, no);
+                    lw.switch_to(yes);
+                    // out |= j << (4 + 4 * count); count += 1
+                    let o = Operand::Copy(Place::local(out));
+                    let c = lw.rvalue_temp(
+                        Ty::U64,
+                        Rvalue::Binary(BinOp::BitAnd, o.clone(), cint(15, Ty::U64)),
+                    );
+                    let sh =
+                        lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, c, cint(4, Ty::U64)));
+                    let sh =
+                        lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, sh, cint(4, Ty::U64)));
+                    let jw = lw.rvalue_temp(
+                        Ty::U64,
+                        Rvalue::Binary(BinOp::Shl, cint((*j).into(), Ty::U64), sh),
+                    );
+                    let o = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, o, jw));
+                    let o =
+                        lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, o, cint(1, Ty::U64)));
+                    lw.assign(Place::local(out), Rvalue::Use(o));
+                    lw.goto(no);
+                    lw.switch_to(no);
+                }
+            });
+            self.drop_glue(kp, sa);
+        }
+        self.pop_scope();
+        self.terminate(vir::Terminator::Return(Operand::Copy(Place::local(out))));
     }
 
     fn place_source(
