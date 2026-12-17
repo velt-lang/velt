@@ -19,7 +19,7 @@
 //! `undefined extends T[K]` finds the optional keys; an optional field of a mapped type's result
 //! drops that `undefined` again, and so does `-?`.
 
-use velt_common::{Diagnostic, Span};
+use velt_common::{Diagnostic, Severity, Span};
 use velt_syntax::ast;
 
 use crate::anon::ShapeField;
@@ -109,6 +109,9 @@ pub(crate) struct State {
     pub(crate) spread_into: rustc_hash::FxHashSet<u32>,
     /// Each deferred type with concrete arguments, reduced (`hir::Program::type_ops`).
     pub(crate) reduced: rustc_hash::FxHashMap<TyId, TyId>,
+    /// The errors each reduction in `reduced` reported (`Ctx::reduce_op`), to report again
+    /// where a rollback dropped them.
+    pub(crate) reduce_errors: rustc_hash::FxHashMap<TyId, Vec<Diagnostic>>,
     /// The deferred forms written outside aliases (`TyOp::Inline`).
     pub(crate) inline: inline::Forms,
     /// The alias each deferred alias is known by (`Ctx::canonical_alias`).
@@ -185,11 +188,47 @@ impl Ctx<'_> {
     }
 
     /// Deferred type `t`, whose arguments are now concrete, evaluated (memoized); `Error`, with
-    /// no second report, when an argument is one.
+    /// no second report, when an argument is one. The errors of its reduction are kept with the
+    /// memo: a use that finds it after a trial check dropped them (`recheck::Mark::rollback`, a
+    /// closure group's rounds) reports them again, so a program that checks clean never holds
+    /// an `Error` type that lowering would meet.
     pub(crate) fn reduce_op(&mut self, t: TyId) -> TyId {
         if let Some(&r) = self.type_level.reduced.get(&t) {
+            self.report_reduction_again(t);
             return r;
         }
+        let before = self.diags.len();
+        let r = self.reduce_op_once(t);
+        if self.type_level.reduced.contains_key(&t) {
+            let errors: Vec<Diagnostic> = self.diags[before.min(self.diags.len())..]
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .cloned()
+                .collect();
+            if !errors.is_empty() {
+                self.type_level.reduce_errors.insert(t, errors);
+            }
+        }
+        r
+    }
+
+    /// The errors of memoized reduction `t` that are no longer among the diagnostics (a
+    /// rollback dropped them), reported again.
+    fn report_reduction_again(&mut self, t: TyId) {
+        let Some(errors) = self.type_level.reduce_errors.get(&t) else {
+            return;
+        };
+        let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
+        let gone: Vec<Diagnostic> = errors
+            .iter()
+            .filter(|e| !(self.diags.iter()).any(|d| d.message == e.message && at(d) == at(e)))
+            .cloned()
+            .collect();
+        self.diags.extend(gone);
+    }
+
+    /// [`reduce_op`](Self::reduce_op) of a deferred type not memoized yet.
+    fn reduce_op_once(&mut self, t: TyId) -> TyId {
         let (o, args) = match self.ty.kind(t).clone() {
             TyKind::Op(o, args) if !matches!(o, TyOp::ErrSite(_)) => (o, args),
             _ => return t,
