@@ -518,8 +518,9 @@ pub const C_LIBRARY: &[Field] = &[
         doc: "The directory of a Rust crate under `native/` (`\"native/md\"`), with its \
               `Cargo.toml` and `Cargo.lock`: the library is the crate's `extern \"C\"` functions. \
               `velt native build` builds it with cargo for each target, and those who install the \
-              package get the result prebuilt. A library has one of `sources`, `crate` and \
-              `system`.",
+              package get the result prebuilt. Without `headers`, its declarations are checked \
+              against a header written from the crate. A library has one of `sources`, `crate` \
+              and `system`.",
     },
     Field {
         key: "defines",
