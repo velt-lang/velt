@@ -1,6 +1,7 @@
 // velt/lang/hooks (internal): the names of the threads the executor in Velt starts (#5082), so
 // that `top -H`, `ps -L`, `perf`, `/proc/<pid>/task/*/comm`, debuggers and crash reports tell them
-// apart: `velt-worker-<n>` (worker `n`, spares too), `velt-blocking` (the blocking pool),
+// apart: `velt-worker-<n>` (worker `n`, spares too; from 1000 on the `-` gives way, as the
+// number is never cut: `velt-worker1000`), `velt-blocking` (the blocking pool),
 // `velt-native` (the native call pool), `velt-monitor` (the stall monitor), `velt-relay` (a
 // foreign loop's relay) and `velt-sched-dbg` (`VELT_SCHED_DEBUG`'s). The main thread keeps the
 // program's name. Each thread names itself first thing (`#thread-name`: macOS names only the
@@ -42,18 +43,23 @@ function named(name: string, n: usize, numbered: bool): void {
 export function write(a: usize, name: string, n: usize, numbered: bool): usize {
   const unit: usize = os.WIDE ? 2 : 1;
   const len = strByteLen(name);
+  // The number's digits, which are never cut: the name is, so that two numbers never share a
+  // name (`velt-worker-1234` is `velt-worker1234`, not worker 123's name).
+  let d: usize = 1;
+  let digits: usize = 1;
+  while (numbered && n / d >= 10) {
+    d = d * 10;
+    digits++;
+  }
+  const room = !numbered ? MAX : digits < MAX ? MAX - digits : 0;
   let k: usize = 0;
   // Little-endian: each store's low byte (or two) is the unit, the rest zeros the next stores
   // overwrite, the last ones the terminating zero.
-  while (k < len && k < MAX) {
+  while (k < len && k < room) {
     m.st32(a + k * unit, strByteAt(name, k as u64) as u32);
     k++;
   }
   if (numbered) {
-    let d: usize = 1;
-    while (n / d >= 10) {
-      d = d * 10;
-    }
     while (d > 0 && k < MAX) {
       m.st32(a + k * unit, (48 + (n / d) % 10) as u32);
       k++;

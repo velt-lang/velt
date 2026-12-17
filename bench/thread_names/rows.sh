@@ -10,6 +10,8 @@ HEAD_STD=$3
 RUNS=${4:-3}
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)
+# The programs, their build homes and cachegrind's output go when the script ends, however it ends.
+trap 'rm -rf "$WORK"' EXIT
 for side in base head; do
   std=$BASE_STD
   [ "$side" = head ] && std=$HEAD_STD
@@ -25,4 +27,3 @@ for threads in 1 4; do
     done
   done
 done
-echo "work dir: $WORK"

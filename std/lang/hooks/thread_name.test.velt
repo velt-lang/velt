@@ -55,6 +55,19 @@ describe("thread names", () => {
     expect(onThread(unsafe { exportedAddress(longName) })).toBe(1);
   });
 
+  it("cuts the name, never the number: worker 1234 is not worker 123", () => {
+    if (!THREADS) {
+      return;
+    }
+    // SAFETY: as above.
+    expect(onThread(unsafe { exportedAddress(bigNumber) })).toBe(1);
+    // A number of 15 digits or more keeps its first 15, and nothing of the name.
+    const a = mr.zeroed(64);
+    expect(tn.write(a, "velt-worker-", 1234567890123456, true)).toBe(15);
+    expect(mr.ld32(a) & 0xff).toBe(49);
+    mr.release(a, 64);
+  });
+
   it(
     "names each worker's thread velt-worker-<n>; the first thread keeps the program's name",
     async () => {
@@ -114,6 +127,18 @@ function numbered(out: Ptr<u8> | null): Ptr<u8> | null {
 function longName(out: Ptr<u8> | null): Ptr<u8> | null {
   tn.nameThread("velt-blocking-pool-x");
   const ok = tn.currentNameIs("velt-blocking-p");
+  // SAFETY: as above.
+  unsafe {
+    addressAtomicStore<usize>(mr.addr(out), ok ? 1 : 2, "release");
+  }
+  return null;
+}
+
+/** A thread named for worker 1234: 1 at `out` when it reads back `velt-worker1234`, else 2. */
+@cExport("std_test_thread_name_big_number")
+function bigNumber(out: Ptr<u8> | null): Ptr<u8> | null {
+  tn.nameThreadN("velt-worker-", 1234);
+  const ok = tn.currentNameIs("velt-worker1234");
   // SAFETY: as above.
   unsafe {
     addressAtomicStore<usize>(mr.addr(out), ok ? 1 : 2, "release");
