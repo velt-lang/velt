@@ -1,15 +1,24 @@
 // check: no leaks
-// Two promises reject unclaimed in one turn: `first`, then `shared`, which the program holds
-// twice. `first` is reported, which ends the program while the task still lists `shared` (#3272).
-// With the block counters on, that exit gives `shared` back without dropping its result: the
-// hub keeps the result, and the module state's drop at the exit gives up the holders, the last of
-// which drops it once.
+// Two promises reject unclaimed in one turn of `main`: `first`, then `shared`, which `main`
+// holds twice; the block that holds them ends before the turn's checkpoint. `first` is reported,
+// which ends the program while the task still lists `shared` (#3272). With the block counters on,
+// that exit gives `shared` back without dropping its result (its hub keeps it), gives up the
+// hub, whose drop of the node lists the rejection again, and gives that back too: the counts
+// balance, with no note, as nothing else holds `main` while it sleeps.
 async function fails(message: string): Promise<number> {
   await Promise.resolve();
   throw new Error(message);
 }
 
-const first = fails("first");
-const shared = fails("second");
-const copy = shared.clone();
-console.log("end", typeof first, typeof copy);
+async function main(): Promise<void> {
+  {
+    const first = fails("first");
+    const shared = fails("second");
+    const copy = shared.clone();
+    await Promise.resolve();
+    await Promise.resolve();
+    console.log("settled", typeof first, typeof copy);
+  }
+  await sleep(50);
+  console.log("not reached");
+}

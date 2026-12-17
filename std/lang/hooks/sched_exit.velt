@@ -235,7 +235,7 @@ function takeExitNow(e: usize): void {
     return;
   }
   if (counting()) {
-    root(e);
+    root(e, 0);
     mod.dropAtExit();
   }
   exitNoted(c - 1);
@@ -257,10 +257,12 @@ function giveBack(self: usize): void {
     }
     wk.release(k);
   }
-  giveBackRest();
+  giveBackRest(self);
   const g = t.main();
   if (self === g) {
-    root(g);
+    // The reporting node's reference to its task goes with it below when that release is its last.
+    const r = rp.REPORTING.get() as usize;
+    root(g, r !== 0 && m.load(r + nd.N_REFS) === 1 ? m.ld(r + nd.N_TASK) : 0);
   }
   // Last: its reference to its task may be the one that frees the task.
   const n = rp.REPORTING.get() as usize;
@@ -274,13 +276,16 @@ function giveBack(self: usize): void {
 }
 
 /**
- * The entries of a task's list of rejections that a report among them left (`rp.REST`): their
- * results dropped quietly, as for a handled rejection, and the list's references given back. An
- * owner that still holds one finds it delivered and only gives back its own reference.
+ * The entries of a task's list of rejections that a report among them left (`rp.REST`), then
+ * those the current task of worker `self` listed since (a shared promise's hub, given up here,
+ * drops its node, whose rejection is listed again): their results dropped quietly, as for a
+ * handled rejection, and the list's references given back. An owner that still holds one finds
+ * it delivered and only gives back its own reference.
  */
-function giveBackRest(): void {
+function giveBackRest(self: usize): void {
   let n = rp.REST.get() as usize;
   rp.REST.set(0);
+  const k = m.ld(self + t.E_CURRENT);
   const was = rp.QUIET.get();
   rp.QUIET.set(true);
   while (n !== 0) {
@@ -306,12 +311,19 @@ function giveBackRest(): void {
       nd.release(n);
     }
     n = next;
+    if (n === 0 && k !== 0) {
+      n = m.ld(k + t.T_UNHANDLED);
+      m.st(k + t.T_UNHANDLED, 0);
+    }
   }
   rp.QUIET.set(was);
 }
 
-/** Worker 0 (`g`, this thread) gives back the root of `main` when it is this thread's to give. */
-function root(g: usize): void {
+/**
+ * Worker 0 (`g`, this thread) gives back the root of `main` when it is this thread's to give;
+ * `going`: a task whose reference the exit gives back after this (the reporting node's), or 0.
+ */
+function root(g: usize, going: usize): void {
   const k = m.ld(g + t.E_ROOT);
   if (k === 0) {
     return;
@@ -341,7 +353,7 @@ function root(g: usize): void {
     sf.forget(tb, k);
   }
   ended(k);
-  if (m.load(k + t.T_REFS) > 2) {
+  if (m.load(k + t.T_REFS) > (going === k ? 3 : 2)) {
     // A waker of it held elsewhere (the promise `main` awaits, an I/O wait) keeps the task and
     // what its frame holds: no verdict.
     KEPT.store(1, "relaxed");
