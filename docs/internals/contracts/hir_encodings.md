@@ -2069,7 +2069,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   releasing the view object, and deep-copies or transfers as a plain array of the mirror (a transfer
   in place leaves the table first). Sema writes a cast `xs as U[]` of an `S[]` with comparable
   element types (or to a union with one array member `U[]`) as `AnyTo(U[], xs as any)`, upcast to
-  the union.
+  the union. An existing tuple where a read-only array is expected (`body/expr/tuple_to_array.rs`:
+  a place or a call's result, each element converting, and read out of an `any` as its own type: `taken_twice` there has the
+  tests of a union's members) is
+  the same `AnyTo(U[], t as any)`. The
+  tuple types such an `AnyTo` reads from, with the tuple types of their elements, are boxed, so the
+  `any` holds the tuple itself and a later write to the tuple shows through the view. Where a
+  mutable array is expected, a fresh tuple is rebuilt as an array literal and an existing one is
+  an error.
 - Record views (#379, velt_vir `lower/record_view.rs`, std/lang/hooks/any_record.velt;
   additive): the record types with `any` values (after `unknown` is erased) that `AnyTo` targets
   in the program's own code are *view types*. `AnyTo` to one of an `any` holding an object or
