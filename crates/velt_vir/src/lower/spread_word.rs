@@ -85,6 +85,9 @@ impl FnLower<'_, '_> {
                         None => self.source_base((def, local, path), pairs, fields, n),
                     };
                     match base {
+                        Some((bp, st, pairs)) if self.cx.proxiable(st) => {
+                            self.place_source_or_view(words, &bp, (st, def), &pairs)
+                        }
                         Some((bp, st, pairs)) => self.place_source(words, &bp, st, &pairs),
                         // Not found: its keys in its type's order, each as if present.
                         None => {
@@ -146,8 +149,30 @@ impl FnLower<'_, '_> {
         if !whole {
             return None;
         }
+        if !self.cx.proxiable(*st) {
+            let wp = self.order_place(bp, *st)?;
+            return Some(self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp))));
+        }
+        self.cx.order_slot(*st)?;
+        // A source that may be a view (a tagged proxy): a view's keys come from its object
+        // (`place_view_keys`), anything else gives its own word.
+        let out = self.temp(Ty::U64);
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(bp.clone())));
+        let tagged = self.proxy_tagged(p.clone());
+        let (view, own, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(tagged, view, own);
+        self.switch_to(view);
+        let words = self.word_start();
+        self.place_view_keys(words, p, (*st, sd), pairs);
+        let w = self.word_end(words, n);
+        self.assign(Place::local(out), Rvalue::Use(w));
+        self.goto(done);
+        self.switch_to(own);
         let wp = self.order_place(bp, *st)?;
-        Some(self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp))))
+        self.assign(Place::local(out), Rvalue::Use(Operand::Copy(wp)));
+        self.goto(done);
+        self.switch_to(done);
+        Some(Operand::Copy(Place::local(out)))
     }
 
     /// The word of an object of `ty` a spread of values known per instantiation builds
@@ -241,6 +266,85 @@ impl FnLower<'_, '_> {
 
     /// The keys of a source at `bp` of type `st` (`pairs`: index in the result, index in the
     /// source), in the order its object lists them, each only while the source has it.
+    /// `place_source` of a source whose type may be held as a view of an object of another
+    /// layout (a tagged proxy, #4705): its fields and word are not this type's to read in place,
+    /// so a view gives the keys its object has, in that object's order (`Proxy[PROXY_KEYS]`, as
+    /// `Object.keys` reads it), and any other object its own (#5018).
+    fn place_source_or_view(
+        &mut self,
+        words: (vir::Local, vir::Local, vir::Local),
+        bp: &Place,
+        (st, def): (TyId, DefId),
+        pairs: &[[u32; 2]],
+    ) {
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(bp.clone())));
+        let tagged = self.proxy_tagged(p.clone());
+        let (view, own, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(tagged, view, own);
+        self.switch_to(view);
+        self.place_view_keys(words, p, (st, def), pairs);
+        self.goto(done);
+        self.switch_to(own);
+        self.place_source(words, bp, st, pairs);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The keys of the view `p` (a tagged proxy) of a source of type `st` (definition `def`):
+    /// each name its object lists, in its order, placed when it names a field the source gives.
+    /// Without the proxy's keys method, its type's order, each as if present.
+    fn place_view_keys(
+        &mut self,
+        words: (vir::Local, vir::Local, vir::Local),
+        p: Operand,
+        (st, def): (TyId, DefId),
+        pairs: &[[u32; 2]],
+    ) {
+        let u = self.proxy_untag(p);
+        let pty = self.cx.proxy_class_ty();
+        let data = self.copy_to_temp(u, Ty::Ptr);
+        let key = velt_common::std_key!(proxy_keys);
+        let Some(keys) = self.proxy_invoke_typed(key, data, pty) else {
+            for j in self.static_order(def) {
+                for p in pairs.iter().filter(|p| p[1] == j) {
+                    self.place_key(words, cint(p[0].into(), Ty::U64), None);
+                }
+            }
+            return;
+        };
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        // Owned by this branch only: dropped at its end, not with the literal's scope, which the
+        // other branch shares.
+        let svt = self.cx.ty(sa);
+        let kp = Place::local(self.temp(svt));
+        self.move_into(keys, &kp);
+        let arr = self.content(&kp, sa);
+        let len = Operand::Copy(super::operand::proj(&arr, vir::Proj::Field(1)));
+        let names: Vec<(u32, String)> = match self.cx.kind(st) {
+            TyKind::Adt(sd, _) => {
+                let fields = &self.cx.adt_def(sd).fields;
+                (pairs.iter())
+                    .filter_map(|p| Some((p[0], fields.get(p[1] as usize)?.name.clone())))
+                    .collect()
+            }
+            _ => vec![],
+        };
+        let k = self.temp(Ty::U64);
+        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+        self.count_loop(k, len, |lw, kv| {
+            let ep = lw.elem_place(&arr, kv, str_);
+            let ea = lw.addr(ep);
+            for (at, name) in &names {
+                let lit = lw.str_lit(name);
+                let la = lw.operand_addr(lit, Ty::Agg(vir::STR_AGG));
+                let same = lw.str_eq(ea.clone(), la);
+                lw.place_key(words, cint((*at).into(), Ty::U64), Some(same));
+            }
+        });
+        self.drop_glue(kp, sa);
+    }
+
     fn place_source(
         &mut self,
         words: (vir::Local, vir::Local, vir::Local),
