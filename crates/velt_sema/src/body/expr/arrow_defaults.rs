@@ -83,7 +83,9 @@ impl FnCx<'_, '_> {
         // tuple with an array rest, which is not supported yet (#943). Only where the result
         // doesn't have it: `never` there would let any use of the result through (`R |
         // undefined` would be `undefined`). An unconstrained one in the result is `unknown`, as
-        // TypeScript infers it; a constrained one stays unknown ("cannot infer").
+        // TypeScript infers it; a constrained one stays unknown ("cannot infer"). Not for an
+        // overload signature calling its implementation: a slot it leaves open is `void` below.
+        let in_signature = self.signature_body().is_some();
         let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
         let mut in_result = vec![];
         crate::types::collect_params(&self.cx.ty, c.ret, &mut in_result);
@@ -92,7 +94,7 @@ impl FnCx<'_, '_> {
             .any
             .map(|d| self.cx.ty.intern(TyKind::Dyn(d.unknown, vec![])));
         for (k, slot) in slots.iter_mut().enumerate() {
-            if slot.is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
+            if in_signature || slot.is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
                 continue;
             }
             let mut inside = false;
