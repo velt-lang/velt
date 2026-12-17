@@ -1,0 +1,125 @@
+// check: no leaks
+// A copy of a `Map` or a `Set` keyed by objects finds its own keys: the copy's keys are copies at
+// other addresses, so the copy hashes them again (velt_vir glue/clone.rs `map_copy_rehash`). Before,
+// a cloned set of objects, a cycle copied through a set, and a set a task was given found none of
+// their own members (#508's review). A set or map moved to another task, sent on a channel, put
+// in a lock or shared keeps its slots, but its keys may be copies too: it is hashed again as well.
+// The Node twin copies with `structuredClone`.
+import { channel } from "velt/sync";
+
+class B {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+class A {
+  tags: Set<A> = new Set<A>();
+}
+
+function found(s: Set<B>): number {
+  let f = 0;
+  for (const x of s) {
+    if (s.has(x)) {
+      f++;
+    }
+  }
+  return f;
+}
+
+async function inTask(s: Set<B>): Promise<number> {
+  return found(s);
+}
+
+async function mapTask(m: Map<B, number | null>): Promise<number> {
+  let f = 0;
+  for (const [k, v] of m) {
+    if (m.has(k) && m.get(k) === v) {
+      f++;
+    }
+  }
+  return f;
+}
+
+class Holder {
+  s: Set<B> = new Set<B>();
+}
+
+async function holderTask(h: Holder): Promise<number> {
+  return found(h.s);
+}
+
+// Moved, not kept: the set keeps its own slots and gets copies of `b1` and `b2`, which this task
+// still holds.
+async function moved(b1: B, b2: B) {
+  console.log("moved set", await spawn(inTask(new Set<B>([b1, b2]))));
+  // Null values and deleted entries: which entries are live is read from the slots.
+  const bs: B[] = [];
+  const m = new Map<B, number | null>();
+  for (let i = 0; i < 40; i++) {
+    const b = new B(i);
+    bs.push(b);
+    m.set(b, i % 3 == 0 ? null : i);
+  }
+  for (let i = 0; i < 40; i += 4) {
+    m.delete(bs[i]);
+  }
+  console.log("moved map", await spawn(mapTask(m)), bs.length);
+  const h = new Holder();
+  h.s.add(b1);
+  h.s.add(b2);
+  console.log("moved field", await spawn(holderTask(h)));
+  const ch = channel<Set<B>>(1);
+  await ch.send(new Set<B>([b1, b2]));
+  console.log("channel", found((await ch.receive())!));
+  const mx = shared(new Mutex<Set<B>>(new Set<B>([b1, b2])));
+  console.log("mutex", mx.with((s) => found(s)));
+  // Read in place out of a `shared` value: its loop binds the elements it holds (velt_vir
+  // frozen.rs `frozen_map_entry`), which its lookups find.
+  console.log("shared", found(shared(new Set<B>([new B(3), new B(4)]))));
+}
+
+async function main() {
+  const b1 = new B(1);
+  const b2 = new B(2);
+  const s = new Set<B>([b1, b2]);
+  const s2 = s.clone();
+  console.log("set", found(s2), s2.size, s2.has(b1));
+
+  const m = new Map<B, number>([
+    [b1, 1],
+    [b2, 2],
+  ]);
+  const m2 = m.clone();
+  let mf = 0;
+  for (const [k, v] of m2) {
+    if (m2.get(k) === v) {
+      mf++;
+    }
+  }
+  console.log("map", mf, m2.size, m2.has(b1));
+
+  // A cycle through a set: the copy's set holds the copy.
+  const a = new A();
+  const other = new A();
+  a.tags.add(a);
+  a.tags.add(other);
+  const c = a.clone();
+  let co: A | null = null;
+  for (const t of c.tags) {
+    if (t !== c) {
+      co = t;
+    }
+  }
+  console.log("cycle", c.tags.has(c), co !== null && c.tags.has(co!), c.tags.has(a), c.tags.size);
+  a.tags.clear();
+  c.tags.clear();
+
+  // A set another task is given while this one keeps it: a copy too.
+  const keep = s;
+  console.log("task", await spawn(inTask(s)), keep.size);
+  await moved(b1, b2);
+}
+
+await main();

@@ -15,8 +15,10 @@
 //!   an interface (whose code cannot be specialized) it is a copy;
 //! - a binding by reference into one, a `for…of` element of one and a borrowed capture of one
 //!   are frozen too (the capture through a `Work::Frozen` instance of the closure), and so are
-//!   a map loop's hidden map and its entries when the body changes neither
-//!   (`frozen_map_entry`);
+//!   a map loop's hidden map and its entries when the body changes neither, also a `Set`'s
+//!   elements and a map read out of the `shared` handle the loop holds (`frozen_map_entry`);
+//!   sema does not consume an array read out of a `shared` (velt_sema loops.rs `consumes`), so
+//!   a loop over one walks it in place;
 //! - a closure literal passed to a frozen instance is called there directly, through its own
 //!   frozen instance ([`KnownFn`]), so a callback reads what it is given in place.
 //!
@@ -370,7 +372,8 @@ impl FnLower<'_, '_> {
     /// `let pat = <map>.[MAP_KEY_AT](cursor)` (or `[MAP_VALUE_AT]`, `[MAP_ENTRY_AT]`) in a loop over a frozen
     /// map (sema for_map.rs; std map.velt "live `for...of`"), whose bindings nothing changes:
     /// bound into the key and value the map stores, frozen, as a loop over an array binds its
-    /// elements, instead of to the copies the methods' frozen instances return. True when done.
+    /// elements, instead of to the copies the methods' frozen instances return; a `Set`'s
+    /// `[MAP_KEY_AT]` binds the key of the map it keeps (`items`). True when done.
     pub(super) fn frozen_map_entry(&mut self, pat: &Pat, init: &hir::Expr) -> bool {
         let K::Call {
             callee: Callee::Def(def, _),
@@ -382,11 +385,22 @@ impl FnLower<'_, '_> {
         let [recv, cursor] = args.as_slice() else {
             return false;
         };
-        let K::Local(hold, _) = recv.kind else {
-            return false;
-        };
-        if !self.frozen.contains(&hold) || !self.map_hold(hold) {
-            return false;
+        // The loop walks a frozen map (its hidden local's, or a frozen variable or param such as
+        // a `const` one it walks in place), or the map read out of the `shared` handle its hidden
+        // local holds at each step (`SharedRead`).
+        match &recv.kind {
+            K::Local(hold, _) if self.frozen.contains(hold) => {}
+            K::Call {
+                callee: Callee::Intrinsic(Intrinsic::SharedRead),
+                args,
+            } => match args.as_slice() {
+                [hir::Expr {
+                    kind: K::Local(hold, _),
+                    ..
+                }] if self.map_hold(*hold) => {}
+                _ => return false,
+            },
+            _ => return false,
         }
         let hir::Def::Fn(f) = self.cx.hir.def(*def) else {
             return false;
@@ -395,8 +409,18 @@ impl FnLower<'_, '_> {
         let read = [key!(map_key_at), key!(map_value_at), key!(map_entry_at)]
             .into_iter()
             .find(|m| f.name.ends_with(&format!("Map.{m}")));
-        let Some(read) = read else {
-            return false;
+        // A `Set` (velt/collections) walks the map it keeps its elements in (`items`), its
+        // element the map's key.
+        let set_read = || {
+            let m = key!(map_key_at);
+            f.name.ends_with(&format!("Set.{m}")).then_some(m)
+        };
+        let (read, through_set) = match read {
+            Some(read) => (read, false),
+            None => match set_read() {
+                Some(read) => (read, true),
+                None => return false,
+            },
         };
         let mut binds = vec![];
         if !simple_bindings(pat, &mut binds) {
@@ -413,6 +437,26 @@ impl FnLower<'_, '_> {
         if binds.iter().any(|b| changed.contains(b)) {
             return false;
         }
+        let span = init.span;
+        let map = match through_set {
+            false => recv.clone(),
+            true => {
+                let sty = self.sub(recv.ty);
+                let Some(items) = self.field_named(sty, "items") else {
+                    return false;
+                };
+                hir::Expr {
+                    kind: K::Field {
+                        base: Box::new(recv.clone()),
+                        index: items,
+                        mode: UseMode::Borrow,
+                    },
+                    ty: self.cx.member_ty(sty, items),
+                    span,
+                }
+            }
+        };
+        let recv = &map;
         let mty = self.sub(recv.ty);
         let (Some(keys), Some(vals)) = (
             self.field_named(mty, "entryKeys"),
@@ -424,7 +468,6 @@ impl FnLower<'_, '_> {
         let Some(at) = self.field_named(cty, "at") else {
             return false;
         };
-        let span = init.span;
         let mk = |kind, ty| hir::Expr { kind, ty, span };
         let usize_ty = self.cx.member_ty(cty, at);
         let at = mk(
