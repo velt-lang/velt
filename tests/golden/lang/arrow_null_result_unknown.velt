@@ -1,0 +1,19 @@
+// An arrow whose body is a bare `null` for a result `{ v: T } | null` fixes no `T`; where the
+// call's result has `T` (`T[]`), `T` is `unknown`, as TypeScript infers it, so the result
+// takes any value.
+function u<T>(f: () => { v: T } | null): T[] {
+  const r = f();
+  return r ? [r.v] : [];
+}
+
+const out = u(() => null);
+out.push(1);
+out.push("two");
+console.log(out.length);
+console.log(u(() => ({ v: 5 })));
+
+function first<T>(f: () => { v: T } | null): number {
+  const r = f();
+  return r ? 1 : 0;
+}
+console.log(first(() => null));

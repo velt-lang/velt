@@ -155,7 +155,8 @@ fn a_latch_with_many_waiters_frees_its_waker_buffer_by_size() {
 /// 400 ms in an expiry between the unlink and the wake, 300 ms in the scan between the count and
 /// the queues (and [`patch_sleep`]'s for a sleep). In each program a task pinned to a third
 /// worker ends during such a pause, which makes worker 0 scan then (a worker going idle wakes
-/// it): a reader and a writer ([`WAKE_SCAN`]), a task taking turns with a connection it follows
+/// it): a reader and a writer ([`WAKE_SCAN`]; in [`SELF_SCAN`] worker 0's own sleep starts the
+/// scan), a task taking turns with a connection it follows
 /// (`join`, [`FOLLOWS`], the program where Windows lost its output), a timed wait that expires
 /// ([`DEADLINE`]) and a sleep ([`SLEEPER`]). The copies without parts of the fix show which
 /// window each covers: each ends the program early where it must ("Some(0) ", nothing printed),
@@ -193,6 +194,7 @@ fn wake_during_scan(broken: bool) {
             "fixed",
             &[
                 ("wake_scan", false),
+                ("self_scan", false),
                 ("follows", false),
                 ("deadline", false),
             ],
@@ -202,9 +204,9 @@ fn wake_during_scan(broken: bool) {
         // The worker counts itself awake: enough on its own.
         ("awake_only", &[("wake_scan", false)]),
         // The count after the wake and read before the queues: enough on its own.
-        ("order_only", &[("wake_scan", false)]),
+        ("order_only", &[("wake_scan", false), ("self_scan", false)]),
         // The order's half with the queues read before the count.
-        ("queues_first", &[("wake_scan", true)]),
+        ("queues_first", &[("self_scan", true)]),
         // An expiry before the worker waits, counted out before its wake.
         ("expire_first", &[("deadline", true)]),
         // A worker woken by its own sleep (its pauses only, `patch_sleep`): awake at once...
@@ -222,6 +224,7 @@ fn wake_during_scan(broken: bool) {
         for &(program, ends_early) in programs.iter().filter(|&&(_, e)| e == broken) {
             let (src, want) = match program {
                 "wake_scan" => (WAKE_SCAN, "Some(0) read x\n"),
+                "self_scan" => (SELF_SCAN, "Some(0) read x\n"),
                 "follows" => (FOLLOWS, "Some(0) a! b!\n"),
                 "sleeper" => (SLEEPER, "Some(0) slept\n"),
                 _ => (DEADLINE, "Some(0) readable false\n"),
@@ -398,6 +401,40 @@ function pause(ms: u64): void {
   while (now() < until) {}
 }
 ";
+
+/// [`WAKE_SCAN`] where worker 0 starts the scan itself: `main` waits for the writer, which ends
+/// right after it wrote, then sleeps 100 ms on worker 0 and parks again with the reader's
+/// delivery in its pauses. A worker going idle no longer wakes worker 0 while a wait is linked
+/// (sched_park.velt `tellsMain`, since #4540), so [`WAKE_SCAN`]'s writer ending in the delivery's
+/// pause starts no scan there any more: with the queues read first ([`patch_std`]'s
+/// `queues_first`) only this program reaches the window.
+const SELF_SCAN: &str = r#"import { connect, listen, TcpListener } from "velt/net";
+
+async function writer(l: TcpListener): Promise<void> {
+  const s = await l.accept();
+  await sleep(20);
+  await s.write("x");
+  s.close();
+}
+
+async function reader(port: i64): Promise<string> {
+  const c = await connect(`127.0.0.1:${port}`);
+  const got = await c.readString();
+  c.close();
+  return got;
+}
+
+async function main() {
+  const l = await listen("127.0.0.1:0");
+  const port = l.port as i64;
+  const w = spawn(writer(l), { worker: 2 });
+  const r = spawn(reader(port), { worker: 1 });
+  await w;
+  await sleep(100);
+  console.log(`read ${await r}`);
+  l.close();
+}
+"#;
 
 /// `main` on worker 0 waits for a reader pinned to worker 1, whose connection lives on that
 /// worker's reactor; the writer, pinned to worker 2, answers it and ends 50 ms later.

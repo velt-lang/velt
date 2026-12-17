@@ -160,7 +160,7 @@ export class BigInt implements Comparable<BigInt> {
     const h = this.#handle;
     const a = limbsTake(h);
     const r = signedNot(signOf(h), a);
-    limbsPut(h, a);
+    limbsLeave(a);
     if (r == null) {
       panic(`RangeError: ${TOO_BIG}`);
     }
@@ -175,7 +175,7 @@ export class BigInt implements Comparable<BigInt> {
     const h = this.#handle;
     const a = limbsTake(h);
     const r = signedPow(a, e);
-    limbsPut(h, a);
+    limbsLeave(a);
     if (r == null) {
       throw tooBig();
     }
@@ -250,7 +250,7 @@ export class BigInt implements Comparable<BigInt> {
     const a = limbsTake(h);
     const b = limbsTake(g);
     natAssign(a, b);
-    limbsPut(g, b);
+    limbsLeave(b);
     limbsPut(h, a);
     signSet(h, signOf(g));
   }
@@ -274,8 +274,8 @@ export class BigInt implements Comparable<BigInt> {
     const a = limbsTake(h);
     const b = limbsTake(g);
     const c = natCmp(a, b);
-    limbsPut(g, b);
-    limbsPut(h, a);
+    limbsLeave(b);
+    limbsLeave(a);
     return negative ? -c : c;
   }
 
@@ -284,7 +284,7 @@ export class BigInt implements Comparable<BigInt> {
     const h = this.#handle;
     const a = limbsTake(h);
     const c = signedCompareInt(signOf(h), a, k);
-    limbsPut(h, a);
+    limbsLeave(a);
     return c;
   }
 
@@ -316,7 +316,7 @@ export class BigInt implements Comparable<BigInt> {
     for (const w of a) {
       x = (x ^ w) * 0x100000001b3;
     }
-    limbsPut(h, a);
+    limbsLeave(a);
     return x;
   }
 
@@ -325,7 +325,7 @@ export class BigInt implements Comparable<BigInt> {
     const h = this.#handle;
     const a = limbsTake(h);
     const x = natToF64(a);
-    limbsPut(h, a);
+    limbsLeave(a);
     return signOf(h) ? -x : x;
   }
 
@@ -334,7 +334,7 @@ export class BigInt implements Comparable<BigInt> {
     const h = this.#handle;
     const a = limbsTake(h);
     const low: u64 = a.length == 0 ? 0 : a[0];
-    limbsPut(h, a);
+    limbsLeave(a);
     return (signOf(h) ? 0 - low : low) as i64;
   }
 
@@ -349,7 +349,7 @@ export class BigInt implements Comparable<BigInt> {
     const h = this.#handle;
     const a = limbsTake(h);
     const digits = natToString(a, r < 2 || r > 36 ? 10 : r as u64);
-    limbsPut(h, a);
+    limbsLeave(a);
     return signOf(h) ? "-" + digits : digits;
   }
 
@@ -399,9 +399,9 @@ export class BigInt implements Comparable<BigInt> {
     } else {
       const b = limbsTake(g);
       ok = signedOp(signOf(h), a, signOf(g), b, false, op, out.#handle);
-      limbsPut(g, b);
+      limbsLeave(b);
     }
-    limbsPut(h, a);
+    limbsLeave(a);
     fits(ok);
     return out;
   }
@@ -415,7 +415,7 @@ export class BigInt implements Comparable<BigInt> {
     if (h != g) {
       const b = limbsTake(g);
       sign = signedAddInto(signOf(h), a, signOf(g) != negate, b);
-      limbsPut(g, b);
+      limbsLeave(b);
     }
     limbsPut(h, a);
     fits(sign != SUM_TOO_BIG);
@@ -438,7 +438,7 @@ export class BigInt implements Comparable<BigInt> {
     const out = new BigInt();
     const a = limbsTake(h);
     const ok = signedShift(signOf(h), a, n, left, out.#handle);
-    limbsPut(h, a);
+    limbsLeave(a);
     fits(ok);
     return out;
   }
@@ -452,7 +452,7 @@ export class BigInt implements Comparable<BigInt> {
     const out = new BigInt();
     const a = limbsTake(h);
     const ok = signedWrap(signOf(h), a, bits as u64, signed, out.#handle);
-    limbsPut(h, a);
+    limbsLeave(a);
     grown(ok);
     return out;
   }
