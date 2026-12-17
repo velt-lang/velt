@@ -58,6 +58,53 @@ fn a_rejected_result_dropped_in_mains_poll_reports_after_it() {
     reports_after_mains_lines("early", EARLY);
 }
 
+/// Two rejections listed at one checkpoint of `main`, a plain one and then a shared one, both
+/// unclaimed and their holders gone: the first's report ends the program with the second still
+/// listed. The exit gives that one back (its hub, and the node the hub's drop lists again), so the
+/// counted runs balance, and as nothing else holds `main` while it sleeps, the counts are a
+/// verdict: no note (#3272). The golden `std/promise_shared_rejection_left` runs the same program;
+/// its leak check takes the note as no verdict, so the note's absence is asserted here.
+#[test]
+fn rejections_left_listed_by_a_report_are_given_back() {
+    if !has_threads() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let counted = [("VELT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
+    let (code, out) = build_and_run_with(dir.path(), "shared_left", SHARED_LEFT, "4", &counted);
+    let blocks = rc_stats::balance(&out);
+    assert!(
+        code == 1
+            && out.starts_with("settled object object
+")
+            && out.contains("Uncaught Error: first")
+            && blocks.is_some_and(|(a, f)| a == f)
+            && !out.contains("no leak verdict"),
+        "exit {code}
+{out}"
+    );
+}
+
+/// The program of [`rejections_left_listed_by_a_report_are_given_back`].
+const SHARED_LEFT: &str = r#"async function fails(message: string): Promise<number> {
+  await Promise.resolve();
+  throw new Error(message);
+}
+
+async function main(): Promise<void> {
+  {
+    const first = fails("first");
+    const shared = fails("second");
+    const copy = shared.clone();
+    await Promise.resolve();
+    await Promise.resolve();
+    console.log("settled", typeof first, typeof copy);
+  }
+  await sleep(50);
+  console.log("not reached");
+}
+"#;
+
 /// The program of [`an_uncaught_error_on_another_worker_waits_for_mains_poll`]: the task waits
 /// for the handle's drop (`GO`), `main` for the throw (`THROWN`), then stays in its poll.
 const LATE: &str = r#"class Failed extends Error {}
