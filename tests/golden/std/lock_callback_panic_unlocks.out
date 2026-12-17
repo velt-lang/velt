@@ -1,0 +1,9 @@
+with caught
+with again 2
+walk caught
+walk again 2
+write caught
+read caught
+rw again 8
+shared read caught
+shared read again 3
