@@ -628,9 +628,7 @@ struct FnLower<'c, 'h> {
     /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
     /// (any_errors.rs).
     any_context: Option<String>,
-    /// The `any` (place and type) a conversion out of it owns while it looks for a way to
-    /// convert it: dropped before a `TypeError` is thrown (any_errors.rs `cast_failed`).
-    cast_drop: Option<(Place, TyId)>,
+    cast_drop: Option<(Place, TyId)>, // The `any` a conversion owns: any_errors.rs `cast_failed`.
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,
     /// The view bit tests and loops lowered, for versioning (view_unswitch.rs).
