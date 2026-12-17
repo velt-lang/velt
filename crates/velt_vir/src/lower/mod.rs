@@ -553,11 +553,11 @@ struct FnLower<'c, 'h> {
     targs: Vec<TyId>,
     /// Building a glue function: its comparisons are counted where it is called (fresh_fns.rs).
     glue: bool,
-    /// Writing the operand of a `ConcatToString`: an object takes its class's `String(x)` entry
-    /// with the hint `"default"` (template.rs `push_formatted`, hooks.rs).
+    /// A `ConcatToString` operand: an object takes its `String(x)` entry, hint `"default"`.
     concat_hint: bool,
-    /// Generating the many-threads check's strict walk (glue/many.rs).
+    /// Generating the many-threads check's strict walk, or its scoped one (glue/many.rs).
     many_strict: bool,
+    many_scoped: bool,
     locals: Vec<LocalDecl>,
     blocks: Vec<(Vec<vir::Stmt>, Option<Terminator>)>,
     /// The locals that hold an `f16`/`bf16` value (its bits), recorded in debug builds of the
