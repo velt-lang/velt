@@ -451,8 +451,8 @@ fn weak_across(
     weak: &mut WeakCrossings,
 ) {
     struct Made(FxHashSet<DefId>);
-    impl VisitMut for Made {
-        fn expr(&mut self, e: &mut Expr) {
+    impl crate::visit_ref::Visit for Made {
+        fn expr(&mut self, e: &Expr) {
             if let E::Closure(n) = e.kind {
                 self.0.insert(n);
             }
@@ -460,8 +460,7 @@ fn weak_across(
     }
     let mut made = Made(FxHashSet::default());
     for (_, f) in bodies {
-        let mut b = f.body.block.clone();
-        visit::block(&mut b, &mut made);
+        crate::visit_ref::block(&f.body.block, &mut made);
     }
     let ret = cx.fn_info(c).ret;
     if !direct {
@@ -596,16 +595,15 @@ fn held_locals(cx: &mut Ctx, e: &Expr, out: &mut Vec<crate::hir::LocalId>) {
 /// What body `f` returns: its `return`s' values and its block's value.
 fn results(f: &FnDef) -> Vec<Expr> {
     struct Results(Vec<Expr>);
-    impl VisitMut for Results {
-        fn stmt(&mut self, s: &mut crate::hir::Stmt) {
+    impl crate::visit_ref::Visit for Results {
+        fn stmt(&mut self, s: &crate::hir::Stmt) {
             if let crate::hir::StmtKind::Return(Some(e)) = &s.kind {
                 self.0.push(e.clone());
             }
         }
     }
-    let mut body = f.body.block.clone();
     let mut found = Results(vec![]);
-    visit::block(&mut body, &mut found);
+    crate::visit_ref::block(&f.body.block, &mut found);
     found.0.extend(f.body.block.value.as_deref().cloned());
     found.0
 }
