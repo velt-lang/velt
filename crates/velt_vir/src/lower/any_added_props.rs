@@ -97,9 +97,9 @@ impl FnLower<'_, '_> {
 
     /// In the `AnyDelete` slot body of an object type, after its members: `delete x.k` of the
     /// property `key` added to the object at `data`. A configurable one is removed (`DEL_TRUE`);
-    /// one that is not stops with Node's `TypeError` (modules and class bodies are strict code).
-    /// On in a new block if it has none.
-    pub(super) fn added_delete(&mut self, data: vir::Local, key: vir::Local, ty: TyId, yes: i128) {
+    /// one that is not answers `DEL_FALSE`, and the delete site throws Node's `TypeError` (strict
+    /// code). On in a new block if it has none.
+    pub(super) fn added_delete(&mut self, data: vir::Local, key: vir::Local, yes: i128) {
         let ((obj, i), absent) = self.added_find(data, key);
         let (o, i) = (ty::USize::arg(obj), ty::I64::arg(i));
         self.push_scope(ScopeKind::Block);
@@ -110,15 +110,10 @@ impl FnLower<'_, '_> {
         let ok = self.rvalue_temp(Ty::Bool, Rvalue::Use(ok));
         let (gone, fixed) = (self.new_block(), self.new_block());
         self.branch(ok, gone, fixed);
+        // Not configurable: the delete answers false, and the program's delete site throws
+        // Node's `TypeError` (velt_sema `proxy.rs`), where its `catch` takes it.
         self.switch_to(fixed);
-        let name = self.object_name(ty);
-        let k = Operand::Copy(Place::local(key));
-        self.panic_with_key(
-            "TypeError: Cannot delete property '",
-            &k,
-            &format!("' of #<{name}>"),
-        );
-        self.terminate(Terminator::Unreachable);
+        self.ret_status(super::any_delete::DEL_FALSE);
         self.switch_to(gone);
         self.ret_status(yes);
         self.switch_to(absent);
