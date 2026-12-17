@@ -1,0 +1,54 @@
+// `Object.isFrozen` of an interface value (#5060): the frozen mark of the object it holds. A
+// literal with methods frozen as its interface value keeps a mark (a write through `any` throws),
+// so `Object.isFrozen` says `true` for it, and `false` for a literal of the interface not frozen
+// and for a class instance, in the same program. `Object.isSealed` agrees, `Object.isExtensible`
+// says the opposite.
+interface Named {
+  label: string;
+  title(): string;
+}
+
+class Plain implements Named {
+  label = "p";
+  title(): string {
+    return "plain";
+  }
+}
+
+const frozen: Named = Object.freeze({
+  label: "a",
+  title(): string {
+    return "t";
+  },
+});
+const open: Named = {
+  label: "m",
+  title(): string {
+    return "u";
+  },
+};
+const plain: Named = new Plain();
+
+function report(name: string, n: Named): void {
+  console.log(name, n.label, Object.isFrozen(n), Object.isSealed(n), Object.isExtensible(n));
+}
+
+function poke(name: string, n: Named): void {
+  const a: any = n;
+  try {
+    a.label = name + "!";
+    console.log("wrote", name);
+  } catch (e) {
+    console.log("threw", name, e instanceof TypeError);
+  }
+}
+
+report("frozen", frozen);
+report("open", open);
+report("plain", plain);
+poke("frozen", frozen);
+poke("open", open);
+poke("plain", plain);
+const all: Named[] = [frozen, open, plain];
+console.log(all.map((n) => Object.isFrozen(n)).join(","));
+console.log(frozen.label, open.label, plain.label, frozen.title());
