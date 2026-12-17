@@ -36,6 +36,7 @@ import {
 } from "velt/math/bigint_signed";
 import {
   limbCount,
+  limbsLeave,
   limbsPut,
   limbsTake,
   signOf,
@@ -352,13 +353,16 @@ export class BigInt implements Comparable<BigInt> {
     return signOf(h) ? "-" + digits : digits;
   }
 
-  /** An independent copy. */
+  /**
+   * An independent copy. It only reads this number: a copy for another thread runs it on the
+   * original, which other threads may copy at the same time (#2447).
+   */
   clone(): BigInt {
     const h = this.#handle;
     const a = limbsTake(h);
     const copy = natUnfilled(0);
     natAssign(copy, a);
-    limbsPut(h, a);
+    limbsLeave(a);
     return BigInt.of(signOf(h), copy);
   }
 
