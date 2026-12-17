@@ -1,0 +1,16 @@
+// `Object.hasOwn` of a function with a key known only at run time (lang/has_own_function): other
+// keys are answered as in Node, and "prototype", which Node answers true for a function
+// declaration and false for an arrow function, stops the program (not supported yet: the value
+// held doesn't tell them apart; lang/errors/has_own_function_prototype refuses a known key).
+function named(a: number): number {
+  return a;
+}
+const arrow = (): number => 2;
+function join(a: string, b: string): string {
+  return a + b;
+}
+for (const k of ["length", "name", "call", "toString", join("na", "me")]) {
+  console.log(k, Object.hasOwn(named, k), Object.prototype.hasOwnProperty.call(arrow, k));
+}
+console.log("asking", join("proto", "type"));
+console.log(Object.hasOwn(named, join("proto", "type")));
