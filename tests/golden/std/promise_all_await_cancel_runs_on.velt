@@ -1,8 +1,7 @@
 // check: also with VELT_THREADS=4
 // requires: unwinding
-// (Without cleanup pads, which Windows' debug builds don't have yet, the frames a caught panic
-// unwinds are not dropped, so `waiting` is never cancelled and its children are not driven again;
-// unwinding.md, #2979.)
+// (Without cleanup pads, not in Windows' debug builds yet (#2979), a caught panic's unwound frames
+// aren't dropped, so `waiting` is never cancelled nor its children driven again; unwinding.md.)
 // A function cancelled (a caught panic drops its state) while a later element of an inline
 // `Promise.all` awaits lets the children started before that element go as it lets its stored
 // promises go: they run on, and a rejection nobody can take any more is reported, as in Node
