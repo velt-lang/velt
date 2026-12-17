@@ -633,7 +633,8 @@ Contract: [native_abi.md](native_abi.md).
   Rust crate's library (the old native ABI, removed in #2563): an error saying to use `declare c`.
 - `native.c.<library>` (c-ffi.md "Where libraries come from"): `system`, `headers`, `unchecked`,
   and `sources` (`.c` files under `native/`) with `defines` (macro → value), or `crate` (the
-  directory under `native/` of a Rust crate with its `Cargo.toml` and `Cargo.lock`); a library
+  directory under `native/` of a Rust crate with its `Cargo.toml` and `Cargo.lock`, checked
+  against a header written from it when it lists no `headers`); a library
   has one of `sources`, `crate` and `system`. A library's own headers are then under `native/`,
   all of which the package ships.
 - Index entries gain `"native_abi": 0` and `"native": { "<triple>": "sha256:…" }` (an ABI above
