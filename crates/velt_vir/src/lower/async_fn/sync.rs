@@ -362,7 +362,9 @@ impl FnLower<'_, '_> {
             // nothing done: only the resources sema took along hold counted objects.
             hir::ExprKind::Closure(d) if !read => {
                 let all = self.moved_captures(*d);
-                all.into_iter().filter(|&(_, t)| self.cx.holds_counted(t)).collect()
+                all.into_iter()
+                    .filter(|&(_, t)| self.cx.holds_counted(t))
+                    .collect()
             }
             _ => vec![],
         };
