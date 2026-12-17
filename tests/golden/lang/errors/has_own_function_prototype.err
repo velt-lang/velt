@@ -1,0 +1,29 @@
+has_own_function_prototype.velt:23:31: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
+
+has_own_function_prototype.velt:26:31: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
+
+has_own_function_prototype.velt:29:45: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
+
+has_own_function_prototype.velt:8:34: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
+
+has_own_function_prototype.velt:9:57: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
+
+has_own_function_prototype.velt:16:35: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
+
+has_own_function_prototype.velt:20:34: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
+
+has_own_function_prototype.velt:34:71: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
+
+has_own_function_prototype.velt:37:34: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
+
+has_own_function_prototype.velt:37:69: error: testing whether a function has its own `prototype` is not supported yet
+  = note: Node answers true for a function declaration and false for an arrow function
