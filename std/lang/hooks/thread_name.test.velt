@@ -1,5 +1,5 @@
-// The names of the threads the executor in Velt starts (thread_name.velt, #5082): each names
-// itself, read back through the OS (`pthread_getname_np` on Linux and macOS,
+// velt/lang/hooks (tests): the names of the threads the executor in Velt starts (thread_name.velt,
+// #5082): each names itself, read back through the OS (`pthread_getname_np` on Linux and macOS,
 // `GetThreadDescription` on Windows; Linux's `/proc/self/task/*/comm` too).
 
 import { describe, expect, it } from "velt/test";
@@ -55,16 +55,19 @@ describe("thread names", () => {
     expect(onThread(unsafe { exportedAddress(longName) })).toBe(1);
   });
 
-  it("names each worker's thread velt-worker-<n>; the first thread keeps the program's name", async () => {
-    if (!THREADS) {
-      return;
-    }
-    expect(await spawn(async () => tn.currentNameIs("velt-worker-0"), { worker: 0 })).toBe(false);
-    for (let i: i64 = 1; i < workerCount(); i++) {
-      const name = `velt-worker-${i}`;
-      expect(await spawn(async () => tn.currentNameIs(name), { worker: i })).toBe(true);
-    }
-  });
+  it(
+    "names each worker's thread velt-worker-<n>; the first thread keeps the program's name",
+    async () => {
+      if (!THREADS) {
+        return;
+      }
+      expect(await spawn(async () => tn.currentNameIs("velt-worker-0"), { worker: 0 })).toBe(false);
+      for (let i: i64 = 1; i < workerCount(); i++) {
+        const name = `velt-worker-${i}`;
+        expect(await spawn(async () => tn.currentNameIs(name), { worker: i })).toBe(true);
+      }
+    },
+  );
 
   it("names the blocking pool's threads velt-blocking", async () => {
     if (!THREADS || !bl.supported()) {
