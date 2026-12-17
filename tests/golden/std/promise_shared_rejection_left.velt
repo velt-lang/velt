@@ -1,0 +1,15 @@
+// check: no leaks
+// Two promises reject unclaimed in one turn: `first`, then `shared`, which the program holds
+// twice. `first` is reported, which ends the program while the task still lists `shared` (#3272).
+// With the block counters on, that exit gives `shared` back without dropping its result: the
+// hub keeps the result, and the module state's drop at the exit gives up the holders, the last of
+// which drops it once.
+async function fails(message: string): Promise<number> {
+  await Promise.resolve();
+  throw new Error(message);
+}
+
+const first = fails("first");
+const shared = fails("second");
+const copy = shared.clone();
+console.log("end", typeof first, typeof copy);

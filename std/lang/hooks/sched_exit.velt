@@ -19,8 +19,9 @@
 //   `REPORTING`): the reference its dropping code held (the unhandled list's, the handle's or the
 //   task's), with its result marked taken, since the glue that reported dropped it;
 // - the rejections the report's task still listed (sched_node_report.velt `report`, which stopped
-//   at the one that reported): each result dropped quietly and the list's reference given back
-//   (`giveBackRest`), as their report would have;
+//   at the one that reported): each result dropped quietly (a shared promise's is its hub's, whose
+//   role the watch held goes instead) and the list's reference given back (`giveBackRest`), as
+//   their report would have;
 // - on worker 0 (whose frame in `schedBlockOn` holds a reference to the root and never resumes),
 //   the root of `main` homed there, when it is being polled on this thread (the error was
 //   reported in its poll) or idle (taken out of the idle state, so a wake no longer queues it):
@@ -63,6 +64,7 @@ import * as wn from "./sched_node_woken";
 import { processEnv } from "./process";
 import { flushBounded, STDERR_NOW, writeStrCold } from "./stdout";
 import * as sf from "./sched_sleep_forget";
+import * as sw from "./sched_share_watch";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
 
@@ -287,6 +289,10 @@ function giveBackRest(): void {
     m.st(at, 0);
     if ((n & jn.KEPT) !== 0) {
       jn.dropKept(n & ~jn.KEPT);
+    } else if ((m.load32(n + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
+      // A shared promise's: its slot holds the hub's copy of the result, not this node's.
+      sw.unwatched(n);
+      nd.release(n);
     } else {
       const fl = m.and32(n + nd.N_FLAGS, ~rp.WATCHED);
       const rdrop = m.ld(n + nd.N_RESULT_DROP);
