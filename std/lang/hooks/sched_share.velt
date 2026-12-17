@@ -56,6 +56,7 @@ import * as dr from "./sched_share_drive";
 import * as dn from "./sched_node_done";
 import * as al from "./sched_share_alias";
 import * as ls from "./sched_share_listed";
+import * as dbg from "./sched_debug";
 import * as lf from "./sched_share_leaf";
 import * as so from "./sched_share_off";
 
@@ -349,6 +350,9 @@ export function holderDrop(f: usize): void {
   unsafe {
     futDrop(m.ld(h + H_ORIG_FWD));
   }
+  // A test holds this thread here, the proxy handed back and `ORIG_GONE` not yet set, while the
+  // promise's task gives the proxy up (sched_share_drop.velt `release`, #4153).
+  dbg.handlePause(dbg.ORIG_DROP);
   if ((m.or32(h + H_FLAGS, ORIG_GONE) & ROLES_GONE) === 0) {
     return;
   }
