@@ -157,8 +157,14 @@ pub(super) fn occurs_plain(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
 
 /// `Some(true)` when type parameter `k` is a member of union `t` (`T | string`, `T | null`)
 /// and occurs nowhere else in it, `Some(false)` when `t` doesn't mention `k`, `None` when it
-/// occurs some other way.
+/// occurs some other way. An array's element union counts as the union (`(T | "a")[]` given
+/// `["a"]`, whose elements the `"a"` member takes, #5053).
 pub(super) fn union_member_only(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> Option<bool> {
+    if let TyKind::Array(e) = *cx.ty.kind(t) {
+        if cx.union_members(e).is_some() {
+            return union_member_only(cx, e, k);
+        }
+    }
     let is_k = |cx: &crate::ctx::Ctx, m: TyId| matches!(cx.ty.kind(m), TyKind::Param(p) if *p == k);
     let core = cx.ty.opt_payload(t).unwrap_or(t);
     let members = match cx.union_members(core) {
