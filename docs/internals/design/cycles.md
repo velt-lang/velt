@@ -501,8 +501,20 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
 ### `clone()` of cyclic graphs
 
 Transfers copy a graph with its sharing and cycles (`crates/velt_vir/src/lower/boxing/transfers.rs`,
-an identity map). `clone()` of a cycle-capable type uses the same identity map, at no cost for
-other types, and maps `weak` fields as transfers do.
+an identity map). `clone()` of a type that may hold a cycle through its data uses the same identity
+map: lowering copies it as a transfer does (`clone_keeping_identity`), so an object reached twice is
+copied once and a cycle stays a cycle. Whether a type may (`Cx::may_cycle`,
+crates/velt_vir/src/lower/transfer.rs) is decided from its type alone, before the cycle-capable set
+exists: its fields, elements, map entries and the fields of every subclass of a class it reaches
+lead back to it (a generic subclass counts as one that may), an interface value leads to each type
+that implements it (a generic implementation counts as one that may), and `any`, `unknown` and
+`object` may hold anything. Function values are not followed, so a small value holding a function
+is cloned without a map, at no cost; a cycle only through a closure's captures is not kept (#5090).
+A copy of a `Map` or `Set` keyed by objects hashes its keys again (glue/clone.rs
+`map_copy_rehash`, std/lang/map/table.velt `mapRehash`), since the copies of its keys are other
+objects; so does one moved to another thread (glue/transfer.rs `obj_transfer_body`), which keeps
+its own slots but may be given copies of its keys. Mapping `weak` fields as transfers do is still to come: a
+`clone()` that reaches one is refused or panics.
 
 ### Runtime cost
 
@@ -536,6 +548,4 @@ panics. `weak T` is Velt syntax; it parses in `.ts` files, and `--ts-compat` rep
   and the leak check on `tests/golden/lang/const_used_by_its_closures.velt`;
 - the rest of `weak T`'s lowering (class fields with class targets are done): variables and
   closure captures, object type and interface members, interface, array and map targets,
-  destructuring, transfers and `clone()`;
-- `clone()` of cyclic graphs, which recurses until the stack overflows on a cycle
-  ([#508](https://github.com/velt-lang/velt/issues/508)).
+  destructuring, transfers and `clone()`.
