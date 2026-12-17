@@ -422,9 +422,10 @@ matches only its own type descriptor, so foreign exceptions pass Rust frames. Wi
   `__C_specific_handler` and a one-entry scope table.
 - **Cleanup pads, LLVM:** funclets ([LLVM](#llvm)), so release builds drop what the frames a
   panic unwinds own, as on Itanium targets. **Cranelift** (debug builds) has no Windows
-  `try_call` and treats the unwind edges as absent: there those frames leak what they own (#2979).
-  std's objects come from LLVM in both modes, so std's own frames have their pads in debug builds
-  too.
+  `try_call`: the driver lowers for it with `LowerOptions::no_cleanup_pads`, so its calls get no
+  unwind edges, and those frames leak what they own (#2979). std's `unwoundFramesDrop()` tells the
+  two apart: it returns `velt_eh_pads()` (`velt_vir::eh::PADS`), a constant lowering answers for
+  the program's code generator.
 - **A function C calls** stops a Velt panic: with LLVM its abort pad is a `cleanuppad` under
   `__C_specific_handler`; with Cranelift its `.xdata` names a language handler (`velt_eh_stop`)
   that ends the process with 101 when the search phase reaches it.
