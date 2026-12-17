@@ -1,0 +1,13 @@
+// `Object.defineProperty` of an `any` value in a program that holds, as a dynamic value, an
+// instance of a class whose method gives a tuple: a call through `any` would give a value std's
+// table of added properties can't key, so the call is refused (#924). A class whose methods'
+// results are plain data is accepted (lang/define_property_function_from_methods).
+class Pairs {
+  first(): [number, number] {
+    return [1, 2];
+  }
+}
+const held: any = new Pairs();
+const box: any = { tag: "box" };
+Object.defineProperty(box, "id", { value: 7 });
+console.log(held.first(), box.id);

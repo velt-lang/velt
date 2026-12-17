@@ -441,15 +441,15 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
         }
         E::Closure(c) => u.sites.push((*c, vec![], e.span)),
         E::Block(b) if added_define.is_some() => {
+            // The call, or the status it answers bound to a temporary (a refusal throws).
             let call = b.stmts.iter().find_map(|s| match &s.kind {
-                S::Expr(Expr {
-                    kind:
-                        E::Call {
-                            callee: Callee::Def(f, _),
-                            args,
-                        },
-                    ..
-                }) if Some(*f) == added_define => Some(args),
+                S::Expr(c) | S::Let { init: Some(c), .. } => match &c.kind {
+                    E::Call {
+                        callee: Callee::Def(f, _),
+                        args,
+                    } if Some(*f) == added_define => Some(args),
+                    _ => None,
+                },
                 _ => None,
             });
             if let (Some(args), Some(S::Let { init: Some(x), .. })) =
