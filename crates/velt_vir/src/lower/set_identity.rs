@@ -16,7 +16,7 @@ impl FnLower<'_, '_> {
     /// error when `ty` is a type parameter's and this instantiation makes it a set.
     pub(super) fn check_set_identity(&mut self, ty: TyId, span: Span) {
         let at = self.sub(ty);
-        if at == ty || !self.holds_set(at, 2) {
+        if at == ty || !self.cx.holds_set(at, 2) {
             return;
         }
         let shown = self.any_target_name(at);
@@ -32,30 +32,54 @@ impl FnLower<'_, '_> {
             self.cx.instance_errors.push(d);
         }
     }
+}
 
+impl super::Cx<'_> {
     /// Does a value of `t` compare as a set when compared by identity: `t` is one, or an option
     /// or a union with one among its payloads or members (`T | null`, `T | string` at a set), as
     /// sema's `holds_set` asks of a written type. `depth`: options and unions looked through.
-    fn holds_set(&mut self, t: TyId, depth: u32) -> bool {
+    ///
+    /// In an instance shared by shape, a placeholder's answer is its representative's
+    /// (`ph_rep`, shape/key.rs). That is every member's answer: a type that holds a set is
+    /// never shared (`shape_key`), so no member of a shape holds one.
+    pub(super) fn holds_set(&mut self, t: TyId, depth: u32) -> bool {
+        let t = self.ph_rep(t);
+        if self.is_ph(t) {
+            return false;
+        }
         if self.is_overload_set(t) {
             return true;
         }
         if depth == 0 {
             return false;
         }
-        if let TyKind::Option(p, _) = self.cx.kind(t) {
+        if let TyKind::Option(p, _) = self.kind(t) {
             return self.holds_set(p, depth - 1);
         }
-        let members = self.union_members(t);
+        let members = self.set_union_members(t);
         members.into_iter().any(|m| self.holds_set(m, depth - 1))
+    }
+
+    /// The members of union `t` at its type arguments (none for another type).
+    fn set_union_members(&mut self, t: TyId) -> Vec<TyId> {
+        if !self.is_union(t) {
+            return vec![];
+        }
+        let TyKind::Adt(d, args) = self.kind(t) else {
+            return vec![];
+        };
+        let payloads: Vec<TyId> = (self.enum_def(d).variants.iter())
+            .flat_map(|v| v.payload.clone())
+            .collect();
+        payloads.into_iter().map(|p| self.subst(p, &args)).collect()
     }
 
     /// Is `t` an overload set's object type: anonymous, with fields `#0`, `#1`, …?
     fn is_overload_set(&self, t: TyId) -> bool {
-        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+        let TyKind::Adt(d, _) = self.kind(t) else {
             return false;
         };
-        let hir::Def::Adt(a) = self.cx.hir.def(d) else {
+        let hir::Def::Adt(a) = self.hir.def(d) else {
             return false;
         };
         a.kind == hir::AdtKind::Anon
