@@ -12,6 +12,21 @@ class Deeper extends Sub {
   w: number = 2;
 }
 
+// A generic subclass whose base names none of its parameters is a `Box<number>` whatever its
+// arguments, and so is a class extending an instantiation of one whose base does.
+class Tagged<U> extends Box<number> {
+  u: U;
+
+  constructor(v: number, u: U) {
+    super(v);
+    this.u = u;
+  }
+}
+
+class Mid<V> extends Box<V> {}
+
+class FromMid extends Mid<number> {}
+
 const a: any = new Sub(1);
 console.log((a as Box<number>).v);
 
@@ -21,6 +36,13 @@ console.log(db.v, db instanceof Deeper);
 
 const plain: any = new Box<number>(4);
 console.log((plain as Box<number>).v);
+
+const t1: any = new Tagged<string>(8, "s");
+const t2: any = new Tagged<boolean>(9, true);
+console.log((t1 as Box<number>).v, (t2 as Box<number>).v);
+
+const fm: any = new FromMid(10);
+console.log((fm as Box<number>).v);
 
 const items: any[] = [new Sub(5), new Box<number>(6), new Deeper(7)];
 let sum = 0;

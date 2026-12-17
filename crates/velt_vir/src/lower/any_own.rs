@@ -2,7 +2,7 @@
 //! (any_try_set.rs): whether an `any` holds a value of the target type as it is, and the move of
 //! that value out of it.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::any::TAG_OBJECT;
 use super::operand::proj;
@@ -74,43 +74,55 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The classes without type arguments that extend the generic class instantiation `ty`
-    /// (`class Sub extends Box<number>` for `Box<number>`), directly or through other classes:
-    /// an instance of one, or of a subclass of one, is a `ty` (#5072). Its table is its own, so
-    /// the comparison with `ty`'s misses it; its class test finds it.
-    fn generic_base_subclasses(&mut self, ty: TyId) -> Vec<velt_sema::hir::DefId> {
+    /// The classes that extend the generic class instantiation `ty` (`class Sub extends
+    /// Box<number>` for `Box<number>`, also `class G<U> extends Box<number>`), directly or through
+    /// other classes, whatever their own type arguments: an instance of one, or of a subclass of
+    /// one, is a `ty` (#5072). Its table is its own, so the comparison with `ty`'s misses it; its
+    /// class test finds it.
+    fn generic_base_subclasses(&mut self, ty: TyId) -> Vec<DefId> {
         let TyKind::Adt(_, args) = self.cx.kind(ty) else {
             return vec![];
         };
         if args.is_empty() || !self.cx.is_class(ty) {
             return vec![];
         }
-        let mut out = vec![];
+        // Each class at its own parameters whose base chain reaches `ty`: a base that names none
+        // of them is the same for every instantiation (`class G<U> extends Box<number>`), which
+        // the class test then takes whatever its arguments. With its chain's classes before `ty`.
+        let mut found: Vec<(DefId, Vec<DefId>)> = vec![];
         for i in 0..self.cx.hir.defs.len() {
-            let d = velt_sema::hir::DefId(i as u32);
-            let velt_sema::hir::Def::Adt(a) = self.cx.hir.def(d) else {
+            let d = DefId(i as u32);
+            let hir::Def::Adt(a) = self.cx.hir.def(d) else {
                 continue;
             };
-            if a.generics != 0 || a.base.is_none() {
+            if a.base.is_none() {
                 continue;
             }
-            let t = self.cx.intern(TyKind::Adt(d, vec![]));
+            let params = (0..a.generics)
+                .map(|i| self.cx.intern(TyKind::Param(i)))
+                .collect();
+            let t = self.cx.intern(TyKind::Adt(d, params));
             if !self.cx.is_class(t) {
                 continue;
             }
             let bases = self.cx.self_and_bases(t);
-            // The nearest such class only: its class test also takes its subclasses.
             let Some(k) = bases.iter().position(|&b| b == ty) else {
                 continue;
             };
-            let nearer = bases[1..k]
-                .iter()
-                .any(|&b| matches!(self.cx.kind(b), TyKind::Adt(_, a) if a.is_empty()));
-            if !nearer {
-                out.push(d);
-            }
+            let between = (bases[1..k].iter())
+                .filter_map(|&b| match self.cx.kind(b) {
+                    TyKind::Adt(bd, _) => Some(bd),
+                    _ => None,
+                })
+                .collect();
+            found.push((d, between));
         }
-        out
+        // The nearest only: a class's test also takes its subclasses.
+        let all: Vec<DefId> = found.iter().map(|f| f.0).collect();
+        (found.into_iter())
+            .filter(|(_, between)| !between.iter().any(|b| all.contains(b)))
+            .map(|(d, _)| d)
+            .collect()
     }
 
     /// `own`, or else whether the `any` at `p` holds an instance of one of the classes `subs`.
@@ -119,7 +131,7 @@ impl FnLower<'_, '_> {
         p: &Place,
         from: TyId,
         own: Operand,
-        subs: &[velt_sema::hir::DefId],
+        subs: &[DefId],
     ) -> Operand {
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         let r = Place::local(self.temp(Ty::Bool));
