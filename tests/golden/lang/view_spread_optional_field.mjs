@@ -15,6 +15,9 @@ function main() {
   const g = both(o, {});
   const sg = { ...g, tag: "y" };
   console.log(sg.n, sg.tag, g.tag);
+  const w = { t: o };
+  const sw = { ...w.t, tag: "z" };
+  console.log(sw.n, sw.tag, Object.keys(sw).join(","));
   const d = { k: 3 };
   console.log(d.k);
 }

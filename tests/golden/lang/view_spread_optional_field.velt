@@ -4,6 +4,7 @@
 // fields and key order in place, as if it were an object of its type, and stopped with an
 // unsupported proxy operation.
 type T = { n: number; tag?: string };
+type W = { t: T; label?: string };
 
 function both<A, B>(a: A, b: B): A & B {
   return a as unknown as (A & B);
@@ -25,6 +26,11 @@ function main(): void {
   const g = both(o, {} as { tag?: string });
   const sg = { ...g, tag: "y" };
   console.log(sg.n, sg.tag, g.tag);
+
+  // A source read through a view whose field is a view itself.
+  const w = { t: o as unknown as T } as unknown as W;
+  const sw = { ...w.t, tag: "z" };
+  console.log(sw.n, sw.tag, Object.keys(sw).join(","));
 
   const d: any = { k: 3 };
   console.log(d.k);

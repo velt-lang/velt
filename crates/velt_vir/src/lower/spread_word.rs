@@ -122,6 +122,11 @@ impl FnLower<'_, '_> {
         let base = var.as_ref().or_else(|| {
             (pairs.iter()).find_map(|p| self.source_read(fields.get(p[0] as usize)?, p[1]))
         })?;
+        // A source reached through a value that may be a view (`w.t` of a view `w`): its place
+        // can't be read in place, so its keys come in its type's order (the caller's "not found").
+        if self.through_view(base) {
+            return None;
+        }
         let st = self.sub(base.ty);
         let bp = self.place_expr(base);
         if self.dead() {
@@ -129,6 +134,20 @@ impl FnLower<'_, '_> {
         }
         let pairs = self.source_pairs(def, st, pairs);
         Some((bp, st, pairs))
+    }
+
+    /// Is `e` a field read whose path goes through a value whose type may be a view (a tagged
+    /// proxy, which `field_place` can't read in place)?
+    fn through_view(&mut self, e: &hir::Expr) -> bool {
+        let mut x = e;
+        while let H::Field { base, .. } = &x.kind {
+            let bt = self.sub(base.ty);
+            if self.cx.proxiable(bt) {
+                return true;
+            }
+            x = base;
+        }
+        false
     }
 
     /// The word of the source `(bp, st, pairs)` when it is the whole result's (`n` fields): it
