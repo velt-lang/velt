@@ -120,9 +120,19 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// A panic while the line in the builder at `bp` (the local `key`) is formatted (a custom
+    /// inspect's), which the program catches, frees the builder on its way out (#3558), until
+    /// `take_run(key)`.
+    pub(super) fn owe_line(&mut self, key: crate::vir::Local, bp: &Operand) {
+        let b = bp.clone();
+        let free: super::cleanup::Awaited = std::rc::Rc::new(move |lw| lw.str_drop_at(b.clone()));
+        self.own_run(key, free.clone(), free);
+    }
+
     /// Format the whole line into one builder, write it, free the builder.
     fn print_formatted(&mut self, stream: Operand, vals: Vec<(Operand, TyId)>, soft: &[bool]) {
-        let (_, bp) = self.new_strbuf(LINE_CAP);
+        let (key, bp) = self.new_strbuf(LINE_CAP);
+        self.owe_line(key, &bp);
         for (k, (v, t)) in vals.into_iter().enumerate() {
             if k > 0 {
                 self.push_text(&bp, " ");
@@ -144,6 +154,7 @@ impl FnLower<'_, '_> {
             self.unset_join(after);
         }
         self.push_text(&bp, "\n");
+        self.take_run(key);
         self.write_str(&stream, bp.clone());
         self.str_drop_at(bp);
     }
