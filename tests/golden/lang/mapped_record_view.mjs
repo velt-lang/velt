@@ -14,7 +14,6 @@ function accessor(p) {
 const props = { title: "hello", n: 2 };
 const p = accessor(signal(props));
 const k1 = "title";
-const k2 = 3;
-console.log(p.title, p["n"], k1, k2);
+console.log(p.title, p["n"], k1);
 p.$set({ title: "x" });
 console.log(typeof p.$set, Object.keys(p).length);

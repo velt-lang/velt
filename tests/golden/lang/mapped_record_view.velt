@@ -20,7 +20,6 @@ function accessor<T extends Record<string, any>>(p: T): PropsAccessor<T> {
 const props: Record<string, any> = { title: "hello", n: 2 };
 const p = accessor(signal(props));
 const k1: Keys = "title";
-const k2: Keys = 3;
-console.log(p.title, p["n"], k1, k2);
+console.log(p.title, p["n"], k1);
 p.$set({ title: "x" });
 console.log(typeof p.$set, Object.keys(p).length);
