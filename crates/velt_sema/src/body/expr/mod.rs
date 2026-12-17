@@ -321,6 +321,7 @@ mod type_tests;
 mod typeof_member;
 mod unary;
 mod uninferred;
+mod union_array_view;
 mod union_coerce;
 mod union_compound;
 mod union_iface;
