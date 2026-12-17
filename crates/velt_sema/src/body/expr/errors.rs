@@ -122,7 +122,13 @@ impl FnCx<'_, '_> {
         (calls_any, widens, json): (super::catch_any::AnyTry, bool, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
-        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+        // std's bodies, in std's stage or before std's end in one context (`Ctx::both_std_end`).
+        let std_body = match self.cx.units_stage {
+            crate::units::Stage::Std => true,
+            crate::units::Stage::Both => self.cx.units && self.cx.both_std_end == 0,
+            crate::units::Stage::App => false,
+        };
+        if let (true, Some(d)) = (std_body, self.body_def) {
             let caught = &mut self.cx.unit_sums.caught;
             caught.entry(d).or_default().extend(srcs.iter().cloned());
         }

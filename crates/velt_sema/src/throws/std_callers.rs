@@ -39,8 +39,8 @@ impl Ctx<'_> {
     /// error is stored as there: the next check checks their bodies for the program
     /// (`units::glue`).
     pub(super) fn std_catches_grown(&mut self, groups: &Groups) {
-        let app = self.units_stage == crate::units::Stage::App;
-        if !app || self.fn_sites.is_last() {
+        // In one context too: std's bodies were checked before the program's (#5128).
+        if app_base(self).is_none() || self.fn_sites.is_last() {
             return;
         }
         let grown = Grown::new(self, groups);
@@ -71,13 +71,14 @@ struct Grown {
 
 impl Grown {
     fn new(cx: &Ctx, groups: &Groups) -> Grown {
+        let base = app_base(cx).unwrap_or(cx.unit_base);
         // A group's members all throw the same.
         let dispatched = (groups.list.iter().enumerate())
             .filter(|(_, g)| {
                 g.members
                     .first()
                     .is_some_and(|&m| cx.fn_throws(m).is_some())
-                    && (g.members.iter()).any(|&m| m.0 >= cx.unit_base || function(cx, m))
+                    && (g.members.iter()).any(|&m| m.0 >= base || function(cx, m))
             })
             .map(|(i, _)| i)
             .collect();
@@ -102,6 +103,17 @@ impl Grown {
             ThrowSrc::AnyCall(_) => self.any_calls,
             ThrowSrc::Direct(..) | ThrowSrc::Indirect(..) | ThrowSrc::Defaults(..) => false,
         }
+    }
+}
+
+/// Where the program's definitions start in a check by units whose std bodies were checked before
+/// the program's: the app's stage, and a check of both units in one context once std's end is
+/// marked (`Ctx::both_std_end`). `None` in any other check.
+fn app_base(cx: &Ctx) -> Option<u32> {
+    match cx.units_stage {
+        crate::units::Stage::App => Some(cx.unit_base),
+        crate::units::Stage::Both if cx.units && cx.both_std_end > 0 => Some(cx.both_std_end),
+        _ => None,
     }
 }
 
