@@ -80,6 +80,7 @@ export {
   rawAlloc,
   rawFree,
   rawRealloc,
+  slotForget,
   slotPut,
   slotSize,
   slotStore,
