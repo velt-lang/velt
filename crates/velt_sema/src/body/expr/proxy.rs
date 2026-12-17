@@ -614,7 +614,9 @@ impl FnCx<'_, '_> {
 
     /// `delete obj.k` / `delete obj[k]` where `obj` is an `any` or `object`: the prelude's
     /// `anyDeleteMember(obj, key)` (a proxy runs its `deleteProperty` trap). `None` when `obj` is not
-    /// dynamic.
+    /// dynamic. In a program that defines properties (`Object.defineProperty`), a delete that
+    /// answers false (a function's property that is not configurable) throws Node's `TypeError`
+    /// here, where the program's `catch` takes it (modules are strict code).
     pub(super) fn dynamic_delete(
         &mut self,
         object: &ast::Expr,
@@ -659,7 +661,15 @@ impl FnCx<'_, '_> {
             true => hooks::any_delete_proxy(o, k),
             false => hooks::any_delete_member(o, k),
         };
-        Some(call.check(self, span))
+        let h = call.check(self, span);
+        if self.cx.objects.brands.added.is_empty() {
+            return Some(h);
+        }
+        let what = match key {
+            super::record::RecordKey::Name(p) => format!("'{}'", p.name),
+            _ => "of this value".to_string(),
+        };
+        Some(self.throw_if_false(h, &format!("Cannot delete property {what}"), span))
     }
 
     /// `key in obj` where `obj` is an `any`: `Intrinsic::AnyHas` (a proxy runs its `has`
