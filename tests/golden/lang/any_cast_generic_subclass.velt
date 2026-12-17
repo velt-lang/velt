@@ -1,0 +1,30 @@
+// An instance of a class that extends a generic class instantiation (`Sub extends Box<number>`),
+// held as `any`, converts back to that instantiation, directly or through a deeper subclass, as
+// in Node (#5072). The cast compared the value's table with `Box<number>`'s only, which a
+// subclass's is not, and stopped with a `TypeError`.
+class Box<T> {
+  constructor(public v: T) {}
+}
+
+class Sub extends Box<number> {}
+
+class Deeper extends Sub {
+  w: number = 2;
+}
+
+const a: any = new Sub(1);
+console.log((a as Box<number>).v);
+
+const d: any = new Deeper(3);
+const db = d as Box<number>;
+console.log(db.v, db instanceof Deeper);
+
+const plain: any = new Box<number>(4);
+console.log((plain as Box<number>).v);
+
+const items: any[] = [new Sub(5), new Box<number>(6), new Deeper(7)];
+let sum = 0;
+for (const x of items) {
+  sum += (x as Box<number>).v;
+}
+console.log(sum);

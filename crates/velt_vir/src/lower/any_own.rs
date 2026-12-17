@@ -64,9 +64,82 @@ impl FnLower<'_, '_> {
             None => {
                 let imp = self.cx.hir.any_impl.unwrap_or(0);
                 let want = self.vtable_addr(VtableKey::Impl(imp, ty));
-                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want))
+                let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
+                let subs = self.generic_base_subclasses(ty);
+                if subs.is_empty() {
+                    return own;
+                }
+                self.or_subclass_instance(p, from, own, &subs)
             }
         }
+    }
+
+    /// The classes without type arguments that extend the generic class instantiation `ty`
+    /// (`class Sub extends Box<number>` for `Box<number>`), directly or through other classes:
+    /// an instance of one, or of a subclass of one, is a `ty` (#5072). Its table is its own, so
+    /// the comparison with `ty`'s misses it; its class test finds it.
+    fn generic_base_subclasses(&mut self, ty: TyId) -> Vec<velt_sema::hir::DefId> {
+        let TyKind::Adt(_, args) = self.cx.kind(ty) else {
+            return vec![];
+        };
+        if args.is_empty() || !self.cx.is_class(ty) {
+            return vec![];
+        }
+        let mut out = vec![];
+        for i in 0..self.cx.hir.defs.len() {
+            let d = velt_sema::hir::DefId(i as u32);
+            let velt_sema::hir::Def::Adt(a) = self.cx.hir.def(d) else {
+                continue;
+            };
+            if a.generics != 0 || a.base.is_none() {
+                continue;
+            }
+            let t = self.cx.intern(TyKind::Adt(d, vec![]));
+            if !self.cx.is_class(t) {
+                continue;
+            }
+            let bases = self.cx.self_and_bases(t);
+            // The nearest such class only: its class test also takes its subclasses.
+            let Some(k) = bases.iter().position(|&b| b == ty) else {
+                continue;
+            };
+            let nearer = bases[1..k]
+                .iter()
+                .any(|&b| matches!(self.cx.kind(b), TyKind::Adt(_, a) if a.is_empty()));
+            if !nearer {
+                out.push(d);
+            }
+        }
+        out
+    }
+
+    /// `own`, or else whether the `any` at `p` holds an instance of one of the classes `subs`.
+    fn or_subclass_instance(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        own: Operand,
+        subs: &[velt_sema::hir::DefId],
+    ) -> Operand {
+        let desc = Operand::Copy(proj(p, Proj::Field(1)));
+        let r = Place::local(self.temp(Ty::Bool));
+        self.assign(r.clone(), Rvalue::Use(own.clone()));
+        let (test_bb, join) = (self.new_block(), self.new_block());
+        let tag = self.any_tag_of(desc);
+        let obj = cint(TAG_OBJECT as i128, Ty::U64);
+        let is_obj = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, obj));
+        let not_own = self.rvalue_temp(Ty::Bool, Rvalue::Unary(crate::vir::UnOp::Not, own));
+        let look = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, is_obj, not_own));
+        self.branch(look, test_bb, join);
+        self.switch_to(test_bb);
+        for &s in subs {
+            let t = self.instance_test(p, from, s);
+            let cur = Operand::Copy(r.clone());
+            self.assign(r.clone(), Rvalue::Binary(BinOp::BitOr, cur, t));
+        }
+        self.goto(join);
+        self.switch_to(join);
+        Operand::Copy(r)
     }
 
     /// The `ty` the `any` at `p` holds, which `any_holds_own` found it does: taken out of it.
