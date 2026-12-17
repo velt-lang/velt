@@ -37,23 +37,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let mut stores: Vec<(LocalId, hir::TyId, Span)> = vec![];
-        super::module_state::walk_block_writes(&cf.body.block, &mut |e| {
-            let E::Call {
-                callee: Callee::Intrinsic(Intrinsic::Transfer),
-                args,
-            } = &e.kind
-            else {
-                return;
-            };
-            let [a] = args.as_slice() else {
-                return;
-            };
-            if let Some(l) = root_local(a) {
-                if let Some(&(_, outer)) = borrowed.iter().find(|(inner, _)| *inner == l) {
-                    stores.push((outer, a.ty, a.span));
-                }
-            }
-        });
+        scan(self.cx.hir, &cf.body.block, &borrowed, &mut stores);
         for (outer, ty, at) in stores {
             if !self.cx.mentions_params(ty) {
                 continue;
@@ -82,6 +66,76 @@ impl FnLower<'_, '_> {
                 self.cx.instance_errors.push(d);
             }
         }
+    }
+}
+
+/// The stores into the value in `b` (a callback's body, or a closure's made in it) of a part that
+/// is one of the borrowed parameters `map` names (the body's local, the parameter): what sema
+/// transfers (`Intrinsic::Transfer`), its parts as the value holds them as themselves (a
+/// constructor's arguments, a literal's elements, either branch), and the same in the closures
+/// the body makes, whose captures of those locals stand for the parameters too.
+fn scan(
+    hir: &hir::Program,
+    b: &hir::Block,
+    map: &[(LocalId, LocalId)],
+    stores: &mut Vec<(LocalId, hir::TyId, Span)>,
+) {
+    let mut closures = vec![];
+    super::module_state::walk_block_all(b, &mut |e| match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Transfer),
+            args,
+        } => {
+            for a in args {
+                let mut parts = vec![];
+                value_parts(a, &mut parts);
+                for p in parts {
+                    let found = root_local(p).and_then(|l| map.iter().find(|(i, _)| *i == l));
+                    if let Some(&(_, outer)) = found {
+                        stores.push((outer, p.ty, p.span));
+                    }
+                }
+            }
+        }
+        E::Closure(d) => closures.push(*d),
+        _ => {}
+    });
+    for d in closures {
+        let hir::Def::Fn(f) = hir.def(d) else {
+            continue;
+        };
+        let inner: Vec<(LocalId, LocalId)> = (f.captures.iter())
+            .filter_map(|c| {
+                map.iter()
+                    .find(|(i, _)| *i == c.outer)
+                    .map(|m| (c.inner, m.1))
+            })
+            .collect();
+        if !inner.is_empty() {
+            scan(hir, &f.body.block, &inner, stores);
+        }
+    }
+}
+
+/// The parts of `e` a store holds as themselves (velt_sema ownership/locked/stored_parts.rs).
+fn value_parts<'e>(e: &'e hir::Expr, out: &mut Vec<&'e hir::Expr>) {
+    match &e.kind {
+        E::Upcast(x) | E::WrapSome(x) | E::ToDyn { expr: x, .. } => value_parts(x, out),
+        E::ArrayLit(xs) | E::Tuple(xs) | E::Variant { args: xs, .. } | E::New { args: xs, .. } => {
+            xs.iter().for_each(|x| value_parts(x, out))
+        }
+        E::AdtLit { fields, .. } => fields.iter().for_each(|x| value_parts(x, out)),
+        E::If { then, els, .. } => {
+            value_parts(then, out);
+            value_parts(els, out);
+        }
+        E::Match { arms, .. } => arms.iter().for_each(|a| value_parts(&a.body, out)),
+        E::Block(b) => b.value.iter().for_each(|v| value_parts(v, out)),
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } => args.iter().for_each(|x| value_parts(x, out)),
+        _ => out.push(e),
     }
 }
 
