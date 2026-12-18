@@ -921,7 +921,7 @@ instead of calling again (`velt_opt` `module_state`), so a runtime change must k
 `schedModuleBlockIso(desc, copy)` (std/lang/hooks/sched_isolate.velt), where `copy` is the program's copy glue
 `_Gmodule_copy(dst, src, n)`: each slot of block `src` below `n` cloned into block `dst`, zeroed
 (a `weak` slot left empty), in a transfer the caller opens, so a value two slots reach is copied
-once. A task flagged `ISOLATED` (sched_task.velt) is in its worker's isolate: its accesses reach
+once. A task flagged `ISOLATED` (sched_isolate_fields.velt) is in its worker's isolate: its accesses reach
 that worker's copy of the block, made from a snapshot on the first one, without the module lock;
 every other access is the one above, and the first one after an install's ask takes the snapshot
 (the lock held). A program that never installs keeps the hooks above and builds no copy glue.

@@ -21,7 +21,7 @@ async function childHits(): Promise<number> {
 }
 
 async function childWorker(): Promise<i64> {
-  await sleep(1);
+  await yieldNow();
   return currentWorker();
 }
 

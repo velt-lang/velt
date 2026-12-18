@@ -1,0 +1,83 @@
+// velt/lang/hooks (internal): worker 0's loops of `main`'s root and of the program's end
+// (sched.velt `schedBlockOn`, `schedFinish`), over the steps sched_root.velt shares with a JS
+// host's turns. Kept apart from sched_root.velt, which a JS host loads without these loops.
+
+import * as loop from "./sched_loop";
+import * as m from "./sched_mem";
+import * as mk from "./sched_make";
+import * as mod from "./sched_module";
+import * as rt from "./sched_root";
+import * as t from "./sched_task";
+
+/**
+ * `velt_main`'s root on executor `e`: runs it, and every task it wakes, until it is done. `stay`
+ * is 1 when tasks must stay on their worker (sched_spread.velt `stay`): the program may give a
+ * declared function properties through `any`, placed as when the runtime's module lock, which
+ * worker 0 held, guarded them (the lock is sched_module.velt's now).
+ */
+export function blockOn(e: usize, poll: usize, state: usize, stay: u64): void {
+  const k = rt.rootBegin(e, poll, state, stay);
+  if (m.ld32(e + t.E_MODE) === 0 && m.ld(e + t.E_LAZY) === 0) {
+    // The only thread at the executor: the root runs here.
+    while (!t.rootLeft(k, false)) {
+      loop.turnSolo(e);
+    }
+  } else {
+    // The root may run on another worker (the monitor moves it from a stalled worker 0), which
+    // wakes this one once it is done.
+    while (!t.rootLeft(k, true)) {
+      if (m.ld(e + t.E_LAZY) !== 0 && loop.alone(e)) {
+        // Alone until the monitor finds this worker stalled (sched_loop.velt `adopt`), and again
+        // once it takes that back (sched_relax.velt).
+        while (!t.rootLeft(k, true)) {
+          if (!loop.turnLazy(e)) {
+            break;
+          }
+        }
+        continue;
+      }
+      loop.turn(e);
+    }
+  }
+  rt.rootEnd(e, k);
+}
+
+/**
+ * Runs the tasks still alive once `main` is done, until none is or none can run again (a park
+ * finds nothing left to happen: sched_end.velt); not after a `main` that returned an exit code
+ * other than 0 or threw (1), which ends the program at once. Either way, with the debug counters
+ * on, module state goes at the end (#3878).
+ */
+export function finish(code: i32): void {
+  const e = t.exec();
+  if (e === 0) {
+    return;
+  }
+  if (code !== 0) {
+    rt.finishFailed();
+    return;
+  }
+  mod.handOver();
+  // The blocking pool's jobs count too (sched_blocking.velt): a job's waiter resumes at its give,
+  // so `main` may have returned while the pool's thread still drops the job's closure and what it
+  // captured. A park waits for them (their keep-alive references), and a job's end wakes worker 0.
+  if (m.ld32(e + t.E_MODE) === 0 && m.ld(e + t.E_LAZY) === 0) {
+    // Tasks spawned by threads that aren't workers count too (`E_LIVE_F`, sched_foreign.velt).
+    while (rt.soloLive(e)) {
+      loop.turnSolo(e);
+    }
+  } else {
+    while (mk.live(e) !== 0 || m.load(e + t.E_BLOCKING) !== 0) {
+      if (m.ld(e + t.E_LAZY) !== 0 && loop.alone(e)) {
+        while (mk.live(e) !== 0 || m.load(e + t.E_BLOCKING) !== 0) {
+          if (!loop.turnLazy(e)) {
+            break;
+          }
+        }
+        continue;
+      }
+      loop.turn(e);
+    }
+  }
+  rt.finishTail(e);
+}

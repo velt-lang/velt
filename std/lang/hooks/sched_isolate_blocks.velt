@@ -7,6 +7,7 @@ import { addressCall3, stateDrop } from "velt/lang/intrinsics/future";
 import { propsMine, setPropsMine } from "./fn_props_here";
 import { lastingRelease, lastingZeroed } from "./mem_raw";
 import * as m from "./sched_mem";
+import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
 
 /** The descriptor and copy glue of the snapshot's block (0: no snapshot yet). */
@@ -77,13 +78,13 @@ export function dropAtExit(): void {
   const own = propsMine();
   for (let i: usize = 0; i < n; i++) {
     const e = t.worker(i);
-    if (m.ld(e + t.E_ISO_DESC) === desc) {
-      m.st(e + t.E_ISO_DESC, 0);
-      setPropsMine(e + t.E_ISO_PROPS);
-      dropBlock(desc, m.ld(e + t.E_ISO_BLOCK), m.ld(e + t.E_ISO_READY) as u64);
+    if (m.ld(e + isoF.E_ISO_DESC) === desc) {
+      m.st(e + isoF.E_ISO_DESC, 0);
+      setPropsMine(e + isoF.E_ISO_PROPS);
+      dropBlock(desc, m.ld(e + isoF.E_ISO_BLOCK), m.ld(e + isoF.E_ISO_READY) as u64);
     }
     // The worker's identities of declared functions, with their properties (fn_props_isolate.velt).
-    releaseIds(e + t.E_ISO_IDS, e + t.E_ISO_PROPS);
+    releaseIds(e + isoF.E_ISO_IDS, e + isoF.E_ISO_PROPS);
     setPropsMine(own);
   }
   SNAP_BLOCK.store(0, "relaxed");

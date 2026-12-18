@@ -15,10 +15,10 @@
 //   time. The installed values are module state of velt/task's (std/task/install.velt), so each
 //   worker's copy of one is made with its module state, in one transfer. It lives in the worker
 //   block (`E_ISO_DESC`, `E_ISO_BLOCK`, `E_ISO_READY`), which only that worker's thread reads.
-// - A task is in its worker's isolate when it is made so (`ISOLATED`, sched_task.velt): spawned by
-//   a task in one, or by a spawn that asked (sched_isolate_pin.velt). Such a task is pinned to its
-//   worker: its polls pin every spawn of theirs to that worker, and the tasks spawned there are in
-//   the isolate too.
+// - A task is in its worker's isolate when it is made so (`ISOLATED`, sched_isolate_fields.velt):
+//   spawned by a task in one, or by a spawn that asked (sched_isolate_pin.velt). Such a task is
+//   pinned to its worker: its polls pin every spawn of theirs to that worker, and the tasks spawned
+//   there are in the isolate too.
 //
 // The hooks are lowering's choice for a program whose code installs (`schedModuleStateIso` and
 // the others, std_hooks.rs): a program that doesn't reaches module state as before, through
@@ -32,6 +32,7 @@ import * as ib from "./sched_isolate_blocks";
 import { isolated } from "./sched_isolate_pin";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
+import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
 
 /** One copy at a time is made from the snapshot: 0 free, 1 held. */
@@ -47,8 +48,8 @@ const ASKED = new ThreadLocal<u32>(0);
 export function stateIso(desc: usize, copy: usize, slot: u64): usize {
   const e = isolated();
   if (e !== 0) {
-    if (m.ld(e + t.E_ISO_DESC) === desc && slot < (m.ld(e + t.E_ISO_READY) as u64)) {
-      return m.ld(e + t.E_ISO_BLOCK);
+    if (m.ld(e + isoF.E_ISO_DESC) === desc && slot < (m.ld(e + isoF.E_ISO_READY) as u64)) {
+      return m.ld(e + isoF.E_ISO_BLOCK);
     }
     return isoSlow(e, desc, slot);
   }
@@ -64,7 +65,7 @@ export function blockIso(desc: usize, copy: usize): usize {
   const e = isolated();
   if (e !== 0) {
     ensure(e, desc);
-    return m.ld(e + t.E_ISO_BLOCK);
+    return m.ld(e + isoF.E_ISO_BLOCK);
   }
   const p = mod.block(desc);
   if (ASKED.get() !== 0) {
@@ -77,10 +78,10 @@ export function blockIso(desc: usize, copy: usize): usize {
 @noInline
 function isoSlow(e: usize, desc: usize, slot: u64): usize {
   ensure(e, desc);
-  if (slot >= (m.ld(e + t.E_ISO_READY) as u64)) {
+  if (slot >= (m.ld(e + isoF.E_ISO_READY) as u64)) {
     notCopied(slot);
   }
-  return m.ld(e + t.E_ISO_BLOCK);
+  return m.ld(e + isoF.E_ISO_BLOCK);
 }
 
 /**
@@ -136,10 +137,10 @@ function snapshot(desc: usize, copy: usize, p: usize): void {
 
 /** Worker `e`'s copy of the module state of `desc`, made from the snapshot if it has none. */
 function ensure(e: usize, desc: usize): void {
-  if (m.ld(e + t.E_ISO_DESC) === desc) {
+  if (m.ld(e + isoF.E_ISO_DESC) === desc) {
     return;
   }
-  if (m.ld(e + t.E_ISO_DESC) !== 0) {
+  if (m.ld(e + isoF.E_ISO_DESC) !== 0) {
     panic("a worker's copy of module state has another layout (code swapped in by `velt dev`)");
   }
   lock();
@@ -155,13 +156,13 @@ function ensure(e: usize, desc: usize): void {
   unsafe {
     addressCall3(ib.SNAP_COPY.load("relaxed") as usize, b, s, n as usize);
   }
-  fi.copyIdentities(atomicAddress(ib.SNAP_IDS), e + t.E_ISO_IDS, e + t.E_ISO_PROPS);
+  fi.copyIdentities(atomicAddress(ib.SNAP_IDS), e + isoF.E_ISO_IDS, e + isoF.E_ISO_PROPS);
   hookCall("xfer_end");
   ib.COPIES.add(1, "release");
   unlock();
-  m.st(e + t.E_ISO_BLOCK, b);
-  m.st(e + t.E_ISO_READY, n as usize);
-  m.st(e + t.E_ISO_DESC, desc);
+  m.st(e + isoF.E_ISO_BLOCK, b);
+  m.st(e + isoF.E_ISO_READY, n as usize);
+  m.st(e + isoF.E_ISO_DESC, desc);
 }
 
 /** Takes the lock of the copies made from the snapshot. */

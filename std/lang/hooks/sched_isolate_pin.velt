@@ -2,8 +2,10 @@
 // worker. Kept apart from the isolates' module state, so the executor's spawn and poll, which
 // every program runs, load no more than this.
 
+import { inline } from "velt/lang/intrinsics";
 import { setIdsHere, setPropsMine } from "./fn_props_here";
 import * as m from "./sched_mem";
+import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
 
 /** This thread's next pinned spawn is in its worker's isolate (`next`). */
@@ -19,7 +21,7 @@ export function isolated(): usize {
     return 0;
   }
   const k = m.ld(e + t.E_CURRENT);
-  if (k === 0 || (m.ld32(k + t.T_FLAGS) & t.ISOLATED) === 0) {
+  if (k === 0 || (m.ld32(k + t.T_FLAGS) & isoF.ISOLATED) === 0) {
     return 0;
   }
   return e;
@@ -47,12 +49,28 @@ export function takeNext(): bool {
  */
 export function enter(e: usize): void {
   m.st(e + t.E_PIN, m.ld(e + t.E_INDEX) + 1);
-  setIdsHere(e + t.E_ISO_IDS);
-  setPropsMine(e + t.E_ISO_PROPS);
+  setIdsHere(e + isoF.E_ISO_IDS);
+  setPropsMine(e + isoF.E_ISO_PROPS);
 }
 
 /** That poll ends (sched_run.velt `runEnd`): the next task polled here is outside the isolate. */
 export function leave(e: usize): void {
   m.st(e + t.E_PIN, 0);
   setIdsHere(0);
+}
+
+/** `enter` when a poll's task flags `fl` say its task is in an isolate (`ISOLATED`). */
+@inline("always")
+export function enterIf(e: usize, fl: u32): void {
+  if ((fl & isoF.ISOLATED) !== 0) {
+    enter(e);
+  }
+}
+
+/** `leave` when the ended poll's task flags `fl` say its task is in an isolate. */
+@inline("always")
+export function leaveIf(e: usize, fl: u32): void {
+  if ((fl & isoF.ISOLATED) !== 0) {
+    leave(e);
+  }
 }

@@ -5,15 +5,7 @@
 // the worker's copy of module state was made, as the functions that module state holds get theirs
 // (fn_props_env.velt `cloneWithProps`).
 
-import {
-  clonedCopy,
-  itemAt,
-  itemCount,
-  lock,
-  propsField,
-  pushItem,
-  unlock,
-} from "./fn_props_core";
+import { clonedCopy, itemAt, itemCount, lock, propsField, pushItem, unlock } from "./fn_props_core";
 import { adopt, identityEnv, releaseIdentities } from "./fn_props_env";
 import { mapGet, mapKeys, mapSet } from "./fn_props_map";
 

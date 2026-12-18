@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): where an environment's entry of function properties is (#5224). A
 // worker's isolate keeps the entries of the functions its tasks make or copy in a map of its own
-// (sched_task.velt `E_ISO_PROPS`), which only its worker's thread reaches, so a lookup there takes
+// (sched_isolate_fields.velt `E_ISO_PROPS`), which only its worker's thread reaches, so a lookup there takes
 // no lock: a render reading a function's property in an isolate waits for no other worker. Every
 // other entry is in the process's map (fn_props_core.velt `propsField`), under the table's lock:
 // those of every thread outside an isolate, and those of functions that left one for another

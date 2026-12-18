@@ -448,7 +448,11 @@ impl FnLower<'_, '_> {
         }
         lw.pop_scope();
         lw.terminate(Terminator::Return(super::unit()));
-        lw.finish("_Gmodule_copy".into(), vec![Ty::Ptr, Ty::Ptr, Ty::U64], Ty::Unit)
+        lw.finish(
+            "_Gmodule_copy".into(),
+            vec![Ty::Ptr, Ty::Ptr, Ty::U64],
+            Ty::Unit,
+        )
     }
 
     /// The module state block, allocated and initialized on the first access, without the
