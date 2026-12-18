@@ -96,6 +96,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         assigned_objects,
         unset_fields,
         freezable,
+        disposed_explicitly,
         changes_held,
         runs_code,
         code_written,
@@ -141,6 +142,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         key_orders,
         literal_orders,
         fn_wrappers,
+        added_keys,
     } = p;
     let n = types.len() as u32;
     let kinds: Vec<_> = (0..n).map(|t| types.kind(hir::TyId(t))).collect();
@@ -155,6 +157,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("assigned_objects", set(assigned_objects)),
         ("unset_fields", set(unset_fields)),
         ("freezable", set(freezable)),
+        ("disposed_explicitly", set(disposed_explicitly)),
         ("changes_held", set(changes_held)),
         ("runs_code", set(runs_code)),
         ("code_written", set(code_written)),
@@ -197,6 +200,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("key_orders", one(key_orders)),
         ("literal_orders", one(literal_orders)),
         ("fn_wrappers", set(fn_wrappers)),
+        ("added_keys", one(added_keys)),
     ]
 }
 
@@ -245,6 +249,7 @@ fn build(
         impls,
         counted_objects,
         assigned_objects,
+        disposed_explicitly,
         unset_fields,
         changes_held,
         runs_code,
@@ -279,6 +284,7 @@ fn build(
         assigned_objects: assigned_objects.into_iter().collect(),
         unset_fields: unset_fields.into_iter().collect(),
         freezable: objects.freezable.iter().copied().collect(),
+        disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),
         runs_code: runs_code.into_iter().collect(),
         code_written: code_written.into_iter().collect(),
@@ -326,6 +332,11 @@ fn build(
             let mut k = std::mem::take(&mut cx.key_orders);
             k.sort_unstable();
             k.dedup();
+            k
+        },
+        added_keys: {
+            let mut k = cx.added_hidden.clone();
+            k.sort_unstable();
             k
         },
         literal_orders: {

@@ -130,7 +130,7 @@ impl FnCx<'_, '_> {
             .map(|i| {
                 c.params
                     .get(i)
-                    .is_some_and(|p| self.cx.mentions_op(p.ty) && !pattern[i])
+                    .is_some_and(|p| self.cx.mentions_deferred(p.ty) && !pattern[i])
             })
             .collect();
         // A class as a value: the other arguments fix the type parameters first, as TypeScript

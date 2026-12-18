@@ -20,6 +20,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         assigned_objects,       // "declarations" (a flag sema infers from every body)
         unset_fields,           // "declarations" (with `assigned_objects`)
         freezable,              // "declarations" (with `assigned_objects`)
+        disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
@@ -65,12 +66,14 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         key_orders,             // "type tables"
         literal_orders: _,      // Per function.
         fn_wrappers: _,         // Per function.
+        added_keys,             // "dynamic members"
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
     // Which object types have a field assigned: a flag of each declaration until it became a table
     // of the program (#2943), and a change of it still changes the declarations.
     let assigned = h.sorted_names(assigned_objects.iter().copied());
     let freezable = h.sorted_names(freezable.iter().copied());
+    let disposed = h.sorted_names(disposed_explicitly.iter().copied());
     let code_written = h.sorted_names(code_written.iter().copied());
     // The fields whose reads test their slot, by class name and field index.
     let mut unset: Vec<(String, u32)> = (unset_fields.iter())
@@ -81,6 +84,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         unordered(declarations),
         assigned,
         freezable,
+        disposed,
         code_written,
         unset,
     ));
@@ -207,7 +211,15 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
     let views = (views, objects);
-    let dynamic = finish((members, array_methods_open, calls, methods, arg_free, views));
+    let dynamic = finish((
+        members,
+        array_methods_open,
+        calls,
+        methods,
+        arg_free,
+        views,
+        added_keys,
+    ));
 
     let uses = (decorators.iter())
         .map(|(target, uses)| {

@@ -354,6 +354,12 @@ impl FnLower<'_, '_> {
         let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(has, yes, no);
         self.switch_to(yes);
+        // A tagged proxy (proxy_typed.rs) is the `Proxy` object with its own table, as a class
+        // value's is (#5062): one object to `===` however it was typed.
+        let (data, at) = match self.cx.has_proxies() {
+            true => self.proxy_any_parts(data, at),
+            false => (data, at),
+        };
         self.assign(Place::local(d_out), Rvalue::Use(data));
         self.assign(Place::local(t_out), Rvalue::Use(at));
         self.goto(done);

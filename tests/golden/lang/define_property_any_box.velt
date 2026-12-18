@@ -1,0 +1,5 @@
+// `Object.defineProperty` of a value held as `any` (#2554), then read through it. The program
+// holds no function as a dynamic value, so the value can't be one (`added_define_fns`).
+const box: any = { tag: "box" };
+Object.defineProperty(box, "hidden", { value: 42 });
+console.log(box.hidden, "hidden" in box, Object.keys(box));

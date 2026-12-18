@@ -51,6 +51,11 @@ impl FnCx<'_, '_> {
                 Err(h) => h,
             };
         }
+        // One function where a set of call signatures is expected.
+        h = match self.function_as_overload_set(h, exp) {
+            Ok(s) => return Ok(s),
+            Err(h) => h,
+        };
         // `K` (a constant holding a fresh symbol) where its `typeof K` is expected.
         h = self.unique_symbol_value(h, exp);
         // Nothing where a `T | void` is expected: `undefined` (#4986).
@@ -288,6 +293,12 @@ impl FnCx<'_, '_> {
         if self.callable_as_object(h.ty, exp) {
             return Err(h);
         }
+        // A function with properties as one whose call can't be made: the same object
+        // (`never_call`).
+        let h = match self.never_call_upcast(h, exp) {
+            Ok(v) => return Ok(v),
+            Err(h) => h,
+        };
         if self.cx.dynamic(h.ty).is_some() || self.cx.dynamic(exp).is_some() {
             return self.coerce_dynamic(h, exp, self.adapting);
         }

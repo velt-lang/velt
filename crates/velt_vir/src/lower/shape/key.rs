@@ -145,6 +145,11 @@ impl Cx<'_> {
         if !shareable || self.mentions_any_param(t) || self.is_dynamic(t) {
             return None;
         }
+        // A set of call signatures is refused where an instance compares it by identity
+        // (set_identity.rs): each instance must answer for its own type, so none is shared.
+        if self.holds_set(t, 2) {
+            return None;
+        }
         if matches!(self.ty(t), Ty::Unit | Ty::V128) {
             return None;
         }

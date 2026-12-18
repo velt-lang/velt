@@ -1,0 +1,1 @@
+object_freeze_iface_brand_alias.velt:20:3: error: `Object.freeze` of a `Tag`, in a program that assigns field `[KEY]`, is not supported yet

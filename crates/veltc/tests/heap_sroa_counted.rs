@@ -6,6 +6,7 @@
 //! - A view alive across a caught throw (unwinding through the cleanup pads), a view returned
 //!   (its buffer outlives the page), and `using` objects whose dispose prints, in Node's order.
 //! - An object a `WeakRef` holds stays on the heap: the weak table knows it by its address.
+//! - Objects disposed of explicitly while another variable holds them are not allocated.
 //!
 //! Objects only LLVM would keep in locals (plain ones that don't escape) stay allocated here:
 //! std's checking allocator is a call LLVM doesn't remove.
@@ -224,4 +225,45 @@ fn cyclic_objects_are_not_allocated() {
         .filter(|l| l.contains("call") && allocators.iter().any(|a| l.contains(a)))
         .collect();
     assert_eq!(allocs.len(), 1, "{allocs:#?}\n{main}");
+}
+
+/// Objects disposed of explicitly while another variable holds them (#4920): the hook runs at the
+/// call and the object lives on with its class's `Disposed` table. Its last drop calls the drop
+/// of the table it has directly (velt_vir glue/dispose_keeps.rs `drop_kept_exact`), so the
+/// objects stay in locals; through the table they were all allocated (41 blocks).
+const DISPOSED_HELD: &str = r#"class Res {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  [Symbol.dispose]() {
+    total += this.n;
+  }
+}
+
+let total = 0;
+
+function main() {
+  let seen = 0;
+  for (let i = 0; i < 40; i++) {
+    const r = new Res(i);
+    const held = r;
+    r[Symbol.dispose]();
+    seen += held.n;
+  }
+  console.log(total, seen);
+}
+"#;
+
+#[test]
+fn objects_disposed_while_held_are_not_allocated() {
+    let (out, err) = velt(DISPOSED_HELD, &["run", "--release"]);
+    assert_eq!(out, "780 780\n", "{err}");
+    let (made, _) = blocks(&err);
+    assert!(
+        made <= 5,
+        "the objects were allocated: {made} blocks\n{err}"
+    );
+    let (all, freed) = balance(&err);
+    assert_eq!(all, freed, "{err}");
 }

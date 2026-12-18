@@ -169,6 +169,9 @@ pub(crate) struct Ctx<'m> {
     /// A container of `any` was used as one of `unknown` or back (`same_but_any_unknown`):
     /// `unknown` is erased to `any` before lowering (`crate::readonly`), so both are one type.
     pub any_unknown_views: bool,
+    /// Whether a value of each type holds a function with properties whose call can't be made
+    /// (`never_call`), as the walks so far found: a cache, not saved with a unit.
+    pub never_call_memo: FxHashMap<TyId, bool>,
     /// The interfaces object literals implement whose methods use `this` (`iface_object.rs`): a
     /// value of one boxed into an `any` may load `ThisFn` (lazy_std `literal_method.rs`, #4678).
     pub literal_this_ifaces: FxHashSet<DefId>,
@@ -236,8 +239,9 @@ pub(crate) struct Ctx<'m> {
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
     pub assigned_objects: FxHashSet<DefId>, // `hir::Program::assigned_objects` (finalize.rs)
-    pub weak_crossed: FxHashSet<DefId>,     // `hir::Program::weak_crossed` (known_weak.rs)
-    pub crossing_seen: FxHashSet<TyId>,     // the types `Ctx::note_crossing` walked
+    pub disposed_explicitly: FxHashSet<DefId>, // `hir::Program::disposed_explicitly` (dispose_call.rs)
+    pub weak_crossed: FxHashSet<DefId>,        // `hir::Program::weak_crossed` (known_weak.rs)
+    pub crossing_seen: FxHashSet<TyId>,        // the types `Ctx::note_crossing` walked
     pub unset_fields: FxHashSet<(DefId, u32)>, // `hir::Program::unset_fields` (ctor_reads)
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
@@ -276,6 +280,13 @@ pub(crate) struct Ctx<'m> {
     /// reads the constant inside a function value (`body::driver::ensure_global`).
     pub typing_globals: Vec<DefId>,
     pub unions: FxHashMap<Vec<TyId>, DefId>, // union enums by canonical member list (unions.rs)
+    /// A union enum without type parameters: its members in the order its declaration first in
+    /// source order (module path, offset) writes them, or with no declaration, its first
+    /// spelling (`true`: not a declaration; `Ctx::note_union_written`).
+    pub union_written: FxHashMap<DefId, (bool, String, u32, Vec<TyId>)>,
+    /// Resolving a declaration's type (an alias's body, a class's or interface's field), whose
+    /// unions are the spellings `union_written` prefers to a body's own types.
+    pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
@@ -561,6 +572,12 @@ pub(crate) struct Ctx<'m> {
     pub std_missed: bool,
     /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
     pub missing_hooks: Vec<&'static str>,
+    /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
+    /// `Construct::AddedProps`.
+    pub added_props: bool,
+    /// The keys it gives such a call that makes the property non-enumerable: a value whose type
+    /// declares one may show it where Node wouldn't (`object_copies::added_hidden`).
+    pub added_hidden: Vec<String>,
     /// A kept check's generated-code demand when it was kept (`crate::kept::stash`), which a
     /// reload's must equal.
     pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,

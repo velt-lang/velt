@@ -1,0 +1,19 @@
+// A callback that changes its argument, which is (part of) an object the call changes, and reads
+// that object through a capture: the closure shares the object, as a `const` bound to it first
+// and read in the callback would (#379), and sees each change as JavaScript's does.
+function apply(xs: i64[], f: (v: i64[]) => void): void {
+  f(xs);
+  f(xs);
+}
+function main() {
+  const grid: i64[][] = [[1], [2, 3]];
+  grid.forEach((row) => {
+    row.push(grid.length as i64);
+  });
+  console.log(grid.map((r) => r.join(",")).join(" "));
+  const ys: i64[] = [];
+  apply(ys, (v) => {
+    v.push(ys.length as i64);
+  });
+  console.log(ys.join(","));
+}

@@ -53,7 +53,23 @@ impl FnLower<'_, '_> {
         let sp = self.place_of(v, sty);
         let moved_local = matches!(&scrutinee.kind,
             hir::ExprKind::Local(id, UseMode::Move) if self.info[id.0 as usize].droppable);
-        let owned = moved_local || self.take_temp(&sp);
+        // A part moved out of a variable that owns it (`v!` of a narrowed `T[] | U[] |
+        // undefined` parameter on its last use) is the match's, as `consume` takes it: its
+        // bindings own what they bind, else a share of them would never be released (#5046).
+        let payload_of = |x: &hir::Expr| match x.kind {
+            hir::ExprKind::Local(id, _) => self.info[id.0 as usize].droppable,
+            _ => false,
+        };
+        let moved_part = match &scrutinee.kind {
+            hir::ExprKind::UnwrapSome(x, UseMode::Move) => payload_of(x),
+            hir::ExprKind::UnwrapVariant {
+                expr,
+                mode: UseMode::Move,
+                ..
+            } => payload_of(expr),
+            _ => false,
+        };
+        let owned = moved_local || moved_part || self.take_temp(&sp);
         // A reference `Atomic`'s `load` is borrowed (atomic_ref.rs): what an arm binds by move
         // (`a.load()!`, `a.load() ?? d`) refers to it without owning it, and a consumer that
         // keeps it counts it (`consume`).

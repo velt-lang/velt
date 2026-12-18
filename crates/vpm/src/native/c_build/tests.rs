@@ -22,6 +22,7 @@ fn the_key_covers_what_a_library_is_built_from() {
             target,
             out: Path::new("unused"),
             origin: NativeOrigin::BuiltFromSource,
+            velt_h: None,
         })
         .unwrap()
     };
@@ -102,6 +103,7 @@ fn the_key_covers_the_target_s_platforms() {
             target,
             out: Path::new("unused"),
             origin: NativeOrigin::BuiltFromSource,
+            velt_h: None,
         };
         key(&req).unwrap()
     };
@@ -233,7 +235,7 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
         "deps: native/a.c native/inc/a.h ./native/inc/a.h {}\n",
         string_h.display()
     );
-    check_reads(&root, (&zig, None), "native/a.c", &ok).unwrap();
+    check_reads(&root, (&zig, None, None), "native/a.c", &ok).unwrap();
     for read in [
         "inc/more.h",
         "native/../inc/more.h",
@@ -242,7 +244,7 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
     ] {
         let e = check_reads(
             &root,
-            (&zig, None),
+            (&zig, None, None),
             "native/a.c",
             &format!("deps: native/a.c {read}\n"),
         )
@@ -254,7 +256,7 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
     }
     let absolute = tmp.path().join("outside.h");
     let list = format!("deps: native/a.c {}\n", absolute.display());
-    assert!(check_reads(&root, (&zig, None), "native/a.c", &list).is_err());
+    assert!(check_reads(&root, (&zig, None, None), "native/a.c", &list).is_err());
     // The macOS SDK's headers, where the library compiles against it.
     let sdk = tmp.path().join("MacOSX.sdk");
     std::fs::create_dir_all(sdk.join("usr/include")).unwrap();
@@ -263,8 +265,8 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
         "deps: native/a.c {}\n",
         sdk.join("usr/include/objc.h").display()
     );
-    assert!(check_reads(&root, (&zig, None), "native/a.c", &list).is_err());
-    check_reads(&root, (&zig, Some(&sdk)), "native/a.c", &list).unwrap();
+    assert!(check_reads(&root, (&zig, None, None), "native/a.c", &list).is_err());
+    check_reads(&root, (&zig, Some(&sdk), None), "native/a.c", &list).unwrap();
 }
 
 /// Only an Apple target's library with Objective-C or a framework compiles against the SDK,
@@ -319,4 +321,45 @@ fn objective_c_and_frameworks_compile_against_the_macos_sdk() {
     let nested = "{\"Note\":\"\\\"Version\\\":\\\"9\\\"\"}";
     std::fs::write(tmp.path().join("SDKSettings.json"), nested).unwrap();
     assert_eq!(apple_sdk::version(tmp.path()), "");
+}
+
+/// The toolchain's velt.h is read too (#2187 step 6), and only it from its directory; its
+/// content is in the build's key, so a library compiled against another velt.h is rebuilt.
+#[test]
+fn a_compile_reads_velt_h_and_its_key_covers_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("p");
+    std::fs::create_dir_all(root.join("native")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("package.velt"), MANIFEST).unwrap();
+    std::fs::write(root.join("native/a.c"), "int a;\n").unwrap();
+    let include = tmp.path().join("include");
+    std::fs::create_dir_all(&include).unwrap();
+    std::fs::write(include.join(VELT_H), "/* 1 */\n").unwrap();
+    std::fs::write(include.join("other.h"), "").unwrap();
+    // zig in a directory of its own: its headers are the files beside it.
+    std::fs::create_dir_all(tmp.path().join("zig")).unwrap();
+    let zig = tmp.path().join("zig/zig");
+    std::fs::write(&zig, "").unwrap();
+    let reads = |file: &str| format!("deps: native/a.c {}\n", include.join(file).display());
+    let with = Some(include.as_path());
+    check_reads(&root, (&zig, None, with), "native/a.c", &reads(VELT_H)).unwrap();
+    assert!(check_reads(&root, (&zig, None, None), "native/a.c", &reads(VELT_H)).is_err());
+    assert!(check_reads(&root, (&zig, None, with), "native/a.c", &reads("other.h")).is_err());
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    let key_with = |velt_h: Option<&Path>| {
+        key(&CBuildRequest {
+            root: &root,
+            manifest: &manifest,
+            target: "x86_64-unknown-linux-gnu",
+            out: Path::new("unused"),
+            origin: NativeOrigin::BuiltFromSource,
+            velt_h,
+        })
+        .unwrap()
+    };
+    let first = key_with(Some(&include));
+    assert_ne!(first, key_with(None));
+    std::fs::write(include.join(VELT_H), "/* 2 */\n").unwrap();
+    assert_ne!(first, key_with(Some(&include)));
 }

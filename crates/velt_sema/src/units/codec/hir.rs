@@ -304,6 +304,7 @@ enums! {
         4 => Inline(a),
         5 => ErrSite(a),
         6 => TupleRest(a),
+        7 => Assign,
     }
     // The program's tables.
     CpuTarget {
@@ -559,6 +560,7 @@ enums! {
         171 => AnyIsList,
         172 => NoteStdUse,
         173 => StdUsed,
+        174 => SlotForget,
         176 => IsTypedProxy,
         177 => Identity,
         178 => ToAny,
@@ -639,7 +641,7 @@ enums! {
         253 => IsRestWrapper,
         254 => RestOf,
         255 => RecordViewProxy,
-        // The tags left (a `u8`, #4702) are 105, 174, 175 and 226.
+        // The tag left (a `u8`, #4702) is 175.
     }
 }
 

@@ -1,0 +1,1 @@
+weakref_mutex_two_hops.velt:8:22: error: a weak collection (`WeakRef<K>`) cannot be returned from `with`

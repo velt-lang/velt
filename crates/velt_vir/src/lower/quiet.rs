@@ -28,7 +28,7 @@
 //!   it runs (an error's constructor) runs after the last read through the borrows, since
 //!   nothing after the call runs but the way out of every quiet caller (quiet functions have
 //!   no `try`), which drops nothing that needs a drop. Not quiet in the strict sense: that call
-//!   may write memory (view_unswitch_plain.rs relies on a quiet call not writing any).
+//!   may write memory (view_unswitch/plain.rs relies on a quiet call not writing any).
 
 use velt_sema::hir::{self, DefId, ExprKind as H, StmtKind as S};
 

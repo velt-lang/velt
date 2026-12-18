@@ -156,11 +156,16 @@ pub enum Construct {
     /// `%o` value out with the `compact` rule only in such a program, so that the others' glue and
     /// line breaking are as without `%o` (#4584).
     FormatHidden,
+    /// `Object.defineProperty` of a property an object's type doesn't declare, on a value held
+    /// as `object` or `any` (#2554): std's table of added properties
+    /// (std/lang/hooks/added_props.velt), which the `any` slots of object types read in such a
+    /// program only (velt_vir `any_added_props.rs`). Sema sets it where it makes such a call.
+    AddedProps,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 27] = [
+    pub const ALL: [Construct; 28] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -188,6 +193,7 @@ impl Construct {
         Construct::NativeCallback,
         Construct::CFunction,
         Construct::FormatHidden,
+        Construct::AddedProps,
     ];
 
     /// The construct as the ICE names it.
@@ -224,6 +230,7 @@ impl Construct {
             Construct::NativeCallback => "NativeCallback (new NativeCallback<F>)",
             Construct::CFunction => "CFunction (a function converted to a CFunction<F>)",
             Construct::FormatHidden => "FormatHidden (%o in a format string)",
+            Construct::AddedProps => "AddedProps (defineProperty of a property a type lacks)",
         }
     }
 

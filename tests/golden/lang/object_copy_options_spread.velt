@@ -1,0 +1,50 @@
+// An ordinary copy, `options ?? {}` as an `AsyncOptions`, in a program that spreads a value whose
+// type holds an empty object type (sigx's `useData` and `renderDocumentImpl`, review of #5024):
+// the copy takes none of the target's optional fields, as Node's object has none, so the spread
+// can't tell them apart and the program runs. Only an `Object.assign` copy, which has fields its
+// source lacks, makes such a look an error (lang/errors/object_assign_generic_caller_printed).
+type Slots<T> = T extends { __slots?: infer S } ? S : {};
+
+interface AsyncOptions {
+  server?: boolean;
+}
+
+interface Ctx {
+  slots?: Slots<number>;
+  provides: Map<symbol, unknown>;
+}
+
+interface Doc {
+  template: string;
+  ctx?: Ctx | null;
+}
+
+interface Engine {
+  read<T>(f: () => T, o: AsyncOptions, inst: unknown): string;
+}
+
+const engine: Engine = {
+  read<T>(f: () => T, o: AsyncOptions, inst: unknown): string {
+    return String(f()) + ":" + (o.server === false ? "client" : "server");
+  },
+};
+
+function useData<T>(f: () => T, a?: (() => T) | AsyncOptions, b?: AsyncOptions): string {
+  const options = typeof a === "function" ? b : (a as (AsyncOptions | undefined));
+  const instance: any = {
+    _useAsync: (k: string, g: () => T, o: AsyncOptions) => k + (o.server === false ? "-c" : "-s"),
+  };
+  if (instance._useAsync) {
+    const x = instance._useAsync("k", f, options ?? {}) as string;
+    return x + "|" + engine.read<T>(f, options ?? {}, instance);
+  }
+  return "";
+}
+
+function render(d: Doc): string {
+  const resolved: Doc = { ...d, template: d.template + "!" };
+  return resolved.template;
+}
+
+console.log(useData(() => 1), useData(() => 2, { server: false }));
+console.log(render({ template: "t" }), render({ template: "u", ctx: null }));
