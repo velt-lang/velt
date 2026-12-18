@@ -1,0 +1,19 @@
+// Properties defined on a function value (#5031), read back through `any`: each read gives the
+// value or the getter's result, never the descriptor std passes the definition through
+// (std/lang/hooks/fn_props_define.velt), which no program can hold.
+function f(): number {
+  return 1;
+}
+Object.defineProperty(f, "k", { value: 5, enumerable: true });
+Object.defineProperty(f, "g", { get: () => 7, enumerable: false });
+Object.defineProperties(f, { a: { value: "x", enumerable: true }, b: { value: [1, 2] } });
+const a: any = f;
+const k = a.k;
+console.log(typeof k, k, Object.prototype.toString.call(k));
+console.log(a.g, Object.prototype.toString.call(a.g));
+console.log(a.a, a.b, Object.prototype.toString.call(a.b));
+console.log(Object.keys(f));
+for (const key in a) {
+  console.log("in", key, Object.prototype.toString.call(a[key]));
+}
+console.log(Reflect.get(a, "k"), Reflect.has(a, "k"));

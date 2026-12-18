@@ -72,7 +72,7 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
   }
 
   /** The iterator itself. */
-  [Symbol.iterator](): Iterator<T, E> {
+  [Symbol.iterator](): IteratorHelper<T, E> {
     return this;
   }
 

@@ -119,7 +119,11 @@ impl Aliasing<'_, '_> {
 
     fn bind(&mut self, l: LocalId) {
         let ty = self.f.body.locals[l.0 as usize].ty;
-        let own = self.cx.class_of(ty).is_some() || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..));
+        // A string read out of the capture is a value of its own: nothing done to it changes
+        // the capture (#5049).
+        let own = self.cx.class_of(ty).is_some()
+            || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..))
+            || self.cx.is_string_value(ty);
         if !own && self.names.insert(l) {
             self.grew = true;
         }
@@ -187,6 +191,15 @@ impl Changes<'_, '_> {
     fn by_reference(&self, l: LocalId) -> bool {
         self.inside && by_reference(self.cx, self.f, l)
     }
+
+    /// Is share `e` of a string part of a name (`strs[0][0]`), not of the name itself?
+    fn string_part(&self, e: &Expr) -> bool {
+        let E::Call { args, .. } = &e.kind else {
+            return false;
+        };
+        self.cx.is_string_value(e.ty)
+            && !matches!(args.first().map(|a| &a.kind), Some(E::Local(..)))
+    }
 }
 
 impl VisitMut for Changes<'_, '_> {
@@ -232,10 +245,17 @@ impl VisitMut for Changes<'_, '_> {
             // Another reference to it, kept anywhere but a name the scan follows.
             // (Another holder of a class instance or an array the closures share is one more owner of
             // the counted object, as in JS: `() => <Counter count={count} />` keeps it in props.)
+            // A string part is immutable: another holder of it changes nothing (#5049).
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::Share),
                 ..
-            } if named(e) && !self.inits.contains(&e.span) && !inside(e) => self.hit = true,
+            } if named(e)
+                && !self.inits.contains(&e.span)
+                && !inside(e)
+                && !self.string_part(e) =>
+            {
+                self.hit = true
+            }
             E::Closure(nc) => {
                 for &l in self.names.iter() {
                     if modifies_capture(self.cx, *nc, l, self.depth + 1, self.inside) {

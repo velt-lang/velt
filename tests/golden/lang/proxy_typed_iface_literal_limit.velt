@@ -1,0 +1,15 @@
+// A proxy of an object literal whose methods are function values, stored as an interface
+// (#5075): the interface's methods would read those functions through the proxy, which isn't
+// supported yet, so the conversion stops with a `TypeError` naming that. Node prints `lit2`.
+interface Loud {
+  cry(): string;
+}
+const lit = {
+  n: 2,
+  cry(): string {
+    return "lit" + this.n;
+  },
+};
+console.log("before");
+const loud: Loud = new Proxy(lit, {});
+console.log(loud.cry());

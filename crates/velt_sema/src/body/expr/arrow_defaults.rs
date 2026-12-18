@@ -13,7 +13,7 @@
 use velt_syntax::ast;
 
 use super::args::{as_arrow, Callable};
-use super::error_slots::{error_only, occurs_plain, union_member_only};
+use super::error_slots::{error_only, nested_member_only, occurs_plain, union_member_only};
 use super::method_value::strip_parens;
 use super::ops::untyped;
 use super::setters::synth;
@@ -24,7 +24,12 @@ impl FnCx<'_, '_> {
     /// Slots nothing inferred take their defaults (while the slots before them are known); an
     /// error type parameter nothing fixed (it appears only as a promise's or function's error
     /// type) is `never`.
-    pub(super) fn default_slots(&mut self, c: &Callable, slots: &mut [Option<TyId>]) {
+    pub(super) fn default_slots(
+        &mut self,
+        c: &Callable,
+        slots: &mut [Option<TyId>],
+        signature_result: Option<TyId>,
+    ) {
         for (k, slot) in slots.iter_mut().enumerate() {
             if slot.is_some() || c.defaults.get(k).is_some_and(|d| d.is_some()) {
                 continue;
@@ -62,10 +67,56 @@ impl FnCx<'_, '_> {
             };
             slots[k] = Some(self.cx.subst(*d, &before));
         }
-        // An overload signature calling its implementation: a type parameter of the
-        // implementation that the signature's parameters leave open is `void` (TypeScript
-        // infers `unknown`), as in `function f(x: string): string;` over
-        // `function f<T>(x: string | T[]): string | T`.
+        // An overload signature calling its implementation (`signature_result`, its result
+        // type): a type parameter of the implementation that the signature's parameters leave
+        // open comes from that result (`signature_slots`), after the defaults above, so a slot
+        // they fix keeps it; one it doesn't fix either is `void` (TypeScript infers `unknown`), as
+        // in `function f(x: string): string;` over `function f<T>(x: string | T[]): string | T`.
+        if let Some(hint) = signature_result {
+            self.slots_from_signature_result(c, slots, hint);
+        }
+        // A type parameter only ever inside a member of a parameter's union that has a member
+        // without it (`key: () => [Ref<A, R>, ...A] | false`), which the arguments left open
+        // (`() => false`): no candidate reached it. It is `never`, as for a member itself above:
+        // the member holds nothing then (`[Ref<never, never>, ...never]` is `never`, as in
+        // TypeScript), where the constraint TypeScript infers (`A = KeyTuple`) would make a
+        // tuple with an array rest, which is not supported yet (#943). Only where the result
+        // doesn't have it: `never` there would let any use of the result through (`R |
+        // undefined` would be `undefined`). An unconstrained one in the result is `unknown`, as
+        // TypeScript infers it; a constrained one stays unknown ("cannot infer"). Not for an
+        // overload signature calling its implementation: a slot it leaves open is `void` below.
+        let in_signature = self.signature_body().is_some();
+        let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
+        let mut in_result = vec![];
+        crate::types::collect_params(&self.cx.ty, c.ret, &mut in_result);
+        let unknown = self
+            .cx
+            .any
+            .map(|d| self.cx.ty.intern(TyKind::Dyn(d.unknown, vec![])));
+        for (k, slot) in slots.iter_mut().enumerate() {
+            if in_signature || slot.is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
+                continue;
+            }
+            let mut inside = false;
+            for &t in &tys {
+                match nested_member_only(self.cx, t, k as u32) {
+                    Some(b) => inside |= b,
+                    None => {
+                        inside = false;
+                        break;
+                    }
+                }
+            }
+            if !inside {
+                continue;
+            }
+            let constrained = c.constraints.get(k).copied().flatten().is_some();
+            *slot = match in_result.contains(&(k as u32)) {
+                false => Some(self.cx.ty.never),
+                true if !constrained => unknown,
+                true => None,
+            };
+        }
         if slots.iter().any(Option::is_none) && self.signature_body().is_some() {
             for slot in slots.iter_mut().filter(|s| s.is_none()) {
                 *slot = Some(self.cx.ty.unit);
@@ -96,7 +147,8 @@ impl FnCx<'_, '_> {
         // inferred, as TypeScript infers `number` for `g(undefined, 1)` and the constraint or
         // `unknown` for `g(undefined)` (#2683). Only the argument itself: an `undefined` element
         // of an array literal leaves `T` to its siblings (`ga([undefined, 1])`).
-        if self.bare_nothing_for(arg, pty) {
+        let bare = self.bare_nothing_for(arg, pty);
+        if bare {
             let core = self.cx.ty.core(pty).unwrap_or(pty);
             crate::types::collect_params(&self.cx.ty, core, &mut open.fix);
         } else {
@@ -138,14 +190,28 @@ impl FnCx<'_, '_> {
             at += 1;
         }
         fix.sort_unstable();
+        let mut in_result = vec![];
+        crate::types::collect_params(&self.cx.ty, c.ret, &mut in_result);
         for k in fix {
             let k = k as usize;
             if k >= known.len() || known[k].is_some() || open.keep.contains(&(k as u32)) {
                 continue;
             }
-            let Some(t) = self.nothing_inferred(c, k, known, arg.span) else {
+            let Some(mut t) = self.nothing_inferred(c, k, known, arg.span) else {
                 continue;
             };
+            // The spread part of a tuple (`t: [string, ...A] | null` given `null`): its
+            // constraint is an array (`unknown[]`), which would make a tuple with an array rest
+            // (#943). Nothing fixed it, so the tuple holds nothing: `never`, as in `default_slots`,
+            // and only where the result doesn't have it (`tail(null).push(3)` of an `A` result
+            // would push into a `never`).
+            if bare
+                && !in_result.contains(&(k as u32))
+                && self.rest_part_slot(pty, k as u32)
+                && !matches!(self.cx.ty.kind(t), TyKind::Tuple(_))
+            {
+                t = self.cx.ty.never;
+            }
             known[k] = Some(t);
             slots[k] = Some(t);
         }
@@ -408,18 +474,45 @@ impl FnCx<'_, '_> {
         Some(self.cx.ty.intern(TyKind::Dyn(defs.unknown, vec![])))
     }
 
-    /// Is `arg` a bare `undefined` (or `null`) passed for a parameter of type `pty` that has
-    /// that nothing next to a type parameter (`o: T | undefined`)?
-    pub(super) fn bare_nothing_for(&self, arg: &ast::Expr, pty: TyId) -> bool {
+    /// The type an arrow's body `null` (or `undefined`) is checked against where the context
+    /// expects a result `r` that holds that nothing and that a call is still inferring (`() =>
+    /// { v: T } | null`, `() => [Ref<A, R>, ...A] | Falsy`): a type argument still to infer, as
+    /// for a bare `f(null)`, so the body is the nothing alone and fixes no type parameter.
+    pub(super) fn nothing_result_shape(&self, body: &ast::ArrowBody, r: TyId) -> Option<TyId> {
+        let ast::ArrowBody::Expr(e) = body else {
+            return None;
+        };
+        (self.nothing_lit_held(e, r) && self.cx.ty.has_error(r)).then_some(self.cx.ty.error)
+    }
+
+    /// Is type parameter `k` the spread part of the tuple `pty` is, or of its one member that is
+    /// one (`[string, ...A] | null`)?
+    fn rest_part_slot(&mut self, pty: TyId, k: u32) -> bool {
+        let Some(m) = self.cx.tuple_rest_in(pty) else {
+            return false;
+        };
+        (self.cx.tuple_rest_parts(m)).is_some_and(
+            |(_, part, _)| matches!(*self.cx.ty.kind(part), TyKind::Param(n) if n == k),
+        )
+    }
+
+    /// Is `e` a bare `undefined` (or `null`) that type `t` holds as its nothing?
+    fn nothing_lit_held(&self, e: &ast::Expr, t: TyId) -> bool {
         let ast::ExprKind::Lit(lit @ (ast::Lit::Undefined | ast::Lit::Null)) =
-            &strip_parens(arg).kind
+            &strip_parens(e).kind
         else {
             return false;
         };
-        let held = self.cx.ty.nothing_of(pty).is_some_and(|n| match lit {
+        self.cx.ty.nothing_of(t).is_some_and(|n| match lit {
             ast::Lit::Undefined => n.has_undefined(),
             _ => n.has_null(),
-        });
+        })
+    }
+
+    /// Is `arg` a bare `undefined` (or `null`) passed for a parameter of type `pty` that has
+    /// that nothing next to a type parameter (`o: T | undefined`)?
+    pub(super) fn bare_nothing_for(&self, arg: &ast::Expr, pty: TyId) -> bool {
+        let held = self.nothing_lit_held(arg, pty);
         let core = self.cx.ty.core(pty).unwrap_or(pty);
         let mut names = vec![];
         crate::types::collect_params(&self.cx.ty, core, &mut names);

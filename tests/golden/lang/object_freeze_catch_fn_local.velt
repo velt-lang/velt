@@ -1,0 +1,70 @@
+// A closure held by a local and passed, in a `try` with a `catch`, to a parameter of a wider
+// function type, in a program with frozen objects (#5052, sigx's messaging registry, #379). The
+// local is shared rather than moved in that `try` so the `catch` takes a frozen write's
+// `TypeError`; the shared value is still that closure, which takes the parameters its type lists,
+// so it is no function hidden into `() => void` (crate::fn_hiding) and the call is accepted.
+interface Cell {
+  value: number;
+}
+
+function make(v: number): Cell {
+  const cell = { value: v };
+  return Object.freeze(cell);
+}
+
+interface Ctx {
+  n: number;
+}
+
+interface Owner {
+  onUnmounted(fn: (ctx: Ctx) => void): void;
+}
+
+const fns: ((ctx: Ctx) => void)[] = [];
+const owner: Owner = {
+  onUnmounted(fn: (ctx: Ctx) => void): void {
+    fns.push(fn);
+  },
+};
+
+function onUnmounted(fn: (ctx: Ctx) => void): void {
+  owner.onUnmounted(fn);
+}
+
+// A function hidden into `() => void`: a dynamic value holding one taking a parameter.
+const hooks = new Set<() => void>();
+function keep(instance: unknown): void {
+  const dispose = (instance as { dispose?: unknown } | null)?.dispose;
+  if (typeof dispose === "function") {
+    hooks.add(dispose as () => void);
+  }
+}
+
+const handlers = new Set<(t: string) => void>();
+function onCreated(handler: (t: string) => void): void {
+  handlers.add(handler);
+  const unsubscribe = () => {
+    handlers.delete(handler);
+  };
+  try {
+    onUnmounted(unsubscribe);
+  } catch {
+    console.log("caught");
+  }
+}
+
+function poke(c: Cell): void {
+  try {
+    c.value = 5;
+  } catch (e) {
+    console.log("poke threw", e instanceof TypeError);
+  }
+}
+
+const stored: unknown = (n: number) => console.log("stored", n);
+keep({ dispose: stored });
+onCreated((t: string) => console.log(t));
+console.log(handlers.size, fns.length, hooks.size);
+for (const f of fns) f({ n: 1 });
+console.log(handlers.size);
+poke(make(3));

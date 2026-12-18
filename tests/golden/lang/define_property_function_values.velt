@@ -1,0 +1,37 @@
+// `Object.defineProperty` of a value that may be a function (#2554): a function's properties live
+// in its own table (rt_abi.md "Function properties"), so the call takes one held as `object` or
+// `any`, in a generic function at an instantiation that makes the value a function (sigx's
+// `attach` of a function result), as well as an object.
+function attach<R>(result: R, dispose: () => void): R {
+  Object.defineProperty(result as object, "dispose", {
+    value: dispose,
+    configurable: true,
+    writable: true,
+  });
+  return result;
+}
+function disposeOf(x: unknown): string {
+  const d = (x as { dispose?: unknown } | null)?.dispose;
+  if (typeof d === "function") {
+    (d as () => void)();
+    return "called";
+  }
+  return "none";
+}
+
+const r = attach(() => 7, () => console.log("disposed r"));
+console.log(typeof r, r(), "dispose" in (r as object), Object.keys(r).length);
+console.log(disposeOf(r));
+const s = attach({ n: 1 }, () => console.log("disposed s"));
+console.log(s.n, disposeOf(s));
+
+const f = (): number => 8;
+Object.defineProperty(f as object, "tag", { value: "f" });
+console.log((f as unknown as { tag?: string }).tag, f());
+
+const held: any = (): number => 9;
+Object.defineProperty(held, "tag", { value: "held" });
+console.log(held.tag, Object.keys(held), held());
+const box: any = { n: 2 };
+Object.defineProperty(box, "tag", { value: () => "box" });
+console.log(box.tag(), Object.keys(box));

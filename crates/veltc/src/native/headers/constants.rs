@@ -154,10 +154,13 @@ fn to_hir(v: &CConstantValue) -> Option<CValue> {
 /// A package's own headers some values were read from: `/`-separated path in it → digest.
 type HeaderDigests = BTreeMap<String, String>;
 
-/// The headers `package`'s C libraries list.
+/// The headers `package`'s C libraries are checked against: those they list, and a crate's
+/// generated one.
 fn listed(package: &GraphPackage) -> Vec<String> {
-    let libraries = package.c_libraries.values();
-    libraries.flat_map(|l| l.headers.clone()).collect()
+    let libraries = package.c_libraries.iter();
+    libraries
+        .flat_map(|(name, l)| l.checked_headers(name))
+        .collect()
 }
 
 /// The values of `decls` in the record of fetched `package`, by index in `decls`, and the
@@ -259,24 +262,30 @@ fn from_headers(
     target: &str,
     diags: &mut Diagnostics,
 ) -> (Vec<(usize, CConstant)>, HeaderDigests) {
-    // Each as the target's build compiles it, with its `platforms` entries' defines and includes.
-    let for_target: Vec<(&String, vpm::manifest::CLibraryConfig)> = (package.c_libraries.iter())
-        .filter(|(_, lib)| !lib.headers.is_empty())
-        .map(|(name, lib)| (name, lib.for_target(target)))
-        .collect();
-    let libraries: Vec<(&String, LibraryHeaders)> = for_target
-        .iter()
+    if let Err(e) = super::generate_headers(package) {
+        diags.push(Diagnostic::error(e, decls[0].span));
+        return Default::default();
+    }
+    // Each as the target's build compiles it, with its `platforms` entries' defines and includes,
+    // and a crate's generated header where it lists none.
+    type Checked<'a> = (&'a String, vpm::manifest::CLibraryConfig, Vec<String>);
+    let checked: Vec<Checked> = (package.c_libraries.iter())
         .map(|(name, lib)| {
-            let name = *name;
-            let headers = lib.headers.as_slice();
-            let defines = lib.defines.as_slice();
-            let includes = lib.includes.as_slice();
+            let lib = lib.for_target(target);
+            let headers = lib.checked_headers(name);
+            (name, lib, headers)
+        })
+        .filter(|(_, _, headers)| !headers.is_empty())
+        .collect();
+    let libraries: Vec<(&String, LibraryHeaders)> = checked
+        .iter()
+        .map(|(name, lib, headers)| {
             let read = LibraryHeaders {
                 headers,
-                defines,
-                includes,
+                defines: lib.defines.as_slice(),
+                includes: lib.includes.as_slice(),
             };
-            (name, read)
+            (*name, read)
         })
         .collect();
     if libraries.is_empty() {
