@@ -522,6 +522,21 @@ pub(crate) fn check_frozen(
     let mut found = vec![];
     let mut reach = Reach::default();
     let frozen = implementations(cx, frozen);
+    // A generic body asks `Object.isFrozen` of a type parameter's value (#5092): which types
+    // reach it isn't followed, so every type `Object.freeze` is given keeps the mark, a frozen
+    // literal's own type too (`Object.freeze({ ... })`, whose answer outside generics is known).
+    let generic_asked =
+        (cx.objects.is_frozen_types.clone().into_iter()).any(|t| cx.has_type_params(t));
+    if generic_asked {
+        let mut literals: Vec<crate::hir::DefId> = cx.objects.frozen_defs.iter().copied().collect();
+        literals.sort_unstable();
+        for d in literals {
+            let t = cx.ty.intern(TyKind::Adt(d, vec![]));
+            if cx.may_be_freezable(t) {
+                found.push(t);
+            }
+        }
+    }
     // `Object.freeze(x)` of an interface value (`implementations`), whose mark `Object.freeze`
     // sets through the value: only where every type implementing the interface keeps one.
     let mut marked_ifaces: FxHashSet<Span> = FxHashSet::default();
@@ -579,11 +594,12 @@ pub(crate) fn check_frozen(
         };
         // Of a generic type, asked of a type of an instance's shape too (below).
         let generic_shape = cx.has_type_params(f.from);
-        let asked = (cx.objects.is_frozen_types.clone().into_iter()).any(|t| {
-            related(cx, t, f.from)
-                || related(cx, t, f.to)
-                || (generic_shape && instance_shaped(cx, t, &names))
-        });
+        let asked = generic_asked
+            || (cx.objects.is_frozen_types.clone().into_iter()).any(|t| {
+                related(cx, t, f.from)
+                    || related(cx, t, f.to)
+                    || (generic_shape && instance_shaped(cx, t, &names))
+            });
         if freezable && asked {
             found.extend(marked);
             found_ifaces.extend(iface.then_some(f.span));

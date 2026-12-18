@@ -1,8 +1,10 @@
 //! Call and construct signatures in interfaces and object types (`interface F { (x: T): R }`,
 //! `{ new (x: T): C; n: number }`). The syntax keeps them as written ([`ast::CallSig`]); they
 //! get the type TypeScript gives them: one signature alone is that function type
-//! (`(x: T) => R`, `new (x: T) => C`), more signatures (overloads) or other members the
-//! intersection of all of them (`((x: T) => R) & { n: number }`).
+//! (`(x: T) => R`, `new (x: T) => C`); several call signatures alone (overloads) the overload
+//! set type `typeof` of an overloaded function has (`crate::typeof_generic`: one field `#k` per
+//! signature, called through `body::expr::overload_sets`); construct signatures or other
+//! members with them the intersection of all of them (`((x: T) => R) & { n: number }`).
 //!
 //! - An object type with signatures ([`ast::TypeExprKind::Callable`]) is resolved as that type
 //!   ([`lower`], from `resolve`).
@@ -30,6 +32,27 @@ pub(crate) fn lower(sigs: &[ast::CallSig], members: &ast::TypeExpr, span: Span) 
 fn callable_type(sigs: &[ast::CallSig], rest: Vec<ast::TypeExpr>, span: Span) -> ast::TypeExpr {
     // Errors about the whole type point at its first signature.
     let span = sigs.first().map_or(span, |s| s.span);
+    // Only call signatures, two or more: the overload set type `typeof f` gives an overloaded
+    // function (`crate::typeof_generic`), one field per signature.
+    if rest.is_empty() && sigs.len() > 1 && sigs.iter().all(|s| !s.construct) {
+        let fields = (sigs.iter().enumerate())
+            .map(|(k, s)| ast::ObjectTypeField {
+                name: ast::Ident {
+                    name: crate::typeof_generic::set_field(k),
+                    span: s.span,
+                },
+                ty: sig_type(s),
+                optional: false,
+                readonly: true,
+                span: s.span,
+                accessors: vec![],
+            })
+            .collect();
+        return ast::TypeExpr {
+            kind: ast::TypeExprKind::Object(fields),
+            span,
+        };
+    }
     let mut parts: Vec<ast::TypeExpr> = sigs.iter().map(sig_type).collect();
     parts.extend(rest);
     if parts.len() == 1 {

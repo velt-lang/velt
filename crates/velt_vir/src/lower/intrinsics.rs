@@ -612,21 +612,25 @@ impl FnLower<'_, '_> {
                 self.own_value(c, t)
             }
             (I::Same, [a, b]) => {
+                self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
                 let (pa, pb) = self.two_places(a, b);
                 self.same_values(&pa, &pb, t)
             }
             (I::IncludesEq, [a, b]) => {
+                self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
                 let (pa, pb) = self.two_places(a, b);
                 self.includes_values(&pa, &pb, t)
             }
             (I::KeyEq, [a, b]) => {
+                self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
                 let (pa, pb) = self.two_places(a, b);
                 self.key_same_values(&pa, &pb, t)
             }
             (I::SameValue, [a, b]) => {
+                self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
                 let (pa, pb) = self.two_places(a, b);
                 self.same_value_values(&pa, &pb, t)
@@ -734,10 +738,12 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(text))
     }
 
+    /// The operands of a comparison (`===`, `includes`, a key's, `Object.is`) as places, `a`
+    /// held against `b` (`expr_held_compared`: an object held keeps its identity).
     pub(super) fn two_places(&mut self, a: &hir::Expr, b: &hir::Expr) -> (Place, Place) {
         let (ta, tb) = (self.sub(a.ty), self.sub(b.ty));
         let later = self.later_of(b);
-        let va = self.expr_held(a, later);
+        let va = self.expr_held_compared(a, later);
         let vb = self.expr(b);
         (self.place_of(va, ta), self.place_of(vb, tb))
     }

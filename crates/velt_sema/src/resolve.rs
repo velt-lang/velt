@@ -190,6 +190,8 @@ impl Ctx<'_> {
             return self.ty.error;
         }
         let t = self.anon_type_with(&out, env.module);
+        // A written type of several call signatures (`crate::call_sigs`) is an overload set.
+        self.overload_sets |= self.is_overload_set(t);
         self.declare_anon_fields(t, &spans);
         let str_ = self.ty.str_;
         for f in &out {

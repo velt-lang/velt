@@ -1,0 +1,8 @@
+// A call through a set of call signatures that none of them accepts (TS2769).
+interface Pair {
+  (x: number): string;
+  (x: string): number;
+}
+const impl = (x: any): any => x;
+const p: Pair = impl;
+console.log(p(true));

@@ -1,0 +1,4 @@
+union_literal_member_widened.velt:11:32: error: mismatched types
+expected boolean, found f64
+union_literal_member_widened.velt:17:51: error: mismatched types
+expected boolean, found f64
