@@ -306,17 +306,25 @@ function at(env: usize): Ptr<u8> {
  * the counters see them freed; otherwise they are kept to the end, as in Node.
  */
 export function releaseAtExit(): void {
-  if (!counting()) {
-    return;
+  if (counting()) {
+    releaseIdentities(idsField());
   }
+}
+
+/**
+ * Releases each identity of the map held at `field`, with its properties, and empties the map
+ * (which frees it): the process's at exit, and an isolate's (sched_isolate_blocks.velt
+ * `dropAtExit`, #5224). Nothing uses them any more.
+ */
+export function releaseIdentities(field: usize): void {
   while (true) {
     lock();
-    const code = mapAnyKey(idsField());
+    const code = mapAnyKey(field);
     if (code === 0) {
       unlock();
       return;
     }
-    const env = mapRemove(idsField(), code);
+    const env = mapRemove(field, code);
     const e = mapRemove(propsField(), env);
     unlock();
     if (e !== 0) {

@@ -2,7 +2,9 @@
 // module state an install takes, and the workers' copies made from it, kept apart so that the
 // module lock's end (sched_module.velt `dropAtExit`) drops them with the shared block.
 
+import { atomicAddress } from "velt/lang/intrinsics";
 import { stateDrop } from "velt/lang/intrinsics/future";
+import { releaseIdentities } from "./fn_props_env";
 import { lastingRelease, lastingZeroed } from "./mem_raw";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
@@ -71,7 +73,10 @@ export function dropAtExit(): void {
       m.st(e + t.E_ISO_DESC, 0);
       dropBlock(desc, m.ld(e + t.E_ISO_BLOCK), m.ld(e + t.E_ISO_READY) as u64);
     }
+    // The worker's identities of declared functions, with their properties (fn_props_isolate.velt).
+    releaseIdentities(e + t.E_ISO_IDS);
   }
   SNAP_BLOCK.store(0, "relaxed");
   dropBlock(desc, s, SNAP_READY.load("relaxed"));
+  releaseIdentities(atomicAddress(SNAP_IDS));
 }

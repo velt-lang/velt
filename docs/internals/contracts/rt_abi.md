@@ -926,8 +926,10 @@ that worker's copy of the block, made from a snapshot on the first one, without 
 every other access is the one above, and the first one after an install's ask takes the snapshot
 (the lock held). A program that never installs keeps the hooks above and builds no copy glue.
 Within one call the block stays valid as above: a task in an isolate never leaves its worker.
-Function properties held as `any` still take the module lock (`schedModuleTouch`, `schedModuleWith`)
-in an isolate too.
+Function properties held as `any` are the isolate's too (a declared function's identity is the
+worker's own, std/lang/hooks/fn_props_here.velt), so `schedModuleTouch` and `schedModuleWith` take
+no module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
+snapshot and their identities are dropped with the shared block.
 
 ## Process statics
 
