@@ -219,3 +219,36 @@ fn a_define_property_error_names_the_same_held_type() {
 fn a_cast_that_makes_a_view_makes_it_by_units() {
     run_by_units(&["lang/object_view_concat_hint"]);
 }
+
+/// A class instance cast to an object type through `unknown` is a view of it (velt_vir
+/// `any_view.rs`), and a build by units makes it as a whole-program build does: its walk loads
+/// `Proxy`'s global module where the check expects views, so the view maker (`[PROXY_VIEW]`)
+/// and the traps lowering calls (`[PROXY_GET]`, read by `v.x`) are the program's. It didn't, and
+/// such a build was refused and built again whole-program (or, before that, threw
+/// `TypeError: the value is not a V`).
+#[test]
+fn a_build_by_units_that_makes_views_stays_by_units() {
+    let src = "class A {\n  x = 1;\n  toString(): string {\n    return \"str\" + this.x;\n  }\n  valueOf(): number {\n    return 40 + this.x;\n  }\n}\ntype V = { x: number };\nfunction opt(flag: boolean): V | undefined {\n  return flag ? (new A() as unknown as V) : undefined;\n}\nconst o = opt(true);\nconsole.log(o + \"\", `${o}`);\nconst v = new A() as unknown as V;\nv.x = 5;\nconsole.log(v.x, String(v));\n";
+    // Node 22 prints this.
+    let want = "41 str1\n5 str5\n";
+    let disk = test_dir::TestDir::new();
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let ran = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["run", "main.velt"])
+        .current_dir(dir.path())
+        .stdin(std::process::Stdio::null())
+        .env("VELT_BUILD_CACHE", "off")
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", disk.path())
+        .env("VELT_UNITS_MAKE", "1")
+        .env_remove("VELT_UNITS_FREEZE")
+        .env_remove("VELT_STD_SUMMARY_EAGER")
+        .bounded("main.velt");
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{err}");
+    assert!(!err.contains("built whole-program"), "{err}");
+    let out = String::from_utf8_lossy(&ran.stdout).replace('\r', "");
+    assert_eq!(out, want, "{err}");
+    assert_eq!(run_src(src, None), want, "whole program");
+}
