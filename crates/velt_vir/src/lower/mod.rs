@@ -116,6 +116,7 @@ mod console;
 mod console_format;
 mod cpu_checks;
 mod ctor_init;
+mod cx;
 mod debug_vars;
 mod decorators;
 mod deferred_versions;
@@ -152,6 +153,7 @@ mod fn_rest_tuple;
 mod fn_shapes;
 mod fresh_fns;
 mod frozen;
+mod generic_lock_store;
 mod glue;
 mod half;
 mod hand_result;
@@ -211,6 +213,7 @@ mod rt;
 mod rw_calls;
 mod same;
 mod sequence;
+mod set_identity;
 mod shape;
 mod share;
 mod simd;
@@ -265,6 +268,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use cx::Cx;
 pub(super) use kinds::LkMode;
 use kinds::ThunkKind;
 use velt_sema::hir::{self, DefId, LocalId, TyId, TyTable};
@@ -284,266 +288,6 @@ use glue::VtableKey;
 pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
-
-/// Program-level lowering state.
-struct Cx<'h> {
-    hir: &'h hir::Program,
-    /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
-    prelude_proxy: Option<Option<TyId>>,
-    /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
-    view_fn: Option<Option<DefId>>,
-    /// The roots of the class hierarchies whose dispose hooks may keep `this`
-    /// (`type_kinds::keeping_roots`), found on first use.
-    keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
-    /// Each class hierarchy's `Disposed`-table link slot (`Cx::disposed_link_slot`), by root;
-    /// none for one with a generic class. Found in one pass on first use.
-    link_slots: std::cell::OnceCell<FxHashMap<DefId, Option<i128>>>,
-    /// The standard library's functions by qualified name, built on the first lookup of the
-    /// JSON glue (json/reader.rs `json_std_fn`): one map, not a scan of every def per call.
-    std_fns: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
-    /// The first function or class of each name, and its module, built on first use
-    /// (std_defs.rs): one map, not a scan of every def per call (7% of a build's lowering).
-    prelude_defs: std::cell::OnceCell<std_defs::StdDefs<'h>>,
-    /// The class roots of the targets of `weak` fields, built on first use (weak_fields.rs
-    /// `slot_target`).
-    weak_targets: std::cell::OnceCell<FxHashSet<DefId>>,
-    /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
-    /// console_format.rs `own_to_primitive`).
-    to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,
-    /// The generic unions a method called through `any` by name returns, built on first use
-    /// (any_generator.rs `generic_union_boxed`).
-    any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
-    /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
-    cell_checks: bool,
-    /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
-    heap_hooks: bool,
-    /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
-    heap_checks: bool,
-    /// The target triple, for C and host functions (`LowerOptions::target`).
-    target: String,
-    /// CPU checks known while lowering (cpu_checks.rs).
-    cpu_checks: cpu_checks::CpuChecks,
-    /// Calls of C and host functions the target lacks: (the declaration, the calling function, the
-    /// user code being lowered then, `user_site`).
-    unavailable: Vec<(DefId, Option<DefId>, velt_common::Span)>,
-    /// Deferred types an instantiation met that sema didn't reduce (`types.rs` `reduce_op`).
-    unreduced: Vec<TyId>,
-    /// Closures whose last parameter is a rest parameter (`abi.rs` `rest_tuple_params`).
-    rest_closures: FxHashSet<DefId>,
-    /// Errors only an instantiation shows: a spread of a generic value into a rest it can't
-    /// serve (array/spread_param.rs), a cast to a type with a member the value's type lacks
-    /// (any_cast_lacks.rs).
-    instance_errors: Vec<velt_common::Diagnostic>,
-    /// C functions called with a signature their symbol already has another one of (c_call.rs).
-    c_clashes: Vec<velt_common::Diagnostic>,
-    /// The symbols C functions declared (c_call.rs): a later extern of the same symbol with
-    /// another signature is that clash, reported, not an internal error.
-    c_symbols: FxHashMap<String, c_call::CDecl>,
-    /// The statics of C variables (c_global.rs), by link symbol.
-    c_globals: FxHashMap<String, StaticId>,
-    /// `LowerOptions::jit`: C variables by their own symbols (c_global.rs).
-    jit: bool,
-    /// The C declarations whose signature clash is reported (once each).
-    c_clashes_reported: rustc_hash::FxHashSet<DefId>,
-    /// velt/ffi's hooks found so far (c_call.rs): each is looked up once per program.
-    ffi_hooks: FxHashMap<&'static str, DefId>,
-    /// Per user call site of a standard-library function, that function (call.rs): what an
-    /// unavailable C function deep in std is reported as, at the user's call.
-    std_calls: FxHashMap<velt_common::Span, DefId>,
-    /// The 16-byte slot a `struct` returned in a register passes through (abi.rs `RegRet`).
-    reg_slot_agg: Option<vir::AggId>,
-    /// Lower no `await` steps (async_fn/await_order.rs): the program was lowered once and
-    /// nothing in it can make a task's await word non-0.
-    no_await_steps: bool,
-    /// Lower no `await` steps in the entry's poll function (await_order.rs `entry_takes_no_steps`):
-    /// only an inline `Promise.all` can raise the word, and the entry is only ever its task's root.
-    entry_no_steps: bool,
-    /// This pass only finds the counted types (`lower_program`): functions leave out the work
-    /// that finds none, the versions of their view loops (view_unswitch/mod.rs).
-    facts_only: bool,
-    /// Record the facts only the cycle analysis reads (closure environments by key, interface
-    /// tables, generator states, where values are made: boxing/cycles*.rs). Set under
-    /// `VELT_DEBUG_COUNTED`, the analysis's only user until the collector
-    /// (docs/internals/design/cycles.md "The collector") is built, so other compiles do none of it.
-    cycle_facts: bool,
-    /// The functions of this facts-only pass whose view loops are left to version once the
-    /// counted types are complete, and those of the functions being built (deferred_versions.rs).
-    deferred: FxHashMap<FuncId, deferred_versions::Deferred>,
-    deferred_new: Vec<deferred_versions::Deferred>,
-    /// The functions whose view loops this pass versioned (`VELT_LOWER_PROFILE`).
-    versioned: usize,
-    /// Copy of the HIR type table, extended with substituted (monomorphic) types.
-    types: TyTable,
-    aggs: Vec<AggLayout>,
-    externs: Vec<ExternFn>,
-    extern_map: FxHashMap<String, ExternId>,
-    /// The externs of variadic C calls passing a struct, one per call shape (`Cx::c_call_shape`).
-    c_shapes: Vec<ExternId>,
-    /// The tuple types the function being built writes in place, and those of its `Copy`
-    /// parameters it only reads (boxing/tuples.rs).
-    cur_tuple_writes: Vec<TyId>,
-    cur_read_params: Vec<TyId>,
-    statics: Vec<StaticData>,
-    /// The module state's descriptor, once a slot is used (module_state.rs).
-    module_desc: Option<StaticId>,
-    /// The module state slots some code assigns as a whole, once asked (module_state.rs).
-    reassigned_slots: Option<FxHashSet<hir::DefId>>,
-    /// The fields of object types some code assigns, once asked (index_order.rs).
-    assigned_fields: Option<index_order::AssignedFields>,
-    /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
-    key_orders: Option<key_order::KeyOrders>,
-    /// What each function may store, with what it calls, once asked (write_effects.rs).
-    fn_writes: Option<write_effects::FnWrites>,
-    /// The prelude's `Error` class, once looked up (js_string.rs).
-    prelude_error: Option<Option<hir::DefId>>,
-    /// The prelude's `TypeError` class, once looked up (any_not_fn.rs).
-    prelude_type_error: Option<Option<hir::DefId>>,
-    /// The prelude's top-level `await` mark (async_fn/suspend.rs).
-    tla_mark: Option<Option<hir::DefId>>,
-    static_map: FxHashMap<(Vec<u8>, u32), StaticId>,
-    /// Each module constant table's stored elements (`table_read`): data and length, else `None`.
-    tables: FxHashMap<hir::DefId, Option<(StaticId, usize)>>,
-    /// Each static atomic's data so far, `None` for a global that is not one (static_atomic.rs).
-    static_atomics: FxHashMap<hir::DefId, Option<StaticId>>,
-    /// Each module-level `let`'s slot in the module state (its position in `ModuleState::slots`).
-    slot_index: FxHashMap<hir::DefId, u32>,
-    fut_header: Option<crate::vir::AggId>, // a heap future's header (raw_memory.rs `fut_header`)
-    sched_tasks: bool, // the executor in Velt's hooks start promises or spawn tasks (sched.rs)
-    sched_used: bool,  // a task or timer hook of the executor in Velt is called (module_state.rs)
-    /// The observers of `await` steps (await_order.rs `OBSERVERS`, by the runtime function each
-    /// stands for) the program calls as the executor in Velt's hooks, and whether it takes the
-    /// steps as its hook (`sched_await_tick`): sched.rs.
-    sched_observers: FxHashSet<&'static str>,
-    sched_steps: bool,
-    /// Did sema declare module_blocks.velt's hooks in its object (sched.rs `module_hook_live`)?
-    module_hooks_declared: std::cell::OnceCell<bool>,
-    /// The first `declare`d function of each symbol and name, built on first use (hook_calls.rs
-    /// `hook_declared`): a scan per string copy and drop took 3% of a large debug build.
-    hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
-    held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
-    statics_table: Option<StaticId>,   // the process statics' table, its release to fill in
-    /// The class id number of each `struct` type with an interface table (class_test.rs
-    /// `VALUE_IDS`), in the order the tables are made.
-    value_ids: FxHashMap<TyId, u64>,
-    /// Slots are filled as the worklist is processed.
-    funcs: Vec<Option<Function>>,
-    work_map: FxHashMap<Work, FuncId>,
-    queue: VecDeque<(FuncId, Work)>,
-    /// The glues that depend on the types `any` values hold (`AnyIface`, any_iface.rs, and
-    /// `AnyNumeric`, any_number.rs), built last, each with the number of such types then.
-    iface_glues: Vec<(FuncId, Work, Option<usize>)>,
-    /// The glues `length` and `name` of function values go through (fn_shapes.rs).
-    fn_tables: Vec<(FuncId, Work)>,
-    /// Params given `noalias` or `frozen`, with their types, for `unfreeze_module_reach`
-    /// (boxing/module_reach.rs); those of the function being declared until it is built.
-    unique_params: Vec<(FuncId, u32, TyId)>,
-    declared_unique: Vec<(u32, TyId)>,
-    /// Functions currently being built (eager builds of poll functions detect recursion).
-    building: FxHashSet<FuncId>,
-    /// The functions built since it was set (kept.rs: what a splice lowered).
-    built_log: Option<Vec<FuncId>>,
-    /// Layout facts of every async function instance whose poll function has been built.
-    asyncs: FxHashMap<(DefId, Vec<TyId>), async_fn::AsyncInfo>,
-    /// Closure instances whose declared scalar params are passed by pointer: `Mutex.with`
-    /// callbacks update the locked value in place.
-    by_ref_params: FxHashSet<(DefId, Vec<TyId>)>,
-    lay: layout::Layouts,
-    /// Class tables and the glue slots code dispatches (glue/slot_uses.rs).
-    glue_slots: glue::GlueSlots,
-    /// Line tables when lowering with a source map (`lower_with`).
-    locs: Option<srcloc::LocMap>,
-    /// Debug types of source variables (`LowerOptions::debug_info`, debug_vars.rs).
-    debug: Option<debug_vars::DebugTypes>,
-    /// Memoized `tracks_caller` answers.
-    tracked: FxHashMap<DefId, bool>,
-    /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
-    tracked_size: FxHashMap<DefId, usize>,
-    /// Memoized `quiet` answers, per level (quiet.rs).
-    quiet: FxHashMap<(DefId, quiet::Quiet), bool>,
-    /// The fields written after their object was made, once asked (replaceable.rs).
-    field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
-    /// The params that may reach a function value, once asked: the HIR doesn't change between
-    /// passes, so a pass hands them on.
-    value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
-    /// Whether dropping a value of each type can run a `dispose` (replaceable.rs).
-    dispose_types: FxHashMap<TyId, bool>,
-    /// What direct callees write, once asked (replaceable.rs).
-    callee_stores: FxHashMap<u32, Option<std::rc::Rc<replaceable::Stores>>>,
-    /// Direct callees asked about, by `replaceable::CalleeId`.
-    callees: Vec<(DefId, Vec<TyId>)>,
-    /// Their ids, by definition and type arguments.
-    callee_ids: FxHashMap<DefId, Vec<(Vec<TyId>, replaceable::CalleeId)>>,
-    /// Interned static `VeltStr` objects (`static_str_object`).
-    str_objects: FxHashMap<String, StaticId>,
-    /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
-    symbol_records: symbols::SymbolRecords,
-    /// Types whose values carry a reference count in this pass (boxing/).
-    boxing: boxing::Boxing,
-    /// What [`Cx::number_of`] numbered so far.
-    numbered: rustc_hash::FxHashMap<(program::Numbered, u32), u32>,
-    /// Sharing facts observed in this pass (boxing/).
-    facts: boxing::Facts,
-    /// Set while a `Callee::Dyn` call looks up its entry in a generic slot's instantiation table
-    /// (glue/generic_slots.rs): the only way a list of type arguments enters one.
-    dyn_call_lookup: bool,
-    /// Generic instances shared by shape in this pass (shape/).
-    shapes: shape::Shapes,
-    /// `Program::impls` indexes per interface (`impls_of`), built on first use.
-    iface_impls: Option<FxHashMap<DefId, Rc<[u32]>>>,
-    /// Finished `extend` lookups by `(interface, arguments, type)` (impl_lookup.rs), and bound
-    /// checks through blocks (ext_exists.rs).
-    ext_memo: FxHashMap<impl_lookup::MemoKey, Option<impl_lookup::Fit>>,
-    exists_memo: FxHashMap<ext_exists::ExistsKey, bool>,
-    /// Classes with a `clone()` of their own, and that method (`own_clone`, transfer.rs),
-    /// found on first use.
-    own_clones: Option<FxHashMap<DefId, DefId>>,
-    /// Memoized `own_clone` answers per class type (only resource owners' are honoured).
-    honoured_clones: FxHashMap<TyId, Option<DefId>>,
-    /// Memoized `dyn_modes` per (interface, slot).
-    dyn_modes_memo: FxHashMap<(DefId, u32), Option<Vec<hir::PassMode>>>,
-    /// `holds_mutex` by type, depth and `atomic` (param_attrs.rs): a wide type repeats parts.
-    mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
-    /// One type per anonymous object shape (types.rs `canon`).
-    anon: types::AnonShapes,
-    /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
-    generated_canon: Option<FxHashMap<(DefId, Vec<TyId>), DefId>>,
-    /// The function whose instance is being built (for `nothing_clashes`).
-    cur_def: Option<DefId>,
-    /// The read mode of the function being built (`Work::Checked`, `Work::Read`).
-    cur_mode: LkMode,
-    /// Whether the function being built is a `Work::ReadOwn`, and one in a `Work::Deferred`.
-    cur_own: bool,
-    cur_own_deep: bool,
-    /// For a `Work::ByMode` being built: the instance its entry calls in read mode.
-    by_mode_target: Option<FuncId>,
-    /// Each closure literal's function, and whether it is a `read` callback in read mode.
-    closure_parents: FxHashMap<DefId, (Option<DefId>, bool)>,
-    /// Functions whose instances made an option of an option with another nothing (`T | null`
-    /// at `T = U | undefined`, or the reverse; types.rs `intern`), which this phase cannot
-    /// represent (issue #930): reported, not lowered silently.
-    nothing_clashes: Vec<Option<DefId>>,
-    /// Deep copies of frozen values holding an `Atomic` (atomic.rs `note_frozen_copy`).
-    atomic_copies: Vec<velt_common::Span>,
-    /// The user code being lowered (atomic.rs `user_span`), for errors found in a standard
-    /// library instance: the innermost expression of a user file, or else the user code that
-    /// first requested the function being built.
-    user_site: velt_common::Span,
-    /// Per function, the `user_site` that first requested it.
-    fn_sites: rustc_hash::FxHashMap<FuncId, velt_common::Span>,
-    /// What instantiations show for the casts in generic code (any_cast_lacks.rs).
-    inst: any_cast_lacks::InstanceFacts,
-    /// The first `user_site` that shared each type, or borrowed it through a container
-    /// (boxing `note_share`, `note_projection`): where a counted `Atomic` is reported.
-    share_sites: rustc_hash::FxHashMap<TyId, velt_common::Span>,
-    /// The locks the program shares by value (`counted_lock_diagnostics`).
-    shared_locks: rustc_hash::FxHashSet<TyId>,
-    /// The shared type each type `close_boxing` reached through shared values came from.
-    share_from: rustc_hash::FxHashMap<TyId, TyId>,
-    /// Non-zero while a prelude `Map`'s field types are substituted (`keeps_nothings_apart`).
-    map_fields: u32,
-    /// Whether calls get cleanup pads, and the last poll function's pad links (cleanup.rs).
-    unwinding: cleanup::Unwinding,
-}
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {

@@ -87,7 +87,7 @@ pub(super) fn into_lock(cx: &mut Ctx, res: &mut Resolver, c: DefId) -> FxHashSet
 /// Can local `l` of `f` move into callback `c` (made at `at`)? A `let` / `const` local or an
 /// owned parameter, not in a cell, captured by no other closure, and declared inside every
 /// loop around `at`.
-fn movable(cx: &mut Ctx, f: DefId, c: DefId, l: LocalId, at: Span) -> bool {
+pub(super) fn movable(cx: &mut Ctx, f: DefId, c: DefId, l: LocalId, at: Span) -> bool {
     let Some(Def::Fn(mut body)) = cx.defs[f.0 as usize].take() else {
         return false;
     };

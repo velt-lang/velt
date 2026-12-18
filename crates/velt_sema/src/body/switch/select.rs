@@ -421,7 +421,11 @@ impl FnCx<'_, '_> {
         let cur = self.mk(hir::ExprKind::Local(l, mode), ty, span);
         let (cur, v) = self.erased_operands(cur, v);
         let v = self.try_coerce(v, cur.ty).unwrap_or_else(|v| v);
-        let guard = self.eq_values(cur, v, span);
+        // A case compares as `===` does: not an overload set (`overload_sets.rs`).
+        let guard = match self.reject_set_identity(&cur, &v) {
+            true => self.error_expr(span),
+            false => self.eq_values(cur, v, span),
+        };
         Sel {
             pat: self.pat(P::Binding(l, mode), ty, span),
             guard: Some(guard),

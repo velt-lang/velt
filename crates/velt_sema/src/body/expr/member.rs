@@ -326,6 +326,15 @@ impl FnCx<'_, '_> {
         }
         let obj = self.unbrand(obj);
         let obj = self.widen_literal_receiver(obj, &prop.name);
+        // `xs.length` on a `number[] | string[]` (#5142): each member's own length.
+        let obj = match prop.name == "length" && want != Want::BorrowMut {
+            true => match self.array_union_length(obj, span) {
+                Ok(h) => return h,
+                Err(obj) => obj,
+            },
+            false => obj,
+        };
+        let obj = self.array_union_read(obj, want, span);
         // `s.length` on a `shared<string>` or `shared<T[]>`: the length of the value inside.
         let obj = match self.cx.ty.kind(obj.ty) {
             TyKind::Shared(t) if prop.name == "length" && self.has_length(*t) => {
@@ -463,6 +472,12 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        // `xs[i]` on a `number[] | string[]` (#5142): the element of the member's own array.
+        let obj = match self.array_union_index(obj, index, want, span) {
+            Ok(h) => return h,
+            Err(obj) => obj,
+        };
+        let obj = self.array_union_read(obj, want, span);
         let obj = match self.tuple_rest_index(obj, index, want, span) {
             Ok(h) => return h,
             Err(obj) => obj,
