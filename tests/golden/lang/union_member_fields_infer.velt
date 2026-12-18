@@ -46,6 +46,12 @@ function deep<T>(o: { in: { v: T | "none" } }, t: T): string {
 }
 console.log(deep({ in: { v: "none" } }, 7));
 
+// Nested, with a sibling field that fixes it.
+function pn<T>(o: { in: { v: T | 0; w: T } }): string {
+  return `${o.in.v} ${o.in.w}`;
+}
+console.log(pn({ in: { v: 0, w: "x" } }));
+
 interface Opt<T> {
   v: T | null;
 }

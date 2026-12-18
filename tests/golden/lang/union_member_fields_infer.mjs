@@ -34,6 +34,11 @@ function deep(o, t) {
 }
 console.log(deep({ in: { v: "none" } }, 7));
 
+function pn(o) {
+  return `${o.in.v} ${o.in.w}`;
+}
+console.log(pn({ in: { v: 0, w: "x" } }));
+
 function opt(o, t) {
   return `${o.v} ${t}`;
 }
