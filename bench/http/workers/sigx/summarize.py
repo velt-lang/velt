@@ -36,7 +36,7 @@ def main():
                 "shared": "shared" in line,
             }
         )
-    order = ["velt", "velt-serve", "node", "bun"]
+    order = ["velt-sigx", "velt", "velt-serve", "node", "bun"]
     for page in sorted({k[0] for k in rows}):
         print(f"\n#### `{page}`\n")
         print("| procs | runtime | req/s | vs Node | p50 ms | p99 ms | CPU µs/req | RSS total MB | RSS/process MB |")

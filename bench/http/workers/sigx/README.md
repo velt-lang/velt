@@ -7,13 +7,69 @@ workers (#5224) are built? This compares, on the same pages and the same machine
 |---|---|
 | `velt` | N Velt processes on one port (`SO_REUSEPORT`), each rendering on its main task: no worker threads, no module lock. The upper bound for shared-nothing workers. |
 | `velt-serve` | **Velt today**: one process, the render behind `http-server`'s `serve` on N workers (`VELT_THREADS=N`). |
+| `velt-sigx` | N Velt processes as `velt`, rendering with **sigx 1.0.2 itself** from npm (on a compiler with open fixes, below). |
 | `node` | Node 22 `cluster` with N workers, sigx 1.0.2's `renderToString` on `node:http`. |
 | `bun` | N Bun processes, `Bun.serve({ reusePort: true })`, the same bundle as Node. |
 
-## What Velt renders: a stand-in, for now
+## sigx 1.0.2 itself on Velt (`velt-sigx`)
 
-The owner's rule is sigx 1.0.2 from npm with no patches. **sigx 1.0.2 does not build on Velt
-yet**, so the Velt rows render the same pages with the sigx provider written in Velt
+sigx 1.0.2 from npm, unpatched, builds on `claude/sigx-stack` b47e3dcf2 (main 3c03cab6e with the
+open sigx fixes) merged with #5234 (the #5212 fix) and #5167 (which clears the #5231 ICE there);
+the merge has one conflict, in `readonly_array_cast.rs`, resolved to sigx-stack's side. On main
+merged with only #5234 and #5167, `velt check` still reports two errors in sigx's sources (below).
+Built with `BUILD_SIGX=1 ./build.sh`, its HTML is byte-identical to Node's for both pages.
+
+**Compiled by Velt, sigx's own renderer is slower than on Node: 0.28× Node's throughput on
+`/table` and 0.33–0.40× on `/small`, at every process count.** N processes still scale (the
+target's shape holds), and a process uses 30–34 MB against Node's 110–140 MB. Same machine and
+method as below; the Node rows were run in the same session, alternating with the Velt runs:
+
+#### `/small`
+
+| procs | runtime | req/s | vs Node | p50 ms | p99 ms | CPU µs/req | RSS total MB | RSS/process MB |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | velt-sigx | 6,336 | 0.39× | 9.48 | 17.03 | 157 | 32.1 | 32.1 |
+| 1 | node | 16,051 | 1.00× | 3.57 | 15.26 | 62 | 177.0 | 177.0 |
+| 2 | velt-sigx | 11,266 | 0.33× | 5.05 | 10.19 | 176 | 61.1 | 30.6 |
+| 2 | node | 34,515 | 1.00× | 1.71 | 9.13 | 58 | 361.2 | 120.4 |
+| 3 | velt-sigx | 18,727 | 0.34× | 3.23 | 7.08 | 160 | 88.7 | 29.6 |
+| 3 | node | 55,412 | 1.00× | 0.99 | 4.33 | 54 | 474.9 | 118.7 |
+| 4* | velt-sigx | 22,209 | 0.40× | 2.60 | 8.12 | 159 | 117.8 | 29.4 |
+| 4* | node | 55,178 | 1.00× | 1.01 | 5.79 | 54 | 702.0 | 140.4 |
+
+#### `/table`
+
+| procs | runtime | req/s | vs Node | p50 ms | p99 ms | CPU µs/req | RSS total MB | RSS/process MB |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | velt-sigx | 51 | 0.28× | 1050.00 | 1910.00 | 19589 | 33.8 | 33.8 |
+| 1 | node | 180 | 1.00× | 207.72 | 945.18 | 5562 | 142.0 | 142.0 |
+| 2 | velt-sigx | 108 | 0.27× | 573.55 | 1070.00 | 18483 | 66.4 | 33.2 |
+| 2 | node | 403 | 1.00× | 148.08 | 1170.00 | 4958 | 334.2 | 111.4 |
+| 3 | velt-sigx | 155 | 0.28× | 392.77 | 654.24 | 19306 | 98.3 | 32.8 |
+| 3 | node | 560 | 1.00× | 108.74 | 782.09 | 5332 | 491.4 | 122.9 |
+| 4* | velt-sigx | 207 | 0.29× | 297.24 | 492.18 | 19110 | 134.5 | 33.6 |
+| 4* | node | 726 | 1.00× | 84.53 | 357.11 | 5347 | 619.8 | 124.0 |
+
+Profile of one `velt-sigx` process at one core (`/table`, 43 req/s while profiled; the program is
+97% of the samples, the kernel 1%; full lists in `results/2026-12-18-profile-sigx-*.txt`):
+
+| cost | share | where |
+|---|---:|---|
+| `Record<string, any>` / `Map<string, any>` work: `recordExtend` (spreads), `Map.lookup`, `strHash`, key lists (`mapKeyNames`), appends, deletes, constructors and drops | about 27% | every `jsx()` call builds the props as a dynamic record; `splitComponentProps`, `createComponentState` and `serializeOpenTagProps` read them back by key |
+| allocation and free | about 22% | mostly under `renderNode` → the component's render → `jsx()` (the props records and their key arrays) |
+| sigx's renderer code (`syncSubtreeWorker`, `renderNode`, `jsx`, `normalizeChildren`, `serializeOpenTagProps`, `createComponentState`) | about 10% | |
+| `any` calls (`_Ganyapply`), dynamic string drops and shares | a few % | calls through `any`-typed function values |
+| RegExp (`execAt`) | 1.7% | sigx's `escapeHtml` tests each attribute value and text with a regex |
+| string building | about 4% | |
+
+What shared-nothing changes here: the scaling (as for the provider), and the clone of captured
+data (4% on `/small`). What it doesn't: the dynamic records and the allocation behind them,
+which are the gap to Node; #379's shaped records are the work that targets them.
+
+## The provider stand-in (`velt`, `velt-serve`)
+
+The pages use sigx 1.0.2 from npm with no patches. sigx 1.0.2 does not build on Velt's
+main yet, so the `velt` and `velt-serve` rows render the same pages with the sigx provider written in Velt
 (`examples/apps/sigx-ssr/sigx-velt/velt`, the server half of `@sigx/velt`), whose output is
 sigx's server-rendered HTML. The HTML is byte-identical to Node's for both pages (checked with
 `curl … | md5sum` against the Node server; also Bun = Node).
@@ -51,7 +107,7 @@ the same renderer.
 package: `sigx` also imports `@sigx/runtime-dom/platform` (the DOM renderer), which a server
 doesn't need. Node's output is the same either way.
 
-## Results
+## Results with the provider (`velt`, `velt-serve`)
 
 Linux x86_64 cloud VM, 4 vCPUs (Intel Xeon @ 2.30 GHz), 15 GB, otherwise idle; Node 22.23.5,
 Bun 1.4.4, wrk 4.1.0; Velt main 4133b0e49 (release compiler and runtime), 2026-12-18.
@@ -171,14 +227,15 @@ cd bench/http/workers/sigx
 npm ci                                    # sigx 1.0.2, esbuild 0.25.10
 ./build.sh ../../../../target/release/velt ../../../../std /tmp/sigx-out
 VELT_BIN=/tmp/sigx-out/velt-provider VELT_SERVE_BIN=/tmp/sigx-out/velt-provider-serve \
+  VELT_SIGX_BIN=/tmp/sigx-out/velt-sigx \
   ./sweep.sh /tmp/sigx-out/sweep.txt "1 2 3 4" 3
 python3 -I summarize.py /tmp/sigx-out/sweep.txt
 ./run.sh velt 2 /table                    # one point
 ```
 
-`BUILD_SIGX=1 ./build.sh …` also tries the server on sigx 1.0.2 itself (`velt/_server.velt`),
-for when #5212 and #5231 are fixed; its log is `<out>/velt-sigx.log`. Run it with `run.sh velt`
-and `VELT_BIN=<out>/velt-sigx`.
+`BUILD_SIGX=1 ./build.sh …` also builds the server on sigx 1.0.2 itself (`velt/_server.velt`),
+which needs a compiler with the fixes named above; its log is `<out>/velt-sigx.log`. Run it
+with `VELT_SIGX_BIN=<out>/velt-sigx run.sh velt-sigx …`.
 
 - **`SO_REUSEPORT`**: `velt/net`'s `listen` has no option for it yet (#5224 P4), so `build.sh`
   builds the `velt` server against a copy of std whose `listen` also sets it: one added line in

@@ -7,7 +7,7 @@
 # - <out>/velt-provider-serve: the same render behind http-server's `serve` (velt/_serve.velt),
 #   one process on VELT_THREADS workers: what Velt does today (built against <std> itself).
 # - <out>/velt-sigx: the same server on sigx 1.0.2 from node_modules, only with BUILD_SIGX=1 (it
-#   needs a compiler with #5212 and #5231 fixed; the log is <out>/velt-sigx.log).
+#   needs a compiler with #5212 and #5231 fixed: README.md names one; the log is <out>/velt-sigx.log).
 # - dist/render.mjs for Node and Bun (node/build.mjs).
 # Both Velt servers are built against a copy of <std> whose listen() also sets SO_REUSEPORT
 # (velt/net has no option for it yet, #5224 P4), so N processes share one port. The copy differs

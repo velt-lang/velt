@@ -10,6 +10,7 @@ runs=${3:-3}
 here=$(cd "$(dirname "$0")" && pwd)
 runtimes=(velt node)
 [[ -n ${VELT_SERVE_BIN:-} ]] && runtimes+=(velt-serve)
+[[ -n ${VELT_SIGX_BIN:-} ]] && runtimes+=(velt-sigx)
 command -v bun > /dev/null && runtimes+=(bun)
 for page in /small /table; do
   for procs in $procs_list; do
