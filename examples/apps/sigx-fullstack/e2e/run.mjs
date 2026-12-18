@@ -3,7 +3,9 @@
 //   node e2e/run.mjs                 build the client, start the Velt server, run every check
 //   node e2e/run.mjs --node          the same checks against the Node server (sigx's own SSR)
 //   node e2e/run.mjs --compare       both servers: the checks, then their HTML diffed
-//   node e2e/run.mjs --dev           under `velt dev`: the checks, then a hot-reload edit
+//   node e2e/run.mjs --dev           under `velt dev`: the checks, then hot-reload edits
+//   --api-only                       with the above: the sigx-free server (server/api-only.velt),
+//                                    JSON API checks only (what builds on Velt today)
 //
 // Needs Node 22+, pnpm's node_modules, Chromium through Playwright (`npx playwright install
 // chromium`, or a global `playwright`), and `velt` on PATH (or VELT=<path to velt>). Exits 1 if
@@ -16,11 +18,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from './checks.mjs';
 import { diffDocuments } from './compare.mjs';
-import { hotReload } from './hot-reload.mjs';
+import { apiHotReload, hotReload } from './hot-reload.mjs';
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..');
 const VELT = process.env.VELT ?? 'velt';
 const args = new Set(process.argv.slice(2));
+const apiOnly = args.has('--api-only');
+const ENTRY = apiOnly ? 'server/api-only.velt' : 'server/main.velt';
+const CHECK_NAMES = apiOnly ? ['jsonApi'] : undefined;
 
 async function loadChromium() {
     try {
@@ -70,8 +75,8 @@ function start(name, cmd, argv, { cwd = APP, env = {}, timeoutMs = 600_000 } = {
 const PORTS = { velt: '3100', node: '3101', dev: '3102' };
 
 async function startVelt() {
-    sh(VELT, ['build', '--release', '-o', 'target/sigx-fullstack', 'server/main.velt']);
-    return start('velt', join(APP, 'target/sigx-fullstack'), [], { env: { PORT: PORTS.velt } });
+    sh(VELT, ['build', '--release', '-o', 'target/bin/server', ENTRY]);
+    return start('velt', join(APP, 'target/bin/server'), [], { env: { PORT: PORTS.velt } });
 }
 
 async function startNode() {
@@ -104,12 +109,12 @@ async function main() {
     try {
         if (args.has('--dev')) {
             const dir = await devCopy();
-            const dev = start('velt dev', VELT, ['dev', 'server/main.velt'], { cwd: dir, env: { PORT: PORTS.dev } });
+            const dev = start('velt dev', VELT, ['dev', ENTRY], { cwd: dir, env: { PORT: PORTS.dev } });
             servers.push(dev);
             const base = await dev.url;
             console.log(`# velt dev at ${base}`);
-            failed += await run(base, chromium);
-            failed += await hotReload(base, dir, dev, chromium);
+            failed += await run(base, chromium, CHECK_NAMES);
+            failed += apiOnly ? await apiHotReload(base, dir, dev) : await hotReload(base, dir, dev, chromium);
             await rm(dir, { recursive: true, force: true });
         } else {
             const want = args.has('--compare') ? ['velt', 'node'] : args.has('--node') ? ['node'] : ['velt'];
@@ -120,10 +125,10 @@ async function main() {
                 bases[name] = await server.url;
             }
             // Before the checks change the catalog: both servers start from the same data.
-            if (args.has('--compare')) failed += await diffDocuments(bases.velt, bases.node);
+            if (args.has('--compare') && !apiOnly) failed += await diffDocuments(bases.velt, bases.node);
             for (const name of want) {
                 console.log(`# ${name} at ${bases[name]}`);
-                failed += await run(bases[name], chromium);
+                failed += await run(bases[name], chromium, name === 'velt' ? CHECK_NAMES : undefined);
             }
         }
     } finally {

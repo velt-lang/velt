@@ -67,6 +67,7 @@ export async function hotReload(base, dir, dev, chromium) {
             const mark = dev.output().length;
             try {
                 const ms = await until(await edit(dir, step.file, step.from, step.to), step.seen);
+                await new Promise((r) => setTimeout(r, 500)); // velt dev's status line follows the swap
                 const kept = (await likesOf(base, 2)) === likes;
                 // The open page still works: a click reaches the (new) server.
                 const before = await likesOf(base, 2);
@@ -86,4 +87,28 @@ export async function hotReload(base, dir, dev, chromium) {
         await b.close();
     }
     return failed;
+}
+
+/** The sigx-free server (server/api-only.velt) under `velt dev`: an API handler edit. */
+export async function apiHotReload(base, dir, dev) {
+    const made = await (await fetch(`${base}/api/books`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'Hot Reload', author: 'Velt', year: 2026 }),
+    })).json();
+    const mark = dev.output().length;
+    try {
+        const ms = await until(
+            await edit(dir, 'src/server/api.ts', "return json({ error: 'not found' }, 404);", "return json({ error: 'no such endpoint' }, 404);"),
+            async () => (await (await fetch(`${base}/api/nothing`)).json()).error === 'no such endpoint',
+        );
+        await new Promise((r) => setTimeout(r, 500)); // velt dev's status line follows the swap
+        const kept = (await fetch(`${base}/api/books/${made.id}`)).status === 200;
+        console.log(`ok   hot reload: API handler (src/server/api.ts): ${ms} ms, catalog ${kept ? 'kept' : 'reset'} [velt dev: ${since(dev, mark)}]`);
+        assert.ok(kept, 'the added book survives the edit');
+        return 0;
+    } catch (e) {
+        console.log(`FAIL hot reload: API handler: ${e.stack ?? e}\n[velt dev: ${since(dev, mark)}]`);
+        return 1;
+    }
 }
