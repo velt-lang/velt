@@ -13,7 +13,13 @@ mod no_window;
 mod test_dir;
 
 const PROBE: &str = r#"
-import { addressLoad, addressStore, strDataAddress, strWord2 } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  addressStore,
+  identity,
+  strDataAddress,
+  strWord2,
+} from "velt/lang/intrinsics";
 import { heapAlloc, heapFree } from "velt/lang/hooks/heap";
 import { free as freeBuffer } from "velt/lang/string/buffer_count";
 
@@ -42,6 +48,18 @@ export function poke(p: u64): void {
  */
 export function freeBufferOf(s: string): void {
   freeBuffer(strDataAddress(s), strWord2(s) as usize, false);
+}
+
+/**
+ * One release of the counted object `o` too many, as a compiler bug would make it (#657): its
+ * count word, the word before the address its identity is, one less.
+ */
+export function overRelease<T>(o: T): void {
+  const p = (identity(o) as usize) - 8;
+  // SAFETY: none: the tests take a reference the program still holds.
+  unsafe {
+    addressStore<u64>(p, addressLoad<u64>(p) - 1);
+  }
 }
 
 /** The word at `p`. */
@@ -83,6 +101,17 @@ fn run(dir: &test_dir::TestDir, name: &str, body: &str, args: &[&str], vars: &[&
         "import {{ alloc, free, freeBufferOf, peek, poke }} from \"velt/zz_probe\";\n\
          function main() {{\n  {body}\n  console.log(\"after\");\n}}\n"
     );
+    run_source(dir, name, &main, args, vars)
+}
+
+/// `velt run <args>` of the program `main`, as `run`.
+fn run_source(
+    dir: &test_dir::TestDir,
+    name: &str,
+    main: &str,
+    args: &[&str],
+    vars: &[&str],
+) -> Output {
     let file = format!("{name}.velt");
     std::fs::write(dir.path().join(&file), main).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
@@ -210,6 +239,40 @@ fn a_write_after_free_is_found_at_the_end() {
             "{line}"
         );
         assert!(line.ends_with(", size 40)"), "{line}");
+    }
+}
+
+/// One release of an object too many (#657's shape, #662): balanced block counts can't show it,
+/// since the block is freed once, too early. The holder's last release then lowers the count word
+/// of the freed block, which the checking allocator reports, debug and release; the golden
+/// harness fails a run on that report (golden_checks `alloc_report`).
+#[test]
+fn a_release_too_many_is_reported() {
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    let main = "import { overRelease } from \"velt/zz_probe\";\n\
+                class Box {\n  n: number = 1;\n}\n\
+                function main() {\n  const a = new Box();\n  const b = a;\n  \
+                overRelease(a);\n  console.log(\"held\", a.n, b.n);\n}\n\
+                main();\n";
+    for args in [&[][..], &["--release"][..]] {
+        let name = format!("over_release{}", args.len());
+        let out = run_source(
+            &dir,
+            &name,
+            main,
+            args,
+            &["VELT_DEBUG_ALLOC", "VELT_RC_STATS"],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{name}: {stderr}");
+        // The counts balance: only the allocator's report shows it.
+        assert!(stderr.contains("blocks=1/1"), "{name}: {stderr}");
+        let line = report(&stderr).unwrap_or_else(|| panic!("{name}: no report in\n{stderr}"));
+        assert!(
+            line.starts_with("velt debug-alloc: write after free: a freed block was modified"),
+            "{name}: {line}"
+        );
     }
 }
 

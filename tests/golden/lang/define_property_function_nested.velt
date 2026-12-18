@@ -1,0 +1,27 @@
+// `Object.defineProperty` of a dynamic value whose function comes out of another value held as
+// `any` (#2554): a field of an object, an element of an array, a field of a class instance. The
+// function keeps the property in its own table, so the holder's read gives it back with it.
+function def(o: any): void {
+  Object.defineProperty(o.f, "tag", { value: "f" });
+}
+const obj: any = { f: (): number => 1 };
+def(obj);
+console.log(obj.f.tag, obj.f());
+
+const holder: any = { cb: (): number => 2 };
+const g: any = holder.cb;
+Object.defineProperty(g, "tag", { value: "cb" });
+console.log(holder.cb.tag, holder.cb === g);
+
+const arr: any = [(): number => 3];
+const a0: any = arr[0];
+Object.defineProperty(a0, "tag", { value: "a0" });
+console.log(arr[0].tag, Object.keys(arr[0]), arr[0]());
+
+class H {
+  cb: () => number = () => 4;
+}
+const h: any = new H();
+const hc: any = h.cb;
+Object.defineProperty(hc, "tag", { value: "hc" });
+console.log(h.cb.tag, h.cb());

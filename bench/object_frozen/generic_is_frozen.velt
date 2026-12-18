@@ -1,0 +1,37 @@
+// `Object.isFrozen` of a type parameter's value (#5092): 2,000 objects, half frozen, 200 rounds
+// of writes guarded by `Object.isFrozen`, then a count of the frozen ones through a generic
+// function. A generic `isFrozen` keeps the frozen mark on every type `Object.freeze` is given,
+// so the guarded writes test it. Measured with cachegrind, built `--release` by two compilers
+// with one std (`VELT_THREADS=1`): the instructions of the run.
+function frozenOf<T>(v: T): boolean {
+  return Object.isFrozen(v);
+}
+
+interface Pt {
+  x: number;
+  y: number;
+}
+
+function main(): void {
+  const pts: Pt[] = [];
+  for (let i = 0; i < 2000; i++) {
+    const p: Pt = i % 2 == 0 ? Object.freeze({ x: i, y: i }) : { x: i, y: 0 };
+    pts.push(p);
+  }
+  let sum = 0;
+  let frozen = 0;
+  for (let k = 0; k < 200; k++) {
+    for (const p of pts) {
+      if (!Object.isFrozen(p)) {
+        p.y = p.y + 1;
+      }
+      sum += p.x + p.y;
+    }
+  }
+  for (const p of pts) {
+    if (frozenOf(p)) {
+      frozen++;
+    }
+  }
+  console.log(sum, frozen);
+}

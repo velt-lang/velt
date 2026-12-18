@@ -1,0 +1,7 @@
+number 5 [object Number]
+7 [object Number]
+x [ 1, 2 ] [object Array]
+[ 'k', 'a' ]
+in k [object Number]
+in a [object String]
+5 true

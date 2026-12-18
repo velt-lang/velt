@@ -158,6 +158,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("rawRealloc", Op(I::RawRealloc)),
     ("slotPut", Op(I::SlotPut)),
     ("slotSizeOfFirst", Op(I::SlotSize)),
+    ("slotForget", Op(I::SlotForget)),
     ("slotStore", Op(I::SlotStore)),
     ("slotTake", Op(I::SlotTake)),
     ("slotTransfer", Op(I::SlotTransfer)),

@@ -1,0 +1,36 @@
+// Mutable object types (records whose fields the program assigns) read by name, passed to
+// functions, kept in arrays and wrapped into unions from variables: the shapes whose sharing
+// #5039 changes (an object wrapped into a union from a place is the same object, counted).
+// Rows: bench/union_casts_rows.sh.
+
+type P = { x: number; y: number };
+type Tagged = P | string;
+
+function step(p: P, k: number): void {
+  p.x += k;
+  p.y -= k / 2;
+}
+
+function pick(t: Tagged): number {
+  return typeof t === "string" ? t.length : t.x + t.y;
+}
+
+function main(): void {
+  const ps: P[] = [];
+  for (let i = 0; i < 1000; i++) ps.push({ x: i, y: -i });
+  let total = 0;
+  for (let round = 0; round < 2000; round++) {
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      step(p, round % 3);
+      const t: Tagged = p;
+      total += pick(t);
+      const o: P | null = round % 2 === 0 ? p : null;
+      if (o !== null) total += o.x;
+    }
+  }
+  const mixed: Tagged[] = [ps[0], "abc", ps[1]];
+  for (const m of mixed) total += pick(m);
+  console.log(total);
+}
+main();

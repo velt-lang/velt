@@ -1,0 +1,1 @@
+define_property_any_method_tuple.velt:12:23: error: `Object.defineProperty` of an `any`, `unknown` or `object` value is not supported yet in a program that holds a `Pairs` as one (#924): only plain data (primitives, arrays and objects of them) may be given it

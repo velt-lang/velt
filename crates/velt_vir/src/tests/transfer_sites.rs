@@ -152,6 +152,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ("glue/transfer_env.rs", "own_cell", ".thread_copy(", ROOT),
     ("intrinsics.rs", "intrinsic", ".transfer_stored(", STORED),
     (
+        "intrinsics.rs",
+        "intrinsic",
+        ".clone_keeping_identity(",
+        By(&[I::Clone]),
+    ),
+    (
         "leave_levels.rs",
         "share_stored",
         ".transfer_value(",

@@ -4,7 +4,7 @@
 //! is transferred to another thread, a counted object referenced more than once is copied once
 //! (`find_copy`, glue/transfer.rs), so the copy keeps the graph's sharing and cycles.
 
-use velt_sema::hir::{PassMode, TyId, TyKind};
+use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::{Glue, SLOT_CLONE};
 use crate::lower::operand::proj;
@@ -332,7 +332,54 @@ impl FnLower<'_, '_> {
         if let TyKind::Adt(d, _) = self.cx.kind(ty) {
             self.proxy_review(new.clone(), d);
         }
+        self.map_copy_rehash(new.clone(), ty);
         self.terminate(Terminator::Return(new));
+    }
+
+    /// A copy of std's `Map` (and so of a `Set`, which keeps one) whose keys may hash by identity:
+    /// its slot words still hold the hashes of the original's keys, and its keys are copies at
+    /// other addresses, so they are hashed again (`Map.rehashCopied`). Without it, a cloned set of
+    /// objects, or one a task was given, did not find its own elements. A map moved to another
+    /// thread keeps its own slots but may get copies of its keys (glue/transfer.rs
+    /// `obj_transfer_body`), so it is hashed again too.
+    pub(super) fn map_copy_rehash(&mut self, new: Operand, ty: TyId) {
+        const MAP: &str = velt_common::std_item!(prelude_map, "Map");
+        let TyKind::Adt(d, args) = self.cx.kind(ty) else {
+            return;
+        };
+        if self.cx.adt_def(d).name != MAP || !args.first().is_some_and(|&k| self.identity_key(k)) {
+            return;
+        }
+        let name = format!("{MAP}.rehashCopied");
+        let found = self.cx.hir.defs.iter().position(|x| match x {
+            hir::Def::Fn(f) => f.name == name && f.self_ty.is_some(),
+            _ => false,
+        });
+        let Some(i) = found else {
+            crate::lower::ice(format_args!("std's `Map` has no `rehashCopied`"));
+        };
+        let m = DefId(i as u32);
+        let targs = self.cx.method_targs(m, ty);
+        let f = self.cx.func_for_direct(m, targs, self.mode);
+        self.call(vir::Callee::Func(f), vec![new], None, false);
+    }
+
+    /// May a `Map` key of type `k` hash by its identity (an address: glue/eq.rs `hash_value`)?
+    /// Strings, numbers, `bool`, bigints and value structs hash by content; anything else may not.
+    fn identity_key(&mut self, k: TyId) -> bool {
+        match self.cx.kind(k) {
+            TyKind::Str
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Bool
+            | TyKind::Literal(_)
+            | TyKind::Unit
+            | TyKind::Never
+            | TyKind::Simd(_) => false,
+            TyKind::Option(e, _) => self.identity_key(e),
+            _ if self.cx.value_struct(k) || self.is_bigint(k) => false,
+            _ => true,
+        }
     }
 
     pub(super) fn dyn_clone_body(&mut self, data: vir::Local, ty: TyId) {
