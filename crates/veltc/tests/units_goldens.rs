@@ -178,6 +178,15 @@ fn a_check_in_one_context_asks_only_the_std_code_the_program_has() {
     );
 }
 
+/// A check in one context infers std's error types alone first, then the program's with the std
+/// code it has (`throws::infer_all`, #5128): a program's `Map.get` override that throws makes no
+/// std caller of `Map.get` the program never reaches throw more than its `throws` clause or the
+/// function type it is used as allows.
+#[test]
+fn a_check_in_one_context_infers_std_s_error_types_alone() {
+    run_by_units_in("1", &["lang/map_override_get_throws"]);
+}
+
 /// A check in one context reports the program's closures that cross and modify what they captured,
 /// though the decision's first pass, over all of std, reported them before with its reports
 /// dropped (`lazy_std::std_then_program` puts back what that reporting took, #5128).
