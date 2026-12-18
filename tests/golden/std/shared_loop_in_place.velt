@@ -1,0 +1,63 @@
+// check: no leaks
+// check: heap blocks at most 200
+// A `for...of` over an array, a `Set` or a `Map` read out of a `shared` value walks it in place: its
+// bindings are the elements it holds, frozen (velt_vir frozen.rs), so identity holds and a loop
+// copies nothing. Before, the array loop consumed a deep copy of the whole array (a block per
+// element per loop) and the set and map loops bound copies, so `x === arr[0]` was false and a set
+// of objects found none of its own elements.
+class Item {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+function main() {
+  const xs: Item[] = [];
+  for (let i = 0; i < 100; i++) {
+    xs.push(new Item(i));
+  }
+  const arr = shared(xs);
+  let total = 0;
+  for (let r = 0; r < 50; r++) {
+    for (const x of arr) {
+      total += x.n;
+    }
+  }
+  let first = 0;
+  for (const x of arr) {
+    if (x === arr[0]) {
+      first++;
+    }
+  }
+  console.log("array", total, first);
+
+  const set = shared(new Set<Item>([new Item(1), new Item(2), new Item(3)]));
+  let found = 0;
+  for (let r = 0; r < 50; r++) {
+    for (const x of set) {
+      if (set.has(x)) {
+        found++;
+      }
+    }
+  }
+  console.log("set", found);
+
+  const map = shared(
+    new Map<Item, number>([
+      [new Item(1), 10],
+      [new Item(2), 20],
+    ]),
+  );
+  let sum = 0;
+  for (let r = 0; r < 50; r++) {
+    for (const [k, v] of map) {
+      if (map.get(k) === v) {
+        sum += v;
+      }
+    }
+  }
+  console.log("map", sum);
+}
+
+main();

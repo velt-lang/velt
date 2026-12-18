@@ -58,6 +58,27 @@ fn version_commands(dir: &Path) -> [Command; 2] {
     })
 }
 
+/// Refuse the crate at `root` (`dir` in the package) when its `Cargo.lock` is not current, with
+/// cargo's own message, as `cargo --locked` would; nothing is written.
+pub(super) fn check_lockfile(root: &Path, dir: &str) -> Result<(), String> {
+    let o = Command::new(cargo())
+        .args(["metadata", "--locked", "--format-version", "1"])
+        .arg("--manifest-path")
+        .arg(root.join("Cargo.toml"))
+        .current_dir(root)
+        .env("CARGO_TERM_COLOR", "never")
+        .output()
+        .map_err(|e| no_cargo(&format!("cannot run `{}`: {e}", cargo().display())))?;
+    if o.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "crate `{dir}`: `cargo metadata --locked` failed (update its `Cargo.lock` with cargo, then check again):
+{}",
+        String::from_utf8_lossy(&o.stderr).trim()
+    ))
+}
+
 fn no_cargo(why: &str) -> String {
     format!(
         "building a Rust crate needs cargo ({why}): install Rust from https://rustup.rs, or use the package's published bundle"

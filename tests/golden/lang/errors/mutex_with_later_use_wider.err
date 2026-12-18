@@ -1,0 +1,4 @@
+mutex_with_later_use_wider.velt:24:3
+mutex_with_later_use_wider.velt:29:3
+error: `opt` is still used after `with` stored it in the locked value, which got a copy
+error: `sub` is still used after `with` stored it in the locked value, which got a copy

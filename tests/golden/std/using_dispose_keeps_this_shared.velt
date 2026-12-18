@@ -77,7 +77,8 @@ function locked(): void {
   }
   s += lock.read((x) => x.items[0].id + x.items.length);
   lock.write((x) => {
-    x.items.push(new C(200, o));
+    // Its own owner: `o`, used after the callback, can't be stored in the lock (#2613).
+    x.items.push(new C(200, new Owner()));
     while (x.items.length > 0) {
       using c = x.items.pop()!;
     }

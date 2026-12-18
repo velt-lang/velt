@@ -35,6 +35,8 @@ mod promises;
 mod read_only;
 mod read_parts;
 mod regions;
+mod resources;
+mod stored_parts;
 mod stores;
 mod summary;
 mod values;
@@ -79,6 +81,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     }
     let callbacks = found.callbacks;
     let mutex_literals = found.mutex_literals;
+    let write_literals = found.write_literals;
     let reads = read_callbacks(cx, &mut res, &found.reads);
     let mut seen_named = FxHashSet::default();
     for &(g, span) in &found.named {
@@ -107,7 +110,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
             &mut res,
             (c, direct),
             (
-                mutex_literals.contains(&c),
+                (mutex_literals.contains(&c), write_literals.contains(&c)),
                 reads.get(&c).copied(),
                 &lock_tys,
             ),
@@ -383,7 +386,7 @@ fn check_callback(
     s: &summary::Summaries,
     res: &mut values::Resolver,
     (c, direct): (DefId, bool),
-    (at_mutex, read, lock_tys): (bool, Option<bool>, &FxHashSet<TyId>),
+    ((at_mutex, at_write), read, lock_tys): ((bool, bool), Option<bool>, &FxHashSet<TyId>),
     reported: &mut FxHashSet<Span>,
     weak: &mut WeakCrossings,
 ) {
@@ -431,7 +434,14 @@ fn check_callback(
         }
         unfixable_error(cx, u);
     }
-    later_uses(cx, res, c, found.inward, reported);
+    // A resource stored as itself is taken along into the lock, or an error (`resources`).
+    // So is one at an `RwLock`'s `write`, which takes nothing else along.
+    let take = direct && (at_mutex || at_write);
+    let refused = resources::into_lock(cx, res, c, take, &found.inward, reported);
+    let inward = (found.inward.into_iter())
+        .filter(|(l, ..)| !refused.contains(l))
+        .collect();
+    later_uses(cx, res, c, inward, reported);
     wrapped::made_copied(cx, found.made_stored, reported);
     wrapped::wrapped_changers(cx, &found.kept, reported);
 }

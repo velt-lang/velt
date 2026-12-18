@@ -60,7 +60,7 @@ pub(super) struct InstanceFacts {
     /// requested in another instance, the call that made that one.
     pub(super) outer_sites: FxHashMap<FuncId, Span>,
     /// The `outer_sites` entry of the function being built, or `DUMMY`.
-    outer: Span,
+    pub(super) outer: Span,
     /// The casts built by copy ([`CastLack::Fill`]).
     filled: Vec<Filled>,
     /// The object types whose fields the program assigns.
@@ -139,7 +139,7 @@ impl Cx<'_> {
 }
 
 /// Is `d` in `out` already: the same message at the same place?
-fn same_error(out: &[Diagnostic], d: &Diagnostic) -> bool {
+pub(super) fn same_error(out: &[Diagnostic], d: &Diagnostic) -> bool {
     let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
     out.iter().any(|o| o.message == d.message && at(o) == at(d))
 }
@@ -402,7 +402,7 @@ impl FnLower<'_, '_> {
     /// `d`, at `span` in a generic function, labelled with the call that made the instantiation
     /// (the value a `fname` there), and for an instance made in another generic function's
     /// instance, with the call that made that one.
-    fn at_instance(&self, mut d: Diagnostic, fname: &str, span: Span) -> Diagnostic {
+    pub(super) fn at_instance(&self, mut d: Diagnostic, fname: &str, span: Span) -> Diagnostic {
         let site = self.cx.inst.site;
         if site != Span::DUMMY && site != span {
             d = d.with_label(site, format!("the value is a `{fname}` at this call"));

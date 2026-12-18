@@ -1,24 +1,27 @@
 //! `Object.defineProperty` of a value std's table of added properties can't key (`addedDefine`,
-//! `body::expr::added_props`): the table keys its entries weakly by objects, and a function
-//! value or a tuple, which a conversion to `any` boxes, can't be weakly held (velt_vir
-//! `weak_object.rs`), so the call would stop the program at run time. Such a call is refused at
-//! compile time, as every call on a dynamic value was before the table:
-//! - sigx's `Object.defineProperty(result as object, "dispose", { value })` in a generic
-//!   `attach<R>`: at each instantiation that makes the value a function or a tuple;
+//! `body::expr::added_props`): the table keys its entries weakly by objects, and a tuple, which
+//! a conversion to `any` boxes, can't be weakly held (velt_vir `weak_object.rs`), so the call
+//! would stop the program at run time. (A function's properties live in its own table, std's
+//! `fnPropSet`, which `addedDefine` routes a function to.) Such a call is refused at compile
+//! time, as every call on a dynamic value was before the table:
+//! - `Object.defineProperty(result as object, "dispose", { value })` in a generic `attach<R>`:
+//!   at each instantiation that makes the value a tuple;
 //! - a value already `any`, `unknown` or `object`: unless everything the program holds as a
 //!   dynamic value (descriptors' values too, which a read of their keys gives back) is plain
 //!   data, whose reads through `any` give plain data again: primitives, arrays and unions of
-//!   them, and object types and classes without methods (nor subclasses) whose fields are
-//!   plain data. A function, a tuple, an instance of a class with methods or accessors (or of
-//!   a subclass), an interface value, a built-in object (`Promise`, `Map`, a `Date`, …) or a
-//!   dynamic value held as one may give the call a value the table can't key, through a field,
-//!   an element, a method's result or a method itself (`p.then` of a `Promise`).
+//!   them, object types and classes (nor subclassed) whose fields, and a user class's methods'
+//!   and accessors' results, are plain data, and functions whose results are plain data or
+//!   dynamic (a call through `any` gives the result; a dynamic one is a held value itself). A
+//!   tuple, an instance of a subclassed class, an interface value, a built-in object (`Promise`,
+//!   `Map`, a `Date`, …), a `Function` or a dynamic value held as one may give the call a value
+//!   the table can't key, through a field, an element, a method's or a call's result or a
+//!   method itself (`p.then` of a `Promise`).
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 
 /// Refuses each `Object.defineProperty` whose value std's table may not key (module docs).
 pub(crate) fn check(cx: &mut Ctx) {
@@ -51,7 +54,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             false => unkeyable(cx, t, 0).then(|| {
                 let shown = cx.display(t);
                 format!(
-                    "`Object.defineProperty` of a value that may be a function or a tuple (`{shown}` here) is not supported yet (#924)"
+                    "`Object.defineProperty` of a value that may be a tuple (`{shown}` here) is not supported yet (#924)"
                 )
             }),
         };
@@ -71,9 +74,9 @@ fn dynamic(cx: &Ctx, t: TyId) -> bool {
 }
 
 /// Is `t` plain data (module docs): primitives and literals, arrays, options and unions of
-/// plain data, and object types and classes without methods or accessors (nor subclasses)
-/// whose fields are plain data. `seen` cuts a type
-/// that holds itself (`type Tree = { kids: Tree[] }`).
+/// plain data, object types and classes (without subclasses) whose fields, and a user class's
+/// methods' and accessors' results, are plain data, and functions whose results are. `seen`
+/// cuts a type that holds itself (`type Tree = { kids: Tree[] }`).
 fn plain_data(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
     if !seen.insert(t) {
         return true;
@@ -92,15 +95,28 @@ fn plain_data(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => plain_data(cx, e, seen),
         TyKind::Adt(d, args) => {
             // A class's fields include its bases'; a base with methods gives it a vtable. A
-            // class another extends may hold an instance of that one, with its methods.
+            // class another extends may hold an instance of that one, with its methods. A
+            // method or accessor of a user class, called or read through `any`, gives its
+            // result: plain data when that is (a method read as a value is a function, whose
+            // properties go to its own table). A std class's are its own business: refused.
             let subclassed = cx.has_subclass(d);
-            let fields: Option<Vec<TyId>> = (cx.adt(d))
-                .filter(|a| !subclassed && a.methods.is_empty() && a.vtable.is_empty())
-                .map(|a| a.fields.iter().map(|f| f.ty).collect());
-            let Some(fields) = fields else {
+            let shape = (cx.adt(d)).filter(|_| !subclassed).map(|a| {
+                let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
+                let methods: Vec<DefId> = (a.methods.values())
+                    .filter(|m| !m.is_static)
+                    .map(|m| m.def)
+                    .chain(a.vtable.iter().copied())
+                    .collect();
+                (fields, methods, a.module)
+            });
+            let Some((mut parts, methods, module)) = shape else {
                 return false;
             };
-            (fields.into_iter()).all(|f| {
+            if !methods.is_empty() && cx.scopes[module].is_std {
+                return false;
+            }
+            parts.extend(methods.into_iter().map(|m| cx.fn_info(m).ret));
+            (parts.into_iter()).all(|f| {
                 let f = match args.is_empty() {
                     true => f,
                     false => cx.subst(f, &args),
@@ -108,19 +124,33 @@ fn plain_data(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
                 plain_data(cx, f, seen)
             })
         }
+        // A function: a call through `any` gives its result (what its properties hold is held
+        // as a dynamic value itself, and checked as one). A result that is itself dynamic
+        // holds values the program converts to one, which are among the held types.
+        TyKind::FnPtr { ret, .. } => fn_result(cx, ret, seen),
+        TyKind::Closure(d) => {
+            let ret = cx.fn_info(d).ret;
+            fn_result(cx, ret, seen)
+        }
         _ => false,
     }
 }
 
-/// May a value of type `t` be one std's table can't key: a function (a function type,
-/// `Function`) or a tuple, or one of an option or a union?
+/// Is a function's result of type `ret` plain data for [`plain_data`]: plain data, or a dynamic
+/// type (`any`, `unknown`), whose values are the ones the program converts to it, each checked
+/// as a held type?
+fn fn_result(cx: &mut Ctx, ret: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+    dynamic(cx, ret) || plain_data(cx, ret, seen)
+}
+
+/// May a value of type `t` be one std's table can't key: a tuple, or one of an option or a
+/// union? (A function's properties go to its own table.)
 fn unkeyable(cx: &mut Ctx, t: TyId, depth: u32) -> bool {
     if depth > 8 {
         return false;
     }
     match cx.ty.kind(t).clone() {
-        TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Tuple(_) => true,
-        TyKind::Dyn(d, _) => cx.any.is_some_and(|a| a.function == d),
+        TyKind::Tuple(_) => true,
         TyKind::Option(e, _) | TyKind::Shared(e) => unkeyable(cx, e, depth + 1),
         _ => match cx.union_members(t) {
             Some(members) => (members.into_iter()).any(|m| unkeyable(cx, m, depth + 1)),

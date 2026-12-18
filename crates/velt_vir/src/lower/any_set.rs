@@ -17,7 +17,8 @@
 //! its error is boxed into `*v` (any_threw.rs), which the write site routes as a call's, or
 //! `ST_FROZEN`: the field is one of a frozen object's (a freezable type's mark, frozen_mark.rs),
 //! left as it was, and the write site throws Node's `TypeError` (`frozen_key_fault`, a runtime
-//! fault a `catch` of that function takes). A getter without a setter stops in the slot itself with Node's `TypeError`.
+//! fault a `catch` of that function takes), and so for `ST_FN_READ_ONLY`, `ST_FN_GETTER_ONLY` and
+//! `ST_FN_REDEFINE`: a function's property `Object.defineProperty` made refused the write. A getter without a setter stops in the slot itself with Node's `TypeError`.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`
 //! ones, nor optional fields that keep a present `null` apart), setters, keys of a
@@ -42,6 +43,13 @@ pub(super) const ST_MISSING: i128 = 3;
 /// The field is one of a frozen object's (`Object.freeze`, #2623, frozen_mark.rs): not written;
 /// the write site throws Node's `TypeError`.
 pub(super) const ST_FROZEN: i128 = 5;
+/// A function's property that is not writable (`Object.defineProperty`, any_fn_props.rs): not
+/// written; the write site throws Node's `TypeError`.
+pub(super) const ST_FN_READ_ONLY: i128 = 6;
+/// A function's accessor, which has a getter only: as `ST_FN_READ_ONLY`.
+pub(super) const ST_FN_GETTER_ONLY: i128 = 7;
+/// A definition of a function's property that is not configurable and may not change so.
+pub(super) const ST_FN_REDEFINE: i128 = 8;
 
 impl FnLower<'_, '_> {
     /// The body of write glue `g` (module docs) for `ty`.
@@ -538,7 +546,12 @@ impl FnLower<'_, '_> {
             TyKind::Adt(d, _) => self.cx.enum_def(d).variants.len() as u32,
             _ => 0,
         };
-        for v in 0..n {
+        // A literal member before the others: a `"b"` (`true`) is the `"b"` member of
+        // `string | "a" | "b"`, not its `string` one (#5045).
+        let literal = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if matches!(lw.cx.kind(pt), TyKind::Literal(_)));
+        let mut order: Vec<u32> = (0..n).filter(|&v| literal(self, v)).collect();
+        order.extend((0..n).filter(|&v| !literal(self, v)));
+        for v in order {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };
@@ -583,6 +596,33 @@ impl FnLower<'_, '_> {
                     let sa = self.operand_addr(s, Ty::Agg(vir::STR_AGG));
                     let data = Operand::Copy(proj(p, Proj::Field(0)));
                     let eq = self.str_eq(data, sa);
+                    self.assign(r.clone(), Rvalue::Use(eq));
+                    self.goto(join);
+                    self.switch_to(no);
+                    self.assign(
+                        r.clone(),
+                        Rvalue::Use(Operand::Const(vir::Const::Bool(false), Ty::Bool)),
+                    );
+                    self.goto(join);
+                    self.switch_to(join);
+                    Operand::Copy(r)
+                }
+                // A `true` / `false` member: the value held is that boolean.
+                TyKind::Literal(LitValue::Bool(b)) => {
+                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let bool_ty = self.cx.intern(TyKind::Bool);
+                    let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, bool_ty));
+                    let is_bool =
+                        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
+                    let r = Place::local(self.temp(Ty::Bool));
+                    let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
+                    self.branch(is_bool, test, no);
+                    self.switch_to(test);
+                    let data = Operand::Copy(proj(p, Proj::Field(0)));
+                    let dp = self.operand_place(data, Ty::Ptr);
+                    let held = Operand::Copy(proj(&dp, Proj::Deref(Ty::Bool)));
+                    let want = Operand::Const(vir::Const::Bool(b), Ty::Bool);
+                    let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, held, want));
                     self.assign(r.clone(), Rvalue::Use(eq));
                     self.goto(join);
                     self.switch_to(no);

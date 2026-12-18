@@ -1,0 +1,81 @@
+// check: no leaks
+// A `with` callback that stores a resource without `clone()` into the locked value takes the
+// variable along into the lock (#2613): the callback's environment is checked to hold the only
+// reference before the lock is taken, as a channel send checks, and dropped while the lock is
+// held, so no reference to the stored object is released outside the lock while another task
+// takes it out and drops it. Tasks on every worker store and take at once.
+import { workerCount } from "velt/task";
+
+const DISPOSED = new Atomic<i64>(0);
+
+class R {
+  n: i64;
+
+  constructor(n: i64) {
+    this.n = n;
+  }
+
+  [Symbol.dispose]() {
+    DISPOSED.add(1);
+  }
+}
+
+class Box {
+  items: R[] = [];
+  stored: i64 = 0;
+}
+
+async function storer(m: shared<Mutex<Box>>, rounds: i64): Promise<i64> {
+  for (let i: i64 = 0; i < rounds; i++) {
+    const r = new R(i);
+    m.with((b) => {
+      b.items.push(r);
+      b.stored++;
+    });
+    if (i % 16 == 0) {
+      await yieldNow();
+    }
+  }
+  return rounds;
+}
+
+async function taker(m: shared<Mutex<Box>>, rounds: i64): Promise<i64> {
+  let taken: i64 = 0;
+  for (let i: i64 = 0; i < rounds; i++) {
+    const r = m.with((b) => b.items.pop());
+    if (r != null) {
+      taken++;
+    }
+    if (i % 16 == 0) {
+      await yieldNow();
+    }
+  }
+  return taken;
+}
+
+async function main() {
+  const m = shared(new Mutex<Box>(new Box()));
+  const storers: Promise<i64>[] = [];
+  const takers: Promise<i64>[] = [];
+  for (let w = 0; w < 2 * workerCount(); w++) {
+    storers.push(spawn(storer(m, 300)));
+    takers.push(spawn(taker(m, 300)));
+  }
+  let stored: i64 = 0;
+  for (const n of await Promise.all(storers)) {
+    stored += n;
+  }
+  let taken: i64 = 0;
+  for (const n of await Promise.all(takers)) {
+    taken += n;
+  }
+  const left = m.with((b) => b.items.length as i64);
+  console.log("stored all", stored == m.with((b) => b.stored));
+  console.log("taken and left", taken + left == stored);
+  m.with((b) => {
+    b.items = [];
+  });
+  console.log("disposed all", DISPOSED.load() == stored);
+}
+
+await main();
