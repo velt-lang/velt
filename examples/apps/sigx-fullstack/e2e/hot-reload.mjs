@@ -57,9 +57,9 @@ export async function hotReload(base, dir, dev, chromium) {
                 },
             },
             {
-                name: 'API handler (src/server/app.ts)',
-                file: 'src/server/app.ts', from: "return json({ error: 'not found' }, 404);",
-                to: "return json({ error: 'no such endpoint' }, 404);",
+                name: 'API handler (src/server/api.ts)',
+                file: 'src/server/api.ts', from: 'return json({ error: "not found" }, 404);',
+                to: 'return json({ error: "no such endpoint" }, 404);',
                 seen: async () => (await (await fetch(`${base}/api/nothing`)).json()).error === 'no such endpoint',
             },
         ];
@@ -99,7 +99,7 @@ export async function apiHotReload(base, dir, dev) {
     const mark = dev.output().length;
     try {
         const ms = await until(
-            await edit(dir, 'src/server/api.ts', "return json({ error: 'not found' }, 404);", "return json({ error: 'no such endpoint' }, 404);"),
+            await edit(dir, 'src/server/api.ts', 'return json({ error: "not found" }, 404);', 'return json({ error: "no such endpoint" }, 404);'),
             async () => (await (await fetch(`${base}/api/nothing`)).json()).error === 'no such endpoint',
         );
         await new Promise((r) => setTimeout(r, 500)); // velt dev's status line follows the swap
