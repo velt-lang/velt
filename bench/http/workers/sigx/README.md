@@ -30,13 +30,13 @@ What blocks sigx 1.0.2 itself (Linux x86_64, release compilers):
   property 'value' is a function not written in the literal` in reactivity, runtime-core,
   runtime-dom and server-renderer.
 
-So the Velt rows measure Velt's runtime and the provider's renderer, not sigx 1.0.2's code
-compiled by Velt. The provider does less work than sigx's renderer (no plugin pipeline, no
-reactivity graph per component beyond the signals it creates), so the Velt/Node ratios below
-mix two things: what the language and runtime cost, and a lighter renderer. #379's POC put
-sigx's own renderer compiled by Velt at 2–8× Node on one core; the ratio for the real code is
-somewhere below the provider's. The process-count scaling and the `serve` comparison do not
-depend on this: both Velt rows run the same renderer.
+**Do not quote the Velt/Node ratios below as Velt against Node: they compare two different
+renderers.** The Velt rows run the hand-written provider, Node and Bun run sigx 1.0.2's real
+renderer, and on the large table the provider executes about 7.3× fewer instructions than sigx's
+renderer compiled by Velt (measured separately for #379). What is valid as measured: the scaling
+shape (`serve` flat, N processes near-linear), the `serve` against N-process comparison, CPU per
+request and memory of the Velt server, and the profile's runtime costs, since both Velt rows run
+the same renderer.
 
 ## The pages
 
@@ -118,9 +118,9 @@ What the numbers say:
   lock serializing the renders, as #5224's design note expects.
 - **The target for shared-nothing workers**: the `velt` rows. Against `velt-serve` at 3 cores
   that is 4.0× on `/table` and 7.5× on `/small`.
-- **Against Node**, per core: 2.6–3.2× on `/small`, 10–12× on `/table` (with the provider's
-  lighter renderer; see above). Node's cluster scales 2.8–3.0× from 1 to 3 workers, a little
-  less than N Velt processes.
+- **Against Node**, per core: 2.6–3.2× on `/small`, 10–12× on `/table`, **with a different,
+  lighter renderer on the Velt side: not a Velt-against-Node ratio** (see above). Node's
+  cluster scales 2.8–3.0× from 1 to 3 workers, a little less than N Velt processes.
   Bun is within 0.9–1.5× of Node.
 - **CPU per request** stays flat with the process count for `velt` (19–25 µs `/small`, 470–550
   µs `/table`), and `serve`'s own overhead at one worker is 14 µs per `/small` request
