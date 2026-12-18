@@ -57,8 +57,9 @@ class Watch {
   running: bool = false;
   // `stop()` was called.
   stopped: bool = false;
-  // What wakes the task: its interval, once a tick, and `stop()`.
-  due: Channel<bool> = channel<bool>(1);
+  // What wakes the running task: its interval, once a tick, and `stop()`. Each run has its
+  // own, so an interval a finished run has not cleared yet never ticks the next one.
+  due: Channel<bool> | null = null;
 
   constructor(pingMs: i64, idleMs: i64) {
     this.pingMs = pingMs;
@@ -125,19 +126,28 @@ export class WebSocketKeepAlive {
   stop() {
     this.watch.with((w) => {
       w.stopped = true;
-      w.due.trySend(true);
+      const due = w.due;
+      if (due != null) {
+        due.trySend(true);
+      }
     });
   }
 }
 
 // Ticks until nothing is left to watch or the keep-alive is stopped. Its one wait is on `due`,
-// which the interval and `stop()` both send to, so a stop leaves nothing pending. The interval
-// is unref'd: watching never keeps a program alive by itself (a server's listener does).
+// this run's own channel, which the interval and `stop()` both send to, so a stop leaves nothing
+// pending. The interval is unref'd: watching never keeps a program alive by itself (a server's
+// listener does).
 async function ticks(watch: shared<Mutex<Watch>>) {
-  const due = watch.with((w) => w.due);
-  // A wake-up left from an earlier run is not a tick of this one.
-  while (due.tryReceive() != null) {}
-  const tickMs = watch.with((w) => w.tickMs);
+  const due = channel<bool>(1);
+  // A `stop()` before this run made its channel is seen by its first `tick`, at once.
+  const tickMs = watch.with((w) => {
+    w.due = due;
+    if (w.stopped) {
+      due.trySend(true);
+    }
+    return w.tickMs;
+  });
   const timer = setInterval(
     async () => {
       due.trySend(true);
@@ -145,10 +155,6 @@ async function ticks(watch: shared<Mutex<Watch>>) {
     tickMs,
   );
   timer.unref();
-  // A `stop()` before the drain above is seen by the first `tick`, which runs at once then.
-  if (watch.with((w) => w.stopped)) {
-    due.trySend(true);
-  }
   while (true) {
     await due.receive();
     if (!tick(watch)) {
