@@ -516,6 +516,11 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_method_sig_type(&mut self, lo: u32, name: &Ident) -> PResult<TypeExpr> {
         let sig = self.parse_sig_rest(lo, name.clone(), false, false)?;
         let span = self.span_from(lo);
+        Ok(Self::method_sig_type(sig, span))
+    }
+
+    /// The function type of method signature `sig` (`parse_method_sig_type`), spanning `span`.
+    pub(super) fn method_sig_type(sig: FnSig, span: Span) -> TypeExpr {
         let ret = sig.ret.unwrap_or(TypeExpr {
             kind: TypeExprKind::Void,
             span: Span::new(span.file, span.hi, span.hi),
@@ -530,15 +535,15 @@ impl<'a> Parser<'a> {
             span,
         };
         if sig.generics.is_empty() {
-            return Ok(ty);
+            return ty;
         }
-        Ok(TypeExpr {
+        TypeExpr {
             kind: TypeExprKind::GenericFunction {
                 type_params: sig.generics,
                 ty: Box::new(ty),
             },
             span,
-        })
+        }
     }
 
     /// `(a: A) => R` when `=>` follows the matching `)`, else a parenthesized type `(A | B)`.

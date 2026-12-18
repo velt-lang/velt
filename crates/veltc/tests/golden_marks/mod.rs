@@ -4,7 +4,8 @@
 use std::path::Path;
 
 /// Whether the golden's first lines say `// requires: unix` or `// requires: windows`, which
-/// tests/golden.rs skips on the other OS: WebAssembly is neither (no unwinding, so no
+/// tests/golden.rs skips on the other OS, or `// requires: unwinding` (cleanup pads in the
+/// frames a caught panic unwinds): WebAssembly is neither OS and has no unwinding (no
 /// `catchPanic`; no POSIX or Win32 functions).
 pub fn needs_an_os(file: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(file) else {
@@ -14,7 +15,7 @@ pub fn needs_an_os(file: &Path) -> bool {
         .take(20)
         .filter_map(|l| l.trim().strip_prefix("// requires:"))
         .flat_map(str::split_whitespace)
-        .any(|w| w == "unix" || w == "windows")
+        .any(|w| w == "unix" || w == "windows" || w == "unwinding")
 }
 
 #[test]
@@ -37,6 +38,11 @@ fn a_golden_that_needs_an_os_is_skipped() {
             "symlinks.velt",
             "// requires: symlinks\nconsole.log(1);\n",
             false,
+        ),
+        (
+            "unwinding.velt",
+            "// check: no leaks\n// requires: unwinding\nconsole.log(1);\n",
+            true,
         ),
         ("plain.velt", "console.log(1);\n", false),
     ];

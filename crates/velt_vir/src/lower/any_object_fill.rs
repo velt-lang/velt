@@ -86,6 +86,10 @@ impl FnLower<'_, '_> {
         // stack check's `RangeError`) drops what this conversion holds on its way out: the value
         // it takes, and the members converted so far (#5093).
         let mut owed = vec![self.owe_drop(p.clone(), from)];
+        // Owed, the value goes on every way out: a failed member's `TypeError` (any_errors.rs
+        // `cast_failed`) must not drop it again, as it does where a conversion owes nothing
+        // (a `Glue::AnyUnboxTry` returns through these drops).
+        let held = (self.cast_fail.drop).take_if(|(q, t)| q == p && *t == from);
         if self.any_memo.is_some() {
             self.stop_if_stack_out(ty);
         }
@@ -196,6 +200,7 @@ impl FnLower<'_, '_> {
         for key in owed {
             self.take_run(key);
         }
+        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
         self.drop_glue(p.clone(), from);
         let v = match made {
             Some((b, key)) => {

@@ -109,6 +109,7 @@ mod cell_fields;
 mod cells;
 mod cfg;
 mod class_ids;
+mod class_order;
 mod class_test;
 mod cleanup;
 mod closure;
@@ -371,6 +372,7 @@ struct FnLower<'c, 'h> {
     /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
     /// (any_errors.rs).
     any_context: Option<String>,
+    cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,
     /// The view bit tests and loops lowered, for versioning (view_unswitch/mod.rs).

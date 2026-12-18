@@ -20,7 +20,9 @@
 //!
 //! A site stays written out when its `TypeError` names what it converts (`any_context`: the
 //! glue's message has no such words), when the value is not an `any` (the glue takes one), and
-//! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`).
+//! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`). Where a
+//! `catch` of its function takes that `TypeError` (#4712), the site calls `Glue::AnyUnboxTry`
+//! instead, which gives back the message rather than stopping, and throws it there.
 
 mod union_literal_fields;
 mod union_number;
@@ -47,6 +49,9 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         if self.unbox_outlined(from, ty) {
+            if self.routes_type_error() {
+                return self.any_unbox_try_call(p, ty, out, done);
+            }
             return self.any_unbox_rest_call(p, ty, out, done);
         }
         self.any_unbox_rest_here(p, from, ty, out, done);
@@ -56,6 +61,11 @@ impl FnLower<'_, '_> {
     /// `Glue::AnyUnbox` (module docs)?
     fn unbox_outlined(&mut self, from: TyId, ty: TyId) -> bool {
         if self.any_context.is_some() || self.dead() {
+            return false;
+        }
+        // A `catch` of this function takes its `TypeError`: thrown from the message
+        // `Glue::AnyUnboxTry` gives back, where std can throw it.
+        if self.routes_type_error() && !self.throws_type_error_text() {
             return false;
         }
         if matches!(self.cx.kind(ty), TyKind::Int(_) | TyKind::Float(_)) {
@@ -85,6 +95,60 @@ impl FnLower<'_, '_> {
         self.call(Callee::Func(f), args, None, false);
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
         self.goto(done);
+    }
+
+    /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, which it takes: the value is
+    /// written to `out`, then on to `done`, or its `TypeError` thrown to this function's `catch`.
+    fn any_unbox_try_call(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
+        let f = self
+            .cx
+            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
+        let vt = self.cx.ty(ty);
+        let slot = Place::local(self.temp(vt));
+        let shared = self.cast_error_slot();
+        let msg = match &shared {
+            Some((slot, _)) => slot.clone(),
+            None => {
+                let any = self.cx.any_ty();
+                let avt = self.cx.ty(any);
+                Place::local(self.temp(avt))
+            }
+        };
+        let memo = match self.any_memo {
+            Some(m) => Operand::Copy(Place::local(m)),
+            None => super::cint(0, Ty::Ptr),
+        };
+        let args = vec![
+            Operand::Copy(proj(p, Proj::Field(0))),
+            Operand::Copy(proj(p, Proj::Field(1))),
+            self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(slot.clone())),
+            memo,
+            self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(msg.clone())),
+        ];
+        let ok = Place::local(self.temp(Ty::Bool));
+        self.call(Callee::Func(f), args, Some(ok.clone()), false);
+        let failed = self.new_block();
+        let yes = self.new_block();
+        self.branch(Operand::Copy(ok), yes, failed);
+        self.switch_to(yes);
+        self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
+        self.goto(done);
+        self.switch_to(failed);
+        match shared {
+            Some((slot, at)) => self.cast_failed_boxed(slot, at),
+            None => {
+                self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
+            }
+        }
+    }
+
+    /// `Glue::AnyUnboxTry` of `ty`: `Glue::AnyUnbox`'s body, which gives back `false` and the
+    /// message at `msg` where that stops with the `TypeError` (any_errors.rs `cast_failed`; its
+    /// return runs the scope's cleanup, which gives an outermost conversion's memo back).
+    pub(super) fn any_unbox_try_body(&mut self, args: &[vir::Local], ty: TyId) {
+        let any = self.cx.any_ty();
+        self.cast_fail.msg = Some(self.deref_param(args[4], any));
+        self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
     }
 
     /// `Glue::AnyUnbox` of `ty`: the slow path (module docs) for the `any` of data `data` and
@@ -149,7 +213,11 @@ impl FnLower<'_, '_> {
         );
         self.pop_scope();
         self.memo_free_if(memo, &outer);
-        self.terminate(Terminator::Return(super::unit()));
+        let r = match self.cast_fail.msg {
+            Some(_) => Operand::Const(vir::Const::Bool(true), Ty::Bool),
+            None => super::unit(),
+        };
+        self.terminate(Terminator::Return(r));
     }
 
     /// Where `outer` (the outermost conversion): give back the table of the memo whose word is
@@ -195,6 +263,21 @@ impl FnLower<'_, '_> {
 
     /// The slow path written out here (module docs).
     fn any_unbox_rest_here(&mut self, p: &Place, from: TyId, ty: TyId, out: &Place, done: BlockId) {
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
+        self.any_unbox_rest_inner(p, from, ty, out, done);
+        self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
+    }
+
+    fn any_unbox_rest_inner(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        ty: TyId,
+        out: &Place,
+        done: BlockId,
+    ) {
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         if self.cx.is_union(ty) {
             // No member's own descriptor (any_set.rs `any_unbox_union`): an object or array of
@@ -273,10 +356,13 @@ impl FnLower<'_, '_> {
     /// glue took): dropped before the `TypeError`, so a program that catches it keeps nothing of
     /// it (#5086's review: a class target). The message reads only the descriptor, a table that
     /// lives as long as the program. Written out at a site, the value stays its caller's, whose
-    /// scope may drop it on the panic's way out.
+    /// scope may drop it on the panic's way out. Gone, it is not the value a failure drops
+    /// (`cast_fail.drop`, any_errors.rs `cast_failed`) any more: `any_unbox_rest_here` sets that
+    /// back after the conversion.
     fn drop_refused(&mut self, p: &Place, from: TyId) {
         if self.any_memo.is_some() {
             self.drop_glue(p.clone(), from);
+            (self.cast_fail.drop).take_if(|(q, t)| q == p && *t == from);
         }
     }
 }
