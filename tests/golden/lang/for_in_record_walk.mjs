@@ -97,3 +97,90 @@ for (let k in make()) {
   fromCall.push(k);
 }
 console.log("call", fromCall.join(","), made);
+// Bodies that run no code of the program and delete nothing are walked live.
+const live = { a: 1, b: 2, c: 3 };
+const order = [];
+for (const k in live) {
+  order.push(k);
+  if (k === "a") {
+    live.z = 9;
+    live["y"] = 8;
+  }
+  live[k] = live[k] * 10;
+}
+console.log("live added", order.join(","), JSON.stringify(live));
+
+const holey = {};
+for (let i = 0; i < 8; i++) holey[`h${i}`] = i;
+for (let i = 0; i < 6; i++) delete holey[`h${i}`];
+const hs = [];
+for (const k in holey) {
+  hs.push(k);
+  if (k === "h6") {
+    for (let i = 0; i < 40; i++) holey[`n${i}`] = i;
+  }
+}
+console.log("live grown", hs.join(","), Object.keys(holey).length);
+
+const props = { id: "a", "model:value": 1, onClick: 2 };
+let needs = false;
+for (const propKey in props) {
+  if (propKey === "model" || propKey.startsWith("model:")) {
+    needs = true;
+    break;
+  }
+}
+let hasProps = false;
+for (const _k in props) {
+  hasProps = true;
+  break;
+}
+console.log("live break", needs, hasProps);
+
+let swapped = { a: 1, b: 2 };
+const sw = [];
+for (const k in swapped) {
+  sw.push(k);
+  swapped = { x: 1, y: 2, z: 3 };
+}
+console.log("live reassigned", sw.join(","), Object.keys(swapped).join(","));
+
+const idx = { b: 1, "2": 2, a: 3 };
+const ix = [];
+for (const k in idx) {
+  ix.push(k);
+  idx.x = ix.length;
+}
+console.log("live index keys", ix.join(","), JSON.stringify(idx));
+
+const again = { a: 1, b: 2, c: 3 };
+const ag = [];
+for (const k in again) {
+  ag.push(k);
+  if (k === "a") {
+    delete again.b;
+    again.b = 5;
+  }
+}
+console.log("inline deleted and added again", ag.join(","), JSON.stringify(again));
+
+class Peek {
+  r;
+  constructor(r) {
+    this.r = r;
+  }
+  get first() {
+    delete this.r.b;
+    this.r.b = 1;
+    return 0;
+  }
+}
+const viaGetter = { a: 1, b: 2, c: 3 };
+const peek = new Peek(viaGetter);
+const vg = [];
+let total = 0;
+for (const k in viaGetter) {
+  vg.push(k);
+  if (k === "a") total += peek.first;
+}
+console.log("getter deleted and added again", vg.join(","), total);
