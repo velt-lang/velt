@@ -1,3 +1,4 @@
+// check: no leaks
 // The server pings quiet WebSocket clients and closes the ones nothing arrives from (#5196),
 // with short test values: pinged after 100 ms of quiet, closed with 1001 after 1000 ms of
 // silence. A raw client that never answers is pinged and then closed, and the handler's

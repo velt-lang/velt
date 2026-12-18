@@ -87,12 +87,13 @@ async function serveOn<E>(
   // Under `velt dev` the server also stops when the next version is about to start (velt/dev).
   const dev = joinStop();
   const stopped = dev == null ? stop.signal : AbortSignal.any([stop.signal, dev]);
-  // One keep-alive for the server's WebSockets; its task starts with the first one.
+  // One keep-alive for the server's WebSockets: its task starts with the first one, and it
+  // stops once every connection has ended (the accept loops).
   const pingMs = opts.webSocketPingInterval ?? PING_MS;
   const idleMs = opts.webSocketIdleTimeout ?? WEBSOCKET_IDLE_MS;
   let webSockets: WebSocketKeepAlive | null = null;
   if (pingMs > 0 || idleMs > 0) {
-    webSockets = new WebSocketKeepAlive({ pingInterval: pingMs, idleTimeout: idleMs }, stopped);
+    webSockets = new WebSocketKeepAlive({ pingInterval: pingMs, idleTimeout: idleMs });
   }
   if (h2 != null) {
     h2.webSockets = webSockets;
@@ -194,6 +195,8 @@ async function acceptAll<E>(
     },
     { cancelOnError: false },
   );
+  // Every connection has ended: nothing is left for the keep-alive to watch.
+  limits.webSockets?.stop();
   if (reload) {
     // Every connection finished: the program may stop for the next version.
     drained();
@@ -254,6 +257,8 @@ async function acceptSpread<E>(
     },
     { cancelOnError: false },
   );
+  // Every connection has ended: nothing is left for the keep-alive to watch.
+  limits.webSockets?.stop();
   if (reload) {
     // Every connection finished: the program may stop for the next version.
     drained();

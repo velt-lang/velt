@@ -75,5 +75,7 @@ and drops the connection without a close frame; `ws` (Node) leaves pinging to th
   costs no more than a flag set per read.
 - Silence counts while the socket is being read (a `receive` waits on it): a socket the server
   only sends on is pinged but not closed, since nothing reads its pongs.
+- The server's keep-alive stops once its connections have ended (after `shutdown()`): a socket a
+  spawned task still uses then is no longer watched.
 - `WebSocketKeepAlive` in [velt/net/websocket](https://veltlang.com/docs/std/net/websocket/) does
-  the same for any socket, a client's too.
+  the same for any socket, a client's too (`add(ws)`, `stop()`).

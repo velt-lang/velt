@@ -11,8 +11,6 @@
 
 import { TcpStream } from "velt/net/tcp_stream";
 import { Channel, channel } from "velt/sync/channel";
-import { AbortController } from "velt/task/controller";
-import { AbortSignal } from "velt/task/signal";
 import { OP_CLOSE, OP_PING, closePayload } from "velt/net/websocket/frame";
 import { SendQueue } from "velt/net/websocket/queue";
 import { socketParts, WebSocket } from "velt/net/websocket/socket";
@@ -57,6 +55,10 @@ class Watch {
   tickMs: i64;
   // The task that ticks is running.
   running: bool = false;
+  // `stop()` was called.
+  stopped: bool = false;
+  // What wakes the task: its interval, once a tick, and `stop()`.
+  due: Channel<bool> = channel<bool>(1);
 
   constructor(pingMs: i64, idleMs: i64) {
     this.pingMs = pingMs;
@@ -72,41 +74,39 @@ class Watch {
 /**
  * Pings the WebSocket connections `add`ed to it while they are quiet, and closes those from
  * which nothing arrives any more: one task for all of them, which runs while there are
- * connections to watch and stops with `stop()` (or the signal it was given). A connection
- * nothing arrived from for `pingInterval` gets a ping, which a live peer answers with a pong;
- * one nothing arrived from for `idleTimeout` while it was being read (a `receive` waited) is
- * closed with 1001 (going away), its stream cut if the close frame cannot be sent, and a waiting
- * `receive` returns null, as when the peer closes. Each is checked once a tick (the ping
- * interval, or a quarter of the idle timeout if shorter), so a connection is closed up to a tick
- * after its time. A connection that is never read is pinged but not closed: what it sent is not
- * read, so its pongs cannot be seen.
+ * connections to watch, until `stop()`. A connection nothing arrived from for `pingInterval`
+ * gets a ping, which a live peer answers with a pong; one nothing arrived from for `idleTimeout`
+ * while it was being read (a `receive` waited) is closed with 1001 (going away), its stream cut
+ * if the close frame cannot be sent, and a waiting `receive` returns null, as when the peer
+ * closes. Each is checked once a tick (the ping interval, or a quarter of the idle timeout if
+ * shorter), so a connection is closed up to a tick after its time. A connection that is never
+ * read is pinged but not closed: what it sent is not read, so its pongs cannot be seen. Watching
+ * never keeps a program alive by itself.
  */
 export class WebSocketKeepAlive {
   private watch: shared<Mutex<Watch>>;
-  private control: AbortController;
-  private stopped: AbortSignal;
 
-  /** Watches nothing yet; `signal`, when aborted, stops it as `stop()` does. */
-  constructor(opts: KeepAliveOptions = {}, signal: AbortSignal | null = null) {
+  /** Watches nothing yet. */
+  constructor(opts: KeepAliveOptions = {}) {
     const pingMs = (opts.pingInterval ?? 30000) as i64;
     const idleMs = (opts.idleTimeout ?? 120000) as i64;
     this.watch = shared(
       new Mutex<Watch>(new Watch(pingMs < 0 ? 0 : pingMs, idleMs < 0 ? 0 : idleMs)),
     );
-    this.control = new AbortController();
-    const own = this.control.signal;
-    this.stopped = signal == null ? own : AbortSignal.any([own, signal]);
   }
 
-  /** Watches `ws` until it is closed (nothing happens if it is closed already, or both parts are off). */
+  /**
+   * Watches `ws` until it is closed (nothing happens if it is closed already, both parts are
+   * off, or the keep-alive was stopped).
+   */
   add(ws: WebSocket) {
     const parts = socketParts(ws);
-    if (parts == null || this.stopped.aborted) {
+    if (parts == null) {
       return;
     }
     const [stream, tx] = parts;
     const start = this.watch.with((w) => {
-      if (w.pingMs == 0 && w.idleMs == 0) {
+      if (w.stopped || (w.pingMs == 0 && w.idleMs == 0)) {
         return false;
       }
       w.sockets.push(new Watched(stream, tx, w.pingMs));
@@ -117,22 +117,27 @@ export class WebSocketKeepAlive {
       return true;
     });
     if (start) {
-      spawn(ticks(this.watch.clone(), this.stopped));
+      spawn(ticks(this.watch.clone()));
     }
   }
 
-  /** Stops watching: no more pings or closes (the connections stay open). */
+  /** Stops watching, at once: no more pings or closes (the connections stay open). */
   stop() {
-    this.control.abort("WebSocket keep-alive stopped");
+    this.watch.with((w) => {
+      w.stopped = true;
+      w.due.trySend(true);
+    });
   }
 }
 
-// Ticks until nothing is left to watch or the keep-alive is stopped. The interval is unref'd,
-// so watching never keeps a program alive by itself (a server's listener does), and a wait
-// races the stop, so a stopped keep-alive moves on at once.
-async function ticks(watch: shared<Mutex<Watch>>, stopped: AbortSignal) {
+// Ticks until nothing is left to watch or the keep-alive is stopped. Its one wait is on `due`,
+// which the interval and `stop()` both send to, so a stop leaves nothing pending. The interval
+// is unref'd: watching never keeps a program alive by itself (a server's listener does).
+async function ticks(watch: shared<Mutex<Watch>>) {
+  const due = watch.with((w) => w.due);
+  // A wake-up left from an earlier run is not a tick of this one.
+  while (due.tryReceive() != null) {}
   const tickMs = watch.with((w) => w.tickMs);
-  const due = channel<bool>(1);
   const timer = setInterval(
     async () => {
       due.trySend(true);
@@ -140,30 +145,27 @@ async function ticks(watch: shared<Mutex<Watch>>, stopped: AbortSignal) {
     tickMs,
   );
   timer.unref();
+  // A `stop()` before the drain above is seen by the first `tick`, which runs at once then.
+  if (watch.with((w) => w.stopped)) {
+    due.trySend(true);
+  }
   while (true) {
-    await Promise.race([nextTick(due), stopped.whenAborted()]);
-    if (stopped.aborted) {
-      watch.with((w) => {
-        w.running = false;
-        w.sockets = [];
-      });
-      break;
-    }
+    await due.receive();
     if (!tick(watch)) {
-      // Nothing left (`tick` marked the task as ended, so the next `add` starts another).
       break;
     }
   }
   clearInterval(timer);
 }
 
-async function nextTick(due: Channel<bool>) {
-  await due.receive();
-}
-
 // One tick over every connection; whether any is left to watch.
 function tick(watch: shared<Mutex<Watch>>): bool {
   return watch.with((w) => {
+    if (w.stopped) {
+      w.running = false;
+      w.sockets = [];
+      return false;
+    }
     const kept: Watched[] = [];
     for (const s of w.sockets) {
       const tx = s.tx;
