@@ -16,7 +16,7 @@ needs](#what-velt-still-needs), each with an issue. The part without sigx (the J
 static files, `server/api-only.velt`) builds and passes its checks, also under `velt dev`.
 
 ```
-package.json          sigx 1.0.2 from npm; Vite and @sigx/vite for the browser build
+package.json          sigx 1.0.2 from npm; Vite, @sigx/vite and Playwright for the build and the test
 package.velt          the Velt package: entry server/main.velt, jsx importSource "sigx", sigx's defines
 index.html            the template (<!--ssr-outlet-->)
 vite.config.ts        sigx() + sigxServer(): the client build (dist/client), server-function stubs
@@ -78,8 +78,8 @@ node e2e/run.mjs --dev            # under velt dev: the checks, then three edits
 node e2e/run.mjs --api-only       # the sigx-free Velt server (also with --dev)
 ```
 
-It needs Node 22+, `pnpm install`, Chromium through Playwright (`npx playwright install chromium`,
-or a global `playwright`), and `velt` on PATH or in `VELT`. It exits 1 when a check fails. It is
+It needs Node 22+, `pnpm install` (which brings Playwright, a dev dependency), Chromium for it
+(`pnpm exec playwright install chromium` once), and `velt` on PATH or in `VELT`. It exits 1 when a check fails. It is
 not in the gate: it needs npm packages and a browser, which the gate's runs don't have.
 
 The checks (`e2e/checks.mjs`):

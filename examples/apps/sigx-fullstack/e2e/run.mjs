@@ -7,9 +7,9 @@
 //   --api-only                       with the above: the sigx-free server (server/api-only.velt),
 //                                    JSON API checks only (what builds on Velt today)
 //
-// Needs Node 22+, pnpm's node_modules, Chromium through Playwright (`npx playwright install
-// chromium`, or a global `playwright`), and `velt` on PATH (or VELT=<path to velt>). Exits 1 if
-// a check fails. Builds go to dist/ and target/, which are ignored.
+// Needs Node 22+, `pnpm install` (Playwright is a dev dependency), Chromium for it (`pnpm exec
+// playwright install chromium`), and `velt` on PATH (or VELT=<path to velt>). Exits 1 if a check
+// fails. Builds go to dist/ and target/, which are ignored.
 import { spawn, execFileSync } from 'node:child_process';
 import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';

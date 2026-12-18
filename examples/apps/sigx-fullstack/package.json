@@ -10,12 +10,13 @@
     "e2e": "node e2e/run.mjs"
   },
   "dependencies": {
-    "sigx": "1.0.2",
+    "@sigx/server": "1.0.2",
     "@sigx/server-renderer": "1.0.2",
-    "@sigx/server": "1.0.2"
+    "sigx": "1.0.2"
   },
   "devDependencies": {
     "@sigx/vite": "1.0.2",
+    "playwright": "1.63.0",
     "vite": "8.4.4"
   }
 }
