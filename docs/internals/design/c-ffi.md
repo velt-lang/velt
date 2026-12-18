@@ -1085,7 +1085,9 @@ Every library is a logical name in `native.c`, with one source per target:
   `Bytes` and `Text`, copied into a
   block from `velt_alloc`. `fail(self, code, message)`, `is_cancelled` and `from_raw`/`into_raw`
   complete the set; a `Completion` is `Send`, and one dropped without completing fails the call
-  with `ECANCELED` instead of keeping the program alive. Every function calls through the table
+  with `ECANCELED` instead of keeping the program alive. `is_cancelled` is velt.h's
+  `velt_cancelled` (the awaiting task went away); a promise Velt drops without awaiting it is not
+  cancelled, and completing it later is harmless. Every function calls through the table
   the completion points at, as velt.h's do (`#![no_std]`, nothing linked by name). A package
   keeps a copy under `native/` (a crate's path dependencies are all there): what it ships and
   what its build's key covers.

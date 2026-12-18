@@ -9,12 +9,15 @@
 //! bundle's build runs zig) and cargo, as tests/c_sources.rs's do.
 
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output};
+use std::time::Duration;
 
 mod no_window;
+mod process_tree;
 #[allow(dead_code)]
 mod reload_support;
 mod test_dir;
+mod timed_output;
 mod zig_env;
 
 const CARGO_TOML: &str = "[package]\nname = \"md\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"src/lib.rs\"\n\n# Its own workspace, wherever the package is.\n[workspace]\n";
@@ -127,17 +130,25 @@ fn home(dir: &Path) -> PathBuf {
     home
 }
 
-fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(args)
+fn velt_command(dir: &Path, home: &Path, args: &[&str]) -> Command {
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(args)
         .current_dir(dir)
         .env("NO_COLOR", "1")
         .env("VELT_HOME", home)
         .env("VELT_REGISTRY", home.join("registry"))
-        .env_remove("VELT_REGISTRY_TOKEN")
-        .output()
-        .unwrap()
+        .env_remove("VELT_REGISTRY_TOKEN");
+    cmd
 }
+
+fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
+    velt_command(dir, home, args).output().unwrap()
+}
+
+/// How long a `velt run` (the crate's cargo build, the link and the program) may take: a hang
+/// guard, so a program a completion never ends (a `Drop` that doesn't fail the call) fails the
+/// test with its output instead of stalling it.
+const RUN_LIMIT: Duration = Duration::from_secs(300);
 
 fn text(o: &Output) -> String {
     format!(
@@ -154,7 +165,12 @@ fn run(app: &Path, home: &Path, release: bool) -> String {
     } else {
         &["run"]
     };
-    let o = velt(app, home, args);
+    let (o, killed) = timed_output::output_within(&mut velt_command(app, home, args), RUN_LIMIT);
+    assert!(
+        !killed,
+        "{args:?} still running after {RUN_LIMIT:?}: {}",
+        text(&o)
+    );
     assert!(o.status.success(), "{args:?}: {}", text(&o));
     String::from_utf8_lossy(&o.stdout).into_owned()
 }

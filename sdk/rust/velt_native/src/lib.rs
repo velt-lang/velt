@@ -268,6 +268,10 @@ impl<R> Completion<R> {
 
     /// Whether nothing awaits the call any more, so the work may stop early. The call is still
     /// completed (its result is then dropped).
+    ///
+    /// Cancelled means the task awaiting the call went away (an HTTP request whose client left).
+    /// A promise Velt drops without awaiting it is not: this stays `false`, and completing the
+    /// call later is harmless (the result is dropped, as a `Promise.race` loser's is).
     pub fn is_cancelled(&self) -> bool {
         // SAFETY: not completed yet: completing takes `self`.
         unsafe { velt_cancelled(self.done.as_ptr()) }
