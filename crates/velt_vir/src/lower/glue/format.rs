@@ -148,8 +148,30 @@ impl FnLower<'_, '_> {
         // Node numbers the `<ref *N>` of cycles once per top-level value; the value is printed
         // on one line, then broken across lines like node if too long.
         let end = self.inspect_begin();
+        // In a program that catches panics, a custom inspect's panic gives back on its way out
+        // the numbering's state and the value's custom inspect pieces (#3558): the pieces sit
+        // above a floor of their own, raised here.
+        let catches = self.cx.unwind_pads();
+        let atoms = match catches {
+            true => hooks::inspect_atoms_save(self).map(|save| save.emit(self).op()),
+            false => None,
+        };
+        let key = self.temp(Ty::Bool);
+        self.push_scope(crate::lower::ScopeKind::Temps);
+        if catches && (end.is_some() || atoms.is_some()) {
+            let a = atoms.clone();
+            let ended: crate::lower::cleanup::Awaited = std::rc::Rc::new(move |lw| {
+                lw.restore_atoms(a.clone());
+                if let Some(end) = hooks::inspect_end(lw) {
+                    _ = end.emit(lw);
+                }
+            });
+            self.own_run(key, ended.clone(), ended);
+        }
         let start = self.builder_len(buf);
         self.format_nested(buf, place, ty, depth);
+        self.take_run(key);
+        self.pop_scope();
         // std's `inspectLayout` (std/lang/hooks/inspect_layout.velt), checked where live code
         // prints such a value: unchecked only without std, where it stays on one line. A value
         // at `%o`'s depth takes its `inspectLayoutHidden`, which checks Node's `compact` rule.
@@ -163,8 +185,16 @@ impl FnLower<'_, '_> {
                 _ = layout.emit(self);
             }
         }
+        self.restore_atoms(atoms);
         if let Some(end) = end {
             _ = end.emit(self);
+        }
+    }
+
+    /// The custom inspect pieces' floor `saved` (`inspect_atoms_save`'s), back, if saved.
+    pub(super) fn restore_atoms(&mut self, saved: Option<Operand>) {
+        if let Some(r) = saved.and_then(|s| hooks::inspect_atoms_restore(self, ty::U64::arg(s))) {
+            _ = r.emit(self);
         }
     }
 

@@ -1,5 +1,5 @@
 // A property `Object.defineProperty` added (not configurable, not writable) defined again with
-// another value (#2554): Node throws a `TypeError`; Velt stops the program with it.
+// another value (#2554): Node throws a `TypeError`, and so does Velt, where a catch takes it.
 const box: any = { tag: "box" };
 Object.defineProperty(box, "id", { value: 1 });
 Object.defineProperty(box, "id", { value: 1 });

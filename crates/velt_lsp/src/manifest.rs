@@ -29,12 +29,13 @@ pub fn is_manifest(path: &Path) -> bool {
 
 /// The diagnostics for manifest `text` (in directory `dir`, for its `velt.lock.json` and
 /// `tsCompat` folders): the reader's, warnings for `tsCompat` folders that are not there, then
-/// the registry's for the dependencies whose data has arrived.
+/// the registry's for the dependencies whose data has arrived; and whether data a dependency needs
+/// is still on its way (a fetch this call started or found running), so they change when it arrives.
 pub fn diagnostics(
     text: &str,
     data: &RegistryData,
     dir: Option<&Path>,
-) -> Vec<lsp_types::Diagnostic> {
+) -> (Vec<lsp_types::Diagnostic>, bool) {
     let mut diags = vpm::Manifest::read(FileId(0), text)
         .err()
         .unwrap_or_default();
@@ -46,18 +47,19 @@ pub fn diagnostics(
             dir,
         ));
     }
+    let mut waiting = false;
     if let Some(loc) = locations_for(text, dir) {
         let registry = loc.describe();
         let locked = locked(dir);
         diags.extend(reg::diagnostics(
             text,
             &registry,
-            &mut known_index(data, &loc),
+            &mut known_index(data, &loc, &mut waiting),
             &|name| locked.get(name).cloned(),
         ));
     }
     let index = LineIndex::new(text);
-    diags.iter().map(|d| convert(&index, d)).collect()
+    (diags.iter().map(|d| convert(&index, d)).collect(), waiting)
 }
 
 fn convert(index: &LineIndex, d: &Diagnostic) -> lsp_types::Diagnostic {
@@ -89,14 +91,20 @@ fn locked(dir: Option<&Path>) -> BTreeMap<String, String> {
 /// again by themselves).
 const COMPLETION_WAIT: Duration = Duration::from_millis(400);
 
-/// `name`'s index when it has been fetched (`Some(None)`: not in the registry).
+/// `name`'s index when it has been fetched (`Some(None)`: not in the registry); `waiting` is set
+/// when a lookup is still on its way.
 fn known_index<'a>(
     data: &'a RegistryData,
     loc: &'a vpm::Locations,
+    waiting: &'a mut bool,
 ) -> impl FnMut(&str) -> Option<Option<Index>> + 'a {
     move |name| match data.index(loc, name) {
         Lookup::Ready(index) => Some(index),
-        Lookup::Pending | Lookup::Unavailable => None,
+        Lookup::Pending => {
+            *waiting = true;
+            None
+        }
+        Lookup::Unavailable => None,
     }
 }
 
@@ -208,7 +216,9 @@ pub fn code_actions(
         return vec![];
     };
     let index = LineIndex::new(text);
-    let mut lookup = known_index(data, &loc);
+    // A fix needs data that has arrived; one still on its way is offered on a later ask.
+    let mut waiting = false;
+    let mut lookup = known_index(data, &loc, &mut waiting);
     let locked = locked(dir);
     let fixes = reg::fixes(text, lo, hi, &mut lookup, &|name| locked.get(name).cloned());
     fixes

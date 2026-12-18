@@ -19,6 +19,8 @@ mod array_ctor;
 mod array_elems;
 mod arrow_defaults;
 mod asserted_rmw;
+mod assertion_overlaps;
+mod assertion_shares;
 mod assign;
 mod assign_checks;
 mod assign_local;
@@ -32,6 +34,7 @@ mod catch_any;
 pub(crate) mod catch_kept;
 pub(super) mod concat_hint;
 mod lit_members;
+mod literal_canon;
 mod never_call;
 mod never_write;
 mod raw_memory;
@@ -318,6 +321,7 @@ mod type_tests;
 mod typeof_member;
 mod unary;
 mod uninferred;
+mod union_array_view;
 mod union_coerce;
 mod union_compound;
 mod union_iface;
@@ -541,7 +545,14 @@ impl FnCx<'_, '_> {
                 self.note_widening_call(e, callee, inferred && type_args.is_empty());
                 self.predicate_checked(call, span)
             }
-            A::New { class, args } => self.new_expr(class, args, exp, span),
+            A::New { class, args } => {
+                let h = self.new_expr(class, args, exp, span);
+                // Keys holding an overload set would compare by identity (`overload_sets.rs`).
+                match self.reject_set_keys(h.ty, span) {
+                    true => self.error_expr(span),
+                    false => h,
+                }
+            }
             A::Member {
                 object,
                 prop,
