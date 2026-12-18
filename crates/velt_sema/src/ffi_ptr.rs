@@ -9,6 +9,7 @@ use velt_syntax::ast;
 use crate::body::FnCx;
 use crate::ctx::{Ctx, Item};
 use crate::hir::{self, DefId, TyId, TyKind};
+use rustc_hash::FxHashSet;
 
 /// The note of a pointee refused where an alias is used or declared.
 const ALIAS_NOTE: &str = "an alias's `Ptr<T>` is instantiated here: `Ptr<T>` points at a number, `bool`, `void`, a `declare c type`, a `declare c struct` or another pointer";
@@ -178,14 +179,18 @@ impl Ctx<'_> {
     /// `[p].join()` element by element. A class, a map or a record holding one is no such
     /// type: its text is `[object Object]`, `[object Map]` or its own `toString()`.
     pub(crate) fn ptr_or_element(&mut self, t: TyId) -> bool {
-        self.ptr_or_element_at(t, 0)
+        self.ptr_or_element_at(t, 0, &mut FxHashSet::default())
     }
 
-    fn ptr_or_element_at(&mut self, t: TyId, depth: u32) -> bool {
+    /// `seen`: the types this walk has entered. A recursive union (`type J = J[] | { [k:
+    /// string]: J } | …`) reaches itself through each of its members, so without it the walk
+    /// is exponential in `MAX_ARG_DEPTH` (#5212); a type seen before has been answered (or is
+    /// being answered further up) by then.
+    fn ptr_or_element_at(&mut self, t: TyId, depth: u32, seen: &mut FxHashSet<TyId>) -> bool {
         if self.is_ptr_value(t) {
             return true;
         }
-        if depth > crate::types::MAX_ARG_DEPTH {
+        if depth > crate::types::MAX_ARG_DEPTH || !seen.insert(t) {
             return false;
         }
         let parts = match self.ty.kind(t).clone() {
@@ -195,7 +200,7 @@ impl Ctx<'_> {
         };
         parts
             .into_iter()
-            .any(|p| self.ptr_or_element_at(p, depth + 1))
+            .any(|p| self.ptr_or_element_at(p, depth + 1, seen))
     }
 
     /// Would a view of an `any` as a `t` read a C pointer out of it (#3094): is `t` a pointer, or
@@ -204,14 +209,15 @@ impl Ctx<'_> {
     /// record_view). Classes, maps, sets and object types from `any` are checked at run time
     /// for the exact type the `any` holds, which a pointer is never part of.
     pub(crate) fn ptr_in_view(&mut self, t: TyId) -> bool {
-        self.ptr_in_view_at(t, 0)
+        self.ptr_in_view_at(t, 0, &mut FxHashSet::default())
     }
 
-    fn ptr_in_view_at(&mut self, t: TyId, depth: u32) -> bool {
+    /// `seen` as in `ptr_or_element_at`.
+    fn ptr_in_view_at(&mut self, t: TyId, depth: u32, seen: &mut FxHashSet<TyId>) -> bool {
         if self.is_ptr_value(t) {
             return true;
         }
-        if depth > crate::types::MAX_ARG_DEPTH {
+        if depth > crate::types::MAX_ARG_DEPTH || !seen.insert(t) {
             return false;
         }
         let parts = match self.ty.kind(t).clone() {
@@ -222,7 +228,9 @@ impl Ctx<'_> {
                 None => self.union_members(t).unwrap_or_default(),
             },
         };
-        parts.into_iter().any(|p| self.ptr_in_view_at(p, depth + 1))
+        parts
+            .into_iter()
+            .any(|p| self.ptr_in_view_at(p, depth + 1, seen))
     }
 
     /// Is `t` a C pointer, or a union with one among its members: a value whose dynamic form
