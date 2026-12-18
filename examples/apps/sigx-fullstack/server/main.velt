@@ -1,10 +1,31 @@
-import { serve } from "http-server";
-import { handleDocument } from "../src/server/app";
+// The native server: the client build's files, then src/server/app.ts's handler (JSON API,
+// server functions, documents rendered by sigx). `velt dev` runs it with hot reload; `velt build
+// --release` makes one binary.
+//
+// Env: PORT (default 3000), HOST (default 127.0.0.1), CLIENT_DIR (default dist/client).
+import { readFile } from "velt/fs";
+import { resolveUnder, serve, serveFile } from "http-server";
+import { createHandler } from "../src/server/app";
+
+const IMMUTABLE: [string, string][] = [["cache-control", "public, max-age=31536000, immutable"]];
 
 async function main() {
-  const port = parseInt(process.env.PORT ?? "3000", 10) as i64;
-  const server = await serve({ port }, async (req: Request): Promise<Response> => {
-    return await handleDocument(req);
+  const clientDir = process.env.CLIENT_DIR ?? "dist/client";
+  const template = await readFile(`${clientDir}/index.html`);
+  const handle = createHandler(template);
+  const port = parseInt(process.env.PORT ?? "3000", 10);
+  const host = process.env.HOST ?? "127.0.0.1";
+  const server = await serve({ port, host }, async (req: Request): Promise<Response> => {
+    const path = new URL(req.url).pathname;
+    // Vite's hashed output: served as files, cached for good. Every other path is the app's.
+    if (path.startsWith("/assets/")) {
+      const file = await resolveUnder(clientDir, path);
+      if (file != null) {
+        return await serveFile(req, file, { headers: IMMUTABLE });
+      }
+      return new Response("not found", { status: 404 });
+    }
+    return await handle(req);
   });
-  console.log(`listening on http://127.0.0.1:${server.port}`);
+  console.log(`listening on http://${host}:${server.port}`);
 }
