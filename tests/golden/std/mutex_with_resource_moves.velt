@@ -1,0 +1,63 @@
+// check: no leaks
+// Hand-offs of a resource without `clone()` into a locked value that are real moves (#2613): a
+// local the function owns, given to a method of the value, which keeps it or gives it back for the
+// caller to send on; and one taken out of an optional field first, then stored. Each is taken
+// along into the lock and checked there to be the only reference.
+import { Channel, channel } from "velt/sync";
+class R {
+  n: i64 = 1;
+  [Symbol.dispose]() {
+    console.log("dispose", this.n);
+  }
+}
+class Holder {
+  r: R | null = null;
+  busy: bool = false;
+  ch: Channel<R> = channel<R>(4);
+  put(x: R): R | null {
+    if (this.busy) {
+      return x;
+    }
+    this.r = x;
+    return null;
+  }
+  putOrSend(x: R): bool {
+    if (this.busy) {
+      this.ch.trySend(x);
+      return false;
+    }
+    this.r = x;
+    return true;
+  }
+}
+class Conn {
+  input: R | null = new R();
+}
+function case1(h: shared<Mutex<Holder>>, ch: Channel<R>) {
+  const r = new R();
+  const left = h.with((x) => x.put(r));
+  if (left != null) {
+    ch.trySend(left);
+  }
+}
+function case3(h: shared<Mutex<Holder>>, c: Conn) {
+  const r = c.input;
+  if (r != null) {
+    c.input = null;
+    h.with((v) => v.put(r));
+  }
+}
+function main() {
+  const h = shared(new Mutex(new Holder()));
+  const ch = channel<R>(4);
+  case1(h, ch);
+  h.with((x) => {
+    x.busy = true;
+  });
+  case1(h, ch);
+
+  case3(h, new Conn());
+  console.log("sent", ch.tryReceive() != null);
+}
+main();
+

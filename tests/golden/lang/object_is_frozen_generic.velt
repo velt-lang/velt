@@ -1,0 +1,61 @@
+// `Object.isFrozen` of a value of a type parameter (#5092) asks the value at each instance, as
+// outside generics: a frozen object literal kept as an object type (`Pt`) and its own frozen type
+// (`r`), an interface value frozen as one (`n`), a primitive: `true`; an unfrozen object, a class
+// instance: `false`. `Object.isSealed` agrees and `Object.isExtensible` says the opposite. An
+// optional or a union that can only hold primitives, `null` or `undefined` is frozen too (one
+// that may hold an object, or an `any`, is refused: errors/object_is_frozen_generic_refused). A
+// frozen value still refuses a write through `any` afterwards.
+function frozenOf<T>(v: T): boolean {
+  return Object.isFrozen(v);
+}
+
+function sealedOf<T>(v: T): boolean {
+  return Object.isSealed(v);
+}
+
+function extensibleOf<T>(v: T): boolean {
+  return Object.isExtensible(v);
+}
+
+interface Pt {
+  x: number;
+}
+
+interface Named {
+  label: string;
+  title(): string;
+}
+
+class Plain {
+  n = 1;
+}
+
+function main(): void {
+  const p: Pt = Object.freeze({ x: 1 });
+  const q: Pt = { x: 2 };
+  const r = Object.freeze({ y: 3 });
+  const n: Named = Object.freeze({
+    label: "a",
+    title(): string {
+      return "t";
+    },
+  });
+  console.log(frozenOf(p), frozenOf(q), frozenOf(r), frozenOf(n), frozenOf(new Plain()));
+  console.log(frozenOf(1), frozenOf("s"), frozenOf(true));
+  const u: number | string = Math.random() < 2 ? 1 : "s";
+  const none: number | null = null;
+  const text: string | undefined = "t";
+  console.log(frozenOf(u), frozenOf(none), frozenOf(text), extensibleOf(none));
+  const both: number | string | null = null;
+  console.log(frozenOf(both), extensibleOf(both), frozenOf(undefined), frozenOf(null));
+  console.log(sealedOf(p), sealedOf(q), extensibleOf(p), extensibleOf(q), extensibleOf(2));
+  const a: any = p;
+  try {
+    a.x = 5;
+    console.log("wrote", p.x);
+  } catch (e) {
+    console.log("threw", e instanceof TypeError, p.x);
+  }
+  q.x = 3;
+  console.log(q.x, Object.isFrozen(q));
+}
