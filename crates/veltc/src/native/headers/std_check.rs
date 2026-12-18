@@ -88,7 +88,12 @@ fn std_headers(target: &str) -> Vec<&'static str> {
             "<sys/sysctl.h>",
         ]);
     } else if target.contains("-linux") {
-        headers.extend(["<sys/auxv.h>", "<sys/epoll.h>", "<sys/eventfd.h>", "<sys/vfs.h>"]);
+        headers.extend([
+            "<sys/auxv.h>",
+            "<sys/epoll.h>",
+            "<sys/eventfd.h>",
+            "<sys/vfs.h>",
+        ]);
     }
     headers
 }

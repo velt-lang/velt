@@ -17,12 +17,16 @@ import { osError } from "velt/fs/errors";
 import { Done } from "velt/fs/whole/done";
 import { readAll } from "velt/fs/whole/read_all";
 import { kernelPath } from "velt/fs/whole/pseudo_path";
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
 
 /**
  * `struct statfs` is 120 bytes on 64-bit Linux and 64 or 84 on 32-bit; `f_type`, a `long`, comes
  * first, and the magic numbers fit its low 32 bits (little-endian targets).
  */
-declare c("c", { errno: true }) function fstatfs(fd: i32, buf: u8[]): i32;
+declare c("c", { errno: true }) function fstatfs(fd: i32, buf: Ptr<void>): i32;
+declare c("c") function malloc$statfs(size: usize): Ptr<void> | null;
+declare c("c") function free$statfs(p: Ptr<void> | null): void;
 
 const STATFS_BYTES: usize = 256;
 
@@ -37,13 +41,25 @@ const CGROUP_SUPER_MAGIC: u32 = 0x27e0eb;
 
 /** Whether `fd` is open on procfs, sysfs or a cgroup file system. */
 function onKernelFs(fd: i32): bool {
-  const buf: u8[] = new Array<u8>(STATFS_BYTES).fill(0);
-  // SAFETY: `buf` has room for the whole `struct statfs` (STATFS_BYTES).
-  if (unsafe { fstatfs(fd, buf) } !== 0) {
+  // SAFETY: malloc's result is checked before use and freed once below.
+  const buf = unsafe { malloc$statfs(STATFS_BYTES) };
+  if (buf === null) {
     return false;
   }
-  const kind = (buf[0] as u32) | ((buf[1] as u32) << 8) | ((buf[2] as u32) << 16) | ((buf[3] as u32) << 24);
-  return kind === PROC_SUPER_MAGIC || kind === SYSFS_MAGIC || kind === CGROUP2_SUPER_MAGIC || kind === CGROUP_SUPER_MAGIC;
+  // SAFETY: `buf` points at STATFS_BYTES bytes, more than any target's `struct statfs`, which
+  // fstatfs fills; it keeps no pointer after it returns.
+  const rc = unsafe { fstatfs(fd, buf) };
+  // SAFETY: fstatfs wrote `f_type` at the start of `buf` (when it returned 0); malloc's memory is
+  // aligned for it.
+  const kind: u32 = rc === 0 ? unsafe { addressLoad<u32>(Ptr.addressOf(buf)) } : 0;
+  // SAFETY: allocated above, freed once.
+  unsafe {
+    free$statfs(buf);
+  }
+  return kind === PROC_SUPER_MAGIC ||
+    kind === SYSFS_MAGIC ||
+    kind === CGROUP2_SUPER_MAGIC ||
+    kind === CGROUP_SUPER_MAGIC;
 }
 
 /**
@@ -65,7 +81,10 @@ export function kernelFileBytes(c: readonly u8[], path: string): Done<u8[]> | nu
   }
   const first: usize = PAGE;
   const bytes = readAll(first, (b, start, end) => readRetry(fd, b, start, end) as i64);
-  const r: Done<u8[]> = bytes === null ? { value: null, error: osError(lastError(), "read") } : { value: bytes, error: null };
+  const r: Done<u8[]> =
+    bytes === null
+      ? { value: null, error: osError(lastError(), "read") }
+      : { value: bytes, error: null };
   closeFd(fd);
   return r;
 }
