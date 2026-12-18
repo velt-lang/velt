@@ -49,14 +49,12 @@ extend<V> Map<string, V> {
 }
 
 // `Map.lookup` of valid UTF-8 bytes against the string keys of `m` (hashed alike:
-// `utf8KeyHash`): the entry position, or -1. A small map (no index, velt/lang/map/layout) is
-// scanned, skipping its tombstones.
+// `utf8KeyHash`): the entry position, or -1. A small map (no index and no tombstones:
+// velt/lang/map/layout) is scanned.
 function lookupUtf8<V>(m: Map<string, V>, key: u8[]): i64 {
   if (m.slots.length == 0) {
     for (let e: usize = 0; e < m.entryKeys.length; e++) {
-      if (
-        (m.dead == 0 || ((m.gone >> (e as u64)) & 1) == 0) && utf8KeyEquals(m.entryKeys[e], key)
-      ) {
+      if (utf8KeyEquals(m.entryKeys[e], key)) {
         return e as i64;
       }
     }

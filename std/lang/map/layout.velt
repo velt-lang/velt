@@ -31,13 +31,14 @@
 //   load (as fast as plain linear probing grown at 5/8 in bench/hashmap.velt, with half the
 //   index memory at some sizes; bench/RESULTS.md).
 //
-// - A small map has no index: while `slots` is empty and the entries (tombstones included) are
-//   at most `SMALL`, a key is found by a linear scan of `entryKeys` with `keyEq` (no key is
-//   hashed), which for a few keys costs less than hashing one (a `Record` of a few keys, such as
-//   a JSX props object, is the common case). Appending past `SMALL` builds the index once (every
-//   key hashed and placed); a map never goes back to small, except through `clear()`. A delete
-//   leaves a tombstone as in an indexed map, and sets bit `e` of `gone`: where `V` includes null,
-//   that bit, not the index, tells a deleted entry from a live one holding null.
+// - A small map has no index: while `slots` is empty and the entries are at most `SMALL`, a key
+//   is found by a linear scan of `entryKeys` with `keyEq` (no key is hashed), which for a few
+//   keys costs less than hashing one (a `Record` of a few keys, such as a JSX props object, is
+//   the common case). Appending past `SMALL` builds the index once (every key hashed and
+//   placed); a map never goes back to small, except through `clear()`. A small map keeps no
+//   tombstones: a delete compacts it at once (`gone` marks the deleted entry for the
+//   compaction, as the index would), so its readers need no check of their own and an indexed
+//   map's paths none for small maps.
 //
 // Ownership: `set` takes ownership of the key and value. `get` returns the stored value like JS
 // (an object is shared — another reference to it — and numbers or strings are copied); `upsert`
@@ -57,7 +58,7 @@
 /** First index capacity once a map receives its first entry. */
 export const INITIAL_SLOTS: usize = 8;
 
-/** Most entries (tombstones included) a map holds without an index; at most 64 (`gone`). */
+/** Most entries a map holds without an index; at most 64 (`gone`). */
 export const SMALL: usize = 8;
 
 /** Dead entries tolerated before `delete` considers compacting. */
