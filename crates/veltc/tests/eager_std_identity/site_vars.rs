@@ -164,6 +164,11 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/fn_array_throws.velt",
         Kind::Vir("spreadAsync::{closure#4} env"),
     ),
+    // A class field `f: (() => Promise<i64>) | null` written without `throws`, given async
+    // closures (#2438): with variables, what they reject with is solved in a second check, as
+    // for `fn_type_decided_rest` above; without them it is known in the first (#2602). The VIR
+    // is the same.
+    ("golden/lang/lock_walk_budget_finds.velt", Kind::Rounds),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
