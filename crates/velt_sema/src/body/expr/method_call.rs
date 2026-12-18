@@ -184,6 +184,11 @@ impl FnCx<'_, '_> {
                 Err(recv) => recv,
             },
         };
+        // A search through elements that hold an overload set compares them by identity.
+        if !getter && self.reject_set_search(recv.ty, &prop.name, prop.span) {
+            self.check_args_loose(args);
+            return self.error_expr(span);
+        }
         // `routes.includes(s as Route)` of a `string` `s` compares the string (#1410).
         let recv = match getter {
             true => recv,

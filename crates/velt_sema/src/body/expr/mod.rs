@@ -545,7 +545,14 @@ impl FnCx<'_, '_> {
                 self.note_widening_call(e, callee, inferred && type_args.is_empty());
                 self.predicate_checked(call, span)
             }
-            A::New { class, args } => self.new_expr(class, args, exp, span),
+            A::New { class, args } => {
+                let h = self.new_expr(class, args, exp, span);
+                // Keys holding an overload set would compare by identity (`overload_sets.rs`).
+                match self.reject_set_keys(h.ty, span) {
+                    true => self.error_expr(span),
+                    false => h,
+                }
+            }
             A::Member {
                 object,
                 prop,
