@@ -374,6 +374,10 @@ impl FnLower<'_, '_> {
         if let (false, hir::ExprKind::Closure(d)) = (moved.is_empty(), &f.kind) {
             self.frame_closures.insert(*d);
         }
+        // A generic function's borrowed parameter it stores, a resource in this instance (#5110).
+        if let (false, hir::ExprKind::Closure(d)) = (read, &f.kind) {
+            self.generic_lock_stores(*d);
+        }
         if let hir::ExprKind::Closure(d) = &f.kind {
             let mode = match shared_read {
                 true => crate::lower::LkMode::Read,
