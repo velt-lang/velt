@@ -41,3 +41,12 @@ tests/golden/lang/errors/closure_from_std_generator.velt           #5128 units=1
 tests/golden/lang/errors/closure_from_std_settled.velt             #5128 units=1
 tests/golden/lang/errors/closure_from_std_then.velt                #5128 units=1
 tests/golden/lang/errors/closure_in_rest_branch.velt               #5128 units=1
+# a closure is refused as one that must stay on its task, though it doesn't cross (the same
+# decision about `ArrayMethod`'s `#self`):
+tests/golden/std/closure_any_call_keeps_task.velt                  #5128 units=1
+tests/golden/std/closure_beside_sent_dynamic_element.velt          #5128 units=1
+tests/golden/std/closure_beside_sent_dynamic_field.velt            #5128 units=1
+tests/golden/std/closure_in_other_class_field.velt                 #5128 units=1
+# std's `CustomEventInit<T0>` (std/lang/event/custom_event.velt) is refused as a copy into
+# `EventInit`:
+tests/golden/lang/closure_arg_key_writes.velt                      #5128 units=1
