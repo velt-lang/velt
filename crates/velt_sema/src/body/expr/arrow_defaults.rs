@@ -623,6 +623,10 @@ impl FnCx<'_, '_> {
                     open.fix
                         .extend(named.into_iter().filter(|s| !in_fields.contains(s)));
                 }
+                // An interface's method that an arrow member declares fewer parameters for
+                // (`handler: async () => …` for `handler(args: HandlerArgs<S>): R`): a slot only
+                // the left-out parameters name has no other source (#5216).
+                self.left_out_method_slots(core, props, open);
                 // From the last: a later field replaces an earlier one of that name
                 // (`{ ...base, v: 1 }`), so it is the candidate.
                 for prop in props.iter().rev() {
@@ -701,6 +705,64 @@ impl FnCx<'_, '_> {
         self.open_slots(arg, pty, &mut known, &mut open);
         self.cx.diags.truncate(before);
         open.fix
+    }
+
+    /// The slots only the parameters that arrow members of `props` leave out of the methods of
+    /// interface `core` name (not those of the parameters they declare or of the result).
+    fn left_out_method_slots(
+        &mut self,
+        core: TyId,
+        props: &[ast::ObjectProp],
+        open: &mut OpenSlots,
+    ) {
+        let TyKind::Dyn(d, args) = self.cx.ty.kind(core).clone() else {
+            return;
+        };
+        if self.cx.dynamic(core).is_some() {
+            return;
+        }
+        let Some(info) = self.cx.iface(d) else {
+            return;
+        };
+        let methods: Vec<(String, Vec<TyId>, TyId)> = (info.methods.iter())
+            .filter(|m| m.generics.names.is_empty() && !m.is_getter)
+            .map(|m| {
+                (
+                    m.name.clone(),
+                    m.params.iter().map(|p| p.ty).collect(),
+                    m.ret,
+                )
+            })
+            .collect();
+        for prop in props {
+            let ast::ObjectProp::KeyValue(key, value) = prop else {
+                continue;
+            };
+            let ast::ExprKind::Arrow { params, .. } = &strip_parens(value).kind else {
+                continue;
+            };
+            if params.iter().any(|p| p.rest) {
+                continue;
+            }
+            let Some((_, ps, ret)) = methods.iter().find(|(n, ..)| *n == key.name) else {
+                continue;
+            };
+            if params.len() >= ps.len() {
+                continue;
+            }
+            let mut kept = vec![];
+            for t in ps[..params.len()].iter().chain([ret]) {
+                let t = self.cx.subst(*t, &args);
+                crate::types::collect_params(&self.cx.ty, t, &mut kept);
+            }
+            let mut left = vec![];
+            for t in &ps[params.len()..] {
+                let t = self.cx.subst(*t, &args);
+                crate::types::collect_params(&self.cx.ty, t, &mut left);
+            }
+            open.fix
+                .extend(left.into_iter().filter(|s| !kept.contains(s)));
+        }
     }
 
     /// Is `value` an arrow (without a rest parameter) that declares fewer parameters than the
