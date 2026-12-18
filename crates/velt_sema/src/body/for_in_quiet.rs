@@ -10,8 +10,8 @@
 //! record, and any array, may be a view of an object reached through `any`, whose keyed reads
 //! and writes run its getters, setters or proxy traps (velt_vir `lower/record_view.rs`,
 //! `lower/array_view.rs`). It uses no operator or conversion a type may define. Any other loop
-//! walks a list of `r`'s keys taken at the start, each tested for presence when reached
-//! (`for_in_record`).
+//! is the loop over `Object.keys` of the record held at the start, each key tested for presence
+//! when reached (`for_in_record`).
 
 use rustc_hash::FxHashMap;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as E, StmtKind as S, UnaryOp as U};

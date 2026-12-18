@@ -1,26 +1,29 @@
 //! `for (kind k in r) body` over an open record (`Record<string, V>`; a record that may be a
-//! nothing is `for_in_nullable`'s, which comes back here for the record): a walk of the record's
-//! keys, as std/prelude/record_walk.velt gives them, written as
+//! nothing is `for_in_nullable`'s, which comes back here for the record), written as
 //!
 //! ```text
 //! {
 //!   const <forinr#N> = r;     // the record the loop started on, whatever the body assigns
-//!   const <forinw#N> = <forinr#N>.[RECORD_KEY_WALK](live);
+//!   // a body that runs no code of the program and deletes nothing (`for_in_quiet`):
+//!   const <forinw#N> = <forinr#N>.[RECORD_KEY_WALK]();
 //!   label: while (<forinr#N>.[RECORD_KEY_STEP](<forinw#N>)) {
 //!     kind k = <forinr#N>.[RECORD_KEY_AT](<forinw#N>);
 //!     { body }
 //!   }
+//!   // any other body: the parser's loop over the held record
+//!   label: for (kind k of Object.keys(<forinr#N>)) body
 //! }
 //! ```
 //!
-//! With `live` (a body that runs no code of the program and deletes nothing, `for_in_quiet`) a
-//! plain record is walked live up to the entries it had when the loop started, with no array of
-//! its keys and no key copied or hashed again. Otherwise, and for a view or a record with
-//! array-index keys, the walk goes over a list of the keys taken at the start, each tested for
-//! presence when reached: JavaScript visits a key deleted and added again before it is reached,
-//! which a live walk would miss. Either way a key the body adds is not visited. Any other
-//! `for...in` (an `any`, a closed key type, a proxy, a pattern) is the parser's loop over
-//! `Object.keys(o)` (`object_keys::for_in_presence_test`).
+//! The walk (std/prelude/record_walk.velt) goes over a plain record live, up to the entries it
+//! had when the loop started, with no array of its keys and no key copied or hashed again; a view
+//! or a record with array-index keys, over a list of its keys, each tested for presence when
+//! reached. The loop over `Object.keys` tests each key for presence too
+//! (`object_keys::for_in_presence_test`): JavaScript visits a key deleted and added again before
+//! it is reached, which a live walk would miss. Either way a key the body adds is not visited,
+//! and the record is held by a counted reference, so assigning the variable in the body changes
+//! nothing. Any other `for...in` (an `any`, a closed key type, a proxy, a pattern) is the
+//! parser's loop over `Object.keys(o)`.
 
 use velt_syntax::ast::{self, ExprKind as E};
 
@@ -29,7 +32,7 @@ use super::{FnCx, Want};
 use crate::hir::{self, StmtKind as S};
 
 impl FnCx<'_, '_> {
-    /// The walk above for `for (kind k in iter) body` (`iter` the parser's `Object.keys(o)`) of
+    /// The loop above for `for (kind k in iter) body` (`iter` the parser's `Object.keys(o)`) of
     /// an open record; `false` (nothing written) for any other loop.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn for_in_record(
@@ -54,6 +57,10 @@ impl FnCx<'_, '_> {
         let ast::PatternKind::Ident(key) = &pattern.kind else {
             return false;
         };
+        // The loop written below for a body that is not quiet, over the record held already.
+        if matches!(&obj.kind, E::Ident(id) if id.name.starts_with("<forinr#")) {
+            return false;
+        }
         let Some(t) = self.trial_type(obj) else {
             return false;
         };
@@ -66,44 +73,28 @@ impl FnCx<'_, '_> {
         let syn = Synth::new(span, n);
         self.push_scope_until(span.hi);
         let mut stmts = vec![];
-        let held = format!("<forinr#{n}>");
+        // A counted reference to the record, not a copy.
         let h = self.expr(obj, None, Want::Borrow);
         let init = self.share_if_place(h);
-        self.hidden_local(syn.ident(&held), init, false, &mut stmts);
-        let rec = syn.name(&held);
-        let walk = format!("<forinw#{n}>");
-        let hook = |name: &str, args: Vec<ast::Expr>| syn.method(rec.clone(), name, args);
-        let live = ast::Expr {
-            id: ast::NodeId(u32::MAX),
-            kind: E::Lit(ast::Lit::Bool(live)),
-            span,
+        self.hidden_local(syn.ident(&held_name(n)), init, false, &mut stmts);
+        let rec = syn.name(&held_name(n));
+        let mut lp = match live {
+            true => self.record_walk(kind, pattern, body, &syn, rec, n, &mut stmts),
+            false => {
+                // The parser's loop over the held record's keys (`for_in_presence_test`).
+                let mut iter = iter.clone();
+                if let E::Call { args, .. } = &mut iter.kind {
+                    args[0] = rec;
+                }
+                syn.stmt(ast::StmtKind::ForOf {
+                    kind,
+                    pattern: pattern.clone(),
+                    iter,
+                    body: body.clone(),
+                    is_await: false,
+                })
+            }
         };
-        let start = hook(velt_common::std_key!(record_key_walk), vec![live]);
-        let start = self.expr(&start, None, Want::Move);
-        self.hidden_local(syn.ident(&walk), start, false, &mut stmts);
-        let key = ast::VarDecl {
-            kind,
-            pattern: pattern.clone(),
-            ty: None,
-            init: Some(hook(
-                velt_common::std_key!(record_key_at),
-                vec![syn.name(&walk)],
-            )),
-            span: pattern.span,
-            c_const: false,
-            c_global: None,
-        };
-        let inner = vec![
-            syn.stmt(ast::StmtKind::Var(key)),
-            syn.stmt(ast::StmtKind::Block(body.clone())),
-        ];
-        let mut lp = syn.stmt(ast::StmtKind::While {
-            cond: hook(
-                velt_common::std_key!(record_key_step),
-                vec![syn.name(&walk)],
-            ),
-            body: syn.block(inner),
-        });
         if let Some(label) = label {
             lp = syn.stmt(ast::StmtKind::Labeled {
                 label: label.clone(),
@@ -120,4 +111,51 @@ impl FnCx<'_, '_> {
         Self::push(out, S::Block(block), span);
         true
     }
+
+    /// The live walk of the header over the record held in `rec`.
+    #[allow(clippy::too_many_arguments)]
+    fn record_walk(
+        &mut self,
+        kind: ast::VarKind,
+        pattern: &ast::Pattern,
+        body: &ast::Block,
+        syn: &Synth,
+        rec: ast::Expr,
+        n: usize,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> ast::Stmt {
+        let walk = format!("<forinw#{n}>");
+        let hook = |name: &str, args: Vec<ast::Expr>| syn.method(rec.clone(), name, args);
+        let start = hook(velt_common::std_key!(record_key_walk), vec![]);
+        let start = self.expr(&start, None, Want::Move);
+        self.hidden_local(syn.ident(&walk), start, false, stmts);
+        let key = ast::VarDecl {
+            kind,
+            pattern: pattern.clone(),
+            ty: None,
+            init: Some(hook(
+                velt_common::std_key!(record_key_at),
+                vec![syn.name(&walk)],
+            )),
+            span: pattern.span,
+            c_const: false,
+            c_global: None,
+        };
+        let inner = vec![
+            syn.stmt(ast::StmtKind::Var(key)),
+            syn.stmt(ast::StmtKind::Block(body.clone())),
+        ];
+        syn.stmt(ast::StmtKind::While {
+            cond: hook(
+                velt_common::std_key!(record_key_step),
+                vec![syn.name(&walk)],
+            ),
+            body: syn.block(inner),
+        })
+    }
+}
+
+/// The hidden local holding the record of the loop whose first local is `n`.
+fn held_name(n: usize) -> String {
+    format!("<forinr#{n}>")
 }
