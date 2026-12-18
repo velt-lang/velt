@@ -203,6 +203,7 @@ impl Ctx<'_> {
         let mut nothing: Option<Nothing> = None;
         let mut members = vec![];
         let mut void = false;
+        let mut sites = self.tracks_site_twins().then(Vec::new);
         for p in parts {
             let n = match p.kind {
                 ast::TypeExprKind::Null => Nothing::Null,
@@ -214,12 +215,13 @@ impl Ctx<'_> {
                     Nothing::Undefined
                 }
                 _ => {
-                    members.push(self.resolve_type(p, env));
+                    members.push(self.resolve_member_sites(p, env, &mut sites));
                     continue;
                 }
             };
             nothing = Some(nothing.map_or(n, |m| m.join(n)));
         }
+        self.join_site_twins(&members, sites);
         let u = self.union_with(&members, nothing, t.span);
         match void && !members.is_empty() {
             true => self.ty.void_union(u),
