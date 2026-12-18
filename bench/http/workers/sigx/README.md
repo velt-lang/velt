@@ -22,7 +22,7 @@ Built with `BUILD_SIGX=1 ./build.sh`, its HTML is byte-identical to Node's for b
 **Compiled by Velt, sigx's own renderer is slower than on Node: 0.28× Node's throughput on
 `/table` and 0.33–0.40× on `/small`, at every process count.** N processes still scale (the
 target's shape holds), and a process uses 30–34 MB against Node's 110–140 MB. Same machine and
-method as below; the Node rows were run in the same session, alternating with the Velt runs:
+method as below; the Node rows were measured just before the Velt rows, on the same idle machine:
 
 #### `/small`
 
