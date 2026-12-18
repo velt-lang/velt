@@ -640,3 +640,67 @@ fn a_build_by_units_compares_proxies_through_std_code_its_generated_functions_re
         assert_eq!(ran.status.code(), Some(code), "{name}");
     }
 }
+
+/// A generic class whose method returns the class at a type that triples as written out
+/// (`M<{ l: X[]; p: [X, X] }>`), called through `any` (the golden
+/// `lang/any_call_growing_width_mix.velt`): a build by units prints what the whole-program run
+/// prints. By units the object type keeps its type arguments, and the size bound of glue counted
+/// those and the unsubstituted fields, so the measured size grew by a few parts a step: lowering
+/// kept making glue for a type too large to name and never finished. A build longer than its
+/// limit is stopped and fails.
+#[test]
+fn a_build_by_units_stops_glue_for_a_type_growing_through_any_as_a_whole_program_build_does() {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    const LIMIT: Duration = Duration::from_secs(600);
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let name = "any_call_growing_width_mix";
+    let dir = test_dir::TestDir::new();
+    let src = std::fs::read_to_string(golden.join(format!("{name}.velt"))).unwrap();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let mut child = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "-o", "main"])
+        .current_dir(dir.path())
+        .env("VELT_UNITS", "2")
+        .env("VELT_SEMA_TIMINGS", "1")
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_FREEZE")
+        .env_remove("VELT_STD_SUMMARY_EAGER")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Read on a thread, so a full pipe never blocks the build.
+    let mut pipe = child.stderr.take().unwrap();
+    let err = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = pipe.read_to_string(&mut text);
+        text
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        // timing: a hang guard, not an order: a build that ends in time is the result.
+        if start.elapsed() > LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the build by units was still running after {LIMIT:?}");
+        }
+        // timing: polls for the exit the hang guard above bounds.
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let stderr = err.join().unwrap();
+    assert!(status.success(), "{stderr}");
+    assert!(checked_by_units(&stderr), "not by units:\n{stderr}");
+    let exe = dir
+        .path()
+        .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    let ran = no_window::command(exe).output().unwrap();
+    let want = std::fs::read_to_string(golden.join(format!("{name}.out"))).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+        want.replace("\r\n", "\n")
+    );
+}

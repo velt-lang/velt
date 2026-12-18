@@ -33,23 +33,32 @@ impl FnCx<'_, '_> {
     /// An array literal with no type from context whose elements are typed `elem` (from the
     /// first one): when some element does not convert to it (`[1, "a"]`, `[a, d]` of a
     /// `number | undefined` and a `string | null`), an array of the union of the elements'
-    /// types, as TypeScript infers it. Elements checked so far are in `out`.
+    /// types, as TypeScript infers it. Elements checked so far are in `out`. A literal that
+    /// `partial`, the element type expected while a call infers it (`T | false`), has as a member
+    /// is that member, not widened (`[false, 1]` gives `false | number`).
     pub(super) fn mixed_array(
         &mut self,
         elems: &[ast::Expr],
         mut out: Vec<Option<hir::Expr>>,
-        elem: TyId,
+        (elem, partial): (TyId, Option<TyId>),
         span: Span,
     ) -> hir::Expr {
         let mut hs = vec![];
         let mut tys = vec![];
         let mut mixed = false;
         for (i, e) in elems.iter().enumerate() {
-            let h = match out[i].take() {
-                Some(h) => h,
-                None => self.mixed_elem(e, elem),
+            let member = partial.and_then(|r| self.literal_member(r, e));
+            let h = match (out[i].take(), member) {
+                // Checked before without the member (`nullable_elem`): a literal, checked again.
+                (Some(h), Some(m)) if h.ty != m => self.expr(e, Some(m), Want::Move),
+                (Some(h), _) => h,
+                (None, Some(m)) => self.expr(e, Some(m), Want::Move),
+                (None, None) => self.mixed_elem(e, elem),
             };
-            tys.push(self.cx.widened(h.ty));
+            tys.push(match member {
+                Some(m) if h.ty == m => m,
+                _ => self.cx.widened(h.ty),
+            });
             match self.try_coerce(h, elem) {
                 Ok(h) => hs.push(h),
                 Err(h) => {

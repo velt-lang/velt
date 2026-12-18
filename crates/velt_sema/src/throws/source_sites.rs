@@ -58,8 +58,10 @@ impl Ctx<'_> {
             self.differences_at(a, b, depth + 1, out);
         }
         if let Some((have, want)) = self.fn_errors_pair(from, to) {
+            // A set that is `never`, or prints as `never`, throws nothing: with error-set
+            // variables (`site_vars`) an empty set is a variable, not `never` itself (#5037).
             let never = self.ty.never;
-            let some = |t: Option<TyId>| t.filter(|t| *t != never);
+            let some = |t: Option<TyId>| t.filter(|t| *t != never && self.display(*t) != "never");
             let (have, want) = (some(have), some(want));
             if have != want {
                 out.push((from, have, want));

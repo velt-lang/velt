@@ -184,6 +184,11 @@ impl FnCx<'_, '_> {
                 Err(recv) => recv,
             },
         };
+        // A search through elements that hold an overload set compares them by identity.
+        if !getter && self.reject_set_search(recv.ty, &prop.name, prop.span) {
+            self.check_args_loose(args);
+            return self.error_expr(span);
+        }
         // `routes.includes(s as Route)` of a `string` `s` compares the string (#1410).
         let recv = match getter {
             true => recv,
@@ -255,6 +260,16 @@ impl FnCx<'_, '_> {
         recv.ty = self.cx.ty.mutable_twin(recv.ty);
         let Some(r) = self.resolve_method(recv.ty, &prop.name) else {
             // A method of an interface every member of a union extends.
+            // `xs.slice(1)` on a `number[] | string[]` (#5142).
+            if let Some(h) = self.array_union_element_method(&recv, prop, span) {
+                return h;
+            }
+            let recv = match self.array_union_view(recv, span) {
+                Ok(recv) => {
+                    return self.method_call_at(recv, prop, type_args, args, exp, span, getter)
+                }
+                Err(recv) => recv,
+            };
             let recv = match self.cx.union_def(recv.ty).is_some() {
                 true => match self.union_iface_receiver(recv, &prop.name) {
                     Ok(recv) => {
