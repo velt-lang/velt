@@ -1,0 +1,71 @@
+// A `with` callback in a generic function that stores a parameter the function only borrows into
+// the locked value (#5110): sema checks the generic body once, where `T` is not known to be a
+// resource without `clone()`. The instance whose `T` is one would share the caller's object with
+// the locked value, so it is an error at the call that makes that instance, as the non-generic
+// shape is sema's ("a parameter its caller still holds"); the instances whose `T` is copied are
+// fine. A store of the parameter inside a value the callback builds (a constructor's argument,
+// an array literal), or by a closure the callback makes, is the same error. It is found while
+// lowering, so `velt build` reports it.
+class R {
+  n: i64 = 1;
+
+  [Symbol.dispose]() {
+    console.log("dispose", this.n);
+  }
+}
+
+class Wrap<T> {
+  x: T;
+
+  constructor(x: T) {
+    this.x = x;
+  }
+}
+
+class Box<T> {
+  x: T | null = null;
+  w: Wrap<T> | null = null;
+  xs: T[] = [];
+}
+
+function put<T>(h: shared<Mutex<Box<T>>>, x: T) {
+  h.with((v) => {
+    v.x = x;
+  });
+}
+
+function inCtor<T>(h: shared<Mutex<Box<T>>>, x: T) {
+  h.with((v) => {
+    v.w = new Wrap<T>(x);
+  });
+}
+
+function inArray<T>(h: shared<Mutex<Box<T>>>, x: T) {
+  h.with((v) => {
+    v.xs = [x];
+  });
+}
+
+function inClosure<T>(h: shared<Mutex<Box<T>>>, x: T) {
+  h.with((v) => {
+    const f = () => {
+      v.x = x;
+    };
+    f();
+  });
+}
+
+function main() {
+  const numbers = shared(new Mutex(new Box<i64>()));
+  put(numbers, 5);
+  const resources = shared(new Mutex(new Box<R>()));
+  put(resources, new R());
+  inCtor(numbers, 1);
+  inArray(numbers, 2);
+  inClosure(numbers, 3);
+  inCtor(resources, new R());
+  inArray(resources, new R());
+  inClosure(resources, new R());
+}
+
+main();

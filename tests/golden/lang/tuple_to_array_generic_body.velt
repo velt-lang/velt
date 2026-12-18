@@ -1,0 +1,25 @@
+// check: no leaks
+// Generic code: a new tuple of a type parameter's values is an array, mutable or read-only, and
+// `[...pair]` copies an existing one (#4885). The output is Node's.
+function mk<T>(a: T): [T, T] {
+  return [a, a];
+}
+
+function fresh<T>(a: T): number {
+  const r: readonly T[] = mk(a);
+  const m: T[] = mk(a);
+  m.push(a);
+  return r.length + m.length;
+}
+
+console.log(fresh("x"), fresh(1));
+
+function copied<T>(a: T): number {
+  const pair: [T, T] = [a, a];
+  const r: readonly T[] = [...pair];
+  const m: T[] = [...pair];
+  m.push(a);
+  return r.length + m.length;
+}
+
+console.log(copied("x"));

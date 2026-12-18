@@ -1,0 +1,41 @@
+// A set of call signatures is an object Velt makes from the function at each conversion, while
+// JavaScript's value is the function itself: comparing sets by identity and writing them as JSON
+// are refused. Objects that hold a set compare as themselves (call_signature_set_nullable.velt).
+interface Two {
+  (x: number): number;
+  (x: string): string;
+}
+function impl(x: any): any {
+  return typeof x === "number" ? x * 2 : x + "!";
+}
+function over(x: number): number;
+function over(x: string): string;
+function over(x: any): any {
+  return x;
+}
+const a = impl as Two;
+const b = impl as Two;
+console.log(a === b, a !== b, a == b);
+console.log(Object.is(a, b));
+console.log(JSON.stringify({ k: a }));
+console.log(JSON.stringify([a], null, 2));
+const o: typeof over = over;
+console.log(o === o);
+function same(maybe: Two | null, other: Two | null): boolean {
+  return maybe === other;
+}
+console.log(same(a, null));
+// Searches and keys compare as `===` does.
+console.log([a].includes(b), [a].indexOf(b), [a].lastIndexOf(b));
+const s = new Set<Two>([a, b]);
+const m = new Map<Two, number>([[a, 1]]);
+const inferred = new Set([a, b]);
+const weak = new WeakMap<Two, number>();
+// A `case` compares as `===` does.
+switch (a) {
+  case b:
+    console.log("b");
+    break;
+  default:
+    console.log("default");
+}

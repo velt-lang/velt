@@ -45,10 +45,12 @@ fn make() -> Result<()> {
     place(&out.join(made), &dir.join(name), &old)
 }
 
-/// The compiler-rt builtins a native program may call, all 128-bit integer helpers: LLVM calls
-/// them for `i128` multiplication with overflow, division, shifts and conversions to and from
-/// floats. MSVC targets get none: no program links one there (every golden's link map, debug and
-/// release), and `__chkstk` is the CRT's. Linux on arm64 gets more ([`aarch64_linux`]).
+/// The compiler-rt builtins a native program may call: the 128-bit integer helpers, which LLVM
+/// calls for `i128` multiplication with overflow, division, shifts and conversions to and from
+/// floats, and `__popcountdi2`, which gcc calls for mimalloc's `__builtin_popcountll` on x86-64
+/// without `popcnt` (the musl target's archive, compiled with musl-gcc, links no libgcc). MSVC
+/// targets get none: no program links one there (every golden's link map, debug and release),
+/// and `__chkstk` is the CRT's. Linux on arm64 gets more ([`aarch64_linux`]).
 const BUILTINS: &[&str] = &[
     "ashlti3.c",
     "ashrti3.c",
@@ -66,6 +68,7 @@ const BUILTINS: &[&str] = &[
     "modti3.c",
     "muloti4.c",
     "multi3.c",
+    "popcountdi2.c",
     "udivmodti4.c",
     "udivti3.c",
     "umodti3.c",

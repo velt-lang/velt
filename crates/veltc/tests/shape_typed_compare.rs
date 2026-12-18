@@ -16,7 +16,8 @@ use std::path::Path;
 /// nullable string, a nullable object and a union take another path at run time and print
 /// nothing: they are here because lowering the comparison for their shapes asks other
 /// questions of the placeholder (how a value is shared: `shares_as_counted`), which was the
-/// same ICE.
+/// same ICE. So does the view of an object type's elements: a comparison's first operand held
+/// across a call asks whether such an object is copied (`copied_object`, #5063).
 const VIEWS: &str = "
 function twice<T>(xs: T[]): T {
   const x = xs[xs.length - 1];
@@ -39,10 +40,14 @@ const objects: any = [p, null, new P(1), p];
 twice(objects as (P | null)[]);
 const mixed: any = [1, \"1\", 1, \"a\", 2];
 twice(mixed as (number | string)[]);
+const records: any = [{ w: 1 }, { w: 2 }, { w: 1 }];
+twice(records as { w: number }[]);
 console.log(\"done\");
 ";
 
 /// What `arrayViewSyncAt` does for an element the mirror has, and the same with the count.
+/// `mirrorIndex` (added to the hook's module, [`HELPER`]) is a call in the second operand, so
+/// the comparison's first operand is held across it.
 const BEFORE: &str = "  if (i < m) {
     const cur: any = t[k];";
 const AFTER: &str = "  if (i < m) {
@@ -54,6 +59,11 @@ const AFTER: &str = "  if (i < m) {
       if (Object.is(seen[j], seen[i])) {
         same += 10;
       }
+    }
+    // The first operand held while a call reads the mirror (#5063): an inline object held so
+    // is shared, not copied, and compares as itself.
+    if (seen[i] === seen[mirrorIndex()]) {
+      same += 100;
     }
     console.log(\"same\", same);
     const cur: any = t[k];";
@@ -70,6 +80,13 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+/// A function the patched `arrayViewSyncAt` calls between the operands of a comparison.
+const HELPER: &str = "
+function mirrorIndex(): usize {
+  return 0;
+}
+";
 
 /// `velt run` of [`VIEWS`] with the patched std in `dir` and `VELT_SHAPES=shapes`.
 fn run(dir: &Path, shapes: &str) -> String {
@@ -94,11 +111,11 @@ fn a_typed_comparison_in_a_shared_instance_is_each_types_own() {
         .unwrap()
         .replace("\r\n", "\n");
     assert_eq!(text.matches(BEFORE).count(), 1, "arrayViewSyncAt changed");
-    std::fs::write(&hook, text.replace(BEFORE, AFTER)).unwrap();
+    std::fs::write(&hook, text.replace(BEFORE, AFTER) + HELPER).unwrap();
     std::fs::write(dir.path().join("main.velt"), VIEWS).unwrap();
     // f32 [0, -0, NaN, 1.5, 0] at 0: three `===` (both zeros alike), two `Object.is`.
-    // i32 [1, 2, 1, 1] at 0: three of each.
-    let want = "same 23\nsame 33\ndone\n";
+    // i32 [1, 2, 1, 1] at 0: three of each. Each: the held `seen[0] === seen[mirrorIndex()]`.
+    let want = "same 123\nsame 133\ndone\n";
     assert_eq!(run(dir.path(), "all"), want, "shared by shape");
     assert_eq!(run(dir.path(), "off"), want, "one instance per type");
 }

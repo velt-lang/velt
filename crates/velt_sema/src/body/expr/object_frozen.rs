@@ -4,7 +4,8 @@
 //! the types frozen values of reach it freezable); `false` for other values, which Velt can't
 //! freeze. `Object.isSealed` answers the same, and `Object.isExtensible` the opposite:
 //! `Object.freeze` is the only way a Velt program seals an object or stops it being extended
-//! (`seal` and `preventExtensions` are not supported yet).
+//! (`seal` and `preventExtensions` are not supported yet). In a generic body, a value of a type
+//! parameter is asked at each instance (#5092).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -37,6 +38,10 @@ impl FnCx<'_, '_> {
             || self.cx.ty.array_elem(t).is_some();
         let answer = match () {
             _ if frozen_literal => Some(true),
+            // A generic body's value (`T`): asked at each instance, as the instance's type is
+            // outside generics (velt_vir `frozen_mark.rs`). Every type `Object.freeze` is given
+            // then keeps the mark (`object_views::check_frozen`, #5092).
+            _ if self.cx.has_type_params(t) => None,
             _ if object => None,
             // An interface value: the mark of its object, when that object's type keeps one
             // (a literal frozen as its interface value, `object_views::check_frozen`; #5060).
