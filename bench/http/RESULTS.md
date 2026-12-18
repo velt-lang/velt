@@ -15,11 +15,66 @@ Velt's HTTP servers (the `http-server` package on `velt/net`) against axum 0.8 a
 | `fetch/` | the HTTP client ([fetch/README.md](fetch/README.md)) |
 | `techempower/run.sh` | the database-free TechEmpower routes ([techempower/RESULTS.md](techempower/RESULTS.md)) |
 
-Shared helpers are in `lib.sh`. All results below were measured before native programs ran on
-the executor in Velt: the "Velt" rows ran on the runtime's tokio-based executor, and the
-"Velt std" rows on the executor in Velt, which then had one worker. `techempower/scaling.sh` and
-`modlock/run.sh` still build a `velt-std` server with `VELT_SCHEDULER=std`, which nothing reads
-any more: both of their Velt servers are now the same program on the executor in Velt.
+Shared helpers are in `lib.sh`. The first section is current main; the sections dated 2026-11-11
+were measured before native programs ran on the executor in Velt: their "Velt" rows ran on the
+runtime's tokio-based executor, and the "Velt std" rows on the executor in Velt, which then had
+one worker. `modlock/run.sh` still builds a `velt-std` server with `VELT_SCHEDULER=std`, which
+nothing reads any more (`scaling.sh` builds it only when `SERVERS` names it).
+
+## Main against 0.6.0, axum and xitca-web
+
+2026-12-18, main `4133b0e495`, against v0.6.0 (`3282544e59`, the runtime's tokio-based
+executor) built and run with the same scripts. Same machine as below; `velt build --release`
+with the release runtime, C hooks compiled by clang 23.1.3; axum and xitca-web built by rustc
+1.99.0.
+
+Instructions per request: `IR_WORKERS="1 4 8" WALL=0 techempower/scaling.sh`, run twice; the
+table has the mean of the two runs (they agree within 3% except xitca at 4 and 8 workers, within
+6%). 0.6.0's rows: the same script with `SERVERS=velt`, `VELT` its compiler and `SERVER_SRC` its
+own `server.velt`. Under cachegrind a process's threads run one at a time, so the rows at 4 and 8
+workers count the work of handing connections between workers, not the time workers spend
+waiting for each other on real cores.
+
+| workers | route | Velt 0.6.0 | Velt main | axum 0.8 | xitca-web | main vs 0.6.0 | main vs axum | main vs xitca |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | /plaintext | 13,798 | 10,764 | 13,164 | 9,478 | −22.0% | −18.2% | +13.6% |
+| 1 | /json | 14,379 | 11,493 | 13,608 | 9,876 | −20.1% | −15.5% | +16.4% |
+| 1 | /fortunes | 42,338 | 43,520 | 42,108 | 37,969 | +2.8% | +3.4% | +14.6% |
+| 4 | /plaintext | 13,716 | 11,962 | 13,629 | 9,860 | −12.8% | −12.2% | +21.3% |
+| 4 | /json | 14,332 | 13,198 | 14,029 | 10,048 | −7.9% | −5.9% | +31.3% |
+| 4 | /fortunes | 42,423 | 44,043 | 42,509 | 38,266 | +3.8% | +3.6% | +15.1% |
+| 8 | /plaintext | 13,574 | 12,229 | 14,252 | 10,138 | −9.9% | −14.2% | +20.6% |
+| 8 | /json | 14,482 | 12,487 | 14,678 | 10,314 | −13.8% | −14.9% | +21.1% |
+| 8 | /fortunes | 42,320 | 43,986 | 43,036 | 38,316 | +3.9% | +2.2% | +14.8% |
+
+Against the 2026-11-11 rows below (one worker: 15,248 / 15,912 / 37,885), `/plaintext` and
+`/json` need 29% and 28% fewer instructions, and `/fortunes` 15% more.
+
+- **`/plaintext` and `/json`:** below axum and 0.6.0 at every worker count; 14–31% above
+  xitca-web. One worker costs 1.3k (`/plaintext`) and 1.6k (`/json`) more than xitca-web; from 1
+  to 4 workers Velt adds 1.2–1.7k per request (handing connections to other workers), xitca-web
+  0.2–0.4k.
+- **`/fortunes`:** above all three. `string[].join` (std/lang/string/join.velt) knows each
+  piece's UTF-16 unit count, but commits its result through `commitBuilder`, which counts the
+  units of the whole result again, a byte at a time (`countUnits`), when any piece is not ASCII:
+  the page's 1.6 KB, for one Japanese fortune and one em dash. That is 10.4k instructions per
+  request, about a quarter of the route.
+
+Where the instructions go (`techempower/profile.sh`: cachegrind on a `-g` build, one worker,
+20,000 requests on 8 connections, per request):
+
+| `/plaintext` | per request | `/fortunes`, over `/plaintext` | per request |
+|---|---:|---|---:|
+| HTTP/1 head parser (`http1/head_parser.velt`) | 1,476 | `join`'s unit count (`countUnits` in `commitBuilder`) | 10,429 |
+| mimalloc (`mi_free`, `mi_malloc`, …) | 1,033 | mimalloc | 4,540 |
+| drops (`Received`, `Head`, `Request`, …) | 910 | the row template (`fortunesPage`'s closure) | 2,856 |
+| `checkField` (header validation) | 555 | `escapeHtml` | 2,207 |
+| byte writes (`bytes.velt`) | 498 | `strCompare` (the sort) | 1,853 |
+| `serveOne`, `respond`, `answer` (`standard.velt`) | 452 | `join`'s copy (`join.velt`) | 1,411 |
+| `Out` (`http1/out.velt`) | 438 | drops (`Fortune[]`, `string[]`, …) | 1,144 |
+
+Wall clock (req/s, p99, server CPU per request at 1, 4 and 8 workers) needs a quiet machine and
+is measured separately.
 
 ## Machine and method
 
@@ -33,9 +88,9 @@ req/s differences under about 30% are noise; instruction counts are not affected
 `VELT_THREADS`, `TOKIO_WORKER_THREADS` (axum), xitca's `worker_threads`; with 4 CPUs for the
 server, 8 workers is oversubscribed.
 
-Instructions per request: cachegrind (`--cache-sim=no`) on the server with one worker, run twice,
-serving 2,000 and 12,000 requests on 8 connections: (Ir(12k) − Ir(2k)) / 10k, so startup and
-shutdown cancel out.
+Instructions per request: cachegrind (`--cache-sim=no`) on the server with one worker (each of
+`IR_WORKERS` since 2026-12-18), run twice, serving 2,000 and 12,000 requests on 8 connections:
+(Ir(12k) − Ir(2k)) / 10k, so startup and shutdown cancel out.
 
 ## Velt by worker count
 
