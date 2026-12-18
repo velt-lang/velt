@@ -271,7 +271,12 @@ def child_wrappers(work, path):
         reals[tool] = real
         kind = "clang" if tool == "clang" else "linker"
         with open(os.path.join(bindir, tool), "w") as f:
+            # A probe of the tool runs natively. velt waits 30 s for clang's version and builds
+            # `--release` with Cranelift when it doesn't answer; under cachegrind on a loaded
+            # machine it may not, and the build measured is then another one.
             f.write("#!/bin/sh\n"
+                    'case "$1" in --version|-dumpversion|-print-*) '
+                    f'exec {real} "$@";; esac\n'
                     "exec valgrind --tool=cachegrind --cache-sim=no --trace-children=yes "
                     f"--trace-children-skip='{bindir}/*' "
                     f'--cachegrind-out-file="$YARDSTICK_CHILDREN/{kind}.%p" -q {real} "$@"\n')
