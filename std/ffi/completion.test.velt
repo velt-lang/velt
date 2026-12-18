@@ -1,0 +1,204 @@
+// velt/ffi (tests): completions (completion_table.velt, velt_h.velt, #2187 step 6) driven from
+// Velt, as native code drives them through velt.h: a call whose waiting side left first has its
+// late result dropped and reads as cancelled, a completion is completed once (the program stops
+// naming the C function), and a block's next call has the next generation.
+import { describe, expect, it } from "velt/test";
+import { Ptr } from "velt/ffi/ptr";
+import { canCatchPanics, catchVeltPanic } from "velt/task/unwind";
+import { arrayDataAddress } from "velt/lang/intrinsics";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as c from "./completion_table";
+import { list, veltAlloc, veltCancelled, veltComplete, veltFail } from "./velt_h";
+
+/** The message of the panic `f` ends in (without the location after it), or "" when it returns. */
+function panicOf(f: () => void): string {
+  const msg = catchVeltPanic(f);
+  if (msg === null) {
+    return "";
+  }
+  const at = msg.lastIndexOf(" at ");
+  return at < 0 ? msg : msg.slice(0, at);
+}
+
+/** Counts of what a call's closures did: woken, results dropped. */
+const WOKEN: usize = 0;
+const DROPPED: usize = 8;
+
+/** A completion of `name` with an 8-byte result whose closures count into `mem`. */
+function started(name: string, mem: usize): usize {
+  const b = c.start(list(), name, 8);
+  c.hold(b, () => m.inc(mem + WOKEN), () => m.inc(mem + DROPPED));
+  return b;
+}
+
+/** A block of 8 bytes holding `v`, as C passes a result. */
+function result(v: u64): Ptr<void> {
+  const p = m.zeroed(8);
+  m.st(p, v as usize);
+  // SAFETY: a live block of 8 bytes.
+  return unsafe { Ptr.at<void>(p) };
+}
+
+describe("a completion", () => {
+  it("completed while its call waits wakes it, with the result in its record", () => {
+    const mem = m.zeroed(16);
+    const b = started("wait_fn", mem);
+    const done = c.handle(b);
+    expect(veltCancelled(done)).toBe(false);
+    const r = result(42);
+    veltComplete(done, r);
+    expect(c.state(b)).toBe(c.DONE);
+    expect(m.ld(mem + WOKEN)).toBe(1 as usize);
+    expect(m.ld(c.resultAt(c.record(b)))).toBe(42 as usize);
+    c.taken(b);
+    c.leave(b);
+    expect(m.ld(mem + DROPPED)).toBe(0 as usize);
+    m.release(Ptr.addressOf(r), 8);
+    m.release(mem, 16);
+  });
+
+  it("completed after its call left is cancelled, and its result is dropped then", () => {
+    const mem = m.zeroed(16);
+    const b = started("left_fn", mem);
+    const done = c.handle(b);
+    c.leave(b);
+    expect(veltCancelled(done)).toBe(true);
+    const r = result(7);
+    veltComplete(done, r);
+    expect(m.ld(mem + WOKEN)).toBe(0 as usize);
+    expect(m.ld(mem + DROPPED)).toBe(1 as usize);
+    m.release(Ptr.addressOf(r), 8);
+    m.release(mem, 16);
+  });
+
+  it("failed gives its code and message to the waiting call", () => {
+    const mem = m.zeroed(16);
+    const b = started("fail_fn", mem);
+    const code: u8[] = [69, 79, 70, 0];
+    const text: u8[] = [101, 110, 100];
+    // SAFETY: the arrays live through the call, which copies them.
+    unsafe {
+      veltFail(c.handle(b), Ptr.at<u8>(arrayAddress(code)), Ptr.at<u8>(arrayAddress(text)), 3);
+    }
+    expect(c.state(b)).toBe(c.FAILED);
+    const [got, message] = c.failure(b);
+    expect(got).toBe("EOF");
+    expect(message).toBe("end");
+    c.leave(b);
+    expect(m.ld(mem + WOKEN)).toBe(1 as usize);
+    expect(m.ld(mem + DROPPED)).toBe(0 as usize);
+    m.release(mem, 16);
+  });
+
+  it("is completed once: a second completion stops the program, naming the C function", () => {
+    if (!canCatchPanics()) {
+      return;
+    }
+    const mem = m.zeroed(16);
+    const b = started("twice_fn", mem);
+    const done = c.handle(b);
+    const r = result(1);
+    veltComplete(done, r);
+    expect(panicOf(() => veltComplete(done, r))).toBe(
+      "velt_complete: the completion of `twice_fn` was completed already (a completion is completed or failed once)",
+    );
+    expect(panicOf(() => veltFail(done, null, null, 0))).toBe(
+      "velt_fail: the completion of `twice_fn` was completed already (a completion is completed or failed once)",
+    );
+    c.taken(b);
+    c.leave(b);
+    // Over and given back: still refused, by the same name.
+    expect(panicOf(() => veltComplete(done, r))).toBe(
+      "velt_complete: the completion of `twice_fn` was completed already (a completion is completed or failed once)",
+    );
+    m.release(Ptr.addressOf(r), 8);
+    m.release(mem, 16);
+  });
+
+  it("allocates an owned result's block only at a power-of-two alignment", () => {
+    if (!canCatchPanics()) {
+      return;
+    }
+    const mem = m.zeroed(16);
+    const b = started("alloc_fn", mem);
+    const done = c.handle(b);
+    expect(
+      panicOf(() => {
+        const p = veltAlloc(done, 8, 3);
+      }),
+    ).toBe("velt_alloc: the alignment 3 for `alloc_fn` is not a power of two");
+    veltCompleteNothing(b);
+    m.release(mem, 16);
+  });
+
+  it("points C at the word of its generation, which a block's next call moves on", () => {
+    const mem = m.zeroed(16);
+    const b = started("gen_fn", mem);
+    const first = Ptr.addressOf(c.handle(b));
+    expect(first & ~(c.BLOCK - 1)).toBe(b);
+    veltCompleteNothing(b);
+    // Blocks wait in the free list before they are reused: start calls until `b` comes back.
+    let again: usize = 0;
+    for (let i = 0; i < 1000 && again == 0; i++) {
+      const n = started("gen_fn", mem);
+      if (n == b) {
+        again = Ptr.addressOf(c.handle(n));
+      }
+      veltCompleteNothing(n);
+    }
+    expect(again != 0).toBe(true);
+    expect(again).toBe(b + ((first - b + 8) & (c.BLOCK - 1)));
+    m.release(mem, 16);
+  });
+
+  it(
+    "names its generation above eight in the pointer's high bits, so a stale one is refused",
+    () => {
+      const mem = m.zeroed(16);
+      const b = started("stale_fn", mem);
+      const first = c.handle(b);
+      const gen = c.generationOfHandle(Ptr.addressOf(first));
+      veltCompleteNothing(b);
+      // Ten more calls on `b`: past the eight words of the block.
+      let seen = 0;
+      let last: usize = 0;
+      for (let i = 0; i < 2000 && seen < 10; i++) {
+        const n = started("stale_fn", mem);
+        if (n == b) {
+          seen++;
+          last = Ptr.addressOf(c.handle(n));
+          expect(last == Ptr.addressOf(first)).toBe(false);
+          expect(c.blockOfHandle(last)).toBe(b);
+          expect(c.generationOfHandle(last)).toBe(gen + (seen as u32));
+        }
+        veltCompleteNothing(n);
+      }
+      expect(seen).toBe(10);
+      expect(last >> 48).toBe(1);
+      if (canCatchPanics()) {
+        const s = started("stale_fn", mem);
+        const r = result(1);
+        expect(panicOf(() => veltComplete(first, r))).toBe(
+          "velt_complete: a completion was completed again after its call was over (a completion is completed or failed once)",
+        );
+        m.release(Ptr.addressOf(r), 8);
+        veltCompleteNothing(s);
+      }
+      m.release(mem, 16);
+    },
+  );
+});
+
+/** Completes block `b`'s call (its result unread) and leaves it. */
+function veltCompleteNothing(b: usize): void {
+  const r = result(0);
+  veltComplete(c.handle(b), r);
+  c.leave(b);
+  m.release(Ptr.addressOf(r), 8);
+}
+
+/** The address of `xs`'s first element. */
+function arrayAddress(xs: u8[]): usize {
+  // SAFETY: read during the call above, while `xs` lives.
+  return unsafe { arrayDataAddress(xs) };
+}

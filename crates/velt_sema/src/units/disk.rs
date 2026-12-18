@@ -82,6 +82,7 @@ fn shaped_why(
     };
     match () {
         _ if !brands.sites.is_empty() => Some("defines a symbol brand"),
+        _ if !brands.added.is_empty() => Some("adds a property with `Object.defineProperty`"),
         _ if !global_namespaces.is_empty() => Some("defines a global namespace"),
         _ if modules.iter().any(|m| !m.is_std && augments(m)) => Some("augments a module"),
         _ if crate::overloads::reaches_std(modules, facts.map(|f| &f.lookups)) => {

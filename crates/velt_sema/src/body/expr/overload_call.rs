@@ -258,7 +258,9 @@ impl FnCx<'_, '_> {
     }
 
     /// The first of `n` signatures whose call (`call(k)`, checked as a try and rolled back)
-    /// reports no error, or each one's first error.
+    /// reports no error, or each one's first error. One that takes a call's result as an array,
+    /// a tuple that has to be a new one (`tuple_to_array.rs`), is known to fit only once every
+    /// body is checked: a later signature that reports no error goes before it.
     pub(super) fn pick_signature(
         &mut self,
         name: &str,
@@ -266,11 +268,13 @@ impl FnCx<'_, '_> {
         mut call: impl FnMut(&mut Self, usize) -> hir::Expr,
     ) -> Result<usize, Misfits> {
         let mut misfits = vec![];
+        let mut unsure = None;
         for k in 0..n {
             let mark = crate::body::recheck::Mark::here(self.cx);
             let frames = self.trial_frames();
             let diags = self.cx.diags.len();
             let temps = self.call_temps.len();
+            let fresh = self.cx.fresh_checks.len();
             call(self, k);
             let first = self.cx.diags[diags..]
                 .iter()
@@ -283,16 +287,18 @@ impl FnCx<'_, '_> {
                     let at = d.labels.first().map_or(Span::DUMMY, |l| l.span);
                     (why.replace(&sig_name(name, k), name), at)
                 });
+            let rebuilds = self.cx.rebuilds_tuple(fresh);
             mark.rollback(self.cx);
             self.cx.diags.truncate(diags);
             self.call_temps.truncate(temps);
             self.restore_trial_frames(frames);
             match first {
+                None if rebuilds => unsure = unsure.or(Some(k)),
                 None => return Ok(k),
                 Some(m) => misfits.push(m),
             }
         }
-        Err(misfits)
+        unsure.ok_or(misfits)
     }
 
     /// TS2769: no signature of `name` accepts the call; reported at the argument the first
@@ -341,10 +347,31 @@ impl FnCx<'_, '_> {
     }
 
     fn signature_value(&mut self, e: &ast::Expr, ret: TyId, site: Option<Span>) -> hir::Expr {
+        // The implementation's call takes it before its arguments are checked, so no call
+        // among them sees it (`signature_slots`).
+        // `return await f(a)` matches the implementation's promise of the result.
+        let hint = match e.kind {
+            ast::ExprKind::Await(_) => self.cx.ty.promise(ret),
+            _ => ret,
+        };
+        self.signature_result_hint = Some(hint);
+        self.signature_unfixed.clear();
+        self.in_signature_call = true;
         let h = self.expr(e, None, Want::Move);
+        self.in_signature_call = false;
+        self.signature_result_hint = None;
+        let unfixed = std::mem::take(&mut self.signature_unfixed);
         if self.cx.ty.has_error(h.ty) {
             return h;
         }
+        let before = self.cx.diags.len();
+        let h = self.signature_conversion(h, ret, site);
+        self.signature_misfit(before, &unfixed);
+        h
+    }
+
+    /// The implementation's result `h` converted to the signature's `ret`.
+    fn signature_conversion(&mut self, h: hir::Expr, ret: TyId, site: Option<Span>) -> hir::Expr {
         // Before the conversion, which needs the error types to match (`stored_into`).
         self.flow_into(&h, site);
         if self.cx.dynamic(h.ty).is_some() && self.cx.dynamic(ret).is_none() {

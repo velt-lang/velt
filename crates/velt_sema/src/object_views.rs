@@ -359,6 +359,31 @@ fn made_dynamic(cx: &mut Ctx, f: &Frozen, seen: &[(TyId, Span, Seen)]) -> bool {
     })
 }
 
+/// Can a value of type `t` (or `t | null`) be an instance of a frozen object type with type
+/// parameters whose fields are named `names` (#5021): an object type with the same fields?
+fn instance_shaped(cx: &mut Ctx, t: TyId, names: &[String]) -> bool {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
+        return false;
+    };
+    if !cx.is_object_type(t) {
+        return false;
+    }
+    let Some(a) = cx.adt(d) else {
+        return false;
+    };
+    a.fields.len() == names.len() && a.fields.iter().all(|f| names.contains(&f.name))
+}
+
+/// Does the program see as `any` a value that holds one of an instance-shaped type
+/// (`instance_shaped`)?
+fn dynamic_shaped(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], names: &[String]) -> bool {
+    seen.iter().any(|&(t, _, how)| {
+        let mut is = |cx: &mut Ctx, x: TyId| instance_shaped(cx, x, names);
+        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut FxHashSet::default())
+    })
+}
+
 /// Is write `w` one a frozen mark is tested at, on a freezable type: a field assignment of the
 /// type (`FnCx::frozen_write_check`), or a write through `any` or a record view, whose glue tests
 /// it (`velt_vir` `any_set.rs`)?
@@ -497,6 +522,21 @@ pub(crate) fn check_frozen(
     let mut found = vec![];
     let mut reach = Reach::default();
     let frozen = implementations(cx, frozen);
+    // A generic body asks `Object.isFrozen` of a type parameter's value (#5092): which types
+    // reach it isn't followed, so every type `Object.freeze` is given keeps the mark, a frozen
+    // literal's own type too (`Object.freeze({ ... })`, whose answer outside generics is known).
+    let generic_asked =
+        (cx.objects.is_frozen_types.clone().into_iter()).any(|t| cx.has_type_params(t));
+    if generic_asked {
+        let mut literals: Vec<crate::hir::DefId> = cx.objects.frozen_defs.iter().copied().collect();
+        literals.sort_unstable();
+        for d in literals {
+            let t = cx.ty.intern(TyKind::Adt(d, vec![]));
+            if cx.may_be_freezable(t) {
+                found.push(t);
+            }
+        }
+    }
     // `Object.freeze(x)` of an interface value (`implementations`), whose mark `Object.freeze`
     // sets through the value: only where every type implementing the interface keeps one.
     let mut marked_ifaces: FxHashSet<Span> = FxHashSet::default();
@@ -552,12 +592,27 @@ pub(crate) fn check_frozen(
             true => std::slice::from_ref(&f.from),
             false => &[f.from, f.to],
         };
-        let asked = (cx.objects.is_frozen_types.clone().into_iter())
-            .any(|t| related(cx, t, f.from) || related(cx, t, f.to));
+        // Of a generic type, asked of a type of an instance's shape too (below).
+        let generic_shape = cx.has_type_params(f.from);
+        let asked = generic_asked
+            || (cx.objects.is_frozen_types.clone().into_iter()).any(|t| {
+                related(cx, t, f.from)
+                    || related(cx, t, f.to)
+                    || (generic_shape && instance_shaped(cx, t, &names))
+            });
         if freezable && asked {
             found.extend(marked);
             found_ifaces.extend(iface.then_some(f.span));
         }
+        // A frozen object of a type with type parameters (a literal made in a generic function)
+        // is seen, as `any` or as the type it converts to, as its instances, which `related`
+        // doesn't match to it (#5021): a write may reach it through a type that may be one of
+        // them (`instance_shaped`: an object type with the same fields), or through `any` where
+        // a value of such a type is seen as `any`. Its instances keep the mark such a write
+        // tests (`crate::freezable`).
+        let generic = cx.has_type_params(f.from);
+        let shaped = |cx: &mut Ctx, t: TyId| generic && instance_shaped(cx, t, &names);
+        let mut dynamic_instance: Option<bool> = None;
         let mut dynamic: Option<bool> = None;
         let mut hits = writes.iter().filter(|w| {
             !before.contains(&w.span)
@@ -566,8 +621,12 @@ pub(crate) fn check_frozen(
                     .any(|&(s, t)| s == w.span && !related(cx, t, f.from))
                 && (w.name.is_empty() || names.contains(&w.name))
                 && w.ty
-                    .is_none_or(|t| related(cx, t, f.from) || related(cx, t, f.to))
-                && (!w.dynamic || *dynamic.get_or_insert_with(|| made_dynamic(cx, f, seen)))
+                    .is_none_or(|t| shaped(cx, t) || related(cx, t, f.from) || related(cx, t, f.to))
+                && (!w.dynamic
+                    || *dynamic.get_or_insert_with(|| made_dynamic(cx, f, seen))
+                    || (generic
+                        && *dynamic_instance
+                            .get_or_insert_with(|| dynamic_shaped(cx, seen, &names))))
                 && w.iface
                     .is_none_or(|i| reach.reaches(cx, f.from, i) || reach.reaches(cx, f.to, i))
         });

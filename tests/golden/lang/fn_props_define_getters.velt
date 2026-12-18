@@ -1,0 +1,37 @@
+// sigx's factory.ts:124: getters defined on a closure, read back through `unknown` and `in`.
+function make(): { dispose: () => void; setCustom: () => void } {
+  let disposed = false;
+  let custom: (() => void) | null = null;
+  const dispose = () => {
+    disposed = true;
+  };
+  Object.defineProperties(dispose, {
+    __sigxDisposed: { get: () => disposed },
+    __sigxCustomManaged: { get: () => custom !== null },
+  });
+  return {
+    dispose,
+    setCustom: () => {
+      custom = () => {};
+    },
+  };
+}
+function isDisposed(value: unknown): boolean {
+  const dispose = (value as { dispose?: unknown } | null)?.dispose;
+  return typeof dispose === "function" && (dispose as { __sigxDisposed?: boolean }).__sigxDisposed === true;
+}
+const m = make();
+const inst: unknown = { dispose: m.dispose };
+console.log(isDisposed(inst), "__sigxDisposed" in (m.dispose as object));
+m.dispose();
+console.log(isDisposed(inst));
+console.log((m.dispose as { __sigxCustomManaged?: boolean }).__sigxCustomManaged);
+m.setCustom();
+console.log((m.dispose as { __sigxCustomManaged?: boolean }).__sigxCustomManaged);
+console.log(Object.keys(m.dispose).length);
+try {
+  (m.dispose as any).__sigxDisposed = false;
+  console.log("wrote");
+} catch (e) {
+  console.log("threw", e instanceof TypeError);
+}

@@ -200,6 +200,8 @@ fn convert_site(
     use crate::hir::{ExprKind as H, Intrinsic};
     let key = match &e.kind {
         H::Upcast(inner) => Some((inner.ty, e.ty, e.span)),
+        // A value of a generic body boxed as a dynamic type (`never_call_requirement`).
+        H::ToDyn { expr, .. } => Some((expr.ty, e.ty, e.span)),
         H::Call {
             callee: crate::hir::Callee::Intrinsic(Intrinsic::KeyRead | Intrinsic::KeyWrite),
             args,

@@ -1,0 +1,19 @@
+// check: no leaks
+// A tuple of promises spread into an array (#4885), one of which rejects. The output is Node's.
+async function ok(n: number): Promise<number> {
+  return n;
+}
+async function bad(n: number): Promise<number> {
+  if (n > 0) throw new Error("bad " + n);
+  return n;
+}
+async function main(): Promise<void> {
+  const ps: [Promise<number>, Promise<number>] = [ok(1), ok(2)];
+  console.log((await Promise.all([...ps])).join());
+  const rj: [Promise<number>, Promise<number>] = [ok(1), bad(2)];
+  const settled = await Promise.allSettled([...rj]);
+  console.log(settled.map((s) => s.status).join());
+  const arr: Promise<number>[] = [...ps];
+  console.log(arr.length, await arr[1]);
+}
+main();

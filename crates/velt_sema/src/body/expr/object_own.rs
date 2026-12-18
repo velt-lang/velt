@@ -80,14 +80,22 @@ impl FnCx<'_, '_> {
 
     /// `Object.hasOwn(o, k)` / `Object.prototype.hasOwnProperty.call(o, k)` of an `any` or
     /// `object` `o` with a `string`, `symbol` or `string | symbol` key: the prelude's
-    /// `anyHasOwn(o, k)`, which asks the value held (`None`: `o` is not one of them).
+    /// `anyHasOwn(o, k)`, which asks the value held (`None`: `o` is not one of them). A function
+    /// `o`, or a function with properties, is asked the same way, as an `any`: its own
+    /// properties are the ones a write gave it, and every function's `length` and `name`.
     pub(super) fn any_has_own(&mut self, args: &[ast::Expr], span: Span) -> Option<hir::Expr> {
         let [o, k] = args else {
             return None;
         };
         let ot = self.trial_type(o)?;
         let ot = self.cx.ty.core(ot).unwrap_or(ot);
-        if !self.spreads_dynamic(ot) {
+        // A function with properties (a callable object type) too: its `length` and `name` are
+        // the function's.
+        let function = matches!(
+            self.cx.ty.kind(ot),
+            TyKind::FnPtr { .. } | TyKind::Closure(_)
+        ) || self.cx.is_callable_object(ot);
+        if !self.spreads_dynamic(ot) && !function {
             return None;
         }
         let kt = self.trial_type(k)?;
@@ -99,6 +107,22 @@ impl FnCx<'_, '_> {
             || self.cx.dynamic(kt) == Some(crate::any::Dynamic::Any);
         if !keyed {
             return None;
+        }
+        // A function's own `prototype`: Node has one on a function declaration, not on an arrow
+        // function, and the value held doesn't tell them apart. A key typed as `"prototype"`
+        // (a literal, a `const` holding one, or a union of literals with it) is refused too.
+        if function && self.may_be_prototype(k, kt) {
+            self.cx.error(
+                Diagnostic::error(
+                    "testing whether a function has its own `prototype` is not supported yet",
+                    k.span,
+                )
+                .with_note(
+                    "Node answers true for a function declaration and false for an arrow function",
+                ),
+            );
+            self.check_args_loose(args);
+            return Some(self.error_expr(span));
         }
         // The keys are listed through the value's descriptor (a record's by its methods).
         self.note_dyn_members();
@@ -547,6 +571,30 @@ impl FnCx<'_, '_> {
         };
         Some(tag.to_string())
     }
+
+    /// Can key `k` (of type `kt`) be `"prototype"`, as written or by its type: the literal (a
+    /// string or a template without substitutions), a constant initialized with it
+    /// (`const k = "prototype"`), or a type with it as a member (a literal type, a union of
+    /// literals, optional or not)? Any other string std answers at run time, where a function
+    /// asked for `"prototype"` stops the program (`anyHasOwn`).
+    fn may_be_prototype(&mut self, k: &ast::Expr, kt: TyId) -> bool {
+        let written = crate::body::narrow::literal_of(k).map(|l| l.lit);
+        if matches!(&written, Some(ast::Lit::Str(s)) if s == "prototype")
+            || self
+                .literal_keys(k)
+                .is_some_and(|ks| ks.iter().any(|s| s == "prototype"))
+        {
+            return true;
+        }
+        let core = match *self.cx.ty.kind(kt) {
+            TyKind::Option(p, _) => p,
+            _ => kt,
+        };
+        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+        members.into_iter().any(
+            |m| matches!(self.cx.lit_value(m), Some(hir::LitValue::Str(s)) if s == "prototype"),
+        )
+    }
 }
 
 /// The `Symbol.toStringTag` of instances of standard library class `d` (`name`) or of classes
@@ -575,14 +623,18 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
 
 /// The classes of std modules loaded on demand whose objects never reach an `any`, by their
 /// qualified names: a record view's source (std/lang/hooks/any_record.velt), the layout of a
-/// value being printed (std/lang/hooks/inspect_layout_container.velt) and a tuple view's state
-/// (std/lang/hooks/tuple_view.velt; a view converts to `any` as the value it views). A dispatch
-/// over the classes a dynamic value may hold leaves them out, so it is the same whether their
-/// modules were loaded when it was written or not.
-const NEVER_DYNAMIC: [&str; 3] = [
+/// value being printed (std/lang/hooks/inspect_layout_container.velt), a tuple view's state
+/// (std/lang/hooks/tuple_view.velt; a view converts to `any` as the value it views), the
+/// properties added to an object (std/lang/hooks/added_props.velt) and a function property's
+/// descriptor (std/lang/hooks/fn_props_define.velt; only std passes one through `any`). A
+/// dispatch over the classes a dynamic value may hold leaves them out, so it is the same whether
+/// their modules were loaded when it was written or not.
+const NEVER_DYNAMIC: [&str; 5] = [
     velt_common::std_hook!(record_view_source),
     velt_common::std_hooks::INSPECT_LAYOUT_STATE,
     velt_common::std_hook!(tuple_view),
+    velt_common::std_hooks::ADDED_PROPS_ENTRY,
+    velt_common::std_hooks::FN_PROP_DEFINE,
 ];
 
 /// A prelude class whose objects never reach an `any`: an array view's state

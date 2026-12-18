@@ -324,6 +324,12 @@ fn package_passes(name: &str, release: bool, shard: Option<(usize, usize)>) {
     let lock = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("packages-{name}.lock"));
     let lock = std::fs::File::create(lock).expect("the package's lock");
     lock.lock().expect("lock the package");
+    // Off Linux too when the ignored tests run (`--include-ignored`, the nightly's flake job): the
+    // package has only its X11 backend, and no Xvfb is there to start.
+    if name == "gui" && !cfg!(target_os = "linux") {
+        eprintln!("skipped: packages/gui has only its X11 backend yet (Linux)");
+        return;
+    }
     let x = if name == "gui" {
         match xvfb::Xvfb::start() {
             Some(x) => Some(x),

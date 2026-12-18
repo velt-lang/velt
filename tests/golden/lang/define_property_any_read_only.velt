@@ -1,0 +1,7 @@
+// A write through `any` to a property `Object.defineProperty` added without `writable` (#2554):
+// Node's strict code throws a `TypeError`; Velt stops the program with it.
+const box: any = { tag: "box" };
+Object.defineProperty(box, "ro", { value: 1 });
+console.log("before", box.ro);
+box.ro = 2;
+console.log("after", box.ro);

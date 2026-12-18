@@ -132,6 +132,32 @@ impl FnLower<'_, '_> {
     pub(super) fn is_frozen(&mut self, a: &hir::Expr) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         let t = self.sub(a.ty);
+        // At an instance of a generic body (#5092), a value sema refuses outside generics (an
+        // optional, a union, an `any`) is refused here too, unless it can only be primitives
+        // (`null`, `undefined` and primitives are frozen).
+        if t != a.ty {
+            match self.instance_frozen(t) {
+                Some(true) => {
+                    let _ = self.expr(a);
+                    return Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
+                }
+                Some(false) => {
+                    self.refuse_is_frozen(t, a.span);
+                    let _ = self.expr(a);
+                    return no;
+                }
+                None => {}
+            }
+        }
+        if let TyKind::Dyn(i, _) = self.cx.kind(t) {
+            return self.iface_is_frozen(a, i, t);
+        }
+        // A primitive, at an instance of a generic body (#5092): `true`, as in Node and as sema
+        // answers outside generics.
+        if primitive(self.cx.kind(t)) {
+            let _ = self.expr(a);
+            return Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
+        }
         if !self.cx.freezable(t) || !self.cx.counted(t) {
             let _ = self.expr(a);
             return no;
@@ -147,6 +173,147 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
         );
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)))
+    }
+
+    /// At an instance of a generic body, what `Object.isFrozen` of a value of type `t` is where
+    /// sema would refuse it outside generics: `Some(true)` for an optional or a union that can
+    /// only hold primitives, `null` or `undefined` (all frozen; `never | undefined` included),
+    /// `Some(false)` for one that may hold an object, or for an `any` / `unknown` value, which
+    /// is refused ([`Self::refuse_is_frozen`]), `None` for every other type (answered below).
+    fn instance_frozen(&mut self, t: TyId) -> Option<bool> {
+        if self.cx.is_dynamic(t) {
+            return Some(false);
+        }
+        match self.cx.kind(t) {
+            TyKind::Option(..) => {}
+            _ if self.cx.is_union(t) => {}
+            _ => return None,
+        }
+        Some(self.only_primitives(t, 0))
+    }
+
+    /// Can a value of `t` only be a primitive, `null` or `undefined`: through optionals and
+    /// unions, nested ones too (`number | string | null`)?
+    fn only_primitives(&mut self, t: TyId, depth: u32) -> bool {
+        let t = self.sub(t);
+        if depth > 8 {
+            return false;
+        }
+        match self.cx.kind(t) {
+            TyKind::Option(p, _) => self.only_primitives(p, depth + 1),
+            TyKind::Never => true,
+            _ if self.cx.is_union(t) => {
+                let members = self.union_members(t);
+                members
+                    .into_iter()
+                    .all(|m| self.only_primitives(m, depth + 1))
+            }
+            k => primitive(k),
+        }
+    }
+
+    /// `t` as the program writes it: a union's and an optional's members by their own names
+    /// (`number | string | null`, where the union's own name says `f64`).
+    fn frozen_shown(&mut self, t: TyId, depth: u32) -> String {
+        let t = self.sub(t);
+        if depth > 8 {
+            return self.any_target_name(t);
+        }
+        match self.cx.kind(t) {
+            TyKind::Option(p, n) => format!("{}{}", self.frozen_shown(p, depth + 1), n.suffix()),
+            _ if self.cx.is_union(t) => {
+                let members = self.union_members(t);
+                let parts: Vec<String> = (members.into_iter())
+                    .map(|m| self.frozen_shown(m, depth + 1))
+                    .collect();
+                parts.join(" | ")
+            }
+            TyKind::Int(_) | TyKind::Float(_) => "number".to_string(),
+            _ => self.any_target_name(t),
+        }
+    }
+
+    /// The instance error for `Object.isFrozen`, `Object.isSealed` or `Object.isExtensible` (one
+    /// intrinsic, so the message names all three) of a value of type `t` at `span` in a generic
+    /// body: what sema says of such a value outside generics, labelled with the call that made
+    /// the instance.
+    fn refuse_is_frozen(&mut self, t: TyId, span: velt_common::Span) {
+        const ASKED: &str = "`Object.isFrozen` (`isSealed`, `isExtensible`)";
+        let dynamic = self.cx.is_dynamic(t);
+        let shown = match dynamic {
+            true => "`any` or `unknown` value".to_string(),
+            false => format!("`{}`", self.frozen_shown(t, 0)),
+        };
+        let message = match dynamic {
+            true => format!("{ASKED} of an {shown} is not supported yet (#924)"),
+            false => format!("{ASKED} of a {shown} is not supported yet"),
+        };
+        let mut d = velt_common::Diagnostic::error(message, span);
+        let site = self.cx.inst.site;
+        if site != velt_common::Span::DUMMY && site != span {
+            let article = if dynamic { "an" } else { "a" };
+            d = d.with_label(site, format!("the value is {article} {shown} at this call"));
+            let outer = self.cx.inst.outer;
+            if outer != velt_common::Span::DUMMY && outer != site {
+                d = d.with_label(outer, "in the instance this call made");
+            }
+        }
+        let d = d.with_note(
+            "at this instantiation the value may be an object Velt can't ask for its frozen mark \
+             (an optional or a union that may hold one, or an `any` value); outside generics the \
+             call is refused the same way: narrow the value to one object type first",
+        );
+        if !super::any_cast_lacks::same_error(&self.cx.instance_errors, &d) {
+            self.cx.instance_errors.push(d);
+        }
+    }
+
+    /// `Object.isFrozen(v)` of a value of interface `i` (type `t`, #5060): the mark of the object
+    /// it holds (the one its adapters wrap) when that object is of an implementation keeping one
+    /// (a freezable counted type, told by its table), else `false`.
+    fn iface_is_frozen(&mut self, a: &hir::Expr, i: hir::DefId, t: TyId) -> Operand {
+        let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        let marked: Vec<(u32, TyId)> = (self.cx.hir.impls.iter().enumerate())
+            .filter(|(_, m)| m.iface == i && !matches!(self.cx.kind(m.ty), TyKind::Dyn(..)))
+            .map(|(k, m)| (k as u32, m.ty))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter(|&(_, m)| self.cx.freezable(m) && self.cx.counted(m))
+            .collect();
+        if marked.is_empty() {
+            let _ = self.expr(a);
+            return no;
+        }
+        let place = self.place_expr(a);
+        if self.dead() {
+            return no;
+        }
+        let inner = self.through_adapters(&place, t);
+        let table = Operand::Copy(proj(&inner, Proj::Field(1)));
+        let out = Place::local(self.temp(Ty::Bool));
+        self.assign(out.clone(), Rvalue::Use(no));
+        let done = self.new_block();
+        for (index, m) in marked {
+            let want = self.vtable_addr(super::glue::VtableKey::Impl(index, m));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table.clone(), want));
+            let (yes, next) = (self.new_block(), self.new_block());
+            self.branch(is, yes, next);
+            self.switch_to(yes);
+            let data = Operand::Copy(proj(&inner, Proj::Field(0)));
+            let data = self.proxy_untag(data);
+            let c = self.count_place(data);
+            let bit = self.rvalue_temp(
+                Ty::U64,
+                Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
+            );
+            let set = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)));
+            self.assign(out.clone(), Rvalue::Use(set));
+            self.goto(done);
+            self.switch_to(next);
+        }
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
     }
 
     /// Whether the value of type `t` at `place` (an `any`'s object, in its write glue) is frozen:
@@ -187,18 +354,23 @@ impl FnLower<'_, '_> {
     /// `catch` of this function that takes it, else Node's `Uncaught TypeError: …` report. Ends the
     /// block.
     pub(super) fn frozen_key_fault(&mut self, key: &Operand) {
-        const BEFORE: &str = "Cannot assign to read only property '";
-        const AFTER: &str = "' of object '#<Object>'";
-        if self.dead() || self.throw_type_error_key(BEFORE, key, AFTER) {
+        let before = "Cannot assign to read only property '";
+        self.type_error_key_fault(before, key, "' of object '#<Object>'");
+    }
+
+    /// Node's `TypeError: <before><key><after>`, the key the string at address `key`, as a
+    /// runtime fault as `frozen_key_fault`'s. Ends the block.
+    pub(super) fn type_error_key_fault(&mut self, before: &str, key: &Operand, after: &str) {
+        if self.dead() || self.throw_type_error_key(before, key, after) {
             return;
         }
         self.record_throw_loc();
         let key = key.clone();
         self.report_uncaught_with(|lw, buf| {
             lw.push_text(buf, "TypeError: ");
-            lw.push_text(buf, BEFORE);
+            lw.push_text(buf, before);
             lw.push_str(buf, key);
-            lw.push_text(buf, AFTER);
+            lw.push_text(buf, after);
         });
         self.exit_uncaught();
         if !self.dead() {
@@ -367,4 +539,19 @@ impl FnLower<'_, '_> {
         );
         self.assign(d, Rvalue::Use(n));
     }
+}
+
+/// A primitive type: no object, so `Object.isFrozen` of it is `true`.
+fn primitive(k: TyKind) -> bool {
+    matches!(
+        k,
+        TyKind::Bool
+            | TyKind::Str
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Symbol
+            | TyKind::Unit
+            | TyKind::Literal(_)
+            | TyKind::Simd(_)
+    )
 }

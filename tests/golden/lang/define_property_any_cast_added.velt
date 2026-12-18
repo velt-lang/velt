@@ -1,0 +1,18 @@
+// A generic cast to a type with a member the value's type lacks, where the program adds that
+// member with `Object.defineProperty` (#2554): the cast is converted at run time, which finds
+// the added property, as Node reads it from the one object.
+type Base = { a: number };
+type Full = { a: number; m: number };
+
+function cast<T, U>(x: T): U {
+  return x as unknown as U;
+}
+
+function main(): void {
+  const o: Base = { a: 1 };
+  Object.defineProperty(o as object, "m", { value: 42 });
+  const f = cast<Base, Full>(o);
+  const d: any = o;
+  console.log(d.a);
+  console.log(f.a, f.m);
+}

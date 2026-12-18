@@ -73,6 +73,13 @@ export { readBytes, readCString, readUtf8 } from "velt/ffi/read";
 export { export } from "velt/ffi/export";
 
 /**
+ * The completion of a non-blocking async C function's call (`VeltCompletion *` in C): the last
+ * parameter of `declare c("lib") async function f(…, done: Completion<R>): void`, called as
+ * `f(…)`, a `Promise<R>` native code completes through velt.h (#2187 step 6).
+ */
+export { Completion } from "velt/ffi/completion";
+
+/**
  * `length` elements of `T` (a number type, `bool` or a C struct) that never move, lent to C
  * functions past one call through leases (#2187 step 6).
  */

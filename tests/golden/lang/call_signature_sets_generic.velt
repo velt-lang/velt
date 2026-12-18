@@ -1,0 +1,33 @@
+// Generic call signatures in one interface (sigx's `StateSignalFn`, #379): a function written
+// once, cast to the interface, serves every signature; each call picks the first that accepts
+// it and instantiates its type parameters.
+type Primitive = string | number | boolean;
+
+interface Tracked {
+  <T extends Primitive>(initial: T, name: string): T;
+  <T extends object>(initial: T, name: string): T;
+  <T extends Primitive>(initial: T): T;
+}
+
+function createTracking(seen: Map<string, string>): Tracked {
+  return function tracking(initial: any, name?: string): any {
+    if (name !== undefined && !seen.has(name)) {
+      seen.set(name, typeof initial);
+    }
+    return initial;
+  } as Tracked;
+}
+
+function main() {
+  const seen = new Map<string, string>();
+  const signal = createTracking(seen);
+  const count: number = signal(3, "count");
+  const label: string = signal("hi", "label");
+  const flag: boolean = signal(true);
+  const list: number[] = signal([1, 2], "list");
+  const again = signal(4, "count");
+  console.log(count + again, label.toUpperCase(), flag, list.length);
+  console.log([...seen.entries()].map(([k, v]) => k + "=" + v).join(" "));
+}
+
+main();

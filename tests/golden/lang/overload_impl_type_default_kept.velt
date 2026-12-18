@@ -1,0 +1,13 @@
+// An implementation's type parameter only a union member of a parameter (`x: string | T`),
+// which the signature's argument leaves open, takes the default it always took (`never`), not
+// the signature's result (`T = number` from `string | number` would break `T extends Named`): a
+// program that compiled before an overload's result hinted its implementation's type parameters
+// keeps its instantiations.
+interface Named {
+  name(): string;
+}
+function f(x: string): string | number;
+function f<T extends Named>(x: string | T): string | T {
+  return typeof x === "string" ? "a:" + x : x;
+}
+console.log(f("x"));
