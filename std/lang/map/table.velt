@@ -196,6 +196,9 @@ export function mapTidy<K, V>(m: Map<K, V>) {
 export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) {
   m.edits++;
   if (m.slots.length == 0) {
+    if (m.entryKeys.length >= SMALL && m.dead > 0) {
+      mapCompact(m);
+    }
     if (m.entryKeys.length < SMALL) {
       // See `push` below for why the key is computed first.
       const k = keyOf(key);

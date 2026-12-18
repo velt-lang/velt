@@ -120,6 +120,9 @@ export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
   if (m.dead == 0) {
     return true;
   }
+  if (m.slots.length == 0) {
+    return ((m.gone >> (e as u64)) & 1) == 0;
+  }
   const mask = m.slots.length - 1;
   const want = e as u64 + 1;
   const p = hash(m.entryKeys[e]) * FIB;

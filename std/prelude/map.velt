@@ -34,14 +34,7 @@ import {
   mapSegmentOff,
   mapSeqTail,
 } from "velt/lang/map/order";
-import {
-  mapAppend,
-  mapCompact,
-  mapDropEntries,
-  mapRehash,
-  mapRemoveSlot,
-  mapTidy,
-} from "velt/lang/map/table";
+import { mapAppend, mapDropEntries, mapRehash, mapRemoveSlot, mapTidy } from "velt/lang/map/table";
 import {
   mapDeepEquals,
   mapEntries,
@@ -86,8 +79,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   // number is its position plus `seqOff[k]`. Empty, or starting at position 0.
   private seqPos: usize[] = [];
   private seqOff: usize[] = [];
-  // The entry a small map's delete removes, for the compaction (bit `e` for position `e`; see
-  // the header); 0 otherwise.
+  // A small map's tombstones (bit `e` for entry position `e`; see the header); 0 once indexed.
   private gone: u64 = 0;
 
   /**
@@ -262,11 +254,9 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     this.entryValues[e] = null;
     this.dead++;
     if (this.slots.length == 0) {
-      // A small map keeps no tombstone (see the header): `gone` marks this one for the
-      // compaction, which slides the later entries down and renumbers them.
-      this.gone = (1 as u64) << (e as u64);
-      mapCompact(this);
-    } else if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
+      this.gone = this.gone | ((1 as u64) << (e as u64));
+    }
+    if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
       mapTidy(this);
     }
     return true;
@@ -447,9 +437,11 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   // factor keeps at least one slot empty.
   private lookup(key: K, p: u64): i64 {
     if (this.slots.length == 0) {
-      // A small map (see the header: no index, no tombstones): a scan.
+      // A small map (see the header): a scan, skipping tombstones.
       for (let e: usize = 0; e < this.entryKeys.length; e++) {
-        if (keyEq(this.entryKeys[e], key)) {
+        if (
+          (this.dead == 0 || ((this.gone >> (e as u64)) & 1) == 0) && keyEq(this.entryKeys[e], key)
+        ) {
           return e as i64;
         }
       }
