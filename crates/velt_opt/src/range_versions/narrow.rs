@@ -1,0 +1,168 @@
+//! Loops whose element checks test an index its type bounds: `table[b as usize]` with `b: u8`.
+//!
+//! The index is at most 255 there, whatever the loop does, so where the array's length is above
+//! 255 every such check passes. LLVM proves it only when it knows the length as a constant or a
+//! range: a table built by pushing 256 entries is 256 long, but a later write that may append
+//! (`table[i] = v` at the length) makes its length a value that only grows, which LLVM does not
+//! bound, and an array a function is given has no known length at all. A check costs a compare
+//! and a branch per lookup (reverse-complement's inner loop, two lookups per step: 1.14-1.24x
+//! the time of a check-free loop).
+//!
+//! Here, where the length is a local the loop does not assign (an array split into locals, or a
+//! length `invariant_reads` read before the loop), one test in front of the loop, that the
+//! length is above the largest index, picks a copy of the loop in which those checks are `true`.
+//! Where it fails the original loop runs, unchanged, and fails where it would have. Both copies
+//! compute the same values, so which one runs changes nothing but the time.
+//!
+//! **What an index is bounded by** ([`largest`]): every assignment of the index local, anywhere
+//! in the function, is a zero extension of a `u8`, `u16`, `u32` or `bool` (`cast b as u64`),
+//! an `and` with a constant (`x & 255`), an unsigned remainder by a constant (`x % 64`), a
+//! constant, or a copy of such a local; and its address is never taken. So every value it ever
+//! holds is at most the largest of those bounds, wherever it is read.
+//!
+//! **What a decided check is**: `c = lt x, n` (or `gt n, x`) in the loop with `x` such an index
+//! and `n` a `u64` local the loop does not assign whose address is not taken: it has one value
+//! through the whole loop, the one the test in front read.
+
+use velt_vir::vir::{BinOp, BlockId, Const, Function, Local, Operand, Place, Rvalue, Stmt, Ty};
+
+use super::rewrite::{bin, copied_body, copy_block, enter, Chain};
+use super::{defs_in, invariant, register, Cx, Decided, MAX_BLOCKS, MAX_STMTS};
+
+/// The largest index bound taken: one of a `u32`. A larger one leaves no length that passes.
+const MAX_INDEX: u64 = u32::MAX as u64;
+
+/// A loop to copy: per length, the largest index tested against it, and the checks decided.
+pub(super) struct Plan {
+    head: usize,
+    body: Vec<bool>,
+    limits: Vec<(Local, u64)>,
+    decided: Vec<Decided>,
+}
+
+pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
+    let (func, lp) = (cx.func, cx.lp);
+    if lp.head == 0 || lp.size > MAX_BLOCKS {
+        return None;
+    }
+    let body = || (0..func.blocks.len()).filter(|&b| lp.body[b]);
+    if body().map(|b| func.blocks[b].stmts.len()).sum::<usize>() > MAX_STMTS {
+        return None;
+    }
+    let defs = defs_in(cx);
+    let mut limits: Vec<(Local, u64)> = vec![];
+    let mut decided = vec![];
+    for b in body() {
+        for (s, st) in func.blocks[b].stmts.iter().enumerate() {
+            let Stmt::Assign(c, Rvalue::Binary(op, x, y)) = st else {
+                continue;
+            };
+            let (x, n) = match op {
+                BinOp::Lt => (x, y),
+                BinOp::Gt => (y, x),
+                _ => continue,
+            };
+            let bool_dest = c.proj.is_empty()
+                && func.locals.get(c.local.0 as usize).map(|d| d.ty) == Some(Ty::Bool);
+            let Operand::Copy(np) = n else { continue };
+            if !bool_dest || !np.proj.is_empty() || !register(cx, np.local) {
+                continue;
+            }
+            if !invariant(cx, &defs, n) {
+                continue;
+            }
+            let Some(max) = largest(cx, x, 0) else {
+                continue;
+            };
+            match limits.iter_mut().find(|(l, _)| *l == np.local) {
+                Some((_, m)) => *m = (*m).max(max),
+                None => limits.push((np.local, max)),
+            }
+            decided.push(Decided::Compare(b, s));
+        }
+    }
+    (!decided.is_empty()).then(|| Plan {
+        head: lp.head,
+        body: lp.body.clone(),
+        limits,
+        decided,
+    })
+}
+
+/// The largest value `op` can hold (module doc, "What an index is bounded by"), if at most
+/// [`MAX_INDEX`].
+fn largest(cx: &Cx, op: &Operand, depth: u32) -> Option<u64> {
+    if depth > 4 {
+        return None;
+    }
+    let l = match op {
+        Operand::Const(Const::Int(k), Ty::U64) => {
+            return u64::try_from(*k).ok().filter(|&k| k <= MAX_INDEX);
+        }
+        Operand::Copy(p) if p.proj.is_empty() && register(cx, p.local) => p.local,
+        _ => return None,
+    };
+    let sites = cx.all.get(&l.0)?;
+    let mut max = 0;
+    for &(b, s) in sites {
+        let Some(Stmt::Assign(p, rv)) = cx.func.blocks[b].stmts.get(s) else {
+            // A call's result.
+            return None;
+        };
+        if !p.proj.is_empty() {
+            return None;
+        }
+        max = max.max(bound_of(cx, rv, depth)?);
+    }
+    Some(max)
+}
+
+/// The largest value `rv`, assigned to a `u64` local, gives it.
+fn bound_of(cx: &Cx, rv: &Rvalue, depth: u32) -> Option<u64> {
+    let ty_of = |op: &Operand| match op {
+        Operand::Const(_, ty) => Some(*ty),
+        Operand::Copy(p) if p.proj.is_empty() => {
+            cx.func.locals.get(p.local.0 as usize).map(|d| d.ty)
+        }
+        _ => None,
+    };
+    let konst = |op: &Operand| match op {
+        Operand::Const(Const::Int(k), Ty::U64) => u64::try_from(*k).ok(),
+        _ => None,
+    };
+    let max = match rv {
+        Rvalue::Use(x) => largest(cx, x, depth + 1)?,
+        Rvalue::Cast(x, Ty::U64) => match ty_of(x)? {
+            Ty::Bool => 1,
+            Ty::U8 => u8::MAX.into(),
+            Ty::U16 => u16::MAX.into(),
+            Ty::U32 => u32::MAX.into(),
+            _ => return None,
+        },
+        Rvalue::Binary(BinOp::BitAnd, x, y) => konst(y).or_else(|| konst(x))?,
+        Rvalue::Binary(BinOp::Rem, _, y) => konst(y).filter(|&k| k > 0)? - 1,
+        _ => return None,
+    };
+    (max <= MAX_INDEX).then_some(max)
+}
+
+/// Copy `plan`'s loop with its decided checks `true`, and send every edge into its head through
+/// the test of each length, which goes to the copy where all pass and to the original loop
+/// elsewhere.
+pub(super) fn apply(func: &mut Function, plan: &Plan) {
+    let n = func.blocks.len();
+    let map = copied_body(&plan.body, n);
+    for b in (0..n).filter(|&b| map[b].is_some()) {
+        copy_block(func, &plan.decided, &map, b);
+    }
+    let fast = BlockId(map[plan.head].expect("ICE: loop head is in its body"));
+    let mut chain = Chain::new(func);
+    for &(len, max) in &plan.limits {
+        let ok = chain.local(Ty::Bool);
+        let max = Operand::Const(Const::Int(max.into()), Ty::U64);
+        let len = Operand::Copy(Place::local(len));
+        chain.test(vec![bin(ok, BinOp::Gt, len, max)], ok);
+    }
+    let entry = chain.finish(BlockId(plan.head as u32), vec![], fast);
+    enter(func, &plan.body, n, plan.head, entry);
+}
