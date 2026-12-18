@@ -606,8 +606,7 @@ impl Ctx<'_> {
             self.arity_error(name, arity, args.len(), t);
             return self.ty.error;
         }
-        // `Record<K, V>`: a concrete `K` must be a key here; a type parameter is checked per
-        // instantiation (`crate::record_keys`).
+        // `Record<K, V>`: a concrete `K` must be a key here, a type parameter per instantiation.
         let mut args = args;
         if Some(d) == self.prelude_adt("Record") {
             args[0] = self.number_key_as_string(args[0]);
