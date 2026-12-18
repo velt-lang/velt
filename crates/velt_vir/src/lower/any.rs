@@ -501,6 +501,7 @@ impl FnLower<'_, '_> {
             let src = self.sub(expr.ty);
             self.cx.note_tuple_view_source(src);
         }
+        self.note_array_view_of_tuple(a, ty);
         if let Some(v) = self.unboxed_own(a, ty) {
             return v;
         }

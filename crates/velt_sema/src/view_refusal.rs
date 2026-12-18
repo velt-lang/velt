@@ -324,7 +324,7 @@ impl Ctx<'_> {
 
     /// Is `t` (or its payload) an enum, or a union with one: nothing reads such a field through
     /// `any` yet?
-    fn enum_in(&mut self, t: TyId) -> bool {
+    pub(crate) fn enum_in(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         match self.union_members(core) {
             Some(members) => members.into_iter().any(|m| self.enum_in(m)),

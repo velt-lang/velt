@@ -1,0 +1,38 @@
+// A generic function instantiated at a set of call signatures: its identity comparisons (`===`,
+// `includes`, `Map` keys, in the function or in std's generic code) would compare the objects
+// Velt makes from the function, where JavaScript compares the function (Node prints
+// `true true 1`, then `true true true`). Refused, labelled with the call that makes the instance.
+interface Two {
+  (x: number): number;
+  (x: string): string;
+}
+function impl(x: any): any {
+  return typeof x === "number" ? x * 2 : x + "!";
+}
+function same<T>(x: T, y: T): boolean {
+  return x === y;
+}
+function has<T>(xs: T[], x: T): boolean {
+  return xs.includes(x);
+}
+function keyed<K>(k: K, l: K): number {
+  const m = new Map<K, number>();
+  m.set(k, 1);
+  m.set(l, 2);
+  return m.size;
+}
+// The type parameter inside an option or a union: the operands are still sets at `Two`.
+function sameOpt<T>(x: T | null, y: T | null): boolean {
+  return x === y;
+}
+function sameU<T>(x: T | string, y: T | string): boolean {
+  return x === y;
+}
+function hasOpt<T>(xs: (T | null)[], x: T): boolean {
+  return xs.includes(x);
+}
+const a = impl as Two;
+const b = impl as Two;
+console.log(same(a, b), has([a], b), keyed(a, b));
+console.log(sameOpt<Two>(a, b), sameU<Two>(a, b), hasOpt<Two>([a], b));
+console.log(same(1, 1), has([1], 1), keyed(1, 1), sameOpt(1, 1), sameU(1, "x"), hasOpt([1], 1));

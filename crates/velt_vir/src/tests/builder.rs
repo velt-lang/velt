@@ -534,6 +534,7 @@ impl PB {
             assigned_objects: Default::default(),
             unset_fields: Default::default(),
             freezable: Default::default(),
+            disposed_explicitly: Default::default(),
             changes_held: Default::default(),
             runs_code: Default::default(),
             code_written: Default::default(),

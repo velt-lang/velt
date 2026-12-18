@@ -14,6 +14,10 @@ impl FnCx<'_, '_> {
         l: hir::Expr,
         r: hir::Expr,
     ) -> (hir::Expr, hir::Expr) {
+        // An overload set is not the function it was made from (`overload_sets.rs`).
+        if self.reject_set_identity(&l, &r) {
+            return (self.error_expr(l.span), self.error_expr(r.span));
+        }
         let object = |s: &Self, t: TyId| {
             let t = s.cx.ty.core(t).unwrap_or(t);
             s.cx.union_def(t).is_none()
