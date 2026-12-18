@@ -60,7 +60,7 @@ pub(super) struct InstanceFacts {
     /// requested in another instance, the call that made that one.
     pub(super) outer_sites: FxHashMap<FuncId, Span>,
     /// The `outer_sites` entry of the function being built, or `DUMMY`.
-    outer: Span,
+    pub(super) outer: Span,
     /// The casts built by copy ([`CastLack::Fill`]).
     filled: Vec<Filled>,
     /// The object types whose fields the program assigns.

@@ -1,0 +1,102 @@
+// check: no leaks
+// An `RwLock`'s `write` callback that stores a resource without `clone()` into the locked value
+// takes the variable along into the lock, as a `Mutex`'s `with` does (#2613): its transfer checks
+// it is the only reference, and the callback's environment is dropped while the lock is held. So
+// a store and a later clear under the lock dispose it there, before the function goes on, and no
+// reference is released outside the lock while writers on every worker store and take at once.
+import { workerCount } from "velt/task";
+
+const DISPOSED = new Atomic<i64>(0);
+
+class R {
+  n: i64;
+
+  constructor(n: i64) {
+    this.n = n;
+  }
+
+  [Symbol.dispose]() {
+    DISPOSED.add(1);
+  }
+}
+
+class Wrap {
+  r: R;
+
+  constructor(r: R) {
+    this.r = r;
+  }
+}
+
+class Box {
+  items: Wrap[] = [];
+  one: R | null = null;
+  stored: i64 = 0;
+}
+
+function once(h: shared<RwLock<Box>>) {
+  const r = new R(-1);
+  h.write((b) => {
+    b.one = r;
+  });
+  h.write((b) => {
+    b.one = null;
+  });
+  console.log("disposed before the end", DISPOSED.load() == 1);
+}
+
+async function storer(h: shared<RwLock<Box>>, rounds: i64): Promise<i64> {
+  for (let i: i64 = 0; i < rounds; i++) {
+    const r = new R(i);
+    h.write((b) => {
+      b.items.push(new Wrap(r));
+      b.stored++;
+    });
+    if (i % 16 == 0) {
+      await yieldNow();
+    }
+  }
+  return rounds;
+}
+
+async function taker(h: shared<RwLock<Box>>, rounds: i64): Promise<i64> {
+  let taken: i64 = 0;
+  for (let i: i64 = 0; i < rounds; i++) {
+    const w = h.write((b) => b.items.pop());
+    if (w != null) {
+      taken++;
+    }
+    if (i % 16 == 0) {
+      await yieldNow();
+    }
+  }
+  return taken;
+}
+
+async function main() {
+  const h = shared(new RwLock<Box>(new Box()));
+  once(h);
+  const storers: Promise<i64>[] = [];
+  const takers: Promise<i64>[] = [];
+  for (let w = 0; w < 2 * workerCount(); w++) {
+    storers.push(spawn(storer(h, 300)));
+    takers.push(spawn(taker(h, 300)));
+  }
+  let stored: i64 = 0;
+  for (const n of await Promise.all(storers)) {
+    stored += n;
+  }
+  let taken: i64 = 0;
+  for (const n of await Promise.all(takers)) {
+    taken += n;
+  }
+  const left = h.read((b) => b.items.length as i64);
+  console.log("stored all", stored == h.read((b) => b.stored));
+  console.log("taken and left", taken + left == stored);
+  h.write((b) => {
+    b.items = [];
+  });
+  console.log("disposed all", DISPOSED.load() == stored + 1);
+}
+
+await main();
