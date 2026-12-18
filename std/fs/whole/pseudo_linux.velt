@@ -1,0 +1,71 @@
+// velt/fs (internal): the Linux variant of `#fs-pseudo` (std/imports.velt): the files of the
+// kernel's own file systems (procfs, sysfs, cgroup v1 and v2) read on the calling thread, without
+// the blocking pool. Their reads never wait for a device: the kernel writes the text out as the
+// read asks for it. A hop to a pool thread costs more than the read, and much more in a process
+// at its CPU quota, where each hop waits for the pool thread's turn in the quota's next period
+// (#5066: 100-600 ms a read at 1/16 of a processor).
+//
+// Only a path under /proc/ or /sys/ is opened here, so a file elsewhere (a network file system's
+// open can wait) is never opened on a worker; the file system is then checked on the open file
+// (`fstatfs`'s `f_type`), so a path that leads elsewhere (a bind mount over /sys, a chroot without
+// procfs) is closed again and read on the pool. Paths through the links of /proc to the rest of
+// the file system (`..`, `/proc/<pid>/cwd`, `root`, `fd`, `map_files`) go to the pool unopened.
+
+import { closeFd, lastError } from "#fs-file-calls";
+import { openRetry, readFlags, readRetry } from "velt/fs/whole/posix_calls";
+import { osError } from "velt/fs/errors";
+import { Done } from "velt/fs/whole/done";
+import { readAll } from "velt/fs/whole/read_all";
+import { kernelPath } from "velt/fs/whole/pseudo_path";
+
+/**
+ * `struct statfs` is 120 bytes on 64-bit Linux and 64 or 84 on 32-bit; `f_type`, a `long`, comes
+ * first, and the magic numbers fit its low 32 bits (little-endian targets).
+ */
+declare c("c", { errno: true }) function fstatfs(fd: i32, buf: u8[]): i32;
+
+const STATFS_BYTES: usize = 256;
+
+/** The first array a read takes: procfs files say their size is 0, sysfs files a page. */
+const PAGE: usize = 4096;
+
+/** `f_type` of procfs, sysfs, cgroup v2 and cgroup v1 (linux/magic.h). */
+const PROC_SUPER_MAGIC: u32 = 0x9fa0;
+const SYSFS_MAGIC: u32 = 0x62656572;
+const CGROUP2_SUPER_MAGIC: u32 = 0x63677270;
+const CGROUP_SUPER_MAGIC: u32 = 0x27e0eb;
+
+/** Whether `fd` is open on procfs, sysfs or a cgroup file system. */
+function onKernelFs(fd: i32): bool {
+  const buf: u8[] = new Array<u8>(STATFS_BYTES).fill(0);
+  // SAFETY: `buf` has room for the whole `struct statfs` (STATFS_BYTES).
+  if (unsafe { fstatfs(fd, buf) } !== 0) {
+    return false;
+  }
+  const kind = (buf[0] as u32) | ((buf[1] as u32) << 8) | ((buf[2] as u32) << 16) | ((buf[3] as u32) << 24);
+  return kind === PROC_SUPER_MAGIC || kind === SYSFS_MAGIC || kind === CGROUP2_SUPER_MAGIC || kind === CGROUP_SUPER_MAGIC;
+}
+
+/**
+ * The bytes of the file at `c` (`path` in errors) when it is a file of the kernel's own file
+ * systems, read here; null when it isn't (read it on the pool). A failed open under /proc/ or
+ * /sys/ is its error, as the pool's read would give it (`ENOENT: ..., open '/proc/x'`).
+ */
+export function kernelFileBytes(c: readonly u8[], path: string): Done<u8[]> | null {
+  if (!kernelPath(path)) {
+    return null;
+  }
+  const fd = openRetry(c, readFlags());
+  if (fd < 0) {
+    return { value: null, error: osError(lastError(), "open", path) };
+  }
+  if (!onKernelFs(fd)) {
+    closeFd(fd);
+    return null;
+  }
+  const first: usize = PAGE;
+  const bytes = readAll(first, (b, start, end) => readRetry(fd, b, start, end) as i64);
+  const r: Done<u8[]> = bytes === null ? { value: null, error: osError(lastError(), "read") } : { value: bytes, error: null };
+  closeFd(fd);
+  return r;
+}

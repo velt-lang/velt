@@ -1,0 +1,91 @@
+// velt/fs (tests): `readFile` and `readFileBytes` of Linux's procfs, sysfs and cgroup files read
+// on the calling thread, not on the blocking pool (pseudo_linux.velt, #5066); every other file, and
+// a path through a link of /proc out of it, still goes to the pool, which counts the jobs handed
+// to it (`submitted`, counted by the submitting task before it waits).
+import { readFile, readFileBytes, writeFileSync, unlinkSync } from "velt/fs";
+import { platform, tmpdir } from "velt/os";
+import { describe, expect, it } from "velt/test";
+import * as pool from "velt/lang/hooks/sched_blocking";
+import { kernelPath } from "velt/fs/whole/pseudo_path";
+
+const LINUX = platform() == "linux";
+
+describe("reading the kernel's files", () => {
+  it("reads a procfs file without the pool", async () => {
+    if (!LINUX) {
+      return;
+    }
+    const before = pool.submitted();
+    const text = await readFile("/proc/self/stat");
+    const bytes = await readFileBytes("/proc/self/status");
+    expect(pool.submitted()).toBe(before);
+    // `pid (comm) state ...`, and `Name:\t...` first
+    expect(text.indexOf(" (") > 0).toBe(true);
+    expect(String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4])).toBe("Name:");
+  });
+
+  it("reads a file larger than a page whole", async () => {
+    if (!LINUX) {
+      return;
+    }
+    const before = pool.submitted();
+    const maps = await readFile("/proc/self/smaps");
+    expect(pool.submitted()).toBe(before);
+    expect(maps.length > 4096).toBe(true);
+    expect(maps.endsWith("\n")).toBe(true);
+  });
+
+  it("fails as the pool's read would for a missing file", async () => {
+    if (!LINUX) {
+      return;
+    }
+    const before = pool.submitted();
+    let message = "";
+    try {
+      await readFile("/proc/self/no-such-file");
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(pool.submitted()).toBe(before);
+    expect(message).toBe("ENOENT: no such file or directory, open '/proc/self/no-such-file'");
+  });
+
+  it("reads other files on the pool, links out of /proc too", async () => {
+    if (!LINUX) {
+      return;
+    }
+    const path = `${tmpdir()}/velt-pseudo-${process.pid}.txt`;
+    writeFileSync(path, "on disk");
+    const before = pool.submitted();
+    expect(await readFile(path)).toBe("on disk");
+    expect(pool.submitted()).toBe(before + 1);
+    // /proc/self/root leads to the whole file system: never opened on the calling thread
+    expect(await readFile(`/proc/self/root${path}`)).toBe("on disk");
+    expect(pool.submitted()).toBe(before + 2);
+    unlinkSync(path);
+  });
+
+  it("opens on the calling thread only paths that stay in /proc and /sys", () => {
+    expect(kernelPath("/proc/self/stat")).toBe(true);
+    expect(kernelPath("/proc/1/task/1/stat")).toBe(true);
+    expect(kernelPath("/sys/fs/cgroup/cpu.max")).toBe(true);
+    expect(kernelPath("/procfoo/x")).toBe(false);
+    expect(kernelPath("proc/self/stat")).toBe(false);
+    expect(kernelPath("/home/x")).toBe(false);
+    expect(kernelPath("/proc/../home/x")).toBe(false);
+    expect(kernelPath("/proc/self/cwd/x")).toBe(false);
+    expect(kernelPath("/proc/self/root/home/x")).toBe(false);
+    expect(kernelPath("/proc/self/fd/3")).toBe(false);
+    expect(kernelPath("/proc/self/map_files/x")).toBe(false);
+    expect(kernelPath("/sys/../home/x")).toBe(false);
+  });
+
+  it("gives its result after the promises already settled, as the pool's does", async () => {
+    if (!LINUX) {
+      return;
+    }
+    // Node: a file's read is an I/O event, so a settled promise raced after it wins (#2820).
+    const won = await Promise.race([readFile("/proc/self/stat"), Promise.resolve("first")]);
+    expect(won).toBe("first");
+  });
+});
