@@ -15,6 +15,10 @@
 
 import { weakMapGet as rawGet, weakMapSet as rawSet } from "./weak";
 import { weakMapDrop, weakMapGet, weakMapSet, weakMapValue } from "velt/lang/intrinsics";
+import { FnPropDefine } from "./fn_props_define";
+// A write a function's property refuses throws Node's `TypeError` to the writing function's
+// `catch` through this module's `classCallError` (velt_vir `any_set_site.rs`).
+import "./class_object";
 
 /** The properties added to one object, in the order they were added. */
 class Added {
@@ -37,6 +41,9 @@ class Added {
 
 /** The weak map of each object's `Added` (0 until a property is added). */
 const MAP = new Atomic<u32>(0);
+
+/** `addedDefine`'s answer for a descriptor a property that is not configurable refuses. */
+const REFUSED: i64 = 3;
 
 /** `addedDefine`'s `given`: the descriptor has `enumerable`. */
 const GIVEN_ENUMERABLE: i64 = 1;
@@ -82,18 +89,32 @@ function publish(map: u32, x: any, a: Added): void {
  * `Object.defineProperty(x, key, { value, enumerable, writable, configurable })` where `x`'s type
  * doesn't declare `key`: the property added to `x`, or defined again as Node's
  * ValidateAndApplyPropertyDescriptor does for a data property. `given` has a `GIVEN_*` bit for
- * each attribute the descriptor names; an attribute it leaves out is `false` for a new property
- * and kept for one defined again.
+ * each attribute the descriptor names (fn_props_define.velt's also for `value` and `get`); an
+ * attribute it leaves out is `false` for a new property and kept for one defined again.
+ *
+ * A function's properties are its table's (fn_props.velt), which also keeps accessors: the
+ * descriptor is written to the function through `any`, and its `AnySet` slot defines the
+ * property with it, leaving on the descriptor whether the property refused it.
+ *
+ * Answers 0, or 3 when a property that is not configurable refuses the descriptor: sema's call
+ * site throws Node's `TypeError: Cannot redefine property` there, where the program's `catch`
+ * takes it (velt_sema `body/expr/added_props.rs`).
  */
 export function addedDefine(
   x: any,
   key: string,
   value: any,
+  getter: any,
   enumerable: bool,
   writable: bool,
   configurable: bool,
   given: i64,
-): void {
+): i64 {
+  if (typeof x === "function") {
+    const d = new FnPropDefine(value, getter, enumerable, writable, configurable, given);
+    x[key] = d;
+    return d.status;
+  }
   let a: Added | undefined = undefined;
   const map = MAP.load("acquire");
   if (map !== 0) {
@@ -108,7 +129,7 @@ export function addedDefine(
     // writes it (the field keeps its own attributes).
     if (Object.hasOwn(x, key)) {
       x[key] = value;
-      return;
+      return 0;
     }
     const next = a === undefined ? new Added() : a;
     next.names.push(key);
@@ -117,7 +138,7 @@ export function addedDefine(
     next.writable.push(writable);
     next.configurable.push(configurable);
     publish(map, x, next);
-    return;
+    return 0;
   }
   const at = i as usize;
   const has = a!;
@@ -132,7 +153,7 @@ export function addedDefine(
         (((given & GIVEN_WRITABLE) !== 0 && writable) || !Object.is(value, has.values[at]))
       );
     if (refused) {
-      panic(`TypeError: Cannot redefine property: ${key}`);
+      return REFUSED;
     }
   }
   has.values[at] = value;
@@ -146,6 +167,7 @@ export function addedDefine(
     has.configurable[at] = configurable;
   }
   publish(map, x, has);
+  return 0;
 }
 
 /** The index of property `key` added to the object at `obj`, or -1. */

@@ -11,6 +11,11 @@
 //!   `VtableKey::Disposed` table, whose drop is the one without the hook: the object lives on,
 //!   and its last drop later frees it without running the hook again.
 //!
+//!
+//! The classes the program disposes of explicitly (`Program::disposed_explicitly`, #4920) are
+//! handled the same way: `x[Symbol.dispose]()` calls the hook, then `dropDisposed` of a
+//! reference to the object, which leaves an object still held with the `Disposed` table.
+//!
 //! Without this the drop glue ran the hook after the count reached 0 and freed the object anyway
 //! (a pool held a dangling pointer), or ran it again at each later last drop (forever, when it
 //! stored `this` again), or recursed when the hook dropped its own `this` (#4085 item 3).
@@ -185,6 +190,27 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(done);
         true
+    }
+
+    /// The drop of object `obj` of such a class `ty` with no subclass, its count gone: its table
+    /// is its class's or the `Disposed` one, so the drop calls the glue of the one it has
+    /// directly (`ObjDropDisposed` or `ObjDrop`), not through the table. Through the table the
+    /// call kept every such object on the heap: `velt_opt`'s `heap_sroa` makes a call through
+    /// an object's table direct only when nothing but `new` stores the table (`devirt`), and a
+    /// kept object gets the `Disposed` table later.
+    pub(super) fn drop_kept_exact(&mut self, obj: Operand, ty: TyId) {
+        let vt = self.obj_vtable(obj.clone(), ty);
+        let table = self.vtable_addr(VtableKey::Disposed(ty));
+        let disposed = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, vt, table));
+        let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(disposed, yes, no);
+        self.switch_to(yes);
+        self.call_glue(super::Glue::ObjDropDisposed, ty, vec![obj.clone()]);
+        self.goto(done);
+        self.switch_to(no);
+        self.call_glue(super::Glue::ObjDrop, ty, vec![obj]);
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// The object `o` of class `ty` gets its class's `VtableKey::Disposed` table.

@@ -1098,7 +1098,7 @@ its data pointer. So an empty array the runtime hands to generated code never ha
 pointer.
 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box
-(`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
+(`lower/view_unswitch/mod.rs`) calls it when the box is a view, on the way into the loop's
 original. It is `@cold` and `@noInline`, so that the backend treats the loop's copy for a plain
 array as the one that runs. Its body is a compare-and-swap on a word of its own, an atomic
 read-modify-write that the optimizer keeps, so that neither the function nor its calls are
@@ -1113,11 +1113,25 @@ lowering calls through the hooks `fnPropIndex`, `fnPropAt`, `fnPropSet`, `fnProp
 `Construct::FnProps`: a program without a write through `any` or a record view of a function
 (`live_walk.rs`) loads none of it). The function's identity is its closure environment (a
 program with writes through `any` that holds functions there gives every closure a counted one), so the table maps the environment's address (a `u64`)
-to its properties in insertion order, each a name and an `any` value. `fnPropIndex(env, key)`
-answers the property's index or -1, and `fnPropAt(env, i)` a share of its value (owned by the
-caller); `fnPropSet` takes the value and drops the one it replaces after the table's lock is
-given back; `fnPropDelete` answers whether there was one; `fnPropLen` and `fnPropKey` list the
-names (`fnPropKey` answers an owned string).
+to its properties in insertion order, each a name, an `any` value and Node's attributes (a word:
+1 enumerable, 2 writable, 4 configurable, 8 an accessor, whose value is its getter, a function
+taking nothing). `fnPropIndex(env, key)` answers the property's index or -1, and `fnPropAt(env,
+i)` a share of its value (owned by the caller), or for an accessor what its getter answers,
+called after the table's lock is given back. `fnPropSet` takes the value and drops the one it
+replaces after the lock is given back, and answers a status (an `i64`): 0 done, 1 the property
+is not writable, 2 it is an accessor, 3 a definition it refuses; a property a write makes is
+enumerable, writable and configurable. When the value is std's descriptor (`FnPropDefine` of
+fn_props_define.velt, which `addedDefine` writes through `any`, "Added properties"), `fnPropSet`
+defines the property with it as Node's ValidateAndApplyPropertyDescriptor does: a new
+property's attributes the descriptor leaves out are false, an existing one's are kept, and one
+that is not configurable takes only a descriptor that changes nothing (`Object.is` for a value
+or getter), or another value or `writable: false` while it is writable. For statuses 1 to 3 the
+`AnySet` slot answers `ST_FN_READ_ONLY` (6) and the two after it, and the write site throws
+Node's `TypeError`, a runtime fault a `catch` of the writing function takes (velt_vir
+`any_set_site.rs`; class_object.velt's `classCallError`, which added_props.velt loads).
+`fnPropDelete` answers false, removing nothing, for a property that is not configurable (the
+`AnyDelete` slot stops with Node's `TypeError`), else true; `fnPropLen` and `fnPropKey` list the
+names of the enumerable properties (`fnPropKey` answers an owned string).
 
 A function value without an environment (a declared function's) is one function in
 JavaScript, whichever reference reaches it: `fnPropIdentity(code)` answers the environment std
@@ -1163,8 +1177,13 @@ each change stores the entry again, so the weak core traces it again at the key'
 decrements, and the trace glue of an `any` holding a function value traces its environment).
 Its value is a counted class of the property names in the order they were added, their values
 (each an `any`) and attributes (`enumerable`, `writable`, `configurable`). Sema calls
-`addedDefine(x, key, value, enumerable, writable, configurable, given)`, `given` a bit for each
-attribute the descriptor names (1, 2, 4). A key the object's type has as an own field is
+`addedDefine(x, key, value, getter, enumerable, writable, configurable, given)`, `given` a bit
+for each attribute the descriptor names (1 `enumerable`, 2 `writable`, 4 `configurable`, 8
+`value`, 16 `get`; `value` and `getter` are `undefined` when not given). A function value
+(`typeof x === "function"`: of a function type, or held as `object` or `any`) gets the
+descriptor in its table of properties ("Function properties"), written as `x[key] =
+FnPropDefine(...)`, where it may also be enumerable or an accessor; sema takes `get` for a
+function type only. For an object, a key the object's type has as an own field is
 assigned through `any`, keeping the field's attributes; another key is added, or defined again
 as Node's ValidateAndApplyPropertyDescriptor does for a data property: one that is not
 configurable takes a descriptor that changes nothing (`Object.is` for the value), and a

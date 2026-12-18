@@ -29,6 +29,7 @@ import {
   mapAppend,
   mapCompact,
   mapDropEntries,
+  mapRehash,
   mapRemoveSlot,
   mapResize,
 } from "velt/lang/map/table";
@@ -87,6 +88,14 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     for (const [k, v] of entries) {
       this.set(k, v);
     }
+  }
+
+  /**
+   * A copy of a map made by the compiler's glue (`clone()`, a copy for another task) hashes its keys
+   * again: the copies of keys compared by identity are other objects (velt_vir glue/clone.rs).
+   */
+  private rehashCopied(): void {
+    mapRehash(this);
   }
 
   /** Number of entries (like JS `Map.prototype.size`). */

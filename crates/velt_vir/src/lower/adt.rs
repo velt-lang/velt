@@ -260,6 +260,19 @@ impl FnLower<'_, '_> {
             TyKind::Adt(..) => Ty::U32,
             k => ice(format_args!("variant of {k:?}")),
         };
+        // An object type whose fields are assigned, read out of a place that keeps it, is the
+        // same object in the union: counted from the next pass, as a share of it would be.
+        // Uncounted, it has nothing to drop, so `consume` copies it bit by bit, and `g(a)` for
+        // an `A | string` parameter that returns it gave the caller a second `A` (#5039).
+        for a in args {
+            let at = self.sub(a.ty);
+            if self.copies_place(a)
+                && !self.cx.counted(at)
+                && self.cx.share_kind(at) == super::boxing::ShareKind::Object
+            {
+                self.cx.note_share(at);
+            }
+        }
         let vals: Vec<Operand> = args.iter().map(|a| self.consume(a)).collect();
         if self.dead() {
             return unit();
