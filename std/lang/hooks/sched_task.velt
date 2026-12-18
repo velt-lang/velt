@@ -411,7 +411,12 @@ export const E_ISO_READY: usize = 1240;
  * tasks' polls use in place of the process's.
  */
 export const E_ISO_IDS: usize = 1248;
-export const E_SIZE: usize = 1256;
+/**
+ * The isolate's map of the entries of function properties (fn_props_open.velt; 0: empty): those of
+ * the functions its tasks made or copied, reached without the table's lock.
+ */
+export const E_ISO_PROPS: usize = 1256;
+export const E_SIZE: usize = 1264;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

@@ -42,7 +42,8 @@ import {
   transferredCopy,
   unlock,
 } from "./fn_props_core";
-import { mapAnyKey, mapGet, mapRemove, mapSet } from "./fn_props_map";
+import { mapAnyKey, mapRemove } from "./fn_props_map";
+import { addNew, addShared, close, entryIn, isMine, open, removeOpened } from "./fn_props_open";
 import { RC_COUNT, ld64, rcWord, st64 } from "./weak_mem";
 
 // As module_blocks.velt declares it: one C symbol has one signature in a program.
@@ -92,9 +93,9 @@ export function adopt(env: usize): usize {
  * own clone entry, gets a deep copy of each property, as an object's copy gets its members'.
  */
 function cloneWithProps(env: usize): usize {
-  lock();
-  const e = mapGet(propsField(), env);
-  unlock();
+  const o = open(env);
+  const e = entryIn(o);
+  close(o);
   if (e === 0) {
     panic("ICE: a function's properties are missing");
   }
@@ -110,9 +111,7 @@ function cloneWithProps(env: usize): usize {
   for (let i: usize = 0; i < n; i++) {
     pushItem(ce, clonedCopy(itemAt(e, i)));
   }
-  lock();
-  mapSet(propsField(), copy, ce);
-  unlock();
+  addNew(copy, ce);
   return copy;
 }
 
@@ -122,19 +121,20 @@ function cloneWithProps(env: usize): usize {
  */
 function dropWithProps(env: usize): void {
   const last = (ld64(rcWord(env)) & RC_COUNT) === 1;
-  lock();
-  const e = last ? mapRemove(propsField(), env) : mapGet(propsField(), env);
+  const o = open(env);
+  const e = entryIn(o);
   if (e === 0) {
-    unlock();
+    close(o);
     panic("ICE: a function's properties are missing");
   }
   const drop = entryDrop(e);
   if (last) {
+    removeOpened(o, env);
     setWord(env, 0, drop);
     setWord(env, 1, entryClone(e));
     setWord(env, 2, entryTransfer(e));
   }
-  unlock();
+  close(o);
   if (last) {
     const n = itemCount(e);
     for (let i: usize = 0; i < n; i++) {
@@ -162,9 +162,9 @@ function dropWithProps(env: usize): void {
  */
 function transferWithProps(env: usize): usize {
   const plain = env & ~(7 as usize);
-  lock();
-  const e = mapGet(propsField(), plain);
-  unlock();
+  const o = open(plain);
+  const e = entryIn(o);
+  close(o);
   if (e === 0) {
     panic("ICE: a function's properties are missing");
   }
@@ -185,6 +185,12 @@ function transferWithProps(env: usize): usize {
     for (let i: usize = 0; i < n; i++) {
       transferValue(itemAt(e, i));
     }
+    if (isMine(o)) {
+      // It leaves the worker's isolate (#5224): its entry goes to the process's map, which the
+      // other thread reaches.
+      removeOpened(o, plain);
+      addShared(plain, e);
+    }
     return moved;
   }
   // Shared: a copy of the function for the other thread, with copies of its properties.
@@ -200,9 +206,7 @@ function transferWithProps(env: usize): usize {
   for (let i: usize = 0; i < n; i++) {
     pushItem(ce, transferredCopy(itemAt(e, i)));
   }
-  lock();
-  mapSet(propsField(), copy, ce);
-  unlock();
+  addShared(copy, ce);
   return copy;
 }
 
@@ -307,7 +311,7 @@ function at(env: usize): Ptr<u8> {
  */
 export function releaseAtExit(): void {
   if (counting()) {
-    releaseIdentities(idsField());
+    releaseIdentities(idsField(), propsField());
   }
 }
 
@@ -316,7 +320,7 @@ export function releaseAtExit(): void {
  * (which frees it): the process's at exit, and an isolate's (sched_isolate_blocks.velt
  * `dropAtExit`, #5224). Nothing uses them any more.
  */
-export function releaseIdentities(field: usize): void {
+export function releaseIdentities(field: usize, props: usize): void {
   while (true) {
     lock();
     const code = mapAnyKey(field);
@@ -325,7 +329,7 @@ export function releaseIdentities(field: usize): void {
       return;
     }
     const env = mapRemove(field, code);
-    const e = mapRemove(propsField(), env);
+    const e = mapRemove(props, env);
     unlock();
     if (e !== 0) {
       const n = itemCount(e);

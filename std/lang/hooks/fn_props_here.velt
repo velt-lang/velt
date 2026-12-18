@@ -1,13 +1,19 @@
 // velt/lang/hooks (internal): where this thread keeps the identities of declared functions
-// (fn_props_core.velt `idsField`): the process's map, or in a task of a worker's isolate
-// (sched_isolate_pin.velt, #5224) that worker's own, so the properties a declared function gets
-// there are the worker's, as its copy of module state is. Kept apart, so neither the table of
+// (fn_props_core.velt `idsField`) and the entries of function properties (fn_props_open.velt):
+// the process's maps, or in a task of a worker's isolate (sched_isolate_pin.velt, #5224) that
+// worker's own, so the properties a function gets there are the worker's, as its copy of module
+// state is, and are reached without the table's lock. Kept apart, so neither the table of
 // function properties nor the executor loads the other.
 
 /** The field holding this thread's map of identities, or 0: the process's. */
 const IDS_HERE = new ThreadLocal<u64>(0);
+/**
+ * The field holding the map of entries of this thread's worker's isolate (0: none), kept after an
+ * isolate's poll ends: a function of the isolate may be dropped on the thread outside a poll.
+ */
+const PROPS_MINE = new ThreadLocal<u64>(0);
 
-/** This thread's field of identities (0: the process's). */
+/** This thread's field of identities (0: the process's); not 0 only in a poll of an isolate. */
 export function idsHere(): usize {
   return IDS_HERE.get() as usize;
 }
@@ -15,4 +21,14 @@ export function idsHere(): usize {
 /** From now on this thread's identities are the map held at `field` (0: the process's). */
 export function setIdsHere(field: usize): void {
   IDS_HERE.set(field as u64);
+}
+
+/** The field of this thread's isolate's entries (0: none). */
+export function propsMine(): usize {
+  return PROPS_MINE.get() as usize;
+}
+
+/** This thread's isolate's entries are the map held at `field` from now on (0: none). */
+export function setPropsMine(field: usize): void {
+  PROPS_MINE.set(field as u64);
 }

@@ -3,8 +3,8 @@
 // module lock's end (sched_module.velt `dropAtExit`) drops them with the shared block.
 
 import { atomicAddress } from "velt/lang/intrinsics";
-import { stateDrop } from "velt/lang/intrinsics/future";
-import { releaseIdentities } from "./fn_props_env";
+import { addressCall3, stateDrop } from "velt/lang/intrinsics/future";
+import { propsMine, setPropsMine } from "./fn_props_here";
 import { lastingRelease, lastingZeroed } from "./mem_raw";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
@@ -22,6 +22,11 @@ export const COPIES = new Atomic<u64>(0);
  * map field (fn_props_map.velt): each worker's isolate starts with a copy of it.
  */
 export const SNAP_IDS = new Atomic<u64>(0);
+/**
+ * fn_props_isolate.velt `releaseIsolate`, by address (0: no snapshot taken): set by the snapshot,
+ * so the executor's end, which every program has, loads no table of function properties.
+ */
+export const RELEASE_IDS = new Atomic<u64>(0);
 
 /** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment, `drop`. */
 const DESC_SIZE: usize = 0;
@@ -67,16 +72,29 @@ export function dropAtExit(): void {
   }
   const desc = SNAP_DESC.load("relaxed") as usize;
   const n = m.ld(t.main() + t.E_COUNT);
+  // A worker's values are dropped with its map of entries of function properties as this
+  // thread's (fn_props_open.velt), where their functions' entries are.
+  const own = propsMine();
   for (let i: usize = 0; i < n; i++) {
     const e = t.worker(i);
     if (m.ld(e + t.E_ISO_DESC) === desc) {
       m.st(e + t.E_ISO_DESC, 0);
+      setPropsMine(e + t.E_ISO_PROPS);
       dropBlock(desc, m.ld(e + t.E_ISO_BLOCK), m.ld(e + t.E_ISO_READY) as u64);
     }
     // The worker's identities of declared functions, with their properties (fn_props_isolate.velt).
-    releaseIdentities(e + t.E_ISO_IDS);
+    releaseIds(e + t.E_ISO_IDS, e + t.E_ISO_PROPS);
+    setPropsMine(own);
   }
   SNAP_BLOCK.store(0, "relaxed");
   dropBlock(desc, s, SNAP_READY.load("relaxed"));
-  releaseIdentities(atomicAddress(SNAP_IDS));
+  releaseIds(atomicAddress(SNAP_IDS), 0);
+}
+
+/** fn_props_isolate.velt `releaseIsolate(ids, props)` (`RELEASE_IDS`). */
+function releaseIds(ids: usize, props: usize): void {
+  // SAFETY: the address of `releaseIsolate`, which takes three words and returns nothing.
+  unsafe {
+    addressCall3(RELEASE_IDS.load("relaxed") as usize, ids, props, 0);
+  }
 }

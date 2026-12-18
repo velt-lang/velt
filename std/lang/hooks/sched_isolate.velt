@@ -24,9 +24,9 @@
 // the others, std_hooks.rs): a program that doesn't reaches module state as before, through
 // sched_module.velt alone. The blocks are sched_isolate_blocks.velt's.
 
-import { atomicAddress, hookCall, noInline } from "velt/lang/intrinsics";
+import { atomicAddress, fnAddress, hookCall, noInline } from "velt/lang/intrinsics";
 import { addressCall3 } from "velt/lang/intrinsics/future";
-import { processIdsField } from "./fn_props_core";
+import { processIdsField, propsField } from "./fn_props_core";
 import * as fi from "./fn_props_isolate";
 import * as ib from "./sched_isolate_blocks";
 import { isolated } from "./sched_isolate_pin";
@@ -115,7 +115,9 @@ function snapshot(desc: usize, copy: usize, p: usize): void {
   if (old !== 0) {
     // An install before any copy was made: the newer snapshot replaces it.
     ib.dropBlock(ib.SNAP_DESC.load("relaxed") as usize, old, ib.SNAP_READY.load("relaxed"));
+    fi.releaseIsolate(atomicAddress(ib.SNAP_IDS), 0, 0);
   }
+  ib.RELEASE_IDS.store(fnAddress(fi.releaseIsolate) as u64, "relaxed");
   const n = mod.readyOf(desc);
   const s = ib.newBlock(desc);
   hookCall("xfer_begin");
@@ -124,7 +126,7 @@ function snapshot(desc: usize, copy: usize, p: usize): void {
   unsafe {
     addressCall3(copy, s, p, n as usize);
   }
-  fi.copyIdentities(processIdsField(), atomicAddress(ib.SNAP_IDS));
+  fi.copyIdentities(processIdsField(), atomicAddress(ib.SNAP_IDS), propsField());
   hookCall("xfer_end");
   ib.SNAP_DESC.store(desc as u64, "relaxed");
   ib.SNAP_COPY.store(copy as u64, "relaxed");
@@ -153,7 +155,7 @@ function ensure(e: usize, desc: usize): void {
   unsafe {
     addressCall3(ib.SNAP_COPY.load("relaxed") as usize, b, s, n as usize);
   }
-  fi.copyIdentities(atomicAddress(ib.SNAP_IDS), e + t.E_ISO_IDS);
+  fi.copyIdentities(atomicAddress(ib.SNAP_IDS), e + t.E_ISO_IDS, e + t.E_ISO_PROPS);
   hookCall("xfer_end");
   ib.COPIES.add(1, "release");
   unlock();

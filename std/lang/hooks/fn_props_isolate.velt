@@ -14,16 +14,17 @@ import {
   pushItem,
   unlock,
 } from "./fn_props_core";
-import { adopt, identityEnv } from "./fn_props_env";
+import { adopt, identityEnv, releaseIdentities } from "./fn_props_env";
 import { mapGet, mapKeys, mapSet } from "./fn_props_map";
 
 /**
  * The map of identities held at `to` gets a copy of each identity with properties in the map held
  * at `from`, with copies of its properties: at the snapshot of module state (from the process's
  * map, the module lock held: nothing changes it meanwhile), and for each worker's isolate (from
- * the snapshot's, which nothing changes).
+ * the snapshot's, which nothing changes). The copies' entries go to the map held at `toProps`: the
+ * process's for the snapshot, the worker's isolate's (fn_props_open.velt) for its copy.
  */
-export function copyIdentities(from: usize, to: usize): void {
+export function copyIdentities(from: usize, to: usize, toProps: usize): void {
   lock();
   const codes = mapKeys(from);
   unlock();
@@ -44,7 +45,17 @@ export function copyIdentities(from: usize, to: usize): void {
     }
     lock();
     mapSet(to, code, copy);
-    mapSet(propsField(), copy, ce);
+    mapSet(toProps, copy, ce);
     unlock();
   }
+}
+
+/**
+ * At a normal end with the debug counters on (sched_isolate_blocks.velt `dropAtExit`, by address,
+ * so a program without isolates loads no table of function properties there): the identities in
+ * the map held at `ids` are released with their properties, whose entries are in the map held at
+ * `props` (0: the process's). Three words, as `addressCall3` passes them.
+ */
+export function releaseIsolate(ids: usize, props: usize, _unused: usize): void {
+  releaseIdentities(ids, props === 0 ? propsField() : props);
 }

@@ -6,7 +6,9 @@
 // an `any`. The lowering of a function type's `any` slots (velt_vir `any_fn_props.rs`) calls
 // these hooks; an environment without properties is never in the table, and its lookups end
 // before the lock. A declared function's value has no environment: it gets the identity
-// environment kept for its code (fn_props_env.velt) when it is first converted to `any`.
+// environment kept for its code (fn_props_env.velt) when it is first converted to `any`. A task
+// of a worker's isolate (#5224) has a table of its own, which it reaches without the lock
+// (fn_props_open.velt).
 //
 // Each property has Node's attributes (fn_props_core.velt `F_*`): one the program writes is
 // enumerable, writable and configurable; `Object.defineProperty` (added_props.velt `addedDefine`)
@@ -30,7 +32,6 @@ import {
   itemValue,
   lock,
   newItem,
-  propsField,
   pushItem,
   releaseItem,
   removeItem,
@@ -47,7 +48,9 @@ import {
   GIVEN_WRITABLE,
 } from "./fn_props_define";
 import { adopt, identityEnv, mayHaveProps, releaseAtExit } from "./fn_props_env";
+import { idsHere } from "./fn_props_here";
 import { mapGet, mapSet } from "./fn_props_map";
+import { addOpened, close, entryIn, open } from "./fn_props_open";
 
 /**
  * The identity environment of the function value with code `code` and no environment, made on
@@ -57,27 +60,31 @@ export function fnPropIdentity(code: u64): u64 {
   if (code === 0) {
     return 0;
   }
-  lock();
+  // A worker's isolate has a map of its own, which only its thread reaches: no lock (#5224).
+  const shared = idsHere() === 0;
+  if (shared) {
+    lock();
+  }
   let env = mapGet(idsField(), code as usize);
   if (env === 0) {
     env = identityEnv();
     mapSet(idsField(), code as usize, env);
   }
-  unlock();
+  if (shared) {
+    unlock();
+  }
   return env as u64;
 }
 
 /** The identity environment of the code `code` if a value of it was converted to `any`, or 0. */
 export function fnPropIdentityOf(code: u64): u64 {
+  if (idsHere() !== 0) {
+    return mapGet(idsField(), code as usize) as u64;
+  }
   lock();
   const env = mapGet(idsField(), code as usize);
   unlock();
   return env as u64;
-}
-
-/** The entry of environment `env` (the lock held), or 0 when it has no properties. */
-function entryOf(env: usize): usize {
-  return mapGet(propsField(), env);
 }
 
 /** The index of property `key` of the function whose environment is `env`, or -1. */
@@ -85,10 +92,10 @@ export function fnPropIndex(env: u64, key: string): i64 {
   if (!mayHaveProps(env as usize)) {
     return -1;
   }
-  lock();
-  const e = entryOf(env as usize);
+  const o = open(env as usize);
+  const e = entryIn(o);
   const i = e === 0 ? -1 : findItem(e, key);
-  unlock();
+  close(o);
   return i;
 }
 
@@ -97,11 +104,11 @@ export function fnPropIndex(env: u64, key: string): i64 {
  * or what its getter answers, called without the lock (it may read the table).
  */
 export function fnPropAt(env: u64, i: i64): any {
-  lock();
-  const item = itemAt(entryOf(env as usize), i as usize);
+  const o = open(env as usize);
+  const item = itemAt(entryIn(o), i as usize);
   const v = itemValue(item);
   const accessor = (itemFlags(item) & F_ACCESSOR) !== 0;
-  unlock();
+  close(o);
   if (accessor) {
     return callGetter(v);
   }
@@ -122,14 +129,16 @@ const SET_GETTER_ONLY: i64 = 2;
 /** `fnPropSet`'s status: a definition a property that is not configurable refuses. */
 const SET_REDEFINE: i64 = 3;
 
-/** The entry of environment `env`, made for its first property (the lock held). */
-function entryFor(env: u64): usize {
-  let e = entryOf(env as usize);
-  if (e === 0) {
-    e = adopt(env as usize);
-    mapSet(propsField(), env as usize, e);
+/** Opens the entry of environment `env` (`open`), made for its first property. */
+function openFor(env: u64): usize {
+  const o = open(env as usize);
+  if (entryIn(o) !== 0) {
+    return o;
   }
-  return e;
+  const e = adopt(env as usize);
+  addOpened(o, env as usize, e);
+  // `o` is the tag alone: the entry with it.
+  return e | o;
 }
 
 /**
@@ -146,22 +155,22 @@ export function fnPropSet(env: u64, key: string, value: any): i64 {
     value.status = define(env, key, value);
     return SET_OK;
   }
-  lock();
-  const e = entryFor(env);
+  const o = openFor(env);
+  const e = entryIn(o);
   const i = findItem(e, key);
   if (i < 0) {
     pushItem(e, newItem(share(key), value, F_PLAIN));
-    unlock();
+    close(o);
     return SET_OK;
   }
   const item = itemAt(e, i as usize);
   const flags = itemFlags(item);
   if ((flags & (F_ACCESSOR | F_WRITABLE)) !== F_WRITABLE) {
-    unlock();
+    close(o);
     return (flags & F_ACCESSOR) !== 0 ? SET_GETTER_ONLY : SET_READ_ONLY;
   }
   const _old = swapValue(item, value);
-  unlock();
+  close(o);
   // The value replaced is dropped here, without the lock.
   return SET_OK;
 }
@@ -218,13 +227,13 @@ function refuses(item: usize, old: u64, d: FnPropDefine, v: any, kindChanges: bo
 function define(env: u64, key: string, d: FnPropDefine): i64 {
   const accessor = d.has(GIVEN_GET);
   const v: any = accessor ? d.getter : d.value;
-  lock();
-  const e = entryFor(env);
+  const o = openFor(env);
+  const e = entryIn(o);
   const i = findItem(e, key);
   if (i < 0) {
     const flags = definedFlags(accessor ? F_ACCESSOR : 0, d);
     pushItem(e, newItem(share(key), v, flags));
-    unlock();
+    close(o);
     return SET_OK;
   }
   const item = itemAt(e, i as usize);
@@ -234,7 +243,7 @@ function define(env: u64, key: string, d: FnPropDefine): i64 {
   const toData = d.has(GIVEN_VALUE) || d.has(GIVEN_WRITABLE);
   const kindChanges = (accessor && !wasAccessor) || (toData && wasAccessor);
   if ((old & F_CONFIGURABLE) === 0 && refuses(item, old, d, v, kindChanges)) {
-    unlock();
+    close(o);
     return SET_REDEFINE;
   }
   let flags = old;
@@ -244,11 +253,11 @@ function define(env: u64, key: string, d: FnPropDefine): i64 {
   }
   setItemFlags(e, item, definedFlags(flags, d));
   if (!(accessor || d.has(GIVEN_VALUE))) {
-    unlock();
+    close(o);
     return SET_OK;
   }
   const _old = swapValue(item, v);
-  unlock();
+  close(o);
   // The value replaced is dropped here, without the lock.
   return SET_OK;
 }
@@ -261,19 +270,19 @@ export function fnPropDelete(env: u64, key: string): bool {
   if (!mayHaveProps(env as usize)) {
     return true;
   }
-  lock();
-  const e = entryOf(env as usize);
+  const o = open(env as usize);
+  const e = entryIn(o);
   const i = e === 0 ? -1 : findItem(e, key);
   if (i < 0) {
-    unlock();
+    close(o);
     return true;
   }
   if ((itemFlags(itemAt(e, i as usize)) & F_CONFIGURABLE) === 0) {
-    unlock();
+    close(o);
     return false;
   }
   const item = removeItem(e, i as usize);
-  unlock();
+  close(o);
   releaseItem(item);
   return true;
 }
@@ -298,10 +307,10 @@ export function fnPropLen(env: u64): u64 {
   if (!mayHaveProps(env as usize)) {
     return 0;
   }
-  lock();
-  const e = entryOf(env as usize);
+  const o = open(env as usize);
+  const e = entryIn(o);
   const n = e === 0 ? 0 : itemCount(e) - hiddenCount(e);
-  unlock();
+  close(o);
   return n as u64;
 }
 
@@ -310,17 +319,17 @@ export function fnPropLen(env: u64): u64 {
  * `env`.
  */
 export function fnPropKey(env: u64, i: u64): string {
-  lock();
-  const e = entryOf(env as usize);
+  const o = open(env as usize);
+  const e = entryIn(o);
   // While every property is enumerable, the `i`th is the `i`th item.
   const at = e === 0 ? -1 : hiddenCount(e) === 0 ? (i as i64) : enumerableAt(e, i);
   // One gone since `fnPropLen` answered (deleted by another thread): no key.
   if (at < 0 || (at as usize) >= itemCount(e)) {
-    unlock();
+    close(o);
     return "";
   }
   const name = itemName(itemAt(e, at as usize));
-  unlock();
+  close(o);
   return name;
 }
 

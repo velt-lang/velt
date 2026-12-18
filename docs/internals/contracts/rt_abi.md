@@ -926,9 +926,9 @@ that worker's copy of the block, made from a snapshot on the first one, without 
 every other access is the one above, and the first one after an install's ask takes the snapshot
 (the lock held). A program that never installs keeps the hooks above and builds no copy glue.
 Within one call the block stays valid as above: a task in an isolate never leaves its worker.
-Function properties held as `any` are the isolate's too (a declared function's identity is the
-worker's own, std/lang/hooks/fn_props_here.velt), so `schedModuleTouch` and `schedModuleWith` take
-no module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
+Function properties held as `any` are the isolate's too (its own table, reached without the
+table's lock: "Function properties" below), so `schedModuleTouch` and `schedModuleWith` take no
+module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
 snapshot and their identities are dropped with the shared block.
 
 ## Process statics
@@ -1180,7 +1180,11 @@ shared as any `any` is and transferred through its table's transfer entry (as th
 transfer, which the checks see at the function), never under the table's lock. One table for the
 process, behind its own lock, which never yields the core (a source generator may write through
 `any`); its words are static atomics, its blocks the compiled code's allocator's (counted, and
-given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
+given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target. A
+worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
+copy, and its identities, in maps of its own, which only its thread reaches and so without the
+lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
+to the process's map.
 
 ## Added properties
 
