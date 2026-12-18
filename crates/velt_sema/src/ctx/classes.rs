@@ -13,10 +13,11 @@ pub(crate) struct AdtDefs {
 }
 
 impl Ctx<'_> {
-    /// The defs that are object types, by [`AdtDefs`] (made up to date first).
+    /// The defs that are object types, by [`AdtDefs`] (made up to date first). Called again while
+    /// a list it gave is still read (a search for subclasses asking whether a class has any), it
+    /// gives the same list: no def can be made while the context is borrowed to read it.
     pub(crate) fn adt_defs(&self) -> std::cell::Ref<'_, Vec<DefId>> {
-        {
-            let mut memo = self.adt_defs.borrow_mut();
+        if let Ok(mut memo) = self.adt_defs.try_borrow_mut() {
             let AdtDefs { scanned, adts } = &mut *memo;
             for i in *scanned..self.info.len() {
                 if matches!(self.info[i], crate::defs::DefInfo::Adt(_)) {
@@ -111,5 +112,20 @@ mod tests {
         assert!(cx.class_extends(b, a));
         assert_eq!(cx.adt_defs().len(), 2);
         assert_eq!(b, DefId(a.0 + 1));
+    }
+
+    /// `has_subclass` looks through the object type defs; asked while a list of them is read
+    /// (inside a search for subclasses), it reads the same list instead of failing to update it.
+    #[test]
+    fn has_subclass_reads_the_object_type_defs_while_they_are_read() {
+        let mut cx = Ctx::new(&[], 0);
+        let span = velt_common::Span::new(velt_common::FileId(0), 0, 0);
+        let a = cx.alloc_def(span, class("A", None));
+        let a_ty = cx.ty.intern(TyKind::Adt(a, vec![]));
+        let b = cx.alloc_def(span, class("B", Some(a_ty)));
+        let outer = cx.adt_defs();
+        assert!(cx.has_subclass(a));
+        assert!(!cx.has_subclass(b));
+        assert_eq!(*outer, vec![a, b]);
     }
 }
