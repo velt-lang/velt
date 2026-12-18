@@ -1,0 +1,185 @@
+// The server pings quiet WebSocket clients and closes the ones nothing arrives from (#5196),
+// with short test values: pinged after 100 ms of quiet, closed with 1001 after 1000 ms of
+// silence. A raw client that never answers is pinged and then closed, and the handler's
+// `receive` returns null as on a client close; a client that answers the pings (velt's own,
+// which answers them while it waits in `receive`) stays open. Each part turns off with 0: with
+// no pings the answering client is closed too, with no idle timeout the silent one is pinged
+// and stays open, with both off it is neither. The test runs on the close events, not on
+// sleeps: once the silent client is closed, the others must still answer.
+import { serve } from "http-server";
+import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { connectWebSocket, WebSocket } from "velt/net/websocket";
+import { connect, TcpStream } from "velt/net";
+import { utf8Decode, utf8Encode } from "velt/encoding";
+import { channel, Channel } from "velt/sync";
+
+// Echoes until the client is gone, then says how the connection ended.
+async function echo(ws: WebSocket, ended: Channel<string>) {
+  let m = await ws.receive();
+  while (m != null) {
+    await ws.send(`echo ${m.text}`);
+    m = await ws.receive();
+  }
+  await ws.close();
+  await ended.send("the handler's receive returned null");
+}
+
+async function startServer(pingMs: number, idleMs: number, ended: Channel<string>) {
+  return await serve(
+    { port: 0, webSocketPingInterval: pingMs, webSocketIdleTimeout: idleMs },
+    async (req: Request): Promise<Response> => {
+      if (!isWebSocketRequest(req)) {
+        return new Response("not a WebSocket request", { status: 400 });
+      }
+      const up = upgradeWebSocket(req);
+      spawn(echo(up.socket, ended));
+      return up.response;
+    },
+  );
+}
+
+// A client that reads frames and answers nothing.
+class Silent {
+  conn: TcpStream;
+  buf: u8[] = [];
+  pings: i64 = 0;
+
+  constructor(conn: TcpStream) {
+    this.conn = conn;
+  }
+
+  static async open(port: number): Promise<Silent> {
+    const conn = await connect(`127.0.0.1:${port}`);
+    await conn.write(
+      "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+    );
+    const s = new Silent(conn);
+    while (endOfHead(s.buf) < 0) {
+      const chunk = await conn.read();
+      if (chunk.length == 0) {
+        panic("no response to the upgrade");
+      }
+      s.buf = s.buf.concat(chunk);
+    }
+    s.buf = s.buf.slice(endOfHead(s.buf));
+    return s;
+  }
+
+  // Reads until the server's close frame (counting its pings): its code, or -1 if the
+  // connection ended without one. `stopAtText`: return on the first text frame (0) instead.
+  async next(stopAtText: bool): Promise<i64> {
+    while (true) {
+      while (this.buf.length >= 2 && this.buf.length >= 2 + ((this.buf[1] & 0x7fu8) as i64)) {
+        const len = (this.buf[1] & 0x7fu8) as i64;
+        const op = this.buf[0] & 0x0fu8;
+        const payload = this.buf.slice(2, 2 + len);
+        this.buf = this.buf.slice(2 + len);
+        if (op == 9u8) {
+          this.pings++;
+        } else if (op == 8u8) {
+          return len < 2 ? 0 : ((payload[0] as i64) << 8) | (payload[1] as i64);
+        } else if (op == 1u8 && stopAtText) {
+          return 0;
+        }
+      }
+      let chunk: u8[] = [];
+      try {
+        chunk = await this.conn.read();
+      } catch (e) {
+        return -1;
+      }
+      if (chunk.length == 0) {
+        return -1;
+      }
+      this.buf = this.buf.concat(chunk);
+    }
+  }
+
+  // A masked text frame (mask key 0).
+  async send(text: string) {
+    const payload = utf8Encode(text);
+    const out: u8[] = [0x81u8, (0x80 + payload.length) as u8, 0u8, 0u8, 0u8, 0u8];
+    await this.conn.writeBytes(out.concat(payload));
+  }
+}
+
+function endOfHead(buf: u8[]): i64 {
+  for (let i: i64 = 3; i < (buf.length as i64); i++) {
+    if (buf[i - 3] == 13u8 && buf[i - 2] == 10u8 && buf[i - 1] == 13u8 && buf[i] == 10u8) {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+// What the answering client receives, passed on (its `receive` waiting is what answers pings),
+// until its connection is closed (here, or by `close()` through the other copy).
+async function receiver(ws: WebSocket, got: Channel<string>) {
+  while (true) {
+    let m: string | null = null;
+    try {
+      m = (await ws.receive())?.text ?? null;
+    } catch (e) {
+      m = null;
+    }
+    if (m == null) {
+      await got.send("closed");
+      return;
+    }
+    await got.send(m);
+  }
+}
+
+// A silent client that must still be open: it is answered, and says whether it was pinged.
+async function stillOpen(what: string, s: Silent, ended: Channel<string>) {
+  await s.send("still there?");
+  const answered = await s.next(true);
+  console.log(`${what}: answered ${answered == 0}, pinged ${s.pings > 0}`);
+  s.conn.close();
+  console.log(await ended.receive());
+}
+
+async function main() {
+  const ended = channel<string>(8);
+  const on = await startServer(100, 1000, ended);
+  const off = await startServer(0, 0, ended);
+  const noPings = await startServer(0, 1000, ended);
+  const noIdle = await startServer(100, 0, ended);
+
+  const answering = await connectWebSocket(`ws://127.0.0.1:${on.port}/`);
+  const got = channel<string>(4);
+  spawn(receiver(answering, got));
+  const unpinged = await connectWebSocket(`ws://127.0.0.1:${noPings.port}/`);
+  const unpingedGot = channel<string>(4);
+  spawn(receiver(unpinged, unpingedGot));
+  const unwatched = await Silent.open(off.port);
+  const pingedOnly = await Silent.open(noIdle.port);
+  const silent = await Silent.open(on.port);
+
+  // The silent client: pinged, then closed with 1001.
+  const code = await silent.next(false);
+  console.log(`silent client: pinged ${silent.pings > 0}, closed with ${code}`);
+  console.log(await ended.receive());
+  silent.conn.close();
+
+  // Without pings, a client that would answer them is closed too.
+  console.log(`client of a server without pings: ${await unpingedGot.receive()}`);
+  console.log(await ended.receive());
+
+  // The answering client was as quiet, but its pongs arrived: still open.
+  await answering.send("still there?");
+  console.log(`answering client: ${await got.receive()}`);
+  await answering.close();
+  console.log(`answering client: ${await got.receive()}`);
+  console.log(await ended.receive());
+
+  // Without the idle timeout: pinged, still open; with both off: not even pinged.
+  await stillOpen("silent client of a server without the idle timeout", pingedOnly, ended);
+  await stillOpen("silent client of a server with both off", unwatched, ended);
+
+  await on.shutdown();
+  await off.shutdown();
+  await noPings.shutdown();
+  await noIdle.shutdown();
+}
