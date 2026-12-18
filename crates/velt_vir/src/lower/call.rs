@@ -8,7 +8,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 use super::arg_moves::PartOp;
 use super::operand::proj;
 use super::stabilize::ArgReach;
-use super::view_unswitch_plain::FLOAT_INDEX;
+use super::view_unswitch::plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
 

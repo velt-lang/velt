@@ -1,0 +1,153 @@
+// requires: unix
+// Files (tests/stress/README.md): tasks on every worker writing, reading back and removing
+// their own files at once, whole (writeFile / readFile), streamed (openWrite / openRead) and
+// through descriptors (openSync / writeSync / readAt / closeSync), so descriptor numbers are
+// reused all the time. Verdict: each file reads back exactly what its task wrote. A read of a
+// descriptor another task closed may fail (EBADF) but never crashes.
+import {
+  closeSync,
+  mkdir,
+  openRead,
+  openSync,
+  openWrite,
+  readAt,
+  readFile,
+  remove,
+  rm,
+  writeFile,
+  writeSync,
+} from "velt/fs";
+import { tmpdir } from "velt/os";
+import { workerCount } from "velt/task";
+import { Rng, check, done, scale, seed } from "./common";
+
+const NAME = "fs";
+
+function text(rng: Rng, id: i64, len: i64): string {
+  let s = `[${id}]`;
+  while (s.length < len) {
+    s += String.fromCharCode((48 + rng.below(75)) as number);
+  }
+  return s;
+}
+
+/** One file whole: write, read back, remove. "" when it read back right. */
+async function whole(path: string, data: string): Promise<string> {
+  await writeFile(path, data);
+  const back = await readFile(path);
+  await remove(path);
+  return back == data ? "" : `${path}: read ${back.length} of ${data.length} chars`;
+}
+
+/** One file streamed in pieces, read back line by line. */
+async function streamed(path: string, lines: string[]): Promise<string> {
+  const w = await openWrite(path);
+  for (const l of lines) {
+    await w.write(l + "\n");
+  }
+  await w.close();
+  const r = await openRead(path);
+  let i = 0;
+  let bad = "";
+  while (true) {
+    const l = await r.readLine();
+    if (l == null) {
+      break;
+    }
+    if (i >= lines.length || l != lines[i]) {
+      bad = `${path}: line ${i} differs`;
+      break;
+    }
+    i++;
+  }
+  r.close();
+  await remove(path);
+  if (bad != "") {
+    return bad;
+  }
+  return i == lines.length ? "" : `${path}: read ${i} of ${lines.length} lines`;
+}
+
+/** One file through a descriptor: written with writeSync, read back with readAt, closed. */
+async function described(path: string, data: string): Promise<string> {
+  const fd = openSync(path, "w+");
+  writeSync(fd, data);
+  const bytes = await readAt(fd, data.length, 0);
+  closeSync(fd);
+  await remove(path);
+  let back = "";
+  for (const b of bytes) {
+    back += String.fromCharCode(b as number);
+  }
+  return back == data ? "" : `${path}: descriptor read ${back.length} of ${data.length} chars`;
+}
+
+/** A descriptor closed while another task may still read it: an error at most. */
+async function closedUnder(path: string): Promise<string> {
+  await writeFile(path, "0123456789");
+  const fd = openSync(path, "r");
+  const reading = readAt(fd, 10, 0);
+  closeSync(fd);
+  try {
+    await reading;
+  } catch (e) {
+    // EBADF, or another file's bytes once the number is reused: both what Node does.
+  }
+  await remove(path);
+  return "";
+}
+
+async function round(rng: Rng, dir: string, n: i64): Promise<void> {
+  const workers = workerCount();
+  const ps: Promise<string>[] = [];
+  for (let i = 0; i < n; i++) {
+    const path = `${dir}/f-${i}`;
+    const kind = rng.below(4);
+    const w = i % workers;
+    if (kind == 0) {
+      const big = rng.chance(10);
+      const len = 1 + rng.below(big ? 300000 : 3000);
+      const data = text(rng, i, len);
+      ps.push(spawn(whole(path, data), { worker: w }));
+    } else if (kind == 1) {
+      const lines: string[] = [];
+      for (let k = rng.below(50); k > 0; k--) {
+        const len = 1 + rng.below(200);
+        lines.push(text(rng, i, len));
+      }
+      ps.push(spawn(streamed(path, lines), { worker: w }));
+    } else if (kind == 2) {
+      const len = 1 + rng.below(4000);
+      const data = text(rng, i, len);
+      ps.push(spawn(described(path, data), { worker: w }));
+    } else {
+      ps.push(spawn(closedUnder(path), { worker: w }));
+    }
+  }
+  for (const p of ps) {
+    const what = await p;
+    check(NAME, what == "", what);
+  }
+}
+
+async function main(): Promise<void> {
+  const rng = new Rng(seed());
+  const k = scale();
+  const dir = `${tmpdir()}/velt-stress-fs-${seed()}-${Date.now()}`;
+  await mkdirAll(dir);
+  for (let r = 0; r < 10 * k; r++) {
+    await round(rng, dir, 64 + rng.below(128));
+  }
+  await rmdirOf(dir);
+  done(NAME);
+}
+
+async function mkdirAll(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true });
+}
+
+async function rmdirOf(dir: string): Promise<void> {
+  await rm(dir, { recursive: true, force: true });
+}
+
+main();

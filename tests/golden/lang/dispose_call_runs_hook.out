@@ -1,0 +1,35 @@
+dispose 0
+close done
+after close 1
+dispose 0
+used after 1
+dispose 0
+other holder 1
+dispose 0
+field 1
+dispose 0
+captured 1
+base dispose 1
+derived dispose
+base dispose 1
+derived dispose
+base dispose 2
+derived count 2
+thrower dispose
+caught boom
+box dispose s
+box kept 1
+pooled back
+pool 1
+dispose 0
+generator 1
+generator res 1
+dispose 0
+close done
+in block 1
+dispose 1
+after block
+main end
+dispose 0
+close done
+async done 1

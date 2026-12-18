@@ -13,12 +13,18 @@
 //! supported yet, and another key is `undefined`, as in Node. Writing `name` or `length` (read-only
 //! in JavaScript) is not supported either. In a program without writes through `any` no function
 //! has properties, and the slots are the ones they were before.
+//!
+//! A property `Object.defineProperty` made (std's `addedDefine`, which writes a descriptor to the
+//! function through `any`) keeps its attributes in the table: a read of an accessor calls its
+//! getter, and a write the attributes refuse returns `ST_FN_READ_ONLY` or a status after it
+//! (any_set.rs), for which the write site throws Node's `TypeError`.
 
 use velt_sema::hir::{Nothing, TyId, TyKind};
 
 use super::any_glue::OBJECT_PROTO;
 use super::any_has_builtin::{FN_OWN_UNKNOWN, FN_PROTO_NAMES};
 use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
+use super::any_set::ST_FN_READ_ONLY;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
@@ -238,9 +244,25 @@ impl FnLower<'_, '_> {
             ty::Any::moved(Operand::Copy(Place::local(v))),
         );
         self.fn_props_touch();
-        self.fn_props_scoped(|lw| {
-            hooks::fn_prop_set(lw, Construct::FnProps, env, k, val).emit(lw);
+        let st = self.fn_props_scoped(|lw| {
+            hooks::fn_prop_set(lw, Construct::FnProps, env, k, val)
+                .emit(lw)
+                .op()
         });
+        // std's status 1-3 is the slot's `ST_FN_READ_ONLY` and the two after it.
+        let st = self.rvalue_temp(Ty::I64, Rvalue::Use(st));
+        let done = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(vir::BinOp::Eq, st.clone(), cint(0, Ty::I64)),
+        );
+        let (ok, refused) = (self.new_block(), self.new_block());
+        self.branch(done, ok, refused);
+        self.switch_to(refused);
+        let off = cint(ST_FN_READ_ONLY - 1, Ty::I64);
+        let s = self.rvalue_temp(Ty::I64, Rvalue::Binary(vir::BinOp::Add, st, off));
+        let s = self.rvalue_temp(Ty::U8, Rvalue::Cast(s, Ty::U8));
+        self.terminate(Terminator::Return(s));
+        self.switch_to(ok);
         self.ret_status(ST_OK);
         // A generic closure's value without an environment: no identity to carry them yet.
         self.switch_to(no);
@@ -283,9 +305,19 @@ impl FnLower<'_, '_> {
         let env = ty::U64::arg(self.fn_props_word(env));
         let k = ty::Str::arg(Operand::Copy(Place::local(key)));
         self.fn_props_touch();
-        self.fn_props_scoped(|lw| {
-            hooks::fn_prop_delete(lw, Construct::FnProps, env, k).emit(lw);
+        let gone = self.fn_props_scoped(|lw| {
+            hooks::fn_prop_delete(lw, Construct::FnProps, env, k)
+                .emit(lw)
+                .op()
         });
+        let gone = self.rvalue_temp(Ty::Bool, Rvalue::Use(gone));
+        let (removed, kept) = (self.new_block(), self.new_block());
+        self.branch(gone, removed, kept);
+        // Not configurable (`Object.defineProperty`'s): the delete answers false, and the
+        // program's delete site throws Node's `TypeError` (velt_sema `proxy.rs`).
+        self.switch_to(kept);
+        self.ret_status(super::any_delete::DEL_FALSE);
+        self.switch_to(removed);
         self.ret_status(done);
         self.switch_to(no);
         self.ret_status(done);

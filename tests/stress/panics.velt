@@ -1,0 +1,55 @@
+// Panics (tests/stress/README.md): catchPanic around tasks on every worker that panic after a
+// yield and tasks that don't, also nested and while other tasks run. Verdict: every panic is
+// caught as a PanicError, every other task gives its value. On Windows, frames a caught panic
+// unwinds have no cleanup pads, so what they owned stays allocated and std says so
+// (`rc stats: std caught a panic`): the runners then skip the leak verdict, as std's test
+// runner does; elsewhere it holds.
+import { catchPanic, PanicError, workerCount } from "velt/task";
+import { Rng, check, done, scale, seed } from "./common";
+
+const NAME = "panics";
+
+/** Panics after a yield when `bad` (an index out of range), else `v`. */
+async function panicky(v: i64, bad: bool): Promise<i64> {
+  const xs: i64[] = [v];
+  await yieldNow();
+  return xs[bad ? 5 : 0]!;
+}
+
+/** catchPanic around `panicky`, nested once when `nest`: "" when the outcome is right. */
+async function caught(v: i64, bad: bool, nest: bool): Promise<string> {
+  try {
+    const got =
+      nest
+        ? await catchPanic(() => catchPanic(() => panicky(v, bad)))
+        : await catchPanic(() => panicky(v, bad));
+    return !bad && got == v ? "" : `catchPanic gave ${got} (bad: ${bad})`;
+  } catch (e) {
+    return bad && e instanceof PanicError ? "" : `catchPanic threw for a good task ${v}`;
+  }
+}
+
+async function round(rng: Rng, n: i64): Promise<void> {
+  const workers = workerCount();
+  const ps: Promise<string>[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    const bad = rng.chance(30);
+    const nest = rng.chance(20);
+    ps.push(spawn(caught(i, bad, nest), { worker: i % workers }));
+  }
+  for (const p of ps) {
+    const what = await p;
+    check(NAME, what == "", what);
+  }
+}
+
+async function main(): Promise<void> {
+  const rng = new Rng(seed());
+  const k = scale();
+  for (let r = 0; r < 20 * k; r++) {
+    await round(rng, 64);
+  }
+  done(NAME);
+}
+
+main();

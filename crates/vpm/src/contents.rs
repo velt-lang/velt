@@ -1,6 +1,8 @@
 //! The contents of a package as distributed: `package.velt`, everything under `src/`, the record
 //! of its C declarations' header check (`c-headers.json`, [`crate::c_headers`]), and for a
-//! package with C libraries built from `sources` those (without `target/` and `.git/`).
+//! package with C libraries it builds (from `sources` or a Rust `crate`) those, without `.git/`
+//! and build output: a `target/` directly under `native/` or beside a `Cargo.toml` (a crate's
+//! `src/target/` is a module, and is shipped), and any `target/` under `src/`.
 //! `packages/vpm/src/files/` lists and hashes the same files when it publishes and fetches.
 
 use std::path::Path;
@@ -28,16 +30,23 @@ pub fn list_files(root: &Path) -> Result<Vec<String>, String> {
         let Some(dir) = dir.filter(|d| root.join(d).is_dir()) else {
             continue;
         };
-        collect(&root.join(dir), dir, &mut files)?;
+        collect(&root.join(dir), dir, dir == C_SOURCES_DIR, &mut files)?;
     }
     files.sort();
     Ok(files)
 }
 
-/// Directories never distributed inside the native sources.
-const SKIPPED_DIRS: &[&str] = &["target", ".git"];
+/// Whether directory `name` in `dir` (`rel` in the package; `native`: under `native/`) is not
+/// distributed: `.git`, and `target` where it is build output.
+fn skipped(dir: &Path, rel: &str, name: &str, native: bool) -> bool {
+    match name {
+        ".git" => true,
+        "target" => !native || rel == C_SOURCES_DIR || dir.join("Cargo.toml").is_file(),
+        _ => false,
+    }
+}
 
-fn collect(dir: &Path, rel: &str, out: &mut Vec<String>) -> Result<(), String> {
+fn collect(dir: &Path, rel: &str, native: bool, out: &mut Vec<String>) -> Result<(), String> {
     let entries =
         std::fs::read_dir(dir).map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
     for entry in entries {
@@ -46,10 +55,10 @@ fn collect(dir: &Path, rel: &str, out: &mut Vec<String>) -> Result<(), String> {
         let path = entry.path();
         let child = format!("{rel}/{name}");
         if path.is_dir() {
-            if SKIPPED_DIRS.contains(&name.as_str()) {
+            if skipped(dir, rel, &name, native) {
                 continue;
             }
-            collect(&path, &child, out)?;
+            collect(&path, &child, native, out)?;
         } else {
             out.push(child);
         }
@@ -134,6 +143,38 @@ mod tests {
             [
                 "native/sub/x.h",
                 "native/x.c",
+                "package.velt",
+                "src/lib.velt"
+            ]
+        );
+    }
+
+    /// A crate's `target/` beside its `Cargo.toml` is build output; its `src/target/` module is
+    /// a source, shipped and hashed.
+    #[test]
+    fn a_crate_s_target_module_is_shipped_and_its_build_output_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path();
+        write(
+            a,
+            "package.velt",
+            "export const pkg: Package = { name: \"a\", version: \"1.0.0\", native: { c: { md: { crate: \"native/md\", unchecked: true } } } };",
+        );
+        write(a, "src/lib.velt", "");
+        write(a, "src/target/x.velt", "");
+        write(a, "native/md/Cargo.toml", "");
+        write(a, "native/md/Cargo.lock", "");
+        write(a, "native/md/src/lib.rs", "");
+        write(a, "native/md/src/target/mod.rs", "");
+        write(a, "native/md/target/release/libmd.a", "");
+        write(a, "native/target/x86_64-unknown-linux-gnu/native.json", "");
+        assert_eq!(
+            list_files(a).unwrap(),
+            [
+                "native/md/Cargo.lock",
+                "native/md/Cargo.toml",
+                "native/md/src/lib.rs",
+                "native/md/src/target/mod.rs",
                 "package.velt",
                 "src/lib.velt"
             ]
