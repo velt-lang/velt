@@ -72,7 +72,8 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
- * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting`, `deciding` or `relay`,
+ * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting`, `deciding`, `relay` or
+ * `origdrop`,
  * `handlePause(window)` holds the calling thread for 50 ms there (`adopt` for 200 ms, computing;
  * `hosting` wakes instead):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
@@ -119,7 +120,10 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  *   exit its report hands on (#4854).
  * - `relay` (17): foreign_loop_win32.velt `takeOne`, the Windows relay's deadline read and its
  *   wait on worker 0's port not begun, held 300 ms (no block made): worker 0 may arm it again
- *   meanwhile with an earlier deadline, which only its kick then brings to it (#4922).
+ *   meanwhile with an earlier deadline, which only its kick then brings to it (#4922);
+ * - `origdrop` (18): sched_share.velt `holderDrop`, the original of a shared promise dropped on
+ *   the task it was handed to, its proxy handed back and `ORIG_GONE` not set yet, while the
+ *   promise's task gives the proxy up (sched_share_drop.velt `origStillOut`, #4153).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs,
@@ -277,6 +281,9 @@ function flippedHeld(g: usize): void {
   }
 }
 
+/** The window `origdrop` (sched_share.velt `holderDrop`). */
+export const ORIG_DROP: u64 = 18;
+
 /** Turns the handle pause on when the environment asks for it (counted runs only). */
 export function handlePauseSetup(): void {
   const v = processEnv("VELT_SCHED_HANDLE_PAUSE");
@@ -314,6 +321,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(DECIDING, "relaxed");
   } else if (v === "relay") {
     HANDLE_PAUSE.store(RELAY, "relaxed");
+  } else if (v === "origdrop") {
+    HANDLE_PAUSE.store(ORIG_DROP, "relaxed");
   }
 }
 
