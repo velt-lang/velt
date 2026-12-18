@@ -1,0 +1,10 @@
+import { serve } from "http-server";
+import { handleDocument } from "../src/server/app";
+
+async function main() {
+  const port = parseInt(process.env.PORT ?? "3000", 10) as i64;
+  const server = await serve({ port }, async (req: Request): Promise<Response> => {
+    return await handleDocument(req);
+  });
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+}
