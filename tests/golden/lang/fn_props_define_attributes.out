@@ -1,0 +1,14 @@
+[ 'rw', 'plain' ]
+write ro threw true
+1
+write rw ok
+20
+redefined same
+21 [ 'rw', 'plain' ]
+100 200 [ 'rw' ]
+write getter threw true
+true false
+t 2
+[ 'tag' ] 1
+1 2
+5 [ 'a' ]

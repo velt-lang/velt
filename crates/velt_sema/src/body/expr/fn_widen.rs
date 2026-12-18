@@ -230,6 +230,15 @@ impl FnCx<'_, '_> {
                 callee: hir::Callee::Def(g, _),
                 ..
             } => Origin::Returned(*g),
+            // A variable shared instead of moved (`names.rs`, in a `try` with a `catch`) is
+            // that variable's value.
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+                ..
+            } if matches!(args.as_slice(), [a] if matches!(a.kind, H::Local(..))) => {
+                self.exact_fn(&args[0])
+            }
             H::Local(l, _) => match (self.cx.checking.last(), self.f.closure_consts.get(l)) {
                 (Some(d), _) if self.outer.is_empty() => Origin::Local(*d, *l),
                 (_, Some(c)) => Origin::Closure(*c),

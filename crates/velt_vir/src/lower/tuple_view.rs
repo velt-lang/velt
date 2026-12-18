@@ -25,7 +25,7 @@
 //! table first (keyed by the original's data pointer and the view type), so two conversions of
 //! one value to `U` are one value (`===`, `Set` keys).
 //!
-//! **Loops.** A view word test is noted for loop versioning (view_unswitch.rs): a loop with such
+//! **Loops.** A view word test is noted for loop versioning (view_unswitch/): a loop with such
 //! tests runs a copy without them while no `TupleView` is alive, which std counts.
 //!
 //! A program without such a conversion has no view types and compiles as before.
@@ -199,7 +199,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The instance of `tupleViewsLive` (view_unswitch.rs).
+    /// The instance of `tupleViewsLive` (view_unswitch/mod.rs).
     pub(super) fn tuple_views_live_fn(&mut self) -> vir::FuncId {
         let d = self.cx.std_hook(VIEWS_LIVE);
         self.cx.func_for_direct(d, vec![], self.mode)

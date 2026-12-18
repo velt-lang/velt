@@ -111,7 +111,7 @@ impl FnLower<'_, '_> {
             }
             PatKind::Or(alts) => self.test_or(alts, place, ty, fail),
             PatKind::InstanceOf(class) => {
-                let ok = self.instance_test(place, ty, *class);
+                let ok = self.any_instance_test(place, ty, *class);
                 self.cond_jump(ok, fail);
             }
             PatKind::None => {

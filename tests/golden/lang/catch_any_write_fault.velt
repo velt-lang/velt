@@ -1,0 +1,36 @@
+// The `TypeError` of a write through `any` that a frozen field or a function's read-only property
+// refuses reaches a `catch` of the writing function, also in a program that holds a function as
+// `any` (where a value converted to `any` is one counted object: the cast shares the variable
+// instead of moving it, #5027), and also a `catch` typed by what its `try` throws.
+class Oops extends Error {}
+const f = (): number => 1;
+const g: any = f;
+const o = Object.freeze({ a: 1 });
+try {
+  (o as any).a = 2;
+  console.log("wrote");
+} catch (e) {
+  console.log("frozen threw", e instanceof TypeError);
+}
+console.log(o.a);
+Object.defineProperty(f, "ro", { value: 1 });
+try {
+  (f as any).ro = 10;
+  console.log("wrote");
+} catch (e) {
+  console.log("read-only threw", e instanceof TypeError);
+}
+function risky(n: number): number {
+  if (n < 0) {
+    throw new Oops("negative");
+  }
+  return n;
+}
+try {
+  risky(1);
+  (f as any).ro = 11;
+  console.log("wrote");
+} catch (e) {
+  console.log("typed threw", e instanceof TypeError, e instanceof Oops);
+}
+console.log((f as any).ro, typeof g);

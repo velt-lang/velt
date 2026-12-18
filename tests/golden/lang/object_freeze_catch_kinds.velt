@@ -1,0 +1,40 @@
+// A frozen write in a try that also reads values of kinds that are awkward to share (a pending
+// Promise awaited, an array iterator, a generator, a Map, a `using` disposable), in a program
+// with frozen marks (#5052): the catch takes the TypeError, the disposable is disposed before the
+// catch runs, and each value goes on after the try where it left off.
+class Res {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose](): void {
+    console.log("dispose", this.name);
+  }
+}
+function* count(n: number): Generator<number> {
+  for (let i = 0; i < n; i++) yield i;
+}
+async function later(x: number): Promise<number> {
+  return x * 2;
+}
+const frozen = Object.freeze({ k: 1 });
+
+async function main(): Promise<void> {
+  const p = later(21);
+  const it = [1, 2, 3][Symbol.iterator]();
+  const g = count(3);
+  const m = new Map<string, number>([["a", 1]]);
+  try {
+    using r = new Res("r");
+    const v = await p;
+    const first = it.next();
+    const gfirst = g.next();
+    const mm = m;
+    console.log(v, first.value, gfirst.value, mm.size, r.name);
+    (frozen as any).k = 2;
+  } catch (e) {
+    console.log("caught", e instanceof TypeError);
+  }
+  console.log(it.next().value, g.next().value, m.get("a"), frozen.k);
+}
+main();

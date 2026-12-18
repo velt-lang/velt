@@ -518,6 +518,7 @@ fn model_json(m: &velt_sema::generated::model::Model) -> Value {
                     "repr": t.repr,
                     "args": t.args,
                     "arms": t.arms,
+                    "armOrder": t.arm_order,
                     "fields": t.fields.iter().map(|f| json!({
                         "name": f.name,
                         "type": f.ty,

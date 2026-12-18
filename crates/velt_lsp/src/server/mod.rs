@@ -330,11 +330,13 @@ impl Server<'_> {
         let (path, version) = (doc.path.clone(), doc.version);
         if manifest::is_manifest(&path) {
             // Data, not a program: the reader's and the registry's diagnostics, no analysis.
-            let diags = manifest::diagnostics(&doc.text, &self.registry, path.parent());
+            let (diags, waiting) = manifest::diagnostics(&doc.text, &self.registry, path.parent());
             self.analyses.remove(uri);
             self.publish(uri.clone(), diags, Some(version));
-            if self.registry.busy() {
-                // Registry data is on its way: look again when it may have arrived.
+            if waiting {
+                // Registry data these diagnostics need is on its way: look again when it may have
+                // arrived. Decided by what the lookups answered, not by whether a fetch is still
+                // running now: one that finished since then has data these diagnostics lack.
                 self.pending
                     .insert(uri.clone(), Instant::now() + REGISTRY_POLL);
             }

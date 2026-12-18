@@ -45,6 +45,14 @@ pub const INSPECT_LAYOUT_STATE: &str = "std/lang/hooks/inspect_layout_container:
 /// classes a dynamic value may hold (#2554).
 pub const ADDED_PROPS_ENTRY: &str = "std/lang/hooks/added_props::Added";
 
+/// The descriptor `Object.defineProperty` of a function value hands to the function's table of
+/// properties (std/lang/hooks/fn_props_define.velt, imported by [`ON_DEMAND_MODULES`]'
+/// `added_props` and `fn_props`). Std passes it through `any` only from `addedDefine` to
+/// `fnPropSet`, which takes it, so no program reads one; and a program with std read up front has
+/// the class whether it defines properties or not: sema leaves it out of a dispatch over the
+/// classes a dynamic value may hold, as [`ADDED_PROPS_ENTRY`].
+pub const FN_PROP_DEFINE: &str = "std/lang/hooks/fn_props_define::FnPropDefine";
+
 /// The std modules of hooks no program needs by default: not loaded with the prelude. Sema demands
 /// each when it finds the hook needed, during the check (#2161 (a1): `velt_sema` `std_load`), so
 /// each follows the rule of `velt_loader::std_index`. `VELT_EAGER_STD=1` loads them all up front,

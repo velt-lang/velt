@@ -1,0 +1,25 @@
+// A `forEach` callback that changes the element it is given and reads a string out of the
+// array the call runs on: the string is a value of its own, so the callback shares the array
+// as it does for a number read (#5049).
+
+function main() {
+  const strs: string[][] = [["a"], ["b"]];
+  strs.forEach((row) => {
+    row.push(strs[0][0]);
+  });
+  console.log(strs);
+  const t: string[][] = [["x"], ["y"]];
+  t.forEach((row) => {
+    const s = t[0][0];
+    row.push(s);
+  });
+  console.log(t);
+  const names: (string | null)[][] = [["p", null], ["q"]];
+  names.forEach((row, i) => {
+    const first = names[0][1];
+    row.push(first ?? `n${i}`, names[i][0]);
+  });
+  console.log(names);
+}
+
+main();
