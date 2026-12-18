@@ -1,0 +1,10 @@
+copy ok
+copy second
+each 0 a TypeError
+each 1 a RangeError
+null
+maybe in a union
+s
+lists ok
+lists in a list
+last inferred
