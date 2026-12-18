@@ -1,6 +1,6 @@
 //! View loops versioned once the counted types are complete (`lower_program`).
 //!
-//! A facts-only pass leaves a function's view loops unversioned (view_unswitch.rs): versioning
+//! A facts-only pass leaves a function's view loops unversioned (view_unswitch/mod.rs): versioning
 //! finds no shares, and it was most of a pass's time in large programs with array views. When
 //! the pass that finds no more counted types is done, its functions are the program's but for
 //! those versions, so each such function is finished then from the state its `finish` kept: its
@@ -65,7 +65,7 @@ impl FnLower<'_, '_> {
         if versions.is_empty() {
             return None;
         }
-        // A loop versioned for a box or a tuple view calls `viewCold` (view_unswitch.rs
+        // A loop versioned for a box or a tuple view calls `viewCold` (view_unswitch/mod.rs
         // `version`): asked for here, it has the id it would have had.
         let tuples = versions.iter().any(|v| !v.tests.tuples.is_empty());
         if tuples || versions.iter().any(|v| !v.boxes.is_empty()) {

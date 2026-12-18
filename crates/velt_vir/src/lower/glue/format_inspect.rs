@@ -40,7 +40,29 @@ impl FnLower<'_, '_> {
         // with custom inspect pieces of its own (`inspectAtomsSave`).
         let saved = hooks::inspect_save(self).map(|save| save.emit(self).op());
         let atoms = hooks::inspect_atoms_save(self).map(|save| save.emit(self).op());
+        // A panic of the method that the program catches restores both on its way out (#3558):
+        // the floor of the pieces' stack would stay raised, and the stack's block never go.
+        let key = self.temp(Ty::Bool);
+        let (s, a) = (saved.clone(), atoms.clone());
+        let restore: crate::lower::cleanup::Awaited = std::rc::Rc::new(move |lw| {
+            if let Some(r) = a
+                .clone()
+                .and_then(|s| hooks::inspect_atoms_restore(lw, ty::U64::arg(s)))
+            {
+                _ = r.emit(lw);
+            }
+            if let Some(r) = s
+                .clone()
+                .and_then(|s| hooks::inspect_restore(lw, ty::U64::arg(s)))
+            {
+                _ = r.emit(lw);
+            }
+        });
+        self.push_scope(crate::lower::ScopeKind::Temps);
+        self.own_run(key, restore.clone(), restore);
         let (res, rty) = self.call_hook(m, obj, ty, None);
+        self.take_run(key);
+        self.pop_scope();
         if let Some(restore) =
             atoms.and_then(|s| hooks::inspect_atoms_restore(self, ty::U64::arg(s)))
         {

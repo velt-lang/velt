@@ -462,6 +462,59 @@ pub(super) fn walk_writes(hir: &hir::Program, f: &mut dyn FnMut(hir::DefId, &hir
     }
 }
 
+/// Every expression of block `b` (not those of the closures it makes, whose bodies are defs of
+/// their own), each before its parts.
+pub(super) fn walk_block_all(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
+    let mut each = |e: &hir::Expr| all(e, f);
+    stmts_of(b, &mut each);
+}
+
+fn all(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
+    f(e);
+    if let E::Block(b) = &e.kind {
+        return walk_block_all(b, f);
+    }
+    super::frame_envs::children(e, &mut |x| all(x, f));
+}
+
+/// The top-level expressions of block `b`'s statements (and of the blocks they hold), in order.
+fn stmts_of(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
+    for s in &b.stmts {
+        match &s.kind {
+            S::Let { init, .. } => init.iter().for_each(&mut *f),
+            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => f(init),
+            S::Return(None) | S::Break(_) | S::Continue(_) => {}
+            S::If { cond, then, els } => {
+                f(cond);
+                stmts_of(then, f);
+                els.iter().for_each(|b| stmts_of(b, f));
+            }
+            S::While {
+                cond, body, step, ..
+            } => {
+                f(cond);
+                stmts_of(body, f);
+                step.iter().for_each(&mut *f);
+            }
+            S::ForOf { iter, body, .. } => {
+                f(iter);
+                stmts_of(body, f);
+            }
+            S::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                stmts_of(body, f);
+                catch.iter().for_each(|(_, b)| stmts_of(b, f));
+                finally.iter().for_each(|b| stmts_of(b, f));
+            }
+            S::Block(b) => stmts_of(b, f),
+        }
+    }
+    b.value.iter().for_each(|e| f(e));
+}
+
 /// [`walk_writes`] over one expression.
 pub(super) fn walk_expr_writes(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
     expr(e, f);

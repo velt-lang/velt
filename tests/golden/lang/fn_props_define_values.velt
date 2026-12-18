@@ -1,0 +1,15 @@
+// Object.defineProperty / defineProperties with `value` on a function value.
+function make(): () => void {
+  let n = 0;
+  return () => {
+    n++;
+  };
+}
+const d = make();
+Object.defineProperty(d, "__one", { value: 1 });
+Object.defineProperties(d, { __two: { value: 2, enumerable: true } });
+console.log((d as unknown as { __one?: number }).__one, (d as unknown as { __two?: number }).__two);
+console.log(Object.keys(d));
+const k: string[] = [];
+for (const x in d) k.push(x);
+console.log(k);

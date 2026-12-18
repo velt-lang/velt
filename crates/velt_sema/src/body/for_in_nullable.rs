@@ -7,7 +7,9 @@
 //! ```
 //!
 //! with `o` held once in a hidden constant first when it is not a path that reads the same value
-//! again (`for (const k in f())`).
+//! again (`for (const k in f())`). An `any` that is not such a path (`for (const k in (f as
+//! any))`) is held the same way, without the test, so that the loop over the constant skips keys
+//! its body deletes (`object_keys::for_in_presence_test`).
 
 use velt_syntax::ast::{self, ExprKind as E};
 
@@ -41,7 +43,14 @@ impl FnCx<'_, '_> {
         let Some(t) = self.trial_type(obj) else {
             return false;
         };
-        if self.cx.ty.nothing_of(t).is_none() || self.cx.ty.core(t).is_none() {
+        let nullable = self.cx.ty.nothing_of(t).is_some() && self.cx.ty.core(t).is_some();
+        // An `any` that is not a path read again (`for (const k in (f as any))`): held once, so
+        // that the loop over the constant tests each key's presence (`for_in_presence_test`) and
+        // skips a key the body deleted, as JavaScript does.
+        let held_any = !nullable
+            && self.cx.dynamic(t) == Some(crate::any::Dynamic::Any)
+            && !super::expr::object_keys::reevaluable(obj);
+        if !nullable && !held_any {
             return false;
         }
         let n = self.f.locals.len();
@@ -82,13 +91,17 @@ impl FnCx<'_, '_> {
                 span,
             };
         }
-        let null = syn.expr(E::Lit(ast::Lit::Null));
-        let test = syn.stmt(ast::StmtKind::If {
-            cond: syn.binary(ast::BinaryOp::NotEq, operand, null),
-            then: syn.block(vec![lp]),
-            els: None,
-        });
-        self.stmt(&test, &mut stmts);
+        if held_any {
+            self.stmt(&lp, &mut stmts);
+        } else {
+            let null = syn.expr(E::Lit(ast::Lit::Null));
+            let test = syn.stmt(ast::StmtKind::If {
+                cond: syn.binary(ast::BinaryOp::NotEq, operand, null),
+                then: syn.block(vec![lp]),
+                els: None,
+            });
+            self.stmt(&test, &mut stmts);
+        }
         self.pop_scope();
         let block = hir::Block {
             stmts,

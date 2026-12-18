@@ -110,7 +110,7 @@ impl FnLower<'_, '_> {
     /// Is `e` read out of a place that keeps its value, so that consuming it copies the value
     /// (a tuple in it becomes a second tuple: boxing/tuples.rs)? A variable it moves out of
     /// gives its value away.
-    fn copies_place(&self, e: &hir::Expr) -> bool {
+    pub(super) fn copies_place(&self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, UseMode::Move) => !self.info[id.0 as usize].droppable,
@@ -163,6 +163,9 @@ impl FnLower<'_, '_> {
         let clean = self.never_clean_added.len();
         let v = if self.never_operand_or_clean(e) {
             unit()
+        } else if let Some(v) = self.never_receiver(e) {
+            // A read through a value of type `never` (never_receiver.rs).
+            v
         } else {
             self.expr_at(e)
         };
@@ -294,10 +297,13 @@ impl FnLower<'_, '_> {
     fn local_expr(&mut self, id: LocalId, mode: UseMode) -> Operand {
         if self.info[id.0 as usize].vir.is_none() {
             // A `never` local (a callback's parameter for the reason of a promise that never
-            // rejects, #3924): no value reaches it, so code reading one is unreachable, also
-            // where sema typed the read as what it is converted to (`e as Error`).
+            // rejects, #3924): no value the types allow reaches it, also where sema typed the
+            // read as what it is converted to (`e as Error`). One from `any` may (`T | null` at
+            // `T = never` holding an object, whose truthiness reads it): it stops, as a read
+            // through one does (never_receiver.rs).
             let ty = self.info[id.0 as usize].ty;
             if matches!(self.cx.kind(ty), velt_sema::hir::TyKind::Never) {
+                self.panic_msg("TypeError: a value of type `never` was read");
                 self.terminate(vir::Terminator::Unreachable);
             }
             return unit();
