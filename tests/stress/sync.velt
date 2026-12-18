@@ -1,0 +1,226 @@
+// Contention (tests/stress/README.md): tasks on every worker sending over channels to
+// receivers on other workers (closed while senders wait), counting under a `Mutex`, reading and
+// writing a `RwLock` value, and adding to `Atomic`s. Every count is checked against what was
+// sent or added. Run it with VELT_THREADS 1 to 8 and VELT_RESCUE 0 and 1 (the runner does).
+import { channel, Channel, ChannelClosed } from "velt/sync";
+import { workerCount } from "velt/task";
+import { Rng, check, done, scale, seed } from "./common";
+
+const NAME = "sync";
+
+class Counts {
+  sent: Atomic<u64> = new Atomic<u64>(0);
+  received: Atomic<u64> = new Atomic<u64>(0);
+  sum: Atomic<u64> = new Atomic<u64>(0);
+  added: Atomic<u64> = new Atomic<u64>(0);
+}
+
+/** A value with a string and an array, so a send moves heap data between workers. */
+class Item {
+  id: i64;
+  label: string;
+  parts: i64[];
+  constructor(id: i64) {
+    this.id = id;
+    this.label = `item-${id}`;
+    this.parts = [id, id + 1, id + 2];
+  }
+}
+
+/** Sends `n` items starting at `from`; stops early if the channel closes. */
+async function produce(ch: Channel<Item>, from: i64, n: i64, c: shared<Counts>): Promise<void> {
+  for (let i = from; i < from + n; i++) {
+    try {
+      await ch.send(new Item(i));
+      c.sent.add(1);
+    } catch (e) {
+      if (e instanceof ChannelClosed) {
+        return;
+      }
+    }
+  }
+}
+
+/** Receives until the channel is closed and drained, checking each item. */
+async function consume(ch: Channel<Item>, c: shared<Counts>): Promise<void> {
+  for await (const it of ch) {
+    check(NAME, it.label == `item-${it.id}` && it.parts[2] == it.id + 2, `a damaged item ${it.id}`);
+    c.received.add(1);
+    c.sum.add(it.id as u64);
+  }
+}
+
+/** Producers and consumers on different workers over one channel of capacity `cap`. */
+async function channelRound(rng: Rng, cap: i64): Promise<void> {
+  const workers = workerCount();
+  const c = shared(new Counts());
+  const ch = channel<Item>(cap);
+  const nProd = 2 + rng.below(6);
+  const nCons = 1 + rng.below(4);
+  const per = 50 + rng.below(200);
+  const cons: Promise<void>[] = [];
+  for (let i = 0; i < nCons; i++) {
+    cons.push(spawn(consume(ch, c), { worker: (i + 1) % workers }));
+  }
+  const prods: Promise<void>[] = [];
+  for (let i = 0; i < nProd; i++) {
+    prods.push(spawn(produce(ch, i * per, per, c), { worker: i % workers }));
+  }
+  for (const p of prods) {
+    await p;
+  }
+  ch.close();
+  for (const p of cons) {
+    await p;
+  }
+  const n = (nProd * per) as u64;
+  check(NAME, c.sent.load() == n, `sent ${c.sent.load()} of ${n}`);
+  check(NAME, c.received.load() == n, `received ${c.received.load()} of ${n}`);
+  const want = ((n * (n - 1)) / 2) as u64;
+  check(NAME, c.sum.load() == want, `received ids sum to ${c.sum.load()}, want ${want}`);
+}
+
+/** A channel closed while senders wait on it: every send either lands or sees the close. */
+async function closeRound(rng: Rng): Promise<void> {
+  const workers = workerCount();
+  const c = shared(new Counts());
+  const ch = channel<Item>(1);
+  const prods: Promise<void>[] = [];
+  for (let i = 0; i < 8; i++) {
+    prods.push(spawn(produce(ch, i * 1000, 1000, c), { worker: i % workers }));
+  }
+  let got = 0;
+  const stopAt = 10 + rng.below(200);
+  while (got < stopAt) {
+    const it = await ch.receive();
+    if (it == null) {
+      break;
+    }
+    got++;
+  }
+  ch.close();
+  for (const p of prods) {
+    await p;
+  }
+  // What was sent and not received stays in the channel's buffer (at most its capacity) or
+  // was refused by the close.
+  let left = 0;
+  while (true) {
+    const it = ch.tryReceive();
+    if (it == null) {
+      break;
+    }
+    left++;
+  }
+  check(
+    NAME,
+    c.sent.load() == (got + left) as u64,
+    `sent ${c.sent.load()}, received ${got} + ${left} left`,
+  );
+}
+
+/** Tasks on every worker adding under one mutex and to one atomic. */
+async function bump(m: shared<Mutex<i64>>, c: shared<Counts>, n: i64): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    m.with((v) => {
+      v += 1;
+      return v;
+    });
+    c.added.add(1, "relaxed");
+    if (i % 16 == 0) {
+      await yieldNow();
+    }
+  }
+}
+
+async function lockRound(rng: Rng): Promise<void> {
+  const workers = workerCount();
+  const m = shared(new Mutex<i64>(0));
+  const c = shared(new Counts());
+  const tasks = 2 + rng.below(14);
+  const per = 100 + rng.below(900);
+  const ps: Promise<void>[] = [];
+  for (let i = 0; i < tasks; i++) {
+    ps.push(spawn(bump(m, c, per), { worker: i % workers }));
+  }
+  for (const p of ps) {
+    await p;
+  }
+  const total = m.with((v) => v);
+  check(NAME, total == tasks * per, `the mutex counted ${total}, want ${tasks * per}`);
+  check(NAME, c.added.load() == (tasks * per) as u64, `the atomic counted ${c.added.load()}`);
+}
+
+/** Readers see a whole value (both halves equal) while writers replace it. */
+class Pair {
+  a: i64 = 0;
+  b: i64 = 0;
+  tag: string = "0";
+}
+
+async function writer(rw: shared<RwLock<Pair>>, n: i64): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    rw.write((p) => {
+      p.a += 1;
+      p.b += 1;
+      p.tag = `${p.a}`;
+      return 0;
+    });
+    if (i % 8 == 0) {
+      await yieldNow();
+    }
+  }
+}
+
+async function reader(rw: shared<RwLock<Pair>>, n: i64): Promise<i64> {
+  let torn = 0;
+  for (let i = 0; i < n; i++) {
+    const ok = rw.read((p) => p.a == p.b && p.tag == `${p.a}`);
+    if (!ok) {
+      torn++;
+    }
+    if (i % 8 == 0) {
+      await yieldNow();
+    }
+  }
+  return torn;
+}
+
+async function rwRound(rng: Rng): Promise<void> {
+  const workers = workerCount();
+  const rw = shared(new RwLock(new Pair()));
+  const nw = 1 + rng.below(4);
+  const per = 100 + rng.below(400);
+  const ws: Promise<void>[] = [];
+  const rs: Promise<i64>[] = [];
+  for (let i = 0; i < nw; i++) {
+    ws.push(spawn(writer(rw, per), { worker: i % workers }));
+  }
+  for (let i = 0; i < 4; i++) {
+    rs.push(spawn(reader(rw, per), { worker: (i + nw) % workers }));
+  }
+  for (const p of ws) {
+    await p;
+  }
+  let torn = 0;
+  for (const p of rs) {
+    torn += await p;
+  }
+  check(NAME, torn == 0, `${torn} reads saw a half-written pair`);
+  const a = rw.read((p) => p.a);
+  check(NAME, a == nw * per, `the pair counted ${a}, want ${nw * per}`);
+}
+
+async function main(): Promise<void> {
+  const rng = new Rng(seed());
+  const k = scale();
+  for (let round = 0; round < 10 * k; round++) {
+    await channelRound(rng, rng.below(3) == 0 ? 0 : 1 + rng.below(16));
+    await closeRound(rng);
+    await lockRound(rng);
+    await rwRound(rng);
+  }
+  done(NAME);
+}
+
+main();

@@ -75,6 +75,7 @@ mod verifier;
 mod vir_ext;
 mod vtable_word;
 mod wasm_promises;
+mod with_pads;
 mod yield_cancel;
 
 use velt_sema::hir;

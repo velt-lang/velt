@@ -1,0 +1,30 @@
+// check: no leaks
+// Array conversions that read a variable: a narrowed `T[] | U[] | undefined` parameter as
+// `readonly (T | U)[]` (its last use moves it into the conversion, which takes it whole), and a
+// `readonly (true | false)[]` as `readonly boolean[]` (a converted copy, the variable kept):
+// every block is freed (#5046).
+
+function g(v: number[] | string[] | undefined): string {
+  if (v === undefined) return "u";
+  const a: readonly (string | number)[] = v;
+  return String(a[0]);
+}
+
+function three(v: number[] | string[] | boolean[] | undefined): string {
+  if (!v) return "none";
+  const a: readonly (string | number | boolean)[] = v;
+  return String(a[a.length - 1]);
+}
+
+function bools(): void {
+  const r: readonly (true | false)[] = [true, false, false];
+  const p: readonly boolean[] = r;
+  console.log(r.length, p.length, p[0]);
+}
+
+for (let i = 0; i < 3; i++) console.log(g(["q" + i]), g([i]), g(undefined));
+console.log(three([1, 2]), three(["x", "y"]), three([true]), three(undefined));
+bools();
+const r: readonly (true | false)[] = [true, false];
+const p: readonly boolean[] = r;
+console.log(p.length);

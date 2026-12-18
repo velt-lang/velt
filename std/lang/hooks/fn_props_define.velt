@@ -1,0 +1,49 @@
+// velt/lang/hooks (internal): a property descriptor on its way to a function's table of
+// properties (fn_props.velt; rt_abi.md "Function properties"). `Object.defineProperty` of a
+// function value (added_props.velt `addedDefine`) writes one of these as the property through
+// `any`; the function's `AnySet` slot hands it to `fnPropSet`, which defines the property with
+// its attributes instead of storing it. Std makes them only there, so no program value is one.
+
+/** `addedDefine`'s `given`: the descriptor has `enumerable`. */
+export const GIVEN_ENUMERABLE: i64 = 1;
+/** `addedDefine`'s `given`: the descriptor has `writable`. */
+export const GIVEN_WRITABLE: i64 = 2;
+/** `addedDefine`'s `given`: the descriptor has `configurable`. */
+export const GIVEN_CONFIGURABLE: i64 = 4;
+/** `addedDefine`'s `given`: the descriptor has `value`. */
+export const GIVEN_VALUE: i64 = 8;
+/** `addedDefine`'s `given`: the descriptor has `get`. */
+export const GIVEN_GET: i64 = 16;
+
+/** A descriptor: the attributes it names (`given`), their values, and the value or getter. */
+export class FnPropDefine {
+  value: any;
+  getter: any;
+  enumerable: bool;
+  writable: bool;
+  configurable: bool;
+  given: i64;
+  /** What the definition answered (`fnPropSet`'s status: 0, or 3 refused). */
+  status: i64 = 0;
+
+  constructor(
+    value: any,
+    getter: any,
+    enumerable: bool,
+    writable: bool,
+    configurable: bool,
+    given: i64,
+  ) {
+    this.value = value;
+    this.getter = getter;
+    this.enumerable = enumerable;
+    this.writable = writable;
+    this.configurable = configurable;
+    this.given = given;
+  }
+
+  /** Whether it names attribute `bit` (`GIVEN_*`). */
+  has(bit: i64): bool {
+    return (this.given & bit) !== 0;
+  }
+}

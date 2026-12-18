@@ -70,6 +70,30 @@ describe("a package's files", () => {
     expect(listFiles(a)).toEqual(["native/sub/x.h", "native/x.c", "package.velt", "src/lib.velt"]);
   });
 
+  it("ship a crate's src/target/ module, not its build output", () => {
+    const a = tempDir();
+    put(
+      a,
+      "package.velt",
+      `export const pkg: Package = { name: "a", version: "1.0.0", native: { c: { md: { crate: "native/md", unchecked: true } } } };`,
+    );
+    put(a, "src/lib.velt", "");
+    put(a, "src/target/x.velt", "");
+    for (const f of ["Cargo.toml", "Cargo.lock", "src/lib.rs", "src/target/mod.rs"]) {
+      put(a, `native/md/${f}`, "");
+    }
+    put(a, "native/md/target/release/libmd.a", "");
+    put(a, "native/target/t/native.json", "");
+    expect(listFiles(a)).toEqual([
+      "native/md/Cargo.lock",
+      "native/md/Cargo.toml",
+      "native/md/src/lib.rs",
+      "native/md/src/target/mod.rs",
+      "package.velt",
+      "src/lib.velt",
+    ]);
+  });
+
   it("can't be listed without a manifest, and an old one says what to do", () => {
     const a = tempDir();
     expect(thrown(() => listFiles(a))).toBe(`\`${a}\` has no package.velt`);

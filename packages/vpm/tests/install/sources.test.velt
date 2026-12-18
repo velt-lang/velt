@@ -118,6 +118,38 @@ describe("a package from a repository", () => {
     );
   });
 
+  it(
+    "has its Rust crate built only when asked: building it runs the crate's build scripts",
+    async () => {
+      removeEnv("VELT_NATIVE_FROM_SOURCE");
+      const up = new Upstream();
+      const w = beside(up);
+      put(
+        up.dir,
+        "sib/package.velt",
+        manifest(
+          "sib",
+          "0.1.0",
+          `native: { c: { sib: { crate: "native/sib", unchecked: true } } }`,
+        ),
+      );
+      put(up.dir, "sib/src/lib.velt", "\n");
+      put(up.dir, "sib/native/sib/Cargo.toml", "[package]\nname = \"sib\"\nversion = \"0.1.0\"\n");
+      put(up.dir, "sib/native/sib/Cargo.lock", "version = 4\n");
+      put(up.dir, "sib/native/sib/src/lib.rs", "\n");
+      write(up.dir, "lib/package.velt", manifestOf("lib", `sib: { path: "../sib" }`));
+      write(up.dir, "lib/src/lib.velt", "\n");
+      up.commit("crate");
+      w.depends(
+        `lib: { git: "${up.url}", path: "lib" }`,
+        `allowNative: [{ name: "sib", git: "${up.url}.git" }]`,
+      );
+      expect(await w.error({ ...PLAIN, target: LINUX })).toContain(
+        "(a git dependency) has a Rust crate, which it builds here with cargo (running the crate's build scripts): set VELT_NATIVE_FROM_SOURCE=1 to allow it",
+      );
+    },
+  );
+
   it("without a manifest gives its dependents its npm packages", async () => {
     const up = new Upstream();
     const w = beside(up);
