@@ -24,10 +24,13 @@
 //! **What a decided check is**: `c = lt x, n` (or `gt n, x`) in the loop with `x` such an index,
 //! assigned in the loop (one the loop does not assign makes a comparison of one value throughout),
 //! and `n` a `u64` local the loop does not assign whose address is not taken: it has one value
-//! through the whole loop, the one the test in front read.
+//! through the whole loop, the one the test in front read. And it is an element's check: its
+//! false edge goes to the out-of-bounds panic, or to a write's test for an append at the length
+//! before it ([`element_check`]); a comparison the program makes (a digit with the radix) would
+//! rarely pass the test in front, and its copy would be dead code.
 
 use velt_vir::vir::{
-    BinOp, BlockId, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Ty,
+    BinOp, BlockId, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
 };
 
 use super::rewrite::{bin, copied_body, copy_block, enter, Chain};
@@ -75,7 +78,7 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
             // An index the loop does not assign makes the comparison one value through the loop
             // (`m > 32` of a length `m`): no element's check, and the backend takes it out itself.
             let varies = matches!(x, Operand::Copy(p) if defs.contains_key(&p.local.0));
-            if !varies || !invariant(cx, &defs, n) {
+            if !varies || !invariant(cx, &defs, n) || !element_check(func, b, s, c.local) {
                 continue;
             }
             let Some(max) = largest(cx, x, 0) else {
@@ -94,6 +97,51 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
         limits,
         decided,
     })
+}
+
+/// Whether the comparison into `c` at `(b, s)` is an element's check: the block's last
+/// statement, branched on, its false edge going to the out-of-bounds panic, directly or through
+/// the test a write makes for an append at the length (`eq x, n`). Other comparisons of a small
+/// value with an invariant one (a digit with the radix in `parseInt`) test what the program
+/// computes: the test in front would rarely pass, and the copy would be dead code.
+fn element_check(func: &Function, b: usize, s: usize, c: Local) -> bool {
+    let block = &func.blocks[b];
+    let Terminator::Branch {
+        cond: Operand::Copy(p),
+        els,
+        ..
+    } = &block.term
+    else {
+        return false;
+    };
+    if s + 1 != block.stmts.len() || p.local != c || !p.proj.is_empty() {
+        return false;
+    }
+    let els = els.0 as usize;
+    if panics(func, els) {
+        return true;
+    }
+    // A write's test for an append at the length: `branch (eq x, n), append, panic`.
+    let next = &func.blocks[els];
+    matches!(
+        (next.stmts.as_slice(), &next.term),
+        ([Stmt::Assign(_, Rvalue::Binary(BinOp::Eq, ..))], Terminator::Branch { els, .. })
+            if panics(func, els.0 as usize)
+    )
+}
+
+/// Whether every path from block `b` ends in `unreachable` after a few straight-line blocks: a
+/// panic (`_Goob_u64` and the call's `unreachable` successor).
+fn panics(func: &Function, mut b: usize) -> bool {
+    for _ in 0..4 {
+        match &func.blocks[b].term {
+            Terminator::Unreachable => return true,
+            Terminator::Goto(t) => b = t.0 as usize,
+            Terminator::Call { next, .. } => b = next.0 as usize,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The largest value `op` can hold (module doc, "What an index is bounded by"), if at most

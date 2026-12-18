@@ -38,10 +38,14 @@ enum Twist {
     AssignLength,
     /// The length's address is taken in front of the loop.
     AddressedLength,
+    /// Where the comparison fails the function returns, as a loop exit does (`digit < radix` in
+    /// `parseInt`), rather than panic: no element's check.
+    Returns,
 }
 
 /// `f(len, n, seed, _, _, _)`: `for (i = 0; i < n; i++) { x = index(i + seed); if (!(x < len))
-/// fail; count++ }`; returns `count * 64`, or `count * 64 + 1 + x` where the check fails.
+/// panic; count++ }`; returns `count * 64` (with [`Twist::Returns`], `count * 64 + 1 + x` where
+/// the check fails).
 fn lookup_loop(index: Index, twist: Twist) -> Program {
     let mut pb = ProgramBuilder::new();
     let mut fb = FuncBuilder::new("f", &[Ty::U64; 6], Ty::U64, Linkage::Export);
@@ -143,7 +147,14 @@ fn lookup_loop(index: Index, twist: Twist) -> Program {
     );
     fb.assign(fail, r, bin(BinOp::Add, copy_local(r), copy_local(x)));
     fb.assign(fail, r, bin(BinOp::Add, copy_local(r), int(1, Ty::U64)));
-    fb.ret(fail, copy_local(r));
+    if twist == Twist::Returns {
+        fb.ret(fail, copy_local(r));
+    } else {
+        // A panic, as lowering ends an out-of-bounds path.
+        let dead = fb.block();
+        fb.goto(fail, dead);
+        fb.term(dead, Terminator::Unreachable);
+    }
     pb.add(fb.finish());
     pb.finish()
 }
@@ -206,8 +217,9 @@ fn a_check_whose_index_or_length_may_change_is_kept() {
     for index in [Index::I8, Index::AlsoWide, Index::Param, Index::Outside] {
         assert!(!decides(&lookup_loop(index, Twist::None)), "{index:?}");
     }
-    // A length the loop assigns, or one whose address is taken, is not known to stay.
-    for twist in [Twist::AssignLength, Twist::AddressedLength] {
+    // A length the loop assigns, or one whose address is taken, is not known to stay; and a
+    // comparison whose failure returns is no element's check.
+    for twist in [Twist::AssignLength, Twist::AddressedLength, Twist::Returns] {
         assert!(!decides(&lookup_loop(Index::U8, twist)), "{twist:?}");
     }
 }
