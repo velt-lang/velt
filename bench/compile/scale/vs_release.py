@@ -7,11 +7,11 @@ check`, a debug build and a release build of hello world and of the yardstick's 
                   [--release-sizes 10000] [--jobs N] [--children] --out DIR [--md FILE]
 
 Each compiler runs from a prefix under --out laid out as its release installs it
-(`prefix/bin/velt`, the runtime libraries found beside VELT in `prefix/lib`, std in
-`prefix/std`), with the caches its release ships: for a compiler that has them (`velt cache
-generator-host`, `velt cache hooks`, `velt cache std-snapshot`, as scripts/package.sh makes
-them), the generator host always and the prebuilt hooks and std's parsed files in the warm
-setup; 0.6.0 ships none of them. Setups:
+(`prefix/bin/velt`; in `prefix/lib` the runtime libraries found beside VELT, or in `../lib` for
+an installed VELT; std in `prefix/std`), with the caches its release ships: for a compiler that
+has them (`velt cache generator-host`, `velt cache hooks`, `velt cache std-snapshot`, as
+scripts/package.sh makes them), the generator host always and the prebuilt hooks and std's
+parsed files in the warm setup; 0.6.0 ships none of them. Setups:
 - cold: a fresh VELT_HOME, VELT_BUILD_CACHE=off (yardstick.py's setup);
 - warm: the build cache on, every measured run after a first, unmeasured run of the same
   command in the same VELT_HOME (a user's second run).
@@ -61,10 +61,14 @@ def prefix_of(velt, std, out, name, warm, caches):
         os.makedirs(os.path.join(prefix, d))
     exe = os.path.join(prefix, "bin", "velt")
     shutil.copy2(velt, exe)
+    # Beside VELT (a target directory), else in `../lib` (an installed release).
+    here = os.path.dirname(os.path.abspath(velt))
     for lib in RUNTIME_LIBS:
-        src = os.path.join(os.path.dirname(velt), lib)
-        if os.path.exists(src):
-            shutil.copy2(src, os.path.join(prefix, "lib", lib))
+        for d in (here, os.path.join(os.path.dirname(here), "lib")):
+            src = os.path.join(d, lib)
+            if os.path.exists(src):
+                shutil.copy2(src, os.path.join(prefix, "lib", lib))
+                break
     pstd = os.path.join(prefix, "std")
     shutil.copytree(std, pstd, ignore=shutil.ignore_patterns("*.test.velt"))
     for what, lib, warm_only in CACHES:
