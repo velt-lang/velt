@@ -360,12 +360,22 @@ pub(crate) fn walk_base(cx: &Ctx) -> Option<u32> {
 /// Runs `f`, a pass that also decides something of std's own code (the closures it marks), and
 /// reports what the program's code does: in a check of both units in one context, over all of std
 /// first with its reports dropped (std's own, as the app's stage of `VELT_UNITS=2` has them from
-/// std's stage), then over the std code the program has ([`program_walk`], #5128).
-pub(crate) fn std_then_program(cx: &mut Ctx, f: fn(&mut Ctx)) {
+/// std's stage), then over the std code the program has ([`program_walk`], #5128). What the
+/// first pass's reporting changes besides the reports (what it took to report and noted as
+/// reported) is kept by `save` before it and put back by `restore` after it, so the program's
+/// pass reports as if it were the only one.
+pub(crate) fn std_then_program<S>(
+    cx: &mut Ctx,
+    f: fn(&mut Ctx),
+    save: fn(&mut Ctx) -> S,
+    restore: fn(&mut Ctx, S),
+) {
     if cx.units && cx.units_stage == crate::units::Stage::Both && cx.both_std_end > 0 {
         let reported = cx.diags.len();
+        let kept = save(cx);
         f(cx);
         cx.diags.truncate(reported);
+        restore(cx, kept);
     }
     program_walk(cx, f);
 }
