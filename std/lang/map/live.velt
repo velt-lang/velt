@@ -1,7 +1,15 @@
 // velt/lang/map (internal): the prelude `Map`'s live entries (std/prelude/map.velt): which entries
 // are live when a value may be null, its keys, values and entries in order, and deep equality.
 
-import { arrayWithCapacity, hash, holdsNull, nullAs, share } from "velt/lang/intrinsics";
+import {
+  arrayWithCapacity,
+  hash,
+  holdsNull,
+  nullAs,
+  share,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import { MAP_LIVE_AT, MAP_LIVE_POSITIONS } from "velt/lang/hooks/keys";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { bitAt, pushEntry, pushNullEntry, pushShared } from "velt/lang/map/slots";
@@ -316,4 +324,21 @@ export function valuesEqual<T>(a: T | null, b: T | null, deep: bool): bool {
     return entriesEqual<T>(a, b, deep);
   }
   return a == null && b == null;
+}
+
+/**
+ * `[MAP_NEWEST_KEY_DIGIT]` of `m` (std/prelude/map.velt): whether the newest entry's key starts
+ * with a digit, on its first byte (#2816).
+ */
+export function mapNewestKeyDigit<K, V>(m: Map<K, V>): bool {
+  const n = m.entryKeys.length;
+  if (n == 0) {
+    return false;
+  }
+  const key = `${m.entryKeys[n - 1]}`;
+  if (strByteLen(key) == 0) {
+    return false;
+  }
+  const c = strByteAt(key, 0);
+  return c >= 48 && c <= 57;
 }

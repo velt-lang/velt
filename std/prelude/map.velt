@@ -1,16 +1,7 @@
 // Prelude: `Map<K, V>`, an insertion-ordered hash map with JS `Map` semantics.
 // The layout, ownership and live iteration are described in std/lang/map/layout.velt.
 
-import {
-  hash,
-  holdsNull,
-  inline,
-  keyEq,
-  nullAs,
-  share,
-  strByteAt,
-  strByteLen,
-} from "velt/lang/intrinsics";
+import { hash, holdsNull, inline, keyEq, nullAs, share } from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
   MAP_AT,
@@ -40,6 +31,7 @@ import {
   mapEntries,
   mapKeys,
   mapLiveNull,
+  mapNewestKeyDigit,
   mapLivePositions,
   mapValues,
 } from "velt/lang/map/live";
@@ -293,17 +285,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * index): `${key}` reads a string or a string enum member's value.
    */
   [MAP_NEWEST_KEY_DIGIT](): bool {
-    const n = this.entryKeys.length;
-    if (n == 0) {
-      return false;
-    }
-    // On its first byte: a digit is one (#2816).
-    const key = `${this.entryKeys[n - 1]}`;
-    if (strByteLen(key) == 0) {
-      return false;
-    }
-    const c = strByteAt(key, 0);
-    return c >= 48 && c <= 57;
+    return mapNewestKeyDigit(this);
   }
 
   /** The positions of the live entries in `entryKeys` / `entryValues` (a record's glue). */
