@@ -8,7 +8,8 @@ use crate::hir::{self, Intrinsic as I};
 /// The intrinsics whose call starts a transfer: `spawn` (its arguments, captures and result),
 /// sema's `Transfer` of a stored value, `slotPut` / `slotTransfer` (a channel's message),
 /// `shared(x)`, and a lock's callback (`Mutex.with` and `RwLock.write`, `RwLock.read`, a shared
-/// read), whose result leaves the lock transferred.
+/// read), whose result leaves the lock transferred; and an explicit `clone()`, which copies a value
+/// that may hold a cycle as a transfer does (velt_vir `may_cycle`, #508).
 pub const INTRINSICS: &[I] = &[
     I::Spawn,
     I::SpawnHandled,
@@ -19,6 +20,7 @@ pub const INTRINSICS: &[I] = &[
     I::SharedRead,
     I::LockRead,
     I::MutexWith,
+    I::Clone,
 ];
 
 /// Does a call of intrinsic `i` start a transfer ([`INTRINSICS`])?

@@ -1,0 +1,24 @@
+threw true
+1
+threw true
+threw true
+1 1
+threw true
+deleted c
+1 undefined false
+key a
+a
+okey x
+okey y
+okey z
+a,c a,c
+a,b a,b false
+a,c,b
+x,z x,z {"x":1,"z":3} false
+threw true
+threw keyed true
+1 true {"x":1} x
+2 true true false undefined
+threw in a function true
+threw class true
+1 true {"x":1}

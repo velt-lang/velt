@@ -1,0 +1,151 @@
+// check: no leaks
+// A type assertion converts nothing, so `(p[0] as A)` of a union element is the object the
+// element holds: a write through it (`=`, `+=`, `++`), a call that writes its parameter, and
+// a cast returned from a function (also as `K | null`, `K | null | undefined`, from a union
+// that may be neither or both) reach that one object, not a copy of its fields (#5039).
+// Elements, parameters, fields and arrays of three member types. Without a cast too: an
+// object passed as a union and returned is the object.
+// Each case has an object type of its own (with its own field names, as object types with the
+// same fields are one type): a type shared anywhere is one object everywhere, which would hide
+// the other cases.
+
+type A = { a: number };
+type B = { b: string };
+type E = { e: number };
+type C = { c: number };
+type D = { d: string };
+interface K {
+  k: "a";
+  n: number;
+}
+interface N {
+  tag: "n";
+  m: number;
+}
+
+function bump(o: A): void {
+  o.a += 10;
+}
+
+function elements(): void {
+  const p: ({ a: number } | string)[] = [{ a: 1 }, "x"];
+  (p[0] as { a: number }).a = 8;
+  console.log((p[0] as { a: number }).a);
+  bump(p[0] as { a: number });
+  console.log((p[0] as { a: number }).a);
+  (p[0] as A).a += 5;
+  (p[0] as A).a++;
+  ((p[0] as A)).a--;
+  console.log((p[0] as A).a);
+  let i = 0;
+  (p[i] as A).a *= 2;
+  console.log((p[0] as A).a);
+}
+
+function three(): void {
+  const q: (A | B | string)[] = ["s", { b: "x" }, { a: 2 }];
+  (q[2] as A).a = 20;
+  (q[1] as B).b = "y";
+  console.log((q[2] as A).a, (q[1] as B).b);
+}
+
+function param(u: A | string): void {
+  (u as A).a = 30;
+  bump(u as A);
+  console.log((u as A).a);
+}
+
+function fields(): void {
+  const holder: { v: A | string } = { v: { a: 4 } };
+  (holder.v as A).a = 40;
+  bump(holder.v as A);
+  console.log((holder.v as A).a);
+  const u: A | string = { a: 3 };
+  param(u);
+  console.log((u as A).a);
+}
+
+function asK(u: K | string): K {
+  return u as K;
+}
+function asKOrNull(u: K | string | null): K | null {
+  return u as K | null;
+}
+function asKOrNothing(u: K | string | null): K | null | undefined {
+  return u as K | null | undefined;
+}
+
+function returned(): void {
+  const ks: (K | string)[] = [{ k: "a", n: 1 }];
+  asK(ks[0]).n++;
+  const kn: (K | string | null)[] = [{ k: "a", n: 1 }, null];
+  const r = asKOrNull(kn[0]);
+  if (r) r.n++;
+  const r2 = asKOrNothing(kn[0]);
+  if (r2) r2.n++;
+  console.log((ks[0] as K).n, (kn[0] as K).n, asKOrNull(kn[1]), asKOrNothing(kn[1]));
+}
+
+// Into a type that may be both `null` and `undefined`: from a union that may be neither, and
+// from one that may be both (each nothing stays itself).
+function asKMaybe(u: K | string): K | null | undefined {
+  return u as K | null | undefined;
+}
+function asCD(u: C | D | string): C | D | null | undefined {
+  return u as C | D | null | undefined;
+}
+function asText(x: number | string | null | undefined): string | null | undefined {
+  return x as string | null | undefined;
+}
+
+function nothings(): void {
+  const ks: (K | string)[] = [{ k: "a", n: 5 }];
+  const r = asKMaybe(ks[0]);
+  if (r) r.n++;
+  console.log((ks[0] as K).n, asText("s"), asText(null), asText(undefined));
+  const cs: (C | D | string)[] = [{ c: 1 }];
+  const cd = asCD(cs[0]);
+  if (cd && "c" in cd) cd.c++;
+  console.log((cs[0] as C).c, asCD({ d: "x" }));
+}
+
+function through(u: N | string): N | string {
+  return u;
+}
+
+function noCast(): void {
+  const k: N = { tag: "n", m: 1 };
+  const r = through(k);
+  if (typeof r !== "string") r.m++;
+  const q = through(k);
+  if (typeof q !== "string") q.m += 10;
+  console.log(k.m);
+}
+
+// Only here: a call that writes the asserted element, with no other case's object type
+// to share it.
+function bumpE(o: E): void {
+  o.e += 10;
+}
+
+function passed(): void {
+  const p: (E | string)[] = [{ e: 1 }, "x"];
+  (p[0] as E).e = 8;
+  bumpE(p[0] as E);
+  console.log((p[0] as E).e);
+}
+
+async function later(p: (A | string)[]): Promise<number> {
+  (p[0] as A).a = 70;
+  bump(p[0] as A);
+  return (p[0] as A).a;
+}
+
+elements();
+three();
+fields();
+returned();
+nothings();
+noCast();
+passed();
+later([{ a: 0 }]).then((n) => console.log("async", n));

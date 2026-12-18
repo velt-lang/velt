@@ -34,6 +34,19 @@ slow-timeout = { period = "60s", terminate-after = 20 }
 [profile.queue.junit]
 path = "junit.xml"
 
+# The nightly's whole gate (`VELT_NEXTEST_PROFILE=nightly`, nightly.yml's `gate-with-services`):
+# the `ci` profile, with longer bounds for the tests its settings make slowest (overrides below).
+# There one runner runs half of every test, with every golden described for the debugger
+# (VELT_DEBUG_VARS=all), and the wasm32-wasip1 golden shards took 19 to 25 minutes (2026-12-15
+# and 16): past the 20 the `ci` profile allows, every night since 12-07.
+[profile.nightly]
+fail-fast = false
+failure-output = "immediate-final"
+slow-timeout = { period = "60s", terminate-after = 20 }
+
+[profile.nightly.junit]
+path = "junit.xml"
+
 [test-groups]
 # Tests that build and run many programs on a worker pool of their own, or wait on timeouts
 # (`velt dev` reloads, the debug adapter): two at a time, so they don't starve each other.
@@ -75,4 +88,14 @@ test(/^prefixes_never_panic_/) \
 | test(=examples_compile_and_run) | test(=random_programs_match_interpreter) | binary(reload) \
 | test(/^std_modules_pass_their_tests_shard_/) | (binary(packages) & test(=debug::sqlite))\
 """
+priority = 100
+
+# The nightly's slowest tests (`[profile.nightly]`): 45 minutes each, and the debugger's run over
+# every golden starts with the slowest instead of last.
+[[profile.nightly.overrides]]
+filter = "(binary(wasm_goldens) & test(/^goldens_under_wasmtime_shard_/)) | (binary(debug_vars) & test(=every_golden_compiles_with_variables))"
+slow-timeout = { period = "60s", terminate-after = 45 }
+
+[[profile.nightly.overrides]]
+filter = "binary(debug_vars) & test(=every_golden_compiles_with_variables)"
 priority = 100

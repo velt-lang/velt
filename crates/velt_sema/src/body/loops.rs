@@ -488,8 +488,10 @@ impl FnCx<'_, '_> {
     /// is bound owned, so the body may move it (`out.push(x)`).
     fn consumes(&mut self, iter: &hir::Expr, elem: TyId) -> bool {
         // A variable moved into the loop (`for await` over an array of promises) is consumed too.
-        let owned =
-            !super::places::is_place(iter) || matches!(iter.kind, H::Local(_, hir::UseMode::Move));
+        // An array read out of a `shared` is no temporary: it is iterated in place, frozen, and its
+        // elements bound by reference (velt_vir frozen.rs), where consuming it deep-copied it.
+        let temp = !super::places::is_place(iter) && !super::places::frozen_root(iter);
+        let owned = temp || matches!(iter.kind, H::Local(_, hir::UseMode::Move));
         owned && !self.cx.ty.is_bottom(elem) && !self.cx.is_copy(elem)
     }
 
