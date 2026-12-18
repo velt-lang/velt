@@ -1,7 +1,16 @@
 // Prelude: `Map<K, V>`, an insertion-ordered hash map with JS `Map` semantics.
 // The layout, ownership and live iteration are described in std/lang/map/layout.velt.
 
-import { hash, holdsNull, keyEq, nullAs, share, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import {
+  hash,
+  holdsNull,
+  inline,
+  keyEq,
+  nullAs,
+  share,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
   MAP_AT,
@@ -124,6 +133,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * The value stored for `key`, or `undefined` when it has none. Like JS it is the stored value
    * itself: an object is shared (another reference to it), a number or string is copied.
    */
+  @inline("always")
   get(key: K): V | undefined {
     const e = this.lookup(key, this.hashOf(key));
     if (e < 0) {
@@ -136,6 +146,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * The value stored for `key`, which is present (a literal-key `Record` reads its keys with it);
    * unlike `get(key)!` it reads a live entry holding null as that null.
    */
+  @inline("always")
   [MAP_AT](key: K): V {
     const e = this.lookup(key, this.hashOf(key));
     if (e < 0) {
@@ -145,6 +156,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   }
 
   /** Whether the map has an entry for `key`, matched as `get` matches it. */
+  @inline("always")
   has(key: K): bool {
     return this.lookup(key, this.hashOf(key)) >= 0;
   }
