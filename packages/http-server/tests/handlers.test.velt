@@ -106,7 +106,10 @@ describe("a handler that panics", () => {
       res.send(`raw ${req.path()}`);
     });
     // Not async: it panics before it makes the promise it returns.
-    const sync = await serveHttp({ port: 0 }, (req: HttpRequest, res: HttpResponse): Promise<void> => {
+    const sync = await serveHttp({ port: 0 }, (
+      req: HttpRequest,
+      res: HttpResponse,
+    ): Promise<void> => {
       if (req.path() == "/panic") {
         panic("before the handler's promise (expected in this test)");
       }
