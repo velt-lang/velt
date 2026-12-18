@@ -715,10 +715,13 @@ fn dispose_is_a_drop_hook() {
         Some(def_id(&p, "Conn.[Symbol.dispose]")),
         "inherited"
     );
-    // An explicit call drops the value there: it is moved, so a later use is an error.
+    // An explicit call runs the hook there, as JavaScript calls the method, and the object
+    // stays usable (#4920); its class is one the program disposes of explicitly.
     ok_src("class H { fd: i64 = 1; [Symbol.dispose]() {} } function main() { let h = new H(); h[Symbol.dispose](); }");
-    let r = err_src("class H { fd: i64 = 1; [Symbol.dispose]() {} } function main() { const h = new H(); h[Symbol.dispose](); console.log(h.fd); }");
-    assert!(r.contains("use of moved value `h`"), "{r}");
+    let p = ok_src("class H { fd: i64 = 1; [Symbol.dispose]() {} } function main() { const h = new H(); h[Symbol.dispose](); console.log(h.fd); }");
+    assert!(p.disposed_explicitly.contains(&def_id(&p, "H")));
+    // In a generator too.
+    ok_src("class H { fd: i64 = 1; [Symbol.dispose]() {} } function* g(): Generator<i64> { const h = new H(); h[Symbol.dispose](); yield h.fd; } function main() {}");
     // A method merely named `dispose` is an ordinary method, not a drop hook.
     let p = ok_src("class D { dispose() {} } function main() { const d = new D(); d.dispose(); }");
     assert_eq!(adt(&p, "D").dispose, None);

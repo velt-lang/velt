@@ -1,0 +1,8 @@
+// `as number[]` on a read-only array that is a tuple (#4885): the cast is allowed, reads work,
+// and a `push`, which would lengthen the tuple, is an error when it runs. Node pushes.
+const t: [number, number] = [1, 2];
+const r: readonly number[] = t;
+const m = r as number[];
+console.log(m.length, m[1]);
+m.push(3);
+console.log(t.length);

@@ -25,7 +25,7 @@
 //! table first (keyed by the original's data pointer and the view type), so two conversions of
 //! one value to `U` are one value (`===`, `Set` keys).
 //!
-//! **Loops.** A view word test is noted for loop versioning (view_unswitch.rs): a loop with such
+//! **Loops.** A view word test is noted for loop versioning (view_unswitch/): a loop with such
 //! tests runs a copy without them while no `TupleView` is alive, which std counts.
 //!
 //! A program without such a conversion has no view types and compiles as before.
@@ -68,6 +68,18 @@ impl Cx<'_> {
         if self.counts_tuple_view(t) {
             for e in self.nested_tuples(t) {
                 self.facts.tuple_view_sources.insert(e);
+            }
+        }
+    }
+
+    /// Record the tuple type `t` of a value converted to an array type through `any` (an array
+    /// view's original, array_view.rs), boxed with its elements of tuple types, so that the
+    /// `any` the view holds is the tuple itself and a later write to the tuple shows through
+    /// the view. Alone it makes no tuple view types.
+    pub(super) fn note_array_view_source(&mut self, t: TyId) {
+        if self.counts_tuple_view(t) {
+            for e in self.nested_tuples(t) {
+                self.note_identity_borrow(e);
             }
         }
     }
@@ -188,6 +200,15 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
+    /// In `AnyTo(ty, a)`: notes the tuple `a` was made from when `ty` is an array type (sema's
+    /// `tuple_to_array.rs`: `[string, number]` as `readonly (string | number)[]`).
+    pub(super) fn note_array_view_of_tuple(&mut self, a: &hir::Expr, ty: TyId) {
+        if let (TyKind::Array(_), hir::ExprKind::ToDyn { expr, .. }) = (self.cx.kind(ty), &a.kind) {
+            let src = self.sub(expr.ty);
+            self.cx.note_array_view_source(src);
+        }
+    }
+
     /// `target_barrier` of an assignment whose target is field `index` of the tuple at `bp` (of
     /// type `bty`): a tuple view writes back only that element, since the others in its mirror
     /// may be stale (written since through the original or through another view).
@@ -199,7 +220,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The instance of `tupleViewsLive` (view_unswitch.rs).
+    /// The instance of `tupleViewsLive` (view_unswitch/mod.rs).
     pub(super) fn tuple_views_live_fn(&mut self) -> vir::FuncId {
         let d = self.cx.std_hook(VIEWS_LIVE);
         self.cx.func_for_direct(d, vec![], self.mode)

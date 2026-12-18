@@ -1,0 +1,38 @@
+// check: no leaks
+// A tuple argument for a `readonly T[]` parameter (#4885): `T` is the union of its elements'
+// types, as tsc infers it, also between overloads; and tuples of functions, one that throws.
+// The output is Node's.
+function g<T>(x: readonly T[]): string;
+function g<T>(x: [T, number]): string;
+function g(x: any): string {
+  return "g" + x.length;
+}
+function pick<T>(xs: readonly T[], i: number): T {
+  return xs[i];
+}
+function zip<A, B>(a: readonly A[], b: readonly B[]): [A, B][] {
+  return a.map((x, i): [A, B] => [x, b[i]]);
+}
+const t: [string, number] = ["a", 1];
+const n: [number, number] = [4, 5];
+console.log(g(t), g(n), pick(n, 1) + 1, pick(t, 0), JSON.stringify(zip(n, t)));
+const fns: [() => number, () => number] = [() => 1, () => 2];
+const fs: readonly (() => number)[] = fns;
+fns[0] = () => 10;
+console.log(fs.map((f) => f()).join(), pick(fns, 1)());
+let threw = "";
+const risky: [() => number, () => number] = [
+  () => 1,
+  () => {
+    throw new Error("boom");
+  },
+];
+const rs: readonly (() => number)[] = risky;
+try {
+  for (const f of rs) f();
+} catch (e) {
+  threw = (e as Error).message;
+}
+console.log(threw);
+const sorted = [...(n as readonly number[])].sort((a, b) => b - a);
+console.log(sorted.join(), (n as readonly number[]).length);

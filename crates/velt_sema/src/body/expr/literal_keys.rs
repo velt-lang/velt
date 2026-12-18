@@ -397,7 +397,8 @@ impl FnCx<'_, '_> {
         // can be checked here, once, whatever its type turns out to be.
         let fields = match self.cx.ty.kind(t) {
             // A std class indexed by `[INDEX]` (a typed array, a regex match) has its own rules.
-            TyKind::Adt(..) => !self.has_indexer(t),
+            // A union with an array member is indexed as an array (`union_array_view`).
+            TyKind::Adt(..) => !self.has_indexer(t) && !self.union_with_array(t),
             TyKind::Dyn(..) | TyKind::Param(_) => true,
             _ => false,
         };

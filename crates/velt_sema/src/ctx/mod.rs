@@ -239,8 +239,9 @@ pub(crate) struct Ctx<'m> {
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
     pub assigned_objects: FxHashSet<DefId>, // `hir::Program::assigned_objects` (finalize.rs)
-    pub weak_crossed: FxHashSet<DefId>,     // `hir::Program::weak_crossed` (known_weak.rs)
-    pub crossing_seen: FxHashSet<TyId>,     // the types `Ctx::note_crossing` walked
+    pub disposed_explicitly: FxHashSet<DefId>, // `hir::Program::disposed_explicitly` (dispose_call.rs)
+    pub weak_crossed: FxHashSet<DefId>,        // `hir::Program::weak_crossed` (known_weak.rs)
+    pub crossing_seen: FxHashSet<TyId>,        // the types `Ctx::note_crossing` walked
     pub unset_fields: FxHashSet<(DefId, u32)>, // `hir::Program::unset_fields` (ctor_reads)
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
@@ -279,6 +280,13 @@ pub(crate) struct Ctx<'m> {
     /// reads the constant inside a function value (`body::driver::ensure_global`).
     pub typing_globals: Vec<DefId>,
     pub unions: FxHashMap<Vec<TyId>, DefId>, // union enums by canonical member list (unions.rs)
+    /// A union enum without type parameters: its members in the order its declaration first in
+    /// source order (module path, offset) writes them, or with no declaration, its first
+    /// spelling (`true`: not a declaration; `Ctx::note_union_written`).
+    pub union_written: FxHashMap<DefId, (bool, String, u32, Vec<TyId>)>,
+    /// Resolving a declaration's type (an alias's body, a class's or interface's field), whose
+    /// unions are the spellings `union_written` prefers to a body's own types.
+    pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,

@@ -258,7 +258,9 @@ impl FnCx<'_, '_> {
     }
 
     /// The first of `n` signatures whose call (`call(k)`, checked as a try and rolled back)
-    /// reports no error, or each one's first error.
+    /// reports no error, or each one's first error. One that takes a call's result as an array,
+    /// a tuple that has to be a new one (`tuple_to_array.rs`), is known to fit only once every
+    /// body is checked: a later signature that reports no error goes before it.
     pub(super) fn pick_signature(
         &mut self,
         name: &str,
@@ -266,11 +268,13 @@ impl FnCx<'_, '_> {
         mut call: impl FnMut(&mut Self, usize) -> hir::Expr,
     ) -> Result<usize, Misfits> {
         let mut misfits = vec![];
+        let mut unsure = None;
         for k in 0..n {
             let mark = crate::body::recheck::Mark::here(self.cx);
             let frames = self.trial_frames();
             let diags = self.cx.diags.len();
             let temps = self.call_temps.len();
+            let fresh = self.cx.fresh_checks.len();
             call(self, k);
             let first = self.cx.diags[diags..]
                 .iter()
@@ -283,16 +287,18 @@ impl FnCx<'_, '_> {
                     let at = d.labels.first().map_or(Span::DUMMY, |l| l.span);
                     (why.replace(&sig_name(name, k), name), at)
                 });
+            let rebuilds = self.cx.rebuilds_tuple(fresh);
             mark.rollback(self.cx);
             self.cx.diags.truncate(diags);
             self.call_temps.truncate(temps);
             self.restore_trial_frames(frames);
             match first {
+                None if rebuilds => unsure = unsure.or(Some(k)),
                 None => return Ok(k),
                 Some(m) => misfits.push(m),
             }
         }
-        Err(misfits)
+        unsure.ok_or(misfits)
     }
 
     /// TS2769: no signature of `name` accepts the call; reported at the argument the first

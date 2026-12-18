@@ -93,6 +93,9 @@ impl Ctx<'_> {
                     if let Some(r) = self.distribute_mapped(t, m, env, name, xt) {
                         return r;
                     }
+                    if let Some(r) = self.mapped_record_view(t, m, env, name, xt) {
+                        return r;
+                    }
                 }
                 if matches!(self.ty.kind(xt), TyKind::Array(_) | TyKind::Tuple(_)) {
                     self.err(
@@ -269,5 +272,39 @@ impl Ctx<'_> {
             ([one], None) => *one,
             _ => self.union_with(&out, nothing, t.span),
         })
+    }
+
+    /// `{ [K in keyof T]: … }` with `T` (`name`) at a record viewed with named members (`xt`,
+    /// `Record<string, any> & { $set: … }`, sigx's `PropsAccessor` of a `Signal`): the record
+    /// mapped, viewed with the members mapped, as TypeScript keeps both the index signature and
+    /// the members. `None` when `xt` is no record view, or with an `as` clause.
+    fn mapped_record_view(
+        &mut self,
+        t: &ast::TypeExpr,
+        m: &ast::MappedType,
+        env: &TyEnv,
+        name: &str,
+        xt: TyId,
+    ) -> Option<TyId> {
+        let (base, tag) = self.record_view(xt)?;
+        if m.name.is_some() {
+            return None;
+        }
+        let mut mapped = [base, tag];
+        for part in &mut mapped {
+            let mut inner = env.clone();
+            inner.locals.push((name.to_string(), *part));
+            *part = self.resolve_mapped(t, m, &inner);
+            if *part == self.ty.error {
+                return Some(*part);
+            }
+        }
+        let [record, members] = mapped;
+        // The members are keys of the record too: with no object type of them (no member
+        // left), the mapped record is the whole type.
+        if !self.is_object_type(members) || self.record_view(record).is_some() {
+            return Some(record);
+        }
+        Some(self.record_view_type(record, members, env.module, t.span))
     }
 }

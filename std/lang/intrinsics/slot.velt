@@ -56,6 +56,15 @@ export declare unsafe function slotStore<T>(at: usize, value: Owned<T>): void;
 export declare unsafe function slotTake<T>(at: usize): T;
 
 /**
+ * Gives up `value` without dropping it: no code runs, and nothing it owns is freed. For a value
+ * `slotTake` copied out of memory that still owns it, read and then left there, so a read writes
+ * nothing back (std/math/bigint_store.velt). Unsafe: something else must still own what `value`
+ * owns, or it leaks.
+ */
+@intrinsic
+export declare unsafe function slotForget<T>(value: Owned<T>): void;
+
+/**
  * The heap future at `f` (rt_abi_async.md §1: its header, its `T` result at `f + 16`) as a
  * promise the caller owns: awaiting it polls the header's poll, dropping it calls its drop.
  * Unsafe: `f` must be such a future, given up by the caller.

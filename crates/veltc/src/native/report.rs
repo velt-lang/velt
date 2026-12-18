@@ -16,8 +16,8 @@ use super::unsafe_sites::{Site, SiteKind};
 pub struct NativePackage {
     pub name: String,
     /// Its C libraries (`native.c`): each with the system library it links on the build's
-    /// target (`None`: none there, the C library, or its `sources`), how its declarations are
-    /// checked, and the C files it is built from.
+    /// target (`None`: none there, the C library, or one it builds), how its declarations are
+    /// checked, and what it is built from: its C files, or its Rust crate's directory.
     pub c_libraries: Vec<(String, Option<String>, Checked, Vec<String>)>,
     /// Its unsafe code, in module and source order.
     pub unsafe_code: Vec<UnsafeCode>,
@@ -40,7 +40,9 @@ pub enum Checked {
 
 impl Checked {
     fn of(lib: &vpm::manifest::CLibraryConfig) -> Checked {
-        match (lib.unchecked, lib.headers.is_empty()) {
+        // A crate without `headers` has its generated one.
+        let none = lib.headers.is_empty() && lib.crate_dir.is_none();
+        match (lib.unchecked, none) {
             (true, _) => Checked::Unchecked,
             (false, false) => Checked::Listed,
             (false, true) => Checked::NoHeaders,
@@ -91,7 +93,11 @@ pub(super) fn native_packages(
                         name.clone(),
                         lib.system_for(target).map(str::to_string),
                         Checked::of(lib),
-                        lib.for_target(target).sources,
+                        lib.crate_dir
+                            .iter()
+                            .chain(&lib.for_target(target).sources)
+                            .cloned()
+                            .collect(),
                     )
                 })
                 .collect(),
