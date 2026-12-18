@@ -1,4 +1,5 @@
 // Node twin of record_rest_fresh.velt.
+import { isDeepStrictEqual } from "node:util";
 function show(label, r) {
   console.log(label, Object.keys(r).join(","), JSON.stringify(r), "children" in r);
 }
@@ -7,6 +8,7 @@ const props = { id: "a", class: "box", title: null, children: [1, 2] };
 
 const { children, ...rest } = props;
 show("newest", rest);
+console.log("equal", isDeepStrictEqual(rest, { id: "a", class: "box", title: null }), isDeepStrictEqual(rest, props));
 console.log("source", Object.keys(props).join(","), children.length);
 
 const { class: cls, ...noClass } = props;
@@ -19,6 +21,7 @@ console.log("missing", missing === undefined);
 
 const { id, class: c2, title, children: ch, ...none } = props;
 show("none", none);
+console.log("none equal", isDeepStrictEqual(none, {}));
 
 rest.children = "again";
 rest.extra = 1;

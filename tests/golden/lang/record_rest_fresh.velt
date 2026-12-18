@@ -9,6 +9,7 @@ const props: Record<string, any> = { id: "a", class: "box", title: null, childre
 
 const { children, ...rest } = props;
 show("newest", rest);
+console.log("equal", deepEqual(rest, { id: "a", class: "box", title: null }), deepEqual(rest, props));
 console.log("source", Object.keys(props).join(","), children.length);
 
 const { class: cls, ...noClass } = props;
@@ -21,6 +22,7 @@ console.log("missing", missing === undefined);
 
 const { id, class: c2, title, children: ch, ...none } = props;
 show("none", none);
+console.log("none equal", deepEqual(none, {}));
 
 rest.children = "again";
 rest.extra = 1;
