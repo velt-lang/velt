@@ -58,7 +58,7 @@ Against the 2026-11-11 rows below (one worker: 15,248 / 15,912 / 37,885), `/plai
   piece's UTF-16 unit count, but commits its result through `commitBuilder`, which counts the
   units of the whole result again, a byte at a time (`countUnits`), when any piece is not ASCII:
   the page's 1.6 KB, for one Japanese fortune and one em dash. That is 10.4k instructions per
-  request, about a quarter of the route.
+  request, about a quarter of the route ([#5208](https://github.com/velt-lang/velt/issues/5208)).
 
 Where the instructions go (`techempower/profile.sh`: cachegrind on a `-g` build, one worker,
 20,000 requests on 8 connections, per request):
