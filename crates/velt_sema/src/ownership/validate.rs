@@ -31,6 +31,15 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
         let shared = shared_captures_in(cx, &mut f.body.block);
         keep_moved_constants(cx, &mut f.body.block, &soft);
         let copy: Vec<bool> = f.body.locals.iter().map(|l| cx.is_copy(l.ty)).collect();
+        // The block is walked and changed while the validator reads the rest of `f` (its locals
+        // and parameters, never the block): taken out rather than copied, a copy of every
+        // function's body costing about 1% of sema.
+        let empty = crate::hir::Block {
+            stmts: vec![],
+            value: None,
+            span: f.body.block.span,
+        };
+        let mut block = std::mem::replace(&mut f.body.block, empty);
         let v = Validator {
             cx,
             d,
@@ -41,7 +50,6 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
             keeps_fn_params,
             shared: &shared,
         };
-        let mut block = f.body.block.clone();
         visit::exprs_mut(&mut block, &mut |e: &mut Expr| {
             if soft.contains(&e.span) && soft::is_moved_place(e) {
                 // A `using` variable keeps its value until the end of its block (except for its

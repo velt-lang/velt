@@ -86,7 +86,10 @@ impl FnCx<'_, '_> {
     }
 
     /// The parts of `t` when it is a `TupleRest` whose spread still mentions a type parameter.
-    fn open_tuple_rest(&self, t: hir::TyId) -> Option<(Vec<hir::TyId>, hir::TyId, Vec<hir::TyId>)> {
+    pub(super) fn open_tuple_rest(
+        &self,
+        t: hir::TyId,
+    ) -> Option<(Vec<hir::TyId>, hir::TyId, Vec<hir::TyId>)> {
         let parts = self.cx.tuple_rest_parts(t)?;
         self.cx.has_type_params(parts.1).then_some(parts)
     }

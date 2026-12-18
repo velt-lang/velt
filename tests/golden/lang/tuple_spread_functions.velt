@@ -1,0 +1,64 @@
+// `[...t]` and an inferred `T` of a tuple whose elements are function types written out apart
+// (#4885): the new array has one element type, whose functions may throw what any of them does.
+// check: no leaks
+function attempt(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "ok");
+  } catch (e) {
+    console.log(what, e instanceof Error ? e.message : e);
+  }
+}
+
+const two: [() => void, () => void] = [
+  () => {},
+  () => {
+    throw new Error("second");
+  },
+];
+const copy = [...two];
+copy[0]();
+for (const f of copy) attempt("copy", f);
+
+const each: [() => void, () => void] = [
+  () => {
+    throw new TypeError("a TypeError");
+  },
+  () => {
+    throw new RangeError("a RangeError");
+  },
+];
+[...each].forEach((f, i) => attempt(`each ${i}`, f));
+
+const maybe: [(() => void) | null, () => void, string] = [
+  null,
+  () => {
+    throw new Error("in a union");
+  },
+  "s",
+];
+for (const m of [...maybe]) {
+  if (typeof m === "function") attempt("maybe", m);
+  else console.log(m);
+}
+
+const lists: [(() => void)[], (() => void)[]] = [
+  [() => {}],
+  [
+    () => {
+      throw new Error("in a list");
+    },
+  ],
+];
+for (const list of [...lists]) for (const f of list) attempt("lists", f);
+
+function last<T>(xs: readonly T[]): T {
+  return xs[xs.length - 1];
+}
+const inferred: [() => void, () => void] = [
+  () => {},
+  () => {
+    throw new Error("inferred");
+  },
+];
+attempt("last", last(inferred));

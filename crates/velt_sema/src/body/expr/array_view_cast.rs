@@ -91,7 +91,7 @@ impl FnCx<'_, '_> {
 
     /// `t` itself when it is an array type, else the one array member of the union (or
     /// nullable) `t`.
-    fn array_member(&mut self, t: TyId) -> Option<TyId> {
+    pub(super) fn array_member(&mut self, t: TyId) -> Option<TyId> {
         if matches!(self.cx.ty.kind(t), TyKind::Array(_)) {
             return Some(t);
         }
