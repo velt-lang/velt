@@ -92,6 +92,25 @@ impl Cx<'_> {
         self.held.as_ref().is_some_and(|h| !h.is_empty())
     }
 
+    /// Building definition `d`: is it std's `schedIsolateAsk`, which velt/task's
+    /// `installOnWorkers` calls (#5224)? Then the program installs values on the workers, and its
+    /// module state goes through the isolates' hooks, built after every other function.
+    pub(super) fn note_isolates(&mut self, d: hir::DefId) {
+        if self.isolates {
+            return;
+        }
+        let mark = match self.isolate_mark {
+            Some(m) => m,
+            None => {
+                let name = velt_common::std_hook!(sched_isolate_ask);
+                let m = self.std_hook_if_loaded(name);
+                self.isolate_mark = Some(m);
+                m
+            }
+        };
+        self.isolates = mark == Some(d);
+    }
+
     /// Does the program run on the executor in Velt (a task or timer hook called)? Then module
     /// state goes through its hooks.
     pub(super) fn module_sched(&self) -> bool {
@@ -227,6 +246,18 @@ impl FnLower<'_, '_> {
     /// [`Self::module_block`]'s function: the executor in Velt's hook or the runtime's entry.
     fn state_through(&mut self, slot: Operand) -> Operand {
         let desc = self.cx.module_desc();
+        if self.cx.module_sched() && self.cx.isolates {
+            // A worker's own copy in its isolate (sched_isolate.velt), else the shared block.
+            let (d, c) = (self.desc_arg(desc), self.copy_arg());
+            let b = hooks::sched_module_state_iso(
+                self,
+                ty::USize::arg(d),
+                ty::USize::arg(c),
+                ty::U64::arg(slot),
+            );
+            let b = b.emit(self).op();
+            return self.rvalue_temp(Ty::Ptr, Rvalue::Cast(b, Ty::Ptr));
+        }
         if self.cx.module_sched() {
             // The executor in Velt's workers keep the module lock (sched_module.velt).
             let d = self.desc_arg(desc);
@@ -370,6 +401,56 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
     }
 
+    /// The address of the module state's copy glue (`Work::ModuleCopy`), as a hook's `usize`
+    /// argument: the isolates' hooks copy the block with it (sched_isolate.velt).
+    fn copy_arg(&mut self) -> Operand {
+        let f = self.cx.func(Work::ModuleCopy);
+        let p = Operand::Const(Const::Func(f), Ty::Ptr);
+        self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
+    }
+
+    /// `(dst: ptr, src: ptr, n: u64)`: the module state's copy glue (#5224): each slot of block
+    /// `src` below `n` (its initialized ones) cloned into the same slot of block `dst`, zeroed. The
+    /// caller (sched_isolate.velt) opens one transfer around it, so a value two slots reach is
+    /// copied once. A `weak` module `let`'s slot stays empty: its value is not the copy's.
+    pub(super) fn build_module_copy(cx: &mut Cx<'_>) -> Function {
+        let slots = (cx.hir.module_state.as_ref())
+            .map(|m| m.slots.clone())
+            .unwrap_or_default();
+        let mut lw = FnLower::bare(cx, vec![]);
+        let dst = lw.new_local(Ty::Ptr, Some("dst".into()));
+        let src = lw.new_local(Ty::Ptr, Some("src".into()));
+        let n = lw.new_local(Ty::U64, Some("n".into()));
+        lw.push_scope(ScopeKind::Block);
+        for (i, d) in slots.into_iter().enumerate() {
+            let hir::Def::Global(g) = lw.cx.hir.def(d) else {
+                super::ice("module state slot is not a global")
+            };
+            if lw.cx.weak_global(d).is_some() {
+                continue;
+            }
+            let gty = lw.cx.canon(g.ty);
+            let i = i as u32;
+            let below = Rvalue::Binary(
+                vir::BinOp::Lt,
+                cint(i as i128, Ty::U64),
+                Operand::Copy(Place::local(n)),
+            );
+            let below = lw.rvalue_temp(Ty::Bool, below);
+            let (copy, next) = (lw.new_block(), lw.new_block());
+            lw.branch(below, copy, next);
+            lw.switch_to(copy);
+            let from = lw.slot_in(Operand::Copy(Place::local(src)), i);
+            let to = lw.slot_in(Operand::Copy(Place::local(dst)), i);
+            lw.clone_into(from, to, gty);
+            lw.goto(next);
+            lw.switch_to(next);
+        }
+        lw.pop_scope();
+        lw.terminate(Terminator::Return(super::unit()));
+        lw.finish("_Gmodule_copy".into(), vec![Ty::Ptr, Ty::Ptr, Ty::U64], Ty::Unit)
+    }
+
     /// The module state block, allocated and initialized on the first access, without the
     /// check that a slot is initialized (rt_abi.md "Module state").
     fn whole_block(&mut self) -> Operand {
@@ -383,6 +464,12 @@ impl FnLower<'_, '_> {
     /// [`Self::whole_block`]'s function: the executor in Velt's hook or the runtime's entry.
     fn block_through(&mut self) -> Operand {
         let desc = self.cx.module_desc();
+        if self.cx.module_sched() && self.cx.isolates {
+            let (d, c) = (self.desc_arg(desc), self.copy_arg());
+            let b = hooks::sched_module_block_iso(self, ty::USize::arg(d), ty::USize::arg(c));
+            let b = b.emit(self).op();
+            return self.rvalue_temp(Ty::Ptr, Rvalue::Cast(b, Ty::Ptr));
+        }
         if self.cx.module_sched() {
             let d = self.desc_arg(desc);
             let b = hooks::sched_module_block(self, ty::USize::arg(d))

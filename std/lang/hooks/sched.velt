@@ -36,6 +36,8 @@ import {
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
 import * as io from "./sched_io";
+import * as isolate from "./sched_isolate";
+import * as isolatePin from "./sched_isolate_pin";
 import * as jn from "./sched_join";
 import * as latch from "./sched_latch";
 import * as loop from "./sched_loop";
@@ -467,6 +469,29 @@ export function schedModuleWith(): u8 {
 /** After that callback's unlock: the module lock `schedModuleWith` took goes (`took` 1). */
 export function schedModuleWithEnd(took: u8): void {
   mod.withEnd(took);
+}
+
+/**
+ * The module state hooks of a program with isolates (velt/task `installOnWorkers`, #5224):
+ * `(desc, copy glue, slot)`, the block (sched_isolate.velt).
+ */
+export function schedModuleStateIso(desc: usize, copy: usize, slot: u64): usize {
+  return isolate.stateIso(desc, copy, slot);
+}
+
+/** `schedModuleBlock` in a program with isolates. */
+export function schedModuleBlockIso(desc: usize, copy: usize): usize {
+  return isolate.blockIso(desc, copy);
+}
+
+/** The install of a value on the workers (velt/task): its snapshot of module state is taken next. */
+export function schedIsolateAsk(): void {
+  isolate.ask();
+}
+
+/** The next pinned spawn from this thread runs in its worker's isolate (velt/task). */
+export function schedIsolateNext(): void {
+  isolatePin.next();
 }
 
 /** `velt_sched_latch_new`: a closed latch. */

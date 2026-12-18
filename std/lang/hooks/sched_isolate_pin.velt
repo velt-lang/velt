@@ -1,0 +1,56 @@
+// velt/lang/hooks (internal): the tasks of an isolate (sched_isolate.velt, #5224) stay on their
+// worker. Kept apart from the isolates' module state, so the executor's spawn and poll, which
+// every program runs, load no more than this.
+
+import { setIdsHere } from "./fn_props_here";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+
+/** This thread's next pinned spawn is in its worker's isolate (`next`). */
+const NEXT = new ThreadLocal<u32>(0);
+
+/**
+ * The worker block of this thread's task when that task is in an isolate; else 0 (outside a task,
+ * or a task outside every isolate: `main` and the tasks it spawns).
+ */
+export function isolated(): usize {
+  const e = t.here();
+  if (e === 0) {
+    return 0;
+  }
+  const k = m.ld(e + t.E_CURRENT);
+  if (k === 0 || (m.ld32(k + t.T_FLAGS) & t.ISOLATED) === 0) {
+    return 0;
+  }
+  return e;
+}
+
+/** The next pinned spawn of this thread is in its worker's isolate (velt/task's `Installed`). */
+export function next(): void {
+  NEXT.set(1);
+}
+
+/** Was the next spawn asked to be in an isolate (sched_make.velt `pinned`)? Asked once. */
+export function takeNext(): bool {
+  if (NEXT.get() === 0) {
+    return false;
+  }
+  NEXT.set(0);
+  return true;
+}
+
+/**
+ * A poll of a task in worker `e`'s isolate starts (sched_run.velt `runOther`): its spawns are
+ * pinned to `e` (sched_make.velt `pinned`, which pins the next one again), and the declared
+ * functions it gives properties are the isolate's (fn_props_here.velt).
+ */
+export function enter(e: usize): void {
+  m.st(e + t.E_PIN, m.ld(e + t.E_INDEX) + 1);
+  setIdsHere(e + t.E_ISO_IDS);
+}
+
+/** That poll ends (sched_run.velt `runEnd`): the next task polled here is outside the isolate. */
+export function leave(e: usize): void {
+  m.st(e + t.E_PIN, 0);
+  setIdsHere(0);
+}

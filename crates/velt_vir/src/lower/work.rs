@@ -156,6 +156,9 @@ pub(super) enum Work {
     /// An access of module state (module_state.rs `Access`), through the executor in Velt's
     /// hooks or the runtime's entries: built once the rest of the program is.
     ModuleAccess(super::module_state::Access),
+    /// `(dst: ptr, src: ptr, n: u64)`: the module state's copy glue for the workers' isolates
+    /// (module_state.rs `build_module_copy`, #5224).
+    ModuleCopy,
     /// The C function of `Program::c_exports[i]` (`@export("c_name")`, c_export.rs): its
     /// unmangled symbol, its C signature, a call of the Velt function.
     CExport(u32),

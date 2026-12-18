@@ -1,0 +1,77 @@
+// velt/lang/hooks (internal): the blocks of isolates (sched_isolate.velt, #5224): the snapshot of
+// module state an install takes, and the workers' copies made from it, kept apart so that the
+// module lock's end (sched_module.velt `dropAtExit`) drops them with the shared block.
+
+import { stateDrop } from "velt/lang/intrinsics/future";
+import { lastingRelease, lastingZeroed } from "./mem_raw";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+
+/** The descriptor and copy glue of the snapshot's block (0: no snapshot yet). */
+export const SNAP_DESC = new Atomic<u64>(0);
+export const SNAP_COPY = new Atomic<u64>(0);
+/** The snapshot's block, and how many of its slots were initialized when it was taken. */
+export const SNAP_BLOCK = new Atomic<u64>(0);
+export const SNAP_READY = new Atomic<u64>(0);
+/** Worker copies made from the snapshot: an install after the first copy can't change it. */
+export const COPIES = new Atomic<u64>(0);
+/**
+ * The snapshot's map of declared functions' identities with properties (fn_props_isolate.velt), a
+ * map field (fn_props_map.velt): each worker's isolate starts with a copy of it.
+ */
+export const SNAP_IDS = new Atomic<u64>(0);
+
+/** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment, `drop`. */
+const DESC_SIZE: usize = 0;
+const DESC_ALIGN: usize = 8;
+const DESC_DROP: usize = 24;
+/** A block's `ready` count once its last slot is initialized (module_blocks.velt). */
+const ALL_READY: u64 = 0xffff_ffff_ffff_ffff;
+/** The alignment of the C library's blocks (`calloc`, `lastingZeroed`). */
+const C_ALIGN: usize = 16;
+
+/** A zeroed block of `desc`'s size, from the C library (outside the block counters). */
+export function newBlock(desc: usize): usize {
+  if (m.ld(desc + DESC_ALIGN) > C_ALIGN) {
+    panic("module state aligned beyond 16 bytes has no copy per worker yet (#5224)");
+  }
+  const size = m.ld(desc + DESC_SIZE);
+  return lastingZeroed(size === 0 ? 1 : size);
+}
+
+/**
+ * Drops block `p` of `desc`, initialized below `n` (only a whole block is dropped: else its values
+ * are kept), and frees it.
+ */
+export function dropBlock(desc: usize, p: usize, n: u64): void {
+  if (n === ALL_READY) {
+    // SAFETY: the descriptor's `drop` drops the block it initialized (here, copied), once.
+    unsafe {
+      stateDrop(m.ld(desc + DESC_DROP), p);
+    }
+  }
+  lastingRelease(p);
+}
+
+/**
+ * The program ends normally with the debug counters on (sched_module.velt `dropAtExit`, the module
+ * lock held): the workers' copies and the snapshot go, as the shared block does, so their values
+ * count as freed. Their tasks have ended by then.
+ */
+export function dropAtExit(): void {
+  const s = SNAP_BLOCK.load("acquire") as usize;
+  if (s === 0) {
+    return;
+  }
+  const desc = SNAP_DESC.load("relaxed") as usize;
+  const n = m.ld(t.main() + t.E_COUNT);
+  for (let i: usize = 0; i < n; i++) {
+    const e = t.worker(i);
+    if (m.ld(e + t.E_ISO_DESC) === desc) {
+      m.st(e + t.E_ISO_DESC, 0);
+      dropBlock(desc, m.ld(e + t.E_ISO_BLOCK), m.ld(e + t.E_ISO_READY) as u64);
+    }
+  }
+  SNAP_BLOCK.store(0, "relaxed");
+  dropBlock(desc, s, SNAP_READY.load("relaxed"));
+}

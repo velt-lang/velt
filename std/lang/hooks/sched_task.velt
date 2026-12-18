@@ -398,7 +398,20 @@ export const E_CLOCK: usize = 1168;
  * publish (process.velt `firstWrite`).
  */
 export const E_HELD: usize = 1216;
-export const E_SIZE: usize = 1224;
+/**
+ * This worker's isolate (sched_isolate.velt, #5224): the descriptor of its copy of module state
+ * (0: none made yet), the copy, and how many of its slots were initialized when it was copied.
+ * Read and written by this worker's thread only.
+ */
+export const E_ISO_DESC: usize = 1224;
+export const E_ISO_BLOCK: usize = 1232;
+export const E_ISO_READY: usize = 1240;
+/**
+ * The isolate's map of declared functions' identities (fn_props_here.velt; 0: empty), which its
+ * tasks' polls use in place of the process's.
+ */
+export const E_ISO_IDS: usize = 1248;
+export const E_SIZE: usize = 1256;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -639,6 +652,13 @@ export const MARKED: u32 = 536870912;
  * (sched_root.velt) before the task is queued; cleared by that end.
  */
 export const OPENING: u32 = 1073741824;
+/**
+ * It runs in its worker's isolate (sched_isolate.velt, #5224): its module state is the worker's
+ * copy, reached without the module lock, so it stays on that worker (set with `PINNED`), and the
+ * tasks it spawns do too. Set when it is made (sched_make.velt `pinned`); never cleared. Its
+ * polls leave `run`'s straight path, which pins its spawns while they run.
+ */
+export const ISOLATED: u32 = 268435456;
 
 /**
  * The join slot's word (`T_JOIN_STATE`): its lock (guards `T_JOINER`), the root is done (the

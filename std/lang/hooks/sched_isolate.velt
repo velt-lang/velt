@@ -1,0 +1,172 @@
+// velt/lang/hooks (internal): isolates of the executor in Velt (#5224). A program that installs a
+// value on the workers (velt/task `installOnWorkers`) gives each worker its own copy of the
+// program's module state, made from a snapshot of the state as it was at the install, so the code
+// those workers run reaches state no other thread reaches: without the module lock
+// (sched_module.velt) and with plain counts, as Node's `worker_threads` have one copy per worker.
+//
+// - The snapshot: the install asks for one (`ask`) and then reaches module state; that access
+//   (`stateIso`, under the module lock as every access outside an isolate) copies the block into
+//   a block of its own with the descriptor's copy glue (velt_vir `module_state.rs`
+//   `_Gmodule_copy`, which clones each initialized slot) in one transfer: values reached twice are
+//   copied once (std/lang/hooks/transfer.velt), so what an installed value captures and what
+//   module state holds stay the same objects in the copy.
+// - A worker's copy: made from the snapshot on the first access of a task in its isolate, one
+//   worker at a time (`MAKING`), so the snapshot, which nothing changes, is read by one copy at a
+//   time. The installed values are module state of velt/task's (std/task/install.velt), so each
+//   worker's copy of one is made with its module state, in one transfer. It lives in the worker
+//   block (`E_ISO_DESC`, `E_ISO_BLOCK`, `E_ISO_READY`), which only that worker's thread reads.
+// - A task is in its worker's isolate when it is made so (`ISOLATED`, sched_task.velt): spawned by
+//   a task in one, or by a spawn that asked (sched_isolate_pin.velt). Such a task is pinned to its
+//   worker: its polls pin every spawn of theirs to that worker, and the tasks spawned there are in
+//   the isolate too.
+//
+// The hooks are lowering's choice for a program whose code installs (`schedModuleStateIso` and
+// the others, std_hooks.rs): a program that doesn't reaches module state as before, through
+// sched_module.velt alone. The blocks are sched_isolate_blocks.velt's.
+
+import { atomicAddress, hookCall, noInline } from "velt/lang/intrinsics";
+import { addressCall3 } from "velt/lang/intrinsics/future";
+import { processIdsField } from "./fn_props_core";
+import * as fi from "./fn_props_isolate";
+import * as ib from "./sched_isolate_blocks";
+import { isolated } from "./sched_isolate_pin";
+import * as m from "./sched_mem";
+import * as mod from "./sched_module";
+import * as t from "./sched_task";
+
+/** One copy at a time is made from the snapshot: 0 free, 1 held. */
+const MAKING = new Atomic<u32>(0);
+/** This thread's install asked for a snapshot: its next access of module state takes it. */
+const ASKED = new ThreadLocal<u32>(0);
+
+/**
+ * `velt_module_state` in a program with isolates: in an isolate, the worker's copy of the block of
+ * `desc` (made on its first use, from the snapshot); elsewhere the block every other task shares
+ * under the module lock, whose access takes the snapshot an install asked for (copy glue `copy`).
+ */
+export function stateIso(desc: usize, copy: usize, slot: u64): usize {
+  const e = isolated();
+  if (e !== 0) {
+    if (m.ld(e + t.E_ISO_DESC) === desc && slot < (m.ld(e + t.E_ISO_READY) as u64)) {
+      return m.ld(e + t.E_ISO_BLOCK);
+    }
+    return isoSlow(e, desc, slot);
+  }
+  const p = mod.state(desc, slot);
+  if (ASKED.get() !== 0) {
+    snapshot(desc, copy, p);
+  }
+  return p;
+}
+
+/** `velt_module_block` in a program with isolates: as `stateIso`, without the slot check. */
+export function blockIso(desc: usize, copy: usize): usize {
+  const e = isolated();
+  if (e !== 0) {
+    ensure(e, desc);
+    return m.ld(e + t.E_ISO_BLOCK);
+  }
+  const p = mod.block(desc);
+  if (ASKED.get() !== 0) {
+    snapshot(desc, copy, p);
+  }
+  return p;
+}
+
+/** A slot not ready in this worker's copy, or its copy not made yet: the block. */
+@noInline
+function isoSlow(e: usize, desc: usize, slot: u64): usize {
+  ensure(e, desc);
+  if (slot >= (m.ld(e + t.E_ISO_READY) as u64)) {
+    notCopied(slot);
+  }
+  return m.ld(e + t.E_ISO_BLOCK);
+}
+
+/**
+ * A slot whose initializer had not run when the snapshot was taken (a module variable of the root
+ * file declared after the install): Node would read it once it ran; a worker can't.
+ */
+@noInline
+function notCopied(slot: u64): never {
+  panic(
+    `module variable ${slot} is read in a worker, but its initializer had not run when the workers' copy of module state was made (installOnWorkers)`,
+  );
+}
+
+/** The next access of module state on this thread takes the snapshot (velt/task's install). */
+export function ask(): void {
+  if (ib.COPIES.load("acquire") !== 0) {
+    panic(
+      "installOnWorkers: the workers' copies of module state are made already; install every value before the first request",
+    );
+  }
+  ASKED.set(1);
+}
+
+/**
+ * Takes the snapshot of block `p` of `desc` (the module lock held: nothing changes it meanwhile):
+ * its initialized slots copied with copy glue `copy`, in one transfer.
+ */
+@noInline
+function snapshot(desc: usize, copy: usize, p: usize): void {
+  ASKED.set(0);
+  const old = ib.SNAP_BLOCK.load("acquire") as usize;
+  if (old !== 0) {
+    // An install before any copy was made: the newer snapshot replaces it.
+    ib.dropBlock(ib.SNAP_DESC.load("relaxed") as usize, old, ib.SNAP_READY.load("relaxed"));
+  }
+  const n = mod.readyOf(desc);
+  const s = ib.newBlock(desc);
+  hookCall("xfer_begin");
+  // SAFETY: `copy` is the descriptor's copy glue, `(dst, src, n)`: `s` a zeroed block of its size
+  // and alignment, `p` its block, initialized below `n`.
+  unsafe {
+    addressCall3(copy, s, p, n as usize);
+  }
+  fi.copyIdentities(processIdsField(), atomicAddress(ib.SNAP_IDS));
+  hookCall("xfer_end");
+  ib.SNAP_DESC.store(desc as u64, "relaxed");
+  ib.SNAP_COPY.store(copy as u64, "relaxed");
+  ib.SNAP_READY.store(n, "relaxed");
+  ib.SNAP_BLOCK.store(s as u64, "release");
+}
+
+/** Worker `e`'s copy of the module state of `desc`, made from the snapshot if it has none. */
+function ensure(e: usize, desc: usize): void {
+  if (m.ld(e + t.E_ISO_DESC) === desc) {
+    return;
+  }
+  if (m.ld(e + t.E_ISO_DESC) !== 0) {
+    panic("a worker's copy of module state has another layout (code swapped in by `velt dev`)");
+  }
+  lock();
+  const s = ib.SNAP_BLOCK.load("acquire") as usize;
+  if (s === 0 || (ib.SNAP_DESC.load("relaxed") as usize) !== desc) {
+    unlock();
+    panic("ICE: module state reached in a worker's isolate without a snapshot");
+  }
+  const n = ib.SNAP_READY.load("relaxed");
+  const b = ib.newBlock(desc);
+  hookCall("xfer_begin");
+  // SAFETY: as in `snapshot`; the snapshot is a block of `desc` initialized below `n`.
+  unsafe {
+    addressCall3(ib.SNAP_COPY.load("relaxed") as usize, b, s, n as usize);
+  }
+  fi.copyIdentities(atomicAddress(ib.SNAP_IDS), e + t.E_ISO_IDS);
+  hookCall("xfer_end");
+  ib.COPIES.add(1, "release");
+  unlock();
+  m.st(e + t.E_ISO_BLOCK, b);
+  m.st(e + t.E_ISO_READY, n as usize);
+  m.st(e + t.E_ISO_DESC, desc);
+}
+
+/** Takes the lock of the copies made from the snapshot. */
+function lock(): void {
+  m.spinLock(atomicAddress(MAKING));
+}
+
+function unlock(): void {
+  m.store32(atomicAddress(MAKING), 0);
+}

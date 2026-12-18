@@ -1,0 +1,27 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// The tasks of a worker's isolate (#5224) share what that worker's module state holds without the
+// module lock: a closure made there that changes the variable it captured is called by the tasks
+// the isolate's task spawns, all on that worker. `main` keeps its own module state.
+import { installOnWorkers } from "velt/task";
+
+let made: (() => number)[] = [];
+
+async function bump(): Promise<number> {
+  return made[0]();
+}
+
+async function main() {
+  const inst = installOnWorkers((x: number): number => x);
+  const out = await inst.spawnOn(0, async (f: (x: number) => number): Promise<string> => {
+    let count = f(0);
+    made.push((): number => {
+      count += 1;
+      return count;
+    });
+    const a = await spawn(bump());
+    const b = await spawn(bump());
+    return `${a} ${b} ${made[0]()}`;
+  });
+  console.log(out, made.length);
+}

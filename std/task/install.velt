@@ -1,0 +1,63 @@
+// velt/task (internal): values installed on the workers (#5224), each worker with its own copy of
+// the value and of the program's module state, and tasks started in that copy.
+
+import { schedIsolateAsk, schedIsolateNext } from "velt/lang/hooks/sched";
+import { noInline } from "velt/lang/intrinsics";
+
+/**
+ * The installed values, by install. Module state, so each worker's copy of module state holds its
+ * own copy of each, made with the rest of it: what a value captures and what module state holds
+ * stay the same objects in a worker, as they are in the program.
+ */
+let installed: unknown[] = [];
+
+/** How many values were installed; written by `installOnWorkers` to take the snapshot. */
+let count: i64 = 0;
+
+/**
+ * Installs `value` on the workers: each worker gets its own copy of it, and of the program's
+ * module state as it is now, made the first time a task runs there (`Installed.spawnOn`). The code
+ * a worker runs from that task on changes its own copies only, so it needs no lock, and no worker
+ * waits for another one: the shared-nothing model of Node's `worker_threads`, with the module code
+ * run once, as in one Node process. A copy is a deep copy, as `structuredClone` makes it: a value
+ * reached twice is copied once, and a resource without `clone()` can't be copied.
+ *
+ * `main` and the tasks it spawns keep the program's own module state. Install every value before
+ * the first task starts on a worker.
+ */
+export function installOnWorkers<T>(value: T): Installed<T> {
+  installed.push(value);
+  schedIsolateAsk();
+  takeSnapshot();
+  return new Installed<T>(count - 1);
+}
+
+/** Reaches module state in a call of its own, which takes the snapshot the install asked for. */
+@noInline
+function takeSnapshot(): void {
+  count = installed.length as i64;
+}
+
+/** A value installed on the workers by `installOnWorkers`. */
+export class Installed<T> {
+  private readonly id: i64;
+
+  constructor(id: i64) {
+    this.id = id;
+  }
+
+  /**
+   * Starts `run` with worker `worker`'s copy of the value (`0` to `workerCount() - 1`), as a task
+   * pinned to that worker that reaches the worker's copy of module state. The tasks it spawns stay
+   * on that worker, with the same copies.
+   */
+  spawnOn<R>(worker: i64, run: (value: T) => Promise<R>): Promise<R> {
+    schedIsolateNext();
+    return spawn(start(this.id, run), { worker: worker });
+  }
+}
+
+/** The task of `Installed.spawnOn`: `run` with this worker's copy of value `id`. */
+async function start<T, R>(id: i64, run: (value: T) => Promise<R>): Promise<R> {
+  return await run(installed[id] as T);
+}

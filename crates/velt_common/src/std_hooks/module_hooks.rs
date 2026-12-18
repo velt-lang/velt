@@ -29,6 +29,9 @@ macro_rules! with_module_hooks {
             /// The blocks go (the executor's counted normal end, sched_module.velt `dropAtExit`, by
             /// role).
             module_drop => lang_hooks_module_blocks, "moduleDrop", sig(() -> void), prebuilt;
+            /// How many slots of the block of `(desc)` are initialized (0: no block yet), for the
+            /// snapshot of the workers' isolates (sched_isolate.velt, by role, #5224).
+            module_ready_of => lang_hooks_module_blocks, "moduleReadyOf", sig((usize) -> u64), prebuilt;
             // mutex_slow.velt: how a thread waits for a held `Mutex` and its unlock wakes it, which
             // mutex.velt calls by role, and the lock from code that may run in a `read` callback,
             // which lowering calls (velt_vir `async_fn/sync.rs`).
@@ -98,6 +101,15 @@ macro_rules! with_module_hooks {
             /// taken before the lock (whether it was) and given back after the unlock (workers).
             sched_module_with => lang_hooks_sched, "schedModuleWith", sig(() -> u8), lowered, prebuilt;
             sched_module_with_end => lang_hooks_sched, "schedModuleWithEnd", sig((u8) -> void), lowered, prebuilt;
+            // sched.velt: the same in a program that installs values on the workers (velt/task
+            // `installOnWorkers`, sched_isolate.velt, #5224): a task in a worker's isolate reaches
+            // that worker's copy of module state, without the module lock.
+            /// `(desc, copy glue, slot)`: the block, a worker's copy in its isolate.
+            sched_module_state_iso => lang_hooks_sched, "schedModuleStateIso", sig((usize, usize, u64) -> usize), lowered, prebuilt;
+            sched_module_block_iso => lang_hooks_sched, "schedModuleBlockIso", sig((usize, usize) -> usize), lowered, prebuilt;
+            /// The install's ask for a snapshot of module state: lowering takes a program whose
+            /// code calls it as one with isolates (velt_vir `module_state.rs` `note_isolates`).
+            sched_isolate_ask => lang_hooks_sched, "schedIsolateAsk", sig(() -> void), prebuilt;
         }
     };
 }
