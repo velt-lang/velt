@@ -109,7 +109,7 @@ macro_rules! with_module_hooks {
             sched_module_block_iso => lang_hooks_sched, "schedModuleBlockIso", sig((usize, usize) -> usize), lowered, prebuilt;
             /// The install's ask for a snapshot of module state: lowering takes a program whose
             /// code calls it as one with isolates (velt_vir `module_state.rs` `note_isolates`).
-            sched_isolate_ask => lang_hooks_sched, "schedIsolateAsk", sig(() -> void), prebuilt;
+            sched_isolate_ask => lang_hooks_sched, "schedIsolateAsk", sig(() -> void), lowered, prebuilt;
         }
     };
 }
