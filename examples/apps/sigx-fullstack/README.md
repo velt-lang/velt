@@ -130,6 +130,8 @@ The whole app on the Velt server waits on these (sigx 1.0.2, Velt main 4133b0e4)
 - [ ] #5212: `velt check` never finishes on `@sigx/runtime-core`'s `useData` overloads (a
   recursive union walked without a visited set). Every program that imports `sigx` hits it.
 - [ ] #5221: with #5212 worked around, the view pass runs for more than 15 minutes on this app.
+- [ ] #5224 (design): about 300 of the app's 367 errors are one class: sigx's render state is
+  reached from `serve`'s handler, which runs on worker threads.
 - [ ] #5215: `createFetchHandler({ template, app })`: a type parameter with a default isn't
   inferred from its default.
 - [ ] #5216: `serverFn({ handler: async (…) => … })`: the handler isn't typed from the call's
