@@ -135,12 +135,12 @@ pub fn check(
         let lib = (package.c_libraries.get(&library)).map(|lib| lib.for_target(target));
         let (headers, unchecked, defines, includes) = match &lib {
             Some(lib) => (
-                lib.headers.as_slice(),
+                lib.checked_headers(&library),
                 lib.unchecked,
                 lib.defines.as_slice(),
                 lib.includes.as_slice(),
             ),
-            None => (&[][..], false, &[][..], &[][..]),
+            None => (Vec::new(), false, &[][..], &[][..]),
         };
         if unchecked {
             continue;
@@ -152,8 +152,15 @@ pub fn check(
         let Some(zig_target) = zig_target(target) else {
             continue;
         };
+        // A crate's header, written here from the crate (a fetched package has the record).
+        if !package.fetched {
+            if let Err(e) = generate_headers(package) {
+                diags.push(Diagnostic::error(e, decls[0].span));
+                continue;
+            }
+        }
         let read = LibraryHeaders {
-            headers,
+            headers: &headers,
             defines,
             includes,
         };
@@ -166,6 +173,14 @@ pub fn check(
         }
     }
     checked
+}
+
+/// Writes the headers of `package`'s crate libraries that list none
+/// (`vpm::native::crate_header`), unless they are current: what its declarations are checked
+/// against.
+pub(super) fn generate_headers(package: &GraphPackage) -> Result<(), String> {
+    vpm::native::crate_header::generate_all(&package.root, &package.c_libraries)
+        .map_err(|e| format!("package `{}`: {e}", package.name))
 }
 
 /// The C declaration `def` is, a function's or a variable's, with its library.

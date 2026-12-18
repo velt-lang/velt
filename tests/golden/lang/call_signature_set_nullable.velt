@@ -1,0 +1,35 @@
+// A set of call signatures that may be missing is still tested against `null` and `undefined`,
+// and its `typeof` is "function", as in JavaScript (comparing two sets is refused:
+// call_signature_set_identity_error.velt).
+interface Two {
+  (x: number): number;
+  (x: string): string;
+}
+function impl(x: any): any {
+  return typeof x === "number" ? x * 2 : x + "!";
+}
+function pick(on: boolean): Two | null {
+  return on ? (impl as Two) : null;
+}
+function run(f?: Two): string {
+  if (f === undefined) {
+    return "none";
+  }
+  return f("a") + f(2);
+}
+const s = pick(true);
+const n = pick(false);
+console.log(s === null, s !== null, n === null, n == null);
+if (s !== null) {
+  console.log(typeof s, s(3), s("b"));
+}
+console.log(run(), run(impl as Two));
+// An object holding a set is itself: comparing it is comparing the object.
+const h1 = { f: impl as Two };
+const h2 = { f: h1.f };
+console.log(h1 === h1, h1 === h2, h1 !== h2, h2.f(1));
+// A set never equals a primitive, as a function never does.
+function isX(u: Two | string): boolean {
+  return u === "x";
+}
+console.log(isX("x"), isX("y"), isX(impl as Two));

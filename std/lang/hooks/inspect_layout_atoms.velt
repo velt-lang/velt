@@ -128,8 +128,14 @@ export function atomsSave(): u64 {
 
 /**
  * After a custom inspect: the floor `atomsSave` saved, back. What the custom inspect printed took
- * its pieces, so the stack is back where `atomsSave` found it.
+ * its pieces, so the stack is back where `atomsSave` found it. After one that panicked, which the
+ * program caught (#3558), what it left above the floor is dropped first: lowering restores on the
+ * panic's way out, and around a top-level value in a program that catches, so the pieces of a
+ * print a panic abandoned go and the stack's block with them.
  */
 export function atomsRestore(saved: u64): void {
+  if (COUNT.get() != FLOOR.get()) {
+    truncateTo(FLOOR.get());
+  }
   FLOOR.set(saved);
 }
