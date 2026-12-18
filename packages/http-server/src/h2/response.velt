@@ -12,7 +12,7 @@ import { TcpStream } from "velt/net";
 import { EventStream } from "../event_stream";
 import { checkName, checkValue, lengthValue } from "../fields";
 import { BodySink, HttpStream } from "../http_stream";
-import { sendBody, SourceHold } from "../source_hold";
+import { holdSource, letGoSource, sendBody, SourceHold } from "../source_hold";
 import { HttpResponse } from "../response";
 import { H2Connection } from "./connection";
 import { endBody, sendBytes, sendText, writeHead } from "./outbound";
@@ -197,6 +197,15 @@ export class H2Response extends HttpResponse implements BodySink {
     await this.drain();
   }
 
+  /** The source was written or ended: its slot goes, unless a reset ended it already. */
+  private letGo() {
+    const slot = this.s.sourceSlot;
+    if (slot >= 0) {
+      this.s.sourceSlot = -1;
+      letGoSource(slot);
+    }
+  }
+
   /**
    * Streams `body` as the response (default type `text/html; charset=utf-8`), each chunk as it
    * comes; a client that goes away ends it quietly. With `length`, the head has that
@@ -209,7 +218,7 @@ export class H2Response extends HttpResponse implements BodySink {
     const t = type ?? "text/html; charset=utf-8";
     const source = body[Symbol.asyncIterator]();
     const hold = new SourceHold(source);
-    this.s.source = hold;
+    this.s.sourceSlot = holdSource(hold);
     try {
       if (length != undefined && length >= 0) {
         // A length of 0 ends the stream with the head.
@@ -221,7 +230,7 @@ export class H2Response extends HttpResponse implements BodySink {
         await this.startStream(t);
       }
       await sendBody(source, hold, this);
-      this.s.source = null;
+      this.letGo();
       if (this.s.reset) {
         return;
       }
@@ -233,7 +242,7 @@ export class H2Response extends HttpResponse implements BodySink {
       // gone before the connection read that: nothing more can be sent, and the source ends if it
       // hasn't. The source failed: the stream is reset, not ended, so the client doesn't take the
       // body so far for the whole one.
-      this.s.source = null;
+      this.letGo();
       await hold.end();
       const gone = e instanceof IoError && (e.code == "ECONNRESET" || e.code == "EPIPE");
       if (!this.s.reset && !gone) {

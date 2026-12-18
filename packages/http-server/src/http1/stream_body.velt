@@ -3,7 +3,7 @@
 
 import { BodyStream, statusText } from "velt/net/http";
 import { TcpStream } from "velt/net";
-import { sendBody, SourceHold } from "../source_hold";
+import { holdSource, letGoSource, sendBody, SourceHold } from "../source_hold";
 import { Http1Response } from "./response";
 import { writeHead } from "./write_head";
 
@@ -27,7 +27,6 @@ export async function writeStreamBody(
   r.watch.listen(r);
   const source = body[Symbol.asyncIterator]();
   const hold = new SourceHold(source);
-  r.source = hold;
   if (r.clientGone()) {
     // It left before this began, so nothing else would end the source.
     await hold.end();
@@ -35,8 +34,10 @@ export async function writeStreamBody(
     r.keepAlive = false;
     return;
   }
+  r.sourceSlot = holdSource(hold);
   try {
     await sendBody(source, hold, r);
+    letGo(r);
     if (r.clientGone()) {
       throw new Error("the client went away");
     }
@@ -46,13 +47,24 @@ export async function writeStreamBody(
     await r.finishStream();
   } catch (e) {
     // The client went away, or the source failed: nothing more can be sent, and the
-    // connection closes without the body's end (the client sees it cut off).
+    // connection closes without the body's end (the client sees it cut off). The source has
+    // ended either way.
+    letGo(r);
     if (!r.clientGone()) {
       console.error("request handler failed: the response body failed:", e);
     }
     r.streaming = false;
     r.keepAlive = false;
     r.cut = r.left >= 0;
+  }
+}
+
+/** `r`'s source was written or ended: its slot goes, unless the client's going ended it already. */
+function letGo(r: Http1Response) {
+  const slot = r.sourceSlot;
+  if (slot >= 0) {
+    r.sourceSlot = -1;
+    letGoSource(slot);
   }
 }
 
