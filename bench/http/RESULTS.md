@@ -73,8 +73,58 @@ Where the instructions go (`techempower/profile.sh`: cachegrind on a `-g` build,
 | `serveOne`, `respond`, `answer` (`standard.velt`) | 452 | `join`'s copy (`join.velt`) | 1,411 |
 | `Out` (`http1/out.velt`) | 438 | drops (`Fortune[]`, `string[]`, …) | 1,144 |
 
-Wall clock (req/s, p99, server CPU per request at 1, 4 and 8 workers) needs a quiet machine and
-is measured separately.
+Wall clock, 2026-12-18 (same builds; `techempower/scaling.sh` with `WALL=1`, pinned as in
+"Machine and method", taken in a quiet window: load 1.6–2.8 at the 1-worker rounds, 8–10 at the
+8-worker rounds, most of it the run itself). Best req/s of 3; user and sys are the server's CPU
+time per request (`lib.sh measure_cpu`):
+
+| workers | server | route | req/s | p99 | user µs/req | sys µs/req |
+|---:|---|---|---:|---:|---:|---:|
+| 1 | Velt | `/plaintext` | 105,439 | 4.27 ms | 3.22 | 4.38 |
+| 1 | Velt | `/json` | 104,043 | 4.17 ms | 3.46 | 4.34 |
+| 1 | Velt | `/fortunes` | 67,395 | 5.77 ms | 7.39 | 5.28 |
+| 1 | axum | `/plaintext` | 111,308 | 3.53 ms | 2.69 | 4.38 |
+| 1 | axum | `/json` | 108,978 | 3.70 ms | 2.81 | 4.46 |
+| 1 | axum | `/fortunes` | 75,990 | 4.66 ms | 5.90 | 5.19 |
+| 1 | xitca-web | `/plaintext` | 124,923 | 3.14 ms | 2.26 | 3.99 |
+| 1 | xitca-web | `/json` | 122,373 | 3.06 ms | 2.25 | 4.12 |
+| 1 | xitca-web | `/fortunes` | 89,651 | 3.92 ms | 4.89 | 4.53 |
+| 4 | Velt | `/plaintext` | 178,603 | 2.36 ms | 8.70 | 9.61 |
+| 4 | Velt | `/json` | 172,835 | 2.32 ms | 9.07 | 9.88 |
+| 4 | Velt | `/fortunes` | 119,101 | 2.92 ms | 16.70 | 11.79 |
+| 4 | axum | `/plaintext` | 180,524 | 2.80 ms | 7.56 | 9.88 |
+| 4 | axum | `/json` | 181,316 | 2.64 ms | 7.59 | 9.82 |
+| 4 | axum | `/fortunes` | 132,031 | 3.48 ms | 14.34 | 10.93 |
+| 4 | xitca-web | `/plaintext` | 221,487 | 2.10 ms | 5.72 | 8.72 |
+| 4 | xitca-web | `/json` | 218,482 | 2.17 ms | 5.81 | 8.84 |
+| 4 | xitca-web | `/fortunes` | 144,206 | 2.75 ms | 13.44 | 9.91 |
+| 8 | Velt | `/plaintext` | 171,147 | 6.23 ms | 8.62 | 10.20 |
+| 8 | Velt | `/json` | 166,142 | 6.44 ms | 9.02 | 10.47 |
+| 8 | Velt | `/fortunes` | 119,011 | 6.88 ms | 17.07 | 11.42 |
+| 8 | axum | `/plaintext` | 178,362 | 3.82 ms | 7.67 | 10.14 |
+| 8 | axum | `/json` | 177,887 | 3.90 ms | 7.81 | 10.01 |
+| 8 | axum | `/fortunes` | 128,026 | 5.23 ms | 14.77 | 11.27 |
+| 8 | xitca-web | `/plaintext` | 223,562 | 5.72 ms | 5.42 | 8.69 |
+| 8 | xitca-web | `/json` | 216,685 | 6.10 ms | 5.78 | 8.83 |
+| 8 | xitca-web | `/fortunes` | 140,037 | 4.91 ms | 13.53 | 10.39 |
+
+Velt's user time per request on `/plaintext` is 1.2x axum's and 1.4x xitca-web's at 1 worker,
+1.15x and 1.5x at 4 workers; at 4 and 8 workers Velt is 1–4% below axum's req/s and
+19–23% below xitca-web's, and its 8-worker p99 is the highest of the three. The #4521 stop rule (4 workers at 3.2–3.6 µs/req user, and
+ahead of axum and xitca-web at every worker count) is not met.
+
+`techempower/run.sh` right after (unpinned, all 12 CPUs shared by server and oha, one worker
+per CPU, `oha -z 5s -c 256`, best of 2; Node 22.24.0):
+
+| server | `/plaintext` | `/json` | `/fortunes` |
+|---|---:|---:|---:|
+| Velt | 223,731 | 216,986 | 172,308 |
+| axum | 224,418 | 235,445 | 185,601 |
+| Node (one process) | 30,656 | 30,324 | 23,377 |
+| Node (`cluster`, one per CPU) | 116,780 | 112,366 | 80,296 |
+
+Here oha competes with the servers for the CPUs, so these numbers say more about the client
+than the server above about 200k req/s.
 
 ## Machine and method
 
