@@ -156,9 +156,23 @@ pub(super) fn with_body(
 /// Neither do strings taken out of a larger value or captured by a closure: they become copies
 /// when the root stays alive (`super::strings`), so `return this.name` borrows `this`; nor do
 /// fields taken out of a class instance, which become shares.
-fn moved_roots(cx: &Ctx, b: &mut Block, soft: &FxHashSet<Span>) -> FxHashSet<LocalId> {
+///
+/// The same walk returns the locals assigned as a whole (`items = […]`, `n += 1`) in `b`
+/// itself, for `Flip`. (One a closure assigns lives in a cell, which owns its value.) The
+/// passes between this walk and `Flip` change use modes only, never an assignment's place.
+fn moved_roots(
+    cx: &Ctx,
+    b: &Block,
+    soft: &FxHashSet<Span>,
+) -> (FxHashSet<LocalId>, FxHashSet<LocalId>) {
     let mut out = FxHashSet::default();
-    visit::exprs_mut(b, &mut |e: &mut Expr| match &e.kind {
+    let mut assigned = FxHashSet::default();
+    crate::visit_ref::exprs(b, &mut |e: &Expr| match &e.kind {
+        E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+            if let E::Local(l, _) = place.kind {
+                assigned.insert(l);
+            }
+        }
         // A copy of a function value outlives the call: a function-typed param that is copied
         // (`.clone()`, an async-call argument) must own its closure (`super::fn_values`).
         E::Local(l, UseMode::Move) if super::fn_values::is_fn(cx, e.ty) => {
@@ -213,7 +227,7 @@ fn moved_roots(cx: &Ctx, b: &mut Block, soft: &FxHashSet<Span>) -> FxHashSet<Loc
         }
         _ => {}
     });
-    out
+    (out, assigned)
 }
 
 /// Does place `e` lie inside a class instance (a field reached through one)?
@@ -237,7 +251,7 @@ fn through_class(cx: &Ctx, e: &Expr) -> bool {
 /// which only the next visit's `moved_roots` sees.
 fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool {
     let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
-    let mut moved = moved_roots(cx, &mut f.body.block, &soft);
+    let (mut moved, assigned) = moved_roots(cx, &f.body.block, &soft);
     // Parameters that must own their closure (`super::kept_fns`).
     moved.extend(
         f.params
@@ -274,31 +288,16 @@ fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool
     }
     let ev = super::evidence::collect_in(cx, d, f);
     changed |= super::mutation::apply(cx, d, f, &ev, &moved);
-    let kinds = cx.fn_info(d).local_kinds.clone();
-    let assigned = assigned_whole(&f.body.block);
+    let kinds = &cx.fn_info(d).local_kinds;
     let mut flip = Flip {
         moved: &moved,
         assigned: &assigned,
-        kinds: &kinds,
+        kinds,
         changed: false,
     };
     visit::block(&mut f.body.block, &mut flip);
     *flipped = flip.changed;
     changed | flip.changed
-}
-
-/// The locals assigned as a whole (`items = […]`, `n += 1`) in `b` itself. (One a closure
-/// assigns lives in a cell, which owns its value.)
-fn assigned_whole(b: &Block) -> FxHashSet<LocalId> {
-    let mut out = FxHashSet::default();
-    visit::exprs(b, &mut |e: &Expr| {
-        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-            if let E::Local(l, _) = place.kind {
-                out.insert(l);
-            }
-        }
-    });
-    out
 }
 
 /// Turns borrowed bindings that are moved from, or assigned, into moves (and moves the matched
