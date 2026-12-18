@@ -1439,6 +1439,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type instead of an `Upcast` around it, with the requirement `TyOp::Convert` (reduced to the
   target when the spread's fields are the target's, each of its type or that type with
   `undefined`): lowering builds the target type from the parts.
+- `Object.assign(x, ...sources)` with `x` of a type known only per instantiation (#379, owner
+  decision q374) is the same `Intrinsic::SpreadObject` over `x` and the sources, whose type is
+  `TyOp::Assign` over the parts' types (additive). Sema reduces it as `TyOp::Spread` but keeps
+  the first part's function (`#call`) first when that part is a callable object, so the result is
+  a callable object; lowering finds `#call` in that part by name like any other field.
+  JavaScript writes the sources' fields into `x` itself: here the result is a new object, so the
+  reduction records the copy of `x` with `crate::object_copies` (which also refuses a dynamic
+  conversion of a value that may be `x`, since the copy has fields `x` lacks), and a source field
+  `x` has is an error at that instantiation.
 - A value of a generic body used as another type of that body, where TypeScript accepts it and
   the fields are known only per instantiation (`s: T & { tag }` as `T` or as `{ tag }`, `{ ...t }`
   as `T`, `{ ...t, tag }` as `T & { tag }`), is an `Upcast` of it: the same value. Sema records
@@ -2042,11 +2051,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   element still `===` the original's is kept, others are converted again; elements are converted in
   order as first reached) and the access runs on the mirror; `ArrayLen` is the original's length
   (`arrayViewLen`). A loop with such tests runs as a copy without the view side
-  (`lower/view_unswitch.rs`): a test of a box in a local the loop does not change (by assignment or
+  (`lower/view_unswitch/`): a test of a box in a local the loop does not change (by assignment or
   through its address) is false in the copy, entered after one test before the loop (a box never
   becomes a view); any other test that finds a view, and an `Index` past the header's length, go on
   in the original loop at the same point, except an `Index` of a header the copy knows is plain
-  (`lower/view_unswitch_plain.rs`: one a test before found plain, with nothing in between that may
+  (`lower/view_unswitch/plain.rs`: one a test before found plain, with nothing in between that may
   write memory), where it is a plain array's out-of-bounds error. The copy's locals are its own,
   except those whose address the loop takes (a string buffer, a captured `let`), which the copy and
   the original share. Array intrinsics that change the array, and assignments whose target goes
@@ -2123,7 +2132,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   view converts to `any` as its `target`. It drops its elements, the view object and its table
   entry. It deep-copies or transfers as a plain tuple of its elements brought up to date. A
   loop that tests view words runs a copy without the tests while no `TupleView` is alive
-  (`tupleViewsLive`, a count std keeps; velt_vir `lower/view_unswitch.rs`). A
+  (`tupleViewsLive`, a count std keeps; velt_vir `lower/view_unswitch/mod.rs`). A
   program with no such conversion has no tuple view types, and its VIR is unchanged.
 - Object conversions (#650, #651; sema `body/expr/object_copy.rs`): an object type converted to
   another object type whose fields it has (in another order, or only some of them) is an

@@ -1,0 +1,2 @@
+// A helper module of tuple_module_const_shared (not run directly).
+export const pair: [number, number] = [1, 2];

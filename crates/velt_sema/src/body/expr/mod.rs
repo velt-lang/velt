@@ -4,6 +4,7 @@
 mod abstract_ctor;
 mod access;
 mod accessor_rmw;
+mod added_props;
 mod any_apply;
 pub(crate) mod any_nested_unions;
 mod any_prim;
@@ -18,6 +19,8 @@ mod array_ctor;
 mod array_elems;
 mod arrow_defaults;
 mod asserted_rmw;
+mod assertion_overlaps;
+mod assertion_shares;
 mod assign;
 mod assign_checks;
 mod assign_local;
@@ -31,6 +34,8 @@ mod catch_any;
 pub(crate) mod catch_kept;
 pub(super) mod concat_hint;
 mod lit_members;
+mod literal_canon;
+mod never_call;
 mod never_write;
 mod raw_memory;
 mod readonly_array_cast;
@@ -275,6 +280,8 @@ mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
 mod setters;
+mod signature_part;
+mod signature_slots;
 mod simd_call;
 mod slot_results;
 pub(crate) mod spawn_options;
@@ -314,6 +321,8 @@ mod tuple_text;
 mod type_tests;
 mod typeof_member;
 mod unary;
+mod uninferred;
+mod union_array_view;
 mod union_coerce;
 mod union_compound;
 mod union_iface;
@@ -517,7 +526,10 @@ impl FnCx<'_, '_> {
                 optional: false,
             } if self.object_assign_callee(callee) => match self.callable_assign(e, exp, span) {
                 Some(h) => h,
-                None => self.object_assign_call(type_args, args, want, span),
+                None => match self.deferred_assign(args, exp, span) {
+                    Some(h) => h,
+                    None => self.object_assign_call(type_args, args, want, span),
+                },
             },
             A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {
                 self.this_satisfies(e, want, exp, span)
@@ -534,7 +546,14 @@ impl FnCx<'_, '_> {
                 self.note_widening_call(e, callee, inferred && type_args.is_empty());
                 self.predicate_checked(call, span)
             }
-            A::New { class, args } => self.new_expr(class, args, exp, span),
+            A::New { class, args } => {
+                let h = self.new_expr(class, args, exp, span);
+                // Keys holding an overload set would compare by identity (`overload_sets.rs`).
+                match self.reject_set_keys(h.ty, span) {
+                    true => self.error_expr(span),
+                    false => h,
+                }
+            }
             A::Member {
                 object,
                 prop,

@@ -1,0 +1,31 @@
+// A closure the callee only runs (not keeps) reads the array the callee changes: the capture
+// shares the array, so the callee's param is not `noalias` for it and each run sees the pushes
+// made before it, in a debug and a release build alike. Each callee is called twice, so the
+// release build keeps the call.
+function addAndRun(xs: number[], f: () => number): number {
+  xs.push(1);
+  const a = f();
+  xs.push(2);
+  const b = f();
+  return a * 10 + b;
+}
+
+function fillAndSum(xs: number[], n: number, f: () => number): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    xs.push(i);
+    sum += f();
+  }
+  return sum;
+}
+
+function main() {
+  const xs: number[] = [];
+  console.log(addAndRun(xs, () => xs.length));
+  console.log(addAndRun(xs, () => xs[0]));
+  const ys: number[] = [];
+  console.log(fillAndSum(ys, 4, () => ys.length), fillAndSum(ys, 2, () => ys[ys.length - 1]));
+  console.log(xs.join(","), ys.join(","));
+}
+
+main();

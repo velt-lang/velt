@@ -38,6 +38,21 @@ pub const INSPECT_SHAPES: &[&str] = &[
 /// over the classes a dynamic value may hold, and lowering numbers it after the other classes.
 pub const INSPECT_LAYOUT_STATE: &str = "std/lang/hooks/inspect_layout_container::Layout";
 
+/// The class of the properties `Object.defineProperty` added to one object
+/// (std/lang/hooks/added_props.velt, read with [`ON_DEMAND_MODULES`]' `added_props`). Its objects
+/// live in std's weak map and never reach a dynamic value, and a program with std read up front
+/// has the class whether it adds properties or not: sema leaves it out of a dispatch over the
+/// classes a dynamic value may hold (#2554).
+pub const ADDED_PROPS_ENTRY: &str = "std/lang/hooks/added_props::Added";
+
+/// The descriptor `Object.defineProperty` of a function value hands to the function's table of
+/// properties (std/lang/hooks/fn_props_define.velt, imported by [`ON_DEMAND_MODULES`]'
+/// `added_props` and `fn_props`). Std passes it through `any` only from `addedDefine` to
+/// `fnPropSet`, which takes it, so no program reads one; and a program with std read up front has
+/// the class whether it defines properties or not: sema leaves it out of a dispatch over the
+/// classes a dynamic value may hold, as [`ADDED_PROPS_ENTRY`].
+pub const FN_PROP_DEFINE: &str = "std/lang/hooks/fn_props_define::FnPropDefine";
+
 /// The std modules of hooks no program needs by default: not loaded with the prelude. Sema demands
 /// each when it finds the hook needed, during the check (#2161 (a1): `velt_sema` `std_load`), so
 /// each follows the rule of `velt_loader::std_index`. `VELT_EAGER_STD=1` loads them all up front,
@@ -95,6 +110,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The table of function properties (#2196), demanded by a write through `any`
     // (`Construct::FnProps`).
     "std/lang/hooks/fn_props",
+    // The table of properties added to objects (#2554), demanded by sema's call for such an
+    // `Object.defineProperty` (`Construct::AddedProps`).
+    "std/lang/hooks/added_props",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
     // Its waiting, which mutex.velt calls by role, and its checked lock.

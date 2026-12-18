@@ -176,6 +176,9 @@ impl FnCx<'_, '_> {
         if let Some(note) = self.narrowing_note(found.ty) {
             d = d.with_note(note);
         }
+        if let Some(note) = self.signature_part_note(expected, found.ty) {
+            d = d.with_note(note);
+        }
         if let Some(note) = self.packs_absent_note(expected, found.ty) {
             d = d.with_note(note);
         }
@@ -288,13 +291,21 @@ impl FnCx<'_, '_> {
 
     /// For a value of type `from` refused as a `to`: the first place where a function in them
     /// throws (or its promise rejects with) other errors, with both sets.
+    /// Error-set variables (`site_vars`) that both stand for the same set (`never` and `never`)
+    /// are different types but no difference: only a pair that prints differently is one.
     fn error_sets_note(&mut self, from: TyId, to: TyId) -> Option<String> {
-        let (f, have, want) = self.cx.error_set_differences(from, to).into_iter().next()?;
-        let show = |t: Option<TyId>| match t {
-            Some(t) => format!("throws `{}`", self.cx.display(t)),
-            None => "throws nothing".to_string(),
-        };
-        let (have, want) = (show(have), show(want));
+        let mut shown = None;
+        for (f, have, want) in self.cx.error_set_differences(from, to) {
+            let [have, want] = [have, want].map(|t| match t {
+                Some(t) => format!("throws `{}`", self.cx.display(t)),
+                None => "throws nothing".to_string(),
+            });
+            if have != want {
+                shown = Some((f, have, want));
+                break;
+            }
+        }
+        let (f, have, want) = shown?;
         let ft = self.cx.display(f);
         Some(format!(
             "they differ in what a function in them throws: the `{ft}` found {have}, the one expected {want} (a function type written without `throws` throws what is stored into it)"

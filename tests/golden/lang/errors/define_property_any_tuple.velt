@@ -1,0 +1,12 @@
+// `Object.defineProperty` of a value that may be a tuple, which std's table of added properties
+// can't key weakly (lang/define_property_any_function_plain accepts functions whose results
+// are plain data): a generic call is refused at an instantiation that makes the value a tuple,
+// and accepted at one that makes it an object.
+function attach<R>(result: R): R {
+  Object.defineProperty(result as object, "dispose", { value: 1 });
+  return result;
+}
+
+const pair: [number, string] = [1, "a"];
+attach(pair);
+attach({ ok: true });

@@ -383,48 +383,153 @@ impl FnLower<'_, '_> {
         out: vir::Local,
         ty: TyId,
     ) {
-        let any_imp = self.cx.hir.any_impl.unwrap_or(0);
         let dest = self.deref_param(out, ty);
-        for s in self.cx.iface_sources(ty) {
+        let sources: Vec<Source> = (self.cx.iface_sources(ty).into_iter())
             // A generic closure's table is per instance: `any_to_generic_fn` finds it.
-            if matches!(self.cx.kind(s.imp_ty), TyKind::Closure(_)) {
-                continue;
-            }
-            let own = self.vtable_addr(VtableKey::Impl(any_imp, s.desc_ty));
+            .filter(|s| !matches!(self.cx.kind(s.imp_ty), TyKind::Closure(_)))
+            .collect();
+        if self.cx.boxing.proxies_anywhere || self.cx.facts.proxy_new {
+            self.proxy_to_iface(data, desc, &dest, ty, &sources);
+        }
+        for s in &sources {
             let d = Operand::Copy(Place::local(desc));
-            let hit = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, d, own));
-            let (yes, no) = (self.new_block(), self.new_block());
-            self.branch(hit, yes, no);
-            self.switch_to(yes);
-            self.push_scope(ScopeKind::Temps);
-            let mid = s.adapter.map_or(ty, |a| a.2);
-            let table = self.vtable_addr(VtableKey::Impl(s.imp, s.imp_ty));
-            let v = self.build_agg(mid, vec![Operand::Copy(Place::local(data)), table]);
-            let mut v = self.take_owned(v);
-            if let Some((k, aty, wrapped)) = s.adapter {
-                // Values of the wrapped type are compared by identity (adapters.rs).
-                self.cx.note_identity(wrapped);
-                let w = self.build_agg(aty, vec![v]);
-                let w = self.take_owned(w);
-                let r = self.value_to_dyn(w, aty, ty, k);
-                v = self.take_owned(r);
-            }
-            self.assign(dest.clone(), Rvalue::Use(v));
-            self.pop_scope();
-            self.terminate(Terminator::Return(Operand::Const(
-                Const::Bool(true),
-                Ty::Bool,
-            )));
-            self.switch_to(no);
+            let data = Operand::Copy(Place::local(data));
+            self.iface_source_test(d, s, |lw| lw.iface_from_source(data, s, &dest, ty));
         }
         self.terminate(Terminator::Return(Operand::Const(
             Const::Bool(false),
             Ty::Bool,
         )));
     }
+
+    /// When the `any`'s descriptor `desc` is the table of the source `s`'s type: `hit` (which
+    /// returns from the glue); otherwise on in the current block.
+    fn iface_source_test(&mut self, desc: Operand, s: &Source, hit: impl FnOnce(&mut Self)) {
+        let any_imp = self.cx.hir.any_impl.unwrap_or(0);
+        let own = self.vtable_addr(VtableKey::Impl(any_imp, s.desc_ty));
+        let hit_now = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(hit_now, yes, no);
+        self.switch_to(yes);
+        hit(self);
+        self.switch_to(no);
+    }
+
+    /// The data `data` of a value of the source `s`'s type as the interface type `ty` into
+    /// `dest`, and `true` returned.
+    fn iface_from_source(&mut self, data: Operand, s: &Source, dest: &Place, ty: TyId) {
+        self.push_scope(ScopeKind::Temps);
+        let mid = s.adapter.map_or(ty, |a| a.2);
+        let table = self.vtable_addr(VtableKey::Impl(s.imp, s.imp_ty));
+        let v = self.build_agg(mid, vec![data, table]);
+        let mut v = self.take_owned(v);
+        if let Some((k, aty, wrapped)) = s.adapter {
+            // Values of the wrapped type are compared by identity (adapters.rs).
+            self.cx.note_identity(wrapped);
+            let w = self.build_agg(aty, vec![v]);
+            let w = self.take_owned(w);
+            let r = self.value_to_dyn(w, aty, ty, k);
+            v = self.take_owned(r);
+        }
+        self.assign(dest.clone(), Rvalue::Use(v));
+        self.pop_scope();
+        self.terminate(Terminator::Return(Operand::Const(
+            Const::Bool(true),
+            Ty::Bool,
+        )));
+    }
+
+    /// In a program that makes proxies: an `any` holding a `Proxy` object (`desc` is the
+    /// `Proxy` class's table) converts through the source whose type its target has, as the
+    /// tagged proxy (proxy_typed.rs), so the interface's methods run with `this` the proxy, as
+    /// in JavaScript (#5062). Each source type is a proxy target, so its code tells a tagged
+    /// proxy from its own values. A target of no source's type goes on to the caller's
+    /// `TypeError`.
+    fn proxy_to_iface(
+        &mut self,
+        data: vir::Local,
+        desc: vir::Local,
+        dest: &Place,
+        ty: TyId,
+        sources: &[Source],
+    ) {
+        for s in sources {
+            self.cx.note_proxy_target(s.desc_ty);
+        }
+        let sources: Vec<&Source> = sources
+            .iter()
+            .filter(|s| self.cx.proxiable(s.desc_ty))
+            .collect();
+        if sources.is_empty() {
+            return;
+        }
+        let pt = self.proxy_table();
+        let d = Operand::Copy(Place::local(desc));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, d, pt));
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        let pty = self.cx.proxy_class_ty();
+        let data_op = Operand::Copy(Place::local(data));
+        // The innermost target: a proxy of a proxy converts through what the last one holds.
+        let cur = Place::local(self.copy_to_temp(data_op.clone(), Ty::Ptr));
+        let (head, inner, found) = (self.new_block(), self.new_block(), self.new_block());
+        self.goto(head);
+        self.switch_to(head);
+        let target = self.proxy_hot_place(&Operand::Copy(cur.clone()), pty, 0);
+        let td = Operand::Copy(proj(&target, vir::Proj::Field(1)));
+        let pt = self.proxy_table();
+        let again = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, td, pt));
+        self.branch(again, inner, found);
+        self.switch_to(inner);
+        let next = Operand::Copy(proj(&target, vir::Proj::Field(0)));
+        self.assign(cur.clone(), Rvalue::Use(next));
+        self.goto(head);
+        self.switch_to(found);
+        let target = self.proxy_hot_place(&Operand::Copy(cur), pty, 0);
+        for s in sources {
+            let td = Operand::Copy(proj(&target, vir::Proj::Field(1)));
+            if self.cx.method_fields(s.desc_ty) {
+                // Its methods are function values read through the proxy, which can't be called
+                // as the interface's methods yet: a `TypeError` naming that, not a later one.
+                let name = self.any_target_name(ty);
+                self.iface_source_test(td, s, |lw| {
+                    lw.panic_msg(&format!(
+                        "TypeError: a proxy of an object whose methods are function values can't be used as a {name} yet (#5075)"
+                    ));
+                    lw.terminate(Terminator::Unreachable);
+                });
+                continue;
+            }
+            let tagged = self.proxy_tag(data_op.clone());
+            self.iface_source_test(td, s, |lw| lw.iface_from_source(tagged, s, dest, ty));
+        }
+        self.terminate(Terminator::Return(Operand::Const(
+            Const::Bool(false),
+            Ty::Bool,
+        )));
+        self.switch_to(no);
+    }
 }
 
 impl Cx<'_> {
+    /// Is `t` the type of an object literal with methods (the type sema makes for it, named
+    /// `… literal` as velt_sema `object_views.rs` tells it), whose methods are fields holding
+    /// functions?
+    fn method_fields(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return false;
+        };
+        if !self.adt_def(d).name.ends_with(" literal") {
+            return false;
+        }
+        let tys = self.adt_field_tys(t);
+        tys.into_iter().any(|f| {
+            matches!(self.kind(f), TyKind::FnPtr { .. } | TyKind::Closure(_))
+                || self.is_function_object(f)
+        })
+    }
+
     /// The glue `g` of `ty` that depends on the types `any` values hold (`AnyIface`,
     /// `AnyNumeric`), built last ([`Cx::build_iface_glues`]).
     pub(super) fn late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {

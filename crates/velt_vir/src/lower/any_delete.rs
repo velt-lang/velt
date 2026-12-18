@@ -9,7 +9,10 @@
 //!   a key the value does not have as its own (a class's methods and accessors live on its
 //!   prototype) is `true`; a fixed field and a class's field, optional or not, which Velt cannot
 //!   remove, are not supported;
-//! - arrays: `length` is `false` (not configurable, as in Node); other keys come later.
+//! - arrays: `length` is `false` (not configurable, as in Node); other keys come later;
+//! - a property `Object.defineProperty` added to an object (any_added_props.rs): a configurable
+//!   one is removed, `true`; one that is not is `false`, and the delete site throws Node's
+//!   `TypeError` (strict code, velt_sema `proxy.rs`).
 
 use velt_sema::hir::{DynMemberKind, TyId, TyKind};
 
@@ -20,7 +23,7 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 pub(super) const SLOT_DELETE: i128 = 15;
 
-const DEL_FALSE: i128 = 0;
+pub(super) const DEL_FALSE: i128 = 0;
 const DEL_TRUE: i128 = 1;
 const DEL_UNSUPPORTED: i128 = 2;
 
@@ -138,6 +141,10 @@ impl FnLower<'_, '_> {
                     self.ret_status(DEL_UNSUPPORTED);
                     self.switch_to(next);
                 }
+            }
+            // A property `defineProperty` added (any_added_props.rs).
+            if self.added_props() {
+                self.added_delete(data, key, DEL_TRUE);
             }
             return self.ret_status(DEL_TRUE);
         }

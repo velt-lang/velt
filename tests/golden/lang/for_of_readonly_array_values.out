@@ -1,0 +1,10 @@
+entries k 1
+values 1
+set 1
+next false 2 true
+1:10+11 2:20 k1 k2 n3 n0 same true
+p=3 ttrue
+5
+1,0
+1 2
+end

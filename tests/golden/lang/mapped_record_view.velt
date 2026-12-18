@@ -1,0 +1,25 @@
+// `keyof` and a homomorphic mapped type over a record viewed with named members (sigx's
+// `PropsAccessor` of a `Signal` of a record, #5157): the keys are the record's, and the mapped
+// type keeps the index signature's values and the members' own types, as TypeScript does.
+type PropsAccessor<T> = { readonly [K in keyof T]: T[K] };
+type Signal<T> = T & { $set: (newValue: T) => void };
+type Keys = keyof Signal<Record<string, any>>;
+
+function signal<T extends object>(target: T): Signal<T> {
+  const s = target as any;
+  s.$set = (v: T) => {
+    console.log("set", (v as any).title);
+  };
+  return s as Signal<T>;
+}
+
+function accessor<T extends Record<string, any>>(p: T): PropsAccessor<T> {
+  return p as PropsAccessor<T>;
+}
+
+const props: Record<string, any> = { title: "hello", n: 2 };
+const p = accessor(signal(props));
+const k1: Keys = "title";
+console.log(p.title, p["n"], k1);
+p.$set({ title: "x" });
+console.log(typeof p.$set, Object.keys(p).length);

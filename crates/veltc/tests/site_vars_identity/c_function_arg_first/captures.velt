@@ -1,0 +1,24 @@
+// A `CFunction<F>` parameter's type holds an error-set variable in a check with variables: its
+// argument is still checked first, in written order, so the closure below captures `start` and
+// then `stack` as it does without variables (its environment's layout was the other way round).
+import { CFunction, Ptr } from "velt/ffi";
+
+type Start = (arg: Ptr<void> | null) => void;
+
+function f(start: CFunction<Start>, stack: u32, c: i32): number {
+  return (stack as number) + (c as number);
+}
+
+function run(g: (c: i32) => number): number {
+  return g(1);
+}
+
+function go(start: CFunction<Start>, stack: u32): number {
+  return run((c: i32) => f(start, stack, c));
+}
+
+function nothing(arg: Ptr<void> | null): void {}
+
+function main() {
+  console.log(go(nothing, 2));
+}

@@ -108,10 +108,11 @@ impl Ctx<'_> {
         flat.retain(|t| *t != never);
         let mut members: Vec<TyId> = vec![];
         for t in flat {
-            if !members.contains(&t) {
+            if !members.contains(&t) && !self.err_var_twin(t, &members) {
                 members.push(t);
             }
         }
+        let written = members.clone();
         // By a spelling that is the same in every program (`canon_key`), so a union's variants
         // don't depend on what the program interned first (#2943). A member with an error-set
         // variable sorts as the type it stands for (`VarSets::order_key`).
@@ -135,12 +136,64 @@ impl Ctx<'_> {
             }
             0 => return never,
             1 => members[0],
-            _ => self.union_enum(&members),
+            _ => {
+                let u = self.union_enum(&members);
+                self.note_union_written(u, written, span);
+                u
+            }
         };
         match nothing {
             Some(n) => self.ty.option_of(core, n),
             None => core,
         }
+    }
+
+    /// Is `t` one of `members` but for the error-set variables both hold (`(() => void) | (() =>
+    /// void)`, each written function type with a variable of its own)? Then the variables are
+    /// one set and `t` is that member: as two members, they would become one type once the sets
+    /// are solved, after values were made as one or the other, and a value of the function type
+    /// would be taken for the union itself, which is that type but for its variables (#5041).
+    /// Variables themselves stay apart: an error union `V | W` is the errors of two sites, which
+    /// are solved each on its own.
+    fn err_var_twin(&mut self, t: TyId, members: &[TyId]) -> bool {
+        if !self.fn_sites.use_vars || self.is_err_var(t) || !self.mentions_err_var(t) {
+            return false;
+        }
+        (members.iter())
+            .any(|&m| !self.is_err_var(m) && self.mentions_err_var(m) && self.unify_err_vars(t, m))
+    }
+
+    /// Union `u` was written at `span` with its members in the order of `written`. Kept for a
+    /// union without type parameters, in whatever order the spelling writes them: a declaration
+    /// of the program (an alias's body, a class's or interface's field: `Ctx::decl_spelling`)
+    /// wins over any other spelling, and among spellings of one kind the first in source order
+    /// (module path, then offset) does. So a body's own spelling (`const x: "b" | "a"`) counts
+    /// only for a union no declaration spells (one written inline, `JSON.parse<{ k: "b" | "a"
+    /// }>`, or in a signature), and neither std's spellings nor the order spellings are checked
+    /// in change it. It is what a message listing the union's values shows
+    /// (`ModelType::arm_order`; std's JSON `choicesExpected`, #5081); the variants keep their
+    /// order, the same in every program.
+    fn note_union_written(&mut self, u: TyId, written: Vec<TyId>, span: Span) {
+        let TyKind::Adt(d, args) = self.ty.kind(u) else {
+            return;
+        };
+        if !args.is_empty() || span == Span::DUMMY {
+            return;
+        }
+        let d = *d;
+        let Some(m) = (self.modules.iter()).find(|m| m.file == span.file && !m.is_std) else {
+            return;
+        };
+        // A declaration first (`false` sorts before `true`), then by place.
+        let key = (self.decl_spelling == 0, m.path.as_str(), span.lo);
+        let kept = self.union_written.get(&d);
+        if kept.is_some_and(|(other, p, lo, _)| (*other, p.as_str(), *lo) <= key) {
+            return;
+        }
+        let path = m.path.clone();
+        let other = self.decl_spelling == 0;
+        self.union_written
+            .insert(d, (other, path, span.lo, written));
     }
 
     fn flatten_member(&mut self, t: TyId, out: &mut Vec<TyId>, nothing: &mut Option<Nothing>) {

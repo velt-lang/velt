@@ -1,0 +1,63 @@
+// `Object.defineProperty(x as object, "k", { value, … })` with a key `x`'s type doesn't declare
+// (#2554, sigx's di/factory.ts): Node adds the property to the object, and later code reads it
+// back through `unknown`, `in`, and a cast to a type with the field. Velt keeps it in std's table
+// of added properties (std/lang/hooks/added_props.velt), keyed by the object.
+function defineFactory<R>(setup: () => R) {
+  type Instance = R & { dispose: () => void };
+  const create = (): Instance => {
+    const result = setup();
+    const userDispose =
+      typeof (result as { dispose?: unknown }).dispose === "function"
+        ? (result as unknown as { dispose: () => void }).dispose.bind(result)
+        : null;
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      console.log("factory dispose");
+      userDispose?.();
+    };
+    Object.defineProperty(result as object, "dispose", {
+      value: dispose,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    return result as Instance;
+  };
+  return create;
+}
+
+function isDisposable(value: unknown): boolean {
+  const dispose = (value as { dispose?: unknown } | null)?.dispose;
+  return typeof dispose === "function";
+}
+
+class Counter {
+  n = 0;
+  inc(): void {
+    this.n++;
+  }
+}
+
+// A class instance: its field `n` and the added `dispose`.
+const make = defineFactory(() => new Counter());
+const c = make();
+c.inc();
+console.log(c.n, typeof c.dispose, "dispose" in c, isDisposable(c));
+c.dispose();
+c.dispose();
+// Another object of the class has no `dispose`.
+const other = new Counter();
+console.log("dispose" in other, isDisposable(other));
+
+// An object literal with a `dispose` of its own: the factory's replaces it and calls it.
+const make2 = defineFactory(() => ({ x: 1, dispose(): void { console.log("user dispose"); } }));
+const d = make2();
+d.dispose();
+
+// An object literal without one.
+const make3 = defineFactory(() => ({ y: 2 }));
+const e = make3();
+console.log(e.y, isDisposable(e));
+e.dispose();

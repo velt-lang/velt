@@ -1,0 +1,54 @@
+// `Object.defineProperty` of a property a value's type doesn't declare, defined again and written
+// through `any` (#2554): Node's rules for a data property (ValidateAndApplyPropertyDescriptor).
+// A property that is not configurable takes a descriptor that changes nothing, and a writable one
+// may get another value or become read-only; a later descriptor keeps the attributes it leaves
+// out; a writable property takes a write through `any`.
+class Box {
+  n = 1;
+}
+
+// The same descriptor again (`configurable` is `false` when left out), and one that names the
+// attributes as they are.
+const a: any = { tag: "a" };
+Object.defineProperty(a, "id", { value: 1 });
+Object.defineProperty(a, "id", { value: 1 });
+Object.defineProperty(a, "id", {
+  value: 1,
+  writable: false,
+  enumerable: false,
+  configurable: false,
+});
+console.log(a.id);
+
+// Writable, not configurable: another value, a write, then read-only with the same value.
+const b: any = { tag: "b" };
+Object.defineProperty(b, "w", { value: 1, writable: true });
+Object.defineProperty(b, "w", { value: 2 });
+console.log(b.w);
+b.w = 3;
+console.log(b.w);
+Object.defineProperty(b, "w", { value: 4, writable: false });
+Object.defineProperty(b, "w", { value: 4 });
+console.log(b.w);
+
+// Configurable: a descriptor without `writable` keeps it.
+const c: any = { tag: "c" };
+Object.defineProperty(c, "k", { value: "x", writable: true, configurable: true });
+Object.defineProperty(c, "k", { value: "y" });
+console.log(c.k);
+c.k = "z";
+console.log(c.k);
+
+// The same object as the value again, on a class instance held as `object`.
+const box = new Box();
+const shared = { n: 5 };
+Object.defineProperty(box as object, "ref", { value: shared });
+Object.defineProperty(box as object, "ref", { value: shared });
+console.log((box as any).ref.n);
+
+// A write through `any` to a writable property of a class instance, and to its own field.
+Object.defineProperty(box as object, "rw", { value: 1, writable: true });
+const held = box as any;
+held.rw = 7;
+held.n = 2;
+console.log(held.rw, box.n, held.n);

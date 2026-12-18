@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "c-completion",
+  version: "0.1.0",
+  // Functions of the platform's C library (a thread to complete calls on), unchecked so the
+  // goldens need no zig for the headers.
+  native: { c: { c: { unchecked: true } } },
+};

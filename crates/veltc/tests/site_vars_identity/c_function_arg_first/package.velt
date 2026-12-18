@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "c-function-arg-first",
+  version: "0.1.0",
+  // `velt/ffi`'s types for `captures.velt`, which calls no C function.
+  native: { c: { c: { unchecked: true } } },
+};

@@ -64,6 +64,7 @@ impl FnCx<'_, '_> {
             in_order: true,
             generic: false,
             record: true,
+            assign: false,
         });
         let copy = self.with_temp("<record>", h, span, span, |s, r| {
             let spread = vec![ast::ObjectProp::Spread(r.clone())];

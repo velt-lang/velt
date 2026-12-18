@@ -65,6 +65,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         key_orders,             // "type tables"
         literal_orders: _,      // Per function.
         fn_wrappers: _,         // Per function.
+        added_keys,             // "dynamic members"
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
     // Which object types have a field assigned: a flag of each declaration until it became a table
@@ -207,7 +208,15 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
     let views = (views, objects);
-    let dynamic = finish((members, array_methods_open, calls, methods, arg_free, views));
+    let dynamic = finish((
+        members,
+        array_methods_open,
+        calls,
+        methods,
+        arg_free,
+        views,
+        added_keys,
+    ));
 
     let uses = (decorators.iter())
         .map(|(target, uses)| {
