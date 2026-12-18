@@ -72,9 +72,9 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
- * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting`, `deciding` or `relay`,
- * `handlePause(window)` holds the calling thread for 50 ms there (`adopt` for 200 ms, computing;
- * `hosting` wakes instead):
+ * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting`, `deciding`, `relay`
+ * or `exiting`, `handlePause(window)` holds the calling thread for 50 ms there (`adopt` and
+ * `exiting` for 200 ms, computing; `hosting` wakes instead):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;
@@ -120,6 +120,9 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `relay` (17): foreign_loop_win32.velt `takeOne`, the Windows relay's deadline read and its
  *   wait on worker 0's port not begun, held 300 ms (no block made): worker 0 may arm it again
  *   meanwhile with an earlier deadline, which only its kick then brings to it (#4922).
+ * - `exiting` (18): sched_root.velt `finishTail`, worker 0 at the program's end with no task left,
+ *   held computing, as the end's own work and the process's exit run on a loaded machine: the
+ *   monitor took it for stalled and turned its reactor at every tick until the exit (#5206).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs,
@@ -192,6 +195,9 @@ export const DECIDING: u64 = 16;
 
 /** The window `relay`. */
 export const RELAY: u64 = 17;
+
+/** The window `exiting`. */
+export const EXITING: u64 = 18;
 
 /**
  * The window `checkpoint` (sched_node_report.velt `report`): until the flags at `at` have `bit`,
@@ -314,6 +320,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(DECIDING, "relaxed");
   } else if (v === "relay") {
     HANDLE_PAUSE.store(RELAY, "relaxed");
+  } else if (v === "exiting") {
+    HANDLE_PAUSE.store(EXITING, "relaxed");
   }
 }
 
@@ -378,7 +386,8 @@ export function holdJob(): void {
 @noInline
 function handlePaused(): void {
   const t0 = sl();
-  if (HANDLE_PAUSE.load("relaxed") === 4) {
+  const w = HANDLE_PAUSE.load("relaxed");
+  if (w === 4 || w === EXITING) {
     while (sl() - t0 < 200000000) {}
     return;
   }

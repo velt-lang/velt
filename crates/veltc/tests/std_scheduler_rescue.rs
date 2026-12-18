@@ -929,3 +929,62 @@ async function main() {
   }
 }
 "#;
+
+/// The program's end with two workers, worker 0 held computing for 200 ms once no task is left
+/// (`VELT_SCHED_HANDLE_PAUSE=exiting`, sched_root.velt `finishTail`), as the end's own work and
+/// the process's exit run on a loaded machine: the monitor took worker 0 for stalled and turned
+/// its reactor at every tick until the exit (92 to 125 turns in the scheduler's view,
+/// `VELT_SCHED_DEBUG`, `turns=`), which failed foreign_loop_windows.rs's count of them in trains
+/// (#5206). Its duties end once no task is left now.
+#[test]
+fn the_stall_monitor_leaves_worker_0_alone_at_the_programs_end() {
+    if !has_threads() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let exe = build_std(dir.path(), "exiting", EXITING);
+    for i in 0..3 {
+        let r = run_with(
+            &exe,
+            "2",
+            &[
+                ("VELT_SCHED_HANDLE_PAUSE", "exiting"),
+                ("VELT_SCHED_DEBUG", "50"),
+            ],
+        );
+        // The view's last line: the counts at the end.
+        let turns = r
+            .err
+            .lines()
+            .rev()
+            .find_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix("turns=")))
+            .and_then(|n| n.parse::<u64>().ok());
+        assert!(
+            r.code == 0 && r.out == "499500\n" && turns.is_some_and(|n| n <= MOST_END_TURNS),
+            "run {i}: exit {}, stdout {:?}, monitor turns {turns:?}",
+            r.code,
+            r.out
+        );
+    }
+}
+
+/// The most turns of a stalled worker's reactor a run of [`EXITING`] may show: the few of a
+/// worker stalled for a moment before the end (none without the hold, 92 or more with it before
+/// #5206).
+const MOST_END_TURNS: u64 = 20;
+
+/// The program of [`the_stall_monitor_leaves_worker_0_alone_at_the_programs_end`]: a task on
+/// worker 1, so both workers have run when `main` ends.
+const EXITING: &str = r#"async function work(): Promise<number> {
+  let s = 0;
+  for (let i = 0; i < 1000; i++) {
+    s += i;
+  }
+  return s;
+}
+
+async function main() {
+  const h = spawn(work(), { worker: 1 });
+  console.log(await h);
+}
+"#;
