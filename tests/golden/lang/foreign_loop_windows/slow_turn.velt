@@ -1,10 +1,12 @@
 // requires: windows
+// check: only with VELT_THREADS=2
 // A slow `runReady()` (#5203): a task the loop's code spawned computes in its poll while a timer
-// the loop's code set is due, so `main`'s task, whose promise the timer's callback is, waits in
-// worker 0's queue meanwhile. The stall monitor took worker 0 for stalled then and moved
-// `main`'s task to the other worker, where the callback ran; while worker 0 is lent to the loop
-// it is left alone now, and the callback runs on the first thread. Run with two workers
-// (crates/veltc/tests/foreign_loop_windows.rs).
+// the loop's code set is due, so the timer's task waits in worker 0's queue meanwhile, with three
+// quick tasks the loop's code spawned after the slow one. The stall monitor takes worker 0 for
+// stalled then: it moved the timer's task to the other worker too, where the callback ran; the
+// promise the loop's code leaves running is pinned to the first thread now, so the callback runs
+// there, and the quick tasks still move: they start before the slow poll ends, not after it. Two
+// workers. (Linux and macOS: foreign_loop_unix/slow_turn.velt.)
 import { ForeignLoop, ForeignLoopWake, isFirstThread } from "velt/task";
 import { CString, Ptr } from "velt/ffi";
 
@@ -32,9 +34,22 @@ function compute(ms: number): void {
   while (performance.now() - t0 < ms) {}
 }
 
+/** When the last slow poll ended, and when the quick tasks of the turn started. */
+let slowEnd = 0;
+let quickStarts: number[] = [];
+/** The quick tasks that started before the slow poll of their turn ended. */
+let early = 0;
+
 /** A task's poll that computes for 200 ms, far past the monitor's ticks. */
 async function slow(): Promise<void> {
   compute(200);
+  slowEnd = performance.now();
+}
+
+/** A quick task: when it started (read before any module state, which it may wait for). */
+async function quick(): Promise<void> {
+  const at = performance.now();
+  quickStarts.push(at);
 }
 
 function runLoop(ev: Ptr<void>): string {
@@ -52,18 +67,29 @@ function runLoop(ev: Ptr<void>): string {
     // The timer is due before the next turn, which polls the slow task first.
     compute(5);
     spawn(slow());
+    for (let j = 0; j < 3; j++) {
+      spawn(quick());
+    }
     ForeignLoop.runReady();
-    while (fired < i) {
+    while (fired < i || quickStarts.length < 3) {
       // timing: only the relay sets the event; 5 s is far past the slow poll and the timer, and a
-      // lost wake waits forever.
+      // lost wake waits forever. Once the timer fired, a quick task still running on the other
+      // worker sets no event: looked for every 10 ms.
+      const ms: u32 = fired < i ? 5000 : 10;
       // SAFETY: the loop's event, open for the program's life.
-      if (unsafe { WaitForSingleObject(ev, 5000) } === WAIT_TIMEOUT) {
+      if (unsafe { WaitForSingleObject(ev, ms) } === WAIT_TIMEOUT && fired < i) {
         return `timer ${i}: no wake`;
       }
       ForeignLoop.runReady();
     }
+    for (const at of quickStarts) {
+      if (at < slowEnd) {
+        early++;
+      }
+    }
+    quickStarts = [];
   }
-  return `timers fired: ${fired}, on the first thread: ${onFirst}`;
+  return `timers fired: ${fired}, on the first thread: ${onFirst}; quick tasks started before the slow poll ended: ${early} of 9`;
 }
 
 async function main() {

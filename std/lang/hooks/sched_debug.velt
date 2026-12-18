@@ -96,7 +96,7 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `give` (9): sched_blocking.velt `run`, a blocking pool's job done and its result not given
  *   yet, from when its waiter has parked (at most a second): its waiter's turns run on meanwhile,
  *   and the result comes in while the waiter is idle (#4147);
- * - `landing` (10): sched_monitor.velt `rescueOf` and sched_monitor_lazy.velt `lazyRescue`, a
+ * - `landing` (10): sched_monitor_rescue.velt `rescueOf` and sched_monitor_lazy.velt `lazyRescue`, a
  *   stalled worker's tasks queued again and the move not over (`E_MOVING`): a decision that waits
  *   meanwhile waits for it (#4429); and `give`'s window too.
  * - `flipped` (11): `landing`'s windows, and sched_node_handed.velt `list` after its flip, held
