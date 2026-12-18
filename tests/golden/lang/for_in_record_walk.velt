@@ -8,7 +8,8 @@
 // keys, growing a record with deleted entries, `break`, assigning the looped-over variable,
 // array-index keys, values that may be `undefined`); any other walks a list of the keys taken
 // at the start (from "inline deleted and added again" on: a delete, assigning the variable, a
-// getter, and a view's getter, setter or proxy trap that delete a key and add it again).
+// getter, and a view's getter, setter or proxy trap that delete a key and add it again). A
+// loop over a getter's record reads the getter once.
 function walk(label: string, r: Record<string, any>, f: (k: string, r: Record<string, any>) => void) {
   const seen: string[] = [];
   for (const k in r) {
@@ -263,3 +264,18 @@ for (const k in trapped) {
   }
 }
 console.log("proxy get", pr);
+
+// A loop over a property reads it once, though the property is a getter.
+class Fresh {
+  n = 0;
+  get rec(): Record<string, number> {
+    this.n++;
+    const r: Record<string, number> = { a: 1, b: 2 };
+    if (this.n > 1) r.late = 3;
+    return r;
+  }
+}
+const fresh = new Fresh();
+let fr = "";
+for (const k in fresh.rec) fr += k;
+console.log("getter record read once", fr, fresh.n);

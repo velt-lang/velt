@@ -252,3 +252,18 @@ for (const k in trapped) {
   }
 }
 console.log("proxy get", pr);
+
+// A loop over a property reads it once, though the property is a getter.
+class Fresh {
+  n = 0;
+  get rec() {
+    this.n++;
+    const r = { a: 1, b: 2 };
+    if (this.n > 1) r.late = 3;
+    return r;
+  }
+}
+const fresh = new Fresh();
+let fr = "";
+for (const k in fresh.rec) fr += k;
+console.log("getter record read once", fr, fresh.n);

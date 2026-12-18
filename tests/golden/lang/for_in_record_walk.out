@@ -26,3 +26,4 @@ getter deleted and added again a,b,c 0
 view getter abc
 view setter abc
 proxy get abc
+getter record read once ab 1

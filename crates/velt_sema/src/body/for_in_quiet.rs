@@ -364,3 +364,22 @@ fn name_of(e: &ast::Expr) -> Option<&str> {
         _ => None,
     }
 }
+
+/// May `body` bind the variable path `rec` starts at (`r` of `r` or `r.a`) to another value, by
+/// assigning it or declaring a name that hides it? Then `for_in_record` holds the record the loop
+/// started on instead of reading the path again.
+pub(super) fn may_rebind(body: &ast::Block, rec: &ast::Expr) -> bool {
+    let Some(name) = root(rec) else {
+        return false;
+    };
+    declared(body).is_none_or(|inner| assigns(body, name, &inner))
+}
+
+/// The variable a path (`a`, `a.b`, `(a).b`) starts at (`None` for one that starts at `this`).
+fn root(e: &ast::Expr) -> Option<&str> {
+    match &e.kind {
+        E::Ident(id) => Some(id.name.as_str()),
+        E::Paren(x) | E::Member { object: x, .. } => root(x),
+        _ => None,
+    }
+}

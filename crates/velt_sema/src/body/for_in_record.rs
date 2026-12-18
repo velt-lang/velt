@@ -3,17 +3,20 @@
 //!
 //! ```text
 //! {
-//!   const <forinr#N> = r;     // the record the loop started on, whatever the body assigns
+//!   const <forinr#N> = r;     // when `r` is no path, or the body may bind its variable again
 //!   // a body that runs no code of the program and deletes nothing (`for_in_quiet`):
 //!   const <forinw#N> = <forinr#N>.[RECORD_KEY_WALK]();
 //!   label: while (<forinr#N>.[RECORD_KEY_STEP](<forinw#N>)) {
 //!     kind k = <forinr#N>.[RECORD_KEY_AT](<forinw#N>);
 //!     { body }
 //!   }
-//!   // any other body: the parser's loop over the held record
+//!   // any other body, when the record is held: the parser's loop over the held record
 //!   label: for (kind k of Object.keys(<forinr#N>)) body
 //! }
 //! ```
+//!
+//! (`r` itself where it is not held; a body that is not quiet over a record not held is the
+//! parser's loop as written.)
 //!
 //! The walk (std/prelude/record_walk.velt) goes over a plain record live, up to the entries it
 //! had when the loop started, with no array of its keys and no key copied or hashed again; a view
@@ -21,13 +24,14 @@
 //! reached. The loop over `Object.keys` tests each key for presence too
 //! (`object_keys::for_in_presence_test`): JavaScript visits a key deleted and added again before
 //! it is reached, which a live walk would miss. Either way a key the body adds is not visited,
-//! and the record is held by a counted reference, so assigning the variable in the body changes
-//! nothing. Any other `for...in` (an `any`, a closed key type, a proxy, a pattern) is the
-//! parser's loop over `Object.keys(o)`.
+//! and assigning the variable in the body changes nothing. Any other `for...in` (an `any`, a
+//! closed key type, a proxy, a pattern) is the parser's loop over `Object.keys(o)`.
 
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::consume::Synth;
+use super::expr::object_keys::reevaluable;
+use super::for_in_quiet::may_rebind;
 use super::{FnCx, Want};
 use crate::hir::{self, StmtKind as S};
 
@@ -69,15 +73,28 @@ impl FnCx<'_, '_> {
             _ => return false,
         }
         let live = self.for_in_body_quiet(&key.name, obj, body);
+        // The record the loop started on: its variable read again, unless the body may bind it to
+        // another record, or the walk would read a property (which may be a getter) at each
+        // step. Held by a counted reference, which the body's keyed reads and writes pay for, so
+        // a body that is not quiet keeps the parser's loop as written when it can.
+        let variable = matches!(&obj.kind, E::Ident(_));
+        let hold = !reevaluable(obj) || may_rebind(body, obj) || (live && !variable);
+        if !live && !hold {
+            return false;
+        }
         let n = self.f.locals.len();
         let syn = Synth::new(span, n);
         self.push_scope_until(span.hi);
         let mut stmts = vec![];
-        // A counted reference to the record, not a copy.
-        let h = self.expr(obj, None, Want::Borrow);
-        let init = self.share_if_place(h);
-        self.hidden_local(syn.ident(&held_name(n)), init, false, &mut stmts);
-        let rec = syn.name(&held_name(n));
+        let rec = match hold {
+            true => {
+                let h = self.expr(obj, None, Want::Borrow);
+                let init = self.share_if_place(h);
+                self.hidden_local(syn.ident(&held_name(n)), init, false, &mut stmts);
+                syn.name(&held_name(n))
+            }
+            false => obj.clone(),
+        };
         let mut lp = match live {
             true => self.record_walk(kind, pattern, body, &syn, rec, n, &mut stmts),
             false => {
