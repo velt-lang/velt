@@ -61,3 +61,24 @@ console.log(read(["a"]));
     );
     assert!(err.contains("C pointer"), "{err}");
 }
+
+/// A type the walk first meets past its depth limit and then again near the top (`T`, inside
+/// `Deep` 62 arrays down, then as the tuple's second element) is walked again from there: its
+/// pointer is still found.
+#[test]
+fn a_type_met_deep_first_is_walked_again_when_met_shallower() {
+    let deep = format!("T{}", "[]".repeat(62));
+    let err = err_src(&format!(
+        r#"
+import {{ Ptr }} from "velt/ffi";
+type T = Ptr<u8>[][][];
+type Deep = {deep};
+
+function read(v: unknown): [Deep, T] {{
+    return v as [Deep, T];
+}}
+console.log(read([]));
+"#
+    ));
+    assert!(err.contains("C pointer"), "{err}");
+}

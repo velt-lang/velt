@@ -9,7 +9,7 @@ use velt_syntax::ast;
 use crate::body::FnCx;
 use crate::ctx::{Ctx, Item};
 use crate::hir::{self, DefId, TyId, TyKind};
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 
 /// The note of a pointee refused where an alias is used or declared.
 const ALIAS_NOTE: &str = "an alias's `Ptr<T>` is instantiated here: `Ptr<T>` points at a number, `bool`, `void`, a `declare c type`, a `declare c struct` or another pointer";
@@ -179,18 +179,20 @@ impl Ctx<'_> {
     /// `[p].join()` element by element. A class, a map or a record holding one is no such
     /// type: its text is `[object Object]`, `[object Map]` or its own `toString()`.
     pub(crate) fn ptr_or_element(&mut self, t: TyId) -> bool {
-        self.ptr_or_element_at(t, 0, &mut FxHashSet::default())
+        self.ptr_or_element_at(t, 0, &mut FxHashMap::default())
     }
 
-    /// `seen`: the types this walk has entered. A recursive union (`type J = J[] | { [k:
-    /// string]: J } | …`) reaches itself through each of its members, so without it the walk
-    /// is exponential in `MAX_ARG_DEPTH` (#5212); a type seen before has been answered (or is
-    /// being answered further up) by then.
-    fn ptr_or_element_at(&mut self, t: TyId, depth: u32, seen: &mut FxHashSet<TyId>) -> bool {
+    /// `seen`: each type this walk has entered, with the least depth it entered it at. A
+    /// recursive union (`type J = J[] | { [k: string]: J } | …`) reaches itself through each of
+    /// its members, so without it the walk is exponential in `MAX_ARG_DEPTH` (#5212). A type
+    /// reached again at that depth or deeper has been answered (or is being answered further up)
+    /// with at least as much of its depth budget; reached shallower, it is walked again, since
+    /// the first walk may have stopped at the limit before a pointer further down.
+    fn ptr_or_element_at(&mut self, t: TyId, depth: u32, seen: &mut FxHashMap<TyId, u32>) -> bool {
         if self.is_ptr_value(t) {
             return true;
         }
-        if depth > crate::types::MAX_ARG_DEPTH || !seen.insert(t) {
+        if depth > crate::types::MAX_ARG_DEPTH || !enter(seen, t, depth) {
             return false;
         }
         let parts = match self.ty.kind(t).clone() {
@@ -209,15 +211,15 @@ impl Ctx<'_> {
     /// record_view). Classes, maps, sets and object types from `any` are checked at run time
     /// for the exact type the `any` holds, which a pointer is never part of.
     pub(crate) fn ptr_in_view(&mut self, t: TyId) -> bool {
-        self.ptr_in_view_at(t, 0, &mut FxHashSet::default())
+        self.ptr_in_view_at(t, 0, &mut FxHashMap::default())
     }
 
     /// `seen` as in `ptr_or_element_at`.
-    fn ptr_in_view_at(&mut self, t: TyId, depth: u32, seen: &mut FxHashSet<TyId>) -> bool {
+    fn ptr_in_view_at(&mut self, t: TyId, depth: u32, seen: &mut FxHashMap<TyId, u32>) -> bool {
         if self.is_ptr_value(t) {
             return true;
         }
-        if depth > crate::types::MAX_ARG_DEPTH || !seen.insert(t) {
+        if depth > crate::types::MAX_ARG_DEPTH || !enter(seen, t, depth) {
             return false;
         }
         let parts = match self.ty.kind(t).clone() {
@@ -353,5 +355,17 @@ fn mentions_param(tys: &crate::types::Types, t: TyId) -> bool {
         k => crate::types::children(k)
             .into_iter()
             .any(|c| mentions_param(tys, c)),
+    }
+}
+
+/// Records that a walk enters `t` at `depth`; false when it entered `t` before at that depth or
+/// shallower, so walking it again finds nothing new (`ptr_or_element_at`).
+fn enter(seen: &mut FxHashMap<TyId, u32>, t: TyId, depth: u32) -> bool {
+    match seen.get(&t) {
+        Some(&d) if d <= depth => false,
+        _ => {
+            seen.insert(t, depth);
+            true
+        }
     }
 }
