@@ -1,0 +1,12 @@
+newest id,class,title {"id":"a","class":"box","title":null} false
+source id,class,title,children 2
+middle id,title,children {"id":"a","title":null,"children":[1,2]} true
+cls box
+missing id,class,title,children {"id":"a","class":"box","title":null,"children":[1,2]} true
+missing true
+none  {} false
+rewritten id,class,title,children,extra {"id":"a","class":"box","title":null,"children":"again","extra":1} true
+walk id,class,title,children,extra
+after walk id,class,title,children,late {"id":"a","class":"box","title":null,"children":"again","late":true} true
+copy id,class,title,children,more {"id":"a","class":"box","title":null,"children":"again","more":2} true
+late true
