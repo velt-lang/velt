@@ -30,7 +30,7 @@ does) it is correct.
 
 ## Where the time goes
 
-Timings are in [../RESULTS.md](../RESULTS.md). `main.velt` takes about 1.2× the CPU of Rust #3
+Timings are in [../RESULTS.md](../RESULTS.md). `main.velt` takes about 1.65× the CPU of Rust #3
 (single-threaded).
 
 - **Algorithm.** `main.velt` does what JS and Go #1 do: `seed / IM` as a float and a linear
@@ -45,5 +45,5 @@ Timings are in [../RESULTS.md](../RESULTS.md). `main.velt` takes about 1.2× the
   the LCG's loop-carried dependency.
 - **Output.** `stdout.write` (`velt/process`) is synchronous and ordered with `console.log`; from
   64 KiB up it writes straight from the caller's array.
-- **Cranelift** is 4% behind LLVM on `main` and uses 50% more CPU on `main_mt`.
+- **Cranelift** takes 1.4× the CPU of LLVM on `main` and 1.25× on `main_mt`.
 - `main_mt.velt` is close to Go #2 in wall and CPU time; Rust #7 (2 threads) remains ahead.
