@@ -127,4 +127,18 @@ describe("velt/ffi PinnedBuffer", () => {
       expect(unsafe { addressAtomicLoad<u64>(b + 32, "relaxed") } != 0xffffffffffffffff).toBe(true);
     },
   );
+
+  it("a view a closure still holds lets go of the block at its dispose() (#4920)", () => {
+    const buf = new PinnedBuffer<u8>(4);
+    const v = buf.view;
+    const f = async () => v[0];
+    // SAFETY: a live block's header, 56 bytes before its elements; holders are its first word.
+    const b = Ptr.addressOf<u8>(unsafe { buf.lend() }.ptr) - 56;
+    // SAFETY: as above; the holders word is changed only atomically.
+    expect(unsafe { addressAtomicLoad<u64>(b, "acquire") }).toBe(2);
+    v[Symbol.dispose]();
+    // SAFETY: as above.
+    expect(unsafe { addressAtomicLoad<u64>(b, "acquire") }).toBe(1);
+    expect(typeof f).toBe("function");
+  });
 });

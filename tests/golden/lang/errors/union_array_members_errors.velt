@@ -1,0 +1,13 @@
+// A union of arrays reads as a read-only array: a method that changes it is refused (tsc:
+// TS2345, its parameter's element type is `never`), and so are `includes`, `indexOf` and
+// `lastIndexOf` where the members' element types differ (tsc: TS2345, the parameter is their
+// intersection, `never` here).
+function add(xs: number[] | string[]): number {
+  xs.push(1);
+  return xs.length;
+}
+function find(xs: number[] | string[]): number {
+  const a = xs.includes(1) ? 1 : 0;
+  return a + xs.indexOf(1) + xs.lastIndexOf("a") + xs.indexOf(xs[0]);
+}
+console.log(add([1]), find(["a"]));

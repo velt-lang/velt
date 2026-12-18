@@ -520,13 +520,16 @@ impl Ctx<'_> {
             return self.ty.error;
         }
         let shown = self.display(ty);
+        // A record viewed with named members (`Record<string, any> & { $set: … }`, sigx's
+        // `Signal` of a record) has the record's keys, which the members' names are among.
+        let ty = self.record_view(ty).map_or(ty, |(base, _)| base);
         // A union's keys are the keys every member has (TypeScript).
         if let Some(members) = self.union_members(ty) {
             let mut common: Option<Vec<TyId>> = None;
             for m in members {
                 let Some(fs) = self.plain_fields(m).filter(|_| self.is_object_value(m)) else {
                     self.err(
-                        format!("`keyof {shown}` is not supported yet (#936): `keyof` works on object types"),
+                        format!("`keyof {shown}` is not supported yet (#5165): `keyof` works on object types"),
                         t.span,
                     );
                     return self.ty.error;
@@ -588,7 +591,7 @@ impl Ctx<'_> {
             }
             _ => {
                 self.err(
-                    format!("`keyof {shown}` is not supported yet (#936): `keyof` works on object types"),
+                    format!("`keyof {shown}` is not supported yet (#5165): `keyof` works on object types"),
                     t.span,
                 );
                 self.ty.error
