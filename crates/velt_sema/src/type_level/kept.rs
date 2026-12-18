@@ -8,7 +8,10 @@
 //! truncates the diagnostics, and an error placed there since replaces the index's tag. The
 //! diagnostics are not compared by content: a reduction's error gains the instantiation's
 //! label and note after it is placed (one report each for `view<number[]>` and
-//! `view<string[]>`, the same message at the same span before they gain them).
+//! `view<string[]>`, the same message at the same span before they gain them). The indices
+//! hold while the diagnostics are only appended to and truncated: a pass that removes some
+//! from the middle (`global_this`'s dedupe of errors) would shift them, and a later memo hit
+//! would report a kept error again.
 
 use velt_common::{Diagnostic, Severity};
 
