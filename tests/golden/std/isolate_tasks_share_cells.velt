@@ -7,6 +7,17 @@ import { installOnWorkers } from "velt/task";
 
 let made: (() => number)[] = [];
 
+// The variable two closures capture is a cell, which the debug cell check (sched_cells.velt)
+// follows: its owner is the isolate, not the task that made it.
+function register(start: number): () => number {
+  let count = start;
+  made.push((): number => {
+    count += 1;
+    return count;
+  });
+  return (): number => count;
+}
+
 async function bump(): Promise<number> {
   return made[0]();
 }
@@ -14,14 +25,10 @@ async function bump(): Promise<number> {
 async function main() {
   const inst = installOnWorkers((x: number): number => x);
   const out = await inst.spawnOn(0, async (f: (x: number) => number): Promise<string> => {
-    let count = f(0);
-    made.push((): number => {
-      count += 1;
-      return count;
-    });
+    const read = register(f(0));
     const a = await spawn(bump());
     const b = await spawn(bump());
-    return `${a} ${b} ${made[0]()}`;
+    return `${a} ${b} ${made[0]()} ${read()}`;
   });
   console.log(out, made.length);
 }

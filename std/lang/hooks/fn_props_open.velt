@@ -7,6 +7,7 @@
 // thread (fn_props_env.velt `transferWithProps`). A thread outside every isolate has no map of its
 // own and looks in the process's only, as before.
 
+import { inline } from "velt/lang/intrinsics";
 import { lock, propsField, unlock } from "./fn_props_core";
 import { idsHere, propsMine } from "./fn_props_here";
 import { mapGet, mapRemove, mapSet } from "./fn_props_map";
