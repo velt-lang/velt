@@ -11,7 +11,9 @@
 use super::super::hook_calls::{self as hooks, ty, HookTy};
 use super::super::operand::proj;
 use super::super::{cint, unit, FnLower, Glue, Work};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator};
+use crate::vir::{
+    self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator,
+};
 use velt_sema::hir::{DefId, TyId};
 
 impl FnLower<'_, '_> {
@@ -43,7 +45,10 @@ impl FnLower<'_, '_> {
         }
         let table = self.cx.cycle_table();
         let t = self.as_usize(static_addr(table));
-        let n = proj(&self.operand_place(static_addr(table), vir::Ty::Ptr), Proj::Deref(vir::Ty::U64));
+        let n = proj(
+            &self.operand_place(static_addr(table), vir::Ty::Ptr),
+            Proj::Deref(vir::Ty::U64),
+        );
         let n = self.rvalue_temp(vir::Ty::U64, Rvalue::Use(Operand::Copy(n)));
         let at = self.rvalue_temp(
             vir::Ty::U64,
@@ -104,7 +109,6 @@ impl super::super::Cx<'_> {
         self.cycle_descs.insert(ty, id);
         id
     }
-
 
     /// The program's table for `cycleTableSet` (made once, by `main`, `entry.rs`): a count word,
     /// then a `(trace glue, descriptor)` pair per descriptor, filled in by [`Self::cycle_table_fill`]

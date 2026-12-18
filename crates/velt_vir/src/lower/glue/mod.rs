@@ -76,8 +76,8 @@ pub(in crate::lower) use transfer_env::callers_captures;
 mod transfer_settle;
 pub(in crate::lower) mod vtable;
 
-pub(super) use demand::demand_off;
 pub(in crate::lower) use cycle_desc::static_addr;
+pub(super) use demand::demand_off;
 pub(super) use generic_slots::{GenericSlot, SlotKey};
 pub(super) use literals::int_literal_text;
 #[cfg(test)]
