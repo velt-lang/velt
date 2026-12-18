@@ -91,6 +91,9 @@ export function rootEnd(e: usize, k: usize): void {
 
 /** The end of a `main` that returned an exit code other than 0 or threw: nothing more runs. */
 export function finishFailed(): void {
+  // Nothing more runs: the stall monitor's duties end, as in `finishTail` (#5206), or it took
+  // worker 0 for stalled through the exit and moved the tasks still queued there to run elsewhere.
+  m.st(t.main() + t.E_RESCUE, 0);
   if (wk.counting()) {
     mod.dropAtExit();
   }

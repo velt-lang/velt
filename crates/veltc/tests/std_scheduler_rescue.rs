@@ -933,16 +933,28 @@ async function main() {
 /// The program's end with two workers, worker 0 held computing for 200 ms once no task is left
 /// (`VELT_SCHED_HANDLE_PAUSE=exiting`, sched_root.velt `finishTail`), as the end's own work and
 /// the process's exit run on a loaded machine: the monitor took worker 0 for stalled and turned
-/// its reactor at every tick until the exit (92 to 125 turns in the scheduler's view,
-/// `VELT_SCHED_DEBUG`, `turns=`), which failed foreign_loop_windows.rs's count of them in trains
-/// (#5206). Its duties end once no task is left now.
+/// its reactor at every tick until the exit (92 to 125 `turns=` in the `VELT_SCHED_DEBUG` view),
+/// which failed foreign_loop_windows.rs's count of them in trains (#5206). Its duties end now.
 #[test]
 fn the_stall_monitor_leaves_worker_0_alone_at_the_programs_end() {
+    end_turns("exiting", "}\n", 0);
+}
+
+/// [`the_stall_monitor_leaves_worker_0_alone_at_the_programs_end`] after a `main` that threw
+/// (sched_root.velt `finishFailed`), whose end holds worker 0 the same way.
+#[test]
+fn the_stall_monitor_leaves_worker_0_alone_after_a_main_that_threw() {
+    end_turns("failed", "  throw new Error(\"x\");\n}\n", 1);
+}
+
+/// Runs [`EXITING`] then `end` three times through the `exiting` hold: it exits with `code`, prints
+/// `499500`, and the monitor turned no stalled worker's reactor more than [`MOST_END_TURNS`] times.
+fn end_turns(name: &str, end: &str, code: i32) {
     if !has_threads() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let exe = build_std(dir.path(), "exiting", EXITING);
+    let exe = build_std(dir.path(), name, &format!("{EXITING}{end}"));
     for i in 0..3 {
         let r = run_with(
             &exe,
@@ -960,21 +972,19 @@ fn the_stall_monitor_leaves_worker_0_alone_at_the_programs_end() {
             .find_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix("turns=")))
             .and_then(|n| n.parse::<u64>().ok());
         assert!(
-            r.code == 0 && r.out == "499500\n" && turns.is_some_and(|n| n <= MOST_END_TURNS),
-            "run {i}: exit {}, stdout {:?}, monitor turns {turns:?}",
+            r.code == code && r.out == "499500\n" && turns.is_some_and(|n| n <= MOST_END_TURNS),
+            "{name}, run {i}: exit {}, stdout {:?}, monitor turns {turns:?}",
             r.code,
             r.out
         );
     }
 }
 
-/// The most turns of a stalled worker's reactor a run of [`EXITING`] may show: the few of a
-/// worker stalled for a moment before the end (none without the hold, 92 or more with it before
-/// #5206).
+/// The most turns of a stalled worker's reactor a run of [`end_turns`] may show: a worker stalled
+/// for a moment (none without the hold; 92 or more with it before #5206).
 const MOST_END_TURNS: u64 = 20;
 
-/// The program of [`the_stall_monitor_leaves_worker_0_alone_at_the_programs_end`]: a task on
-/// worker 1, so both workers have run when `main` ends.
+/// The start of [`end_turns`]'s programs: both workers run; each test ends `main` its own way.
 const EXITING: &str = r#"async function work(): Promise<number> {
   let s = 0;
   for (let i = 0; i < 1000; i++) {
@@ -986,5 +996,4 @@ const EXITING: &str = r#"async function work(): Promise<number> {
 async function main() {
   const h = spawn(work(), { worker: 1 });
   console.log(await h);
-}
 "#;
