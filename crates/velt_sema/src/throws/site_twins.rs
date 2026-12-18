@@ -75,8 +75,8 @@ impl Ctx<'_> {
             return t;
         }
         let k = self.ty.kind(t).clone();
-        let is_site = matches!(k, TyKind::FnPtr { .. })
-            && (self.fn_sites.sites.iter()).any(|&(_, g)| g == t);
+        let is_site =
+            matches!(k, TyKind::FnPtr { .. }) && (self.fn_sites.sites.iter()).any(|&(_, g)| g == t);
         let out = crate::types::map_children(&k, &mut |x| self.site_plain(x, depth + 1));
         let out = match out {
             TyKind::FnPtr {
@@ -97,5 +97,14 @@ impl Ctx<'_> {
             k => k,
         };
         self.ty.intern(out)
+    }
+}
+
+impl super::fn_types::FnSites {
+    /// Site `s` was resolved: one of those of the written union's member being resolved, if any.
+    pub(super) fn note_resolved(&mut self, s: Span) {
+        if let Some(r) = &mut self.resolving {
+            r.push(s);
+        }
     }
 }

@@ -581,7 +581,7 @@ impl Ctx<'_> {
         if self.scopes.get(module).is_some_and(|s| s.is_std) {
             self.fn_sites.found.proxy_sites.insert(span);
         }
-        self.fn_sites.resolving.iter_mut().for_each(|r| r.push(span));
+        self.fn_sites.note_resolved(span);
         if self.fn_sites.seen.insert((span, t)) {
             let i = self.fn_sites.sites.len();
             self.fn_sites.sites.push((span, t));
