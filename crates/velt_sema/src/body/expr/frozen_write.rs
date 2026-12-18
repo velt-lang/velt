@@ -110,6 +110,17 @@ impl FnCx<'_, '_> {
             return h;
         };
         let (vty, vspan) = (value.ty, value.span);
+        // A variable moved into the temporary would keep the `try` around the write from being
+        // plain (`catch_any::plain_try`), and its `catch` from taking the write's `TypeError`:
+        // in a `try` with a `catch`, the value is shared instead, as a dynamic one is
+        // (`shares_in_catch`).
+        let value = match value.kind {
+            H::Local(x, UseMode::Move) if self.f.catch_depth > 0 => {
+                let read = self.mk(H::Local(x, UseMode::Borrow), vty, vspan);
+                self.intrinsic(Intrinsic::Share, vec![read], vty, vspan)
+            }
+            _ => value,
+        };
         let l = self.new_local("frozen_value", vty, false, vspan, LocalKind::Temp);
         let set = hir::Stmt {
             kind: hir::StmtKind::Let {

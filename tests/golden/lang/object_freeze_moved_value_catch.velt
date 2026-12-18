@@ -1,0 +1,81 @@
+// A write to a frozen object whose value is a variable moved into the write (an array, an
+// option, an object; in a generic function and not), in a `try` with a `catch` that doesn't end
+// in a `return` (#5021): the value is shared into the frozen test's temporary, so the `catch`
+// takes the write's `TypeError` as Node's does, and the object keeps its value.
+interface Inner<T> {
+  x: T;
+}
+interface Cell<T> {
+  value: T;
+  ready: boolean;
+}
+
+function make<T>(v: T): Cell<T> {
+  const cell = { value: v, ready: true };
+  return Object.freeze(cell);
+}
+
+function setArray<T>(c: Cell<T[]>, v: T[]): void {
+  try {
+    c.value = v;
+    console.log("wrote array");
+  } catch (e) {
+    console.log("threw array", e instanceof TypeError);
+  }
+}
+
+function setOption<T>(c: Cell<T | null>, v: T | null): void {
+  try {
+    c.value = v;
+    console.log("wrote option");
+  } catch (e) {
+    console.log("threw option", e instanceof TypeError);
+  }
+}
+
+function setInner<T>(c: Cell<Inner<T>>, v: Inner<T>): void {
+  try {
+    c.value = v;
+    console.log("wrote inner");
+  } catch (e) {
+    console.log("threw inner", e instanceof TypeError);
+  }
+}
+
+type Box = { value: number[] };
+type Holder = { value: { x: number } };
+
+function setBox(b: Box, v: number[]): void {
+  try {
+    b.value = v;
+    console.log("wrote box");
+  } catch (e) {
+    console.log("threw box", e instanceof TypeError);
+  }
+}
+
+function setHolder(h: Holder, v: { x: number }): void {
+  try {
+    h.value = v;
+    console.log("wrote holder");
+  } catch (e) {
+    console.log("threw holder", e instanceof TypeError);
+  }
+}
+
+const a = make<number[]>([1]);
+setArray(a, [2, 3]);
+const o = make<string | null>("a");
+setOption(o, "b");
+const n = make<Inner<number>>({ x: 1 });
+setInner(n, { x: 2 });
+const box: Box = { value: [1] };
+Object.freeze(box);
+setBox(box, [2, 3]);
+const holder: Holder = { value: { x: 1 } };
+Object.freeze(holder);
+setHolder(holder, { x: 2 });
+const free: Box = { value: [0] };
+setBox(free, [4, 5]);
+console.log(a.value.join(","), o.value, n.value.x, box.value.join(","), holder.value.x);
+console.log(free.value.join(","));

@@ -56,6 +56,12 @@ const KNOWN: &[(&str, Kind)] = &[
     // `catch` around `a(1)` may catch an `E2`; without them `F`'s set is `E1` alone, and the
     // `instanceof E2` test is rejected as always false. The same before #2590: #2602.
     ("site_vars_identity/review_u1.velt", Kind::Builds(true)),
+    // `F | K` of two aliases of one function type: with variables the members are twins and
+    // their sets one (`union_with`), without them `F`'s set is `E1` and `K`'s `E2`: #5181.
+    (
+        "site_vars_identity/review_rv6_u5.velt",
+        Kind::Vir("string | (i64) => i64::string"),
+    ),
     // A store a check without variables misses (an argument after a spread), so its VIR differs,
     // before #2590 too: #2603.
     (
@@ -140,6 +146,24 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generic_callback_fields_reject.velt",
         Kind::Vir(" () => f64 }"),
     ),
+    // `passed()` calls `total(rows: (() => number)[][])` outside a `try` with arrows that throw
+    // nothing, after a call inside one with a row that throws `E2` (#4944): with variables,
+    // `total`'s parameter is a site of its own and throws `E2`, so `main`'s promise rejects with
+    // `E2`; without them, its set also takes the `E1` stored into the other `() => number`
+    // arrays of the program, `E1 | E2` (#2602; every error is caught, the output is the same).
+    (
+        "golden/lang/fn_array_nested_throws.velt",
+        Kind::Vir("Result<void, E2>::Ok"),
+    ),
+    // `sumAsync(fns: (() => Promise<number>)[])` is written without `throws` (#4944): with
+    // variables, a `Promise<f64[], Error | RangeError>` is widened to `Promise<f64[], Error>` (its
+    // `widen` glue and a `Result<f64[], Error>` exist only then), and the layouts come in another
+    // order, `Error | RangeError`'s later (#2602, as above; every error is caught, the output is
+    // the same both ways).
+    (
+        "golden/lang/fn_array_throws.velt",
+        Kind::Vir("spreadAsync::{closure#4} env"),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
@@ -182,7 +206,7 @@ fn programs(dir: &Path, all: bool, out: &mut Vec<PathBuf>) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if p.is_dir() {
             programs(&p, all, out);
-        } else if name.ends_with(".velt") && !name.starts_with('_') {
+        } else if name.ends_with(".velt") && !name.starts_with('_') && name != "package.velt" {
             let src = std::fs::read_to_string(&p).unwrap_or_default();
             if all || src.contains("Promise") || src.contains("async") || reports(&p, &name) {
                 out.push(p);

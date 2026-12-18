@@ -1,0 +1,10 @@
+# Suppressions for running the stress programs under valgrind's memcheck (README.md
+# "Sanitizers"). mimalloc reads /sys/kernel/mm/transparent_hugepage/enabled into a stack buffer
+# and scans it with its own strnlen past the bytes read: harmless, and outside Velt's code.
+{
+   mimalloc-detect-thp
+   Memcheck:Cond
+   fun:_mi_strnlen
+   ...
+   fun:_mi_prim_mem_init
+}

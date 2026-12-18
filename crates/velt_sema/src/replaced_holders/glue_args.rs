@@ -55,6 +55,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         I::SlotPut | I::SlotTake => true,
         I::SlotTransfer => true,
         I::FnAddress | I::FrameAddress | I::SlotSize | I::SlotStore | I::PromiseAt | I::RawAlloc => false,
+        // Gives its value up as it is: no code, nothing dropped.
+        I::SlotForget => false,
         I::SymbolAddress | I::SymbolAt => false,
         I::RawFree | I::RawRealloc => false,
         // Shares the promise an `any` holds into a wrapper; formats and copies nothing.

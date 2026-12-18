@@ -1,0 +1,18 @@
+// `JSON.parse<T>`'s "expected one of" lists a union's values as its declaration writes them
+// (#5081): `Kind`, declared in `_b`, keeps its order though `_a`, a module before it, spells the
+// same values in another order in a body, which is no declaration.
+import { pick } from "./_a";
+import type { Kind } from "./_b";
+
+interface Msg {
+  kind: Kind;
+}
+
+function main() {
+  console.log(pick());
+  try {
+    JSON.parse<Msg>(`{"kind":"dance"}`);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}

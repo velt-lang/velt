@@ -185,7 +185,7 @@ export function decodeNative(p: Problems, v: Data): NativeConfig | null {
   const config: NativeConfig = { libraries, targets };
   if (targets.length > 0 && !hasSources(config)) {
     p.problems.push(
-      "`targets` is what `velt publish` builds C `sources` for, and no library here has `sources`",
+      "`targets` is what `velt publish` builds C `sources` and Rust crates for, and no library here has `sources` or `crate`",
     );
   }
   return config;

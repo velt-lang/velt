@@ -1,0 +1,20 @@
+// `JSON.parse<T>`'s "expected one of" lists a union's values as written (#5081) also for a union
+// no declaration spells: one written inline in the type argument, and one written only in a
+// function's signature, each the first spelling of its values.
+function parseLevel(text: string): "mid" | "high" | "low" {
+  return JSON.parse<"mid" | "high" | "low">(text);
+}
+
+function main() {
+  try {
+    JSON.parse<{ type: "zebra" | "apple" | "mango" }>(`{"type":"dance"}`);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    parseLevel(`"none"`);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(parseLevel(`"mid"`));
+}
