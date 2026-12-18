@@ -200,6 +200,20 @@ describe("request framing", () => {
         `GET /ok HTTP/1.1\r\nHost: ${"h".repeat(at)}@\r\n\r\n`,
         bad,
       ]);
+      // After a byte the table allows that the vector does not pass (`_`, `[`, `%`), the check
+      // goes on: a refused byte right after it, or further on, is still refused.
+      for (const allowed of ["_", "[", "%"]) {
+        cases.push([
+          `/ after ${allowed} at ${at} of a Host`,
+          `GET /ok HTTP/1.1\r\nHost: ${"h".repeat(at)}${allowed}/\r\n\r\n`,
+          bad,
+        ]);
+        cases.push([
+          `@ 20 bytes after ${allowed} at ${at} of a Host`,
+          `GET /ok HTTP/1.1\r\nHost: ${"h".repeat(at)}${allowed}${"h".repeat(20)}@x\r\n\r\n`,
+          bad,
+        ]);
+      }
       cases.push([
         `a ${at + 23}-byte Host of every kind of byte`,
         `GET /ok HTTP/1.1\r\nHost: ${"x".repeat(at)}[A-z.0:9_~%!$&'()*+,;=]\r\nConnection: close\r\n\r\n`,
