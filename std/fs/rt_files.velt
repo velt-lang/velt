@@ -26,7 +26,7 @@ import { HandOff, parkAfterWake } from "velt/sync/hand_off";
 // Whole files (`#fs-whole`), the async forms on the blocking pool. The path is checked on the
 // calling thread, so the work on the pool only returns: a 0 in it is Node's
 // `ERR_INVALID_ARG_VALUE` (velt/fs/path_arg.velt), thrown here and nowhere before for these
-// functions. A file of Linux's procfs, sysfs or cgroup file systems is read on the calling
+// functions. A file of Linux's procfs or cgroup file systems is read on the calling
 // thread instead (`#fs-pseudo`, std/fs/whole/pseudo_linux.velt): its read never waits for a
 // device, and a hop to the pool costs more than the read (#5066). Its result still comes at the
 // task's next poll after a wake, as a pool's does (an I/O event, after the reactions of the

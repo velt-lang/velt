@@ -1,8 +1,8 @@
-// velt/fs (tests): `readFile` and `readFileBytes` of Linux's procfs, sysfs and cgroup files read
-// on the calling thread, not on the blocking pool (pseudo_linux.velt, #5066); every other file, and
-// a path through a link of /proc out of it, still goes to the pool, which counts the jobs handed
-// to it (`submitted`, counted by the submitting task before it waits).
-import { readFile, readFileBytes, writeFileSync, unlinkSync } from "velt/fs";
+// velt/fs (tests): `readFile` and `readFileBytes` of Linux's procfs and cgroup files read on the
+// calling thread, not on the blocking pool (pseudo_linux.velt, #5066); every other file (sysfs's
+// too), and a path through a link of /proc out of it, still goes to the pool, which counts the
+// jobs handed to it (`submitted`, counted by the submitting task before it waits).
+import { existsSync, readFile, readFileBytes, writeFileSync, unlinkSync } from "velt/fs";
 import { platform, tmpdir } from "velt/os";
 import { describe, expect, it } from "velt/test";
 import * as pool from "velt/lang/hooks/sched_blocking";
@@ -65,6 +65,38 @@ describe("reading the kernel's files", () => {
     unlinkSync(path);
   });
 
+  it("reads a cgroup v2 file without the pool", async () => {
+    // cgroup v2 is mounted at /sys/fs/cgroup (a file system of its own, not sysfs).
+    const path = "/sys/fs/cgroup/cgroup.controllers";
+    if (!LINUX || !existsSync(path)) {
+      return;
+    }
+    const before = pool.submitted();
+    await readFile(path);
+    expect(pool.submitted()).toBe(before);
+  });
+
+  it("reads a sysfs file on the pool, after a look at its file system", async () => {
+    // Under /sys/, so the path lets it be opened here; the file system (sysfs, whose drivers'
+    // reads can wait for a device) sends it to the pool.
+    const path = "/sys/kernel/uevent_seqnum";
+    if (!LINUX || !existsSync(path)) {
+      return;
+    }
+    const before = pool.submitted();
+    expect((await readFile(path)).length > 0).toBe(true);
+    expect(pool.submitted()).toBe(before + 1);
+  });
+
+  it("reads /proc/self/exe, a link out of procfs, on the pool", async () => {
+    if (!LINUX) {
+      return;
+    }
+    const before = pool.submitted();
+    expect((await readFileBytes("/proc/self/exe")).length > 1000).toBe(true);
+    expect(pool.submitted()).toBe(before + 1);
+  });
+
   it("opens on the calling thread only paths that stay in /proc and /sys", () => {
     expect(kernelPath("/proc/self/stat")).toBe(true);
     expect(kernelPath("/proc/1/task/1/stat")).toBe(true);
@@ -77,6 +109,9 @@ describe("reading the kernel's files", () => {
     expect(kernelPath("/proc/self/root/home/x")).toBe(false);
     expect(kernelPath("/proc/self/fd/3")).toBe(false);
     expect(kernelPath("/proc/self/map_files/x")).toBe(false);
+    expect(kernelPath("/proc/self/exe")).toBe(false);
+    expect(kernelPath("/proc/1/task/1/exe")).toBe(false);
+    expect(kernelPath("/proc/kmsg")).toBe(false);
     expect(kernelPath("/sys/../home/x")).toBe(false);
   });
 

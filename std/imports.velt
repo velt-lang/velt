@@ -499,7 +499,7 @@ export const imports: Imports = {
   },
   /**
    * The files `readFile` and `readFileBytes` read on the calling thread rather than the blocking
-   * pool: Linux's procfs, sysfs and cgroup files (std/fs/whole/pseudo_linux.velt), none elsewhere.
+   * pool: Linux's procfs and cgroup files (std/fs/whole/pseudo_linux.velt), none elsewhere.
    */
   "#fs-pseudo": { linux: "./fs/whole/pseudo_linux.velt", default: "./fs/whole/pseudo_none.velt" },
   /**
