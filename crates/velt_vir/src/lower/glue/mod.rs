@@ -192,6 +192,9 @@ pub(crate) enum Glue {
     /// `(data, desc, out)`: the slow path of an `any` converted to the type, taking the `any`
     /// and writing the value or stopping with the `TypeError` (any_unbox_slow.rs).
     AnyUnbox,
+    /// `(data, desc, out, msg) -> ok`: as `AnyUnbox`, giving back `false` and the `TypeError`'s
+    /// message at `msg` instead of stopping, for a `catch` of the caller to take (#4712).
+    AnyUnboxTry,
     JsText,
     ViewDrop,
     MirrorDrop,
@@ -289,6 +292,7 @@ impl Glue {
             Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyUnbox => "anyunbox",
+            Glue::AnyUnboxTry => "anyunboxtry",
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
@@ -356,6 +360,7 @@ impl Glue {
             Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyUnbox => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
+            Glue::AnyUnboxTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -444,6 +449,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], args[2], ty),
+            Glue::AnyUnboxTry => lw.any_unbox_try_body(&args, ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
             Glue::MirrorDrop => {
@@ -457,6 +463,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut f = lw.finish(sym, params, ret);
         // Out of line, so the drop glue that calls it inlines as it did without it.
         if matches!(g, Glue::AnyArrayLoop) {
+            f.inline = vir::Inline::Never;
+        }
+        // Its failures return to the caller rather than stop: inlined, its slow path would sit
+        // in the caller's hot code, as `AnyUnbox`'s doesn't (#4712).
+        if matches!(g, Glue::AnyUnboxTry) {
             f.inline = vir::Inline::Never;
         }
         f

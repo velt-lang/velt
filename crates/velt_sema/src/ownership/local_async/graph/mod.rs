@@ -169,6 +169,8 @@ pub(super) struct Graph {
     /// by that node: the program function and the type, resolved through its instantiations when
     /// the node crosses.
     pub std_inflows: FxHashMap<usize, Vec<(DefId, TyId, Site)>>,
+    /// The entries of `inflows` and `std_inflows` (with the function), for a node with thousands.
+    pub inflows_seen: FxHashSet<(usize, Option<DefId>, TyId, Site)>,
     /// Per closure literal node: its capture locals' nodes.
     pub captures: FxHashMap<usize, Vec<usize>>,
     /// The conversions into a dynamic type ([`Node::Dyn`]): every value the program makes a dynamic
@@ -354,17 +356,18 @@ impl Walk<'_, '_> {
                 self.g.unknown[m] = true;
                 // An element of a container is what was put in it, of whatever type.
                 let read = self.trace(e, m);
-                if !read && !self.g.inflows[m].contains(&(e.ty, site)) {
+                if !read && self.g.inflows_seen.insert((m, None, e.ty, site)) {
                     self.g.inflows[m].push((e.ty, site));
                 }
                 // A value of the program's generic type flowing straight into std: std's nodes
                 // don't resolve the program's type parameters (#2768).
                 let into_std = super::unknown_callees::std_node(self.cx, self.g, m);
-                if into_std && !self.std && super::types::mentions_param(self.cx, e.ty) {
-                    let entry = self.g.std_inflows.entry(m).or_default();
-                    if !entry.contains(&(self.d, e.ty, site)) {
-                        entry.push((self.d, e.ty, site));
-                    }
+                if into_std
+                    && !self.std
+                    && super::types::mentions_param(self.cx, e.ty)
+                    && self.g.inflows_seen.insert((m, Some(self.d), e.ty, site))
+                {
+                    (self.g.std_inflows.entry(m).or_default()).push((self.d, e.ty, site));
                 }
             }
             To::Flag(CROSSES, Some(why)) => {
@@ -693,7 +696,7 @@ impl Walk<'_, '_> {
             // std's raw slot on this task: a value stored as it is stays on the task that stores
             // it (one for another task goes through `slotTransfer` first, the boundary), so it
             // is held here, not kept in the heap where crossing values could reach it.
-            Intrinsic::SlotStore => {
+            Intrinsic::SlotStore | Intrinsic::SlotForget => {
                 args.iter().for_each(|a| self.value(a, To::Drop));
                 return self.unknown(e, to);
             }

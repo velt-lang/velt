@@ -8,7 +8,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 use super::arg_moves::PartOp;
 use super::operand::proj;
 use super::stabilize::ArgReach;
-use super::view_unswitch_plain::FLOAT_INDEX;
+use super::view_unswitch::plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
 
@@ -251,6 +251,10 @@ impl FnLower<'_, '_> {
         }
         if let Some(v) = self.std_builder_call(&x.symbol.clone(), args) {
             return v;
+        }
+        // Whether this build's frames have cleanup pads: known now (`eh::PADS`).
+        if x.symbol == crate::eh::PADS && x.c.is_none() && args.is_empty() {
+            return Operand::Const(vir::Const::Bool(self.cx.backend_pads()), Ty::Bool);
         }
         let foreign = x
             .params

@@ -159,7 +159,9 @@ pub(crate) fn keeps_queries(hir: &hir::Program, queries: &[(DefId, usize)]) -> V
 /// that takes `this` by value, or uses it other than through a field (`this.n`, `this.items`):
 /// passes it to a call (`kept.push(this)`, `this.enroll()`, `keeper(this)`), aliases it
 /// (`const me = this`) or gives it to a closure. What the hook's `this` is passed as (sema
-/// borrows it for an overridden or an interface's method) does not decide it.
+/// borrows it for an overridden or an interface's method) does not decide it. The hierarchies
+/// of the classes the program disposes of explicitly (`Program::disposed_explicitly`) are
+/// handled the same way.
 pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> {
     let mut out = rustc_hash::FxHashSet::default();
     let mut keeps = Keeps {
@@ -195,9 +197,15 @@ pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> 
         if hir.unchecked.contains(&m) || matches!(hir.def(m), hir::Def::Absent) {
             continue;
         }
-        // A hierarchy found to keep `this` already needs no other hook walked.
+        // A hierarchy found to keep `this` already needs no other hook walked. A class the
+        // program disposes of explicitly runs its hook at the call, and an object another
+        // reference holds lives on with the table whose drop runs no hook
+        // (`Program::disposed_explicitly`, glue/dispose_keeps.rs).
         let root = super::boxing::hir_class_root(hir, d);
-        if !out.contains(&root) && hook_keeps(&mut keeps, m) {
+        if out.contains(&root) {
+            continue;
+        }
+        if hir.disposed_explicitly.contains(&d) || hook_keeps(&mut keeps, m) {
             out.insert(root);
         }
     }

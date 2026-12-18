@@ -16,7 +16,7 @@ type_queries.velt:25:10: error: `typeof Point` (the type of `Point` itself, not 
   = note: the type of its instances is `Point`
 type_queries.velt:26:10: error: `Shape` is a type, not a value: `typeof` needs a value
 type_queries.velt:27:10: error: cannot find `missing` in this scope
-type_queries.velt:28:10: error: `keyof Point` is not supported yet (#936): `keyof` works on object types
+type_queries.velt:28:10: error: `keyof Point` is not supported yet (#5165): `keyof` works on object types
 type_queries.velt:30:10: error: `ReturnType` needs a function type; found `f64`
 type_queries.velt:69:21: error: `typeof restf` of a function with a rest parameter is not supported yet (#936)
 type_queries.velt:70:21: error: `typeof opt` of a function with an optional parameter is not supported yet (#936)

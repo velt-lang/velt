@@ -211,14 +211,15 @@ impl FnLower<'_, '_> {
             self.std_base_fields(d)
         };
         // A class declares its fields on every object, optional ones too (`undefined` until
-        // set), as JavaScript's class fields do.
+        // set), as JavaScript's class fields do; not one it only declares
+        // (`FieldDef::declared_only`), absent while `undefined`.
         let class = self.cx.adt_def(d).kind == hir::AdtKind::Class;
         let fields: Vec<(String, bool, bool)> = (self.cx.adt_def(d).fields.iter())
             .enumerate()
             .map(|(i, f)| {
                 (
                     f.name.clone(),
-                    (f.optional || f.cell) && !class,
+                    ((f.optional || f.cell) && !class) || f.declared_only,
                     f.private && i < std_prefix,
                 )
             })
@@ -250,7 +251,11 @@ impl FnLower<'_, '_> {
                     let vp = self.any_value_place(data, ty);
                     let fp = self.field_place(&vp, ty, i as u32);
                     let fty = self.cx.member_ty(ty, i as u32);
-                    let present = if self.cx.is_dynamic(fty) {
+                    // A class's declared field: by its rank (class_order.rs).
+                    let class = self.class_present(&fp, ty, i as u32);
+                    let present = if let Some(p) = class {
+                        p
+                    } else if self.cx.is_dynamic(fty) {
                         self.any_defined(&fp)
                     } else if matches!(self.cx.kind(fty), TyKind::Option(..)) {
                         self.option_is_some(&fp, fty)

@@ -1,0 +1,26 @@
+// check: no leaks
+// Two arrays of one tuple are one value (#4885), also for a tuple type nothing writes, a tuple
+// inside it, and a module's constant read in a function. The output is Node's.
+const fixed: [string, boolean] = ["s", true];
+const nested: [[string, boolean], [string, boolean]] = [["n", false], ["m", true]];
+
+function same(): boolean {
+  const a: readonly (string | boolean)[] = fixed;
+  const b: readonly (string | boolean)[] = fixed;
+  return a === b;
+}
+
+function sameNested(): boolean {
+  const a: readonly (readonly (string | boolean)[])[] = nested;
+  const b: readonly (readonly (string | boolean)[])[] = nested;
+  return a === b && a[0] === b[0];
+}
+
+function local(): boolean {
+  const u: [boolean, string, number] = [true, "x", 1];
+  const a: readonly (string | boolean | number)[] = u;
+  const b: readonly (string | boolean | number)[] = u;
+  return a === b;
+}
+
+console.log(same(), sameNested(), local());

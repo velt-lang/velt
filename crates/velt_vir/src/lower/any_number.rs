@@ -104,7 +104,10 @@ impl FnLower<'_, '_> {
             TyKind::Int(_) | TyKind::Float(_) => self.cx.ty(ty),
             _ => return false,
         };
-        let stops = self.any_context.is_none() || self.any_write;
+        // A `catch` of this function that takes the `TypeError` gets it thrown here (any_errors.rs
+        // `cast_failed`, #4712): the glue asks instead of stopping.
+        let stops = (self.any_context.is_none() || self.any_write)
+            && (self.any_write || !self.routes_type_error());
         let g = match (self.any_write, stops) {
             (true, _) => Glue::AnyNumericExact,
             (_, true) => Glue::AnyNumericOrError,
