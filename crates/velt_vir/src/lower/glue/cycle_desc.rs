@@ -12,7 +12,7 @@ use super::super::hook_calls::{self as hooks, ty, HookTy};
 use super::super::operand::proj;
 use super::super::{cint, unit, FnLower, Glue, Work};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator};
-use velt_sema::hir::TyId;
+use velt_sema::hir::{DefId, TyId};
 
 impl FnLower<'_, '_> {
     /// `Glue::CycleDispose`: the dispose step of `ObjDrop` (`call_dispose`): the user's
@@ -50,6 +50,24 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::Add, t, cint(8, vir::Ty::U64)),
         );
         hooks::cycle_table_set(self, ty::USize::arg(at), ty::USize::arg(n)).emit(self);
+    }
+
+    /// At the program's normal end: std's `cyclesExit`, where the end can tell that cyclic
+    /// garbage is still allocated: a leak-checked build (`LowerOptions::heap_checks`), or a
+    /// cycle-capable class with a dispose. Otherwise the process exits with it, as Node runs no
+    /// finalizers at exit (cycles.md "The collector").
+    pub(in crate::lower) fn cycles_exit(&mut self) {
+        if self.dead() {
+            return;
+        }
+        if self.cx.boxing.cycles.0.roots.is_empty() {
+            return;
+        }
+        let roots: Vec<DefId> = self.cx.boxing.cycles.0.roots.iter().copied().collect();
+        let disposes = roots.iter().any(|&d| self.cx.dispose_of(d).is_some());
+        if self.cx.heap_checks || disposes {
+            hooks::cycles_exit(self).emit(self);
+        }
     }
 
     /// `Glue::CycleFree`: the block of `ObjDrop`, its fields gone.

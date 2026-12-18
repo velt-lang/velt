@@ -251,7 +251,9 @@ impl Cx<'_> {
             weak_roots,
             weak,
             weak_object,
-            // Not seeded: found again by each lowering from its own facts.
+            // Not seeded: found again by each lowering from its own facts. The release of a
+            // cycle-capable class reads it (rc.rs `release_cycle`), so a program with one costs a
+            // reload one more pass, as contexts do.
             cycles: _,
             // Not seeded: found again from each lowering's closures, like the weak sets.
             env_traced: _,

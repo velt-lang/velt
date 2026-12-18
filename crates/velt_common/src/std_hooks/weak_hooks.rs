@@ -64,6 +64,8 @@ macro_rules! with_weak_hooks {
             /// A cycle-capable object's cold release: `(obj, descriptor)`, true when that was the
             /// last reference of an unbuffered object (the caller drops and frees it).
             cycle_release => lang_hooks_cycles, "cycleRelease", sig((usize, usize) -> bool), lowered;
+            /// The normal end, module state dropped: the root set outside every task collected.
+            cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered;
             /// The program's descriptor table: `(at, n)`, `n` pairs `(trace glue, descriptor)`.
             cycle_table_set => lang_hooks_cycles_table, "cycleTableSet", sig((usize, usize) -> void),
                 lowered;

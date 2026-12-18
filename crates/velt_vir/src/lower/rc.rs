@@ -220,8 +220,9 @@ impl FnLower<'_, '_> {
     ) {
         // A cycle-capable class: the collector's sequence. Not yet one that is also weakly held
         // (std's `cycleRelease` leaves `RC_WEAK` objects to step E) or lock-set (step D): those
-        // keep their release, and a cycle through them is not collected yet.
-        if !weak && self.cx.cycle_class(ty) && !self.cx.lock_counted(ty) {
+        // keep their release, and a cycle through them is not collected yet; nor yet one with a
+        // vtable, whose descriptor glue must go through its object's table (a subclass).
+        if !weak && self.cx.cycle_class(ty) && self.cx.traceable(ty) && !self.cx.lock_counted(ty) {
             let desc = self.cx.cycle_desc(ty);
             let desc = super::glue::static_addr(desc);
             return self.release_cycle(p, desc, self.cx.freezable(ty), last);

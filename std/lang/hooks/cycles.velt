@@ -146,6 +146,22 @@ export function cycleCollect(): void {
 }
 
 /**
+ * The program's normal end, once module state is dropped (velt_vir `entry.rs` `exit_main`): this
+ * thread's root set outside every task is collected until no root is left, and given back. Only
+ * where the end can tell (leak-checked runs, or a cycle-capable class with a dispose); otherwise
+ * the process exits with its garbage, as Node runs no finalizers at exit.
+ */
+export function cyclesExit(): void {
+  const rs = ownerSet();
+  if (rs === 0) {
+    return;
+  }
+  while (rt.rootCount(rs) !== 0) {
+    collect(rs);
+  }
+}
+
+/**
  * A poll of task `k`, whose root is done, ends (sched_run.velt `ended`, `k` still the running
  * task): its root set is collected until no root is left, and given back. One null test for a
  * task that never recorded a possible root. A later poll of `k` (its promises' microtasks) that

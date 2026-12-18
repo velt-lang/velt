@@ -348,9 +348,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.goto(now);
         }
         self.switch_to(now);
-        if self.cx.weak_capable(ty) || self.cx.freezable(ty) {
+        if self.cx.weak_capable(ty) || self.cx.freezable(ty) || self.cx.cycle_class(ty) {
             // A weakly held object's count word is not its count (weak-refs.md), nor a frozen
-            // one's (a uniqueness test never sees it unique, frozen_mark.rs): release it with
+            // one's (a uniqueness test never sees it unique, frozen_mark.rs), nor a buffered
+            // cycle-capable one's (rc.rs `release_cycle`): release it with
             // the full sequence, which frees it if this was its last reference.
             let p = self.operand_place(v, Ty::Ptr);
             self.drop_glue(p, ty);
