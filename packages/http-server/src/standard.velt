@@ -94,14 +94,15 @@ async function serveOne<E, F>(
  * or a reader of its body keeps them as they were, and this request gets new ones).
  */
 function requestFor(hreq: HttpRequest, out: HttpResponse, secure: bool): [Request, Received] {
-  if (hreq.served != null) {
-    const source = takeServerSource(hreq.served!);
-    if (source != null && source instanceof Received) {
+  // Out of the slot whether or not it is reused: a request left there would lead back from this
+  // one (its source reads `hreq`) to the last, and on through every request before it.
+  const last = hreq.served;
+  hreq.served = null;
+  if (last != null) {
+    const source = takeServerSource(last!);
+    if (source != null && source instanceof Received && reuseServerRequest(last!, source)) {
       source.again();
-      const request = hreq.served!;
-      hreq.served = null;
-      reuseServerRequest(request, source);
-      return [request, source];
+      return [last!, source];
     }
   }
   const received = new Received(hreq, out, secure);

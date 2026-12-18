@@ -62,6 +62,38 @@ describe("a connection's requests", () => {
     }
   });
 
+  it("leave headers a handler kept as they were", async () => {
+    const kept = shared(new Mutex<Headers[]>([]));
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      const n = req.headers.get("x-n");
+      if (n == "0" || n == "2") {
+        kept.with((k) => {
+          k.push(req.headers);
+        });
+      }
+      return new Response(`n=${n}`);
+    });
+    try {
+      const c = await connect(`127.0.0.1:${server.port}`);
+      let raw = "";
+      for (let i = 0; i < 4; i++) {
+        raw += `GET /h${i} HTTP/1.1\r\nHost: x\r\nX-N: ${i}\r\nX-Pad: ${"p".repeat(i * 7)}\r\n\r\n`;
+      }
+      raw += "GET /last HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+      await c.write(raw);
+      c.shutdown();
+      const wire = await readAll(c);
+      c.close();
+      for (let i = 0; i < 4; i++) {
+        expect(wire.includes(`\r\n\r\nn=${i}`)).toBe(true);
+      }
+      const now = kept.with((k) => k.map((h) => `${h.get("x-n")} ${h.get("x-pad")}`));
+      expect(now).toEqual(["0 ", `2 ${"p".repeat(14)}`]);
+    } finally {
+      await server.shutdown();
+    }
+  });
+
   it("are answered right when no handler keeps one", async () => {
     const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
       const body = await req.text();

@@ -391,9 +391,7 @@ export class Request {
 
   /**
    * `takeServerSource` (source.velt): `req`'s source, moved out of it, when the caller's
-   * reference is the only one to `req` and `req` the only holder of the source (a handler kept
-   * neither the request nor anything that reads it: its headers, a reader of its body); null
-   * otherwise, with `req` unchanged.
+   * reference is the only one to `req`; null otherwise, with `req` unchanged.
    */
   private static takeSource(req: Request): RequestSource | null {
     if (!isUnique(req)) {
@@ -401,10 +399,6 @@ export class Request {
     }
     const s = req.#received;
     req.#received = null;
-    if (s != null && !isUnique(s)) {
-      req.#received = s;
-      return null;
-    }
     return s;
   }
 

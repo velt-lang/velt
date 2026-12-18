@@ -6,6 +6,7 @@
 import { IoError } from "velt/io/error";
 import { AbortSignal } from "velt/task/signal";
 import { Request } from "velt/net/http/fetch/request";
+import { isUnique } from "velt/lang/intrinsics";
 
 /**
  * What a server gives the `Request` a handler reads (`serverRequest`). Each method is called
@@ -53,18 +54,24 @@ export function requestSource(req: Request): RequestSource | null {
  * For a server that makes a `Request` per request it receives (`serverRequest`): the source of
  * `req`, a request it made, taken back from it so `req` can serve the connection's next request
  * (`reuseServerRequest`), saving two objects a request. Null, and `req` left as it was, unless
- * the server's reference (pass the variable or field that holds it) is the only one to `req` and
- * `req` the only holder of its source: a handler that kept the request, its headers or a reader
- * of its body keeps them as they were.
+ * the server's reference (pass the variable or field that holds it) is the only one to `req`.
+ * The source may still be held by what the handler kept (the request's headers, a reader of its
+ * body): `reuseServerRequest` tells.
  */
 export function takeServerSource(req: Request): RequestSource | null {
   return Request.takeSource(req);
 }
 
 /**
- * `req`, whose source `takeServerSource` took back, as the request `source` received: what
- * `serverRequest(source)` makes, without making a new one.
+ * `req`, whose source `takeServerSource` took back, made the request `source` received, as
+ * `serverRequest(source)` makes one, when nothing else holds `source` (pass it as its own class,
+ * `S`: only a class's references are counted); false, and nothing changed, otherwise: the caller
+ * then drops `req` and makes a new one.
  */
-export function reuseServerRequest(req: Request, source: RequestSource) {
+export function reuseServerRequest<S extends RequestSource>(req: Request, source: S): bool {
+  if (!isUnique(source)) {
+    return false;
+  }
   Request.reuse(req, source);
+  return true;
 }
