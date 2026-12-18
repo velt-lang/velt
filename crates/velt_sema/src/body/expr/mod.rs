@@ -205,6 +205,7 @@ mod maybe_undefined;
 pub(crate) mod member;
 mod member_cast;
 mod member_errors;
+mod member_fields;
 mod member_keys;
 mod method;
 mod method_call;

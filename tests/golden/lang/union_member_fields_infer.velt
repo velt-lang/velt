@@ -1,0 +1,61 @@
+// An object literal's field given a literal that the field's union has as a member of its own,
+// where a call is still inferring the union's other part (#5053): the member takes it, so it fixes
+// no type parameter, as an array literal's elements do (`lang/union_literal_member_infer`). The
+// other arguments fix it (`obj({ v: false }, 3)`: `T = number`); with none, a type parameter only
+// such members mention holds nothing (`never`), so `fo({ t: false })` for a tuple with a spread
+// compiles, as in TypeScript (which infers its constraint).
+function fo<A extends unknown[]>(o: { t: [string, ...A] | false }): string {
+  return o.t === false ? "none" : o.t[0];
+}
+console.log(fo({ t: false }));
+console.log(fo({ t: ["a", 1, 2] }));
+
+interface Holder<A extends unknown[]> {
+  t: [string, ...A] | false;
+}
+function fh<A extends unknown[]>(h: Holder<A>): string {
+  return h.t === false ? "none" : h.t[0];
+}
+console.log(fh({ t: false }));
+
+// An array of the union: its elements take the member.
+function fa<A extends unknown[]>(xs: ([string, ...A] | false)[]): number {
+  return xs.length;
+}
+console.log(fa([false]));
+console.log(fa([false, false]));
+
+// Another argument fixes `T`.
+function obj<T>(o: { v: T | false }, t: T): string {
+  return `${o.v} ${t}`;
+}
+console.log(obj({ v: false }, 3));
+console.log(obj({ v: false }, "s"));
+console.log(obj({ v: 4 }, 3));
+
+// A sibling field fixes it.
+function pair<T>(o: { v: T | 0; w: T }): string {
+  return `${o.v} ${o.w}`;
+}
+console.log(pair({ v: 0, w: "x" }));
+console.log(pair({ w: true, v: 0 }));
+
+// Nested, and an interface's field.
+function deep<T>(o: { in: { v: T | "none" } }, t: T): string {
+  return `${o.in.v} ${t}`;
+}
+console.log(deep({ in: { v: "none" } }, 7));
+
+interface Opt<T> {
+  v: T | null;
+}
+function opt<T>(o: Opt<T>, t: T): string {
+  return `${o.v} ${t}`;
+}
+console.log(opt({ v: null }, 2));
+
+// Nothing else: the member alone.
+function alone<T>(o: { v: T | false }): boolean {
+  return o.v === false;
+}
+console.log(alone({ v: false }));
