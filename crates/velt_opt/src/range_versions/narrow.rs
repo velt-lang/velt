@@ -21,7 +21,8 @@
 //! taken; and it is no parameter (whose argument is a value no assignment gives). So every value
 //! it ever holds is at most the largest of those bounds, wherever it is read.
 //!
-//! **What a decided check is**: `c = lt x, n` (or `gt n, x`) in the loop with `x` such an index
+//! **What a decided check is**: `c = lt x, n` (or `gt n, x`) in the loop with `x` such an index,
+//! assigned in the loop (one the loop does not assign makes a comparison of one value throughout),
 //! and `n` a `u64` local the loop does not assign whose address is not taken: it has one value
 //! through the whole loop, the one the test in front read.
 
@@ -71,7 +72,10 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
             if !bool_dest || !np.proj.is_empty() || !register(cx, np.local) {
                 continue;
             }
-            if !invariant(cx, &defs, n) {
+            // An index the loop does not assign makes the comparison one value through the loop
+            // (`m > 32` of a length `m`): no element's check, and the backend takes it out itself.
+            let varies = matches!(x, Operand::Copy(p) if defs.contains_key(&p.local.0));
+            if !varies || !invariant(cx, &defs, n) {
                 continue;
             }
             let Some(max) = largest(cx, x, 0) else {

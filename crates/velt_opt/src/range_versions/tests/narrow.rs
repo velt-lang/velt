@@ -22,6 +22,8 @@ enum Index {
     /// The parameter `seed` itself, assigned `cast (cast t as u8) as u64` after the check: its
     /// first value is the argument.
     Param,
+    /// `cast (cast seed as u8) as u64` in front of the loop: one value throughout.
+    Outside,
     /// `U8`, and in another block of the function the index is `t` itself.
     AlsoWide,
 }
@@ -58,6 +60,11 @@ fn lookup_loop(index: Index, twist: Twist) -> Program {
         _ => fb.local(Ty::U64),
     };
     let head = fb.block();
+    if index == Index::Outside {
+        let b = fb.local(Ty::U8);
+        fb.assign(entry, b, Rvalue::Cast(copy_local(seed), Ty::U8));
+        fb.assign(entry, x, Rvalue::Cast(copy_local(b), Ty::U64));
+    }
     if index == Index::AlsoWide {
         // Unreachable at run time, but an assignment of `x` the analysis must count.
         let (wide, go) = (fb.block(), fb.local(Ty::Bool));
@@ -85,7 +92,7 @@ fn lookup_loop(index: Index, twist: Twist) -> Program {
         Index::I8 => narrow_to(&mut fb, Ty::I8),
         Index::Mask => fb.assign(body, x, bin(BinOp::BitAnd, copy_local(t), int(15, Ty::U64))),
         Index::Rem => fb.assign(body, x, bin(BinOp::Rem, copy_local(t), int(10, Ty::U64))),
-        Index::Param => {}
+        Index::Param | Index::Outside => {}
         Index::Loaded => {
             let (slot, p) = (fb.local(Ty::U8), fb.local(Ty::Ptr));
             fb.assign(body, slot, Rvalue::Cast(copy_local(t), Ty::U8));
@@ -194,8 +201,9 @@ fn a_u8_index_runs_without_its_check_where_the_length_is_above_255() {
 #[test]
 fn a_check_whose_index_or_length_may_change_is_kept() {
     // A sign extension is not bounded; nor is an index also assigned a wide value elsewhere, or
-    // a parameter, which holds its argument until assigned.
-    for index in [Index::I8, Index::AlsoWide, Index::Param] {
+    // a parameter, which holds its argument until assigned; and an index the loop does not
+    // assign is one comparison throughout, which the backend takes out itself.
+    for index in [Index::I8, Index::AlsoWide, Index::Param, Index::Outside] {
         assert!(!decides(&lookup_loop(index, Twist::None)), "{index:?}");
     }
     // A length the loop assigns, or one whose address is taken, is not known to stay.
