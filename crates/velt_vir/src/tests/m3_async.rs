@@ -2,7 +2,7 @@
 
 /// An async function's loop with a view test (a cast of an `any[]` element to an object type, in
 /// a program that has `Proxy`) bounded by a parameter: the loop's copy without the view side
-/// (view_unswitch.rs) reads the parameter from the state, as the loop does, so the poll
+/// (view_unswitch/mod.rs) reads the parameter from the state, as the loop does, so the poll
 /// function verifies (#4031; it was "local rounds may be used before it is assigned").
 #[test]
 fn a_versioned_async_loop_reads_its_parameter() {

@@ -1,0 +1,19 @@
+// A type parameter that occurs only inside a union member nothing fixed (`useKey(() => false)`)
+// but also in the result is not `never`: that would make `R | undefined` an `undefined` and let
+// any use of the result through. An unconstrained `R` is `unknown`, as TypeScript infers it, so
+// the result must be narrowed (tsc: TS2322).
+type Falsy = null | undefined | false | "";
+type KeyJson = string | number | boolean | null | readonly KeyJson[];
+type KeyTuple = readonly KeyJson[];
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+
+function useKey<A extends KeyTuple, R>(key: () => readonly [Ref<A, R>, ...A] | Falsy): R | undefined {
+  return undefined;
+}
+
+const r = useKey(() => false);
+const z: number = r ?? 0;
+console.log(z);

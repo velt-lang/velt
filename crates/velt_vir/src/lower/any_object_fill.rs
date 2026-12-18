@@ -7,6 +7,9 @@
 //! `undefined`). The result is a new object: a later write to one is not seen through the other.
 //! A `struct` (a value, never a view) is filled the same way in a program with proxies too:
 //! `{ key: "k", value: 1 }` reaching a `set` trap as `unknown`, then `v as Entry` (#4383).
+//! A function is an object too: an object type (not a function with properties) is filled from
+//! a function's properties (any_fn_props.rs), also in a program with proxies, since a function
+//! is never a view: sigx's `(dispose as { __sigxDisposed?: boolean }).__sigxDisposed`.
 
 use velt_sema::hir::{self, TyId};
 
@@ -36,12 +39,15 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        if !self.object_fills(ty, src.is_some()) {
-            return;
-        }
         let Some((d, _)) = self.plain_adt(ty) else {
             return;
         };
+        let objects = self.object_fills(ty, src.is_some());
+        let callable = (self.cx.adt_def(d).fields.first()).is_some_and(|f| f.name == "#call");
+        let functions = !callable && self.fills_with(ty, src.is_some(), true);
+        if !(objects || functions) {
+            return;
+        }
         let a = self.cx.adt_def(d);
         let fields: Vec<(String, bool)> = a
             .fields
@@ -52,10 +58,19 @@ impl FnLower<'_, '_> {
         let data = Operand::Copy(proj(p, Proj::Field(0)));
         let tag = self.any_tag_of(desc.clone());
         // A function with properties (`#call` first, hir_encodings.md) comes from a function.
-        let callable = fields[0].0 == "#call";
         let want = if callable { TAG_FUNCTION } else { TAG_OBJECT };
-        let obj = cint(want as i128, Ty::U64);
-        let is_obj = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, obj));
+        let is = |lw: &mut Self, t: u64| {
+            let c = cint(t as i128, Ty::U64);
+            lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag.clone(), c))
+        };
+        let is_obj = match (objects, functions) {
+            (true, false) => is(self, want),
+            (false, _) => is(self, TAG_FUNCTION),
+            (true, true) => {
+                let (o, f) = (is(self, want), is(self, TAG_FUNCTION));
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, o, f))
+            }
+        };
         let (fill, no) = (self.new_block(), self.new_block());
         self.branch(is_obj, fill, no);
         self.switch_to(fill);
@@ -170,6 +185,12 @@ impl FnLower<'_, '_> {
     /// ([`Self::any_object_fill`])? `direct`: read through the source type's own glue, so the
     /// program's `any` tables need no member slots.
     pub(super) fn object_fills(&mut self, ty: TyId, direct: bool) -> bool {
+        self.fills_with(ty, direct, false)
+    }
+
+    /// `object_fills`, from a function's properties where `function` says so: a function is
+    /// never a view, so in a program with proxies too.
+    fn fills_with(&mut self, ty: TyId, direct: bool, function: bool) -> bool {
         let Some((d, _)) = self.plain_adt(ty) else {
             return false;
         };
@@ -181,7 +202,7 @@ impl FnLower<'_, '_> {
         // With proxies an object of another type becomes a view instead (any_view.rs), and a
         // trap's error would need a route out of the conversion. A function with properties
         // has no view (`add_proxiable`): it is filled from the function.
-        let viewless = value || self.cx.is_function_object(ty);
+        let viewless = value || function || self.cx.is_function_object(ty);
         !((self.cx.hir.dyn_members.is_none() && !direct)
             || (self.cx.boxing.proxies_anywhere && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH

@@ -1,0 +1,29 @@
+// check: no leaks
+// Element types of a tuple seen as an array (#4885): a number literal next to `number`, string
+// and boolean literals, nothing, brands; and copies with number literals. The output is Node's.
+function id<T>(xs: readonly T[]): T {
+  return xs[0];
+}
+const mixed: [1, number] = [1, 2.5];
+console.log(id(mixed));
+const words: ["x" | "y", "z"] = ["y", "z"];
+const ws: readonly ("x" | "y" | "z")[] = words;
+console.log(ws.join());
+const flags: [true, boolean] = [true, false];
+const fs: readonly boolean[] = flags;
+console.log(fs.join());
+const gaps: [string | null, string | undefined] = [null, "v"];
+const gs: readonly (string | null | undefined)[] = gaps;
+console.log(gs[0], gs[1], gs.length);
+const codes: [200 | 404, string] = [404, "gone"];
+const cs: (200 | 404 | string)[] = [...codes];
+cs.push(200);
+console.log(cs.join());
+const nums: readonly number[] = [...([1, 2] as [1 | 2, 1 | 2])];
+console.log(nums.join());
+type Branded = number & { readonly __b: "b" };
+const br: [Branded, Branded] = [1 as Branded, 2 as Branded];
+const bs: readonly number[] = br;
+console.log(bs.join());
+const wide: readonly number[] = mixed;
+console.log(wide.join());

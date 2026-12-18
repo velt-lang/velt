@@ -120,7 +120,7 @@ impl FnLower<'_, '_> {
         _ = hooks::array_view_remove(self, c, arr, tyn, object).emit(self);
     }
 
-    /// The call that marks the way into a versioned loop's original as rare (view_unswitch.rs).
+    /// The call that marks the way into a versioned loop's original as rare (view_unswitch/mod.rs).
     pub(in crate::lower) fn view_cold(&mut self, c: Construct) {
         _ = hooks::view_cold(self, c).emit(self);
     }

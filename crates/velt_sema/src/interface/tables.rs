@@ -20,6 +20,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         assigned_objects,       // "declarations" (a flag sema infers from every body)
         unset_fields,           // "declarations" (with `assigned_objects`)
         freezable,              // "declarations" (with `assigned_objects`)
+        disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
@@ -72,6 +73,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     // of the program (#2943), and a change of it still changes the declarations.
     let assigned = h.sorted_names(assigned_objects.iter().copied());
     let freezable = h.sorted_names(freezable.iter().copied());
+    let disposed = h.sorted_names(disposed_explicitly.iter().copied());
     let code_written = h.sorted_names(code_written.iter().copied());
     // The fields whose reads test their slot, by class name and field index.
     let mut unset: Vec<(String, u32)> = (unset_fields.iter())
@@ -82,6 +84,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         unordered(declarations),
         assigned,
         freezable,
+        disposed,
         code_written,
         unset,
     ));
