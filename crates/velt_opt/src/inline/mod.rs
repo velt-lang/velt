@@ -272,8 +272,7 @@ pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Ser
     state.made_direct = std::mem::take(&mut budget.made_direct);
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
-    let mut changed = false;
-    let appends = crate::append_versions::appends(&program.funcs);
+    let (mut changed, appends) = (false, crate::append_versions::appends(&program.funcs));
     for scc in &sccs {
         for &caller in scc {
             budget.visit(caller);
