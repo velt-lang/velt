@@ -1,0 +1,27 @@
+// Reads of function properties through `any` in a task (#5224 P1): a closure's and a declared
+// function's, as sigx's server functions are read by key on every request. Outside an isolate the
+// table's lock is taken for each read; the row shows what the lookup costs.
+
+function make(n: number): () => number {
+  return (): number => n;
+}
+
+const listBooks = make(1);
+(listBooks as any).__key = 7;
+
+function getBook(): number {
+  return 2;
+}
+
+(getBook as any).__key = 3;
+
+async function main() {
+  let sum = 0;
+  for (let i = 0; i < 200000; i++) {
+    sum += (listBooks as any).__key as number;
+    sum += (getBook as any).__key as number;
+  }
+  console.log(sum);
+}
+
+await main();
