@@ -134,6 +134,11 @@ pub(super) struct Boxing {
     /// tells a weakly held object apart (weak.rs). Empty in a program without weak references.
     weak_roots: FxHashSet<DefId>,
     weak: FxHashSet<TyId>,
+    /// The cycle-capable blocks (cycles.rs), from the counted types and the facts of the pass
+    /// that closed. Computed on every build so that a pass's code can depend on them (the
+    /// collector's release sequence, docs/internals/design/cycles.md "The collector"); no code
+    /// reads them yet (`VELT_DEBUG_COUNTED` prints the same analysis of the final pass).
+    pub(super) cycles: cycles::ClosedCycles,
     /// `object` is a weak key or `WeakRef` target (issue #926): the concrete types that reach
     /// `object` (`dyn_types`) are counted and weak-capable, the `any` tables have the weak slot,
     /// and the trace glue looks into dynamic values (weak_object.rs). False in every other
@@ -557,6 +562,7 @@ impl Cx<'_> {
                 self.close_transfers(&mut next);
                 self.close_weak(&mut next);
                 self.close_locks(&mut next);
+                next.cycles = cycles::ClosedCycles(self.cycle_analysis(false).0);
                 return next;
             }
         }
@@ -674,6 +680,7 @@ impl Boxing {
             transferred,
             weak_roots,
             weak,
+            cycles,
             weak_object,
             dyn_types,
             dyn_to_any,
