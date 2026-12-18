@@ -1,0 +1,21 @@
+// A value the types rule out reaching a generic body instantiated with `never`
+// (generic_never_instance.velt): `read<never>(v)` of an `any` holding an object. The parameter
+// is `T | null` at `T = never`: the conversion from `any` takes the object, as TypeScript's
+// erased one does, and the body's first read of it stops with a `TypeError` (Node prints `m1`:
+// Velt has no layout for a value of `never`).
+interface HasA {
+  a: number;
+  m(): string;
+}
+
+function read<T extends HasA>(x: T | null): string {
+  if (x) {
+    return x.m() + x.a;
+  }
+  return "none";
+}
+
+console.log(read<never>(null));
+const v: any = { a: 1, m: () => "m" };
+console.log(read<never>(v));
+console.log("unreached");

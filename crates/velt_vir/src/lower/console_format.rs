@@ -171,7 +171,8 @@ impl FnLower<'_, '_> {
 
     /// Format `items` into one builder, write it, free the builder.
     fn build_items(&mut self, stream: &Operand, items: Vec<Item>) {
-        let (_, bp) = self.new_strbuf(super::console::LINE_CAP);
+        let (key, bp) = self.new_strbuf(super::console::LINE_CAP);
+        self.owe_line(key, &bp);
         for it in items {
             match it {
                 Item::Text(s) => self.push_text(&bp, &s),
@@ -193,6 +194,7 @@ impl FnLower<'_, '_> {
                 }
             }
         }
+        self.take_run(key);
         self.write_str(stream, bp.clone());
         self.str_drop_at(bp);
     }
