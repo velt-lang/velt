@@ -120,9 +120,10 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `relay` (17): foreign_loop_win32.velt `takeOne`, the Windows relay's deadline read and its
  *   wait on worker 0's port not begun, held 300 ms (no block made): worker 0 may arm it again
  *   meanwhile with an earlier deadline, which only its kick then brings to it (#4922).
- * - `exiting` (18): sched_root.velt `finishTail`, worker 0 at the program's end with no task left,
- *   held computing, as the end's own work and the process's exit run on a loaded machine: the
- *   monitor took it for stalled and turned its reactor at every tick until the exit (#5206).
+ * - `exiting` (18): sched_root.velt `finishTail` and `finishFailed`, worker 0 at the program's end
+ *   with no task left, held computing, as the end's own work and the process's exit run on a
+ *   loaded machine: the monitor took it for stalled and turned its reactor at every tick until
+ *   the exit (#5206). It prints the monitor's turns during the hold (`exiting hold: turns=N`).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs,
@@ -388,7 +389,13 @@ function handlePaused(): void {
   const t0 = sl();
   const w = HANDLE_PAUSE.load("relaxed");
   if (w === 4 || w === EXITING) {
+    const turns = TURNS.load();
     while (sl() - t0 < 200000000) {}
+    if (w === EXITING) {
+      // The monitor's turns of a stalled worker's reactor during the hold alone: on a loaded
+      // machine a run has others before it (std_scheduler_rescue.rs reads this line).
+      writeLine(`exiting hold: turns=${TURNS.load() - turns}\n`);
+    }
     return;
   }
   while (sl() - t0 < 50000000) {
@@ -412,7 +419,11 @@ function line(g: usize, at: usize): void {
     const state = cur === 0 ? 9 : m.load32(cur + t.T_STATE);
     s = `${s} | w${i} park=${m.load32(w + t.E_PARK)} cur=${cur === 0 ? 0 : 1}/${state} inbox=${m.load(w + t.E_INBOX) === 0 ? 0 : 1} offer=${m.load(w + t.E_OFFER) === 0 ? 0 : 1} io=${m.load(w + t.E_IHEAD) === 0 ? 0 : 1} rest=${m.load(w + t.E_HEAD) === 0 ? 0 : 1} next=${m.load(w + t.E_NEXT) === 0 ? 0 : 1} queued=${m.load(w + t.E_QUEUED)} qlock=${m.load32(w + t.E_QLOCK)} rlock=${m.load32(b + io.IO_RLOCK)} unparks=${m.load(w + t.E_UNPARKS)} polls=${m.load(w + t.E_POLLS)} progress=${m.load(w + t.E_PROGRESS)} retired=${m.load32(w + t.E_RETIRED)} live=${m.load(b + io.IO_LIVE)} waits=${m.load(b + io.IO_WAITING)} due=${(m.load(b + io.IO_DUE) | m.load(b + io.IO_RDUE)) === 0 ? 0 : 1}`;
   }
-  s = `${s}\n`;
+  writeLine(`${s}\n`);
+}
+
+/** Writes `s` to stderr as one write. */
+function writeLine(s: string): void {
   const len = strByteLen(s);
   const buf = m.alloc(len + 4);
   let k: usize = 0;
