@@ -47,7 +47,7 @@ export function takeTaskSet(k: usize): usize {
 }
 
 /**
- * The function the executor calls at the end of the running task's last poll, given the task
+ * The function the executor calls at the running task's end, given the task
  * (`T_CYCLES_END`, read only while `T_CYCLES` holds a set): set with the task's set, so the
  * executor, prebuilt for every program, calls the collector without linking it.
  */

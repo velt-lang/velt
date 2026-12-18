@@ -59,7 +59,7 @@ export function task(
   m.st(k + t.T_YIELDS, 0);
   m.st(k + t.T_PARKED, 0);
   m.st(k + t.T_HOME, e);
-  // No root set of the cycle collector yet (sched_run.velt `ended` tests it).
+  // No root set of the cycle collector yet (sched_cycles.velt tests it).
   m.st(k + t.T_CYCLES, 0);
   // No handle yet, and not a C thread's (`J_FOREIGN`, which a task's end reads): spawns set it.
   m.st(k + t.T_JOIN_STATE, 0);

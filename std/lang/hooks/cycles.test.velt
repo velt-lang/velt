@@ -31,11 +31,32 @@ function pair(): usize[] {
   return [a, b];
 }
 
+/** The test's own end for blocks the collector keeps by design (frozen): each block freed. */
+function freeKept(objs: usize[]): void {
+  for (const o of objs) {
+    freeObj(o as u64);
+  }
+}
+
 /** A cycle made and dropped in a task of its own: its root set holds it until the task ends. */
 async function cycleInATask(): Promise<i64> {
   const [a, b] = pair();
   release(a);
   release(b);
+  return live();
+}
+
+/** A cycle's two possible roots, recorded after the task's root returned: a promise it drives. */
+async function cycleAfterRoot(): Promise<void> {
+  await yieldNow();
+  const [a, b] = pair();
+  release(a);
+  release(b);
+}
+
+/** Returns at once, leaving `cycleAfterRoot` to the task, which finishes after it. */
+async function rootReturnsFirst(): Promise<i64> {
+  const later = cycleAfterRoot();
   return live();
 }
 
@@ -183,6 +204,7 @@ describe("the cycle collector", () => {
     expect(live() - before).toBe(2);
     expect(field(a, 0)).toBe(b);
     expect(ld64(b - 8)).toBe(word);
+    freeKept([a, b]);
   });
 
   it("never enters a frozen block it reaches from a root", () => {
@@ -197,6 +219,7 @@ describe("the cycle collector", () => {
     cycleCollect();
     expect(live() - before).toBe(2);
     expect(ld64(b - 8)).toBe(word);
+    freeKept([a, b]);
   });
 
   it("decrements a frozen object without recording it", () => {
@@ -209,6 +232,7 @@ describe("the cycle collector", () => {
     expect(cycleRelease(o, 0)).toBe(false);
     expect(isBuffered(o)).toBe(false);
     expect(count(o)).toBe(1);
+    freeKept([o]);
   });
 
   it("frees a cycle whose dispose clears a field pointing into that cycle", () => {
@@ -282,10 +306,18 @@ describe("the cycle collector", () => {
   it("collects a task's root set when the task ends", async () => {
     setUp();
     const before = live();
-    // Still allocated when the task returns; freed at the end of its last poll, whose collection
-    // the executor calls through the task's word (sched_run.velt `ended`, `T_CYCLES_END`).
+    // Still allocated when the task returns; freed when its root is done, whose collection
+    // the executor calls through the task's word (sched_run_done.velt `rootDone`, `T_CYCLES_END`).
     const during = await spawn(cycleInATask());
     expect(during - before).toBe(2);
     expect(live() - before).toBe(0);
+  });
+
+  it("collects what a task records after its root is done, when the task finishes", async () => {
+    setUp();
+    // The task's second set, made after its root's collection: collected when the task finishes,
+    // which comes after the join, so the file's leak check (`VELT_RC_STATS=1`) sees it freed.
+    const during = await spawn(rootReturnsFirst());
+    expect(during >= 0).toBe(true);
   });
 });

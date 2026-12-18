@@ -146,10 +146,11 @@ export function cycleCollect(): void {
 }
 
 /**
- * A poll of task `k`, whose root is done, ends (sched_run.velt `ended`, `k` still the running
- * task): its root set is collected until no root is left, and given back. One null test for a
- * task that never recorded a possible root. A later poll of `k` (its promises' microtasks) that
- * records roots makes a new set, collected at that poll's end in turn.
+ * Task `k` ends (`k` the running task): its root is done, before its join completes
+ * (sched_run_done.velt `rootDone`), or the task finishes (sched_run.velt `runEnd`). Its root set
+ * is collected until no root is left, and given back; a root recorded later makes a new set. The
+ * executor tests `T_CYCLES` first, so a task that never recorded a possible root pays one load and
+ * test at each of the two.
  */
 export function cyclesTaskEnd(k: usize): void {
   const rs = taskSet(k);

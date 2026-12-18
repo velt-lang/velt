@@ -254,10 +254,10 @@ its graph code.
 
 **Built so far:** the collector itself, in std (`std/lang/hooks/cycles.velt`, `cycles_graph.velt`,
 `cycles_roots.velt`, `cycles_table.velt`, `#cycles-owner`), with its tests on hand-built objects
-(`cycles.test.velt`), and the task's root set word (`T_CYCLES`) and its end-of-poll collection
+(`cycles.test.velt`), and the task's root set word (`T_CYCLES`) and its collection at the task's end
 in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
-reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it at the
-end of a task's last poll, and calls the collector through the word after it (`T_CYCLES_END`),
+reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
+task's root is done and when it finishes (not at every poll), and calls the collector through the word after it (`T_CYCLES_END`),
 which the collector sets with the set. Its graph is a vector-based one per thread, with no size
 limit, walked iteratively. Lowering does not reach it yet: no type's release calls `cycleRelease`,
 and no descriptor table exists, so no program has a collector until that step.

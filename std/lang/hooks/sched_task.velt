@@ -504,8 +504,8 @@ export const T_NAMED: usize = 216;
 /**
  * The task's root set of the cycle collector (cycles_roots.velt; 0: none, made by its first
  * possible root), so it moves with the task when another worker takes it; and, read only while
- * a set is there, the collector's function the end of the task's last poll calls with the task
- * (sched_run.velt `ended`). The executor reads no fact of the collector: its object is prebuilt
+ * a set is there, the collector's function a task's end calls with the task
+ * (sched_cycles.velt). The executor reads no fact of the collector: its object is prebuilt
  * for every program, and calls it through this word, never linking it.
  */
 export const T_CYCLES: usize = 224;
