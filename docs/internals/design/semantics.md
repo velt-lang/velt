@@ -37,7 +37,9 @@ So `.clone()` is never needed for strings, getters returning fields, `for...of` 
 counted cell only when the closure escapes).
 
 `[Symbol.dispose]()` runs when the last reference goes away; `using x = …` disposes at the end
-of the enclosing block, and `await using` with `[Symbol.asyncDispose]()` works the same way.
+of the enclosing block, and `await using` with `[Symbol.asyncDispose]()` works the same way. An
+explicit `x[Symbol.dispose]()` of a class object runs the hook at the call, as JavaScript does;
+an object still held lives on, and its last drop doesn't run the hook again.
 
 ### Identity and equality
 
@@ -170,7 +172,9 @@ that may run on other threads.
 - **Soft moves** (`crates/velt_sema/src/ownership/soft.rs`): a move stays a move where the
   place is dead and becomes a share where it is used again or cannot be moved from. By-value
   captures of escaping closures become share captures (`Capture::share`). The receiver of an
-  explicit `x[Symbol.dispose]()` and a `using` declaration stay moves.
+  explicit `x[Symbol.dispose]()` in a generator and a `using` declaration stay moves; that of
+  an explicit call elsewhere is soft (the hook runs at the call either way,
+  `body/expr/dispose_call.rs`).
 - **Implicit copies are shares**: async-call arguments used again, discriminated-union field
   reads, spread fields, interface-field getters, a borrowed place used as an owned value, and the
   prelude's `filter`, `slice`, `at`, `find`, `concat`, `Map.get`/`keys`/`values`/`entries`,
@@ -438,8 +442,7 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
 - the static exclusivity errors (`append(xs, xs)`);
 - `struct` values have no identity;
 - `using x` of a value that is also shared elsewhere disposes at the last reference, not at the
-  block end, and an explicit `x[Symbol.dispose]()` of a shared object releases that reference
-  only;
+  block end (unless the program also disposes of its class explicitly);
 - deep copies at `spawn` and handler boundaries do not preserve aliasing inside the copied graph;
 - `Map` and `Set` keys of tuple type compare part by part (JavaScript compares arrays by
   identity).

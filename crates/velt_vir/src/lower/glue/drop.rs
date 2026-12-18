@@ -163,6 +163,9 @@ impl FnLower<'_, '_> {
     /// Drop the fields of the class object `obj` and free it (through its vtable when the
     /// hierarchy has one, so a subclass held as its base releases the whole object).
     fn drop_object(&mut self, obj: Operand, ty: TyId, d: velt_sema::hir::DefId) {
+        if self.disposes_kept(ty) && !self.cx.has_subclasses(d) {
+            return self.drop_kept_exact(obj, ty);
+        }
         if self.cx.has_header(d) {
             let vt = self.obj_vtable(obj.clone(), ty);
             let f = self.dispatch(vt, SLOT_DROP);
