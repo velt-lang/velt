@@ -7,6 +7,7 @@
 //!   `readonly unknown[]`): a fresh one converts as `U[]` does; an existing one is a view of that
 //!   one array (#1485, `xs as U[]`), so a later write through the original shows through it, as in
 //!   Node, and nothing writes through the view.
+//! - A tuple where `readonly U[]` is expected: a view of it (`tuple_to_array.rs`).
 //! - `readonly T[]` where a mutable array is expected is refused, as TypeScript's TS4104 (an
 //!   assignment), TS2322 (a return) and TS2345 (an argument) do: code could write through it.
 
@@ -57,6 +58,23 @@ impl FnCx<'_, '_> {
         let TyKind::Array(u) = *self.cx.ty.kind(core) else {
             return ReadonlyCast::Other(h);
         };
+        if matches!(self.cx.ty.kind(h.ty), TyKind::Tuple(_)) {
+            let wide = self.cx.ty.array(u);
+            return match self.tuple_as_readonly(h, wide) {
+                Ok(c) => self.readonly_from(c, core, exp),
+                Err(h) => ReadonlyCast::Refused(h),
+            };
+        }
+        // A tuple with a spread of a type parameter (`[X, ...A]` in a generic body): a view of
+        // each instantiation's tuple through an `any`, as `t as unknown as readonly U[]` makes
+        // one, when every element it may hold fits `U` (`tuple_rest_reads.rs`).
+        if self.tuple_rest_fits(h.ty, u) {
+            let wide = self.cx.ty.array(u);
+            return match self.through_any(h, wide) {
+                Ok(c) => self.readonly_from(c, core, exp),
+                Err(h) => ReadonlyCast::Other(h),
+            };
+        }
         let TyKind::Array(t) = *self.cx.ty.kind(h.ty) else {
             return ReadonlyCast::Other(h);
         };
@@ -75,10 +93,15 @@ impl FnCx<'_, '_> {
             },
         };
         // An element type that doesn't convert: a mismatch, as for `U[]`.
-        let c = match as_wide {
-            Ok(c) => c,
-            Err(h) => return ReadonlyCast::Refused(h),
-        };
+        match as_wide {
+            Ok(c) => self.readonly_from(c, core, exp),
+            Err(h) => ReadonlyCast::Refused(h),
+        }
+    }
+
+    /// The `U[]` value `c` as the read-only array type `core`, then as `exp` (`core` or one
+    /// that may be nothing).
+    fn readonly_from(&mut self, c: hir::Expr, core: TyId, exp: TyId) -> ReadonlyCast {
         // The same array: no node at all, as the twin is `U[]` for lowering (a C call's view
         // argument stays the `Subarray` it looks for).
         let mut ro = c;

@@ -1,0 +1,33 @@
+// An outside object a `with` callback stores into an optional field or a field of its base class
+// is stored as a copy all the same, and so is the variable stored as itself (the option and the
+// upcast around it are not a new object): using the variable afterwards is an error, as a plain
+// store's is (#2613).
+class Item {
+  qty: i64 = 0;
+}
+
+class Special extends Item {
+  tag: i64 = 1;
+}
+
+class Shelf {
+  maybe: Item | null = null;
+  item: Item = new Item();
+}
+
+function main() {
+  const m = shared(new Mutex<Shelf>(new Shelf()));
+  const opt = new Item();
+  m.with((s) => {
+    s.maybe = opt;
+  });
+  opt.qty = 2;
+  const sub = new Special();
+  m.with((s) => {
+    s.item = sub;
+  });
+  sub.qty = 3;
+  console.log(m.with((s) => s.item.qty));
+}
+
+main();

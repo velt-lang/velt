@@ -349,6 +349,8 @@ impl FnCx<'_, '_> {
         let it = self.record_present_iter(it, iter, "");
         let it = self.unbrand(it);
         let it = self.widen_str_literals(it);
+        // `for (const x of xs)` over a `number[] | string[]` (#5142).
+        let it = self.array_union_read(it, crate::body::Want::Borrow, iter.span);
         // `for (const x of s)` over a `shared<T>`: the value inside (#36), whatever it iterates
         // (an array, a string, a `Map`, a `Set`, a typed array).
         let it = match *self.cx.ty.kind(it.ty) {
@@ -486,8 +488,10 @@ impl FnCx<'_, '_> {
     /// is bound owned, so the body may move it (`out.push(x)`).
     fn consumes(&mut self, iter: &hir::Expr, elem: TyId) -> bool {
         // A variable moved into the loop (`for await` over an array of promises) is consumed too.
-        let owned =
-            !super::places::is_place(iter) || matches!(iter.kind, H::Local(_, hir::UseMode::Move));
+        // An array read out of a `shared` is no temporary: it is iterated in place, frozen, and its
+        // elements bound by reference (velt_vir frozen.rs), where consuming it deep-copied it.
+        let temp = !super::places::is_place(iter) && !super::places::frozen_root(iter);
+        let owned = temp || matches!(iter.kind, H::Local(_, hir::UseMode::Move));
         owned && !self.cx.ty.is_bottom(elem) && !self.cx.is_copy(elem)
     }
 

@@ -141,7 +141,10 @@ Two checks catch them before that:
   only (a `// timing:` marker) is skipped. `--times <n>`, `--jobs <n>` and `--time-limit <s>`
   (default 600: no new run starts after it) change the defaults, as do `VELT_REPEAT_TIMES`,
   `VELT_REPEAT_JOBS`, `VELT_REPEAT_TIME_LIMIT` and `VELT_REPEAT_BURNERS` (the spinning
-  threads); `--paths <files>` repeats given files. Pull requests run it 50 times per file in the
+  threads); `--paths <files>` repeats given files. Every run gets `VELT_UNDER_LOAD=1`, and the
+  generator host the run's own 300 s limit (`VELT_GENERATOR_TIMEOUT`, unless set): a test whose
+  heavy work has a fixed wall-clock limit (a hang guard, as in `units_goldens.rs`) may allow more
+  time under it, never a test that orders events by timing. Pull requests run it 50 times per file in the
   `test` job on Linux, from that job's build, and the changed Rust integration test files
   (`crates/<crate>/tests/<name>.rs`, not the sweeps of a whole corpus: `CORPUS` in
   `crates/xtask/src/repeat_rust.rs`) 20 times in a Windows job (`--rust-only`) that starts only

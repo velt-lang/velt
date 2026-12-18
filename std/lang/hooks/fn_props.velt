@@ -7,13 +7,25 @@
 // these hooks; an environment without properties is never in the table, and its lookups end
 // before the lock. A declared function's value has no environment: it gets the identity
 // environment kept for its code (fn_props_env.velt) when it is first converted to `any`.
+//
+// Each property has Node's attributes (fn_props_core.velt `F_*`): one the program writes is
+// enumerable, writable and configurable; `Object.defineProperty` (added_props.velt `addedDefine`)
+// gives others, and may make an accessor, whose getter a read calls. A write or a delete the
+// attributes refuse answers so, and the write or delete site throws Node's `TypeError`.
 
 import { share } from "velt/lang/intrinsics";
 import {
+  F_ACCESSOR,
+  F_CONFIGURABLE,
+  F_ENUMERABLE,
+  F_PLAIN,
+  F_WRITABLE,
   findItem,
+  hiddenCount,
   idsField,
   itemAt,
   itemCount,
+  itemFlags,
   itemName,
   itemValue,
   lock,
@@ -22,9 +34,18 @@ import {
   pushItem,
   releaseItem,
   removeItem,
+  setItemFlags,
   swapValue,
   unlock,
 } from "./fn_props_core";
+import {
+  FnPropDefine,
+  GIVEN_CONFIGURABLE,
+  GIVEN_ENUMERABLE,
+  GIVEN_GET,
+  GIVEN_VALUE,
+  GIVEN_WRITABLE,
+} from "./fn_props_define";
 import { adopt, identityEnv, mayHaveProps, releaseAtExit } from "./fn_props_env";
 import { mapGet, mapSet } from "./fn_props_map";
 
@@ -71,45 +92,183 @@ export function fnPropIndex(env: u64, key: string): i64 {
   return i;
 }
 
-/** A share of property `i` (`fnPropIndex`) of the function whose environment is `env`. */
+/**
+ * Property `i` (`fnPropIndex`) of the function whose environment is `env`: a share of its value,
+ * or what its getter answers, called without the lock (it may read the table).
+ */
 export function fnPropAt(env: u64, i: i64): any {
   lock();
-  const v = itemValue(itemAt(entryOf(env as usize), i as usize));
+  const item = itemAt(entryOf(env as usize), i as usize);
+  const v = itemValue(item);
+  const accessor = (itemFlags(item) & F_ACCESSOR) !== 0;
   unlock();
+  if (accessor) {
+    return callGetter(v);
+  }
   return v;
 }
 
-/**
- * Sets property `key` of the function whose environment (a counted one, or an identity) is
- * `env` to `value`; the value it replaces is dropped once the lock is given back.
- */
-export function fnPropSet(env: u64, key: string, value: any): void {
-  lock();
+/** What getter `g` (a function taking nothing) answers. */
+function callGetter(g: any): any {
+  return g();
+}
+
+/** `fnPropSet`'s status: the property was set or defined. */
+const SET_OK: i64 = 0;
+/** `fnPropSet`'s status: a write of a property that is not writable. */
+const SET_READ_ONLY: i64 = 1;
+/** `fnPropSet`'s status: a write of an accessor, which has no setter. */
+const SET_GETTER_ONLY: i64 = 2;
+/** `fnPropSet`'s status: a definition a property that is not configurable refuses. */
+const SET_REDEFINE: i64 = 3;
+
+/** The entry of environment `env`, made for its first property (the lock held). */
+function entryFor(env: u64): usize {
   let e = entryOf(env as usize);
   if (e === 0) {
     e = adopt(env as usize);
     mapSet(propsField(), env as usize, e);
   }
-  const i = findItem(e, key);
-  if (i < 0) {
-    pushItem(e, newItem(share(key), value));
-    unlock();
-    return;
-  }
-  const _old = swapValue(itemAt(e, i as usize), value);
-  unlock();
-  // The value replaced is dropped here, without the lock.
+  return e;
 }
 
-/** Removes property `key` of the function whose environment is `env`: whether it had one. */
+/**
+ * Sets property `key` of the function whose environment (a counted one, or an identity) is
+ * `env` to `value`, or defines it when `value` is a descriptor (`FnPropDefine`, from
+ * `addedDefine`): a status (`SET_*`). The value it replaces, or a value refused, is dropped once
+ * the lock is given back.
+ */
+export function fnPropSet(env: u64, key: string, value: any): i64 {
+  // Narrowed, not cast: a conversion of an `any` to a class here would give every program that
+  // loads this module the member slots of its `any` tables.
+  if (value instanceof FnPropDefine) {
+    // `addedDefine` reads the answer on the descriptor, as the write has none it can catch.
+    value.status = define(env, key, value);
+    return SET_OK;
+  }
+  lock();
+  const e = entryFor(env);
+  const i = findItem(e, key);
+  if (i < 0) {
+    pushItem(e, newItem(share(key), value, F_PLAIN));
+    unlock();
+    return SET_OK;
+  }
+  const item = itemAt(e, i as usize);
+  const flags = itemFlags(item);
+  if ((flags & (F_ACCESSOR | F_WRITABLE)) !== F_WRITABLE) {
+    unlock();
+    return (flags & F_ACCESSOR) !== 0 ? SET_GETTER_ONLY : SET_READ_ONLY;
+  }
+  const _old = swapValue(item, value);
+  unlock();
+  // The value replaced is dropped here, without the lock.
+  return SET_OK;
+}
+
+/** `flags` with attribute `flag` as `on` says when descriptor `d` names it (`bit`). */
+function given(flags: u64, d: FnPropDefine, bit: i64, flag: u64, on: bool): u64 {
+  if (!d.has(bit)) {
+    return flags;
+  }
+  return on ? flags | flag : flags & ~flag;
+}
+
+/** The attributes descriptor `d` gives a property that had `flags` (a new one: 0). */
+function definedFlags(flags: u64, d: FnPropDefine): u64 {
+  let f = given(flags, d, GIVEN_ENUMERABLE, F_ENUMERABLE, d.enumerable);
+  f = given(f, d, GIVEN_CONFIGURABLE, F_CONFIGURABLE, d.configurable);
+  if ((f & F_ACCESSOR) === 0) {
+    f = given(f, d, GIVEN_WRITABLE, F_WRITABLE, d.writable);
+  }
+  return f;
+}
+
+/**
+ * Whether property `item` (attributes `old`), not configurable, refuses descriptor `d` with the
+ * value or getter `v`, as Node's ValidateAndApplyPropertyDescriptor does: only a descriptor that
+ * changes nothing, or another value (or `writable: false`) while it is writable.
+ */
+function refuses(item: usize, old: u64, d: FnPropDefine, v: any, kindChanges: bool): bool {
+  if (kindChanges) {
+    return true;
+  }
+  if (d.has(GIVEN_CONFIGURABLE) && d.configurable) {
+    return true;
+  }
+  if (d.has(GIVEN_ENUMERABLE) && d.enumerable !== ((old & F_ENUMERABLE) !== 0)) {
+    return true;
+  }
+  const accessor = (old & F_ACCESSOR) !== 0;
+  if (!accessor && (old & F_WRITABLE) !== 0) {
+    return false;
+  }
+  if (!accessor && d.has(GIVEN_WRITABLE) && d.writable) {
+    return true;
+  }
+  const replaces = d.has(accessor ? GIVEN_GET : GIVEN_VALUE);
+  return replaces && !Object.is(v, itemValue(item));
+}
+
+/**
+ * Property `key` of the function at `env` defined by descriptor `d`: a new property's attributes
+ * the descriptor leaves out are `false`, an existing one keeps them (`refuses` for one that is
+ * not configurable).
+ */
+function define(env: u64, key: string, d: FnPropDefine): i64 {
+  const accessor = d.has(GIVEN_GET);
+  const v: any = accessor ? d.getter : d.value;
+  lock();
+  const e = entryFor(env);
+  const i = findItem(e, key);
+  if (i < 0) {
+    const flags = definedFlags(accessor ? F_ACCESSOR : 0, d);
+    pushItem(e, newItem(share(key), v, flags));
+    unlock();
+    return SET_OK;
+  }
+  const item = itemAt(e, i as usize);
+  const old = itemFlags(item);
+  const wasAccessor = (old & F_ACCESSOR) !== 0;
+  // A data descriptor (`value` or `writable`) or an accessor one; a generic one changes no kind.
+  const toData = d.has(GIVEN_VALUE) || d.has(GIVEN_WRITABLE);
+  const kindChanges = (accessor && !wasAccessor) || (toData && wasAccessor);
+  if ((old & F_CONFIGURABLE) === 0 && refuses(item, old, d, v, kindChanges)) {
+    unlock();
+    return SET_REDEFINE;
+  }
+  let flags = old;
+  if (kindChanges) {
+    // A property changing kind keeps `enumerable` and `configurable`; `writable` starts `false`.
+    flags = accessor ? (flags & ~F_WRITABLE) | F_ACCESSOR : flags & ~(F_ACCESSOR | F_WRITABLE);
+  }
+  setItemFlags(e, item, definedFlags(flags, d));
+  if (!(accessor || d.has(GIVEN_VALUE))) {
+    unlock();
+    return SET_OK;
+  }
+  const _old = swapValue(item, v);
+  unlock();
+  // The value replaced is dropped here, without the lock.
+  return SET_OK;
+}
+
+/**
+ * Removes property `key` of the function whose environment is `env`: false, with nothing
+ * removed, when it is not configurable (the delete site throws Node's `TypeError`).
+ */
 export function fnPropDelete(env: u64, key: string): bool {
   if (!mayHaveProps(env as usize)) {
-    return false;
+    return true;
   }
   lock();
   const e = entryOf(env as usize);
   const i = e === 0 ? -1 : findItem(e, key);
   if (i < 0) {
+    unlock();
+    return true;
+  }
+  if ((itemFlags(itemAt(e, i as usize)) & F_CONFIGURABLE) === 0) {
     unlock();
     return false;
   }
@@ -119,22 +278,48 @@ export function fnPropDelete(env: u64, key: string): bool {
   return true;
 }
 
-/** How many properties the function whose environment is `env` has. */
+/** The index of the `n`th enumerable item of entry `e` (0: the first), or -1. */
+function enumerableAt(e: usize, n: u64): i64 {
+  let seen: u64 = 0;
+  const count = itemCount(e);
+  for (let i: usize = 0; i < count; i++) {
+    if ((itemFlags(itemAt(e, i)) & F_ENUMERABLE) !== 0) {
+      if (seen === n) {
+        return i as i64;
+      }
+      seen++;
+    }
+  }
+  return -1;
+}
+
+/** How many enumerable properties the function whose environment is `env` has. */
 export function fnPropLen(env: u64): u64 {
   if (!mayHaveProps(env as usize)) {
     return 0;
   }
   lock();
   const e = entryOf(env as usize);
-  const n = e === 0 ? 0 : itemCount(e);
+  const n = e === 0 ? 0 : itemCount(e) - hiddenCount(e);
   unlock();
   return n as u64;
 }
 
-/** The name of property `i` (in insertion order; `i` < `fnPropLen`) of the function at `env`. */
+/**
+ * The name of enumerable property `i` (in insertion order; `i` < `fnPropLen`) of the function at
+ * `env`.
+ */
 export function fnPropKey(env: u64, i: u64): string {
   lock();
-  const name = itemName(itemAt(entryOf(env as usize), i as usize));
+  const e = entryOf(env as usize);
+  // While every property is enumerable, the `i`th is the `i`th item.
+  const at = e === 0 ? -1 : hiddenCount(e) === 0 ? (i as i64) : enumerableAt(e, i);
+  // One gone since `fnPropLen` answered (deleted by another thread): no key.
+  if (at < 0 || (at as usize) >= itemCount(e)) {
+    unlock();
+    return "";
+  }
+  const name = itemName(itemAt(e, at as usize));
   unlock();
   return name;
 }

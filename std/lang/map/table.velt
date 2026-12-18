@@ -6,14 +6,17 @@ import {
   arraySwap,
   arrayTruncate,
   arrayWithCapacity,
+  arrayZeroed,
+  hash,
   holdsNull,
+  keyEq,
   keyOf,
   nullAs,
   share,
 } from "velt/lang/intrinsics";
-import { place, shiftIn } from "velt/lang/map/slots";
+import { bitAt, place, shiftIn } from "velt/lang/map/slots";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
-import { INITIAL_SLOTS, MAX_ENTRIES, POS_MASK } from "velt/lang/map/layout";
+import { FIB, INITIAL_SLOTS, MAX_ENTRIES, POS_MASK } from "velt/lang/map/layout";
 
 /**
  * Backward-shift deletion: moves the rest of the probe cluster one slot left until an empty
@@ -215,4 +218,58 @@ export function mapCopyFrom<K, V>(dst: Map<K, V>, src: Map<K, V>): bool {
   dst._size = src._size;
   dst.edits++;
   return true;
+}
+
+/**
+ * Hashes the keys of `m` again, in place of the slot words' hashes: those of the keys it was given,
+ * where `m` is a copy (`clone()`, a copy for another task) whose keys hashed by identity are copies
+ * at other addresses (velt_vir glue/clone.rs `map_copy_rehash`). The entries keep their positions;
+ * each live one is placed again in new, empty slots.
+ */
+export function mapRehash<K, V>(m: Map<K, V>) {
+  const n = m.slots.length;
+  if (n == 0) {
+    return;
+  }
+  // Where a value may be null and some entries are deleted, which are live is read from the slots
+  // (std/lang/map/live.velt `mapLiveBits`).
+  const bits = holdsNull(nullAs<V>()) && m.dead > 0;
+  const live: u64[] = bits ? arrayZeroed((m.entryKeys.length + 63) / 64) : [];
+  if (bits) {
+    for (let s: usize = 0; s < n; s++) {
+      const w = m.slots[s];
+      if (w != 0) {
+        const e = (w & POS_MASK) - 1;
+        live[(e >> 6) as usize] = live[(e >> 6) as usize] | ((1 as u64) << (e & 63));
+      }
+    }
+  }
+  const slots: u64[] = arrayZeroed(n);
+  for (let e: usize = 0; e < m.entryKeys.length; e++) {
+    const isLive = bits ? bitAt(live, e) : holdsNull(nullAs<V>()) || m.entryValues[e] != null;
+    if (isLive) {
+      const p = hash(m.entryKeys[e]) * FIB;
+      place(slots, m.shift, (p & ~POS_MASK) | ((e + 1) as u64));
+    }
+  }
+  m.slots = slots;
+}
+
+/**
+ * `Map.delete` of `key` in a map no live walk has started on and no one else holds: the copy a
+ * rest pattern makes (`const { children, ...rest } = props`, `Record[RECORD_DELETE_FRESH]`). The
+ * newest entry is popped without the sequence breakpoint (`mapSeqTail`) a walk under way would
+ * need, which allocates; another key is deleted as `delete` does.
+ */
+export function mapDeleteFresh<K, V>(m: Map<K, V>, key: K) {
+  const n = m.entryKeys.length;
+  if (n == 0 || m.dead != 0 || !keyEq(m.entryKeys[n - 1], key)) {
+    m.delete(key);
+    return;
+  }
+  m.edits++;
+  mapRemoveSlot(m, m.slotOf(hash(key) * FIB, n - 1));
+  m._size--;
+  m.entryKeys.pop();
+  m.entryValues.pop();
 }

@@ -46,6 +46,7 @@ impl<'a> Parser<'a> {
                     is_private: mods.is_private,
                     is_static: false,
                     decorators: vec![],
+                    declared_only: false,
                     span: p.span,
                 });
             }

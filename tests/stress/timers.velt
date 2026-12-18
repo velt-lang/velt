@@ -1,0 +1,192 @@
+// Timers (tests/stress/README.md): thousands of setTimeout / setInterval with random delays,
+// a random part cleared before or while they are due, clears from inside callbacks, timers set
+// from callbacks, and sleeps racing timers and each other. Verdict: no cleared timer fires,
+// every timer not cleared fires exactly once (an interval exactly as many times as it was let
+// run), within a bounded wait. No check depends on which of two close deadlines comes first.
+import { Rng, check, done, fail, scale, seed } from "./common";
+
+const NAME = "timers";
+/** A limit only a lost timer reaches (ms). */
+const LIMIT: i64 = 20000;
+
+class State {
+  fired: i64[] = [];
+  cleared: bool[] = [];
+  ticks: i64[] = [];
+  stopAt: i64[] = [];
+  firedTotal: i64 = 0;
+  late: i64 = 0;
+}
+
+/** Waits until `ok()` holds, at most `LIMIT` ms; false if it never did. */
+async function until(ok: () => bool): Promise<bool> {
+  const end = Date.now() + LIMIT;
+  while (!ok()) {
+    if (Date.now() > end) {
+      return false;
+    }
+    await sleep(2);
+  }
+  return true;
+}
+
+async function timeoutRound(rng: Rng, n: i64): Promise<void> {
+  const st = new State();
+  const timers: Timer[] = [];
+  for (let i = 0; i < n; i++) {
+    st.fired.push(0);
+    st.cleared.push(false);
+    const k = i;
+    timers.push(
+      setTimeout(
+        async () => {
+          if (st.cleared[k]) {
+            st.late++;
+          }
+          st.fired[k] += 1;
+          st.firedTotal++;
+        },
+        rng.below(30),
+      ),
+    );
+  }
+  // Clear a random part: some before anything ran, some after a few yields.
+  for (let i = 0; i < n; i++) {
+    if (rng.chance(30)) {
+      if (st.fired[i] == 0) {
+        st.cleared[i] = true;
+        clearTimeout(timers[i]);
+      }
+    }
+    if (rng.chance(5)) {
+      await yieldNow();
+    }
+  }
+  let want = 0;
+  for (let i = 0; i < n; i++) {
+    if (!st.cleared[i]) {
+      want++;
+    }
+  }
+  const all = await until(() => st.firedTotal >= want);
+  check(NAME, all, `${st.firedTotal} of ${want} timeouts fired within ${LIMIT} ms`);
+  // One more tick past the longest delay: a cleared timer that would fire late has had its turn.
+  await sleep(40);
+  check(NAME, st.late == 0, `${st.late} cleared timeouts fired`);
+  for (let i = 0; i < n; i++) {
+    check(NAME, st.fired[i] <= 1, `timeout ${i} fired ${st.fired[i]} times`);
+    check(NAME, st.cleared[i] || st.fired[i] == 1, `timeout ${i} never fired`);
+  }
+}
+
+/** Intervals each stopping itself after a random number of ticks, from inside the callback. */
+async function intervalRound(rng: Rng, n: i64): Promise<void> {
+  const st = new State();
+  const timers: Timer[] = [];
+  let want = 0;
+  for (let i = 0; i < n; i++) {
+    const stop = 1 + rng.below(5);
+    want += stop;
+    st.ticks.push(0);
+    st.stopAt.push(stop);
+    timers.push(setInterval(async () => {}, 1000000));
+  }
+  for (let i = 0; i < n; i++) {
+    timers[i].clear();
+    const k = i;
+    timers[i] = setInterval(
+      async () => {
+        st.ticks[k] += 1;
+        st.firedTotal++;
+        if (st.ticks[k] == st.stopAt[k]) {
+          timers[k].clear();
+        }
+      },
+      1 + rng.below(10),
+    );
+  }
+  const all = await until(() => st.firedTotal >= want);
+  check(NAME, all, `${st.firedTotal} of ${want} interval ticks within ${LIMIT} ms`);
+  await sleep(30);
+  for (let i = 0; i < n; i++) {
+    check(
+      NAME,
+      st.ticks[i] == st.stopAt[i],
+      `interval ${i} ticked ${st.ticks[i]} times, want ${st.stopAt[i]}`,
+    );
+  }
+}
+
+/** One step of timer chain `k`: counts itself and sets the next step's timer. */
+async function chainStep(st: State, rng: Rng, k: i64, depth: i64): Promise<void> {
+  st.fired[k] += 1;
+  if (st.fired[k] < depth) {
+    const ms = rng.below(3);
+    setTimeout(() => chainStep(st, rng, k, depth), ms);
+  }
+}
+
+/**
+ * Timers set from timer callbacks, a chain `depth` long, several at once. (Each step is a call
+ * of a function, not a closure that refers to itself: such a closure is a reference cycle, which
+ * needs the cycle collector, #3119.)
+ */
+async function chainRound(rng: Rng, chains: i64, depth: i64): Promise<void> {
+  const st = new State();
+  for (let c = 0; c < chains; c++) {
+    st.fired.push(0);
+  }
+  for (let c = 0; c < chains; c++) {
+    const ms = rng.below(5);
+    setTimeout(() => chainStep(st, rng, c, depth), ms);
+  }
+  const all = await until(() => st.fired.every((f) => f >= depth));
+  check(NAME, all, `timer chains stopped short: ${st.fired.join(",")}`);
+}
+
+/** Sleeps of random lengths racing each other and a timer: each sleep takes at least its time. */
+async function sleeper(ms: i64): Promise<i64> {
+  const t0 = Date.now();
+  await sleep(ms);
+  return (Date.now() - t0) as i64;
+}
+
+async function sleepRound(rng: Rng, n: i64): Promise<void> {
+  const ps: Promise<i64>[] = [];
+  const ms: i64[] = [];
+  for (let i = 0; i < n; i++) {
+    const m = rng.below(20);
+    ms.push(m);
+    ps.push(spawn(sleeper(m)));
+  }
+  for (let i = 0; i < n; i++) {
+    const took = await ps[i];
+    // A clock tick of slack: Date.now() is in whole milliseconds.
+    check(NAME, took + 1 >= ms[i], `sleep(${ms[i]}) returned after ${took} ms`);
+  }
+  const t = setTimeout(
+    async () => {
+      fail(NAME, "a timer cleared after a race fired");
+    },
+    1000,
+  );
+  await Promise.race([sleep(rng.below(5)), sleep(rng.below(5))]);
+  clearTimeout(t);
+}
+
+async function main(): Promise<void> {
+  const rng = new Rng(seed());
+  const k = scale();
+  for (let round = 0; round < 5 * k; round++) {
+    await timeoutRound(rng, 2000);
+    await intervalRound(rng, 300);
+    await chainRound(rng, 50, 20);
+    await sleepRound(rng, 200);
+  }
+  done(NAME);
+}
+
+main();
+
+// timing: timers and sleeps are what this program tests; every wait for them is bounded and no
+// verdict depends on which of two close deadlines comes first

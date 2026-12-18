@@ -299,6 +299,7 @@ fn add_members(item: &mut ast::Item, adds: &[(String, ast::Ident, ast::TypeExpr)
                     is_private: false,
                     is_static: false,
                     decorators: vec![],
+                    declared_only: false,
                     span,
                 });
             }
@@ -452,11 +453,26 @@ impl Scan<'_> {
         }
     }
 
-    /// `Object.defineProperty(obj, KEY, { ... })`.
+    /// `Object.defineProperty(obj, KEY, { ... })`, and the keys of
+    /// `Object.defineProperties(obj, { k: { ... }, ... })`.
     fn call(&mut self, callee: &ast::Expr, args: &[ast::Expr]) {
         let E::Member { object, prop, .. } = &callee.kind else {
             return;
         };
+        if let (E::Ident(ns), [_, descs]) = (&object.kind, args) {
+            if let (E::Object(props), "Object", "defineProperties") = (
+                &descs.kind,
+                crate::global_this::global_spelling(&ns.name),
+                prop.name.as_str(),
+            ) {
+                for p in props {
+                    if let ast::ObjectProp::KeyValue(k, _) = p {
+                        self.brands.added.push(k.name.clone());
+                    }
+                }
+            }
+            return;
+        }
         let (E::Ident(ns), [obj, key, desc]) = (&object.kind, args) else {
             return;
         };

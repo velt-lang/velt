@@ -1,0 +1,5 @@
+mango
+expected one of "zebra", "apple", "mango" at $.kind
+expected one of "apple", "mango", "zebra", "kiwi" at $.more
+expected one of "b", "a", 3, 1, true at $.mixed
+mango zebra a

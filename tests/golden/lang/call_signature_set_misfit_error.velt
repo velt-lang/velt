@@ -1,0 +1,8 @@
+// A function given where a set of call signatures is expected must fit every signature (TS2322):
+// this one takes only a `string`, so it is no `Pair`.
+interface Pair {
+  (x: number): string;
+  (x: string): number;
+}
+const p: Pair = (x: string): number => x.length;
+console.log(p("a"));

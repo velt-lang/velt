@@ -1,14 +1,17 @@
 //! Reads of a value whose type is a tuple with a spread of a type parameter (`t: [X, ...A]` in
 //! a generic body, #943), as TypeScript allows them: an element of the fixed elements before
 //! the spread has its own type and is at its own place in every instantiation (`t[0]` is an
-//! `X`), and `t.length` is a `number`, read per instantiation through an `any`. Other uses
-//! (an index past those elements, which moves with `A`'s length, iteration, spreads, array
-//! methods, destructuring, an array expected) are refused as not supported yet (#943).
+//! `X`), and `t.length` is a `number`, read per instantiation through an `any`. Where a read-only
+//! array is expected (`readonly unknown[]`), it is a view of each instantiation's tuple
+//! ([`FnCx::tuple_rest_fits`]). Other uses (an index past those elements, which moves with
+//! `A`'s length, iteration, spreads, array methods, destructuring, a mutable array expected)
+//! are refused as not supported yet (#943).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::member::base_mode;
+use crate::any::Dynamic;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H};
@@ -66,10 +69,9 @@ impl FnCx<'_, '_> {
         Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![read], f64_, span))
     }
 
-    /// Refuses operation `what` (`for...of`, a spread, a method, `[...]` destructuring, an
-    /// array type expected) on a value of type `t` when that is a tuple with a spread of a
-    /// type parameter, as not supported yet (#943): `true` when reported. None of them reaches
-    /// the conversion to an array through an `any`, which a boxed tuple doesn't make.
+    /// Refuses operation `what` (`for...of`, a spread, a method, `[...]` destructuring, a
+    /// mutable array or another type expected) on a value of type `t` when that is a tuple with
+    /// a spread of a type parameter, as not supported yet (#943): `true` when reported.
     pub(crate) fn refuse_tuple_rest(&mut self, t: hir::TyId, what: &str, span: Span) -> bool {
         if self.open_tuple_rest(t).is_none() {
             return false;
@@ -85,8 +87,81 @@ impl FnCx<'_, '_> {
         true
     }
 
+    /// Is `t` a `[X, ...A, Y]` whose every element fits the element type `u` of a read-only
+    /// array: `u` is `unknown` or `any`, or the fixed elements fit it and so do the elements of
+    /// the spread's constraint (`A extends readonly E[]`)? Its value is then a view of each
+    /// instantiation's tuple as `readonly u[]` (`readonly_array_cast.rs`), as TypeScript lets
+    /// such a tuple be one.
+    pub(super) fn tuple_rest_fits(&mut self, t: hir::TyId, u: hir::TyId) -> bool {
+        let Some((before, part, after)) = self.open_tuple_rest(t) else {
+            return false;
+        };
+        if matches!(self.cx.dynamic(u), Some(Dynamic::Any | Dynamic::Unknown)) {
+            return true;
+        }
+        let hir::TyKind::Param(n) = *self.cx.ty.kind(part) else {
+            return false;
+        };
+        let Some(bound) = self.cx.constraint_of(n) else {
+            return false;
+        };
+        let bound = self.cx.ty.mutable_twin(bound);
+        let hir::TyKind::Array(e) = *self.cx.ty.kind(bound) else {
+            return false;
+        };
+        let fixed: Vec<hir::TyId> = before.into_iter().chain(after).collect();
+        fixed.into_iter().chain([e]).all(|x| self.converts_to(x, u))
+    }
+
+    /// Reports a `[X, ...A]` value `found` where an array type is expected that it doesn't
+    /// convert to: a read-only array whose element type its elements don't all fit (a
+    /// mismatch, as TypeScript's TS2322), or a mutable array, which would be each
+    /// instantiation's tuple (refused as for any existing tuple, `tuple_to_array.rs`). `true`
+    /// when reported.
+    pub(crate) fn tuple_rest_array_error(
+        &mut self,
+        found: &hir::Expr,
+        expected: hir::TyId,
+    ) -> bool {
+        if self.open_tuple_rest(found.ty).is_none() {
+            return false;
+        }
+        let core = self.cx.ty.core(expected).unwrap_or(expected);
+        let hir::TyKind::Array(u) = *self.cx.ty.kind(core) else {
+            return false;
+        };
+        let (f, a) = (self.cx.display(found.ty), self.cx.display(core));
+        let misfit = format!(
+            "an element `{f}` may hold, of its fixed elements or of its spread's constraint, doesn't fit `{}`",
+            self.cx.display(u)
+        );
+        let d = match self.cx.ty.is_readonly_array(core) {
+            true => Diagnostic::error("mismatched types", found.span)
+                .with_note(format!("expected {}, found {f}", self.cx.display(expected)))
+                .with_note(misfit),
+            false => {
+                // Suggest the read-only array only where the tuple converts to it.
+                let alt = match self.tuple_rest_fits(found.ty, u) {
+                    true => format!("take a `readonly {a}`, which it converts to"),
+                    false => format!("{misfit}, so a `readonly {a}` is refused too"),
+                };
+                Diagnostic::error(
+                    format!("cannot use `{f}`, a tuple with a spread of a type parameter, as the mutable array `{a}`"),
+                    found.span,
+                )
+                .with_note("the array would be the same value as each instantiation's tuple, as in JavaScript, and a tuple's length is fixed: a `push` or `pop` through the array could not change it")
+                .with_note(alt)
+            }
+        };
+        self.cx.error(d);
+        true
+    }
+
     /// The parts of `t` when it is a `TupleRest` whose spread still mentions a type parameter.
-    fn open_tuple_rest(&self, t: hir::TyId) -> Option<(Vec<hir::TyId>, hir::TyId, Vec<hir::TyId>)> {
+    pub(super) fn open_tuple_rest(
+        &self,
+        t: hir::TyId,
+    ) -> Option<(Vec<hir::TyId>, hir::TyId, Vec<hir::TyId>)> {
         let parts = self.cx.tuple_rest_parts(t)?;
         self.cx.has_type_params(parts.1).then_some(parts)
     }

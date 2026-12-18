@@ -111,6 +111,11 @@ pub(super) fn to_velt(m: &Manifest) -> String {
                 if lib.unchecked {
                     fields.push("unchecked: true".into());
                 }
+                // A library has `sources` or a `crate`, never both; a crate's library may still
+                // have `includes` (for its `headers`).
+                if let Some(dir) = &lib.crate_dir {
+                    fields.push(format!("crate: {}", string_lit(dir)));
+                }
                 fields.extend(build_lists_velt(&lib.sources, &lib.defines, &lib.includes));
                 if !lib.platforms.is_empty() {
                     let platforms = lib.platforms.iter().map(|(cond, p)| {
@@ -267,6 +272,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
                     }
                     if lib.unchecked {
                         entry["unchecked"] = json!(true);
+                    }
+                    if let Some(dir) = &lib.crate_dir {
+                        entry["crate"] = json!(dir);
                     }
                     build_lists_json(&mut entry, &lib.sources, &lib.defines, &lib.includes);
                     if !lib.platforms.is_empty() {

@@ -675,7 +675,7 @@ impl FnCx<'_, '_> {
             if !a.fields.iter().any(|f| f.name == k.name) {
                 return None;
             }
-            out.push((k.name, k.optional && !class));
+            out.push((k.name, k.optional));
         }
         // Enumerable symbol-keyed properties are copied too, after the strings; a brand
         // `defineProperty` made non-enumerable is not (`crate::defined_props`).
