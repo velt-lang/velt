@@ -6,7 +6,8 @@
 //! value or a union is laid out differently from a `C`):
 //! - an array is consumed into a new array, each element converted;
 //! - a tuple becomes a new tuple of shares of its elements, each converted as a single value is
-//!   (an element stays the same value: a class instance, an `object` viewed as a record);
+//!   (an element stays the same value: a class instance, an `object` viewed as a record), or a
+//!   new array of them where an array is expected (`tuple_to_array.rs`);
 //! - an object type or a generic class without base class, subclasses or drop hook becomes a new
 //!   object whose fields are shares of the old one's, each converted;
 //! - elements of an object type convert to an object type with some of their fields, or the
@@ -167,7 +168,7 @@ impl FnCx<'_, '_> {
             Ok(v) => return Ok(v),
             Err(h) => h,
         };
-        if !self.widens(h.ty, exp) {
+        if !self.widens(h.ty, exp) && !self.tuple_fits_array(h.ty, exp) {
             return Err(h);
         }
         if self.detached {
@@ -280,6 +281,9 @@ impl FnCx<'_, '_> {
 
     fn widen_owned(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         match self.cx.ty.kind(exp).clone() {
+            TyKind::Array(_) if matches!(self.cx.ty.kind(h.ty), TyKind::Tuple(_)) => {
+                self.tuple_rebuilt(h, exp)
+            }
             TyKind::Array(b) => self.widen_array(h, exp, b),
             TyKind::Tuple(ys) => self.widen_tuple(h, exp, ys),
             _ => self.widen_object(h, exp),
@@ -290,11 +294,25 @@ impl FnCx<'_, '_> {
     /// and converted.
     fn widen_tuple(&mut self, h: hir::Expr, exp: TyId, to: Vec<TyId>) -> hir::Expr {
         let span = h.span;
-        let TyKind::Tuple(from) = self.cx.ty.kind(h.ty).clone() else {
-            panic!("ICE: widen_tuple of a non-tuple");
-        };
         let mut lets = vec![];
-        let src = self.let_temp("<widen>", h, false, &mut lets);
+        let values = self.converted_elements(h, to, &mut lets);
+        let tuple = self.mk(H::Tuple(values), exp, span);
+        self.with_lets(lets, tuple)
+    }
+
+    /// The elements of the fresh tuple `h`, held in a temporary of `lets`: each shared out of
+    /// it and converted to its type in `to`.
+    pub(super) fn converted_elements(
+        &mut self,
+        h: hir::Expr,
+        to: Vec<TyId>,
+        lets: &mut Vec<hir::Stmt>,
+    ) -> Vec<hir::Expr> {
+        let span = h.span;
+        let TyKind::Tuple(from) = self.cx.ty.kind(h.ty).clone() else {
+            panic!("ICE: converted_elements of a non-tuple");
+        };
+        let src = self.let_temp("<widen>", h, false, lets);
         let src_ty = self.local_ty(src);
         let mut values = vec![];
         for (i, (f, t)) in from.into_iter().zip(to).enumerate() {
@@ -312,8 +330,7 @@ impl FnCx<'_, '_> {
             }
             values.push(self.coerce(v, t));
         }
-        let tuple = self.mk(H::Tuple(values), exp, span);
-        self.with_lets(lets, tuple)
+        values
     }
 
     /// `{ let src = h; let out = with_capacity(src.length); for (e of src) out.push(<e>); out }`
@@ -475,7 +492,7 @@ impl FnCx<'_, '_> {
     }
 
     /// "`xs`" / "`h.items`" for a place, "this value" otherwise.
-    fn value_name(&self, h: &hir::Expr) -> String {
+    pub(super) fn value_name(&self, h: &hir::Expr) -> String {
         match self.place_text(h) {
             Some(t) => format!("`{t}`"),
             None => "this value".into(),

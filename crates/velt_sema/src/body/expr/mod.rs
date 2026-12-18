@@ -191,6 +191,7 @@ mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
 mod species;
+mod tuple_to_array;
 mod tuple_view_cast;
 pub(crate) use literal_this::{is_arrow, stored_method_error, StoredWhy};
 mod hidden_entry;
@@ -322,6 +323,7 @@ mod type_tests;
 mod typeof_member;
 mod unary;
 mod uninferred;
+mod union_array_view;
 mod union_coerce;
 mod union_compound;
 mod union_iface;
@@ -545,7 +547,14 @@ impl FnCx<'_, '_> {
                 self.note_widening_call(e, callee, inferred && type_args.is_empty());
                 self.predicate_checked(call, span)
             }
-            A::New { class, args } => self.new_expr(class, args, exp, span),
+            A::New { class, args } => {
+                let h = self.new_expr(class, args, exp, span);
+                // Keys holding an overload set would compare by identity (`overload_sets.rs`).
+                match self.reject_set_keys(h.ty, span) {
+                    true => self.error_expr(span),
+                    false => h,
+                }
+            }
             A::Member {
                 object,
                 prop,

@@ -583,7 +583,7 @@ impl FnCx<'_, '_> {
             }
             let candidate = self.widened_candidate(c, &args[i], p.ty, h.ty);
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
-            self.cx.match_ty(p.ty, candidate, slots);
+            self.match_arg(p.ty, candidate, slots);
             self.any_arg_error_slot(p.ty, h.ty, slots);
             self.infer_from_generic(p.ty, h.ty, slots);
             self.never_element(p.ty, h.ty, slots);

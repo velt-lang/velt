@@ -764,6 +764,13 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `isUnique` lowers to `true`, so the hook runs at the scope's end, and `dropDisposed` leaves the
   object another reference holds with a drop that doesn't run the hook again. `await using` has
   the same shape around `await x[Symbol.asyncDispose]()`.
+- An explicit `x[Symbol.dispose]()` of a class object (outside generators, #4920) is
+  `{ const t = x; try { t[Symbol.dispose]() } finally { dropDisposed(t) } }`, `t` a soft move
+  of `x` (a share where `x` is used again or cannot be moved from). Its class is in
+  `Program::disposed_explicitly` (additive), which lowering treats as a class whose hook may keep
+  `this`: the hook runs at the call, and an object another reference holds lives on with the
+  drop that doesn't run it again. In a generator it is `{ const t = x; }` with `x` moved: the
+  value is dropped there.
 - Uncaught errors in `main` (or a detached task) print `Uncaught `, the error's text (what
   `Intrinsic::ErrorText` gives: `Bad [Error]: bad 3` for an error class, a string raw, another
   value as `console.log` shows it) and the throw's location to stderr, and exit 1.
@@ -2069,7 +2076,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   releasing the view object, and deep-copies or transfers as a plain array of the mirror (a transfer
   in place leaves the table first). Sema writes a cast `xs as U[]` of an `S[]` with comparable
   element types (or to a union with one array member `U[]`) as `AnyTo(U[], xs as any)`, upcast to
-  the union.
+  the union. An existing tuple where a read-only array is expected (`body/expr/tuple_to_array.rs`:
+  a place or a call's result, each element converting, and read out of an `any` as its own type: `taken_twice` there has the
+  tests of a union's members) is
+  the same `AnyTo(U[], t as any)`. The
+  tuple types such an `AnyTo` reads from, with the tuple types of their elements, are boxed, so the
+  `any` holds the tuple itself and a later write to the tuple shows through the view. Where a
+  mutable array is expected, a fresh tuple is rebuilt as an array literal and an existing one is
+  an error.
 - Record views (#379, velt_vir `lower/record_view.rs`, std/lang/hooks/any_record.velt;
   additive): the record types with `any` values (after `unknown` is erased) that `AnyTo` targets
   in the program's own code are *view types*. `AnyTo` to one of an `any` holding an object or

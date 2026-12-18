@@ -1,0 +1,42 @@
+// check: no leaks
+// What `T` is for a tuple argument (#4885): the union of the elements' types for a `T[]`
+// parameter, literal types kept (`K extends "a" | "b"`); the tuple itself for `T | T[]`; and a
+// tuple a function keeps picks the overload that takes a tuple, not the array's before it.
+// The output is Node's.
+function show<T>(x: T | T[]): string {
+  return Array.isArray(x) ? "array" : "one";
+}
+
+function pick<K extends "a" | "b">(ks: readonly K[]): K {
+  return ks[0];
+}
+
+function first<T>(xs: readonly T[]): T {
+  return xs[0];
+}
+
+function maybe<T>(xs: readonly T[] | null): number {
+  return xs === null ? -1 : xs.length;
+}
+
+const kept: [number, number] = [1, 2];
+function get(): [number, number] {
+  return kept;
+}
+
+function over(x: number[]): string;
+function over(x: [number, number]): string;
+function over(x: any): string {
+  return "over " + x.length;
+}
+
+const mixed: ["a", "b"] = ["a", "b"];
+const k: "a" | "b" = pick(mixed);
+console.log(k);
+
+const pair: [string, number] = ["p", 2];
+const f: string | number = first(pair);
+console.log(f, maybe(pair), maybe<number>(null));
+console.log(show(5), show(kept), show(pair));
+console.log(over(get()));
+console.log([1, 2].flatMap((n) => [n, n * 2]).join(","));
