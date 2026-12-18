@@ -51,6 +51,8 @@ struct Signed {
     bases: usize,
     a_offsets: Vec<i32>,
     b_offsets: Vec<i32>,
+    /// The counter's type, and that of the bases, the bound and the start: `i32` or `i64`.
+    ty: Ty,
     /// A constant bound instead of `d`.
     bound: Option<i32>,
     twist: Twist,
@@ -69,6 +71,7 @@ impl Signed {
             a_offsets: vec![0, -1, 2],
             b_offsets: vec![0],
             bound: None,
+            ty: Ty::I32,
             twist: Twist::None,
         }
     }
@@ -81,11 +84,12 @@ impl Signed {
     }
 
     fn program(&self) -> Program {
+        let ty = self.ty;
         let mut pb = ProgramBuilder::new();
-        let params = [Ty::U64, Ty::U64, Ty::I32, Ty::I32, Ty::I32, Ty::I32];
+        let params = [Ty::U64, Ty::U64, ty, ty, ty, ty];
         let mut fb = FuncBuilder::new("f", &params, Ty::U64, Linkage::Export);
         let [la, lb, b0, b1, d, i0] = [0, 1, 2, 3, 4, 5].map(|i| fb.param(i));
-        let (i, sum, count) = (fb.local(Ty::I32), fb.local(Ty::U64), fb.local(Ty::U64));
+        let (i, sum, count) = (fb.local(ty), fb.local(Ty::U64), fb.local(Ty::U64));
         let entry = fb.block();
         fb.assign(entry, i, Rvalue::Use(copy_local(i0)));
         fb.assign(entry, sum, Rvalue::Use(int(0, Ty::U64)));
@@ -93,7 +97,7 @@ impl Signed {
         let head = fb.block();
         fb.goto(entry, head);
         let bound = match self.bound {
-            Some(k) => int(k.into(), Ty::I32),
+            Some(k) => int(k.into(), ty),
             None => copy_local(d),
         };
         let op = match (self.down, self.strict) {
@@ -116,8 +120,8 @@ impl Signed {
         };
         fb.assign(head, c, test);
         // `BranchTemp`'s temporary, given a value in front of the loop.
-        let temp = fb.local(Ty::I32);
-        fb.assign(entry, temp, Rvalue::Use(int(0, Ty::I32)));
+        let temp = fb.local(ty);
+        fb.assign(entry, temp, Rvalue::Use(int(0, ty)));
         let (body, exit) = (fb.block(), fb.block());
         fb.branch(head, c, body, exit);
         let finish = |fb: &mut FuncBuilder, b: BlockId, extra: u64| {
@@ -140,14 +144,14 @@ impl Signed {
             Twist::AssignLimit => fb.assign(cur, la, Rvalue::Use(copy_local(la))),
             _ => {}
         }
-        let next = fb.local(Ty::I32);
+        let next = fb.local(ty);
         let step = i128::from(self.step);
         let change = match (self.down, self.twist) {
-            (false, Twist::Away) => bin(BinOp::Sub, copy_local(i), int(step, Ty::I32)),
-            (true, Twist::Away) => bin(BinOp::Add, copy_local(i), int(step, Ty::I32)),
-            (false, _) => bin(BinOp::Add, copy_local(i), int(step, Ty::I32)),
-            (true, Twist::AddNegative) => bin(BinOp::Add, copy_local(i), int(-step, Ty::I32)),
-            (true, _) => bin(BinOp::Sub, copy_local(i), int(step, Ty::I32)),
+            (false, Twist::Away) => bin(BinOp::Sub, copy_local(i), int(step, ty)),
+            (true, Twist::Away) => bin(BinOp::Add, copy_local(i), int(step, ty)),
+            (false, _) => bin(BinOp::Add, copy_local(i), int(step, ty)),
+            (true, Twist::AddNegative) => bin(BinOp::Add, copy_local(i), int(-step, ty)),
+            (true, _) => bin(BinOp::Sub, copy_local(i), int(step, ty)),
         };
         let increment = |fb: &mut FuncBuilder, b: BlockId| {
             fb.assign(b, next, change.clone());
@@ -163,7 +167,7 @@ impl Signed {
         let checks = checks.chain(self.b_offsets.iter().map(|&k| (lb, vec![], k, false)));
         for (number, (limit, bases, k, of_a)) in (1..).zip(checks.collect::<Vec<_>>()) {
             let add = |fb: &mut FuncBuilder, b: BlockId, s: Local, x: Operand| {
-                let t = fb.local(Ty::I32);
+                let t = fb.local(ty);
                 fb.assign(b, t, bin(BinOp::Add, copy_local(s), x));
                 t
             };
@@ -171,11 +175,11 @@ impl Signed {
             if of_a && self.twist == Twist::MinusCounter {
                 // `k - i`, or `b0 - i`.
                 let from = if bases.is_empty() {
-                    int(k.into(), Ty::I32)
+                    int(k.into(), ty)
                 } else {
                     copy_local(b0)
                 };
-                s = fb.local(Ty::I32);
+                s = fb.local(ty);
                 fb.assign(cur, s, bin(BinOp::Sub, from, copy_local(i)));
             } else {
                 if of_a && self.twist == Twist::DoubleCounter {
@@ -185,11 +189,11 @@ impl Signed {
                     s = add(&mut fb, cur, s, copy_local(b));
                 }
                 if of_a && self.twist == Twist::MinusBase {
-                    let t = fb.local(Ty::I32);
+                    let t = fb.local(ty);
                     fb.assign(cur, t, bin(BinOp::Sub, copy_local(s), copy_local(b0)));
                     s = t;
                 }
-                s = add(&mut fb, cur, s, int(k.into(), Ty::I32));
+                s = add(&mut fb, cur, s, int(k.into(), ty));
             }
             if of_a && number == 1 && self.twist == Twist::BranchTemp {
                 // `if (count < 3) temp = s;` then the check of `temp`.
@@ -264,8 +268,45 @@ const EDGES: [i32; 10] = [
     i32::MAX,
 ];
 
+/// `i64` values where sums and the counter wrap, around 0 and around the check's term limit.
+const EDGES_64: [i64; 13] = [
+    i64::MIN,
+    -(1 << 60) - 1,
+    -(1 << 60),
+    -7,
+    -1,
+    0,
+    1,
+    3,
+    50,
+    1 << 60,
+    (1 << 60) + 1,
+    i64::MAX - 2,
+    i64::MAX,
+];
+
+/// Lengths, bases, bounds and starts at the edges, for a loop counted by `ty`.
+fn grid(ty: Ty) -> Vec<[u64; 6]> {
+    if ty == Ty::I32 {
+        return grid_32();
+    }
+    let mut grid = vec![];
+    for la in [0, 1, 60, 1 << 61, u64::MAX] {
+        for lb in [60, 0] {
+            for b0 in [-5, 0, 1 << 60, (1 << 60) + 1, i64::MAX, i64::MIN] {
+                for d in EDGES_64 {
+                    for i0 in EDGES_64 {
+                        grid.push([la, lb, b0 as u64, 2, d as u64, i0 as u64]);
+                    }
+                }
+            }
+        }
+    }
+    grid
+}
+
 /// Lengths, bases, bounds and starts at the edges.
-fn grid() -> Vec<[u64; 6]> {
+fn grid_32() -> Vec<[u64; 6]> {
     let lens = [0, 1, 60, 1 << 31, u64::MAX];
     let mut grid = vec![];
     for la in lens {
@@ -292,7 +333,7 @@ fn steps(p: &Program, args: &[u64; 6]) -> (u64, Result<u64, Trap>) {
 
 /// `p` and `q` agree on every point of the grid and on `extra`.
 fn agree_everywhere(shape: &Signed, p: &Program, q: &Program, extra: &[[u64; 6]]) {
-    for args in grid().iter().chain(extra) {
+    for args in grid(shape.ty).iter().chain(extra) {
         let (_, before) = steps(p, args);
         assert_ne!(before, Err(Trap::OutOfFuel), "{shape:?} f{args:?}");
         assert_eq!(steps(q, args).1, before, "{shape:?} f{args:?}");
@@ -475,6 +516,65 @@ fn checks_the_counter_does_not_bound_are_not_decided() {
                 ..Signed::up()
             };
             not_copied(&shape);
+        }
+    }
+}
+
+/// The same loops counted by an `i64` (fannkuch-redux's `for (let i = 0; i < n; i++)` with
+/// `n: i64`): copied, and agreeing with the original at `i64`'s edges and on both sides of the
+/// check's limit on each term (±2^60); the checks the counter does not bound are left alone.
+#[test]
+fn loops_counted_by_an_i64_run_without_their_checks_and_agree_at_every_edge() {
+    let wide = |s: Signed| Signed { ty: Ty::I64, ..s };
+    for down in [false, true] {
+        let plain = wide(if down { Signed::down() } else { Signed::up() });
+        copies_and_agrees(&plain);
+        for strict in [true, false] {
+            for bound in [None, Some(40), Some(-3)] {
+                let shape = Signed {
+                    strict,
+                    bound,
+                    ..plain.clone()
+                };
+                let p = shape.program();
+                let (q, changed) = versioned(&p);
+                assert!(changed, "{shape:?}");
+                agree_everywhere(&shape, &p, &q, &[inside(&shape)]);
+            }
+        }
+        for (step, bases, a_offsets, b_offsets) in [
+            (3, 2, vec![-4, 0, 7], vec![1, -2]),
+            (1, 3, vec![5], vec![0]),
+            (2, 1, vec![0], vec![-1, 0, 1]),
+        ] {
+            copies_and_agrees(&Signed {
+                step,
+                bases,
+                a_offsets,
+                b_offsets,
+                ..plain.clone()
+            });
+        }
+        for twist in [Twist::Swapped, Twist::HeadSwapped] {
+            copies_and_agrees(&Signed {
+                twist,
+                ..plain.clone()
+            });
+        }
+        for twist in [
+            Twist::IncrementFirst,
+            Twist::AssignBase,
+            Twist::AssignLimit,
+            Twist::DoubleCounter,
+            Twist::Away,
+            Twist::MinusCounter,
+        ] {
+            not_copied(&Signed {
+                twist,
+                a_offsets: vec![1],
+                b_offsets: vec![],
+                ..plain.clone()
+            });
         }
     }
 }

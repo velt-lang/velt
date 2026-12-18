@@ -1,4 +1,5 @@
-//! Loops counted by an `i32`, up or down, whose element checks one check in front proves.
+//! Loops counted by an `i32` or an `i64`, up or down, whose element checks one check in front
+//! proves.
 //!
 //! `for (let i = to; i > from; i--) a[i] = a[i - 1]` checks `i - 1` and `i` against `a.length`
 //! for every element, each sign-extended to `u64`. LLVM removes neither check, as `i32` sums
@@ -13,15 +14,15 @@
 //!
 //! **What a loop must look like** ([`analyse`]):
 //! - **The counter's test** is the loop head's branch, `i < D` or `i <= D` going up, `i > D` or
-//!   `i >= D` going down (either way round), all `i32`, with `D` a constant or a local the loop
-//!   does not assign; its true edge stays in the loop and is the only way into the block it
-//!   reaches.
+//!   `i >= D` going down (either way round), all `i32` or all `i64`, with `D` a constant or a
+//!   local the loop does not assign; its true edge stays in the loop and is the only way into
+//!   the block it reaches.
 //! - **The counter** is assigned once in the loop, `i = add i, S` going up and `i = sub i, S`
 //!   (or `add i, -S`) going down, or a copy of such a sum. As in the parent module, only what is
 //!   read before that assignment sees the tested value.
 //! - **The checks** are `u < n` (or `n > u`) with `n` a `u64` the loop does not change and `u`
-//!   the sign extension of an `i32` sum of `i`, constants and at most [`MAX_BASES`] locals the
-//!   loop does not assign.
+//!   the sign extension of a sum (of the counter's type) of `i`, constants and at most
+//!   [`MAX_BASES`] locals the loop does not assign.
 //! - **No call** but SIMD operations: a copy of a loop that calls anything gains little. Stores
 //!   are no obstacle: every value the checks read is in a local whose address is not taken (a
 //!   length is in one where `invariant_reads` read it in front of the loop).
@@ -35,6 +36,13 @@
 //! the largest is below the limit and at most `i32`'s largest value, so every checked index,
 //! computed modulo 2^32, is its mathematical value, which is not negative and below the limit:
 //! its sign extension is that value too, and so is the copy's `j + bases + k`.
+//!
+//! A loop counted by an `i64` (`for (let i = 0; i < n; i++)` with `n: i64`) has no wider type to
+//! compute in. Its check tests instead that the counter's value on entry, the bound and every
+//! base are within ±2^60 ([`I64_TERM`]): a sum of at most [`MAX_BASES`] + 1 of them and a
+//! constant below 2^20 is within ±2^62 + 2^20, so the counter, one step past the last value and
+//! every index are their mathematical values, and the tests of the first and last index above
+//! decide every check.
 
 use velt_vir::vir::{
     BinOp, BlockId, Callee, Const, Function, Local, LocalDecl, Operand, Place, Rvalue, Stmt,
@@ -50,6 +58,10 @@ use crate::visit::successors_mut;
 const MAX_STMTS: usize = 120;
 /// Most locals summed in an index besides the counter.
 const MAX_BASES: usize = 3;
+/// The largest magnitude of each term of an `i64` loop's check: its counter's value on entry, the
+/// bound and each local in an index. A sum of at most [`MAX_BASES`] + 1 of them and a constant
+/// below [`SMALL`] stays within `±2^62 + 2^20`, far from `i64`'s limits.
+const I64_TERM: i64 = 1 << 60;
 /// Constants in indices, and steps, are below this.
 const SMALL: i64 = 1 << 20;
 
@@ -70,6 +82,8 @@ pub(super) struct Plan {
     decided: Vec<(usize, usize)>,
     /// The sign extensions of the checked indices.
     casts: Vec<Extension>,
+    /// The counter's type: `i32` or `i64`.
+    ty: Ty,
 }
 
 /// The sign extension at (block, statement) of a sum.
@@ -106,7 +120,7 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
     }
     let Branching { cond, then } = Branching::of(cx)?;
     let defs = defs_in(cx);
-    let (local, op, bound) = counter_test(cx, &defs, head, cond)?;
+    let (local, op, bound, ty) = counter_test(cx, &defs, head, cond)?;
     let (down, strict) = match op {
         BinOp::Lt => (false, true),
         BinOp::Le => (false, false),
@@ -114,7 +128,7 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
         BinOp::Ge => (true, false),
         _ => return None,
     };
-    let (inc, step) = increment(cx, &defs, local)?;
+    let (inc, step) = increment(cx, &defs, local, ty)?;
     if inc.0 == head || (step < 0) != down {
         return None;
     }
@@ -136,10 +150,11 @@ pub(super) fn analyse(cx: &Cx) -> Option<Plan> {
         ranges: vec![],
         decided: vec![],
         casts: vec![],
+        ty,
     };
     for b in body() {
         for (s, st) in func.blocks[b].stmts.iter().enumerate() {
-            if let Some((limit, cast)) = check(cx, &defs, &counter, st, (b, s)) {
+            if let Some((limit, cast)) = check(cx, &defs, &counter, ty, st, (b, s)) {
                 plan.note(limit, &cast.2);
                 plan.decided.push((b, s));
                 if !plan.casts.contains(&cast) {
@@ -205,16 +220,23 @@ fn invariant(cx: &Cx, defs: &Defs, op: &Operand, ty: Ty) -> bool {
     }
 }
 
-/// The head's test of `c`: `(i, op, D)` for `i op D`.
-fn counter_test(cx: &Cx, defs: &Defs, head: usize, c: Local) -> Option<(Local, BinOp, Operand)> {
+/// The head's test of `c`: `(i, op, D, ty)` for `i op D`, both of type `ty` (`i32` or `i64`).
+fn counter_test(
+    cx: &Cx,
+    defs: &Defs,
+    head: usize,
+    c: Local,
+) -> Option<(Local, BinOp, Operand, Ty)> {
     let stmts = &cx.func.blocks[head].stmts;
     let (_, Rvalue::Binary(op, x, y)) = last_def(stmts, c, stmts.len())? else {
         return None;
     };
-    let counter =
-        |op: &Operand| local(cx, op, Ty::I32).filter(|l| is_counter_candidate(defs, *l, head));
+    let ty = [Ty::I32, Ty::I64]
+        .into_iter()
+        .find(|&ty| local(cx, x, ty).or_else(|| local(cx, y, ty)).is_some())?;
+    let counter = |op: &Operand| local(cx, op, ty).filter(|l| is_counter_candidate(defs, *l, head));
     if let Some(i) = counter(x) {
-        return invariant(cx, defs, y, Ty::I32).then(|| (i, *op, y.clone()));
+        return invariant(cx, defs, y, ty).then(|| (i, *op, y.clone(), ty));
     }
     let swapped = match op {
         BinOp::Lt => BinOp::Gt,
@@ -224,12 +246,12 @@ fn counter_test(cx: &Cx, defs: &Defs, head: usize, c: Local) -> Option<(Local, B
         _ => return None,
     };
     let i = counter(y)?;
-    invariant(cx, defs, x, Ty::I32).then(|| (i, swapped, x.clone()))
+    invariant(cx, defs, x, ty).then(|| (i, swapped, x.clone(), ty))
 }
 
 /// The one assignment of the counter in the loop and what it adds: `i = add i, S`,
 /// `i = sub i, S`, or a copy of such a value computed earlier in its block.
-fn increment(cx: &Cx, defs: &Defs, i: Local) -> Option<((usize, usize), i64)> {
+fn increment(cx: &Cx, defs: &Defs, i: Local, ty: Ty) -> Option<((usize, usize), i64)> {
     let [(b, s)] = defs.get(&i.0)?.as_slice() else {
         return None;
     };
@@ -242,7 +264,7 @@ fn increment(cx: &Cx, defs: &Defs, i: Local) -> Option<((usize, usize), i64)> {
             .ok()
             .filter(|k| *k != 0 && k.abs() < SMALL)
     };
-    let of_i = |op: &Operand| local(cx, op, Ty::I32) == Some(i);
+    let of_i = |op: &Operand| local(cx, op, ty) == Some(i);
     let step = |rv: &Rvalue| match rv {
         Rvalue::Binary(BinOp::Add, a, Operand::Const(Const::Int(k), _)) if of_i(a) => small(k),
         Rvalue::Binary(BinOp::Add, Operand::Const(Const::Int(k), _), a) if of_i(a) => small(k),
@@ -256,7 +278,7 @@ fn increment(cx: &Cx, defs: &Defs, i: Local) -> Option<((usize, usize), i64)> {
             let one = defs
                 .get(&t.local.0)
                 .is_some_and(|d| d.len() == 1 && d[0].0 == *b);
-            if !one || !register(cx, t.local, Ty::I32) {
+            if !one || !register(cx, t.local, ty) {
                 return None;
             }
             step(last_def(stmts, t.local, *s)?.1)?
@@ -293,6 +315,7 @@ fn check(
     cx: &Cx,
     defs: &Defs,
     counter: &Counter,
+    ty: Ty,
     st: &Stmt,
     at: (usize, usize),
 ) -> Option<(Operand, Extension)> {
@@ -315,8 +338,8 @@ fn check(
         match rv {
             Rvalue::Use(op) => (l, here) = (local(cx, op, Ty::U64)?, site),
             Rvalue::Cast(op, Ty::U64) => {
-                local(cx, op, Ty::I32)?;
-                let sum = sum(cx, defs, counter, op, site, 0)?;
+                local(cx, op, ty)?;
+                let sum = sum(cx, defs, (counter, ty), op, site, 0)?;
                 let sees = sum.counter && guarded(cx, counter, site) && guarded(cx, counter, at);
                 return sees.then_some((limit, (site.0, site.1, sum)));
             }
@@ -340,11 +363,11 @@ fn limit(cx: &Cx, defs: &Defs, n: &Operand, at: (usize, usize)) -> Option<Operan
     None
 }
 
-/// `op`, an `i32` read at `at`, as a [`Sum`].
+/// `op`, of the counter's type `ty`, read at `at`, as a [`Sum`].
 fn sum(
     cx: &Cx,
     defs: &Defs,
-    counter: &Counter,
+    (counter, ty): (&Counter, Ty),
     op: &Operand,
     at: (usize, usize),
     depth: u32,
@@ -353,11 +376,13 @@ fn sum(
         return None;
     }
     let of = |bases, counter, k| Sum { bases, counter, k };
-    if let Operand::Const(Const::Int(k), Ty::I32) = op {
-        let k = i64::try_from(*k).ok().filter(|k| k.abs() < SMALL)?;
+    if let Operand::Const(Const::Int(k), t) = op {
+        let k = i64::try_from(*k)
+            .ok()
+            .filter(|k| *t == ty && k.abs() < SMALL)?;
         return Some(of(vec![], false, k));
     }
-    let l = local(cx, op, Ty::I32)?;
+    let l = local(cx, op, ty)?;
     if l == counter.local {
         return guarded(cx, counter, at).then(|| of(vec![], true, 0));
     }
@@ -366,10 +391,10 @@ fn sum(
     }
     let (here, rv) = one_def(cx, defs, l, at)?;
     match rv {
-        Rvalue::Use(x) => sum(cx, defs, counter, x, here, depth + 1),
+        Rvalue::Use(x) => sum(cx, defs, (counter, ty), x, here, depth + 1),
         Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub), x, y) => {
-            let a = sum(cx, defs, counter, x, here, depth + 1)?;
-            let b = sum(cx, defs, counter, y, here, depth + 1)?;
+            let a = sum(cx, defs, (counter, ty), x, here, depth + 1)?;
+            let b = sum(cx, defs, (counter, ty), y, here, depth + 1)?;
             let minus = *op == BinOp::Sub;
             if (a.counter && b.counter) || (minus && (b.counter || !b.bases.is_empty())) {
                 return None;
@@ -493,8 +518,28 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
     // No test of `lo <= hi`: where they are out of order the loop runs no iteration, so no
     // decided check is reached. The statements above go in front of the first test.
     let mut pre = stmts;
-    // One step past the last value, unless that is the bound.
-    if !plan.strict || plan.step != 1 {
+    if plan.ty == Ty::I64 {
+        // Every term within `±I64_TERM`: no sum the check or the loop makes wraps (module doc).
+        let mut terms = vec![entry, bound];
+        for r in &plan.ranges {
+            for &b in &r.bases {
+                if !terms.contains(&b) {
+                    terms.push(b);
+                }
+            }
+        }
+        for t in terms {
+            for (op, edge) in [(BinOp::Ge, -I64_TERM), (BinOp::Le, I64_TERM)] {
+                let mut stmts = std::mem::take(&mut pre);
+                let ok = chain.local(Ty::Bool);
+                stmts.push(bin(ok, op, copy(t), int(edge)));
+                chain.test(stmts, ok);
+            }
+        }
+    }
+    // One step past the last value, unless that is the bound (an `i64` counter's terms leave
+    // room for it).
+    if plan.ty == Ty::I32 && (!plan.strict || plan.step != 1) {
         let mut stmts = std::mem::take(&mut pre);
         let ok = chain.local(Ty::Bool);
         if plan.down {
@@ -547,8 +592,9 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
         stmts.push(Stmt::Assign(Place::local(at), as_u64));
         stmts.push(bin(ok, BinOp::Lt, copy(at), r.limit.clone()));
         chain.test(stmts, ok);
-        // `hi` is an `i32`; a sum past it may not be.
-        if base.is_some() || r.max > 0 {
+        // `hi` is an `i32`; a sum past it may not be. (An `i64` sum of terms within
+        // `±I64_TERM` is its mathematical value.)
+        if plan.ty == Ty::I32 && (base.is_some() || r.max > 0) {
             let ok = chain.local(Ty::Bool);
             let top = bin(ok, BinOp::Le, copy(last), int(i32::MAX.into()));
             chain.test(vec![top], ok);
