@@ -415,3 +415,180 @@ fn a_crate_without_headers_is_checked_against_its_generated_header() {
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("C library `md`"), "{}", text(&o));
 }
+
+/// The crate's functions that complete calls with `velt_native` (sdk/rust/velt_native): a thread
+/// each completes its call with a number, a `#[repr(C)]` struct, nothing, text, bytes, a
+/// failure, whether the call is cancelled, or drops its completion (a failure, `ECANCELED`).
+const ASYNC_LIB_RS: &str = r#"use std::ffi::{c_char, CStr};
+use std::thread::spawn;
+use velt_native::{Bytes, Completion, Crossing, Text, Void};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MdPoint {
+    pub x: f64,
+    pub y: i32,
+}
+
+// SAFETY: laid out as the `declare c struct MdPoint`.
+unsafe impl Crossing for MdPoint {}
+
+#[no_mangle]
+pub extern "C" fn md_sum(a: i64, b: i64, done: Completion<i64>) {
+    spawn(move || done.complete(a + b));
+}
+
+#[no_mangle]
+pub extern "C" fn md_point(x: f64, done: Completion<MdPoint>) {
+    spawn(move || done.complete(MdPoint { x: x * 2.0, y: 7 }));
+}
+
+#[no_mangle]
+pub extern "C" fn md_nothing(done: Completion<Void>) {
+    spawn(move || done.complete(()));
+}
+
+#[no_mangle]
+pub extern "C" fn md_upper(s: *const c_char, done: Completion<Text>) {
+    // SAFETY: a NUL-terminated string, kept until the call completes.
+    let text = unsafe { CStr::from_ptr(s) }.to_string_lossy().to_uppercase();
+    spawn(move || done.complete(&text));
+}
+
+#[no_mangle]
+pub extern "C" fn md_bytes(n: u8, done: Completion<Bytes>) {
+    spawn(move || done.complete(&(0..n).collect::<Vec<u8>>()));
+}
+
+#[no_mangle]
+pub extern "C" fn md_fail(done: Completion<i64>) {
+    spawn(move || done.fail(Some(c"ENOENT"), "no such page"));
+}
+
+#[no_mangle]
+pub extern "C" fn md_cancelled(done: Completion<bool>) {
+    spawn(move || {
+        let cancelled = done.is_cancelled();
+        done.complete(cancelled)
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn md_drop(done: Completion<i64>) {
+    spawn(move || drop(done));
+}
+"#;
+
+const ASYNC_LIB: &str = r#"import { Completion, CString } from "velt/ffi";
+
+declare c struct MdPoint {
+  x: f64;
+  y: i32;
+}
+
+declare c("md") async function md_sum(a: i64, b: i64, done: Completion<i64>): void;
+declare c("md") async function md_point(x: f64, done: Completion<MdPoint>): void;
+declare c("md") async function md_nothing(done: Completion<void>): void;
+declare c("md") async function md_upper(s: CString, done: Completion<string>): void;
+declare c("md") async function md_bytes(n: u8, done: Completion<u8[]>): void;
+declare c("md") async function md_fail(done: Completion<i64>): void;
+declare c("md") async function md_cancelled(done: Completion<bool>): void;
+declare c("md") async function md_drop(done: Completion<i64>): void;
+
+export async function run(): Promise<string> {
+  const out: string[] = [];
+  // SAFETY: the crate completes each call once, from a thread of its own.
+  out.push(`${await unsafe { md_sum(40, 2) }}`);
+  // SAFETY: as above.
+  const p = await unsafe { md_point(1.5) };
+  out.push(`${p.x} ${p.y}`);
+  // SAFETY: as above.
+  await unsafe { md_nothing() };
+  out.push("nothing");
+  // SAFETY: as above; the string is kept until the call completes.
+  out.push(await unsafe { md_upper(new CString("héllo")) });
+  // SAFETY: as above.
+  const b = await unsafe { md_bytes(4) };
+  out.push(`${b.length} ${b[3]}`);
+  try {
+    // SAFETY: as above.
+    await unsafe { md_fail() };
+  } catch (e) {
+    out.push(`${e.code} ${e.message}`);
+  }
+  // SAFETY: as above.
+  out.push(`${await unsafe { md_cancelled() }}`);
+  try {
+    // SAFETY: the crate drops the completion on a thread of its own, which fails the call.
+    await unsafe { md_drop() };
+  } catch (e) {
+    out.push(`${e.code}`);
+  }
+  return out.join("\n");
+}
+"#;
+
+const ASYNC_MAIN: &str =
+    "import { run } from \"md\";\n\nasync function main() {\n  console.log(await run());\n}\n";
+
+const ASYNC_OUT: &str = "42\n3 7\nnothing\nHÉLLO\n4 3\nENOENT no such page\nfalse\nECANCELED\n";
+
+/// A crate completes calls with `velt_native`, the toolchain's SDK, copied under the package's
+/// `native/` (a crate's path dependencies are all there): its `Completion<R>` parameters are
+/// checked against the header written from the crate as velt.h's `VeltCompletion *`, and the
+/// calls complete from the crate's threads in debug (the shared library; a DLL on Windows) and
+/// release builds.
+#[test]
+fn a_crate_completes_calls_with_velt_native() {
+    let Some(_zig) = zig_env::zig("build a package's Rust crate") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = project_with(dir.path(), "{ crate: \"native/md\" }");
+    let md = dir.path().join("md");
+    std::fs::remove_file(md.join("native/md/md.h")).unwrap();
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/rust/velt_native");
+    let vendored = md.join("native/velt_native");
+    std::fs::create_dir_all(vendored.join("src")).unwrap();
+    for f in ["Cargo.toml", "src/lib.rs"] {
+        std::fs::copy(sdk.join(f), vendored.join(f)).unwrap();
+    }
+    std::fs::write(
+        md.join("native/md/Cargo.toml"),
+        CARGO_TOML.replace(
+            "\n# Its own",
+            "\n[dependencies]\nvelt_native = { path = \"../velt_native\" }\n\n# Its own",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        md.join("native/md/Cargo.lock"),
+        CARGO_LOCK.replace(
+            "version = \"0.1.0\"\n",
+            "version = \"0.1.0\"\ndependencies = [\n \"velt_native\",\n]\n\n[[package]]\nname = \"velt_native\"\nversion = \"0.1.0\"\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(md.join("native/md/src/lib.rs"), ASYNC_LIB_RS).unwrap();
+    std::fs::write(md.join("src/lib.velt"), ASYNC_LIB).unwrap();
+    std::fs::write(app.join("src/main.velt"), ASYNC_MAIN).unwrap();
+
+    let o = velt(&app, &home, &["check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(run(&app, &home, false), ASYNC_OUT);
+    assert_eq!(run(&app, &home, true), ASYNC_OUT);
+
+    // A declaration whose result the crate's completion contradicts is an error at it.
+    std::fs::write(
+        md.join("src/lib.velt"),
+        ASYNC_LIB.replace(
+            "md_sum(a: i64, b: i64, done: Completion<i64>)",
+            "md_sum(a: i64, done: Completion<i64>)",
+        ),
+    )
+    .unwrap();
+    let o = velt(&app, &home, &["check"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("md_sum"), "{}", text(&o));
+}
