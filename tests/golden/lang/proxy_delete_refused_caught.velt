@@ -1,0 +1,28 @@
+// delete through any in a program that loads Proxy: a trap answering false and a refused
+// non-proxy delete, each caught with Node's message; a trap answering true
+function tryDel(label: string, o: any, k: any): void {
+  try {
+    const r = delete o[k];
+    console.log(label, "deleted", r);
+  } catch (e) {
+    console.log(label, e instanceof TypeError, (e as Error).message);
+  }
+}
+const no: any = new Proxy({} as Record<string, number>, {
+  deleteProperty(t: Record<string, number>, k: string | symbol): boolean {
+    console.log("trap", String(k));
+    return false;
+  },
+});
+const yes: any = new Proxy({ q: 1 } as Record<string, number>, {
+  deleteProperty(t: Record<string, number>, k: string | symbol): boolean {
+    console.log("trap", String(k));
+    return true;
+  },
+});
+tryDel("no", no, "q");
+tryDel("yes", yes, "q");
+const xs: any = [1, 2];
+tryDel("arr", xs, "length");
+const s: any = "abc";
+tryDel("str", s, 0);
