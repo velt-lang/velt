@@ -1,0 +1,2 @@
+union_member_fields_widened.velt:7:30: error: mismatched types
+expected boolean, found f64

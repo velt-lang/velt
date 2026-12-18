@@ -48,6 +48,7 @@ impl FnCx<'_, '_> {
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
+        let casts = self.f.cast_faults;
         let json_calls = self.f.json_calls;
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
         if catch.is_some() {
@@ -63,8 +64,10 @@ impl FnCx<'_, '_> {
         let calls_any = called_any || super::catch_any::reads_member(body);
         // A write of a frozen value raises its `TypeError` the same way (`emit_fault`); the
         // writes it guards (a member's or an element's) don't make the `try` any less plain.
-        let faulted = self.f.frozen_faults != faults;
-        let fault_defs = (faulted && !called_any).then(|| self.frozen_fault_defs());
+        let frozen = self.f.frozen_faults != faults;
+        let fault_defs = (frozen && !called_any).then(|| self.frozen_fault_defs());
+        // A conversion out of `any` that may fail raises its `TypeError` the same way (#4712).
+        let faulted = frozen || self.f.cast_faults != casts;
         let plain = |cx: &mut Self| {
             let closures = super::catch_any::plain_try(
                 &b,

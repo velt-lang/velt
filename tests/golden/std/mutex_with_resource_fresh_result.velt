@@ -1,0 +1,87 @@
+// check: no leaks
+// A `with` callback may store a fresh resource made by a call that only reads the resources it is
+// given (#2613): a factory function given a borrowed resource, a factory method of a borrowed
+// resource, a `map` over a borrowed array of them. The call's result holds none of them, so
+// nothing is taken along into the lock: the caller keeps its own, and the fresh ones are disposed
+// when the locked value drops them.
+class R {
+  n: i64;
+
+  constructor(n: i64) {
+    this.n = n;
+  }
+
+  [Symbol.dispose]() {
+    console.log("dispose", this.n);
+  }
+}
+
+class M {
+  k: i64 = 100;
+
+  next(): R {
+    this.k = this.k + 1;
+    return new R(this.k);
+  }
+
+  [Symbol.dispose]() {
+    console.log("dispose m", this.k);
+  }
+}
+
+class Holder {
+  r: R | null = null;
+  list: R[] = [];
+}
+
+function fresh(t: R): R {
+  const n = new R(t.n + 1);
+  return n;
+}
+
+function clear(h: shared<Mutex<Holder>>) {
+  h.with((v) => {
+    v.r = null;
+    v.list = [];
+  });
+}
+
+function fromFactory(h: shared<Mutex<Holder>>, r: R) {
+  h.with((v) => {
+    v.r = fresh(r);
+  });
+  clear(h);
+  console.log("still", r.n);
+}
+
+function fromMethod(h: shared<Mutex<Holder>>, m: M) {
+  h.with((v) => {
+    v.r = m.next();
+  });
+  clear(h);
+  console.log("still m", m.k);
+}
+
+function fromMap(h: shared<Mutex<Holder>>, rs: R[]) {
+  h.with((v) => {
+    v.list = rs.map((x) => {
+      const n = new R(x.n + 10);
+      return n;
+    });
+  });
+  clear(h);
+  console.log("still", rs.length);
+}
+
+function main() {
+  const h = shared(new Mutex(new Holder()));
+  const r = new R(1);
+  fromFactory(h, r);
+  const m = new M();
+  fromMethod(h, m);
+  const rs = [new R(20), new R(30)];
+  fromMap(h, rs);
+  console.log("end");
+}
+
+main();

@@ -4,7 +4,7 @@
 // program that loads `Proxy` calls the versions in proxy_ops.velt instead, which ask a proxy's
 // traps (velt_sema `body/expr/proxy.rs`).
 
-import { anyDelete, anyIsPromise } from "velt/lang/intrinsics";
+import { anyDelete, anyIsPromise, anyReflectInfo } from "velt/lang/intrinsics";
 import { arrayIndex } from "./record";
 import { RECORD_SET } from "velt/lang/hooks/keys";
 
@@ -245,26 +245,85 @@ export function anyDeleteMember(o: any, k: any): boolean {
     // A string's characters and `length` are fixed; it has no other own properties.
     const key = typeof k === "string" ? (k as string) : `${k}`;
     const i = arrayIndex(key) as number;
-    if (key === "length" || (i >= 0 && i < (o.length as number))) {
-      panic(`TypeError: Cannot delete property '${key}' of [object String]`);
-    }
-    return true;
+    // Refused: the delete site throws Node's `TypeError` (`anyDeleteRefused`).
+    return !(key === "length" || (i >= 0 && i < (o.length as number)));
   }
   if (typeof o !== "object" && typeof o !== "function") {
     // A number's or a boolean's properties are its prototype's.
     return true;
   }
-  if (!anyDeletePlain(o, k)) {
-    // Strict code: an array's `length` refuses.
-    if (Array.isArray(o)) {
-      panic(`TypeError: Cannot delete property '${String(k)}' of [object Array]`);
-    }
-    // A property `Object.defineProperty` made not configurable, on a function or an object:
-    // the delete site throws Node's `TypeError` (velt_sema `proxy.rs` `dynamic_delete`), where
-    // the program's `catch` takes it.
-    return false;
+  // Refused (strict code): an array's `length`, or a property `Object.defineProperty` made not
+  // configurable, on a function or an object. The delete site throws Node's `TypeError`
+  // (velt_sema `proxy.rs` `dynamic_delete`), where the program's `catch` takes it.
+  return anyDeletePlain(o, k);
+}
+
+/**
+ * `delete o[k]` (strict code) of an `any` `o` that is no proxy: `""` when the key is gone, else
+ * the message of Node's `TypeError`, which the delete site throws (velt_sema `proxy.rs`
+ * `dynamic_delete`), where the program's `catch` takes it.
+ */
+export function anyDeleteChecked(o: any, k: any): string {
+  return anyDeleteMember(o, k) ? "" : anyDeleteRefused(o, k);
+}
+
+/**
+ * `delete o[k]` (strict code) of an `any` `o` that is no proxy, in a program that defines no
+ * properties: `true` when the key is gone, else Node's `TypeError` (`anyDeleteChecked`'s message),
+ * a runtime fault (velt_common `std_hooks/text_faults.rs`): a `catch` of the function deleting
+ * takes it, and anywhere else the program stops with Node's `Uncaught TypeError: ...`.
+ */
+export function anyDeleteFault(o: any, k: any): boolean {
+  if (!anyDeleteMember(o, k)) {
+    // Outside such a program the value refusing is an array, a string or a frozen object of an
+    // object type (a class instance can't be frozen), so naming it needs no class name
+    // (`anyReflectInfo`, which would give every type of the program its reflection glue).
+    throw new TypeError(`Cannot delete property '${deletedKey(k)}' of ${plainName(o)}`);
   }
   return true;
+}
+
+/**
+ * The message of Node's `TypeError` for a refused `delete o[k]` of an `any` `o` (strict code),
+ * which the delete site throws: the key, and the value as Node names it (`#<Object>`, `#<P>` for
+ * an instance of class `P`, `[object Array]`, `[object String]`). A function's is its source
+ * text in Node, which Velt doesn't keep: `function`.
+ */
+export function anyDeleteRefused(o: any, k: any): string {
+  return `Cannot delete property '${deletedKey(k)}' of ${heldName(o)}`;
+}
+
+/** The key `k` of a refused delete as Node's message shows it. */
+function deletedKey(k: any): string {
+  return typeof k === "string" ? (k as string) : String(k);
+}
+
+/** The value `o` holds as Node's messages name it, a class instance as `#<Object>` (`plainName`). */
+function plainName(o: any): string {
+  if (typeof o === "string") {
+    return "[object String]";
+  }
+  if (Array.isArray(o)) {
+    return "[object Array]";
+  }
+  if (typeof o === "function") {
+    return "function";
+  }
+  return "#<Object>";
+}
+
+/** The value `o` holds as Node's messages name it (`anyDeleteRefused`). */
+function heldName(o: any): string {
+  if (typeof o !== "object" || o === null || Array.isArray(o)) {
+    return plainName(o);
+  }
+  const info = anyReflectInfo(o);
+  if (info.startsWith("class|")) {
+    const name = info.split("|")[2];
+    const short = name.split("::").pop();
+    return `#<${short == undefined ? name : short}>`;
+  }
+  return "#<Object>";
 }
 
 /**
