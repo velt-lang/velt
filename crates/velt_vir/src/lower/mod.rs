@@ -109,6 +109,7 @@ mod cell_fields;
 mod cells;
 mod cfg;
 mod class_ids;
+mod class_order;
 mod class_test;
 mod cleanup;
 mod closure;
