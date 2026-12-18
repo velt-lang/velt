@@ -13,9 +13,11 @@
 # (velt/net has no option for it yet, #5224 P4), so N processes share one port. The copy differs
 # from <std> by that one line.
 set -euo pipefail
-velt=$1 std=$2 out=$3
+# The arguments may be relative to where the script was started: made absolute before the
+# builds below change directory.
+mkdir -p "$3"
+velt=$(realpath "$1") std=$(realpath "$2") out=$(realpath "$3")
 here=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "$out"
 rm -rf "$out/std"
 cp -r "$std" "$out/std"
 sock="$out/std/net/fd_socket.velt"
