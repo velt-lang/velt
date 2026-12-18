@@ -1,0 +1,39 @@
+// 20,000 rounds of 8 promises that reject before anyone awaits them, each claimed later in the
+// same microtask drain: every rejection is listed on the task as unclaimed when it settles, and
+// the task's checkpoint finds it claimed (std's sched_node_report.velt `report`). Rows:
+// bench/unhandled_exit_rows.sh.
+class Failed extends Error {}
+
+async function failing(i: number): Promise<number> throws Failed {
+  await Promise.resolve();
+  if (i >= 0) {
+    throw new Failed("late");
+  }
+  return i;
+}
+
+async function claimAll(ps: Promise<number>[]): Promise<number> {
+  let caught = 0;
+  for (const p of ps) {
+    try {
+      await p;
+    } catch (e) {
+      caught++;
+    }
+  }
+  return caught;
+}
+
+async function main() {
+  let total = 0;
+  for (let round = 0; round < 20000; round++) {
+    const ps: Promise<number>[] = [];
+    for (let i = 0; i < 8; i++) {
+      ps.push(failing(i));
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+    total += await claimAll(ps);
+  }
+  console.log(total);
+}
