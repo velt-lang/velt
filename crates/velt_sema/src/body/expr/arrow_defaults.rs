@@ -604,12 +604,46 @@ impl FnCx<'_, '_> {
                 }
             }
             ast::ExprKind::Object(props) => {
+                // A type parameter the object type has as a type argument but no field of it
+                // names (`Pair<A, B = A[]>` with no `B` field): the literal offers it nothing.
+                if let Some((d, targs)) = self.adt_of(core) {
+                    let field_tys: Vec<TyId> = match self.cx.adt(d) {
+                        Some(a) => a.fields.iter().map(|f| f.ty).collect(),
+                        None => vec![],
+                    };
+                    let mut in_fields = vec![];
+                    for f in field_tys {
+                        let f = self.cx.subst(f, &targs);
+                        crate::types::collect_params(&self.cx.ty, f, &mut in_fields);
+                    }
+                    let mut named = vec![];
+                    for &t in &targs {
+                        crate::types::collect_params(&self.cx.ty, t, &mut named);
+                    }
+                    open.fix
+                        .extend(named.into_iter().filter(|s| !in_fields.contains(s)));
+                }
                 // From the last: a later field replaces an earlier one of that name
                 // (`{ ...base, v: 1 }`), so it is the candidate.
                 for prop in props.iter().rev() {
                     match prop {
                         ast::ObjectProp::KeyValue(key, value) if context_sensitive(value) => {
                             if let Some((_, t)) = self.field_of(core, &key.name) {
+                                self.open_slots(value, t, known, open);
+                            }
+                        }
+                        // An annotated arrow that declares fewer parameters than its field's
+                        // function type (`{ app: (url: string) => … }` for `app: (url: string,
+                        // platform: P) => string`): its annotations are candidates, and a slot
+                        // only the positions it leaves out name gets no other (#5215: sigx's
+                        // `createFetchHandler<TPlatform = unknown>`), as in `open_slots`.
+                        ast::ObjectProp::KeyValue(key, value)
+                            if self.leaves_out(core, key, value) =>
+                        {
+                            if let Some((_, t)) = self.field_of(core, &key.name) {
+                                if let Some(found) = self.remembered_type(value) {
+                                    self.cx.match_ty(t, found, known);
+                                }
                                 self.open_slots(value, t, known, open);
                             }
                         }
@@ -650,6 +684,43 @@ impl FnCx<'_, '_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The slots of `pty` that the object literal `arg` offers nothing (`open_slots`): one no
+    /// field of its type names (`Pair<A, B>` with no `B` field), one only the parameters an
+    /// annotated arrow field leaves out name. `arg_order` checks such a literal after the
+    /// arguments that may give them (#5215).
+    pub(super) fn unoffered_slots(&mut self, c: &Callable, arg: &ast::Expr, pty: TyId) -> Vec<u32> {
+        if !matches!(strip_parens(arg).kind, ast::ExprKind::Object(_)) {
+            return vec![];
+        }
+        let mut known = vec![None; c.slot_names.len()];
+        let mut open = OpenSlots::default();
+        let before = self.cx.diags.len();
+        self.open_slots(arg, pty, &mut known, &mut open);
+        self.cx.diags.truncate(before);
+        open.fix
+    }
+
+    /// Is `value` an arrow (without a rest parameter) that declares fewer parameters than the
+    /// function type of `core`'s field `key`?
+    fn leaves_out(&mut self, core: TyId, key: &ast::Ident, value: &ast::Expr) -> bool {
+        let ast::ExprKind::Arrow { params, .. } = &strip_parens(value).kind else {
+            return false;
+        };
+        if params.iter().any(|p| p.rest) {
+            return false;
+        }
+        let Some((_, t)) = self.field_of(core, &key.name) else {
+            return false;
+        };
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        match self.cx.ty.kind(t) {
+            TyKind::FnPtr {
+                params: ptys, rest, ..
+            } => !rest && params.len() < ptys.len(),
+            _ => false,
         }
     }
 
