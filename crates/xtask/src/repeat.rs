@@ -43,6 +43,12 @@ pub const DEFAULT_TIME_LIMIT: u64 = 600;
 /// A run still going after this many seconds is stopped by the test runner (`VELT_TEST_TIMEOUT`,
 /// `VELT_GOLDEN_TIMEOUT`), unless the environment sets them.
 const RUN_TIMEOUT_SECS: u64 = 300;
+/// Set to `1` in every run: the machine is loaded on purpose, so a test whose heavy work has a
+/// fixed wall-clock limit (a hang guard, not an order of events) may allow more time (#5176).
+pub const UNDER_LOAD: &str = "VELT_UNDER_LOAD";
+/// The generator host's time limit (velt's `VELT_GENERATOR_TIMEOUT`, 30 s by default), which the
+/// `velt` processes a run starts inherit.
+const GENERATOR_TIMEOUT: &str = "VELT_GENERATOR_TIMEOUT";
 /// Lines of a failed run's output printed in the report.
 const TAIL_LINES: usize = 60;
 
@@ -453,6 +459,7 @@ fn run_one(root: &Path, target: &Target, file: usize, rep: usize, work: &Path) -
         .env("NO_COLOR", "1")
         .env_remove("CLICOLOR_FORCE")
         .env_remove("VELT_RC_STATS");
+    under_load(&mut cmd, std::env::var_os(GENERATOR_TIMEOUT).is_some());
     for var in ["TMPDIR", "TMP", "TEMP"] {
         cmd.env(var, &tmp);
     }
@@ -477,6 +484,16 @@ fn run_one(root: &Path, target: &Target, file: usize, rep: usize, work: &Path) -
         ok,
         secs: start.elapsed().as_secs_f64(),
         log,
+    }
+}
+
+/// Tells run `cmd` that it runs under load ([`UNDER_LOAD`]) and, unless the environment sets it
+/// (`generator_timeout_set`), gives the generator host the run's own limit: 30 s was too little
+/// for `units_*` tests' generator runs at eight copies beside the spinning threads (#5176).
+fn under_load(cmd: &mut Command, generator_timeout_set: bool) {
+    cmd.env(UNDER_LOAD, "1");
+    if !generator_timeout_set {
+        cmd.env(GENERATOR_TIMEOUT, RUN_TIMEOUT_SECS.to_string());
     }
 }
 

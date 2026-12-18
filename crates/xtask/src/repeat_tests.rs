@@ -216,3 +216,23 @@ fn a_changed_rust_test_file_is_repeated() {
     );
     assert!(comments.is_empty());
 }
+
+#[test]
+fn every_run_is_told_it_runs_under_load_and_the_generator_host_gets_the_runs_limit() {
+    let env = |cmd: &Command, name: &str| {
+        cmd.get_envs()
+            .find(|(k, _)| *k == name)
+            .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    };
+    let mut cmd = Command::new("t");
+    under_load(&mut cmd, false);
+    assert_eq!(env(&cmd, UNDER_LOAD).as_deref(), Some("1"));
+    // 30 s was too little for the `units_*` tests' generator runs under load (#5176).
+    let limit = RUN_TIMEOUT_SECS.to_string();
+    assert_eq!(env(&cmd, GENERATOR_TIMEOUT), Some(limit));
+    // A limit the environment sets is the one the runs inherit.
+    let mut cmd = Command::new("t");
+    under_load(&mut cmd, true);
+    assert_eq!(env(&cmd, UNDER_LOAD).as_deref(), Some("1"));
+    assert_eq!(env(&cmd, GENERATOR_TIMEOUT), None);
+}
