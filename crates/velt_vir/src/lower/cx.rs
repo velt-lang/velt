@@ -140,6 +140,10 @@ pub(super) struct Cx<'h> {
     pub(super) hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     pub(super) held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
     pub(super) statics_table: Option<StaticId>, // the process statics' table, its release to fill in
+    /// The cycle collector's descriptor of each cycle-capable class a release site needed
+    /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
+    pub(super) cycle_descs: FxHashMap<TyId, StaticId>,
+    pub(super) cycle_table: Option<StaticId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.
     pub(super) value_ids: FxHashMap<TyId, u64>,

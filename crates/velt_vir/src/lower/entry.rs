@@ -39,6 +39,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // Before any string can be freed: the runtime's position cache reads std's epoch.
         lw.register_statics();
+        // Before any object is released: the cycle collector's table (glue/cycle_desc.rs).
+        lw.register_cycle_table();
         // Before the first block: std's allocator sets mimalloc up, and its checking variant
         // reads its variables (`LowerOptions::heap_checks`). Every native build with the hooks.
         if lw.cx.heap_hooks && native {

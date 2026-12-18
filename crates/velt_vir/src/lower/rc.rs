@@ -33,6 +33,9 @@ pub(super) const LOCAL: i128 = 1 << 62;
 /// The `STORED` bit (std's read_mode.velt): a reader's object stored outside every read.
 pub(super) const STORED: i128 = 1 << 61;
 const COUNT_MASK: i128 = LOCAL - 1;
+/// The cycle collector's `RC_BUFFERED` bit (rt_abi.md "Count word"): the object is a possible
+/// root in a root set, its count left above 0 since the last collection.
+pub(super) const BUFFERED: i128 = 1 << 59;
 
 impl FnLower<'_, '_> {
     /// `isUnique(x)` (hir `Intrinsic::IsUnique`): whether `x`, a class instance, array or boxed
@@ -215,6 +218,14 @@ impl FnLower<'_, '_> {
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
+        // A cycle-capable class: the collector's sequence. Not yet one that is also weakly held
+        // (std's `cycleRelease` leaves `RC_WEAK` objects to step E) or lock-set (step D): those
+        // keep their release, and a cycle through them is not collected yet.
+        if !weak && self.cx.cycle_class(ty) && !self.cx.lock_counted(ty) {
+            let desc = self.cx.cycle_desc(ty);
+            let desc = super::glue::static_addr(desc);
+            return self.release_cycle(p, desc, self.cx.freezable(ty), last);
+        }
         if self.cx.freezable(ty) {
             // Never lock-set (boxing/locks.rs): the count compared without the frozen bit.
             return match weak {
@@ -531,6 +542,58 @@ impl FnLower<'_, '_> {
         let gone = hooks::weak_release(self, Construct::Weak, obj)
             .emit(self)
             .op();
+        self.branch(gone, last_bb, join);
+        self.switch_to(last_bb);
+        last(self);
+        self.goto(join);
+        self.switch_to(join);
+    }
+
+    /// The release of a cycle-capable object (#3119; cycles.md "The collector"), `desc` its
+    /// descriptor's address. A count above `BUFFERED + 1` (buffered and still shared) is
+    /// decremented inline: one signed compare, which also sends `RC_WEAK` and `RC_GATED` words to
+    /// the cold path. A count of exactly 1 (unique, not buffered) is the last reference. Anything
+    /// else is std's `cycleRelease`, which buffers the object as a possible root, or keeps a
+    /// buffered object's block for the next collection at its last reference; it answers true
+    /// when the caller drops and frees the object (`last`). `frozen`: a freezable type's, whose
+    /// tests leave out the frozen bit, which a decrement keeps.
+    pub(super) fn release_cycle(
+        &mut self,
+        p: Operand,
+        desc: Operand,
+        frozen: bool,
+        last: impl FnOnce(&mut Self),
+    ) {
+        let c = self.count_place(p.clone());
+        let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
+        let t = match frozen {
+            true => self.rvalue_temp(
+                Ty::U64,
+                Rvalue::Binary(
+                    BinOp::BitAnd,
+                    n.clone(),
+                    cint(!super::frozen_mark::FROZEN, Ty::U64),
+                ),
+            ),
+            false => n.clone(),
+        };
+        let s = self.rvalue_temp(Ty::I64, Rvalue::Cast(t.clone(), Ty::I64));
+        let shared = Rvalue::Binary(BinOp::Gt, s, cint(BUFFERED + 1, Ty::I64));
+        let shared = self.rvalue_temp(Ty::Bool, shared);
+        let (dec_bb, other, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(shared, dec_bb, other);
+        self.switch_to(dec_bb);
+        let m = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, n, cint(1, Ty::U64)));
+        self.assign(c, Rvalue::Use(m));
+        self.goto(join);
+        self.switch_to(other);
+        let one = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, t, cint(1, Ty::U64)));
+        let (last_bb, cold) = (self.new_block(), self.new_block());
+        self.branch(one, last_bb, cold);
+        self.switch_to(cold);
+        let obj = ty::USize::arg(self.as_usize(p));
+        let desc = ty::USize::arg(self.as_usize(desc));
+        let gone = hooks::cycle_release(self, obj, desc).emit(self).op();
         self.branch(gone, last_bb, join);
         self.switch_to(last_bb);
         last(self);

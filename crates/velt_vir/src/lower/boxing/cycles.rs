@@ -74,20 +74,24 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) dynamics: bool,
 }
 
-/// The cycle-capable blocks as the last pass closed them (`Boxing::cycles`). Equal to any
-/// other: no code depends on them yet, so they never cost the counted-types fixed point a pass
-/// (the first pass starts from none). The collector's lowering, which will read them, compares
-/// them and seeds them (docs/internals/design/cycles.md "The collector").
-#[derive(Clone, Debug, Default)]
+/// The cycle-capable blocks as the last pass closed them (`Boxing::cycles`). The release sequence
+/// of a cycle-capable class reads them (`Cx::cycle_class`), so a change reruns the pass, as a
+/// changed counted set does (docs/internals/design/cycles.md "The collector").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) CycleCapable);
 
-impl PartialEq for ClosedCycles {
-    fn eq(&self, _: &ClosedCycles) -> bool {
-        true
+impl Cx<'_> {
+    /// Is `ty` a class whose hierarchy the last pass closed as cycle-capable? Its release then
+    /// goes through the cycle collector's sequence (`release_cycle`).
+    pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
+        match self.kind(ty) {
+            TyKind::Adt(d, _) if self.is_class(ty) => {
+                self.boxing.cycles.0.roots.contains(&self.class_root(*d))
+            }
+            _ => false,
+        }
     }
 }
-
-impl Eq for ClosedCycles {}
 
 /// The ownership graph, numbered as the walk reaches its nodes.
 #[derive(Default)]
