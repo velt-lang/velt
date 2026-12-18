@@ -1,0 +1,27 @@
+// What `Object.defineProperty` doesn't take on a function value yet, or never: a setter, a getter
+// written as a method that reads `this` (the function, in Node), a descriptor with both a getter
+// and a value, a getter on an object held as `object` (Velt keeps such a property apart from the
+// object's fields, with a value only), and a getter that may throw (a read through `any` calls
+// it, with no route for its error).
+const f = (): number => 1;
+let n = 0;
+Object.defineProperty(f, "a", {
+  get: () => n,
+  set: (v: number) => {
+    n = v;
+  },
+});
+Object.defineProperty(f, "b", {
+  get() {
+    return typeof this;
+  },
+});
+Object.defineProperty(f, "c", { get: () => n, value: 1 });
+const o: object = { k: 1 };
+Object.defineProperty(o, "d", { get: () => n });
+Object.defineProperty(f, "e", {
+  get: (): number => {
+    throw new Error("boom");
+  },
+});
+console.log(f());

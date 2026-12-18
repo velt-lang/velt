@@ -1,0 +1,22 @@
+// `JSON.parse<T>`'s "expected one of" lists a union's values as its declaration writes them
+// (#5081), also when that is the order the union keeps its members in: a body that spells the
+// same values in another order (`other`) doesn't change it.
+type A = "apple" | "mango" | "zebra";
+
+interface Msg {
+  a: A;
+}
+
+function other(): string {
+  const x: "zebra" | "apple" | "mango" = "apple";
+  return x;
+}
+
+function main() {
+  console.log(other());
+  try {
+    JSON.parse<Msg>(`{"a":"dance"}`);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}

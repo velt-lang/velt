@@ -5,9 +5,10 @@
 //
 // An entry holds the environment's own drop and transfer entries, which fn_props_env.velt's
 // replace while it has properties, and its properties in insertion order: a vector of items, each
-// a block of the name (a `string`) and the value (an `any`), moved in and out with `slotStore` and
-// `slotTake` as they are (no transfer: one thread uses a function at a time, and the value stays
-// the object the program stored, for `===`). The lock is held only inside these hooks, never
+// a block of the name (a `string`), the value (an `any`; an accessor's getter) and the attributes
+// (`F_*`), the name and value moved in and out with `slotStore` and `slotTake` as they are (no
+// transfer: one thread uses a function at a time, and the value stays the object the program
+// stored, for `===`). The lock is held only inside these hooks, never
 // while a value is dropped, shared into a new table or transferred, since that may reach another
 // function's properties. The blocks are fn_props_mem.velt's; the names and values are counted as
 // any value is.
@@ -27,7 +28,7 @@ import {
   slotTake,
 } from "velt/lang/intrinsics";
 import { alloc, copy, free } from "./fn_props_mem";
-import { ld, ld64, st } from "./weak_mem";
+import { ld, ld64, st, st64 } from "./weak_mem";
 
 /** The table's lock: 0 free, 1 held. */
 const LOCK = new Atomic<u32>(0);
@@ -48,13 +49,17 @@ export function idsField(): usize {
   return atomicAddress(IDS);
 }
 
-/** An entry: the environment's own drop and transfer entries (words), then its item vector. */
+/**
+ * An entry: the environment's own drop and transfer entries (words), then its item vector, then
+ * how many of its items are not enumerable (while none is, the keys are the items, in order).
+ */
 export const E_DROP: usize = 0;
 export const E_TRANSFER: usize = 8;
 const E_LEN: usize = 16;
 const E_CAP: usize = 24;
 const E_ITEMS: usize = 32;
-const ENTRY: usize = 40;
+const E_HIDDEN: usize = 40;
+const ENTRY: usize = 48;
 
 /**
  * Takes the table's lock. It is held for a lookup or a change of one entry, so a thread that
@@ -125,8 +130,22 @@ export function itemAt(e: usize, i: usize): usize {
   return ld(ld(e + E_ITEMS) + i * 8);
 }
 
+/** How many items of entry `e` are not enumerable. */
+@inline("always")
+export function hiddenCount(e: usize): usize {
+  return ld(e + E_HIDDEN);
+}
+
+/** Entry `e`'s count of items that are not enumerable, changed by `by` (1 or -1). */
+function countHidden(e: usize, flags: u64, by: i64): void {
+  if ((flags & F_ENUMERABLE) === 0) {
+    st(e + E_HIDDEN, ((ld(e + E_HIDDEN) as i64) + by) as usize);
+  }
+}
+
 /** Appends item `item` to entry `e`. */
 export function pushItem(e: usize, item: usize): void {
+  countHidden(e, itemFlags(item), 1);
   const n = ld(e + E_LEN);
   if (n === ld(e + E_CAP)) {
     const cap = n === 0 ? 4 : n * 2;
@@ -152,6 +171,7 @@ export function removeItem(e: usize, i: usize): usize {
     st(items + k * 8, ld(items + (k + 1) * 8));
   }
   st(e + E_LEN, n);
+  countHidden(e, itemFlags(item), -1);
   return item;
 }
 
@@ -164,21 +184,52 @@ export function freeEntry(e: usize): void {
   free(e);
 }
 
+/** An item's attribute: listed by `Object.keys` and `for in`. */
+export const F_ENUMERABLE: u64 = 1;
+/** An item's attribute: a write replaces the value (a data property's). */
+export const F_WRITABLE: u64 = 2;
+/** An item's attribute: it may be deleted and defined again with other attributes. */
+export const F_CONFIGURABLE: u64 = 4;
+/** An item's attribute: an accessor, whose value is its getter (a function taking nothing). */
+export const F_ACCESSOR: u64 = 8;
+/** The attributes of a property a program writes (`f.k = v`): a plain data property's. */
+export const F_PLAIN: u64 = 7;
+
 /** The offset of an item's value: after its name, aligned to 8. */
 @inline("always")
 function valueAt(): usize {
   return (slotSize<string>() + 7) & ~(7 as usize);
 }
 
-/** A new item holding `name` and `value`. */
-export function newItem(name: string, value: any): usize {
-  const item = alloc(valueAt() + slotSize<any>());
+/** The offset of an item's attributes: after its value, aligned to 8. */
+@inline("always")
+function flagsAt(): usize {
+  return (valueAt() + slotSize<any>() + 7) & ~(7 as usize);
+}
+
+/** A new item holding `name` and `value`, with the attributes `flags` (`F_*`). */
+export function newItem(name: string, value: any, flags: u64): usize {
+  const item = alloc(flagsAt() + 8);
   // SAFETY: a fresh block with room for both, holding no value.
   unsafe {
     slotStore<string>(item, name);
     slotStore<any>(item + valueAt(), value);
   }
+  st64(item + flagsAt(), flags);
   return item;
+}
+
+/** Item `item`'s attributes (`F_*`). */
+@inline("always")
+export function itemFlags(item: usize): u64 {
+  return ld64(item + flagsAt());
+}
+
+/** The attributes of item `item` of entry `e` set to `flags`. */
+export function setItemFlags(e: usize, item: usize, flags: u64): void {
+  countHidden(e, itemFlags(item), -1);
+  countHidden(e, flags, 1);
+  st64(item + flagsAt(), flags);
 }
 
 /** Whether item `item`'s name is `key`. */
@@ -268,7 +319,7 @@ export function transferValue(item: usize): void {
 
 /** A new item with a share of item `item`'s name and a transferred share of its value. */
 export function transferredCopy(item: usize): usize {
-  const copy = newItem(itemName(item), itemValue(item));
+  const copy = newItem(itemName(item), itemValue(item), itemFlags(item));
   transferValue(copy);
   return copy;
 }

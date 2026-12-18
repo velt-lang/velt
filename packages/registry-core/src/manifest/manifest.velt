@@ -80,6 +80,10 @@ function nativeJson(native: NativeConfig): string {
     if (lib.unchecked) {
       fields.push(`"unchecked":true`);
     }
+    const crate = lib.crate;
+    if (crate != null) {
+      fields.push(`"crate":${quote(crate)}`);
+    }
     buildListsJson(fields, lib.sources, lib.defines, lib.includes);
     if (lib.platforms.length > 0) {
       const platforms: string[] = [];
