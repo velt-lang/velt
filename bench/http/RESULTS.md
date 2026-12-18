@@ -28,7 +28,7 @@ executor) built and run with the same scripts. Same machine as below; `velt buil
 with the release runtime, C hooks compiled by clang 23.1.3; axum and xitca-web built by rustc
 1.99.0.
 
-Instructions per request: `IR_WORKERS="1 4 8" WALL=0 techempower/scaling.sh`, run twice; the
+Instructions per request (cachegrind counts the server process's user-space instructions only: no kernel time, nothing of the client): `IR_WORKERS="1 4 8" WALL=0 techempower/scaling.sh`, run twice; the
 table has the mean of the two runs (they agree within 3% except xitca at 4 and 8 workers, within
 6%). 0.6.0's rows: the same script with `SERVERS=velt`, `VELT` its compiler and `SERVER_SRC` its
 own `server.velt`. Under cachegrind a process's threads run one at a time, so the rows at 4 and 8
