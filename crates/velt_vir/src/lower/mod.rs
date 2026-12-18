@@ -138,6 +138,7 @@ mod lent_variant;
 mod lower_profile;
 mod moved_args;
 mod never_operand;
+mod never_receiver;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
@@ -195,6 +196,7 @@ mod proxy_method;
 mod proxy_routed;
 mod proxy_throws;
 mod proxy_typed;
+mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
@@ -250,9 +252,6 @@ mod upcast;
 mod view_options;
 mod view_table;
 mod view_unswitch;
-mod view_unswitch_addrs;
-mod view_unswitch_handover;
-mod view_unswitch_plain;
 mod weak;
 mod weak_captures;
 mod weak_fields;
@@ -361,7 +360,7 @@ struct Cx<'h> {
     /// only an inline `Promise.all` can raise the word, and the entry is only ever its task's root.
     entry_no_steps: bool,
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
-    /// that finds none, the versions of their view loops (view_unswitch.rs).
+    /// that finds none, the versions of their view loops (view_unswitch/mod.rs).
     facts_only: bool,
     /// Record the facts only the cycle analysis reads (closure environments by key, interface
     /// tables, generator states, where values are made: boxing/cycles*.rs). Set under
@@ -631,7 +630,7 @@ struct FnLower<'c, 'h> {
     any_context: Option<String>,
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,
-    /// The view bit tests and loops lowered, for versioning (view_unswitch.rs).
+    /// The view bit tests and loops lowered, for versioning (view_unswitch/mod.rs).
     view_loops: view_unswitch::ViewLoops,
     /// Where a string local's bytes are, with the number of scopes open where that was worked
     /// out: the entry goes when its block ends (str_data.rs).

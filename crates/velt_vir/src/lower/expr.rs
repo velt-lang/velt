@@ -21,7 +21,10 @@ impl FnLower<'_, '_> {
             let (from, to) = (self.sub(inner.ty), self.sub(e.ty));
             // An interface upcast builds a new interface value, and an object type as one with
             // some of its fields a copy of them (`expr`, below).
-            if self.upcast_slot(from, to).is_none() && !self.part_copy(from, to) {
+            if self.upcast_slot(from, to).is_none()
+                && !self.part_copy(from, to)
+                && !self.callable_copy(from, to)
+            {
                 self.cx.note_proxy_cast(from, to);
                 self.read_copy = read;
                 return self.consume(inner);
@@ -107,7 +110,7 @@ impl FnLower<'_, '_> {
     /// Is `e` read out of a place that keeps its value, so that consuming it copies the value
     /// (a tuple in it becomes a second tuple: boxing/tuples.rs)? A variable it moves out of
     /// gives its value away.
-    fn copies_place(&self, e: &hir::Expr) -> bool {
+    pub(super) fn copies_place(&self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, UseMode::Move) => !self.info[id.0 as usize].droppable,
@@ -160,6 +163,9 @@ impl FnLower<'_, '_> {
         let clean = self.never_clean_added.len();
         let v = if self.never_operand_or_clean(e) {
             unit()
+        } else if let Some(v) = self.never_receiver(e) {
+            // A read through a value of type `never` (never_receiver.rs).
+            v
         } else {
             self.expr_at(e)
         };
@@ -267,7 +273,7 @@ impl FnLower<'_, '_> {
                 // An object type as one with some of its fields (sema's `part_copy`, checked by
                 // `object_copies`): a new object of those fields.
                 // It is an owned temporary (`build_agg`), which `consume` takes over.
-                if self.part_copy(from, to) {
+                if self.part_copy(from, to) || self.callable_copy(from, to) {
                     return self.spread_object(std::slice::from_ref(&**inner), e.ty);
                 }
                 if let Some(slot) = self.upcast_slot(from, to) {
@@ -291,10 +297,13 @@ impl FnLower<'_, '_> {
     fn local_expr(&mut self, id: LocalId, mode: UseMode) -> Operand {
         if self.info[id.0 as usize].vir.is_none() {
             // A `never` local (a callback's parameter for the reason of a promise that never
-            // rejects, #3924): no value reaches it, so code reading one is unreachable, also
-            // where sema typed the read as what it is converted to (`e as Error`).
+            // rejects, #3924): no value the types allow reaches it, also where sema typed the
+            // read as what it is converted to (`e as Error`). One from `any` may (`T | null` at
+            // `T = never` holding an object, whose truthiness reads it): it stops, as a read
+            // through one does (never_receiver.rs).
             let ty = self.info[id.0 as usize].ty;
             if matches!(self.cx.kind(ty), velt_sema::hir::TyKind::Never) {
+                self.panic_msg("TypeError: a value of type `never` was read");
                 self.terminate(vir::Terminator::Unreachable);
             }
             return unit();
@@ -621,7 +630,73 @@ impl FnLower<'_, '_> {
             return false;
         };
         let (from, to) = (self.sub(inner.ty), self.sub(e.ty));
-        self.part_copy(from, to)
+        self.part_copy(from, to) || self.callable_copy(from, to)
+    }
+
+    /// Is the `Upcast` of a `from` to a `to` a function with properties seen as one whose call
+    /// can't be made (`callable_retyped`) that is built as a new value? Both types are counted
+    /// boxes once the program has been lowered with the view (it notes both as shared, so the
+    /// next pass boxes them): then the view is the same box, the one object, as sema promises
+    /// (`===` holds, property writes are shared). Until then the value is built from the same
+    /// fields.
+    pub(super) fn callable_copy(&mut self, from: TyId, to: TyId) -> bool {
+        if !self.callable_retyped(from, to) {
+            return false;
+        }
+        // Counted boxes, whatever else the program does with either type: a box is the
+        // object's identity, which `===` compares (an identity fact boxes a type that is only
+        // copied, `note_identity`).
+        self.cx.note_share(from);
+        self.cx.note_share(to);
+        self.cx.note_identity(from);
+        self.cx.note_identity(to);
+        !(self.cx.boxed(from) && self.cx.boxed(to))
+    }
+
+    /// Is the `Upcast` of a `from` to a `to` a function with properties seen as one whose call
+    /// can't be made (sema's `never_call`): two callable object types of one layout, the same
+    /// fields in order, of different defs? Its value is built as a `to` from the same fields.
+    pub(super) fn callable_retyped(&mut self, from: TyId, to: TyId) -> bool {
+        let (hir::TyKind::Adt(a, _), hir::TyKind::Adt(b, _)) =
+            (self.cx.kind(from), self.cx.kind(to))
+        else {
+            return false;
+        };
+        if a == b {
+            return false;
+        }
+        let (hir::Def::Adt(da), hir::Def::Adt(db)) = (self.cx.hir.def(a), self.cx.hir.def(b))
+        else {
+            return false;
+        };
+        let call = |d: &hir::AdtDef| d.fields.first().is_some_and(|f| f.name == "#call");
+        let same_names = call(da)
+            && call(db)
+            && da.fields.len() == db.fields.len()
+            && da
+                .fields
+                .iter()
+                .zip(&db.fields)
+                .all(|(f, g)| f.name == g.name);
+        // Only a view: the target's call takes only `never` (sema's `never_call`).
+        same_names && self.call_takes_only_never(to)
+    }
+
+    /// Does callable object type `t`'s call (its first field, a function type) take only
+    /// `never`?
+    fn call_takes_only_never(&mut self, t: TyId) -> bool {
+        let Some(&f) = self.cx.adt_field_tys(t).first() else {
+            return false;
+        };
+        match self.cx.kind(f).clone() {
+            hir::TyKind::FnPtr { params, .. } => {
+                !params.is_empty()
+                    && params
+                        .iter()
+                        .all(|&p| matches!(self.cx.kind(p), hir::TyKind::Never))
+            }
+            _ => false,
+        }
     }
 
     /// Is the `Upcast` of a `from` to a `to` a copy of some of `from`'s fields (both object

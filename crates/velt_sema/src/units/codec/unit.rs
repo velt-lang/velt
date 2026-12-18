@@ -114,6 +114,7 @@ unit_fields! {
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
         loads_added, unit_base, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
+        never_call_memo,
         missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.
@@ -151,7 +152,7 @@ unit_fields! {
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, poisoned, added_defs,
+        jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
     ],
 }
 

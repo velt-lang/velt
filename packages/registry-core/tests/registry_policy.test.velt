@@ -226,4 +226,40 @@ describe("the publish policy", () => {
       "400 archive contains a disallowed path `native/a.h`",
     );
   });
+
+  it("takes a crate's `src/target/` module and refuses its build output", async () => {
+    // vpm packs `target` under `native/` unless it is the top one or beside a `Cargo.toml`.
+    const upload = async (files: string[]): Promise<string> => {
+      const r = new TestRegistry();
+      const entries = [
+        ...packageFiles("p", "1.0.0", `native: { c: { md: { crate: "native/md" } } }`),
+      ];
+      entries.push(...files.map((path: string): ArchiveEntry => file(path, "")));
+      entries.sort(
+        (a: ArchiveEntry, b: ArchiveEntry): i32 => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+      );
+      const answer = await r.upload("p", "1.0.0", packArchive(entries), contentChecksum(entries));
+      return `${answer.status} ${answer.text}`;
+    };
+    const crate = ["native/md/Cargo.lock", "native/md/Cargo.toml", "native/md/src/lib.rs"];
+    expect(await upload([...crate, "native/md/src/target/mod.rs"])).toBe(
+      "201 published `p` 1.0.0\n",
+    );
+    // A directory named `Cargo.toml` is no manifest.
+    expect(await upload([...crate, "native/md/src/Cargo.toml/x", "native/md/src/target/x"])).toBe(
+      "201 published `p` 1.0.0\n",
+    );
+    const refused = (
+      path: string,
+    ): string => `400 the archive has \`${path}\`, inside a \`target\` directory, which \`velt publish\` never sends`;
+    expect(await upload([...crate, "native/target/x"])).toBe(refused("native/target/x"));
+    expect(await upload([...crate, "native/md/target/x"])).toBe(refused("native/md/target/x"));
+    expect(await upload([...crate, "native/md/src/Cargo.toml", "native/md/src/target/x"])).toBe(
+      refused("native/md/src/target/x"),
+    );
+    // `cargo.toml` is `Cargo.toml` on Windows and macOS, where vpm leaves the `target` out.
+    expect(await upload([...crate, "native/md/src/cargo.toml", "native/md/src/target/x"])).toBe(
+      refused("native/md/src/target/x"),
+    );
+  });
 });

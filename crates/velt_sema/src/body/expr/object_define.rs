@@ -39,6 +39,8 @@ pub(super) struct Descriptor<'a> {
     pub(super) enumerable: Option<bool>,
     pub(super) writable: Option<bool>,
     pub(super) configurable: Option<bool>,
+    /// `get: <expr>` (only where the caller takes one: `descriptor_with_get`).
+    pub(super) get: Option<&'a ast::Expr>,
 }
 
 impl FnCx<'_, '_> {
@@ -544,6 +546,16 @@ impl FnCx<'_, '_> {
 
     /// The attributes a descriptor literal gives (`None`, reported: not one Velt reads).
     pub(super) fn descriptor<'a>(&mut self, desc: &'a ast::Expr) -> Option<Descriptor<'a>> {
+        self.descriptor_with_get(desc, false)
+    }
+
+    /// As `descriptor`, also taking a getter written `get: <expr>` when `get` says so (a function
+    /// value's property, added_props.rs).
+    pub(super) fn descriptor_with_get<'a>(
+        &mut self,
+        desc: &'a ast::Expr,
+        get: bool,
+    ) -> Option<Descriptor<'a>> {
         let ast::ExprKind::Object(props) = &strip_parens(desc).kind else {
             self.cx.err(
                 "`Object.defineProperty` with a descriptor that is not an object literal is not supported yet",
@@ -580,6 +592,23 @@ impl FnCx<'_, '_> {
                         "writable" => d.writable = Some(b),
                         _ => d.configurable = Some(b),
                     }
+                }
+                ("get", Some(v)) if get => d.get = Some(v),
+                ("get", None) if get => {
+                    self.not_yet(
+                        "a getter written as a method in a property descriptor is not supported yet here",
+                        name.span,
+                        "write it as an arrow function, `get: () => …`, which doesn't read `this`",
+                    );
+                    return None;
+                }
+                ("set", _) if get => {
+                    self.not_yet(
+                        "a setter defined with `Object.defineProperty` on a function is not supported yet",
+                        name.span,
+                        "a property with a getter only is supported: writing it throws Node's `TypeError`",
+                    );
+                    return None;
                 }
                 ("get" | "set", _) => {
                     self.not_yet(

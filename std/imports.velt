@@ -272,6 +272,15 @@ export const imports: Imports = {
     default: "./lang/hooks/cpu_limit_none.velt",
   },
   /**
+   * Where `#sched-os` reads the clock (std/lang/hooks/os_posix.velt `monotonicNs`): the thread's
+   * scratch buffer where threads run, outside the block counts (#3268); elsewhere (WebAssembly,
+   * whose prebuilt hook modules reach no thread-local value) a block of its own per read.
+   */
+  "#clock-buffer": {
+    native: "./lang/hooks/clock_buffer_scratch.velt",
+    default: "./lang/hooks/clock_buffer_block.velt",
+  },
+  /**
    * The threads of the executor in Velt's workers (std/lang/hooks/sched.velt): `pthread_create`
    * on macOS and Linux, `CreateThread` on Windows; elsewhere none (one worker).
    */

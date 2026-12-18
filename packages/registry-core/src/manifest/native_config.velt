@@ -1,14 +1,17 @@
 // registry-core (internal): part of a package's manifest (./manifest.velt).
 
-import { CLibrary } from "./c_library";
+import { CLibrary, isBuilt } from "./c_library";
 
-/** `native`: the package's C libraries, and what `velt publish` builds its C `sources` for. */
+/**
+ * `native`: the package's C libraries, and what `velt publish` builds its C `sources` and Rust
+ * crates for.
+ */
 export type NativeConfig = { libraries: Map<string, CLibrary>; targets: string[] };
 
-/** Whether one of the libraries is built from the package's own C sources. */
+/** Whether one of the libraries is built from the package's own C sources or Rust crate. */
 export function hasSources(config: NativeConfig): bool {
   for (const [_, library] of config.libraries) {
-    if (library.sources.length > 0) {
+    if (isBuilt(library)) {
       return true;
     }
   }

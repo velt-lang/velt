@@ -80,6 +80,23 @@ describe("a published library", () => {
     },
   );
 
+  it("missing for a Rust crate says that building it runs the crate's build scripts", async () => {
+    removeEnv(VAR);
+    const w = new World();
+    const fields = `native: { targets: ["${LINUX}"], c: { db: { crate: "native/db", unchecked: true } } }`;
+    await w.publish(
+      "db",
+      "1.0.0",
+      fields,
+      "export {};\n",
+      new Map([[LINUX, placed(bundle(LINUX, "linux v1"))]]),
+    );
+    w.depends(`db: "1.0"`, `allowNative: ["db"]`);
+    expect(await w.error(FOR_WINDOWS)).toBe(
+      `\`db 1.0.0\` has no prebuilt native library for ${WINDOWS} (published: ${LINUX}).\nSet ${VAR}=1 to build its Rust crate here with cargo (running the crate's build scripts), or ask the package author to publish this target.`,
+    );
+  });
+
   it("that the author adds later is picked up, but not with --locked", async () => {
     const w = await world();
     await w.install(FOR_LINUX);

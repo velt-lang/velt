@@ -79,6 +79,13 @@ impl FnLower<'_, '_> {
         unit()
     }
 
+    /// `slotForget(value)`: `value` consumed (moved out of what held it, so nothing drops it) and
+    /// left there: no store, no drop.
+    pub(super) fn slot_forget(&mut self, v: &hir::Expr) -> Operand {
+        self.consume(v);
+        unit()
+    }
+
     /// The slot type `t` as a VIR type.
     fn slot_ty(&mut self, t: TyId) -> Ty {
         self.cx.ty(t)

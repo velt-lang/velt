@@ -1,0 +1,94 @@
+// A write to a frozen object's field in a `try` whose body also moves a variable declared outside
+// it (#5052): a closure taking the variable, an array literal holding it as a call's argument, or
+// the variable converted to `any` for a write by a run-time key. The `catch` takes the write's
+// `TypeError`, as Node's does, since such variables are shared rather than moved in that `try`.
+interface Cell {
+  value: string[];
+  count: number;
+}
+
+function make(v: string[]): Cell {
+  const cell = { value: v, count: 1 };
+  return Object.freeze(cell);
+}
+
+function up(xs: string[]): string[] {
+  return xs;
+}
+
+function closure(c: Cell, a: string): void {
+  try {
+    const k = [a].map((s) => s + "!");
+    c.value = k;
+    console.log("wrote");
+  } catch (e) {
+    console.log("closure threw", e instanceof TypeError);
+  }
+}
+
+function mapped(c: Cell, a: string): void {
+  try {
+    c.value = [a].map((s) => s + "!");
+    console.log("wrote");
+  } catch (e) {
+    console.log("mapped threw", e instanceof TypeError);
+  }
+}
+
+function called(c: Cell, a: string): void {
+  try {
+    c.value = up([a]);
+    console.log("wrote");
+  } catch (e) {
+    console.log("called threw", e instanceof TypeError);
+  }
+}
+
+function keyed(c: Cell, k: string): void {
+  try {
+    (c as any)[k] = 4;
+    console.log("wrote");
+  } catch (e) {
+    console.log("keyed threw", e instanceof TypeError);
+  }
+}
+
+function named(c: Cell): void {
+  try {
+    (c as any).count = 5;
+    console.log("wrote");
+  } catch (e) {
+    console.log("named threw", e instanceof TypeError);
+  }
+}
+
+function generic<T>(c: Cell, a: T): void {
+  try {
+    c.value = [a].map((s) => String(s));
+    console.log("wrote");
+  } catch (e) {
+    console.log("generic threw", e instanceof TypeError);
+  }
+}
+
+// An object not frozen takes each write.
+function open(c: Cell, a: string, k: string): void {
+  try {
+    c.value = up([a]);
+    (c as any)[k] = 7;
+    console.log("open wrote", c.value.join(","), c.count);
+  } catch (e) {
+    console.log("open threw", e instanceof TypeError);
+  }
+}
+
+const c = make(["x"]);
+closure(c, "a");
+mapped(c, "b");
+called(c, "c");
+keyed(c, "count");
+named(c);
+generic(c, 3);
+generic(c, "s");
+console.log(c.value.join(","), c.count);
+open({ value: ["y"], count: 0 }, "d", "count");
