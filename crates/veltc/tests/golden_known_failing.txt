@@ -35,3 +35,9 @@ tests/golden/lang/map_override_get_throws.velt                     #5128 units=1
 tests/golden/lang/object_view_refused_getter.velt                  #5128 units=1
 # the error names the class `_`, not `Box`:
 tests/golden/lang/errors/define_property_any_subclass.velt         #5128 units=1
+# the closure is refused, but its note names the field `#self` of std's `ArrayMethod`
+# (std/lang/record/reflect.velt) as what may hold it, not the program's `data` of a `Msg`:
+tests/golden/lang/errors/closure_from_std_generator.velt           #5128 units=1
+tests/golden/lang/errors/closure_from_std_settled.velt             #5128 units=1
+tests/golden/lang/errors/closure_from_std_then.velt                #5128 units=1
+tests/golden/lang/errors/closure_in_rest_branch.velt               #5128 units=1
