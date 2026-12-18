@@ -242,8 +242,17 @@ impl<'p> Hashing<'p> {
                     hidden,
                     cell,
                     weak,
+                    declared_only,
                 } = f;
-                let flags = (optional, private, presence, hidden, cell, weak);
+                let flags = (
+                    optional,
+                    private,
+                    presence,
+                    hidden,
+                    cell,
+                    weak,
+                    declared_only,
+                );
                 finish((name, self.ty(*ty), default.is_some(), flags))
             })
             .collect()

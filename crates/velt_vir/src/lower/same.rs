@@ -534,8 +534,10 @@ impl super::Cx<'_> {
     }
 
     /// Is `t` an object type whose values a share copies unless it is counted (an array or an
-    /// object type, not a class, interface or function value)?
+    /// object type, not a class, interface or function value)? A shape question: a
+    /// placeholder's answer is its representative's (shape/key.rs, as `shares_as_counted`).
     pub(super) fn copied_object(&self, t: TyId) -> bool {
+        let t = self.ph_rep(t);
         self.is_object(t) && !self.is_class(t) && !self.is_fn_or_dyn(t)
     }
 

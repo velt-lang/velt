@@ -1,0 +1,25 @@
+// `Object.isFrozen` (`isSealed`, `isExtensible`) of a type parameter's value is asked at each
+// instance (#5092). An instance whose value may be an object Velt can't ask for its mark, as an
+// optional of an object type or an `any`, is refused, as the same call is outside generics:
+// Node answers `true` for `undefined`, `null` and a frozen object.
+function frozenOf<T>(v: T): boolean {
+  return Object.isFrozen(v);
+}
+
+function sealedOf<T>(v: T): boolean {
+  return Object.isSealed(v);
+}
+
+interface Pt {
+  x: number;
+}
+
+function main(): void {
+  const none: Pt | undefined = undefined;
+  const nul: Pt | null = null;
+  const a: any = Object.freeze({ x: 1 });
+  console.log(frozenOf(none), frozenOf(nul), frozenOf(a));
+  const u: unknown = 1;
+  const mix: Pt | number | null = null;
+  console.log(sealedOf(u), sealedOf(mix));
+}

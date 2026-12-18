@@ -1,0 +1,7 @@
+object
+key
+true
+[ 'b' ]
+array
+len
+Cannot delete property 'length' of [object Array]
