@@ -425,8 +425,35 @@ fn run_all(root: &Path, targets: &[Target], work: &Path, opts: &Options) -> Vec<
 
 fn run_one(root: &Path, target: &Target, file: usize, rep: usize, work: &Path) -> Outcome {
     let dir = work.join(format!("run-{file}-{rep}"));
+    let _ = std::fs::create_dir_all(dir.join("tmp"));
+    let mut cmd = run_command(root, target, &dir);
+    let start = Instant::now();
+    let (ok, log) = match cmd.output() {
+        Ok(out) => (
+            out.status.success(),
+            format!(
+                "{} ({})\n{}{}",
+                show(&cmd),
+                out.status,
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        ),
+        Err(e) => (false, format!("cannot run `{}`: {e}", show(&cmd))),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    Outcome {
+        file,
+        rep,
+        ok,
+        secs: start.elapsed().as_secs_f64(),
+        log,
+    }
+}
+
+/// The command of one run of `target`, whose temporary files go to `dir` (`dir/tmp`).
+fn run_command(root: &Path, target: &Target, dir: &Path) -> Command {
     let tmp = dir.join("tmp");
-    let _ = std::fs::create_dir_all(&tmp);
     let timeout = RUN_TIMEOUT_SECS.to_string();
     let mut cmd = match &target.kind {
         Kind::Harness { exe, dir } => {
@@ -463,28 +490,7 @@ fn run_one(root: &Path, target: &Target, file: usize, rep: usize, work: &Path) -
     for var in ["TMPDIR", "TMP", "TEMP"] {
         cmd.env(var, &tmp);
     }
-    let start = Instant::now();
-    let (ok, log) = match cmd.output() {
-        Ok(out) => (
-            out.status.success(),
-            format!(
-                "{} ({})\n{}{}",
-                show(&cmd),
-                out.status,
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ),
-        ),
-        Err(e) => (false, format!("cannot run `{}`: {e}", show(&cmd))),
-    };
-    let _ = std::fs::remove_dir_all(&dir);
-    Outcome {
-        file,
-        rep,
-        ok,
-        secs: start.elapsed().as_secs_f64(),
-        log,
-    }
+    cmd
 }
 
 /// Tells run `cmd` that it runs under load ([`UNDER_LOAD`]) and, unless the environment sets it

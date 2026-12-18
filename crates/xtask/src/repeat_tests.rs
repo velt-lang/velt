@@ -224,15 +224,36 @@ fn every_run_is_told_it_runs_under_load_and_the_generator_host_gets_the_runs_lim
             .find(|(k, _)| *k == name)
             .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
     };
-    let mut cmd = Command::new("t");
-    under_load(&mut cmd, false);
-    assert_eq!(env(&cmd, UNDER_LOAD).as_deref(), Some("1"));
-    // 30 s was too little for the `units_*` tests' generator runs under load (#5176).
-    let limit = RUN_TIMEOUT_SECS.to_string();
-    assert_eq!(env(&cmd, GENERATOR_TIMEOUT), Some(limit));
-    // A limit the environment sets is the one the runs inherit.
+    // The commands `run_one` runs, for each kind of file.
+    let (root, dir) = (Path::new("r"), Path::new("w/run-0-0"));
+    let kinds = [
+        Kind::Harness {
+            exe: PathBuf::from("t"),
+            dir: PathBuf::from("p"),
+        },
+        Kind::Golden {
+            test: PathBuf::from("golden"),
+        },
+        Kind::Rust(repeat_rust::Built {
+            exe: PathBuf::from("units_goldens"),
+            dir: PathBuf::from("crates/veltc"),
+        }),
+    ];
+    // 30 s was too little for the `units_*` tests' generator runs under load (#5176); a limit
+    // the environment sets is the one the runs inherit.
+    let inherited = std::env::var_os(GENERATOR_TIMEOUT).is_some();
+    let limit = (!inherited).then(|| RUN_TIMEOUT_SECS.to_string());
+    for kind in kinds {
+        let target = Target {
+            file: "crates/veltc/tests/units_goldens.rs".into(),
+            kind,
+        };
+        let cmd = run_command(root, &target, dir);
+        assert_eq!(env(&cmd, UNDER_LOAD).as_deref(), Some("1"));
+        assert_eq!(env(&cmd, GENERATOR_TIMEOUT), limit);
+    }
+    // A limit the environment sets is not replaced.
     let mut cmd = Command::new("t");
     under_load(&mut cmd, true);
-    assert_eq!(env(&cmd, UNDER_LOAD).as_deref(), Some("1"));
     assert_eq!(env(&cmd, GENERATOR_TIMEOUT), None);
 }
