@@ -19,6 +19,14 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export VELT_LINKER=bundled
+# http_hello is a file of the examples package, which serves with packages/http-server: a build of
+# it writes the package's target/velt. release.yml mounts the repository read-only, so it builds
+# from a copy of the package and of the one it depends on.
+mkdir -p "$work/src/examples" "$work/src/packages"
+cp "$repo/examples/package.velt" "$repo/examples/velt.lock.json" "$repo/examples/http_hello.velt" "$work/src/examples/"
+cp -R "$repo/packages/http-server" "$work/src/packages/"
+chmod -R u+w "$work/src" # a copy of read-only files is read-only, and the trap must remove it
+http_hello="$work/src/examples/http_hello.velt"
 
 step() { printf '\n== %s\n' "$*"; }
 
@@ -42,7 +50,7 @@ run_both() { # <label> [velt build flags...]
     "$velt" build "$@" "$repo/tests/golden/m1/hello.velt" -o "$work/hello"
     out=$("$work/hello")
     [ "$out" = "Hello, Velt!" ] || { echo "$label hello printed '$out'" >&2; exit 1; }
-    "$velt" build "$@" "$repo/examples/http_hello.velt" -o "$work/http"
+    "$velt" build "$@" "$http_hello" -o "$work/http"
     VELT_HELLO_SECONDS=3 "$work/http" >/dev/null &
     pid=$!
     body=$(get || true)

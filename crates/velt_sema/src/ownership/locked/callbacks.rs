@@ -19,6 +19,10 @@ pub(super) struct Found {
     /// The literals written as the argument of a `Mutex`'s `with` (not an `RwLock`'s
     /// `read` or `write`): only those take variables along into the lock (`super::moves`).
     pub(super) mutex_literals: FxHashSet<DefId>,
+    /// The literals written as the argument of an `RwLock`'s `write`: they take along the
+    /// resources they store into the value, as a `Mutex`'s do (`super::resources`), and nothing
+    /// else.
+    pub(super) write_literals: FxHashSet<DefId>,
     /// Named functions `with` calls, and where they are passed.
     pub(super) named: Vec<(DefId, velt_common::Span)>,
     /// Opaque callbacks: the function passing them, and the argument expressions.
@@ -43,8 +47,12 @@ pub(super) fn find(cx: &mut Ctx, res: &mut Resolver) -> Found {
         });
         for (args, params, read) in calls {
             if let [m, cb] = args.as_slice() {
-                if let (E::Closure(c), false) = (&cb.kind, cx.is_rwlock(m.ty)) {
-                    found.mutex_literals.insert(*c);
+                if let E::Closure(c) = &cb.kind {
+                    match (cx.is_rwlock(m.ty), read) {
+                        (false, _) => found.mutex_literals.insert(*c),
+                        (true, false) => found.write_literals.insert(*c),
+                        (true, true) => false,
+                    };
                 }
                 let before = found.callbacks.len();
                 resolve(cx, res, d, cb, &params, true, &mut found);

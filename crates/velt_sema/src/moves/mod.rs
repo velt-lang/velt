@@ -710,9 +710,8 @@ impl Moves<'_> {
 
 /// Does block `b` create an escaping closure?
 fn creates_escaping(b: &crate::hir::Block, escaping: &FxHashSet<DefId>) -> bool {
-    let mut b = b.clone();
     let mut found = false;
-    crate::visit::exprs_mut(&mut b, &mut |e: &mut crate::hir::Expr| {
+    crate::visit_ref::exprs(b, &mut |e: &crate::hir::Expr| {
         if let crate::hir::ExprKind::Closure(c) = e.kind {
             found |= escaping.contains(&c);
         }

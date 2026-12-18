@@ -1,0 +1,5 @@
+union_array_members_errors.velt:6:6: error: property 'push' does not exist on type 'readonly (string | f64)[]' (TypeScript's TS2339)
+union_array_members_errors.velt:10:16: error: `includes` on a union of arrays takes a value of every member's element type
+union_array_members_errors.velt:11:17: error: `indexOf` on a union of arrays takes a value of every member's element type
+union_array_members_errors.velt:11:33: error: `lastIndexOf` on a union of arrays takes a value of every member's element type
+union_array_members_errors.velt:11:55: error: `indexOf` on a union of arrays takes a value of every member's element type

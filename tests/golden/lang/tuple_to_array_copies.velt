@@ -1,0 +1,176 @@
+// check: no leaks
+// A tuple with no view as a read-only array (errors/tuple_to_array_views.velt), copied as the
+// error says (#4885): number and boolean literals on either side, also next to `null` and in a
+// tuple inside, and classes, interfaces and string literals where one member of the union also
+// takes another's values. Each element keeps its own member. The output is Node's.
+class Shape {
+  name = "shape";
+}
+
+class Circle extends Shape {
+  r = 2;
+}
+
+class Ring extends Circle {
+  inner = 1;
+}
+
+interface Named {
+  title(): string;
+}
+
+class Dog implements Named {
+  age = 3;
+  title(): string {
+    return "rex";
+  }
+}
+
+class Tagged extends Circle implements Named {
+  title(): string {
+    return "tag";
+  }
+}
+
+type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+
+interface Loud {
+  cry(): string;
+}
+
+class Cat implements Loud, Named {
+  cry(): string {
+    return "mew";
+  }
+  title(): string {
+    return "cat";
+  }
+}
+
+class Box<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+}
+
+class Crate extends Box<number> {
+  tag = "crate";
+}
+
+function all<T>(xs: readonly T[]): T[] {
+  const out: T[] = [];
+  for (const x of xs) {
+    out.push(x);
+  }
+  return out;
+}
+
+const size: [number, 2 | string] = [1, 2];
+const sizes: readonly (number | string)[] = [...size];
+console.log(sizes.join(), typeof sizes[1]);
+const only: [2, string] = [2, "px"];
+const onlies: readonly (number | string)[] = [...only];
+console.log(onlies.join(), all([...only]).join());
+const gap: [1 | 2 | null, string] = [2, "em"];
+const gaps: readonly (number | string | null)[] = [...gap];
+console.log(gaps.join(), all([...gap]).join());
+
+const flag: [true, string] = [true, "on"];
+const flags: readonly (true | string)[] = [...flag];
+console.log(flags.join(), all([...flag]).join());
+const both: [true, false] = [true, false];
+const boths: readonly (true | false)[] = [...both];
+console.log(boths.join(), boths[0] === true);
+const perhaps: [true | null, number] = [true, 4];
+const perhapses: readonly (true | number | null)[] = [...perhaps];
+console.log(perhapses.join());
+
+const word: ["a" | "b", string | null] = ["a", "c"];
+const words: readonly ("a" | "b" | string | null)[] = [...word];
+console.log(words[0] as ("a" | "b"), words[1]);
+
+const pair: [Shape, Circle] = [new Shape(), new Circle()];
+const shapes: readonly (Shape | Circle)[] = [...pair];
+console.log(shapes[0] instanceof Circle, (shapes[1] as Circle).r, shapes[1] === pair[1]);
+const three: [Ring, Shape, Circle] = [new Ring(), new Shape(), new Circle()];
+const rings: readonly (Shape | Circle | Ring)[] = [...three];
+console.log((rings[0] as Ring).inner, rings[1].name, (rings[2] as Circle).r);
+const named: [Named, Dog] = [new Tagged(), new Dog()];
+const names: readonly (Named | Dog)[] = [...named];
+console.log((names[0] as Named).title(), (names[1] as Dog).age);
+const tagged: [Named, Shape] = [new Tagged(), new Shape()];
+const tags: readonly (Named | Shape)[] = [...tagged];
+console.log((tags[0] as Named).title(), tags[0] instanceof Circle, (tags[1] as Shape).name);
+const pets: [Named, string] = [new Dog(), "none"];
+const pet: readonly (Named | Dog | string)[] = [...pets];
+console.log((pet[0] as Named).title(), pet[0] instanceof Dog, pet[1]);
+const held: [Shape, string] = [new Circle(), "none"];
+const helds: readonly (Shape | Circle | string)[] = [...held];
+console.log((helds[0] as Shape).name, helds[0] instanceof Circle, helds[1]);
+const some: [Circle | null, Shape | string] = [new Circle(), "none"];
+const somes: readonly (Circle | Shape | string | null)[] = [...some];
+console.log((somes[0] as Circle).r, somes[1]);
+
+const loud: [Loud, Json] = [new Cat(), { k: ["j"] }];
+const louds: readonly (Loud | Json)[] = [...loud];
+console.log((louds[0] as Loud).cry(), louds[0] === loud[0], JSON.stringify(louds[1] as Json));
+const counts: [Record<string, number>, Loud | null] = [{ a: 1 }, new Cat()];
+const counted: readonly (Record<string, number> | Loud | null)[] = [...counts];
+console.log((counted[0] as Record<string, number>).a, (counted[1] as Loud).cry());
+const cat: [Cat, Json] = [new Cat(), "j"];
+const cats: readonly (Loud | Json)[] = [...cat];
+console.log((cats[0] as Loud).cry(), cats[1]);
+const two: [Loud, Named] = [new Cat(), new Cat()];
+const twos: readonly (Loud | Named)[] = [...two];
+console.log((twos[0] as Loud).cry(), (twos[1] as Named).title(), twos.indexOf(two[1]));
+const lists: [Iterable<number>, string[]] = [[7, 8], ["s"]];
+const listed: readonly (Iterable<number> | string[])[] = [...lists];
+console.log([...(listed[0] as Iterable<number>)].join(), (listed[1] as string[])[0]);
+
+const crates: [Crate, string] = [new Crate(1), "s"];
+const crated: readonly (Box<number> | string)[] = [...crates];
+console.log((crated[0] as Box<number>).value, crated[0] === crates[0], crated[1]);
+const boxes: [Crate, Crate] = [new Crate(1), new Crate(2)];
+const boxed: readonly Box<number>[] = [...boxes];
+console.log(boxed[1].value, boxed[1] === boxes[1], boxed[0] instanceof Crate);
+
+const inside: [[number, 2 | string], [string, number]] = [
+  [1, 2],
+  ["s", 3],
+];
+const insides: readonly (readonly (number | string)[])[] = [[...inside[0]], [...inside[1]]];
+console.log(insides[0].join(), insides[1].join());
+
+// With one member that takes each element, the array is a view of the tuple.
+const view: readonly Shape[] = pair;
+const mixed: [Ring, string] = [new Ring(), "x"];
+const other: readonly (Shape | string)[] = mixed;
+pair[0] = new Ring();
+mixed[1] = "y";
+console.log(view[0] instanceof Ring, view[1] === pair[1], other[0] === mixed[0], other[1]);
+// An interface next to a class that is none, an object type, a function and an array, and a
+// class, an object and functions next to a record: one member takes each.
+type Make = () => string;
+const beside: [Loud, Shape, { n: number }, Make, number[]] = [
+  new Cat(),
+  new Ring(),
+  { n: 1 },
+  () => "f",
+  [5],
+];
+const besides: readonly (Loud | Shape | { n: number } | Make | number[])[] = beside;
+console.log((besides[0] as Loud).cry(), (besides[1] as Shape).name, (besides[2] as { n: number }).n);
+console.log((besides[3] as Make)(), (besides[4] as number[])[0], besides.indexOf(beside[0]));
+const filled: [Box<number>, Crate, string] = [new Crate(3), new Crate(4), "b"];
+const fills: readonly (Box<number> | string)[] = [filled[0], filled[2]];
+console.log((fills[0] as Box<number>).value, fills[1]);
+const keyed: [Shape, Make, Json] = [new Circle(), () => "g", { k: 1 }];
+const keys: readonly (Shape | Make | Json)[] = keyed;
+console.log((keys[0] as Shape).name, (keys[1] as Make)(), JSON.stringify(keys[2] as Json));
+// A string literal as `string`, next to a record, which takes no string.
+const label: ["a" | "b", Record<string, number>] = ["a", { n: 1 }];
+const labels: readonly (string | Record<string, number>)[] = label;
+label[0] = "b";
+console.log((labels[0] as string) + "!", (labels[1] as Record<string, number>).n);
+console.log(labels.indexOf("b"), labels.indexOf(label[1]), labels[1] === label[1]);
