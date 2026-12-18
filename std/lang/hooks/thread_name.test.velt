@@ -6,6 +6,7 @@ import { describe, expect, it } from "velt/test";
 import { Ptr, export as cExport } from "velt/ffi";
 import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lang/intrinsics";
 import * as fs from "velt/fs";
+import { IoError } from "velt/io/error";
 import { platform } from "velt/os";
 import { processEnv } from "velt/lang/hooks/process";
 import { workerCount } from "velt/task";
@@ -94,10 +95,15 @@ describe("thread names", () => {
     if (platform() != "linux" || workerCount() < 2 || processEnv("VELT_RESCUE") === "0") {
       return;
     }
+    // A thread that ended after the listing has no `comm` any more: it is left out.
+    expect(commOf("999999999")).toBe(null);
     let monitors = 0;
     let workers = 0;
     for (const tid of fs.readDirSync("/proc/self/task")) {
-      const comm = fs.readFileSync(`/proc/self/task/${tid}/comm`).trim();
+      const comm = commOf(tid);
+      if (comm === null) {
+        continue;
+      }
       if (comm === "velt-monitor") {
         monitors++;
       } else if (comm.startsWith("velt-worker-")) {
@@ -109,6 +115,21 @@ describe("thread names", () => {
     expect(workers >= workerCount() - 1).toBe(true);
   });
 });
+
+/**
+ * The name of the thread `tid` of this process (`/proc/self/task/<tid>/comm`), or null when it
+ * exited after the directory was listed (ENOENT: a spare or blocking thread that ended).
+ */
+function commOf(tid: string): string | null {
+  try {
+    return fs.readFileSync(`/proc/self/task/${tid}/comm`).trim();
+  } catch (e) {
+    if (e instanceof IoError && e.code == "ENOENT") {
+      return null;
+    }
+    throw e;
+  }
+}
 
 /** A thread that names itself `velt-worker-12`: 1 at `out` when it reads that name back, else 2. */
 @cExport("std_test_thread_name_numbered")
