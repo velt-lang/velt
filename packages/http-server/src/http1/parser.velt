@@ -80,6 +80,10 @@ export class Parser {
     if (n != null && n > 0) {
       this.end += n as i64;
       this.filled = this.end == limit;
+    } else if (this.end == 0 && !this.held && (this.buf.length as i64) > SHRINK_ABOVE + SLACK) {
+      // Nothing came and nothing is left: the connection waits idle, and after an upload that
+      // grew the buffer, it waits with a small one.
+      this.buf = Buffer.alloc((INITIAL + SLACK) as usize);
     }
     return n;
   }
