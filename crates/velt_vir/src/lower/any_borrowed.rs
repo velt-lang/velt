@@ -65,7 +65,7 @@ impl FnLower<'_, '_> {
         let held = Operand::Copy(proj(&dp, Proj::Deref(vt)));
         if !self.cx.shared_dyn_box(ty) {
             let v = self.copy_to_temp(held, vt);
-            self.free(data, vt);
+            self.dyn_box_free(data, ty);
             return Operand::Copy(Place::local(v));
         }
         let out = Place::local(self.temp(vt));

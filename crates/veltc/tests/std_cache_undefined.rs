@@ -1,4 +1,4 @@
-//! `undefined` as an `any` is one immortal box (velt_vir `Cx::undefined_box`, #4285), which
+//! `undefined` as an `any` is one immortal box (velt_vir `Cx::nothing_box`, #4285), which
 //! the drop glue of its table never frees. Std code served from the std cache makes `undefined`
 //! too (the `any` array methods: `pop`, `shift`, `find`, `at`, the `sort` comparator), and must
 //! point it at the program's box, not at a copy in its own object, which the program's drop glue

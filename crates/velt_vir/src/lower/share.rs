@@ -161,6 +161,8 @@ impl FnLower<'_, '_> {
             // It never changes in place: its box is shared (any_borrowed.rs).
             self.retain(d.clone());
             d
+        } else if self.cx.nothing_box_ty(ty) {
+            self.nothing_box_or(d, |lw, d| lw.call_glue(Glue::DynClone, ty, vec![d]))
         } else if matches!(
             self.cx.share_kind(ty),
             ShareKind::Closure | ShareKind::Value

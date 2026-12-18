@@ -1,0 +1,92 @@
+// `null` and `undefined` as `any` / `unknown` share one box: comparisons, copies, containers,
+// writes over them and moves out of them keep both what they are, and nothing is freed twice.
+
+interface Held {
+  id: number;
+  value: any;
+  other?: unknown;
+}
+
+function kinds(v: unknown): string {
+  return [v === null, v === undefined, v == null, v == undefined, null === v, undefined == v]
+    .map((b) => (b ? "1" : "0"))
+    .join("");
+}
+
+function notKinds(v: any): string {
+  return [v !== null, v !== undefined, v != null, undefined !== v].map((b) => (b ? "1" : "0")).join("");
+}
+
+function nothing(): void {}
+
+function pass(v: any): any {
+  return v;
+}
+
+function same<T>(a: T, b: T): boolean {
+  return a === b;
+}
+
+function orElse(v: boolean | undefined): any {
+  return v;
+}
+
+let calls = 0;
+function counted(v: any): any {
+  calls++;
+  return v;
+}
+
+function main() {
+  const values: unknown[] = [null, undefined, 0, "", false, NaN, "null", {}, [], nothing];
+  for (const v of values) {
+    console.log(typeof v, kinds(v), notKinds(v));
+  }
+
+  // An operand is evaluated once, on either side.
+  console.log(counted(null) === null, undefined === counted(1), calls);
+  console.log((null as any) === (undefined as any), (null as any) == (undefined as any));
+
+  // Through generic code, sets and maps: two nothings that are not each other.
+  console.log(same<any>(null, null), same<any>(undefined, undefined), same<any>(null, undefined));
+  const set = new Set<any>([null, undefined, null, undefined]);
+  const map = new Map<any, string>([[null, "n"], [undefined, "u"]]);
+  console.log(set.size, map.get(null), map.get(undefined), map.get(0) === undefined);
+  console.log([undefined, null].indexOf(null), Object.is(pass(null), pass(undefined)));
+
+  // Copied, kept and overwritten many times.
+  const list: any[] = [];
+  for (let i = 0; i < 1000; i++) {
+    const v: any = i % 3 === 0 ? null : i % 3 === 1 ? undefined : i;
+    list.push(pass(v), v);
+  }
+  const copy = [...list];
+  let nulls = 0;
+  let undefs = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (copy[i] === null) nulls++;
+    if (copy[i] === undefined) undefs++;
+    list[i] = copy[i] == null ? i : null;
+  }
+  console.log(nulls, undefs, list.filter((v) => v === null).length);
+
+  const held: Held = { id: 1, value: null };
+  console.log(held.value === null, held.other === undefined, JSON.stringify(held));
+  held.value = undefined;
+  held.other = null;
+  const clone = { ...held };
+  console.log(clone.value === undefined, clone.other === null, JSON.stringify(clone));
+
+  // Moved out of the `any` again.
+  const n = pass(null) as string | null;
+  const u = pass(undefined) as string | undefined;
+  const b = orElse(undefined) as boolean | undefined;
+  console.log(n, u, b, orElse(true), orElse(false) === false);
+
+  const record: Record<string, any> = { a: null, b: undefined };
+  const spread: Record<string, any> = { ...record, c: record.a, d: record.missing };
+  for (const key in spread) {
+    console.log(key, spread[key] === null, spread[key] === undefined);
+  }
+  console.log(`${record.a} ${record.b}`, [null, undefined, pass(null)].length);
+}

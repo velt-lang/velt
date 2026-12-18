@@ -1,0 +1,24 @@
+object 101111 0101
+undefined 011101 1000
+number 000000 1111
+string 000000 1111
+boolean 000000 1111
+number 000000 1111
+string 000000 1111
+object 000000 1111
+object 000000 1111
+function 000000 1111
+true false 2
+false true
+true true false
+2 n u true
+1 false
+668 666 666
+true true {"id":1,"value":null}
+true true {"id":1,"other":null}
+null undefined undefined true true
+a true false
+b false true
+c true false
+d false true
+null undefined 3
