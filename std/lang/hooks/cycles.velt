@@ -1,0 +1,308 @@
+// velt/lang/hooks (internal): the cycle collector (#3119; docs/internals/design/cycles.md "The
+// collector"): synchronous trial deletion (Bacon and Rajan 2001, the scheme of Nim's ORC) over
+// the possible roots of the cycle-capable types, per task, on the task's own thread.
+//
+// The release sequence of a cycle-capable type (rt_abi.md "Count word") is
+//
+//   c = *rc
+//   if c as i64 > BUFFERED + 1 { *rc = c - 1 }                                    // shared, buffered
+//   else if c == 1             { drop the fields; free }                          // unique
+//   else                       { if cycleRelease(obj, desc) { drop the fields; free } }
+//
+// so this file runs only for a release that leaves an unbuffered object shared (it becomes a
+// possible root: `RC_BUFFERED`, recorded in the running task's root set), and for the last
+// release of a buffered object (dropped now, its block left in the root set and freed by the next
+// collection, as the set has no way to find and remove one entry).
+//
+// A collection (`collect`) traces the graph the live roots reach through the types' trace glue
+// (cycles_graph.velt), finds the objects referenced from outside it (a count above the
+// references from inside) and everything they reach, and frees the rest, cyclic garbage, in
+// three passes so that no dispose sees a member of its cycle half freed: each is pinned (count
+// + 1, marked `RC_BUFFERED` so the releases among them stay inline decrements), each one's
+// `[Symbol.dispose]()` runs, then each one's fields are dropped and its block freed. A dispose
+// that stores a member somewhere outside the garbage (resurrection) stops the program, naming
+// nothing it cannot know: cycles.md "Compatibility".
+//
+// Only blocks with plain counts that no other task can reach are ever traversed: trace glue never
+// reports shared and atomically counted values, frozen blocks and immortal ones are left out
+// (cycles_graph.velt `outside`), a buffered block never moves to another task (its count word is
+// never 1, so a transfer copies it), and the root set is the task's (`#cycles-owner`). Every
+// mistake this can make leaves garbage allocated; none frees a live block.
+
+import { addressCallWord, fnAddress, noInline, noteStdUse } from "velt/lang/intrinsics";
+import {
+  RC_BUFFERED,
+  RC_COUNT,
+  RC_FROZEN,
+  RC_IMMORTAL,
+  RC_WEAK,
+  free,
+  ld,
+  ld64,
+  st,
+  st64,
+  vat,
+  vlen,
+  vpush,
+  vset,
+} from "./weak_mem";
+import { D_DISPOSE, D_DROP, D_FREE } from "./cycles_table";
+import * as gr from "./cycles_graph";
+import * as rt from "./cycles_roots";
+import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "#cycles-owner";
+
+export { cycleTableSet } from "./cycles_table";
+
+/** Collections run and objects they freed, on every thread (`VELT_RC_STATS`, tests). */
+const COLLECTIONS = new Atomic<u64>(0);
+const FREED = new Atomic<u64>(0);
+
+/** Collections run so far. */
+export function cycleCollections(): u64 {
+  return COLLECTIONS.load();
+}
+
+/** Objects collections freed so far. */
+export function cycleFreed(): u64 {
+  return FREED.load();
+}
+
+/**
+ * The cold path of the release sequence of a cycle-capable object `obj` (descriptor `desc`),
+ * given the caller's reference: true when it was the last one and the object is not buffered
+ * (the caller drops its fields and frees it); false when this released it.
+ */
+@noInline
+export function cycleRelease(obj: usize, desc: usize): bool {
+  noteStdUse("cycles");
+  const w = ld64(obj - 8);
+  const c = w & RC_COUNT;
+  if (c >= RC_IMMORTAL) {
+    // Static data: never written (it may be read-only).
+    return false;
+  }
+  if ((w & RC_WEAK) !== 0) {
+    panic("ICE: a weakly held object reached the cycle collector's release");
+  }
+  if ((w & RC_FROZEN) !== 0) {
+    // Frozen: other tasks may read it, so it is never recorded nor written by a collection
+    // (cycles.md "Where it runs"); a cycle through it stays (a known limit).
+    if (c === 1) {
+      return true;
+    }
+    st64(obj - 8, w - 1);
+    return false;
+  }
+  if ((w & RC_BUFFERED) === 0) {
+    if (c === 1) {
+      return true;
+    }
+    st64(obj - 8, (w - 1) | RC_BUFFERED);
+    const rs = ownSet();
+    if (rt.record(rs, obj, desc)) {
+      collect(rs);
+    }
+    return false;
+  }
+  if (c > 1) {
+    st64(obj - 8, w - 1);
+    return false;
+  }
+  // The last reference of a possible root: its dispose and fields go now, as at any last
+  // reference; its block stays in the root set, with no count, until the next collection. No
+  // collection starts while they go (a release among them may record the threshold's root): it
+  // would take the object as a live root and trace fields half released. One that is due runs
+  // after.
+  const rs = ownSet();
+  const busy = ld(rs + rt.RS_BUSY);
+  st(rs + rt.RS_BUSY, 1);
+  dropNow(obj, desc);
+  st(rs + rt.RS_BUSY, busy);
+  st64(obj - 8, ld64(obj - 8) & ~RC_COUNT);
+  if (busy === 0 && rt.rootCount(rs) >= ld(rs + rt.RS_THRESHOLD)) {
+    collect(rs);
+  }
+  return false;
+}
+
+/** Runs `obj`'s dispose, if it has one, and drops its fields. */
+function dropNow(obj: usize, desc: usize): void {
+  const dispose = ld(desc + D_DISPOSE);
+  // SAFETY: the descriptor's glue, each taking the object as a word.
+  unsafe {
+    if (dispose !== 0) {
+      addressCallWord(dispose, obj as u64);
+    }
+    addressCallWord(ld(desc + D_DROP), obj as u64);
+  }
+}
+
+/** Collects the running task's root set (and this thread's outside every task), if any. */
+export function cycleCollect(): void {
+  const rs = ownerSet();
+  if (rs !== 0) {
+    collect(rs);
+  }
+}
+
+/**
+ * A poll of task `k`, whose root is done, ends (sched_run.velt `ended`, `k` still the running
+ * task): its root set is collected until no root is left, and given back. One null test for a
+ * task that never recorded a possible root. A later poll of `k` (its promises' microtasks) that
+ * records roots makes a new set, collected at that poll's end in turn.
+ */
+export function cyclesTaskEnd(k: usize): void {
+  const rs = taskSet(k);
+  if (rs === 0) {
+    return;
+  }
+  // What a collection's own releases record goes to the same set: collected in turn.
+  while (rt.rootCount(rs) !== 0) {
+    collect(rs);
+  }
+  rt.dropSet(takeTaskSet(k));
+}
+
+/** `cyclesTaskEnd`, as the executor calls it: through `T_CYCLES_END`, with the task as a word. */
+function endOfTask(k: u64): void {
+  cyclesTaskEnd(k as usize);
+}
+
+/**
+ * The running owner's root set, made when it has none. A task's new set comes with the end of
+ * the task that collects it (`T_CYCLES_END`): the executor tests `T_CYCLES` at a task's end and
+ * calls it, never linking the collector.
+ */
+function ownSet(): usize {
+  const rs = ownerSet();
+  if (rs !== 0) {
+    return rs;
+  }
+  setTaskEnd(fnAddress(endOfTask));
+  return rt.ownSet();
+}
+
+/** A collection of root set `rs` (none starts while one of it runs). */
+export function collect(rs: usize): void {
+  if (ld(rs + rt.RS_BUSY) !== 0) {
+    return;
+  }
+  st(rs + rt.RS_BUSY, 1);
+  const roots = rt.takeRoots(rs);
+  const n = vlen(roots) / 2;
+  const g = gr.graph();
+  // 1. Dead entries are freed; the others are the graph's roots.
+  for (let i: usize = 0; i < n; i++) {
+    const o = rt.rootAt(roots, i);
+    const d = rt.descAt(roots, i);
+    const w = ld64(o - 8);
+    if ((w & RC_COUNT) === 0) {
+      freeBlock(o, d);
+      // Gone: step 4 must not read its count word.
+      vset(roots, i * 2, 0);
+    } else if ((w & RC_FROZEN) !== 0) {
+      // Frozen since it was recorded: other tasks may read it, so it is no root, and step 4
+      // leaves its word alone. Its last release still frees it (`cycleRelease`).
+      vset(roots, i * 2, 0);
+    } else {
+      gr.add(g, o, d);
+    }
+  }
+  // The graph's first `k` objects are this collection's roots.
+  const k = gr.len(g);
+  // 2. The graph they reach, with the references among its objects.
+  gr.build(g);
+  // 3. Objects referenced from outside it are live, and so is everything they reach. So is an
+  // object another root set holds (buffered, and none of these roots: a thread's set outside
+  // every task, against a task's): that set still points to it.
+  const total = gr.len(g);
+  let live: usize = 0;
+  for (let i: usize = 0; i < total; i++) {
+    const o = gr.obj(g, i);
+    const w = ld64(o - 8);
+    const elsewhere = i >= k && (w & RC_BUFFERED) !== 0;
+    if ((w & RC_COUNT) > (gr.internal(g, i) as u64) || (w & RC_WEAK) !== 0 || elsewhere) {
+      live = vpush(live, i);
+    }
+  }
+  gr.reachFromVec(g, live, gr.LIVE);
+  // 4. No root stays buffered: a later release of one records it again.
+  for (let i: usize = 0; i < n; i++) {
+    const o = rt.rootAt(roots, i);
+    if (o !== 0) {
+      st64(o - 8, ld64(o - 8) & ~RC_BUFFERED);
+    }
+  }
+  // 5. The rest is cyclic garbage.
+  let dead: usize = 0;
+  for (let i: usize = 0; i < total; i++) {
+    if (!gr.marked(g, i, gr.LIVE)) {
+      dead = vpush(dead, i);
+    }
+  }
+  freeGarbage(g, dead);
+  COLLECTIONS.add(1);
+  FREED.add(vlen(dead) as u64);
+  rt.adapt(rs, total, vlen(dead));
+  freeVec(roots);
+  freeVec(live);
+  freeVec(dead);
+  st(rs + rt.RS_BUSY, 0);
+}
+
+/** Frees the garbage objects `dead` (graph indices) in three passes. */
+function freeGarbage(g: usize, dead: usize): void {
+  const n = vlen(dead);
+  // Pinned, and marked so that the releases among them stay inline decrements.
+  for (let j: usize = 0; j < n; j++) {
+    const o = gr.obj(g, vat(dead, j));
+    st64(o - 8, (ld64(o - 8) + 1) | RC_BUFFERED);
+  }
+  for (let j: usize = 0; j < n; j++) {
+    const i = vat(dead, j);
+    const dispose = ld(gr.desc(g, i) + D_DISPOSE);
+    if (dispose !== 0) {
+      // SAFETY: the object's dispose glue, which takes it as a word; every member is alive.
+      unsafe {
+        addressCallWord(dispose, gr.obj(g, i) as u64);
+      }
+    }
+  }
+  for (let j: usize = 0; j < n; j++) {
+    const i = vat(dead, j);
+    // Resurrection is a count above the pin: a dispose that dropped a reference into this
+    // garbage (`this.parent = null`) leaves one below it, which the pin keeps above 0.
+    if ((ld64(gr.obj(g, i) - 8) & RC_COUNT) > (gr.internal(g, i) as u64) + 1) {
+      panic(
+        "a [Symbol.dispose]() of cyclic garbage stored an object of that garbage where the " +
+          "program still reaches it",
+      );
+    }
+  }
+  for (let j: usize = 0; j < n; j++) {
+    const i = vat(dead, j);
+    // SAFETY: the object's field drop glue; the members it releases are pinned.
+    unsafe {
+      addressCallWord(ld(gr.desc(g, i) + D_DROP), gr.obj(g, i) as u64);
+    }
+  }
+  for (let j: usize = 0; j < n; j++) {
+    const i = vat(dead, j);
+    freeBlock(gr.obj(g, i), gr.desc(g, i));
+  }
+}
+
+/** Frees the block of `o`, whose fields are gone. */
+function freeBlock(o: usize, d: usize): void {
+  // SAFETY: the object's free glue, which gives its block back without touching its fields.
+  unsafe {
+    addressCallWord(ld(d + D_FREE), o as u64);
+  }
+}
+
+/** Gives back a vector of the collector's (0: none). */
+function freeVec(v: usize): void {
+  if (v !== 0) {
+    free(v);
+  }
+}

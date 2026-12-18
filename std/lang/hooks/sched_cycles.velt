@@ -1,0 +1,27 @@
+// velt/lang/hooks (internal): the cycle collector at the end of a task's last poll, as the
+// executor in Velt calls it (sched_run.velt `ended`). The executor reads no fact of the collector
+// and never links it: its object is prebuilt for every program. It tests the task's root set
+// (`T_CYCLES`, made by the task's first possible root) and calls the collector's end of a task
+// through the word the collector set with it (`T_CYCLES_END`; cycles.velt `endOfTask`).
+
+import { addressCallWord, inline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+
+/**
+ * The end of task `k`'s poll, after its microtasks, while it is still the running task: a root
+ * set is collected when its root is done, before its join completes, so what awaits it finds its
+ * garbage gone. One load and test for a task that never recorded a possible root.
+ */
+@inline("always")
+export function taskEnded(k: usize): void {
+  if (m.ld(k + t.T_CYCLES) !== 0 && t.has(k, t.ROOT_DONE)) {
+    const collector = m.ld(k + t.T_CYCLES_END);
+    if (collector !== 0) {
+      // SAFETY: a function of one 64-bit word.
+      unsafe {
+        addressCallWord(collector, k as u64);
+      }
+    }
+  }
+}

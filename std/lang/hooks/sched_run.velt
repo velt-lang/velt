@@ -5,6 +5,7 @@
 // task, and its join handle. The worker loop around it is sched_loop.velt.
 
 import { inline, noInline, statePoll, stdUsed } from "velt/lang/intrinsics";
+import * as cy from "./sched_cycles";
 import * as jd from "./sched_join_dead";
 import * as bd from "./sched_budget";
 import * as fi from "./sched_fire";
@@ -117,6 +118,7 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
   if (m.ld(k + t.T_MICRO) !== 0 || m.ld(k + t.T_UNHANDLED) !== 0) {
     drain(e, k);
   }
+  cy.taskEnded(k);
   if (mode !== 0 && mode !== t.M_LAZY) {
     // Before anything below shows another thread that the poll ended (#2971).
     wk.publishPolled(e);
