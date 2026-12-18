@@ -141,6 +141,7 @@ pub(super) fn lower_program_kept<'h>(
             .target
             .map_or_else(crate::c_abi::host_triple, str::to_string);
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
+        cx.unwinding.no_pads = opts.no_cleanup_pads;
         cx.jit = opts.jit;
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;
@@ -184,7 +185,7 @@ pub(super) fn lower_program_kept<'h>(
         }
         if profile {
             let kind = if facts_only { "facts only" } else { "whole" };
-            let (n, t) = (cx.versioned, view_unswitch_plain::take_terms());
+            let (n, t) = (cx.versioned, view_unswitch::plain::take_terms());
             eprintln!(
                 "velt-lower: pass {pass} {kind}: view loops versioned in {n} functions, {t} terms kept"
             );

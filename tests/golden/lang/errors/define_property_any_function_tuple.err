@@ -1,0 +1,1 @@
+define_property_any_function_tuple.velt:8:23: error: `Object.defineProperty` of an `any`, `unknown` or `object` value is not supported yet in a program that holds a `() => [f64, f64]` as one (#924): only plain data (primitives, arrays and objects of them) may be given it

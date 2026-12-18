@@ -1,0 +1,29 @@
+1,2 number
+2,px 2,px
+2,em 2,em
+true,on true,on
+true,false true
+true,4
+a c
+false 2 true
+1 shape 2
+tag 3
+tag true shape
+rex true none
+shape true none
+2 none
+mew true {"k":["j"]}
+1 mew
+mew j
+mew cat 1
+7,8 s
+1 true s
+2 true true
+1,2 s,3
+true true true y
+mew shape 1
+f 5 0
+3 b
+shape g {"k":1}
+b! 1
+0 1 true

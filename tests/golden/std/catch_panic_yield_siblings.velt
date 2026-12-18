@@ -1,5 +1,5 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // A caught panic drops the siblings of an inline `Promise.all` that wait at a yield when it comes
 // (#3706): their cancels drop their yields' records (`schedYieldDrop`), so every block is freed.
 // Flat and nested, with `catchPanic` called from a started promise and from `main`.

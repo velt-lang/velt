@@ -32,7 +32,10 @@
 //! - A golden whose first lines contain `// requires: symlinks` is skipped where this process
 //!   cannot create symbolic links (Windows without Developer Mode or administrator rights);
 //!   `// requires: unix` is skipped on Windows (POSIX C functions, `velt/fs`'s fd API), and
-//!   `// requires: windows` everywhere else (Windows-only functions).
+//!   `// requires: windows` everywhere else (Windows-only functions). `// requires: unwinding`
+//!   needs the cleanup pads of the frames a caught panic unwinds, which Cranelift doesn't give
+//!   on Windows yet (#2979): there it skips the debug build, and its release build goes through
+//!   LLVM (`pads_in_mode`, `backend_args`).
 //! - A golden whose first lines contain `// check: no leaks` must free every block it allocates
 //!   and every heap string buffer (`VELT_RC_STATS=1` with the debug runtime: of the report's
 //!   `blocks=A/F alloc=S free=T`, A + S equal to F + T; the pairs don't balance alone, since std
@@ -81,8 +84,9 @@
 //! and by Cranelift for the others (`release_backend`).
 //! The debug-mode run of each program uses the debug runtime's checking allocator
 //! (`VELT_DEBUG_ALLOC=1`, std/lang/hooks/heap_check.velt): a use after free, double free
-//! or buffer overflow aborts with `velt debug-alloc: ...`. Set `VELT_DEBUG_ALLOC=0` to turn it
-//! off, or `=1` to check the release-mode runs too.
+//! or buffer overflow aborts with `velt debug-alloc: ...`, and a run with that report fails
+//! whatever its exit code (`golden_checks::alloc_report`, #662). Set `VELT_DEBUG_ALLOC=0` to turn
+//! it off, or `=1` to check the release-mode runs too.
 //! Builds fill and link std's prebuilt hook objects, as an installed toolchain's do
 //! (`VELT_PREBUILT_HOOKS=fill`), but for one golden in 8, which compiles them in as a checkout's
 //! builds do; set `VELT_PREBUILT_HOOKS=0` to compile the modules in everywhere.
@@ -97,7 +101,9 @@ mod golden_checks;
 mod golden_sample;
 mod golden_skip;
 mod rc_stats;
-use golden_checks::{heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks};
+use golden_checks::{
+    alloc_report, heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks,
+};
 use golden_sample::{hook_objects, path_hash, release_backend};
 use golden_skip::Checked;
 mod known_failing;
@@ -442,6 +448,7 @@ fn check_runs(
         };
         let runs: Vec<(Option<&str>, Option<EnvVar>)> = modes()
             .into_iter()
+            .filter(|&m| pads_in_mode(f, m))
             .flat_map(|m| {
                 std::iter::once((m, with_only(None)))
                     .chain(also.clone().map(|kv| (m, with_only(Some(kv)))))
@@ -478,7 +485,7 @@ fn check_runs(
                     let mut cmd = crate::no_window::command(velt);
                     cmd.arg("run")
                         .args(mode)
-                        .args(release_backend(mode, rel))
+                        .args(backend_args(f, mode, rel))
                         .arg(f);
                     hook_objects(&mut cmd, rel);
                     cmd.envs(vars.iter().map(|(n, v)| (n, v)));
@@ -493,7 +500,7 @@ fn check_runs(
                     build
                         .arg("build")
                         .args(mode)
-                        .args(release_backend(mode, rel));
+                        .args(backend_args(f, mode, rel));
                     hook_objects(&mut build, rel);
                     // As `velt run` builds to run here: a debug build for this CPU. (`velt run`
                     // leaves out the variable descriptions for debuggers, which `velt build`
@@ -536,6 +543,9 @@ fn check_runs(
             }
             let failed_before = failures.len();
             let stdout = norm(&String::from_utf8_lossy(&o.stdout));
+            if let Some(e) = alloc_report(&String::from_utf8_lossy(&o.stderr)) {
+                failures.push(format!("{rel} [{}]: {e}", mode.unwrap_or("debug")));
+            }
             if let Some(allowed) = leak_check {
                 if let Some(leak) = leaked_blocks(&String::from_utf8_lossy(&o.stderr), allowed) {
                     failures.push(format!("{rel} [{}]: {leak}", mode.unwrap_or("debug")));
@@ -664,6 +674,26 @@ fn the_leak_check_balances_blocks_and_strings_together() {
     assert!(leaked_blocks("no report\n", 0).is_some());
 }
 
+/// A report of the checking allocator fails a run, wherever it is on stderr; a program's own
+/// output that merely mentions it does not.
+#[test]
+fn a_checking_allocator_report_fails_the_run() {
+    let freed = "out\nrc stats: retain=0 release=0 alloc=0 free=0 blocks=1/1\n\
+                 velt debug-alloc: write after free: a freed block was modified (block 0x10, size 40)\n";
+    assert_eq!(
+        alloc_report(freed).as_deref(),
+        Some(
+            "checking allocator: velt debug-alloc: write after free: a freed block was modified \
+             (block 0x10, size 40)"
+        )
+    );
+    assert!(alloc_report("velt debug-alloc: double free (block 0x10, size 24)\n").is_some());
+    assert_eq!(
+        alloc_report("said velt debug-alloc: \nrc stats: blocks=1/1\n"),
+        None
+    );
+}
+
 #[test]
 fn a_heap_budget_runs_on_a_fixed_worker_count() {
     let vars = |v: &[(&str, &str)]| -> EnvVar {
@@ -695,6 +725,30 @@ fn program_env(env: Option<&EnvVar>, budgeted: bool, debug: bool, counted: bool)
         vars.push(("VELT_RC_STATS".into(), "1".into()));
     }
     vars
+}
+
+/// Whether `file` is marked `// requires: unwinding`: it needs the cleanup pads of unwound frames,
+/// which Cranelift doesn't give on Windows yet (#2979); LLVM gives them everywhere.
+fn needs_pads(file: &Path) -> bool {
+    let src = std::fs::read_to_string(file).unwrap_or_default();
+    (src.lines().take(10))
+        .filter_map(|l| l.trim().strip_prefix("// requires:"))
+        .any(|names| names.split_whitespace().any(|n| n == "unwinding"))
+}
+
+/// Whether `mode` (`None`: debug) runs `file`: on Windows not the debug build of one that
+/// [`needs_pads`] (Cranelift).
+fn pads_in_mode(file: &Path, mode: Option<&str>) -> bool {
+    mode.is_some() || !cfg!(windows) || !needs_pads(file)
+}
+
+/// The backend flags of `file`'s build in `mode`: [`release_backend`]'s, except that on Windows a
+/// release build of one that [`needs_pads`] goes through LLVM.
+fn backend_args(file: &Path, mode: Option<&str>, rel: &str) -> &'static [&'static str] {
+    match mode.is_some() && cfg!(windows) && needs_pads(file) {
+        true => &[],
+        false => release_backend(mode, rel),
+    }
 }
 
 /// The build modes to check:`VELT_GOLDEN_MODES=debug` or `release` (the fast gate checks debug

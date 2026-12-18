@@ -157,8 +157,14 @@ pub(super) fn occurs_plain(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
 
 /// `Some(true)` when type parameter `k` is a member of union `t` (`T | string`, `T | null`)
 /// and occurs nowhere else in it, `Some(false)` when `t` doesn't mention `k`, `None` when it
-/// occurs some other way.
+/// occurs some other way. An array's element union counts as the union (`(T | "a")[]` given
+/// `["a"]`, whose elements the `"a"` member takes, #5053).
 pub(super) fn union_member_only(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> Option<bool> {
+    if let TyKind::Array(e) = *cx.ty.kind(t) {
+        if cx.union_members(e).is_some() {
+            return union_member_only(cx, e, k);
+        }
+    }
     let is_k = |cx: &crate::ctx::Ctx, m: TyId| matches!(cx.ty.kind(m), TyKind::Param(p) if *p == k);
     let core = cx.ty.opt_payload(t).unwrap_or(t);
     let members = match cx.union_members(core) {
@@ -246,4 +252,62 @@ fn param_uses_in(
         }
         _ => {}
     }
+}
+
+/// `Some(true)` when type parameter `k` occurs in `t` only inside a member of a union that has
+/// a member without it (`() => [Ref<A, R>, ...A] | false`, also `Box<T> | null`): a value of
+/// that other member fixes nothing, and TypeScript infers the constraint or `unknown`.
+/// `Some(false)` when `t` doesn't mention `k`, `None` when `k` occurs outside such a member.
+pub(super) fn nested_member_only(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> Option<bool> {
+    nested_in(cx, t, k, &mut FxHashSet::default())
+}
+
+/// [`nested_member_only`], `seen` cutting a type that holds itself (`type Tree = string |
+/// Tree[]`), whose other occurrences are looked at where it was first met.
+fn nested_in(
+    cx: &mut crate::ctx::Ctx,
+    t: TyId,
+    k: u32,
+    seen: &mut FxHashSet<TyId>,
+) -> Option<bool> {
+    if !seen.insert(t) {
+        return Some(false);
+    }
+    let members = match cx.union_def(t) {
+        Some(_) => cx.union_members(t),
+        None => None,
+    };
+    if let Some(members) = members {
+        let found: Vec<Option<bool>> = (members.into_iter())
+            .map(|m| nested_in(cx, m, k, seen))
+            .collect();
+        if found.contains(&Some(false)) && found.iter().any(|f| *f != Some(false)) {
+            return Some(true);
+        }
+        return combine(found);
+    }
+    match cx.ty.kind(t).clone() {
+        TyKind::Param(n) => (n != k).then_some(false),
+        // `X | null`: the nothing is a member without `k`.
+        TyKind::Option(x, _) => match nested_in(cx, x, k, seen) {
+            Some(false) => Some(false),
+            _ => Some(true),
+        },
+        kind => {
+            let found = (crate::types::children(&kind).into_iter())
+                .map(|x| nested_in(cx, x, k, seen))
+                .collect();
+            combine(found)
+        }
+    }
+}
+
+/// The parts' answers of [`nested_in`] together: `None` when one has `k` outside a member,
+/// else whether any has it inside one.
+fn combine(found: Vec<Option<bool>>) -> Option<bool> {
+    let mut inside = false;
+    for f in found {
+        inside |= f?;
+    }
+    Some(inside)
 }

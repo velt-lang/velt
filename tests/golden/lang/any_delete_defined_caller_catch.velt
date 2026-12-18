@@ -1,0 +1,17 @@
+// a refused delete through any in a program that defines properties (#2554): an ordinary throw,
+// which a caller's catch takes too
+const d: any = { x: 1 };
+Object.defineProperty(d, "k", { value: 1 });
+function del(o: any, k: string): void {
+  delete o[k];
+}
+try {
+  del([1] as any, "length");
+} catch (e) {
+  console.log("caller", (e as Error).message);
+}
+try {
+  del(d, "k");
+} catch (e) {
+  console.log("caller", (e as Error).message);
+}

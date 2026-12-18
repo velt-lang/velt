@@ -148,6 +148,7 @@ fn record_fill(cx: &Ctx, d: DefId) -> bool {
             "recordExtend"
                 | "recordExtendMaybe"
                 | "recordDelete"
+                | "recordDeleteFresh"
                 | "recordDeleteKeyed"
                 | "recordDeleteSym"
         )
@@ -189,6 +190,9 @@ fn report(cx: &mut Ctx, d: DefId, c: &FreshCheck) {
     let name = name.rsplit("::").next().unwrap_or(&name).to_string();
     let (from, to) = (cx.display(c.from), cx.display(c.to));
     let fix = match cx.ty.array_elem(c.to) {
+        Some(_) if matches!(cx.ty.kind(c.from), TyKind::Tuple(_)) => {
+            format!("convert a copy instead: `[...(…)]` (a new `{to}`)")
+        }
         Some(el) => format!(
             "convert a copy instead: `(…).map((x): {} => x)` (a new `{to}`)",
             cx.display(el)

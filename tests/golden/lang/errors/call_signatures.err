@@ -1,2 +1,1 @@
 call_signatures.velt:23:15: error: mismatched types
-call_signatures.velt:10:3: error: intersections of function types (overloads) are not supported

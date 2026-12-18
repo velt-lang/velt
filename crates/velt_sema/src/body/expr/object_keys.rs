@@ -42,10 +42,11 @@ pub(super) struct Key {
 }
 
 impl FnCx<'_, '_> {
-    /// `for (const k in r) body` over an open record (`Record<string, V>`, the only kind of
-    /// object `delete` removes keys from), written with an object expression that is safe to
-    /// evaluate again: the body starting with `if (!r[RECORD_HAS](k)) continue;`, so that a key
-    /// deleted during the loop is not visited, as in JavaScript. `None` for any other loop.
+    /// `for (const k in r) body` over an open record (`Record<string, V>`) or an `any` (a delete
+    /// through it removes a property), written with an object expression that is safe to
+    /// evaluate again: the body starting with `if (!r[RECORD_HAS](k)) continue;` (`k in r` for
+    /// an `any`), so that a key deleted during the loop is not visited, as in JavaScript. `None`
+    /// for any other loop.
     pub(crate) fn for_in_presence_test(
         &mut self,
         pattern: &ast::Pattern,
@@ -73,29 +74,38 @@ impl FnCx<'_, '_> {
         self.cx.diags.truncate(diags);
         self.call_temps.truncate(temps);
         self.restore_trial_frames(frames);
-        let (key, _) = self.record_args(ty)?;
-        if key != self.cx.ty.str_ {
-            return None;
-        }
         let empty = velt_common::Span::new(iter.span.file, iter.span.lo, iter.span.lo);
         let e = |kind| ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind,
             span: empty,
         };
-        let has = e(ast::ExprKind::Call {
-            callee: Box::new(e(ast::ExprKind::Member {
-                object: Box::new(obj.clone()),
-                prop: ast::Ident {
-                    name: velt_common::std_key!(record_has).to_string(),
-                    span: empty,
-                },
+        let has = match self.record_args(ty) {
+            Some((key, _)) if key != self.cx.ty.str_ => return None,
+            Some(_) => e(ast::ExprKind::Call {
+                callee: Box::new(e(ast::ExprKind::Member {
+                    object: Box::new(obj.clone()),
+                    prop: ast::Ident {
+                        name: velt_common::std_key!(record_has).to_string(),
+                        span: empty,
+                    },
+                    optional: false,
+                })),
+                type_args: vec![],
+                args: vec![e(ast::ExprKind::Ident(k.clone()))],
                 optional: false,
-            })),
-            type_args: vec![],
-            args: vec![e(ast::ExprKind::Ident(k.clone()))],
-            optional: false,
-        });
+            }),
+            // An `any`, whose properties a `delete` through it may remove (a function's, an
+            // object's optional field): `if (!(k in o)) continue;`.
+            None if self.cx.dynamic(ty) == Some(crate::any::Dynamic::Any) => {
+                e(ast::ExprKind::Binary {
+                    op: ast::BinaryOp::In,
+                    lhs: Box::new(e(ast::ExprKind::Ident(k.clone()))),
+                    rhs: Box::new(obj.clone()),
+                })
+            }
+            None => return None,
+        };
         let test = ast::Stmt {
             kind: ast::StmtKind::If {
                 cond: e(ast::ExprKind::Unary {
@@ -257,10 +267,33 @@ impl FnCx<'_, '_> {
         }
         // A value of a type parameter (`T extends Record<string, V>`, `T & object`): the keys
         // of each instantiation's value, at run time.
-        let obj = match self.generic_as_any(obj) {
+        let mut obj = match self.generic_as_any(obj) {
             Ok(boxed) => return self.any_keys(boxed, span),
             Err(obj) => obj,
         };
+        // A value of a class that only declares an optional field (`declare x?: T`, a bodyless
+        // `m?(): T`), or that may hold an instance of such a subclass: the dynamic class lists
+        // that key while present, as the keys of an `any` do.
+        if self.declared_only_classes(obj.ty) {
+            if let Some(any) = self.any_ty() {
+                let h = self.share_if_place(obj);
+                match self.box_dynamic(h, any) {
+                    Ok(boxed) => return self.any_keys(boxed, span),
+                    Err(h) => obj = h,
+                }
+            }
+        }
+        // A function value: the enumerable properties a program gave it (velt_vir
+        // `any_fn_props.rs`), listed through `any` as one held there.
+        if matches!(
+            self.cx.ty.kind(obj.ty),
+            TyKind::FnPtr { .. } | TyKind::Closure(_)
+        ) {
+            if let Some(any) = self.any_ty() {
+                let boxed = self.compared_operand(obj, any);
+                return self.any_keys(boxed, span);
+            }
+        }
         self.cx
             .object_copies
             .observe(obj.ty, span, crate::object_copies::Seen::Keys);
@@ -384,6 +417,27 @@ impl FnCx<'_, '_> {
         let lits = keys.iter().map(|k| self.str_lit(&k.name, span)).collect();
         let str_array = self.cx.ty.array(self.cx.ty.str_);
         self.mk(H::ArrayLit(lits), str_array, span)
+    }
+
+    /// May a value of `t` (a class or an interface classes implement) hold an instance of a class
+    /// with a field it only declares (`FieldInfo::declared_only`)?
+    fn declared_only_classes(&mut self, t: TyId) -> bool {
+        let declares = |cx: &crate::ctx::Ctx, d: DefId| {
+            cx.adt(d)
+                .is_some_and(|a| a.fields.iter().any(|f| f.declared_only))
+        };
+        if let Some((d, _)) = self.cx.class_of(t) {
+            let subs = self.class_subclasses(t).unwrap_or_default();
+            return std::iter::once(d).chain(subs).any(|c| declares(self.cx, c));
+        }
+        let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
+            return false;
+        };
+        (0..self.cx.info.len() as u32).map(DefId).any(|d| {
+            self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
+                && declares(self.cx, d)
+                && self.holds_class(d, i)
+        })
     }
 
     /// The subclasses of class type `t`, deepest first (`None`: not a class, or no subclasses).
@@ -632,7 +686,7 @@ impl FnCx<'_, '_> {
             .filter_map(|f| {
                 Some(Key {
                     name: listed_name(literal, &a.fields, &f.name)?,
-                    optional: f.optional && !class,
+                    optional: (f.optional && !class) || f.declared_only,
                     presence: crate::anon::has_presence(&self.cx.ty, a.kind, f),
                 })
             });
