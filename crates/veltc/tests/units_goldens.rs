@@ -307,3 +307,21 @@ fn the_program_s_conversions_write_nothing_of_std() {
 fn std_s_bodies_checked_again_make_their_closures_once() {
     run_by_units(&["std/streams_order_async_pull"]);
 }
+
+/// The type an `Object.defineProperty` error names as held by the program is the first by name
+/// of those that aren't plain data, not the first interned: by units std's types are interned
+/// first, and the error named `Map<string, f64>` where a whole-program check named
+/// `Promise<f64>` (the nightly's units leg).
+#[test]
+fn a_define_property_error_names_the_same_held_type() {
+    errors_by_units(&["lang/errors/define_property_any_builtin.velt"]);
+}
+
+/// A class instance cast to an object type through `unknown` is a view of it (velt_vir
+/// `any_view.rs`). By units, std's unit had only a stub of `Proxy`, so the build lowered the
+/// cast without the view maker and the run stopped with `TypeError: the value is not a V`;
+/// such a build is refused and built whole-program (velt_vir `refusing`).
+#[test]
+fn a_cast_that_makes_a_view_makes_it_by_units() {
+    run_by_units(&["lang/object_view_concat_hint"]);
+}
