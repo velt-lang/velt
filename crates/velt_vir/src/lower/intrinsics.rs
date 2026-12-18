@@ -119,6 +119,7 @@ impl FnLower<'_, '_> {
             (I::SlotPut, [at, v]) => self.slot_put(at, v),
             (I::SlotTransfer, [v]) => self.slot_transfer(v),
             (I::SlotStore, [at, v]) => self.slot_store(at, v),
+            (I::SlotForget, [v]) => self.slot_forget(v),
             (I::SlotTake, [at]) => self.slot_take(at, ty),
             (I::PromiseAt, [f]) => self.promise_at(f, ty),
             (I::RawAlloc, [n]) => self.raw_alloc(n, ty),
@@ -417,7 +418,12 @@ impl FnLower<'_, '_> {
             (I::Clone, [a]) => {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
-                let c = self.clone_value(v, t);
+                // A value that may hold a cycle is copied as a transfer copies it: an object
+                // reached twice once, a cycle as a cycle (#508).
+                let c = match self.cx.may_cycle(t) {
+                    true => self.clone_keeping_identity(v, t),
+                    false => self.clone_value(v, t),
+                };
                 self.own_value(c, t)
             }
             (I::KeyOf, [a]) => {
@@ -606,21 +612,25 @@ impl FnLower<'_, '_> {
                 self.own_value(c, t)
             }
             (I::Same, [a, b]) => {
+                self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
                 let (pa, pb) = self.two_places(a, b);
                 self.same_values(&pa, &pb, t)
             }
             (I::IncludesEq, [a, b]) => {
+                self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
                 let (pa, pb) = self.two_places(a, b);
                 self.includes_values(&pa, &pb, t)
             }
             (I::KeyEq, [a, b]) => {
+                self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
                 let (pa, pb) = self.two_places(a, b);
                 self.key_same_values(&pa, &pb, t)
             }
             (I::SameValue, [a, b]) => {
+                self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
                 let (pa, pb) = self.two_places(a, b);
                 self.same_value_values(&pa, &pb, t)
@@ -728,10 +738,12 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(text))
     }
 
+    /// The operands of a comparison (`===`, `includes`, a key's, `Object.is`) as places, `a`
+    /// held against `b` (`expr_held_compared`: an object held keeps its identity).
     pub(super) fn two_places(&mut self, a: &hir::Expr, b: &hir::Expr) -> (Place, Place) {
         let (ta, tb) = (self.sub(a.ty), self.sub(b.ty));
         let later = self.later_of(b);
-        let va = self.expr_held(a, later);
+        let va = self.expr_held_compared(a, later);
         let vb = self.expr(b);
         (self.place_of(va, ta), self.place_of(vb, tb))
     }

@@ -143,6 +143,20 @@ function isInside(text: string): bool {
     text.split("/").every((s: string): bool => s != "" && s != "." && s != "..");
 }
 
+/**
+ * A `crate` entry: the directory of a Rust crate under `native/` (`native/md`, or `native`
+ * itself), `/`-separated plain names, as the package ships it; a trailing `/` is dropped. The
+ * directory, or null when `text` is not one.
+ */
+export function crateDir(text: string): string | null {
+  const dir = text.endsWith("/") ? text.slice(0, text.length - 1) : text;
+  const prefix = `${C_SOURCES_DIR}/`;
+  if (dir == C_SOURCES_DIR || (dir.startsWith(prefix) && isHeaderPath(dir.slice(prefix.length)))) {
+    return dir;
+  }
+  return null;
+}
+
 /** Why `text` is not a directory of the package that a library may list in `includes`. */
 export function includeProblem(text: string): string | null {
   return text.startsWith(`${C_SOURCES_DIR}/`) && isInside(text)

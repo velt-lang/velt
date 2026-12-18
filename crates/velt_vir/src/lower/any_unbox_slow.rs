@@ -5,7 +5,9 @@
 //! and stops with the `TypeError` when none applies. For a union target it is what follows the
 //! comparisons with its members' descriptors (any_set.rs `any_unbox_union`): an object
 //! implementing an interface member, a view of an object or array of another type as a member,
-//! or the `TypeError`.
+//! or the `TypeError`. velt_sema refuses the view of a tuple whose elements two of those
+//! tests could take (body/expr/tuple_to_array.rs `taken_twice`): a test added here, or another
+//! order of them, goes there too.
 //!
 //! Each of those is a sequence of tests, and a conversion to an object type converts each of
 //! its members the same way, so written out at every site the slow path made one `as VNode`
@@ -21,6 +23,7 @@
 //! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`).
 
 mod union_literal_fields;
+mod union_number;
 mod union_record_view;
 
 use velt_sema::hir::{TyId, TyKind};
@@ -130,11 +133,16 @@ impl FnLower<'_, '_> {
             self.union_array_view(p, desc.clone(), ty, n, out, done);
             // An object of another type whose literal fields name a member
             // (union_literal_fields.rs), before one taken as a record member, which any object is.
+            // A proxy so named converts to the member as the tagged proxy.
             self.union_literal_fields(p, from, ty, n, out, done);
+            // Another proxy as a member its target fits, the same object (proxy_union.rs).
+            self.union_proxy(p, desc.clone(), ty, n, out, done);
             // An object as a record member (union_record_view.rs).
             self.union_record_view(p, desc.clone(), ty, n, out, done);
             // An object implementing an interface member (`s as Named | Sided`, #3073).
             self.union_iface(p, ty, n, out, done);
+            // A number of another numeric type as the number member (union_number.rs).
+            self.union_number(p, ty, n, out, done);
             if self.cx.boxing.proxies_anywhere {
                 self.union_object_view(p, desc.clone(), ty, n, out, done);
             }
