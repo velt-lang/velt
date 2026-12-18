@@ -1,7 +1,7 @@
 //! How statements, branches and the terms besides locals change a state of `bounds`.
 
 use velt_vir::vir::{
-    AggId, AggLayout, BinOp, Const, Function, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    BinOp, Callee, Const, Function, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
 };
 
 use super::domain::*;
@@ -13,7 +13,9 @@ use crate::visit::successors;
 /// - the fields of an array header it reads through another pointer local (`(*p as T[]).1`,
 ///   an array's length through `&this.items`): each is the value in memory now, forgotten at
 ///   every write that may reach it (`Cx::clobber`), so two reads with only element stores
-///   between are one term;
+///   between are one term; and those of a header held in a local (`xs.1`), forgotten at a write
+///   of the local (or into memory, when its address is taken). After an append's call
+///   (`Cx::grow`) each is at least what it was;
 /// - per signed local `s`, `s as u64` (sign-extended), so a check of `cast s as u64` is a fact
 ///   about `s` that copies of `s` carry (`ra` and `rb` checked, then `big = sa <= sb ? ra : rb`).
 pub(super) struct Cx<'a> {
@@ -29,6 +31,8 @@ pub(super) struct Cx<'a> {
     /// The locals the analysis may name (`tracked_locals`): never one whose address is taken,
     /// which writes through the pointer, copies and calls change unseen.
     pub(super) tracked: Vec<bool>,
+    /// Per function of the program: whether it is an append (`Cx::grow`).
+    pub(super) appends: &'a [bool],
 }
 
 impl Cx<'_> {
@@ -65,7 +69,7 @@ impl Cx<'_> {
         }
     }
 
-    /// The read terms, through pointer local `p` only when given.
+    /// The read terms, through (or of) local `p` only when given.
     fn read_terms(&self, p: Option<u32>) -> impl Iterator<Item = u32> + '_ {
         let base = (self.func.locals.len() + self.frozen.len()) as u32;
         (self.reads.iter().enumerate())
@@ -73,181 +77,91 @@ impl Cx<'_> {
             .map(move |(i, _)| base + i as u32)
     }
 
-    /// Forget the read terms (all of them, or those through `p`).
+    /// The read terms a write into memory may change: those read through a pointer, and the
+    /// fields of a header held in a local whose address is taken (`header_locals`).
+    fn memory_terms(&self) -> impl Iterator<Item = u32> + '_ {
+        let base = (self.func.locals.len() + self.frozen.len()) as u32;
+        (self.reads.iter().enumerate())
+            .filter(|(_, (l, proj))| {
+                matches!(proj.first(), Some(Proj::Deref(_)))
+                    || self.headers.get(*l as usize) == Some(&true)
+            })
+            .map(move |(i, _)| base + i as u32)
+    }
+
+    /// Forget the read terms a write into memory may change (`None`), or those through or of
+    /// local `p`, assigned.
     pub(super) fn clobber(&self, st: &mut State, p: Option<u32>) {
-        if p.is_some_and(|p| self.through.get(p as usize) != Some(&true)) {
-            return;
+        match p {
+            None => {
+                for t in self.memory_terms() {
+                    kill(st, t);
+                }
+            }
+            Some(p) if self.through.get(p as usize) == Some(&true) => {
+                for t in self.read_terms(Some(p)) {
+                    kill(st, t);
+                }
+            }
+            Some(_) => {}
         }
-        for t in self.read_terms(p) {
+    }
+
+    /// A call of an append (`_Garray_append_*`): it adds one element to one array, writing that
+    /// array's header, its data buffer and nothing else a term reads, and a header's unsigned
+    /// fields (the length, the capacity) only grow. So a term it may change is still at least
+    /// what it was: the facts bounding it from below (`x + K <= t`) stay, while its value, the
+    /// values based on it, the facts bounding something by it (`t + K <= y`) and the conditions
+    /// naming it go.
+    pub(super) fn grow(&self, st: &mut State) {
+        for t in self.memory_terms() {
+            let mut below: Vec<Fact> = st.facts.iter().filter(|f| f.y == t).copied().collect();
+            // A term that was a local `b` (a header built from it) is at least `b` now, and at
+            // least what bounded `b` from below.
+            if let Some(Val {
+                base: Some(b),
+                lo: 0,
+                hi: 0,
+            }) = st.vals.get(&t).copied()
+            {
+                below.push(Fact {
+                    x: Some(b),
+                    k: 0,
+                    y: t,
+                });
+                below.extend(
+                    (st.facts.iter())
+                        .filter(|f| f.y == b && f.x != Some(t))
+                        .map(|f| Fact { y: t, ..*f }),
+                );
+            }
             kill(st, t);
-        }
-    }
-}
-
-/// The array headers' scalar unsigned fields (`(*p as T[]).1`, the length) that `func` reads
-/// through a `Ptr` local other than the frozen params' (`frozen`), for [`Cx`]. Only a header's:
-/// no header lives in an array's data buffer of scalars, so an element's store does not write it
-/// (`invariant_reads::elements`, the `!tbaa` argument). The pointer is not an element pointer
-/// and its address is never taken, so only an assignment of it changes where it points.
-pub(super) fn pointer_reads(
-    aggs: &[AggLayout],
-    func: &Function,
-    array: Option<AggId>,
-    elem: &[bool],
-    frozen: &[(u32, Vec<Proj>)],
-) -> Vec<(u32, Vec<Proj>)> {
-    let Some(array) = array else {
-        return vec![];
-    };
-    let mut addressed = vec![false; func.locals.len()];
-    let mut reads: Vec<Place> = vec![];
-    let mut header_read = |op: &Operand| {
-        if let Operand::Copy(pl) = op {
-            if let [Proj::Deref(Ty::Agg(a)), Proj::Field(_)] = pl.proj.as_slice() {
-                if *a == array {
-                    reads.push(pl.clone());
+            for f in below {
+                if f.x != Some(t) {
+                    add_fact(st, f);
                 }
             }
         }
-    };
-    for b in &func.blocks {
-        for s in &b.stmts {
-            if let Stmt::Assign(_, Rvalue::AddrOf(p)) = s {
-                addressed[p.local.0 as usize] = true;
-            }
-            crate::visit::stmt_operands(s, &mut header_read);
-        }
-        crate::visit::term_operands(&b.term, &mut header_read);
     }
-    let mut out: Vec<(u32, Vec<Proj>)> = vec![];
-    for pl in reads {
-        let l = pl.local.0 as usize;
-        if func.locals.get(l).is_none_or(|d| d.ty != Ty::Ptr)
-            || addressed[l]
-            || elem.get(l) == Some(&true)
-        {
-            continue;
-        }
-        let key = (pl.local.0, pl.proj);
-        if frozen.contains(&key) || out.contains(&key) {
-            continue;
-        }
-        if field_ty(aggs, &key.1).is_some_and(unsigned) {
-            out.push(key);
-        }
-    }
-    out
-}
-
-/// Per local of `func`: whether an array header read through a pointer may be in it, so that an
-/// assignment of it, or of a part of it, changes what is read (`h = &hv`, then `hv = other`). Its
-/// address is taken, and it has room for a header: it is not an aggregate that fields of scalars
-/// other than pointers fill (`Vec3` of three `f64`, an inlined method's `this`).
-pub(super) fn header_locals(aggs: &[AggLayout], func: &Function) -> Vec<bool> {
-    let room = |ty: Ty| {
-        let Ty::Agg(a) = ty else { return false };
-        let Some(agg) = aggs.get(a.0 as usize) else {
-            return true;
-        };
-        let mut filled = 0;
-        for (field, _) in &agg.fields {
-            match field.scalar_size() {
-                Some(size) if *field != Ty::Ptr => filled += size,
-                _ => return true,
-            }
-        }
-        filled < agg.size
-    };
-    let mut headers = vec![false; func.locals.len()];
-    for s in func.blocks.iter().flat_map(|b| &b.stmts) {
-        if let Stmt::Assign(_, Rvalue::AddrOf(p)) = s {
-            let l = p.local.0 as usize;
-            headers[l] = headers[l] || room(func.locals[l].ty);
-        }
-    }
-    headers
-}
-
-/// The type of `*p` followed by fields, when `proj` is that.
-fn field_ty(aggs: &[AggLayout], proj: &[Proj]) -> Option<Ty> {
-    let Some(Proj::Deref(mut ty)) = proj.first().cloned() else {
-        return None;
-    };
-    for x in &proj[1..] {
-        match (x, ty) {
-            (Proj::Field(f), Ty::Agg(a)) => ty = aggs.get(a.0 as usize)?.fields.get(*f as usize)?.0,
-            _ => return None,
-        }
-    }
-    Some(ty)
-}
-
-/// The frozen params' scalar unsigned fields that `func` reads, for [`Cx`]. A param the
-/// function assigns or takes the address of is left out.
-pub(super) fn frozen_fields(aggs: &[AggLayout], func: &Function) -> Vec<(u32, Vec<Proj>)> {
-    let mut out: Vec<(u32, Vec<Proj>)> = vec![];
-    let frozen: Vec<bool> = (0..func.params.len())
-        .map(|i| func.params[i] == Ty::Ptr && func.param_attr(i).frozen)
-        .collect();
-    if !frozen.contains(&true) {
-        return out;
-    }
-    let mut spoiled = vec![false; frozen.len()];
-    let mut reads: Vec<Place> = vec![];
-    for b in &func.blocks {
-        for s in &b.stmts {
-            crate::visit::stmt_places(s, &mut |pl, u| {
-                let l = pl.local.0 as usize;
-                if l >= frozen.len() || !frozen[l] {
-                    return;
-                }
-                match u {
-                    crate::visit::PlaceUse::Read => {}
-                    _ if pl.proj.is_empty() => spoiled[l] = true,
-                    _ => {}
-                }
-            });
-            crate::visit::stmt_operands(s, &mut |op| {
-                if let Operand::Copy(pl) = op {
-                    reads.push(pl.clone());
-                }
-            });
-        }
-        if let Terminator::Call { dest: Some(d), .. } = &b.term {
-            if (d.local.0 as usize) < frozen.len() {
-                spoiled[d.local.0 as usize] = true;
-            }
-        }
-        crate::visit::term_operands(&b.term, &mut |op| {
-            if let Operand::Copy(pl) = op {
-                reads.push(pl.clone());
-            }
-        });
-    }
-    for pl in &reads {
-        let l = pl.local.0 as usize;
-        if l >= frozen.len() || !frozen[l] || spoiled[l] {
-            continue;
-        }
-        if field_ty(aggs, &pl.proj).is_some_and(unsigned)
-            && !out.iter().any(|(m, p)| *m == pl.local.0 && *p == pl.proj)
-        {
-            out.push((pl.local.0, pl.proj.clone()));
-        }
-    }
-    out
 }
 
 pub(super) fn transfer_block(cx: &Cx, tracked: &[bool], bi: usize, mut st: State) -> State {
     for s in &cx.func.blocks[bi].stmts {
         transfer_stmt(cx, tracked, &mut st, s);
     }
-    if let Terminator::Call { dest, .. } = &cx.func.blocks[bi].term {
-        // A call may write any memory.
-        cx.clobber(&mut st, None);
+    if let Terminator::Call { callee, dest, .. } = &cx.func.blocks[bi].term {
+        let append =
+            matches!(callee, Callee::Func(f) if cx.appends.get(f.0 as usize) == Some(&true));
+        if append && dest.is_none() {
+            cx.grow(&mut st);
+        } else {
+            // A call may write any memory.
+            cx.clobber(&mut st, None);
+        }
         if let Some(d) = dest {
+            // What it returns into a header held in a local changes that header's fields.
+            cx.clobber(&mut st, Some(d.local.0));
             if d.proj.is_empty() {
-                cx.clobber(&mut st, Some(d.local.0));
                 cx.forget_signed(&mut st, d.local.0);
             }
             if tracked.get(d.local.0 as usize).copied().unwrap_or(false) {
@@ -275,6 +189,8 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
         let spares = if through {
             crate::invariant_reads::elements::is_element_store(&cx.elem, place)
         } else {
+            // A part of the local itself: the fields of a header held in it change.
+            cx.clobber(st, Some(v));
             !cx.headers[v as usize]
         };
         if !spares {
@@ -287,6 +203,29 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
     }
     // A pointer assigned points elsewhere: what was read through it is not what it reads now.
     cx.clobber(st, Some(v));
+    if let Rvalue::Aggregate(_, ops) = rv {
+        // A header built in a local (`new Array(n)`'s `{ data, n, n }`): its fields are the
+        // values it was built from.
+        for (f, op) in ops.iter().enumerate() {
+            let field = Place {
+                local: place.local,
+                proj: vec![Proj::Field(f as u32)],
+            };
+            let Some(t) = cx.place_term(&field) else {
+                continue;
+            };
+            match op {
+                Operand::Copy(s) if s.proj.is_empty() && cx.tracks(s.local.0) => {
+                    copy_term(st, s.local.0, t);
+                }
+                _ => {
+                    if let Some(val) = val_of(cx, st, op).filter(|x| x.base != Some(t)) {
+                        st.vals.insert(t, val);
+                    }
+                }
+            }
+        }
+    }
     if !tracked.get(v as usize).copied().unwrap_or(false) {
         // Nothing in a state names an untracked local (`term_of`, `val_of` and `assume` never
         // do); killing it anyway keeps that true should one slip in.
@@ -473,11 +412,8 @@ pub(super) fn val_of(cx: &Cx, st: &State, op: &Operand) -> Option<Val> {
             let l = cx.func.locals.get(p.local.0 as usize)?;
             (unsigned(l.ty) && cx.tracks(p.local.0)).then(|| val_of_local(st, p.local.0))
         }
-        Operand::Copy(p) => cx.place_term(p).map(|t| Val {
-            base: Some(t),
-            lo: 0,
-            hi: 0,
-        }),
+        // A term has a value when a header was built in a local from it (`transfer_stmt`).
+        Operand::Copy(p) => cx.place_term(p).map(|t| val_of_local(st, t)),
         _ => None,
     }
 }

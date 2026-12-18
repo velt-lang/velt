@@ -16,7 +16,11 @@
 //! - **Terms besides locals** (`transfer::Cx`): a frozen param's field, one value for the call; a
 //!   field read through a pointer local (`(*p as T[]).1`), the value in memory until a write
 //!   that may reach it (a store through a pointer but an element's, one into a local that may
-//!   hold a header, a `memset` or copy, a call, `p` assigned);
+//!   hold a header, a `memset` or copy, a call, `p` assigned); the same field of a header held in
+//!   a local (`xs.1`, an array the function made), until the local is written (or memory, when
+//!   its address is taken). An append's call only grows a header's fields: what bounds one from
+//!   below stays (an index checked against the length is still below it after a write
+//!   elsewhere in the array appended), so a write at that index keeps no append path;
 //!   and a signed local as `u64`, which `cast s as u64` reads and a copy `t = s` passes on, so
 //!   a check of a copy of a checked index is decided (`big = sa <= sb ? ra : rb` after `ra` and
 //!   `rb` were checked).
@@ -39,16 +43,30 @@ use velt_vir::vir::{
 use crate::visit::successors;
 
 mod domain;
+mod terms;
 mod transfer;
 
 use domain::{meet, unsigned, widen, State, WIDEN_AFTER};
-use transfer::{
-    decide, edge_states, frozen_fields, header_locals, pointer_reads, transfer_block, Cx,
-};
+use terms::{frozen_fields, header_locals, pointer_reads};
+use transfer::{decide, edge_states, transfer_block, Cx};
 
 /// Decide the comparisons of `func`'s branches that earlier checks prove; returns whether any
 /// was decided.
 pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
+    run_with(aggs, &[], func)
+}
+
+/// Whether `func` calls one of `appends` (by function index).
+pub(crate) fn calls_append(appends: &[bool], func: &Function) -> bool {
+    func.blocks.iter().any(|b| {
+        matches!(&b.term, Terminator::Call { callee: velt_vir::vir::Callee::Func(f), .. }
+            if appends.get(f.0 as usize) == Some(&true))
+    })
+}
+
+/// [`run`], knowing which functions of the program are appends (`appends`, by index), whose
+/// calls only grow array headers (`transfer::Cx::grow`).
+pub(crate) fn run_with(aggs: &[AggLayout], appends: &[bool], func: &mut Function) -> bool {
     let n = func.blocks.len();
     if n == 0 {
         return false;
@@ -57,7 +75,7 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
         return false;
     }
     let threaded = thread_bool_copies(func);
-    let decisions = analyse(aggs, func);
+    let decisions = analyse(aggs, appends, func);
     let changed = threaded || !decisions.is_empty();
     for (bi, v) in decisions {
         if let Terminator::Branch { cond, .. } = &mut func.blocks[bi].term {
@@ -94,10 +112,17 @@ fn has_range_check(func: &Function) -> bool {
 /// once (`i32` indices checked against `(*p as T[]).1`): the shape of an array's checks one after
 /// another, which a check earlier on every path may prove (`union(a, b)` checks `ra` and `rb`,
 /// then the `big` and `small` that are each one of them). Unsigned ones don't count: the backend
-/// finds the same comparison made twice.
+/// finds the same comparison made twice. A field of a header held in a local counts too (an
+/// array a function made, whose writes at the length append).
 fn has_repeated_read_check(func: &Function) -> bool {
     let read_of = |rv: &Rvalue| match rv {
         Rvalue::Use(Operand::Copy(p)) if matches!(p.proj.first(), Some(Proj::Deref(_))) => {
+            Some(p.clone())
+        }
+        Rvalue::Use(Operand::Copy(p))
+            if matches!(p.proj.as_slice(), [Proj::Field(_)])
+                && matches!(func.locals.get(p.local.0 as usize), Some(d) if matches!(d.ty, Ty::Agg(_))) =>
+        {
             Some(p.clone())
         }
         _ => None,
@@ -259,7 +284,7 @@ fn thread_bool_copies(func: &mut Function) -> bool {
 const MAX_WORK: usize = 50_000;
 
 /// The branches whose comparison is decided, and to what.
-fn analyse(aggs: &[AggLayout], func: &Function) -> Vec<(usize, bool)> {
+fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize, bool)> {
     let n = func.blocks.len();
     let tracked = tracked_locals(func);
     // Each visit meets states of up to one value per tracked local: past this size the
@@ -287,6 +312,7 @@ fn analyse(aggs: &[AggLayout], func: &Function) -> Vec<(usize, bool)> {
         elem,
         headers: header_locals(aggs, func),
         tracked: tracked.clone(),
+        appends,
     };
     let preds = predecessors(func);
     let mut ins: Vec<Option<State>> = vec![None; n];
@@ -481,3 +507,6 @@ mod tests;
 
 #[cfg(test)]
 mod merged_tests;
+
+#[cfg(test)]
+mod append_tests;
