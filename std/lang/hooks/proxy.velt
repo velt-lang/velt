@@ -10,7 +10,6 @@
 // is read by the name, as before, and a proxy's trap sees the symbol, as in JavaScript.
 
 import { PropertyDescriptor, Proxy, ProxyHandler, Reflect, symbolKeyName } from "velt/lang/proxy";
-import { proxyKey, proxyKeyText } from "velt/lang/proxy/keys";
 import {
   anyDeleteMember,
   anyEntries,
@@ -20,11 +19,11 @@ import {
   restTaken,
   spreadAny,
 } from "velt/lang/hooks/any_object";
+import { deleteOrThrow } from "velt/lang/hooks/proxy_delete";
 import { arrayIndex } from "velt/lang/hooks/record";
 import { noteStdUse } from "velt/lang/intrinsics";
 import {
   PROXY_DELETE,
-  PROXY_DELETE_PROPERTY,
   PROXY_GET,
   PROXY_GET_GETTER,
   PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
@@ -82,7 +81,7 @@ export function anyHasOwnProxy(o: any, key: string | symbol): boolean {
 }
 
 /** Is `o` an array and `key` the string or number of an index? */
-function arrayIndexKey(o: any, key: any): boolean {
+export function arrayIndexKey(o: any, key: any): boolean {
   if (!Array.isArray(o)) {
     return false;
   }
@@ -132,42 +131,6 @@ function proxyEntries(p: Proxy, recv: any, taken: any): [string, any][] {
     }
   }
   return out;
-}
-
-/**
- * `delete o.k` / `delete o[k]` of an `any` `o` (strict code): a proxy's `deleteProperty` trap,
- * which throws Node's `TypeError` when it answers `false`.
- */
-export function anyDeleteProxy(o: any, k: any): boolean {
-  if (o instanceof Proxy) {
-    return o[PROXY_DELETE](k);
-  }
-  if (arrayIndexKey(o, k)) {
-    // An element, which an array method on a proxy may delete (velt/lang/proxy/array).
-    return Reflect.deleteProperty(o, k);
-  }
-  return anyDeleteMember(o, k);
-}
-
-/**
- * `anyDeleteProxy` in a function whose `catch` takes a `TypeError` (velt_vir
- * `fault_variants.rs`, #3917): a `deleteProperty` trap answering `false` throws Node's
- * `TypeError` instead of stopping.
- */
-export function anyDeleteProxyOrThrow(o: any, k: any): boolean {
-  if (o instanceof Proxy) {
-    deleteOrThrow(o, k);
-    return true;
-  }
-  return anyDeleteProxy(o, k);
-}
-
-/** `delete p[k]` (strict code) of the proxy `p`: Node's `TypeError` when the trap answers `false`. */
-function deleteOrThrow(p: Proxy, k: any): void {
-  if (!p[PROXY_DELETE_PROPERTY](k)) {
-    const shown = proxyKeyText(proxyKey(k));
-    throw new TypeError(`'deleteProperty' on proxy: trap returned falsish for property '${shown}'`);
-  }
 }
 
 /**

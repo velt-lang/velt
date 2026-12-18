@@ -1,0 +1,18 @@
+// a present key of a frozen object, through any: refused (Node's TypeError); a missing key: true
+function tryDel(label: string, o: any, k: any): void {
+  try {
+    const r = delete o[k];
+    console.log(label, "deleted", r);
+  } catch (e) {
+    console.log(label, e instanceof TypeError, (e as Error).message);
+  }
+}
+const lit: any = Object.freeze({ a: 1, b: "x" });
+tryDel("lit", lit, "a");
+tryDel("litmissing", lit, "zz");
+const o = { a: 1, m: 2 };
+Object.freeze(o);
+const oa: any = o;
+tryDel("obj", oa, "a");
+tryDel("objmissing", oa, "q");
+console.log(Reflect.deleteProperty(lit, "a"), Reflect.deleteProperty(oa, "a"), Reflect.deleteProperty(oa, "q"));

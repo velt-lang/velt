@@ -19,6 +19,10 @@ pub(super) struct Found {
     /// The literals written as the argument of a `Mutex`'s `with` (not an `RwLock`'s
     /// `read` or `write`): only those take variables along into the lock (`super::moves`).
     pub(super) mutex_literals: FxHashSet<DefId>,
+    /// The literals written as the argument of an `RwLock`'s `write`: they take along the
+    /// resources they store into the value, as a `Mutex`'s do (`super::resources`), and nothing
+    /// else.
+    pub(super) write_literals: FxHashSet<DefId>,
     /// Named functions `with` calls, and where they are passed.
     pub(super) named: Vec<(DefId, velt_common::Span)>,
     /// Opaque callbacks: the function passing them, and the argument expressions.
@@ -34,17 +38,32 @@ pub(super) struct Found {
 pub(super) fn find(cx: &mut Ctx, res: &mut Resolver) -> Found {
     let fns: Vec<DefId> = cx.unit_fns();
     let mut found = Found::default();
+    // The functions each function calls, noted on the first walk: a function calling none of
+    // those with a parameter that reaches `with` has no argument to resolve, and is not walked
+    // again for each round of the fixpoint below.
+    let mut callees: Vec<FxHashSet<DefId>> = Vec::with_capacity(fns.len());
     for &d in &fns {
-        let calls = calls_in(cx, d, |c, _| {
-            matches!(
-                c,
-                Callee::Intrinsic(Intrinsic::MutexWith | Intrinsic::LockRead)
-            )
-        });
+        let mut called = FxHashSet::default();
+        let calls = calls_in(
+            cx,
+            d,
+            |c, _| {
+                matches!(
+                    c,
+                    Callee::Intrinsic(Intrinsic::MutexWith | Intrinsic::LockRead)
+                )
+            },
+            Some(&mut called),
+        );
+        callees.push(called);
         for (args, params, read) in calls {
             if let [m, cb] = args.as_slice() {
-                if let (E::Closure(c), false) = (&cb.kind, cx.is_rwlock(m.ty)) {
-                    found.mutex_literals.insert(*c);
+                if let E::Closure(c) = &cb.kind {
+                    match (cx.is_rwlock(m.ty), read) {
+                        (false, _) => found.mutex_literals.insert(*c),
+                        (true, false) => found.write_literals.insert(*c),
+                        (true, true) => false,
+                    };
                 }
                 let before = found.callbacks.len();
                 resolve(cx, res, d, cb, &params, true, &mut found);
@@ -58,12 +77,16 @@ pub(super) fn find(cx: &mut Ctx, res: &mut Resolver) -> Found {
     }
     loop {
         let before = found.params.len();
-        for &d in &fns {
+        for (k, &d) in fns.iter().enumerate() {
+            if !found.params.iter().any(|(g, _)| callees[k].contains(g)) {
+                continue;
+            }
             let locked = found.params.clone();
             let calls = calls_in(
                 cx,
                 d,
                 |c, i| matches!(c, Callee::Def(g, _) if locked.contains(&(*g, i))),
+                None,
             );
             for (args, params, _) in calls {
                 for a in args {
@@ -110,16 +133,25 @@ fn resolve(
 
 /// The arguments of the calls in function `d` that `pick(callee, argument index)` selects
 /// (all of a call's arguments when any is selected), with `d`'s parameters.
-/// The flag is set for an `RwLock`'s `read` call.
+/// The flag is set for an `RwLock`'s `read` call. With `called`, the functions `d` calls are
+/// added to it.
 type Calls = Vec<(Vec<Expr>, Vec<LocalId>, bool)>;
 
-fn calls_in(cx: &mut Ctx, d: DefId, pick: impl Fn(&Callee, usize) -> bool) -> Calls {
+fn calls_in(
+    cx: &mut Ctx,
+    d: DefId,
+    pick: impl Fn(&Callee, usize) -> bool,
+    mut called: Option<&mut FxHashSet<DefId>>,
+) -> Calls {
     let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
         return vec![];
     };
     let mut args_found: Vec<(Vec<Expr>, bool)> = vec![];
     visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
         if let E::Call { callee, args } = &e.kind {
+            if let (Callee::Def(g, _), Some(called)) = (callee, called.as_deref_mut()) {
+                called.insert(*g);
+            }
             let picked: Vec<Expr> = (0..args.len())
                 .filter(|i| pick(callee, *i))
                 .map(|i| args[i].clone())

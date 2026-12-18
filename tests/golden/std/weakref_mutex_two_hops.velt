@@ -1,0 +1,13 @@
+// The function value reaches `with` through two generic helpers (`outer` passes its parameter on
+// to `lockWith`, which passes it on to `with`): the lock check follows both hops. The caller comes
+// first, so the check's fixpoint needs a second round to reach it.
+class K { n: number; constructor(n: number) { this.n = n; } }
+class Box { k: K; constructor(k: K) { this.k = k; } }
+function main() {
+  const m = shared(new Mutex<Box>(new Box(new K(5))));
+  const r = outer(m, (v: Box) => new WeakRef(v.k));
+  const k = r.deref();
+  console.log(k !== undefined ? k.n : -1);
+}
+function outer<T, R>(m: shared<Mutex<T>>, g: (v: T) => R): R { return lockWith(m, g); }
+function lockWith<T, R>(m: shared<Mutex<T>>, f: (v: T) => R): R { return m.with(f); }

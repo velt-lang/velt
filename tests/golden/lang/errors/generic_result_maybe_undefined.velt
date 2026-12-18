@@ -1,0 +1,17 @@
+// A generic call whose result is its type parameter `T`, assigned where `T | undefined` is held,
+// with an arrow that may itself give `undefined`: `T` is `string | undefined`, so the variable
+// may still be undefined after the assignment, as `tsc --strict` reports (TS18048).
+function make<T>(f: () => T): T {
+  return f();
+}
+
+function main(): void {
+  const m = new Map<string, string>();
+  let v = m.get("k");
+  if (v === undefined) {
+    v = make(() => m.get("other"));
+  }
+  console.log(v.length);
+}
+
+main();

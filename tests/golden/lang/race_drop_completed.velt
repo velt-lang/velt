@@ -1,11 +1,11 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // A `Promise.race` or `Promise.any` whose winner settled before its first poll completes at that
 // poll and waits for Node's reaction step. Dropped there (a sibling in an outer join panics), it
 // drops the result in its slot: the winner's value, or `Promise.any`'s last rejection when every
 // input rejected (#4229). Over a held array and over a literal; awaited to the end, the winner is
-// the awaiter's and is dropped once. (The drops are the cleanup pads', which exist where panics
-// unwind as Itanium exceptions: Linux and macOS.)
+// the awaiter's and is dropped once. (The drops are the cleanup pads', which Windows' debug
+// builds don't have yet: #2979.)
 import { catchPanic, PanicError } from "velt/task";
 
 class Failed extends Error {
