@@ -15,16 +15,19 @@
 //! compute the same values, so which one runs changes nothing but the time.
 //!
 //! **What an index is bounded by** ([`largest`]): every assignment of the index local, anywhere
-//! in the function, is a zero extension of a `u8`, `u16`, `u32` or `bool` (`cast b as u64`),
-//! an `and` with a constant (`x & 255`), an unsigned remainder by a constant (`x % 64`), a
-//! constant, or a copy of such a local; and its address is never taken. So every value it ever
-//! holds is at most the largest of those bounds, wherever it is read.
+//! in the function, is a zero extension of a `u8`, `u16`, `u32` or `bool` (`cast b as u64`, of
+//! a local or of a read through a pointer), an `and` with a constant (`x & 255`), an unsigned
+//! remainder by a constant (`x % 64`), a constant, or a copy of such a local; and its address is
+//! never taken. So every value it ever holds is at most the largest of those bounds, wherever it
+//! is read.
 //!
 //! **What a decided check is**: `c = lt x, n` (or `gt n, x`) in the loop with `x` such an index
 //! and `n` a `u64` local the loop does not assign whose address is not taken: it has one value
 //! through the whole loop, the one the test in front read.
 
-use velt_vir::vir::{BinOp, BlockId, Const, Function, Local, Operand, Place, Rvalue, Stmt, Ty};
+use velt_vir::vir::{
+    BinOp, BlockId, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Ty,
+};
 
 use super::rewrite::{bin, copied_body, copy_block, enter, Chain};
 use super::{defs_in, invariant, register, Cx, Decided, MAX_BLOCKS, MAX_STMTS};
@@ -119,12 +122,14 @@ fn largest(cx: &Cx, op: &Operand, depth: u32) -> Option<u64> {
 
 /// The largest value `rv`, assigned to a `u64` local, gives it.
 fn bound_of(cx: &Cx, rv: &Rvalue, depth: u32) -> Option<u64> {
+    // A local's type, or what a read through a pointer reads (`cast (*p as u8) as u64`).
     let ty_of = |op: &Operand| match op {
         Operand::Const(_, ty) => Some(*ty),
-        Operand::Copy(p) if p.proj.is_empty() => {
-            cx.func.locals.get(p.local.0 as usize).map(|d| d.ty)
-        }
-        _ => None,
+        Operand::Copy(p) => match p.proj.last() {
+            None => cx.func.locals.get(p.local.0 as usize).map(|d| d.ty),
+            Some(Proj::Deref(ty)) => Some(*ty),
+            Some(_) => None,
+        },
     };
     let konst = |op: &Operand| match op {
         Operand::Const(Const::Int(k), Ty::U64) => u64::try_from(*k).ok(),

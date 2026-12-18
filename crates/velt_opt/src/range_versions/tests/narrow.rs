@@ -15,6 +15,8 @@ enum Index {
     Mask,
     /// `t % 10`.
     Rem,
+    /// `cast (*p as u8) as u64`, `p` pointing at a `u8` slot holding `cast t as u8`.
+    Loaded,
     /// `cast (cast t as i8) as u64`: a sign extension, unbounded.
     I8,
     /// `U8`, and in another block of the function the index is `t` itself.
@@ -77,6 +79,16 @@ fn lookup_loop(index: Index, twist: Twist) -> Program {
         Index::I8 => narrow_to(&mut fb, Ty::I8),
         Index::Mask => fb.assign(body, x, bin(BinOp::BitAnd, copy_local(t), int(15, Ty::U64))),
         Index::Rem => fb.assign(body, x, bin(BinOp::Rem, copy_local(t), int(10, Ty::U64))),
+        Index::Loaded => {
+            let (slot, p) = (fb.local(Ty::U8), fb.local(Ty::Ptr));
+            fb.assign(body, slot, Rvalue::Cast(copy_local(t), Ty::U8));
+            fb.assign(body, p, Rvalue::AddrOf(Place::local(slot)));
+            let read = Place {
+                local: p,
+                proj: vec![Proj::Deref(Ty::U8)],
+            };
+            fb.assign(body, x, Rvalue::Cast(Operand::Copy(read), Ty::U64));
+        }
     }
     if twist == Twist::AssignLength {
         fb.assign(body, len, Rvalue::Use(copy_local(len)));
@@ -149,7 +161,13 @@ fn checks_left(q: &Program) -> usize {
 
 #[test]
 fn a_u8_index_runs_without_its_check_where_the_length_is_above_255() {
-    for index in [Index::U8, Index::U16, Index::Mask, Index::Rem] {
+    for index in [
+        Index::U8,
+        Index::U16,
+        Index::Mask,
+        Index::Rem,
+        Index::Loaded,
+    ] {
         for twist in [Twist::None, Twist::Swapped] {
             let p = lookup_loop(index, twist);
             assert!(decides(&p), "{index:?} {twist:?}");
