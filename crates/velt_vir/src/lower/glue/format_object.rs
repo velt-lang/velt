@@ -110,13 +110,16 @@ impl FnLower<'_, '_> {
             return vec![false; shown.len()];
         };
         let def = self.cx.adt_def(d);
-        if def.kind == AdtKind::Class {
-            return vec![false; shown.len()];
-        }
-        // A field held out of line (`FieldDef::cell`) shows while its cell is there.
+        let class = def.kind == AdtKind::Class;
+        // A field held out of line (`FieldDef::cell`) shows while its cell is there; a class's
+        // optional field always shows, unless the class only declares it
+        // (`FieldDef::declared_only`).
         let flags: Vec<bool> = shown
             .iter()
-            .map(|(i, _, _)| def.fields[*i as usize].optional || def.fields[*i as usize].cell)
+            .map(|(i, _, _)| {
+                let f = &def.fields[*i as usize];
+                ((f.optional || f.cell) && !class) || f.declared_only
+            })
             .collect();
         shown
             .iter()
@@ -340,6 +343,10 @@ impl FnLower<'_, '_> {
         index: u32,
         t: TyId,
     ) -> Operand {
+        // A class's declared field: by its rank in the object's word (class_order.rs).
+        if let Some(p) = self.class_present(fp, ty, index) {
+            return p;
+        }
         match self.cx.presence_slot(ty, index) {
             Some(slot) => {
                 let mut f = fp.clone();

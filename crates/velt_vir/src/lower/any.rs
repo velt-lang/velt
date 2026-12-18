@@ -501,6 +501,7 @@ impl FnLower<'_, '_> {
             let src = self.sub(expr.ty);
             self.cx.note_tuple_view_source(src);
         }
+        self.note_array_view_of_tuple(a, ty);
         if let Some(v) = self.unboxed_own(a, ty) {
             return v;
         }
@@ -652,13 +653,12 @@ impl FnLower<'_, '_> {
             None => self.cx.any_tag(t),
         };
         let msg = format!(
-            "TypeError: {}the value is not an {} (it is {})",
+            "{}the value is not an {} (it is {})",
             self.any_context_words(),
             self.any_target_name(ty),
             FOUND[tag as usize]
         );
-        self.panic_msg(&msg);
-        self.terminate(Terminator::Unreachable);
+        self.cast_failed(&msg);
         let next = self.new_block();
         self.switch_to(next);
     }

@@ -69,7 +69,7 @@ function widen<A extends unknown[]>(t: [string, ...A]): number {
 }
 
 function widenReadonly<A extends unknown[]>(t: [string, ...A]): number {
-  const r: readonly unknown[] = t;
+  const r: readonly boolean[] = t;
   return r.length;
 }
 

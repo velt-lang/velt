@@ -234,6 +234,7 @@ fn iface_def(cx: &mut Ctx, d: DefId) -> InterfaceDef {
                 hidden: hidden.contains(&f.name),
                 cell: false,
                 weak: false,
+                declared_only: false,
             })
             .collect(),
         methods: i
@@ -399,6 +400,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
             hidden: hidden.contains(&f.name),
             cell: cx.cell_field(d, i),
             weak: f.weak,
+            declared_only: f.declared_only && a.kind == AdtKind::Class,
         })
         .collect();
     let declared_struct = a.kind == AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);
@@ -447,19 +449,26 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
     }
 }
 
-/// The definitions of classes and records made after [`build_defs`] (definitions from `from` on):
-/// a check by units walks std's code for the hooks it demands (`body::lazy_std::hooks_demanded`)
-/// once the definitions are built, and the types it solves there intern records (a C function's
-/// `Out<T>` parameter is a `{ value: T }`), which then had no definition (#4699). The walks after
-/// it intern records too (the types a program holds as `any`, with their arguments: #4883), and
-/// building a definition may intern more: it runs until none is left without one.
+/// The definitions of classes, records and unions made after [`build_defs`] (definitions from
+/// `from` on): a check by units walks std's code for the hooks it demands
+/// (`body::lazy_std::hooks_demanded`) once the definitions are built, and the types it solves
+/// there intern records (a C function's `Out<T>` parameter is a `{ value: T }`), which then had
+/// no definition (#4699). The walks after it intern records too (the types a program holds as
+/// `any`, with their arguments: #4883), and unions: a held type's alias or intersection reduced
+/// at its callers' type arguments (an object view's check, `view_refusal`, after
+/// [`build_late_enums`]). Building a definition may intern more: it runs until none is left
+/// without one.
 pub(crate) fn build_late_adts(cx: &mut Ctx, from: usize) {
     let mut memo: FxHashMap<DefId, Vec<Option<hir::Expr>>> = FxHashMap::default();
     let mut i = from;
     while i < cx.info.len() {
-        if cx.defs[i].is_none() && matches!(cx.info[i], DefInfo::Adt(_)) {
+        if cx.defs[i].is_none() {
             let d = DefId(i as u32);
-            cx.defs[i] = Some(Def::Adt(adt_def(cx, d, &mut memo)));
+            match cx.info[i] {
+                DefInfo::Adt(_) => cx.defs[i] = Some(Def::Adt(adt_def(cx, d, &mut memo))),
+                DefInfo::Enum(_) => cx.defs[i] = Some(Def::Enum(enum_def(cx, d))),
+                _ => {}
+            }
         }
         i += 1;
     }
@@ -539,4 +548,28 @@ fn disagreeing_impls(cx: &mut Ctx, d: DefId, s: u32, errors: &[(DefId, Option<hi
          clause fixes their error type, so a call through `{name}` has no single error type: \
          make them throw the same type, or give the method its own name"
     )));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velt_common::Span;
+
+    /// A union interned after the definitions are built (a held type reduced at its callers'
+    /// type arguments in an object view's check) gets its definition from the last pass over
+    /// late definitions, as a record does: the program has no definition left unfilled.
+    #[test]
+    fn a_union_interned_after_the_definitions_are_built_gets_its_definition() {
+        let mut cx = Ctx::new(&[], 0);
+        let from = cx.info.len();
+        let (str_, f64_) = (cx.ty.str_, cx.ty.f64);
+        let u = cx.union_of(&[str_, f64_], false, Span::DUMMY);
+        let (d, _) = cx.union_def(u).expect("a union type");
+        assert!(d.0 as usize >= from && cx.defs[d.0 as usize].is_none());
+        build_late_adts(&mut cx, from);
+        match &cx.defs[d.0 as usize] {
+            Some(Def::Enum(e)) => assert_eq!(e.variants.len(), 2),
+            _ => panic!("the late union has no enum definition"),
+        }
+    }
 }

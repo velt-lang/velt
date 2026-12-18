@@ -44,6 +44,9 @@ impl FnCx<'_, '_> {
         }
         // A `[X, ...A]` value where an array (`unknown[]`) or another type is expected (#943).
         if self.cx.has_tuple_rest(found.ty) {
+            if self.tuple_rest_array_error(found, expected) {
+                return;
+            }
             let what = format!("using it where `{}` is expected", self.cx.display(expected));
             if self.refuse_tuple_rest(found.ty, &what, found.span) {
                 return;
@@ -85,7 +88,7 @@ impl FnCx<'_, '_> {
                 return self.cx.error(d);
             }
         }
-        if self.shared_widening_error(expected, found) {
+        if self.shared_widening_error(expected, found) || self.tuple_shared_error(expected, found) {
             return;
         }
         if self.callable_as_object(found.ty, expected) {

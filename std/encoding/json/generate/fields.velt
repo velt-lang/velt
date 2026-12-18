@@ -24,6 +24,10 @@ export function writeFields(
   v: string,
   raw: bool = false,
 ): void {
+  if (t.perObject && t.kind == "class") {
+    writeOwnOrder(out, model, t, v, raw);
+    return;
+  }
   if (t.perObject) {
     // An object whose keys come in declaration order (most parsed texts, literals that write
     // them so) takes the straight writer; the others loop over their word.
@@ -143,20 +147,38 @@ function writeOwnOrder(out: Output, model: Model, t: Type, v: string, raw: bool)
     // of the object, the same each time round, the optimizer worked them out ahead of the loop
     // for every `number` member, written or not (#4503).
     const numbers = looped.some((f) => isFloat(model, memberType(model, f)));
-    // The word shifted along: the next key's field index is in its low 4 bits.
-    out.line(`const order = __keyOrder(${v});`);
-    out.line(`let rest = order >> 4;`);
-    out.line(`for (let k: u64 = order & 15; k > 0; k--) {`);
-    out.line(`const at = rest & 15;`);
-    out.line(`rest = rest >> 4;`);
+    if (t.kind == "class") {
+      // A class object's word is of another kind, for any number of fields: the field of the
+      // `k`-th key, the number of fields past the last.
+      const n = t.fields.length;
+      out.line(`for (let k: u64 = 0; k < ${n}; k++) {`);
+      out.line(`const at = __keyOrder(${v}, k);`);
+      out.line(`if (at >= ${n}) { break; }`);
+    } else {
+      // The word shifted along: the next key's field index is in its low 4 bits.
+      out.line(`const order = __keyOrder(${v});`);
+      out.line(`let rest = order >> 4;`);
+      out.line(`for (let k: u64 = order & 15; k > 0; k--) {`);
+      out.line(`const at = rest & 15;`);
+      out.line(`rest = rest >> 4;`);
+    }
     if (numbers) {
       out.line(`let num: f64 = 0;`);
       out.line(`let isNum = false;`);
     }
+    // When every field is a member always written (none left out, none the loop skips: a key
+    // the word lists that no case writes would leave a `,` behind), each key the word lists is
+    // written: the `,` before it is appended once here, and each case appends only its key (less
+    // code per type than a case choosing between two keys, #5116).
+    const bare = looped.length == t.fields.length && !looped.some((f) => mayLeaveOut(model, f));
+    if (bare) {
+      out.line(`if (sep) { w.append(","); }`);
+      out.line(`sep = true;`);
+    }
     out.line(`switch (at) {`);
     for (const f of looped) {
       out.line(`case ${fieldIndex(t, f)}: {`);
-      writeMember(out, model, f, v, raw, numbers);
+      writeMember(out, model, f, v, raw, numbers, bare);
       out.line(`break;`);
       out.line(`}`);
     }
@@ -186,7 +208,7 @@ function fieldIndex(t: Type, f: Field): i64 {
 /**
  * Member `f` of the object in `v`, its key after a `,` when `sep` says a member was written.
  * `shared`: a `number` value goes to `num` (`isNum` set), for the loop's one write of it
- * (`writeOwnOrder`).
+ * (`writeOwnOrder`); `bare`: the `,` before it is appended already, and `sep` set.
  */
 function writeMember(
   out: Output,
@@ -195,18 +217,23 @@ function writeMember(
   v: string,
   raw: bool,
   shared: bool = false,
+  bare: bool = false,
 ): void {
   const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
   const name = out.literal(f.name);
   const key = jsonQuote(f.name) + ":";
   const k = out.literal(key);
-  const after = out.literal("," + key);
   const [x, test, wid] = fieldRead(out, model, f, v);
   if (test.length > 0) {
     out.line(`if (${test}) {`);
   }
-  out.line(`if (sep) { w.append(${after}); } else { w.append(${k}); }`);
-  out.line(`sep = true;`);
+  if (bare) {
+    out.line(`w.append(${k});`);
+  } else {
+    const after = out.literal("," + key);
+    out.line(`if (sep) { w.append(${after}); } else { w.append(${k}); }`);
+    out.line(`sep = true;`);
+  }
   const id = test.length == 0 ? f.type : wid;
   if (shared && isFloat(model, id)) {
     out.line(`num = ${x} as f64;`);

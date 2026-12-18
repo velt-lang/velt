@@ -1,0 +1,17 @@
+// A literal that reaches a type parameter through another generic call (`wrap(false)`) or
+// `Promise.resolve(false)` widens (`boolean`), as TypeScript infers it there, so it fixes `T`
+// and a later argument of another type is refused (tsc: TS2345). Only an array literal's
+// elements take a member of the expected element union (`lang/union_literal_member_infer`).
+function count<T>(xs: (T | false)[], t: T): number {
+  return xs.length;
+}
+function wrap<U>(u: U): U[] {
+  return [u];
+}
+console.log(count(wrap(false), 1));
+
+async function settled<T>(p: Promise<T | false>, t: T): Promise<number> {
+  await p;
+  return 0;
+}
+console.log(await settled(Promise.resolve(false), 1));
