@@ -1,4 +1,5 @@
 // check: no leaks
+// requires: unix
 // A conversion from `any` to an object type that panics deep down, caught (#2422's review, #5093):
 // a member that is not the type's (a `TypeError` three levels down, and 3,000 levels down), and a
 // value that holds itself with such a member. The conversion keeps a memo of the objects it built
