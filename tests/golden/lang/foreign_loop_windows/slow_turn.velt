@@ -1,0 +1,79 @@
+// requires: windows
+// A slow `runReady()` (#5203): a task the loop's code spawned computes in its poll while a timer
+// the loop's code set is due, so `main`'s task, whose promise the timer's callback is, waits in
+// worker 0's queue meanwhile. The stall monitor took worker 0 for stalled then and moved
+// `main`'s task to the other worker, where the callback ran; while worker 0 is lent to the loop
+// it is left alone now, and the callback runs on the first thread. Run with two workers
+// (crates/veltc/tests/foreign_loop_windows.rs).
+import { ForeignLoop, ForeignLoopWake, isFirstThread } from "velt/task";
+import { CString, Ptr } from "velt/ffi";
+
+declare c type _SECURITY_ATTRIBUTES;
+declare c("c") function CreateEventW(
+  security: Ptr<_SECURITY_ATTRIBUTES> | null,
+  manual: i32,
+  initial: i32,
+  name: Ptr<u16> | null,
+): Ptr<void> | null;
+declare c("c") function WaitForSingleObject(h: Ptr<void> | null, ms: u32): u32;
+declare c("c") function GetModuleHandleA(name: CString): Ptr<void> | null;
+declare c("c") function GetProcAddress(module: Ptr<void> | null, name: CString): Ptr<void> | null;
+
+/** `WaitForSingleObject`'s result for a wait that timed out. */
+const WAIT_TIMEOUT: u32 = 258;
+
+/** The timers that fired, and on how many of them the callback ran on the first thread. */
+let fired = 0;
+let onFirst = 0;
+
+/** `ms` on the core. */
+function compute(ms: number): void {
+  const t0 = performance.now();
+  while (performance.now() - t0 < ms) {}
+}
+
+/** A task's poll that computes for 200 ms, far past the monitor's ticks. */
+async function slow(): Promise<void> {
+  compute(200);
+}
+
+function runLoop(ev: Ptr<void>): string {
+  ForeignLoop.runReady();
+  for (let i = 1; i <= 3; i++) {
+    setTimeout(
+      () => {
+        fired++;
+        if (isFirstThread()) {
+          onFirst++;
+        }
+      },
+      1,
+    );
+    // The timer is due before the next turn, which polls the slow task first.
+    compute(5);
+    spawn(slow());
+    ForeignLoop.runReady();
+    while (fired < i) {
+      // timing: only the relay sets the event; 5 s is far past the slow poll and the timer, and a
+      // lost wake waits forever.
+      // SAFETY: the loop's event, open for the program's life.
+      if (unsafe { WaitForSingleObject(ev, 5000) } === WAIT_TIMEOUT) {
+        return `timer ${i}: no wake`;
+      }
+      ForeignLoop.runReady();
+    }
+  }
+  return `timers fired: ${fired}, on the first thread: ${onFirst}`;
+}
+
+async function main() {
+  // SAFETY: no security attributes and no name; the event stays open for the program's life.
+  const ev = unsafe { CreateEventW(null, 0, 0, null) }!;
+  // SAFETY: a NUL-terminated name; kernel32 is loaded in every process.
+  const kernel32 = unsafe { GetModuleHandleA(new CString("kernel32.dll")) };
+  // SAFETY: as above.
+  const setEvent = unsafe { GetProcAddress(kernel32, new CString("SetEvent")) }!;
+  // `SetEvent` takes one pointer-sized handle: a `void fn(void *)` to the caller on x64 and
+  // arm64 (its result is ignored).
+  console.log(await ForeignLoop.run(() => runLoop(ev), ForeignLoopWake.callback(setEvent, ev)));
+}

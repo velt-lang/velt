@@ -54,6 +54,10 @@ const frame = await spawn(render(scene), { on: firstThread });
   (std/lang/hooks/sched_foreign.velt).
 - `main`'s own task is not pinned: with several workers its code after an `await` may resume on
   another worker, as any task's. Code that needs the first thread runs in a task spawned there.
+  While worker 0 is lent to a foreign loop, though, no stall rescue moves anything off it: the
+  loop's own code, and the timers and callbacks it sets (which run as `main`'s task's), stay on
+  the first thread (#5203). Tasks merely queued there may still be borrowed by an idle worker
+  (they keep their home).
 
 ### A foreign loop hosting the executor
 
@@ -165,11 +169,15 @@ Rules:
   taking that one instead, reads it as a wake. A `descriptor` wake is an event's `HANDLE`, which
   the relay sets; a binding's callback typically posts a message to a window, which modal loops
   still dispatch, unlike a thread message.
-- **The stall monitor** leaves worker 0 alone while it is out in the foreign loop, between
-  `runReady()`s (sched_foreign_loop.velt `away`, read by sched_monitor.velt `stalled`): a wake
-  takes its park word down before the loop gets to `runReady()`, which may take the loop's own
-  work first. A rescue then took the events of worker 0's reactor, which the relay or the loop
-  waits for, and moved the tasks they woke, and the loop was never woken for them (#4922).
+- **The stall monitor** leaves worker 0 alone while it is lent to a foreign loop
+  (sched_foreign_loop.velt `lent`, read by sched_monitor.velt `stalled`). Between
+  `runReady()`s, a wake takes its park word down before the loop gets to `runReady()`, which may
+  take the loop's own work first: a rescue then took the events of worker 0's reactor, which the
+  relay or the loop waits for, and moved the tasks they woke, and the loop was never woken for
+  them (#4922). Inside a slow `runReady()` (a loaded machine), a rescue moved `main`'s task, so
+  the timers the loop's code set fired off the first thread (#5203). When the outermost run ends,
+  worker 0 notes its progress before it is lent no more, so the loop's own work doesn't count as
+  a stall.
 - **Ending a run**: worker 0 restores the outer run's wake, waits until no wake in flight reads
   the run's request, and frees it.
 - **The module lock** (#4942): `runReady()` hands over the module lock that the loop's code
@@ -177,7 +185,7 @@ Rules:
   does sched_foreign_loop.velt `beforeC`, which lowering calls before every call of a C function
   the program declares, or calls through a `CFunction`, in a program that notes the fact
   (velt_vir c_call.rs, c_thunk.rs). `beforeC` acts only while worker 0 is out in the loop
-  (`away`) and only on the code outside a task there: a task's poll keeps its lock. Since the
+  (`AWAY`) and only on the code outside a task there: a task's poll keeps its lock. Since the
   lock may be gone after a call of `runReady()` or of `letGo` (`beforeC`'s hand-over; both never
   inlined), velt_opt's module_state.rs keeps no lookup of module state across one in a program
   with a foreign loop: after a call of one of them, of `schedBlockOn`, of a function that calls

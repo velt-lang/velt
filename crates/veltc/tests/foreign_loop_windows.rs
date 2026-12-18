@@ -119,3 +119,17 @@ fn the_stall_monitor_leaves_worker_0_alone_in_the_foreign_loop() {
         );
     }
 }
+
+#[test]
+fn a_slow_turn_of_the_foreign_loop_keeps_its_timers_on_the_first_thread() {
+    let dir = test_dir::TestDir::new();
+    let (exe, want) = build(dir.path(), "slow_turn");
+    let o = run(&exe, &[("VELT_THREADS", "2")]);
+    let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
+    assert!(
+        o.status.code() == Some(0) && out == want,
+        "exit {:?}, stdout {out:?}, stderr {}",
+        o.status.code(),
+        String::from_utf8_lossy(&o.stderr)
+    );
+}

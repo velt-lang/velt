@@ -314,11 +314,12 @@ function stallDuties(g: usize, now: usize): void {
 }
 
 /**
- * Awake and no task poll started for `STALL_TICKS` ticks up to tick `now`; not worker 0 out in a
- * foreign loop, which waits there (sched_foreign_loop.velt `away`).
+ * Awake and no task poll started for `STALL_TICKS` ticks up to tick `now`; not worker 0 lent to a
+ * foreign loop (sched_foreign_loop.velt `lent`), read first: worker 0 notes its progress as the
+ * run ends, before it is lent no more.
  */
 export function stalled(w: usize, now: usize): bool {
-  return m.load32(w + t.E_PARK) !== 1 && now >= m.ld(w + t.E_PROGRESS) + STALL_TICKS && !fl.away(w);
+  return !fl.lent(w) && m.load32(w + t.E_PARK) !== 1 && now >= m.ld(w + t.E_PROGRESS) + STALL_TICKS;
 }
 
 /**

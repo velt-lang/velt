@@ -64,7 +64,7 @@ const Q_SIZE: usize = 48;
 const DEPTH = new ThreadLocal<u64>(0);
 /** `DEPTH`, for other threads (whether worker 0 is lent). */
 const ACTIVE = new Atomic<u64>(0);
-/** Worker 0 is in a run's loop, not in its `runReady()` (`away`). */
+/** Worker 0 is in a run's loop, not in its `runReady()` (`beforeC` acts only then). */
 const AWAY = new Atomic<u32>(0);
 /** The requests not entered yet, first asked first, and the last of them. */
 const PENDING = new ThreadLocal<u64>(0);
@@ -100,21 +100,19 @@ export function hosting(e: usize): bool {
   return (DEPTH.get() | PENDING.get()) !== 0 && e === t.main();
 }
 
-/** Is worker 0 lent to a foreign loop (from any thread)? */
-export function lent(): bool {
-  return ACTIVE.load("relaxed") !== 0;
-}
-
 /**
- * Is `w` worker 0, out in a foreign loop and not in its `runReady()` (from any thread)? It waits
- * there, as in a park: a wake that took its park word down reaches it through the run's wake, and
- * it may take a while (the loop's own work) to call `runReady()`. The stall monitor leaves it
- * alone then (sched_monitor.velt `stalled`): a rescue would take its reactor's events, which the
- * relay or the loop waits for, and move the tasks its wake was for (#4922). False in a program
- * without a foreign loop, whose scheduler then never reaches `AWAY`.
+ * Is `w` worker 0, lent to a foreign loop (from any thread)? The stall monitor leaves it alone
+ * then (sched_monitor.velt `stalled`), in the loop and in its `runReady()` alike. Out in the loop,
+ * it waits there as in a park: a wake that took its park word down reaches it through the run's
+ * wake, and it may take a while (the loop's own work) to call `runReady()`; a rescue took its
+ * reactor's events, which the relay or the loop waits for, and moved the tasks its wake was for
+ * (#4922). In `runReady()`, the code the loop runs is the first thread's: a rescue in a slow turn
+ * moved `main`'s task, and the timers the loop's code set fired on another thread (#5203). Tasks
+ * merely queued there stay borrowable (sched_spread.velt `borrow`). False in a program without a
+ * foreign loop, whose scheduler never lends worker 0.
  */
-export function away(w: usize): bool {
-  return stdUsed("foreignLoop") && AWAY.load("relaxed") !== 0 && w === t.main();
+export function lent(w: usize): bool {
+  return stdUsed("foreignLoop") && ACTIVE.load("acquire") !== 0 && w === t.main();
 }
 
 /**
@@ -254,6 +252,11 @@ export function enter(ms: i64): void {
   disarm();
   TURN_AT.set(turnAt);
   DEPTH.set(depth - 1);
+  // Lent no more once the outermost run ends: the stall monitor counts from now (`E_PROGRESS`,
+  // stored before `ACTIVE`, release against `lent`'s acquire), not from the last poll before
+  // the loop's own work, which it would take for a stall at once.
+  const g = t.main();
+  m.st(g + t.E_PROGRESS, m.load(g + t.E_TICKS));
   ACTIVE.store(depth - 1, "release");
   // Sequentially consistent, against `wakeBegin`'s count and then load: either it sees the outer
   // run's request, or this sees its count and waits for it.
