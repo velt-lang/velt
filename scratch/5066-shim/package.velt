@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// #5066's shim check: loopback.velt on the repository's HTTP server package.
+export const pkg: Package = {
+  name: "shim-check",
+  version: "0.1.0",
+  dependencies: { "http-server": { path: "../../packages/http-server" } },
+};
