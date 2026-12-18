@@ -40,6 +40,12 @@ export class Received implements RequestSource, Peer {
     return this.res.signal();
   }
 
+  /** Readable again, for the next request of its connection (`takeServerSource` gave it back). */
+  again() {
+    this.live = true;
+    this.bodyLive = true;
+  }
+
   /** The handler returned: only the body may still be read. */
   release() {
     this.live = false;

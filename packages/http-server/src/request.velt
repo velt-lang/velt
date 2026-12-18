@@ -10,10 +10,16 @@
 import { utf8DecodeLossy } from "velt/encoding";
 import { IoError } from "velt/io";
 import { BodyTooLarge } from "./errors";
+import { Request } from "velt/net/http";
 
 /// A request: its head and its body, read on demand. Valid while the handler runs: the server
 /// reads the next request into the same buffer.
 export abstract class HttpRequest {
+  /// The web-standard `Request` the last request of this HTTP/1.1 connection was served with
+  /// (`serve`, standard.velt), reused for the next one when nothing else holds it. It leads back
+  /// here (its source reads this request), so the connection clears it when it ends.
+  served: Request | null = null;
+
   /// The connection stays open after the response (HTTP/1.1 unless `Connection: close`;
   /// always over HTTP/2).
   abstract get keepAlive(): bool;

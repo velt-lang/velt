@@ -1,0 +1,92 @@
+// `serve` reuses an HTTP/1.1 connection's `Request` for its next request when nothing else holds
+// it (standard.velt `requestFor`). A handler that keeps its request keeps it as it was: the next
+// requests on the connection get requests of their own, and the kept one still shows its own
+// method and URL.
+import { serve } from "../src/lib";
+import { connect, TcpStream } from "velt/net";
+import { describe, expect, it } from "velt/test";
+
+async function readAll(c: TcpStream): Promise<string> {
+  let all = "";
+  while (true) {
+    const chunk = await c.readString();
+    if (chunk == "") {
+      break;
+    }
+    all += chunk;
+  }
+  return all;
+}
+
+describe("a connection's requests", () => {
+  it("leave a request a handler kept as it was", async () => {
+    // What the handler kept, and what each kept request said while its handler ran.
+    const kept = shared(new Mutex<Request[]>([]));
+    const said = shared(new Mutex<string[]>([]));
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      const line = `${req.method} ${new URL(req.url).pathname}`;
+      const full = `${req.method} ${req.url}`;
+      if (line.endsWith("/keep")) {
+        kept.with((k) => {
+          k.push(req);
+        });
+        said.with((s) => {
+          s.push(full);
+        });
+      }
+      return new Response(line);
+    });
+    try {
+      const c = await connect(`127.0.0.1:${server.port}`);
+      const H = "Host: x\r\n";
+      // Kept, then served, then kept, then served twice: each kept request is followed by
+      // others on the same connection, which must not change it.
+      await c.write(
+        `GET /a/keep HTTP/1.1\r\n${H}\r\n` +
+          `POST /b HTTP/1.1\r\n${H}Content-Length: 0\r\n\r\n` +
+          `DELETE /c/keep HTTP/1.1\r\n${H}\r\n` +
+          `GET /d HTTP/1.1\r\n${H}\r\n` +
+          `PUT /e HTTP/1.1\r\n${H}Content-Length: 0\r\nConnection: close\r\n\r\n`,
+      );
+      c.shutdown();
+      const wire = await readAll(c);
+      c.close();
+      for (const line of ["GET /a/keep", "POST /b", "DELETE /c/keep", "GET /d", "PUT /e"]) {
+        expect(wire.includes(`\r\n\r\n${line}`)).toBe(true);
+      }
+      const now = kept.with((k) => k.map((r) => `${r.method} ${r.url}`));
+      expect(now).toEqual(said.with((s) => s.slice()));
+      expect(now).toEqual(["GET http://x/a/keep", "DELETE http://x/c/keep"]);
+    } finally {
+      await server.shutdown();
+    }
+  });
+
+  it("are answered right when no handler keeps one", async () => {
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      const body = await req.text();
+      return new Response(
+        `${req.method} ${new URL(req.url).pathname} ${req.headers.get("x-n")} ${body}`,
+      );
+    });
+    try {
+      const c = await connect(`127.0.0.1:${server.port}`);
+      let raw = "";
+      for (let i = 0; i < 20; i++) {
+        const body = "b".repeat(i);
+        raw += `POST /p${i} HTTP/1.1\r\nHost: x\r\nX-N: ${i}\r\nContent-Length: ${body.length}\r\n\r\n${body}`;
+      }
+      raw += "GET /last HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+      await c.write(raw);
+      c.shutdown();
+      const wire = await readAll(c);
+      c.close();
+      for (let i = 0; i < 20; i++) {
+        expect(wire.includes(`\r\n\r\nPOST /p${i} ${i} ${"b".repeat(i)}`)).toBe(true);
+      }
+      expect(wire.includes("\r\n\r\nGET /last null ")).toBe(true);
+    } finally {
+      await server.shutdown();
+    }
+  });
+});

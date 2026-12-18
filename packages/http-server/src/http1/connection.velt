@@ -163,6 +163,7 @@ export async function connection<E>(
           }
           if (res.upgraded()) {
             // The connection is the handler's now (also if it failed after switching).
+            req.served = null;
             return;
           }
           if (!res.sent()) {
@@ -223,4 +224,5 @@ export async function connection<E>(
     // Already gone.
   }
   conn.close();
+  req.served = null;
 }

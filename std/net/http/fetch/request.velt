@@ -21,6 +21,7 @@ import { Headers } from "velt/net/http/fetch/headers";
 import { tee } from "velt/net/http/fetch/tee";
 import { RequestSource } from "velt/net/http/fetch/source";
 import { INSPECT } from "velt/lang/hooks/keys";
+import { isUnique } from "velt/lang/intrinsics";
 import { Extra } from "velt/net/http/fetch/request_extra";
 import { Sending } from "velt/net/http/fetch/request_sending";
 import {
@@ -386,6 +387,34 @@ export class Request {
   // source.velt).
   private serverSide(): RequestSource | null {
     return this.#received;
+  }
+
+  /**
+   * `takeServerSource` (source.velt): `req`'s source, moved out of it, when the caller's
+   * reference is the only one to `req` and `req` the only holder of the source (a handler kept
+   * neither the request nor anything that reads it: its headers, a reader of its body); null
+   * otherwise, with `req` unchanged.
+   */
+  private static takeSource(req: Request): RequestSource | null {
+    if (!isUnique(req)) {
+      return null;
+    }
+    const s = req.#received;
+    req.#received = null;
+    if (s != null && !isUnique(s)) {
+      req.#received = s;
+      return null;
+    }
+    return s;
+  }
+
+  /** `reuseServerRequest` (source.velt): `req`, after `takeSource`, as `ofSource(source)` makes one. */
+  private static reuse(req: Request, source: RequestSource) {
+    req.#fields = null;
+    req.#target = null;
+    req.#verb = null;
+    req.#extra = null;
+    req.#received = source;
   }
 
   private claim() throws IoError {

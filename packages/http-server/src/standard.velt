@@ -5,8 +5,17 @@
 // `Response` it returns is written through the connection's `HttpResponse`.
 
 import { IoError } from "velt/io";
-import { BodyKind, Request, Response, responseParts, serverRequest } from "velt/net/http";
+import {
+  BodyKind,
+  Request,
+  Response,
+  responseParts,
+  reuseServerRequest,
+  serverRequest,
+  takeServerSource,
+} from "velt/net/http";
 import { Received } from "./received";
+import { Http1Request } from "./http1/request";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 import { variant } from "velt/compiler";
@@ -62,16 +71,42 @@ async function serveOne<E, F>(
   secure: bool,
   handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
 ) {
-  const received = new Received(hreq, out, secure);
+  const [request, received] = requestFor(hreq, out, secure);
   let res: Response | null = null;
   try {
-    res = await handler(serverRequest(received), new ServeInfo(received));
+    res = await handler(request, new ServeInfo(received));
   } catch (e) {
     console.error("request handler failed:", e);
   }
   received.release();
   await answer(res, out);
   received.responded();
+  // Back in the connection's slot only now: while handler code runs, nothing here leads back to
+  // the request, so copying it (a handler that keeps it in shared state) meets no cycle.
+  if (hreq instanceof Http1Request) {
+    hreq.served = request;
+  }
+}
+
+/**
+ * The `Request` a handler reads for `hreq`, and its source: an HTTP/1.1 connection's last ones
+ * again when nothing but the connection holds them (a handler that kept its request, its headers
+ * or a reader of its body keeps them as they were, and this request gets new ones).
+ */
+function requestFor(hreq: HttpRequest, out: HttpResponse, secure: bool): [Request, Received] {
+  if (hreq.served != null) {
+    const source = takeServerSource(hreq.served!);
+    if (source != null && source instanceof Received) {
+      source.again();
+      const request = hreq.served!;
+      hreq.served = null;
+      reuseServerRequest(request, source);
+      return [request, source];
+    }
+  }
+  const received = new Received(hreq, out, secure);
+  const request = serverRequest(received);
+  return [request, received];
 }
 
 /** Sends what the handler returned, `res`, or a 500 if it failed. */

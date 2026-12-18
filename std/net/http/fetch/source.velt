@@ -48,3 +48,23 @@ export function serverRequest(source: RequestSource): Request {
 export function requestSource(req: Request): RequestSource | null {
   return req.serverSide();
 }
+
+/**
+ * For a server that makes a `Request` per request it receives (`serverRequest`): the source of
+ * `req`, a request it made, taken back from it so `req` can serve the connection's next request
+ * (`reuseServerRequest`), saving two objects a request. Null, and `req` left as it was, unless
+ * the server's reference (pass the variable or field that holds it) is the only one to `req` and
+ * `req` the only holder of its source: a handler that kept the request, its headers or a reader
+ * of its body keeps them as they were.
+ */
+export function takeServerSource(req: Request): RequestSource | null {
+  return Request.takeSource(req);
+}
+
+/**
+ * `req`, whose source `takeServerSource` took back, as the request `source` received: what
+ * `serverRequest(source)` makes, without making a new one.
+ */
+export function reuseServerRequest(req: Request, source: RequestSource) {
+  Request.reuse(req, source);
+}
