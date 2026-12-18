@@ -410,8 +410,10 @@ impl FnCx<'_, '_> {
     /// The subclasses of class type `t`, deepest first (`None`: not a class, or no subclasses).
     pub(in crate::body) fn class_subclasses(&self, t: TyId) -> Option<Vec<DefId>> {
         let (d, _) = self.cx.class_of(t)?;
-        let mut subs: Vec<(usize, DefId)> = (0..self.cx.info.len() as u32)
-            .map(DefId)
+        // Among the object type defs only: a scan of every def made this cost grow with the
+        // program's functions at each call. The order is the sort's below.
+        let adts = self.cx.adt_defs();
+        let mut subs: Vec<(usize, DefId)> = (adts.iter().copied())
             .filter(|&s| {
                 s != d
                     && self.cx.adt(s).is_some_and(|a| a.kind == AdtKind::Class)

@@ -224,6 +224,7 @@ impl<'m> Ctx<'m> {
             pure_fns: FxHashMap::default(),
             kept_consts: vec![],
             subclasses: None,
+            adt_defs: Default::default(),
             symbol_keys: Default::default(),
             matching_context: false,
             checking: vec![],

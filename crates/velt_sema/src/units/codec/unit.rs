@@ -137,6 +137,7 @@ unit_fields! {
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs,
+        adt_defs,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
