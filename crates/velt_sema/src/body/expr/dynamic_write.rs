@@ -356,7 +356,17 @@ impl FnCx<'_, '_> {
         match key {
             // A setter reached through the write may throw: counted as a call through `any`
             // (`throws/any_calls.rs`), its error goes to a `catch` here (velt_vir any_set.rs).
-            WriteKey::Str(k) => self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span),
+            WriteKey::Str(k) => {
+                // So may a frozen object's field (`crate::freezable`) or a property
+                // `Object.defineProperty` made on a function (velt_vir any_fn_props.rs) refuse
+                // it, with Node's `TypeError`, a runtime fault a `catch` here takes, also one
+                // typed by what its `try` throws (`expr::catch_any`).
+                let objects = &self.cx.objects;
+                if !(objects.brands.added.is_empty() && objects.frozen_keys.is_empty()) {
+                    self.note_frozen_fault();
+                }
+                self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span)
+            }
             WriteKey::Num(k) => self.any_op(Intrinsic::AnySetIndex, vec![obj, k, v], unit, span),
             WriteKey::Sym(n, k) => {
                 let (o, n, k) = (ty::Any::of(obj), ty::Str::of(n), ty::Symbol::of(k));
