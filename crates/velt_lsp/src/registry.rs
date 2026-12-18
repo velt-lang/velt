@@ -34,6 +34,15 @@ enum Key {
     Search { registry: String, query: String },
 }
 
+#[cfg(test)]
+impl Key {
+    fn registry(&self) -> &str {
+        match self {
+            Key::Index { registry, .. } | Key::Search { registry, .. } => registry,
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Value {
     Index(Option<Index>),
@@ -88,7 +97,8 @@ impl RegistryData {
         }
     }
 
-    /// Whether a fetch is running.
+    /// Whether a fetch is running (the server decides from what its lookups answered, #5125).
+    #[cfg(test)]
     pub fn busy(&self) -> bool {
         self.lock().values().any(|s| s.fetching)
     }
@@ -125,6 +135,15 @@ impl RegistryData {
             .as_ref()
             .is_none_or(|(_, at)| at.elapsed() > FRESH);
         if stale && !slot.fetching && running < MAX_FETCHES {
+            // Tests: the fetch finishes before the lookup that started it returns, which still
+            // answers "not yet", as when a fetch thread finishes at once (tests/manifest_registry.rs
+            // `source::finishes_at_once`).
+            #[cfg(test)]
+            if source::finishes_at_once(key.registry()) {
+                let value = fetch().map_err(|_| ());
+                slot.value = Some((value, Instant::now()));
+                return Lookup::Pending;
+            }
             slot.fetching = true;
             let slots = self.slots.clone();
             let spawned = std::thread::Builder::new()

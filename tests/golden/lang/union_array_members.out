@@ -1,0 +1,4 @@
+key k tuple 3 string,number,boolean tuple 2 object,object none empty
+string q array 3 1 2|3 array 2 a b
+3 3 number,number,number,1,2,3 1!,2!,3! 3 start-1-2-3
+2 a string,string,a,b a!,b! 2 start-a-b
