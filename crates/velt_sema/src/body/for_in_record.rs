@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! {
-//!   const <forinr#N> = r;     // when `r` is no path, or the body may bind its variable again
+//!   const <forinr#N> = r;     // when `r` is no variable, or the body (or a call) may assign it
 //!   // a body that runs no code of the program and deletes nothing (`for_in_quiet`):
 //!   const <forinw#N> = <forinr#N>.[RECORD_KEY_WALK]();
 //!   if (!<forinw#N>.live) <forinw#N>.keys = <forinr#N>.[RECORD_KEY_NAMES]();
@@ -25,8 +25,9 @@
 //! reached. The loop over `Object.keys` tests each key for presence too
 //! (`object_keys::for_in_presence_test`): JavaScript visits a key deleted and added again before
 //! it is reached, which a live walk would miss. Either way a key the body adds is not visited,
-//! and assigning the variable in the body changes nothing. Any other `for...in` (an `any`, a
-//! closed key type, a proxy, a pattern) is the parser's loop over `Object.keys(o)`.
+//! and assigning the variable or property in the body, or in a function it calls, changes
+//! nothing. Any other `for...in` (an `any`, a closed key type, a proxy, a pattern) is the
+//! parser's loop over `Object.keys(o)`.
 
 use velt_syntax::ast::{self, ExprKind as E};
 
@@ -77,9 +78,19 @@ impl FnCx<'_, '_> {
         // The record the loop started on: its variable read again, unless the body may bind it to
         // another record, or the walk would read a property (which may be a getter) at each
         // step. Held by a counted reference, which the body's keyed reads and writes pay for, so
-        // a body that is not quiet keeps the parser's loop as written when it can.
-        let variable = matches!(&obj.kind, E::Ident(_));
-        let hold = !reevaluable(obj) || may_rebind(body, obj) || (live && !variable);
+        // a body that is not quiet keeps the parser's loop as written when it can: over a variable
+        // that nothing the body calls can assign. A property path is held for such a body, which
+        // may assign the property or run code that does.
+        let variable = match &obj.kind {
+            E::Ident(id) => Some(id.name.as_str()),
+            _ => None,
+        };
+        let hold = !reevaluable(obj)
+            || may_rebind(body, obj)
+            || match variable {
+                None => true,
+                Some(name) => !live && self.assigned_by_calls(name),
+            };
         if !live && !hold {
             return false;
         }
@@ -128,6 +139,16 @@ impl FnCx<'_, '_> {
         };
         Self::push(out, S::Block(block), span);
         true
+    }
+
+    /// May a call assign variable `name`: a module variable (or an import of one), which any
+    /// function may assign, or a local some closure assigns (by name, `Frame::closure_assigned`,
+    /// in the function declaring it)?
+    fn assigned_by_calls(&self, name: &str) -> bool {
+        std::iter::once(&self.f)
+            .chain(self.outer.iter().rev())
+            .find(|f| super::locals::frame_lookup(f, name).is_some())
+            .is_none_or(|f| f.closure_assigned.contains_key(name))
     }
 
     /// The live walk of the header over the record held in `rec`.
