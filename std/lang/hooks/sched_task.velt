@@ -27,9 +27,9 @@
 //   first entry), the rejected promises nobody handled, reported once its microtasks are drained
 //   (sched_node.velt `report`), the task's size in bytes (to free it with), its sleeps due to
 //   fire (sched_sleep.velt), its home worker, its join slot's word, its result's transfer glue,
-//   its id, the list of its started promises that only their owner can run and their number
-//   (sched_task_lost.velt), the join handle (a heap future, rt_abi_async.md §1) whose result
-//   slot follows, then the initial state copied in: one allocation per spawn.
+//   its id, the started promises only their owner can run and their number (sched_task_lost.velt),
+//   its cycle root set, the join handle (a heap future, rt_abi_async.md §1) whose result slot
+//   follows, then the initial state copied in: one allocation per spawn.
 //
 // Workers (#2649 step 3): every worker thread has a block of this layout (`exec()` is this
 // thread's); the first is worker 0's, the thread that runs `main`, which also holds what is
@@ -501,9 +501,15 @@ export const T_PARKED: usize = 208;
  * left unnames them (sched_run.velt `finish`), so a look never reads a freed task (#3822).
  */
 export const T_NAMED: usize = 216;
+/**
+ * The task's root set of the cycle collector (cycles_roots.velt; 0: none yet, made by its first
+ * possible root). Set and read only in a program that reaches the collector (`stdUsed("cycles")`),
+ * so it moves with the task when another worker takes it. The word after it is free.
+ */
+export const T_CYCLES: usize = 224;
 /** The join handle (a heap future: its header, then its result slot at `T_SLOT`). */
-export const T_JOIN: usize = 224;
-export const T_SLOT: usize = 240;
+export const T_JOIN: usize = 240;
+export const T_SLOT: usize = 256;
 
 /** A task's states. */
 export const IDLE: u32 = 0;
@@ -675,8 +681,7 @@ export function exec(): usize {
   if (w !== 0) {
     return w as usize;
   }
-  // Acquire: pairs with `install`'s release, so a waker on another thread sees the initialized
-  // executor it reads through.
+  // Acquire: pairs with `install`'s release, so a waker on another thread sees it initialized.
   return EXEC.load("acquire") as usize;
 }
 

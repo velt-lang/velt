@@ -1,7 +1,7 @@
 // velt/lang/hooks (internal): making a task of the executor in Velt (sched.velt, #2649): its one
 // allocation (header, join handle, result slot, initial state) and its home worker.
 
-import { exportedAddress, inline, noInline } from "velt/lang/intrinsics";
+import { exportedAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as jn from "./sched_join";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
@@ -59,6 +59,9 @@ export function task(
   m.st(k + t.T_YIELDS, 0);
   m.st(k + t.T_PARKED, 0);
   m.st(k + t.T_HOME, e);
+  if (stdUsed("cycles")) {
+    m.st(k + t.T_CYCLES, 0);
+  }
   // No handle yet, and not a C thread's (`J_FOREIGN`, which a task's end reads): spawns set it.
   m.st(k + t.T_JOIN_STATE, 0);
   m.st(k + t.T_JOIN, m.ld(e + t.E_JOIN_VT));

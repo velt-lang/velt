@@ -155,6 +155,11 @@ export const imports: Imports = {
     wasm: "./lang/hooks/sched_output_none.velt",
     default: "./lang/hooks/sched_output.velt",
   },
+  /** Whose root set the cycle collector records a possible root in: the running task's. */
+  "#cycles-owner": {
+    wasm: "./lang/hooks/cycles_owner_none.velt",
+    default: "./lang/hooks/cycles_owner_sched.velt",
+  },
   "#stdout-os": {
     win32: "./lang/hooks/out_win32.velt",
     wasi: "./lang/hooks/out_wasi.velt",

@@ -5,6 +5,7 @@
 // task, and its join handle. The worker loop around it is sched_loop.velt.
 
 import { inline, noInline, statePoll, stdUsed } from "velt/lang/intrinsics";
+import * as cy from "./cycles";
 import * as jd from "./sched_join_dead";
 import * as bd from "./sched_budget";
 import * as fi from "./sched_fire";
@@ -126,6 +127,10 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
   }
   if ((m.ld32(k + t.T_FLAGS) & (t.BATCHED | t.JOIN_DUE)) !== 0) {
     jn.polledFlags(e, k, mode);
+  }
+  if (stdUsed("cycles") && t.has(k, t.ROOT_DONE)) {
+    // Its root set, while it is still the running task (cycles.velt `cyclesTaskEnd`).
+    cy.cyclesTaskEnd(k);
   }
   m.st(e + t.E_CURRENT, 0);
   // A lazy worker 0's look after the poll (sched_loop.velt `alone`) reads `E_MODE` after this, and
