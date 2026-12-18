@@ -109,6 +109,7 @@ impl Ctx<'_> {
         let mut members: Vec<TyId> = vec![];
         for t in flat {
             if !members.contains(&t) && !self.err_var_twin(t, &members) {
+                self.join_site_twins(t, &members);
                 members.push(t);
             }
         }
