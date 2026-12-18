@@ -263,12 +263,8 @@ export function readObject(out: Output, model: Model, t: Type): void {
   const made = t.kind == "object" ? obj : `__construct<${out.typeName(t.id)}>(${obj})`;
   if (own && !dead) {
     // The fields no key named, in declaration order (none when every key was read), then the
-    // count.
-    out.line(`if (sh != ${4 + 4 * n}) {`);
-    for (let i: i64 = 0; i < n; i++) {
-      out.line(`if ((got & ${1 << i}) == 0) { ord = ord | (${i} << sh); sh += 4; }`);
-    }
-    out.line(`}`);
+    // count: std's loop, rather than a line per field (#5116).
+    out.line(`if (sh != ${4 + 4 * n}) { ord = jsonKeysFilled(ord, got, sh, ${n}); }`);
     out.line(`ord = ord | ${n};`);
   }
   if (dead) {

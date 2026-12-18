@@ -1,0 +1,60 @@
+// A type of several call signatures is a set of overloads, as `typeof` of an overloaded function
+// is (#379, sigx's `StateSignalFn`): a call picks the first signature that accepts it, a function
+// given where the set is expected fits each signature, and an overloaded function is its own set.
+interface Pair {
+  (x: number): string;
+  (x: string): number;
+}
+
+type Shown = {
+  (x: number, digits: number): string;
+  (x: boolean): string;
+};
+
+function take(p: Pair): string {
+  return p(1) + ":" + p("xyz");
+}
+
+function size(x: number): string;
+function size(x: string): number;
+function size(x: number | string): number | string {
+  return typeof x === "number" ? "n" + x : x.length;
+}
+
+function makePair(prefix: string): Pair {
+  let calls = 0;
+  return function (x: any): any {
+    calls++;
+    return typeof x === "number" ? prefix + x + "#" + calls : x.length * 10;
+  } as Pair;
+}
+
+class Holder {
+  pair: Pair;
+  constructor(p: Pair) {
+    this.pair = p;
+  }
+  both(): string {
+    return this.pair(2) + "/" + this.pair("ab");
+  }
+}
+
+function main() {
+  const impl = (x: any): any => (typeof x === "number" ? "n" + x : x.length);
+  console.log(take(impl as Pair));
+  const q: Pair = impl;
+  console.log(q(7), q("ab"));
+  const s: Pair = size;
+  console.log(take(s), s(3), s("four"));
+  const m = makePair("p");
+  console.log(m(1), m(2), m("abc"), take(m));
+  const h = new Holder(makePair("h"));
+  console.log(h.both(), h.both());
+  const shown: Shown = (x: any, digits?: number): string =>
+    typeof x === "number" ? x.toFixed(digits ?? 0) : x ? "yes" : "no";
+  console.log(shown(3.14159, 2), shown(true), shown(false));
+  const pairs: Pair[] = [impl, size, m];
+  console.log(pairs.map((p) => p("hello") + p(5).length).join(","));
+}
+
+main();

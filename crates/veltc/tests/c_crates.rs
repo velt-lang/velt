@@ -4,7 +4,8 @@
 //! the static one (with Rust's standard library, beside `velt_support`) and on Windows the
 //! DLL, whose import library is written for its name in the bundle. The declarations are checked
 //! against the crate's header like any other, and a crate's variable is read and written in
-//! place. The crate has no dependencies, so no network is needed. These tests need `VELT_ZIG` (the
+//! place; a crate that lists no `headers` is checked against the one written from it
+//! (cbindgen). The crate has no dependencies, so no network is needed. These tests need `VELT_ZIG` (the
 //! bundle's build runs zig) and cargo, as tests/c_sources.rs's do.
 
 use std::path::{Path, PathBuf};
@@ -97,7 +98,12 @@ const ENTRY: &str = "{ crate: \"native/md\", headers: [\"native/md/md.h\"] }";
 
 /// `dir/md` and `dir/app`, which allows it.
 fn project(dir: &Path) -> PathBuf {
-    package(&dir.join("md"), ENTRY);
+    project_with(dir, ENTRY)
+}
+
+/// [`project`] with the library's entry `entry`.
+fn project_with(dir: &Path, entry: &str) -> PathBuf {
+    package(&dir.join("md"), entry);
     let app = dir.join("app");
     std::fs::create_dir_all(app.join("src")).unwrap();
     std::fs::write(
@@ -151,6 +157,27 @@ fn run(app: &Path, home: &Path, release: bool) -> String {
     let o = velt(app, home, args);
     assert!(o.status.success(), "{args:?}: {}", text(&o));
     String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// Every file under `dir` (but cargo's `target/`) with its bytes, sorted.
+fn files_under(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n != "target") {
+                    dirs.push(path);
+                }
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                files.push((path, bytes));
+            }
+        }
+    }
+    files.sort();
+    files
 }
 
 /// The bundle's shared library under `bundles` and the name it records for itself: its soname
@@ -319,4 +346,72 @@ fn a_crate_s_mistakes_are_reported() {
     let o = velt(&app, &home, &["check"]);
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("md_answer"), "{}", text(&o));
+}
+
+/// A crate that lists no `headers` is checked against the header written from it: a declaration
+/// the crate contradicts is an error naming the generated header, `velt check` with the crate
+/// unchanged writes nothing, and a changed crate writes it again.
+#[test]
+fn a_crate_without_headers_is_checked_against_its_generated_header() {
+    let Some(_zig) = zig_env::zig("build a package's Rust crate") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = project_with(dir.path(), "{ crate: \"native/md\" }");
+    let md = dir.path().join("md");
+    std::fs::remove_file(md.join("native/md/md.h")).unwrap();
+
+    let native = files_under(&md.join("native"));
+    let o = velt(&app, &home, &["check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("md (built from native/md; headers checked)"),
+        "{}",
+        text(&o)
+    );
+    // A check changes none of the package's sources: not the crate's lockfile either.
+    assert_eq!(files_under(&md.join("native")), native);
+    let header = md.join("target/velt-native/headers/md.h");
+    let written = std::fs::read_to_string(&header).unwrap();
+    assert!(written.contains("int32_t md_answer(void);"), "{written}");
+    assert!(written.contains("extern int32_t md_counter;"), "{written}");
+    assert_eq!(run(&app, &home, false), "42 3 5 70\n");
+
+    // Unchanged: not written again (a mark in it stays).
+    std::fs::write(&header, format!("{written}\n/* kept */\n")).unwrap();
+    let o = velt(&app, &home, &["check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(std::fs::read_to_string(&header)
+        .unwrap()
+        .contains("/* kept */"));
+
+    // The crate's function now returns `i64`: the declaration's `i32` is an error at it.
+    let lib_file = md.join("native/md/src/lib.rs");
+    let wide = lib_rs(42).replace("fn md_answer() -> i32", "fn md_answer() -> i64");
+    std::fs::write(&lib_file, wide).unwrap();
+    let o = velt(&app, &home, &["check"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("md_answer"), "{}", text(&o));
+    assert!(text(&o).contains("md.h"), "{}", text(&o));
+    assert!(!std::fs::read_to_string(&header)
+        .unwrap()
+        .contains("/* kept */"));
+
+    // A stale lockfile (the crate's version changed) is an error, and the check leaves it be.
+    let manifest = md.join("native/md/Cargo.toml");
+    std::fs::write(&lib_file, lib_rs(42)).unwrap();
+    std::fs::write(&manifest, CARGO_TOML.replace("0.1.0", "0.2.0")).unwrap();
+    let native = files_under(&md.join("native"));
+    let o = velt(&app, &home, &["check"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("Cargo.lock"), "{}", text(&o));
+    assert_eq!(files_under(&md.join("native")), native);
+    std::fs::write(&manifest, CARGO_TOML).unwrap();
+
+    // A crate cbindgen can't read is an error naming the library.
+    std::fs::write(&lib_file, "pub extern \"C\" fn broken( {").unwrap();
+    let o = velt(&app, &home, &["check"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("C library `md`"), "{}", text(&o));
 }

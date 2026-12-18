@@ -109,8 +109,10 @@ impl<'a> StdLoad<'a> {
         // (its formatter's and `%j`'s of an `any`) are left to demand (the TLS ones are refused,
         // so the program is checked again with them up front, as without it), the iterator
         // helpers' and the walks through `any`'s, the hook of an object literal's method read
-        // as a value (velt_sema `lazy_std/literal_method.rs`), and `Proxy`'s, which views of
-        // objects demand; anything else demanded is not served, as without a loader.
+        // as a value (velt_sema `lazy_std/literal_method.rs`), `Proxy`'s, which views of
+        // objects demand, and the conversions `BigInt(x)` calls (velt_sema
+        // `body/expr/bigint_call.rs`) of velt/math's `BigInt`, whose module doesn't name them;
+        // anything else demanded is not served, as without a loader.
         let executor_only: Vec<String>;
         let demanded = match loader::demand_std_on() {
             true => demanded,
@@ -123,6 +125,7 @@ impl<'a> StdLoad<'a> {
                             || velt_sema::iteration_module(p)
                             || velt_sema::object_views_module(p)
                             || p.as_str() == velt_common::std_module!(lang_this_fn_literal_method)
+                            || p.as_str() == velt_common::std_module!(prelude_bigint_convert)
                     })
                     .cloned()
                     .collect();

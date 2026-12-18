@@ -91,7 +91,7 @@ impl FnCx<'_, '_> {
 
     /// `t` itself when it is an array type, else the one array member of the union (or
     /// nullable) `t`.
-    fn array_member(&mut self, t: TyId) -> Option<TyId> {
+    pub(super) fn array_member(&mut self, t: TyId) -> Option<TyId> {
         if matches!(self.cx.ty.kind(t), TyKind::Array(_)) {
             return Some(t);
         }
@@ -113,7 +113,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a value of `se` convert to `te`, or one of `te` to `se`?
-    fn elems_comparable(&mut self, se: TyId, te: TyId, span: Span) -> bool {
+    pub(super) fn elems_comparable(&mut self, se: TyId, te: TyId, span: Span) -> bool {
         let probe = |lw: &mut Self, from: TyId, to: TyId| {
             let mut d = lw.error_expr(span);
             d.ty = from;

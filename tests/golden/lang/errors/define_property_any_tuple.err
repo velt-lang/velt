@@ -1,0 +1,1 @@
+define_property_any_tuple.velt:6:25: error: `Object.defineProperty` of a value that may be a tuple (`[f64, string]` here) is not supported yet (#924)

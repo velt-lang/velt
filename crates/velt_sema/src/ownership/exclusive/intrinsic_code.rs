@@ -246,6 +246,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::SlotPut
         | I::SlotTransfer
         | I::SlotStore
+        | I::SlotForget
         | I::SlotTake
         | I::PromiseAt
         | I::RawAlloc

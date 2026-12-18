@@ -1,0 +1,53 @@
+// check: no leaks
+// One `BigInt` read by tasks on several workers at once, without a copy: a module-level constant,
+// read in place by every task. Every read-only method only reads the number's block; they used to
+// take the magnitude out and put it back, a write the other workers raced with (#5094). (A
+// `shared<BigInt>` can't be read in place, and a `shared(...)` function can't capture one.)
+import { BigInt } from "velt/math";
+import { workerCount } from "velt/task";
+
+const K = BigInt("98765432109876543210987654321098765432109876543210");
+const SMALL = BigInt("-12345678901234567890");
+
+// Every read-only path of `BigInt` on the constant: comparisons, text, numbers, hashing, and the
+// operations that read it into a new number.
+function reads(): i64 {
+  let s: i64 = 0;
+  s += K.compareTo(SMALL) + SMALL.compareTo(K) + K.compareToInt(3);
+  s += K.toString().length as i64 + K.toString(16).length as i64;
+  s += K.toNumber() > 0 ? 1 : 0;
+  s += K.toI64() != 0 ? 1 : 0;
+  s += K.hashKey() == K.hashKey() ? 1 : 0;
+  s += K.add(SMALL).compareTo(K) + K.mul(SMALL).compareTo(SMALL) + K.div(SMALL).compareToInt(0);
+  s += K.rem(SMALL).compareToInt(0) + K.and(SMALL).compareToInt(0) + K.xor(K).compareToInt(0);
+  s += K.not().compareToInt(0) + K.pow(2).compareTo(K) + K.shl(5).compareTo(K) + K.shr(5).compareTo(K);
+  s += BigInt.asIntN(32, K).compareToInt(0) + K.neg().compareTo(SMALL) + K.clone().compareTo(K);
+  const t = BigInt("1");
+  t.set(K);
+  t.addAssign(SMALL);
+  s += t.compareTo(K);
+  return s;
+}
+
+async function constantReader(rounds: i64): Promise<i64> {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < rounds; i++) {
+    s += reads();
+  }
+  return s;
+}
+
+async function main() {
+  const one = reads();
+  const workers = workerCount();
+  const ps: Promise<i64>[] = [];
+  for (let t = 0; t < 2 * workers; t++) {
+    ps.push(spawn(constantReader(200), { worker: t % workers }));
+  }
+  let total: i64 = 0;
+  for (const p of ps) {
+    total += await p;
+  }
+  console.log(one, total == one * 200 * (2 * workers));
+  console.log(K.toString(), SMALL.toString());
+}
