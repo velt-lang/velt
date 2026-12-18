@@ -60,6 +60,7 @@ pub(crate) mod for_any;
 mod for_await;
 mod for_helpers;
 mod for_in_nullable;
+mod for_in_record;
 pub(crate) mod for_in_proxy;
 mod for_iter;
 mod for_map;

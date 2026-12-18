@@ -91,6 +91,9 @@ keys! {
     record_in_any => "RECORD_IN_ANY", "recordInAny";
     record_is_null_proto => "RECORD_IS_NULL_PROTO", "recordIsNullProto";
     record_key_names => "RECORD_KEY_NAMES", "recordKeyNames";
+    record_key_walk => "RECORD_KEY_WALK", "recordKeyWalk";
+    record_key_step => "RECORD_KEY_STEP", "recordKeyStep";
+    record_key_at => "RECORD_KEY_AT", "recordKeyAt";
     record_mark_null_proto => "RECORD_MARK_NULL_PROTO", "recordMarkNullProto";
     record_perm => "RECORD_PERM", "recordPerm";
     record_positions => "RECORD_POSITIONS", "recordPositions";

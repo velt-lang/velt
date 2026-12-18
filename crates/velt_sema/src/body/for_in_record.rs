@@ -1,0 +1,114 @@
+//! `for (kind k in r) body` over an open record (`Record<string, V>`; a record that may be a
+//! nothing is `for_in_nullable`'s, which comes back here for the record): a walk of the record's
+//! keys, as std/prelude/record_walk.velt gives them, written as
+//!
+//! ```text
+//! {
+//!   const <forinr#N> = r;                          // when `r` is not a path read again
+//!   const <forinw#N> = r.[RECORD_KEY_WALK]();
+//!   label: while (r.[RECORD_KEY_STEP](<forinw#N>)) {
+//!     kind k = r.[RECORD_KEY_AT](<forinw#N>);
+//!     { body }
+//!   }
+//! }
+//! ```
+//!
+//! A plain record is walked live up to the entries it had when the loop started, with no array of
+//! its keys and no key copied or hashed again; a view or a record with array-index keys walks its
+//! list of keys, each tested for presence when reached. Either way a key the body adds is not
+//! visited and one it deletes before it is reached is skipped, as in JavaScript. Any other
+//! `for...in` (an `any`, a closed key type, a proxy) is the parser's loop over `Object.keys(o)`
+//! (`object_keys::for_in_presence_test`).
+
+use velt_syntax::ast::{self, ExprKind as E};
+
+use super::consume::Synth;
+use super::{FnCx, Want};
+use crate::hir::{self, StmtKind as S};
+
+impl FnCx<'_, '_> {
+    /// The walk above for `for (kind k in iter) body` (`iter` the parser's `Object.keys(o)`) of
+    /// an open record; `false` (nothing written) for any other loop.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn for_in_record(
+        &mut self,
+        kind: ast::VarKind,
+        pattern: &ast::Pattern,
+        iter: &ast::Expr,
+        body: &ast::Block,
+        label: Option<&ast::Ident>,
+        span: velt_common::Span,
+        out: &mut Vec<hir::Stmt>,
+    ) -> bool {
+        let E::Call { callee, args, .. } = &iter.kind else {
+            return false;
+        };
+        let (E::Member { prop, .. }, [obj]) = (&callee.kind, args.as_slice()) else {
+            return false;
+        };
+        if callee.span.lo != callee.span.hi || prop.name != "keys" {
+            return false;
+        }
+        if !matches!(pattern.kind, ast::PatternKind::Ident(_)) {
+            return false;
+        }
+        let Some(t) = self.trial_type(obj) else {
+            return false;
+        };
+        match self.record_args(t) {
+            Some((k, _)) if k == self.cx.ty.str_ => {}
+            _ => return false,
+        }
+        let n = self.f.locals.len();
+        let syn = Synth::new(span, n);
+        self.push_scope_until(span.hi);
+        let mut stmts = vec![];
+        let rec = match super::expr::object_keys::reevaluable(obj) {
+            true => obj.clone(),
+            false => {
+                let held = format!("<forinr#{n}>");
+                let h = self.expr(obj, None, Want::Borrow);
+                let init = self.share_if_place(h);
+                self.hidden_local(syn.ident(&held), init, false, &mut stmts);
+                syn.name(&held)
+            }
+        };
+        let walk = format!("<forinw#{n}>");
+        let hook = |name: &str, args: Vec<ast::Expr>| syn.method(rec.clone(), name, args);
+        let start = hook(velt_common::std_key!(record_key_walk), vec![]);
+        let start = self.expr(&start, None, Want::Move);
+        self.hidden_local(syn.ident(&walk), start, false, &mut stmts);
+        let key = ast::VarDecl {
+            kind,
+            pattern: pattern.clone(),
+            ty: None,
+            init: Some(hook(velt_common::std_key!(record_key_at), vec![syn.name(&walk)])),
+            span: pattern.span,
+            c_const: false,
+            c_global: None,
+        };
+        let inner = vec![
+            syn.stmt(ast::StmtKind::Var(key)),
+            syn.stmt(ast::StmtKind::Block(body.clone())),
+        ];
+        let mut lp = syn.stmt(ast::StmtKind::While {
+            cond: hook(velt_common::std_key!(record_key_step), vec![syn.name(&walk)]),
+            body: syn.block(inner),
+        });
+        if let Some(label) = label {
+            lp = syn.stmt(ast::StmtKind::Labeled {
+                label: label.clone(),
+                body: Box::new(lp),
+            });
+        }
+        self.stmt(&lp, &mut stmts);
+        self.pop_scope();
+        let block = hir::Block {
+            stmts,
+            value: None,
+            span,
+        };
+        Self::push(out, S::Block(block), span);
+        true
+    }
+}

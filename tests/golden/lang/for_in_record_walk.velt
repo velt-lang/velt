@@ -1,0 +1,103 @@
+// `for (k in r)` over a `Record<string, V>` walks the record's keys without an array of them
+// (std/prelude/record_walk.velt): as Node does, a key added during the loop is not visited, one
+// deleted before it is reached is skipped, one deleted and added again is not visited again,
+// and a record with array-index keys lists those first. Also nested loops, labels, `return`,
+// closures, a loop over a call's record, and deletes that compact the record mid-loop.
+function walk(label: string, r: Record<string, any>, f: (k: string, r: Record<string, any>) => void) {
+  const seen: string[] = [];
+  for (const k in r) {
+    seen.push(k);
+    f(k, r);
+  }
+  console.log(label, seen.join(","), JSON.stringify(r));
+}
+
+walk("plain", { a: 1, b: 2, c: 3 }, (k, r) => {});
+walk("added", { a: 1, b: 2 }, (k, r) => {
+  if (k == "a") r.z = 9;
+});
+walk("deleted ahead", { a: 1, b: 2, c: 3 }, (k, r) => {
+  if (k == "a") delete r.b;
+});
+walk("deleted and added again", { a: 1, b: 2, c: 3 }, (k, r) => {
+  if (k == "a") {
+    delete r.b;
+    r.b = 5;
+  }
+});
+walk("current deleted and added again", { a: 1, b: 2 }, (k, r) => {
+  if (k == "a") {
+    delete r.a;
+    r.a = 7;
+  }
+});
+walk("assigned", { a: 1, b: 2 }, (k, r) => {
+  r[k] = r[k] * 10;
+});
+walk("newest deleted", { a: 1, b: 2, c: 3 }, (k, r) => {
+  if (k == "a") delete r.c;
+});
+walk("index keys", { b: 1, "2": 2, a: 3, "1": 4 }, (k, r) => {
+  if (k == "1") {
+    delete r.a;
+    r.x = 1;
+  }
+});
+walk("turns unordered", { b: 1, a: 2 }, (k, r) => {
+  if (k == "b") r["0"] = 0;
+});
+walk("nulls", { a: null, b: 0, c: "" }, (k, r) => {
+  if (k == "a") r.b = null;
+});
+
+const many: Record<string, number> = {};
+for (let i = 0; i < 20; i++) many[`k${i}`] = i;
+const kept: string[] = [];
+for (const k in many) {
+  kept.push(k);
+  if (k == "k0") {
+    for (let i = 1; i < 18; i++) delete many[`k${i}`];
+    many.late = 1;
+  }
+}
+console.log("compacted", kept.join(","), Object.keys(many).join(","));
+
+const r: Record<string, number> = { a: 1, b: 2, c: 3 };
+const pairs: string[] = [];
+for (const k in r) {
+  for (const j in r) pairs.push(k + j);
+}
+console.log("nested", pairs.join(","));
+const labeled: string[] = [];
+outer: for (const k in r) {
+  for (const j in r) {
+    if (j == "b") continue outer;
+    if (k == "c") break outer;
+    labeled.push(k + j);
+  }
+}
+console.log("labels", labeled.join(","));
+
+function firstOver(x: Record<string, number>, n: number): string {
+  for (const k in x) {
+    if (x[k] > n) return k;
+  }
+  return "-";
+}
+console.log("return", firstOver(r, 1), firstOver(r, 5));
+
+const fns: (() => string)[] = [];
+for (const k in r) fns.push(() => k);
+console.log("closures", fns.map((f) => f()).join(","));
+
+let made = 0;
+function make(): Record<string, number> {
+  made++;
+  return { x: 1, y: 2 };
+}
+const fromCall: string[] = [];
+for (let k in make()) {
+  k = k + "!";
+  fromCall.push(k);
+}
+console.log("call", fromCall.join(","), made);

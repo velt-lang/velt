@@ -151,6 +151,12 @@ export const RECORD_IN_ANY = Symbol("recordInAny");
 export const RECORD_IS_NULL_PROTO = Symbol("recordIsNullProto");
 /** `Record`: what `keyNames` does for the compiler. */
 export const RECORD_KEY_NAMES = Symbol("recordKeyNames");
+/** `Record`: the start of `for (k in r)`, a walk of its keys (std/prelude/record_walk.velt). */
+export const RECORD_KEY_WALK = Symbol("recordKeyWalk");
+/** `Record`: the next step of a `for (k in r)` walk. */
+export const RECORD_KEY_STEP = Symbol("recordKeyStep");
+/** `Record`: the key a `for (k in r)` walk is at. */
+export const RECORD_KEY_AT = Symbol("recordKeyAt");
 /** `Record`: what `markNullProto` does for the compiler. */
 export const RECORD_MARK_NULL_PROTO = Symbol("recordMarkNullProto");
 /** `Record`: what `perm` does for the compiler. */

@@ -1,0 +1,62 @@
+// Prelude: the walk of `for (k in r)` over a `Record<string, V>` (the compiler's loop,
+// crates/velt_sema/src/body/for_in_record.rs). A record that is not a view and has no
+// array-index keys is walked live, up to the entries it had when the loop started: no array of
+// its keys, and no key copied or hashed again. Any other (a view; a record with array-index keys,
+// which JavaScript lists first) walks its list of keys, each tested for presence when reached.
+// Either way, as in JavaScript: a key added during the loop is not visited, and a key deleted
+// before it is reached is skipped.
+
+import { recordViewIs } from "velt/lang/intrinsics";
+import {
+  MAP_ADVANCE,
+  MAP_CURSOR,
+  MAP_KEY_AT,
+  RECORD_HAS,
+  RECORD_KEY_AT,
+  RECORD_KEY_NAMES,
+  RECORD_KEY_STEP,
+  RECORD_KEY_WALK,
+} from "velt/lang/hooks/keys";
+import { MapCursor } from "velt/lang/map/cursor";
+import { mapNextSeq } from "velt/lang/map/order";
+
+/** A `for...in` loop's place in a record's keys (`Record[RECORD_KEY_WALK]`). */
+export type RecordKeyWalk = {
+  // Walked live: the map's cursor, and the sequence number the walk ends before.
+  live: bool;
+  c: MapCursor;
+  end: usize;
+  // Otherwise the keys, and the index of the next one.
+  keys: string[];
+  i: usize;
+};
+
+extend<V> Record<string, V> {
+  /** The start of `for (k in r)` (see the header). */
+  [RECORD_KEY_WALK](): RecordKeyWalk {
+    const m = this.entries;
+    if (!recordViewIs(this) && !this.unordered) {
+      return { live: true, c: m[MAP_CURSOR](), end: mapNextSeq(m), keys: [], i: 0 };
+    }
+    return { live: false, c: m[MAP_CURSOR](), end: 0, keys: this[RECORD_KEY_NAMES](), i: 0 };
+  }
+
+  /** Moves `w` to the next key; false at the end. */
+  [RECORD_KEY_STEP](w: RecordKeyWalk): bool {
+    if (w.live) {
+      return this.entries[MAP_ADVANCE](w.c) && w.c.next <= w.end;
+    }
+    while (w.i < w.keys.length) {
+      w.i++;
+      if (this[RECORD_HAS](w.keys[w.i - 1])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The key `w` is at (after `[RECORD_KEY_STEP]` returned true). */
+  [RECORD_KEY_AT](w: RecordKeyWalk): string {
+    return w.live ? this.entries[MAP_KEY_AT](w.c) : w.keys[w.i - 1];
+  }
+}
