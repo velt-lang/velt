@@ -17,9 +17,9 @@
 //! **What an index is bounded by** ([`largest`]): every assignment of the index local, anywhere
 //! in the function, is a zero extension of a `u8`, `u16`, `u32` or `bool` (`cast b as u64`, of
 //! a local or of a read through a pointer), an `and` with a constant (`x & 255`), an unsigned
-//! remainder by a constant (`x % 64`), a constant, or a copy of such a local; and its address is
-//! never taken. So every value it ever holds is at most the largest of those bounds, wherever it
-//! is read.
+//! remainder by a constant (`x % 64`), a constant, or a copy of such a local; its address is never
+//! taken; and it is no parameter (whose argument is a value no assignment gives). So every value
+//! it ever holds is at most the largest of those bounds, wherever it is read.
 //!
 //! **What a decided check is**: `c = lt x, n` (or `gt n, x`) in the loop with `x` such an index
 //! and `n` a `u64` local the loop does not assign whose address is not taken: it has one value
@@ -105,6 +105,10 @@ fn largest(cx: &Cx, op: &Operand, depth: u32) -> Option<u64> {
         Operand::Copy(p) if p.proj.is_empty() && register(cx, p.local) => p.local,
         _ => return None,
     };
+    // A parameter holds its argument before any assignment: not one of the bounded values.
+    if (l.0 as usize) < cx.func.params.len() {
+        return None;
+    }
     let sites = cx.all.get(&l.0)?;
     let mut max = 0;
     for &(b, s) in sites {
