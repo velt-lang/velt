@@ -99,28 +99,28 @@ for (let k in make()) {
 console.log("call", fromCall.join(","), made);
 // Bodies that run no code of the program and delete nothing are walked live.
 const live = { a: 1, b: 2, c: 3 };
-const order = [];
+let order = "";
 for (const k in live) {
-  order.push(k);
+  order += k + ",";
   if (k === "a") {
     live.z = 9;
     live["y"] = 8;
   }
   live[k] = live[k] * 10;
 }
-console.log("live added", order.join(","), JSON.stringify(live));
+console.log("live added", order, JSON.stringify(live));
 
 const holey = {};
 for (let i = 0; i < 8; i++) holey[`h${i}`] = i;
 for (let i = 0; i < 6; i++) delete holey[`h${i}`];
-const hs = [];
+let hs = "";
 for (const k in holey) {
-  hs.push(k);
+  hs += `${k};`;
   if (k === "h6") {
     for (let i = 0; i < 40; i++) holey[`n${i}`] = i;
   }
 }
-console.log("live grown", hs.join(","), Object.keys(holey).length);
+console.log("live grown", hs, Object.keys(holey).length);
 
 const props = { id: "a", "model:value": 1, onClick: 2 };
 let needs = false;
@@ -138,21 +138,30 @@ for (const _k in props) {
 console.log("live break", needs, hasProps);
 
 let swapped = { a: 1, b: 2 };
-const sw = [];
+let sw = "";
 for (const k in swapped) {
-  sw.push(k);
+  sw += k;
   swapped = { x: 1, y: 2, z: 3 };
 }
-console.log("live reassigned", sw.join(","), Object.keys(swapped).join(","));
+console.log("live reassigned", sw, JSON.stringify(swapped));
 
 const idx = { b: 1, "2": 2, a: 3 };
-const ix = [];
+let ix = "";
 for (const k in idx) {
-  ix.push(k);
+  ix += k;
   idx.x = ix.length;
 }
-console.log("live index keys", ix.join(","), JSON.stringify(idx));
+console.log("live index keys", ix, JSON.stringify(idx));
 
+const maybe = { b: 1, a: undefined, c: 3 };
+let mk = "";
+for (const k in maybe) {
+  mk += k + (maybe[k] === undefined ? "?" : "");
+  maybe[k] = undefined;
+}
+console.log("undefined values", mk, Object.keys(maybe).length);
+
+// Bodies that may delete a key and add it again walk a list of the keys taken at the start.
 const again = { a: 1, b: 2, c: 3 };
 const ag = [];
 for (const k in again) {
@@ -163,6 +172,14 @@ for (const k in again) {
   }
 }
 console.log("inline deleted and added again", ag.join(","), JSON.stringify(again));
+
+let moved = { p: 1, q: 2 };
+const mv = [];
+for (const k in moved) {
+  mv.push(k);
+  moved = { other: 1 };
+}
+console.log("reassigned with a key list", mv.join(","), JSON.stringify(moved));
 
 class Peek {
   r;
@@ -184,3 +201,54 @@ for (const k in viaGetter) {
   if (k === "a") total += peek.first;
 }
 console.log("getter deleted and added again", vg.join(","), total);
+
+// A record converted from an `any` is a view of the object: its keyed reads and writes run the
+// object's getters, setters and proxy traps, which may delete and add again a key of another
+// record the loop walks.
+const viewed = { a: 1, b: 2, c: 3 };
+class G {
+  get x() {
+    delete viewed.c;
+    viewed.c = 30;
+    return 1;
+  }
+  set y(v) {
+    delete viewed.c;
+    viewed.c = 40;
+  }
+  y0 = 0;
+}
+const g = new G();
+const view = g;
+let vr = "";
+for (const k in viewed) {
+  vr += k;
+  if (k == "a") {
+    const t = view["x"];
+  }
+}
+console.log("view getter", vr);
+let vw = "";
+for (const k in viewed) {
+  vw += k;
+  if (k == "a") view["y"] = 1;
+}
+console.log("view setter", vw);
+const trapped = { a: 1, b: 2, c: 3 };
+const px = new Proxy({ z: 1 }, {
+  get(t, k) {
+    delete trapped.a;
+    trapped.a = 5;
+    delete trapped.b;
+    trapped.b = 6;
+    return t[k];
+  },
+});
+let pr = "";
+for (const k in trapped) {
+  pr += k;
+  if (k == "a") {
+    const z = px["z"];
+  }
+}
+console.log("proxy get", pr);

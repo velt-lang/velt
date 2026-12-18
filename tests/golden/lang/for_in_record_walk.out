@@ -14,10 +14,15 @@ labels aa,ba
 return b -
 closures a,b,c
 call x!,y! 1
-live added a,b,c {"a":10,"b":20,"c":30,"z":9,"y":8}
-live grown h6,h7 42
+live added a,b,c, {"a":10,"b":20,"c":30,"z":9,"y":8}
+live grown h6;h7; 42
 live break true true
-live reassigned a,b x,y,z
-live index keys 2,b,a {"2":2,"b":1,"a":3,"x":3}
+live reassigned ab {"x":1,"y":2,"z":3}
+live index keys 2ba {"2":2,"b":1,"a":3,"x":3}
+undefined values ba?c 3
 inline deleted and added again a,b,c {"a":1,"c":3,"b":5}
+reassigned with a key list p,q {"other":1}
 getter deleted and added again a,b,c 0
+view getter abc
+view setter abc
+proxy get abc

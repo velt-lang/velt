@@ -5,7 +5,7 @@
 //! ```text
 //! {
 //!   const <forinr#N> = r;     // the record the loop started on, whatever the body assigns
-//!   const <forinw#N> = <forinr#N>.[RECORD_KEY_WALK]();
+//!   const <forinw#N> = <forinr#N>.[RECORD_KEY_WALK](live);
 //!   label: while (<forinr#N>.[RECORD_KEY_STEP](<forinw#N>)) {
 //!     kind k = <forinr#N>.[RECORD_KEY_AT](<forinw#N>);
 //!     { body }
@@ -13,14 +13,14 @@
 //! }
 //! ```
 //!
-//! A plain record is walked live up to the entries it had when the loop started, with no array of
-//! its keys and no key copied or hashed again; a view or a record with array-index keys walks its
-//! list of keys, each tested for presence when reached. Either way a key the body adds is not
-//! visited, as in JavaScript. Only a body that runs no code of the program and deletes nothing
-//! is walked so (`for_in_quiet`): JavaScript visits a key deleted and added again before it is
-//! reached, which a live walk would miss. Any other `for...in` (a body that may delete, an
-//! `any`, a closed key type, a proxy) is the parser's loop over `Object.keys(o)`
-//! (`object_keys::for_in_presence_test`).
+//! With `live` (a body that runs no code of the program and deletes nothing, `for_in_quiet`) a
+//! plain record is walked live up to the entries it had when the loop started, with no array of
+//! its keys and no key copied or hashed again. Otherwise, and for a view or a record with
+//! array-index keys, the walk goes over a list of the keys taken at the start, each tested for
+//! presence when reached: JavaScript visits a key deleted and added again before it is reached,
+//! which a live walk would miss. Either way a key the body adds is not visited. Any other
+//! `for...in` (an `any`, a closed key type, a proxy, a pattern) is the parser's loop over
+//! `Object.keys(o)` (`object_keys::for_in_presence_test`).
 
 use velt_syntax::ast::{self, ExprKind as E};
 
@@ -61,9 +61,7 @@ impl FnCx<'_, '_> {
             Some((k, _)) if k == self.cx.ty.str_ => {}
             _ => return false,
         }
-        if !self.for_in_body_quiet(&key.name, body) {
-            return false;
-        }
+        let live = self.for_in_body_quiet(&key.name, obj, body);
         let n = self.f.locals.len();
         let syn = Synth::new(span, n);
         self.push_scope_until(span.hi);
@@ -75,7 +73,12 @@ impl FnCx<'_, '_> {
         let rec = syn.name(&held);
         let walk = format!("<forinw#{n}>");
         let hook = |name: &str, args: Vec<ast::Expr>| syn.method(rec.clone(), name, args);
-        let start = hook(velt_common::std_key!(record_key_walk), vec![]);
+        let live = ast::Expr {
+            id: ast::NodeId(u32::MAX),
+            kind: E::Lit(ast::Lit::Bool(live)),
+            span,
+        };
+        let start = hook(velt_common::std_key!(record_key_walk), vec![live]);
         let start = self.expr(&start, None, Want::Move);
         self.hidden_local(syn.ident(&walk), start, false, &mut stmts);
         let key = ast::VarDecl {

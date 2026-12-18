@@ -1,10 +1,11 @@
 // Prelude: the walk of `for (k in r)` over a `Record<string, V>` (the compiler's loop,
-// crates/velt_sema/src/body/for_in_record.rs). A record that is not a view and has no
-// array-index keys is walked live, up to the entries it had when the loop started: no array of
-// its keys, and no key copied or hashed again. Any other (a view; a record with array-index keys,
-// which JavaScript lists first) walks its list of keys, each tested for presence when reached.
-// Either way, as in JavaScript: a key added during the loop is not visited, and a key deleted
-// before it is reached is skipped.
+// crates/velt_sema/src/body/for_in_record.rs). When the loop's body cannot delete a key and add
+// it again (`live`, crates/velt_sema/src/body/for_in_quiet.rs), a record that is not a view and
+// has no array-index keys is walked live, up to the entries it had when the loop started: no
+// array of its keys, and no key copied or hashed again. Any other (a body that may delete; a
+// view; a record with array-index keys, which JavaScript lists first) walks a list of its keys
+// taken at the start, each tested for presence when reached. Either way, as in JavaScript: a key
+// added during the loop is not visited, and a key deleted before it is reached is skipped.
 
 import { recordViewIs } from "velt/lang/intrinsics";
 import {
@@ -32,10 +33,10 @@ export type RecordKeyWalk = {
 };
 
 extend<V> Record<string, V> {
-  /** The start of `for (k in r)` (see the header). */
-  [RECORD_KEY_WALK](): RecordKeyWalk {
+  /** The start of `for (k in r)`, walked live if `live` allows it (see the header). */
+  [RECORD_KEY_WALK](live: bool): RecordKeyWalk {
     const m = this.entries;
-    if (!recordViewIs(this) && !this.unordered) {
+    if (live && !recordViewIs(this) && !this.unordered) {
       return { live: true, c: m[MAP_CURSOR](), end: mapNextSeq(m), keys: [], i: 0 };
     }
     return { live: false, c: m[MAP_CURSOR](), end: 0, keys: this[RECORD_KEY_NAMES](), i: 0 };

@@ -1,12 +1,14 @@
-// `for (k in r)` over a `Record<string, V>` walks the record's keys without an array of them
-// (std/prelude/record_walk.velt): as Node does, a key added during the loop is not visited, one
-// deleted before it is reached is skipped, one deleted and added again is not visited again,
-// and a record with array-index keys lists those first. Also nested loops, labels, `return`,
-// closures, a loop over a call's record, and deletes that compact the record mid-loop. A body
-// that calls the program's code or deletes keeps the loop over the key array; the live walk's
-// bodies (from "live added" on) add keys, grow a record with deleted entries, `break`, assign
-// the looped-over variable, and add to a record with array-index keys. A getter that deletes a
-// key and adds it again keeps the key array, as a call does.
+// `for (k in r)` over a `Record<string, V>` (std/prelude/record_walk.velt) visits what Node
+// does: the keys the record had when the loop started that are still there when reached, so a
+// key added during the loop is not visited, one deleted before it is reached is skipped, one
+// deleted and added again before it is reached is visited, and a record with array-index keys
+// lists those first. Also nested loops, labels, `return`, closures, a loop over a call's record,
+// and deletes that compact the record mid-loop. A body that runs no code of the program and
+// deletes nothing is walked live, without an array of the keys (from "live added" on: adding
+// keys, growing a record with deleted entries, `break`, assigning the looped-over variable,
+// array-index keys, values that may be `undefined`); any other walks a list of the keys taken
+// at the start (from "inline deleted and added again" on: a delete, assigning the variable, a
+// getter, and a view's getter, setter or proxy trap that delete a key and add it again).
 function walk(label: string, r: Record<string, any>, f: (k: string, r: Record<string, any>) => void) {
   const seen: string[] = [];
   for (const k in r) {
@@ -108,28 +110,28 @@ console.log("call", fromCall.join(","), made);
 
 // Bodies that run no code of the program and delete nothing are walked live.
 const live: Record<string, number> = { a: 1, b: 2, c: 3 };
-const order: string[] = [];
+let order = "";
 for (const k in live) {
-  order.push(k);
+  order += k + ",";
   if (k === "a") {
     live.z = 9;
     live["y"] = 8;
   }
   live[k] = live[k] * 10;
 }
-console.log("live added", order.join(","), JSON.stringify(live));
+console.log("live added", order, JSON.stringify(live));
 
 const holey: Record<string, number> = {};
 for (let i = 0; i < 8; i++) holey[`h${i}`] = i;
 for (let i = 0; i < 6; i++) delete holey[`h${i}`];
-const hs: string[] = [];
+let hs = "";
 for (const k in holey) {
-  hs.push(k);
+  hs += `${k};`;
   if (k === "h6") {
     for (let i = 0; i < 40; i++) holey[`n${i}`] = i;
   }
 }
-console.log("live grown", hs.join(","), Object.keys(holey).length);
+console.log("live grown", hs, Object.keys(holey).length);
 
 const props: Record<string, any> = { id: "a", "model:value": 1, onClick: 2 };
 let needs = false;
@@ -147,21 +149,30 @@ for (const _k in props) {
 console.log("live break", needs, hasProps);
 
 let swapped: Record<string, number> = { a: 1, b: 2 };
-const sw: string[] = [];
+let sw = "";
 for (const k in swapped) {
-  sw.push(k);
+  sw += k;
   swapped = { x: 1, y: 2, z: 3 };
 }
-console.log("live reassigned", sw.join(","), Object.keys(swapped).join(","));
+console.log("live reassigned", sw, JSON.stringify(swapped));
 
 const idx: Record<string, number> = { b: 1, "2": 2, a: 3 };
-const ix: string[] = [];
+let ix = "";
 for (const k in idx) {
-  ix.push(k);
+  ix += k;
   idx.x = ix.length;
 }
-console.log("live index keys", ix.join(","), JSON.stringify(idx));
+console.log("live index keys", ix, JSON.stringify(idx));
 
+const maybe: Record<string, number | undefined> = { b: 1, a: undefined, c: 3 };
+let mk = "";
+for (const k in maybe) {
+  mk += k + (maybe[k] === undefined ? "?" : "");
+  maybe[k] = undefined;
+}
+console.log("undefined values", mk, Object.keys(maybe).length);
+
+// Bodies that may delete a key and add it again walk a list of the keys taken at the start.
 const again: Record<string, number> = { a: 1, b: 2, c: 3 };
 const ag: string[] = [];
 for (const k in again) {
@@ -172,6 +183,14 @@ for (const k in again) {
   }
 }
 console.log("inline deleted and added again", ag.join(","), JSON.stringify(again));
+
+let moved: Record<string, number> = { p: 1, q: 2 };
+const mv: string[] = [];
+for (const k in moved) {
+  mv.push(k);
+  moved = { other: 1 };
+}
+console.log("reassigned with a key list", mv.join(","), JSON.stringify(moved));
 
 class Peek {
   r: Record<string, number>;
@@ -193,3 +212,54 @@ for (const k in viaGetter) {
   if (k === "a") total += peek.first;
 }
 console.log("getter deleted and added again", vg.join(","), total);
+
+// A record converted from an `any` is a view of the object: its keyed reads and writes run the
+// object's getters, setters and proxy traps, which may delete and add again a key of another
+// record the loop walks.
+const viewed: Record<string, number> = { a: 1, b: 2, c: 3 };
+class G {
+  get x(): number {
+    delete viewed.c;
+    viewed.c = 30;
+    return 1;
+  }
+  set y(v: number) {
+    delete viewed.c;
+    viewed.c = 40;
+  }
+  y0 = 0;
+}
+const g: any = new G();
+const view = g as Record<string, any>;
+let vr = "";
+for (const k in viewed) {
+  vr += k;
+  if (k == "a") {
+    const t = view["x"];
+  }
+}
+console.log("view getter", vr);
+let vw = "";
+for (const k in viewed) {
+  vw += k;
+  if (k == "a") view["y"] = 1;
+}
+console.log("view setter", vw);
+const trapped: Record<string, number> = { a: 1, b: 2, c: 3 };
+const px = new Proxy({ z: 1 } as Record<string, any>, {
+  get(t, k) {
+    delete trapped.a;
+    trapped.a = 5;
+    delete trapped.b;
+    trapped.b = 6;
+    return t[k];
+  },
+}) as Record<string, any>;
+let pr = "";
+for (const k in trapped) {
+  pr += k;
+  if (k == "a") {
+    const z = px["z"];
+  }
+}
+console.log("proxy get", pr);

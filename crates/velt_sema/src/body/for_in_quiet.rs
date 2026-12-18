@@ -4,10 +4,14 @@
 //! std/prelude/record_walk.velt cannot see that (the key moves to the end, past the walk's end),
 //! so only a loop whose body runs no code of its own and deletes nothing is walked live: its
 //! statements are the plain ones (declarations, assignments, `if`, loops of its own, `switch`,
-//! `break`, `continue`, `return`) and its expressions read and write strings, numbers, arrays and
-//! records, call only methods of strings and a few of arrays that run nothing of the program
-//! (`push`, `includes`, ...), and use no operator, getter, setter or conversion a type may define.
-//! Any other loop is the parser's loop over `Object.keys(r)` (`for_in_record` returns `false`).
+//! `break`, `continue`, `return`), its expressions compute strings, numbers and booleans, call
+//! only methods of strings, and read and write keys of no record but `r` itself, when the loop
+//! names it by a variable the body does not assign (a property may be a getter): any other
+//! record, and any array, may be a view of an object reached through `any`, whose keyed reads
+//! and writes run its getters, setters or proxy traps (velt_vir `lower/record_view.rs`,
+//! `lower/array_view.rs`). It uses no operator or conversion a type may define. Any other loop
+//! walks a list of `r`'s keys taken at the start, each tested for presence when reached
+//! (`for_in_record`).
 
 use rustc_hash::FxHashMap;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as E, StmtKind as S, UnaryOp as U};
@@ -16,26 +20,28 @@ use velt_syntax::visit::{walk_expr, Visit};
 use super::FnCx;
 use crate::hir::{TyId, TyKind};
 
-/// The array methods a quiet body may call: none runs code of the program (no callback, no
-/// conversion, no comparison an element type may define when its arguments are plain values).
-const ARRAY_METHODS: &[&str] = &[
-    "push", "pop", "shift", "unshift", "at", "includes", "indexOf",
-];
-
-/// The names a body check knows apart: the loop's key, and the names the body declares (unknown
-/// to a trial check from outside the loop).
+/// The names a body check knows apart: the loop's key, the names the body declares (unknown to a
+/// trial check from outside the loop), and the variable holding the record walked, when the body
+/// may read and write the record through it.
 struct Names<'a> {
     key: &'a str,
     inner: FxHashMap<&'a str, Option<&'a ast::Expr>>,
+    rec: Option<&'a str>,
 }
 
 impl FnCx<'_, '_> {
-    /// Is `body` of `for (key in r)` quiet (see the header)?
-    pub(super) fn for_in_body_quiet(&mut self, key: &str, body: &ast::Block) -> bool {
+    /// Is `body` of `for (key in rec)` quiet (see the header)?
+    pub(super) fn for_in_body_quiet(
+        &mut self,
+        key: &str,
+        rec: &ast::Expr,
+        body: &ast::Block,
+    ) -> bool {
         let Some(inner) = declared(body) else {
             return false;
         };
-        let n = Names { key, inner };
+        let rec = name_of(rec).filter(|r| *r != key && !assigns(body, r, &inner));
+        let n = Names { key, inner, rec };
         body.stmts.iter().all(|s| self.quiet_stmt(&n, s))
     }
 
@@ -156,12 +162,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `object.name(args)`: a method of a string, or one of [`ARRAY_METHODS`] of an array, with
-    /// plain arguments (an array's `push` and `unshift` take any value: they only store it).
+    /// `object.name(args)`: a method of a string, with plain arguments.
     fn quiet_call(&mut self, n: &Names, callee: &ast::Expr, args: &[ast::Expr]) -> bool {
         let E::Member {
             object,
-            prop,
+            prop: _,
             optional: false,
         } = &callee.kind
         else {
@@ -170,21 +175,12 @@ impl FnCx<'_, '_> {
         if !self.quiet_expr(n, object) || !args.iter().all(|a| self.quiet_expr(n, a)) {
             return false;
         }
-        let Some(t) = self.type_of(n, object) else {
-            return false;
-        };
-        let stores = matches!(prop.name.as_str(), "push" | "unshift");
-        if self.cx.string_like(t) {
-            return args.iter().all(|a| self.plain(n, a));
-        }
-        matches!(self.cx.ty.kind(t), TyKind::Array(_))
-            && ARRAY_METHODS.contains(&prop.name.as_str())
-            && args
-                .iter()
-                .all(|a| (stores && !self.function_value(n, a)) || self.plain(n, a))
+        self.type_of(n, object)
+            .is_some_and(|t| self.cx.string_like(t))
+            && args.iter().all(|a| self.plain(n, a))
     }
 
-    /// An assignment target: a name, or a key or element of a record or array (no setter runs).
+    /// An assignment target: a name, or a key of the record walked.
     fn quiet_target(&mut self, n: &Names, target: &ast::Expr) -> bool {
         match &target.kind {
             E::Paren(x) => self.quiet_target(n, x),
@@ -194,17 +190,13 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Does reading a key or element of `e` run no code (a record, array, tuple or string)?
+    /// Does reading a key or element of `e` run no code: a string, or the record walked by the
+    /// path the loop names it with (a view of it is walked by its list of keys)?
     fn holder(&mut self, n: &Names, e: &ast::Expr) -> bool {
-        let Some(mut t) = self.type_of(n, e) else {
-            return false;
-        };
-        while let TyKind::Option(inner, _) = self.cx.ty.kind(t) {
-            t = *inner;
+        if n.rec.is_some_and(|r| name_of(e) == Some(r)) {
+            return true;
         }
-        self.cx.string_like(t)
-            || matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_))
-            || self.record_args(t).is_some()
+        self.type_of(n, e).is_some_and(|t| self.cx.string_like(t))
     }
 
     /// Is `e` a string, number or boolean (or a nothing of one), which no operator, conversion or
@@ -226,16 +218,6 @@ impl FnCx<'_, '_> {
             )
     }
 
-    /// Is `e` (known to be quiet) a function value, which an array may hold but no one may call?
-    fn function_value(&mut self, n: &Names, e: &ast::Expr) -> bool {
-        self.type_of(n, e).is_none_or(|t| {
-            matches!(
-                self.cx.ty.kind(t),
-                TyKind::FnPtr { .. } | TyKind::Closure(_)
-            )
-        })
-    }
-
     /// The type of `e`: a string for the loop's key, a value of a record or array the key or a
     /// local of the body indexes, a length, a local the body declares with a literal, else a trial
     /// check from outside the loop (`None` when that cannot see a name `e` uses).
@@ -247,6 +229,23 @@ impl FnCx<'_, '_> {
                 return self.trial_type(lit);
             }
             E::Ident(id) if id.name == n.key => return Some(self.cx.ty.str_),
+            E::Template { .. } => return Some(self.cx.ty.str_),
+            E::Binary { op, lhs, rhs } if mentions(n, e) => {
+                let (l, r) = (self.type_of(n, lhs)?, self.type_of(n, rhs)?);
+                let string = |cx: &crate::ctx::Ctx, t| cx.string_like(t);
+                let number = |cx: &crate::ctx::Ctx, t| {
+                    matches!(cx.ty.kind(t), TyKind::Int(_) | TyKind::Float(_))
+                };
+                return match op {
+                    B::Add if string(self.cx, l) || string(self.cx, r) => Some(self.cx.ty.str_),
+                    B::Add | B::Sub | B::Mul | B::Div | B::Rem
+                        if number(self.cx, l) && number(self.cx, r) =>
+                    {
+                        Some(self.cx.ty.f64)
+                    }
+                    _ => None,
+                };
+            }
             E::Index {
                 object,
                 index,
@@ -333,4 +332,35 @@ fn mentions(n: &Names, e: &ast::Expr) -> bool {
 
 fn is_nothing(e: &ast::Expr) -> bool {
     matches!(e.kind, E::Lit(ast::Lit::Null | ast::Lit::Undefined))
+}
+
+/// Does `body` assign the variable `name` (or declare one that hides it), so that in the body it
+/// may hold another record than the one walked?
+fn assigns(body: &ast::Block, name: &str, inner: &FxHashMap<&str, Option<&ast::Expr>>) -> bool {
+    struct Writes<'r> {
+        name: &'r str,
+        hit: bool,
+    }
+    impl<'e> Visit<'e> for Writes<'_> {
+        fn expr(&mut self, e: &'e ast::Expr) {
+            if let E::Assign { target, .. } | E::Update { target, .. } = &e.kind {
+                self.hit |= name_of(target) == Some(self.name);
+            }
+        }
+    }
+    if inner.contains_key(name) {
+        return true;
+    }
+    let mut w = Writes { name, hit: false };
+    velt_syntax::visit::walk_block(body, &mut w);
+    w.hit
+}
+
+/// The variable `e` is (`a` of `a` or `(a)`).
+fn name_of(e: &ast::Expr) -> Option<&str> {
+    match &e.kind {
+        E::Ident(id) => Some(id.name.as_str()),
+        E::Paren(x) => name_of(x),
+        _ => None,
+    }
 }

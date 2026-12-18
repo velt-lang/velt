@@ -7,7 +7,7 @@
 set -u
 VB=$1; BASE=$2; VH=$3; HEAD=$4; R=$5; mkdir -p $R
 L=$R/rows.log; : > $L
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 progs="bench/for_in/main.velt bench/jsx/main.velt bench/counted_records.velt
 bench/json/parse_object.velt bench/json/stringify.velt bench/json/navigate.velt bench/json/edit.velt
 bench/key_order/record_reads.velt bench/key_order/set_index_keys.velt bench/any_ops/literal_walk.velt

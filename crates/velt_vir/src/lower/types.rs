@@ -91,6 +91,7 @@ impl<'h> Cx<'h> {
                 concat!(velt_common::std_module!(prelude_map), "::"),
                 concat!(velt_common::std_module!(prelude_map_utf8), "::"),
                 concat!(velt_common::std_module!(prelude_record), "::"),
+                concat!(velt_common::std_module!(prelude_record_walk), "::"),
                 velt_common::std_dir!(lang_map),
             ]
             .iter()
