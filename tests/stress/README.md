@@ -43,6 +43,12 @@ stdout, stderr and the command that runs it again. The nightly workflow runs the
 macOS and Windows (`only: stress-rt`; `stress_minutes: 60` for the soak) and keeps the failures as
 an artifact.
 
+On Windows, each closed client connection holds its port in TIME_WAIT for a minute or two, and
+the dynamic port range has 16,384 ports: back to back, the tcp and http programs use them up
+(`connect` fails with os error 10048). `run.ps1` waits, at most 5 minutes, before each program
+that imports `velt/net` or `velt/http` until fewer than `STRESS_TIME_WAIT_LIMIT` (default 10000)
+ports are in TIME_WAIT.
+
 A program runs by itself, too:
 
 ```sh

@@ -111,6 +111,7 @@ table! {
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
     lang_hooks_drop_queue => "lang/hooks/drop_queue",
     lang_hooks_stack => "lang/hooks/stack",
+    lang_hooks_many_walk => "lang/hooks/many_walk",
     lang_hooks_error => "lang/hooks/error",
     lang_hooks_fn_props => "lang/hooks/fn_props",
     lang_hooks_added_props => "lang/hooks/added_props",

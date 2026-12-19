@@ -35,6 +35,8 @@
 //! - `enum_sroa`: splits enum locals (a throwing callee's `Result` once inlined) used only
 //!   through their tag and variant fields into one local per slot, so the payload is a value
 //!   the scalar passes track.
+//! - `struct_slots`: a small struct an inlined callee returned as a `V128` is the struct again,
+//!   so `sroa` splits it.
 //! - `sroa`: splits aggregate locals whose address is never taken into per-field locals.
 //! - `copyprop`: forwards `a = b` copies of register-like scalar locals.
 //! - `dce`: removes stores to never-read locals, then the locals themselves.
@@ -155,6 +157,7 @@ mod simplify_cfg;
 mod srclocs;
 mod sroa;
 mod str_hooks;
+mod struct_slots;
 mod thread_tags;
 mod timings;
 mod visit;
@@ -657,6 +660,7 @@ fn speed_round(
         });
         changed |= t.time("constfold", || constfold::run(&fold, func));
         changed |= t.time("copyprop", || copyprop::run(func));
+        changed |= t.time("struct_slots", || struct_slots::run(aggs, func));
         changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
         let sroa = t.time("heap_sroa", || heap_sroa::run(aggs, allocator, func));
         if sroa.vtables {

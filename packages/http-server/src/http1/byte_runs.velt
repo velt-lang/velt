@@ -1,0 +1,52 @@
+// http-server (internal): the runs of common bytes `HeadParser` (http1/head_parser.velt) passes
+// 16 at a time: letters, digits and `-` in a header name (all token characters), and those with
+// `.` and `:` in a `Host` value (all bytes an authority may hold). Each stops at the first other
+// byte, which the parser's byte table judges, so these change no answer, only its cost.
+//
+// The 16 bytes loaded from `p` must be in the array: the parser's buffer keeps 16 bytes of slack
+// after the data (http1/parser.velt), and each run starts inside the head.
+
+import { mask8x16, u8x16 } from "velt/simd";
+
+/** The lanes of `v` that are letters (either case), digits or `-`. */
+function wordLanes(v: u8x16): mask8x16 {
+  const f = v.or(u8x16.splat(32));
+  return f
+    .ge(u8x16.splat(97))
+    .and(f.le(u8x16.splat(122)))
+    .or(v.ge(u8x16.splat(48)).and(v.le(u8x16.splat(57))))
+    .or(v.eq(u8x16.splat(45)));
+}
+
+/**
+ * Where the run of letters, digits and `-` from `p` ends: the first other byte. A header name's
+ * run ends at its colon at the latest, before the head's last CR LF.
+ */
+export function wordEnd(b: u8[], p: i64): i64 {
+  let at = p;
+  while (true) {
+    const k = wordLanes(u8x16.load(b, at as usize)).not().first();
+    at += k as i64;
+    if (k < 16) {
+      return at;
+    }
+  }
+}
+
+/**
+ * Where the run of letters, digits, `-`, `.` and `:` from `p` ends, or `to` when it reaches it:
+ * a `Host` value's bytes up to `to`, its end, which is before its line's CR LF.
+ */
+export function hostRunEnd(b: u8[], p: i64, to: i64): i64 {
+  let at = p;
+  while (at < to) {
+    const v = u8x16.load(b, at as usize);
+    const host = wordLanes(v).or(v.eq(u8x16.splat(46))).or(v.eq(u8x16.splat(58)));
+    const k = host.not().first();
+    at += k as i64;
+    if (k < 16) {
+      return at < to ? at : to;
+    }
+  }
+  return to;
+}
