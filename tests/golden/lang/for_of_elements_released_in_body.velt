@@ -1,0 +1,78 @@
+// A loop over an array other references reach binds each element with a share of its own when
+// the body may release that element (an overwrite or pop through another reference, or a call
+// that may), and binds it bare when nothing in the body can: the loop's own reference to the
+// array keeps those elements alive. Either way the binding reads the element it was given.
+class N {
+  d: number;
+  nb: N[] = [];
+  constructor(d: number) {
+    this.d = d;
+  }
+}
+
+class H {
+  nb: N[] = [];
+}
+
+function filled(n: number): H {
+  const h = new H();
+  for (let i = 0; i < n; i++) h.nb.push(new N(i));
+  return h;
+}
+
+function dropLast(xs: N[]) {
+  xs.pop();
+}
+
+function main() {
+  // Overwrites the element being visited.
+  const h = filled(4);
+  const alias = h.nb;
+  const seen: number[] = [];
+  let k = 0;
+  for (const n of h.nb) {
+    alias[k] = new N(100 + k);
+    seen.push(n.d);
+    k++;
+  }
+  console.log(seen.join(","), h.nb.map((n) => n.d).join(","));
+
+  // Pops the element being visited.
+  const one = filled(1);
+  const popped: number[] = [];
+  for (const n of one.nb) {
+    one.nb.pop();
+    popped.push(n.d + 7);
+  }
+  console.log(popped.join(","), one.nb.length);
+
+  // A call that pops it.
+  const two = filled(1);
+  const called: number[] = [];
+  for (const n of two.nb) {
+    dropLast(two.nb);
+    called.push(n.d + 9);
+  }
+  console.log(called.join(","), two.nb.length);
+
+  // Nothing releases an element: a BFS over neighbor lists.
+  const g = filled(6);
+  for (let i = 0; i < 6; i++) {
+    g.nb[i].nb.push(g.nb[(i + 1) % 6]);
+    g.nb[i].nb.push(g.nb[(i * 5 + 2) % 6]);
+  }
+  const dist: number[] = [0, -1, -1, -1, -1, -1];
+  const queue: N[] = [g.nb[0]];
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head];
+    head++;
+    for (const nb of cur.nb) {
+      if (dist[nb.d] < 0) {
+        dist[nb.d] = dist[cur.d] + 1;
+        queue.push(nb);
+      }
+    }
+  }
+  console.log(dist.join(","));
+}

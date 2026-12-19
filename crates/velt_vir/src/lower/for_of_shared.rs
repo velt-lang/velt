@@ -40,6 +40,7 @@ impl FnLower<'_, '_> {
         iter: &hir::Expr,
         body: &hir::Block,
         held: ArrayHeld,
+        elems_stay: bool,
     ) {
         let consume = held == ArrayHeld::Consumed;
         self.push_scope(ScopeKind::Temps);
@@ -78,6 +79,7 @@ impl FnLower<'_, '_> {
         self.goto(cond_bb);
         self.switch_to(cond_bb);
         let kv = Operand::Copy(Place::local(k));
+        let is_view = view.is_some();
         // A view brings only the element this step reads up to date (array_view_index.rs).
         let ep = match view {
             Some(is) => self.view_step(&arr, aty, kv.clone(), is, body_bb, exit),
@@ -98,7 +100,13 @@ impl FnLower<'_, '_> {
         self.push_scope(ScopeKind::Block);
         let next = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, kv, cint(1, Ty::U64)));
         self.assign(Place::local(k), Rvalue::Use(next));
-        let s = self.share_value(Operand::Copy(ep), elem);
+        // Elements the body leaves where they are (sema `ForOf::elems_stay`) live as long as the
+        // array the loop holds: the binding points at its element without a share.
+        let bare = elems_stay && !consume && !is_view;
+        let s = match bare {
+            true => Operand::Copy(ep),
+            false => self.share_value(Operand::Copy(ep), elem),
+        };
         let evt = self.cx.ty(elem);
         // An element of a zero-sized type (a single literal type, `"a"[]`) has no value to
         // copy: the binding reads a placeholder byte.
@@ -111,7 +119,9 @@ impl FnLower<'_, '_> {
             self.bind_pat(binding, &e, elem, true);
             self.own_rest(e, elem, Rc::new(binding.clone()));
         } else {
-            self.own_place(e.clone(), elem);
+            if !bare {
+                self.own_place(e.clone(), elem);
+            }
             self.bind_pat(binding, &e, elem, false);
         }
         self.block(body);
