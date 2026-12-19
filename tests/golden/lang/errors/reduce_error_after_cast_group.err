@@ -1,0 +1,1 @@
+reduce_error_after_cast_group.velt:4:41: error: a mapped type over an array or tuple type is not supported yet (#934)

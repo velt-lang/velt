@@ -1,5 +1,9 @@
 // Fixed-arity joins over due timers in several started promises at once: each join's timers wake
 // its promise, and the timers come one join after the other (bench/async/timers_due_join.velt).
+// `step(0)`'s `sleep(0)` waits 1 ms (Node's `setTimeout(f, 0)`), so each round also parks once
+// and is woken by its timers' look: rows from before that change counted no park and are not
+// comparable.
+// The rounds are fewer for that wait (1,000: about 1 s).
 async function step(ms: i64): Promise<i64> {
   await sleep(ms);
   return ms + 1;
@@ -12,7 +16,7 @@ async function join(): Promise<i64> {
 
 async function main() {
   let sum = 0;
-  for (let i = 0; i < 5000; i++) {
+  for (let i = 0; i < 1000; i++) {
     const a = join();
     const b = join();
     const c = join();

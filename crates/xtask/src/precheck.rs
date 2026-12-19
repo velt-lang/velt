@@ -29,7 +29,7 @@ use crate::check::{cargo, exe, show, target_dir, workspace_args};
 use crate::file_size;
 use crate::graph::Graph;
 use crate::hook_tests::HookTests;
-use crate::plan::DIFFTEST;
+use crate::plan::OWN_CRATES;
 use crate::timing_lint;
 
 /// Changes to these lint the whole workspace.
@@ -104,8 +104,9 @@ pub struct Selection {
     pub velt_fmt: bool,
     /// Changed Rust files the file-size rule covers.
     pub sized: Vec<String>,
-    /// `tests/difftest` changed: its `cargo fmt` and clippy.
-    pub difftest: bool,
+    /// The crates outside the workspace whose Rust changed (`tests/difftest`,
+    /// `sdk/rust/velt_native`): their `cargo fmt` and clippy.
+    pub own_crates: BTreeSet<&'static str>,
     /// The std layout and quality rules (scripts/std-lint, docs/internals/design/std-layout.md
     /// §6): the changed std files, or all of std when the lint itself changed.
     pub std_lint: StdLint,
@@ -131,7 +132,7 @@ pub fn select(graph: &Graph, paths: &[String], exists: impl Fn(&str) -> bool) ->
         clippy: Crates::None,
         velt_fmt: false,
         sized: vec![],
-        difftest: false,
+        own_crates: BTreeSet::new(),
         std_lint: StdLint::None,
         timed: vec![],
         hooks: HookTests::default(),
@@ -146,8 +147,10 @@ pub fn select(graph: &Graph, paths: &[String], exists: impl Fn(&str) -> bool) ->
             .any(|c| path == c || (c.ends_with('/') && path.starts_with(c)))
         {
             workspace = true;
-        } else if path.starts_with(DIFFTEST) {
-            sel.difftest |= rust;
+        } else if let Some(dir) = OWN_CRATES.iter().find(|d| path.starts_with(*d)) {
+            if rust {
+                sel.own_crates.insert(dir);
+            }
         } else if let Some(rest) = path.strip_prefix("crates/") {
             let dir = rest.split('/').next().unwrap_or("");
             if let (true, Some(name)) = (rust, graph.dirs.get(dir)) {
@@ -277,20 +280,21 @@ pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
     for (name, args, fix) in sel.hooks.commands() {
         r.step(name, &mut cargo(&args), fix);
     }
-    if sel.difftest {
-        let manifest = root.join(DIFFTEST).join("Cargo.toml");
+    for dir in &sel.own_crates {
+        let name = dir.trim_end_matches('/');
+        let manifest = root.join(dir).join("Cargo.toml");
         let mut fmt = cargo(&["fmt", "--check", "--manifest-path"]);
         fmt.arg(&manifest);
         r.step(
-            "cargo fmt --check (tests/difftest)",
+            &format!("cargo fmt --check ({name})"),
             &mut fmt,
-            "run `cargo fmt --manifest-path tests/difftest/Cargo.toml`",
+            format!("run `cargo fmt --manifest-path {name}/Cargo.toml`"),
         );
         let mut lint = cargo(&["clippy", "--manifest-path"]);
         lint.arg(&manifest)
             .args(["--all-targets", "--", "-D", "warnings"]);
         r.step(
-            "clippy (tests/difftest)",
+            &format!("clippy ({name})"),
             &mut lint,
             "fix the warnings above",
         );
@@ -465,7 +469,7 @@ mod tests {
         assert_eq!(s.sized, ["crates/velt_syntax/src/lexer.rs"]);
         // velt_fmt depends on velt_syntax: the gate's `velt fmt --check` runs with the new parser.
         assert!(s.velt_fmt);
-        assert!(!s.difftest);
+        assert!(s.own_crates.is_empty());
         assert!(!sel(&["crates/xtask/src/main.rs"]).velt_fmt);
     }
 
@@ -578,11 +582,15 @@ mod tests {
     #[test]
     fn the_differential_tester_is_linted_on_its_own() {
         let s = sel(&["tests/difftest/src/main.rs", "tests/difftest/README.md"]);
-        assert!(s.difftest);
+        assert_eq!(s.own_crates, BTreeSet::from(["tests/difftest/"]));
         assert_eq!(s.rustfmt, Crates::None);
         assert_eq!(s.clippy, Crates::None);
         assert!(s.sized.is_empty());
-        assert!(!sel(&["tests/difftest/README.md"]).difftest);
+        assert!(sel(&["tests/difftest/README.md"]).own_crates.is_empty());
+        // velt_native too, on its own.
+        let s = sel(&["sdk/rust/velt_native/src/lib.rs"]);
+        assert_eq!(s.own_crates, BTreeSet::from(["sdk/rust/velt_native/"]));
+        assert_eq!(s.clippy, Crates::None);
     }
 
     #[test]

@@ -1,0 +1,168 @@
+// velt/lang/hooks (tests): the names of the threads the executor in Velt starts (thread_name.velt,
+// #5082): each names itself, read back through the OS (`pthread_getname_np` on Linux and macOS,
+// `GetThreadDescription` on Windows; Linux's `/proc/self/task/*/comm` too).
+
+import { describe, expect, it } from "velt/test";
+import { Ptr, export as cExport } from "velt/ffi";
+import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lang/intrinsics";
+import * as fs from "velt/fs";
+import { IoError } from "velt/io/error";
+import { platform } from "velt/os";
+import { processEnv } from "velt/lang/hooks/process";
+import { workerCount } from "velt/task";
+import * as th from "#sched-thread";
+import * as bl from "velt/lang/hooks/sched_blocking";
+import * as mr from "velt/lang/hooks/mem_raw";
+import * as tn from "velt/lang/hooks/thread_name";
+
+const THREADS = platform() == "darwin" || platform() == "linux" || platform() == "win32";
+
+function word(v: usize): usize {
+  const w = mr.zeroed(8);
+  mr.st(w, v);
+  return w;
+}
+
+function load(a: usize): usize {
+  // SAFETY: `a` is a word of the test's, written by the thread it started.
+  return unsafe { addressAtomicLoad<usize>(a, "acquire") };
+}
+
+/** Starts a thread running `f` with a word of its own; the word once the thread wrote it. */
+function onThread(f: usize): usize {
+  const out = word(0);
+  expect(th.startDetached(f, out)).toBe(true);
+  const start = performance.now();
+  while (load(out) === 0 && performance.now() - start < 10000) {}
+  const got = load(out);
+  mr.release(out, 8);
+  return got;
+}
+
+describe("thread names", () => {
+  it("names a thread, read back through the OS", () => {
+    if (!THREADS) {
+      return;
+    }
+    // SAFETY: an `@export`ed `void* f(void*)`, what the thread runs.
+    expect(onThread(unsafe { exportedAddress(numbered) })).toBe(1);
+  });
+
+  it("cuts a name to 15 bytes, the most Linux takes", () => {
+    if (!THREADS) {
+      return;
+    }
+    // SAFETY: as above.
+    expect(onThread(unsafe { exportedAddress(longName) })).toBe(1);
+  });
+
+  it("cuts the name, never the number: worker 1234 is not worker 123", () => {
+    if (!THREADS) {
+      return;
+    }
+    // SAFETY: as above.
+    expect(onThread(unsafe { exportedAddress(bigNumber) })).toBe(1);
+    // A number of 15 digits or more keeps its first 15, and nothing of the name.
+    const a = mr.zeroed(64);
+    expect(tn.write(a, "velt-worker-", 1234567890123456, true)).toBe(15);
+    expect(mr.ld32(a) & 0xff).toBe(49);
+    mr.release(a, 64);
+  });
+
+  it(
+    "names each worker's thread velt-worker-<n>; the first thread keeps the program's name",
+    async () => {
+      if (!THREADS) {
+        return;
+      }
+      expect(await spawn(async () => tn.currentNameIs("velt-worker-0"), { worker: 0 })).toBe(false);
+      for (let i: i64 = 1; i < workerCount(); i++) {
+        const name = `velt-worker-${i}`;
+        expect(await spawn(async () => tn.currentNameIs(name), { worker: i })).toBe(true);
+      }
+    },
+  );
+
+  it("names the blocking pool's threads velt-blocking", async () => {
+    if (!THREADS || !bl.supported()) {
+      return;
+    }
+    expect(await bl.run(() => tn.currentNameIs("velt-blocking"))).toBe(true);
+  });
+
+  it("names the stall monitor's thread velt-monitor (Linux: /proc/self/task/*/comm)", () => {
+    // The monitor runs with more than one worker, unless `VELT_RESCUE=0` turns it off.
+    if (platform() != "linux" || workerCount() < 2 || processEnv("VELT_RESCUE") === "0") {
+      return;
+    }
+    // A thread that ended after the listing has no `comm` any more: it is left out.
+    expect(commOf("999999999")).toBe(null);
+    let monitors = 0;
+    let workers = 0;
+    for (const tid of fs.readDirSync("/proc/self/task")) {
+      const comm = commOf(tid);
+      if (comm === null) {
+        continue;
+      }
+      if (comm === "velt-monitor") {
+        monitors++;
+      } else if (comm.startsWith("velt-worker-")) {
+        workers++;
+      }
+    }
+    expect(monitors).toBe(1);
+    // Spares the monitor started are workers too.
+    expect(workers >= workerCount() - 1).toBe(true);
+  });
+});
+
+/**
+ * The name of the thread `tid` of this process (`/proc/self/task/<tid>/comm`), or null when it
+ * exited after the directory was listed (ENOENT: a spare or blocking thread that ended).
+ */
+function commOf(tid: string): string | null {
+  try {
+    return fs.readFileSync(`/proc/self/task/${tid}/comm`).trim();
+  } catch (e) {
+    if (e instanceof IoError && e.code == "ENOENT") {
+      return null;
+    }
+    throw e;
+  }
+}
+
+/** A thread that names itself `velt-worker-12`: 1 at `out` when it reads that name back, else 2. */
+@cExport("std_test_thread_name_numbered")
+function numbered(out: Ptr<u8> | null): Ptr<u8> | null {
+  tn.nameThreadN("velt-worker-", 12);
+  const ok = tn.currentNameIs("velt-worker-12");
+  // SAFETY: `out` is the test's word, which it reads until this is there.
+  unsafe {
+    addressAtomicStore<usize>(mr.addr(out), ok ? 1 : 2, "release");
+  }
+  return null;
+}
+
+/** A thread given a 20-byte name: 1 at `out` when it reads back its first 15 bytes, else 2. */
+@cExport("std_test_thread_name_long")
+function longName(out: Ptr<u8> | null): Ptr<u8> | null {
+  tn.nameThread("velt-blocking-pool-x");
+  const ok = tn.currentNameIs("velt-blocking-p");
+  // SAFETY: as above.
+  unsafe {
+    addressAtomicStore<usize>(mr.addr(out), ok ? 1 : 2, "release");
+  }
+  return null;
+}
+
+/** A thread named for worker 1234: 1 at `out` when it reads back `velt-worker1234`, else 2. */
+@cExport("std_test_thread_name_big_number")
+function bigNumber(out: Ptr<u8> | null): Ptr<u8> | null {
+  tn.nameThreadN("velt-worker-", 1234);
+  const ok = tn.currentNameIs("velt-worker1234");
+  // SAFETY: as above.
+  unsafe {
+    addressAtomicStore<usize>(mr.addr(out), ok ? 1 : 2, "release");
+  }
+  return null;
+}
