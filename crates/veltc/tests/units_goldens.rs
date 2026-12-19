@@ -15,9 +15,19 @@ use std::time::{Duration, Instant};
 const LIMIT: Duration = Duration::from_secs(300);
 const LIMIT_RSS_MB: u64 = 4096;
 
+/// [`LIMIT`], three times as long in a run of `cargo xtask repeat`, which loads the machine on
+/// purpose (`VELT_UNDER_LOAD`): one golden there passed 300 s with 8 copies of this file at once
+/// beside a spinning thread per core (#5176). The memory limit stays.
+fn limit() -> Duration {
+    match std::env::var_os("VELT_UNDER_LOAD") {
+        Some(_) => LIMIT * 3,
+        None => LIMIT,
+    }
+}
+
 trait Bounded {
     /// The command's output, as `output()` gives it; it is stopped, failing the test, past
-    /// [`LIMIT`] or [`LIMIT_RSS_MB`].
+    /// [`limit`] or [`LIMIT_RSS_MB`].
     fn bounded(&mut self, what: &str) -> Output;
 }
 
@@ -41,7 +51,7 @@ impl Bounded for Command {
                 break status;
             }
             let rss = rss_mb(child.id());
-            if start.elapsed() > LIMIT || rss.is_some_and(|mb| mb > LIMIT_RSS_MB) {
+            if start.elapsed() > limit() || rss.is_some_and(|mb| mb > LIMIT_RSS_MB) {
                 let _ = child.kill();
                 let _ = child.wait();
                 panic!(

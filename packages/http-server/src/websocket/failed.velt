@@ -1,0 +1,44 @@
+// http-server (internal): the WebSocket a handler accepted (`acceptWebSocket`,
+// `upgradeWebSocket`) is kept on its response, so that when the handler then throws or panics
+// the server closes it with 1011 (internal error), as a request whose handler failed is answered
+// 500 (#2156). Without it the client would wait on an open socket nobody serves.
+
+import { WebSocket } from "velt/net/websocket";
+import { HttpResponse } from "../response";
+import { Http1Response } from "../http1/response";
+import { H2Response } from "../h2/response";
+
+/** Close code 1011: the server met a condition that kept it from serving the connection. */
+const INTERNAL_ERROR: i64 = 1011;
+
+/** Keeps `ws`, accepted on `res`'s connection or stream, for `closeFailedSocket`. */
+export function keepSocket(res: HttpResponse, ws: WebSocket) {
+  if (res instanceof Http1Response) {
+    res.socket = ws;
+  } else if (res instanceof H2Response) {
+    res.socket = ws;
+  }
+}
+
+/**
+ * The handler of `res` failed: closes the WebSocket it accepted with 1011, after what it queued
+ * (nothing happens if it closed it already, or accepted none).
+ */
+export async function closeFailedSocket(res: HttpResponse) {
+  let ws: WebSocket | null = null;
+  if (res instanceof Http1Response) {
+    ws = res.socket;
+    res.socket = null;
+  } else if (res instanceof H2Response) {
+    ws = res.socket;
+    res.socket = null;
+  }
+  if (ws == null) {
+    return;
+  }
+  try {
+    await ws.close(INTERNAL_ERROR);
+  } catch (e) {
+    // The connection is gone already.
+  }
+}

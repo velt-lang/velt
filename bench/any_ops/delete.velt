@@ -1,0 +1,17 @@
+// `delete` through `any` in a loop (#5057): keys removed from records, and keys they don't have.
+// Every delete answers `true`, so a compiler before refused deletes threw runs it too
+// (delete_rows.sh).
+function main(): void {
+  let gone = 0;
+  for (let i = 0; i < 200000; i++) {
+    const r: Record<string, number> = { a: i, b: 2, c: 3 };
+    const o: any = r;
+    if (delete o.a) {
+      gone++;
+    }
+    if (delete o["zz"]) {
+      gone++;
+    }
+  }
+  console.log(gone);
+}

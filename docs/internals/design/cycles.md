@@ -144,10 +144,16 @@ interface.
 
 The analysis is `crates/velt_vir/src/lower/boxing/cycles.rs` (the graph and the set),
 `cycles_keys.rs` (closure keys), `cycles_scc.rs` (Tarjan's strongly connected components, linear
-in the graph) and `cycles_sites.rs` (where each type's values are made). It changes no code
-generation, and both the facts it reads and the analysis itself are computed only when
-`VELT_DEBUG_COUNTED` is set (`Cx::cycle_facts`), so other compiles do none of it. With it,
-`velt` prints, next to the counted and weak-capable types:
+in the graph) and `cycles_sites.rs` (where each type's values are made). Every build records the
+facts it reads (closure environments by key, interface tables, generator states) and computes the
+set when each pass of the counted-types fixed point closes (`Boxing::cycles`), so that the next
+pass's code can depend on it as it depends on the counted types. No code generation reads it yet,
+and until the collector's lowering does, the set takes no part in the fixed point's comparison
+(`ClosedCycles`): a program compiles to the same code, in the same passes, as without it. Where
+each type's values are made is recorded only for the report and the lint (`Cx::cycle_facts`).
+With `VELT_DEBUG_COUNTED` set, `velt` prints, next to the counted and weak-capable types, the set
+of the program it builds (never of a build the compiler makes for itself, a source generator's
+host or a prebuilt std object: `LowerOptions::debug_report`, #3633):
 
 ```text
 velt: cycle-capable types: …

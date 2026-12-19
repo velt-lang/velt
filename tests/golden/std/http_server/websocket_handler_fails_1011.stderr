@@ -1,0 +1,4 @@
+request handler failed: Error { message: 'handler failed on throw' }
+panic: index out of bounds: the len is 0 but the index is 5
+request handler failed: Error { message: 'handler failed after the upgrade' }
+panic: index out of bounds: the len is 0 but the index is 6

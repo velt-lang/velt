@@ -14,6 +14,12 @@ use super::any_member::ST_CLASS_CALL;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
 
+/// The message of [`FnLower::throw_type_error_text`]: a string, or one already held as an `any`.
+pub(super) enum TypeErrorText {
+    Str(Operand),
+    Boxed(Place),
+}
+
 impl FnLower<'_, '_> {
     /// `TypeError: <text> is not a function`, thrown or stopping (module docs). Ends the block.
     pub(super) fn not_fn_error(&mut self, text: &str) {
@@ -94,6 +100,26 @@ impl FnLower<'_, '_> {
         key: &Operand,
         after: &str,
     ) -> bool {
+        if !self.throws_type_error_text() {
+            return false;
+        }
+        let str_ty = self.cx.intern(TyKind::Str);
+        let (all, _, temps) = self.key_message(before, key, after);
+        for t in temps {
+            self.drop_glue(Place::local(t), str_ty);
+        }
+        self.throw_type_error_text(TypeErrorText::Str(Operand::Copy(Place::local(all))))
+    }
+
+    /// Can [`throw_type_error_text`](Self::throw_type_error_text) throw here?
+    pub(super) fn throws_type_error_text(&mut self) -> bool {
+        let hook = velt_common::std_hook!(class_call_error);
+        self.type_error_routed().is_some() && self.cx.std_hook_if_loaded(hook).is_some()
+    }
+
+    /// `throw new TypeError(msg)` of the string `msg` (taken), made at run time, to the `catch`
+    /// that takes it, ending the block; `false`, with nothing emitted, where none does.
+    pub(super) fn throw_type_error_text(&mut self, msg: TypeErrorText) -> bool {
         let Some((_, te)) = self.type_error_routed() else {
             return false;
         };
@@ -103,16 +129,18 @@ impl FnLower<'_, '_> {
             return false;
         };
         let str_ty = self.cx.intern(TyKind::Str);
-        let (all, _, temps) = self.key_message(before, key, after);
-        for t in temps {
-            self.drop_glue(Place::local(t), str_ty);
-        }
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         // The message is dropped on the error's way out too.
         self.push_scope(ScopeKind::Block);
-        let boxed = Place::local(self.temp(avt));
-        self.any_box_into(Operand::Copy(Place::local(all)), str_ty, &boxed);
+        let boxed = match msg {
+            TypeErrorText::Boxed(p) => p,
+            TypeErrorText::Str(s) => {
+                let boxed = Place::local(self.temp(avt));
+                self.any_box_into(s, str_ty, &boxed);
+                boxed
+            }
+        };
         self.own_place(boxed.clone(), any);
         let fid = self.cx.func_for(h, vec![]);
         let unit = self.cx.intern(TyKind::Unit);
