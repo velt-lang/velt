@@ -4,8 +4,14 @@
 
 import { IoError } from "velt/io";
 import { variant } from "velt/compiler";
-import { listen, listenTls, TcpListener } from "velt/net";
-import { AbortController, AbortSignal, TaskScope, taskScope } from "velt/task";
+import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } from "velt/net";
+import {
+  AbortController,
+  AbortSignal,
+  TaskScope,
+  taskScope,
+  workerCount,
+} from "velt/task";
 import { drained, joinStop } from "velt/dev";
 import { delay } from "velt/time";
 import { H2Options, h2Options } from "./h2/options";
@@ -35,11 +41,11 @@ export async function serveHttp<E>(
   const addr = addressOf(opts);
   const tls = opts.tls;
   if (tls == null) {
-    return await serveOn(opts, handler, await listen(addr), false);
+    return await servePlain(opts, handler, addr);
   }
   // HTTP/2 first when the client offers it (ALPN), unless the options chose the protocols.
   const alpn = tls.alpn ?? ((opts.http2 ?? true) ? ["h2", "http/1.1"] : ["http/1.1"]);
-  return await serveOn(opts, handler, await listenTls(addr, { ...tls, alpn: alpn }), true);
+  return await serveOn(opts, handler, await listenTls(addr, { ...tls, alpn: alpn }), true, []);
 }
 
 /**
@@ -50,7 +56,59 @@ export async function serveHttpPlain<E>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
 ): Promise<HttpServer> {
-  return await serveOn(opts, handler, await listen(addressOf(opts)), false);
+  return await servePlain(opts, handler, addressOf(opts));
+}
+
+/** A plain server on `addr`: with a listener per worker where `ownListeners()`. */
+async function servePlain<E>(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  addr: string,
+): Promise<HttpServer> {
+  if (!ownListeners()) {
+    return await serveOn(opts, handler, await listen(addr), false, []);
+  }
+  // A port another socket has (this program's own servers included) fails as without
+  // `reusePort`, which would let this server join the other's share of it: the port is bound
+  // without first, then again with it, once per worker.
+  const probe = await listen(addr);
+  const port = probe.port;
+  probe.close();
+  const at = `${opts.host ?? DEFAULT_HOST}:${port}`;
+  const first = await listenOwn(at);
+  if (first == null) {
+    // Taken meanwhile by a socket that shares it: one listener, as without `reusePort`.
+    return await serveOn(opts, handler, await listen(at), false, []);
+  }
+  const others: TcpListener[] = [];
+  for (let n: i64 = 1; n < workerCount(); n++) {
+    const l = await listenOwn(at);
+    if (l == null) {
+      // Out of descriptors, say: every worker accepts on the first.
+      for (const o of others) {
+        o.close();
+      }
+      return await serveOn(opts, handler, first, false, []);
+    }
+    others.push(l);
+  }
+  return await serveOn(opts, handler, first, false, others);
+}
+
+/**
+ * How a server on several workers takes its connections, `VELT_SERVE_ACCEPT` (for A/B rows):
+ * - by default, each worker accepts on a listener of its own where the OS spreads a port's
+ *   connections over its listeners (`reusePortSpreads()`: Linux), else on the one listener;
+ * - `shared`: each worker accepts on the one listener;
+ * - `one`: one task accepts, and hands each connection to the workers in turn (`acceptSpread`).
+ */
+function acceptMode(): string {
+  return process.env.VELT_SERVE_ACCEPT ?? "";
+}
+
+/** Does each worker of a plain (not TLS) server listen on the port itself (`acceptMode`)? */
+function ownListeners(): bool {
+  return acceptMode() == "" && reusePortSpreads() && spreadsConnections() && workerCount() > 1;
 }
 
 /** Where `serveHttp` binds: `host:port`, the host 127.0.0.1 by default. */
@@ -58,12 +116,14 @@ function addressOf(opts: HttpServeOptions): string {
   return `${opts.host ?? DEFAULT_HOST}:${opts.port}`;
 }
 
-// `serveHttp` on `listener`, bound for it (`secure`: with TLS).
+// `serveHttp` on `listener`, bound for it (`secure`: with TLS), and on `others`, the listeners of
+// the other workers that share its port (`ownListeners`), or none.
 async function serveOn<E>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   listener: TcpListener,
   secure: bool,
+  others: TcpListener[],
 ): Promise<HttpServer> {
   const maxHead = (opts.maxHeadSize ?? MAX_HEAD) as i64;
   const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
@@ -95,11 +155,29 @@ async function serveOn<E>(
   }
   const reload = dev != null;
   // Spread over the workers when there are several, in a program with module state too (its
-  // handlers that touch it take the module lock for each poll); with one, every connection is a
-  // promise of one task (`acceptAll`).
+  // handlers that touch it take the module lock for each poll): each accepts the connections it
+  // serves (`acceptEach`), or one task hands them out (`acceptSpread`, `VELT_SERVE_ACCEPT=one`).
+  // With one, every connection is a promise of one task (`acceptAll`).
   let done: Promise<void>;
   const workers = listener.workers() as i64;
-  if (workers > 1) {
+  if (workers > 1 && acceptMode() != "one") {
+    done = spawn(
+      acceptEach(
+        listener,
+        others,
+        handler,
+        maxHead,
+        maxBody,
+        idle,
+        limits,
+        stopped,
+        reload,
+        h2,
+        secure,
+        workers,
+      ),
+    );
+  } else if (workers > 1) {
     done = spawn(
       acceptSpread(
         listener,
@@ -120,7 +198,14 @@ async function serveOn<E>(
       acceptAll(listener, handler, maxHead, maxBody, idle, limits, stopped, reload, h2, secure),
     );
   }
-  return new HttpServer(listener.port, (): void => listener.close(), stop, done);
+  // All closed at once, so the port is free when `close()` returns (#1020).
+  const close = (): void => {
+    listener.close();
+    for (const l of others) {
+      l.close();
+    }
+  };
+  return new HttpServer(listener.port, close, stop, done);
 }
 
 /** Stops accepting once `stopped` is aborted (`close()` stops the listener itself). */
@@ -181,6 +266,58 @@ async function acceptAll<E>(
   if (reload) {
     // Every connection finished: the program may stop for the next version.
     drained();
+  }
+}
+
+/**
+ * `acceptAll` on each of `workers` workers, on a task pinned to it: a connection is accepted by
+ * the worker that serves it, so its socket is registered with that worker's reactor and its task
+ * is born there (no task handed to another worker, no socket moved after it). With `others` (one
+ * per worker but the first), worker n > 0 accepts on `others[n - 1]`, the OS giving each listener
+ * its own share of the port's connections (`listen`'s `reusePort`); else they all accept on
+ * `listener`. A listener only one task accepts on moves to that task's worker's reactor with its
+ * first accept (std/lang/hooks/sched_io_table.velt `follow`).
+ * Settles once every worker's loop and connections finished.
+ */
+async function acceptEach<E>(
+  listener: TcpListener,
+  others: TcpListener[],
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  reload: bool,
+  h2: H2Options | null,
+  secure: bool,
+  workers: i64,
+): Promise<void> {
+  await taskScope(
+    async (scope: TaskScope<never>): Promise<void> => {
+      for (let n: i64 = 0; n < workers; n++) {
+        const l = n == 0 || others.length == 0 ? listener : others[n - 1];
+        const loop = spawn(
+          acceptAll(l, handler, maxHead, maxBody, idle, limits, stopped, false, h2, secure),
+          { worker: n },
+        );
+        const task = scope.spawn(loop);
+      }
+    },
+    { cancelOnError: false },
+  );
+  if (reload) {
+    // Every connection finished: the program may stop for the next version.
+    drained();
+  }
+}
+
+/** A listener on `addr` that shares its port (`reusePort`; null when the bind fails). */
+async function listenOwn(addr: string): Promise<TcpListener | null> {
+  try {
+    return await listen(addr, { reusePort: true });
+  } catch (e) {
+    return null;
   }
 }
 

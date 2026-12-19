@@ -247,7 +247,9 @@ export function unlock(s: usize): void {
 
 /**
  * Moves source `s` (locked) to the reactor of the running task's home worker when it is another's
- * and the source is that task's alone (#2370; `moveTo`). A listener stays (tasks on every worker may accept on it); so does a source used outside a task.
+ * and the source is that task's alone (#2370; `moveTo`). A listener stays (tasks on every worker
+ * may accept on it), but for one of a port's listeners per worker (`F_FOLLOWS`); so does a
+ * source used outside a task.
  *
  * A socket that tasks take turns with (a pool's connection) stays where it is, and the task
  * follows it instead (`join`).
@@ -275,7 +277,7 @@ function follow(s: usize): void {
   }
   const hb = m.ld(m.ld(k + t.T_HOME) + t.E_IO);
   const ob = m.ld(s + io.S_IOB);
-  if (ob === hb || (m.ld32(s + io.S_FLAGS) & io.F_LISTENER) !== 0) {
+  if (ob === hb || (m.ld32(s + io.S_FLAGS) & (io.F_LISTENER | io.F_FOLLOWS)) === io.F_LISTENER) {
     return;
   }
   moveTo(s, ob, hb);

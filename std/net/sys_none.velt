@@ -10,6 +10,12 @@ export const AF_INET6: i32 = 10;
 export const SOL_SOCKET: i32 = 1;
 export const SO_ERROR: i32 = 4;
 export const SO_REUSEADDR: i32 = 2;
+/**
+ * `SO_REUSEPORT` (0: none), set on each listener of `listen(addr, { reusePort: true })`, and
+ * whether the OS spreads a port's connections over the listeners that set it. As Linux.
+ */
+export const SO_REUSEPORT: i32 = 15;
+export const REUSEPORT_SPREADS: bool = true;
 /** `SO_BROADCAST` (UDP sockets: std/net/udp/udp_sched.velt). */
 export const SO_BROADCAST: i32 = 6;
 /** Where `struct addrinfo` keeps `ai_addr` (as Linux). */

@@ -170,6 +170,12 @@ export const F_ABORTED: u32 = 16;
 export const F_LISTENER: u32 = 32;
 /** A pipe (a child process's): read with `read`, not `recv` (std/net/fd_io.velt). */
 export const F_PIPE: u32 = 64;
+/**
+ * A listener that shares its port with others, one per worker (`listen`'s `reusePort`): unlike
+ * other listeners, it follows the one task that accepts on it to that task's worker's reactor,
+ * as a stream does (sched_io_table.velt `follow`).
+ */
+export const F_FOLLOWS: u32 = 128;
 /** A `streamPair` end (std/net/pair.velt): it has no peer address, as Node's `duplexPair()`. */
 export const F_PAIR: u32 = 2048;
 /**
