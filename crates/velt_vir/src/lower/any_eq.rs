@@ -20,15 +20,6 @@ use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
-/// Is `e` the literal `null` or `undefined` made dynamic?
-fn nothing_lit(e: &hir::Expr) -> bool {
-    match &e.kind {
-        hir::ExprKind::Lit(hir::Lit::Null) => true,
-        hir::ExprKind::ToDyn { expr, .. } => nothing_lit(expr),
-        _ => false,
-    }
-}
-
 /// How two `any`s compare.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AnyCmp {
@@ -51,6 +42,15 @@ const ANY_SAME_VALUE: i128 = 2;
 impl FnLower<'_, '_> {
     /// `a === b` (`loose`: `a == b`) of two `any`s.
     pub(super) fn any_eq(&mut self, a: &hir::Expr, b: &hir::Expr, loose: bool) -> Operand {
+        // `x === undefined`, `x == null`: what `x` holds is told by its table alone.
+        for (x, nothing) in [(a, b), (b, a)] {
+            if let Some(n) = self.nothing_lit_of(nothing) {
+                let t = self.sub(x.ty);
+                let v = self.expr(x);
+                let (_, desc) = self.any_parts(v, t);
+                return self.any_desc_nothing(desc, n, loose);
+            }
+        }
         let (ta, tb) = (self.sub(a.ty), self.sub(b.ty));
         if !self.primitive_operand(a) && !self.primitive_operand(b) {
             self.cx.note_any_identity();
@@ -60,9 +60,7 @@ impl FnLower<'_, '_> {
         let (da, xa) = self.any_parts(va, ta);
         let (db, xb) = self.any_parts(vb, tb);
         let cmp = if loose { AnyCmp::Loose } else { AnyCmp::Strict };
-        // `x == null` never compares an object with a boolean, number or string.
-        let objects = !nothing_lit(a) && !nothing_lit(b);
-        self.any_compare(&da, &xa, &db, &xb, cmp, objects)
+        self.any_compare(&da, &xa, &db, &xb, cmp, true)
     }
 
     /// Is the `any` operand `e` a literal or a primitive made dynamic (`x === undefined`,

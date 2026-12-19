@@ -12,9 +12,9 @@
 //! `T | Mod<T>` at `T = unknown`) is tested by the value it holds: its descriptor's truthiness
 //! entry and `typeof` tag.
 
-use velt_sema::hir::{self, LitValue, TyId, TyKind};
+use velt_sema::hir::{self, LitValue, Nothing, TyId, TyKind};
 
-use super::any::{SLOT_TRUTHY, TAG_NULL};
+use super::any::{SLOT_TRUTHY, TAG_NULL, TAG_UNDEFINED};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -161,14 +161,20 @@ impl FnLower<'_, '_> {
     /// Does the `any` at `p` hold `null` (`loose`: or `undefined`)?
     fn any_null(&mut self, p: &Place, loose: bool) -> Operand {
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
+        self.any_desc_nothing(desc, Nothing::Null, loose)
+    }
+
+    /// Does an `any` with descriptor `desc` hold the nothing `n` (`loose`: either nothing)?
+    pub(super) fn any_desc_nothing(&mut self, desc: Operand, n: Nothing, loose: bool) -> Operand {
         let tag = self.any_tag_of(desc);
-        let null = cint(TAG_NULL as i128, Ty::U64);
-        if !loose {
-            return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, null));
-        }
         // `undefined` (0) or `null` (1).
-        let two = cint(2, Ty::U64);
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, tag, two))
+        let (op, with) = match (loose, n.has_null()) {
+            (true, _) => (BinOp::Le, TAG_NULL),
+            (false, true) => (BinOp::Eq, TAG_NULL),
+            (false, false) => (BinOp::Eq, TAG_UNDEFINED),
+        };
+        let with = cint(with as i128, Ty::U64);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, with))
     }
 
     /// Can a value of the concrete type `t` be `null` (`loose`: or `undefined`), itself or

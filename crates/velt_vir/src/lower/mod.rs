@@ -183,6 +183,7 @@ mod matching;
 mod module_lock;
 mod module_state;
 mod narrowed_paths;
+mod nothing_box;
 mod operand;
 mod ops;
 mod option_text;

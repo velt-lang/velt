@@ -4,6 +4,7 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::nothing_box::nothing_lit;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, VtableKey};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
@@ -183,7 +184,7 @@ impl FnLower<'_, '_> {
 
     /// An `any` or `unknown` field a constructor may leave unset (`Program::unset_fields`, #4285)
     /// starts as `undefined`, as in JavaScript: its zero isn't a value (the descriptor is null).
-    /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. Nothing is emitted for
+    /// The immortal `undefined` (`Cx::nothing_box`) costs two stores. Nothing is emitted for
     /// any other field, or where no constructor lets `this` escape.
     fn unset_dynamic_fields(&mut self, obj: &Place, ty: TyId, d: hir::DefId) {
         if self.cx.hir.unset_fields.is_empty() {
@@ -371,6 +372,15 @@ impl FnLower<'_, '_> {
             && self.any_unpacks(cty);
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
             return r;
+        }
+        if self.cx.is_any_impl(impl_index)
+            && !self.is_object_ty(ty)
+            && self.cx.nothing_box_ty(cty)
+            && nothing_lit(e)
+        {
+            // `null` and `undefined`: the box every one of them shares (nothing_box.rs).
+            let parts = self.nothing_parts(cty, impl_index);
+            return self.build_agg(ty, parts);
         }
         let v = self.consume(e);
         if self.dead() {

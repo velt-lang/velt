@@ -695,10 +695,10 @@ impl FnLower<'_, '_> {
             && !self.cx.is_narrow_dynamic(fty)
     }
 
-    /// Drops the `any` at `p` unless it holds the immortal `undefined` (`Cx::undefined_box`):
+    /// Drops the `any` at `p` unless it holds the immortal nothing (`Cx::nothing_box`):
     /// a compare, no call.
     pub(super) fn drop_unless_undefined(&mut self, p: Place, ty: TyId) {
-        let s = Operand::Const(crate::vir::Const::Static(self.cx.undefined_box()), Ty::Ptr);
+        let s = Operand::Const(crate::vir::Const::Static(self.cx.nothing_box()), Ty::Ptr);
         let data = Operand::Copy(crate::lower::operand::proj(&p, Proj::Field(0)));
         let other = self.rvalue_temp(Ty::Bool, Rvalue::Binary(crate::vir::BinOp::Ne, data, s));
         let (drop, done) = (self.new_block(), self.new_block());
