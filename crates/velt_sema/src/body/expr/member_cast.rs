@@ -230,6 +230,15 @@ impl FnCx<'_, '_> {
         let lit = matches!(arrow.kind, ast::ExprKind::Object(..)).then_some(arrow.span);
         let outer_lit = std::mem::replace(&mut self.asserted_lit, lit);
         let inner = self.expr(expr, Some(hint), want);
+        // `(o as any).k = v` in a `try` with a `catch`: the variable shared, not moved, as one
+        // already dynamic is (`shares_in_catch`): a `try` that moves a variable declared outside
+        // it keeps its `catch` from the `TypeError` the write may raise (a frozen object's
+        // field, a function's read-only property; `catch_any`), and a value converted to `any`
+        // is one counted object once the program holds a function there (#5027).
+        let inner = match self.shares_in_catch(target) {
+            true => self.share_if_place(inner),
+            false => inner,
+        };
         self.asserted_lit = outer_lit;
         // Whether the cast keeps the object it is given (`crate::never_made`): not a literal,
         // which takes the asserted type.
@@ -263,6 +272,7 @@ impl FnCx<'_, '_> {
             Ok(h) => h,
             Err(h) => (self.present_cast(h, target, span))
                 .or_else(|h| self.related_iface_cast(h, target, span))
+                .or_else(|h| self.fn_object_cast(h, target, span))
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
         self.note_view_cast(&h);

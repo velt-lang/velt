@@ -35,6 +35,8 @@
 //! - `enum_sroa`: splits enum locals (a throwing callee's `Result` once inlined) used only
 //!   through their tag and variant fields into one local per slot, so the payload is a value
 //!   the scalar passes track.
+//! - `struct_slots`: a small struct an inlined callee returned as a `V128` is the struct again,
+//!   so `sroa` splits it.
 //! - `sroa`: splits aggregate locals whose address is never taken into per-field locals.
 //! - `copyprop`: forwards `a = b` copies of register-like scalar locals.
 //! - `dce`: removes stores to never-read locals, then the locals themselves.
@@ -93,6 +95,8 @@
 //! - `check_spans`: then, a chain of range checks of one array at constant offsets from one
 //!   index (a node's words, `nd[cur]`, `nd[cur + 1]`, `nd[cur + 2]`) is tested once for its
 //!   whole span, and a copy of the code between the checks runs without them where it fits.
+//! - `switch_tables`: near the end, a switch whose arms only give constants loads its result from
+//!   a table, so no jump is mispredicted.
 //! - `cold_calls`: then, the calls of a function to one callee that never returns (the
 //!   out-of-bounds report, a throw helper) become one call that the call sites jump to, so a
 //!   small function with many checks stays cheap enough for LLVM to inline.
@@ -155,6 +159,8 @@ mod simplify_cfg;
 mod srclocs;
 mod sroa;
 mod str_hooks;
+mod struct_slots;
+mod switch_tables;
 mod thread_tags;
 mod timings;
 mod visit;
@@ -542,6 +548,16 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
                 false
             });
+            // The table of a switch that only gives constants, once no pass reads them any more.
+            let mut tables = switch_tables::Tables::default();
+            for func in served.bodies(&mut program.funcs) {
+                let statics = &mut program.statics;
+                if t.time("switch_tables", || {
+                    switch_tables::run(func, statics, &mut tables)
+                }) {
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+            }
             let no_return = cold_calls::NoReturn::find(program);
             let funcs = program.funcs.iter_mut().filter(|f| served.optimizes(f));
             each_function(funcs, t, |t, func| {
@@ -657,6 +673,7 @@ fn speed_round(
         });
         changed |= t.time("constfold", || constfold::run(&fold, func));
         changed |= t.time("copyprop", || copyprop::run(func));
+        changed |= t.time("struct_slots", || struct_slots::run(aggs, func));
         changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
         let sroa = t.time("heap_sroa", || heap_sroa::run(aggs, allocator, func));
         if sroa.vtables {

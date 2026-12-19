@@ -93,14 +93,17 @@ impl FnCx<'_, '_> {
     }
 
     /// Is a dynamic value (`any`, `unknown`, `object`, `Function`) of type `ty` moved out of a
-    /// variable shared instead, in a `try` with a `catch` of a user module? A `try` body that
+    /// variable shared instead, in a `try` with a `catch` of a user module? In a program whose
+    /// objects or arrays keep frozen marks (`crate::freezable`), a value of any type is: a write
+    /// in the `try` may raise a frozen write's `TypeError` there, which the `catch` takes only
+    /// from a plain `try` (#5052). A `try` body that
     /// moves a variable declared outside it keeps its `catch` from taking the `TypeError` that
     /// lowering throws there ([`plain_try`]): `ToString`'s of a value put in an array, an object or
     /// a call's arguments (#4376), as for an argument of a call through `any` (dynamic_member.rs).
     pub(crate) fn shares_in_catch(&self, ty: TyId) -> bool {
         self.f.catch_depth > 0
             && !self.cx.scopes[self.module].is_std
-            && self.cx.dynamic(ty).is_some()
+            && (self.cx.dynamic(ty).is_some() || !self.cx.objects.frozen_keys.is_empty())
     }
 
     /// A write of a frozen value's type was made here (`hook_calls::Call::emit_fault`): counted
@@ -108,6 +111,14 @@ impl FnCx<'_, '_> {
     pub(crate) fn note_frozen_fault(&mut self) {
         if !self.cx.scopes[self.module].is_std {
             self.f.frozen_faults += 1;
+        }
+    }
+
+    /// A conversion out of a dynamic value was made here (`unbox_dynamic`): it may fail with a
+    /// `TypeError`, which a `catch` of this function takes (#4712). Counted in user modules only.
+    pub(crate) fn note_cast_fault(&mut self) {
+        if !self.cx.scopes[self.module].is_std {
+            self.f.cast_faults += 1;
         }
     }
 

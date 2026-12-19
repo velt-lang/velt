@@ -16,7 +16,7 @@ pub(super) fn apply(func: &mut Function, plan: &Plan) {
     let n = func.blocks.len();
     let map = copied_body(&plan.body, n);
     for b in (0..n).filter(|&b| map[b].is_some()) {
-        copy_block(func, plan, &map, b);
+        copy_block(func, &plan.decided, &map, b);
     }
     let fast = BlockId(map[plan.head].expect("ICE: loop head is in its body"));
     let entry = check(func, plan, fast);
@@ -50,7 +50,7 @@ pub(super) fn enter(func: &mut Function, body: &[bool], n: usize, head: usize, e
 
 /// Append the copy of block `b`: its edges inside the loop go to the copies, and a decided test
 /// is `dest = true` (at the call's location) then a jump.
-fn copy_block(func: &mut Function, plan: &Plan, map: &[Option<u32>], b: usize) {
+pub(super) fn copy_block(func: &mut Function, decided: &[Decided], map: &[Option<u32>], b: usize) {
     let mut block = func.blocks[b].clone();
     successors_mut(&mut block.term, &mut |t| {
         if let Some(&Some(m)) = map.get(t.0 as usize) {
@@ -58,7 +58,7 @@ fn copy_block(func: &mut Function, plan: &Plan, map: &[Option<u32>], b: usize) {
         }
     });
     let mut locs = func.locs.get(b).cloned();
-    for d in &plan.decided {
+    for d in decided {
         if let Decided::Compare(db, s) = *d {
             if db == b {
                 let Stmt::Assign(_, rv) = &mut block.stmts[s] else {
@@ -68,7 +68,7 @@ fn copy_block(func: &mut Function, plan: &Plan, map: &[Option<u32>], b: usize) {
             }
         }
     }
-    let call = plan.decided.iter().find_map(|d| match *d {
+    let call = decided.iter().find_map(|d| match *d {
         Decided::Call(db, dest) if db == b => Some(dest),
         _ => None,
     });

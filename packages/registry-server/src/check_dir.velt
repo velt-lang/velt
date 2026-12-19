@@ -1,0 +1,65 @@
+// registry-server: whether a registry directory can be served as it is.
+
+import { compareUtf8, isValidDependencyName, normalizedName } from "registry-core";
+import { readDirSync } from "velt/fs";
+import { INDEX_FILE, LEGACY_INDEX_FILE, legacyIndexError, packageNames, VpmError } from "vpm";
+
+/** How many packages of an older velt the error names. */
+const SHOWN: i64 = 5;
+
+/** What is wrong with the names of the packages in `root`, a line for each. */
+function nameProblems(root: string): string[] {
+  const names = packageNames(root);
+  names.sort(compareUtf8);
+  const problems: string[] = [];
+  const seen: Map<string, string> = new Map();
+  for (const name of names) {
+    if (!isValidDependencyName(name)) {
+      problems.push(`\`${name}\` is no longer a valid package name`);
+      continue;
+    }
+    const normalized = normalizedName(name);
+    const other = seen.get(normalized);
+    if (other != null) {
+      problems.push(`\`${other}\` and \`${name}\` differ only in \`-\` and \`_\``);
+    }
+    seen.set(normalized, name);
+  }
+  return problems;
+}
+
+/** The packages in `root` that an older velt wrote, sorted. */
+function legacyPackages(root: string): string[] {
+  let names: string[] = [];
+  try {
+    names = readDirSync(root);
+  } catch (e) {
+    return [];
+  }
+  const old = names.filter((name: string): bool => legacyIndexError(root, name) != null);
+  old.sort(compareUtf8);
+  return old;
+}
+
+/**
+ * Throws for a registry directory the server can't serve as it is: one with packages whose names the
+ * current rules refuse (nobody could reach them, nor change their owners), or with packages an older
+ * velt wrote (an `index.toml` and no `index.json`: each would be "no package").
+ */
+export function checkDir(root: string): void throws VpmError {
+  const problems = nameProblems(root);
+  if (problems.length > 0) {
+    throw new VpmError(
+      `\`${root}\` has packages whose names this version refuses (package names are lowercase words joined by single \`-\` or \`_\`, \`-\` and \`_\` count as the same, and \`std\`, \`velt\` and Windows device names are reserved):\n  ${problems.join("\n  ")}\nrename or remove those package directories, then start the server again`,
+    );
+  }
+  const old = legacyPackages(root);
+  if (old.length == 0) {
+    return;
+  }
+  const shown = old.slice(0, SHOWN).join(", ");
+  const more = (old.length as i64) > SHOWN ? ", …" : "";
+  throw new VpmError(
+    `\`${root}\` was written by an older velt: ${old.length} package(s) (${shown}${more}) have an \`${LEGACY_INDEX_FILE}\` and no \`${INDEX_FILE}\`, which this version reads; publish them again into a new registry directory`,
+  );
+}

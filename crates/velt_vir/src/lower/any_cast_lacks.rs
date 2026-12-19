@@ -34,6 +34,11 @@
 //! checked at run time, as every cast in a program with proxies (where a value may be a view of
 //! an object with more members).
 //!
+//! A member the value's type lacks whose name the program adds to objects with
+//! `Object.defineProperty` (`Program::added_keys`, #2554) may be there as such a property: in a
+//! program with member slots it counts as optional, and the run-time conversion reads it from
+//! std's table (any_added_props.rs).
+//!
 //! This is found while lowering an instantiation, so `velt check`, which stops before lowering,
 //! doesn't report it; `velt build` and `velt run` do.
 
@@ -55,7 +60,7 @@ pub(super) struct InstanceFacts {
     /// requested in another instance, the call that made that one.
     pub(super) outer_sites: FxHashMap<FuncId, Span>,
     /// The `outer_sites` entry of the function being built, or `DUMMY`.
-    outer: Span,
+    pub(super) outer: Span,
     /// The casts built by copy ([`CastLack::Fill`]).
     filled: Vec<Filled>,
     /// The object types whose fields the program assigns.
@@ -134,7 +139,7 @@ impl Cx<'_> {
 }
 
 /// Is `d` in `out` already: the same message at the same place?
-fn same_error(out: &[Diagnostic], d: &Diagnostic) -> bool {
+pub(super) fn same_error(out: &[Diagnostic], d: &Diagnostic) -> bool {
     let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
     out.iter().any(|o| o.message == d.message && at(o) == at(d))
 }
@@ -192,6 +197,10 @@ impl FnLower<'_, '_> {
         {
             return CastLack::Runtime;
         }
+        if self.cx.view_site(a.span) && self.cx.proxiable(ty) {
+            // The cast makes a view of the object (any_view.rs): one object, as in Node.
+            return CastLack::Runtime;
+        }
         let from = self.sub(expr.ty);
         let (Some((fd, _)), Some((td, _))) = (self.plain_adt(from), self.plain_adt(ty)) else {
             return CastLack::Runtime;
@@ -209,10 +218,16 @@ impl FnLower<'_, '_> {
         }
         // The target's members (not the hidden `#call` / `#new` ones, which a function's own
         // conversion checks) the value's type lacks, and whether each is optional.
+        // A key the program adds with `Object.defineProperty` may be there, as an optional
+        // member may: the run-time conversion, through the member slots, reads it from std's
+        // table of added properties (any_added_props.rs).
+        let added = |n: &String| {
+            self.cx.hir.dyn_members.is_some() && self.cx.hir.added_keys.binary_search(n).is_ok()
+        };
         let missing: Vec<(String, bool)> = (t.fields.iter())
             .filter(|m| !m.name.starts_with('#'))
             .filter(|m| !f.fields.iter().any(|g| g.name == m.name))
-            .map(|m| (m.name.clone(), m.optional || m.cell))
+            .map(|m| (m.name.clone(), m.optional || m.cell || added(&m.name)))
             .collect();
         if missing.is_empty() {
             return CastLack::Runtime;
@@ -387,7 +402,7 @@ impl FnLower<'_, '_> {
     /// `d`, at `span` in a generic function, labelled with the call that made the instantiation
     /// (the value a `fname` there), and for an instance made in another generic function's
     /// instance, with the call that made that one.
-    fn at_instance(&self, mut d: Diagnostic, fname: &str, span: Span) -> Diagnostic {
+    pub(super) fn at_instance(&self, mut d: Diagnostic, fname: &str, span: Span) -> Diagnostic {
         let site = self.cx.inst.site;
         if site != Span::DUMMY && site != span {
             d = d.with_label(site, format!("the value is a `{fname}` at this call"));

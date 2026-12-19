@@ -1,0 +1,14 @@
+// An implementation's type parameter that the signature's arguments leave open where the
+// signature narrows it away (`T`, in the implementation's result `Cell<T> | string` and its
+// optional `init?: T`, where the signature returns `string`): `T` takes its default and the
+// program compiles and runs as on main and in Node, since nothing reads the `Cell<T>` member.
+// (One the signature's result needs is `errors/overload_impl_type_uninferred`.)
+class Cell<T> {
+  value: T | undefined = undefined;
+}
+
+function make(key: string): string;
+function make<T>(key: string, init?: T): Cell<T> | string {
+  return init === undefined ? key : new Cell<T>();
+}
+console.log(make("k"));

@@ -1,0 +1,219 @@
+// vpm (internal): the lockfile an install leaves: what was resolved, checked against what was locked.
+
+import { AllowNative, compareUtf8 } from "registry-core";
+import { relative } from "../files/paths";
+import { LockedPackage, REGISTRY_SOURCE, WORKSPACE_SOURCE } from "../lock/locked_package";
+import { LOCK_FILE, Lockfile } from "../lock/lockfile";
+import { Override, Resolution, ResolvedPackage } from "../resolve/resolution";
+import { pinAccepts } from "../toolchain/toolchain_requirement";
+import { VpmError } from "../vpm_error";
+import { InstallOptions } from "./installed";
+
+/** The lock's entry of `pkg`; local paths are relative to `root`, and `members` are a workspace's. */
+function entryOf(pkg: ResolvedPackage, root: string, members: string[]): LockedPackage {
+  const source = pkg.source;
+  let text = REGISTRY_SOURCE;
+  let checksum: string | null = null;
+  let native = new Map<string, string>();
+  switch (source.kind) {
+    case "registry":
+      checksum = source.checksum;
+      native = new Map(source.native);
+      break;
+    case "path":
+      text = `${members.includes(source.dir) ? WORKSPACE_SOURCE : "path"}+${relative(source.dir, root)}`;
+      break;
+    case "git":
+      text = source.spec.lockedSource(source.commit, source.sparse);
+      checksum = source.checksum;
+      break;
+    case "url":
+      text = source.spec.lockedSource();
+      checksum = source.checksum;
+      break;
+  }
+  const entry = new LockedPackage(pkg.name, pkg.version.toString(), text);
+  entry.checksum = checksum;
+  entry.native = native;
+  entry.dependencies = [...pkg.dependencies];
+  return entry;
+}
+
+/** `allowNative` as a lock lists it: sorted, each entry once. */
+function sortedAllowed(allowed: AllowNative[]): AllowNative[] {
+  // A bare name goes before a repository, and that before a URL prefix.
+  const key = (
+    a: AllowNative,
+  ): string => `${a.name}\u{0}${a.git != null ? `1${a.git}` : a.url != null ? `2${a.url}` : "0"}`;
+  const byKey = new Map<string, AllowNative>();
+  for (const entry of allowed) {
+    byKey.set(key(entry), entry);
+  }
+  const keys = [...byKey.keys()];
+  keys.sort(compareUtf8);
+  const out: AllowNative[] = [];
+  for (const k of keys) {
+    const entry = byKey.get(k);
+    if (entry != null) {
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+/** The lockfile of `resolution`, for the package or workspace in `root`. */
+export function lockfileOf(
+  resolution: Resolution,
+  root: string,
+  members: string[],
+  allowed: AllowNative[],
+): Lockfile {
+  const entries: LockedPackage[] = [];
+  for (const pkg of resolution.packages.values()) {
+    const entry = entryOf(pkg, root, members);
+    const by = (resolution.overrides.get(pkg.name) ?? []).map((o: Override): string => o.by);
+    entry.overrides = [...new Set(by)];
+    entry.overrides.sort(compareUtf8);
+    entries.push(entry);
+  }
+  const lock = new Lockfile(entries);
+  lock.allowNative = sortedAllowed(allowed);
+  return lock;
+}
+
+/**
+ * The toolchain version the lockfile records, from the `locked` one: none for a package without a
+ * `velt` field (`pin`), since the launcher only follows the lock of a package that has one. Else the one
+ * it has, unless `velt update` runs or the pin no longer accepts it; then the running one. `--locked`
+ * never adds or moves it.
+ */
+export function lockedToolchain(
+  locked: string | null,
+  pin: string | null,
+  options: InstallOptions,
+): string | null {
+  if (options.locked || pin == null) {
+    return options.locked ? locked : null;
+  }
+  return locked != null && !options.update && pinAccepts(pin, locked) ? locked : options.toolchain;
+}
+
+/** With `--locked`, the locked toolchain must be the `running` one, in a package with a `pin`. */
+export function checkToolchain(
+  locked: string | null,
+  pin: string | null,
+  running: string,
+): void throws VpmError {
+  if (locked == null || pin == null || locked == running) {
+    return;
+  }
+  throw new VpmError(
+    pinAccepts(pin, locked)
+      ? `${LOCK_FILE} pins velt ${locked}, but this is velt ${running}, and --locked was passed: run the velt launcher, which runs ${locked} here (\`velt +${locked} …\`), or \`velt update\` to build with this one`
+      : `${LOCK_FILE} pins velt ${locked}, which the package's velt pin "${pin}" no longer accepts, and --locked was passed: run \`velt install\` (or \`velt update\`) without --locked to record velt ${running}`,
+  );
+}
+
+/** Whether `a` and `b` are one version from one source. */
+function samePackage(a: LockedPackage, b: LockedPackage): bool {
+  return a.version == b.version && a.source == b.source;
+}
+
+/** Every package of `now` that `old` has at the same version must have the locked contents. */
+function checkContents(old: Lockfile, now: Lockfile): void throws VpmError {
+  for (const pkg of now.packages) {
+    const locked = old.get(pkg.name);
+    if (locked == null || !samePackage(locked, pkg)) {
+      continue;
+    }
+    if (locked.checksum != pkg.checksum) {
+      const sum = pkg.checksum ?? "none";
+      const why =
+        pkg.source == REGISTRY_SOURCE
+          ? `the registry has ${sum} (the published package changed, or ${LOCK_FILE} was written against another registry: check $VELT_REGISTRY and \`registry\`)`
+          : `the fetched tree hashes to ${sum} (it changed in the cache: delete it there to fetch it again)`;
+      throw new VpmError(
+        `checksum mismatch for \`${pkg.name}\` ${pkg.version}: ${LOCK_FILE} has ${locked.checksum ?? "none"}, ${why}`,
+      );
+    }
+    for (const [target, sum] of locked.native) {
+      const published = pkg.native.get(target) ?? "none";
+      if (published != sum) {
+        throw new VpmError(
+          `checksum mismatch for the ${target} native library of \`${pkg.name}\` ${pkg.version}: ${LOCK_FILE} has ${sum}, the registry has ${published} (the published library changed)`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Checks the resolution's lockfile `now` against the `existing` one, and completes it with the toolchain
+ * (`pin` is the package's `velt`). Returns whether it must be written: never with `--locked`, where that
+ * is an error.
+ */
+export function settleLock(
+  existing: Lockfile | null,
+  now: Lockfile,
+  pin: string | null,
+  options: InstallOptions,
+): bool throws VpmError {
+  if (options.locked && existing != null) {
+    // A version that is still locked keeps exactly its locked libraries: targets its author added
+    // since are left out.
+    for (const pkg of now.packages) {
+      const locked = existing.get(pkg.name);
+      if (locked != null && samePackage(locked, pkg) && locked.checksum == pkg.checksum) {
+        pkg.native = new Map(locked.native);
+      }
+    }
+  }
+  now.velt = lockedToolchain(existing?.velt ?? null, pin, options);
+  if (options.locked) {
+    checkToolchain(now.velt, pin, options.toolchain);
+  }
+  // Before the refusal below: a locked version whose contents changed is what to report.
+  if (existing != null) {
+    checkContents(existing, now);
+  }
+  const changed = existing == null || existing.toJson() != now.toJson();
+  if (changed && options.locked) {
+    throw new VpmError(
+      `${LOCK_FILE} ${existing == null ? "does not exist" : "needs to be updated"}, but --locked was passed (run \`velt install\` without --locked)`,
+    );
+  }
+  return changed;
+}
+
+/** One note per package whose root entry replaced what other packages ask for. */
+export function overrideNotes(resolution: Resolution): string[] {
+  const notes: string[] = [];
+  for (const [name, replaced] of resolution.overrides) {
+    const asked = replaced.map((o: Override): string => `\`${o.by}\` asks for ${o.wanted}`);
+    notes.push(
+      `\`${name}\` comes from this package's own entry, which overrides what other packages ask for: ${asked.join("; ")}`,
+    );
+  }
+  return notes;
+}
+
+/**
+ * One note per package with native code (`native`) whose version, source or contents differ between the
+ * locks, so an update that changes native code says so. A new one is in `allowNative`'s diff.
+ */
+export function nativeChanges(old: Lockfile | null, now: Lockfile, native: string[]): string[] {
+  const shown = (p: LockedPackage): string =>
+    p.source == REGISTRY_SOURCE && p.checksum != null
+      ? `${p.version} (${p.checksum})`
+      : `${p.version} (${p.source})`;
+  const notes: string[] = [];
+  for (const name of native) {
+    const was = old?.get(name) ?? null;
+    const is = now.get(name);
+    if (was == null || is == null || (samePackage(was, is) && was.checksum == is.checksum)) {
+      continue;
+    }
+    notes.push(`native code of \`${name}\` changes: ${shown(was)} → ${shown(is)}`);
+  }
+  return notes;
+}

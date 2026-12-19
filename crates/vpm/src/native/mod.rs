@@ -2,7 +2,7 @@
 //! package whose C libraries are `sources` publishes them **prebuilt per target** as a *bundle*,
 //! so users only need `velt`.
 //!
-//! A bundle is a directory (exchanged as an [`crate::archive`]):
+//! A bundle is a directory:
 //!
 //! ```text
 //! native.json                       # NativeMeta: package, version, target, the libraries
@@ -10,15 +10,19 @@
 //! static/libvelt_c_<pkg>__<lib>.a   # Linux/macOS
 //! ```
 //!
-//! - [`bundle`]: the files, checksums, packing and verified unpacking.
+//! - [`bundle`]: the files and checksums.
 //! - [`c_build`]: `zig cc` from C sources into a bundle (package authors; a target nobody
 //!   published, when the user asks).
+//! - [`crate_build`]: cargo from a Rust crate into the same bundle: a crate's `extern "C"`
+//!   functions are a C library like any other.
 //!
-//! A Rust crate's library (the old native ABI, with its runtime function table and export
+//! A Rust crate's library of the old native ABI (its runtime function table and export
 //! signatures) is no longer supported (velt-lang/velt#2563): a bundle of one is refused.
 
 pub mod bundle;
 pub mod c_build;
+mod crate_build;
+pub mod crate_header;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -163,27 +167,6 @@ impl NativeLib {
     }
 }
 
-/// The message for a package whose libraries are C `sources` without a library for `target`:
-/// zig builds them, once the user asks.
-pub fn missing_c_target_message(
-    name: &str,
-    version: &str,
-    target: &str,
-    published: &BTreeMap<String, String>,
-) -> String {
-    let list = if published.is_empty() {
-        "none".to_string()
-    } else {
-        published.keys().cloned().collect::<Vec<_>>().join(", ")
-    };
-    format!(
-        "`{name} {version}` has no prebuilt native library for {target} (published: {list}).\n\
-         Set {}=1 to build its C sources here with the pinned zig, or ask the package author to \
-         publish this target.",
-        crate::install::FROM_SOURCE_VAR
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,13 +193,5 @@ mod tests {
         assert!(text.contains("\"exports\": {}"), "{text}");
         assert!(text.ends_with("}\n"), "{text}");
         assert_eq!(NativeMeta::parse(&text, "test").unwrap(), meta);
-    }
-
-    #[test]
-    fn missing_target_lists_published_ones() {
-        let published = BTreeMap::from([("x86_64-unknown-linux-gnu".into(), "sha256:1".into())]);
-        let m = missing_c_target_message("sqlite", "1.2.0", "aarch64-apple-darwin", &published);
-        assert!(m.starts_with("`sqlite 1.2.0` has no prebuilt native library for aarch64-apple-darwin (published: x86_64-unknown-linux-gnu)"), "{m}");
-        assert!(m.contains(crate::install::FROM_SOURCE_VAR));
     }
 }

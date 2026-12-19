@@ -106,7 +106,8 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   Helpers: `Function::loc(block, stmt)`, `term_loc(block)`, `first_loc()`.
 - `velt_vir::lower_with(&hir, &LowerOptions { source_map, std_root, .. })` fills them
   (`LowerOptions` also holds `cell_checks`, `debug_info`, `target`, `shapes`,
-  `no_cpu_extensions`, `counted_seed`, `jit`, `heap_hooks` and `cycle_sites` (additive); each
+  `no_cpu_extensions`, `counted_seed`, `jit`, `heap_hooks`, `heap_checks`, `cycle_sites` and
+  `debug_report` (additive); each
   defaults to off; the driver
   calls `lower_checked`, the same with errors for what lowering cannot represent yet, see
   hir_encodings.md "Undefined"); `velt_vir::lower` keeps its signature and output (no locations).
@@ -307,8 +308,9 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 | optimizer | `crates/velt_opt` |
 | codegen | `crates/velt_codegen_cl`, `crates/velt_codegen_llvm` |
 | runtime | `std/**`, `crates/velt_support` |
-| tooling | `crates/veltc` (except `tests/golden.rs`), `crates/velt_loader`, `crates/velt_link`, `crates/vpm`, `crates/velt_build_cache`, `crates/velt_toolchain`, `crates/velt_launcher`, `crates/velt_doc`, `crates/velt_tscompat`, `crates/velt_lint`, `crates/velt_registry`, `crates/velt_http`, `crates/velt_lsp`, `crates/velt_fmt`, `crates/xtask` |
-| packages | `packages/**` |
+| tooling | `crates/veltc` (except `tests/golden.rs`), `crates/velt_loader`, `crates/velt_link`, `crates/vpm`, `crates/velt_build_cache`, `crates/velt_toolchain`, `crates/velt_doc`, `crates/velt_tscompat`, `crates/velt_lint`, `crates/velt_lsp`, `crates/velt_fmt`, `crates/xtask` |
+| the CLI and package manager | `packages/velt-cli`, `packages/vpm`, `packages/velt-launcher`, `packages/registry-server`, `packages/registry-core` |
+| packages | the rest of `packages/**` |
 | the archive programs link | `crates/velt_support` |
 
 ## SIMD (additive VIR and HIR extension)

@@ -487,6 +487,10 @@ pub enum Intrinsic {
     SlotStore,
     /// std only: `slotTake<T>(at: usize) -> T`: the value at `at`, moved out. Additive.
     SlotTake,
+    /// std only: `slotForget<T>(value: T)`: `value` given up without dropping it (no code), for a
+    /// value `SlotTake` copied out of memory that still owns it, so a read leaves the memory
+    /// unwritten (std/math/bigint_store.velt). Additive.
+    SlotForget,
     /// std only: `promiseAt<T>(f: usize) -> Promise<T>`: the heap future at `f`, owned. Additive.
     PromiseAt,
     /// std only: `rawAlloc(n: usize) -> usize`: `n` bytes (aligned to 8) from the allocator
@@ -764,6 +768,9 @@ pub enum Intrinsic {
     /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the
     /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
     /// whose objects carry no order of their own answers its declaration order. Additive (#1593).
+    /// `(x: borrow T, k: u64) -> u64` (`__keyOrder(x, k)`), also for a class whose objects
+    /// order their declared fields: the field index of the `k`-th key, the absent declared fields
+    /// after the present keys, and the field count past the end. Additive (#4866).
     KeyOrderWord,
     KeyOrderSet, // `(x: borrow T, w: u64)`: generated code's `__setKeyOrder` (hir_encodings.md).
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1

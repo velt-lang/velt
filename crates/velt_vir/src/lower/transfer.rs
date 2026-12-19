@@ -97,6 +97,96 @@ impl Cx<'_> {
             .any(|p| self.holds_counted_in(p, promises, seen))
     }
 
+    /// Can a value of `t` hold a reference cycle, or reach one, through its data: does its type reach
+    /// itself through fields, elements, map entries and the fields of every subclass of a class it
+    /// reaches? An explicit `clone()` of such a value copies it as a transfer does
+    /// (`clone_keeping_identity`), so a cycle is copied as a cycle instead of recursing forever
+    /// (#508). An interface value is followed into each type that implements it, and `any`,
+    /// `unknown` and `object` may hold anything. Function values are not followed: a value that
+    /// may hold one pays nothing for it (a scope per `clone()` cost a small object holding a
+    /// function 29%), and a cycle only through a closure's captures is not kept (#5090).
+    pub(super) fn may_cycle(&mut self, t: TyId) -> bool {
+        self.may_cycle_in(t, &mut Vec::new(), &mut FxHashSet::default())
+    }
+
+    /// `path`: the types from the root to `t`, `done`: types known to reach no cycle.
+    fn may_cycle_in(&mut self, t: TyId, path: &mut Vec<TyId>, done: &mut FxHashSet<TyId>) -> bool {
+        if path.contains(&t) {
+            return true;
+        }
+        if done.contains(&t) {
+            return false;
+        }
+        let parts = match self.kind(t) {
+            TyKind::Dyn(d, _) if self.hir.function == Some(d) => vec![],
+            TyKind::Closure(_) | TyKind::FnPtr { .. } => vec![],
+            // `any`, `unknown` and `object` may hold any value.
+            _ if self.is_dynamic(t) => return true,
+            TyKind::Dyn(d, _) => {
+                let Some(imps) = self.implementor_tys(d) else {
+                    // A generic impl: what its implementor holds depends on its arguments.
+                    return true;
+                };
+                imps
+            }
+            TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => {
+                let Some(subs) = self.subclass_tys(d) else {
+                    // A generic subclass: what it holds depends on its arguments.
+                    return true;
+                };
+                let mut parts = self.adt_field_tys(t);
+                parts.extend(subs);
+                parts
+            }
+            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
+            TyKind::Array(e) | TyKind::Shared(e) => vec![e],
+            TyKind::Map(k, v) => vec![k, v],
+            TyKind::Promise(r, e) => vec![r, e],
+            _ => self.part_types(t),
+        };
+        path.push(t);
+        let found = parts.into_iter().any(|p| self.may_cycle_in(p, path, done));
+        path.pop();
+        if !found {
+            done.insert(t);
+        }
+        found
+    }
+
+    /// The types that implement interface `d`, or `None` when an impl is generic.
+    fn implementor_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+        let impls = self.impls_of(d);
+        let mut tys = vec![];
+        for &i in impls.iter() {
+            let imp = &self.hir.impls[i as usize];
+            if imp.generics != 0 {
+                return None;
+            }
+            tys.push(imp.ty);
+        }
+        Some(tys)
+    }
+
+    /// The types of the classes that extend class `d` directly, or `None` when one is generic.
+    fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+        let mut subs = vec![];
+        for (i, def) in self.hir.defs.iter().enumerate() {
+            let hir::Def::Adt(a) = def else { continue };
+            if !matches!(a.base.map(|b| self.raw_kind(b)), Some(TyKind::Adt(b, _)) if *b == d) {
+                continue;
+            }
+            if a.generics != 0 {
+                return None;
+            }
+            subs.push(DefId(i as u32));
+        }
+        Some(
+            subs.into_iter()
+                .map(|s| self.intern(TyKind::Adt(s, vec![])))
+                .collect(),
+        )
+    }
+
     /// Can a value of `t` reach a function or interface value (the many-threads check,
     /// glue/many.rs)? A `shared<T>` was checked when it was made; a promise's result is not
     /// reachable from it.
@@ -112,11 +202,96 @@ impl Cx<'_> {
             TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => return true,
             TyKind::Shared(_) | TyKind::Promise(..) => return false,
             TyKind::Array(e) => vec![e],
-            TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => return true,
-            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
+            TyKind::Adt(..) if self.is_class(t) => match self.class_family_fields(t) {
+                Some(parts) => parts,
+                None => return true,
+            },
             _ => self.part_types(t),
         };
         parts.into_iter().any(|p| self.reaches_fn_in(p, seen))
+    }
+
+    /// Can the many-threads walk of an object of `t` (a class or a boxed type) lead back to an
+    /// object of `t`: a part that reaches a function value (a closure may capture the object), a
+    /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?
+    pub(super) fn walk_reenters(&mut self, t: TyId) -> bool {
+        if let TyKind::Adt(d, _) = self.kind(t) {
+            if self.is_class(t) && self.has_subclasses(d) {
+                return true;
+            }
+        }
+        let parts = match self.is_class(t) {
+            true => self.adt_field_tys(t),
+            false => self.part_types(t),
+        };
+        let mut seen = FxHashSet::default();
+        (parts.into_iter()).any(|p| self.reaches_fn(p) || self.holds_type(p, t, &mut seen))
+    }
+
+    /// The field the many-threads walk of a `t` object follows in a loop (glue/many.rs
+    /// `many_check_chain`): a class with no subclass, whose last field of its own type (`T` or
+    /// `T | null`, held as a pointer) is the chain's next node. `None`: walked by calls.
+    pub(super) fn walk_tail(&mut self, t: TyId) -> Option<u32> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return None;
+        };
+        if !self.is_class(t) || self.has_header(d) || self.is_generator_obj(t) {
+            return None;
+        }
+        let tys = self.adt_field_tys(t);
+        let own = |cx: &mut Self, f: TyId| {
+            (f == t || matches!(cx.kind(f), TyKind::Option(e, _) if e == t))
+                && cx.ty(f) == crate::vir::Ty::Ptr
+        };
+        (0..tys.len())
+            .rev()
+            .find(|&i| own(self, tys[i]) && self.weak_field(t, i as u32).is_none())
+            .map(|i| i as u32)
+    }
+
+    /// Does a value of `p` hold a value of type `t` (through arrays, options, maps, structs and
+    /// classes' fields)?
+    fn holds_type(&mut self, p: TyId, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        if p == t {
+            return true;
+        }
+        if !seen.insert(p) {
+            return false;
+        }
+        let parts = match self.kind(p) {
+            TyKind::Shared(_) | TyKind::Promise(..) => return false,
+            TyKind::Array(e) => vec![e],
+            TyKind::Map(k, v) => vec![k, v],
+            TyKind::Adt(..) if self.is_class(p) => self.adt_field_tys(p),
+            _ => self.part_types(p),
+        };
+        parts.into_iter().any(|q| self.holds_type(q, t, seen))
+    }
+
+    /// What a reference of class type `t` may hold, as the parts the walks' questions follow: its
+    /// own fields, and each class of the program that extends it, as a type, so that what is asked
+    /// of a class itself is asked of each subclass too (its own `clone()`, a resource without one)
+    /// and its fields are followed in turn (#4154: a walk that took any class with a subclass for
+    /// one reaching a function followed a cycle back through it). `None` when a subclass is
+    /// generic: its fields depend on type arguments `t` doesn't give.
+    fn class_family_fields(&mut self, t: TyId) -> Option<Vec<TyId>> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return Some(self.part_types(t));
+        };
+        let mut parts = self.adt_field_tys(t);
+        for s in self.subclasses(d) {
+            let hir::Def::Adt(a) = self.hir.def(s) else {
+                continue;
+            };
+            if a.absent {
+                continue;
+            }
+            if a.generics != 0 {
+                return None;
+            }
+            parts.push(self.intern(TyKind::Adt(s, vec![])));
+        }
+        Some(parts)
     }
 
     /// Can a value of `t` reach what the many-threads check looks at (glue/many.rs): a function or
@@ -142,8 +317,10 @@ impl Cx<'_> {
             {
                 return true
             }
-            TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => return true,
-            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
+            TyKind::Adt(..) if self.is_class(t) => match self.class_family_fields(t) {
+                Some(parts) => parts,
+                None => return true,
+            },
             _ => self.part_types(t),
         };
         parts.into_iter().any(|p| self.reaches_held_in(p, seen))
@@ -302,6 +479,30 @@ impl Cx<'_> {
         m
     }
 
+    /// Does a base class of the class `t` declare a `clone()` (which `t` doesn't honour)?
+    pub(super) fn inherits_clone(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(mut d, _) = self.kind(t) else {
+            return false;
+        };
+        if self.own_clones.is_none() {
+            self.own_clones = Some(self.find_own_clones());
+        }
+        while let Some(b) = self.adt_def(d).base {
+            let TyKind::Adt(bd, _) = self.raw_kind(b).clone() else {
+                return false;
+            };
+            if self
+                .own_clones
+                .as_ref()
+                .is_some_and(|m| m.contains_key(&bd))
+            {
+                return true;
+            }
+            d = bd;
+        }
+        false
+    }
+
     fn find_own_clones(&self) -> FxHashMap<DefId, DefId> {
         let mut out = FxHashMap::default();
         for (i, def) in self.hir.defs.iter().enumerate() {
@@ -423,6 +624,11 @@ impl FnLower<'_, '_> {
         let pname = self.cx.type_name(part);
         match (part == ty, promise) {
             (_, true) => "it holds a promise, which cannot be copied".to_string(),
+            // A `clone()` a base class declares is not one: it would return the base's type.
+            (true, false) if self.cx.inherits_clone(ty) => {
+                "it owns a resource ([Symbol.dispose]) without a clone() method of its own"
+                    .to_string()
+            }
             (true, false) => {
                 "it owns a resource ([Symbol.dispose]) without a clone() method".to_string()
             }

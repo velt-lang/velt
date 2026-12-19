@@ -689,6 +689,7 @@ impl Ctx<'_> {
                     default_throws: vec![],
                     private_to: None,
                     weak: false,
+                    declared_only: false,
                 }
             })
             .collect();
@@ -698,16 +699,17 @@ impl Ctx<'_> {
 }
 
 /// `hir::Program::anon_shapes`: every concrete anonymous def lowering sees, by its (erased)
-/// fields. Defs replaced by a twin before lowering (`crate::readonly`, also the defs of shapes
-/// with error-set variables, `throws::vars`) are left out: lowering
-/// never sees them, and a shape must not resolve to one of them.
+/// fields. Defs replaced by a twin before lowering (`crate::readonly`, also `Ctx::array_twins`'
+/// and the defs of shapes with error-set variables, `throws::vars`) are left out: lowering
+/// never sees them, and a shape must not resolve to one of them (#5040).
 pub(crate) fn concrete_shapes(cx: &Ctx) -> FxHashMap<Vec<(String, TyId, bool, bool)>, DefId> {
     let mut out = FxHashMap::default();
     for (i, d) in cx.defs.iter().enumerate() {
         let id = DefId(i as u32);
         if let Some(crate::hir::Def::Adt(a)) = d {
-            let replaced =
-                cx.readonly_twins.contains_key(&id) || cx.fn_sites.solved_anons.contains(&id);
+            let replaced = cx.readonly_twins.contains_key(&id)
+                || cx.array_twins.contains_key(&id)
+                || cx.fn_sites.solved_anons.contains(&id);
             if a.kind == AdtKind::Anon && a.generics == 0 && !replaced {
                 let key = a
                     .fields
@@ -773,10 +775,11 @@ pub(crate) fn shape_field(f: &FieldInfo) -> ShapeField {
 /// object type or struct, so that an absent key and one holding `undefined` stay apart, as in
 /// JavaScript (`"a" in o`, printing, spread; issue #930). That includes `a?: any` (and
 /// `unknown`), whose absent value is the dynamic `undefined` with the flag clear (#1319). A
-/// class's optional field is an own property holding `undefined` until set.
+/// class's optional field is an own property holding `undefined` until set; one it only declares
+/// (`FieldInfo::declared_only`) has the flag: absent until assigned, `undefined` or not.
 pub(crate) fn has_presence(ty: &crate::types::Types, kind: AdtKind, f: &FieldInfo) -> bool {
     f.optional
-        && kind != AdtKind::Class
+        && (kind != AdtKind::Class || f.declared_only)
         && (ty.nothing_of(f.ty).is_some() || matches!(ty.kind(f.ty), crate::hir::TyKind::Dyn(..)))
 }
 
@@ -784,7 +787,7 @@ pub(crate) fn has_presence(ty: &crate::types::Types, kind: AdtKind, f: &FieldInf
 /// `undefined` in it stands for "absent", so it cannot hold a present `undefined`
 /// (`crate::absent_fields`).
 pub(crate) fn absent_is_null(ty: &crate::types::Types, kind: AdtKind, f: &FieldInfo) -> bool {
-    f.optional && kind != AdtKind::Class && !has_presence(ty, kind, f)
+    f.optional && (kind != AdtKind::Class || f.declared_only) && !has_presence(ty, kind, f)
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.

@@ -238,6 +238,12 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         return;
     }
     if cx.units_stage == Stage::Both {
+        // Where std ends, with what the live walk reads of a unit (`body::lazy_std::walk_base`):
+        // the analyses that ask which std code the program has take what lazy std would have
+        // loaded for it, as the app's stage of `VELT_UNITS=2` does, not all of std (#5128).
+        cx.both_std_end = cx.defs.len() as u32;
+        cx.unit_sums.places = cx.info.iter().map(place).collect();
+        cx.unit_sums.slots = slots(cx);
         cx.freeze_defs();
         #[cfg(test)]
         codec::hook::std_unit(cx);

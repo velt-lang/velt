@@ -160,6 +160,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     }
     // After the cycles: it carries calls and conversions through instantiations.
     timings::pass("any_iface_sites::check", || any_iface_sites::check(cx));
+    timings::pass("added_define_fns::check", || added_define_fns::check(cx));
     // Before the passes that read instantiated types: deferred types reduced per instance.
     timings::pass("type_level::instances::reach", || {
         type_level::instances::reach(cx)
@@ -184,8 +185,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     timings::pass("fn_hiding::check", || crate::fn_hiding::check(cx));
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
     cx.module_slots = module_state::order(cx);
+    // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {
-        module_state::check_locked_access(cx)
+        crate::body::lazy_std::program_walk(cx, module_state::check_locked_access)
     });
 }
 
@@ -254,5 +256,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("ownership::check_many_threads", || {
         ownership::check_many_threads(cx)
     });
-    timings::pass("weak_threads::check", || weak_threads::check(cx, weak));
+    timings::pass("weak_threads::check", || {
+        crate::body::lazy_std::program_walk(cx, |cx| weak_threads::check(cx, weak))
+    });
 }

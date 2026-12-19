@@ -1,0 +1,216 @@
+// The C libraries of an install: published bundles, pinned for every target and verified, and sources
+// that build here.
+
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "velt/fs";
+import { ArchiveEntry, contentChecksum, Version } from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { join } from "velt/path";
+import { removeEnv, setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+import { FetchedTree, Installed, InstallOptions } from "../../src/install/installed";
+import { fromHost } from "../../src/files/paths";
+import { placeFiles } from "../../src/files/place";
+import { libraryFiles, NativeMeta, pathsOf } from "../../src/native/native_meta";
+import { addNative } from "../../src/registry/publish";
+import { bundle, LINUX, MAC, placed, WINDOWS } from "../native/_bundles";
+import { makePackage } from "../registry/_packages";
+import { packageOf, PLAIN, World } from "./_world";
+
+const FIELDS: string = `native: { targets: ["${LINUX}", "${MAC}"], c: { db: { sources: ["native/db.c"], unchecked: true } } }`;
+const FOR_LINUX: InstallOptions = { ...PLAIN, target: LINUX };
+const FOR_WINDOWS: InstallOptions = { ...PLAIN, target: WINDOWS };
+const VAR: string = "VELT_NATIVE_FROM_SOURCE";
+
+/** A registry with `db` 1.0.0 for Linux and macOS, and an app that uses it. */
+async function world(): Promise<World, Error> {
+  removeEnv(VAR);
+  const w = new World();
+  const bundles = new Map([
+    [LINUX, placed(bundle(LINUX, "linux v1"))],
+    [MAC, placed(bundle(MAC, "mac v1"))],
+  ]);
+  await w.publish("db", "1.0.0", FIELDS, "export {};\n", bundles);
+  w.depends(`db: "1.0"`, `allowNative: ["db"]`);
+  return w;
+}
+
+/** The directory of `db`'s bundle in `installed`, or "". */
+function prebuilt(installed: Installed): string {
+  return packageOf(installed, "db").prebuilt ?? "";
+}
+
+/** What the shared library in the bundle `dir` for `target` holds. */
+function shared(dir: string, target: string): string {
+  return readFileSync(join(dir, libraryFiles("db", "db", target).shared));
+}
+
+describe("a published library", () => {
+  it("is fetched for the target, and locked for every target", async () => {
+    const w = await world();
+    const installed = await w.install(FOR_LINUX);
+    const dir = prebuilt(installed);
+    expect(shared(dir, LINUX)).toBe("linux v1");
+    expect(packageOf(installed, "db").fromSource).toBe(null);
+    expect([...(w.lock.get("db")?.native ?? new Map<string, string>()).keys()]).toEqual([
+      MAC,
+      LINUX,
+    ]);
+    const tree = installed.trees.find((t: FetchedTree): bool => t.kind == "native");
+    expect(tree?.dir).toBe(dir);
+    expect(tree?.checksum).toBe(w.lock.get("db")?.native.get(LINUX) ?? "none");
+    // Without a target there is none.
+    expect(prebuilt(await w.install())).toBe("");
+  });
+
+  it(
+    "that was altered in the cache is replaced, and one altered in the registry refused",
+    async () => {
+      const w = await world();
+      const dir = prebuilt(await w.install(FOR_LINUX));
+      const file = libraryFiles("db", "db", LINUX).shared;
+      writeFileSync(join(dir, file), "evil");
+      expect(shared(prebuilt(await w.install(FOR_LINUX)), LINUX)).toBe("linux v1");
+      rmSync(dir, { recursive: true });
+      const published = w.loc.registryNative("db", Version.parse("1.0.0"), LINUX);
+      writeFileSync(join(published, file), "evil");
+      expect(await w.error(FOR_LINUX)).toContain(
+        `checksum mismatch for the ${LINUX} native library`,
+      );
+      expect(existsSync(dir)).toBe(false);
+    },
+  );
+
+  it("missing for a Rust crate says that building it runs the crate's build scripts", async () => {
+    removeEnv(VAR);
+    const w = new World();
+    const fields = `native: { targets: ["${LINUX}"], c: { db: { crate: "native/db", unchecked: true } } }`;
+    await w.publish(
+      "db",
+      "1.0.0",
+      fields,
+      "export {};\n",
+      new Map([[LINUX, placed(bundle(LINUX, "linux v1"))]]),
+    );
+    w.depends(`db: "1.0"`, `allowNative: ["db"]`);
+    expect(await w.error(FOR_WINDOWS)).toBe(
+      `\`db 1.0.0\` has no prebuilt native library for ${WINDOWS} (published: ${LINUX}).\nSet ${VAR}=1 to build its Rust crate here with cargo (running the crate's build scripts), or ask the package author to publish this target.`,
+    );
+  });
+
+  it("that the author adds later is picked up, but not with --locked", async () => {
+    const w = await world();
+    await w.install(FOR_LINUX);
+    expect(await w.error(FOR_WINDOWS)).toBe(
+      `\`db 1.0.0\` has no prebuilt native library for ${WINDOWS} (published: ${MAC}, ${LINUX}).\nSet ${VAR}=1 to build its C sources here with the pinned zig, or ask the package author to publish this target.`,
+    );
+    const db = join(w.root, "published/db-1.0.0");
+    await addNative(db, w.loc, new Map([[WINDOWS, placed(bundle(WINDOWS, "windows v1"))]]));
+    // The index is asked again once the version isn't in the cache.
+    rmSync(join(w.loc.cache, "db-1.0.0"), { recursive: true });
+    expect(await w.error({ ...FOR_WINDOWS, locked: true })).toContain("no prebuilt native library");
+    const installed = await w.install(FOR_WINDOWS);
+    expect(installed.lockChanged).toBe(true);
+    expect(shared(prebuilt(installed), WINDOWS)).toBe("windows v1");
+  });
+
+  it("that changed under its locked checksum is refused", async () => {
+    const w = await world();
+    await w.install(FOR_LINUX);
+    const was = w.lock.get("db")?.native.get(LINUX) ?? "none";
+    const index = join(w.loc.registry, "db/index.json");
+    const now = `sha256:${"0".repeat(64)}`;
+    writeFileSync(index, readFileSync(index).replace(was, now));
+    rmSync(join(w.loc.cache, "db-1.0.0"), { recursive: true });
+    for (const locked of [false, true]) {
+      // A locked version keeps its locked libraries with --locked: then the fetch is what finds it.
+      expect(await w.error({ ...FOR_LINUX, locked })).toBe(
+        locked
+          ? ""
+          : `checksum mismatch for the ${LINUX} native library of \`db\` 1.0.0: velt.lock.json has ${was}, the registry has ${now} (the published library changed)`,
+      );
+    }
+  });
+
+  it("that its registry's checksum fits is still refused for another package's files", async () => {
+    // What a registry that doesn't check its uploads, or a hostile one, can serve.
+    const served = async (entries: ArchiveEntry[]): Promise<string, Error> => {
+      const w = await world();
+      const index = join(w.loc.registry, "db/index.json");
+      const was = contentChecksum(bundle(LINUX, "linux v1"));
+      const text = readFileSync(index);
+      expect(text.includes(was)).toBe(true);
+      writeFileSync(index, text.replace(was, contentChecksum(entries)));
+      const dir = w.loc.registryNative("db", Version.parse("1.0.0"), LINUX);
+      rmSync(dir, { recursive: true });
+      placeFiles(entries, dir);
+      return await w.error(FOR_LINUX);
+    };
+    expect(await served(bundle(LINUX, "linux v2"))).toBe("");
+    expect(await served(bundle(LINUX, "linux v1", "other"))).toContain("`other");
+    const meta = new NativeMeta("db", "1.0.0", LINUX);
+    const files = libraryFiles("db", "unknown", LINUX);
+    meta.libraries.set("unknown", files);
+    const entries: ArchiveEntry[] = [{ path: "native.json", bytes: utf8Encode(meta.toJson()) }];
+    for (const path of pathsOf(files)) {
+      entries.push({ path, bytes: utf8Encode("x") });
+    }
+    expect(await served(entries)).toContain("`db");
+  });
+
+  it("of a Rust crate is refused", async () => {
+    const w = await world();
+    const index = join(w.loc.registry, "db/index.json");
+    const text = readFileSync(index);
+    expect(text.includes(`"native_abi": 0`)).toBe(true);
+    writeFileSync(index, text.replace(`"native_abi": 0`, `"native_abi": 3`));
+    expect(await w.error(FOR_LINUX)).toContain(
+      "`db 1.0.0` has a Rust crate's native library (native ABI 3), which velt no longer supports",
+    );
+  });
+});
+
+describe("C sources", () => {
+  const from = async (w: World, target: string | null): Promise<string, Error> =>
+    packageOf(await w.install({ ...PLAIN, target }), "db").fromSource ?? "";
+
+  it("of this machine's packages build below them, for targets with a C compiler", async () => {
+    removeEnv(VAR);
+    const w = new World();
+    const db = makePackage("db", "0.1.0", FIELDS, join(w.root, "db"));
+    w.depends(`db: { path: "../db" }`, `allowNative: ["db"], ${FIELDS}`);
+    const installed = await w.install(FOR_LINUX);
+    expect(packageOf(installed, "db").fromSource).toBe(
+      join(fromHost(realpathSync(db)), `target/velt-native/${LINUX}`),
+    );
+    expect(packageOf(installed, "app").fromSource).toBe(join(w.app, `target/velt-native/${LINUX}`));
+    expect(await from(w, "aarch64-pc-windows-gnullvm")).toContain("aarch64-pc-windows-gnullvm");
+    expect(await from(w, "wasm32-unknown-unknown")).toBe("");
+    expect(await from(w, null)).toBe("");
+  });
+
+  it("of a registry package build only when the user allows it", async () => {
+    const w = await world();
+    setEnv(VAR, "1");
+    expect(await from(w, WINDOWS)).toBe(
+      join(w.loc.cachedNativeRoot("db", Version.parse("1.0.0")), `${WINDOWS}-source`),
+    );
+    // A published library is still the one used.
+    expect(await from(w, LINUX)).toBe("");
+    removeEnv(VAR);
+    expect(await w.error(FOR_WINDOWS)).toContain("has no prebuilt native library");
+  });
+
+  it("of packages whose names differ in `-` and `_` would share symbols", async () => {
+    removeEnv(VAR);
+    const w = new World();
+    makePackage("my-db", "0.1.0", FIELDS, join(w.root, "a"));
+    makePackage("my_db", "0.1.0", FIELDS, join(w.root, "b"));
+    w.depends(
+      `"my-db": { path: "../a" }, my_db: { path: "../b" }`,
+      `allowNative: ["my-db", "my_db"]`,
+    );
+    expect(await w.error(FOR_LINUX)).toContain(
+      "packages `my-db` and `my_db` both have native code, and their names differ only in `-` and `_`",
+    );
+  });
+});

@@ -518,6 +518,11 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     if crate::error_message::on(cx) {
         cx.lazy.live.present |= Construct::ErrorMessage.bit();
     }
+    // A property added to an object through `object` or `any` (`body::expr::added_props`): the
+    // `any` slots of object types read std's table of them.
+    if cx.added_props {
+        cx.lazy.live.present |= Construct::AddedProps.bit();
+    }
     if w.async_host {
         let settled = hook_class(cx, hook_index::host_settled);
         live_classes(cx, settled);
@@ -753,7 +758,8 @@ mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
 pub(crate) use units_walk::{
-    forget_walk, prepare_walk, units_live_set, walk_throws, walks, UnitsWalked,
+    forget_walk, prepare_walk, program_walk, std_then_program, units_live_set, walk_base,
+    walk_throws, walks, UnitsWalked,
 };
 use walk::{walk_def, walk_expr};
 

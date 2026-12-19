@@ -1,0 +1,78 @@
+// Building the programs that end-to-end tests start (packages/velt-cli, packages/velt-launcher): each
+// once, shared by the test files.
+
+import { existsSync, mkdirSync, statSync } from "velt/fs";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { FileLock } from "../../src/files/file_lock";
+import { fromHost } from "../../src/files/paths";
+import { EXE_SUFFIX } from "../../src/toolchain/host";
+
+/** Names the compiler tests use (crates/veltc/tests/packages.rs sets it). */
+const COMPILER_VAR = "VELT_TEST_COMPILER";
+
+/** This checkout. */
+export const REPO: string = decodeURIComponent(
+  new URL("../../../../", import.meta.url).pathname
+    .replace(/^\/([A-Za-z]:)/, "$1")
+    .replace(/\/$/, ""),
+);
+
+/** The compiler: `$VELT_TEST_COMPILER`, or the newer of those cargo built in this checkout. */
+export function testCompiler(): string {
+  const named = process.env[COMPILER_VAR] ?? "";
+  if (named != "") {
+    // cargo's path has `\` on Windows; the tests take its directory.
+    return fromHost(named);
+  }
+  let newest = "";
+  let time: f64 = -1;
+  for (const profile of ["release", "debug"]) {
+    const exe = join(REPO, `target/${profile}/velt${EXE_SUFFIX}`);
+    if (existsSync(exe) && statSync(exe).mtimeMs > time) {
+      newest = exe;
+      time = statSync(exe).mtimeMs;
+    }
+  }
+  if (newest == "") {
+    throw new Error(`no compiler in ${REPO}/target: build it, or set ${COMPILER_VAR}`);
+  }
+  return newest;
+}
+
+const built: Map<string, string> = new Map<string, string>();
+
+/**
+ * The program of the file `source` in packages/`pkg`, as `name`, built when it isn't up to date; its
+ * path.
+ */
+export async function buildProgram(pkg: string, source: string, name: string): Promise<string> {
+  const known = built.get(name);
+  if (known != null) {
+    return known;
+  }
+  const home = join(REPO, `packages/${pkg}`);
+  const dir = join(home, `target/tests/${name}`);
+  const exe = join(dir, `${name}${EXE_SUFFIX}`);
+  mkdirSync(dir, { recursive: true });
+  // Test files run at the same time: one builds, the others find it up to date.
+  const lock = await FileLock.take(join(dir, ".lock"));
+  try {
+    const args = ["build", join(home, source), "-o", exe];
+    // The compiler alone: these packages need nothing but directories. Without the mark `velt test`
+    // gives each file's process, which a build's stamp would count: the build is then the same in
+    // every file, and up to date after the first.
+    const env = new Map([
+      ["VELT_CLI", ""],
+      ["VELT_TEST_MARK", ""],
+    ]);
+    const done = execSync(testCompiler(), args, { cwd: home, env });
+    if (!done.ok) {
+      throw new Error(`building ${source} failed:\n${done.stdout}${done.stderr}`);
+    }
+  } finally {
+    lock.release();
+  }
+  built.set(name, exe);
+  return exe;
+}

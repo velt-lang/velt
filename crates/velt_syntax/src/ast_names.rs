@@ -34,6 +34,18 @@ pub const NATIVE_CALL_FN: &str = "__nativeCall";
 /// The std module that exports `nativeCall`.
 pub const NATIVE_CALL_MODULE: &str = velt_common::std_specifier!(ffi_native_call);
 
+/// The local name of the function a call of an async C function with a `Completion<R>` goes
+/// through (#2187 step 6): the parser imports `nativeComplete` from [`NATIVE_COMPLETE_MODULE`]
+/// under it into a module that declares one, and sema writes the function as a call of it.
+pub const NATIVE_COMPLETE_FN: &str = "__nativeComplete";
+
+/// The local name of the type such a function returns (`CompletionPromise<R>`, a promise that
+/// rejects with an `IoError`), imported with [`NATIVE_COMPLETE_FN`].
+pub const COMPLETION_PROMISE: &str = "__CompletionPromise";
+
+/// The std module that exports `nativeComplete` and `CompletionPromise`.
+pub const NATIVE_COMPLETE_MODULE: &str = velt_common::std_specifier!(ffi_native_complete);
+
 /// How an async C function holds an argument for the call (#2187 step 6): what C keeps is moved
 /// into the call. A parameter whose type is written `ty` (`Lease<T>`, `ffi.Lease<T>`) is bound
 /// first to `hold(p)`, the function `name` of `module` imported as `local`, and the closure that

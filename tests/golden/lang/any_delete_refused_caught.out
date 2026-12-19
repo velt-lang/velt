@@ -1,0 +1,10 @@
+arr true Cannot delete property 'length' of [object Array]
+2
+arrfar deleted true
+str true Cannot delete property 'length' of [object String]
+strchar true Cannot delete property '1' of [object String]
+strfar deleted true
+obj true Cannot delete property 'k' of #<Object>
+inst true Cannot delete property 'k' of #<P>
+num deleted true
+member Cannot delete property 'length' of [object Array]

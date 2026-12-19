@@ -1,0 +1,201 @@
+// vpm: a bundle, the C libraries of one package version built for one target, as a directory:
+//
+//   native.json                       what is in it (native_meta.velt)
+//   shared/libvelt_c_<pkg>__<lib>.so  .dylib on macOS; velt_c_<pkg>__<lib>.dll and .dll.lib on Windows
+//   static/libvelt_c_<pkg>__<lib>.a   Linux and macOS
+//
+// A registry exchanges it as an archive. The checksum, which the index and the lockfile have, covers
+// every file, and it is checked before any of them is written: a library that isn't verified is never
+// where the compiler would load or link it.
+
+import {
+  ArchiveEntry,
+  compareUtf8,
+  hasSources,
+  isBuilt,
+  Manifest,
+  readArchive,
+} from "registry-core";
+import { utf8DecodeLossy } from "velt/encoding";
+import { readDirSync } from "velt/fs";
+import { join } from "velt/path";
+import { checksumOf, readFiles } from "../cache/contents";
+import { isFile } from "../files/kind";
+import { VpmError } from "../vpm_error";
+import {
+  LEGACY_META_FILE,
+  LibraryFiles,
+  libraryFiles,
+  META_FILE,
+  NATIVE_ABI,
+  NativeMeta,
+  pathsOf,
+  sameFiles,
+} from "./native_meta";
+
+const DIRECTORIES: string[] = ["shared", "static"];
+
+/** What a bundle is for: the package, its version and the target. */
+export type BundleId = { name: string; version: string; target: string };
+
+// Whether an archive may hold `path`: the metadata, or a file right in one of the directories.
+function isAllowed(path: string): bool {
+  const parts = path.split("/");
+  return path == META_FILE ||
+    (parts.length == 2 && DIRECTORIES.includes(parts[0]) && parts[1] != "");
+}
+
+/** The files of the bundle at `dir`, sorted. */
+export function bundleFiles(dir: string): string[] throws VpmError {
+  if (!isFile(join(dir, META_FILE))) {
+    const old = join(dir, LEGACY_META_FILE);
+    if (isFile(old)) {
+      throw new VpmError(
+        `\`${old}\` is no longer read (the file is now \`${META_FILE}\`): rebuild the bundle with \`velt native build\``,
+      );
+    }
+    throw new VpmError(`\`${dir}\` is not a native bundle (no ${META_FILE})`);
+  }
+  const files = [META_FILE];
+  for (const sub of DIRECTORIES) {
+    let names: string[] = [];
+    try {
+      names = readDirSync(join(dir, sub));
+    } catch (e) {
+      continue;
+    }
+    for (const name of names) {
+      if (isFile(join(join(dir, sub), name))) {
+        files.push(`${sub}/${name}`);
+      }
+    }
+  }
+  files.sort(compareUtf8);
+  return files;
+}
+
+/** The files of the bundle at `dir`, read. */
+export function readBundle(dir: string): ArchiveEntry[] throws VpmError {
+  return readFiles(dir, bundleFiles(dir));
+}
+
+/** The metadata in `entries`; `what` names the bundle in errors. */
+export function metaOf(entries: ArchiveEntry[], what: string): NativeMeta throws VpmError {
+  for (const entry of entries) {
+    if (entry.path == META_FILE) {
+      return NativeMeta.parse(utf8DecodeLossy(entry.bytes), what);
+    }
+  }
+  throw new VpmError(`${what} has no ${META_FILE}`);
+}
+
+/**
+ * The files of the bundle `archive`, once they hash to `expected` and are `id`'s. `from` is where the
+ * archive came from.
+ */
+export function openBundleArchive(
+  archive: u8[],
+  expected: string,
+  id: BundleId,
+  from: string,
+): ArchiveEntry[] throws VpmError {
+  const what = `the ${id.target} native library of \`${id.name}\` ${id.version} from ${from}`;
+  let entries: ArchiveEntry[];
+  try {
+    entries = readArchive(
+      archive,
+      (path: string): bool => isAllowed(path) || path == LEGACY_META_FILE,
+    );
+  } catch (e) {
+    throw new VpmError(e.message);
+  }
+  if (entries.some((e: ArchiveEntry): bool => e.path == LEGACY_META_FILE)) {
+    throw new VpmError(
+      `${what} was built by an older velt (it has a \`${LEGACY_META_FILE}\`; the metadata is now \`${META_FILE}\`): its author must publish it again`,
+    );
+  }
+  const actual = checksumOf(entries);
+  if (actual != expected) {
+    throw new VpmError(`checksum mismatch for ${what}: expected ${expected}, got ${actual}`);
+  }
+  checkBundle(metaOf(entries, what), id, entries.map((e: ArchiveEntry): string => e.path), what);
+  return entries;
+}
+
+function isLibraryName(name: string): bool {
+  if (name == "") {
+    return false;
+  }
+  for (const c of name) {
+    const word = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9");
+    if (!word && c != "_" && c != "-") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function shown(files: LibraryFiles): string {
+  return pathsOf(files).map((path: string): string => `\`${path}\``).join(", ");
+}
+
+/**
+ * Throws unless `meta` says it is `id`'s and names only its own files, which are all in `files`: each
+ * C library under the file names of its package and target. So what the linker and the loader take is
+ * what the checksum covers, and a DLL copied beside a program can't replace another package's.
+ */
+export function checkBundle(
+  meta: NativeMeta,
+  id: BundleId,
+  files: string[],
+  what: string,
+): void throws VpmError {
+  if (meta.name != id.name || meta.version != id.version || meta.target != id.target) {
+    throw new VpmError(
+      `${what} is the native library of \`${meta.name} ${meta.version}\` for ${meta.target}, not of \`${id.name} ${id.version}\` for ${id.target}`,
+    );
+  }
+  if (meta.libraries.size == 0 || meta.abi > NATIVE_ABI || meta.exports.size > 0) {
+    throw new VpmError(
+      `${what} is a Rust crate's native library (the old native ABI), which velt no longer supports: its package must declare its C functions with \`declare c\` instead`,
+    );
+  }
+  for (const [lib, actual] of meta.libraries) {
+    if (!isLibraryName(lib)) {
+      throw new VpmError(`${what}: \`${lib}\` in ${META_FILE} is not a C library name`);
+    }
+    const expected = libraryFiles(meta.name, lib, meta.target);
+    if (!sameFiles(actual, expected)) {
+      throw new VpmError(
+        `${what}: C library \`${lib}\` in ${META_FILE} must have the files ${shown(expected)}, not ${shown(actual)}`,
+      );
+    }
+    for (const path of pathsOf(actual)) {
+      if (!files.includes(path)) {
+        throw new VpmError(`${what}: C library \`${lib}\` has no \`${path}\` in the bundle`);
+      }
+    }
+  }
+}
+
+/**
+ * Throws unless the bundle of `meta` has every library `manifest` builds (from `sources` or a
+ * `crate`): they come from one publish, but neither is taken on trust.
+ */
+export function checkHasLibraries(
+  manifest: Manifest,
+  meta: NativeMeta,
+  what: string,
+): void throws VpmError {
+  const native = manifest.native;
+  if (native == null || !hasSources(native)) {
+    return;
+  }
+  for (const [lib, library] of native.libraries) {
+    if (isBuilt(library) && !meta.libraries.has(lib)) {
+      throw new VpmError(
+        `${what}: the bundle has no C library \`${lib}\`, which package.velt builds from \`${library.crate != null ? "crate" : "sources"}\``,
+      );
+    }
+  }
+}

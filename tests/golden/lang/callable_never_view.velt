@@ -1,0 +1,43 @@
+// check: no leaks
+// A function with properties as one whose call takes only `never` (sigx's `useData`, #4885):
+// `Ref<[number], number>` as `Ref<never, unknown>`, which tsc accepts and which is sound, since
+// nothing can call through the target. The value is the same object: a property written through
+// the view is seen through the original, and the reverse. Converted to `unknown` where it is made,
+// it is boxed as the original, so a cast back calls the real function and `===` holds.
+// lang/errors/callable_never_view_refused refuses calls through the view, and a view converted
+// to a dynamic type away from where it is made.
+type KeyJson = string | number | boolean | null | (readonly KeyJson[]);
+type KeyTuple = readonly KeyJson[];
+
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+
+function keyOf(r: Ref<never, unknown>): string {
+  return r.__key;
+}
+
+function isRef(v: unknown): boolean {
+  return typeof v === "function" && typeof (v as any).__key === "string";
+}
+
+const byId = ((id: number) => id * 2) as Ref<[number], number>;
+byId.__key = "byId";
+const votes = (() => 3) as Ref<[], number>;
+votes.__key = "votes";
+
+console.log(keyOf(byId), keyOf(votes), byId(4), votes());
+const held: Ref<never, unknown>[] = [byId, votes];
+console.log(held.map((r) => r.__key).join(","));
+
+const view: Ref<never, unknown> = byId;
+view.__key = "viewed";
+console.log(byId.__key, view.__key);
+byId.__key = "byId";
+console.log(view.__key, keyOf(view));
+
+const u: unknown = votes as Ref<never, unknown>;
+console.log(isRef(u), typeof u, u === votes);
+const back = u as Ref<[], number>;
+console.log(back(), back.__key, back === votes);

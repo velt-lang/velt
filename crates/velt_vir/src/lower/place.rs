@@ -415,6 +415,9 @@ impl FnLower<'_, '_> {
                 .static_atomic(*d)
                 .unwrap_or_else(|| ice("static atomic")),
             K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_place(e, pre),
+            K::Field { base, .. } if self.tuple_rest_union(base).is_some() => {
+                self.tuple_rest_union_place(e, pre)
+            }
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 self.cx.note_tuple_write(bty);

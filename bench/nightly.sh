@@ -56,7 +56,8 @@ fi
 # about 0.2% (#601). bench/fetch/tls_h2 stays out: a throughput benchmark of HTTP/2 against
 # HTTP/1.1 over TLS, 40,000 requests by default, compared by hand (docs/internals/design/http2.md).
 # Each runs with no arguments: one that takes a mode on its command line lives in a directory not
-# listed here (bench/half, bench/shared; a test in crates/veltc/tests/bench_programs.rs checks).
+# listed here (bench/half, bench/shared, bench/map_keys; a test in
+# crates/veltc/tests/bench_programs.rs checks).
 BENCHES=("$ROOT"/bench/*.velt "$ROOT"/bench/iter/*.velt "$ROOT"/bench/json/*.velt
   "$ROOT"/bench/strings_utf16/*.velt "$ROOT"/bench/stdport/*.velt "$ROOT"/bench/spread_order/*.velt
   "$ROOT"/bench/fetch/loopback.velt)

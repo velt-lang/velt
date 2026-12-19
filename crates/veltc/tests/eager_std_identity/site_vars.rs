@@ -25,10 +25,6 @@ use std::sync::Mutex;
 /// first diagnostic message that differs (nothing that depends on the OS).
 const KNOWN: &[(&str, Kind)] = &[
     (
-        "golden/lang/any_fn_members.velt",
-        Kind::Vir("_V4read_T16bool_20_7c_20f64"),
-    ),
-    (
         "golden/lang/ctor_value_identity.velt",
         Kind::Vir(" new (f64) => A }"),
     ),
@@ -95,10 +91,6 @@ const KNOWN: &[(&str, Kind)] = &[
         Kind::Vir("_V4read_T3f64"),
     ),
     (
-        "golden/lang/generator_default_throws_typed_value.velt",
-        Kind::Builds(true),
-    ),
-    (
         "golden/lang/generator_default_typed_value.velt",
         Kind::Rounds,
     ),
@@ -148,6 +140,29 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generic_callback_fields_reject.velt",
         Kind::Vir(" () => f64 }"),
     ),
+    // `passed()` calls `total(rows: (() => number)[][])` outside a `try` with arrows that throw
+    // nothing, after a call inside one with a row that throws `E2` (#4944): with variables,
+    // `total`'s parameter is a site of its own and throws `E2`, so `main`'s promise rejects with
+    // `E2`; without them, its set also takes the `E1` stored into the other `() => number`
+    // arrays of the program, `E1 | E2` (#2602; every error is caught, the output is the same).
+    (
+        "golden/lang/fn_array_nested_throws.velt",
+        Kind::Vir("Result<void, E2>::Ok"),
+    ),
+    // `sumAsync(fns: (() => Promise<number>)[])` is written without `throws` (#4944): with
+    // variables, a `Promise<f64[], Error | RangeError>` is widened to `Promise<f64[], Error>` (its
+    // `widen` glue and a `Result<f64[], Error>` exist only then), and the layouts come in another
+    // order, `Error | RangeError`'s later (#2602, as above; every error is caught, the output is
+    // the same both ways).
+    (
+        "golden/lang/fn_array_throws.velt",
+        Kind::Vir("spreadAsync::{closure#4} env"),
+    ),
+    // A class field `f: (() => Promise<i64>) | null` written without `throws`, given async
+    // closures (#2438): with variables, what they reject with is solved in a second check, as
+    // for `fn_type_decided_rest` above; without them it is known in the first (#2602). The VIR
+    // is the same.
+    ("golden/lang/lock_walk_budget_finds.velt", Kind::Rounds),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
@@ -190,7 +205,7 @@ fn programs(dir: &Path, all: bool, out: &mut Vec<PathBuf>) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if p.is_dir() {
             programs(&p, all, out);
-        } else if name.ends_with(".velt") && !name.starts_with('_') {
+        } else if name.ends_with(".velt") && !name.starts_with('_') && name != "package.velt" {
             let src = std::fs::read_to_string(&p).unwrap_or_default();
             if all || src.contains("Promise") || src.contains("async") || reports(&p, &name) {
                 out.push(p);

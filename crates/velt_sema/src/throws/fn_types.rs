@@ -14,6 +14,7 @@
 //! [`Portable`] type, classes and interfaces (`unknown` is one) by `DefId` and declaration span
 //! (collected before any body is checked, so the same in every check of one program).
 
+mod call_sites;
 mod codec;
 mod rounds;
 mod site_match;
@@ -94,9 +95,8 @@ pub(crate) struct FnTypeSeeds {
     /// before its declaration (#4505), by span: they sort as an `any[]`'s comparators that may
     /// throw do (`body/expr/in_place_chain.rs`).
     pub(crate) any_sorts: FxHashSet<Span>,
-    /// By units, std's functions with a `catch` whose `try` throws more than std's unit found,
-    /// as the previous check inferred it for the program: this one checks them again
-    /// (`crate::units::glue`).
+    /// By units, std's functions with a `catch` whose `try` throws more than std's unit found, as
+    /// the previous check inferred it for the program: checked again (`crate::units::glue`).
     pub(crate) std_catches: FxHashSet<DefId>,
     /// Where the checks before the program was flagged reported errors (`Ctx::any_call_report`).
     pub(crate) base_reported: FxHashSet<Span>,
@@ -157,6 +157,8 @@ pub(crate) struct FnSites {
     /// Every site resolved, with its type (in its own generic context).
     pub(super) sites: Vec<(Span, TyId)>,
     seen: FxHashSet<(Span, TyId)>,
+    /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
+    pub(super) resolving: Option<Vec<Span>>,
     /// `sites` by file, as indices into it.
     pub(super) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
     /// `seeds` with what this check found added.
@@ -206,8 +208,7 @@ pub(crate) struct FnSites {
     pub(super) grew: bool,
     /// A site's set grew (not only a hint for the next check).
     pub(super) sites_grew: bool,
-    /// What a call through a function type may throw beyond its type ([`Ctx::indirect_error`]),
-    /// for the current `found`.
+    /// What a call through a function type may throw beyond its type, for the current `found`.
     pub(super) indirect: FxHashMap<TyId, Option<TyId>>,
     /// The same for a call through a value read from a known site.
     pub(super) indirect_sites: FxHashMap<Span, Option<TyId>>,
@@ -219,9 +220,8 @@ pub(crate) struct FnSites {
     /// The argument (by its span) of the `push` being checked and the site of its array's
     /// element type (`promise_sites`).
     pub push: Option<(Span, Span)>,
-    /// Where each parameter's type is written, by the span of the function type written
-    /// without `throws` it belongs to (`fn_flows`: the site of an argument of a call through a
-    /// value of that type).
+    /// Where each parameter's type is written, by the span of the function type written without
+    /// `throws` it belongs to (`fn_flows`: the site of an argument of a call through its value).
     pub(super) param_types: FxHashMap<Span, Vec<Span>>,
     /// The arguments (by their spans) of the call through a function value being checked, each
     /// with where its parameter's type is written.
@@ -403,9 +403,7 @@ impl Ctx<'_> {
         // a generator has a second site for those, at `call_site`, which only the functions
         // stored into it whose calls throw fill (`seed_fn_sites`, through `var_site`).
         let call = match self.rejection_error(ret) {
-            Some(_)
-                if throws_clause.is_none() && !matches!(self.ty.kind(ret), TyKind::Promise(..)) =>
-            {
+            Some(_) if throws_clause.is_none() => {
                 let key = call_site(span);
                 match gets_var {
                     true => self.site_var(key, env.module),
@@ -429,6 +427,9 @@ impl Ctx<'_> {
             throws,
             rest,
         });
+        if throws_clause.is_some() {
+            self.note_written_throws(t, env.module);
+        }
         if throws_clause.is_none() {
             self.record_fn_site(span, env.module, t);
             if self.site_module(env.module) && span != Span::DUMMY {
@@ -580,6 +581,7 @@ impl Ctx<'_> {
         if self.scopes.get(module).is_some_and(|s| s.is_std) {
             self.fn_sites.found.proxy_sites.insert(span);
         }
+        self.fn_sites.note_resolved(span);
         if self.fn_sites.seen.insert((span, t)) {
             let i = self.fn_sites.sites.len();
             self.fn_sites.sites.push((span, t));

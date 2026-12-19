@@ -1,5 +1,6 @@
-//! The golden harness's checks of a run's `rc stats` report: the leak check and the heap
-//! string and block limits a golden asks for on its first lines.
+//! The golden harness's checks of a run's stderr: a report of std's checking allocator, and of the
+//! `rc stats` report the leak check and the heap string and block limits a golden asks for on its
+//! first lines.
 
 use std::path::Path;
 
@@ -91,4 +92,16 @@ pub fn leaked_blocks(stderr: &str, allowed: u64) -> Option<String> {
         )),
         None => Some("leak check: no block counts in the `rc stats` report".into()),
     }
+}
+
+/// A report of std's checking allocator (std/lang/hooks/heap_check_report.velt) on `stderr`: a
+/// double free, a write after free, a use after free or a buffer overrun, each a release too many
+/// or a freed block still in use (#662). It aborts the program, but a run fails on the report
+/// itself, whatever the exit code, so that a golden expecting an exit code other than 0 can't
+/// pass with one.
+pub fn alloc_report(stderr: &str) -> Option<String> {
+    stderr
+        .lines()
+        .find(|l| l.starts_with("velt debug-alloc: "))
+        .map(|l| format!("checking allocator: {l}"))
 }

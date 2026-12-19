@@ -764,6 +764,13 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `isUnique` lowers to `true`, so the hook runs at the scope's end, and `dropDisposed` leaves the
   object another reference holds with a drop that doesn't run the hook again. `await using` has
   the same shape around `await x[Symbol.asyncDispose]()`.
+- An explicit `x[Symbol.dispose]()` of a class object (outside generators, #4920) is
+  `{ const t = x; try { t[Symbol.dispose]() } finally { dropDisposed(t) } }`, `t` a soft move
+  of `x` (a share where `x` is used again or cannot be moved from). Its class is in
+  `Program::disposed_explicitly` (additive), which lowering treats as a class whose hook may keep
+  `this`: the hook runs at the call, and an object another reference holds lives on with the
+  drop that doesn't run it again. In a generator it is `{ const t = x; }` with `x` moved: the
+  value is dropped there.
 - Uncaught errors in `main` (or a detached task) print `Uncaught `, the error's text (what
   `Intrinsic::ErrorText` gives: `Bad [Error]: bad 3` for an error class, a string raw, another
   value as `console.log` shows it) and the throw's location to stderr, and exit 1.
@@ -1395,11 +1402,15 @@ instantiation the program reaches. A missing entry is an `ICE:`.
 `TyOp::TupleRest(k)` is a tuple type with a spread of a type parameter (`[X, ...A, Y]`, #943): its
 arguments are the elements in written order, argument `k` the spread part. Sema reduces it per
 instantiation to the tuple with the part's elements in its place (`A = [P, Q]` gives
-`[X, P, Q, Y]`; a union part is an error, so the result is always one tuple), and lowering replaces it through
-`Program::type_ops` like every `Op`. In a generic body a value of the type is read with `Field` at
-an index before the spread, which is the same in every instantiation, and its `length` through an
-`any` (`Intrinsic::AnyTo`); nothing else reads it there (sema refuses iteration, spreads, array
-methods, destructuring and an array type expected, #943). A part that is itself a tuple or a
+`[X, P, Q, Y]`; a union part distributes, as in TypeScript: `A = [P] | [P, Q]` gives the union
+`[X, P, Y] | [X, P, Q, Y]`), and lowering replaces it through `Program::type_ops` like every `Op`.
+In a generic body a value of the type is read and written with `Field` at an index before the
+spread, which is the same in every instantiation, and its `length` read through an `any`
+(`Intrinsic::AnyTo`). At a union instantiation lowering reaches the field through the member the
+value holds (a switch over the members copies the field out for a read, or sets a pointer to it
+for a write, velt_vir lower/tuple_rest_union.rs), and the `any` holds that member. Nothing else
+reads it there (sema refuses iteration, spreads, array methods, destructuring and an array type
+expected, #943). A part that is itself a tuple or a
 `TupleRest` is flattened when sema makes the type (`[X, ...[P, ...B]]` is `[X, P, ...B]`), so
 lowering never sees one `TupleRest` inside another as its part.
 
@@ -1435,6 +1446,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type instead of an `Upcast` around it, with the requirement `TyOp::Convert` (reduced to the
   target when the spread's fields are the target's, each of its type or that type with
   `undefined`): lowering builds the target type from the parts.
+- `Object.assign(x, ...sources)` with `x` of a type known only per instantiation (#379, owner
+  decision q374) is the same `Intrinsic::SpreadObject` over `x` and the sources, whose type is
+  `TyOp::Assign` over the parts' types (additive). Sema reduces it as `TyOp::Spread` but keeps
+  the first part's function (`#call`) first when that part is a callable object, so the result is
+  a callable object; lowering finds `#call` in that part by name like any other field.
+  JavaScript writes the sources' fields into `x` itself: here the result is a new object, so the
+  reduction records the copy of `x` with `crate::object_copies` (which also refuses a dynamic
+  conversion of a value that may be `x`, since the copy has fields `x` lacks), and a source field
+  `x` has is an error at that instantiation.
 - A value of a generic body used as another type of that body, where TypeScript accepts it and
   the fields are known only per instantiation (`s: T & { tag }` as `T` or as `{ tag }`, `{ ...t }`
   as `T`, `{ ...t, tag }` as `T & { tag }`), is an `Upcast` of it: the same value. Sema records
@@ -2038,11 +2058,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   element still `===` the original's is kept, others are converted again; elements are converted in
   order as first reached) and the access runs on the mirror; `ArrayLen` is the original's length
   (`arrayViewLen`). A loop with such tests runs as a copy without the view side
-  (`lower/view_unswitch.rs`): a test of a box in a local the loop does not change (by assignment or
+  (`lower/view_unswitch/`): a test of a box in a local the loop does not change (by assignment or
   through its address) is false in the copy, entered after one test before the loop (a box never
   becomes a view); any other test that finds a view, and an `Index` past the header's length, go on
   in the original loop at the same point, except an `Index` of a header the copy knows is plain
-  (`lower/view_unswitch_plain.rs`: one a test before found plain, with nothing in between that may
+  (`lower/view_unswitch/plain.rs`: one a test before found plain, with nothing in between that may
   write memory), where it is a plain array's out-of-bounds error. The copy's locals are its own,
   except those whose address the loop takes (a string buffer, a captured `let`), which the copy and
   the original share. Array intrinsics that change the array, and assignments whose target goes
@@ -2056,7 +2076,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   releasing the view object, and deep-copies or transfers as a plain array of the mirror (a transfer
   in place leaves the table first). Sema writes a cast `xs as U[]` of an `S[]` with comparable
   element types (or to a union with one array member `U[]`) as `AnyTo(U[], xs as any)`, upcast to
-  the union.
+  the union. An existing tuple where a read-only array is expected (`body/expr/tuple_to_array.rs`:
+  a place or a call's result, each element converting, and read out of an `any` as its own type: `taken_twice` there has the
+  tests of a union's members) is
+  the same `AnyTo(U[], t as any)`. The
+  tuple types such an `AnyTo` reads from, with the tuple types of their elements, are boxed, so the
+  `any` holds the tuple itself and a later write to the tuple shows through the view. Where a
+  mutable array is expected, a fresh tuple is rebuilt as an array literal and an existing one is
+  an error.
 - Record views (#379, velt_vir `lower/record_view.rs`, std/lang/hooks/any_record.velt;
   additive): the record types with `any` values (after `unknown` is erased) that `AnyTo` targets
   in the program's own code are *view types*. `AnyTo` to one of an `any` holding an object or
@@ -2112,7 +2139,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   view converts to `any` as its `target`. It drops its elements, the view object and its table
   entry. It deep-copies or transfers as a plain tuple of its elements brought up to date. A
   loop that tests view words runs a copy without the tests while no `TupleView` is alive
-  (`tupleViewsLive`, a count std keeps; velt_vir `lower/view_unswitch.rs`). A
+  (`tupleViewsLive`, a count std keeps; velt_vir `lower/view_unswitch/mod.rs`). A
   program with no such conversion has no tuple view types, and its VIR is unchanged.
 - Object conversions (#650, #651; sema `body/expr/object_copy.rs`): an object type converted to
   another object type whose fields it has (in another order, or only some of them) is an
@@ -2269,6 +2296,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.
+  `Intrinsic::KeyOrderWord(x, k)` (additive, #4866), `(borrow T, u64) -> u64`: `__keyOrder(x, k)`,
+  the field index of `x`'s `k`-th key (the absent declared fields after the present keys, the
+  field count past the end). It also takes a class whose objects order their declared fields
+  (a class's order record ranks any number of them, so it has no fixed nibble layout).
 - `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
   `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
   it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of

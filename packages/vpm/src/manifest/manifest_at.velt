@@ -1,0 +1,65 @@
+// vpm: the manifest of a package in a directory.
+
+import {
+  LEGACY_MANIFEST_FILE,
+  Manifest,
+  MANIFEST_FILE,
+  OLD_MANIFEST_FILE,
+  readManifest,
+} from "registry-core";
+import { readFileBytesSync } from "velt/fs";
+import { utf8Decode } from "velt/encoding";
+import { join } from "velt/path";
+import { isFile } from "../files/kind";
+import { VpmError } from "../vpm_error";
+
+/** Why a fetched package whose manifest has the old name can't be used, after "it" or its name. */
+export const REPUBLISH_OLD_NAME: string = `has a \`${OLD_MANIFEST_FILE}\`, the manifest's old name, which this velt no longer reads (the manifest is \`${MANIFEST_FILE}\`); its author must publish a new version`;
+
+/**
+ * A `package.velt` that is there and that velt refuses. `path` is the file: the compiler says where in
+ * it (`veltc manifest`), which this reader doesn't know.
+ */
+export class ManifestRefused extends VpmError {
+  path: string;
+
+  constructor(path: string, why: string) {
+    super(`${path}: ${why}`);
+    this.path = path;
+  }
+}
+
+/** The manifest of the package rooted at `dir`. */
+export function manifestAt(dir: string): Manifest throws VpmError {
+  const path = join(dir, MANIFEST_FILE);
+  if (!isFile(path)) {
+    const old = join(dir, OLD_MANIFEST_FILE);
+    if (isFile(old)) {
+      throw new VpmError(`\`${old}\` is no longer read: rename it to \`${MANIFEST_FILE}\``);
+    }
+    const legacy = join(dir, LEGACY_MANIFEST_FILE);
+    if (isFile(legacy)) {
+      throw new ManifestRefused(
+        legacy,
+        `\`${LEGACY_MANIFEST_FILE}\` is no longer read; the manifest is \`${MANIFEST_FILE}\``,
+      );
+    }
+  }
+  let bytes: u8[];
+  try {
+    bytes = readFileBytesSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+  let text = "";
+  try {
+    text = utf8Decode(bytes);
+  } catch (e) {
+    throw new VpmError(`${path}: the manifest is not valid UTF-8`);
+  }
+  try {
+    return readManifest(text);
+  } catch (e) {
+    throw new ManifestRefused(path, (e as Error).message);
+  }
+}

@@ -167,7 +167,8 @@ impl FnCx<'_, '_> {
     pub(crate) fn key_in(&mut self, lhs: &ast::Expr, rhs: &ast::Expr, span: Span) -> hir::Expr {
         self.instance_arg(rhs);
         // `"a" in #tmp`, built by a destructuring default for an optional field with a presence
-        // flag (`pattern_defaults.rs`); source code cannot write it (no node id).
+        // flag (`pattern_defaults.rs`) or by `Object.assign` for an optional field of its source
+        // (`object_assign.rs`); source code cannot write it (no node id).
         if let (ast::NodeId(u32::MAX), ast::ExprKind::Lit(ast::Lit::Str(name))) =
             (lhs.id, &lhs.kind)
         {
@@ -273,8 +274,10 @@ impl FnCx<'_, '_> {
                 let test = (key.name().to_string(), m, span);
                 self.cx.object_copies.in_optional.push(test);
             }
+            // A key the program adds with `defineProperty` (added_props.rs): asked at run time.
+            let added = *p == Presence::No && self.may_be_added(m, &key);
             let (pat, body) = match p {
-                Presence::No if held.is_empty() => continue,
+                Presence::No if held.is_empty() && !added => continue,
                 Presence::Yes => {
                     let wild = self.pat(P::Wildcard, m, span);
                     (wild, self.mk(H::Lit(hir::Lit::Bool(true)), b, span))
@@ -284,6 +287,7 @@ impl FnCx<'_, '_> {
                     let bind = self.pat(P::Binding(l, mode), m, span);
                     let obj = self.mk(H::Local(l, hir::UseMode::Borrow), m, span);
                     let test = match p {
+                        Presence::No if added => self.added_in(obj, key.name(), span),
                         Presence::Optional(flag) => self.present_test(obj, key.name(), *flag, span),
                         Presence::Entry => {
                             let lit = ast::Expr {

@@ -5,7 +5,7 @@
 //! and package names to completion, checks the requirements and explains each dependency
 //! ([`crate::registry`] fetches in the background; until the data is there it says nothing).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
@@ -29,12 +29,13 @@ pub fn is_manifest(path: &Path) -> bool {
 
 /// The diagnostics for manifest `text` (in directory `dir`, for its `velt.lock.json` and
 /// `tsCompat` folders): the reader's, warnings for `tsCompat` folders that are not there, then
-/// the registry's for the dependencies whose data has arrived.
+/// the registry's for the dependencies whose data has arrived; and whether data a dependency needs
+/// is still on its way (a fetch this call started or found running), so they change when it arrives.
 pub fn diagnostics(
     text: &str,
     data: &RegistryData,
     dir: Option<&Path>,
-) -> Vec<lsp_types::Diagnostic> {
+) -> (Vec<lsp_types::Diagnostic>, bool) {
     let mut diags = vpm::Manifest::read(FileId(0), text)
         .err()
         .unwrap_or_default();
@@ -46,18 +47,19 @@ pub fn diagnostics(
             dir,
         ));
     }
+    let mut waiting = false;
     if let Some(loc) = locations_for(text, dir) {
         let registry = loc.describe();
-        let lock = lockfile(dir);
+        let locked = locked(dir);
         diags.extend(reg::diagnostics(
             text,
             &registry,
-            &mut known_index(data, &loc),
-            &|name| locked(lock.as_ref(), name),
+            &mut known_index(data, &loc, &mut waiting),
+            &|name| locked.get(name).cloned(),
         ));
     }
     let index = LineIndex::new(text);
-    diags.iter().map(|d| convert(&index, d)).collect()
+    (diags.iter().map(|d| convert(&index, d)).collect(), waiting)
 }
 
 fn convert(index: &LineIndex, d: &Diagnostic) -> lsp_types::Diagnostic {
@@ -80,26 +82,29 @@ fn convert(index: &LineIndex, d: &Diagnostic) -> lsp_types::Diagnostic {
     }
 }
 
-fn lockfile(dir: Option<&Path>) -> Option<vpm::lockfile::Lockfile> {
-    vpm::lockfile::Lockfile::read(dir?).ok().flatten()
-}
-
-fn locked(lock: Option<&vpm::lockfile::Lockfile>, name: &str) -> Option<String> {
-    Some(lock?.get(name)?.version.clone())
+/// The versions `velt.lock.json` in `dir` pins.
+fn locked(dir: Option<&Path>) -> BTreeMap<String, String> {
+    dir.map(vpm::lockfile::locked_versions).unwrap_or_default()
 }
 
 /// How long completion waits for registry data that is already on its way (editors do not ask
 /// again by themselves).
 const COMPLETION_WAIT: Duration = Duration::from_millis(400);
 
-/// `name`'s index when it has been fetched (`Some(None)`: not in the registry).
+/// `name`'s index when it has been fetched (`Some(None)`: not in the registry); `waiting` is set
+/// when a lookup is still on its way.
 fn known_index<'a>(
     data: &'a RegistryData,
     loc: &'a vpm::Locations,
+    waiting: &'a mut bool,
 ) -> impl FnMut(&str) -> Option<Option<Index>> + 'a {
     move |name| match data.index(loc, name) {
         Lookup::Ready(index) => Some(index),
-        Lookup::Pending | Lookup::Unavailable => None,
+        Lookup::Pending => {
+            *waiting = true;
+            None
+        }
+        Lookup::Unavailable => None,
     }
 }
 
@@ -180,7 +185,7 @@ pub fn hover(text: &str, offset: u32, data: &RegistryData, dir: Option<&Path>) -
                 }
                 Lookup::Pending | Lookup::Unavailable => return None,
             };
-            let locked = locked(lockfile(dir).as_ref(), &dep.name);
+            let locked = locked(dir).remove(&dep.name);
             let text = reg::hover(&dep, index.as_ref(), locked.as_deref());
             (text, dep.name_range)
         }
@@ -211,11 +216,11 @@ pub fn code_actions(
         return vec![];
     };
     let index = LineIndex::new(text);
-    let mut lookup = known_index(data, &loc);
-    let lock = lockfile(dir);
-    let fixes = reg::fixes(text, lo, hi, &mut lookup, &|name| {
-        locked(lock.as_ref(), name)
-    });
+    // A fix needs data that has arrived; one still on its way is offered on a later ask.
+    let mut waiting = false;
+    let mut lookup = known_index(data, &loc, &mut waiting);
+    let locked = locked(dir);
+    let fixes = reg::fixes(text, lo, hi, &mut lookup, &|name| locked.get(name).cloned());
     fixes
         .into_iter()
         .map(|fix| {

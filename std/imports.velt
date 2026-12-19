@@ -155,6 +155,11 @@ export const imports: Imports = {
     wasm: "./lang/hooks/sched_output_none.velt",
     default: "./lang/hooks/sched_output.velt",
   },
+  /** Whose root set the cycle collector records a possible root in: the running task's. */
+  "#cycles-owner": {
+    wasm: "./lang/hooks/cycles_owner_none.velt",
+    default: "./lang/hooks/cycles_owner_sched.velt",
+  },
   "#stdout-os": {
     win32: "./lang/hooks/out_win32.velt",
     wasi: "./lang/hooks/out_wasi.velt",
@@ -272,6 +277,15 @@ export const imports: Imports = {
     default: "./lang/hooks/cpu_limit_none.velt",
   },
   /**
+   * Where `#sched-os` reads the clock (std/lang/hooks/os_posix.velt `monotonicNs`): the thread's
+   * scratch buffer where threads run, outside the block counts (#3268); elsewhere (WebAssembly,
+   * whose prebuilt hook modules reach no thread-local value) a block of its own per read.
+   */
+  "#clock-buffer": {
+    native: "./lang/hooks/clock_buffer_scratch.velt",
+    default: "./lang/hooks/clock_buffer_block.velt",
+  },
+  /**
    * The threads of the executor in Velt's workers (std/lang/hooks/sched.velt): `pthread_create`
    * on macOS and Linux, `CreateThread` on Windows; elsewhere none (one worker).
    */
@@ -279,6 +293,17 @@ export const imports: Imports = {
     win32: "./lang/hooks/thread_win32.velt",
     native: "./lang/hooks/thread_posix.velt",
     default: "./lang/hooks/thread_none.velt",
+  },
+  /**
+   * A thread naming itself (std/lang/hooks/thread_name.velt: `velt-worker-1`, …):
+   * `pthread_setname_np` on macOS and Linux (their signatures differ), `SetThreadDescription` on
+   * Windows; elsewhere no thread to name.
+   */
+  "#thread-name": {
+    darwin: "./lang/hooks/thread_name_darwin.velt",
+    linux: "./lang/hooks/thread_name_linux.velt",
+    win32: "./lang/hooks/thread_name_win32.velt",
+    default: "./lang/hooks/thread_name_none.velt",
   },
   /**
    * A panic's line on stderr (std/lang/hooks/panic.velt): one write where threads run, three on
@@ -488,6 +513,11 @@ export const imports: Imports = {
     js: "./fs/whole/none.velt",
     default: "./fs/whole/posix.velt",
   },
+  /**
+   * The files `readFile` and `readFileBytes` read on the calling thread rather than the blocking
+   * pool: Linux's procfs and cgroup files (std/fs/whole/pseudo_linux.velt), none elsewhere.
+   */
+  "#fs-pseudo": { linux: "./fs/whole/pseudo_linux.velt", default: "./fs/whole/pseudo_none.velt" },
   /**
    * The path `openRead` and `openWrite` hand the runtime, and their errors: Node's resolved
    * path on Windows (std/fs/whole/win_path.velt), the path as given elsewhere.

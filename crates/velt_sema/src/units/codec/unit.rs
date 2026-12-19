@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x1d";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x20";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -90,14 +90,14 @@ unit_fields! {
         array_twins,
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
-        nothing_slots, shaped, laid_out, counted_objects, changes_held, weak_crossed,
+        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, weak_crossed,
         lock_free_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
         abstract_methods, defined_setters, defaults_checked, fills, default_throws, object_impls,
         hook_adapters, field_defaults_checked, closure_counts, fn_defs, fn_values, value_entries,
-        frozen_reads,
-        cpu_targets, provisional_slots, literal_ifaces, literal_structs, iface_adapters,
+        frozen_reads, added_props, added_hidden,
+        cpu_targets, provisional_slots, literal_ifaces, literal_structs, dynamic_fn_closures, written_throws_fns, iface_adapters,
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
         decorator_uses, c_exports, c_thunks, any_thread_callbacks, native_callbacks, key_orders, literal_orders, enclosing_class, static_this, static_copies,
         static_copy_of,
@@ -112,8 +112,9 @@ unit_fields! {
     skip: [
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
-        loads_added, unit_base, unit_glue, units_stage,
+        loads_added, unit_base, both_std_end, program_walk, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
+        never_call_memo,
         missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.
@@ -136,6 +137,7 @@ unit_fields! {
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs,
+        adt_defs, ordered_classes,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
@@ -151,7 +153,7 @@ unit_fields! {
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, poisoned, added_defs,
+        jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
     ],
 }
 
@@ -271,6 +273,7 @@ mod special {
                 converts,
                 spread_into,
                 reduced,
+                kept,
                 inline,
                 alias_canon,
                 alias_shapes,
@@ -282,6 +285,9 @@ mod special {
             converts.enc(w);
             spread_into.enc(w);
             reduced.enc(w);
+            // Where each kept error was placed is this check's: not saved.
+            kept.of.enc(w);
+            kept.errors.enc(w);
             inline.enc(w);
             alias_canon.enc(w);
             alias_shapes.enc(w);
@@ -297,6 +303,8 @@ mod special {
             self.converts = Codec::dec(r);
             self.spread_into = Codec::dec(r);
             self.reduced = Codec::dec(r);
+            let of = Codec::dec(r);
+            self.kept = crate::type_level::kept::Kept::loaded(of, Codec::dec(r));
             self.inline = Codec::dec(r);
             self.alias_canon = Codec::dec(r);
             self.alias_shapes = Codec::dec(r);

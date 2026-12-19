@@ -1,0 +1,3 @@
+overload_impl_type_uninferred.velt:12:10: error: this overload signature is not compatible with its implementation signature
+  = note: expected { value: f64 | undefined }, found Cell<void>
+  = note: the implementation's type parameter `T` is fixed neither by this signature's arguments nor by its result type, so it took a default; TypeScript accepts this because it compares a signature with its implementation with their type parameters as `any`, but Velt calls a copy of the implementation, whose type parameters must be types: give this signature a result type that fixes `T`, or type parameters of the same names

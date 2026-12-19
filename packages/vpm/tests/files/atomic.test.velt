@@ -1,0 +1,63 @@
+// Replacing files whole, and files only their owner may read.
+
+import { mkdirSync, readDirSync, readFileSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { writeAtomic, writePrivate } from "../../src/files/atomic";
+import { tempDir } from "../extract/_archives";
+
+/** The message `f` throws, or "". */
+function thrown(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+describe("writeAtomic", () => {
+  it("replaces the file whole and leaves nothing beside it", () => {
+    const dir = tempDir();
+    const path = join(dir, "index.json");
+    writeAtomic(path, "a longer first text");
+    writeAtomic(path, "b");
+    expect(readFileSync(path)).toBe("b");
+    expect(readDirSync(dir)).toEqual(["index.json"]);
+  });
+
+  it("writes beside a temporary file another process left", () => {
+    const dir = tempDir();
+    const path = join(dir, "x");
+    writeFileSync(join(dir, `.x.${process.pid}-0.tmp`), "left");
+    writeAtomic(path, "new");
+    expect(readFileSync(path)).toBe("new");
+    expect(readFileSync(join(dir, `.x.${process.pid}-0.tmp`))).toBe("left");
+  });
+
+  it("names the file it can't write, and leaves nothing", () => {
+    const dir = tempDir();
+    expect(thrown(() => writeAtomic(join(dir, "missing/x"), "a"))).toContain(
+      `cannot write \`${join(dir, "missing/x")}\``,
+    );
+    // A directory with something in it is in the way of the rename.
+    mkdirSync(join(dir, "taken/inner"), { recursive: true });
+    expect(thrown(() => writeAtomic(join(dir, "taken"), "a"))).toContain("cannot write");
+    expect(readDirSync(dir)).toEqual(["taken"]);
+  });
+});
+
+describe("writePrivate", () => {
+  it("makes a file only its owner may read, also over one others could", () => {
+    const path = join(tempDir(), "credentials.json");
+    writeFileSync(path, "open");
+    writePrivate(path, "secret");
+    expect(readFileSync(path)).toBe("secret");
+    if (platform() != "win32") {
+      const listed = execSync("ls", ["-l", path]).stdout;
+      expect(listed.slice(0, 10)).toBe("-rw-------");
+    }
+  });
+});

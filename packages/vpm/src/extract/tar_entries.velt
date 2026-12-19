@@ -1,0 +1,95 @@
+// vpm (internal): the entries of a tar archive (ustar, pax, GNU), one at a time. A package's archive
+// (tar.velt) and a toolchain's (../toolchain/unpack.velt) are read by this one parser; where the blocks
+// come from, the limits and which entries are allowed are the caller's.
+//
+// pax headers: `path` and `linkpath` are taken, `size` and sparse keys refused, the rest ignored,
+// global ones too (`git archive` writes its commit in one). GNU long names (`L`, `K`) are taken. A size
+// in base-256, a header whose checksum is wrong, and anything after the archive's end but zeros are
+// refused.
+
+import { ExtractError } from "./extract_error";
+import { field, nameText } from "./tar_fields";
+import { TarHeader } from "./tar_header";
+import { TarPending } from "./tar_pending";
+
+const PAX: u8 = 0x78;
+const PAX_GLOBAL: u8 = 0x67;
+const GNU_LONG_NAME: u8 = 0x4c;
+const GNU_LONG_LINK: u8 = 0x4b;
+
+/** The next block of 512 bytes, or null at the end of the stream. */
+export type NextBlock = () => u8[] | null throws ExtractError;
+
+/** The data of a header that describes another entry, its padding read too. */
+export type HeaderData = (size: i64) => u8[] throws ExtractError;
+
+/** An entry: its own header, with the path and the link target the headers before it give. */
+export type TarEntry = { path: string; link: string; header: TarHeader };
+
+/** Reads a tar archive's entries. The caller reads each entry's data before it asks for the next. */
+export class TarEntries {
+  #block: NextBlock;
+  #meta: HeaderData;
+
+  constructor(block: NextBlock, meta: HeaderData) {
+    this.#block = block;
+    this.#meta = meta;
+  }
+
+  /** The next entry, or null after the archive's end marker, when nothing but zeros follows it. */
+  next(): TarEntry | null throws ExtractError {
+    const pending = new TarPending();
+    while (true) {
+      const block = this.#block();
+      if (block == null) {
+        throw new ExtractError("the tar archive ends without its end marker");
+      }
+      if (allZero(block)) {
+        this.end(pending);
+        return null;
+      }
+      const header = new TarHeader(block);
+      switch (header.kind) {
+        case PAX:
+          pending.pax(this.#meta(header.size));
+          break;
+        case PAX_GLOBAL:
+          new TarPending().pax(this.#meta(header.size));
+          break;
+        case GNU_LONG_NAME:
+          pending.path = nameText(field(this.#meta(header.size)));
+          break;
+        case GNU_LONG_LINK:
+          pending.link = nameText(field(this.#meta(header.size)));
+          break;
+        default:
+          return { path: pending.path ?? header.path, link: pending.link ?? header.link, header };
+      }
+    }
+  }
+
+  /** After the first zero block: the rest must be zeros, and no header may wait for an entry. */
+  private end(pending: TarPending): void throws ExtractError {
+    if (pending.path != null || pending.link != null) {
+      throw new ExtractError("the tar archive ends after a header that names no entry");
+    }
+    while (true) {
+      const block = this.#block();
+      if (block == null) {
+        return;
+      }
+      if (!allZero(block)) {
+        throw new ExtractError("data after the end of the tar archive");
+      }
+    }
+  }
+}
+
+function allZero(block: u8[]): bool {
+  for (const b of block) {
+    if (b != 0) {
+      return false;
+    }
+  }
+  return true;
+}

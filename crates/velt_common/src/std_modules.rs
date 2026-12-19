@@ -109,8 +109,10 @@ table! {
     lang_hooks_class_object => "lang/hooks/class_object",
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
     lang_hooks_drop_queue => "lang/hooks/drop_queue",
+    lang_hooks_many_walk => "lang/hooks/many_walk",
     lang_hooks_error => "lang/hooks/error",
     lang_hooks_fn_props => "lang/hooks/fn_props",
+    lang_hooks_added_props => "lang/hooks/added_props",
     lang_hooks_clock => "lang/hooks/clock",
     lang_hooks_date_zone_name => "lang/hooks/date_zone_name",
     lang_hooks_mutex => "lang/hooks/mutex",
@@ -155,6 +157,7 @@ table! {
     lang_hooks_cpu => "lang/hooks/cpu",
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
+    lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
     lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
     lang_hooks_record => "lang/hooks/record",
     lang_hooks_sched => "lang/hooks/sched",
@@ -258,6 +261,9 @@ table! {
     ffi_handle_closed => "ffi/handle_closed",
     /// `declare c async`: a C call on its library's pool (#2187 step 6).
     ffi_native_call => "ffi/native_call",
+    /// `declare c async` with a `Completion<R>`: native code completes the call (#2187 step 6).
+    ffi_native_complete => "ffi/native_complete",
+    ffi_completion => "ffi/completion",
     ffi_callback_context => "ffi/callback_context",
     ffi_c_str => "ffi/c_str",
     ffi_callback_slots => "ffi/callback_slots",

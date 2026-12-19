@@ -143,7 +143,10 @@ generator. Types refer to each other by index, so recursive types form a graph.
   `qualifiedName`, so a generator can still special-case it (`JsonValue`) or reject it.
 - **What a type carries:** `display` (for messages), `qualifiedName`, `repr` (`f64`, `i32`, …
   for numbers), `args` (element, payload, key and value, by kind), `arms` (union members in
-  order), `fields` (inherited first, in JavaScript's order), `base` and `subclasses` (every class
+  order, the same in every program) and `armOrder` (their indices in the order the union's
+  declaration first in source order, an alias's body or a class's or interface's field, writes
+  them, or with none its first spelling, when that differs, for messages listing its values),
+  `fields` (inherited first, in JavaScript's order), `base` and `subclasses` (every class
   of the program that extends it; the program is compiled as a whole, so the list is closed),
   `members` (enum members), `literal` (a literal's value as JavaScript source; for an `option`,
   whether it is empty as `null`, `undefined` or both), `methods` (the hooks std's operations
@@ -190,6 +193,7 @@ resolve only in generated modules:
 | `__arm(v, i)` | Whether the union `v` holds its model member `i`; narrowing understands it, so a generator can tell apart members no JavaScript test distinguishes (`i32 \| f64`). |
 | `__member<E>(i)` | Member `i` of enum `E` (`generated/member.rs`). |
 | `__keyOrder(v)` | The key order word of the struct or object value `v` whose type's objects each list their keys in an order of their own (the model's `Type.perObject`): the number of fields in bits 0..4, the index in `Type.fields` of the `k`-th key in bits `4 + 4k` (`generated/key_order_word.rs`). |
+| `__keyOrder(v, k)` | The index in `Type.fields` of `v`'s `k`-th key, then the absent declared fields, then the field count. Also for a class value whose objects order their declared fields (`Type.kind == "class"`), which has no word of that layout. |
 | `__setKeyOrder(v, w)` | Sets that word of `v` to `w`, encoded the same way; nothing for a type whose objects share one order. `JSON.parse<T>`'s reader gives an object the order the text names its keys in (`generated/key_order_word.rs`). |
 
 Generated code may also set a readonly field of a value it is building (a `const` it initialized

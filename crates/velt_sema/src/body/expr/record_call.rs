@@ -14,6 +14,7 @@ use super::method::Resolved;
 use super::setters::{side_effect_free, synth};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::object_copies::Holder;
 
 /// `(object, key)` of a record read or assignment target `object[key]` / `object.name`.
 #[derive(Clone, Copy)]
@@ -101,8 +102,8 @@ impl FnCx<'_, '_> {
     /// an `any` held (record_view_cast.rs; of any values, #4809): a write through `any` to that
     /// key (`note_dynamic_write`), so that an `Object.freeze` result it may reach is refused as
     /// one written through `any` is (`object_views`).
-    fn note_view_write(&mut self, ty: TyId, key: &RecordKey<'_>, span: Span) {
-        if !self.record_of_strings(ty) {
+    fn note_view_write(&mut self, obj: &hir::Expr, key: &RecordKey<'_>, span: Span) {
+        if !self.record_of_strings(obj.ty) {
             return;
         }
         let name = match key {
@@ -124,12 +125,24 @@ impl FnCx<'_, '_> {
             checkable: false,
             view: true,
             iface: None,
+            holder: self.record_holder(obj),
         };
         self.cx.object_copies.writes.push(write);
     }
 
+    /// What a keyed write on `obj` writes through, when it is a local of this function or a module
+    /// constant, maybe a `T | null` one narrowed to its record (`Write::holder`).
+    fn record_holder(&self, obj: &hir::Expr) -> Option<Holder> {
+        match &obj.kind {
+            H::Local(l, _) => self.body_def.map(|d| Holder::Local(d, *l)),
+            H::Global(d) => Some(Holder::Global(*d)),
+            H::UnwrapSome(x, _) => self.record_holder(x),
+            _ => None,
+        }
+    }
+
     /// `obj.method(args)` for a record method without a key parameter.
-    pub(super) fn record_call(
+    pub(in crate::body) fn record_call(
         &mut self,
         obj: hir::Expr,
         method: &str,
@@ -202,7 +215,7 @@ impl FnCx<'_, '_> {
             || method == velt_common::std_key!(record_delete)
         {
             self.note_record_write(obj.ty, span);
-            self.note_view_write(obj.ty, &key, span);
+            self.note_view_write(&obj, &key, span);
         }
         let obj = self.unview(obj);
         let (mut def, mut slots, mut recv_ty, mut vslot) = self.record_method(obj.ty, method);

@@ -79,8 +79,7 @@ talk to hosts the checkout names); `$VELT_REGISTRY` is always asked.
   as a package root, and every command reading it fails with "`velt.toml` is no longer read; the
   manifest is `package.velt`" plus the file converted to `package.velt`
   (`vpm::manifest::legacy`). A registry or cache copy, or an archive, that has a `velt.toml`
-  cannot be installed or served, and the error says its author must publish a new version
-  (`vpm::manifest::legacy::REPUBLISH`).
+  cannot be installed or served, and the error says its author must publish a new version.
 - `velt manifest --json` prints the validated manifest as JSON in this shape, with the defaults
   filled in (`entry`, `dependencies: {}`, `paths: {}`); the other fields are printed only when
   present.
@@ -163,13 +162,13 @@ keeps its own `velt`. `Dependency::Version("workspace")` (`manifest::WORKSPACE_R
 `Dependency::is_workspace`) is valid in any `package.velt`; resolving it outside a workspace is an
 error. `Workspace::effective_manifest` replaces it with the member's directory (an absolute `path`)
 or the workspace's requirement (a `path` made absolute), and sets the workspace's `velt` and
-`registry`. `vpm::install` of a member (and `install::workspace::install` of the whole workspace)
+`registry`. `install` (`packages/vpm/src/install/`) of a member, and `installWorkspace`,
 resolves all members together (`resolve::resolve_members`: every member is a path requirement of the
 root; one version per name), refuses a member's own `velt.lock.json`, writes the lockfile at the
 workspace root (members as `"source": "workspace+<dir>"`, `lockfile::WORKSPACE_SOURCE`; path sources
 relative to the workspace root), and returns the member's graph: the member first, then the packages
 it uses transitively. A package below a workspace file that no glob lists installs on its own. The
-launcher's pin (`velt_toolchain::pin::find_pin`) is the nearer package's `velt`, else its workspace
+launcher's pin (`findPin`, `packages/vpm/src/toolchain/pin.velt`) is the nearer package's `velt`, else its workspace
 file's, with the lock beside the file that holds it. A build without `-o` writes to `<package of the
 input>/target/velt/` (relative when that is the current directory); its stamp records the workspace
 file, the globs' listings, the members' manifests and the root lockfile.
@@ -227,7 +226,7 @@ whole tree its checksum covers until `velt update` writes it anew. The checksum 
 every use as "Fetched trees" below says. Native code of a git package builds only with
 `VELT_NATIVE_FROM_SOURCE=1`, from a copy of the package in `<cache>/git-native/<name>/<commit>/`.
 `registry::publish` refuses a dependency with only `git` (a `version` beside it is published as the
-requirement). A target without `package.velt` is an npm source (`npm::provided::packages_at`): the
+requirement). A target without `package.velt` is an npm source (`npmPackagesAt`): the
 `package.json` there, plus a workspace root's packages (its globs, each a `package.json`; one
 without a `name` is named after its directory, as npm's `map-workspaces` does: `@scope/name` under a
 scope directory); a `package.json` that can't be read or doesn't parse and a duplicate name are
@@ -255,8 +254,8 @@ the root controls may name (`dependency_requirements` refuses it in a fetched on
 URL, not its query, which is the server's, such as a storage service's signed one; plain `http` only
 after `http`; a `Location` absolute only when it starts with a scheme, otherwise resolved; no
 fragment sent; at most `MAX_ARCHIVE` = 512 MiB read) unless `<cache>/url/<sha256>/` holds it for
-this URL, checks the SHA-256 of the bytes, extracts it there with `vpm::extract`
-(`extract::write_then`), and records in `<sha256>.verified` the raw tree's checksum, each URL whose
+this URL, checks the SHA-256 of the bytes, extracts it there with `extract`
+(`packages/vpm/src/extract/`), and records in `<sha256>.verified` the raw tree's checksum, each URL whose
 bytes hashed to it, and its links, before the tree is renamed into place, so a raw tree never lacks
 its record. One found without a record is replaced only once this URL's bytes are downloaded,
 checked and extracted (`extract::Place::Replace`: the old tree moved aside in one rename). A cache
@@ -307,7 +306,8 @@ archive its raw tree `<cache>/url/<sha256>/` (`tree_stamp::Fetched::fetched_at`)
 package directory inside it, which the record would still vouch for.
 
 ## One source per package, and `allowNative` by source
-`vpm::resolve`, `vpm::install::allow_native`, `vpm::manifest::allow_native`, `vpm::source_url`.
+`packages/vpm/src/resolve/` and `install/allow_native.velt` decide; `vpm::manifest::allow_native` and
+`vpm::source_url` are the compiler's reading of the entries.
 - **Who wins.** A requirement is the root's when a manifest the root controls wrote it: the
   root's, a workspace member's, or a path package's (only those name a `path`: a git package's
   paths become its repository, a registry package has none). The solver takes the root's
@@ -323,7 +323,7 @@ package directory inside it, which the record would still vouch for.
   (`Installed::notes`), not builds.
 - **`allowNative`** entries are a name (`AllowedFrom::Root`: the registry or a path source) or `{
   name, git }` (that repository at any commit and directory) or `{ name, url }` (archives under an
-  https prefix, matched by `source_url::prefix_matches` against the url source's URL as written; a
+  https prefix, matched by `prefixMatches` against the url source's URL as written; a
   refusal suggests the URL's directory, and none when that can't be a prefix, such as plain `http`
   to this machine). Read with each check at its value: `git` through `source_url::git_identity`,
   `url` through `source_url::check_prefix` (a path under the host, no credentials, query, fragment,
@@ -420,7 +420,7 @@ package directory inside it, which the record would still vouch for.
   pretty-printed, stable key order, trailing newline) pins exact versions + content hashes, and
   (optional; [#960](https://github.com/velt-lang/velt/issues/960)) the toolchain version that builds
   the package: for a package with a `velt` requirement only (none otherwise, and a recorded one is
-  dropped): `vpm::install` writes the running version into a new lock, keeps the recorded one unless
+  dropped): `velt install` writes the running version into a new lock, keeps the recorded one unless
   `update` runs or the requirement no longer accepts it (then it writes the running one), and under
   `--locked` neither adds nor changes it and fails when they differ: "`velt.lock.json` pins velt
   <locked>, but this is velt <running>, and --locked was passed: …", or, when the requirement no
@@ -438,7 +438,7 @@ registry; else the public registry `https://registry.veltpm.com`
 (`vpm::locations::DEFAULT_REGISTRY`). So `velt add`, `install`, `publish`, `yank`, `owner` and
 `search` ask https://registry.veltpm.com unless one of those names another. A member of a workspace
 (listed by its globs) uses the workspace's `registry` in every command, and so does a command run in
-the workspace's root (`vpm::Locations::for_dir`). Errors name the registry asked: its URL, or a
+the workspace's root (`Locations.forDir`). Errors name the registry asked: its URL, or a
 local registry's directory. `velt.lock.json` records no registry: a locked registry version that the
 requirement still accepts but the registry asked doesn't have is an error ("`<name>` <version> in
 velt.lock.json is not in the registry `<registry>`; was it locked from another registry? …"), never
@@ -471,7 +471,7 @@ registry: "https://registry.example.com",
 - A root package's `registry` URL (or `$VELT_REGISTRY` set to an `http(s)://` URL, which takes
   precedence) replaces the default registry (and a `$VELT_REGISTRY` directory) for resolution, `velt
   add`, `velt install` and `velt publish`. Protocol (`velt registry serve`,
-  crates/vpm/src/remote.rs): `GET <url>/api/v1/<name>/index` → `index.json` (`{ "versions": [...]
+  packages/vpm/src/registry/remote_registry.velt): `GET <url>/api/v1/<name>/index` → `index.json` (`{ "versions": [...]
   }`, `application/json`; a registry directory with an `index.toml` and no `index.json` is an
   error); `GET <url>/api/v1/<name>/<version>` → package archive; `PUT` the same path with the
   archive and `X-Velt-Checksum: sha256:…`.
@@ -513,7 +513,7 @@ registry: "https://registry.example.com",
   registry-core servers answer every `GET` with `Access-Control-Allow-Origin: *`, so a web page
   (the registry's site) reads them from the browser.
 - Browser sign-in (offered by a registry service, not by `velt registry serve`; client:
-  `vpm::login`, `velt login` in [cli.md](cli.md)). All answers are JSON with `cache-control:
+  `packages/vpm/src/login/`, `velt login` in [cli.md](cli.md)). All answers are JSON with `cache-control:
   no-store`:
   - `GET <url>/api/v1/login` → 200 `{"browser": "<page>", "device": <bool>}`. `browser` is the
     page the loopback flow opens (absolute; it may be on another host, e.g. the website); clients
@@ -559,20 +559,21 @@ registry: "https://registry.example.com",
 - Index entries carry the version's `"description"` and `"keywords"` after
   `"checksum"` (omitted when absent), taken from the published `package.velt`, also by the server
   from the uploaded archive (never from request headers).
-- Archives (`vpm::archive`) carry `package.velt` + `src/**` (+ `c-headers.json`, + for C
-  `sources`, `native/`, without `target/` and `.git/`); an archive with
+- Archives (`packages/registry-core/src/archive.velt`) carry `package.velt` + `src/**` (+ `c-headers.json`, + for C
+  `sources` or a Rust `crate`, `native/`), without `.git/` and build output: any `target/` under
+  `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
+  `src/target/` is a module, and ships); an archive with
   any other path, such as a `velt.toml`, is rejected. Their checksum is the same content hash
   `velt.lock.json` records, and every download is verified against it before it enters the cache.
-- `https://` uses rustls (`velt_http::tls`) with Mozilla's roots (`webpki-roots`) plus the PEM
-  certificates in `$VELT_CA_FILE`; `http://` is plain TCP. Requests go through the proxy the
-  environment sets (`velt_http::proxy`, as curl reads it): `https_proxy` / `HTTPS_PROXY` for
+- `https://` uses std's TLS with Mozilla's roots plus the PEM certificates in `$VELT_CA_FILE`; `http://` is plain TCP. Requests go through the proxy the
+  environment sets (as curl reads it): `https_proxy` / `HTTPS_PROXY` for
   `https://` (a `CONNECT` tunnel, TLS to the origin inside it), `http_proxy` for `http://` (the
   uppercase `HTTP_PROXY` is ignored, "httpoxy"), else `all_proxy` / `ALL_PROXY`; only `http://`
   proxies, with `user:password@` sent as `Proxy-Authorization: Basic`. `no_proxy` / `NO_PROXY`
   (domains with their subdomains, IP addresses, CIDR ranges, `:port`, `*`) and this machine
   (`localhost`, loopback addresses) are reached directly. No redirects or HTTP/2. `velt registry serve` is plain HTTP; deployments beyond localhost
   put a TLS-terminating reverse proxy in front of it.
-- Yanked but locked: `vpm::Resolution::yanked` / `vpm::Installed::yanked` list the
+- Yanked but locked: an install lists the
   selected registry versions that are yanked; the CLI prints `warning: `<name>` <version> is
   yanked (pinned by velt.lock.json)` for each.
 
@@ -627,12 +628,15 @@ lint: { perf: "warn", rules: { "perf/number-double": "off", "ts-compat/default-s
 ## Native libraries
 Contract: [native_abi.md](native_abi.md).
 - `native`: `c` (required) and `targets` (triples from `vpm::manifest::NATIVE_TARGETS`:
-  x86_64/aarch64 Linux GNU, macOS and Windows MSVC; only with `sources`, which is what `velt
-  publish` builds with the pinned zig). `path` and `wasm`, and a `native` without `c`, were a
+  x86_64/aarch64 Linux GNU, macOS and Windows MSVC; only with `sources` or `crate`, which is
+  what `velt publish` builds, with the pinned zig or cargo). `path` and `wasm`, and a `native` without `c`, were a
   Rust crate's library (the old native ABI, removed in #2563): an error saying to use `declare c`.
 - `native.c.<library>` (c-ffi.md "Where libraries come from"): `system`, `headers`, `unchecked`,
-  and `sources` (`.c` files under `native/`; not with `system`) with `defines` (macro → value).
-  A library's own headers are then under `native/`, all of which the package ships.
+  and `sources` (`.c` files under `native/`) with `defines` (macro → value), or `crate` (the
+  directory under `native/` of a Rust crate with its `Cargo.toml` and `Cargo.lock`, checked
+  against a header written from it when it lists no `headers`); a library
+  has one of `sources`, `crate` and `system`. A library's own headers are then under `native/`,
+  all of which the package ships.
 - Index entries gain `"native_abi": 0` and `"native": { "<triple>": "sha256:…" }` (an ABI above
   0 was a Rust crate's library, refused before download). A published
   target is never replaced; a target may be **added** to a published version
@@ -673,13 +677,13 @@ velt: "0.1",
   (an empty or blank one: "velt the version requirement is empty …").
 - `velt new` / `velt init` write `velt: "<major>.<minor>"` of the toolchain that runs them, or
   its whole `<major>.<minor>.<patch>-<pre>` when it is a pre-release
-  (`velt_toolchain::requirement::pin_for`, `vpm::scaffold::this_toolchain_pin`): the pin always
+  (`pinFor` of `packages/vpm`): the pin always
   accepts the toolchain that wrote it. `to_velt` writes the field after `version`, and
   `velt manifest --json` prints it as `"velt"` when present.
 - Every command that reads the package (`Project::open`, `velt manifest`) warns on stderr,
   `package.velt asks for velt "<req>", but this is velt <version>; it may not build the package`,
   when the requirement doesn't accept the running velt's version and `$VELT_LAUNCHER` is unset.
 - The reader only checks the syntax. Choosing the toolchain is the launcher's job (#948), which
-  reads this one field with `velt_toolchain::pin::find_pin` (the nearest `package.velt` above the
+  reads this one field with `findPin` (the nearest `package.velt` above the
   working directory; a manifest that does not parse counts as no pin, and the toolchain then
   reports it).

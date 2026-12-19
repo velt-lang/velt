@@ -161,13 +161,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.panic_msg(&msg);
             return;
         }
+        let reenters = self.cx.walk_reenters(ty);
+        let tail = self.cx.walk_tail(ty);
         self.check_if_tagged(obj, |lw, o| {
-            let op = lw.operand_place(o, Ty::Ptr);
-            lw.panic_if_strict_object(&op, ty);
-            for (i, t) in lw.cx.adt_field_tys(ty).into_iter().enumerate() {
-                let fp = lw.field_place(&op, ty, i as u32);
-                lw.many_check(fp, t);
+            lw.walk_visit_entry(reenters, o.clone());
+            match tail {
+                Some(tail) if lw.walk_loops() => lw.many_check_chain(o, ty, tail),
+                _ => {
+                    let op = lw.operand_place(o, Ty::Ptr);
+                    lw.panic_if_strict_object(&op, ty);
+                    for (i, t) in lw.cx.adt_field_tys(ty).into_iter().enumerate() {
+                        let fp = lw.field_place(&op, ty, i as u32);
+                        lw.many_check(fp, t);
+                    }
+                }
             }
+            lw.walk_leave(reenters);
         });
         let o = Operand::Copy(Place::local(obj));
         let out = self.temp(Ty::Ptr);
@@ -216,6 +225,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let fp = self.field_place(&Place::local(obj), ty, i as u32);
             self.transfer_in_place(fp, t);
         }
+        // Its keys may now be copies at other addresses (glue/clone.rs).
+        self.map_copy_rehash(o.clone(), ty);
         if let Some(d) = view_of {
             self.proxy_review(o, d);
         }
@@ -328,6 +339,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.uncopyable(ty) {
             self.panic_uncopyable(ty);
             return v;
+        }
+        // The properties `defineProperty` added to it stay with the original (any_added_props.rs).
+        if self.added_props() && (self.cx.is_class(ty) || self.cx.is_object(ty)) {
+            self.added_copy_refuse(v.clone(), ty);
         }
         let new = copy(self, v.clone());
         // A frozen object's copy is frozen too (#2623).

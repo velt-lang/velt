@@ -2,7 +2,8 @@
 # TechEmpower-style load test: Velt vs Node (single process and node:cluster) vs axum.
 # Usage: bench/http/techempower/run.sh   (from anywhere; needs oha, node, cargo)
 # Knobs: DURATION (10s) CONNS (256) RUNS (2: best req/s is reported) ROUTES SERVERS
-#        AXUM_TARGET_DIR (cargo target dir for the axum baseline; default: a temp dir).
+#        AXUM_TARGET_DIR (cargo target dir for the axum baseline; default: a temp dir),
+#        VELT (the compiler; default: target/debug/velt), OHA (oha binary), NODE (node binary).
 # Prints one Markdown table row per server/route. Only kills the servers it started.
 set -euo pipefail
 
@@ -15,6 +16,9 @@ ROUTES="${ROUTES:-plaintext json fortunes}"
 SERVERS="${SERVERS:-velt node node-cluster axum}"
 WORK="$(mktemp -d)"
 AXUM_TARGET_DIR="${AXUM_TARGET_DIR:-$WORK/axum-target}"
+VELT="${VELT:-$ROOT/target/debug/velt}"
+OHA="${OHA:-oha}"
+NODE="${NODE:-node}"
 PIDS=()
 
 cleanup() {
@@ -31,7 +35,7 @@ random_port() {
 
 build() {
   echo "building velt server (release)..." >&2
-  "$ROOT/target/debug/velt" build --release "$HERE/server.velt" -o "$WORK/velt-server" >&2
+  "$VELT" build --release "$HERE/server.velt" -o "$WORK/velt-server" >&2
   if [[ " $SERVERS " == *" axum "* ]]; then
     echo "building axum baseline (release)..." >&2
     (cd "$HERE/axum" && CARGO_TARGET_DIR="$AXUM_TARGET_DIR" cargo build --release -q) >&2
@@ -42,8 +46,8 @@ build() {
 start() {
   case "$1" in
     velt) "$WORK/velt-server" "$2" >/dev/null 2>&1 & ;;
-    node) node "$HERE/server.mjs" "$2" >/dev/null 2>&1 & ;;
-    node-cluster) CLUSTER=1 node "$HERE/server.mjs" "$2" >/dev/null 2>&1 & ;;
+    node) "$NODE" "$HERE/server.mjs" "$2" >/dev/null 2>&1 & ;;
+    node-cluster) CLUSTER=1 "$NODE" "$HERE/server.mjs" "$2" >/dev/null 2>&1 & ;;
     axum) "$AXUM_TARGET_DIR/release/techempower-axum" "$2" >/dev/null 2>&1 & ;;
   esac
   STARTED_PID=$!
@@ -58,7 +62,7 @@ start() {
 
 # oha JSON summary -> "req/s avg_ms p99_ms success_rate".
 measure() {
-  oha -z "$DURATION" -c "$CONNS" --no-tui --output-format json "$1" |
+  "$OHA" -z "$DURATION" -c "$CONNS" --no-tui --output-format json "$1" |
     python3 -c 'import json, sys
 d = json.load(sys.stdin)
 s, p = d["summary"], d["latencyPercentiles"]
@@ -73,7 +77,7 @@ for server in $SERVERS; do
   start "$server" "$port"
   for route in $ROUTES; do
     url="http://127.0.0.1:$port/$route"
-    oha -z 2s -c "$CONNS" --no-tui --output-format quiet "$url" >/dev/null 2>&1 || true
+    "$OHA" -z 2s -c "$CONNS" --no-tui --output-format quiet "$url" >/dev/null 2>&1 || true
     best=""
     all=""
     for _ in $(seq 1 "$RUNS"); do

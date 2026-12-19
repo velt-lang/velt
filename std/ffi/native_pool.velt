@@ -43,6 +43,7 @@ import * as m from "velt/lang/hooks/sched_mem";
 import * as t from "velt/lang/hooks/sched_task";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 import * as wk from "velt/lang/hooks/sched_wake";
+import { nameThread } from "velt/lang/hooks/thread_name";
 import { releaseThread } from "velt/lang/hooks/rw_self";
 import { initOutput, publishOutput, threadEnd } from "velt/lang/hooks/stdout";
 
@@ -347,6 +348,7 @@ function next(p: usize): (() => void) | null {
 @cExport("std_ffi_native_pool")
 function nativeMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const p = m.addr(arg);
+  nameThread("velt-native");
   initOutput();
   lock(p);
   while (runNext(p)) {

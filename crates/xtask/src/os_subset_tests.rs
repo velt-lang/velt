@@ -43,7 +43,6 @@ fn os_layers_run_everything_on_windows_and_macos() {
         "crates/veltc/tests/wasm_goldens.rs",
         // One path per OS_LAYERS entry, so that dropping one fails here.
         "crates/velt_support/src/lib.rs",
-        "crates/velt_launcher/src/main.rs",
         ".cargo/config.toml",
         "std/ffi/errno.velt",
         "std/host/env.velt",
@@ -139,7 +138,7 @@ fn the_subset_has_shards_of_its_own_off_linux() {
     let oses = ["ubuntu-latest", "windows-latest", "macos-latest"];
     let subset = golden_shards_json(&oses, true);
     assert!(
-        subset.contains(r#""ubuntu-latest":["1/3","2/3","3/3"]"#),
+        subset.contains(r#""ubuntu-latest":["1/6","2/6","3/6","4/6","5/6","6/6"]"#),
         "{subset}"
     );
     assert!(

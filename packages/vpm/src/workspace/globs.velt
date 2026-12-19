@@ -1,0 +1,72 @@
+// vpm: the globs a workspace lists its packages with (`members` of `velt.workspace.velt`, and the
+// npm workspaces): `/`-separated, `*` any run of characters within one directory name, `**` any
+// number of directories, `!` in front to exclude. Names are matched exactly, also where the file
+// system ignores case: a workspace means the same on every OS.
+
+/** The segments of a glob or a relative path, without `.` and empty ones. */
+export function splitGlob(pattern: string): string[] {
+  return pattern.split("/").filter((s: string): bool => s != "" && s != ".");
+}
+
+// Whether what follows the first `*` of a segment matches `name`.
+function restMatches(pattern: string, name: string): bool {
+  const star = pattern.indexOf("*");
+  if (star < 0) {
+    return name.endsWith(pattern);
+  }
+  const literal = pattern.slice(0, star);
+  // The first place it can stand is as good as any later one: a `*` follows it.
+  const at = name.indexOf(literal);
+  return at >= 0 && restMatches(pattern.slice(star + 1), name.slice(at + literal.length));
+}
+
+/** Whether directory name `name` matches one glob segment. */
+export function segmentMatches(pattern: string, name: string): bool {
+  const star = pattern.indexOf("*");
+  if (star < 0) {
+    return pattern == name;
+  }
+  const before = pattern.slice(0, star);
+  return name.startsWith(before) && restMatches(pattern.slice(star + 1), name.slice(star));
+}
+
+function matchesFrom(glob: string[], g: usize, path: string[], p: usize): bool {
+  if (g == glob.length) {
+    return p == path.length;
+  }
+  if (glob[g] == "**") {
+    for (let i = p; i <= path.length; i++) {
+      if (matchesFrom(glob, g + 1, path, i)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return (
+    p < path.length && segmentMatches(glob[g], path[p]) && matchesFrom(glob, g + 1, path, p + 1)
+  );
+}
+
+/** Whether the glob `glob` matches the path `path`, both split. */
+export function globMatches(glob: string[], path: string[]): bool {
+  return matchesFrom(glob, 0, path, 0);
+}
+
+/**
+ * Whether `patterns` list the directory `rel` (relative to the workspace's root, "." for the root):
+ * an including glob matches it and no excluding one does.
+ */
+export function lists(patterns: string[], rel: string): bool {
+  const path = splitGlob(rel);
+  let included = false;
+  for (const pattern of patterns) {
+    if (pattern.startsWith("!")) {
+      if (globMatches(splitGlob(pattern.slice(1)), path)) {
+        return false;
+      }
+    } else if (!included) {
+      included = globMatches(splitGlob(pattern), path);
+    }
+  }
+  return included;
+}

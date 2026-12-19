@@ -37,6 +37,7 @@ mod gen_trace;
 pub(in crate::lower) use gen_trace::TABLE_TRACE;
 mod generator;
 mod kept;
+mod lazy_union;
 mod spawn;
 mod spill;
 mod start;
@@ -343,7 +344,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// The locals of a poll function's parameters and captures (empty outside one): values the
-    /// state gives the body, so a copy of the body made later (view_unswitch.rs) keeps them.
+    /// state gives the body, so a copy of the body made later (view_unswitch/mod.rs) keeps them.
     pub(super) fn poll_inputs(&self) -> Vec<Local> {
         self.asyncx.as_ref().map_or(vec![], |a| a.inputs.clone())
     }

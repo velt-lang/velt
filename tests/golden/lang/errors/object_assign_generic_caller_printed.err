@@ -1,0 +1,1 @@
+object_assign_generic_caller_printed.velt:5:10: error: a value of type `{ a: f64 }` converts to `{ a: f64; b: f64 }` by copying its fields, and this program tests a `{ a: f64 }` for key "b": the copy lacks the original's other fields, which Node would find

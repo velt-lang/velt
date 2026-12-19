@@ -1,0 +1,199 @@
+// `allowNative`: which entry allows a package from which source, and what a refusal says.
+
+import { AllowNative, Version } from "registry-core";
+import { mkdirSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { GitSpec } from "../../src/git/git_spec";
+import { allowNativeLiteral, allows, checkNative } from "../../src/install/allow_native";
+import { nativeChanges } from "../../src/install/settle_lock";
+import { LockedPackage } from "../../src/lock/locked_package";
+import { Lockfile } from "../../src/lock/lockfile";
+import { manifestAt } from "../../src/manifest/manifest_at";
+import { Source } from "../../src/resolve/resolution";
+import { UrlSpec } from "../../src/url/url_spec";
+import { tempDir } from "../extract/_archives";
+import { makePackage, thrown } from "../registry/_packages";
+import { World } from "./_world";
+
+const NATIVE: string = "native: { c: {} }";
+const PATH: Source = { kind: "path", dir: "/x" };
+const REGISTRY: Source = {
+  kind: "registry",
+  checksum: "",
+  native: new Map(),
+  nativeAbi: null,
+  listed: new Map(),
+};
+
+function git(url: string, npm: Map<string, string> = new Map()): Source {
+  const spec = new GitSpec(url, "rev", "abc", null);
+  return { kind: "git", spec, commit: "abc", checksum: "", sparse: false, dir: "", npm };
+}
+
+function archive(url: string): Source {
+  return { kind: "url", spec: new UrlSpec(url, "a".repeat(64), 0, null), checksum: "", dir: "" };
+}
+
+/** What is wrong with `lib` in `dir` from `source`, for a root with `fields`. */
+function check(source: Source, fields: string, dir: string | null): string {
+  const root = makePackage("app", "1.0.0", fields);
+  const dirs = new Map<string, string>();
+  if (dir != null) {
+    dirs.set("lib", dir);
+  }
+  return thrown(() => {
+    checkNative(
+      { manifest: manifestAt(root), dir: root, dependencies: ["lib"] },
+      [{ name: "lib", version: Version.parse("1.0.0"), source, dependencies: [] }],
+      dirs,
+    );
+  });
+}
+
+describe("native code", () => {
+  it("is refused until the root allows it", () => {
+    expect(check(PATH, "", makePackage("lib", "1.0.0"))).toBe("");
+    const lib = makePackage("lib", "1.0.0", NATIVE);
+    expect(check(PATH, "", lib)).toBe(
+      "package `lib` has native code, which runs with no safety net\nallow it in package.velt, if you trust it: allowNative: [\"lib\"]",
+    );
+    expect(check(PATH, `allowNative: ["lib"]`, lib)).toBe("");
+    // The suggested list keeps what is allowed already.
+    expect(check(PATH, `allowNative: ["db"]`, lib)).toContain(`allowNative: ["db", "lib"]`);
+  });
+
+  it("can't hide in a package that can't be read", () => {
+    expect(check(PATH, "", null)).toBe(
+      "package `lib` isn't installed, so it can't be checked for native code",
+    );
+    const broken = tempDir();
+    writeFileSync(join(broken, "package.velt"), "export const pkg = {");
+    const unchecked = "package `lib` can't be checked for native code";
+    expect(check(PATH, "", broken)).toContain(unchecked);
+    expect(check(PATH, "", tempDir())).toContain(unchecked);
+    // Only a repository that provides npm packages has no manifest.
+    const url = "https://example.com/lib.git";
+    expect(check(git(url), "", tempDir())).toContain(unchecked);
+    expect(check(git(url, new Map([["lib", "/x"]])), "", tempDir())).toBe("");
+  });
+
+  it("of a package named like the root is refused, unless it is the root", () => {
+    const root = makePackage("app", "1.0.0", NATIVE);
+    const run = (dir: string): string => thrown(() => {
+      checkNative(
+        { manifest: manifestAt(root), dir: root, dependencies: [] },
+        [{ name: "app", version: Version.parse("1.0.0"), source: PATH, dependencies: [] }],
+        new Map([["app", dir]]),
+      );
+    });
+    expect(run(root)).toBe("");
+    expect(run(makePackage("app", "1.0.0", NATIVE))).toContain("package `app` has native code");
+  });
+
+  it("is allowed from the source its entry names only", () => {
+    const named: AllowNative = { name: "lib", git: null, url: null };
+    const byGit: AllowNative = { name: "lib", git: "https://github.com/o/llama.git", url: null };
+    const byUrl: AllowNative = { name: "lib", git: null, url: "https://github.com/o/" };
+    const sources: [string, Source][] = [
+      ["registry", REGISTRY],
+      ["path", PATH],
+      ["git", git("https://github.com/o/llama")],
+      ["other git", git("https://github.com/o/other")],
+      ["archive", archive("https://github.com/o/llama/releases/download/v1/x.tar.gz")],
+      ["other archive", archive("https://github.com/o-evil/llama/releases/download/v1/x.tar.gz")],
+    ];
+    const allowedBy = (entry: AllowNative): string[] => sources
+      .filter(([_, s]): bool => allows(entry, s))
+      .map(([what, _]): string => what);
+    expect(allowedBy(named)).toEqual(["registry", "path"]);
+    expect(allowedBy(byGit)).toEqual(["git"]);
+    expect(allowedBy(byUrl)).toEqual(["archive"]);
+    expect([named, byGit, byUrl].map(allowNativeLiteral)).toEqual([
+      `"lib"`,
+      `{ name: "lib", git: "https://github.com/o/llama.git" }`,
+      `{ name: "lib", url: "https://github.com/o/" }`,
+    ]);
+  });
+
+  it("from another source than allowed says which, and what isn't checked", () => {
+    const lib = makePackage(
+      "lib",
+      "1.0.0",
+      `native: { c: { sdk: { system: { default: "sdk" }, unchecked: true } } }`,
+    );
+    expect(check(git("https://github.com/o/lib"), `allowNative: ["lib"]`, lib)).toBe(
+      "package `lib` has native code and comes from the git repository https://github.com/o/lib, but allowNative allows it only from the registry or a local path: if you trust this source, add { name: \"lib\", git: \"https://github.com/o/lib\" }; its C library `sdk` is not checked against headers (`unchecked: true`)",
+    );
+    expect(check(PATH, "", lib)).toContain(
+      "which runs with no safety net; its C library `sdk` is not checked against headers (`unchecked: true`)",
+    );
+  });
+
+  it("of an archive is suggested by the archive's directory", () => {
+    const lib = makePackage("lib", "1.0.0", NATIVE);
+    const url = "https://github.com/o/lib/releases/download/v1/lib-1.tar.gz?x=/y";
+    expect(check(archive(url), "", lib)).toContain(
+      `allowNative: [{ name: "lib", url: "https://github.com/o/lib/releases/download/v1/" }]`,
+    );
+    const wider = `allowNative: [{ name: "lib", url: "https://github.com/o/lib/releases/download/" }]`;
+    expect(
+      check(archive("https://github.com/o/lib/releases/download/v1/l.tar.gz"), wider, lib),
+    ).toBe("");
+  });
+
+  it("from a source no entry can name gets no suggestion", () => {
+    const lib = makePackage("lib", "1.0.0", NATIVE);
+    for (const fields of ["", `allowNative: ["lib"]`]) {
+      const repo = check(git("https://github.com/o/lib\u{200b}"), fields, lib);
+      expect(repo).toContain("comes from a git repository that allowNative can't name");
+      expect(repo).toContain("https://github.com/o/lib\\u{200b}");
+      expect(repo.includes("allowNative: [")).toBe(false);
+      const url = check(archive("http://127.0.0.1:8000/n.tar.gz"), fields, lib);
+      expect(url).toContain("comes from an archive whose URL allowNative can't name");
+      expect(url.includes("allowNative: [")).toBe(false);
+    }
+  });
+
+  it("that changes is noted by name", () => {
+    const locked = (name: string, version: string, source: string): LockedPackage => {
+      const p = new LockedPackage(name, version, source);
+      p.checksum = `sha256:${version}`;
+      return p;
+    };
+    const old = new Lockfile([
+      locked("llama", "0.1.0", "git+https://h/o/llama#1111"),
+      locked("sqlite", "1.0.0", "registry"),
+      locked("plain", "1.0.0", "registry"),
+      locked("same", "1.0.0", "registry"),
+    ]);
+    const now = new Lockfile([
+      locked("llama", "0.1.0", "git+https://h/o/llama#2222"),
+      locked("sqlite", "1.1.0", "registry"),
+      locked("plain", "2.0.0", "registry"),
+      locked("same", "1.0.0", "registry"),
+    ]);
+    const native = ["llama", "same", "sqlite"];
+    expect(nativeChanges(old, now, native)).toEqual([
+      "native code of `llama` changes: 0.1.0 (git+https://h/o/llama#1111) → 0.1.0 (git+https://h/o/llama#2222)",
+      "native code of `sqlite` changes: 1.0.0 (sha256:1.0.0) → 1.1.0 (sha256:1.1.0)",
+    ]);
+    expect(nativeChanges(null, now, native)).toEqual([]);
+  });
+
+  it("is checked, locked and noted by an install", async () => {
+    const w = new World();
+    makePackage("lib", "0.1.0", NATIVE, join(w.root, "lib"));
+    w.local("mid", `dependencies: { lib: { path: "../lib" } }`);
+    w.depends(`mid: { path: "../mid" }`);
+    expect(await w.error()).toContain("package `lib` (through `mid` → `lib`) has native code");
+    // Sorted, each once.
+    w.depends(`mid: { path: "../mid" }`, `allowNative: ["zlib", "lib"]`);
+    expect((await w.install()).notes).toEqual([]);
+    expect(w.lock.allowNative.map((a: AllowNative): string => a.name)).toEqual(["lib", "zlib"]);
+    makePackage("lib", "0.2.0", NATIVE, join(w.root, "lib"));
+    expect((await w.install()).notes).toEqual([
+      "native code of `lib` changes: 0.1.0 (path+../lib) → 0.2.0 (path+../lib)",
+    ]);
+  });
+});

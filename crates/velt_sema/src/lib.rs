@@ -31,6 +31,7 @@ pub mod hir;
 pub mod js_protos;
 
 mod absent_fields;
+mod added_define_fns;
 mod analysis;
 mod ctx_lookup;
 mod lib_dom_names;
@@ -205,6 +206,7 @@ mod utility_partial;
 mod utility_types;
 mod variadic_tuples;
 mod view_classes;
+mod view_generic_casts;
 mod view_refusal;
 mod visit;
 mod visit_ref;

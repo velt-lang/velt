@@ -214,6 +214,9 @@ pub(crate) struct Frame {
     /// Variables made functions with properties by `Object.assign(f, { … })`, with the call's
     /// span (`expr::callables`).
     pub assign_targets: Vec<(LocalId, Span)>,
+    /// Variables a generic `Object.assign(t, …)` copies into a new object (`deferred_assign`),
+    /// with the call's span: any other use of them in the function is reported.
+    pub assign_copied: Vec<(LocalId, Span)>,
     /// Locals declared with a method read as a value (`const f = o.m`): a call that passes
     /// them another `this` is not supported yet (`call_apply`).
     pub method_values: rustc_hash::FxHashSet<LocalId>,
@@ -240,6 +243,9 @@ pub(crate) struct Frame {
     pub frozen_faults: u32,
     /// How many calls of `JSON.stringify` it made so far (`FnCx::call_throws`, #4372).
     pub json_calls: u32,
+    /// Conversions out of a dynamic value that may fail with a `TypeError` (`AnyTo`), in user
+    /// modules: a runtime fault a `catch` of the same function takes (#4712), as `frozen_faults`.
+    pub cast_faults: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// `super(...)` is allowed here: a root-level statement of a constructor that is the call
     /// itself, before any other `super(...)` (`stmt` sets it; the call takes it).
@@ -413,6 +419,7 @@ impl Frame {
             fn_values: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
+            assign_copied: vec![],
             method_values: Default::default(),
             member_reads: Default::default(),
             member_props: Default::default(),
@@ -422,6 +429,7 @@ impl Frame {
             any_calls: 0,
             frozen_faults: 0,
             json_calls: 0,
+            cast_faults: 0,
             uncaught: vec![],
             super_ok: false,
             super_called: false,

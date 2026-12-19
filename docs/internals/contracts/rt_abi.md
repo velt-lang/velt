@@ -241,12 +241,32 @@ reference.
 freezable type (hir `Program::freezable`, or an array type the program freezes, #3513) is set
 once `Object.freeze` froze it, and stays set
 for the object's life; compiled code reads it before each write of the type's fields
-(`Object.isFrozen`, the write check). Such a type's count is bits 0..59: its release tests
+(`Object.isFrozen`, the write check). Such a type's count is bits 0..58: its release tests
 `(c & !RC_FROZEN) == 1` (and its weak-capable release, below, compares the count without the bit
 the same way); a decrement keeps the bit; a uniqueness test compares the whole word with 1, so a
 frozen object is never unique; the transfer glue's copy of a frozen object is frozen. A
 freezable type is never in a lock set, so bits 61 and 62's read-mode meanings (`STORED`,
 `LOCAL`) never meet it. The runtime never reads the bit.
+
+**Count word.** A counted object's count word holds, from the top: bit 63 `RC_WEAK` and bit 62
+`RC_GATED` (weak references, below; bit 62 and bit 61 are `LOCAL` and `STORED` of a lock-set
+type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (the cycle collector,
+below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
+(`1 << 40`, velt_vir `undefined_array.rs` `IMMORTAL`) marks a block that is never freed (static
+data, the `undefined` box): the cold release paths in std never write such a word (it may be
+read-only), and the cycle collector never buffers, decrements, frees or enters such a block. A
+static block with a count (a static string box) uses that count.
+
+**Cycle collector** (#3119; [cycles.md](../design/cycles.md) "The collector"; std
+`std/lang/hooks/cycles*.velt`). `RC_BUFFERED` is set while the object is a possible root in a
+task's root set (its count was left above 0 since the last collection). A uniqueness test of a
+transfer compares the whole word with 1, so a buffered object never moves to another task in
+place. The collector is reached through `cycleRelease(obj, desc) -> bool` (the cold path of a
+cycle-capable type's release, given the caller's reference: true = it was the last one of an
+unbuffered object, the caller drops and frees it; false = it was released), and finds a child's
+descriptor by its trace glue in the program's table (`cycleTableSet(at, n)`: `n` pairs `(trace,
+descriptor)` sorted by trace). A descriptor is four words: trace glue, dispose glue (0: none),
+field drop glue, free glue; the last three take the object as one 64-bit word.
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
 calls and the drop glue of a class with subclasses read; hir_encodings.md) gets that word from its
@@ -299,8 +319,8 @@ the object's thread-local values (`velt_tls_data_<id>`). Design:
 - **Count word.** Bit 63 (`RC_WEAK`) of a counted object's count is set while the object is weakly
   held. Bit 62 (`RC_GATED`) is set besides once its record has a release gate (a weak map key, or
   an object on an entry's path back to its key): a release of an object without one needs the
-  core only when it frees the object. The count proper is bits 0..59 (std's `RC_COUNT`); bit 60
-  is a frozen object's `RC_FROZEN` (above), which the core keeps when it clears its own bits. Retain is unchanged
+  core only when it frees the object. The count proper is bits 0..58 (std's `RC_COUNT`); bit 60
+  is a frozen object's `RC_FROZEN` and bit 59 a possible root's `RC_BUFFERED` (above), which the core keeps when it clears its own bits. Retain is unchanged
   (`count += 1`).
 - **Release** of a *weak-capable* type (decided program-wide: weak keys, `WeakRef` targets, `weak`
   targets and every type reachable from a weak map's key and value types): `c = count; if (int64_t)c
@@ -1098,7 +1118,7 @@ its data pointer. So an empty array the runtime hands to generated code never ha
 pointer.
 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box
-(`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
+(`lower/view_unswitch/mod.rs`) calls it when the box is a view, on the way into the loop's
 original. It is `@cold` and `@noInline`, so that the backend treats the loop's copy for a plain
 array as the one that runs. Its body is a compare-and-swap on a word of its own, an atomic
 read-modify-write that the optimizer keeps, so that neither the function nor its calls are
@@ -1113,11 +1133,25 @@ lowering calls through the hooks `fnPropIndex`, `fnPropAt`, `fnPropSet`, `fnProp
 `Construct::FnProps`: a program without a write through `any` or a record view of a function
 (`live_walk.rs`) loads none of it). The function's identity is its closure environment (a
 program with writes through `any` that holds functions there gives every closure a counted one), so the table maps the environment's address (a `u64`)
-to its properties in insertion order, each a name and an `any` value. `fnPropIndex(env, key)`
-answers the property's index or -1, and `fnPropAt(env, i)` a share of its value (owned by the
-caller); `fnPropSet` takes the value and drops the one it replaces after the table's lock is
-given back; `fnPropDelete` answers whether there was one; `fnPropLen` and `fnPropKey` list the
-names (`fnPropKey` answers an owned string).
+to its properties in insertion order, each a name, an `any` value and Node's attributes (a word:
+1 enumerable, 2 writable, 4 configurable, 8 an accessor, whose value is its getter, a function
+taking nothing). `fnPropIndex(env, key)` answers the property's index or -1, and `fnPropAt(env,
+i)` a share of its value (owned by the caller), or for an accessor what its getter answers,
+called after the table's lock is given back. `fnPropSet` takes the value and drops the one it
+replaces after the lock is given back, and answers a status (an `i64`): 0 done, 1 the property
+is not writable, 2 it is an accessor, 3 a definition it refuses; a property a write makes is
+enumerable, writable and configurable. When the value is std's descriptor (`FnPropDefine` of
+fn_props_define.velt, which `addedDefine` writes through `any`, "Added properties"), `fnPropSet`
+defines the property with it as Node's ValidateAndApplyPropertyDescriptor does: a new
+property's attributes the descriptor leaves out are false, an existing one's are kept, and one
+that is not configurable takes only a descriptor that changes nothing (`Object.is` for a value
+or getter), or another value or `writable: false` while it is writable. For statuses 1 to 3 the
+`AnySet` slot answers `ST_FN_READ_ONLY` (6) and the two after it, and the write site throws
+Node's `TypeError`, a runtime fault a `catch` of the writing function takes (velt_vir
+`any_set_site.rs`; class_object.velt's `classCallError`, which added_props.velt loads).
+`fnPropDelete` answers false, removing nothing, for a property that is not configurable (the
+`AnyDelete` slot stops with Node's `TypeError`), else true; `fnPropLen` and `fnPropKey` list the
+names of the enumerable properties (`fnPropKey` answers an owned string).
 
 A function value without an environment (a declared function's) is one function in
 JavaScript, whichever reference reaches it: `fnPropIdentity(code)` answers the environment std
@@ -1151,6 +1185,49 @@ transfer, which the checks see at the function), never under the table's lock. O
 process, behind its own lock, which never yields the core (a source generator may write through
 `any`); its words are static atomics, its blocks the compiled code's allocator's (counted, and
 given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
+
+## Added properties
+
+Properties `Object.defineProperty` adds to an object, held as `object` or `any`, whose type
+doesn't declare them (#2554; velt_sema `body/expr/added_props.rs`, velt_vir
+`lower/any_added_props.rs`). They live in std (std/lang/hooks/added_props.velt), in a weak map
+of the weak core ("Weak references") keyed by the object, so the table doesn't keep the object
+alive and an entry goes with its object, also when a value refers back to it (an ephemeron:
+each change stores the entry again, so the weak core traces it again at the key's next
+decrements, and the trace glue of an `any` holding a function value traces its environment).
+Its value is a counted class of the property names in the order they were added, their values
+(each an `any`) and attributes (`enumerable`, `writable`, `configurable`). Sema calls
+`addedDefine(x, key, value, getter, enumerable, writable, configurable, given)`, `given` a bit
+for each attribute the descriptor names (1 `enumerable`, 2 `writable`, 4 `configurable`, 8
+`value`, 16 `get`; `value` and `getter` are `undefined` when not given). A function value
+(`typeof x === "function"`: of a function type, or held as `object` or `any`) gets the
+descriptor in its table of properties ("Function properties"), written as `x[key] =
+FnPropDefine(...)`, where it may also be enumerable or an accessor; sema takes `get` for a
+function type only. For an object, a key the object's type has as an own field is
+assigned through `any`, keeping the field's attributes; another key is added, or defined again
+as Node's ValidateAndApplyPropertyDescriptor does for a data property: one that is not
+configurable takes a descriptor that changes nothing (`Object.is` for the value), and a
+writable one another value or `writable: false`; anything else stops with Node's
+`TypeError: Cannot redefine property`. An attribute a later descriptor leaves out is kept.
+Lowering calls `addedIndex(obj, key)`, the index or -1, and `addedAt(obj, i)`, a share of the
+value owned by the caller, both by the object's data pointer (`usize`), from the `AnyGet`,
+`AnyHas` and `AnyCall` slots of an object type after its members (a call goes through the
+value's own `AnyApply` slot), `addedPut(obj, i, value)` from its `AnySet` slot: false for a
+property that is not writable, where the slot stops with Node's `TypeError: Cannot assign to
+read only property`, and `addedDelete(obj, i)` from its `AnyDelete` slot: the property removed
+when it is configurable, else false, where the slot stops with Node's `TypeError: Cannot delete
+property` (`Construct::AddedProps`: only in a program with such a call). The map's handle is a
+static atomic, not module state, made by the first property of the process; the properties
+belong to their object and are read and written where the object is. A transfer that would
+copy an object to another thread (the sender still references it: a local a task's closure
+captures, an argument of the task's call) asks `addedAny(obj)` and stops when it has added
+properties, which the copy would not have. `Object.defineProperty` of an enumerable property, or with a key known only at
+run time, is refused by sema; so is printing, serializing, listing the keys of or spreading a
+value whose type declares a field named as a key the program adds non-enumerable
+(velt_sema `object_copies/added_hidden.rs`). The keys the program adds are
+`hir::Program::added_keys`: a generic cast whose value's type lacks a member of the target
+(velt_vir `any_cast_lacks.rs`, #4957) counts one of them as possibly there, as an optional
+member, and leaves the cast to the run-time conversion, which reads it through `AnyGet`.
 
 ## Output
 Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls

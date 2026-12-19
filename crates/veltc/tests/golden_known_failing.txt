@@ -21,11 +21,32 @@ tests/golden/lang/assign_target_optional_callbacks.velt            #2943 units=1
 tests/golden/lang/assign_target_replaced_holder_fix.velt           #2943 units=1
 tests/golden/lang/class_objects.velt                               #2943 units=1
 tests/golden/lang/iface_any_args_write_check.velt                  #2943 units=1
-tests/golden/std/bigint.velt                                       #2943 units=1
-tests/golden/std/bigint_radix.velt                                 #2943 units=1
 tests/golden/std/console_format.velt                               #2943 units=1
 tests/golden/std/regex_species_copy.velt                           #2943 units=1
-tests/golden/std/regex_subclass_exec_throws.velt                   #2943 units=1
 tests/golden/std/regexp_print.velt                                 #2943 units=1
 tests/golden/std/species_copy_classes.velt                         #2943 units=1
 tests/golden/std/species_copy_fallback.velt                        #2943 units=1
+# Fail only by units in one context (#5128): std's bodies are checked before the program's, and
+# what the program's code then adds reaches them differently than in a whole-program check:
+# std/prelude/json/this_walk.velt's walks were checked before the program's `Map.get` override
+# that throws `Error` (the app's stage of `VELT_UNITS=2` checks such std callers again):
+tests/golden/lang/map_override_get_throws.velt                     #5128 units=1
+# `Proxy` counts as loaded (all of std is), so the program's casts are asked as views:
+tests/golden/lang/object_view_refused_getter.velt                  #5128 units=1
+# the error names the class `_`, not `Box`:
+tests/golden/lang/errors/define_property_any_subclass.velt         #5128 units=1
+# the closure is refused, but its note names the field `#self` of std's `ArrayMethod`
+# (std/lang/record/reflect.velt) as what may hold it, not the program's `data` of a `Msg`:
+tests/golden/lang/errors/closure_from_std_generator.velt           #5128 units=1
+tests/golden/lang/errors/closure_from_std_settled.velt             #5128 units=1
+tests/golden/lang/errors/closure_from_std_then.velt                #5128 units=1
+tests/golden/lang/errors/closure_in_rest_branch.velt               #5128 units=1
+# a closure is refused as one that must stay on its task, though it doesn't cross (the same
+# decision about `ArrayMethod`'s `#self`):
+tests/golden/std/closure_any_call_keeps_task.velt                  #5128 units=1
+tests/golden/std/closure_beside_sent_dynamic_element.velt          #5128 units=1
+tests/golden/std/closure_beside_sent_dynamic_field.velt            #5128 units=1
+tests/golden/std/closure_in_other_class_field.velt                 #5128 units=1
+# std's `CustomEventInit<T0>` (std/lang/event/custom_event.velt) is refused as a copy into
+# `EventInit`:
+tests/golden/lang/closure_arg_key_writes.velt                      #5128 units=1

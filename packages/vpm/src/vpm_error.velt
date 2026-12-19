@@ -1,0 +1,4 @@
+// vpm: the package manager's error.
+
+/** Why the package manager can't do what it was asked; the message is the one the user sees. */
+export class VpmError extends Error {}

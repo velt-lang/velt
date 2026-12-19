@@ -35,9 +35,9 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::setters::synth;
-use crate::body::{FnCx, Want};
+use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::Item;
-use crate::hir::{self, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// The functions of JavaScript's `Object` that Velt doesn't have yet (`keys`, `values`,
@@ -136,6 +136,17 @@ impl FnCx<'_, '_> {
         }
         if name == "getPrototypeOf" && self.first_arg_dynamic(args) {
             return Some(self.get_prototype_of(args, span));
+        }
+        // A property added to a value held as `object` or `any` (added_props.rs).
+        if name == "defineProperty" {
+            if let Some(h) = self.any_define_property(args, span) {
+                return Some(h);
+            }
+        }
+        if name == "defineProperties" {
+            if let Some(h) = self.any_define_properties(args, span) {
+                return Some(h);
+            }
         }
         if let Some(h) = self.reject_dynamic_args(&format!("Object.{name}"), args, span) {
             return Some(h);
@@ -484,11 +495,13 @@ impl FnCx<'_, '_> {
         // object of a type implementing the interface (`object_views::check_frozen`, which
         // follows the implementations). It carries no frozen mark.
         if !fresh && matches!(self.cx.ty.kind(h.ty), TyKind::Dyn(..)) {
+            // A `const` of this function (a global initializer's too, which has no `body_def`).
             let place = match &strip_parens(arg).kind {
-                ast::ExprKind::Ident(x) => self.declared_local(&x.name).zip(self.body_def),
+                ast::ExprKind::Ident(x) => self.declared_local(&x.name),
                 _ => None,
             }
-            .map(|(l, d)| (d, l));
+            .filter(|l| matches!(self.f.kinds[l.0 as usize], LocalKind::Const))
+            .map(|l| self.f.locals[l.0 as usize].span);
             let frozen = crate::object_copies::Frozen {
                 from: h.ty,
                 to: h.ty,
@@ -497,6 +510,12 @@ impl FnCx<'_, '_> {
                 place,
             };
             self.cx.object_copies.frozen.push(frozen);
+            // Every type implementing the interface keeps a mark (`crate::freezable`): set it
+            // through the value.
+            if self.iface_marked(h.ty) {
+                let t = h.ty;
+                return self.intrinsic(Intrinsic::Freeze, vec![h], t, span);
+            }
             return h;
         }
         let Some(frozen) = frozen else {
@@ -516,6 +535,27 @@ impl FnCx<'_, '_> {
             true => self.intrinsic(Intrinsic::Freeze, vec![v], frozen, span),
             false => v,
         }
+    }
+
+    /// Does every type implementing interface value type `t`'s interface (or one extending it)
+    /// keep a frozen mark this round (`Ctx::frozen_checked`), so `Object.freeze` of a value of
+    /// `t` sets the mark of its object (`object_views::check_frozen`)?
+    fn iface_marked(&mut self, t: TyId) -> bool {
+        let TyKind::Dyn(i, _) = *self.cx.ty.kind(t) else {
+            return false;
+        };
+        let impls: Vec<(TyId, DefId)> = self.cx.impls.iter().map(|m| (m.ty, m.iface)).collect();
+        let mut any = false;
+        for (m, j) in impls {
+            if !(j == i || self.cx.iface_extends_def(j, i, 0)) {
+                continue;
+            }
+            if !self.cx.frozen_checked(m) {
+                return false;
+            }
+            any = true;
+        }
+        any
     }
 
     /// `Object.fromEntries(pairs)`: the prelude's, with an iterable that is not an array

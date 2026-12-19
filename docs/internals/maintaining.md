@@ -176,7 +176,12 @@ not a reason for another round.
   benchmarks that take longer than their Node version, by wall time, which doesn't fail the
   job), and the build-speed yardstick (`bench/compile/scale/yardstick.py`: `velt check` and
   debug builds of a generated application at 10k and 100k lines, a release build at 10k with
-  clang and the linker counted, and its LLVM IR lines at 100k, by instructions per stage; a
+  clang and the linker counted, and its LLVM IR lines at 100k, by instructions per stage, run
+  as an installed toolchain with the shipped host of std's JSON generators (but not its prebuilt
+  hook objects or std snapshot: std's parse and hook compile stay measured); and that host's
+  own build, as a build without a shipped or cached host pays it, at 10k; and `velt check` and
+  a debug build at 10k as a second run of a full release layout (prebuilt hooks, std snapshot,
+  the build cache on) meets them, for what the caches leave of std's cost per program; a
   stage, the functions or statements lowered, the IR lines or the peak memory growing more than
   2.1x per doubling of the lines, or anything past its budget in
   `bench/compile/scale/budgets.tsv` (instructions per line +3%, peak memory +10%, counts of the
@@ -297,7 +302,7 @@ runners). Both are data in `crates/xtask/src/os_subset.rs`, with their tests:
 
 - OS layers (`OS_LAYERS`, `os_layer_reason`): code generation (`velt_codegen_cl`,
   `velt_codegen_llvm`), `velt_support`, `velt_link`, `velt_toolchain`,
-  `velt_launcher`, build scripts, `rust-toolchain.toml`, `.cargo/`, `Cargo.lock`, `.github/`,
+  build scripts, `rust-toolchain.toml`, `.cargo/`, `Cargo.lock`, `.github/`,
   `scripts/`, `crates/xtask/`, the parts of std that talk to the OS (`std/fs`, `net`, `os`,
   `process`, `host`, `native`, `ffi`, `task`, `time`, `arch/arm`, `prelude/timers.velt`),
   `std/imports.velt` and every std file it names under a `win32`, `darwin`, `arm64` or `native`

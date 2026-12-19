@@ -258,7 +258,7 @@ fn c_sources_are_decoded() {
     ));
     // `targets` with `sources` is what they publish.
     assert!(m.has_bundles() && m.has_native_code());
-    assert_eq!(m.bundle_targets(), ["aarch64-apple-darwin"]);
+    assert_eq!(m.c_targets, ["aarch64-apple-darwin"]);
     let lib = &m.c_libraries.as_ref().unwrap()["tiny"];
     assert_eq!(lib.sources, ["native/a.c", "native/sub/b.c"]);
     assert_eq!(
@@ -365,6 +365,88 @@ fn c_sources_that_are_not_are_errors() {
         "import type {{ Package }} from \"velt/package\";\n{m}"
     ));
     assert!(message.contains("scoped name"), "{message}");
+}
+
+/// A Rust crate under `native/` is a library the package builds, as C `sources` are.
+#[test]
+fn c_crates_are_decoded() {
+    let m = read(&with(
+        "native: { targets: [\"x86_64-unknown-linux-gnu\"], c: { md: { crate: \"native/md/\", headers: [\"native/md/md.h\"] }, root: { crate: \"native\", unchecked: true } } }",
+    ));
+    assert!(m.has_bundles() && m.has_c_sources());
+    let libs = m.c_libraries.as_ref().unwrap();
+    // The trailing `/` is dropped.
+    assert_eq!(libs["md"].crate_dir.as_deref(), Some("native/md"));
+    assert_eq!(libs["root"].crate_dir.as_deref(), Some("native"));
+    assert!(libs["md"].is_built() && libs["md"].sources.is_empty());
+    assert_eq!(m.c_source_libraries().count(), 2);
+    let again = Manifest::parse(&m.to_velt()).unwrap();
+    assert_eq!(again.c_libraries, m.c_libraries);
+    assert_eq!(m.to_json()["native"]["c"]["md"]["crate"], "native/md");
+}
+
+#[test]
+fn c_crates_that_are_not_are_errors() {
+    for bad in [
+        "md",
+        "/native/md",
+        "src/md",
+        "native/../md",
+        "native/./md",
+        "native//md",
+        "native\\md",
+        "C:/native/md",
+        "nativex",
+        "",
+    ] {
+        let (message, _) = error(&with(&format!(
+            "native: {{ c: {{ x: {{ crate: {bad:?} }} }} }}"
+        )));
+        assert!(
+            message.contains("is not a crate of the package"),
+            "{bad}: {message}"
+        );
+    }
+    let (message, _) = error(&with("native: { c: { x: { crate: [\"native/md\"] } } }"));
+    assert!(message.contains("must be a string"), "{message}");
+    let (message, _) = error(&with("native: { c: { c: { crate: \"native/md\" } } }"));
+    assert!(message.contains("it has no `crate`"), "{message}");
+    for other in ["sources: [\"native/a.c\"]", "system: { default: \"x\" }"] {
+        let (message, _) = error(&with(&format!(
+            "native: {{ c: {{ x: {{ crate: \"native/md\", {other} }} }} }}"
+        )));
+        assert!(
+            message.contains("a library comes from one of them"),
+            "{message}"
+        );
+        assert!(message.contains("`crate`"), "{message}");
+    }
+    let (message, _) = error(&with(
+        "native: { c: { x: { crate: \"native/md\", headers: [\"include/md.h\"] } } }",
+    ));
+    assert!(message.contains("is not under `native/`"), "{message}");
+    let (message, _) = error(&with(
+        "native: { c: { x: { crate: \"native/md\", defines: { A: \"1\" } } } }",
+    ));
+    assert!(
+        message.contains("has `defines` but no `sources`"),
+        "{message}"
+    );
+    // `platforms` add to C sources; a crate's library has none.
+    let (message, _) = error(&with(
+        "native: { c: { x: { crate: \"native/md\", platforms: { linux: { links: [\"X11\"] } } } } }",
+    ));
+    assert!(
+        message.contains("has `platforms` but no `sources`"),
+        "{message}"
+    );
+    let (message, _) = error(&with(
+        "native: { targets: [\"x86_64-unknown-linux-gnu\"], c: { x: { unchecked: true } } }",
+    ));
+    assert!(
+        message.contains("no library here has `sources` or `crate`"),
+        "{message}"
+    );
 }
 
 #[test]

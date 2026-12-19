@@ -1,0 +1,62 @@
+// A closure argument that only reads what the call changes, where the call may run the closure
+// before it returns: the callee calls it, a record's set may run code with it, a push of an `any`,
+// a method of an interface. The closure shares the object, as a `const` bound to it first would
+// (#379), and sees what the call changed by the time it runs, as in JavaScript. A closure that
+// changes what it captures is still refused: errors/stored_closure_runs_given.velt.
+
+type Hook = () => number;
+
+function keepAndRun(into: Hook[], h: Hook): void {
+  for (let i = 0; i < 20; i++) {
+    into.push(() => i);
+  }
+  into.push(h);
+  console.log(h());
+}
+
+function runs(hooks: Hook[]): void {
+  keepAndRun(hooks, () => hooks.length);
+}
+
+function intoRecord(props: Record<string, any>): void {
+  props["onUpdate"] = () => props["value"];
+}
+
+function intoAny(xs: any[]): void {
+  xs.push(() => xs.length);
+}
+
+interface Topic {
+  subscribe(h: Hook): number;
+}
+
+class Subscribers implements Topic {
+  hooks: Hook[] = [];
+  subscribe(h: Hook): number {
+    this.hooks.push(h);
+    return h();
+  }
+}
+
+function idOf(t: Topic): number {
+  return t === t ? 1 : 0;
+}
+
+function subscribeSelf(t: Topic, all: Map<Topic, number>): void {
+  all.set(t, t.subscribe(() => idOf(t)));
+}
+
+function main() {
+  runs([]);
+  const props: Record<string, any> = { value: 5 };
+  intoRecord(props);
+  props["value"] = 6;
+  console.log((props["onUpdate"] as () => any)());
+  const xs: any[] = [1, 2];
+  intoAny(xs);
+  console.log((xs[2] as () => number)());
+  const all = new Map<Topic, number>();
+  const t = new Subscribers();
+  subscribeSelf(t, all);
+  console.log(all.get(t), t.hooks.length);
+}

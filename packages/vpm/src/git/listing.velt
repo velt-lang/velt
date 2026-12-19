@@ -1,0 +1,172 @@
+// vpm (internal): a commit's files as `git ls-tree -r -z` lists them, and where its symbolic links
+// lead, found without checking anything out.
+
+import { compareUtf8 } from "registry-core";
+import { VpmError } from "../vpm_error";
+
+/** How many links one link is followed through. */
+const MAX_HOPS: i32 = 40;
+
+/** One file of a commit: its path, its object's id, and whether it is a symbolic link. */
+export type ListedFile = { path: string; id: string; link: bool };
+
+/**
+ * Where a link leads: `to` a path of the repository ("" for its root), which may not exist;
+ * `through` another link whose text isn't known yet (`path`); `out` of the repository; or a `loop`.
+ */
+export type Leads = { kind: "to" | "through" | "out" | "loop"; path: string };
+
+/** Whether `path` is `root` or below it (`/`-separated; an empty `root` is the repository). */
+export function within(path: string, root: string): bool {
+  return root == "" || path == root || path.startsWith(`${root}/`);
+}
+
+/** A commit's files. */
+export class Listing {
+  /** In byte order of their paths. */
+  files: ListedFile[] = [];
+  #byPath: Map<string, ListedFile> = new Map();
+
+  /**
+   * From `git ls-tree -r -z`: `<mode> <type> <id>\t<path>` entries, NUL-separated. Throws for a path
+   * with an empty, `.` or `..` part: git writes no such tree, and joined to a directory it would
+   * name a file outside it.
+   */
+  static parse(text: string): Listing throws VpmError {
+    const listing = new Listing();
+    for (const entry of text.split("\0")) {
+      const tab = entry.indexOf("\t");
+      if (tab < 0) {
+        continue;
+      }
+      const path = entry.slice(tab + 1);
+      for (const part of path.split("/")) {
+        if (part == "" || part == "." || part == "..") {
+          throw new VpmError(`has a file path \`${path}\` that is no path in a repository`);
+        }
+      }
+      const meta = entry.slice(0, tab).split(" ");
+      // A submodule (`commit`) has no files here.
+      if (meta.length >= 3 && meta[1] == "blob") {
+        const file: ListedFile = { path, id: meta[2], link: meta[0] == "120000" };
+        listing.files.push(file);
+        listing.#byPath.set(path, file);
+      }
+    }
+    listing.files.sort((a: ListedFile, b: ListedFile): number => compareUtf8(a.path, b.path));
+    return listing;
+  }
+
+  /** The file at `path`, or null. */
+  get(path: string): ListedFile | null {
+    return this.#byPath.get(path) ?? null;
+  }
+
+  /** Whether `path` is a symbolic link of the commit. */
+  isLink(path: string): bool {
+    return this.get(path)?.link ?? false;
+  }
+
+  /** Where in `files` the first path at or after `root` is. */
+  #from(root: string): usize {
+    let low: usize = 0;
+    let high: usize = this.files.length;
+    while (low < high) {
+      const middle = (low + high) / 2;
+      if (compareUtf8(this.files[middle].path, root) < 0) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
+  }
+
+  /** The files at `root` or below it, in byte order. */
+  under(root: string): ListedFile[] {
+    const found: ListedFile[] = [];
+    for (let i = this.#from(root); i < this.files.length; i++) {
+      const file = this.files[i];
+      if (!file.path.startsWith(root)) {
+        break;
+      }
+      if (within(file.path, root)) {
+        found.push(file);
+      }
+    }
+    return found;
+  }
+
+  /** Whether the commit has a file at `path` or below it. */
+  has(path: string): bool {
+    for (let i = this.#from(path); i < this.files.length; i++) {
+      const file = this.files[i].path;
+      if (!file.startsWith(path)) {
+        return false;
+      }
+      if (within(file, path)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Where the link at `link` leads, through the links whose `texts` are known. */
+  leads(texts: Map<string, string>, link: string): Leads {
+    const text = texts.get(link);
+    if (text == null) {
+      return { kind: "through", path: link };
+    }
+    const at = link.split("/");
+    at.pop();
+    return this.follow(texts, at, text);
+  }
+
+  /**
+   * Where `text` (a link's, or a path from the repository's root) leads from the directory whose
+   * parts are `at`. A part that doesn't exist is taken as written.
+   */
+  follow(texts: Map<string, string>, at: string[], text: string): Leads {
+    if (text.startsWith("/")) {
+      return { kind: "out", path: "" };
+    }
+    // The parts still to take, the next one last.
+    const rest = text.split("/");
+    rest.reverse();
+    let hops: i32 = 0;
+    while (rest.length > 0) {
+      const part = rest.pop() ?? "";
+      if (part == "" || part == ".") {
+        continue;
+      }
+      if (part == "..") {
+        if (at.length == 0) {
+          return { kind: "out", path: "" };
+        }
+        at.pop();
+        continue;
+      }
+      at.push(part);
+      const path = at.join("/");
+      if (!this.isLink(path)) {
+        continue;
+      }
+      const next = texts.get(path);
+      if (next == null) {
+        return { kind: "through", path };
+      }
+      hops++;
+      if (hops > MAX_HOPS) {
+        return { kind: "loop", path: "" };
+      }
+      if (next.startsWith("/")) {
+        return { kind: "out", path: "" };
+      }
+      at.pop();
+      const parts = next.split("/");
+      parts.reverse();
+      rest.push(...parts);
+    }
+    return { kind: "to", path: at.join("/") };
+  }
+}

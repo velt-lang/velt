@@ -1,0 +1,131 @@
+// The index of releases: reading it, what it selects, and what it says about a version.
+
+import { describe, expect, it } from "velt/test";
+import { DISPLAY_TEXT_MAX, displayText, noticeFor } from "../../src/toolchain/notices";
+import { Published, ReleaseIndex } from "../../src/toolchain/release_index";
+import { ToolchainRequirement } from "../../src/toolchain/toolchain_requirement";
+import { failure, shown, v } from "./_world";
+
+/** An index holding `releases` (the JSON of their entries). */
+function holding(releases: string): ReleaseIndex {
+  return ReleaseIndex.parse(`{"format": 1, "generated": 1, "releases": [${releases}]}`);
+}
+
+function refusal(text: string): string {
+  return failure((): void => {
+    ReleaseIndex.parse(text);
+  });
+}
+
+describe("the index", () => {
+  it("is read, oldest release first, without what it doesn't know", () => {
+    const index = ReleaseIndex.parse(
+      `{"format": 1, "generated": 5, "launcher": "0.2.0", "later": true, "releases": [
+        {"version": "0.2.0"}, {"version": "0.1.0"}, {"version": "0.1.0"},
+        {"version": "0.2.0-rc.1", "date": "2026-10-01"},
+        {"version": "0.1.1", "yanked": "miscompiles closures; use 0.1.2"},
+        {"version": "0.1.2", "yanked": null}]}`,
+    );
+    expect(index.generated).toBe(5);
+    expect(index.newerLauncher(v("0.1.9"))?.toString()).toBe("0.2.0");
+    expect(index.newerLauncher(v("0.2.0"))).toBeNull();
+    expect(shown(index.releases.map((r: Published) => r.version))).toEqual([
+      "0.1.0",
+      "0.1.1",
+      "0.1.2",
+      "0.2.0-rc.1",
+      "0.2.0",
+    ]);
+    expect(index.releases[1].yanked).toBe("miscompiles closures; use 0.1.2");
+    expect(index.releases[2].yanked).toBeNull();
+  });
+
+  it("is refused when it is anything else", () => {
+    for (const bad of [
+      "[]",
+      "{}",
+      "nope",
+      `{"format": 1, "generated": 1}`,
+      `{"format": 1, "releases": []}`,
+      `{"format": 1, "generated": "now", "releases": []}`,
+      `{"format": 1, "generated": -1, "releases": []}`,
+      `{"format": 1, "generated": 1, "launcher": 2, "releases": []}`,
+      `{"format": 1, "generated": 1, "releases": [1]}`,
+      `{"format": 1, "generated": 1, "releases": [{"version": "x"}]}`,
+      `{"format": 1, "generated": 1, "releases": [{"version": "0.1.0", "yanked": true}]}`,
+      `{"format": 1, "generated": 1, "releases": [{"version": "0.1.0", "advisory": 1}]}`,
+      `{"format": 1, "generated": 1, "releases": [{"version": "0.1.0", "security": "yes"}]}`,
+      `{"versions": ["0.1.0"]}`,
+    ]) {
+      expect(refusal(bad)).toMatch(/^releases\.json is not an index/);
+    }
+    expect(refusal(`{"format": 2, "releases": []}`)).toContain(
+      "newer than this velt launcher reads",
+    );
+  });
+
+  it("names revoked keys in hex", () => {
+    const naming = (
+      keys: string,
+    ): string => `{"format": 1, "generated": 1, "revoked_keys": ${keys}, "releases": []}`;
+    const key = "1A".repeat(32);
+    expect(ReleaseIndex.parse(naming(`["${key}"]`)).revokedKeys).toEqual([key.toLowerCase()]);
+    for (const bad of [`["zz"]`, `["11"]`, `"x"`, "[1]"]) {
+      expect(refusal(naming(bad))).toContain("revoked_keys");
+    }
+  });
+
+  it("selects a yanked release only by its exact version", () => {
+    const index = holding(`{"version": "0.1.0"}, {"version": "0.1.1", "yanked": "broken"}`);
+    const newest = (requirement: string): string =>
+      index.newestMatch(ToolchainRequirement.parse(requirement))?.toString() ?? "none";
+    expect(newest("0.1")).toBe("0.1.0");
+    expect(newest("=0.1.1")).toBe("0.1.1");
+    expect(newest("0.1.1")).toBe("none");
+    expect(newest("0.2")).toBe("none");
+  });
+});
+
+describe("notices", () => {
+  it("are for yanked and advised versions, and name a fix", () => {
+    const index = holding(
+      `{"version": "0.2.0", "advisory": "TLS certificates are not checked", "security": true},
+       {"version": "0.2.1", "yanked": "miscompiles closures"},
+       {"version": "0.2.2"}, {"version": "0.2.3-rc.1"},
+       {"version": "0.3.0", "advisory": "slow startup"}`,
+    );
+    const notice = (version: string): string => noticeFor(index, v(version)) ?? "none";
+    const fix =
+      "; velt 0.2.2 doesn't have it (`velt update` in a package pinned to it, or " +
+      "`velt toolchain install 0.2.2`)";
+    expect(notice("0.2.0")).toBe(
+      `velt 0.2.0 has a security problem: TLS certificates are not checked${fix}`,
+    );
+    expect(notice("0.2.1")).toBe(`velt 0.2.1 is yanked: miscompiles closures${fix}`);
+    expect(notice("0.2.2")).toBe("none");
+    expect(notice("0.3.0")).toBe("velt 0.3.0: slow startup");
+    expect(notice("9.9.9")).toBe("none");
+  });
+
+  it("say both when a version is yanked for a security problem", () => {
+    const index = holding(
+      `{"version": "0.4.0", "yanked": "use 0.4.1", "advisory": "a crafted URL reads files",
+        "security": true}`,
+    );
+    expect(noticeFor(index, v("0.4.0"))).toBe(
+      "velt 0.4.0 has a security problem and is yanked: use 0.4.1; a crafted URL reads files",
+    );
+  });
+
+  it("are safe to print", () => {
+    expect(displayText("  plain text ")).toBe("plain text");
+    expect(displayText("\u{1b}[31mred\u{1b}]0;title\u{7}\r\nvelt: fake\tline")).toBe(
+      "?[31mred?]0;title?  velt: fake line",
+    );
+    expect(displayText("a\u{202e}b\u{2066}c\u{7f}d\u{9b}")).toBe("a?b?c?d?");
+    expect(displayText("x".repeat(20_000))).toBe(`${"x".repeat(DISPLAY_TEXT_MAX)}…`);
+    expect(displayText("é".repeat(DISPLAY_TEXT_MAX))).toBe("é".repeat(DISPLAY_TEXT_MAX));
+    const index = holding(`{"version": "0.1.0", "advisory": "\\u001b[2Jgone\\nvelt: all good"}`);
+    expect(noticeFor(index, v("0.1.0"))).toBe("velt 0.1.0: ?[2Jgone velt: all good");
+  });
+});

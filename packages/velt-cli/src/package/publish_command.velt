@@ -1,0 +1,110 @@
+// velt-cli: `velt publish`, the current package copied into a directory registry or uploaded to a
+// server, with a prebuilt library for every target its `native` promises.
+
+import { ArgReader } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+import { status } from "../terminal/style";
+import { compilerDoes } from "../toolchain/compiler";
+import { Manifest } from "registry-core";
+import { join } from "velt/path";
+import {
+  addNative,
+  below,
+  Bundles,
+  isFile,
+  Locations,
+  manifestAt,
+  META_FILE,
+  promisedTargets,
+  publish,
+  VpmError,
+} from "vpm";
+import { currentDirectory, currentPackage, warnUnusedRegistry } from "./current";
+import { sendReadme } from "./readme";
+
+/** `velt publish`. */
+export type PublishArgs = {
+  /** Where libraries built elsewhere are: one directory per target. */
+  artifacts: string | null;
+  /** Add libraries to the version that is published already. */
+  nativeOnly: bool;
+};
+
+export function parsePublish(args: string[]): PublishArgs throws UsageError {
+  const read = new ArgReader("publish", args);
+  const found: PublishArgs = { artifacts: null, nativeOnly: false };
+  while (read.next()) {
+    if (read.flag == "--native-artifacts") {
+      found.artifacts = read.value();
+    } else if (read.flag == "--native-only") {
+      read.plain();
+      found.nativeOnly = true;
+    } else {
+      throw read.unexpected();
+    }
+  }
+  return found;
+}
+
+export async function publishCommand(args: PublishArgs): Promise<void> throws VpmError {
+  const { nativeOnly } = args;
+  const root = currentPackage();
+  const manifest = manifestAt(root);
+  if (manifest.native != null && !nativeOnly) {
+    // Records what the package's C headers say, for the builds that fetch it.
+    await compilerDoes(["native", "headers"], root);
+  }
+  const loc = Locations.fromEnv().forPackage(root, manifest);
+  warnUnusedRegistry(loc);
+  const bundles = await collectBundles(root, manifest, args);
+  const entry =
+    nativeOnly ? await addNative(root, loc, bundles) : await publish(root, loc, bundles);
+  status("Published", `\`${manifest.name}\` ${entry.version} to ${loc.describe()}`);
+  for (const target of bundles.keys()) {
+    status("Native", `prebuilt library for ${target}`);
+  }
+  const url = loc.remote;
+  if (url != null && !nativeOnly) {
+    await sendReadme(root, url, manifest.name, entry.version);
+  }
+}
+
+/**
+ * The library of each promised target: from the artifacts, else from `target/velt-native/`, where it
+ * is built when missing or old. With `--native-only`, the ones there are.
+ */
+async function collectBundles(
+  root: string,
+  manifest: Manifest,
+  args: PublishArgs,
+): Promise<Bundles> throws VpmError {
+  const targets = promisedTargets(manifest);
+  const bundles: Bundles = new Map();
+  if (targets == null) {
+    if (args.artifacts != null || args.nativeOnly) {
+      throw new VpmError(`package \`${manifest.name}\` has no \`native\` in package.velt`);
+    }
+    return bundles;
+  }
+  const given = args.artifacts == null ? null : below(currentDirectory(), args.artifacts);
+  for (const target of targets) {
+    const brought = given == null ? null : join(given, target);
+    if (brought != null && isFile(join(brought, META_FILE))) {
+      bundles.set(target, brought);
+      continue;
+    }
+    const built = join(join(root, "target/velt-native"), target);
+    if (args.nativeOnly && !isFile(join(built, META_FILE))) {
+      continue;
+    }
+    // Does nothing when the library there is current.
+    await compilerDoes(["native", "build", "--target", target], root);
+    bundles.set(target, built);
+  }
+  if (args.nativeOnly && bundles.size == 0) {
+    throw new VpmError(
+      "no native libraries to add (build them with `velt native build --target <triple>`)",
+    );
+  }
+  return bundles;
+}

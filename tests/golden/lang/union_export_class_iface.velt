@@ -1,0 +1,44 @@
+// check: no leaks
+// A module constant holding a union of classes, converted to an interface they implement, again
+// and again (review of #5026): each conversion shares the constant's object, so the interface
+// value dropped after each call leaves it alive (a double free before #5025's fix).
+interface Named {
+  name(): string;
+}
+
+class P implements Named {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+  name(): string {
+    return "P" + this.v;
+  }
+}
+
+class Q implements Named {
+  w: string;
+  constructor(w: string) {
+    this.w = w;
+  }
+  name(): string {
+    return "Q" + this.w;
+  }
+}
+
+export const X: P | Q = new P(1);
+export const Y: P | Q = new Q("y");
+
+function show(n: Named): string {
+  return n.name();
+}
+
+console.log(show(X));
+console.log(show(X));
+console.log(X.name());
+const all: Named[] = [];
+for (let i = 0; i < 3; i++) {
+  all.push(X);
+  all.push(Y);
+}
+console.log(all.map((n) => n.name()).join(","), show(Y), Y.name());
