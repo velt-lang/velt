@@ -1,0 +1,26 @@
+// Which host elements of a sigx-shaped automatic runtime stay `jsx()` calls when the runtime
+// exports `jsxTemplate`, `jsxEscape`, `jsxAttr` and `jsxSoleChild`: those with an attribute it
+// needs itself (`jsxRuntimeAttributes`: `use:`, `model`, `ref`, `client:`), a `key`, a spread or a
+// `children` attribute. The runtime logs each host element `jsx()` is called for. Velt-only (Node
+// calls `jsx()` for every element); that both lowerings render the same is
+// `jsx_sigx_precompile_equals_generic`.
+
+import { calls } from "./_jsx_sigx_pre/impl";
+import * as off from "./_jsx_sigx_pre_page_off";
+import * as on from "./_jsx_sigx_pre_page_on";
+
+function taken(): string {
+  if (calls.length == 0) return "none";
+  const s = calls.join(" ");
+  calls.length = 0;
+  return s;
+}
+
+off.runtime();
+console.log(`generic: ${taken()}`);
+on.runtime();
+console.log(`precompiled: ${taken()}`);
+on.texts("t", 1, true);
+on.attrs("t", true, 1);
+on.slots(["p", "q"], true, null);
+console.log(`precompiled texts, attrs, slots: ${taken()}`);
