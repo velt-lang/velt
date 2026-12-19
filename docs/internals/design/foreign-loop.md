@@ -54,6 +54,10 @@ const frame = await spawn(render(scene), { on: firstThread });
   (std/lang/hooks/sched_foreign.velt).
 - `main`'s own task is not pinned: with several workers its code after an `await` may resume on
   another worker, as any task's. Code that needs the first thread runs in a task spawned there.
+  The loop's own code runs on the first thread, outside any task, and a promise it leaves
+  running (a timer it sets: the callback's promise) gets a task pinned to worker 0
+  (sched_foreign.velt `start`), so the callback runs there too (#5203). What it spawns moves as
+  any task (a stall rescue takes it off a worker 0 in a slow poll).
 
 ### A foreign loop hosting the executor
 
@@ -169,7 +173,12 @@ Rules:
   `runReady()`s (sched_foreign_loop.velt `away`, read by sched_monitor.velt `stalled`): a wake
   takes its park word down before the loop gets to `runReady()`, which may take the loop's own
   work first. A rescue then took the events of worker 0's reactor, which the relay or the loop
-  waits for, and moved the tasks they woke, and the loop was never woken for them (#4922).
+  waits for, and moved the tasks they woke, and the loop was never woken for them (#4922). Back
+  from the loop (a `runReady()`, or the run's end), worker 0 notes its progress before `away`
+  turns false, so the loop's own work doesn't count as a stall. Inside a slow `runReady()` (a
+  task's long poll, a loaded machine) worker 0 is rescued as any worker; the tasks of the
+  timers the loop's code set are pinned there (`lent`, read by sched_foreign.velt `start`):
+  moved, they fired off the first thread (#5203).
 - **Ending a run**: worker 0 restores the outer run's wake, waits until no wake in flight reads
   the run's request, and frees it.
 - **The module lock** (#4942): `runReady()` hands over the module lock that the loop's code
@@ -177,7 +186,7 @@ Rules:
   does sched_foreign_loop.velt `beforeC`, which lowering calls before every call of a C function
   the program declares, or calls through a `CFunction`, in a program that notes the fact
   (velt_vir c_call.rs, c_thunk.rs). `beforeC` acts only while worker 0 is out in the loop
-  (`away`) and only on the code outside a task there: a task's poll keeps its lock. Since the
+  (`AWAY`) and only on the code outside a task there: a task's poll keeps its lock. Since the
   lock may be gone after a call of `runReady()` or of `letGo` (`beforeC`'s hand-over; both never
   inlined), velt_opt's module_state.rs keeps no lookup of module state across one in a program
   with a foreign loop: after a call of one of them, of `schedBlockOn`, of a function that calls

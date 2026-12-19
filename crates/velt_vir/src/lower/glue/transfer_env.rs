@@ -196,7 +196,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // change it makes would be lost.
         let changes = lw.cx.hir.changes_held.contains(&def) || (sync && !cells.is_empty());
         let (caps2, cells2) = (caps.clone(), cells.clone());
+        // An environment leads back to itself only through what it captured that reaches a
+        // function value (a closure capturing this one), many.rs.
+        let reenters = (caps.iter().filter(|c| c.1 == PassMode::Owned).map(|c| c.2))
+            .chain(cells.iter().map(|c| c.1))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .any(|t| lw.cx.reaches_fn(t));
         lw.check_if_tagged(env, move |lw, e| {
+            lw.walk_visit_entry(reenters, e.clone());
             if changes {
                 lw.panic_if_strict(
                     "a function that changes or shares a variable it captured is in `shared(...)`: each call runs on a copy of what it captured, so the change would be lost; keep what changes in a `shared(...)`, or put the function in a `Mutex`",
@@ -227,6 +235,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let cp = lw.operand_place(cell, Ty::Ptr);
                 lw.many_check(proj(&cp, Proj::Deref(vt)), ty);
             }
+            lw.walk_leave(reenters);
         });
         let callers = callers_captures(lw.cx, def);
         // In a transfer that keeps what code outside the reads holds (`unless_kept`), an env

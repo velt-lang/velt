@@ -1,0 +1,81 @@
+// velt/lang/hooks (internal): the stall monitor's rescue of a stalled worker (sched_monitor.velt,
+// whose module docs say when it runs), in a file of its own.
+
+import * as dbg from "./sched_debug";
+import * as io from "./sched_io";
+import * as m from "./sched_mem";
+import * as mon from "./sched_monitor";
+import * as q from "./sched_queue";
+import * as rb from "./sched_rescue_back";
+import * as st from "./sched_stats";
+import * as tq from "./sched_take";
+import * as t from "./sched_task";
+import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
+
+/**
+ * The rescue of stalled worker `w` at tick `now`: its inbox and half of its queue to another
+ * worker, which becomes their home (pinned and anchored tasks stay); only when a worker can take
+ * them (one asleep, one not stalled, or a spare that starts): moved to another stalled worker,
+ * they would only move again. A rescue that moved nothing (all pinned: the tasks of a foreign
+ * loop's timers on a worker 0 in a slow `runReady()`, #5203) is not counted as one.
+ */
+export function rescueOf(g: usize, w: usize, now: usize): void {
+  // Its sockets' events first: the tasks they wake join its inbox, and move with it below.
+  dbg.TURNS.add(1, "relaxed");
+  io.turnFor(m.ld(w + t.E_IO));
+  let waiting = m.load(w + t.E_INBOX) !== 0;
+  if (!waiting && q.tryLock(w)) {
+    waiting = q.len(w) > 0;
+    m.store32(w + t.E_QLOCK, 0);
+  }
+  if (!waiting) {
+    return;
+  }
+  let helper = mon.helperFor(g, w, now);
+  if (helper === 0) {
+    helper = mon.startSpare(g, now);
+  }
+  if (helper === 0) {
+    return;
+  }
+  // In no queue until they reach one again: counted, so the end of the program waits for them.
+  const moving = ta.rescueStarts(g);
+  let k = q.reverse(tt.takeAway(w, t.E_INBOX));
+  if (q.tryLock(w)) {
+    let half = q.reverse(tq.takeHalf(w, true, false));
+    m.store32(w + t.E_QLOCK, 0);
+    // After the inbox's tasks, oldest first.
+    if (k === 0) {
+      k = half;
+    } else {
+      let last = k;
+      while (m.ld(last + t.T_NEXT) !== 0) {
+        last = m.ld(last + t.T_NEXT);
+      }
+      m.st(last + t.T_NEXT, half);
+    }
+  }
+  // Those that may not move go back through the inbox with a wake (the worker may have parked
+  // since), all at once and in order (sched_rescue_back.velt): `back` is newest first.
+  let back: usize = 0;
+  let moved = false;
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    if (t.movable(k)) {
+      rb.handOver(helper, k, moving);
+      moved = true;
+    } else {
+      m.st(k + t.T_NEXT, back);
+      back = k;
+    }
+    k = next;
+  }
+  rb.sendBackAll(w, back, moving);
+  if (moved) {
+    st.rescued();
+    dbg.RESCUES.add(1, "relaxed");
+  }
+  dbg.landingPause();
+  ta.rescueEnds(g, moving);
+}

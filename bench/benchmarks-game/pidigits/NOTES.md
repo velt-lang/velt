@@ -18,9 +18,9 @@ official N).
 
 ## Where the time goes
 
-Timings are in [../RESULTS.md](../RESULTS.md); the `main` row there was measured on an earlier,
-runtime-backed `BigInt`. `velt/math`'s `BigInt` is Velt code on 64-bit limbs (`Math.umulh` gives
-the high half of a product) and has not been measured in this suite yet.
+Timings are in [../RESULTS.md](../RESULTS.md). `main` runs on `velt/math`'s
+`BigInt`, Velt code on 64-bit limbs (`Math.umulh` gives the high half of a product), and takes 2.2×
+the CPU of the GMP program.
 
 - **`main_limbs.velt` against the identical Rust code (`pidigits_limbs`)** is about 1.1×. The
   limb loops compile well (bounds checks eliminated, `madd` + carry), and the read-only `other`
