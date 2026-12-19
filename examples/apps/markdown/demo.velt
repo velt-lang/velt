@@ -1,5 +1,5 @@
 // Markdown to HTML with pulldown-cmark, a Rust crate the package calls as a C library: on this
-// thread, and on a thread of the crate's that completes the call (velt_native).
+// thread, and on a thread of the `cmark` library's pool.
 import { toHtml, toHtmlAsync } from "./src/markdown";
 
 const DOC = `# Velt and Rust
@@ -12,7 +12,7 @@ A *crate* renders this, with **pulldown-cmark**:
 | call | thread |
 |------|--------|
 | \`toHtml\` | this one |
-| \`toHtmlAsync\` | the crate's |
+| \`toHtmlAsync\` | the pool's |
 
 "Quotes" -- and ~~strike~~.
 `;

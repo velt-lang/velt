@@ -5,17 +5,19 @@ from crates.io, called through Velt's C FFI (`velt/ffi`, docs/internals/design/c
 a source language like C, and its `extern "C"` functions are declared with `declare c`.
 
 - `native/cmark` is the crate: its `Cargo.toml` and `Cargo.lock` (cargo builds it `--locked`),
-  and `src/lib.rs`, which exports three functions and the option bits. `package.velt` names it
-  as the C library `cmark` (`native: { c: { cmark: { crate: "native/cmark" } } }`).
+  and `src/lib.rs`, which exports three functions, the struct of a result and the option bits.
+  `package.velt` names it as the C library `cmark`
+  (`native: { c: { cmark: { crate: "native/cmark" } } }`).
 - `src/cmark.velt` declares them. Lists no header: velt writes one from the crate (cbindgen) and
   checks every declaration against it, so a parameter the crate changes is a compile error here,
   and the `CMARK_*` constants take their values from it.
 - `src/markdown.velt` is the safe API. `toHtml(markdown, options)` passes the string's own bytes
   (`StrBytes`, no copy), and copies the HTML out of the block the crate returns before freeing
-  it. `toHtmlAsync` renders on a thread of the crate's, which completes the call with the HTML
-  through `velt_native` (`Completion<Text>` in Rust, `Completion<string>` in Velt).
-- `native/velt_native` is a copy of the toolchain's `sdk/rust/velt_native` (velt.h in Rust): a
-  package ships what its crate builds from.
+  it. `toHtmlAsync` calls `cmark_render`, declared `async`: the crate's function blocks while it
+  renders, so each call runs on a thread of the `cmark` library's pool (at most
+  `VELT_NATIVE_THREADS_CMARK` threads, or `nativeThreads: { cmark: n }` in a program's
+  `package.velt`), which reads the `CString` in place and returns a `CmarkHtml` block the
+  binding copies and frees.
 
 ```sh
 velt run demo.velt

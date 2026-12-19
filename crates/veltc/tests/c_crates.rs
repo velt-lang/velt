@@ -610,7 +610,7 @@ fn a_crate_completes_calls_with_velt_native() {
 }
 
 /// examples/apps/markdown, the worked example of a crate library: pulldown-cmark wrapped as the C
-/// library `cmark`, with `velt_native` for its asynchronous call.
+/// library `cmark`, its asynchronous call on the library's pool.
 fn markdown_example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/markdown")
 }
@@ -627,24 +627,6 @@ fn copy_tree(from: &Path, to: &Path) {
         } else {
             std::fs::copy(&path, to.join(&name)).unwrap();
         }
-    }
-}
-
-/// The example's copy of `velt_native` (a package ships what its crate builds from) is the
-/// toolchain's SDK, as it is now.
-#[test]
-fn the_markdown_example_s_velt_native_is_the_sdk_s() {
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/rust/velt_native");
-    let copy = markdown_example().join("native/velt_native");
-    for f in ["Cargo.toml", "src/lib.rs"] {
-        let (a, b) = (
-            std::fs::read_to_string(sdk.join(f)).unwrap(),
-            std::fs::read_to_string(copy.join(f)).unwrap(),
-        );
-        assert!(
-            a.replace("\r\n", "\n") == b.replace("\r\n", "\n"),
-            "examples/apps/markdown/native/velt_native/{f} differs from sdk/rust/velt_native's: copy it again"
-        );
     }
 }
 

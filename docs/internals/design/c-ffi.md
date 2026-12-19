@@ -718,6 +718,13 @@ thread of the library's own pool so the executor's threads never wait. Calls sta
   queues the closure on the pool and returns the promise its result settles; the parser imports
   it into a module that declares an async C function. Nothing else changes for a program without
   one.
+- **The pool or a completion**: a C function that blocks until its result is ready (it computes,
+  or waits in a synchronous API) is declared `async` and returns its result, and the pool gives
+  it a thread; a function that only starts work, which native code already finishes on threads
+  or an event loop of its own (a database driver's, a GPU's queue), takes a completion instead.
+  Wrapping a blocking function in a thread per call to complete it costs a thread start per
+  call and buys nothing the pool doesn't do (examples/apps/markdown's rows: 53,906 instructions
+  a one-line render on a thread per call, `<POOL_ROW>` on the pool).
 
 ### Completions: `Completion<R>` and velt.h
 
@@ -1131,10 +1138,13 @@ Every library is a logical name in `native.c`, with one source per target:
   `#define`s and the package declares with `declare c const`. The synchronous call takes the
   Velt string's own bytes (`StrBytes`) and returns a block the crate allocated; the binding
   copies it out with `readUtf8` and gives it back with `cmark_free` in one `unsafe` block, so no
-  pointer leaves the module. The asynchronous one renders on a thread of the crate's and
-  completes with the HTML as a `string`. `bench/rows.sh` measures both against the crate called
-  from Rust. The pull request gate checks only that its copy of `velt_native` is the SDK's; the
-  nightly builds and runs it (`c_crates.rs`), since cargo downloads the crate.
+  pointer leaves the module. The asynchronous one is `cmark_render(text: *const c_char, options:
+  u32) -> CmarkHtml`, a `#[repr(C)]` struct of the block's pointer and length: it blocks while it
+  renders, so the package declares it `async` and each call runs on the `cmark` pool (no
+  `velt_native`, no thread of the crate's), reading the `CString` in place; the binding copies
+  and frees the block as the synchronous one does. `bench/rows.sh` measures both against the
+  crate called from Rust. The nightly builds and runs it (`c_crates.rs`), since cargo downloads
+  the crate.
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.

@@ -1,11 +1,10 @@
 //! Markdown to HTML with pulldown-cmark, as C functions a Velt package declares with `declare c`
 //! (`src/cmark.velt`). The header the package's declarations are checked against is written from
-//! this file: the functions, and the option bits as `#define`s.
+//! this file: the functions, the struct of a result, and the option bits as `#define`s.
 
 use std::ffi::{c_char, CStr};
 
 use pulldown_cmark::{html, Options, Parser};
-use velt_native::{Completion, Text};
 
 /// GitHub's tables.
 pub const CMARK_TABLES: u32 = 1;
@@ -41,6 +40,23 @@ fn render(text: &str, bits: u32) -> String {
     out
 }
 
+/// A block of HTML the caller frees with [`cmark_free`]: `len` bytes of UTF-8 at `data`, never
+/// null (an empty result is a dangling, aligned address).
+#[repr(C)]
+pub struct CmarkHtml {
+    pub data: *mut u8,
+    pub len: usize,
+}
+
+fn give_away(html: String) -> CmarkHtml {
+    let html = html.into_bytes().into_boxed_slice();
+    let len = html.len();
+    CmarkHtml {
+        data: Box::into_raw(html).cast::<u8>(),
+        len,
+    }
+}
+
 /// The HTML of the `len` bytes of UTF-8 at `text`: a block of `*out_len` bytes the caller frees
 /// with [`cmark_free`]. Never null (an empty result is a dangling, aligned address).
 ///
@@ -55,36 +71,32 @@ pub unsafe extern "C" fn cmark_to_html(
 ) -> *mut u8 {
     // SAFETY: the caller passes `len` bytes of UTF-8 (a Velt `StrBytes` is well-formed UTF-8).
     let text = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(text, len)) };
-    let html = render(text, options).into_bytes().into_boxed_slice();
+    let html = give_away(render(text, options));
     // SAFETY: the caller passes a writable `size_t`.
-    unsafe { *out_len = html.len() };
-    Box::into_raw(html).cast::<u8>()
+    unsafe { *out_len = html.len };
+    html.data
 }
 
-/// Frees a result of [`cmark_to_html`].
+/// The HTML of the NUL-terminated UTF-8 at `text`, read for the call only, as a block the caller
+/// frees with [`cmark_free`]. It blocks while it renders: Velt declares it `async`, and calls it
+/// on a thread of the library's pool.
 ///
 /// # Safety
-/// `html` and `len` are a result of `cmark_to_html` and its length, not freed yet.
+/// `text` is NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn cmark_render(text: *const c_char, options: u32) -> CmarkHtml {
+    // SAFETY: as the caller promises. Read in place: a Velt `CString` is UTF-8, so nothing is
+    // copied.
+    let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
+    give_away(render(&text, options))
+}
+
+/// Frees a result of [`cmark_to_html`] or [`cmark_render`].
+///
+/// # Safety
+/// `html` and `len` are such a result's block and length, not freed yet.
 #[no_mangle]
 pub unsafe extern "C" fn cmark_free(html: *mut u8, len: usize) {
-    // SAFETY: as the caller promises, the box `cmark_to_html` gave away.
+    // SAFETY: as the caller promises, the box `give_away` gave away.
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(html, len)) });
-}
-
-/// [`cmark_to_html`] on a thread of its own, for a document long enough that rendering it should
-/// not hold up the caller's: the call completes with the HTML as a Velt `string`.
-///
-/// # Safety
-/// `text` is NUL-terminated UTF-8.
-#[no_mangle]
-pub unsafe extern "C" fn cmark_to_html_async(
-    text: *const c_char,
-    options: u32,
-    done: Completion<Text>,
-) {
-    // SAFETY: as the caller promises.
-    let text = unsafe { CStr::from_ptr(text) };
-    // Copied here, so the thread holds nothing of the caller's.
-    let text = text.to_string_lossy().into_owned();
-    std::thread::spawn(move || done.complete(&render(&text, options)));
 }
