@@ -1,0 +1,18 @@
+// Row: `...rest` of a `Record<string, any>` (JSX props, as sigx's `jsx()` takes `children` out),
+// the newest key and a middle one, 100,000 times each. Count instructions (cachegrind), base and
+// head compiler with their std.
+function main() {
+  let total = 0;
+  for (let i = 0; i < 100000; i++) {
+    const props: Record<string, any> = { id: i, class: "row", title: "t", children: [i] };
+    const { children, ...rest } = props;
+    const { class: cls, ...others } = rest;
+    total += Object.keys(rest).length + Object.keys(others).length + (children as any[]).length;
+    if (cls != "row") {
+      total = -1;
+    }
+  }
+  console.log(total);
+}
+
+main();

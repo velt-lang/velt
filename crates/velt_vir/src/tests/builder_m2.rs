@@ -72,6 +72,7 @@ pub(super) fn adt(name: &str, kind: AdtKind, fields: Vec<(&str, TyId, Option<Exp
                 default,
                 private: false,
                 presence: false,
+                declared_only: false,
             })
             .collect(),
         is_copy,

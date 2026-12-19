@@ -687,11 +687,15 @@ impl FnCx<'_, '_> {
     /// A call of `method` (`ch.send(v)` / `ch.trySend(v)` on std's `Channel<T>`) that copies
     /// `v` to the receiving task like a `spawn` argument: `T` cannot hold a generator.
     fn no_generator_send(&mut self, recv: TyId, method: DefId, span: Span) {
-        let in_std = self
-            .cx
-            .try_fn(method)
-            .is_some_and(|f| self.cx.scopes[f.module].is_std);
-        if !in_std || !self.cx.channel_sends().contains(&method) {
+        // A method's def is named after its key in the method table (`Channel.send`), so only a
+        // std method named `send` or `trySend` can be one of `channel_sends`, which looks for
+        // std/sync/channel among all the modules: asked first at every std method call, that
+        // lookup grew with the program.
+        let send = self.cx.try_fn(method).is_some_and(|f| {
+            self.cx.scopes[f.module].is_std
+                && matches!(f.name.rsplit('.').next(), Some("send" | "trySend"))
+        });
+        if !send || !self.cx.channel_sends().contains(&method) {
             return;
         }
         if let TyKind::Adt(_, args) = self.cx.ty.kind(recv).clone() {

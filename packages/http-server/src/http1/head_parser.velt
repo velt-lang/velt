@@ -14,6 +14,7 @@ import { BadRequest } from "./bad_request";
 import { isAuthorityByte, isTchar } from "../fields";
 import { BODY_BUFFERED, BODY_CHUNKED, BODY_LENGTH, BODY_NONE, Head } from "./head";
 import { setBytes } from "../bytes";
+import { hostRunEnd, wordEnd } from "./byte_runs";
 
 const CR: u8 = 13;
 const LF: u8 = 10;
@@ -172,6 +173,8 @@ export class HeadParser {
       // A name of token characters, then a colon: no space before it (RFC 9112 §5.1), no line
       // folding (a line that starts with a space, §5.2).
       const nameStart = p;
+      // Letters, digits and `-` 16 at a time (http1/byte_runs.velt), then any rarer ones.
+      p = wordEnd(b, p);
       while ((classes[b[p]] & TOKEN) != 0) {
         p++;
       }
@@ -221,10 +224,12 @@ export class HeadParser {
       ) {
         hosts++;
         // The handler's URL is built from it: `/`, `?`, `#`, `\` or `@` would change the path.
-        for (let i = valueStart; i < valueEnd; i++) {
+        // Letters, digits, `-`, `.` and `:` 16 at a time; the table judges the other bytes.
+        for (let i = hostRunEnd(b, valueStart, valueEnd); i < valueEnd;) {
           if ((classes[b[i]] & AUTHORITY) == 0) {
             throw new BadRequest(400);
           }
+          i = hostRunEnd(b, i + 1, valueEnd);
         }
       } else if (len == 14 && this.nameIs(b, nameStart, len, this.contentLength)) {
         // Two of them, even equal, are refused: a proxy may have used the other (§6.3).

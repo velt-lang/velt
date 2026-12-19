@@ -27,10 +27,10 @@ Correctness: every implementation matches the official output at 1000 and the Ru
 
 ## Where the time goes
 
-Timings are in [../RESULTS.md](../RESULTS.md). `main.velt` takes about 1.5× the CPU of Rust #1
+Timings are in [../RESULTS.md](../RESULTS.md). `main.velt` takes about 1.6× the CPU of Rust #1
 on one thread.
 
-- **Memory.** `main.velt` holds the whole input and the whole output (2 × 250 MB, about 580 MB
+- **Memory.** `main.velt` holds the whole input and the whole output (2 × 250 MB, about 730 MB
   peak); Rust #1 reverses in place in its read buffer (125 MB). `main_opt.velt` reverses in
   place too and uses fewer cycles than Rust #1 on one thread on an M4 (0.51G against 0.55G), but
   still peaks at about 513 MB: Rust #1 reads one sequence at a time, and `readAllBytesSync`

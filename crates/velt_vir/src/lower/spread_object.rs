@@ -90,7 +90,10 @@ impl FnLower<'_, '_> {
         for (n, (place, sty, k)) in from.iter().enumerate() {
             let fp = self.field_place(place, *sty, *k);
             let slot = self.cx.presence_slot(*sty, *k);
+            // A class's declared field: by its rank (class_order.rs).
+            let class = self.class_present(&fp, *sty, *k);
             let present = match slot {
+                _ if class.is_some() => class.clone().unwrap_or_else(FnLower::ctrue),
                 Some(slot) => {
                     let mut p = fp.clone();
                     if let Some(crate::vir::Proj::Field(f)) = p.proj.last_mut() {
@@ -109,9 +112,10 @@ impl FnLower<'_, '_> {
             // absent, and the earlier value stays; a class's optional field is an own property
             // even while unset, so its `undefined` is copied (a `TypeError` below).
             let unwrap = !same && !widen;
-            let own = unwrap && slot.is_none() && self.cx.is_class(*sty);
-            let next = (!last && (slot.is_some() || (unwrap && !own))).then(|| self.new_block());
-            if let Some(next) = next.filter(|_| slot.is_some()) {
+            let flagged_src = slot.is_some() || class.is_some();
+            let own = unwrap && !flagged_src && self.cx.is_class(*sty);
+            let next = (!last && (flagged_src || (unwrap && !own))).then(|| self.new_block());
+            if let Some(next) = next.filter(|_| flagged_src) {
                 let then = self.new_block();
                 self.branch(present.clone(), then, next);
                 self.switch_to(then);
@@ -136,7 +140,7 @@ impl FnLower<'_, '_> {
                 // `a?: F` over a required `a: F`: a present `undefined` can't be kept.
                 let ok = self.option_is_some(&fp, sft);
                 let good = self.new_block();
-                match next.filter(|_| slot.is_none()) {
+                match next.filter(|_| !flagged_src) {
                     Some(next) => self.branch(ok, good, next),
                     None => {
                         let bad = self.new_block();
