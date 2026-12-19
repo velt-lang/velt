@@ -654,9 +654,12 @@ fn the_markdown_example_s_velt_native_is_the_sdk_s() {
 #[test]
 #[ignore = "downloads pulldown-cmark from crates.io: the nightly c-headers job runs it"]
 fn the_markdown_example_renders_with_pulldown_cmark() {
-    let Some(_zig) = zig_env::zig("build the markdown example's crate") else {
-        return;
-    };
+    // Run only when asked for (`--ignored`): without zig it fails rather than passing with
+    // nothing built.
+    assert!(
+        zig_env::zig("build the markdown example's crate").is_some(),
+        "the markdown example's crate needs zig: set VELT_ZIG to a zig 0.17.1"
+    );
     let dir = test_dir::TestDir::new();
     let home = home(dir.path());
     let app = dir.path().join("markdown");
