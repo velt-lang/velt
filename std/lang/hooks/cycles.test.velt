@@ -281,12 +281,15 @@ describe("the cycle collector", () => {
     release(x);
     const rs = ownSet();
     const th = ld(rs + RS_THRESHOLD);
-    // The set one below its threshold, with dead entries.
+    // The set one below its threshold, x's entry far from the newest. Each filler stays
+    // referenced until the collection: one whose last release came while it was the newest
+    // entry would take its entry back, and the set would never grow.
+    const fill: usize[] = [];
     while (rootCount(rs) + 1 < th) {
       const o = newObj(0, 0, 0);
       retain(o);
       release(o);
-      release(o);
+      fill.push(o);
     }
     const runs = cycleCollections();
     // x's last release drops y's reference, which records the threshold's root: the collection
@@ -294,6 +297,9 @@ describe("the cycle collector", () => {
     release(x);
     expect(cycleCollections() - runs).toBe(1);
     release(y);
+    for (const o of fill) {
+      release(o);
+    }
     cycleCollect();
     cycleCollect();
     expect(live() - before).toBe(0);
