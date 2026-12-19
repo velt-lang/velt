@@ -14,6 +14,9 @@
 //! | Hash      | `(p: ptr) -> u64`                  | FxHash-style combine                     |
 //! | ObjDrop   | `(obj: ptr)`                       | drop a class object's fields and free it |
 //! | ObjDropDisposed | `(obj: ptr)`                 | the same without its `[Symbol.dispose]()` hook, which ran already (`using`) |
+//! | CycleDispose | `(obj: ptr)`                    | a cycle-capable class object's `[Symbol.dispose]()` hook, alone (a collection's second pass, cycle_desc.rs) |
+//! | CycleFields | `(obj: ptr)`                     | its fields dropped, the block kept (the third pass) |
+//! | CycleFree | `(obj: ptr)`                       | its block freed, the fields gone |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
@@ -41,6 +44,7 @@
 
 mod any_array_drop;
 mod clone;
+mod cycle_desc;
 mod demand;
 mod dispose_keeps;
 mod drop;
@@ -72,6 +76,7 @@ pub(in crate::lower) use transfer_env::callers_captures;
 mod transfer_settle;
 pub(in crate::lower) mod vtable;
 
+pub(in crate::lower) use cycle_desc::static_addr;
 pub(super) use demand::demand_off;
 pub(super) use generic_slots::{GenericSlot, SlotKey};
 pub(super) use literals::int_literal_text;
@@ -115,6 +120,12 @@ pub(crate) enum Glue {
     ObjDrop,
     /// `(obj)`: `ObjDrop` without the dispose hook, which a `using` cleanup called (drop.rs).
     ObjDropDisposed,
+    /// `(obj)`: a cycle-capable class's dispose hook alone, for its descriptor (cycle_desc.rs).
+    CycleDispose,
+    /// `(obj)`: its fields dropped, the block kept, for its descriptor.
+    CycleFields,
+    /// `(obj)`: its block freed, for its descriptor.
+    CycleFree,
     QueuedDrop,
     /// `(b)`: the `any[]` box `b`, its last reference, dropped in a loop (any_array_drop.rs).
     AnyArrayLoop,
@@ -246,6 +257,9 @@ impl Glue {
             Glue::BitsHash => "bitshash",
             Glue::ObjDrop => "objdrop",
             Glue::ObjDropDisposed => "objdropdisposed",
+            Glue::CycleDispose => "cycledispose",
+            Glue::CycleFields => "cyclefields",
+            Glue::CycleFree => "cyclefree",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
             Glue::ObjClone => "objclone",
@@ -317,6 +331,9 @@ impl Glue {
             Glue::Drop
             | Glue::ObjDrop
             | Glue::ObjDropDisposed
+            | Glue::CycleDispose
+            | Glue::CycleFields
+            | Glue::CycleFree
             | Glue::QueuedDrop
             | Glue::AnyArrayLoop
             | Glue::DynDrop
@@ -399,6 +416,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::BitsHash => lw.bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
+            Glue::CycleDispose => lw.cycle_dispose_body(args[0], ty),
+            Glue::CycleFields => lw.cycle_fields_body(args[0], ty),
+            Glue::CycleFree => lw.cycle_free_body(args[0], ty),
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),

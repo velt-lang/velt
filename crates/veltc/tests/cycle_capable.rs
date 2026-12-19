@@ -936,3 +936,22 @@ fn recording_the_cycle_facts_adds_no_error_to_a_program_that_compiles() {
     // The report substitutes the same types; it adds no error either.
     debug_out(src);
 }
+
+#[test]
+fn json_trees_are_acyclic() {
+    // std marks `JsonTree` `@acyclic()` (copy-on-write: a node is never added below itself), so
+    // neither it nor an object's members, which reach themselves only through it, are traced.
+    let c = cycle_capable(
+        "function main() {
+           const a = JsonValue.object();
+           const b = JsonValue.array();
+           b.push(a);
+           a.set(\"b\", b);
+           const c = a.clone();
+           c.set(\"c\", a);
+           console.log(a.stringify(), c.stringify());
+         }",
+    );
+    assert!(!c.contains("JsonTree"), "{c}");
+    assert!(!c.contains("TreeObject"), "{c}");
+}

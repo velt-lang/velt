@@ -79,7 +79,11 @@ impl Cx<'_> {
                     self.queue.extend(held);
                 }
                 (true, None) if self.statics_drop() => {}
-                (true, None) => return,
+                (true, None) => {
+                    // Every function is built: every descriptor a release site needed is made.
+                    self.cycle_table_fill();
+                    return;
+                }
                 (false, held) => {
                     self.held = held;
                     return;

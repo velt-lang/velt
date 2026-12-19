@@ -569,7 +569,13 @@ impl Cx<'_> {
                 self.close_transfers(&mut next);
                 self.close_weak(&mut next);
                 self.close_locks(&mut next);
-                next.cycles = cycles::ClosedCycles(self.cycle_analysis(false).0);
+                // Over the counted types this pass closed, not those it started from: the cycle
+                // set of a cold build's first pass is then the program's, and the release
+                // sequences that read it (rc.rs `release_cycle`) cost no pass of their own.
+                let started = std::mem::replace(&mut self.boxing, next);
+                let cycles = cycles::ClosedCycles(self.cycle_analysis(false).0);
+                let mut next = std::mem::replace(&mut self.boxing, started);
+                next.cycles = cycles;
                 return next;
             }
         }
