@@ -10,12 +10,15 @@ Each compiler runs from a prefix under --out laid out as its release installs it
 (`prefix/bin/velt`; in `prefix/lib` the runtime libraries found beside VELT, or in `../lib` for
 an installed VELT; std in `prefix/std`), with the caches its release ships: for a compiler that
 has them (`velt cache generator-host`, `velt cache hooks`, `velt cache std-snapshot`, as
-scripts/package.sh makes them), the generator host always and the prebuilt hooks and std's
-parsed files in the warm setup; 0.6.0 ships none of them. Setups:
-- cold: a fresh VELT_HOME, VELT_BUILD_CACHE=off (yardstick.py's setup);
-- warm: the build cache on, every measured run after a first, unmeasured run of the same
-  command in the same VELT_HOME (a user's second run).
-VELT_BUILD_STAMP is off in both, so a build compiles again.
+scripts/package.sh makes them); 0.6.0 ships none of them. Setups:
+- cold: a fresh VELT_HOME, VELT_BUILD_CACHE=off (yardstick.py's setup), with every cache the
+  release ships (a user's first run after installing it);
+- bare: cold, but of the shipped objects only the generator host: no prebuilt hooks and no
+  parsed std, so the compiler builds them itself (its own work on a first run). A compiler that
+  ships no caches has no bare row of its own: the table compares its cold row;
+- warm: the build cache on, with every shipped cache, every measured run after a first,
+  unmeasured run of the same command in the same VELT_HOME (a user's second run).
+VELT_BUILD_STAMP is off in all, so a build compiles again.
 
 Instructions come from callgrind as in yardstick.py (a dump at the end of every stage `-v`
 prints; the source generators' host followed, clang and the linker not, unless `--children`
@@ -44,16 +47,17 @@ import yardstick as Y  # noqa: E402
 # The runtime libraries a release keeps in `lib/`: main's, then 0.6.0's.
 RUNTIME_LIBS = ("libvelt_support.a", "libvelt_rt.a", "libvelt_rt_shared.so",
                 "libvelt_rt_shared.dylib")
-# `velt cache <what>` a release runs, the directory of `lib/` it writes, and whether only the
-# warm setup has it.
+# `velt cache <what>` a release runs, the directory of `lib/` it writes, and whether the bare
+# setup leaves it out.
 CACHES = [("generator-host", "generate-host", False), ("hooks", "hooks", True),
           ("std-snapshot", "std-snapshot", True)]
+SETUPS = ("cold", "bare", "warm")
 HELLO = 'console.log("hello");\n'
 
 
-def prefix_of(velt, std, out, name, warm, caches):
+def prefix_of(velt, std, out, name, setup, caches):
     """`<out>/<name>`: velt, its runtime libraries, std and, with `caches`, the caches its
-    release ships (module docs)."""
+    release ships for `setup` (module docs)."""
     prefix = os.path.join(out, name)
     if os.path.exists(prefix):
         shutil.rmtree(prefix)
@@ -71,8 +75,8 @@ def prefix_of(velt, std, out, name, warm, caches):
                 break
     pstd = os.path.join(prefix, "std")
     shutil.copytree(std, pstd, ignore=shutil.ignore_patterns("*.test.velt"))
-    for what, lib, warm_only in CACHES:
-        if not caches or (warm_only and not warm):
+    for what, lib, not_bare in CACHES:
+        if not caches or (not_bare and setup == "bare"):
             continue
         print(f"{name}: velt cache {what}...", file=sys.stderr, flush=True)
         err = os.path.join(out, f"{name}-{what}.err")
@@ -161,10 +165,15 @@ def table(results, refs):
     """Markdown: one row per program, mode and setup; per stage and in all, each ref and the
     change."""
     out = []
-    keys = sorted({(r["prog"], r["mode"], r["warm"]) for r in results},
+    keys = sorted({(r["prog"], r["mode"], r["setup"]) for r in results},
                   key=lambda k: (k[0] != "hello", int(k[0]) if k[0] != "hello" else 0,
-                                 ["check", "debug", "release"].index(k[1]), k[2]))
-    by = {(r["ref"], r["prog"], r["mode"], r["warm"]): r for r in results}
+                                 ["check", "debug", "release"].index(k[1]),
+                                 SETUPS.index(k[2])))
+    by = {(r["ref"], r["prog"], r["mode"], r["setup"]): r for r in results}
+    # A compiler without caches has no bare row: its cold row is the same setup.
+    for (ref, prog, mode, setup), r in list(by.items()):
+        if setup == "cold":
+            by.setdefault((ref, prog, mode, "bare"), r)
     old, new = refs
     out.append("| program | mode | setup | stage | " + f"{old} | {new} | change |")
     out.append("|---|---|---|---|---:|---:|---:|")
@@ -172,8 +181,8 @@ def table(results, refs):
     def cell(v, fmt):
         return "" if v is None else fmt.format(v)
 
-    for prog, mode, warm in keys:
-        a, b = by.get((old, prog, mode, warm)), by.get((new, prog, mode, warm))
+    for prog, mode, setup in keys:
+        a, b = by.get((old, prog, mode, setup)), by.get((new, prog, mode, setup))
         stages = []
         for r in (a, b):
             for s in (r or {}).get("stages", {}):
@@ -182,7 +191,7 @@ def table(results, refs):
         rows = [(s, a and a["stages"].get(s), b and b["stages"].get(s)) for s in stages]
         rows = [(s, x, y) for s, x, y in rows if max(x or 0, y or 0) >= 1e6]
         rows.append(("**all**", a and a["instructions"], b and b["instructions"]))
-        setup = "warm" if warm else "cold"
+        setup = "cold, no shipped objects" if setup == "bare" else setup
         label = "hello" if prog == "hello" else f"{int(prog) // 1000}k"
         for s, x, y in rows:
             ch = f"{(y / x - 1) * 100:+.1f}%" if x and y else ""
@@ -210,7 +219,7 @@ def main():
     ap.add_argument("--sizes", default="10000,100000")
     ap.add_argument("--release-sizes", default="10000")
     ap.add_argument("--modes", default="check,debug,release")
-    ap.add_argument("--setups", default="cold,warm")
+    ap.add_argument("--setups", default=",".join(SETUPS))
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--children", action="store_true")
     ap.add_argument("--out", required=True)
@@ -237,39 +246,42 @@ def main():
     caches = {a.old_name: a.old_caches, a.new_name: True}
     prefixes = {}
     tasks = []
+    setups = a.setups.split(",")
+    if any(s not in SETUPS for s in setups):
+        sys.exit(f"--setups: one of {', '.join(SETUPS)} each")
     for name, velt, std in refs:
-        for warm in [s == "warm" for s in a.setups.split(",")]:
+        for setup in setups:
+            if setup == "bare" and not caches[name]:
+                continue
             for prog, src, lines in progs:
                 for mode in a.modes.split(","):
                     if mode == "release" and prog not in rel:
                         continue
-                    tasks.append((name, velt, std, warm, prog, src, lines, mode))
+                    tasks.append((name, velt, std, setup, prog, src, lines, mode))
     for name, velt, std in refs:
-        for warm in (False, True):
-            p = f"{name}-{'warm' if warm else 'cold'}"
-            if any(t[0] == name and t[3] == warm for t in tasks):
-                prefixes[(name, warm)] = prefix_of(os.path.abspath(velt), os.path.abspath(std),
-                                                   out, p, warm, caches[name])
+        for setup in SETUPS:
+            if any(t[0] == name and t[3] == setup for t in tasks):
+                prefixes[(name, setup)] = prefix_of(os.path.abspath(velt), os.path.abspath(std),
+                                                    out, f"{name}-{setup}", setup, caches[name])
     cores = queue.Queue()
     for j in range(a.jobs):
         cores.put(f"{j * 4}-{j * 4 + 3}")
 
     def one(t):
-        name, _, _, warm, prog, src, lines, mode = t
-        work = os.path.join(out, "runs", f"{name}-{prog}-{mode}-{'warm' if warm else 'cold'}")
+        name, _, _, setup, prog, src, lines, mode = t
+        work = os.path.join(out, "runs", f"{name}-{prog}-{mode}-{setup}")
         saved = os.path.join(work, "result.json")
         if a.reuse and os.path.exists(saved):
             r = json.load(open(saved))
         else:
             c = cores.get()
             try:
-                print(f"{name} {prog} {mode} {'warm' if warm else 'cold'}...", file=sys.stderr,
-                      flush=True)
-                exe, std = prefixes[(name, warm)]
-                r = measure(exe, std, mode, src, lines, work, warm, a.children, c)
+                print(f"{name} {prog} {mode} {setup}...", file=sys.stderr, flush=True)
+                exe, std = prefixes[(name, setup)]
+                r = measure(exe, std, mode, src, lines, work, setup == "warm", a.children, c)
             finally:
                 cores.put(c)
-        r.update(ref=name, prog=prog)
+        r.update(ref=name, prog=prog, setup=setup)
         return r
 
     # The largest first, so the runs at once end together.
