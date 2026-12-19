@@ -131,6 +131,22 @@ pub struct Manifest {
     /// `build`: how the package's program is built. Only the root package's applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildConfig>,
+    /// `workers`: where the state of the package's own modules lives once a value is installed
+    /// on the workers (#5224). Only the root package's applies.
+    #[serde(skip)]
+    pub workers: Option<WorkersConfig>,
+}
+
+/// The `workers` object: module paths relative to the package root (`/`-separated, as
+/// written), and dependency names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkersConfig {
+    /// `process`: modules whose state the whole process shares (behind the module lock).
+    pub process: Vec<String>,
+    /// `perWorker`: modules whose state each worker keeps a copy of.
+    pub per_worker: Vec<String>,
+    /// `checked`: dependencies whose module state is checked as the package's own.
+    pub checked: Vec<String>,
 }
 
 /// The `build` object.

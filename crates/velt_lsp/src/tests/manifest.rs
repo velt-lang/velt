@@ -78,7 +78,8 @@ fn completion_and_hover_come_from_the_schema() {
             "allowNative",
             "tsCompat",
             "lint",
-            "build"
+            "build",
+            "workers"
         ]
     );
 

@@ -196,6 +196,7 @@ fn skeleton(m: &SourceModule, imports: bool) -> SourceModule {
         path: m.path.clone(),
         is_std: m.is_std,
         is_dependency: m.is_dependency,
+        worker_class: m.worker_class,
         extra: m.extra,
         file: m.file,
         ast: ast::Module {
