@@ -30,6 +30,8 @@ enum Shape {
     ThenAnother,
     /// As lowered, inside an outer loop of two rounds over which the string stays the same.
     InOuterLoop,
+    /// `InOuterLoop` with another string in the second round: heap text that is not ASCII.
+    ChangesInOuterLoop,
 }
 
 /// The words of the four strings `f` is called with: inline or not, ASCII or not.
@@ -82,7 +84,7 @@ fn program(shape: Shape, form: Form) -> Program {
         f.block(),
     );
     // `InOuterLoop`: the loop runs twice, inside `for (r = 0; r < 2; r++)`, from `i = 0` each time.
-    let outer_latch = if shape == Shape::InOuterLoop {
+    let outer_latch = if matches!(shape, Shape::InOuterLoop | Shape::ChangesInOuterLoop) {
         let (ohead, ostart, olatch) = (f.block(), f.block(), f.block());
         let (r, cr) = (f.local(Ty::I64), f.local(Ty::Bool));
         f.assign(entry, r, Rvalue::Use(int(0, Ty::I64)));
@@ -92,6 +94,15 @@ fn program(shape: Shape, form: Form) -> Program {
         f.assign(ostart, i, Rvalue::Use(int(0, Ty::I64)));
         f.goto(ostart, head);
         f.assign(olatch, r, bin(BinOp::Add, copy_local(r), int(1, Ty::I64)));
+        if shape == Shape::ChangesInOuterLoop {
+            // The next round's string: 4 units in 5 bytes, on the heap (`WORDS[3]`).
+            let words = vec![
+                int(0, Ty::U64),
+                int((4 << 32) | 5, Ty::U64),
+                int(0, Ty::U64),
+            ];
+            f.assign(olatch, s, Rvalue::Aggregate(STR, words));
+        }
         f.goto(olatch, ohead);
         Some(olatch)
     } else {
@@ -340,6 +351,25 @@ fn a_loop_in_a_nest_is_copied_with_the_whole_nest() {
         for (w1, w2, ascii) in WORDS {
             // Each round reads 6 units; the cursor starts over in each round (5 steps).
             let want = if ascii { 12 } else { 10 };
+            assert_eq!(sum(&q, 6, w1, w2), want, "{form:?}: w1 {w1:#x} w2 {w2:#x}");
+            assert_eq!(sum(&q, 0, w1, w2), 0, "{form:?}: no iterations");
+        }
+    }
+}
+
+#[test]
+fn a_nest_whose_string_changes_between_rounds_is_copied_inside_it() {
+    // The second round reads another string: a test made once in front of the outer loop would
+    // send it to the copy made for the first one. The inner loop is copied instead, its test made
+    // in front of it in every round.
+    for form in FORMS {
+        let (q, changed) = run_pass(Shape::ChangesInOuterLoop, form);
+        assert!(changed, "{form:?}");
+        // The outer loop, the inner one with its cursor, and the inner one's copy.
+        assert_eq!(shape_of(&q), (3, 1), "{form:?}");
+        for (w1, w2, ascii) in WORDS {
+            // The first round reads the string given; the second, text that is not ASCII (5).
+            let want = if ascii { 11 } else { 10 };
             assert_eq!(sum(&q, 6, w1, w2), want, "{form:?}: w1 {w1:#x} w2 {w2:#x}");
             assert_eq!(sum(&q, 0, w1, w2), 0, "{form:?}: no iterations");
         }
