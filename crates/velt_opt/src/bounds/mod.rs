@@ -288,7 +288,7 @@ fn thread_bool_copies(func: &mut Function) -> bool {
 }
 
 /// Most blocks times tracked locals the analysis takes on.
-const MAX_WORK: usize = 250_000;
+const MAX_WORK: usize = 50_000;
 
 /// The branches whose comparison is decided, and to what.
 fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize, bool)> {
