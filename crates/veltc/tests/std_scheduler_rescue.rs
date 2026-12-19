@@ -78,14 +78,20 @@ struct Run {
 /// `VELT_RESCUE` for the runs (unset when `None`).
 const RESCUE: Option<&str> = Some("1");
 
-/// How long one run may take before it counts as hung: killed, its exit code [`HUNG`].
-const DEADLINE: Duration = Duration::from_secs(60);
+/// How long one run may take before it counts as hung (killed, its exit code [`HUNG`]): 60 s,
+/// five times as long under `cargo xtask repeat`'s load (`VELT_UNDER_LOAD`, as units_goldens.rs
+/// allows), where runs of 13 to 17 s alone passed 60 s unfinished (8 copies of this file at once
+/// beside a spinning thread per core, a copy taking up to 1089 s on a Windows runner).
+fn deadline() -> Duration {
+    let under_load = std::env::var_os("VELT_UNDER_LOAD").is_some();
+    Duration::from_secs(if under_load { 300 } else { 60 })
+}
 
-/// The exit code of a run killed at [`DEADLINE`].
+/// The exit code of a run killed at [`deadline`].
 const HUNG: i32 = -2;
 
 /// Runs `exe` with `threads` workers, `VELT_RESCUE` as [`RESCUE`] has it, the checking allocator,
-/// the block count and the rescue count; killed at [`DEADLINE`] (a lost wake hangs).
+/// the block count and the rescue count; killed at [`deadline`] (a lost wake hangs).
 fn run(exe: &Path, threads: &str) -> Run {
     run_with(exe, threads, &[])
 }
@@ -110,11 +116,12 @@ fn run_with(exe: &Path, threads: &str, env: &[(&str, &str)]) -> Run {
     let out = drain(child.stdout.take().unwrap());
     let err = drain(child.stderr.take().unwrap());
     let start = Instant::now();
+    let limit = deadline();
     let code = loop {
         if let Some(s) = child.try_wait().unwrap() {
             break s.code().unwrap_or(-1);
         }
-        if start.elapsed() > DEADLINE {
+        if start.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
             break HUNG;
@@ -157,7 +164,7 @@ fn check(r: &Run, what: &str, want: &str, unfreed: u64) {
         r.code,
         HUNG,
         "{what}: hung, killed after {} s; stdout: {}stderr: {}",
-        DEADLINE.as_secs(),
+        deadline().as_secs(),
         r.out,
         r.err
     );
