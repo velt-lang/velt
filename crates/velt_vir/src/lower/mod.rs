@@ -140,6 +140,7 @@ mod keep_pretest;
 mod lent_variant;
 mod lower_profile;
 mod moved_args;
+mod native_threads;
 mod never_operand;
 mod never_receiver;
 mod ptr_memory;

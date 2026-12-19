@@ -143,7 +143,7 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
                 synth(
                     ast::ExprKind::Call {
                         callee: Box::new(synth(
-                            ast::ExprKind::Ident(ident(ast::NATIVE_THREADS_FN, at)),
+                            ast::ExprKind::Ident(ident(velt_syntax::NATIVE_THREADS_FN, at)),
                             at,
                         )),
                         type_args: vec![],
