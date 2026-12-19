@@ -37,7 +37,21 @@ fn may_dispose_in(cx: &Ctx, t: TyId, in_adt: bool, seen: &mut Vec<TyId>) -> bool
         | TyKind::Closure(_)
         | TyKind::Promise(..)
         | TyKind::Op(..) => true,
-        _ => false,
+        // Plain values and raw pointers hold nothing a drop releases.
+        TyKind::Int(_)
+        | TyKind::Float(_)
+        | TyKind::Bool
+        | TyKind::Str
+        | TyKind::Unit
+        | TyKind::Never
+        | TyKind::Error
+        | TyKind::Literal(_)
+        | TyKind::Symbol
+        | TyKind::Simd(_)
+        | TyKind::Ptr(_) => false,
+        // A kind added later answers "may" until it is listed.
+        #[allow(unreachable_patterns)]
+        _ => true,
     }
 }
 
